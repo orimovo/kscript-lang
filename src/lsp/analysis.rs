@@ -549,6 +549,7 @@ impl<'a> Analysis<'a> {
                     "constant",
                     ty.as_deref().unwrap_or(match &value.kind {
                         E::Str(_) => "string",
+                        E::Regex(_) => "regex",
                         E::Bool(_) => "bool",
                         E::Int(_) | E::Unary(..) => "int",
                         E::Float(_) => "float",

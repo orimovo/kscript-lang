@@ -2,6 +2,8 @@
 
 Read and write text keys and counters on a Redis-compatible server with `kscript/redis`. It covers a small set of commands and is meant for a trusted server on your own machine or private network.
 
+⚠️ This page is about `kscript/redis` 0.1. Version 0.2 signs in with a password, uses TLS and host names, and has lists. Its address is in `kscript-services.json` and not in `--connect` ([what changes](https://github.com/orimovo/kscript-libraries/blob/main/libraries/kscript-redis/README.md#changes-in-020)).
+
 ## Start
 
 Run a disposable Redis or Valkey server, then add the package.

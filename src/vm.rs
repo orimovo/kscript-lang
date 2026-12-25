@@ -122,15 +122,15 @@ pub struct Join {
 #[derive(Clone, Debug, Default)]
 pub struct Program {
     pub bodies: Vec<Body>,
-    pub strings: Vec<std::rc::Rc<str>>,
-    pub slots: Vec<Vec<usize>>,
+    pub strings: Vec<crate::Constant>,
+    pub slots: crate::Layouts,
     pub rules: Vec<crate::refinement::Rule>,
     /// Where its instructions were written: see `words::written`.
     pub places: std::borrow::Cow<'static, str>,
     #[cfg(feature = "host")]
     pub ahead: Ahead,
     /// This program again, where a type of it has functions to run.
-    pub vetted: std::cell::OnceCell<Option<std::rc::Rc<Program>>>,
+    pub vetted: crate::Vetted,
 }
 /// How a helper thread runs an entry of this program, if a block has any.
 #[cfg(feature = "host")]
@@ -162,10 +162,64 @@ pub(crate) struct Frame {
     pub base: usize,
 }
 
-// The callback borrows the live VM state. Returning false ends the run
-// before executing the current instruction, e.g. after disconnection.
+/// What a debugger sees of a run, before anything of it changes.
 #[cfg(feature = "debug")]
-pub(crate) type Observer<'a> = dyn FnMut(&Frame, &[Frame], &[Val], &str) -> bool + 'a;
+pub(crate) struct Live<'a> {
+    pub frame: &'a Frame,
+    pub callers: &'a [Frame],
+    pub locals: &'a [Val],
+    pub stack: &'a [Val],
+    pub output: &'a mut Output,
+    pub moment: Moment<'a>,
+}
+#[cfg(feature = "debug")]
+pub(crate) enum Moment<'a> {
+    /// Before this instruction, the one at `pc`.
+    Step(Op),
+    /// An exception and the handlers around it, the nearest last: how many
+    /// callers each has, the height of its stack and where it starts, and
+    /// whether it takes the mistakes that only their name catches. As in
+    /// `Failed`, `pc` is the instruction after the one that did it.
+    Thrown(&'a Val, &'a [((usize, usize, usize), bool)]),
+    /// A failure that nothing can catch.
+    Failed(&'a str),
+}
+// Returning false ends the run there, e.g. after disconnection.
+#[cfg(feature = "debug")]
+pub(crate) type Observer<'a> = dyn FnMut(Live<'_>) -> bool + 'a;
+
+/// The locals of an observed run. They outlive a failure, so a debugger can
+/// still show them.
+#[cfg(feature = "debug")]
+struct Kept {
+    locals: Vec<Val>,
+    keep: bool,
+}
+#[cfg(feature = "debug")]
+thread_local! {
+    static KEPT: std::cell::RefCell<Vec<Val>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+#[cfg(feature = "debug")]
+impl std::ops::Deref for Kept {
+    type Target = Vec<Val>;
+    fn deref(&self) -> &Vec<Val> {
+        &self.locals
+    }
+}
+#[cfg(feature = "debug")]
+impl std::ops::DerefMut for Kept {
+    fn deref_mut(&mut self) -> &mut Vec<Val> {
+        &mut self.locals
+    }
+}
+#[cfg(feature = "debug")]
+impl Drop for Kept {
+    fn drop(&mut self) {
+        if self.keep {
+            KEPT.set(std::mem::take(&mut self.locals));
+        }
+    }
+}
 
 // Cache the last successful plan and a separately declined loop. Repeated
 // inner ranges then reuse their proof even when the outer loop has effects.
@@ -274,14 +328,14 @@ impl Program {
     pub(crate) fn run_to(
         &self,
         output: &mut Output,
-        #[cfg(feature = "debug")] observer: Option<&mut Observer<'_>>,
+        #[cfg(feature = "debug")] mut observer: Option<&mut Observer<'_>>,
     ) -> Result<(), Fault> {
         let _memory = crate::memory::enter(false);
         let _vetted = crate::vetting::within(self);
         let mut here = Frame::default();
         let mut frames = Vec::new();
-        let result = words::locals::<ANYTHING>(&self.rules, self.bodies[0].slots)
-            .and_then(|locals| {
+        let result =
+            words::locals::<ANYTHING>(&self.rules, self.bodies[0].slots).and_then(|locals| {
                 self.execute_with(
                     &mut here,
                     locals,
@@ -291,11 +345,24 @@ impl Program {
                     #[cfg(feature = "parallel-exec")]
                     &mut Default::default(),
                     #[cfg(feature = "debug")]
-                    observer,
+                    observer.as_deref_mut(),
                 )
-            })
-            .and_then(runtime::exit)
-            .map_err(crate::memory::cause);
+            });
+        #[cfg(feature = "debug")]
+        if let Some(visit) = observer {
+            let locals = KEPT.take();
+            if let Err(code) = &result {
+                visit(Live {
+                    frame: &here,
+                    callers: &frames,
+                    locals: &locals,
+                    stack: &[],
+                    output,
+                    moment: Moment::Failed(code),
+                });
+            }
+        }
+        let result = result.and_then(runtime::exit).map_err(crate::memory::cause);
         // Also when it ends well: a caught exception does not outlive its run.
         let ended = result.as_ref().err().map_or("", String::as_str);
         let (message, places) = runtime::uncaught(ended, None);
@@ -352,6 +419,27 @@ impl Program {
         runtime::uncaught("", None);
     }
 
+    /// Runs the one body of an expression on copies of a paused frame's values.
+    /// `None` when the observer ended it.
+    #[cfg(feature = "debug")]
+    pub(crate) fn evaluate(
+        &self,
+        body: usize,
+        locals: Vec<Val>,
+        observer: &mut Observer<'_>,
+    ) -> Result<Option<Val>, String> {
+        self.execute(
+            &mut Frame {
+                body,
+                pc: 0,
+                base: 0,
+            },
+            locals,
+            &mut Output::held(),
+            Some(observer),
+        )
+    }
+
     /// Only for a compiler-produced export entry. No execution state is reused.
     #[cfg(any(feature = "mcp", feature = "lsp"))]
     pub(crate) fn call_export(&self, args: Vec<Val>) -> Result<Val, String> {
@@ -404,7 +492,7 @@ impl Program {
     fn execute_with(
         &self,
         f: &mut Frame,
-        mut locals: Vec<Val>,
+        #[cfg_attr(feature = "debug", allow(unused_mut))] mut locals: Vec<Val>,
         output: &mut Output,
         frames: &mut Vec<Frame>,
         mut stack: Vec<Val>,
@@ -414,11 +502,17 @@ impl Program {
         use Op::*;
         // Dropped after everything this run made.
         let _memory = crate::memory::enter(false);
+        crate::regex::spent();
         let methods = runtime::MethodScope::default();
         // A joined entry counts its caller's captures against the same limit.
         #[cfg(feature = "parallel-exec")]
         methods.set_live(state.live);
         let mut guards: Vec<((usize, usize, usize), bool)> = Vec::new();
+        #[cfg(feature = "debug")]
+        let mut locals = Kept {
+            locals,
+            keep: observer.is_some(),
+        };
         macro_rules! pop {
             () => {
                 stack.pop().ok_or("KS_STACK")?
@@ -476,6 +570,21 @@ impl Program {
         macro_rules! raise {
             ($value:expr,$code:expr) => {{
                 let exception = $value;
+                // A pattern that did not match costs as much as one that did.
+                remaining = remaining.saturating_sub(crate::regex::spent());
+                #[cfg(feature = "debug")]
+                if let Some(visit) = &mut observer
+                    && !visit(Live {
+                        frame: f,
+                        callers: frames,
+                        locals: &locals,
+                        stack: &stack,
+                        output,
+                        moment: Moment::Thrown(&exception, &guards),
+                    })
+                {
+                    return Ok(None);
+                }
                 let Some((depth, height, dest)) = crate::faults::landing(&mut guards, &exception)
                 else {
                     #[cfg(feature = "testing")]
@@ -529,6 +638,14 @@ impl Program {
                 }
             }};
         }
+        // Matching a pattern costs steps too. See regex.rs.
+        macro_rules! matched {
+            ($value:expr) => {{
+                let value = $value;
+                charge!(crate::regex::spent());
+                value
+            }};
+        }
         while remaining > 0 {
             remaining -= 1;
             if remaining <= next_check {
@@ -550,7 +667,14 @@ impl Program {
             let op = *ops.get(f.pc).ok_or("KS_INSTRUCTION")?;
             #[cfg(feature = "debug")]
             if let Some(visit) = &mut observer
-                && !visit(f, frames, &locals, &output.text)
+                && !visit(Live {
+                    frame: f,
+                    callers: frames,
+                    locals: &locals,
+                    stack: &stack,
+                    output,
+                    moment: Moment::Step(op),
+                })
             {
                 return Ok(None);
             }
@@ -689,7 +813,7 @@ impl Program {
                 Host(k) if strings[k].starts_with('#') => {
                     let marker = &strings[k];
                     let id = marker.split(':').nth(1).and_then(|id| id.parse().ok());
-                    let layout: Option<&Vec<usize>> = id.and_then(|id: usize| self.slots.get(id));
+                    let layout = id.and_then(|id: usize| self.slots.get(id));
                     crate::ahead::mark(
                         marker,
                         layout.ok_or("KS_INSTRUCTION")?,
@@ -740,7 +864,7 @@ impl Program {
                     let receiver = stack.len().checked_sub(n + 1).map(|at| &stack[at]);
                     let null = matches!(receiver, Some(Val::Null));
                     match runtime::method(&mut stack, &strings[k], n) {
-                        Ok(value) => value,
+                        Ok(value) => matched!(value),
                         Err(code) if code == "KS_TYPE" => {
                             raise!(runtime::type_error(), "KS_TYPE")
                         }
@@ -792,19 +916,25 @@ impl Program {
                 }
                 Handle(k) => Val::Handle((&strings[k]).into()),
                 Refine(k, nullable, choice) => {
-                    crate::refinement::refine(&self.rules, k, pop!(), nullable, choice)?
+                    matched!(crate::refinement::refine(
+                        &self.rules,
+                        k,
+                        pop!(),
+                        nullable,
+                        choice
+                    )?)
                 }
                 Boundary(k) => match runtime::boundary(pop!(), &strings[k], &self.rules)? {
-                    Ok(value) => value,
+                    Ok(value) => matched!(value),
                     Err(failure) => {
                         let code = runtime::failure_code(&failure);
                         raise!(failure, code)
                     }
                 },
                 CastChoice(k) => runtime::choice(pop!(), &strings[k])?,
-                Parse(k) => runtime::parse_op(pop!(), &strings[k], &self.rules)?,
+                Parse(k) => matched!(runtime::parse_op(pop!(), &strings[k], &self.rules)?),
                 OptionalField(k) => runtime::optional_field(pop!(), &strings[k])?,
-                Cast(k) => runtime::cast(pop!(), &strings[k], &self.rules)?,
+                Cast(k) => matched!(runtime::cast(pop!(), &strings[k], &self.rules)?),
                 Assert => {
                     if !boolean(&pop!())? {
                         return Err("KS_ASSERT".into());

@@ -26,6 +26,47 @@ pub fn catalogue_for(offline: Catalogue) -> PathBuf {
     }
 }
 
+/// A catalogue whose kscript/mcp fits this host, and whether it is the released
+/// one. Without one, `kscript mcp` gets the stand-in and the two small
+/// libraries that its tests look up and run.
+pub fn mcp_catalogue() -> (PathBuf, bool) {
+    if let Some((path, data)) = catalogue()
+        && data["fixture"] != true
+        && data["files"]["kscript-mcp/src/index.kscript"]
+            .as_str()
+            .is_some_and(|source| source.contains("answers: list"))
+    {
+        return (path, true);
+    }
+    (mcp_stand_in(), false)
+}
+
+pub fn mcp_stand_in() -> PathBuf {
+    let released = catalogue().filter(|_| released()).map(|(_, data)| data);
+    // Only reviewed source may ask the host for a file or a connection.
+    let adapter = |name: &str, stand_in: &str| {
+        let key = format!("kscript-{name}/src/index.kscript");
+        let source = released.as_ref().and_then(|d| d["files"][key].as_str());
+        Package::new(&format!("kscript/{name}"), "0.1.0")
+            .file("src/index.kscript", source.unwrap_or(stand_in))
+    };
+    Catalogue::new()
+        .add(stand_in::mcp())
+        .add(Package::new("kscript/mail", "0.1.0").file(
+            "src/index.kscript",
+            "/// Builds a stand-in letter.\nexport fn compose(to: email, text: string): string => text\n",
+        ))
+        .add(adapter(
+            "io",
+            "export fn readText(path: string): string => hostRead(path)\n",
+        ))
+        .add(adapter(
+            "net",
+            "export fn line(s: string): string => hostExchange(s, \"\")\n",
+        ))
+        .build()
+}
+
 /// The catalogue under test and its parsed contents.
 pub fn catalogue() -> Option<(PathBuf, serde_json::Value)> {
     let path = PathBuf::from(env::var_os("KSCRIPT_CATALOG")?);
@@ -71,7 +112,7 @@ pub fn copy_program(from: impl AsRef<Path>, to: impl AsRef<Path>) {
 /// to show that it is refused.
 pub fn adapter(name: &str, dest: &Path) {
     fs::create_dir_all(dest.join("src")).unwrap();
-    if name == "mcp" && !released() {
+    if name == "mcp" && !mcp_catalogue().1 {
         stand_in::mcp().write_to(dest);
         return;
     }

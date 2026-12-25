@@ -1,13 +1,11 @@
 //! Runs the `check` and `tidy` functions of a type while a value is checked.
 //! The compiler lets them read nothing and keep nothing.
 use crate::{
+    Held, held,
     values::Val,
     vm::{Frame, Program},
 };
-use std::{
-    cell::{Cell, RefCell},
-    rc::Rc,
-};
+use std::cell::{Cell, RefCell};
 
 /// A built program leaves out what none of its types has: functions, and
 /// messages of their rules.
@@ -20,12 +18,12 @@ pub const STEPS: usize = 100_000;
 const DEPTH: usize = 8;
 
 thread_local! {
-    static PROGRAM: RefCell<Option<Rc<Program>>> = const { RefCell::new(None) };
+    static PROGRAM: RefCell<Option<Held>> = const { RefCell::new(None) };
     static RUNNING: Cell<usize> = const { Cell::new(0) };
 }
 
 /// Puts the program before this one back.
-pub struct Within(Option<Rc<Program>>, usize);
+pub struct Within(Option<Held>, usize);
 
 impl Drop for Within {
     fn drop(&mut self) {
@@ -36,20 +34,7 @@ impl Drop for Within {
 
 /// Values checked from here on belong to `program`.
 pub fn within(program: &Program) -> Within {
-    let next = program.vetted.get_or_init(|| {
-        let vetted = program
-            .rules
-            .iter()
-            .any(|rule| rule.vets().next().is_some());
-        vetted.then(|| {
-            Rc::new(Program {
-                #[cfg(feature = "host")]
-                ahead: Default::default(),
-                ..program.clone()
-            })
-        })
-    });
-    Within(PROGRAM.replace(next.clone()), RUNNING.replace(0))
+    Within(PROGRAM.replace(held(program)), RUNNING.replace(0))
 }
 
 #[cfg(feature = "parallel-exec")]

@@ -302,6 +302,7 @@ fn missing() -> Value {
 
 /// As `kscript serve` loads it for development.
 fn load(root: &Path, locked: bool) -> Result<compiler::Compiled> {
+    modules::environment::mode(modules::environment::Mode::Test);
     let file = crate::entry::resolve(root, false)?.ok_or_else(missing)?;
     let graph = modules::load(Path::new(&file), true)?;
     modules::lock_auto(&graph, locked)?;

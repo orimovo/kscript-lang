@@ -24,7 +24,7 @@ routes {
 }
 ```
 
-Open `http://127.0.0.1:8000/ping`. Use `--port 0` for any free port. `GET` also answers `HEAD`.
+Open `http://127.0.0.1:8000/ping`. Use `--port 0` for any free port, or write [`"http": {"port": 8080}`](settings.md#the-port-of-a-site) in `kscript.json`. `GET` also answers `HEAD`.
 
 ## Methods, paths and inputs
 
@@ -121,7 +121,7 @@ routes {
 
 A form with a picture reaches a handler as a checked value, and a handler answers with a file.
 
-```kscript fragment
+```kscript service
 import "kscript/http" as http
 import "kscript/routes" as routes
 import "kscript/web" as web
@@ -162,7 +162,7 @@ A form over 1 MiB waits below `--write` and not in memory. The guards of the rou
 
 ### Files of other servers
 
-```kscript fragment
+```kscript service
 import "kscript/client" as client
 
 let picture = client.getBytes("https://images.example.org/cat.png")
@@ -232,7 +232,6 @@ orm Team { id: orm.Id, name: string }
 orm User { id: orm.Id, email: email(unique), team: Team.Id }
 
 struct Signup {
-    id: int
     email: email
     team: Team.Id
     ask email free in User.email
@@ -246,7 +245,7 @@ fn budget(request: http.Request): bool {
 }
 
 fn signup(input: Signup): string {
-    User->create(input)->orRefuse()
+    User->create(input)
     return "Saved {input.email}"
 }
 
@@ -263,7 +262,7 @@ routes {
 
 ⚠️ Count each address and everyone together, as here. A guest can have many addresses. While the second limit is spent, nobody can send the form, so set it well above a busy minute.
 
-A route that asks must name a budget. The [language reference](language.md#ask-a-model-about-a-field) has every rule. Needs `kscript/routes` 0.6.0-rc.7, `kscript/orm` 0.1.0-rc.19 and a KScript after 0.16.0.
+A route that asks must name a budget. The [language reference](language.md#ask-a-model-about-a-field) has every rule. Needs `kscript/routes` 0.6.0-rc.7, `kscript/orm` 0.1.0-rc.23 and a KScript after 0.16.0.
 
 ## Guards and groups
 

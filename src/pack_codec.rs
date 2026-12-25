@@ -10,8 +10,9 @@
 const MIN_MATCH: usize = 4;
 const HEADER: usize = 3 + 256 + 128;
 
-/// Remove whole-line comments, blank lines, indentation and the tests at the
-/// end. A text over several lines therefore needs `\` at the end of each.
+/// Remove whole-line comments, blank lines, the blanks around each line and the
+/// tests at the end. No source that is packed has a text that goes over a line
+/// without a backslash.
 pub fn strip(source: &str) -> String {
     let code = match source.rsplit_once("\n#[cfg(test)]\nmod tests {") {
         Some((code, _)) => code,
@@ -138,46 +139,95 @@ enum Token {
     Copy { length: usize, distance: usize },
 }
 
-fn parse(bytes: &[u8]) -> Vec<Token> {
+// For each place the copies to choose from. Each is longer than the one before
+// it, and comes from as near as it can.
+fn copies(bytes: &[u8]) -> Vec<Vec<(usize, usize)>> {
     let mut chains: std::collections::HashMap<&[u8], Vec<usize>> = Default::default();
+    let mut copies = vec![vec![]; bytes.len()];
+    for (i, key) in bytes.windows(MIN_MATCH).enumerate() {
+        let chain = chains.entry(key).or_default();
+        let mut best = MIN_MATCH - 1;
+        for &p in chain.iter().rev().take(1024) {
+            if i - p > 65535 || best == 255 + MIN_MATCH {
+                break;
+            }
+            if bytes.get(i + best) != Some(&bytes[p + best]) {
+                continue;
+            }
+            let length = bytes[p..]
+                .iter()
+                .zip(&bytes[i..])
+                .take(255 + MIN_MATCH)
+                .take_while(|(a, b)| a == b)
+                .count();
+            if length > best {
+                best = length;
+                copies[i].push((length, i - p));
+            }
+        }
+        chain.push(i);
+    }
+    copies
+}
+
+// The way through the text that takes the fewest bits. What a symbol costs is
+// a guess at first, then what the round before gave it.
+fn parse(bytes: &[u8]) -> Vec<Token> {
+    let copies = copies(bytes);
+    let (mut literals, mut distances) = (vec![8; 512], vec![5; 256]);
     let mut tokens = Vec::new();
-    let mut i = 0;
-    while i < bytes.len() {
-        let mut best = (0, 0);
-        if let Some(key) = bytes.get(i..i + MIN_MATCH) {
-            for &p in chains.get(key).into_iter().flatten().rev().take(64) {
-                if i - p > 65535 {
-                    break;
-                }
-                let length = bytes[p..]
-                    .iter()
-                    .zip(&bytes[i..])
-                    .take(255 + MIN_MATCH)
-                    .take_while(|(a, b)| a == b)
-                    .count();
-                if length > best.0 {
-                    best = (length, i - p);
+    for _ in 0..4 {
+        let price = |lengths: &[u8], symbol: usize| match lengths[symbol] {
+            0 => 15,
+            bits => usize::from(bits),
+        };
+        let mut bits = vec![0; bytes.len() + 1];
+        let mut steps = vec![(1, 0); bytes.len()];
+        for i in (0..bytes.len()).rev() {
+            bits[i] = price(&literals, usize::from(bytes[i])) + bits[i + 1];
+            let mut length = MIN_MATCH;
+            for &(longest, distance) in &copies[i] {
+                let from = price(&distances, distance >> 8) + 8;
+                while length <= longest {
+                    let symbol = 256 + length - MIN_MATCH;
+                    let sum = price(&literals, symbol) + from + bits[i + length];
+                    if sum < bits[i] {
+                        bits[i] = sum;
+                        steps[i] = (length, distance);
+                    }
+                    length += 1;
                 }
             }
         }
-        let step = if best.0 >= MIN_MATCH { best.0 } else { 1 };
-        for at in i..(i + step).min(bytes.len().saturating_sub(MIN_MATCH - 1)) {
-            chains
-                .entry(&bytes[at..at + MIN_MATCH])
-                .or_default()
-                .push(at);
-        }
-        if best.0 >= MIN_MATCH {
-            tokens.push(Token::Copy {
-                length: best.0,
-                distance: best.1,
+        tokens.clear();
+        let mut i = 0;
+        while i < bytes.len() {
+            let (length, distance) = steps[i];
+            tokens.push(match distance {
+                0 => Token::Literal(bytes[i]),
+                _ => Token::Copy { length, distance },
             });
-        } else {
-            tokens.push(Token::Literal(bytes[i]));
+            i += length;
         }
-        i += step;
+        (literals, distances) = token_lengths(&tokens);
     }
     tokens
+}
+
+// The code lengths of the literals and copies, and of the distances.
+fn token_lengths(tokens: &[Token]) -> (Vec<u8>, Vec<u8>) {
+    let mut literals = vec![0; 512];
+    let mut distances = vec![0; 256];
+    for token in tokens {
+        match *token {
+            Token::Literal(byte) => literals[usize::from(byte)] += 1,
+            Token::Copy { length, distance } => {
+                literals[256 + length - MIN_MATCH] += 1;
+                distances[distance >> 8] += 1;
+            }
+        }
+    }
+    (code_lengths(&literals), code_lengths(&distances))
 }
 
 // Code lengths of at most 15 bits. A flatter distribution is retried
@@ -236,19 +286,7 @@ pub fn encode(bytes: &[u8]) -> Vec<u8> {
         "runtime sources exceed the pack limit"
     );
     let tokens = parse(bytes);
-    let mut literal_frequency = vec![0; 512];
-    let mut distance_frequency = vec![0; 256];
-    for token in &tokens {
-        match *token {
-            Token::Literal(byte) => literal_frequency[usize::from(byte)] += 1,
-            Token::Copy { length, distance } => {
-                literal_frequency[256 + length - MIN_MATCH] += 1;
-                distance_frequency[distance >> 8] += 1;
-            }
-        }
-    }
-    let literal_lengths = code_lengths(&literal_frequency);
-    let distance_lengths = code_lengths(&distance_frequency);
+    let (literal_lengths, distance_lengths) = token_lengths(&tokens);
     let (literal_codes, distance_codes) = (codes(&literal_lengths), codes(&distance_lengths));
     let mut out = vec![
         bytes.len() as u8,

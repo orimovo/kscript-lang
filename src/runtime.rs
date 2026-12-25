@@ -302,10 +302,33 @@ pub fn printed() -> bool {
 
 static PRINTED: AtomicBool = AtomicBool::new(false);
 
+/// Takes a kind of output and its text.
+#[cfg(feature = "debug")]
+pub type Listener = Box<dyn Fn(&'static str, &str) + Send>;
+#[cfg(feature = "debug")]
+static LISTENER: Mutex<Option<Listener>> = Mutex::new(None);
+
+/// A debugger speaks its protocol on the standard streams, so all that a
+/// program and its host print goes to the debugger instead.
+#[cfg(feature = "debug")]
+pub fn listen(listener: Listener) {
+    *LISTENER.lock().unwrap_or_else(PoisonError::into_inner) = Some(listener);
+}
+
+#[cfg(feature = "debug")]
+pub fn told(kind: &'static str, text: &str) -> bool {
+    let listener = LISTENER.lock().unwrap_or_else(PoisonError::into_inner);
+    listener.as_ref().inspect(|to| to(kind, text)).is_some()
+}
+
 /// A line for whoever runs the service. Nobody has to read it.
 #[allow(dead_code)]
 pub fn report(line: std::fmt::Arguments) {
     let line = format!("{line}\n");
+    #[cfg(feature = "debug")]
+    if told("stderr", &line) {
+        return;
+    }
     if !ERRORS.take(&line) {
         let _ = std::io::stderr().write_all(line.as_bytes());
     }
@@ -335,6 +358,15 @@ impl Output {
     pub fn new() -> Self {
         Output {
             how: *PRINTING.lock().unwrap_or_else(PoisonError::into_inner),
+            ..Output::held()
+        }
+    }
+
+    /// As a person reads it, line by line, also when the process holds it.
+    #[cfg(feature = "debug")]
+    pub fn live() -> Self {
+        Output {
+            how: Printing::Live,
             ..Output::held()
         }
     }
@@ -375,7 +407,10 @@ impl Output {
             return Ok(());
         }
         PRINTED.store(true, Ordering::Relaxed);
-        let sent = if LOG.take(&self.text) {
+        let taken = LOG.take(&self.text);
+        #[cfg(feature = "debug")]
+        let taken = taken || told("stdout", &self.text);
+        let sent = if taken {
             Ok(())
         } else {
             let mut out = std::io::stdout().lock();
@@ -577,7 +612,7 @@ pub fn parse_op(value: Val, ty: &str, rules: &[crate::refinement::Rule]) -> Resu
 #[inline(never)]
 pub fn parse(value: Val, ty: &str, rules: &[crate::refinement::Rule]) -> Val {
     if let Some(inner) = ty.strip_prefix("hidden ") {
-        return parse(value, inner, rules).hide();
+        return parse(value.reveal(), inner, rules).hide();
     }
     let Val::Str(text) = value else {
         return Val::Null;
@@ -797,6 +832,22 @@ pub fn stood(at: Place) -> Vec<Place> {
     places
 }
 
+/// Runs what a debugger asks while an exception of the program is on its way.
+#[cfg(feature = "debug")]
+pub(crate) fn beside<T>(ask: impl FnOnce() -> T) -> T {
+    let (thrown, raised, depth) = (THROWN.take(), RAISED.get(), DEPTH.get());
+    let answer = ask();
+    THROWN.set(thrown);
+    RAISED.set(raised);
+    DEPTH.set(depth);
+    answer
+}
+
+/// Turns the direction of a text around, or marks it, and shows nothing.
+pub fn turns(c: char) -> bool {
+    matches!(c, '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
 /// What the failure that ended a run found wrong, unless a service ran it.
 pub fn problems(code: &str) -> crate::problems::Listed {
     let found = crate::problems::take(code);
@@ -814,12 +865,7 @@ pub fn shown(text: &str, most: usize) -> String {
         .take(most)
         .map(|c| match c {
             '\n' | '\r' | '\t' | '\u{2028}' | '\u{2029}' => ' ',
-            '\u{61c}'
-            | '\u{200e}'
-            | '\u{200f}'
-            | '\u{202a}'..='\u{202e}'
-            | '\u{2066}'..='\u{2069}' => '\u{fffd}',
-            c if c.is_control() => '\u{fffd}',
+            c if c.is_control() || turns(c) => '\u{fffd}',
             c => c,
         })
         .collect();
@@ -974,7 +1020,10 @@ pub fn texts(value: Val, ty: &str, rules: &[crate::refinement::Rule]) -> Val {
     };
     // Undeclared fields are dropped, so a spread never carries `role=admin`.
     let converted = |(k, v): (&String, &Val)| {
-        let parsed = rules[id].fields.get(k).filter(|_| matches!(v, Val::Str(_)));
+        let parsed = rules[id]
+            .fields
+            .get(k.as_str())
+            .filter(|_| matches!(v, Val::Str(_)));
         let parsed = parsed.map(|t| parse(v.clone(), t.trim_end_matches('?'), rules));
         (
             k.clone(),
@@ -985,7 +1034,7 @@ pub fn texts(value: Val, ty: &str, rules: &[crate::refinement::Rule]) -> Val {
     };
     let declared = fields
         .iter()
-        .filter(|(k, _)| rules[id].fields.contains_key(*k));
+        .filter(|(k, _)| rules[id].fields.contains_key(k.as_str()));
     Val::Map(Shared::new(ordered(declared.map(converted))))
 }
 

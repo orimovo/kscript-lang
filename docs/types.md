@@ -27,16 +27,16 @@ A `type` builds on `int`, `string` or `handle`.
 | `min`, `max` | Size of a number, or length of text |
 | `oneOf`, `not` | Allowed or refused values. Use one of the two |
 | `trim`, `lower`, `upper` | Text is changed before it is checked |
-| `pattern: '...'` | The whole text must match. Use single quotes |
+| `pattern: /.../` | The whole text must match. Flags such as `i` may follow |
 
 ```kscript
-type Postcode with [string] { trim, upper, pattern: '[A-Z]{1,2}[0-9][A-Z0-9]? ?[0-9][A-Z]{2}' }
+type Postcode with [string] { trim, upper, pattern: /[A-Z]{1,2}\d[A-Z\d]? ?\d[A-Z]{2}/ }
 
 let code: Postcode = " sw1a 1aa "
 echo code     // SW1A 1AA
 ```
 
-Patterns are a small, safe subset of regular expressions. See [native refinements](native-types.md#declare-a-native-refinement-today).
+A pattern can also find, replace and split text. See [regular expressions](native-types.md#regular-expressions).
 
 ## Records
 

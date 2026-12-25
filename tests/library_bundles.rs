@@ -265,7 +265,6 @@ export interface Comp { members: int }
 export fn block(name: string): Comp => {members: 0}
 export fn field(self: Comp, name: string, type: FieldType): Comp => self
 export fn member(self: Comp, name: string): Comp => {members: self.members + 1}
-export fn view(self: Comp, source: string, refs: list): Comp => self
 "#;
 
 #[cfg(feature = "host")]
@@ -1050,6 +1049,20 @@ mod commands {
         assert_eq!(app.declared(), [PAGE, WIRE]);
     }
 
+    // Its command runs in the project, but programs import the library too.
+    #[cfg(feature = "host")]
+    #[test]
+    fn a_library_with_a_command_for_the_project_is_no_developer_tool() {
+        let source = "export fn one(): int => 1\n\
+             export fn command(words: list<string>): map => {text: \"\"}";
+        let package = library(WIRE, "1.0.0", source, &[]).program("wire", "command");
+        let app = App::new(Catalogue::new().add(package));
+        app.ok(&["lib", "add", WIRE]);
+        assert!(app.manifest()["dependencies"][WIRE].get("labels").is_none());
+        app.0
+            .prints("import \"kscript/wire\" as wire\necho wire.one()", "1");
+    }
+
     #[test]
     fn a_package_the_project_has_is_kept_with_its_permissions() {
         let app = App::new(Catalogue::new().add(library(
@@ -1500,4 +1513,24 @@ fn a_route_literal_names_a_member() {
     p.prints(source, "plain, reject n");
     let wrong = source.replace("web.ids", "web.idx");
     p.refused(&wrong, "KS_IMPORT", "idx");
+}
+
+/// A plain `html` can be a variable that was never declared.
+#[cfg(feature = "lsp")]
+#[test]
+fn only_a_call_of_a_member_is_corrected_without_asking() {
+    let p = Project::site();
+    let fixed = |line: &str| {
+        p.main(&format!("import \"acme/site\" as web\n{line}\n"));
+        p.cli(&["check", MAIN, "--fix"]);
+        let text = fs::read_to_string(p.root.join(MAIN)).unwrap();
+        text.lines().nth(1).unwrap().to_owned()
+    };
+    for line in ["echo html", "echo html.length", "echo html->upper()"] {
+        assert_eq!(fixed(line), line);
+    }
+    assert_eq!(
+        fixed("echo html.tag(\"b\").name"),
+        "echo web.html.tag(\"b\").name"
+    );
 }

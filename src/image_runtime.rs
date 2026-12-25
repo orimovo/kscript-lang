@@ -44,10 +44,13 @@ mod problems;
 #[cfg(feature = "host")]
 mod process;
 mod refinement;
+mod regex;
 mod room;
 mod runtime;
 #[cfg(feature = "host")]
 mod service;
+#[cfg(feature = "host")]
+mod settings;
 mod sha256;
 mod slots;
 #[cfg(feature = "host")]
@@ -70,31 +73,124 @@ use kscript_meter as meter;
 use refinement::Rule;
 use vm::{Body, Op, Program};
 
+/// A text of the program: a constant, or a part of a rule. It lies in the image,
+/// so it takes no memory of its own and every thread can read it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Name(&'static str);
+type Constant = Name;
+impl From<&'static str> for Name {
+    fn from(text: &'static str) -> Self {
+        Self(text)
+    }
+}
+impl From<&Name> for values::Text {
+    fn from(name: &Name) -> Self {
+        Self::literal(name.0)
+    }
+}
+impl Name {
+    fn as_str(&self) -> &str {
+        self.0
+    }
+}
+impl std::ops::Deref for Name {
+    type Target = str;
+    fn deref(&self) -> &str {
+        self.0
+    }
+}
+impl std::borrow::Borrow<str> for Name {
+    fn borrow(&self) -> &str {
+        self.0
+    }
+}
+impl std::fmt::Display for Name {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+impl PartialEq<str> for Name {
+    fn eq(&self, other: &str) -> bool {
+        self.0 == other
+    }
+}
+
 #[global_allocator]
 static HEAP: meter::Meter = meter::Meter;
 
-struct Input(&'static [u8]);
+/// The lists of locals in one piece, and where each lies in it.
+#[derive(Clone, Debug, Default)]
+pub struct Layouts {
+    all: Vec<usize>,
+    each: Vec<std::ops::Range<usize>>,
+}
+impl Layouts {
+    fn get(&self, layout: usize) -> Option<&[usize]> {
+        self.all.get(self.each.get(layout)?.clone())
+    }
+}
+#[cfg(test)]
+impl FromIterator<Vec<usize>> for Layouts {
+    fn from_iter<I: IntoIterator<Item = Vec<usize>>>(lists: I) -> Self {
+        let mut slots = Self::default();
+        for list in lists {
+            let start = slots.all.len();
+            slots.all.extend(list);
+            slots.each.push(start..slots.all.len());
+        }
+        slots
+    }
+}
+impl std::ops::Index<usize> for Layouts {
+    type Output = [usize];
+    fn index(&self, layout: usize) -> &[usize] {
+        &self.all[self.each[layout].clone()]
+    }
+}
+
+// The text of the image, checked once, and its words. The words say how much
+// text each constant takes, in the order it is written.
+struct Input {
+    text: &'static str,
+    words: std::slice::Iter<'static, [u8; 4]>,
+}
 impl Input {
-    fn take(&mut self, len: usize) -> Option<&'static [u8]> {
-        let (head, tail) = self.0.split_at_checked(len)?;
-        self.0 = tail;
-        Some(head)
+    fn new(bytes: &'static [u8]) -> Option<Self> {
+        let (length, rest) = bytes.split_first_chunk()?;
+        let (text, words) = rest.split_at_checked(u32::from_le_bytes(*length) as usize)?;
+        let (words, []) = words.as_chunks() else {
+            return None;
+        };
+        Some(Self {
+            text: std::str::from_utf8(text).ok()?,
+            words: words.iter(),
+        })
     }
+    fn end(&self) -> bool {
+        self.text.is_empty() && self.words.len() == 0
+    }
+    #[inline(always)]
+    fn word(&mut self) -> Option<u32> {
+        self.words.next().map(|word| u32::from_le_bytes(*word))
+    }
+    #[inline(always)]
     fn usize(&mut self) -> Option<usize> {
-        Some(u32::from_le_bytes(self.take(4)?.try_into().ok()?) as usize)
+        self.word().map(|n| n as usize)
     }
+    #[inline(always)]
     fn bool(&mut self) -> Option<bool> {
-        match self.take(1)?[0] {
+        match self.word()? {
             0 => Some(false),
             1 => Some(true),
             _ => None,
         }
     }
     fn i64(&mut self) -> Option<i64> {
-        Some(i64::from_le_bytes(self.take(8)?.try_into().ok()?))
+        let low = u64::from(self.word()?);
+        Some((u64::from(self.word()?) << 32 | low).cast_signed())
     }
     fn f64(&mut self) -> Option<f64> {
-        Some(f64::from_le_bytes(self.take(8)?.try_into().ok()?))
+        self.i64().map(|n| f64::from_bits(n.cast_unsigned()))
     }
     fn bound(&mut self) -> Option<Option<i64>> {
         if self.bool()? {
@@ -103,13 +199,21 @@ impl Input {
             Some(None)
         }
     }
+    #[inline(always)]
     fn text(&mut self) -> Option<&'static str> {
-        let len = self.usize()?;
-        std::str::from_utf8(self.take(len)?).ok()
+        let length = self.usize()?;
+        let (head, tail) = self.text.split_at_checked(length)?;
+        self.text = tail;
+        Some(head)
     }
+    fn name(&mut self) -> Option<Name> {
+        self.text().map(Name::from)
+    }
+    #[inline(always)]
     fn list<T>(&mut self, f: impl Fn(&mut Self) -> Option<T>) -> Option<Vec<T>> {
         let n = self.usize()?;
-        if n > self.0.len() {
+        // Every item takes a word at least.
+        if n > self.words.len() {
             return None;
         }
         // An iterator that can fail has no size, so collecting would leave each
@@ -120,18 +224,50 @@ impl Input {
         }
         Some(list)
     }
+    fn layouts(&mut self) -> Option<Layouts> {
+        let (count, total) = (self.usize()?, self.usize()?);
+        // Each list takes a word for its length and one for each item.
+        if count.checked_add(total)? > self.words.len() {
+            return None;
+        }
+        let mut slots = Layouts {
+            all: Vec::with_capacity(total),
+            each: Vec::with_capacity(count),
+        };
+        for _ in 0..count {
+            let start = slots.all.len();
+            for _ in 0..self.usize()? {
+                slots.all.push(self.usize()?);
+            }
+            slots.each.push(start..slots.all.len());
+        }
+        (slots.all.len() == total).then_some(slots)
+    }
+    #[inline(always)]
     fn op(&mut self) -> Option<Op> {
+        let word = self.word()?;
+        let mut index = (word >> 8) as usize;
+        macro_rules! operand {
+            (at) => {
+                std::mem::take(&mut index)
+            };
+            ($kind:ident) => {
+                self.$kind()?
+            };
+        }
         macro_rules! read_ops {
             ($($tag:literal $op:ident $(($($arg:ident:$kind:ident),+))?),*) => {
-                match self.take(1)?[0] {
-                    $($tag => Some(Op::$op $(($(self.$kind()?),+))?),)*
+                match word as u8 {
+                    $($tag => Op::$op $(($(operand!($kind)),+))?,)*
                     #[cfg(feature="host")]
-                    40=>Some(Op::Host(self.usize()?)),
-                    _ => None,
+                    40 => Op::Host(operand!(at)),
+                    _ => return None,
                 }
             }
         }
-        instructions!(read_ops)
+        let op = instructions!(read_ops);
+        // Only an instruction that has an index may bring one.
+        (index == 0).then_some(op)
     }
     fn program(mut self) -> Option<Program> {
         let bodies = self.list(|r| {
@@ -142,8 +278,8 @@ impl Input {
                 joins: Default::default(),
             })
         })?;
-        let strings = self.list(|r| Some(r.text()?.into()))?;
-        let slots = self.list(|r| r.list(Self::usize))?;
+        let strings = self.list(Self::name)?;
+        let slots = self.layouts()?;
         let rules = self.list(|r| {
             let base = r.text()?;
             Some(Rule {
@@ -155,24 +291,18 @@ impl Input {
                     .ok()
                     .filter(|f| f & 6 != 6 && *f < 8)?,
                 pattern: if r.bool()? {
-                    Some(Box::new(refinement::Pat::new(r.text()?).ok()?))
+                    Some(std::sync::Arc::new(regex::parse(r.text()?)?))
                 } else {
                     None
                 },
                 numbers: r.list(Self::i64)?,
-                text: r.list(|r| Some(r.text()?.to_owned()))?,
-                variants: r.list(|r| Some(r.text()?.to_owned()))?,
-                fields: r
-                    .list(|r| Some((r.text()?.to_owned(), r.text()?.to_owned())))?
-                    .into_iter()
-                    .collect(),
-                optional: r
-                    .list(|r| Some(r.text()?.to_owned()))?
-                    .into_iter()
-                    .collect(),
-                name: r.text()?.to_owned(),
+                text: r.list(Self::name)?,
+                variants: r.list(Self::name)?,
+                fields: values::ordered(r.list(|r| Some((r.name()?, r.name()?)))?),
+                optional: r.list(Self::name)?.into_iter().collect(),
+                name: r.name()?,
                 hidden: r.bool()?,
-                checks: Some(r.list(|r| Some(r.text()?.to_owned()))?)
+                checks: Some(r.list(Self::name)?)
                     .filter(|terms| image_codec::checks(base, bodies.len(), terms))?,
             })
         })?;
@@ -180,9 +310,9 @@ impl Input {
         // A mapping flag needs a string base and normalised rule values.
         let mapped = rules.iter().all(|r: &Rule| {
             r.fold == 0 && r.pattern.is_none()
-                || r.base == "string" && r.text.iter().all(|t| refinement::fold(r.fold, t) == *t)
+                || r.base == "string" && r.text.iter().all(|t| refinement::fold(r.fold, t) == **t)
         });
-        (mapped && self.0.is_empty() && !bodies.is_empty()).then_some(Program {
+        (mapped && self.end() && !bodies.is_empty()).then_some(Program {
             bodies,
             strings,
             slots,
@@ -190,16 +320,19 @@ impl Input {
             places: places.into(),
             #[cfg(feature = "host")]
             ahead: Default::default(),
-            vetted: Default::default(),
+            vetted: (),
         })
     }
 }
 
-pub fn start(bytes: &'static [u8]) {
-    #[cfg(not(feature = "host"))]
-    let program = Input(bytes).program().unwrap_or_else(|| invalid());
+fn check_deadline() -> Result<(), &'static str> {
     #[cfg(feature = "host")]
-    let program = lent(bytes);
+    system::check_deadline()?;
+    Ok(())
+}
+
+pub fn start(bytes: &'static [u8]) {
+    let program = shared(bytes);
     let options = words::begin::<{ words::ANYTHING }>(&program.rules);
     #[cfg(not(feature = "host"))]
     launch(&options, &program.places, || {
@@ -213,14 +346,7 @@ pub fn start(bytes: &'static [u8]) {
             std::process::exit(3);
         }
         launch(&options, &program.places, || {
-            system::run(
-                || program.run(),
-                || {
-                    let local = lent(bytes);
-                    move || local.run()
-                },
-                |fault| &fault.code,
-            )
+            system::run(|| program.run(), || || program.run(), |fault| &fault.code)
         });
     }
 }
@@ -236,23 +362,38 @@ fn fault(code: String, pc: usize) -> vm::Fault {
     }
 }
 
-// A program whose blocks helper threads can read ahead for. Each decodes its
-// own copy, once.
-#[cfg(feature = "host")]
-fn lent(bytes: &'static [u8]) -> Program {
-    use std::{cell::OnceCell, sync::Arc};
-    thread_local! {
-        static OWN: OnceCell<Option<Program>> = const { OnceCell::new() };
-    }
-    let mut program = Input(bytes).program().unwrap_or_else(|| invalid());
-    program.ahead.0 = Some(Arc::new(move |body, pc, locals| {
-        OWN.with(|own| {
-            if let Some(program) = own.get_or_init(|| Input(bytes).program()) {
-                program.run_entry(body, pc, locals);
-            }
-        });
-    }));
-    program
+fn decoded(bytes: &'static [u8]) -> Program {
+    Input::new(bytes)
+        .and_then(Input::program)
+        .unwrap_or_else(|| invalid())
+}
+
+// The one copy that every worker runs, the helper threads that read ahead for
+// their blocks, and the functions of its types. It is complete and checked
+// before any of them starts.
+static PROGRAM: std::sync::OnceLock<Program> = std::sync::OnceLock::new();
+
+fn shared(bytes: &'static [u8]) -> &'static Program {
+    PROGRAM.get_or_init(|| {
+        #[allow(unused_mut)]
+        let mut program = decoded(bytes);
+        #[cfg(feature = "host")]
+        {
+            program.ahead.0 = Some(std::sync::Arc::new(|body, pc, locals| {
+                if let Some(program) = PROGRAM.get() {
+                    program.run_entry(body, pc, locals);
+                }
+            }));
+        }
+        program
+    })
+}
+
+/// The program that a type runs its functions in.
+type Held = &'static Program;
+type Vetted = ();
+fn held(_: &Program) -> Option<Held> {
+    PROGRAM.get()
 }
 
 pub fn copy(bytes: &[u8]) {
@@ -279,25 +420,31 @@ fn invalid() -> ! {
 // The compiler proves the full instruction and depth bound before selecting it.
 pub fn print_scalars(bytes: &'static [u8]) {
     use values::{Text, Val};
-    let mut input = Input(bytes);
+    fn next(input: &mut Input) -> Option<Val> {
+        Some(match input.word()? {
+            0 => Val::Int(input.i64()?),
+            1 => Val::Float(input.f64()?),
+            2 => Val::Bool(input.bool()?),
+            3 => Val::Null,
+            4 => Val::Str(Text::literal(input.text()?)),
+            5 => Val::Handle(Text::literal(input.text()?)),
+            _ => return None,
+        })
+    }
+    let mut input = Input::new(bytes).unwrap_or_else(|| invalid());
+    // All of them are read before the first is printed.
+    let mut values = Vec::new();
+    while !input.end() {
+        values.push(next(&mut input).unwrap_or_else(|| invalid()));
+    }
     let options = words::begin::<{ words::NOTHING }>(&[]);
     launch(&options, "", || {
         let mut output = runtime::Output::new();
-        let mut i = 0;
-        while !input.0.is_empty() {
-            let value = match input.take(1).unwrap()[0] {
-                0 => Val::Int(input.i64().unwrap()),
-                1 => Val::Float(input.f64().unwrap()),
-                2 => Val::Bool(input.bool().unwrap()),
-                3 => Val::Null,
-                4 => Val::Str(Text::literal(input.text().unwrap())),
-                5 => Val::Handle(Text::literal(input.text().unwrap())),
-                _ => invalid(),
-            };
+        let end = 2 * values.len();
+        for (i, value) in values.into_iter().enumerate() {
             output.echo(value).map_err(|code| fault(code, 2 * i + 1))?;
-            i += 1;
         }
-        output.send().map_err(|code| fault(code, 2 * i))?;
+        output.send().map_err(|code| fault(code, end))?;
         Ok(String::new())
     })
 }

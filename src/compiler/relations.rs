@@ -2,8 +2,9 @@
 //! generic record, such as `HasMany<T>`, and lists `relation` in its
 //! `FieldType`. A field `posts: HasMany<Post>` then describes the other model
 //! and the one field there that holds this model's ID. `ManyToMany<Tag>` links
-//! through a table that holds both IDs. The library decides what to query; the
-//! compiler never adds a query of its own.
+//! through a table that holds both IDs. `BelongsTo<Author>` is the other side:
+//! the one record that a field of this model holds the ID of. The library
+//! decides what to query; the compiler never adds a query of its own.
 use super::*;
 use crate::syntax::{FIELD_TYPE, Modifier};
 
@@ -13,6 +14,9 @@ pub(crate) const PLAIN: &str = ".@plain";
 
 /// The generic record whose rows are linked by a table of ID pairs.
 const MANY_TO_MANY: &str = "ManyToMany";
+
+/// The generic record whose one row this model's own field names.
+const BELONGS_TO: &str = "BelongsTo";
 
 fn refuse<T>(at: Span, text: &str) -> Result<T> {
     Err(err("KS_RELATION", at, text))
@@ -28,9 +32,12 @@ pub(super) struct Links {
 
 /// The name a library gives the hidden table: both columns, in order.
 fn table(one: &str, other: &str) -> String {
-    let mut names = [column(one), column(other)];
-    names.sort();
-    names.join("_")
+    let (one, other) = (column(one), column(other));
+    if one < other {
+        format!("{one}_{other}")
+    } else {
+        format!("{other}_{one}")
+    }
 }
 
 /// What a relation's parentheses say, each with its place.
@@ -224,6 +231,9 @@ impl Compiler<'_, '_> {
         let options = Options::read(options, many)?;
         let module = self.partner(owner, target, at)?;
         let types = &self.cx.type_ids[self.module];
+        if kind == BELONGS_TO {
+            return self.belongs_to(module, target, record, &options, at);
+        }
         let own = record.and_then(|record| types.get(format!("{record}.Id").as_str()));
         let (Some(record), Some(&own)) = (record, own) else {
             return refuse(
@@ -293,6 +303,69 @@ impl Compiler<'_, '_> {
         let model = self.plain_model(module, target, at)?;
         fields.push(("model".into(), expr(model)));
         Ok(Some(expr(E::Map(fields, vec![]))))
+    }
+
+    /// `{kind, by, toKey, model}` for `author: BelongsTo<Author>`, with this
+    /// model's own field that holds the other one's ID.
+    fn belongs_to(
+        &self,
+        module: usize,
+        target: usize,
+        record: Option<&str>,
+        options: &Options,
+        at: Span,
+    ) -> Result<Option<Expr>> {
+        let other = self.cx.declarations[target];
+        let id = self.cx.type_ids[module].get(format!("{}.Id", other.name).as_str());
+        let own = record.and_then(|record| self.cx.type_ids[self.module].get(record));
+        let (Some(&id), Some(&own)) = (id, own) else {
+            return refuse(at, "The other model needs a field of the library's Id type");
+        };
+        let by = match self.linking(self.module, own, id, options.by, None, false, at) {
+            Ok(by) => by,
+            Err(_) if options.by.is_none() => {
+                let text = format!(
+                    "This model needs one field of the type {0}.Id. With several, name one, as in by: .author_id",
+                    other.name
+                );
+                return refuse(at, &text);
+            }
+            Err(e) => return Err(e),
+        };
+        let expr = |kind| Expr {
+            kind,
+            start: at.0,
+            end: at.1,
+        };
+        let mut fields = vec![
+            ("kind".into(), expr(E::Str(BELONGS_TO.into()))),
+            ("by".into(), expr(E::Str(by.into()))),
+        ];
+        if let Some(key) = exposure::key_field(&self.cx.modules[module], other) {
+            fields.push(("toKey".into(), expr(E::Str(key.into()))));
+        }
+        fields.push(("model".into(), expr(self.plain_model(module, target, at)?)));
+        Ok(Some(expr(E::Map(fields, vec![]))))
+    }
+
+    /// `{table, key}` of the model whose ID a field of this type holds, for a
+    /// library that asks for `references`.
+    #[inline(never)]
+    pub(super) fn references(&self, owner: usize, kind: &str) -> Option<E> {
+        let id = rule_id(kind.trim_end_matches('?'))?;
+        let name = self.cx.model_id(id)?.strip_suffix(".Id")?;
+        let module = self.cx.owner_of(id);
+        let place = &self.cx.modules[module];
+        let record = *self.cx.type_ids[module].get(name)?;
+        let key = exposure::key_field(place, self.cx.declarations[record])?;
+        let table = self.table_of(owner, module, name)?;
+        let text = |value: &str| Expr {
+            kind: E::Str(value.into()),
+            start: self.at.0,
+            end: self.at.1,
+        };
+        let fields = vec![("table".into(), text(&table)), ("key".into(), text(key))];
+        Some(E::Map(fields, vec![]))
     }
 
     /// The module of a model the same library declares.

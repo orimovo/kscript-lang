@@ -255,7 +255,7 @@ A rule is checked when a value enters the struct type; it is not access control.
 
 ## Cross-field rules
 
-A rule that needs two fields is a `rule` line on the `struct`.
+A rule that needs two fields is a `rule` line on the `struct`, or in the block of a model: `orm Stay { id: orm.Id, starts: int, ends: int; rule starts < ends }`. Another block refuses it (`KS_SYNTAX`). In a block it does not start with a bracket.
 
 ```kscript
 struct Unit {
@@ -371,7 +371,7 @@ The [HTTP chapter](http.md#ask-the-database-about-a-form) has a whole example. T
 | Two records of the model, a record from the query or from a segment that only the budget reads, or `->asks` where nothing asks | `KS_ROUTE_PARAM` |
 | An `ask` line in a struct inside the body, or in one struct of a union body | `KS_TYPE`: nobody would run it |
 
-⚠️ Keep the `unique` index and `->orRefuse()`. Two requests can both find a value free, and the index decides.
+⚠️ Keep the `unique` index. Two requests can both find a value free. The index decides, and `create` answers 422 at the same field.
 
 `describe` lists `asks: [{field, ask, in, column}]`, with `column` null for the key. Completion offers the fields, the words, the models and their fields. The hooks are in the [block table](#typed-blocks-from-libraries). Tests: `tests/asks.rs`.
 
@@ -804,7 +804,7 @@ Use lower camelCase for bindings, constants, labels, enum values, methods and fu
 | `let`, `var`, `const`, `for` and `catch` bindings, functions, methods, parameters and enum members | Lower camelCase. `_` alone is allowed | `KS_NAMING` warning |
 | Import aliases, map keys, record and interface fields, named arguments, library block hooks, and enum members written entirely in capitals and digits, such as `GET` or `HTTP2` | External spellings keep their form | None |
 
-`kscript check` returns warnings in `diagnostics` with `"severity":"warning"` and exits with 0. A warning never stops `run` or `build`. Only the checked file is linted, never its imports. The editor shows warnings with [kscript/lsp](https://github.com/orimovo/kscript-libraries) 0.3.0 or later.
+`kscript check` returns warnings in `diagnostics` with `"severity":"warning"` and exits with 0. A warning never stops `run` or `build`. Only the checked file is linted, never its imports. The editor shows warnings with [kscript/lsp](https://github.com/orimovo/kscript-libraries).
 
 A known [currency code](../src/syntax.rs) followed by a digit is a money literal, such as `GBP5`. A binding, function, constant, type or import alias with that spelling fails with `KS_DUPLICATE`. Other words of three capitals and a digit, such as `MAX1`, `UTF8`, `ISO8601` and `SHA1`, are ordinary names.
 
@@ -920,7 +920,7 @@ schedule(task)
 schedule(task, after: 30m)
 ```
 
-The desired shorthand `folder->copy(to: /dir, recursive)` needs a grammar test against division, regex literals, spaces and Windows paths. Keep quoted paths portable. Today's file API includes `->copy_to(path)`. The folder example proposes a new API, beyond a case rename.
+The desired shorthand `folder->copy(to: /dir, recursive)` is refused: `/dir` in a value is the start of a [pattern](#a-slash), and a path can hold spaces and backslashes. Keep quoted paths portable. Today's file API includes `->copy_to(path)`. The folder example proposes a new API, beyond a case rename.
 
 **Boolean flags and local variables.** If an in-scope variable has the same name as the boolean parameter at its positional slot, the call reads the variable. For example, `authorize(permitted)` passes false when the local value is false. After a named argument, in a choice group or at a different position, spell out a colliding name as `recursive: recursive` or `recursive: true`. Ambiguous shorthand produces `KS_ARGUMENT`. Unshadowed flags retain their usual shorthand.
 
@@ -1218,11 +1218,23 @@ A range counts up. A reversed range such as `3..0` is empty, in a loop and as a 
 | `--workers` | Every worker prints. A write holds whole lines |
 | `kscript serve` | Standard output, as above. Not with `--json` |
 | JSON result (`kscript run`, `--json`) | One document, so `output` comes at the end. Past 1 MiB it is the last whole lines that fit, and `omittedBytes` counts what came before. Without `omittedBytes`, `output` is all of it. A failed run has only `diagnostics`, as before |
-| Tests, `kscript bench` and the debugger | They keep all output, at most 1 MiB (`KS_RESOURCE_LIMIT`) |
+| Tests and `kscript bench` | They keep all output, at most 1 MiB (`KS_RESOURCE_LIMIT`) |
+| The debugger | It shows what is printed at once, without a limit |
 
 ### Strings
 
 Double-quoted strings interpolate `{expression}`. Their escapes are `\"`, `\\`, `\/`, `\b`, `\f`, `\n`, `\r`, `\t`, `\uXXXX` (with surrogate pairs), `\u{X}` with one to six hexadecimal digits, and `\{` and `\}` for literal braces. Any other escape reports `KS_SYNTAX`. An interpolation that never closes, such as `"a {{ b"`, reports `KS_SYNTAX` at its opening brace. Single-quoted strings never interpolate and only escape `\'` and `\\`.
+
+### A slash
+
+| Where | A `/` is |
+| --- | --- |
+| After a name, a number, text, `)`, `]` or `}`, also on the next line | Division: `total / n / 2` |
+| Where a value starts: after an operator, `(`, `[`, `,`, `:`, `=>`, `return`, `echo`, `not`, `if`, `while`, and `in`, `and` or `or` between two values | A [pattern](native-types.md#regular-expressions): `let word = /^[a-z]+$/i` |
+| In a call that is no method, when it runs up to `,`, `)` or the end of the line | A [route](#typed-route-literals): `get(/users/:id<int>, show)`. `/cat/` and `/cat/i` are patterns where no route is expected |
+| Anywhere else | `//` and `/*` start a comment |
+
+A pattern ends at the first `/` on its line that is not `\/` and not inside `[ ]`. Text in it is never filled in. In a plain call, write a comma in a pattern as `/\,\s*/` or `/a\, b/`, because the route could end there. Write a long pattern as text and `->toRegex("x")`.
 
 ## Exceptions
 
@@ -1369,7 +1381,7 @@ Every other runtime diagnostic is fatal. No `catch` or `finally` runs, and the p
 | --- | --- |
 | Arithmetic | `KS_DIV_ZERO`, `KS_OVERFLOW`, `KS_OPERATOR`, `KS_COMPARE`, `KS_NUMBER`, `KS_DECIMAL` |
 | Access | `KS_INDEX`, `KS_FIELD`, `KS_KEY`, `KS_METHOD`, `KS_MISSING`, `KS_ARGUMENT`, `KS_CALL` for a function value from another execution, `KS_GROUP_CONFLICT`, `KS_EXPECT_BOOL`, `KS_BLOCK_METHOD` |
-| Values | `KS_TYPE` outside a method call or a catchable typed boundary, `KS_MONEY`, `KS_MONEY_PRECISION`, `KS_CURRENCY`, `KS_DURATION`, `KS_DURATION_PRECISION`, `KS_HANDLE`, `KS_EMAIL`, `KS_UUID`, `KS_UUID_VERSION`, `KS_UUID_VARIANT`, `KS_IP`, `KS_IP_VERSION`, `KS_CIDR`, `KS_MAC`, `KS_PORT`, `KS_HEX`, `KS_SLUG`, `KS_SEMVER`, `KS_SEMVER_RANGE`, `KS_ENUM`, `KS_REFINEMENT`, `KS_HIDDEN`, `KS_PRIVATE` (a private field, catchable at a typed boundary) |
+| Values | `KS_TYPE` outside a method call or a catchable typed boundary, `KS_MONEY`, `KS_MONEY_PRECISION`, `KS_CURRENCY`, `KS_DURATION`, `KS_DURATION_PRECISION`, `KS_HANDLE`, `KS_EMAIL`, `KS_UUID`, `KS_UUID_VERSION`, `KS_UUID_VARIANT`, `KS_IP`, `KS_IP_VERSION`, `KS_CIDR`, `KS_MAC`, `KS_PORT`, `KS_HEX`, `KS_SLUG`, `KS_SEMVER`, `KS_SEMVER_RANGE`, `KS_REGEX`, `KS_ENUM`, `KS_REFINEMENT`, `KS_HIDDEN`, `KS_PRIVATE` (a private field, catchable at a typed boundary) |
 | Failures | `KS_THROW` for an uncaught failure or a thrown value that is neither text nor has text `type` and `message`, `KS_ASSERT` |
 | Limits | `KS_VALUE_LIMIT`, `KS_RESOURCE_LIMIT`, `KS_MEMORY`, `KS_STEP_LIMIT`, `KS_TIMEOUT`, `KS_PROCESS_TIMEOUT`, `KS_CANCELLED` |
 | Host services | `KS_USAGE` for options that do not go together, `KS_GRANT`, `KS_IO`, `KS_UTF8`, `KS_EXISTS`, `KS_FILE_MISSING`, `KS_EDIT`, `KS_NOT_EMPTY`, `KS_ASK`, `KS_STREAM`, `KS_SERVE`, `KS_SERVICE`, `KS_READ_ONLY`, `KS_CLEANUP`, `KS_COPY`, `KS_SOURCE`, `KS_DESTINATION` |
@@ -1738,7 +1750,7 @@ An exported record with methods or defaults also exports its constructor. A plai
 
 ### `struct`, the second spelling
 
-`struct` declares exactly what `interface` declares today, with the same fields, defaults, methods, `with` list and rules, and both can sit in one module graph. A value of one is accepted where the other is named, so packages migrate leaf first without a flag day. `interface` stays valid; the plan retires it only after the catalogue moves. `kscript migrate FILE --dry-run` prints the edits (keyword spans, each file's SHA-256) and lists declarations that need manual review: a record with no members of its own, only a `with` list. Dependencies appear under `prerequisites` and are never edited. Running it again on migrated source finds no edit. Nothing is written yet, and applying the edits is not built. Check: the `migrate` tests in `tests/records.rs`.
+`struct` declares exactly what `interface` declares today, with the same fields, defaults, methods, `with` list and rules, and both can sit in one module graph. A value of one is accepted where the other is named. `interface` stays valid for a record because the libraries still use it; the plan retires it only after the catalogue moves.
 
 ### Behaviour contracts
 
@@ -1762,7 +1774,7 @@ echo show(Fake())
 
 | Rule | Detail |
 | --- | --- |
-| Declaring | Only `fn name(a: T): R` lines, no bodies, fields, defaults, `with` or `requires`. A contract has no constructor. `struct` with a bodyless method is `KS_SYNTAX`. `kscript migrate` leaves it as `interface` |
+| Declaring | Only `fn name(a: T): R` lines, no bodies, fields, defaults, `with` or `requires`. A contract has no constructor. `struct` with a bodyless method is `KS_SYNTAX`. |
 | Meeting | Where a struct value reaches a slot typed as the contract (argument, `let`, field, result, assignment): every contract method must be visible on the struct, composed ones included, with the same parameter names in order, the same parameter types, all required, and an assignable result (`R`, or `R?` in the contract). Anything else is `KS_CONTRACT` at the use, with `related` pointing at the contract line and `requirement` naming the method. ⚠️ A contract method with no result type is met only by a method that returns no value (`=> put(n)` counts when `put` is a function of the same module that returns none), so `item->log(1)` can stand alone on a line |
 | Held value | A dispatch table of function values that call the struct's own methods, the same checked calls as a direct call. The table has only the contract's methods: `->other()` is `KS_METHOD`, there is no field access and no `toJson`. The struct is not exposed or serialized |
 | Not accepted | A map, `any`, `null` for a non-null slot, or a nullable struct (`KS_TYPE`, `KS_FIELD` or `KS_NULLABLE`). A list of a contract is `KS_CONTRACT` for now |
@@ -1847,14 +1859,14 @@ bootstrap {
 
 | Rule | Behaviour |
 | --- | --- |
-| Entry | `kscript.json` `"main"`, else `main.kscript`. `app.kscript`, `index.kscript` and `web.kscript` give `KS_ENTRY` with a rename hint. `"app": {"main": …}` and an `app { … }` block give `KS_RENAMED` |
+| Entry | `kscript.json` `"main"`, else `main.kscript`. `app.kscript`, `index.kscript` and `web.kscript` give `KS_ENTRY` with a rename hint. `"app": {"main": …}`, as C# projects write it, gives `KS_RENAMED` |
 | Block | One top-level `bootstrap { }` without arguments. `bootstrap` is not a keyword: an import with that name keeps its meaning |
 | Listing | Literal project-relative `.kscript` paths, resolved like `./` imports. `..`, absolute paths, links, missing files, test modules and repeats are errors (`KS_IMPORT_PATH`, `KS_TEST_ONLY`, `KS_DUPLICATE_IMPORT`, `KS_BOOTSTRAP`). No globbing |
 | Route files | Imports, functions, types and exactly one `routes { }` block. Importing one elsewhere is `KS_MODULE_BODY` |
 | Joining | The loader moves every file's routes into one program `routes` block in listed order, each as `group(prefix, guards…)`. Names are program-wide (`KS_DUPLICATE` on repeats) |
 | Guard scope | `use:` and `prefix:` cover only the routes in their own file. Protect another file's routes in that file |
 | Grants | The application's own files share its rights, whether listed or imported; packages do not ([which files](security.md#which-files-are-the-application)). A `policies` file or import may not import a listed routes file (`KS_BOOTSTRAP`) |
-| Folders | A library's `kscript.json` lists `"folders": ["jobs"]`. `bootstrap { jobs("jobs/send.kscript") }` or the default `jobs/` folder loads `.kscript` files in name order, at most 256, one top-level block each. `"paths": {"jobs": "…"}` moves a folder. `routes`, `policies`, `bootstrap`, `tests`, `src` and `libraries` are reserved (`KS_MANIFEST`). Unknown or linked folders are `KS_FOLDER` |
+| Folders | A library's `kscript.json` lists `"folders": ["jobs"]`. `bootstrap { jobs("jobs/send.kscript") }` or the default `jobs/` folder loads `.kscript` files in name order, at most 256, one top-level block each. `"paths": {"jobs": "…"}` moves a folder. A library may name one inside another, `"database/migrations"`: its last part is the name in `paths`. `routes`, `policies`, `bootstrap`, `tests`, `src` and `libraries` are reserved (`KS_MANIFEST`). Unknown or linked folders are `KS_FOLDER` |
 | Lock | Files are hidden imports of the entry (`#app0`, `#listed:<name>:<i>`, `#folder:<name>:<i>`) |
 | Builds | `host` builds only. The production CLI has no `serve` or `deploy` and runs standalone programs |
 
@@ -1867,6 +1879,8 @@ A library names the model's fields with receiver-bound forms. They are a closed 
 | Form | Meaning |
 | --- | --- |
 | `values: Self` | One whole record, or every field of the model by name |
+| `values: Self.New` | One whole record without [what the library fills in](#a-record-before-it-is-saved), such as an ID the database numbers |
+| `test: Self.Filter` | [A condition over the fields](#conditions), `.pages > 300 and .title->startsWith("The")` |
 | `values: Self.Partial` | Some of the model's fields, at least one, by name or as one record. `null` means `IS NULL`. Lists are not supported yet |
 | `column: Self.Field` | One field word, `.title` or a bare `title`. A local binding wins over a bare word |
 | `relations: list<Self.Path>` | [Relations of relations](#paths-of-relations), `[.books, .books.notes]`. `Self.Path` takes one |
@@ -1881,6 +1895,7 @@ Note->add({id: 7, title: "Milk"})        // the same, as one record
 Note->add(note)                          // a Note, or any value checked as one
 Note->update(7, {title: "Bread"})        // some fields
 let recent = Book->where(owner: user)->sortBy(.title)->take(10)->rows()
+let novels = Book->where(.pages > 300 and .genre == novel)->rows()
 ```
 
 | One record | Rule |
@@ -1905,7 +1920,7 @@ let recent = Book->where(owner: user)->sortBy(.title)->take(10)->rows()
 | Checked | Rule |
 | --- | --- |
 | When | Every rule runs before the library's code: field rules, then [`rule` lines](#cross-field-rules) and [`rule match`](#required-fields-by-case) |
-| Some fields | A rule between fields runs only when the call names every field it reads. ⚠️ `update(4, ends: 2)` is not checked against the stored `starts`. Load the record, change it and save the whole |
+| Some fields | A rule between fields runs only when the call names every field it reads. The compiler cannot see the stored `starts` of `update(4, ends: 2)`, so a library that stores records asks for the [`rules`](#library-defined-contracts) and checks them there. `kscript/orm` does |
 | A query | `where(starts: 5, ends: 2)` breaks `starts < ends`, so it stops too: no row can match |
 | A failure | Stops the program, unless [a `catch` follows](#catchable-typed-boundary) |
 
@@ -1921,7 +1936,34 @@ let recent = Book->where(owner: user)->sortBy(.title)->take(10)->rows()
 | In the library | A `Paged<map>` |
 | Refused | `KS_TYPE` for a parameter `Paged<Self>`, for `Self?`, `Self.Partial`, `Self.Field` or `list<Self>` as the argument, and for `list<Paged<Self>>` |
 
-An unknown named field is `KS_LABEL`, beside a record too, an unknown `.word` is `KS_ENUM`, a wrong value is `KS_TYPE`. Values are always bound parameters and columns are `Field` enum members, never text. Completion offers the fields inside `add({` and `sortBy(.`. Tests: [`queries.rs`](../tests/queries.rs), [`model_records.rs`](../tests/model_records.rs) and [`model_paths.rs`](../tests/model_paths.rs).
+An unknown named field is `KS_LABEL`, beside a record too, an unknown `.word` is `KS_ENUM`, a wrong value is `KS_TYPE`. Values are always bound parameters and columns are `Field` enum members, never text. Completion offers the fields inside `add({` and `sortBy(.`. Tests: [`queries.rs`](../tests/queries.rs), [`model_records.rs`](../tests/model_records.rs), [`model_paths.rs`](../tests/model_paths.rs) and [`model_filters.rs`](../tests/model_filters.rs).
+
+#### Conditions
+
+`where(.pages > 300 and .genre == novel)` above is a condition. Others are `.sold or not (.title->contains("sea", ignoreCase))` and `.author_id in [ada.id, eve.id]`.
+
+| Piece | Rule |
+| --- | --- |
+| Tests | `== != < <= > >=`, `in`, `not in` with the field on the left, `->startsWith(x)`, `->endsWith(x)`, `->contains(x)`. A `bool` field is a test by itself. Join them with `and`, `or`, `not` and brackets |
+| Value | Any expression of the field's type. For an order it may lie outside the field's own rules, as in `.id > 0`. `== null` and `!= null` work on every field |
+| `ignoreCase` | After the text, or `ignoreCase: flag` |
+| The library gets | Plain data, never the text: `{all: [..]}`, `{any: [..]}`, `{not: node}` and `{field, op, value}`. `op` is `eq ne lt le gt ge in startsWith endsWith contains`. `fold: bool` is there when the call names `ignoreCase` |
+| With named fields | `where(self, values?: Self.Partial, test?: Self.Filter)` takes one of the two. Both are `KS_ARGUMENT`, neither is `KS_MISSING` |
+| Refused | An unknown field is `KS_ENUM`, a wrong value or an operator the type does not have `KS_TYPE`, a relation `KS_RELATION`, another file's `private` field `KS_PRIVATE`, a second field on the right `KS_ARGUMENT` |
+| `hidden` field | Only `==` and `!=`, with a plain value |
+| Limits | 8 levels and 64 tests (`KS_LIMIT`) |
+| Data from outside | Cannot be a condition. Write the test and put the data in as its value |
+
+#### A record before it is saved
+
+A library names the types it fills in with `export enum Filled { Id }`. `Self.New` is then the record without the fields of those types.
+
+| Piece | Rule |
+| --- | --- |
+| By name, or as `{...}` | Naming such a field is `KS_ARGUMENT`. The other fields follow the rules of `Self`: every one, defaults filled |
+| A typed value or data | The field is taken out before the library sees the record, so a sender cannot choose an ID |
+| Rules between fields | One that reads such a field does not run yet |
+| In the library | `KS_TYPE` without the enum, or when it names a type the library does not export. `Self.New` and `Self.Filter` are parameters only |
 
 #### Paths of relations
 
@@ -1940,10 +1982,11 @@ An unknown named field is `KS_LABEL`, beside a record too, an unknown `.word` is
 | Piece | Behaviour |
 | --- | --- |
 | `trim`, `lower`, `upper` | Rules on `type … with [string]` |
-| `pattern: '…'` | Bounded matcher, no backtracking |
+| `pattern: /…/` | A [regular expression](native-types.md#regular-expressions) that the whole text must match |
 | `min: 3, "Too short"`, `check: name`, `tidy: name` | [Say what is wrong](native-types.md#say-what-is-wrong) |
 | Field flags | `username: Username(unique)`. Each flag is an optional `bool` member of the library's `FieldType`. Unknown flag `KS_ARGUMENT`, repeat `KS_DUPLICATE` |
-| Rule data | `FieldType.rule` carries `[min, max, oneOf, fold, pattern, ...]` for `CHECK` |
+| What the field is | `FieldType` may also declare `references?` (`{table, key}` of the model whose ID the field holds) and `filled?: bool` (its type is one [the library fills in](#a-record-before-it-is-saved)) |
+| Rule data | `FieldType.rule` carries `[min, max, oneOf, fold, pattern, ...]` for `CHECK`. A pattern with flags is written `/…/i`. A slash in a pattern is `\/`, so a first `/` always means that form |
 | Errors | A duplicate on a non-key `unique` field is 422 `{path, code: "unique"}`. A duplicate key is 409. The storage service never reports SQL text |
 
 ## Other proposals to prototype
@@ -1980,7 +2023,7 @@ The parser translates `tag { title: "Ready" }` to `tag.block(title: "Ready")`. T
 - Put the opening brace on the same line as the alias. Supply at least one `label: expression` field. Separate fields with commas. A trailing comma is allowed. Use explicit values for flags, including `visible: false`.
 - The first field distinguishes a call from a statement body. `if ready {}`, `while ready {}` and `for item in items {}` keep their meaning. For a function requiring no arguments, use `tag.block()`.
 - Fields evaluate once in source order. The [ordinary call rules](#calls-are-a-language-feature) check names, types, defaults and alternatives. A field can take a nested block or a typed interface. Checking or formatting the caller never runs the library. Locks, visibility and host grants apply exactly as for the qualified call.
-- Older compilers reject this brace syntax. For an existing export, keep the explicit call or replace its named argument list with the block. Existing calls continue to work.
+- The explicit call with named arguments stays valid.
 
 The [block tests](../tests/typed_blocks.rs) cover both execution paths, invalid fields, editor suggestions and denied host access.
 
@@ -2035,6 +2078,7 @@ For a block returning an exported interface `S`, the library controls the availa
 | `field(self: S, name: string, typeName: Kind): S` | Accept a field such as `username: handle`. Use an enum for either argument to restrict the names or type spellings. Use `string` for an open set. |
 | `field(self: S, name: string, type: FieldType): S` | Accept typed fields such as `title: Title`, `owner: string?` or `days: int = 0`, and declare a record type. See [block-declared types](#block-declared-types). |
 | `member(self: S, name: string): S` | **Experiment (F16 B), `host` builds.** Accept any `fn` child as a member, an open method set. The compiler lifts each method to the exported module function `Block.name` and calls `member` with the name only, so the library never receives a function. A block whose library has this hook binds no name of its own, and an imported module may hold it. With a typed `field` hook too, the block is a component: each method sees the fields as locals, returns only the fields it changes and is merged into the state. A page can call only those written [`action`](#component-actions) |
+| `rules(self: S, terms: list<string>): S` | Called once after the fields of a record that has [`rule` lines](#cross-field-rules), its composed structs' too. The terms are postfix: `.field`, `#3`, `%1.5`, `'text`, `+` for true, `-` for false and `0` for null, then the tests `==`, `!=`, `<`, `<=`, `>`, `>=`, and `&`, `\|`, `!`. `;` ends a rule. In a [`rule match`](#required-fields-by-case) `?` ends the test of a line, `*field` is a field it requires and `,` ends the line. ⚠️ Text can hold any of these signs, so look at the first character |
 | `requiredPrimaryKey(self: S): string` | Require one `fn primaryKey()` that returns a string. |
 | `optionalOnLazyLoad(self: S)` | Accept a void `fn onLazyLoad()`. The library function supplies the fallback when omitted. |
 | `group(self: S, prefix: string): S` and `leaveGroup(self: S): S` | Enter a nested group, process its children and restore the enclosing state when execution continues past the group. |
@@ -2160,7 +2204,7 @@ The line in the plan is `post("/books", store)->refused(bookPage)`, with `fn boo
 | --- | --- |
 | The declared types | `refusal(self, err: map?): Form?` turns the failure into the form to show. `null` gives the answer of a route without a page, so a client that wants JSON gets it |
 | A body that cannot be read | The same with `err` null. The library keeps the status, such as 413 |
-| The handler: a thrown `Validation` with a list in `errors` | The same. `web.refuse` and `saved->orRefuse()` throw one. Without `errors` it goes to `fail` |
+| The handler: a thrown `Validation` with a list in `errors` | The same. `web.refuse` and a refused `Book->create(…)` throw one. Without `errors` it goes to `fail` |
 | A guard, a path value, any other failure | No page. It answers as before |
 
 | Rule | Detail |
@@ -2199,7 +2243,7 @@ echo column(title) == Book.Field.title
 
 - A top-level block with a capitalised name declares `interface Book` and `enum Book.Field` in its module. `Book` also remains the block value, so `Book->find(7)` still works. A function or route handler can read `Book` too: the lowering adds a private zero-argument factory that rebuilds the same value wherever the name is not a local binding. `export model Book` exports both types, spelled `models.Book` and `models.Book.Field` by an importer.
 - Each field type is an ordinary type annotation. An unknown type reports `KS_TYPE` at the field. A duplicate field reports `KS_DUPLICATE`. A name already used by a type reports `KS_DUPLICATE`.
-- A default must be a scalar literal or a qualified enum member of the field type, or `null` for a nullable field. Other expressions report `KS_CONST`. A library with the older `typeName` contract rejects a default with `KS_SIGNATURE`.
+- A default must be a scalar literal or a qualified enum member of the field type, or `null` for a nullable field. Other expressions report `KS_CONST`. A library whose `field` takes `typeName` rejects a default with `KS_SIGNATURE`.
 - The library receives one descriptor per field: `name` is the base type (`int`, `string`, `map` and so on), `nullable`, `refinement` is the declared type as written (such as `Title`) or `null` for a core type, and `default` is the literal or `null`. A `FieldType` that declares `hasDefault?: bool` also learns whether there is one, so `= null` differs from no default. The library never sees source text.
 - A block takes at most 256 fields (`KS_SYNTAX`). A block interface with its own `Field` member is shadowed by the declared enum in `Book.Field.x`, so avoid that member name. Lowercase names and blocks inside functions declare no type. Records require every field. A default is data for the library, such as a column default, not a default for the record type. An importer writes `models.Book.Field.title`, or the bare member where a `Book.Field` is expected.
 - Hover, go-to-definition and type completion include the declared types. `kscript describe` lists them. See the [block tests](../tests/typed_blocks.rs) and [contract tests](../tests/contracts.rs).
@@ -2257,6 +2301,7 @@ let user: User = User->with([.posts])->find(1).row ?? {}
 | ID type | A field typed as the library's exported `Id` declares `User.Id`, with the library's rules. The first such field counts. An importer writes `models.User.Id` |
 | Mixing IDs | A `Post.Id` where a `User.Id` is expected is `KS_TYPE`, also for a `list<Post.Id>` and a written list. A plain `int` is checked against the rules, so `find(7)` and route text still work |
 | ⚠️ Not caught | IDs are plain scalars when run. A value whose static type is lost carries no model: `a ?? b`, a ternary, `if` as a value, `list->push(id)`, `list[0]`, `any`, a map kept in an untyped binding, a record literal inside a list literal, a literal given to a union of structs, and a whole record passed as another record with the same fields. A library parameter declared `map` is untyped too: `create(values)` and `update(id, changes)` of `kscript/orm` take another model's ID |
+| The other side | `author: orm.BelongsTo<Author>` is the one record that a field of this model points to. The library receives `by` (this model's field), `toKey` and `model`. It needs one field typed `Author.Id`, or `(by: .author_id)` |
 | Relation | A field of a one-parameter generic record the library exports, such as `HasMany<Post>`, when its `FieldType` declares `relation?`. The library receives `{kind, by, model}` |
 | Linking field | `by` is the one field of the other model typed as this model's ID. With several, the relation names one: `(by: .author)`. None, an unnamed choice, a field of another type, or a model without its own ID is `KS_RELATION`. In a model related to itself, its own ID does not count: `parent: Cat.Id?, kittens: orm.HasMany<Cat>` |
 | Default table | When the library's `block` takes `table: string? = null`, a model without `table:` is named in snake case and plural: `BlogPost` is `blog_posts`, `HTTPLog` is `http_logs`. `kscript/orm` needs a release that does this. See the endings below |
@@ -2338,7 +2383,7 @@ An action has the same body as a component `fn`: it sees each field as a local a
 |---|---|
 | `IssueCard.Action` | A closed enum of the declared actions. A `fn` is never in it. Not generated without an action |
 | `IssueCard.apply(this, action, input: map): IssueCard` | Runs the named action and returns the next state. It stores nothing |
-| `IssueCard.view(this)` | The markup, when the file imports a view library as `view`. With a sealed `Html` it is a [typed view](#typed-views): `view.Html`, expressions and `<k:if>` included, no `<k:layout>`. With only `declare` it is that library's result, holding just the fields the markup names |
+| `IssueCard.view(this)` | The markup, when the file imports a view library as `view`. It is a [typed view](#typed-views): `view.Html`, expressions and `<k:if>` included, no `<k:layout>` |
 | `IssueCard.dispatch(this, action, input)` | `view` of what `apply` returns |
 
 #### Forms and inputs
@@ -2495,22 +2540,21 @@ Evidence: [`tests/component_actions.rs`](../tests/component_actions.rs), [`tests
 
 ### View declarations
 
-**Experiment.** `view BookPage(book: Book) { ```html … ``` }` declares a function. It needs a view library imported as `view`: one that exports `declare(source: string, refs: list, values: map)` and no `block`, or one with a sealed `Html` ([typed views](#typed-views)). The compiler names no type. The function's result is `declare`'s result type, qualified by the alias. `export view` exports it.
+**Experiment.** `view BookPage(book: Book) { ```html … ``` }` declares a function. It needs a view library imported as `view`: one that exports `sealed type Html with [string]`. The function returns `view.Html` ([typed views](#typed-views)). `export view` exports it.
 
 | Aspect | Detail |
 |---|---|
-| Lowering | `fn BookPage(book: Book): view.View { return view.declare(source, refs, {book: book}) }` |
-| Checks | [`views::check`](../src/views.rs) with the parameters as slots and no handlers. A slot nobody declared is `KS_NAME`, a slot in a style, event, `srcdoc` or other URL sink or any handler is `KS_VIEW` |
-| Field paths | `{book.title}` also lowers to a field access with the reference's span, so an unknown field is `KS_FIELD` at the markup |
-| URL slots | A slot is allowed only in `a href`, `img src` and `form action`, and only when the value opens with the slot (`kind` `url`) or with a literal `/` (not `//` or `/\`), `#` or `?` (then every slot is `kind` `path`). The library allows only `http`, `https`, `mailto` and `tel` (`href`) or `http` and `https` (`src`, `action`) schemes or a relative URL for `url`, and percent-encodes `path` |
-| Markup shapes | A slot straight after `<` or `</` is `KS_VIEW`, as is `<![CDATA[`. Foreign content (`svg`, `math`) is tracked by depth, so a nested end tag never reopens HTML. A `url` slot followed by a literal `:` before `/`, `?` or `#` is `KS_VIEW` (no scheme built across slots). `data-*` names that libraries read as code (`data-hx-*`, `data-bind`, `data-ng-*`, …) are not slot attributes. The library also refuses an empty `path` value and an empty or `/` `url` value before a literal `/` or `\` |
+| Lowering | `fn BookPage(book: Book): view.Html { … }`: the literal markup joined with each slot, escaped for its place |
+| Checks | [`views::check`](../src/views.rs) with the parameters as slots and no handlers. A slot nobody declared is `KS_NAME`, a slot in an event, `srcdoc` or other URL sink or any handler is `KS_VIEW` |
+| Field paths | `{book.title}` is an expression with its place in the markup, so an unknown field is `KS_FIELD` there |
+| URL slots | A slot is allowed only in `a href`, `img src` and `form action`, and only when the value opens with the slot or with a literal `/` (not `//` or `/\`), `#` or `?`. For a slot that opens it the library allows only `http`, `https`, `mailto` and `tel` (`href`) or `http` and `https` (`src`, `action`) schemes or a relative URL. It percent-encodes every other one |
+| Markup shapes | A slot straight after `<` or `</` is `KS_VIEW`, as is `<![CDATA[`. Foreign content (`svg`, `math`) is tracked by depth, so a nested end tag never reopens HTML. A slot that opens a URL followed by a literal `:` before `/`, `?` or `#` is `KS_VIEW` (no scheme built across slots). `data-*` names that libraries read as code (`data-hx-*`, `data-bind`, `data-ng-*`, …) are not slot attributes. The library also refuses an empty value inside a path, and an empty or `/` value that opens a URL before a literal `/` or `\` |
 | Raw text | `script`, `style`, `xmp`, `iframe`, `noembed`, `noframes` and `noscript` bodies stay verbatim. A declared name or method in `{…}` there is `KS_VIEW`, so a slot never looks filled when it is not. Other braces are code |
-| Refused markup | A slot written where it could extend `</textarea` or `</title`, a quote in an end tag, `<plaintext>`, a `<template>` in `<select>`, a `<noscript>` body with an unfinished tag, comment or raw text element, a `<` inside a raw text or `title`/`textarea` element in `<svg>`, `<math>` or `<select>`, a slot inside `<svg>` or `<math>` (the parser's rules differ there), `foreignObject`, `mi`, `mo`, `mn`, `ms`, `mtext`, `annotation-xml` or markup in `desc` there, an unclosed tag, comment or raw text element, a `<!--` inside `<script>`, and a reference path over 16 segments are `KS_VIEW` |
+| Refused markup | A slot written where it could extend `</textarea` or `</title`, a quote in an end tag, `<plaintext>`, a `<template>` in `<select>`, a `<noscript>` body with an unfinished tag, comment or raw text element, a `<` inside a raw text or `title`/`textarea` element in `<svg>`, `<math>` or `<select>`, a slot inside `<svg>` or `<math>` (the parser's rules differ there), `foreignObject`, `mi`, `mo`, `mn`, `ms`, `mtext`, `annotation-xml` or markup in `desc` there, an unclosed tag, comment or raw text element and a `<!--` inside `<script>` are `KS_VIEW` |
 | Errors | Name not capitalised, a parameter that is not `name: Type`, a second fence or any other child is `KS_VIEW`. A duplicate parameter is `KS_DUPLICATE` |
-| Library contract | `refs` entries: `name`, `path` (fields after the root), `start`, `end` (character offsets in `source`), `kind` (`text`, `attribute`, `url`, `path`; `handler` in a component), `attribute`. Rendering and context-aware escaping belong to the library, which must also refuse a `kind` or `attribute` the checker never produces (`kscript/view` does) |
 | Parameters | Types as for functions, `T?` and `= default` included. No named choices |
 | Editor | In an html fence, hover, definition, references and rename treat `{book.title}` as the expression it stands for (parameter, then field types), and `on={action}` reaches its `fn`. Completion offers the parameters or fields after `{`, the fields of the slot's type after `.`, and the methods after `on={`. A component's fields and methods use the same rules, also in its methods and as `Card.add` or `Card.Action.add`. ⚠️ A component's fields, methods and inputs do not rename: state keys and posted names are data the editor cannot find. A computed value, the component and the types it names do. Covered by [`tests/lsp.rs`](../tests/lsp.rs) |
-| Evidence | [`tests/view_decl.rs`](../tests/view_decl.rs): both backends, and the compile errors with spans |
+| Evidence | [`tests/view_html.rs`](../tests/view_html.rs): both backends, and the compile errors with spans |
 
 #### Markup without a fence
 
@@ -2555,7 +2599,7 @@ fn greeting(name: string) => ```html
 
 ### Typed views
 
-**Experiment.** When the view library exports `sealed type Html with [string]`, a `view` compiles to code that returns `view.Html`. No template runs at run time. Libraries without it keep the lowering above.
+**Experiment.** A `view` compiles to code that returns `view.Html`. No template runs at run time.
 
 ````kscript fragment
 export view Card(book: Book, note: string?, done: bool = false, content: view.Html? = null) {
@@ -2703,7 +2747,7 @@ export fn plusOne(x: int): int => x + 1
 | Parameters | `- name: text` lines in a function's doc. A name that is not a parameter is `KS_DOC` |
 | Errors | An unknown attribute, or attributes with no declaration after them, is `KS_ATTRIBUTE` from the parser. A wrong target, bad arguments, a duplicate (only `@example` and `@see` repeat) or `@internal` without `export` is `KS_DOC` |
 | Not written | There is no `@since`. The docs command computes it from release history. Grants, signatures and results also come from the compiler |
-| Production | The parser checks the syntax and drops the data. Nothing reaches the compiler, image or VM. Checks, `describe`, hover and `kscript test` examples need a developer build |
+| Production | The parser checks the syntax and drops the data. Nothing reaches the image or VM. `kscript check` tells the mistakes in every build. Warnings, `describe`, hover and `kscript test` examples need a developer build |
 | Older libraries | A plain `//` run above an export still documents it when no `///` is present |
 
 `kscript describe FILE` adds a `docs` list: per symbol `docs`, `examples[{title, code}]`, and when present `deprecated{use}`, `see`, `category`, `experimental`, `internal`, `throws`, `parameters[{name, docs}]` and `members`. Hover shows the deprecation, the text and the first example. Signature help shows parameter docs, completion marks deprecated names, and a quick fix replaces a flagged local use with the `use:` name.

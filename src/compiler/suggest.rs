@@ -16,18 +16,25 @@ const WORDS: &[(&str, &str)] = &[
     ("float", "toNumber"),
     ("includes", "contains"),
     ("int", "toInt"),
+    ("isMatch", "matches"),
     ("len", ".length"),
     ("length", ".length"),
     ("lowercase", "lower"),
+    ("match", "find"),
+    ("matchAll", "findAll"),
+    ("match_all", "findAll"),
     ("number", "toNumber"),
     ("parseInt", "toInt"),
     ("put", "set"),
+    ("replaceAll", "replace"),
+    ("search", "find"),
     ("size", ".length"),
     ("sort", "sortBy"),
     ("str", "toString"),
     ("string", "toString"),
     ("strip", "trim"),
     ("substring", "slice"),
+    ("test", "matches"),
     ("toLowerCase", "lower"),
     ("titleCase", "title"),
     ("title_case", "title"),
@@ -36,6 +43,23 @@ const WORDS: &[(&str, &str)] = &[
     ("ucwords", "title"),
     ("unshift", "prepend"),
     ("uppercase", "upper"),
+];
+
+/// Those of `WORDS` that mean just the same, so that a tool can write them.
+const SAME: &[&str] = &[
+    "append",
+    "count",
+    "includes",
+    "len",
+    "length",
+    "lowercase",
+    "size",
+    "str",
+    "string",
+    "strip",
+    "toLowerCase",
+    "toUpperCase",
+    "uppercase",
 ];
 
 // Source is untrusted and a name can be long.
@@ -47,6 +71,56 @@ fn word(name: &str, has: impl Fn(&str) -> bool) -> Option<&'static str> {
 }
 
 impl Compiler<'_, '_> {
+    /// `value->name(..)` that only the library of the type has, called in a
+    /// file that does not import it.
+    #[inline(never)]
+    pub(super) fn unimported_method(&self, t: &str, base: &str, name: &str) -> Result<()> {
+        let library = rule_id(t).map(|id| self.cx.owner_of(id));
+        let Some(owner) = library.filter(|&owner| {
+            owner != self.module
+                && !self.cx.modules[self.module]
+                    .imports
+                    .values()
+                    .any(|&i| i == owner)
+                && !crate::domain::methods().any(|m| accepts_receiver(m.0, base) && m.1 == name)
+                && self.cx.names[owner].get(name).is_some_and(|&id| {
+                    let f = self.cx.functions[id - 1].1;
+                    f.export && f.params.first().is_some_and(|p| p.name == "self")
+                })
+        }) else {
+            return Ok(());
+        };
+        let library = &self.cx.modules[owner];
+        let file = library.path.file_name().and_then(|name| name.to_str());
+        let from = library.package().or(file).unwrap_or_default();
+        let shown = self.cx.spell_kind(t);
+        let text = format!("{shown} gets {name} from {from}. Import it in this file too");
+        let mut error = err("KS_METHOD", self.at, &text);
+        error["method"] = json!(name);
+        error["import"] = json!(from);
+        Err(error)
+    }
+
+    #[cold]
+    pub(super) fn unknown_name(&self, name: &str) -> Value {
+        let text = format!("Unknown name {name}");
+        let near = |known: &&String| {
+            !known.contains(['#', '@', '.']) && near_miss(name.as_bytes(), known.as_bytes())
+        };
+        let known = self.scopes.iter().flat_map(|scope| scope.keys());
+        let near = known.filter(near).min().filter(|_| name.len() <= LONGEST);
+        let Some(near) = near else {
+            return err("KS_NAME", self.at, &text);
+        };
+        let text = format!("{text}. Did you mean {near}?");
+        let mut error = err("KS_NAME", self.at, &text);
+        // The place can be the statement around the name.
+        if self.at.1 - self.at.0 == name.len() {
+            error["fix"] = json!(near);
+        }
+        error
+    }
+
     /// `value->name(..)` where the type has no such built-in.
     pub(super) fn unknown_method(&self, call: &Expr, t: &str, base: &str) -> Value {
         let E::Method(target, name, args, at) = &call.kind else {
@@ -58,6 +132,11 @@ impl Compiler<'_, '_> {
         }
         let named = || crate::domain::methods().filter(|m| accepts_receiver(m.0, base));
         let shown = self.cx.spell_kind(t);
+        if base == "regex"
+            && let Some(text) = self.on_pattern(target, name, args)
+        {
+            return err("KS_METHOD", place, &text);
+        }
         if named().any(|m| m.1 == name) {
             let mut counts: Vec<_> = named().filter(|m| m.1 == name).map(|m| m.2).collect();
             maps::sort(&mut counts);
@@ -116,6 +195,15 @@ impl Compiler<'_, '_> {
         error["method"] = json!(name);
         error["suggestion"] = json!(suggestion);
         if exact {
+            let takes = || named().any(|m| m.1 == better && m.2 == args.len());
+            let same = SAME.contains(&name.as_str()) && (field || takes());
+            // A comment between the brackets would go with them.
+            let source = &self.cx.modules[self.module].source;
+            let empty = || {
+                let brackets = source.get(*at + name.len()..call.end);
+                brackets.is_some_and(|text| text.split_whitespace().collect::<String>() == "()")
+            };
+            error["certain"] = json!((own || same) && (!field || empty()));
             error["fix"] = json!(better);
         }
         error
@@ -133,6 +221,22 @@ impl Compiler<'_, '_> {
             return err("KS_CALL", span(target), "Unknown function");
         }
         let plain = matches!(target.kind, E::Name(_));
+        // An adapter of another release is refused here, in a file that the
+        // reader did not write.
+        #[cfg(feature = "host")]
+        if plain
+            && name.starts_with("host")
+            && let Some(package) = self.cx.modules[self.module].unreviewed()
+        {
+            let text = format!("This compiler has not reviewed this copy of {package}");
+            let mut error = err("KS_CALL", span(target), &text);
+            error["function"] = json!(name);
+            error["package"] = json!(package);
+            error["help"] = json!(format!(
+                "Replace it with the {package} of this release's catalogue, then run kscript lock."
+            ));
+            return error;
+        }
         let mut text = format!("Unknown function {name}");
         // Offer only what this file may call.
         let near = self.cx.names[owner]
@@ -179,6 +283,17 @@ impl Compiler<'_, '_> {
                 let mut error = err("KS_CALL", at, &text);
                 error["suggestion"] = json!(call);
                 if let Some(fix) = fix {
+                    // The brackets hold the value and no comment, and no
+                    // record has a field of this name for something else.
+                    let source = &self.cx.modules[self.module].source;
+                    let written = source.get(at.0..at.1).unwrap_or_default();
+                    let written: String = written.split_whitespace().collect();
+                    let value = fix.strip_suffix(&call).unwrap_or_default();
+                    let mut rules = self.cx.program.rules.iter();
+                    let field = better.strip_prefix('.');
+                    let other = field.is_some_and(|f| rules.any(|r| r.fields.contains_key(f)));
+                    let plain = written == format!("{name}({value})");
+                    error["certain"] = json!(SAME.contains(&name) && plain && !other);
                     error["fix"] = json!(fix);
                 }
                 error

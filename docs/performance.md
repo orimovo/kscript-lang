@@ -143,6 +143,15 @@ The peak counts the pages of the program file that the system has read. The chec
 
 Until 24 December CI built the runtime of these programs with 16 code generation units, and a release with one. The programs in CI were 112 KB larger than released ones, and their peak came within 3% of the limit. `profile.image` in [Cargo.toml](../Cargo.toml) now sets one unit for both. The memory that the starter allocates did not grow: 388 KiB before and after.
 
+**The start.** The runtime reads a `--fast` program once, before it runs. Until 24 December it copied each text and each list of locals into memory of its own, and every worker and helper thread read the program again. Now they share one program, and its text stays in the executable. Libraries of catalog/576.1, one worker, x86-64 musl on GitHub:
+
+| `--fast` | Startup | With one request |
+| --- | ---: | ---: |
+| Starter, before → after | 1,090,574 → 742,053 | 1,282,786 → 926,953 |
+| Issues, before → after | 1,073,869 → 725,636 | 1,409,304 → 1,046,044 |
+
+The peak of one worker stayed the same within the spread above. The deployed check starts one worker, the default, whatever the machine has. With more, macOS arm64 shows the memory of the starter: 2,608 → 1,968 KB with four workers and 3,600 → 2,160 KB with eight.
+
 ```sh
 cargo build --release --locked --features host,mcp,fmt,lsp,debug,ide,fast-build --bins
 python3 -B tools/growth.py --kscript target/release/kscript --only 'list.map'
@@ -246,10 +255,25 @@ Timing uses the normal release build with counters disabled. Confirm a first mis
 | 24 December | [Forms that ask the database](language.md#ask-a-model-about-a-field), with the row above | 2,839,216 to 2,892,208 (+52,992 bytes; 2,895,888 before trimming), local builds | Reading and checking the lines, completion, `describe` and two steps of the runtime, with no single hotspot. Three sorts now use `distinct`. ⚠️ The glibc build of CI is over: 3,053,200 bytes at `4bd9dade`, and main has 2,996,584. It needs `perf/smaller-command` first. Both together have 2,596,040 with musl | Unchanged | None asked for |
 | 24 December | Trim: one copy of the same code | 2,845,088 to 2,565,488 (−279,600 bytes; glibc 2,997,480 to 2,521,368, −476,112) | See [below](#one-copy-of-the-same-code) | Unchanged | None needed |
 | 24 December | [Dates, addresses, random values, wider `match`, defaults that run and messages of types](../progress/2026-12-24-scripts.md) | 2,668,512 to 2,747,360 (+78,848 bytes; 2,766,144 before trimming), local builds with musl | Arms of `match`, `url`, `check` and `tidy`, no single hotspot. The packed runtime no longer holds indentation or tests, which saves about 9,800 bytes. A small built program that uses none of it: 410,512 to 412,512 (+2,000) with `--native --release`, 972,240 to 1,006,448 (+34,208) on macOS with the bundled runtime, which holds every type | Unchanged | None needed |
+| 24 December | [Every mistake in the production command](#what-a-list-of-every-mistake-costs) | 2,624,224 to 2,711,680 (+87,456 bytes), local builds | The search for every mistake 48,384, mistakes in doc comments 27,520, the rest edits and suggestions | Unchanged | None needed |
 | 24 December | [Everyday gaps](../progress/2026-12-24-everyday-gaps.md): JSON mappings with paths, the status of an error, problems of an uncaught failure, `title()`, empty defaults | macOS arm64, local builds: 2,411,216 to 2,444,368 (+33,152 bytes). musl: read it in CI | The mapping parser, checks and reader are the largest part. Spread, with no single hotspot | Unchanged | None needed |
 | 24 December | [Errors by name, no step limit, large values, log lines and calls in built programs](../progress/2026-12-24-scripts.md#errors-limits-and-the-log) | 2,747,360 to 2,776,608 (+29,248 bytes), local builds with musl | Mostly the guards of `catch` and the table of calls. The log is in `host` builds only. A small program that uses none of it, `--native --release`: 562,384 to 570,960 (+8,576) for Linux with musl, because every built program now names its calls. 446,240 to 480,448 (+34,208) on macOS with the bundled runtime | A loop of calls and one of fields: within 0.4%. Adding to a list: 2.9% more instructions in the VM, 0.9% built. A text method and a join: 2.1% and 2.5%. A request: 0.6% to 2.9%. Each value asks for its memory first | None needed |
 
 `cli_bytes` is fixed at 3,000,000 (approved by the user, 21 December). Step PRs do not raise it. Step 13 reviews the size before 1.0: duplicate generic code and a `cargo bloat` pass on musl.
+
+### What a list of every mistake costs
+
+Only a program with a mistake pays for it. Best of four runs of `kscript check FILE --json`, 24 December, optimised developer build on Apple silicon without link-time optimisation. Before, the program was compiled again for each mistake.
+
+| Program | Mistakes | Before | Now |
+| --- | ---: | ---: | ---: |
+| 6,000 lines of functions | 50 | 1.72 s | 0.07 s |
+| The same | 333 | 7.07 s | 0.09 s |
+| 6,000 lines with records | 50 | 1.45 s | 0.09 s |
+| A script of 3,900 lines | 35 | 0.50 s | 0.06 s |
+| 6,000 lines of functions | 0 | 0.03 s | 0.03 s |
+
+[A test](../tests/mistakes.rs) fails when 50 mistakes take six times as long as one. With thousands of mistakes the search stops after a fixed amount of work: 5,000 wrong signatures took 18 seconds, and take 0.2.
 
 ### Trimming the CLI without slowing it
 
@@ -293,7 +317,7 @@ Use `ordered` for a new map from an iterator of pairs. Both keep the last value 
 | One copy of a sort for each item type | −24,608 | Every type, comparison and kind of sort (stable or not) adds about 5 KB. `collect` into a `BTreeSet` sorts too. The decoder of packed sources counts lengths and needs no sort | Same order: text, numbers and places have no equal items that differ |
 | Pack `standalone.in` and `vm/cycle.rs` with the other runtime sources | −7,840 | They were added as plain text | `standalone_runtime_sources_match_the_stripped_files` |
 
-[Script arguments, exit codes and uncaught messages](language.md#script-arguments) use about 52,000 of these bytes. On main at `2d5735e5` the CLI goes from 2,992,152 to 2,985,784. Sort `serde_json` values with `crate::sort`, and use `sort` rather than `sort_unstable` for text and `usize`.
+[Script arguments, exit codes and uncaught messages](language.md#script-arguments) use about 52,000 of these bytes. On main at `2d5735e5` the CLI goes from 2,992,152 to 2,985,784. Sort with [`maps::sort`](#one-copy-of-the-same-code).
 
 | Not adopted | Bytes | Reason |
 | --- | ---: | --- |

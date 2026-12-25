@@ -324,7 +324,8 @@ For a new non-`kscript/` package, the application can [delegate specific operati
 | `service` | `hostService`, `hostServiceRead`, `hostServiceBytes`, and `hostServiceSave` and `hostServiceReplace` with `write` and `edit` | Every operation enabled on the chosen provider. `hostServiceRead` sends listed reads only |
 | `clock` | `hostClock`, `datetime.now()`, `date.today()`, `uuid.v7()` | None. The delegation is the whole grant |
 | `random` | `hostEntropy`, `hostRandom`, `uuid.new()`, and the calls of `kscript/random` | None. The delegation is the whole grant |
-| `env:NAME` | `hostEnv("NAME")` | `--read-env NAME` for each variable |
+| `env:NAME` | `hostEnv("NAME")` | `--read-env NAME` for each variable of the shell |
+| `settings` | `hostSettings` and the calls of [`kscript/settings`](#settings-of-the-application) | None for the project's own files. `--read-env NAME` for each variable of the shell |
 
 Each entry with delegated operations can also measure UTF-8 length through `hostByteLength`, look at the terminal through `hostTerminal` and print a line on standard error through `hostPrintError`. [Every package may log](#what-a-log-line-holds). Treat delegated packages as trusted with their entire runtime resource. Different packages granted the same operation share the same resource. Avoid granting an interpreter or general command runner. Isolate providers with different privileges. The separate `"service": true` wrapper grant continues to authorise calls through the reviewed service library only. `"write": true` and `"edit": true` are the same for [keeping files](#files-from-outside): they open what a reviewed adapter does and no raw operation.
 
@@ -360,7 +361,33 @@ Decided on 24 December: no right, because a line reaches only whoever runs the p
 
 `hostEnv("NAME")` returns `string?`. It is `null` when the variable is unset. The name must be a literal, so `check` rejects a name the package was not delegated (`KS_GRANT`). One `env:NAME` entry covers one name. Names are 1 to 64 uppercase letters, digits or underscores, starting with a letter, at most 16 per dependency. There is no wildcard or listing. Reviewed adapters get neither operation implicitly.
 
-The run also needs `--read-env NAME`, on the VM and on a built program. The value is read at the call and is not stored in the lock, image, emitted Rust or executable. Over 16 KiB is `KS_VALUE_LIMIT`; non-UTF-8 is `KS_UTF8`. Diagnostics carry the code only. ⚠️ A package that holds a secret can echo, send or write it with its other grants. Review it as you would the secret. The [tests](../tests/clock_env.rs) cover these cases.
+The run also needs `--read-env NAME` for a variable of the shell, on the VM and on a built program. `env(set:)` and the project's [`.env` files](settings.md#env-files) give a delegated name without it. The value is read at the call and is not stored in the lock, image, emitted Rust or executable. Over 16 KiB is `KS_VALUE_LIMIT`; non-UTF-8 is `KS_UTF8`. Diagnostics carry the code only. ⚠️ A package that holds a secret can echo, send or write it with its other grants. Review it as you would the secret. The [tests](../tests/clock_env.rs) cover these cases.
+
+#### Settings of the application
+
+A [`settings` block](settings.md) names every value a program may get.
+
+**Decision of the owner, 24 December 2026:** a value in the project's own `.env` files reaches a setting that the application's `settings` block names, without `--read-env`. The shell still needs the flag for each name, a program gets only the names it lists, and a built program reads no `.env` file. The same holds for a package that the application's `kscript.json` allows a variable by name (`env:NAME`). A name that it was not allowed gives nothing.
+
+| Rule | Enforced by |
+| --- | --- |
+| Only the application declares settings. A block in a package is `KS_SETTING` | The compiler |
+| Only the reviewed source of `kscript/settings` has the host calls, or a package the application gives `"host": ["settings"]`. A changed copy is `KS_CATALOG_INCOMPATIBLE` | The compiler, by digest |
+| A name the source does not declare is never looked up, and never listed or counted | The compiler gives the host the declared names. The host checks each lookup |
+| The shell is read only for a name with `--read-env` | The host |
+| A `.env` file is read for a run on this machine only: not by a built program, and by `kscript test` only `.env.test`. The debugger reads the same files. It takes a name of the shell, or of `env` in the launch, only with `--read-env` | The CLI |
+| `${NAME}` in a `.env` file never reaches the shell. A link, or a file outside the project, is refused | The parser of the file |
+| A `hidden` field takes no value from `kscript.json`, `config({..})`, `env(set:)` or a default in the source, also inside a list | The check, before anything runs |
+| A hidden value is hidden from the lookup on. No message, `--json`, plan, lock, log, build or debugger has it | The host and [hidden fields](language.md#hidden-fields) |
+| A value of a `.env` file or the shell that is not hidden shows in `kscript env` as `set` | `kscript env` |
+| A run never chooses production without its name, also when it is the only environment or marked default | The CLI |
+| A program carries only the committed values its own settings declare. The rest of `kscript.json` and `config({..})` stays out of the bytecode and the executable | The compiler |
+| An error about `kscript.json` never shows a line that holds a setting, a syntax error or the value of an unknown key. It names the key, line and column | The CLI |
+| A deployment plan names the settings that go along and the ones the server must have, and has no value of a `.env` file or the shell | The CLI |
+| A value of `env(set:)` or a required name that a target cannot hand over stops the plan | [`kscript/run`](settings.md#what-a-deployment-hands-over) and the target |
+| `settings.override` works in a `.test.kscript` file only | The compiler and the host |
+
+The [tests](../tests/settings.rs) cover these cases with a made-up secret that no output may repeat. ⚠️ A setting that is not `hidden` is ordinary data, so the program may print it. Mark a password, key or connection text `hidden`.
 
 ### Serving HTTP
 
@@ -385,7 +412,7 @@ kscript run worker.kscript --steps 200000000 --deadline 900
 - The run fails with `KS_STEP_LIMIT` or `KS_TIMEOUT`. A run that finishes late still fails.
 - `--serve`, `--workers` and listeners refuse both flags with `KS_USAGE`, so each request keeps its own limits.
 - Only the command line sets a limit or leaves it out. Source, packages, libraries, `kscript.json` and the build cannot. A deployment command that you review is your command line: check it for these flags.
-- Each host call still gets at most five seconds, except a [process with a longer `timeout:`](#process-time-limit), which the deadline still ends.
+- Each host call still gets at most five seconds, except a [process with a longer `timeout:`](#process-time-limit), which the deadline still ends, and a call of a [command that a person started](packages.md#a-command-that-works-in-the-project), such as `kscript db migrate`.
 - The clock is read at least every 1,024 steps. One long built-in operation can overrun it.
 - A built program without host calls takes only a leading `--memory SIZE`.
 - A command that was built without host calls has no clock, so it takes `--steps N` and no `--deadline`. Ctrl+C also ends an endless loop there.
@@ -422,9 +449,9 @@ A process has one memory budget and stays inside it.
 | When | After every operation of a program, and inside those that build many values. A large value is asked for before it is built. What an operation takes without asking is at most about 4 MB, which is what the 4 MB are for | measured |
 | Failure | `KS_MEMORY` at the operation that asked. No `catch` sees it. That run or request ends, its memory is free again and the others go on. A worker that finds no memory between two requests tries again until there is some | `tests/memory.rs` |
 | Deep calls | What they used of the stack stays with the process, so with `--native` all workers get a sixteenth of the budget for it: 1 to 8 MiB each, 8 MiB from 128 MB for one worker or 512 MB for four. With 1 MiB, 256 nested calls fit when each function takes at most about 4 KB of stack. Larger ones end with `KS_RESOURCE_LIMIT` sooner than with a larger budget. Give a service with such functions more memory or fewer workers | `memory::tests`, `tests/memory.rs` |
-| Output | `echo` has no limit for a run that prints while it runs. Its text is in memory only up to 8 KiB and a line, and at most 256 KiB waits for a slow reader. So a request can fill whatever collects the log until its own five seconds are over. Limit the size of the log where it is kept, such as `max-size` in Docker, and do not print what a client sends | `tests/echo.rs` |
+| Output | `echo` has no limit for a run that prints while it runs. Its text is in memory only up to 8 KiB and a line, and at most 256 KiB waits for a slow reader. The lines with the address at the start go the same way, so a service starts when its log is full. A request can fill whatever collects the log until its own five seconds are over. Limit the size of the log where it is kept, such as `max-size` in Docker, and do not print what a client sends | `tests/echo.rs` |
 | Same everywhere | `build --native`, `build --fast` and the VM. A built application takes `--memory` itself and finds its container's limit without the CLI | `tests/memory.rs` |
-| Connections | What clients sent and no worker has yet, what waits to be sent on sockets, and replies the host still sends: an eighth of the budget each, and at most 32 MB. When that is used up a connection still gets a little, and one unfinished request (the one with the least left) and one message (the oldest) are read on. One that stalls for 100 ms loses its turn. Nothing new is let in while whole requests that wait for a worker fill the share. All of it together stays within that eighth, 2 MiB for those turns and the little each may have. Whoever is more than a second behind 128 KiB/s gives way (408, a cut reply, or close code 1013). What came early buys no time, and up to 30 s in which the host leaves bytes unread do not count, nor does a pause of the host itself. A worker keeps a reply without room for 2 s at most, and once that shortage lasts a second whoever is 100 ms behind gives way. The same holds for `send` on a socket. A whole request waits 5 s for a worker, then 503 with `Retry-After`, and a log line at most every 5 s says how many, how long they waited, how long programs ran and how many workers were busy. A thread of its own reads files to send | `sockets::tests`, `tools/soak.py` |
+| Connections | What clients sent and no worker has yet, what waits to be sent on sockets, and replies the host still sends: an eighth of the budget each, and at most 32 MB. When that is used up a connection still gets a little, and one unfinished request (the one with the least left) and one message (the oldest) are read on. One that stalls for 100 ms loses its turn, and others go first. Nothing new is let in while whole requests that wait for a worker fill the share. All of it together stays within that eighth, 2 MiB for those turns and the little each may have. Whoever is more than a second behind 128 KiB/s gives way (408, a cut reply, or close code 1013). What came early buys no time, and up to 30 s in which the host leaves bytes unread do not count, nor does a pause of the host itself. After a lost turn that takes 4 KiB unread (512 bytes on Windows) or the end of the request or message, and it no longer holds once the room for turns is full too. A worker keeps a reply without room for 2 s at most, and once that shortage lasts a second whoever is 100 ms behind gives way. The same holds for `send` on a socket. A whole request waits 5 s for a worker, then 503 with `Retry-After`, and a log line at most every 5 s says how many, how long they waited, how long programs ran and how many workers were busy. A thread of its own reads files to send | `sockets::tests`, `tools/soak.py` |
 | System buffers | On Linux connections get buffers of a size that follows the budget (16 to 64 KB, which the system doubles). In a cgroup v2 container with a memory limit their real use leaves less to borrow. Elsewhere they are not counted | `tools/soak.py` |
 
 **Unsafe code.** Counting needs an allocator, and Rust's allocator interface is `unsafe`. It is in one crate of its own, [`meter`](../meter/src/lib.rs), which passes every call to the system allocator unchanged and never refuses one. In release builds for musl the same file also names the functions of an unwinder, which do nothing: these builds [cannot walk a stack](performance.md#trimming-the-cli-without-slowing-it). Hiding a password and asking for the width of a terminal are calls to the system, so they are `unsafe` too and stand [in the same crate](../meter/src/terminal.rs). Host builds and programs that ask use them. The compiler, the runtime and the CLI still forbid unsafe code. A program built with `build` carries the same file as one module and denies unsafe code everywhere else. Changes to `meter` need an independent review.
@@ -439,7 +466,7 @@ The [preview libraries](https://github.com/orimovo/kscript-libraries/tree/e57a13
 * The HTTP adapter sends generic server failures and suppresses cookies on those failures. HTML templates reject slots in executable contexts. Treat layout markup and inserted component fragments as trusted code. Bind user input to text or an allowed attribute.
 * [Route middleware](https://github.com/orimovo/kscript-libraries/tree/e57a134/libraries/kscript-middleware) checks a verified identity. Use the same subject in the database predicate. A rejected context has no route name or parameters. Return on denial before accessing private records or performing mutations. Guard arguments evaluate eagerly.
 * The [identity provider](https://github.com/orimovo/kscript-libraries/blob/e57a134/services/README.md#limit-password-attempts) limits password attempts by address. The default allows five in a rolling 60 seconds. The database reserves attempts before password verification. This limits account attempts across worker processes. Apply connection and source limits separately at ingress.
-* Stable catalogue publication requires a verified [signature](https://github.com/orimovo/kscript-libraries/tree/e57a134/registry). A preview can be unsigned when no signing settings are present. The default installer checks compatibility and digests. Operators who require publisher authentication and rollback protection must verify the signed index with a separately trusted key before using the files.
+* Every library catalogue release requires a verified [signature](https://github.com/orimovo/kscript-libraries/tree/main/registry), previews included. A released developer CLI carries the publisher's public key and refuses any other catalogue, and setup refuses a lower signed tag. [One test](../tests/signed_catalogue.py) builds the CLI with a throwaway key and gives it unsigned, foreign and changed catalogues. The signature protects against a changed library release. It does not protect the KScript program, which setup checks by SHA-256, and a leaked key can sign for older installations until they update.
 
 ### Loosening HTTP defaults
 
@@ -461,7 +488,7 @@ The HTTP adapter sends strict headers, same-origin redirects and no cross-site c
 }
 ```
 
-`sessionSameSite` is the one entry that tightens. Sign-in cookies from `kscript/auth` and `kscript/oidc` are `SameSite=Lax` by default, and `["Strict"]` holds both to `Strict`. It takes one value, `Lax` or `Strict`, and needs `kscript/http` 0.3.0-rc.3 or later. With an older adapter the application is refused as `KS_MANIFEST`. Removing the entry loosens the cookies without the `kscript lock` review that a new entry needs, though `--locked` still reports the changed manifest. The OIDC sign-in state cookie stays `Lax`.
+`sessionSameSite` is the one entry that tightens. Sign-in cookies from `kscript/auth` and `kscript/oidc` are `SameSite=Lax` by default, and `["Strict"]` holds both to `Strict`. It takes one value, `Lax` or `Strict`. With a `kscript/http` that is not the reviewed one the application is refused as `KS_MANIFEST`. Removing the entry loosens the cookies without the `kscript lock` review that a new entry needs, though `--locked` still reports the changed manifest. The OIDC sign-in state cookie stays `Lax`.
 
 Each entry is an exact value. A dependency manifest with `http` is `KS_MANIFEST`. A new or widened entry stops with `KS_LOCK_DRIFT` until `kscript lock`, and the values are fixed into a standalone build. A build without the `host` feature, such as the production `kscript`, refuses a manifest with `http` as `KS_MANIFEST`. A library can select a declared value, so declare only values that are safe for every response. A library delegated raw `listen` writes its own responses and is not bound by these entries.
 
@@ -694,6 +721,24 @@ A `throw` that nothing catches shows its `message` to the person who started the
 
 ⚠️ Do not put a secret in a message as plain text: declare it `hidden`. Regression: [`tests/script_arguments.rs`](../tests/script_arguments.rs).
 
+## Rights while debugging
+
+A launch configuration is a file of the project. It can ask for a right, and only a person or a command line gives one.
+
+| Guard | Effect |
+| --- | --- |
+| `kscript debug` takes rights on its command line only | A `launch` request with a right is `KS_GRANT`. The parser and the checks are those of `kscript run`. `kscript debug FILE` is a client of the same server, so it can do no more |
+| The extension asks in a modal dialog | It names the program and each right with its full path. Control characters are refused, so a name cannot look like another line |
+| "Always" is kept outside the project | It holds for one folder, one program and exactly these rights. `--exec`, `--service` and `--edit` are asked for each time |
+| A folder outside the project | The dialog says so |
+| `${env:NAME}` in a launch configuration is refused | It would hand over a variable without `--read-env` |
+| `env` fills only what `hostEnv` reads | A program that the script starts never gets it |
+| Loopback, one worker | `--listen-public`, `--workers 2`, `prod` and `ci` are refused |
+| A question while paused only reads | It is compiled by the real compiler as a body of its own. Host calls and changes are refused before it runs. A function of the program is called only when nothing it can reach prints, asks the host, keeps a value, runs in parallel or reveals something. The VM runs no function value of another run, and no body that this check did not see |
+| A question leaves the program as it was | An error it throws is apart from the one that the program is stopped at |
+| A question ends | 1,024 bytes, 100,000 steps, one second, and 32 MB beside the memory of the program |
+| Hidden values | They print as `<hidden>`. Comparing, measuring or revealing one is refused, also in a condition, a log message or a function that a question calls |
+
 ## Records given to a model library
 
 A verb that takes [`Self`](language.md#query-fields) gets a record the compiler checked: the model's fields and nothing else, relations removed, hidden values still covered, every rule passed. The library's code does not run for a record that fails.
@@ -705,10 +750,12 @@ A verb that takes [`Self`](language.md#query-fields) gets a record the compiler 
 | Another struct's value given to `Self.Partial` | A field that is `private` or `private set` in the model is `KS_PRIVATE` while compiling, also in the file that declares it: that struct may hold data |
 | ⚠️ Fields by name, `Note->add(id: 1, balance: 3)` | Not guarded: any file can set the model's `private` and `private set` fields this way, as in 0.16.0. The record forms refuse it. Closing it breaks calls that work today, so it needs a decision |
 | `catch Type` | `err` names declared fields and types, never a value |
+| JSON or a `map` given whole to `create` (`Self.New`) | As `Self`, and the fields the library fills in are taken out: a sender cannot choose an ID |
+| A condition, `where(.pages > n)` (`Self.Filter`) | Written in the source and checked there. The library gets field names of the model and values, never text. Input can only be a value. A `hidden` field takes `==` and `!=` only, and another file's `private` field no test at all, because the matching rows would tell what it holds |
 | A path such as `.books.notes` | Written in the source, so input cannot choose what is loaded |
 | A change that names one side of a rule | ⚠️ Not checked against the stored row |
 
-Regressions: [`tests/model_records.rs`](../tests/model_records.rs) and [`tests/model_paths.rs`](../tests/model_paths.rs).
+Regressions: [`tests/model_records.rs`](../tests/model_records.rs), [`tests/model_paths.rs`](../tests/model_paths.rs) and [`tests/model_filters.rs`](../tests/model_filters.rs).
 
 ## Declared errors: the payload is checked at the handler
 
@@ -779,7 +826,7 @@ Protect source, credentials, user data, filesystem, build runners, signing keys 
 ## Language and framework defaults
 
 - Bounds and overflow checks in release builds, definite assignment, explicit nullable access, checked conversions, exhaustive matching and explicit handling of fallible results. Isolate and review unsafe runtime code and foreign interfaces.
-- Enforce task lifetimes, safe sharing and cancellation. Test cleanup after errors and bounded recursion, parsing, decompression, regex evaluation and request sizes.
+- Enforce task lifetimes, safe sharing and cancellation. Test cleanup after errors and bounded recursion, parsing, decompression and request sizes. A [regular expression](native-types.md#regular-expressions) takes time in proportion to the text for every pattern, also one that a user typed, and counts against the steps and the deadline of the run.
 - Use secret values with redacted output, explicit disclosure and dedicated password hashing APIs. Keep secrets out of generated binaries, fixtures, agent context, crash reports and telemetry.
 - Bind SQL values separately from query text. Allowlist identifiers. Escape HTML by output context. Require explicit reviewable APIs for raw output. A [sealed type](native-types.md#sealed-types) lets a library make its trusted-output type unforgeable. Validate request shape and resource ownership independently. Deny unclassified routes until declared public or protected.
 - Provide secure session defaults, CSRF controls for cookie-authenticated writes, rate limits, restricted cross-origin defaults, request deadlines and generic production errors. Test with two distinct users and synthetic data.
@@ -813,6 +860,25 @@ flowchart TD
 `--exec` grants one absolute executable. The program can act with the operating system rights of the caller, including access to any Docker daemon available to it. Command arguments and standard input may themselves describe powerful actions. Run only trusted projects and review all dependencies, the editable entry file, and the chosen program. Keep paths stationary. Use a separate account or isolated worker with limited credentials. Do not grant a shell to untrusted scripts.
 
 The [process adapter](https://github.com/orimovo/kscript-libraries/blob/main/libraries/kscript-process/src/index.kscript) accepts separate strings, clears the child environment, closes stdin and caps each UTF-8 stream at 1 MiB. Its [time limit](#process-time-limit) is five seconds unless the call sets another. Project command execution uses a five-minute deadline, passes the planned input over stdin and grants only explicitly named required variables. A plan may hold [several steps](packages.md#plans-with-several-steps), each at most fifteen minutes. `--exec` is then given once for each program, and a missing or unused grant stops the plan before any step. A granted program may run in several steps, with any arguments the locked plan gives it. The only output that a later step sees is one `sha256:` digest. Child streams are withheld from CLI results. The child and any tools it calls may still log or persist secrets. A timeout attempts to stop the direct child. Descendants and external changes may survive. On Windows, inherited handles can keep a caller’s capture pipe open after the CLI exits. Use process exit to measure the deadline and redirect output to files when testing that case.
+
+### The assistant server
+
+`kscript mcp` answers an assistant that may repeat text from anywhere. [What it can do](mcp.md#what-code-may-do) is fixed in the host.
+
+| Threat | Answer |
+| --- | --- |
+| The library or a message asks for more | The host knows seven asks. Any other is refused |
+| Code from the assistant reads files or connects | It runs in a process of its own without any grant, delegation or variable, in an empty folder |
+| A check starts something | Checks and formatting never run code. A `file` stays below the project folder and is no link |
+| `file` is used to find out what exists | Every refused name gets the same code, and no path is in the answer |
+| A web page calls the HTTP server | Loopback only, a new token at each start, an exact `Host`, no `Origin`, no bare line feed in a header and only `application/json` |
+| A batch keeps the server busy | Nothing starts later than 15 seconds after its message came |
+| A refused run makes the assistant open the project | The answer names the missing right, and not how to add it to `kscript.json` |
+| `.mcp.json` of a user is broken | Only the `kscript` entry is added. A link or other JSON is left alone |
+
+Other programs of the same user can read the token from the terminal, as they can read the project itself. It is in no argument, variable or file.
+
+The token is 256 bits. On Linux and macOS it comes from `/dev/urandom`. On Windows it is the SHA-256 of eight SipHash results under four keys of 128 bits, one for each new thread, which the Rust standard library takes from `ProcessPrng` of the system. Rust documents those keys as random, not as fit for secrets. They are, in the pinned toolchain. Read `hashmap_random_keys` again when the toolchain changes, or take the `getrandom` crate.
 
 ### Process time limit
 
@@ -867,6 +933,18 @@ A service grant covers **every enabled operation** in the provider. Enable only 
 A protocol failure or timeout discards the channel without replaying a request. A write may already have committed. Check its outcome before retrying. Use a supervisor or container to bound OS resources and to clean up descendants. Service permissions are independent of file, network and process grants. The provider has its own policy for external resources.
 
 **Shared state.** A connection has a fresh VM, so a cache, a lock or a rate limit needs state outside it. The `kscript/shared` package in kscript-libraries keeps it in the provider's `shared` store, under the same `--service` and `"service": true` grants. It adds no runtime primitive. The provider owns the clock. Lock leases expire, because a fatal limit skips `finally`, and a write fenced by a lease is refused once another holder could have it. Waits and database timeouts stay inside the request deadline. Full lock and limit tables refuse new keys. Keys and lease tokens are stored as digests, values as plain text. Every service-enabled library shares the key space. The [provider documentation](https://github.com/orimovo/kscript-libraries/blob/main/services/README.md) owns the limits.
+
+### A transaction that stays open
+
+A library function marked by `atomic` of `kscript/sql` reads, decides and writes as one change. The host makes sure that nothing of it stays by accident.
+
+| | |
+| --- | --- |
+| Who can begin one | A frame with the mark `held`. Only the host writes the mark, after it saw `sql.begin`, so it always knows that something is open |
+| When the run or request ends | The host sends `done` and the provider rolls back what is open, whatever ended it |
+| When the host is gone | The pipe closes, and the provider rolls back |
+| While it is open | The provider refuses a mail, a job and every other service, because those cannot be undone |
+| An older provider or host | `host_version`. Nothing begins |
 
 ### Reads in parallel blocks
 

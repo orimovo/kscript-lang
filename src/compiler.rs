@@ -31,14 +31,24 @@ mod closures;
 mod contracts;
 mod crossfield;
 mod entry;
+mod every;
 #[cfg(feature = "ide")]
 pub(crate) use builders::compile_builder;
 pub use entry::hide_places;
 mod error_names;
 mod exceptions;
+#[cfg(feature = "host")]
+mod settings;
+#[cfg(all(feature = "host", feature = "ide"))]
+pub(crate) use settings::settings_plan;
+#[cfg(feature = "host")]
+pub(crate) use settings::{is_settings, settings_lock, settings_report};
 mod exposure;
+mod filters;
 pub(crate) use exposure::library as model_library;
 mod index;
+#[cfg(feature = "debug")]
+pub(crate) mod inspect;
 mod instances;
 mod iteration;
 mod literals;
@@ -49,6 +59,7 @@ pub(crate) use literals::near_miss;
 mod markup;
 mod nullability;
 mod parallel;
+mod patterns;
 mod queries;
 mod records;
 mod relations;
@@ -309,7 +320,7 @@ fn literal(e: &Expr, blocks: &Blocks<'_>) -> Option<std::result::Result<Val, Str
             Ok(Val::Str(body.as_str().into()))
         }
         E::Money(s) | E::Duration(s) | E::Handle(s) => Val::literal(s),
-        _ => return None,
+        _ => Val::literal(patterns::pattern_text(e)?),
     })
 }
 
@@ -340,6 +351,10 @@ impl Compiled {
         let (path, spans) = &self.sources[f.body];
         let mut diag = err(&f.code, spans[f.pc], "Execution failed");
         diag["file"] = json!(path);
+        #[cfg(feature = "host")]
+        if f.code == "KS_SETTING" || f.code == "KS_THROW" && self.reads_settings(&f) {
+            settings::describe(&mut diag);
+        }
         if let Some(sides) = crate::checked::sides()
             && f.code == "KS_ASSERT"
         {
@@ -393,7 +408,36 @@ pub(crate) struct DebugInfo {
     // Deferred block methods have no entry in the symbol table.
     pub name: String,
     pub statements: Vec<(usize, usize)>, // (pc, source byte)
-    pub locals: Vec<(String, usize, std::ops::Range<usize>)>,
+    // Inner scopes end first, so the first that is visible is the one meant.
+    pub locals: Vec<Local>,
+    pub handlers: Vec<exceptions::Handler>,
+}
+#[cfg(feature = "debug")]
+pub(crate) struct Local {
+    pub name: String,
+    pub slot: usize,
+    pub kind: String,
+    pub range: std::ops::Range<usize>,
+    /// Declared directly in the body, in no loop, branch or other block.
+    pub outer: bool,
+}
+#[cfg(feature = "debug")]
+impl Local {
+    /// A local function has no value of its own to show, and `#` names are
+    /// the compiler's.
+    pub fn shown(&self) -> bool {
+        self.kind != "#lambda" && !self.name.starts_with('#')
+    }
+}
+
+/// What a debugger learns while its program is compiled.
+#[cfg(feature = "debug")]
+#[derive(Default)]
+pub(crate) struct Debugging<'q> {
+    pub bodies: Vec<DebugInfo>,
+    /// The constants of each file. Code holds their values, no local does.
+    pub constants: Vec<Vec<(String, Val)>>,
+    question: Option<inspect::Question<'q>>,
 }
 #[derive(Default)]
 struct Loop {
@@ -445,6 +489,8 @@ struct Context<'a> {
     deferred: Vec<DeferredBody>,
     closures: Vec<closures::Compiled>,
     parallel: Vec<parallel::Entry>,
+    /// Each set of groups that a pattern of the program has.
+    shapes: Vec<patterns::Shape>,
     /// The rule of each `parallel` result, by field names and kinds.
     record_ids: HashMap<BTreeMap<String, String>, usize>,
     strings: HashMap<std::rc::Rc<str>, usize>,
@@ -485,6 +531,11 @@ struct Context<'a> {
     guard_hooks: HashSet<usize>,
     /// A digest of every source, made once one is needed.
     identity: Option<String>,
+    /// The mistakes after the first, when all of them are wanted.
+    further: Option<Vec<Value>>,
+    /// The settings the application declares.
+    #[cfg(feature = "host")]
+    settings: settings::Settings,
 }
 
 fn rule_literal(e: &Expr, blocks: &Blocks<'_>) -> Option<std::result::Result<Val, String>> {
@@ -636,12 +687,18 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
     if decl.fold != 0 && base != "string" {
         return Err(err("KS_REFINEMENT", at, "Mapping flags need a string base"));
     }
-    let pattern = match &decl.pattern {
-        Some((text, start, end)) if base == "string" => Some(Box::new(
-            crate::refinement::Pat::new(text)
-                .map_err(|_| err("KS_REFINEMENT", (*start, *end), "Invalid pattern"))?,
-        )),
-        Some((_, start, end)) => {
+    let pattern = match decl.pattern.as_deref() {
+        Some((text, flags, start, end)) if base == "string" => {
+            // A quoted pattern with an escape has no place in the source for
+            // each of its characters.
+            let plain = end - start == text.len() + 2 + flags.len();
+            let made = crate::regex::Regex::new(text, flags);
+            let at = (*start, *end);
+            Some(std::sync::Arc::new(made.map_err(|fault| {
+                patterns::wrong(text, flags, &fault, at, plain)
+            })?))
+        }
+        Some((.., start, end)) => {
             return Err(err(
                 "KS_REFINEMENT",
                 (*start, *end),
@@ -812,7 +869,7 @@ impl<'a> Context<'a> {
         }
     }
 
-    fn new(modules: &'a [Module], first: usize) -> Result<Self> {
+    fn new(modules: &'a [Module], first: usize, every: bool) -> Result<Self> {
         let mut cx = Self {
             modules,
             entry: None,
@@ -849,6 +906,7 @@ impl<'a> Context<'a> {
             deferred: vec![],
             closures: vec![],
             parallel: vec![],
+            shapes: vec![],
             record_ids: HashMap::new(),
             wrapped: HashMap::new(),
             next: HashMap::new(),
@@ -856,6 +914,9 @@ impl<'a> Context<'a> {
             keyed: vec![],
             guard_hooks: HashSet::new(),
             identity: None,
+            further: every.then(Vec::new),
+            #[cfg(feature = "host")]
+            settings: Default::default(),
         };
         // Assign stable IDs before binding fields, defaults or signatures.
         // A record can mention a later declaration or an imported enum.
@@ -922,9 +983,11 @@ impl<'a> Context<'a> {
             } else {
                 cx.erased_rule(id, at)
             }
-            .map_err(|e| in_declaration(&modules[owner], index, e))?;
+            .map_err(|e| in_declaration(&modules[owner], index, e))
+            .or_else(|e| cx.keep(Err(e)).map(|()| Rule::default()))?;
             cx.program.rules.push(rule);
         }
+        cx.kept()?;
         cx.finish_instances()?;
         cx.finish_checks(first)?;
         cx.finish_asks(first)?;
@@ -1014,7 +1077,13 @@ impl<'a> Context<'a> {
             E::Property(_, member, false, _) if self.enum_member(owner, e)?.is_some() => {
                 Some(Val::Str(member.as_str().into()))
             }
-            _ => None,
+            _ => match patterns::pattern_text(e) {
+                Some(text) => Some(Val::literal(text).map_err(|_| {
+                    let fault = patterns::compiled(text, e.start).err();
+                    fault.unwrap_or_else(|| err("KS_REGEX", at, "Invalid pattern"))
+                })?),
+                None => None,
+            },
         }
         .ok_or_else(|| {
             err(
@@ -1657,7 +1726,7 @@ impl<'a> Context<'a> {
 
 // Validate the dependencies even while a local editor buffer is incomplete.
 pub(crate) fn signatures(graph: &[Module]) -> Result<()> {
-    let cx = Context::new(graph, 1)?;
+    let mut cx = Context::new(graph, 1, false)?;
     for owner in 1..graph.len() {
         cx.signatures(owner)?;
     }
@@ -1665,8 +1734,8 @@ pub(crate) fn signatures(graph: &[Module]) -> Result<()> {
 }
 
 impl<'a> Context<'a> {
-    fn signatures(&self, owner: usize) -> Result<HashMap<&'a str, usize>> {
-        let module = &self.modules[owner];
+    fn signatures(&mut self, owner: usize) -> Result<HashMap<&'a str, usize>> {
+        let module: &'a Module = &self.modules[owner];
         let first_id = self.functions.len() + 1;
         let mut names = HashMap::new();
         for stmt in &module.stmts {
@@ -1683,73 +1752,91 @@ impl<'a> Context<'a> {
             {
                 return Err(err("KS_DUPLICATE", at, "Duplicate or reserved function"));
             }
-            let receiver = function.params.first().is_some_and(|p| p.name == "self");
-            let self_type = |t: &str, at: Span| {
-                if receiver && queries::header_form(t) {
-                    Ok(if t.ends_with('?') {
-                        "string?"
-                    } else {
-                        "string"
-                    }
-                    .into())
-                } else if receiver && queries::self_form(t) {
-                    Ok(String::new())
+            let checked = self.check_header(owner, name, function, at);
+            self.keep(checked.map_err(|e| in_module(module, e)))?;
+        }
+        self.kept()?;
+        Ok(names)
+    }
+
+    fn check_header(&self, owner: usize, name: &str, function: &Function, at: Span) -> Result<()> {
+        let module = &self.modules[owner];
+        let receiver = function.params.first().is_some_and(|p| p.name == "self");
+        let self_type = |t: &str, at: Span| {
+            if receiver && queries::header_form(t) {
+                Ok(if t.ends_with('?') {
+                    "string?"
                 } else {
-                    self.checked_type(owner, t, at)
+                    "string"
                 }
-            };
-            if let Some(t) = &function.result {
-                if queries::written_form(t) {
-                    let text = "Only a parameter is Self.Partial or Self.Path";
-                    return Err(err("KS_TYPE", at, text));
-                }
-                if !receiver || queries::holding(t, "map").is_none() {
-                    self_type(t, at)?;
-                }
+                .into())
+            } else if receiver && queries::self_form(t) {
+                Ok(String::new())
+            } else {
+                self.checked_type(owner, t, at)
             }
-            let mut parameters = HashSet::new();
-            for p in &function.params {
-                let at = (p.start, p.end);
-                if !parameters.insert(&p.name) || module.imports.contains_key(&p.name) {
-                    return Err(err("KS_DUPLICATE", at, "Duplicate binding"));
-                }
-                // Every field cannot be left out as a whole, and a choice
-                // is one argument.
-                let whole = p.ty.trim_end_matches('?') == "Self";
-                if receiver
-                    && (whole && (p.optional || p.ty.ends_with('?'))
-                        || p.group.is_some() && (whole || p.ty == queries::PARTIAL))
-                {
-                    let text = "A Self parameter is required. Use Self.Partial for some fields";
-                    return Err(err("KS_TYPE", at, text));
-                }
-                let expected = self_type(&p.ty, at)?;
-                let expected = self.inline_rule(owner, name, &p.name, expected);
-                if let Some(default) = &p.default {
-                    if expected.is_empty() {
-                        return Err(err(
-                            "KS_DEFAULT",
-                            at,
-                            "A Self parameter cannot have a default",
-                        ));
-                    }
-                    if p.group.is_some() {
-                        return Err(err("KS_DEFAULT", at, "A choice cannot have a default"));
-                    }
-                    // The literal is checked as the value under the cover.
-                    let expected = expected.strip_prefix("hidden ").unwrap_or(&expected);
-                    let expected = expected.to_owned();
-                    self.check_default(owner, default, &expected)?;
-                }
+        };
+        if let Some(t) = &function.result {
+            if queries::written_form(t) {
+                let text = format!("Only a parameter is {}", t.trim_end_matches('?'));
+                return Err(err("KS_TYPE", at, &text));
+            }
+            if !receiver || queries::holding(t, "map").is_none() {
+                self_type(t, at)?;
             }
         }
-        Ok(names)
+        let mut parameters = HashSet::new();
+        for p in &function.params {
+            let at = (p.start, p.end);
+            if !parameters.insert(&p.name) || module.imports.contains_key(&p.name) {
+                return Err(err("KS_DUPLICATE", at, "Duplicate binding"));
+            }
+            // Every field cannot be left out as a whole, and a choice
+            // is one argument.
+            let whole = queries::whole(p.ty.trim_end_matches('?'));
+            if receiver && p.ty.trim_end_matches('?') == queries::NEW {
+                self.names_filled(owner, at)?;
+            }
+            if receiver
+                && (whole && (p.optional || p.ty.ends_with('?'))
+                    || p.group.is_some() && (whole || p.ty == queries::PARTIAL))
+            {
+                let text = "A Self parameter is required. Use Self.Partial for some fields";
+                return Err(err("KS_TYPE", at, text));
+            }
+            let expected = self_type(&p.ty, at)?;
+            let expected = self.inline_rule(owner, name, &p.name, expected);
+            if let Some(default) = &p.default {
+                if expected.is_empty() {
+                    return Err(err(
+                        "KS_DEFAULT",
+                        at,
+                        "A Self parameter cannot have a default",
+                    ));
+                }
+                if p.group.is_some() {
+                    return Err(err("KS_DEFAULT", at, "A choice cannot have a default"));
+                }
+                // The literal is checked as the value under the cover.
+                let expected = expected.strip_prefix("hidden ").unwrap_or(&expected);
+                let expected = expected.to_owned();
+                self.check_default(owner, default, &expected)?;
+            }
+        }
+        Ok(())
     }
 }
 
 fn in_declaration(module: &Module, index: usize, mut diagnostic: Value) -> Value {
     diagnostic["file"] = json!(module.statement_file(index).to_string_lossy());
     diagnostic
+}
+
+fn in_own_module(module: &Module, mistake: Value) -> Value {
+    match mistake.get("file") {
+        Some(_) => mistake,
+        None => in_module(module, mistake),
+    }
 }
 
 fn in_module(module: &Module, mut diagnostic: Value) -> Value {
@@ -1772,12 +1859,34 @@ pub(crate) struct ExpressionTypes {
 }
 
 #[cfg(feature = "lsp")]
-pub(crate) fn check_editor(modules: &[Module], types: &mut ExpressionTypes) -> Result<Vec<Value>> {
+impl ExpressionTypes {
+    /// Adds what a later reading found. The first one was of the whole text.
+    pub fn fill(&mut self, more: Self) {
+        for (span, ty) in more.values {
+            self.values.entry(span).or_insert(ty);
+        }
+        for (span, ty) in more.deferred {
+            self.deferred.entry(span).or_insert(ty);
+        }
+        for (span, path) in more.paths {
+            self.paths.entry(span).or_insert(path);
+        }
+        self.updates.extend(more.updates);
+    }
+}
+
+#[cfg(feature = "lsp")]
+pub(crate) fn check_editor(
+    modules: &[Module],
+    types: &mut ExpressionTypes,
+    every: bool,
+) -> Result<Vec<Value>> {
     compile_with_root(
         modules,
         #[cfg(feature = "debug")]
         None,
         Some(types),
+        every,
         |c| c.script(&modules[0]),
     )
     .map(|compiled| compiled.notes)
@@ -1785,21 +1894,33 @@ pub(crate) fn check_editor(modules: &[Module], types: &mut ExpressionTypes) -> R
 }
 
 pub fn compile(modules: &[Module]) -> Result<Compiled> {
+    compiled(modules, false)
+}
+
+/// `compile`, for all the mistakes that one reading can tell.
+pub(crate) fn mistakes(modules: &[Module]) -> Result<()> {
+    compiled(modules, true).map(drop)
+}
+
+fn compiled(modules: &[Module], every: bool) -> Result<Compiled> {
     compile_with_root(
         modules,
         #[cfg(feature = "debug")]
         None,
         #[cfg(feature = "lsp")]
         None,
+        every,
         |c| c.script(&modules[0]),
     )
     .map_err(|e| crate::modules::explained(modules, e))
 }
 
 #[cfg(feature = "debug")]
-pub(crate) fn compile_debug(modules: &[Module], info: &mut Vec<DebugInfo>) -> Result<Compiled> {
-    compile_with_root(modules, Some(info), None, |c| c.script(&modules[0]))
-        .map_err(|e| crate::modules::explained(modules, e))
+pub(crate) fn compile_debug(modules: &[Module], debugging: &mut Debugging<'_>) -> Result<Compiled> {
+    compile_with_root(modules, Some(debugging), None, false, |c| {
+        c.script(&modules[0])
+    })
+    .map_err(|e| crate::modules::explained(modules, e))
 }
 
 /// Compile an entry frame for a host call. Its locals are positional arguments
@@ -1842,6 +1963,7 @@ pub(crate) fn compile_export(modules: &[Module], name: &str) -> Result<Program> 
         None,
         #[cfg(feature = "lsp")]
         None,
+        false,
         entry,
     )?;
     Ok(compiled.program)
@@ -1925,6 +2047,7 @@ pub(crate) fn compile_command(
         None,
         #[cfg(feature = "lsp")]
         None,
+        false,
         |c| {
             let config = block
                 .is_none()
@@ -1933,6 +2056,7 @@ pub(crate) fn compile_command(
             let (command, g) = c.command_export(owner, handler, 2)?;
             let expected = c.cx.resolve(owner, &g.params[1].ty);
             let slot = c.slot()?;
+            let guard = c.emit(Op::Guard(0, false));
             c.emit(Op::Load(slot));
             let actual = if let Some(expr) = block {
                 c.expr(expr)?
@@ -1946,7 +2070,7 @@ pub(crate) fn compile_command(
             c.cast(&actual, &expected, None)?;
             let layout = c.layout(vec![0, 1]);
             c.emit(Op::Call(command, layout));
-            c.emit(Op::Halt);
+            c.end_plan(guard);
             Ok(())
         },
     )?;
@@ -2131,13 +2255,16 @@ fn trait_methods(cx: &Context<'_>) -> Vec<(usize, usize)> {
 
 fn compile_with_root(
     modules: &[Module],
-    #[cfg(feature = "debug")] mut debug: Option<&mut Vec<DebugInfo>>,
+    #[cfg(feature = "debug")] mut debug: Option<&mut Debugging<'_>>,
     #[cfg(feature = "lsp")] mut expression_types: Option<&mut ExpressionTypes>,
+    every: bool,
     root: impl Fn(&mut Compiler<'_, '_>) -> Result<()>,
 ) -> Result<Compiled> {
     let arena = std::cell::OnceCell::new();
     let (wrapping, declared) = (std::cell::OnceCell::new(), std::cell::OnceCell::new());
-    let mut cx = Context::new(modules, 0)?;
+    #[cfg(feature = "host")]
+    let reading = std::cell::OnceCell::new();
+    let mut cx = Context::new(modules, 0, every)?;
     let mut symbols = vec![];
     let mut types = vec![Value::Null; cx.program.rules.len()];
     for (m, module) in modules.iter().enumerate() {
@@ -2330,6 +2457,14 @@ fn compile_with_root(
         .map_err(|e| in_module(&modules[*m], e))?;
     }
     cx.forget_opaque();
+    #[cfg(feature = "host")]
+    {
+        let built = cx.settings_functions()?;
+        for (at, (m, f)) in reading.get_or_init(|| built).iter().enumerate() {
+            cx.functions.push((*m, f));
+            cx.settings.blocks[at].reads = cx.functions.len();
+        }
+    }
     // A composed method that reads a field of a composing type fails on the
     // interface alone. Find those before any call is compiled.
     for (module, fid) in trait_methods(&cx) {
@@ -2366,15 +2501,24 @@ fn compile_with_root(
         }
         #[cfg(feature = "debug")]
         {
-            c.debug = debug.as_mut().map(|info| {
-                info.push(DebugInfo {
+            c.debug = debug.as_mut().map(|debugging| {
+                debugging.bodies.push(DebugInfo {
                     module: m,
                     ..Default::default()
                 });
-                info.last_mut().unwrap()
+                debugging.bodies.last_mut().unwrap()
             });
         }
-        if function.is_some() && c.cx.self_only.contains(&id) {
+        c.kept = (every && !copied && id <= symbols.len()).then(Vec::new);
+        #[cfg(feature = "host")]
+        let reads = c.cx.settings.blocks.iter().position(|b| b.reads == id);
+        #[cfg(feature = "host")]
+        let reads = reads.filter(|_| function.is_some());
+        #[cfg(not(feature = "host"))]
+        let reads = None::<usize>;
+        let checked = if let Some(at) = reads {
+            c.read_settings(at)
+        } else if function.is_some() && c.cx.self_only.contains(&id) {
             Ok(())
         } else if let Some(f) = function {
             c.build_function(f)
@@ -2382,16 +2526,22 @@ fn compile_with_root(
             root(&mut c)
         }
         // A mistake in a model may be found from the file that uses it.
-        .map_err(|e| match e.get("file") {
-            Some(_) => e,
-            None => in_module(&modules[m], e),
-        })?;
+        .map_err(|e| in_own_module(&modules[m], e));
+        if let Err(mistake) = checked {
+            let others = c.kept.take().unwrap_or_default();
+            cx.keep(Err(mistake))?;
+            for other in others {
+                cx.keep(Err(in_own_module(&modules[m], other)))?;
+            }
+            continue;
+        }
         #[cfg(feature = "debug")]
         c.pop_scope();
         sources.push((modules[m].path.display().to_string(), c.spans));
         own.push(modules[m].is_local());
         c.cx.program.bodies.push(c.body);
     }
+    cx.kept()?;
     cx.check_parallel()?;
     cx.check_keyed_calls()?;
     #[cfg(feature = "host")]
@@ -2423,12 +2573,19 @@ fn compile_with_root(
             ),
         });
     }
+    #[cfg(feature = "debug")]
+    if let Some(debugging) = &mut debug {
+        debugging.constants = (0..modules.len()).map(|m| cx.constants_of(m)).collect();
+        if let Some(question) = &mut debugging.question {
+            question.compile(&mut cx, &debugging.bodies)?;
+        }
+    }
     // Deferred bodies follow all named functions, so earlier references
     // to a function retain their signature table index.
     for deferred in cx.deferred {
         #[cfg(feature = "debug")]
-        if let (Some(info), Some(details)) = (&mut debug, deferred.debug) {
-            info.push(details);
+        if let (Some(debugging), Some(details)) = (&mut debug, deferred.debug) {
+            debugging.bodies.push(details);
         }
         sources.push((
             modules[deferred.module].path.display().to_string(),
@@ -2515,6 +2672,8 @@ struct Compiler<'a, 'b> {
     updating: Option<usize>,
     /// Where the last call to a declared function ended, and what it gives.
     returned: (usize, updates::Back),
+    /// The other mistakes of this body, when all of them are wanted.
+    kept: Option<Vec<Value>>,
 }
 
 impl<'a, 'b> Compiler<'a, 'b> {
@@ -2560,6 +2719,7 @@ impl<'a, 'b> Compiler<'a, 'b> {
             dropped: Default::default(),
             updating: None,
             returned: (usize::MAX, updates::Back::Other),
+            kept: None,
             function,
             copied: false,
         }
@@ -2573,6 +2733,23 @@ impl Compiler<'_, '_> {
 
     // Only a script root gets an implicit call. Embedded exports and command
     // handlers supply their own root frames, and test files run selected cases.
+    /// End a command plan. A plan is a map. A list holds the error that a
+    /// provider threw instead, so that the CLI can say what it said.
+    #[cfg(feature = "ide")]
+    fn end_plan(&mut self, guard: usize) {
+        self.emit(Op::Unguard);
+        self.emit(Op::Halt);
+        self.patch(guard);
+        self.emit(Op::List(1));
+        self.emit(Op::Halt);
+    }
+
+    /// Settings need the host, so no block ever has a function to read it.
+    #[cfg(not(feature = "host"))]
+    fn read_settings(&mut self, _: usize) -> Result<()> {
+        Ok(())
+    }
+
     fn script(&mut self, root: &Module) -> Result<()> {
         if let Some(&id) = self.cx.names[0].get("main")
             && !crate::modules::is_test_source(&root.path)
@@ -2580,7 +2757,9 @@ impl Compiler<'_, '_> {
             self.arguments(self.cx.functions[id - 1].1)?;
             self.cx.entry = Some(id);
         }
-        self.statements(&root.stmts)?;
+        #[cfg(feature = "host")]
+        self.check_settings()?;
+        self.whole_body(&root.stmts)?;
         if let Some(id) = self.cx.entry {
             let stmt = root
                 .stmts
@@ -2632,7 +2811,7 @@ impl Compiler<'_, '_> {
             let i = self.layout(members);
             self.emit(Op::Group(i, required));
         }
-        self.statements(&f.body)?;
+        self.whole_body(&f.body)?;
         if let Some(t) = &f.result
             && t != "any"
             && t != "null"
@@ -2795,7 +2974,7 @@ impl Compiler<'_, '_> {
             .rev()
             .find_map(|scope| scope.get(name))
             .cloned()
-            .ok_or_else(|| err("KS_NAME", self.at, &format!("Unknown name {name}")))
+            .ok_or_else(|| self.unknown_name(name))
     }
     fn cast(&mut self, actual: &str, expected: &str, value: Option<&Expr>) -> Result<()> {
         self.cast_argument(actual, expected, value, false)
@@ -3037,8 +3216,12 @@ impl Compiler<'_, '_> {
             }
         }
         if let Some(v) = value.and_then(|e| literal(e, self.blocks())) {
-            v.and_then(|v| v.coerce(expected))
-                .map_err(|code| err(&code, where_, "Value does not satisfy the declared type"))?;
+            v.and_then(|v| v.coerce(expected)).map_err(|code| {
+                let fault = value.filter(|_| code == "KS_REGEX");
+                fault.and_then(patterns::text_fault).unwrap_or_else(|| {
+                    err(&code, where_, "Value does not satisfy the declared type")
+                })
+            })?;
         } else if !(actual == "any"
             || actual.contains('|')
             || base.contains('|')
@@ -3177,11 +3360,18 @@ impl Compiler<'_, '_> {
         if let Some(info) = &mut self.debug {
             let scope = self.scopes.pop().unwrap();
             let end = self.body.ops.len();
+            let outer = self.scopes.is_empty();
             info.locals.extend(
                 scope
                     .into_iter()
                     .filter(|(_, binding)| binding.kind != SKIPPED)
-                    .map(|(name, binding)| (name, binding.slot, binding.start_pc..end)),
+                    .map(|(name, binding)| Local {
+                        name,
+                        slot: binding.slot,
+                        kind: binding.kind,
+                        range: binding.start_pc..end,
+                        outer,
+                    }),
             );
             return;
         }
@@ -3400,6 +3590,11 @@ impl Compiler<'_, '_> {
                         }
                         (None, _) => self.expr(value)?,
                     };
+                    // Another pattern can follow in a `var`.
+                    let kind = match mode.as_str() {
+                        "var" => self.cx.any_pattern(kind),
+                        _ => kind,
+                    };
                     let model = self.declared_model(name, value).or(self.model.take());
                     let slot = self.declare(name, kind, mode == "var")?;
                     if let Some(b) = self.scopes.last_mut().unwrap().get_mut(name.as_str()) {
@@ -3548,6 +3743,9 @@ impl Compiler<'_, '_> {
                 present(left, self.at)?;
             }
         }
+        if matches!(op, "<" | ">" | "<=" | ">=") && (left == "regex" || right == "regex") {
+            return Err(err("KS_COMPARE", self.at, "A pattern has no order"));
+        }
         let instruction = match (left, op, right) {
             ("int", "+", "int") => Op::AddInt,
             ("int", "-", "int") => Op::SubInt,
@@ -3605,6 +3803,21 @@ impl Compiler<'_, '_> {
     // Check map literals in source order, while their field expressions
     // still have types and spans. Only nonliteral maps need a whole-map check.
     fn expr_for(&mut self, e: &Expr, expected: &str) -> Result<String> {
+        // The settings library's own functions take the block, not its values.
+        #[cfg(feature = "host")]
+        if self.takes_settings(e, expected) {
+            if let E::Name(name) = &e.kind
+                && let Ok(bound) = self.find(name)
+            {
+                self.emit(Op::Load(bound.slot));
+                return Ok(bound.kind);
+            }
+            return self.expression(&Expr {
+                kind: E::Call(Box::new(e.clone()), vec![]),
+                start: e.start,
+                end: e.end,
+            });
+        }
         self.refuse_listed_member(e, expected)?;
         let named = self.id_entry(e, expected)?;
         let expected = named.as_deref().unwrap_or(expected);
@@ -4171,6 +4384,14 @@ impl Compiler<'_, '_> {
         Some(entry)
     }
     fn emit_constant(&mut self, index: usize) -> String {
+        if let Val::Native(crate::domain::Domain::Regex(re)) = &self.cx.constant_values[index].value
+        {
+            // Never another pattern, so its groups are known.
+            let re = re.clone();
+            let text = self.key(&re.text());
+            self.emit(Op::Literal(text));
+            return format!("#{}", self.cx.pattern_rule(&re));
+        }
         // Intern large strings only on first use. Unreferenced constants
         // do not contribute any strings or instructions to the program.
         let op = if let Some(op) = self.cx.constant_values[index].op {
@@ -4266,12 +4487,20 @@ impl Compiler<'_, '_> {
         if let Some(entry) = self.inline_constant(e) {
             return Ok(self.emit_constant(entry));
         }
-        if let E::Route(..) = e.kind {
-            return Err(err(
-                "KS_SYNTAX",
-                span(e),
-                "A /path literal is only the path of a route",
-            ));
+        #[cfg(feature = "host")]
+        if let Some(at) = self.settings_block(e) {
+            return Ok(self.settings_values(at));
+        }
+        if let Some(text) = patterns::pattern_text(e) {
+            return self.pattern(text);
+        }
+        if let E::Route(path, _) = &e.kind {
+            // `(t, /,/)` reads as the route `/` and more.
+            let message = match path.as_str() {
+                "/" => "Write \\, for the comma in this pattern, or name the pattern with let",
+                _ => "A /path literal is only the path of a route",
+            };
+            return Err(err("KS_SYNTAX", span(e), message));
         }
         if let E::Fence {
             label, start, body, ..
@@ -4484,6 +4713,10 @@ impl Compiler<'_, '_> {
                 self.patch(no);
                 let r = self.assume(otherwise, |c| c.expr(b))?;
                 self.patch(end);
+                if l == r {
+                    return Ok(l);
+                }
+                let (l, r) = (self.cx.any_pattern(l), self.cx.any_pattern(r));
                 return Ok(if l == r { l } else { "any".into() });
             }
             E::Index(v, key) => {
@@ -4522,7 +4755,12 @@ impl Compiler<'_, '_> {
                 if named && let Some(kind) = self.function_expression(e)? {
                     return Ok(kind);
                 }
+                #[cfg(feature = "host")]
+                let block = self.settings_block(v).is_some();
+                #[cfg(not(feature = "host"))]
+                let block = false;
                 let t = if let E::Name(local) = &v.kind
+                    && !block
                     && (self.find(local).is_ok() || !self.model_factory(local))
                 {
                     let field = self.at;
@@ -4578,17 +4816,15 @@ impl Compiler<'_, '_> {
                 if let Some(id) = rule_id(&t)
                     && self.cx.program.rules[id].base == "map"
                 {
-                    let mut kind = self.cx.program.rules[id]
-                        .fields
-                        .get(name)
-                        .cloned()
-                        .ok_or_else(|| {
-                            err(
-                                "KS_FIELD",
-                                (*at, at + name.len()),
-                                "Unknown interface field",
-                            )
-                        })?;
+                    let rule = &self.cx.program.rules[id];
+                    let mut kind = rule.fields.get(name).cloned().ok_or_else(|| {
+                        if let Some(text) = self.cx.no_group(id, name) {
+                            return err("KS_FIELD", (*at, at + name.len()), &text);
+                        }
+                        let own = |field: &&String| rule.private(field) != Some(true);
+                        let fields = rule.fields.keys().filter(own);
+                        literals::unknown_field((*at, at + name.len()), name, fields)
+                    })?;
                     if *optional && t.ends_with('?') && !kind.ends_with('?') {
                         kind.push('?');
                     }
@@ -4823,7 +5059,18 @@ impl Compiler<'_, '_> {
                         self.literal(&a.value, &format!("#{item}"), false)?;
                     }
                 }
-                let arity = self.builtin_args(&base, name, args)?;
+                if foreign.is_none() {
+                    self.unimported_method(&t, &base, name)?;
+                }
+                let given = self.builtin_args(&base, name, args)?;
+                let arity = given.count;
+                if let Some(kind) = given.kind {
+                    if !given.done {
+                        let k = self.key(name);
+                        self.emit(Op::Method(k, arity));
+                    }
+                    return Ok(kind);
+                }
                 let kind = if receiver(&base) == "any" {
                     "any"
                 } else {
@@ -4955,6 +5202,9 @@ impl Compiler<'_, '_> {
                     self.emit(Op::String(key));
                     return Ok("string".into());
                 }
+                if let Some(kind) = self.settings_host(n, args, target)? {
+                    return Ok(kind);
+                }
                 // Public files are for the reviewed HTTP adapter alone, so
                 // there is no delegation name for them.
                 let adapter = self.cx.modules[self.module].http_adapter();
@@ -5064,6 +5314,14 @@ impl Compiler<'_, '_> {
                         return Err(refusal);
                     }
                 }
+                if n == "hostEnv"
+                    && let E::Str(name) = &args[0].value.kind
+                    && let Some(value) = self.set_variable(name)
+                {
+                    let key = self.key(&value);
+                    self.emit(Op::String(key));
+                    return Ok("string?".into());
+                }
                 for arg in args {
                     self.expr(&arg.value)?;
                 }
@@ -5139,6 +5397,8 @@ impl Compiler<'_, '_> {
             .get(name.as_str())
             .ok_or_else(|| self.unknown_call(owner, target, name, args))?;
         self.check_access(owner, id, span(target))?;
+        #[cfg(feature = "host")]
+        self.check_override(owner, name, args)?;
         if let Some(args) = self.index_values(owner, id, args)? {
             return self.bind_call(owner, id, &args, None);
         }
@@ -5230,7 +5490,8 @@ impl Compiler<'_, '_> {
         let mut seen = HashSet::new();
         // `payload: Self` collects the named arguments that are model fields.
         let collector = model.and_then(|_| f.params.iter().position(|p| queries::collects(&p.ty)));
-        let partial = collector.is_some_and(|c| f.params[c].ty == queries::PARTIAL);
+        let form = collector.map_or(records::View::Some, |c| records::View::of(&f.params[c].ty));
+        let filter = model.and_then(|_| f.params.iter().position(|p| filters::takes(&p.ty)));
         let mut collected = 0..0;
         // A record whose check waits for the arguments after it.
         let mut late: Option<records::Late> = None;
@@ -5263,7 +5524,7 @@ impl Compiler<'_, '_> {
             }
             if let (Some(m), Some(c)) = (model, collector)
                 && let Some((end, view)) =
-                    self.field_run(f, partial, m, args, index, seen.contains(&c))?
+                    self.field_run(f, form, m, args, index, seen.contains(&c))?
             {
                 let place = records::Place {
                     param: c,
@@ -5329,7 +5590,15 @@ impl Compiler<'_, '_> {
             } else {
                 flag
             };
-            let i = if let Some(label) = &arg.label {
+            let i = if let Some(i) = filter
+                && arg.label.is_none()
+                && flag.is_none()
+                && filters::condition(&arg.value, f.params.get(position))
+            {
+                // A condition is told by its shape, so it stands anywhere.
+                named |= i != position;
+                i
+            } else if let Some(label) = &arg.label {
                 named = true;
                 f.params
                     .iter()
@@ -5445,6 +5714,8 @@ impl Compiler<'_, '_> {
                     self.field_word(&arg.value, &expected)?
                 } else if p.ty.starts_with(queries::PATH) {
                     self.relation_paths(&arg.value, &p.ty, model)?
+                } else if filter == Some(i) {
+                    self.filter(&arg.value, model)?
                 } else if queries::header_form(&p.ty) {
                     self.header_word(&arg.value, &expected)?
                 } else {
@@ -5483,6 +5754,9 @@ impl Compiler<'_, '_> {
             }
             layout.push(i);
         }
+        if let (Some(c), Some(t)) = (collector, filter) {
+            filters::one_condition(seen.contains(&c), seen.contains(&t), self.at)?;
+        }
         for (i, p) in f.params.iter().enumerate() {
             if !p.optional && p.group.is_some_and(|g| !groups.contains(&g)) {
                 return Err(err("KS_MISSING", self.at, "Missing required alternative"));
@@ -5493,9 +5767,9 @@ impl Compiler<'_, '_> {
             // No field was named. The record may still be complete.
             if let Some((record, _)) = model
                 && collector == Some(i)
-                && !partial
+                && form != records::View::Some
             {
-                let view = self.written_fields(record, false, &[], self.at)?;
+                let view = self.written_fields(record, form, &[], self.at)?;
                 let place = records::Place {
                     param: i,
                     last: true,

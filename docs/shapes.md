@@ -113,6 +113,6 @@ Ragged rows, an unused symbol or a pattern where everything is ignored throws `M
 | Pattern | 256 cells |
 | Patterns in one call | 32 |
 
-There are no regular expressions, predicate functions or built-in named shapes. Draw the shape you want. Cells must be text, numbers or Booleans.
+Cells take no [regular expressions](native-types.md#regular-expressions), predicate functions or built-in named shapes. Draw the shape you want. Cells must be text, numbers or Booleans.
 
 Full list of calls: [mask library page](https://kscript.orimovo.co.uk/docs/lib/mask/).

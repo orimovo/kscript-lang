@@ -219,7 +219,11 @@ impl<'a> Compiler<'a, '_> {
 /// A field, the file that wrote its default and the default.
 type Filled<'a> = (&'a String, usize, &'a Expr);
 
-fn unknown_field<'a>(at: Span, key: &str, fields: impl Iterator<Item = &'a String>) -> Value {
+pub(super) fn unknown_field<'a>(
+    at: Span,
+    key: &str,
+    fields: impl Iterator<Item = &'a String>,
+) -> Value {
     let mut message = "Unknown field".to_owned();
     if key.len() > 64 {
         return err("KS_FIELD", at, &message);

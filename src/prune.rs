@@ -41,7 +41,7 @@ impl Program {
             *id = new;
         }
         for rule in &mut self.rules {
-            rule.renumber(&ids);
+            renumber(rule, &ids);
         }
         let mut layouts = vec![usize::MAX; self.slots.len()];
         let mut slots = Vec::new();
@@ -77,6 +77,21 @@ impl Program {
             })
             .collect();
         self.slots = slots;
+    }
+}
+
+/// The functions of a type follow to their new numbers.
+fn renumber(rule: &mut crate::refinement::Rule, ids: &[usize]) {
+    if rule.base == "map" {
+        return;
+    }
+    for term in &mut rule.checks {
+        if let Some(id) = term
+            .strip_prefix(['~', '?'])
+            .and_then(|id| id.parse::<usize>().ok())
+        {
+            *term = format!("{}{}", &term[..1], ids[id]);
+        }
     }
 }
 

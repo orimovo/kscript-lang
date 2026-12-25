@@ -17,7 +17,7 @@ pub(super) struct Registry<'a> {
     app: &'a Package,
     specs: &'a BTreeMap<String, Value>,
     graphs: Vec<Vec<Module>>,
-    targets: BTreeMap<String, Target>,
+    pub(super) targets: BTreeMap<String, Target>,
     legacy: Option<Target>,
 }
 
@@ -117,6 +117,35 @@ fn registration(expr: &Expr) -> Option<(&str, &str)> {
     (names.next().is_none() && name.len() <= 128 && identifier_part(name)).then_some((alias, name))
 }
 
+/// What a plan threw, in the words of whoever refused it. The text comes from
+/// a package, so it is one line without control characters.
+fn refused(thrown: &Val) -> Value {
+    let text = |key: &str| match thrown {
+        Val::Map(fields) => match fields.get(key) {
+            Some(Val::Str(text)) => &**text,
+            _ => "",
+        },
+        _ => "",
+    };
+    let (kind, message) = (text("type"), text("message"));
+    let code = match kind {
+        "Type" => crate::runtime::failure_code(thrown),
+        _ => "KS_THROW".into(),
+    };
+    let line = message.trim().chars();
+    let line: String = line
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .take(1000)
+        .collect();
+    let line = match line.as_str() {
+        "" => "The project or library rejected this command input",
+        line => line,
+    };
+    let mut found = error(&code, line);
+    found["error"] = json!(kind);
+    found
+}
+
 impl<'a> Registry<'a> {
     pub(super) fn discover(
         app: &'a Rc<Package>,
@@ -139,6 +168,8 @@ impl<'a> Registry<'a> {
             let mut graph = Graph::new(app, omit.clone(), true, None);
             graph.budget = budget;
             graph.visit(app, path.clone(), 0)?;
+            #[cfg(feature = "host")]
+            graph.find_blocks()?;
             crate::modules::link_factories(&mut graph.modules)?;
             budget = graph.budget;
             let id = result.graphs.len();
@@ -346,10 +377,12 @@ impl<'a> Registry<'a> {
             return Ok((
                 name,
                 self.targets.get(name).ok_or_else(|| {
-                    error(
+                    let mut unknown = error(
                         "KS_COMMAND_TARGET",
                         "Unknown target. Use --list to see registered targets.",
-                    )
+                    );
+                    unknown["names"] = json!(self.targets.keys().collect::<Vec<_>>());
+                    unknown
                 })?,
             ));
         }
@@ -361,13 +394,47 @@ impl<'a> Registry<'a> {
             return Ok((name, t));
         }
         if self.targets.len() != 1 {
-            return Err(error(
+            let mut unclear = error(
                 "KS_COMMAND_AMBIGUOUS",
                 &format!("Choose a target with {option} NAME or inspect --list"),
-            ));
+            );
+            unclear["names"] = json!(self.targets.keys().collect::<Vec<_>>());
+            return Err(unclear);
         }
         let (name, t) = self.targets.first_key_value().unwrap();
         Ok((name, t))
+    }
+
+    /// Add names to `env(require:)` of a listed block before its target takes
+    /// the setup, so that the target passes them on or refuses them by its own
+    /// rule. A block that calls its target itself has no such place.
+    #[cfg(feature = "host")]
+    pub(super) fn require(&mut self, name: &str, names: &Value) {
+        let names: Vec<_> = names.as_array().into_iter().flatten().collect();
+        let Some(t) = self.targets.get(name).filter(|_| !names.is_empty()) else {
+            return;
+        };
+        let Some(index) = t.statement else { return };
+        let S::Fn(f) = &mut self.graphs[t.graph][0].stmts[index].kind else {
+            return;
+        };
+        let bound = f.body.iter_mut().find_map(|s| match &mut s.kind {
+            S::Bind { name, value, .. } if name.starts_with("#to") => Some(value),
+            _ => None,
+        });
+        let Some(setup) = bound else { return };
+        let (start, end) = (setup.start, setup.end);
+        let expr = |kind| Expr { kind, start, end };
+        let names = names.into_iter().filter_map(Value::as_str);
+        let names = names.map(|n| expr(E::Str(n.into()))).collect();
+        let argument = syntax::Arg {
+            label: Some("require".into()),
+            value: expr(E::List(names)),
+            start,
+            end,
+        };
+        let before = std::mem::replace(setup, expr(E::Null));
+        setup.kind = E::Method(Box::new(before), "env".into(), vec![argument], start);
     }
 
     pub(super) fn evaluate(&self, name: &str, target: &Target, deploy: bool) -> Result<Value> {
@@ -377,16 +444,27 @@ impl<'a> Registry<'a> {
         plan()
     }
 
+    /// Why `select` chose a target nobody named.
+    #[cfg(feature = "host")]
+    pub(super) fn reason(&self, target: &Target) -> &'static str {
+        match self.builder(target) {
+            Some((_, b)) if b.default => "default",
+            _ => "sole",
+        }
+    }
+
     #[cfg(feature = "host")]
     pub(super) fn dotenv_target(&self) -> Result<Option<String>> {
         let mut matched = Vec::new();
         for (name, t) in &self.targets {
             if let Some((_, b)) = self.builder(t)
-                && lock_exists(&self.app.root.join(format!(".env.{name}")))?
+                && !environment::guarded(name)
+                && environment::has_file(&self.app.root, name)?
             {
                 matched.push((name, b.default));
             }
         }
+        let here: Vec<String> = matched.iter().map(|(name, _)| (*name).clone()).collect();
         match matched.as_slice() {
             [] => Ok(None),
             [(name, _)] => Ok(Some((*name).clone())),
@@ -394,7 +472,7 @@ impl<'a> Registry<'a> {
                 .into_iter()
                 .find(|(_, default)| *default)
                 .map(|(name, _)| Some(name.clone()))
-                .ok_or_else(conflict),
+                .ok_or_else(|| environment::undecided(&here)),
         }
     }
 
@@ -412,6 +490,11 @@ impl<'a> Registry<'a> {
             state = plan().map_err(|code| {
                 error(&code, "The project or library rejected this command input")
             })?;
+            if let Val::List(thrown) = &state
+                && let [thrown] = thrown.as_slice()
+            {
+                return Err(refused(thrown));
+            }
         }
         stdio::to_json(&state).map_err(|code| error(&code, "Invalid plan"))
     }
@@ -487,7 +570,7 @@ impl<'a> Registry<'a> {
                 for (alias, id) in &m.imports {
                     imports.insert(alias, relative(&graph[*id].path)?);
                 }
-                let pin = json!({"sha256":digest(&m.source),"manifest":m.manifest.as_deref(),"imports":imports});
+                let pin = json!({"sha256":digest(&m.source),"manifest":m.pinned_manifest(),"imports":imports});
                 if files
                     .insert(name, pin.clone())
                     .is_some_and(|prev| prev != pin)

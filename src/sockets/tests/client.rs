@@ -45,8 +45,10 @@ impl Transport for Memory {
         self.0.lock().unwrap().server_closed = true;
     }
 
-    fn waiting(&self) -> bool {
-        !self.0.lock().unwrap().to_server.is_empty()
+    fn ahead(&self, buf: &mut [u8]) -> usize {
+        let pipe = self.0.lock().unwrap();
+        let there = buf.iter_mut().zip(&pipe.to_server);
+        there.map(|(slot, byte)| *slot = *byte).count()
     }
 }
 

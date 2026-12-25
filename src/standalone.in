@@ -1,4 +1,5 @@
 use values::Val;
+type Name=String;
 use runtime::{LIMIT,boolean};
 
 // Data the program never changes, so requests, workers and helper threads read
@@ -35,6 +36,7 @@ impl State {
     const DEADLINE_INTERVAL: usize = 1024;
 
     fn new(locals: Vec<Val>) -> Self {
+        regex::spent();
         State {
             methods: runtime::MethodScope::default(),
             thrown: None,

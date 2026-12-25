@@ -1,24 +1,37 @@
-// Test fixture: a minimal MCP server written from the MCP 2025-06-18 spec.
-// It is not the kscript-libraries package. The compatibility job runs the
-// real one.
-fn ok(id: any, result: map): map => {jsonrpc: "2.0", id: id, result: result}
-fn err(id: any, code: int, text: string): map => {jsonrpc: "2.0", id: id, error: {code: code, message: text}}
+// Test fixture for the host side of `kscript mcp`, written from the MCP
+// 2025-11-25 spec. It is not the kscript-libraries package. The tool `ask`
+// hands its asks to the host as they are and returns the answers.
+fn ok(id: any, result: map): map => {reply: {jsonrpc: "2.0", id: id, result: result}}
+fn err(id: any, code: int, text: string): map => {reply: {jsonrpc: "2.0", id: id, error: {code: code, message: text}}}
 
-export fn reply(request: any, parseError: bool, catalog: string, version: string): map? {
+fn answered(answers: list, ask: any): any {
+    for answer in answers {
+        if answer.ask == ask { return answer }
+    }
+    return null
+}
+
+export fn reply(request: any, parseError: bool, context: map, answers: list): map? {
     if parseError {
         return err(null, -32700, "Parse error")
     }
-    if request->type() != "map" or not request->has("id") {
+    if request->type() != "map" {
+        return err(null, -32600, "Invalid request")
+    }
+    if not request->has("id") {
         return null
     }
     let id = request.id
     let method = request->get("method")
     let uri = "kscript://language/calls"
     if method === "initialize" {
-        return ok(id, {protocolVersion: "2025-06-18", capabilities: {resources: {}}, serverInfo: {name: "kscript", version: version}})
+        return ok(id, {protocolVersion: "2025-11-25", capabilities: {tools: {}, resources: {}}, serverInfo: {name: "kscript", version: context.version}})
     }
     if method === "ping" {
         return ok(id, {})
+    }
+    if method === "test/context" {
+        return ok(id, context)
     }
     if method === "resources/list" {
         return ok(id, {resources: [{uri: uri, name: "KScript call signatures", mimeType: "application/json"}]})
@@ -26,9 +39,15 @@ export fn reply(request: any, parseError: bool, catalog: string, version: string
     if method === "resources/read" {
         let params = request->get("params")
         if params->type() == "map" and params->get("uri") === uri {
-            return ok(id, {contents: [{uri: uri, mimeType: "application/json", text: catalog}]})
+            return ok(id, {contents: [{uri: uri, mimeType: "application/json", text: context.catalog}]})
         }
         return err(id, -32002, "Unknown resource")
+    }
+    if method === "tools/call" and request.params.name === "ask" {
+        let asks = request.params.arguments.asks
+        let open = asks->filter(fn(ask) => answered(answers, ask) == null)
+        if not open->isEmpty() { return {asks: open} }
+        return ok(id, {content: [], structuredContent: {answers: asks->map(fn(ask) => answered(answers, ask))}})
     }
     return err(id, -32601, "Unknown method")
 }

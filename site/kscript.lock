@@ -21,6 +21,16 @@
         "version": null
       }
     },
+    "_components/highlight.kscript": {
+      "imports": {
+        "html": "kscript-html/src/index.kscript"
+      },
+      "manifest": {
+        "name": null,
+        "sha256": "a3860736c0767f409b63b02624e87cd251df4108fb965367802dc53a80347643",
+        "version": null
+      }
+    },
     "_components/home.kscript": {
       "imports": {
         "html": "kscript-html/src/index.kscript"
@@ -72,9 +82,20 @@
         "version": null
       }
     },
-    "_components/window.kscript": {
+    "_components/surfaces.kscript": {
       "imports": {
         "html": "kscript-html/src/index.kscript"
+      },
+      "manifest": {
+        "name": null,
+        "sha256": "a3860736c0767f409b63b02624e87cd251df4108fb965367802dc53a80347643",
+        "version": null
+      }
+    },
+    "_components/window.kscript": {
+      "imports": {
+        "html": "kscript-html/src/index.kscript",
+        "io": "kscript-io/src/index.kscript"
       },
       "manifest": {
         "name": null,
@@ -95,10 +116,10 @@
       "imports": {},
       "manifest": {
         "name": "kscript/io",
-        "sha256": "25089513a888fa5fc89e70356047d9ab5a64f3edaeee1cce8d70081dc8064b56",
-        "version": "0.2.0"
+        "sha256": "5ec0af87f87f25db80a409d1549344edbc1b8be6d4e3929db085d70f526f1308",
+        "version": "0.3.0"
       },
-      "sha256": "94076a7220ef74fc26a48cb7adf5c86eb7f3e37269102b09de94e656331d157a"
+      "sha256": "24296f8b7e39a85e4f5558ad08f97c13f1d3955997551afcaa8aa3798bf43cba"
     },
     "kscript-markdown/src/index.kscript": {
       "imports": {
@@ -106,10 +127,10 @@
       },
       "manifest": {
         "name": "kscript/markdown",
-        "sha256": "ad906261f65fba425fa0b472317266ed0ae4ee157a368585826c95f79c1f4934",
-        "version": "0.1.0-rc.7"
+        "sha256": "55851e49b9250c34db9753e8b4efedd15eb0fe1df837cc8f0dbc7ac5f3947652",
+        "version": "0.1.0-rc.8"
       },
-      "sha256": "3b80250ce0a29dc60e5dcda0b690a1926e6e31fd455a221364058c84140b18d9"
+      "sha256": "a72792adf38437e2f19ab7029bc28660716cbe75477a6648b95ebd6e361406c2"
     },
     "kscript-view/src/index.kscript": {
       "imports": {

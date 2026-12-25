@@ -289,4 +289,6 @@ Every other failure, such as a division by zero, lists its calls in the same way
 
 `throw "No scores yet"` has the type `Error`, so `catch Error` and a plain `catch` handle it.
 
+An application whose [settings](settings.md#when-a-setting-is-missing) are missing or wrong ends with `KS_SETTING` before its first line. That one does name every setting.
+
 `kscript explain KS_THROW` describes any code. See [debugging](debugging.md).

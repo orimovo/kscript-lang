@@ -11,10 +11,19 @@ pub(crate) struct Grants {
     env: BTreeSet<String>,
 }
 
-const NAMES: [&str; 10] = [
+pub(super) const NAMES: [&str; 11] = [
     "read", "write", "connect", "listen", "exec", "service", "clock", "edit", "ask", "random",
+    "settings",
 ];
 const MAX_ENV: usize = 16;
+
+/// Whether a manifest may delegate this name.
+pub(super) fn known(name: &str) -> bool {
+    match name.strip_prefix("env:") {
+        Some(name) => crate::system::env_name(name),
+        None => NAMES.contains(&name),
+    }
+}
 
 impl Grants {
     pub(super) fn parse(value: &Value) -> Result<Self> {
@@ -84,6 +93,10 @@ impl Grants {
         self.has("edit")
     }
 
+    pub(crate) fn settings(&self) -> bool {
+        self.has("settings")
+    }
+
     pub(crate) fn any(&self) -> bool {
         self.bits != 0 || !self.env.is_empty()
     }
@@ -101,6 +114,10 @@ impl Grants {
 
     fn has(&self, grant: &str) -> bool {
         Self::bit(grant).is_some_and(|bit| self.bits & bit != 0)
+    }
+
+    pub(crate) fn env(&self) -> &BTreeSet<String> {
+        &self.env
     }
 
     pub(crate) fn reads_env(&self, name: &str) -> bool {
@@ -140,6 +157,9 @@ impl Grants {
     pub(crate) fn allows(&self, primitive: &str) -> bool {
         match primitive {
             "hostEnv" => !self.env.is_empty(),
+            "hostSetting" | "hostSettings" | "hostSettingKept" | "hostSettingOverride" => {
+                self.has("settings")
+            }
             "hostByteLength" | "hostTerminal" | "hostPrintError" => self.any(),
             // A line for whoever runs the program, with nothing hidden in it.
             "hostLog" | "hostLogs" | "hostLogged" => true,

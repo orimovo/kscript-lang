@@ -16,6 +16,7 @@ mod asks;
 mod bundles;
 #[cfg(feature = "lsp")]
 mod models;
+mod patterns;
 
 // cursor() can only return finished top-level statements. Give the parser a
 // complete member and close the surrounding expression and blocks so it can
@@ -382,6 +383,7 @@ fn literal_type<'a>(value: &E, fence: &impl Fn(&str) -> &'a str) -> &'a str {
         E::Money(_) => "money",
         E::Duration(_) => "duration",
         E::Handle(_) => "handle",
+        E::Regex(_) => "regex",
         E::List(_) => "list",
         E::Map(..) | E::Parallel(_) => "map",
         _ => "any",
@@ -456,7 +458,8 @@ fn outer_enum<'a>(
 }
 
 /// What follows `Card.` for a component `ty`, written `Card` or `alias.Card`:
-/// its methods, and `Action`. The flag says that the name is called.
+/// its methods, and `Action`. Settings `App.` have their fields. The flag says
+/// that the name is called.
 fn component_members<'a>(
     decls: &'a [Stmt],
     graph: Option<&'a [Module]>,
@@ -477,6 +480,11 @@ fn component_members<'a>(
         (!name.contains(['#', '@', '.'])).then_some(name)
     };
     let shared = |export: bool| home == 0 || export;
+    #[cfg(feature = "host")]
+    if shared(outer.export) && compiler::is_settings(graph, home, &outer.name) {
+        let fields = outer.members.iter();
+        return fields.map(|(name, _)| (name.as_str(), false)).collect();
+    }
     graph[home]
         .stmts
         .iter()
@@ -1532,7 +1540,7 @@ fn project(path: &Path, decls: &[Stmt], dev: bool, _names: Spelled<'_>) -> Optio
     }
     #[cfg(feature = "lsp")]
     if !_names.is_empty() {
-        return modules::open::load_open(path, Some(decls.to_vec()), dev, _names).ok();
+        return modules::open::load_open(path, Some(decls.to_vec()), dev, _names, None).ok();
     }
     let graph = modules::load_with(path, Some(decls.to_vec()), dev).ok()?;
     #[cfg(feature = "lsp")]
@@ -1541,7 +1549,7 @@ fn project(path: &Path, decls: &[Stmt], dev: bool, _names: Spelled<'_>) -> Optio
         .values()
         .any(|&id| !graph[id].members.is_empty())
     {
-        return modules::open::load_open(path, Some(decls.to_vec()), dev, _names).ok();
+        return modules::open::load_open(path, Some(decls.to_vec()), dev, _names, None).ok();
     }
     let test = modules::is_test_source(path);
     modules::verify(&graph, test, modules::Mode::Check, modules::Demand::Rights).ok()?;
@@ -2546,6 +2554,12 @@ fn complete_in(
             return Ok(empty);
         }
     }
+    if let Some(names) = patterns::names(&tokens) {
+        for name in names {
+            offer(&name, "");
+        }
+        return Ok(json!({"items":items,"start":start,"end":end}));
+    }
     if let [.., receiver, op @ ("." | "?." | "->")] = tokens.as_slice() {
         let Some(tree) = member_tree(s, start, &tokens) else {
             return Ok(empty);
@@ -2617,6 +2631,17 @@ fn complete_in(
             for name in compiler::moments::type_calls(receiver) {
                 offer(name, parens);
             }
+        }
+        // `App` is bound to its block, and stands for its values.
+        #[cfg(feature = "host")]
+        if *op == "."
+            && let Some(g) = graph.as_deref()
+            && compiler::is_settings(g, 0, receiver)
+        {
+            for (name, _) in component_members(&tree, Some(g), receiver) {
+                offer(name, "");
+            }
+            return Ok(json!({"items":items,"start":start,"end":end}));
         }
         match target {
             // A behaviour contract exposes only its own methods.

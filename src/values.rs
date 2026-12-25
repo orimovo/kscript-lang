@@ -8,7 +8,7 @@ use std::rc::Rc;
 pub const TYPES: &[&str] = &[
     "int", "float", "bool", "null", "string", "list", "map", "money", "duration", "handle",
     "email", "uuid", "filePath", "ip", "cidr", "mac", "port", "hex", "slug", "semver", "function",
-    "bytes", "date", "datetime", "url",
+    "bytes", "date", "datetime", "url", "regex",
 ];
 
 pub const FIELDS: &[(&str, &str, &str)] = &[
@@ -48,6 +48,8 @@ pub const FIELDS: &[(&str, &str, &str)] = &[
     ("url", "query", "map"),
     ("url", "fragment", "string"),
     ("url", "origin", "string"),
+    ("regex", "pattern", "string"),
+    ("regex", "flags", "string"),
     ("money", "currency", "string"),
     ("money", "amount", "float"),
     ("duration", "ms", "int"),
@@ -83,6 +85,12 @@ pub const METHODS: &[(&str, &str, usize, &str)] = &[
     ("string", "split", 1, "string[]"),
     ("string", "replace", 2, "string"),
     ("string", "countOf", 1, "int"),
+    ("string", "matches", 1, "bool"),
+    ("string", "find", 1, "map?"),
+    ("string", "findAll", 1, "list"),
+    ("string", "toRegex", 0, "regex"),
+    ("string", "toRegex", 1, "regex"),
+    ("string", "escapeRegex", 0, "string"),
     ("string", "isEmpty", 0, "bool"),
     ("string", "isBlank", 0, "bool"),
     ("string", "isNumeric", 0, "bool"),
@@ -802,8 +810,10 @@ impl Val {
     }
 
     /// Whether comparing or passing on this value would expose a hidden one.
+    #[inline]
     pub(crate) fn holds_hidden(&self) -> bool {
-        self.hidden_within(0)
+        // Every comparison asks, and most are of plain values.
+        matches!(self, Hidden(_) | List(_) | Map(_) | Function(_)) && self.hidden_within(0)
     }
 
     pub(crate) fn hidden_within(&self, depth: usize) -> bool {
@@ -829,6 +839,10 @@ impl Val {
             "false" => Ok(Bool(false)),
             "null" => Ok(Null),
             _ if text.starts_with('@') => Str(text.into()).coerce("handle"),
+            _ if text.starts_with('/') => {
+                let made = crate::regex::literal(text).ok_or("KS_REGEX")?;
+                Ok(Native(Domain::Regex(made)))
+            }
             _ if text
                 .get(..3)
                 .is_some_and(|c| c.bytes().all(|b| b.is_ascii_uppercase())) =>
@@ -1043,6 +1057,12 @@ impl Val {
             return Ok(());
         }
         match self {
+            // Reading short text as characters checks it, and a size needs none.
+            Str(s) | Uuid(s) | Handle(s) | Email(s) | Path(s) if out.secrets == Secrets::Count => {
+                let size = s.as_bytes().len();
+                out.remaining = out.remaining.checked_sub(size).ok_or(LIMIT)?;
+                Ok(())
+            }
             Str(s) | Uuid(s) | Handle(s) | Email(s) | Path(s) => out.push(s),
             Native(n) => out.format(format_args!("{n}")),
             Bool(b) => out.push(if *b { "true" } else { "false" }),
@@ -1195,6 +1215,12 @@ impl Val {
 
     fn equals(&self, r: &Self) -> bool {
         match (self, r) {
+            // A pattern is the same or not, and has no order.
+            (Native(Domain::Regex(a)), v) | (v, Native(Domain::Regex(a))) => match v {
+                Native(Domain::Regex(b)) => a == b,
+                Str(s) => a.text() == s.as_str(),
+                _ => false,
+            },
             (Native(_), _) | (_, Native(_)) => self.compare(r) == Some(Ordering::Equal),
             (Str(_), Email(_) | Handle(_) | Uuid(_) | Money(..) | Path(_) | Duration(_)) => {
                 self.clone().coerce(r.ty()).as_ref() == Ok(r)
@@ -1237,7 +1263,8 @@ impl Val {
     /// A hidden value answers only `??` and a test for `null`.
     pub fn equality(self, op: &str, right: Self) -> ValueResult {
         room::work(room::heft(&self).max(room::heft(&right)))?;
-        if self != Null && right != Null && (self.holds_hidden() || right.holds_hidden()) {
+        let null = matches!(self, Null) || matches!(right, Null);
+        if !null && (self.holds_hidden() || right.holds_hidden()) {
             return Err(SECRET.into());
         }
         let eq = if op.len() == 3 {
@@ -1267,7 +1294,7 @@ impl Val {
 
     pub fn arithmetic(self, op: &str, right: Self) -> ValueResult {
         match op {
-            "??" => return Ok(if self == Null { right } else { self }),
+            "??" => return Ok(if matches!(self, Null) { right } else { self }),
             // A union arm asks for its member's mark. Source cannot write it.
             "#is" => {
                 return Ok(Bool(matches!(
@@ -1517,6 +1544,7 @@ impl Val {
                     order.into_iter().map(|i| xs[i].clone()).collect(),
                 )))
             }
+            (Str(s), "#round" | "#replaced", _) => crate::regex::method(&s, name, args),
             (_, "#items" | "#pairs", []) => Err("KS_TYPE".into()),
             _ => Err("KS_METHOD".into()),
         }
@@ -2093,15 +2121,12 @@ fn text_method(s: Text, name: &str, args: &[Val]) -> ValueResult {
         ("containsOnly", [Str(allowed)]) => {
             // Avoid allocating a list of characters or repeatedly scanning a long alphabet.
             if allowed.as_bytes().is_ascii() {
-                let mut set = [false; 128];
+                // A place for every byte, so none needs a check of its own.
+                let mut set = [false; 256];
                 for &b in allowed.as_bytes() {
-                    set[b as usize] = true;
+                    set[usize::from(b)] = true;
                 }
-                Ok(Bool(
-                    s.as_bytes()
-                        .iter()
-                        .all(|&b| b.is_ascii() && set[b as usize]),
-                ))
+                Ok(Bool(s.as_bytes().iter().all(|&b| set[usize::from(b)])))
             } else {
                 let set = distinct(allowed.chars());
                 Ok(Bool(s.chars().all(|c| set.contains(&c))))
@@ -2245,6 +2270,8 @@ fn text_method(s: Text, name: &str, args: &[Val]) -> ValueResult {
             append(&mut out, suffix)?;
             Ok(Str(out.into()))
         }
+        ("toRegex" | "escapeRegex" | "matches" | "find" | "findAll", _)
+        | ("split" | "replace", [Native(_), ..]) => crate::regex::method(&s, name, args),
         _ => Err("KS_ARGUMENT".into()),
     }
 }

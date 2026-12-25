@@ -6,7 +6,7 @@
 use crate::{
     form,
     gc::Shared,
-    refinement::{self, Failure, MAX_FAILURES, Rule},
+    refinement::{self, Failure, MAX_FAILURES, Rule, owned},
     runtime,
     values::{Val, distinct},
 };
@@ -44,23 +44,24 @@ impl<'a> Mapping<'a> {
     }
 
     /// Each field that has a key, with its path.
-    fn fields(&self) -> impl Iterator<Item = (&'a String, &'a String)> {
+    fn fields(&self) -> impl Iterator<Item = (&'a str, &'a str)> {
         self.table
             .fields
             .iter()
-            .filter(|(f, _)| !f.starts_with('#'))
+            .map(|(field, path)| (&**field, &**path))
+            .filter(|(field, _)| !field.starts_with('#'))
     }
 
     /// Sorted, so the paths that share their first steps stand together.
     fn paths(&self) -> Vec<&'a str> {
-        distinct(self.fields().map(|(_, path)| path.as_str()))
+        distinct(self.fields().map(|(_, path)| path))
             .into_iter()
             .collect()
     }
 
     fn nested(&self, field: &str) -> Option<&'a str> {
-        let id = self.table.fields.get(&format!("#={field}"));
-        id.map(String::as_str)
+        let id = self.table.fields.get(format!("#={field}").as_str());
+        id.map(|id| &**id)
     }
 
     /// Whether `key` may sit in the `...field` map: not the name of another
@@ -69,7 +70,7 @@ impl<'a> Mapping<'a> {
         self.table
             .fields
             .get("#rest")
-            .is_some_and(|rest| key == rest)
+            .is_some_and(|rest| *key == **rest)
             || !self.owner.fields.contains_key(key)
     }
 }
@@ -170,7 +171,7 @@ fn renamed(
     let map = Mapping::of(id, rules)?;
     let mut fields = Fields::new();
     for (field, path) in map.fields() {
-        let kind = map.owner.fields.get(field).map_or("", String::as_str);
+        let kind = map.owner.fields.get(field).map_or("", |kind| &**kind);
         // A supplied private field is refused, never dropped.
         let own = map.owner.private(field).and_then(|_| data.get(field));
         let value = match own.map_or_else(|| find(data, path), Ok) {
@@ -194,11 +195,11 @@ fn renamed(
             }
             Err(_) => continue,
         };
-        fields.insert(field.clone(), value);
+        fields.insert(owned(field), value);
     }
     if let Some(rest) = map.table.fields.get("#rest") {
         let extra = beside(data, &map.paths(), &|key| map.keeps(key), &mut |_, _| true);
-        fields.insert(rest.clone(), Val::Map(Shared::new(extra)));
+        fields.insert(owned(rest), Val::Map(Shared::new(extra)));
     }
     if map.table.fields.contains_key("#strict") {
         // A private field's name is already refused as `KS_PRIVATE`.
@@ -307,7 +308,7 @@ fn keyed(mut failure: Failure, sent: &Val, id: &str, rules: &[Rule]) -> Option<F
     // A rule of a mapped struct itself names its fields by its keys.
     if let Some(map) = map.filter(|_| rest.is_empty()) {
         for field in &mut failure.fields {
-            if let Some(key) = map.table.fields.get(field) {
+            if let Some(key) = map.table.fields.get(field.as_str()) {
                 *field = spelled(key);
             }
         }
@@ -383,7 +384,7 @@ fn object(data: &Fields, id: &str, rules: &[Rule]) -> Result<Val, String> {
         .table
         .fields
         .get("#rest")
-        .and_then(|rest| data.get(rest))
+        .and_then(|rest| data.get(&**rest))
     {
         Some(Val::Map(extra)) => {
             let keep = &mut |_: &[&str], _: &str| true;

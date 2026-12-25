@@ -2,6 +2,7 @@
 use crate::{
     dates::{self, Moment},
     gc::Shared,
+    regex::Regex,
     values::{MAX_BYTES, Text, Val},
     version::Version,
     web_address,
@@ -14,7 +15,7 @@ use std::{
 };
 
 pub const TYPES: &[&str] = &[
-    "ip", "cidr", "mac", "port", "semver", "hex", "slug", "date", "datetime", "url",
+    "ip", "cidr", "mac", "port", "semver", "hex", "slug", "date", "datetime", "url", "regex",
 ];
 pub const METHODS: &[(&str, &str, usize, &str)] = &[
     ("ip", "in", 1, "bool"),
@@ -48,6 +49,7 @@ pub enum Domain {
     Date(i32),
     Datetime(Moment),
     Url(Rc<web_address::Url>),
+    Regex(Rc<Regex>),
 }
 
 use Domain::*;
@@ -124,6 +126,7 @@ impl fmt::Display for Domain {
             Date(day) => dates::write_date(*day, out),
             Datetime(at) => dates::write_moment(*at, out),
             Url(url) => out.write_str(url.text()),
+            Self::Regex(regex) => out.write_str(&regex.text()),
         }
     }
 }
@@ -189,6 +192,10 @@ impl Domain {
             "date" => Ok(Date(dates::parse_date(s)?)),
             "datetime" => Ok(Datetime(dates::parse_moment(s)?)),
             "url" => Ok(Url(Rc::new(web_address::Url::parse(s)?))),
+            "regex" => {
+                let made = crate::regex::parse(s).ok_or("KS_REGEX")?;
+                Ok(Self::Regex(Rc::new(made)))
+            }
             _ => Err("KS_TYPE"),
         }
     }
@@ -213,6 +220,7 @@ impl Domain {
             Date(_) => "date",
             Datetime(_) => "datetime",
             Url(_) => "url",
+            Self::Regex(_) => "regex",
         }
     }
 
@@ -270,6 +278,8 @@ impl Domain {
             (Date(_) | Datetime(_), _) => return dates::field(self, name),
             (Url(url), _) => return url.field(name),
             (Semver(v), "prerelease") => Str(v.pre.as_str().into()),
+            (Self::Regex(r), "pattern") => Str(r.pattern.as_str().into()),
+            (Self::Regex(r), "flags") => Str(r.flags.as_str().into()),
             _ => return Err("KS_FIELD".into()),
         })
     }
@@ -296,7 +306,7 @@ impl Domain {
         }
         // A text search reads the canonical text. Only a CIDR has members.
         if matches!(name, "startsWith" | "endsWith" | "includes" | "split")
-            && !matches!(self, Port(_))
+            && !matches!(self, Port(_) | Self::Regex(_))
             && args.len() == 1
         {
             let name = if name == "includes" { "contains" } else { name };
@@ -369,7 +379,12 @@ pub fn methods() -> impl Iterator<Item = (&'static str, &'static str, usize, &'s
                 ("split", 1, "list"),
             ]
             .into_iter()
-            .filter(move |(name, _, _)| *name == "toString" || kind != "port")
+            // Only `toString`, which comes first, for what is no text to search.
+            .take(if matches!(kind, "port" | "regex") {
+                1
+            } else {
+                5
+            })
             .map(move |(name, n, result)| (kind, name, n, result))
         }))
 }

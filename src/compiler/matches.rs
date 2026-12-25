@@ -326,6 +326,13 @@ impl Compiler<'_, '_> {
 
     /// Leaves on the stack whether the value in `slot` is what `pattern` says.
     fn pattern_test(&mut self, pattern: &Expr, subject: &str, slot: usize) -> Result<()> {
+        if patterns::pattern_text(pattern).is_some() {
+            return Err(err(
+                "KS_TYPE",
+                span(pattern),
+                "An arm compares values. Use if with ->matches() for a pattern",
+            ));
+        }
         let Some((from, to, both)) = range(pattern) else {
             self.emit(Op::Load(slot));
             self.expr_for(pattern, subject)?;

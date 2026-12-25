@@ -242,8 +242,8 @@ mod tests {
         program
             .run_to(
                 &mut crate::runtime::Output::held(),
-                Some(&mut |frame, _, _, _| {
-                    if matches!(program.bodies[frame.body].ops[frame.pc], Op::Store(0)) {
+                Some(&mut |live| {
+                    if matches!(live.moment, crate::vm::Moment::Step(Op::Store(0))) {
                         stores += 1;
                     }
                     true

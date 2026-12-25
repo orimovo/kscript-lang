@@ -19,6 +19,29 @@ Observation and reproduction command
 Evidence, remaining checks and next owner
 ```
 
+### OLD-1 · Code for earlier native versions · Reviewed
+
+24 December · Compiler maintainers · `perf/drop-old-version-code`. Files: `src/modules.rs` (`REVIEWED`, `session_policy`, `view_plan`), `src/views.rs`, `src/view_html.rs`.
+
+| Change to review | Rule it must keep |
+| --- | --- |
+| Reviewed adapters are one table: package, entry digest, digests of the other files | An adapter passes only with exactly the files of its row |
+| `http.sessionSameSite` needs the reviewed `kscript/http` | Any other one is refused |
+| One scan of the markup: the scan for views kept as data is gone | Everything that a compiled view refused is still refused, and in a component too |
+
+| For another branch | What to do |
+| --- | --- |
+| `feat/settings`, `feat/binary-data` | Add a row to `REVIEWED` for each new adapter, in place of the lists that conflict |
+| `feat/typed-forms` | Once it is merged, remove the `context` hook of a block library: only local tests export one |
+
+| Kept on purpose | Why |
+| --- | --- |
+| The row of `kscript/io` 0.1.1 | `orimovo/orimovo` builds its native site with it. Raise that site first |
+
+The review read the three rules above and changed each on purpose: a test now fails for every such change. A project made with 0.16.0 has `kscript/http` 0.3.0-rc.3 and is refused by name until it takes the current one.
+
+Reproduce with `cargo test --locked --all-features --bin kscript -- views:: modules::`.
+
 ### RECORDS-1 · Records for a model library · Reviewed, one decision owed
 
 24 December · Compiler maintainers · `feat/model-records`. Files: `src/compiler/records.rs`, `src/compiler/queries.rs`, `src/compiler/relations.rs` (`returned_instance`), `src/refinement.rs` (`broken`).
@@ -40,6 +63,55 @@ Evidence, remaining checks and next owner
 Executed: every verb form over generated programs against 0.16.0, on the VM and as built programs. Read only: Windows and Linux paths.
 
 Reproduce with `cargo test --locked --features host --test it -- model_records:: model_paths:: queries:: model_exposure::`.
+
+### FILTERS-1 · Conditions and new records for a model library · Reviewed
+
+24 December · Compiler maintainers · `feat/databases`. Files: `src/compiler/filters.rs`, `src/compiler/records.rs` (`filled`, `view`), `src/compiler/relations.rs` (`belongs_to`, `references`), `src/compiler/tables.rs` (`table_of`), `src/syntax.rs` and `src/modules.rs` (`rule` in a block).
+
+| Change to review | Rule it must keep |
+| --- | --- |
+| `Self.Filter` gives the library a tree of field names and values | A name comes from the model in the source, never from data. No order or text test on a `hidden` field, no test on another file's `private` field |
+| `Self.New` takes the fields out that the library fills in | An ID in data never reaches the library as part of the record |
+| `FieldType.references` tells a library the table and key of another model | Only a table name written in the source |
+| `rule` lines in a model block | Checked as those of a struct, on the VM and in built programs |
+
+Executed: `cargo test --locked --features host,ide --test it -- model_filters::` on macOS, and `kscript/orm` on SQLite and PostgreSQL.
+
+Independent review, 24 December, on macOS.
+
+| Checked | How | Result |
+| --- | --- | --- |
+| Odd text, `LIKE` signs, NUL, empty and 201-value lists, null rules, brackets and `not`, on both databases | Run | Same rows on both. NUL is now refused on both |
+| `where({})`, `findBy({})` | Run | Matched every row. Fixed in `kscript/orm`, `tests/storage-where.test.kscript` |
+| A column the table lacks | Run | SQLite matched every row, also for a delete. Fixed in the provider, `a_name_without_a_column_is_never_a_text` |
+| `hidden` and `private` fields in JSON, errors, joins, pages and conditions | Run | Not shown. ⚠️ By name, `where(code: "x")` still asks another file's `private` field, as in RECORDS-1 |
+| The compiler difference, editor and help included | Read only | Nothing found |
+
+### DATABASES-1 · Open transactions and commands that run in a project · Reviewed
+
+24 December · Compiler maintainers · `feat/databases`. Files: `src/service.rs` (`held`, `done`), `src/modules/blocks.rs`, `src/program_command.rs`, `src/project_command.rs` (`program`), `src/system.rs` (`attended`). In kscript-libraries: `services/src/storage/` (`open.rs`, `migrations.rs`, `adopt.rs`).
+
+| Change to review | Rule it must keep |
+| --- | --- |
+| The host marks `sql.begin` and sends `done` | No request begins inside the transaction of another one, also after a timeout, a throw or a fatal limit |
+| `projectBlocks("..")` | Fixed when the program is compiled, from the project's own modules. It gives a library no file access |
+| A library command runs as a program | No grant without a flag on the command line, the same lock as the main program, refused in production, and the main program's own statements never run |
+| The files that a command returns | New `.kscript` files directly in a folder that the library declares. No path out of it, no link, nothing replaced |
+| One call of a command may take 15 minutes | Only in such a command. A request keeps five seconds |
+| A SQLite file of another program opens closed | Every operation but `sql.adopt` is refused, and `sql.adopt` writes only after its copy is complete |
+
+Executed on macOS: the tests named in [the progress file](progress/2026-12-24-databases.md), with programs killed inside a transaction and inside a migration.
+
+Independent review, 24 December, on macOS. The problems were all in the libraries. [The progress file](progress/2026-12-24-databases.md#security-review) lists each with its test.
+
+| Checked | How | Result |
+| --- | --- | --- |
+| A throw, a time limit, a killed connection, two at once, nesting, a migration inside `atomic` | Run | Nothing half saved. Totals held |
+| Migrations edited, out of order, stopped, six at once, undone twice at once, in production | Run | Two undone at once went too far. Fixed |
+| Drops, rebuilds, renames, foreign keys, cycles, existing rows that break a key | Run | Three ways to lose data on SQLite. Fixed |
+| `held` and `done` beside the byte frames of main | Run | `cargo test --features host --bin kscript service::` |
+| A library command: paths out of its folder, links as file, folder and parent, existing files, two names that differ in case, names of built-in commands, rights without a flag, a changed library, production | Run | Each refused, and nothing was written |
+| `projectBlocks` beyond its own tests, Windows and Linux paths | Read only | Nothing found |
 
 ### LOCKS-1 · Second program and failed add · Reviewed, other platforms owed
 
@@ -137,12 +209,12 @@ Independent review, static plus executed. No critical or high findings. Fixed wi
 
 | Open finding | Evidence | Next check |
 | --- | --- | --- |
-| No CI job builds the CLI with a test key, so the signed `Catalogue::load` path runs only in unit tests | Static | Add a job: build with a throwaway key, sign a fixture, run `--verify-libraries` on good, unsigned, foreign-key and tampered-tag catalogues |
 | A release CLI accepts a `prerelease`-signed index | Static | Pin the accepted channel at build time |
+| Setup takes its rollback limit from the installed index, also when the publisher did not sign it. A leaked key that signed a very high tag blocks every update until KScript is uninstalled | Executed, 24 December | Decide whether an update may ignore the tag of an index that it has just refused |
 | A PR that lowers `catalogue.json` passes CI. Only release and the raise bot refuse it | Static | Run `tools/catalogue.py check --not-older-than` against the base branch's file in the quick job |
 | Sibling index and signature reads check metadata, then read (TOCTOU, unbounded read by a local writer). The signature still protects integrity | Static | Open without following links and read with a size cap |
 | A new test file using `needs_released_catalogue!()` could miss the `KSCRIPT_REQUIRE_RELEASED_CATALOGUE` run and skip silently | Static | Have `check.py` compare macro users with the CI test lists |
-| The raise bot's PR uses `GITHUB_TOKEN`, so CI does not start on it, and `pin` runs without the key | Static | Use an App token or review manually. Pass the key once provisioned |
+| The raise bot's PR uses `GITHUB_TOKEN`, so CI does not start on it | Static | Use an App token or review manually |
 | `check.py` matches `repository:` then `ref:` only in that order | Static | Parse the YAML |
 
 **17 December · F18 `kscript docs` · security review.** Branch `feat/docs-command-e94064`, libraries `feat/docs-library`. An independent review (executed against a dev build and the 8 `tests/docs.rs` cases; export race static) found nothing high or medium. Sound: HTML escaping, link allow-list (local, `#`, https), 127.0.0.1-only bind with Host check, route and export path checks, renderer sandbox (no echo, host calls, adapters or undeclared imports), size caps, absence from production. Owner: F18 session until merged. [Parity inventory](docs/docs-parity.md): Playground and `/api/run` are not built yet and need their own review.
@@ -582,6 +654,46 @@ Merged with BUNDLE-1 afterwards: a program's list holds the bundle members it na
 
 Accepted: `kscript/test-app` is known by its name, not by a reviewed digest, because the call gives nothing that the test lacks. The copy of the service program is run from the temporary folder of the system, from a folder that only the user can open.
 
+### SETTINGS-1 · Settings and environments, security review · Reviewed, tests in place
+
+24 December · Compiler maintainers, branch `feat/settings` here and in kscript-libraries. Reviewed on 24 December by someone who wrote none of it. Rules: [settings](docs/security.md#settings-of-the-application). Tests: [tests/settings.rs](tests/settings.rs), `debug::protocol::a_program_has_its_settings_and_no_step_shows_a_secret`.
+
+| Trace | Where |
+| --- | --- |
+| Only the application declares a block. Only the reviewed `kscript/settings`, or a package with `"host": ["settings"]`, reaches the calls | `find_settings` and `settings_host` in `src/compiler/settings.rs`, `reviewed` in `src/modules.rs` |
+| The host looks up a name only when it is among the declared names that the compiler passes, and a name of the shell only with `--read-env` | `call` and `find` in `src/settings.rs`, `src/system.rs` |
+| A hidden value is hidden before the library sees it. A hidden field takes none from a committed file | `call` in `src/settings.rs`, `secret` in `src/compiler/settings.rs` |
+| `.env` files are read for a run, a test (`.env.test` only) and the debugger, never for a build. A link, a large file and a name of the shell in `${NAME}` are refused | `open`, `lines` and `value` in `src/modules/environment.rs` |
+| Production is never chosen without its name | `pick` and `declared` in `src/modules/environment.rs` |
+| The lock holds names, for each program. The digest of `kscript.json` leaves the values out | `Reached::of` in `src/modules/locks.rs`, `pinned` in `src/modules/manifest.rs` |
+| The message of a deploy provider reaches the person on one line of at most 1,000 characters, and a hidden value in it stays hidden | `src/project_command.rs`, `tests/commands.rs` |
+| A deployment plan has the names of the settings, never a value of a `.env` file or the shell. It loads the entry in the mode of a build, so no such file is read | `deployed` in `src/project_command.rs`, `settings_plan` in `src/compiler/settings.rs` |
+| The names the server must have reach the target as `env(require:)`. The CLI writes them into the block it evaluates, after the lock is checked | `require` in `src/command_registry.rs` |
+| A target sends a value, or stops and names it. A value with a mark of the host such as `${file:KEY}` is refused | In kscript-libraries: `deploy` in `kscript/run`, `literal` in `kscript/server`. The host itself refuses a mark whose name the plan does not declare |
+| A file on the server of `kscript/systemd` `variables:` is read by root only. The receiver does not open it | `unit_file` in `remote/receiver.py` |
+
+| Found by the review and fixed | Test in `tests/settings.rs` |
+| --- | --- |
+| A `kscript/run` project ran in production without its name: as the only environment, by `.env.production` or marked default. `--env none` still took `.env.local` | `production_runs_only_by_its_name_and_none_means_none` |
+| A program carried every key of `kscript.json` and `config({..})`, also a password that no setting declares | `a_program_holds_no_committed_value_that_it_does_not_declare` |
+| A `hidden` field inside a list took its value from `kscript.json`. A misspelt key there, and `"mail.from"`, were ignored | `a_committed_list_holds_no_secret_and_no_unknown_key` |
+| `KS_MANIFEST` showed the line of a secret below a misspelt key or beside a syntax error, and named no key when two were wrong | `a_line_that_may_hold_a_value_is_only_named` in `src/modules/manifest.rs`, `a_wrong_manifest_says_where_and_what_was_meant` |
+| A `.env` file that is a link, a folder or not UTF-8, and a shell value that no setting can hold, were errors without a name. A chain of `${NAME}` could take much memory | `a_file_that_cannot_be_read_is_named` |
+| A package got nothing, without a word, for a line that cannot be read. One that calls the settings got an empty hint | `a_line_that_cannot_be_read_stops_a_delegated_package`, `a_package_that_reaches_for_the_settings_is_told_to_take_a_value` |
+| A `KSCRIPT_ENV` line in `.env` that cannot be read was skipped, so another environment ran | `an_environment_is_chosen_for_a_reason_or_not_at_all` |
+| `.env.local` beside a declared `production` was ignored. A setting read in `parallel` was refused | `a_file_of_ones_own_counts_beside_a_declared_production`, `an_entry_that_runs_beside_others_reads_a_setting` |
+
+| Still open | Note |
+| --- | --- |
+| Names of variables on Windows, which ignores their case | Read only |
+| Whether a value that is not `hidden` may stand in a built program and in a plan | Decided so: it is in a committed file already |
+| The settings a test overrides do not reach the main program it asks | A gap, not a leak |
+| The files that `docker build` of `kscript/server` gets | The image and its programs hold no `.env` file. The files still go to the Docker machine unless `.dockerignore` names them |
+
+### LANE-1 · A lane of a queue stays behind when workers are killed · Open
+
+24 December · kscript-libraries, owner: whoever works on `kscript/queue`. `tests/queue_insight.py` kills workers at random moments. In [one run](https://github.com/orimovo/kscript-libraries/actions/runs/51657965513/attempts/1) it ended with one `ks-lane-imports` row too many, and passed on the second attempt with the same commits. The cause is not known. It may be the test or the queue.
+
 ### CI-BYPASS-1 · Merge gate · Open
 
 24 December · CI reviewer · base `caaa27ed` on `ci/branch-tests`. No file can fix this: it is a repository setting.
@@ -695,3 +807,74 @@ Executed: `tests/moments.rs`, `tests/web_addresses.rs`, `tests/clock_and_random.
 | `hostLog` without a right | A package learns nothing from it and writes nowhere else. `hostLogged` is `KS_TEST_ONLY` |
 
 Executed on macOS, in the VM and as built programs: the tests named in [the progress file](progress/2026-12-24-scripts.md#errors-limits-and-the-log). Not run: Windows, a real collector of log lines.
+
+### MCP-1 · The assistant server, security and correctness review · Reviewed
+
+24 December · Independent reviewer of `feat/assistant-server`, both repositories, with main (343, libraries 162) merged in. Files: `src/assistant.rs`, `src/assistant/`, the `.mcp.json` part of `src/agents.rs`, `src/stdio.rs`, `kscript/mcp` 0.2.0, the Cursor part of `kscript/ide` 0.5.12.
+
+| Found and fixed | Test |
+| --- | --- |
+| A batch of 32 runs could keep the server busy for 160 seconds, 32 times 5 | `one_message_cannot_keep_the_server_busy_for_long` |
+| `kscript agents --check` failed in CI after `lib get --omit=dev,local`, because `AGENTS.md` followed the selection of the computer | `a_selection_of_this_computer_changes_no_guide` |
+| A run that was refused told the assistant to add the right to `kscript.json`, which opens the project and does not help the run | `the_code_tools_reach_the_host` |
+| A header value with a bare line feed or NUL was accepted, and a head could be 8 KiB too long | `web_pages_foreign_names_and_wrong_tokens_are_refused` |
+| A client with the token that reads slowly kept its place without end | `a_slow_reader_does_not_keep_its_place` |
+| `lookup` of `->replace` gave functions of libraries, and `compose()` gave nothing | `the_host_answers_docs_asks_from_its_own_list_only` |
+| An empty line got a parse error. The old server skipped it | `invalid_inputs_do_not_expose_resources_or_interrupt_the_session` |
+| `read_doc` past the end told the assistant to update the docs library | `mcp.test.kscript` |
+| `list_make_commands` left out how to start a project | `mcp.test.kscript` |
+| Cursor got the link when a folder was opened through one, and the CLI refuses it | `tests/ide/check.js` |
+
+| Attacked, nothing found | How |
+| --- | --- |
+| Files, folders, network, environment, programs, service, imports and host calls from `run_code`, endless loops, memory, output, protocol text on its output | Run, macOS |
+| 24 names for `file`, links to a file and a folder, `..`, imports through a link, packages outside the project, broken manifests | Run, macOS. No file changed |
+| Code nested to 5,000 levels, 64 KiB of one shape, 1 MiB files, JSON nested to 60,000 levels, wrong types, duplicate keys and IDs | Run, macOS, over both transports |
+| Web pages: `Origin`, `Host`, `GET`, simple content types, `OPTIONS`, no token, half a request, a client that leaves | Run with a client of our own, and a page in Chromium on another port, also with the real token: 401 for an image, 403 for every `fetch`, preflight and beacon |
+| The token: not in the process list, a variable or a file | Run, macOS |
+| `.mcp.json`: 18 odd files, links, a folder, a FIFO, a hard link, modes 600 and 400 | Run, macOS |
+| The token on Windows | Read in the source of Rust 1.91.1: `ProcessPrng`, 128 bits for each new thread. [Good enough, with a condition](docs/security.md#the-assistant-server) |
+
+The production command has 2,361,536 bytes on this Mac with and without this branch.
+
+Left: a server that is killed during a run leaves its folder in the temporary folder, and the script ends after 5 seconds. Not run: Windows and Linux by hand, Cursor, VS Code and Claude Code.
+
+### EDITOR-1 · Folders of a trusted window, and formatting in place · Reviewed, other platforms owed
+
+24 December · Compiler maintainers, branch `feat/editor-tools` here and in kscript-libraries, base `45845f40`. [What changed](progress/2026-12-24-editor-tools.md). Tests: [projects.rs](tests/lsp/protocol/projects.rs), [formatter.rs](tests/formatter.rs), `tests/ide/check.js` in kscript-libraries.
+
+| Rule to review | Where |
+| --- | --- |
+| Only `--workspace DIR`, up to 8 times, lets the server read. No message, setting of a workspace, import, link or event adds a folder | `path`, `readable`, `project`, `refresh` in `src/lsp/workspace.rs`, `stays_inside` in `src/modules/buffers.rs` |
+| An editor check loads through the real loader, with the text of open files in place of the file on disk. It writes nothing, runs nothing and never writes a lock | `check` in `src/lsp/checks.rs`, `Reads` in `src/modules/buffers.rs` |
+| The extension reads a window only when it is trusted, and `kscript.project.auto` counts in user settings only | `folders`, `folderOf` in `project.js` |
+| The client answers one request of the server, which names patterns and no folder | `receive` in `lsp.js`, `watchFiles` in `project.js` |
+| `kscript fmt` never writes through a link, into a library, or over a file that changed since it was read. The new file gets the permissions of the old one | `src/bin/kscript-fmt.rs`, `src/in_place.rs` |
+| `kscript check --fix` writes only edits marked `certain`, only in the project of the program, and never in a pinned library or through a link | `src/mend.rs`, `src/fixes.rs`, each `certain` in `src/` |
+| Mistakes come from compiling a smaller program. Nothing is ever built, locked or run from it | `src/modules/mistakes.rs` |
+
+[Independent review](progress/2026-12-24-editor-tools.md#independent-review), 24 December: no way to more rights or to a file outside the folders. Fixed: a named link to a folder was followed, any named file was rewritten, and each key in a file with many mistakes was checked by itself.
+
+[Second independent review](progress/2026-12-24-editor-tools.md#second-independent-review), 24 December: no write outside the project but through a named link, now refused. Fixed: `kscript fmt` rewrote installed libraries when a `kscript.json` could not be read, and four kinds of edit were called certain and were not.
+
+Not run: Windows, Linux, a real VS Code window, the library tests with this branch.
+
+### EDITOR-2 · Rights and questions of the debugger · Reviewed, other platforms owed
+
+24 December · Compiler maintainers, branch `feat/editor-tools` here and in kscript-libraries. [What changed](progress/2026-12-24-editor-tools.md#the-debugger). Tests: [debug.rs](tests/debug.rs), `debugRights` in `tests/ide/check.js` in kscript-libraries.
+
+| Rule to review | Where |
+| --- | --- |
+| Rights come from the command line of `kscript debug` only. A `launch` with one is refused | `Launch::read`, `rights` in `src/debug.rs`, `configure_debug` in `src/system.rs` |
+| A launch configuration only asks. A person answers in a modal dialog with full paths. A remembered answer fits one folder, program and list of rights | `rights`, `agree`, `prepare` in `debugger.js` |
+| `env` reaches `hostEnv` after its check, and no started program | `given` in `src/system.rs` |
+| A question reaches no host and changes nothing. It calls a function of the program only when no body it can reach acts | `parse`, `pure`, `acts` in `src/compiler/inspect.rs`, `run` in `src/debug/ask.rs`, `function` in `src/runtime.rs` |
+| `kscript debug FILE` is a client of the same server. Its rights are those of the command line | `src/debug/talk.rs`, `script_words` in `src/main.rs` |
+| Nothing hidden is shown, compared or measured, also behind `any` | `tests` in `src/debug/ask.rs`, `variable` in `src/debug/view.rs` |
+| Paused time moves the deadlines and nothing else | `Clocks` in `src/system.rs` |
+| An editor that leaves ends the program, at the latest after two seconds | `give` in `src/debug/wire.rs` |
+| None of it is in the production command | `#[cfg(feature = "debug")]` in `src/vm.rs`, `src/runtime.rs`, `src/system.rs` |
+
+[Independent review](progress/2026-12-24-editor-tools.md#independent-review), 24 December: no question acted or showed a hidden value, and no launch got a right. Fixed: a program that prints outlived an editor that had stopped reading.
+
+[Second independent review](progress/2026-12-24-editor-tools.md#second-independent-review), 24 December: no function called by a question acted, showed a hidden value or changed one. Fixed: a question that threw replaced the error that the program was stopped at.

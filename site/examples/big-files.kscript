@@ -1,0 +1,17 @@
+import "kscript/io" as io
+import "kscript/math" { round }
+import "kscript/terminal" { print, row, style, text }
+
+fn main(folder?: string) {
+    let place = folder ?? "Downloads"
+    let found = io.list(place, deep)
+    let big = found.items->filter(fn(file) => file.size > 1000000)
+        ->sortBy(.size, descending)
+
+    for file in big {
+        let size = round(file.size / 1000000, places: 1)
+        print(row([style(file.name, bold), text("{size} MB")]))
+    }
+    if big.length == 0 => echo "Nothing over 1 MB in {place}."
+    if found.more => echo "{place} has even more."
+}

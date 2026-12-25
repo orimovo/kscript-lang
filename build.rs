@@ -187,13 +187,17 @@ fn main() {
             "src/slots.rs",
             "src/memory.rs",
             "src/words.rs",
+            "src/regex.rs",
             "meter/src/lib.rs",
             "src/vm/cycle.rs",
             "src/standalone.in",
         ],
     );
     println!("cargo:rerun-if-changed=src/codes.tsv");
-    let codes = std::fs::read("src/codes.tsv").unwrap();
+    println!("cargo:rerun-if-changed=src/regex.tsv");
+    let mut codes = std::fs::read("src/codes.tsv").unwrap();
+    codes.push(0);
+    codes.extend(std::fs::read("src/regex.tsv").unwrap());
     std::fs::write(out.join("codes.pack"), pack_codec::encode(&codes)).unwrap();
     println!("cargo:rerun-if-changed=build.rs");
     if env::var_os("CARGO_FEATURE_DOCS").is_some() {

@@ -4,7 +4,7 @@
 //! nothing here makes a grant, a path or code of them.
 use crate::gc::Shared;
 use crate::problems::{Listed, lines};
-use crate::refinement::{Rule, rule_id};
+use crate::refinement::{Rule, owned, rule_id};
 use crate::runtime::{self, Place, shown};
 use crate::values::{MAX_BYTES, Val};
 use std::fmt::Write as _;
@@ -422,16 +422,18 @@ fn needs<const WANTS: u8>(p: &Param, rules: &[Rule]) -> String {
         "email" => "an email address",
         "filePath" => "a file path",
         "semver" => "a version, such as 1.4.0",
+        "regex" => "a pattern, such as /[a-z]+/",
         other => return format!("a valid {other}"),
     }
     .to_owned();
     let Some(rule) = rule.filter(|rule| WANTS == ANYTHING && !rule.hidden) else {
         return text;
     };
-    let mut listed = rule.variants.clone();
-    let named = !listed.is_empty();
+    let named = !rule.variants.is_empty();
+    let more = if p.hidden { &[][..] } else { &rule.text };
+    let names = rule.variants.iter().chain(more);
+    let mut listed: Vec<String> = names.map(|name| owned(name)).collect();
     if !p.hidden {
-        listed.extend(rule.text.iter().cloned());
         listed.extend(rule.numbers.iter().map(i64::to_string));
     }
     let listed = shown(&listed.join(", "), 1000);

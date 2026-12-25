@@ -279,6 +279,7 @@ fn requires(program: &Program, body: usize) -> Vec<&'static str> {
                         "hostClock" | "hostNow" | "hostUuidSorted" => "clock",
                         "hostUuid" | "hostEntropy" | "hostRandom" => "random",
                         "hostEnv" => "env",
+                        s if s.starts_with("hostSetting") => "settings",
                         _ => "listen",
                     });
                 }

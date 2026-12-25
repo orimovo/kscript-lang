@@ -753,7 +753,7 @@ fn only_a_script_that_never_runs_takes_page_data() {
 // A library without `escapeCss` still fills numbers, never text.
 #[test]
 fn text_in_css_needs_the_library_to_check_it() {
-    let p = Project::new("older");
+    let p = Project::new("no-css");
     let (before, after) = LIB.split_once("export fn escapeCss").unwrap();
     let (_, after) = after.split_once("\n}\n").unwrap();
     p.put("view.kscript", &format!("{before}{after}"));
@@ -1052,13 +1052,21 @@ fn only_let_lines_come_before_the_fence() {
         );
         assert_eq!(p.diagnostic(&source).0, code, "{body}");
     }
-    // A view kept as source has only its parameters.
-    p.put(
-        "view.kscript",
-        "export interface View { source: string, refs: list, values: map }\nexport fn declare(source: string, refs: list, values: map): View => {source: source, refs: refs, values: values}\n",
-    );
-    let source = format!("export view V(n: int) {{\nlet x = 1\n{fence}\n}}");
-    assert_eq!(p.diagnostic(&source).0, "KS_VIEW");
+}
+
+#[test]
+fn the_header_of_a_view_is_checked() {
+    let p = Project::new("header");
+    let fence = "```html\n<p></p>\n```";
+    for (head, body, code) in [
+        ("V(1)", fence, "KS_VIEW"),
+        ("V(a: string, a: string)", fence, "KS_DUPLICATE"),
+        ("V(a: string)", "", "KS_VIEW"),
+        ("small(a: string)", fence, "KS_VIEW"),
+    ] {
+        let source = format!("export view {head} {{\n{body}\n}}");
+        assert_eq!(p.diagnostic(&source).0, code, "{source}");
+    }
 }
 
 const DOCUMENT: &str = r##"import './view.kscript' as view

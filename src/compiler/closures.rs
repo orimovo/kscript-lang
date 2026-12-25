@@ -249,6 +249,7 @@ impl Compiler<'_, '_> {
             dropped: Default::default(),
             updating: None,
             returned: (usize::MAX, updates::Back::Other),
+            kept: None,
         };
         // Arguments arrive unchecked, so the body checks each declared type.
         let mut captures = vec![];

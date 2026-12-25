@@ -113,19 +113,19 @@ C# sources: `DocsSite*.cs`, `Html.cs`, `MethodGuides.cs`, `ErrorExamples.cs`.
 | `POST /api/convert` | DocsCommand.cs:651 | — | ➖ n/a. No XML dialect |
 | `GET /api/about` | DocsCommand.cs:636 | — | ⛔ gap. Only for server reuse |
 | Try-it boxes on guide examples | Html.cs `Try` | Same, served mode only | ⛔ gap. Deferred to a follow-up (decided 17 December) |
-| MCP `run_code` | Mcp/DocsTools.cs | Existing `kscript mcp` | ⛔ gap. Deferred to a follow-up (decided 17 December) |
+| MCP `run_code` | Mcp/DocsTools.cs | `kscript mcp`, a process of its own without grants | ✅ done, with less than the old one ([below](#mcp)) |
 
 ## MCP
 
-C# `kscript mcp` tools `search_docs`, `read_doc`, `lookup`, `list_make_commands`, `check_code`, `format_code`, `convert_code` and `run_code`. The Rust `kscript mcp` exposes one read-only resource, `kscript://language/calls` ([llm.md](llm.md)), from the `kscript/mcp` library.
+C# `kscript mcp` tools `search_docs`, `read_doc`, `lookup`, `list_make_commands`, `check_code`, `format_code`, `convert_code` and `run_code`. The Rust [`kscript mcp`](mcp.md) has the same tools, except that there is no XML to convert.
 
 | C# tool | Rust | Status |
 | --- | --- | --- |
-| `search_docs`, `read_doc`, `lookup` | Add docs tools to the existing `kscript mcp`, reusing `describe` and the chapters | ⛔ gap. Deferred to a follow-up (decided 17 December) |
-| `check_code`, `format_code` | `kscript check` and `kscript fmt` exist; not yet MCP tools | ⛔ gap. Deferred to a follow-up (decided 17 December) |
-| `list_make_commands` | From the CLI's `make` help | ⛔ gap. Deferred to a follow-up (decided 17 December) |
+| `search_docs`, `read_doc`, `lookup` | Over the chapters and `describe` of every installed library | ✅ done |
+| `check_code`, `format_code` | A worker process with the project's settings | ✅ done |
+| `list_make_commands` | The templates of `kscript make` | ✅ done |
 | `convert_code` | — | ➖ n/a |
-| `run_code` | Same sandbox as `/api/run` | ⛔ gap. Deferred to a follow-up (decided 17 December) |
+| `run_code` | A process without grants, with 5 seconds and 64 MB. | ✅ a script without grants. ⛔ gap: answers for prompts, a folder to write in and a database in memory, which the old sandbox had |
 
 ## Self-updating docs
 

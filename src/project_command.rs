@@ -45,7 +45,8 @@ pub(crate) fn dispatch(command: &str, args: &[String]) -> Result<Option<Value>> 
     }
     let option = spec["option"].as_str().ok_or_else(manifest_error)?;
     let opts = Options::parse(args, option)?;
-    let registry = registry::Registry::discover(&app, &omit, &selected)?;
+    #[cfg_attr(not(feature = "host"), allow(unused_mut))]
+    let mut registry = registry::Registry::discover(&app, &omit, &selected)?;
     if opts.list {
         return Ok(Some(registry.list(command)));
     }
@@ -55,6 +56,12 @@ pub(crate) fn dispatch(command: &str, args: &[String]) -> Result<Option<Value>> 
     }
     let (selector, target) = registry.select(opts.selector, option)?;
     registry.verify(command, false, !opts.executables.is_empty())?;
+    #[cfg(feature = "host")]
+    let settings = deployed(&app, &registry, selector, target)?;
+    let selector = selector.to_owned();
+    #[cfg(feature = "host")]
+    registry.require(&selector, &settings["server"]);
+    let (selector, target) = registry.select(Some(&selector), option)?;
     let mut result = registry.evaluate(selector, target, true)?;
     if !opts.executables.is_empty() {
         return execute(&opts.executables, &opts.pass, &result).map(Some);
@@ -84,7 +91,134 @@ pub(crate) fn dispatch(command: &str, args: &[String]) -> Result<Option<Value>> 
         }
         result["passEnv"] = json!(all);
     }
+    #[cfg(feature = "host")]
+    if !settings.is_null() {
+        result["settings"] = settings;
+    }
     Ok(Some(result))
+}
+
+/// Which settings of the entry its program carries, and which the server has to
+/// give: names only. Null without an entry that declares settings. A value that
+/// is wrong, or a secret in a file, stops the plan.
+#[cfg(feature = "host")]
+fn deployed(
+    app: &Rc<Package>,
+    registry: &registry::Registry,
+    selector: &str,
+    target: &registry::Target,
+) -> Result<Value> {
+    if target.provider != "kscript/run" {
+        return Ok(Value::Null);
+    }
+    let setup = registry.evaluate(selector, target, false)?;
+    let entry = setup["entry"].as_str().unwrap_or_default();
+    // Only the settings library, or a stand-in with its rights, has a block.
+    let settings =
+        |(name, dep): (&String, &Dependency)| name == "kscript/settings" || dep.grants.settings();
+    if entry.is_empty() || !local_path(entry) || !app.dependencies.iter().any(settings) {
+        return Ok(Value::Null);
+    }
+    let set = setup["variables"].as_object().into_iter().flatten();
+    // The program is built elsewhere. No file of this machine is part of it.
+    environment::mode(environment::Mode::Build);
+    environment::decided(
+        &app.root,
+        environment::Chosen {
+            name: Some(selector.to_owned()),
+            reason: "flag",
+            set: set
+                .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned())))
+                .collect(),
+            config: setup.get("overrides").filter(|v| v.is_object()).cloned(),
+            services: setup["providers"].as_array().is_some_and(|p| !p.is_empty()),
+            file: None,
+        },
+    );
+    // An entry that is not in this checkout, such as one of a finished image,
+    // cannot be asked. The plan says so and not nothing.
+    let graph = resolve_path(app, &app.root, entry, false).and_then(|path| load(&path, false));
+    match graph {
+        Ok(graph) => compiler::settings_plan(&graph),
+        Err(error) => Ok(json!({"unread": error["code"]})),
+    }
+}
+
+/// The commands that the libraries of this project run as programs, with their
+/// library. For a listing, so a project that cannot be read has none.
+#[cfg(feature = "host")]
+pub(crate) fn programs() -> Vec<(String, String)> {
+    let names = || -> Result<Vec<_>> {
+        let root = &env::current_dir().map_err(|_| denied())?;
+        let app = Package::load(root.to_owned(), None, PathBuf::new())?;
+        let mut budget = MAX_BYTES;
+        let mut found = vec![];
+        for (library, dep) in &app.dependencies {
+            let Some(path) = &dep.path else {
+                continue;
+            };
+            let manifest = resolve_path(&app, root, path, true)?.join(MANIFEST);
+            let data: Value = serde_json::from_str(&read(&manifest, &mut budget)?)
+                .map_err(|_| manifest_error())?;
+            for (name, spec) in data["commands"].as_object().into_iter().flatten() {
+                if spec["program"].is_string() && valid(name) {
+                    found.push((name.clone(), library.clone()));
+                }
+            }
+        }
+        Ok(found)
+    };
+    names().unwrap_or_default()
+}
+
+/// A command that a library runs as a program.
+#[cfg(feature = "host")]
+pub(crate) struct Program {
+    pub(crate) library: String,
+    pub(crate) function: String,
+    /// Where the project keeps each folder of the library, by its name.
+    pub(crate) folders: BTreeMap<String, String>,
+}
+
+#[cfg(feature = "host")]
+pub(crate) fn program(command: &str) -> Result<Option<Program>> {
+    let root = &env::current_dir().map_err(|_| denied())?;
+    if !has_manifest(root)? {
+        return Ok(None);
+    }
+    let app = Rc::new(Package::load(root.to_owned(), None, PathBuf::new())?);
+    let found = providers(&app, &app.selection(false)?, command)?;
+    let program = found.iter().find_map(|(library, spec)| {
+        let function = spec["program"].as_str()?;
+        Some((library.clone(), function.to_owned()))
+    });
+    let Some((library, function)) = program else {
+        return Ok(None);
+    };
+    if env::var_os("KSCRIPT_ENV").is_some() && crate::environment(&mut vec![])? == "prod" {
+        return Err(error(
+            "KS_TOOL_ENVIRONMENT",
+            "Developer commands are disabled in production",
+        ));
+    }
+    let mut others = available(Some(command))?;
+    if found.len() > 1 || !others.is_empty() {
+        others.extend(found.keys().map(|id| json!({"package":id})));
+        return Err(tools_registry::conflict(&others));
+    }
+    let path = app.dependencies[&library].path.as_deref();
+    let root = resolve_path(&app, root, path.ok_or_else(manifest_error)?, true)?;
+    let package = Package::load(root, Some(&library), PathBuf::new())?;
+    let folders = package.folders.iter().map(|folder| {
+        let name = folder_name(folder);
+        let dir = app.paths.get(name).unwrap_or(folder);
+        (name.to_owned(), dir.clone())
+    });
+    Ok(Some(Program {
+        folders: folders.collect(),
+        library,
+        function,
+    }))
 }
 
 struct Options<'a> {
@@ -172,8 +306,7 @@ const STEP_SECONDS: u64 = 300;
 const MAX_STEP_SECONDS: u64 = 900;
 
 /// The programs a plan runs, in order: its `steps`, or the plan itself. None
-/// when the list, or a step, is not in the closed shape. A CLI that predates
-/// `steps` finds no program in such a plan and refuses it.
+/// when the list, or a step, is not in the closed shape.
 #[cfg(feature = "host")]
 fn steps(plan: &Value) -> Option<Vec<&Value>> {
     let Some(steps) = plan.get("steps") else {
@@ -442,7 +575,7 @@ fn providers(app: &Package, omit: &Labels, command: &str) -> Result<BTreeMap<Str
     let mut selected = BTreeMap::new();
     let mut budget = MAX_BYTES;
     for (name, dep) in &app.dependencies {
-        let (Some(pin), Some(path)) = (&dep.pin, &dep.path) else {
+        let Some(path) = &dep.path else {
             continue;
         };
         if !dep.labels.is_disjoint(omit) || command.contains('/') && command != name {
@@ -450,13 +583,25 @@ fn providers(app: &Package, omit: &Labels, command: &str) -> Result<BTreeMap<Str
         }
         let package = resolve_path(app, root, path, true)?;
         let manifest = read(&package.join(MANIFEST), &mut budget)?;
-        if digest(&manifest) != pin["manifestSha256"] {
+        let changed = |pin: &Value| digest(&manifest) != pin["manifestSha256"];
+        if dep.pin.as_ref().is_some_and(changed) {
             return Err(error(
                 "KS_LOCK_DRIFT",
                 "Review the installed command manifest",
             ));
         }
         let data: Value = serde_json::from_str(&manifest).map_err(|_| manifest_error())?;
+        // A library in the project's own folder has no pin. Its programs run
+        // like the project itself, and its other commands need installing.
+        let program = |spec: &Value| spec["program"].is_string();
+        if dep.pin.is_none()
+            && !data["commands"].as_object().is_some_and(|all| {
+                all.iter()
+                    .any(|(name, spec)| name == command && program(spec))
+            })
+        {
+            continue;
+        }
         if command == name {
             let Some(entries) = data["commands"].as_object() else {
                 continue;
@@ -501,9 +646,24 @@ pub(crate) fn launch(
     named: &mut bool,
     lifecycle: &mut Option<Lifecycle>,
 ) -> Result<Option<Value>> {
+    let bare = args.first().is_some_and(|s| s.ends_with(".kscript"));
+    let result = prepare(args, named, lifecycle)?;
+    // `kscript FILE` prints what the script prints, `kscript run FILE` a result.
+    if bare && result.is_none() && args[0] == "run" {
+        args.remove(0);
+    }
+    Ok(result)
+}
+
+#[cfg(feature = "host")]
+fn prepare(
+    args: &mut Vec<String>,
+    named: &mut bool,
+    lifecycle: &mut Option<Lifecycle>,
+) -> Result<Option<Value>> {
     let first = args.first().map_or("", String::as_str);
     let shorthand = first.ends_with(".kscript") && !first.starts_with('-');
-    if (!shorthand && !matches!(first, "" | "run" | "serve" | "build" | "--env"))
+    if (!shorthand && !matches!(first, "" | "run" | "serve" | "build" | "env" | "--env"))
         || args.iter().any(|s| matches!(s.as_str(), "--help" | "-h"))
         || env::var("KSCRIPT_ENV").as_deref() == Ok("prod")
     {
@@ -516,17 +676,21 @@ pub(crate) fn launch(
             .map(String::as_str)
             .filter(|s| !s.starts_with('-') && first != "--env")
     };
+    let root = env::current_dir().map_err(|_| denied())?;
     if let Some(file) = explicit {
         let path = Path::new(file);
-        if !file.ends_with(".kscript")
-            || path
-                .parent()
-                .is_some_and(|p| !p.as_os_str().is_empty() && p != Path::new("."))
-        {
+        let nested = path
+            .parent()
+            .is_some_and(|p| !p.as_os_str().is_empty() && p != Path::new("."));
+        // A script in a folder has the environments of its project.
+        let ours = || {
+            let root = root.canonicalize().ok()?;
+            in_project(&root, path).ok()
+        };
+        if !file.ends_with(".kscript") || nested && ours() != Some(true) {
             return Ok(None);
         }
     }
-    let root = env::current_dir().map_err(|_| denied())?;
     if !has_manifest(&root)?
         || !(lock_exists(&root.join("kscript.command-deploy.lock"))?
             || root
@@ -555,35 +719,75 @@ pub(crate) fn launch(
     if args.iter().filter(|s| *s == "--env").count() > 1 {
         return Err(crate::usage());
     }
+    let before = args.clone();
+    let mut reason = "flag";
     let requested = if let Some(pos) = args.iter().position(|s| s == "--env") {
         let name = args.get(pos + 1).ok_or_else(crate::usage)?.clone();
         args.drain(pos..pos + 2);
         Some(name)
     } else {
+        reason = "variable";
         env::var("KSCRIPT_ENV").ok()
     };
     let one_off = args.get(1).is_some_and(|s| !s.starts_with('-'));
     *named = true;
     if requested.as_deref() == Some("none") {
+        // No later step may pick one from the files that are here.
+        environment::decided(&app.root, environment::Chosen::none());
         return Ok(None);
     }
     let registry = registry::Registry::discover(&app, &omit, &specs)?;
+    environment::setups(registry.list("run"));
     if args == &["run", "--list"] {
         return Ok(Some(registry.list("run")));
     }
     let mut selected = requested;
+    let (mut base, broken) = environment::lines(&app.root, ".env", &BTreeMap::new())?;
     if selected.is_none() {
-        selected = dotenv(&app.root, ".env")?.remove("KSCRIPT_ENV");
+        reason = "dotenv";
+        selected = environment::noted(&mut base, &broken)?;
     }
     if selected.is_none() {
+        reason = "file";
         selected = registry.dotenv_target()?;
     }
+    // A name of kscript.json that has no launch setup of its own.
+    if let Some(name) = &selected
+        && !registry.targets.contains_key(name)
+        && environment::plain(app.manifest.as_deref(), name, reason)
+    {
+        return Ok(None);
+    }
+    // The profiles of the CLI choose the packages of any script.
+    if one_off
+        && let Some(name) = &selected
+        && !registry.targets.contains_key(name)
+        && environment::profile(name)
+    {
+        *args = before;
+        *named = false;
+        return Ok(None);
+    }
     let (name, target) = registry.select(selected.as_deref(), "--env")?;
+    let preview = args == &["run", "--plan"];
+    if selected.is_none() {
+        reason = registry.reason(target);
+        // Nobody lands in production by leaving out a name.
+        if environment::guarded(name) {
+            if preview || registry.targets.len() > 1 {
+                let names: Vec<_> = registry.targets.keys().cloned().collect();
+                return Err(environment::undecided(&names));
+            }
+            return Ok(None);
+        }
+    }
+    // A build is for another machine: only a named environment goes into it.
+    let baked = args[0] != "build" || matches!(reason, "flag" | "variable");
     if target.provider != "kscript/run" {
         return Err(error("KS_COMMAND_TARGET", "Select a named run environment"));
     }
-    let preview = args == &["run", "--plan"];
-    registry.verify("deploy", false, !preview)?;
+    let shown = preview || args[0] == "env";
+    registry.verify("deploy", false, !shown)?;
     let setup = registry.evaluate(name, target, false)?;
     let invalid = || error("KS_ENVIRONMENT", "Invalid launch setup");
     let entry = setup["entry"].as_str().ok_or_else(invalid)?;
@@ -619,7 +823,39 @@ pub(crate) fn launch(
     {
         return Err(invalid());
     }
+    let set = setup["variables"].as_object().ok_or_else(invalid)?;
+    let set = set
+        .iter()
+        .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned())));
+    let file = setup["envFile"].as_str().ok_or_else(invalid)?;
+    if !file.is_empty() && (!file.starts_with(".env") || !local_path(file) || file.contains('/')) {
+        return Err(invalid());
+    }
+    let config = setup.get("overrides").filter(|v| v.is_object());
+    environment::decided(
+        &app.root,
+        if baked {
+            environment::Chosen {
+                name: Some(name.to_owned()),
+                reason,
+                set: set.collect(),
+                config: config.cloned(),
+                services: setup["providers"].as_array().is_some_and(|p| !p.is_empty()),
+                file: (!file.is_empty()).then(|| file.to_owned()),
+            }
+        } else {
+            environment::Chosen::none()
+        },
+    );
     if preview {
+        // What the plan sets is held to the settings the application declares.
+        if !entry.is_empty()
+            && let Ok(graph) = load(&resolve_path(&app, &app.root, entry, false)?, false)
+            && let Err(e) = compiler::compile(&graph)
+            && e["code"] == "KS_SETTING"
+        {
+            return Err(e);
+        }
         let services = setup["services"].as_object().ok_or_else(invalid)?;
         let mut keys = BTreeSet::new();
         for spec in services.values() {
@@ -646,13 +882,13 @@ pub(crate) fn launch(
             );
         }
         return Ok(Some(json!({
-            "name":name,"entry":entry,"kind":setup["kind"],"runtime":setup["runtime"],
+            "name":name,"reason":reason,"entry":entry,"kind":setup["kind"],"runtime":setup["runtime"],
             "port":setup["port"],"providers":setup["providers"],"required":keys,
             "reload":setup["reload"],"before":before,"after":after,"passEnv":pass,
             "services":services.keys().collect::<Vec<_>>()
         })));
     }
-    if args[0] == "build" {
+    if matches!(args[0].as_str(), "build" | "env") {
         return Ok(None);
     }
     if setup["runtime"] != "host" {
@@ -661,16 +897,9 @@ pub(crate) fn launch(
             "Use deploy with an explicit executable grant for container plans",
         ));
     }
-    let file = setup["envFile"].as_str().ok_or_else(invalid)?;
-    if !file.is_empty() && (!file.starts_with(".env") || !local_path(file) || file.contains('/')) {
-        return Err(invalid());
-    }
     let default_file = format!(".env.{name}");
-    let values = dotenv(
-        &app.root,
-        if file.is_empty() { &default_file } else { file },
-    )?;
-    let base = dotenv(&app.root, ".env")?;
+    let file = if file.is_empty() { &default_file } else { file };
+    let values = environment::lines(&app.root, file, &base)?.0;
     for item in required {
         let key = item.as_str().ok_or_else(invalid)?;
         if setup["variables"][key].as_str().is_none_or(str::is_empty)
@@ -716,24 +945,4 @@ pub(crate) fn launch(
         }
     }
     Ok(None)
-}
-
-// Only inspect project-local data. Never evaluate shell syntax or publish
-// the values to the process environment or the plan preview.
-#[cfg(feature = "host")]
-fn dotenv(root: &Path, file: &str) -> Result<BTreeMap<String, String>> {
-    let path = root.join(file);
-    let mut values = BTreeMap::new();
-    if lock_exists(&path)? {
-        let mut budget = 65536;
-        for line in read(&path, &mut budget)?.lines() {
-            if let Some((key, value)) = line.trim().split_once('=') {
-                values.insert(
-                    key.trim().to_owned(),
-                    value.trim().trim_matches(['\'', '"']).to_owned(),
-                );
-            }
-        }
-    }
-    Ok(values)
 }

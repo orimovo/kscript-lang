@@ -1,6 +1,6 @@
 # Language: old KScript against native
 
-[All areas](README.md). 72 of 129 work.
+[All areas](README.md). 77 of 129 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -34,7 +34,7 @@
 | 01-028 | wait: pause a script | 🔨 Partly | medium | kscript/process with the system program: process.run(["0.3"], timeout: 1m), run with --exec /bin/sleep. Queues have delays and pollMilliseconds | No sleep in the language or a library. The way round starts a program for each wait, needs a grant that takes the only --exec place, and does not work on Windows. So polling and a wait between tries are awkward | Where does sleep live, and what grants it? |
 | 01-029 | collection and item: build data as markup | ➖ Dropped |  | list and map literals |  |  |
 | 01-030 | The kscript root element | ➖ Dropped |  | a file is the script |  |  |
-| 01-031 | slot: where a layout puts the page | ✅ Works, written differently |  | A layout is a view with a parameter, such as content: Html, printed with {content} Test: tests/view_decl.rs |  |  |
+| 01-031 | slot: where a layout puts the page | ✅ Works, written differently |  | A layout is a view with a parameter, such as content: Html, printed with {content} Test: tests/view_html.rs |  |  |
 | 01-032 | strict types | ✅ Works, written differently |  | Always strict: declared parameters need types, a mistake stops before running Test: tests/language.rs |  |  |
 | 01-033 | Early mistakes: null values, lost changes, wrong names | ✅ Works |  | Check stops on each before running: KS_NULLABLE for a value that may be null, KS_IMMUTABLE for a lost push, KS_NAME, KS_LABEL, KS_MATCH, KS_FIELD for a typo on a struct. A typo on a plain map is found only at run time (KS_KEY) Test: tests/nullability.rs |  |  |
 | 01-034 | Operators: in, ??, ?., ternary, interpolation | ✅ Works |  | same; double quotes interpolate {x}, single quotes do not (docs/language.md:896) Test: tests/interpolation.rs |  |  |
@@ -74,11 +74,11 @@
 | 01-068 | Is this text an email, a uuid ... | ✅ Works |  | let address: email? = text catch => null, then address != null, which also gives the typed value. For a filter, a two-line function. An `is` test is in progress (docs/roadmap.md:51) Test: tests/boundary.rs |  |  |
 | 01-069 | Fallback for an empty value | ✅ Works |  | ?? for null, or name->isEmpty() ? other : name Test: tests/nullability.rs |  |  |
 | 01-070 | Change a value's format | 🔨 Partly | medium | `convert` writes YAML, CSV and indented JSON | No Markdown or LaTeX |  |
-| 01-071 | Settings: $config | 🔨 Partly | high | A module of defaults (kscript make config) plus a JSON file read with kscript/io, merged in the script | No built-in settings: no layers from kscript.json and an environment file, no path lookup, no require with a message, no sources or reload. Every app builds it again and needs --read | A settings library with typed settings per environment? docs/compiler.md:140 plans config as a library |
-| 01-072 | Environment variables: env and $env | 🔨 Partly | high | hostEnv("NAME") in an own local package with "host": ["env:NAME"], run with --read-env NAME (docs/security.md:183) | An application file cannot read a variable itself. It needs a package folder, a manifest entry for each name and a run flag. No shipped library | A kscript/env library, with names declared in kscript.json? |
-| 01-073 | .env files | 🔨 Partly | medium | Text methods split the lines; kscript run reads .env files for KSCRIPT_ENV, steps and containers only (docs/packages.md:346) | No parser for quotes, export and ${NAME}. Values from .env, or from env(set:) in environments.kscript, never reach the program |  |
-| 01-074 | Named environments | 🔨 Partly | high | environments.kscript with kscript/run, chosen with --env or KSCRIPT_ENV (docs/packages.md:317) | No built-in way for the program to ask which environment it runs in, and values set there do not reach it | Should env(set:) reach the program it starts? |
-| 01-075 | Values set for an environment reach the program | 🔨 Partly | high | pass them in the shell | env(set: {APP_NAME: ..}, file: ".env.local") in environments.kscript: hostEnv still gives null for both | Same as 01-074. docs/packages.md:362 says a script has no automatic access to these values. May --read-env NAME read them? |
+| 01-071 | Settings: $config | ✅ Works, written differently |  | settings App { port: int = 8080 } from kscript/settings, read as App.port. echo App shows all of them, and kscript env shows where each comes from ([settings](../../docs/settings.md)) Test: tests/settings.rs |  |  |
+| 01-072 | Environment variables: env and $env | ✅ Works, written differently |  | A field of a settings block: port: int = 8080 takes PORT from the shell with --read-env PORT, else from a .env file, else the default. No package of your own Test: tests/settings.rs |  |  |
+| 01-073 | .env files | ✅ Works, written differently |  | .env and .env.NAME give a declared setting its value, with quotes, export, comments and ${NAME}. No flag. A default stands in the source, not in ${NAME:-default}, and a line break is \n in quotes. Both old forms are errors with their line Test: tests/settings.rs |  |  |
+| 01-074 | Named environments | ✅ Works |  | settings.environment(). Names are declared in kscript.json or environments.kscript Test: tests/settings.rs |  |  |
+| 01-075 | Values set for an environment reach the program | ✅ Works |  | env(set:) and env(file:) give a declared setting its value, in a run, a built program and kscript serve Test: tests/settings.rs |  |  |
 | 01-076 | Logger: $log and log | ❌ Missing | high | echo prints to standard output; kscript make logger writes a function that formats one line | No log levels, no fields, no time, no standard error, no JSON lines. Everything goes through echo | What does a kscript/log library offer first: levels, fields, JSON lines to standard error? docs/compiler.md:140 plans structured logs |
 | 01-077 | Logger: categories, fixed fields, level check | ❌ Missing | medium | see Logger | Nothing in the catalogue |  |
 | 01-078 | Where logs go: file, HTTP, Sentry, mail, memory | ❌ Missing | medium | redirect the output of the process | No providers, no daily files, no error reporting service, no memory log for tests | Which targets first: standard error as JSON, file, Sentry? |
@@ -120,8 +120,8 @@
 | 01-114 | Check a file without running it | ✅ Works |  | kscript check FILE, JSON diagnostics, warnings do not fail Test: tests/diagnostics.rs |  |  |
 | 01-115 | Warnings for unused code | ❌ Missing | medium | none | No warning for an unused variable, function, parameter or import, for code after return, or for an else after return | Which of the old KS6001-KS6027 rules come back? |
 | 01-116 | Lint settings and shared standards | ❌ Missing | medium | fixed rules | No severities per rule, no recommended or strict standard, no own project rules, no --warnings-as-errors | Settings for warnings, or one fixed style like gofmt? docs/compiler.md:127 only proposes a lint command |
-| 01-117 | Fix what can be fixed | 🔨 Partly | medium | Editor quick fixes, kscript fmt for symbols such as && (docs/language.md:865) | No kscript check --fix |  |
-| 01-118 | Old spellings move to the new ones | ✅ Works, written differently |  | No backward compatibility; kscript migrate only moves interface to struct Test: tests/records.rs |  |  |
+| 01-117 | Fix what can be fixed | 🔨 Partly | low | kscript check --fix writes what is certain, in the program and what it imports (15-106). The editor offers the rest one at a time Test: tests/mistakes.rs::what_is_certain_is_written_and_the_rest_is_reported | The replacement of a deprecated function is only suggested, and a file that nothing imports is not reached (15-105) |  |
+| 01-118 | Old spellings move to the new ones | ✅ Works, written differently |  | No backward compatibility, and no command for it |  |  |
 | 01-119 | Interpreter and JIT switches | ✅ Works, written differently |  | One virtual machine, plus kscript build --native --release for optimised programs. A run has no engine switch, and KSCRIPT_JIT changes nothing Test: tests/fast_build.rs |  |  |
 | 01-120 | Try each reading in turn until one fits: try each | ✅ Works |  | Try one after the other in a function: try { return digits(text) } catch Type { }, then return word(text) catch Validation => 0. For types: let tea: Tea? = text catch => null for each |  |  |
 | 01-121 | A function that remembers a value between calls, such as a counter | ✅ Works, written differently |  | A function value copies what it reads, so changing a captured variable is KS_IMMUTABLE. Keep the count in a var and pass it, or use a local fn that is called in place |  |  |

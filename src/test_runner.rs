@@ -49,14 +49,19 @@ impl From<Value> for Outcome {
     }
 }
 
-fn execute(graph: &[modules::Module]) -> Outcome {
+/// Runs a program. `broken` tells more of one that does not compile.
+fn execute(graph: &[modules::Module], broken: &mut dyn FnMut(Value) -> Value) -> Outcome {
     let code = match compiler::compile(graph) {
         Ok(code) => code,
-        Err(error) => return error.into(),
+        Err(error) => return broken(error).into(),
     };
+    // No case sees what another one kept or set.
     crate::slots::clear();
     #[cfg(feature = "host")]
-    crate::fixed::clear();
+    {
+        crate::fixed::clear();
+        crate::settings::clear();
+    }
     crate::checked::thrown();
     let mut output = Output::held();
     let result = code.program.run_to(
@@ -350,7 +355,7 @@ fn suite(
             let mut outcome = modules::load_beside(file, source)
                 .and_then(|graph| {
                     locked(&graph, strict, true)?;
-                    Ok(execute(&graph))
+                    Ok(execute(&graph, &mut |first| first))
                 })
                 .unwrap_or_else(Outcome::from);
             if let Some(e) = &mut outcome.failure {
@@ -360,7 +365,14 @@ fn suite(
             Ok(())
         });
     }
-    let mut graph = modules::load(file, true)?;
+    let all = |first| modules::mistakes::program(first, file, true);
+    let mut graph = modules::load(file, true).map_err(all)?;
+    // Every case of a file fails for the same reason, so one lists it all.
+    let mut told = false;
+    let mut broken = |first| match std::mem::replace(&mut told, true) {
+        true => first,
+        false => all(first),
+    };
     locked(&graph, strict, false)?;
     let grants = give()?;
     grant(&grants)?;
@@ -393,7 +405,7 @@ fn suite(
             return Err(json!({"code":"KS_TEST_EMPTY"}));
         }
         if filter.is_none_or(|name| name == "script") {
-            report("script", execute(&graph));
+            report("script", execute(&graph, &mut broken));
         }
     }
     for (name, start, end) in cases {
@@ -415,7 +427,7 @@ fn suite(
             start,
             end,
         });
-        let mut outcome = execute(&graph);
+        let mut outcome = execute(&graph, &mut broken);
         graph[0].stmts.pop();
         // The call above is the runner's, not one of the test.
         let calls = outcome.failure.as_mut().and_then(|e| e.get_mut("calls"));
@@ -466,7 +478,11 @@ fn show(out: &mut impl Write, file: &Path, case: &Value) -> std::io::Result<()> 
                 lines(&json!(format!("{code} {}:{line}", name.to_string_lossy())))?;
             }
         }
-        writeln!(out, "{}", codes::render(&case["diagnostic"]))?;
+        if case["diagnostics"].is_null() {
+            writeln!(out, "{}", codes::render(&case["diagnostic"]))?;
+        } else {
+            writeln!(out, "{}", crate::terminal::mistakes(case))?;
+        }
     }
     Ok(())
 }
@@ -584,10 +600,19 @@ fn run(asked: &Run, human: bool) -> Result<std::process::ExitCode> {
             let mut case = json!({"file":file,"name":name,"passed":failure.is_none()});
             match failure {
                 None => passed += 1,
-                Some(mut diagnostic) => {
+                Some(failure) => {
                     failed += 1;
-                    codes::enrich(&mut diagnostic);
-                    case["diagnostic"] = diagnostic;
+                    let mut all = crate::report(failure);
+                    case["diagnostic"] = all["diagnostics"][0].clone();
+                    if all["diagnostics"]
+                        .as_array()
+                        .is_some_and(|all| all.len() > 1)
+                    {
+                        case["diagnostics"] = all["diagnostics"].take();
+                    }
+                    if !all["more"].is_null() {
+                        case["more"] = all["more"].take();
+                    }
                     let kept = end(&output, PRINTED);
                     if kept.len() < output.len() {
                         output = kept.to_owned();

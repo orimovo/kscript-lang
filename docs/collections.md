@@ -129,6 +129,8 @@ echo numbers->sortWith(fn(a, b) => a - b)            // [1, 2, 3]
 echo numbers->find(fn(x) => x > 1)                   // 3
 ```
 
+To find, replace or split text by a pattern, see [regular expressions](native-types.md#regular-expressions).
+
 ## Limits
 
 ```kscript

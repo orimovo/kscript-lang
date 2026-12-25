@@ -13,23 +13,22 @@ fn layout(content: string, missing: bool = false): string {
         missing ? "/404.html" : "/", "", missing)
 }
 
-fn hello(): string {
-    let source = ```html
-<span class="hl-kw">let</span> name: <span class="hl-type">handle</span> = @Joan
-<span class="hl-kw">let</span> price = <span class="hl-num">GBP12.50</span>
-<span class="hl-kw">let</span> seats = <span class="hl-num">3</span>
-<span class="hl-fn">echo</span> <span class="hl-str">"{name.name} owes {price * seats}"</span>
-```
-    return window.render("hello.kscript", source->trim(), "joan owes GBP37.50")
+fn hello(): string => window.render("hello.kscript", ["What's your name? joan", "Hello, Joan!"], style: "window hero-window")
+
+// The newest release, or nothing when the site was built without the list.
+fn badge(version: string): string {
+    let link = '<a class="eyebrow" href="{{@address}}"><span class="dot"></span>Version {{version}} is out</a>'
+    return version == "" ? "" : html.compose(link, {address: "/releases/#v" + version, version: version}, {})
 }
 
-export fn render(): string {
+/// `version` is the newest release, or "" when none is known.
+export fn render(version: string): string {
     let page = ```html
 <section class="hero band">
   <div class="wrap hero-grid">
     <div class="hero-copy">
       <h1>One readable language for scripts, sites and <span class="glow">desktop apps</span>.</h1>
-      <p class="lede">KScript runs a terminal script and serves a web page from one small binary on Windows, macOS and Linux.</p>
+      <p class="lede">KScript runs a terminal script, renders a web page and draws a native window, all in one language. One small binary for Windows, macOS and Linux.</p>
       <div class="btn-row">
         <a class="btn btn-primary" href="#install">Install KScript</a>
         <a class="btn btn-ghost" href="/docs/guide/">Take the 10-minute tour</a>
@@ -46,7 +45,7 @@ export fn render(): string {
   <span class="gl-plane"><span class="ks-sq"></span><img class="ks-cur" src="/assets/art/k-caret.webp" alt=""></span>
 </span></div>
       {{>hello}}
-      <div class="hero-badge"><a class="eyebrow" href="https://github.com/orimovo/kscript-lang/releases"><span class="dot"></span>Native preview</a></div>
+      <div class="hero-badge">{{>badge}}</div>
     </div>
   </div>
 </section>
@@ -83,7 +82,7 @@ export fn render(): string {
 {{>features}}
 ```
     return layout(html.compose(page, {}, {
-        hello: hello(), showcase: showcase.render(), surfaces: surfaces.render(),
+        hello: hello(), badge: badge(version), showcase: showcase.render(), surfaces: surfaces.render(),
         benchmarks: benchmarks.render(), features: features.render()
     }))
 }

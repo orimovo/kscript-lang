@@ -832,52 +832,6 @@ fn a_composed_type_with_only_composed_defaults_exports_its_constructor() {
     assert_eq!(result["output"], "4\n6", "{result}");
 }
 
-// The preview proposes keyword edits. Reviewed edits, applied once, leave
-// nothing to propose.
-#[test]
-fn migrate_preview_is_reproducible_and_idempotent() {
-    let script = Script::new(
-        "import \"./a.kscript\" as a\nexport interface Seat { row: int }\ninterface Both with [a.Base] { }\nstruct Done { n: int }\nlet s: a.Base = {x: 1}\necho s.x",
-    );
-    script.write(
-        "a.kscript",
-        "export interface Base { x: int\nfn f() => this.x }\n",
-    );
-    let report = script.invoke("migrate", &["--dry-run"], 0);
-    assert_eq!(report["dryRun"], true, "{report}");
-    assert_eq!(report["edits"], 2, "{report}");
-    assert_eq!(report["blocked"].as_array().unwrap().len(), 1, "{report}");
-    assert_eq!(report["blocked"][0]["name"], "Both", "{report}");
-    // Apply the reviewed edits, last first, to the files they name.
-    for file in report["files"].as_array().unwrap() {
-        let path = file["file"].as_str().unwrap();
-        let mut text = std::fs::read_to_string(path).unwrap();
-        assert_eq!(file["sha256"].as_str().unwrap().len(), 64);
-        let mut edits: Vec<_> = file["edits"].as_array().unwrap().clone();
-        edits.sort_by_key(|e| std::cmp::Reverse(e["start"].as_u64().unwrap()));
-        for edit in edits {
-            let (s, e) = (
-                edit["start"].as_u64().unwrap() as usize,
-                edit["end"].as_u64().unwrap() as usize,
-            );
-            assert_eq!(&text[s..e], "interface");
-            text.replace_range(s..e, edit["replace"].as_str().unwrap());
-        }
-        std::fs::write(path, text).unwrap();
-    }
-    let again = script.invoke("migrate", &["--dry-run"], 0);
-    assert_eq!(again["edits"], 0, "{again}");
-    assert_eq!(again["files"].as_array().unwrap().len(), 0, "{again}");
-    // Both grammars still run the same graph.
-    assert_eq!(script.invoke("run", &[], 0)["output"], "1");
-}
-
-#[test]
-fn migrate_requires_the_dry_run_flag() {
-    let script = Script::new("struct A { n: int }");
-    assert_eq!(script.invoke("migrate", &[], 2)["code"], "KS_USAGE");
-}
-
 const STORE: &str = "interface Store {\n    fn read(key: string): string\n    fn write(key: string, value: string): bool\n}\nstruct Real {\n    prefix: string\n    fn read(key: string): string => \"{this.prefix}{key}\"\n    fn write(key: string, value: string): bool => true\n}\nstruct Fake {\n    log: list<string>\n    fn read(key: string): string => \"fake {key}\"\n    fn write(key: string, value: string): bool => false\n    fn extra(): int => 1\n}\nfn use(store: Store): string => \"{store->read(\"a\")} {store->write(key: \"k\", value: \"v\")}\"\n";
 
 #[test]
@@ -978,12 +932,4 @@ fn a_contract_holds_signatures_only() {
     fails("struct A { fn f(): int }", "KS_SYNTAX");
     fails("interface A { fn f(x?: int): int }", "KS_SYNTAX");
     fails("interface A { fn f(x: Missing): int }", "KS_TYPE");
-}
-
-#[test]
-fn migrate_leaves_a_contract_spelled_interface() {
-    let script = Script::new(&format!("{STORE}echo 1"));
-    let report = script.invoke("migrate", &["--dry-run"], 0);
-    assert_eq!(report["edits"], 0, "{report}");
-    assert_eq!(report["blocked"].as_array().unwrap().len(), 0, "{report}");
 }

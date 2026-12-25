@@ -68,6 +68,7 @@ pub(crate) fn compile_builder(
         #[cfg(feature = "debug")]
         None,
         None,
+        false,
         |c| {
             let id = *c.cx.names[0]
                 .get(builder)
@@ -87,6 +88,7 @@ pub(crate) fn compile_builder(
             }
             let selector = c.slot()?;
             let parent = c.slot()?;
+            let guard = c.emit(Op::Guard(0, false));
             if handler.is_some() {
                 c.emit(Op::Load(selector));
                 c.cast("any", "string", None)?;
@@ -110,7 +112,7 @@ pub(crate) fn compile_builder(
                 }
                 c.emit(Op::Call(command, pair));
             }
-            c.emit(Op::Halt);
+            c.end_plan(guard);
             Ok(())
         },
     )?;

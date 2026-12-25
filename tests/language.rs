@@ -937,7 +937,7 @@ fn types_in_documentation_examples_exist() {
         .iter()
         .map(|t| t.as_str().unwrap())
         .collect();
-    let planned = ["decimal", "domain", "password", "regex", "color"];
+    let planned = ["decimal", "domain", "password", "color"];
     for name in planned {
         assert!(
             !known.contains(&name),
@@ -1087,6 +1087,7 @@ fn only_throw_and_method_type_failures_are_catchable() {
         "src/values.rs",
         "src/domain.rs",
         "src/refinement.rs",
+        "src/regex.rs",
         "src/form.rs",
         "src/version.rs",
         "src/native/scalar_text.rs",
