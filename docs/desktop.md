@@ -95,7 +95,7 @@ The other computer needs no KScript. The window program and the script are insid
 | `version` | `1.0.0` | Three numbers with dots |
 | `id` | `app.kscript.` and the name | Words with dots, like a domain backwards. The data folder has this name, so keep it |
 | `icon` | The one of KScript | A PNG of at least 256 x 256, better 1024 x 1024 |
-| `files` | None | Files and folders of the project. The app gets its own copies |
+| `files` | None | Files and folders of the project. The app gets its own copies. A `.env` file among them stops the build |
 | `rights` | None | The table below |
 
 ### What the app may do

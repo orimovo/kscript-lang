@@ -34,6 +34,8 @@ Evidence, remaining checks and next owner
 
 Executed on macOS: 15 ways to hand a library's file right to the window package, each refused at `kscript lock`. Guards in a service. Odd names, icons and paths with `codesign`. A lost window program, a cut download, 100,000 events in one window. Fixes and tests are in the [progress file](progress/2026-12-24-desktop-apps.md).
 
+Read again after main went in, by somebody who made none of the choices: [what was attacked and repaired](progress/2026-12-25-desktop-merge-review.md).
+
 Read only: `release.yml`, `libraries.yml`, everything for Windows. Not tried: a hostile `app.json` on Windows, where `%APPDATA%` is a link, and a real download.
 
 | Left open | Effect |

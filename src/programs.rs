@@ -211,20 +211,24 @@ fn keep(folder: &Path, path: &Path, bytes: &[u8]) -> std::result::Result<(), ()>
     done.map_err(drop)
 }
 
-/// The option that gives the right a host call lacked.
-pub(crate) fn option(call: &str) -> Option<&'static str> {
-    Some(match call {
-        "hostRead" | "hostReadBytes" | "hostStat" | "hostList" => "--read FOLDER",
-        "hostWrite" | "hostCreateFolder" | "hostCopy" => "--write FOLDER",
-        "hostReplace" | "hostAppend" | "hostMove" | "hostDelete" | "hostServiceReplace" => {
-            "--edit FOLDER"
+/// The options that give the rights of a host call. `src/docs.rs` tests that
+/// each call has one.
+pub(crate) fn options(call: &str) -> &'static [&'static str] {
+    match call {
+        "hostRead" | "hostReadBytes" | "hostReadLines" | "hostStat" | "hostList" => {
+            &["--read FOLDER"]
         }
-        "hostExchange" | "hostRedisRead" => "--connect ADDRESS",
-        "hostService" | "hostServiceRead" | "hostServiceBytes" => "--service PROGRAM",
-        "hostProcess" => "--exec PROGRAM",
-        "hostEnv" => "--read-env NAME",
-        _ => return None,
-    })
+        "hostWrite" | "hostCreateFolder" => &["--write FOLDER"],
+        "hostCopy" => &["--read FOLDER", "--write FOLDER"],
+        "hostReplace" | "hostAppend" | "hostMove" | "hostDelete" => &["--edit FOLDER"],
+        "hostExchange" | "hostRedisRead" => &["--connect ADDRESS"],
+        "hostService" | "hostServiceRead" | "hostServiceBytes" => &["--service PROGRAM"],
+        "hostServiceSave" => &["--service PROGRAM", "--write FOLDER"],
+        "hostServiceReplace" => &["--service PROGRAM", "--edit FOLDER"],
+        "hostProcess" => &["--exec PROGRAM"],
+        "hostEnv" => &["--read-env NAME"],
+        _ => &[],
+    }
 }
 
 /// Failures inside a handler read as those that end a program.
@@ -244,8 +248,9 @@ pub(crate) fn explain(compiled: &Rc<Compiled>) {
             message: message.clone(),
             problems: problems.clone(),
         });
-        if let Some(option) = call.filter(|_| code == "KS_GRANT").and_then(option) {
-            error["help"] = format!("Run it again with {option}").into();
+        let options = call.filter(|_| code == "KS_GRANT").map_or(&[][..], options);
+        if !options.is_empty() {
+            error["help"] = format!("Run it again with {}", options.join(" and ")).into();
         }
         codes::enrich(&mut error);
         let text = |key: &str| error[key].as_str().unwrap_or(code).to_owned();

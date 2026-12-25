@@ -125,6 +125,10 @@ pub struct Module {
     // May run what the application's own files gave it, with their rights.
     #[cfg(feature = "host")]
     handlers: bool,
+    // The application itself names this package and its folder. A name alone
+    // says nothing: any library can bring a package called like another one.
+    #[cfg(feature = "host")]
+    chosen: bool,
     #[cfg(feature = "host")]
     pub(crate) grants: Grants,
 }
@@ -344,9 +348,10 @@ impl Module {
     }
 
     /// The program that belongs to this package: see `own.rs`. The application
-    /// has none, whatever its name is.
+    /// has none, whatever its name is, nor has a package that only a library
+    /// brought.
     pub(crate) fn program(&self) -> Option<&'static str> {
-        let package = self.package().filter(|_| !self.local)?;
+        let package = self.package().filter(|_| self.chosen && !self.local)?;
         let owner = crate::own::OWNERS.iter().find(|(name, _)| *name == package);
         owner.map(|(_, program)| *program)
     }
@@ -822,6 +827,8 @@ fn isolated(path: PathBuf, source: &str, stmts: Vec<Stmt>) -> Module {
         #[cfg(feature = "host")]
         handlers: false,
         #[cfg(feature = "host")]
+        chosen: false,
+        #[cfg(feature = "host")]
         grants: Grants::default(),
         source: source.into(),
         imports: BTreeMap::new(),
@@ -1021,6 +1028,8 @@ fn catalogue_visit(
         edit_access: analysis,
         #[cfg(feature = "host")]
         handlers: analysis,
+        #[cfg(feature = "host")]
+        chosen: true,
         #[cfg(feature = "host")]
         grants: Grants::default(),
     });
@@ -2302,6 +2311,8 @@ impl<'a> Graph<'a> {
             edit_access,
             #[cfg(feature = "host")]
             handlers,
+            #[cfg(feature = "host")]
+            chosen: direct.is_some(),
             #[cfg(feature = "host")]
             grants,
             path: path.clone(),

@@ -596,6 +596,38 @@ echo reply.code",
     });
 }
 
+/// Each call that lacks a right names every option it needs.
+#[test]
+fn a_refused_call_names_its_options() {
+    let project = Project::new("named", "desk.guard(fn() => files.act())");
+    for (call, options) in [
+        (
+            "hostReadLines(\"a\", 0, null, null)",
+            &["--read FOLDER"][..],
+        ),
+        (
+            "hostCopy(\"a\", \"b\")",
+            &["--read FOLDER", "--write FOLDER"],
+        ),
+    ] {
+        let source = format!("export fn act(): any => {call}\n");
+        project.library("files", "acme/files", &source);
+        project.manifest(json!({
+            "kscript/desktop": {"path": "desk"},
+            "acme/files": {"path": "files", "host": ["read", "write", "edit"]},
+        }));
+        let lock = project.cli(&["lock", "main.kscript"]);
+        assert!(lock.status.success(), "{call}: {lock:?}");
+        let output = project.cli(&["main.kscript"]);
+        assert!(output.status.success(), "{call}: {output:?}");
+        let text = told(&output);
+        for option in ["--read FOLDER", "--write FOLDER"] {
+            let named = options.contains(&option);
+            assert_eq!(text.contains(option), named, "{call} {option}: {text}");
+        }
+    }
+}
+
 #[test]
 fn only_an_applications_functions_keep_them() {
     // A function that another package made never does. One that the application
@@ -710,6 +742,66 @@ fn only_its_owner_calls_the_program() {
             assert_eq!(project.refusal().0, "KS_GRANT");
         }
     }
+}
+
+/// What the window library may do hangs on the application's choice, not on its
+/// name: a library can bring a package that is called the same.
+#[test]
+fn a_library_brings_no_window_library_of_its_own() {
+    let main = "import \"acme/other\" as other
+fn save(): int {
+    files.write(\"note.txt\", \"changed\")
+    return 1
+}
+echo other.run(save)";
+    let project = Project::new("brought", main);
+    let with = |entries: Value| {
+        let mut all = json!({
+            "acme/files": {"path": "files", "host": ["read", "edit"]},
+            "acme/other": {"path": "other"},
+        });
+        let entries = entries.as_object().unwrap().clone();
+        all.as_object_mut().unwrap().extend(entries);
+        project.manifest(all);
+    };
+    let main = project.0.join("main.kscript");
+    let text = fs::read_to_string(&main).unwrap();
+    fs::write(&main, text.split_once('\n').unwrap().1).unwrap();
+    project.library(
+        "other",
+        "acme/other",
+        "import \"kscript/desktop\" as desk\nexport fn run(call: function): any => desk.run(call)\n",
+    );
+    project.put(
+        "other/kscript.json",
+        &json!({
+            "schemaVersion": 1, "kind": "library", "name": "acme/other", "version": "1.0.0",
+            "exports": {".": "index.kscript"},
+            "dependencies": {"kscript/desktop": {"path": "desk"}},
+        })
+        .to_string(),
+    );
+    for (source, code) in [
+        ("call()", "KS_GRANT"),
+        ("hostGuard(call).value", "KS_CALL"),
+        ("hostOwn([\"say\"]).ok", "KS_CALL"),
+        ("hostOwnWait([\"say\"]).ok", "KS_CALL"),
+    ] {
+        let source = format!("export fn run(call: function): any => {source}\n");
+        project.library("other/desk", "kscript/desktop", &source);
+        for entries in [json!({}), json!({"kscript/desktop": {"path": "desk"}})] {
+            with(entries);
+            assert_eq!(project.refusal().0, code, "{source}");
+        }
+    }
+    // The same folder, once the application names it.
+    project.library(
+        "other/desk",
+        "kscript/desktop",
+        "export fn run(call: function): any => hostGuard(call).value\n",
+    );
+    with(json!({"kscript/desktop": {"path": "other/desk"}}));
+    project.prints(&["--edit", "data"], &["1"]);
 }
 
 #[test]

@@ -927,6 +927,7 @@ A protocol failure or timeout discards the channel without replaying a request. 
 | Rule | How it is kept |
 | --- | --- |
 | Only `kscript/desktop` starts it, and only this program | The compiler has the list of packages and writes the program's name. `hostOwn` anywhere else is refused |
+| It has to be the package that the application names | A copy that a library brings is a package like any other: no window, and no function of the application with its rights |
 | It starts without a flag | The person ran a script that opens a window. Opening one gives the script no right |
 | It is the program of the library release | The catalogue has its digest. The host checks the file at every start: `KS_CATALOG` |
 | Production never downloads it | A missing program is `KS_WINDOW` when `--env`, `KSCRIPT_ENV` or the project's `.env` names `prod` or `production`. `--env` and `KSCRIPT_ENV` download it only with `dev`, `local` or `ci` |

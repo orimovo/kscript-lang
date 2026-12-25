@@ -5283,8 +5283,9 @@ impl Compiler<'_, '_> {
                 return Ok("map".into());
             }
             // Only the package that the program belongs to, by its name in the
-            // manifest. A copy of it that a project points at gets the same,
-            // and no more: a window, and functions that it was given.
+            // manifest, and only when the application itself chose it. A copy
+            // that a project points at gets the same, and no more: a window,
+            // and functions that it was given.
             #[cfg(feature = "host")]
             E::Name(n)
                 if matches!(n.as_str(), "hostOwn" | "hostOwnWait" | "hostGuard")

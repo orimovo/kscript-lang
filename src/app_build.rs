@@ -226,13 +226,14 @@ fn missing(program: &Program, rights: &Value) -> Vec<String> {
     let mut calls = BTreeSet::new();
     for (body, reached) in program.bodies.iter().zip(program.reachable()) {
         if reached {
-            calls.extend(body.ops.iter().filter_map(|op| match *op {
-                Op::Host(k) => programs::option(&program.strings[k]),
-                _ => None,
-            }));
+            for op in &body.ops {
+                if let Op::Host(k) = *op {
+                    calls.extend(programs::options(&program.strings[k]));
+                }
+            }
         }
     }
-    let names = calls.into_iter().filter_map(|option| {
+    let names = calls.into_iter().filter_map(|option: &str| {
         let (flag, _) = option.trim_start_matches("--").split_once(' ')?;
         let name = if flag == "read-env" { "env" } else { flag };
         let edits = name == "write" && !rights["edit"].is_null();
