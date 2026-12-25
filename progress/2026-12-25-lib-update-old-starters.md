@@ -35,6 +35,9 @@
 
 | Gap | Detail |
 | --- | --- |
+| The step when a new release comes out | It moves to that release by itself. A starter is checked and tested with its own release first; afterwards what passed must pass, and a failing test may only fail the same way |
+| `api` and `fullstack` tests in CI | Need `kscript-services`, which the job has not. Only held to fail as before |
+| Hand changes | Named in the coming change list: `Starters to change by hand: web, api.` under `changes since X.Y.Z` |
 | The issues starter of 0.16.0 | Its own code no longer compiles with the new libraries. `lib update` says so and needs `--anyway` |
 | Releases after 0.17.0 | Their starters need `released.txt` in the catalogue (kscript-libraries) |
 | Linux x64 download path of the tool | Runs in CI only, not run here |

@@ -5,6 +5,14 @@
 The libraries of this build are those of KSCRIPT_CATALOG. Without --old the
 development archive of the last release is downloaded from GitHub and checked
 against its SHA256SUMS. Its starters are made with the libraries beside it.
+
+Each starter is checked and tested with the released kscript first. After
+`lib update`, what passed there must pass, and a test that failed there, such
+as one that needs a service this computer lacks, may only fail in the same way.
+
+A starter that needs hand changes is named in the change list of the coming
+release, `progress/DATE-release-X-Y-Z.md`, under `# KScript X.Y.Z: changes since
+LAST`, as `Starters to change by hand: web, api.` Its libraries must still move.
 """
 import argparse
 from hashlib import sha256
@@ -14,6 +22,7 @@ import os
 from pathlib import Path
 import platform
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -31,9 +40,10 @@ STARTERS = {"web": ["--web"], "fullstack": ["--fullstack"], "api": ["--api"], "a
             "issues": ["--issues"], "desktop": ["--desktop"]}
 # A release may come before windows did.
 MAY_BE_MISSING = {"desktop"}
-# Starters whose own code no longer compiles with the new libraries. `lib update`
-# has to say so. Each entry is a release and a starter, so it ends with the next.
-NEEDS_CODE = {("0.16.0", "issues")}
+HAND = re.compile(r"^Starters to change by hand: (.+?)\.?$", re.M)
+ROOT = Path(__file__).resolve().parents[1]
+# The tests that a library carries, where a starter keeps its copy.
+LIBRARY = re.compile(r"(\./)?(libraries/|kscript-)")
 
 
 def last_release(refs):
@@ -49,6 +59,51 @@ def archive_name(system, machine):
     system = {"Linux": "linux", "Darwin": "macos"}[system]
     machine = {"x86_64": "x64", "AMD64": "x64", "aarch64": "arm64", "arm64": "arm64"}[machine]
     return f"kscript-{system}-{machine}-dev.zip"
+
+
+def hand_changes(root, version):
+    """The starters of `version` that the coming change list says to change."""
+    since = re.compile(rf"# KScript \S+: changes since {re.escape(version)}\n")
+    found = set()
+    for path in sorted(root.glob("progress/*-release-*.md")):
+        text = path.read_text(encoding="utf-8")
+        if since.match(text):
+            found.update(name.strip() for line in HAND.findall(text) for name in line.split(","))
+    if found - set(STARTERS):
+        raise ValueError(f"No such starter in the change list: {sorted(found - set(STARTERS))}")
+    return found
+
+
+def outcomes(command, code, reply):
+    """What a command and each of its tests came to: None, or the code of what is wrong."""
+    result = reply.get("result") or {}
+    problems = reply.get("diagnostics") or result.get("diagnostics") or []
+    cases = result.get("cases") or []
+    whole = problems[0]["code"] if problems else None
+    if code and not whole and not any(not case["passed"] for case in cases):
+        whole = f"exit {code}"
+    found = {command: whole}
+    for case in cases:
+        failed = (case.get("diagnostic") or {}).get("code", "failed")
+        found[f"{case['file']} {case['name']}"] = None if case["passed"] else failed
+    return found
+
+
+def worse(before, after):
+    """What passed before and does not now, or fails in another way.
+
+    A new version of a library may bring other tests of its own. One that
+    fails may only fail as something did before.
+    """
+    known = {code for code in before.values() if code}
+    found = []
+    for key in before.keys() | after.keys():
+        if key not in after:
+            if not LIBRARY.match(key):
+                found.append(key)
+        elif after[key] not in (None, *([before[key]] if key in before else known)):
+            found.append(key)
+    return sorted(found)
 
 
 def fetch(url, limit):
@@ -111,27 +166,33 @@ class Project:
             raise ValueError(f"kscript {' '.join(args)}: {json.dumps(problems or reply)[:3000]}")
         return reply["result"]
 
+    def outcomes(self):
+        found = outcomes("check", *self.run("check", "--locked"))
+        found.update(outcomes("test", *self.run("test")))
+        return found
 
-def upgrade(new, needs_code):
+
+def upgrade(new, before, by_hand):
     """What `lib update` owes a project of the last release."""
     code, reply = new.run("lib", "update")
     says_yes = code == 0 and reply["result"]["compiles"] is True
-    if says_yes == needs_code:
-        raise ValueError(f"lib update: expected {'no' if needs_code else 'yes'}, "
-                         f"got {json.dumps(reply)[:3000]}")
+    if not says_yes and not by_hand:
+        raise ValueError(f"lib update: expected yes, got {json.dumps(reply)[:3000]}")
     done = new.result("lib", "update", "--anyway")
     stayed = [item for item in done["kept"] if item["reason"] != "current"]
     if stayed:
         raise ValueError(f"lib update left starter libraries behind: {stayed}")
-    if needs_code:
-        if not new.run("lock")[0]:
-            raise ValueError("lib update said no, and the project locks: end its NEEDS_CODE entry")
-        return "libraries updated, its own code needs changes"
-    new.result("lock")
-    new.result("check", "--locked")
-    if new.result("test")["failed"]:
-        raise ValueError("Tests of the starter fail")
-    return "updated, checks and passes its tests"
+    locked, _ = new.run("lock")
+    broken = worse(before, new.outcomes()) if not locked else ["lock"]
+    if by_hand:
+        if says_yes and broken:
+            raise ValueError(f"lib update said yes, and these fail: {broken}")
+        return "libraries updated; the change list says its own code needs changes"
+    if broken:
+        raise ValueError(f"Worse than with the release: {broken} {new.outcomes()}")
+    failing = sorted({code for code in before.values() if code})
+    note = f" (with the release already: {', '.join(failing)})" if failing else ""
+    return f"updated, checks and tests as with the release{note}"
 
 
 def main(argv=None):
@@ -152,6 +213,7 @@ def main(argv=None):
             version = subprocess.check_output([str(old), "--version"], text=True).split()[-1]
         else:
             old, version = released(work / "release")
+        by_hand = hand_changes(ROOT, version)
         failed = 0
         for name, flags in STARTERS.items():
             maker = Project(old, work / "projects", work / "home", None)
@@ -161,10 +223,17 @@ def main(argv=None):
                     print(f"{name}: v{version} makes no such starter")
                     continue
                 raise ValueError(f"v{version} cannot make the {name} starter: {json.dumps(reply)}")
-            project = Project(args.new.resolve(), work / "projects" / name, work / "home",
-                              Path(catalogue).resolve())
+            folder = work / "projects" / name
+            project = Project(args.new.resolve(), folder, work / "home", Path(catalogue).resolve())
             try:
-                print(f"{name} of v{version}: {upgrade(project, (version, name) in NEEDS_CODE)}")
+                # On a copy: a test may leave data behind.
+                first = work / "before" / name
+                shutil.copytree(folder, first, symlinks=True)
+                before = Project(old, first, work / "home", None).outcomes()
+                # A released starter that does not check proves nothing.
+                if before["check"] and name not in by_hand:
+                    raise ValueError(f"v{version} does not check its own starter: {before['check']}")
+                print(f"{name} of v{version}: {upgrade(project, before, name in by_hand)}")
             except ValueError as error:
                 failed += 1
                 print(f"FAIL {name} of v{version}: {error}")
