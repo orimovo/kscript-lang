@@ -175,6 +175,7 @@ fn main() {
             "src/email.rs",
             "src/gc.rs",
             "src/refinement.rs",
+            "src/name.rs",
             "src/form.rs",
             "src/mapped.rs",
             "src/problems.rs",

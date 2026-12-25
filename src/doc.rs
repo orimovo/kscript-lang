@@ -559,16 +559,6 @@ fn error(code: &str, message: &str, start: usize, end: usize) -> Value {
     diagnostic_at(code, message, start, end)
 }
 
-fn names(module: &Module) -> BTreeMap<String, Option<&Stmt>> {
-    let mut result = BTreeMap::new();
-    for stmt in &module.stmts {
-        if let Some((name, _, _)) = declared(stmt) {
-            result.insert(name, Some(stmt));
-        }
-    }
-    result
-}
-
 fn resolves(path: &str, module: &Module, graph: &[Module]) -> bool {
     if module.imports.contains_key(path) {
         return true;
@@ -582,11 +572,12 @@ fn resolves(path: &str, module: &Module, graph: &[Module]) -> bool {
     let tail: Vec<&str> = parts.collect();
     // A member that only a comment names is not loaded, so nothing after it
     // can be looked up.
-    target.member(first).is_some() || resolves_in(first, &tail, target)
+    target.member(first).is_some() || resolves_in(first, &tail, &target.stmts)
 }
 
-fn resolves_in(name: &str, tail: &[&str], module: &Module) -> bool {
-    let Some(Some(stmt)) = names(module).get(name).copied() else {
+fn resolves_in(name: &str, tail: &[&str], stmts: &[Stmt]) -> bool {
+    let named = |stmt: &&Stmt| declared(stmt).is_some_and(|(found, _, _)| found == name);
+    let Some(stmt) = stmts.iter().rfind(named) else {
         return false;
     };
     match tail {
@@ -901,6 +892,38 @@ mod tests {
             assert!(hover_in(&all, entry.start).is_some());
         }
         assert!(started.elapsed().as_secs() < 5);
+    }
+
+    /// A link asked a map of all names before. In it, the last of two won.
+    #[test]
+    fn a_link_finds_the_last_declaration_of_a_name() {
+        let source = "interface Card { size: int }\nfn free() { }\n\
+            interface Card { name: string }\nlet other = 1\nstruct Side { size: int }\n\
+            enum Card { RED }\nfn Side() { }\ninterface Card { size: int, of: string }\n";
+        let all = crate::syntax::parse(source).unwrap();
+        let mut members = 0;
+        for end in 0..=all.len() {
+            let stmts = &all[..end];
+            let map: BTreeMap<_, _> = stmts
+                .iter()
+                .filter_map(|stmt| Some((declared(stmt)?.0, stmt)))
+                .collect();
+            for name in ["Card", "Side", "free", "other", "card", "", "#Card"] {
+                assert_eq!(resolves_in(name, &[], stmts), map.contains_key(name));
+                assert!(!resolves_in(name, &["size", "x"], stmts));
+                for member in ["size", "name", "of", "RED", ""] {
+                    let has = |stmt: &&Stmt| matches!(&stmt.kind, S::Type(t) if t.members.iter().any(|m| m.0 == member));
+                    let found = map.get(name).is_some_and(has);
+                    assert_eq!(
+                        resolves_in(name, &[member], stmts),
+                        found,
+                        "{name}.{member}"
+                    );
+                    members += usize::from(found);
+                }
+            }
+        }
+        assert!(members > 0);
     }
 
     #[test]
