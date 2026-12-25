@@ -32,6 +32,18 @@ pub struct RuleLine {
     pub end: usize,
 }
 
+/// `ask email free in User.email`: what a typed handler asks a model about one
+/// field of its body. Nothing else that reads the struct asks.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Ask {
+    pub field: Named,
+    pub word: Named,
+    /// `User`, `User.email` or `models.User.email`, as written.
+    pub target: Vec<Named>,
+    pub start: usize,
+    pub end: usize,
+}
+
 /// Fields one line may require.
 const REQUIRED: usize = 64;
 
@@ -55,6 +67,42 @@ fn names(p: &mut Parser<'_>, close: &str, limit: usize) -> Result<Vec<Named>> {
     }
     p.need(close)?;
     Ok(found)
+}
+
+/// Whether an `ask` line starts here. A field may have that name: `ask: string`
+/// and `ask from Other` declare one.
+pub(super) fn ask_ahead(p: &Parser<'_>) -> bool {
+    p.text() == "ask"
+        && p.tokens
+            .get(p.at + 1)
+            .is_some_and(|next| next.word() && !next.newline)
+        && (p.ahead(1) != "from" || p.ahead(3) == "in")
+}
+
+/// `ask FIELD WORD in MODEL[.column]` on one line.
+pub(super) fn ask(p: &mut Parser<'_>) -> Result<Ask> {
+    let start = p.bump().start;
+    let word = |p: &mut Parser<'_>| -> Result<Named> {
+        let at = p.peek();
+        if at.newline {
+            return Err(at.error("Write the whole ask on one line"));
+        }
+        Ok((p.name()?, (at.start, at.end)))
+    };
+    let (field, asked) = (word(p)?, word(p)?);
+    p.need("in")?;
+    let mut target = vec![word(p)?];
+    while p.text() == "." && target.len() < 3 {
+        p.join();
+        target.push(word(p)?);
+    }
+    Ok(Ask {
+        field,
+        word: asked,
+        target,
+        start,
+        end: p.end(),
+    })
 }
 
 /// What follows `rule` on its line.

@@ -3,6 +3,7 @@
 //! member before the file names it, and checks a changed file without reading
 //! another one.
 
+use super::buffers::Reads;
 use super::members::Loader;
 use super::*;
 
@@ -98,11 +99,15 @@ pub(crate) fn load_open(
     partial: Option<Vec<Stmt>>,
     dev: bool,
     names: Spelled<'_>,
+    reads: Option<&mut Reads>,
 ) -> Result<Vec<Module>> {
     let (app, library) = application(path)?;
     let mut graph = Graph::new(&app, app.selection(false)?, dev, partial);
+    graph.reads = reads;
     graph.within(library);
     graph.visit(&app, app.entry.clone(), 0)?;
+    #[cfg(feature = "host")]
+    graph.find_blocks()?;
     graph.open();
     let mut modules = graph.modules;
     locked(&modules)?;
@@ -239,16 +244,22 @@ pub(super) fn suggested(modules: &[Module], mut e: Value) -> Value {
         .get(at("start")..at("end"))
         .unwrap_or_default();
     let (name, _) = written.split_once('.').unwrap_or((written, ""));
-    let bundle = module.imports.iter().find(|(alias, owner)| {
+    let mut bundles = module.imports.iter().filter(|(alias, owner)| {
         !alias.contains(['#', '.']) && modules[**owner].member(name).is_some()
     });
-    if let Some((alias, _)) = bundle.filter(|_| !module.imports.contains_key(name)) {
+    if let Some((alias, _)) = bundles
+        .next()
+        .filter(|_| !module.imports.contains_key(name))
+    {
         let fix = format!("{alias}.{written}");
         e["suggestion"] = json!(format!("{alias}.{name}"));
         e["help"] = json!(format!(
             "{name} is a member of {alias}. Write {alias}.{name}."
         ));
         e["fix"] = json!(fix);
+        // Only a call says that a library was meant. A plain `html` can be a
+        // variable that was never declared.
+        e["certain"] = json!(e["code"] == "KS_IMPORT" && bundles.next().is_none());
     }
     e
 }

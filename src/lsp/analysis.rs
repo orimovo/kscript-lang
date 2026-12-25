@@ -130,6 +130,10 @@ impl<'a> Contract<'a> {
                     .entry(name)
                     .and_modify(|slot| *slot = None)
                     .or_insert(Some(export));
+            } else if compiler::page_hook(block, f) {
+                // The page reads path segments, as a guard does.
+                let name = compiler::PAGE_MODIFIER.to_owned();
+                result.modifiers.entry(name).or_insert(export);
             } else if !compiler::scope_hook(block, f) {
                 continue;
             } else if export == "field" && f.params.len() == 3 {
@@ -997,7 +1001,18 @@ impl<'a> Analysis<'a> {
                 }
                 // The struct around a nested one has read its types already.
                 S::Type(_) if nested_name(&s.kind).is_some() => {}
-                S::Type(t) if t.base == "interface" => self.annotations(s.start, s.end),
+                S::Type(t) if t.base == "interface" => {
+                    self.annotations(s.start, s.end);
+                    for ask in t.asks() {
+                        let (field, at) = &ask.field;
+                        let own = self.types.get(&t.name).and_then(|id| self.members.get(id));
+                        if let Some(&id) = own.and_then(|fields| fields.get(field)) {
+                            self.record(at.0..at.1, id, false);
+                        }
+                        let target = ask.target.iter().map(|(_, at)| at.0..at.1);
+                        self.type_path(&target.collect::<Vec<_>>());
+                    }
+                }
                 S::Type(t) if t.mapping.is_some() => {
                     let (_, start, end) = &t.mapping.as_ref().unwrap().target;
                     self.type_names(*start, *end, true);
@@ -1362,7 +1377,7 @@ impl<'a> Analysis<'a> {
             contract
                 .modifiers
                 .get(name)
-                .is_some_and(|export| export.starts_with("guard"))
+                .is_some_and(|export| export.starts_with("guard") || export.starts_with("handle"))
         });
         for (i, arg) in child.args.iter().enumerate() {
             if contract.selection

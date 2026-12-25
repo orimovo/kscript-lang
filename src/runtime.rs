@@ -289,10 +289,33 @@ pub fn printed() -> bool {
 
 static PRINTED: AtomicBool = AtomicBool::new(false);
 
+/// Takes a kind of output and its text.
+#[cfg(feature = "debug")]
+pub type Listener = Box<dyn Fn(&'static str, &str) + Send>;
+#[cfg(feature = "debug")]
+static LISTENER: Mutex<Option<Listener>> = Mutex::new(None);
+
+/// A debugger speaks its protocol on the standard streams, so all that a
+/// program and its host print goes to the debugger instead.
+#[cfg(feature = "debug")]
+pub fn listen(listener: Listener) {
+    *LISTENER.lock().unwrap_or_else(PoisonError::into_inner) = Some(listener);
+}
+
+#[cfg(feature = "debug")]
+pub fn told(kind: &'static str, text: &str) -> bool {
+    let listener = LISTENER.lock().unwrap_or_else(PoisonError::into_inner);
+    listener.as_ref().inspect(|to| to(kind, text)).is_some()
+}
+
 /// A line for whoever runs the service. Nobody has to read it.
 #[allow(dead_code)]
 pub fn report(line: std::fmt::Arguments) {
     let line = format!("{line}\n");
+    #[cfg(feature = "debug")]
+    if told("stderr", &line) {
+        return;
+    }
     if !ERRORS.take(&line) {
         let _ = std::io::stderr().write_all(line.as_bytes());
     }
@@ -322,6 +345,15 @@ impl Output {
     pub fn new() -> Self {
         Output {
             how: *PRINTING.lock().unwrap_or_else(PoisonError::into_inner),
+            ..Output::held()
+        }
+    }
+
+    /// As a person reads it, line by line, also when the process holds it.
+    #[cfg(feature = "debug")]
+    pub fn live() -> Self {
+        Output {
+            how: Printing::Live,
             ..Output::held()
         }
     }
@@ -362,7 +394,10 @@ impl Output {
             return Ok(());
         }
         PRINTED.store(true, Ordering::Relaxed);
-        let sent = if LOG.take(&self.text) {
+        let taken = LOG.take(&self.text);
+        #[cfg(feature = "debug")]
+        let taken = taken || told("stdout", &self.text);
+        let sent = if taken {
             Ok(())
         } else {
             let mut out = std::io::stdout().lock();
@@ -540,6 +575,10 @@ pub fn choice(value: Val, expected: &str) -> Result<Val, String> {
 /// answers as null, so the reject hook runs. A wrong shape or type stays
 /// fatal, because that is a defect in the library.
 pub fn parse_op(value: Val, ty: &str, rules: &[crate::refinement::Rule]) -> Result<Val, String> {
+    // The inputs of a component action: their check follows.
+    if let Some(ty) = ty.strip_prefix('&') {
+        return Ok(crate::form::inputs(value, ty, rules));
+    }
     if let (Val::Map(_), Some(id)) = (&value, crate::refinement::rule_id(ty)) {
         return match rules[id].check(value, false, false, rules) {
             Err(code)
@@ -718,6 +757,22 @@ pub fn uncaught(code: &str) -> Option<(String, Vec<Place>)> {
     }
 }
 
+/// Runs what a debugger asks while an exception of the program is on its way.
+#[cfg(feature = "debug")]
+pub(crate) fn beside<T>(ask: impl FnOnce() -> T) -> T {
+    let (thrown, raised, depth) = (THROWN.take(), RAISED.get(), DEPTH.get());
+    let answer = ask();
+    THROWN.set(thrown);
+    RAISED.set(raised);
+    DEPTH.set(depth);
+    answer
+}
+
+/// Turns the direction of a text around, or marks it, and shows nothing.
+pub fn turns(c: char) -> bool {
+    matches!(c, '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
 /// One bounded line that a terminal shows and never obeys.
 pub fn shown(text: &str, most: usize) -> String {
     let mut line: String = text
@@ -725,12 +780,7 @@ pub fn shown(text: &str, most: usize) -> String {
         .take(most)
         .map(|c| match c {
             '\n' | '\r' | '\t' | '\u{2028}' | '\u{2029}' => ' ',
-            '\u{61c}'
-            | '\u{200e}'
-            | '\u{200f}'
-            | '\u{202a}'..='\u{202e}'
-            | '\u{2066}'..='\u{2069}' => '\u{fffd}',
-            c if c.is_control() => '\u{fffd}',
+            c if c.is_control() || turns(c) => '\u{fffd}',
             c => c,
         })
         .collect();
@@ -790,6 +840,18 @@ pub fn boundary(
     if let Some(table) = ty.strip_prefix('=') {
         return read(value, table, rules);
     }
+    // A leading `&` reads a form: see `form`.
+    if let Some(ty) = ty.strip_prefix('&') {
+        return filled(value, ty, rules);
+    }
+    // `?` plans the `ask` lines of a body and `!` adds their answers: see
+    // `form`. Neither fails.
+    if let Some(spec) = ty.strip_prefix('?') {
+        return crate::form::planned(value, spec, rules).map(Ok);
+    }
+    if let Some(spec) = ty.strip_prefix('!') {
+        return crate::form::answered(value, spec, rules).map(Ok);
+    }
     // A leading `~` marks decoded request text: each field of the interface
     // is converted from text to its declared scalar type first (F22).
     // A leading `%` is an explicit decode (`Enum.decode`). `~` also decodes,
@@ -799,36 +861,9 @@ pub fn boundary(
         (_, Some(t)) => (t, false, true),
         _ => (ty, false, false),
     };
-    // A union body is converted as the struct its literal field names.
-    let shape = match (&value, crate::refinement::rule_id(ty)) {
-        (Val::Map(fields), Some(id)) if text && rules[id].base == "union" => rules[id]
-            .member(fields, 0, rules)
-            .ok()
-            .and_then(crate::refinement::rule_id),
-        (_, id) => id,
-    };
-    let value = match (&value, shape) {
-        (Val::Map(fields), Some(id)) if text => {
-            // Undeclared fields are dropped, so a spread never carries `role=admin`.
-            let converted = |(k, v): (&String, &Val)| {
-                let parsed = rules[id]
-                    .fields
-                    .get(k.as_str())
-                    .filter(|_| matches!(v, Val::Str(_)));
-                let parsed = parsed.map(|t| parse(v.clone(), t.trim_end_matches('?'), rules));
-                (
-                    k.clone(),
-                    parsed
-                        .filter(|p| *p != Val::Null)
-                        .unwrap_or_else(|| v.clone()),
-                )
-            };
-            let declared = fields
-                .iter()
-                .filter(|(k, _)| rules[id].fields.contains_key(k.as_str()));
-            Val::Map(Shared::new(ordered(declared.map(converted))))
-        }
-        _ => value,
+    let value = match text {
+        true => texts(value, ty, rules),
+        false => value,
     };
     let nullable = ty.ends_with('?');
     let checked = if nullable && value == Val::Null {
@@ -844,6 +879,68 @@ pub fn boundary(
             Ok(Err(type_failure(&code, &failures)))
         }
     }
+}
+
+/// Each field of a decoded request that is text, as its declared scalar type.
+pub fn texts(value: Val, ty: &str, rules: &[crate::refinement::Rule]) -> Val {
+    // A union body is converted as the struct its literal field names.
+    let shape = match (&value, crate::refinement::rule_id(ty)) {
+        (Val::Map(fields), Some(id)) if rules[id].base == "union" => rules[id]
+            .member(fields, 0, rules)
+            .ok()
+            .and_then(crate::refinement::rule_id),
+        (_, id) => id,
+    };
+    let (Val::Map(fields), Some(id)) = (&value, shape) else {
+        return value;
+    };
+    // Undeclared fields are dropped, so a spread never carries `role=admin`.
+    let converted = |(k, v): (&String, &Val)| {
+        let parsed = rules[id]
+            .fields
+            .get(k.as_str())
+            .filter(|_| matches!(v, Val::Str(_)));
+        let parsed = parsed.map(|t| parse(v.clone(), t.trim_end_matches('?'), rules));
+        (
+            k.clone(),
+            parsed
+                .filter(|p| *p != Val::Null)
+                .unwrap_or_else(|| v.clone()),
+        )
+    };
+    let declared = fields
+        .iter()
+        .filter(|(k, _)| rules[id].fields.contains_key(k.as_str()));
+    Val::Map(Shared::new(ordered(declared.map(converted))))
+}
+
+/// The fields of a form as `ty`. A failure also names the fields that a page
+/// may show again.
+fn filled(
+    value: Val,
+    ty: &str,
+    rules: &[crate::refinement::Rule],
+) -> Result<Result<Val, Val>, String> {
+    let read = crate::form::read(value, ty, rules);
+    let code = match cast_in(read.clone(), ty, rules, true) {
+        Ok(value) => return Ok(Ok(value)),
+        Err(code) if code.ends_with("LIMIT") => return Err(code),
+        Err(code) => code,
+    };
+    let mut failures = crate::refinement::locate(read.clone(), ty, rules, true);
+    crate::form::unfilled(&mut failures, &read);
+    let code = match code == "KS_PRIVATE" {
+        true => &code,
+        false => &failures[0].code,
+    };
+    let mut failure = type_failure(code, &failures);
+    if let Val::Map(fields) = &mut failure {
+        let names = crate::form::showable(ty, rules);
+        let names = names.iter().map(|name| Val::Str(name.as_str().into()));
+        let names = Val::List(Shared::new(names.collect()));
+        fields.make_mut().insert("showable".into(), names);
+    }
+    Ok(Err(failure))
 }
 
 fn mapping<'a>(
@@ -946,7 +1043,7 @@ fn failure_record(failure: &crate::refinement::Failure) -> BTreeMap<String, Val>
 }
 
 /// A `Type` failure. `code`, `path` and `expected` name the first field.
-fn type_failure(code: &str, failures: &[crate::refinement::Failure]) -> Val {
+pub fn type_failure(code: &str, failures: &[crate::refinement::Failure]) -> Val {
     let all = failures
         .iter()
         .map(|f| Val::Map(Shared::new(failure_record(f))));
@@ -960,7 +1057,7 @@ fn type_failure(code: &str, failures: &[crate::refinement::Failure]) -> Val {
 }
 
 /// `failure` listing `more` fields after its own, up to the usual bound.
-fn with_failures(failure: Val, more: &[crate::refinement::Failure]) -> Val {
+pub fn with_failures(failure: Val, more: &[crate::refinement::Failure]) -> Val {
     let Val::Map(fields) = &failure else {
         return failure;
     };

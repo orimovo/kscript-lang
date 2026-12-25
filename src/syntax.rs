@@ -9,7 +9,7 @@ mod derive;
 pub(crate) mod rules;
 #[path = "syntax/union.rs"]
 mod union;
-pub use rules::StructRule;
+pub use rules::{Ask, StructRule};
 #[allow(unused_imports)] // The standalone formatter has no compiler.
 pub(crate) use union::{UNION, union_member};
 
@@ -187,7 +187,12 @@ pub struct Refinement {
     pub mapping: Option<Box<JsonMapping>>,
     /// `rule` lines of a struct, checked after its fields.
     pub rules: Vec<StructRule>,
+    /// See `asks()`. Boxed, because few declarations have any.
+    pub asked: Option<Box<Asks>>,
 }
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Asks(Vec<Ask>);
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct JsonMapping {
@@ -200,6 +205,21 @@ pub struct JsonMapping {
 }
 
 impl Refinement {
+    /// `ask` lines of a struct, for the body of a typed handler.
+    pub(crate) fn asks(&self) -> &[Ask] {
+        self.asked.as_ref().map_or(&[], |asks| &asks.0)
+    }
+
+    /// Drops the `ask` lines that `keep` refuses, and answers whether any went.
+    pub(crate) fn keep_asks(&mut self, keep: impl FnMut(&Ask) -> bool) -> bool {
+        let Some(asks) = &mut self.asked else {
+            return false;
+        };
+        let before = asks.0.len();
+        asks.0.retain(keep);
+        asks.0.len() < before
+    }
+
     /// `Some(true)` for a `private` member, `Some(false)` for `private set`.
     pub(crate) fn access(&self, member: &str) -> Option<bool> {
         self.private
@@ -517,8 +537,8 @@ pub enum Markup {
     Fields,
     /// The value of a `k:page`, which is what the library's `page` takes.
     Page,
-    /// A posted component input. The node's name is the declared type, not a
-    /// view library: text for an `int` is read as one.
+    /// The posted inputs of a component action. The node's name is the record
+    /// that declares them, not a view library.
     #[cfg(feature = "host")]
     Input,
 }
@@ -553,6 +573,8 @@ pub struct Child {
     /// `look ui => ..`: how a component is drawn for the library imported
     /// under this name. The body is in `body`.
     pub look: bool,
+    /// A `rule` line of the record the block declares.
+    pub rule: Option<Box<StructRule>>,
     pub children: Option<Vec<Child>>,
     pub name: String,
     pub args: Vec<Arg>,
@@ -575,6 +597,7 @@ impl Child {
             action: false,
             computed: false,
             look: false,
+            rule: None,
             children: None,
         }
     }
@@ -869,6 +892,14 @@ struct Lexer<'a> {
 
 /// The `view` state in which the next text may be markup.
 const MARKUP: u8 = 5;
+
+/// Mistakes in one token, after which the next can still be read.
+const UNREADABLE: [&str; 4] = [
+    "Unexpected character",
+    "Unknown number suffix",
+    "Expected duration unit",
+    "Expected handle name",
+];
 
 /// Whether the token is the markup of an unfenced view. No other token that
 /// starts with `<` or `{` is longer than two bytes.
@@ -1401,15 +1432,52 @@ struct Parser<'a> {
     // Token index just past the braced body of the latest statement or
     // function. An arrow body clears it, even when it ends in a brace.
     braced: usize,
+    // Every mistake so far, when the parser goes on after one.
+    faults: Option<Vec<Value>>,
+    // A bracket or text is still open, so what follows says nothing.
+    stopped: bool,
+    // Text that is still open was cut off, or a mistake can have taken the end
+    // of a block. A file that ends too early then follows from that.
+    unclosed: bool,
 }
 impl<'a> Parser<'a> {
     fn new(source: &'a str, start: usize, depth: usize) -> Result<Self> {
+        Self::read(source, start, depth, None)
+    }
+    fn read(
+        source: &'a str,
+        start: usize,
+        depth: usize,
+        mut faults: Option<Vec<Value>>,
+    ) -> Result<Self> {
         let mut lexer = Lexer::new(source, start);
         let mut tokens = Vec::new();
         let mut comments = Vec::new();
         let mut newline = false;
+        let mut unclosed = false;
         loop {
-            let mut t = lexer.next(depth)?;
+            let mut t = match (lexer.next(depth), &mut faults) {
+                (Err(e), Some(faults)) => {
+                    let from = e["start"].as_u64().unwrap_or_default() as usize;
+                    // A bad character or number ends where the lexer stopped.
+                    // Anything else is text that is still open.
+                    let ends = UNREADABLE.iter().any(|m| e["message"] == *m);
+                    faults.push(e);
+                    if ends {
+                        lexer.token(from)
+                    } else {
+                        let line = source[..from].rfind('\n').map_or(0, |n| n + 1);
+                        unclosed = true;
+                        tokens.retain(|t: &Token<'_>| t.start < line);
+                        Token {
+                            start: line,
+                            end: line,
+                            ..Token::default()
+                        }
+                    }
+                }
+                (t, _) => t?,
+            };
             if tokens.len() + comments.len() >= 150_000 {
                 return Err(t.error("Token budget exceeded"));
             }
@@ -1445,6 +1513,9 @@ impl<'a> Parser<'a> {
             sites: Vec::new(),
             variants: Vec::new(),
             braced: usize::MAX,
+            faults,
+            stopped: false,
+            unclosed,
         })
     }
     fn peek(&self) -> Token<'a> {
@@ -1537,37 +1608,99 @@ impl<'a> Parser<'a> {
     fn statements(&mut self, top: bool) -> Result<Vec<Stmt>> {
         let mut result = vec![];
         while !self.text().is_empty() && (top || self.text() != "}") {
-            self.tokens[self.at].statement = true;
-            let attributed = top && self.attributes()?;
-            if top && self.text() == "export" && self.ahead(1) == "{" {
-                if attributed {
-                    return Err(self.attribute_error("Attributes must precede a declaration"));
+            let (from, depth, height) = (self.at, self.depth, self.height);
+            let flags = (self.clause, self.condition, self.allow_assert);
+            if let Err(e) = self.next_statement(top, &mut result) {
+                if self.faults.is_none() {
+                    return Err(e);
                 }
-                self.export_list()?;
-            } else if top && self.record_ahead() {
-                self.class(&mut result, None)?;
-            } else {
-                let stmt = self.statement(top)?;
-                if attributed && !documented(&stmt.kind) {
-                    return Err(diagnostic_at(
-                        "KS_ATTRIBUTE",
-                        "Attributes must precede a declaration",
-                        stmt.start,
-                        stmt.end,
-                    ));
-                }
-                result.push(stmt);
-                result.append(&mut self.variants);
-            }
-            if !self.take(";") && !self.peek().newline && !matches!(self.text(), "" | "}") {
-                return Err(self.peek().error("Expected a newline or ;"));
+                (self.depth, self.height) = (depth, height);
+                (self.clause, self.condition, self.allow_assert) = flags;
+                (self.anonymous, self.implicit, self.bodyless_ok) = (false, false, false);
+                self.recover(from, top, e);
             }
         }
-        if top {
+        if top && self.faults.as_ref().is_none_or(Vec::is_empty) {
             self.export_listed(&mut result)?;
             derive::finish(&mut result);
         }
         Ok(result)
+    }
+    fn next_statement(&mut self, top: bool, result: &mut Vec<Stmt>) -> Result<()> {
+        self.tokens[self.at].statement = true;
+        let attributed = top && self.attributes()?;
+        if top && self.text() == "export" && self.ahead(1) == "{" {
+            if attributed {
+                return Err(self.attribute_error("Attributes must precede a declaration"));
+            }
+            self.export_list()?;
+        } else if top && self.record_ahead() {
+            self.class(result, None)?;
+        } else {
+            let stmt = self.statement(top)?;
+            if attributed && !documented(&stmt.kind) {
+                return Err(diagnostic_at(
+                    "KS_ATTRIBUTE",
+                    "Attributes must precede a declaration",
+                    stmt.start,
+                    stmt.end,
+                ));
+            }
+            result.push(stmt);
+            result.append(&mut self.variants);
+        }
+        if !self.take(";") && !self.peek().newline && !matches!(self.text(), "" | "}") {
+            return Err(self.peek().error("Expected a newline or ;"));
+        }
+        Ok(())
+    }
+    /// Keeps a mistake and moves to the next statement: the first line after
+    /// it that starts no deeper than the statement that failed, outside any
+    /// bracket the statement opened.
+    #[cold]
+    fn recover(&mut self, from: usize, top: bool, e: Value) {
+        let failed = self.at;
+        let source = self.source;
+        let column = |t: Token<'_>| t.start - source[..t.start].rfind('\n').map_or(0, |n| n + 1);
+        let deepest = column(self.tokens[from]);
+        let faults = self.faults.as_mut().expect("checked by the caller");
+        // What a mistake left behind is not another one: the bracket that no
+        // longer closes anything, or the end of a text that is still open.
+        let left = match self.tokens[failed].text {
+            "" => self.unclosed,
+            ")" | "]" | "}" => !faults.is_empty() && failed == from,
+            _ => false,
+        } || faults.iter().any(|known| known["start"] == e["start"]);
+        if !self.stopped && !left {
+            faults.push(e);
+        }
+        self.unclosed |= !top;
+        let mut depth = 0;
+        self.at = from;
+        loop {
+            let t = self.peek();
+            match t.text {
+                "" => {
+                    self.stopped |= depth > 0;
+                    return;
+                }
+                "(" | "[" | "{" => depth += 1,
+                ")" | "]" | "}" if depth > 0 => depth -= 1,
+                "}" if !(top || t.newline && column(t) >= deepest) => return,
+                "else" | "catch" | "finally" | "and" | "or" | "in" | "by" => {}
+                _ if depth == 0
+                    && self.at > from
+                    && self.at >= failed
+                    && t.newline
+                    && column(t) <= deepest
+                    && (t.word() || t.text.starts_with('@')) =>
+                {
+                    return;
+                }
+                _ => {}
+            }
+            self.at += 1;
+        }
     }
     /// `export { a, b }`. The declarations it names are marked once the whole
     /// file is read, so the list may come before or after them.
@@ -1814,6 +1947,7 @@ impl<'a> Parser<'a> {
         let mut private: Vec<(String, bool)> = vec![];
         let mut requires: Vec<(String, String, usize, usize)> = vec![];
         let mut rules: Vec<StructRule> = vec![];
+        let mut asks: Vec<Ask> = vec![];
         let mut contract: Vec<ContractMethod> = vec![];
         // The rule of each `field: T with { .. }`, declared as `Name#field`.
         let mut inline: Vec<Stmt> = vec![];
@@ -1871,6 +2005,11 @@ impl<'a> Parser<'a> {
                     return Err(token.error("A struct declares at most 32 rules"));
                 }
                 rules.push(rules::rule(self)?);
+            } else if rules::ask_ahead(self) {
+                if keyword_site.0 != "struct" || !type_params.is_empty() {
+                    return Err(token.error("Only a struct without type parameters takes an ask"));
+                }
+                asks.push(rules::ask(self)?);
             } else if self.text() == "fn" {
                 self.bodyless_ok = keyword_site.0 == "interface";
                 self.bodyless = false;
@@ -2203,6 +2342,7 @@ impl<'a> Parser<'a> {
                 private,
                 mapping: None,
                 rules,
+                asked: (!asks.is_empty()).then(|| Box::new(Asks(asks))),
                 spans: vec![],
             }),
         });
@@ -2968,6 +3108,7 @@ impl<'a> Parser<'a> {
             private: vec![],
             mapping: None,
             rules: vec![],
+            asked: None,
             error: true,
             spans,
         })
@@ -3058,6 +3199,7 @@ impl<'a> Parser<'a> {
                 rest,
             })),
             rules: vec![],
+            asked: None,
             error: false,
             spans: vec![],
         })
@@ -3179,6 +3321,7 @@ impl<'a> Parser<'a> {
                             private: vec![],
                             mapping: None,
                             rules: vec![],
+                            asked: None,
                             spans: vec![],
                         }),
                     });
@@ -3207,6 +3350,7 @@ impl<'a> Parser<'a> {
                 private: vec![],
                 mapping: None,
                 rules: vec![],
+                asked: None,
                 spans: vec![],
             });
         }
@@ -3339,6 +3483,7 @@ impl<'a> Parser<'a> {
             private: vec![],
             mapping: None,
             rules: vec![],
+            asked: None,
             spans: vec![],
         })
     }
@@ -3507,6 +3652,7 @@ impl<'a> Parser<'a> {
                     item = rest.to_owned();
                     wrap += 1;
                 }
+                error["certain"] = json!(true);
                 error["fix"] = json!(format!(
                     "{}{item}{}",
                     "list<".repeat(wrap),
@@ -4697,11 +4843,22 @@ impl<'a> Parser<'a> {
         self.text() == "look" && self.word_follows() && matches!(self.ahead(2), "=>" | "{")
     }
 
+    /// `rule a < b`. A hook of that name takes brackets: `rule(..)`.
+    fn rule_ahead(&self) -> bool {
+        let next = self.tokens.get(self.at + 1);
+        self.text() == "rule"
+            && next.is_some_and(|t| !t.newline)
+            && !matches!(
+                self.ahead(1),
+                "(" | ":" | "?" | "->" | "=>" | "=" | "{" | "}" | ";" | "," | ""
+            )
+    }
+
     fn children(&mut self, typed: bool) -> Result<Vec<Child>> {
         self.enter()?;
         self.tokens[self.at].block = true;
         self.need("{")?;
-        let mut children = vec![];
+        let mut children: Vec<Child> = vec![];
         let mut properties = 0;
         while self.text() != "}" {
             self.tokens[self.at].statement = true;
@@ -4783,6 +4940,21 @@ impl<'a> Parser<'a> {
                     child.method = Some(Box::new(method));
                     child.action = action;
                     child.computed = computed;
+                    child
+                } else if typed && self.rule_ahead() {
+                    self.bump();
+                    let rule = rules::rule(self)?;
+                    // No library hook can take this name.
+                    let mut child = Child::new("#rule".into(), start, self.end());
+                    child.rule = Some(Box::new(rule));
+                    if children.iter().filter(|c| c.rule.is_some()).count() >= 32 {
+                        return Err(diagnostic_at(
+                            "KS_SYNTAX",
+                            "A block declares at most 32 rules",
+                            start,
+                            self.end(),
+                        ));
+                    }
                     child
                 } else if typed && self.look_ahead() {
                     self.bump();
@@ -5182,7 +5354,6 @@ pub fn read(file: &Path) -> Result<String> {
 
 /// Expose spans for punctuation and names omitted from the AST. Keep
 /// comments, strings and fences as whole tokens, even in incomplete buffers.
-#[cfg(any(feature = "lsp", feature = "testing"))]
 pub(crate) fn editor_tokens(source: &str) -> impl Iterator<Item = (usize, &str)> {
     let mut lexer = Lexer::new(source, 0);
     std::iter::from_fn(move || {
@@ -5428,6 +5599,67 @@ pub(crate) fn parse_source(source: &str, allow_assert: bool) -> Result<Vec<Stmt>
     parser.statements(true)
 }
 
+/// Every syntax mistake of a file that has one, in the order they were met.
+#[cold]
+pub(crate) fn mistakes(source: &str, allow_assert: bool, legacy: bool) -> Vec<Value> {
+    let Ok(mut parser) = Parser::read(source, 0, 0, Some(vec![])) else {
+        return vec![];
+    };
+    parser.allow_assert = allow_assert;
+    parser.legacy = legacy;
+    let last = parser.statements(true).err();
+    let mut found = parser.faults.unwrap_or_default();
+    found.extend(last);
+    found
+}
+
+/// What a word of a file can stand for.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Word {
+    Name,
+    Member,
+    Text,
+}
+
+/// The words of a file and where each starts. Comments have none.
+#[cold]
+pub(crate) fn words(source: &str) -> Vec<(usize, &str, Word)> {
+    let mut lexer = Lexer::new(source, 0);
+    let (mut found, mut member) = (vec![], false);
+    while let Ok(token) = lexer.next(0) {
+        let text = token.text;
+        if text.is_empty() {
+            break;
+        }
+        if token.comment() {
+            continue;
+        }
+        let quoted = text.starts_with(['"', '\'']);
+        let (mut from, mut slots) = (None, 0usize);
+        for (at, c) in text.char_indices().chain([(text.len(), ' ')]) {
+            if c.is_alphanumeric() || c == '_' {
+                from.get_or_insert(at);
+                continue;
+            }
+            if let Some(from) = from.take() {
+                let kind = match (member, quoted && slots == 0) {
+                    (true, _) => Word::Member,
+                    (_, true) => Word::Text,
+                    _ => Word::Name,
+                };
+                found.push((token.start + from, &text[from..at], kind));
+            }
+            match c {
+                '{' => slots += 1,
+                '}' => slots = slots.saturating_sub(1),
+                _ => {}
+            }
+        }
+        member = matches!(text, "." | "?." | "->");
+    }
+    found
+}
+
 /// An open bracket, or the file itself.
 #[cfg(any(test, feature = "fmt"))]
 struct Open {
@@ -5502,7 +5734,10 @@ pub fn format(source: &str) -> Result<String> {
         let dots = prev.text == ".." && t.text == "." && prev.end == t.start;
         if !out.is_empty() {
             if newline {
-                if breaks > 1 {
+                // A blank line parts two things, so none is kept at the edge
+                // of a block.
+                let edge = prev.block && prev.text == "{" || t.block && t.text == "}";
+                if breaks > 1 && !edge {
                     out.push('\n')
                 }
                 out.push('\n');
@@ -5912,13 +6147,22 @@ mod tests {
     #[test]
     fn formatting_keeps_the_line_breaks_and_blank_lines_of_the_author() {
         let source = "\n\n// Head.\n\n\n\nfn show(\n  id: int, // the id\n\n  name: string,\n): string\n  ->can(owner)\n     // why\n    ->cache(5m) {\n\n  let user = {\n        name: \"Joan\", tags: [\n     \"a\",\n   // last\n ] }\n  let x = user.name\n    ->upper()\n    ->map(fn(a) {\n         return a\n   })\n  let ok = a\n     and b or\n c\n  if ok\n  {\n  }\n  else\n  {\n  }\n  return foo(\n      fn(x) =>\n        x)\n}\n\n\n";
-        let expected = "// Head.\n\nfn show(\n    id: int, // the id\n\n    name: string,\n): string\n    ->can(owner)\n    // why\n    ->cache(5m) {\n\n    let user = {\n        name: \"Joan\", tags: [\n            \"a\",\n            // last\n        ] }\n    let x = user.name\n        ->upper()\n        ->map(fn(a) {\n            return a\n        })\n    let ok = a\n        and b or\n        c\n    if ok {\n    } else {\n    }\n    return foo(\n        fn(x) => x)\n}\n";
+        let expected = "// Head.\n\nfn show(\n    id: int, // the id\n\n    name: string,\n): string\n    ->can(owner)\n    // why\n    ->cache(5m) {\n    let user = {\n        name: \"Joan\", tags: [\n            \"a\",\n            // last\n        ] }\n    let x = user.name\n        ->upper()\n        ->map(fn(a) {\n            return a\n        })\n    let ok = a\n        and b or\n        c\n    if ok {\n    } else {\n    }\n    return foo(\n        fn(x) => x)\n}\n";
         for source in [source, expected, &source.replace('\n', "\r\n")] {
             assert_eq!(format(source).unwrap(), expected);
         }
         // Nothing is added to a file that has no line after its last one.
         assert_eq!(format(expected.trim_end()).unwrap(), expected.trim_end());
         assert_eq!(format("\n\n").unwrap(), "");
+    }
+
+    #[test]
+    fn one_blank_line_parts_two_things_and_none_opens_or_closes_a_block() {
+        let source = "\n\nfn a() {\n\n\n    // why\n\n\n    let x = [\n        1,\n\n\n        2,\n    ]\n\n\n    if x == null {\n\n        echo 1\n\n    }\n    echo 2\n    echo 3\n\n\n}\nfn b() {\n\n}\n\n\n\nstruct P {\n\n    a: int\n\n\n    b: int\n\n}\nroutes {\n\n    get('/')=>'one'\n\n\n    get('/two') {\n\n        return 'two'\n\n    }\n\n}\nlet t = ```text\n\n\n  kept\n\n\n```\n\n\n";
+        let expected = "fn a() {\n    // why\n\n    let x = [\n        1,\n\n        2,\n    ]\n\n    if x == null {\n        echo 1\n    }\n    echo 2\n    echo 3\n}\nfn b() {\n}\n\nstruct P {\n    a: int\n\n    b: int\n}\nroutes {\n    get('/') => 'one'\n\n    get('/two') {\n        return 'two'\n    }\n}\nlet t = ```text\n\n\n  kept\n\n\n```\n";
+        for source in [source, expected, &source.replace('\n', "\r\n")] {
+            assert_eq!(format(source).unwrap().replace("\r\n", "\n"), expected);
+        }
     }
 
     /// The words of a program and what they parse to. The numbers of the tree
@@ -6073,6 +6317,7 @@ mod tests {
                 private: vec![],
                 mapping: None,
                 rules: vec![],
+                asked: None,
                 error: false,
                 spans: vec![],
             })

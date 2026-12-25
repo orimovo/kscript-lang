@@ -27,7 +27,7 @@ impl Pat {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Rule {
     pub base: &'static str,
     pub min: Option<i64>,
@@ -638,7 +638,8 @@ pub fn locate(input: Val, ty: &str, rules: &[Rule], decode: bool) -> Vec<Failure
     found
 }
 
-fn name(ty: &str, rules: &[Rule]) -> String {
+/// A type as the language writes it. Every part comes from declarations.
+pub(crate) fn name(ty: &str, rules: &[Rule]) -> String {
     if let Some(item) = ty.strip_prefix("hidden ") {
         return format!("hidden {}", name(item, rules));
     }
@@ -646,11 +647,13 @@ fn name(ty: &str, rules: &[Rule]) -> String {
         return format!("{}?", name(item, rules));
     }
     if let Some(item) = ty.strip_suffix("[]") {
-        return format!("{}[]", name(item, rules));
+        return crate::form::list_name(item, rules);
     }
     match rule_id(ty) {
-        Some(id) if ty.ends_with('?') => format!("{}?", rules[id].name),
-        Some(id) => owned(&rules[id].name),
+        Some(id) => match rules[id].fields.get("#item") {
+            Some(item) if rules[id].base == "list" => crate::form::list_name(item, rules),
+            _ => owned(&rules[id].name),
+        },
         None => ty.to_owned(),
     }
 }

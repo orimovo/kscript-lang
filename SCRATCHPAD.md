@@ -41,6 +41,55 @@ Executed: every verb form over generated programs against 0.16.0, on the VM and 
 
 Reproduce with `cargo test --locked --features host --test it -- model_records:: model_paths:: queries:: model_exposure::`.
 
+### FILTERS-1 · Conditions and new records for a model library · Reviewed
+
+24 December · Compiler maintainers · `feat/databases`. Files: `src/compiler/filters.rs`, `src/compiler/records.rs` (`filled`, `view`), `src/compiler/relations.rs` (`belongs_to`, `references`), `src/compiler/tables.rs` (`table_of`), `src/syntax.rs` and `src/modules.rs` (`rule` in a block).
+
+| Change to review | Rule it must keep |
+| --- | --- |
+| `Self.Filter` gives the library a tree of field names and values | A name comes from the model in the source, never from data. No order or text test on a `hidden` field, no test on another file's `private` field |
+| `Self.New` takes the fields out that the library fills in | An ID in data never reaches the library as part of the record |
+| `FieldType.references` tells a library the table and key of another model | Only a table name written in the source |
+| `rule` lines in a model block | Checked as those of a struct, on the VM and in built programs |
+
+Executed: `cargo test --locked --features host,ide --test it -- model_filters::` on macOS, and `kscript/orm` on SQLite and PostgreSQL.
+
+Independent review, 24 December, on macOS.
+
+| Checked | How | Result |
+| --- | --- | --- |
+| Odd text, `LIKE` signs, NUL, empty and 201-value lists, null rules, brackets and `not`, on both databases | Run | Same rows on both. NUL is now refused on both |
+| `where({})`, `findBy({})` | Run | Matched every row. Fixed in `kscript/orm`, `tests/storage-where.test.kscript` |
+| A column the table lacks | Run | SQLite matched every row, also for a delete. Fixed in the provider, `a_name_without_a_column_is_never_a_text` |
+| `hidden` and `private` fields in JSON, errors, joins, pages and conditions | Run | Not shown. ⚠️ By name, `where(code: "x")` still asks another file's `private` field, as in RECORDS-1 |
+| The compiler difference, editor and help included | Read only | Nothing found |
+
+### DATABASES-1 · Open transactions and commands that run in a project · Reviewed
+
+24 December · Compiler maintainers · `feat/databases`. Files: `src/service.rs` (`held`, `done`), `src/modules/blocks.rs`, `src/program_command.rs`, `src/project_command.rs` (`program`), `src/system.rs` (`attended`). In kscript-libraries: `services/src/storage/` (`open.rs`, `migrations.rs`, `adopt.rs`).
+
+| Change to review | Rule it must keep |
+| --- | --- |
+| The host marks `sql.begin` and sends `done` | No request begins inside the transaction of another one, also after a timeout, a throw or a fatal limit |
+| `projectBlocks("..")` | Fixed when the program is compiled, from the project's own modules. It gives a library no file access |
+| A library command runs as a program | No grant without a flag on the command line, the same lock as the main program, refused in production, and the main program's own statements never run |
+| The files that a command returns | New `.kscript` files directly in a folder that the library declares. No path out of it, no link, nothing replaced |
+| One call of a command may take 15 minutes | Only in such a command. A request keeps five seconds |
+| A SQLite file of another program opens closed | Every operation but `sql.adopt` is refused, and `sql.adopt` writes only after its copy is complete |
+
+Executed on macOS: the tests named in [the progress file](progress/2026-12-24-databases.md), with programs killed inside a transaction and inside a migration.
+
+Independent review, 24 December, on macOS. The problems were all in the libraries. [The progress file](progress/2026-12-24-databases.md#security-review) lists each with its test.
+
+| Checked | How | Result |
+| --- | --- | --- |
+| A throw, a time limit, a killed connection, two at once, nesting, a migration inside `atomic` | Run | Nothing half saved. Totals held |
+| Migrations edited, out of order, stopped, six at once, undone twice at once, in production | Run | Two undone at once went too far. Fixed |
+| Drops, rebuilds, renames, foreign keys, cycles, existing rows that break a key | Run | Three ways to lose data on SQLite. Fixed |
+| `held` and `done` beside the byte frames of main | Run | `cargo test --features host --bin kscript service::` |
+| A library command: paths out of its folder, links as file, folder and parent, existing files, two names that differ in case, names of built-in commands, rights without a flag, a changed library, production | Run | Each refused, and nothing was written |
+| `projectBlocks` beyond its own tests, Windows and Linux paths | Read only | Nothing found |
+
 ### LOCKS-1 · Second program and failed add · Reviewed, other platforms owed
 
 24 December · Compiler maintainers · `fix/everyday-bugs`. Files: `src/modules.rs` (`lock_covers`, `rights`), `src/commands.rs` (`Made`), `src/main.rs` (`managed_site`).
@@ -590,6 +639,29 @@ Four of the last 66 merged PRs reached main outside the queue, merged by hand wi
 
 Next owner: the repository owner decides whether agents may merge with `--admin`. The 62 merges by Mergify match the tree that was tested.
 
+### ASKS-1 · Forms that ask the database, security review · Reviewed
+
+24 December · Compiler maintainers, branch `feat/typed-forms`. Guests start queries before any sign-in. [Rules](docs/language.md#ask-a-model-about-a-field), [guard](docs/security.md#forms-that-ask-the-database), [progress](progress/2026-12-24-typed-forms.md#forms-that-ask-the-database).
+
+| Trace | Where, and the test |
+| --- | --- |
+| A route that asks without a budget does not compile, and a budget is a declared function | `body_questions` and `budget` in `src/compiler/scoped/asks.rs`, `asks::a_route_that_asks_names_one_budget` |
+| Order: guards, body, policy, budget, questions. A caller who is refused asks nothing | `ask_body` there, `asks::a_store_that_is_down_fails_the_request_and_a_refused_caller_asks_nothing` |
+| A field is asked only when no entry names it and it passes its own rules again, read as the whole body was | `planned` in `src/form.rs`, `asks::an_absent_field_a_list_and_a_field_of_a_broken_rule` |
+| `free` leaves out the record of the handler, never one the body or the query names | `ask_last` in `src/compiler/scoped/asks.rs`, `asks::the_record_being_edited_is_left_out` |
+| A question that throws leaves through `fail` | The same test for the store, and `tests/form_asks.py` of kscript-libraries over HTTP |
+| The model is called from the application, with the grants of its library | `ask_model` there. The routes package has no service grant in `tests/form_asks.py` |
+
+Reviewed on 24 December by someone who wrote none of it. [What was tried](progress/2026-12-24-typed-forms.md#independent-review-of-the-ask-lines).
+
+| Found | Severity | Test |
+| --- | --- | --- |
+| A hidden value from a block library skipped its question, and the handler ran. No library does this today | Low | `asks::a_hidden_value_is_refused_and_not_passed_over` |
+| A typed path segment that no parameter reads was checked after the questions, or never when only the budget reads it and nothing was asked | Low | `asks::a_path_that_does_not_fit_asks_nothing` |
+| The documented budget counted one address. 120 addresses made 240 reads | Medium | `/news` in `tests/form_asks.py` of kscript-libraries |
+
+Accepted: a client that writes `X-Real-IP` itself, because no proxy sets it, has as many tries as it wants up to the limit for everyone. The compiler cannot know which header is true.
+
 ### BUNDLE-1 · One import for several libraries, security review · Reviewed
 
 24 December · Compiler maintainers, branch `feat/library-bundles`, base `af8ce2db`. An independent review of the loader, the lock, `lib add`, `lib remove` and the editor. Tests: [tests/library_bundles.rs](tests/library_bundles.rs), on the VM and standalone. [Rules](docs/packages.md#decision-one-import-for-several-libraries), [guard](docs/security.md#members-of-a-bundle).
@@ -639,3 +711,73 @@ Not run: Windows and Linux.
 | A start that hangs in `spawn` holds every other start on macOS | Read | Accepted or a deadline |
 | `written` in `src/runtime.rs` and lists of lists in `src/compiler/exposure.rs` have no test that fails | Run: both wrong changes pass the whole suite | A program that reaches them, or remove the second check |
 
+### MCP-1 · The assistant server, security and correctness review · Reviewed
+
+24 December · Independent reviewer of `feat/assistant-server`, both repositories, with main (343, libraries 162) merged in. Files: `src/assistant.rs`, `src/assistant/`, the `.mcp.json` part of `src/agents.rs`, `src/stdio.rs`, `kscript/mcp` 0.2.0, the Cursor part of `kscript/ide` 0.5.12.
+
+| Found and fixed | Test |
+| --- | --- |
+| A batch of 32 runs could keep the server busy for 160 seconds, 32 times 5 | `one_message_cannot_keep_the_server_busy_for_long` |
+| `kscript agents --check` failed in CI after `lib get --omit=dev,local`, because `AGENTS.md` followed the selection of the computer | `a_selection_of_this_computer_changes_no_guide` |
+| A run that was refused told the assistant to add the right to `kscript.json`, which opens the project and does not help the run | `the_code_tools_reach_the_host` |
+| A header value with a bare line feed or NUL was accepted, and a head could be 8 KiB too long | `web_pages_foreign_names_and_wrong_tokens_are_refused` |
+| A client with the token that reads slowly kept its place without end | `a_slow_reader_does_not_keep_its_place` |
+| `lookup` of `->replace` gave functions of libraries, and `compose()` gave nothing | `the_host_answers_docs_asks_from_its_own_list_only` |
+| An empty line got a parse error. The old server skipped it | `invalid_inputs_do_not_expose_resources_or_interrupt_the_session` |
+| `read_doc` past the end told the assistant to update the docs library | `mcp.test.kscript` |
+| `list_make_commands` left out how to start a project | `mcp.test.kscript` |
+| Cursor got the link when a folder was opened through one, and the CLI refuses it | `tests/ide/check.js` |
+
+| Attacked, nothing found | How |
+| --- | --- |
+| Files, folders, network, environment, programs, service, imports and host calls from `run_code`, endless loops, memory, output, protocol text on its output | Run, macOS |
+| 24 names for `file`, links to a file and a folder, `..`, imports through a link, packages outside the project, broken manifests | Run, macOS. No file changed |
+| Code nested to 5,000 levels, 64 KiB of one shape, 1 MiB files, JSON nested to 60,000 levels, wrong types, duplicate keys and IDs | Run, macOS, over both transports |
+| Web pages: `Origin`, `Host`, `GET`, simple content types, `OPTIONS`, no token, half a request, a client that leaves | Run with a client of our own, and a page in Chromium on another port, also with the real token: 401 for an image, 403 for every `fetch`, preflight and beacon |
+| The token: not in the process list, a variable or a file | Run, macOS |
+| `.mcp.json`: 18 odd files, links, a folder, a FIFO, a hard link, modes 600 and 400 | Run, macOS |
+| The token on Windows | Read in the source of Rust 1.91.1: `ProcessPrng`, 128 bits for each new thread. [Good enough, with a condition](docs/security.md#the-assistant-server) |
+
+The production command has 2,361,536 bytes on this Mac with and without this branch.
+
+Left: a server that is killed during a run leaves its folder in the temporary folder, and the script ends after 5 seconds. Not run: Windows and Linux by hand, Cursor, VS Code and Claude Code.
+
+### EDITOR-1 · Folders of a trusted window, and formatting in place · Reviewed, other platforms owed
+
+24 December · Compiler maintainers, branch `feat/editor-tools` here and in kscript-libraries, base `45845f40`. [What changed](progress/2026-12-24-editor-tools.md). Tests: [projects.rs](tests/lsp/protocol/projects.rs), [formatter.rs](tests/formatter.rs), `tests/ide/check.js` in kscript-libraries.
+
+| Rule to review | Where |
+| --- | --- |
+| Only `--workspace DIR`, up to 8 times, lets the server read. No message, setting of a workspace, import, link or event adds a folder | `path`, `readable`, `project`, `refresh` in `src/lsp/workspace.rs`, `stays_inside` in `src/modules/buffers.rs` |
+| An editor check loads through the real loader, with the text of open files in place of the file on disk. It writes nothing, runs nothing and never writes a lock | `check` in `src/lsp/checks.rs`, `Reads` in `src/modules/buffers.rs` |
+| The extension reads a window only when it is trusted, and `kscript.project.auto` counts in user settings only | `folders`, `folderOf` in `project.js` |
+| The client answers one request of the server, which names patterns and no folder | `receive` in `lsp.js`, `watchFiles` in `project.js` |
+| `kscript fmt` never writes through a link, into a library, or over a file that changed since it was read. The new file gets the permissions of the old one | `src/bin/kscript-fmt.rs`, `src/in_place.rs` |
+| `kscript check --fix` writes only edits marked `certain`, only in the project of the program, and never in a pinned library or through a link | `src/mend.rs`, `src/fixes.rs`, each `certain` in `src/` |
+| Mistakes come from compiling a smaller program. Nothing is ever built, locked or run from it | `src/modules/mistakes.rs` |
+
+[Independent review](progress/2026-12-24-editor-tools.md#independent-review), 24 December: no way to more rights or to a file outside the folders. Fixed: a named link to a folder was followed, any named file was rewritten, and each key in a file with many mistakes was checked by itself.
+
+[Second independent review](progress/2026-12-24-editor-tools.md#second-independent-review), 24 December: no write outside the project but through a named link, now refused. Fixed: `kscript fmt` rewrote installed libraries when a `kscript.json` could not be read, and four kinds of edit were called certain and were not.
+
+Not run: Windows, Linux, a real VS Code window, the library tests with this branch.
+
+### EDITOR-2 · Rights and questions of the debugger · Reviewed, other platforms owed
+
+24 December · Compiler maintainers, branch `feat/editor-tools` here and in kscript-libraries. [What changed](progress/2026-12-24-editor-tools.md#the-debugger). Tests: [debug.rs](tests/debug.rs), `debugRights` in `tests/ide/check.js` in kscript-libraries.
+
+| Rule to review | Where |
+| --- | --- |
+| Rights come from the command line of `kscript debug` only. A `launch` with one is refused | `Launch::read`, `rights` in `src/debug.rs`, `configure_debug` in `src/system.rs` |
+| A launch configuration only asks. A person answers in a modal dialog with full paths. A remembered answer fits one folder, program and list of rights | `rights`, `agree`, `prepare` in `debugger.js` |
+| `env` reaches `hostEnv` after its check, and no started program | `given` in `src/system.rs` |
+| A question reaches no host and changes nothing. It calls a function of the program only when no body it can reach acts | `parse`, `pure`, `acts` in `src/compiler/inspect.rs`, `run` in `src/debug/ask.rs`, `function` in `src/runtime.rs` |
+| `kscript debug FILE` is a client of the same server. Its rights are those of the command line | `src/debug/talk.rs`, `script_words` in `src/main.rs` |
+| Nothing hidden is shown, compared or measured, also behind `any` | `tests` in `src/debug/ask.rs`, `variable` in `src/debug/view.rs` |
+| Paused time moves the deadlines and nothing else | `Clocks` in `src/system.rs` |
+| An editor that leaves ends the program, at the latest after two seconds | `give` in `src/debug/wire.rs` |
+| None of it is in the production command | `#[cfg(feature = "debug")]` in `src/vm.rs`, `src/runtime.rs`, `src/system.rs` |
+
+[Independent review](progress/2026-12-24-editor-tools.md#independent-review), 24 December: no question acted or showed a hidden value, and no launch got a right. Fixed: a program that prints outlived an editor that had stopped reading.
+
+[Second independent review](progress/2026-12-24-editor-tools.md#second-independent-review), 24 December: no function called by a question acted, showed a hidden value or changed one. Fixed: a question that threw replaced the error that the program was stopped at.

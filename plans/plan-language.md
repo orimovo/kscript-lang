@@ -331,7 +331,7 @@ struct Unit {
 | Where it runs | At every check of the struct, after the field rules pass. It joins the same `errors` report and never carries input values |
 | Named types first | A format such as a regional postcode needs no new syntax: a library exports a `pattern` type |
 | No custom `check:` functions yet | Every refinement would have to call into the VM and `describe` would stop being data only. Revisit if check digits (card, IBAN) become a real need |
-| No database queries in validation | A rule runs on hostile input before any sign-in, and "unique" or "exists" races between the check and the write. A unique index decides, and `kscript/orm` reports it on the field |
+| Database questions are `ask` lines | Decided 24 December. A struct check never queries. `ask field free in Model.column` and `ask field exists in Model` run only for a typed handler's body, after that field's own rules pass, under a budget the route names. The unique index still decides on save, and `kscript/orm` reports it on the field |
 
 **Accept** when a failing rule is reported with the field rules on the VM and standalone, a call inside `rule` is rejected at its span and no error carries a value.
 
