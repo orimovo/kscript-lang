@@ -55,7 +55,7 @@ pub fn caught(code: &str, null: bool, places: Vec<Place>, table: &str) -> Option
     let mut found = places.iter().map(|&place| {
         let at = crate::words::written(table, place);
         let file = at.as_ref().map_or(Val::Null, |at| text(at.file));
-        let line = at.as_ref().map_or(Val::Null, |at| Val::Int(at.line));
+        let line = at.as_ref().map_or(Val::Null, |at| Val::Int(at.line()));
         (at.map_or("", |at| at.name), file, line)
     });
     let (_, file, line) = found.next()?;

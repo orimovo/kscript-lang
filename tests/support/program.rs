@@ -96,7 +96,7 @@ pub fn stood(error: &Value) -> String {
 pub fn logged(line: &str) -> String {
     let read: Value = serde_json::from_str(line).unwrap_or_else(|_| panic!("{line}"));
     assert_eq!(
-        (&read["level"], &read["name"]),
+        (&read["level"], &read["logger"]),
         (&"error".into(), &"http".into())
     );
     read["error"].as_str().unwrap().to_owned()

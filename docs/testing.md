@@ -170,7 +170,7 @@ fn testSaleIsLogged() {
 }
 ```
 
-`entries()` has every level, starts empty for each case, and holds what the program that a request of the test asks logged too. It keeps 10,000 of them.
+`entries()` has every level, starts empty for each case, and holds what the program that a request of the test asks logged too. It keeps 10,000 of them, and fails with `KS_RESOURCE_LIMIT` when there were more. An entry over 1 MiB has only `cut: true` as its fields.
 
 ## Give a setting another value
 

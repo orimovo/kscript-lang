@@ -40,6 +40,12 @@ log.info("book saved", {id: 4, took: 12ms})
 
 let db = log.named("db")->with({table: "books"})
 db->warn("slow query", {took: 2s})
+
+try {
+    throw Conflict "row 7"
+} catch err {
+    log.error("not saved", {type: err.type, message: err.message})
+}
 ```
 
 At a terminal it is text. Everywhere else each line is one JSON object:
@@ -47,10 +53,11 @@ At a terminal it is text. Everywhere else each line is one JSON object:
 ```text
 09:12:03 INFO  book saved id=4 took=12ms
 09:12:03 WARN  [db] slow query table=books took=2s
+09:12:03 ERROR not saved message_="row 7" type=Conflict
 ```
 
 ```json
-{"time":"2026-12-24T09:12:03.120Z","level":"info","message":"book saved","id":4,"took":"12ms"}
+{"time":"2026-12-24T09:12:03.121Z","level":"warn","message":"slow query","logger":"db","table":"books","took":"2s"}
 ```
 
 | Option of `kscript run`, `kscript serve` and a built program | Values |
@@ -63,7 +70,7 @@ At a terminal it is text. Everywhere else each line is one JSON object:
 | Hidden values | Written as `<hidden>` |
 | Line ends and control characters | Escaped, so no value can start a line of its own or move the cursor |
 | Length | 16 KiB. A longer line ends early with `"cut":true` |
-| Fields `time`, `level`, `message`, `name`, `cut` | `KS_ARGUMENT`. They are the logger's own |
+| Fields `time`, `level`, `message`, `logger`, `cut` | They are the logger's own. Yours gets an underscore after its name, as `message_` above. A log line never stops the program |
 | A test | Prints none of them. `log.entries()` gives them as values |
 
 ## Read the log of a server
@@ -71,8 +78,15 @@ At a terminal it is text. Everywhere else each line is one JSON object:
 A request that no answer came out of is one line of the same kind:
 
 ```json
-{"time":"2026-12-24T09:12:03.120Z","level":"error","message":"request failed","name":"http","error":"KS_INDEX"}
+{"time":"2026-12-24T09:12:03.120Z","level":"error","message":"request failed","logger":"http","method":"GET","status":500,"error":"KS_INDEX","at":"src/books.kscript:14","calls":["src/main.kscript:4"],"ms":3}
 ```
+
+| Field | Is |
+| --- | --- |
+| `error` | The type of a thrown error, such as `OutOfStock`, or the code of any other failure. `kscript explain KS_INDEX` says more |
+| `at`, `calls` | Where it failed, then up to 8 calls that led there. A program built with `--no-places` has neither |
+| `method`, `status` | Left out when the visitor already had an answer |
+| `ms` | How long the request took |
 
 It never holds the address, a header, the body or the message of an error, because a visitor can put a secret there.
 

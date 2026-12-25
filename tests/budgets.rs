@@ -92,6 +92,14 @@ fn only_a_flag_limits_the_steps_of_a_run() {
         let output = project.run(flags);
         assert!(reports(&output, "KS_STEP_LIMIT"), "{flags:?} {output:?}");
     }
+    // It says which option is in the way.
+    for flag in ["--steps", "--deadline"] {
+        let source = if flag == "--steps" { LONG } else { SLOW };
+        let output = Project::new(flag, source).run(&[flag, "1"]);
+        let read: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let said = read["diagnostics"][0]["message"].as_str().unwrap();
+        assert!(said.contains(flag), "{read}");
+    }
     let output = project.run(&["--steps", "200000000", "--deadline", "90000"]);
     assert!(output.status.success(), "{output:?}");
 }
@@ -209,10 +217,12 @@ fn a_built_program_honours_the_run_deadline() {
     cli(&["build", "main.kscript", "--out", app.to_str().unwrap()]);
     let output = Command::new(&app).args(["--steps", "10"]).output().unwrap();
     assert!(reports(&output, "KS_STEP_LIMIT"), "{output:?}");
+    assert!(reports(&output, "--steps"), "{output:?}");
     let output = Command::new(&app)
         .args(["--deadline", "1"])
         .output()
         .unwrap();
     assert!(!output.status.success(), "{output:?}");
     assert!(reports(&output, "KS_TIMEOUT"), "{output:?}");
+    assert!(reports(&output, "--deadline"), "{output:?}");
 }

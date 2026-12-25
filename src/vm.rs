@@ -383,6 +383,14 @@ impl Program {
                 (fault.body, fault.pc) = (*body, *pc);
                 fault.callers = callers.iter().rev().copied().collect();
             }
+            #[cfg(feature = "host")]
+            {
+                let places: Vec<_> = std::iter::once((fault.body, fault.pc))
+                    .chain(fault.callers.iter().rev().copied())
+                    .collect();
+                let said = fault.message.take();
+                fault.message = crate::system::told(&fault.code, said, &places, &self.places);
+            }
             fault
         })
     }

@@ -53,8 +53,11 @@ fn a_size_counts_the_bytes_that_text_renders_to() {
         assert_eq!(Str(text.into()).measure(3), Ok((text.len(), 0)));
         assert_eq!(Str(text.into()).hide().measure(0).unwrap().0, text.len());
     }
-    let over = "x".repeat(MAX_BYTES + 1);
-    assert_eq!(Str(over.as_str().into()).measure(0), Err(LIMIT.into()));
+    // A program can make a larger one, but none over the most of one value.
+    let large = Str("x".repeat(MAX_BYTES + 1).as_str().into());
+    assert_eq!(large.measure(0), Ok((MAX_BYTES + 1, 0)));
+    let over = vec![large; room::MOST / MAX_BYTES + 1];
+    assert_eq!(List(Shared::new(over)).measure(0), Err(LIMIT.into()));
 }
 
 #[test]

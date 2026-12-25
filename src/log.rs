@@ -7,6 +7,7 @@ use crate::{
     values::Val::{self, Bool, Float, Hidden, Int, List, Map, Null, Str},
 };
 use std::{
+    borrow::Cow,
     fmt::Write,
     io::IsTerminal,
     sync::{
@@ -22,8 +23,10 @@ const LONGEST: usize = 16 * 1024;
 const END: usize = 256;
 const DEPTH: usize = 32;
 pub const LEVELS: [&str; 4] = ["debug", "info", "warn", "error"];
-/// The logger's own, so a field cannot stand in for them.
-const OWN: [&str; 5] = ["time", "level", "message", "name", "cut"];
+/// The logger's own. A field with such a name gets an underscore after it.
+const OWN: [&str; 5] = ["time", "level", "message", "logger", "cut"];
+/// How many callers the line of a failed request names.
+const CALLS: usize = 8;
 
 /// The first level that is written.
 static LEAST: AtomicU8 = AtomicU8::new(1);
@@ -58,17 +61,14 @@ pub fn call(name: &str, args: &[Val]) -> Checked<Val> {
         }
         ("hostLog", [Str(word), Str(message), from, Map(fields)]) => {
             let level = level(word).ok_or("KS_ARGUMENT")?;
-            // Also below the level, or a mistake shows only once it changes.
-            if fields.keys().any(|key| OWN.contains(&key.as_str())) {
-                return Err("KS_ARGUMENT");
-            }
             let from = match from {
                 Str(from) => from,
                 _ => "",
             };
-            let fields = || fields.iter().map(|(key, value)| (key.as_str(), value));
+            let named = |key| named(key, |name| fields.contains_key(name));
+            let fields = || fields.iter().map(|(key, value)| (named(key), value));
             #[cfg(feature = "testing")]
-            if crate::fixed::log(|| entry(level, from, message, fields()))? {
+            if crate::fixed::log(|| entry(level, from, message, fields())) {
                 return Ok(Null);
             }
             if written(level) {
@@ -86,18 +86,71 @@ fn written(level: usize) -> bool {
     level >= usize::from(LEAST.load(Relaxed))
 }
 
-/// A request that no answer of the program came out of. The caller gives names
-/// from the program only: no address, header or text that a visitor chose.
-pub fn failed(fields: &[(&str, Val)]) {
-    let fields = fields.iter().map(|(key, value)| (*key, value));
-    write(3, "http", "request failed", fields);
+/// The name of a field in the line.
+fn named(key: &str, taken: impl Fn(&str) -> bool) -> Cow<'_, str> {
+    let mut name = Cow::Borrowed(key);
+    while OWN.contains(&&*name) || name.len() > key.len() && taken(&name) {
+        name.to_mut().push('_');
+    }
+    name
+}
+
+/// A request that no answer of the program came out of. Empty is not known.
+/// These are names of the program, never what a visitor chose.
+#[derive(Default)]
+pub struct Failed<'a> {
+    pub method: &'a str,
+    /// The pattern of the route, not the address.
+    pub route: &'a str,
+    /// Without one nobody got an answer.
+    pub status: Option<u16>,
+    /// The type of a thrown error, or the code of any other failure.
+    pub error: &'a str,
+    /// `file:line` where it failed, and then of each caller.
+    pub places: &'a [String],
+    pub ms: Option<u64>,
+}
+
+/// The one line that a failed request gets.
+pub fn failed(request: &Failed) {
+    let text = |text: &str| (!text.is_empty()).then(|| Str(text.into()));
+    let calls = request.places.iter().skip(1).take(CALLS);
+    let calls: Vec<_> = calls.map(|at| Str(at.as_str().into())).collect();
+    let fields = [
+        ("method", text(request.method)),
+        ("route", text(request.route)),
+        ("status", request.status.map(|status| Int(status.into()))),
+        ("error", text(request.error)),
+        ("at", request.places.first().and_then(|at| text(at))),
+        (
+            "calls",
+            (!calls.is_empty()).then(|| List(crate::gc::Shared::new(calls))),
+        ),
+        ("ms", request.ms.map(|ms| Int(ms as i64))),
+    ];
+    let known = fields
+        .iter()
+        .filter_map(|(key, value)| Some((Cow::Borrowed(*key), value.as_ref()?)));
+    write(3, "http", "request failed", known);
+}
+
+/// `file:line` of each place that the program names, without repeats.
+pub fn places(places: &[crate::runtime::Place], table: &str) -> Vec<String> {
+    let found = places.iter().take(4 * CALLS);
+    let mut found: Vec<_> = found
+        .filter_map(|&place| crate::words::written(table, place))
+        .map(|at| format!("{}:{}", at.file, at.line()))
+        .collect();
+    found.dedup();
+    found.truncate(CALLS + 1);
+    found
 }
 
 fn write<'a>(
     level: usize,
     from: &str,
     message: &str,
-    fields: impl Iterator<Item = (&'a str, &'a Val)>,
+    fields: impl Iterator<Item = (Cow<'a, str>, &'a Val)>,
 ) {
     // The clock of the machine, whatever a test or the program says it is.
     let ms = SystemTime::now()
@@ -115,7 +168,7 @@ fn json<'a>(
     level: usize,
     from: &str,
     message: &str,
-    fields: impl Iterator<Item = (&'a str, &'a Val)>,
+    fields: impl Iterator<Item = (Cow<'a, str>, &'a Val)>,
 ) -> String {
     let (day, rest) = (ms.div_euclid(86_400_000), ms.rem_euclid(86_400_000));
     let (year, month, number) = crate::calendar::civil(day as i32);
@@ -129,10 +182,10 @@ fn json<'a>(
     );
     line.quote(message);
     if !from.is_empty() {
-        line.entry("name", &Str(from.into()), 0);
+        line.entry("logger", &Str(from.into()), 0);
     }
     for (key, value) in fields {
-        if !line.entry(key, value, 0) {
+        if !line.entry(&key, value, 0) {
             break;
         }
     }
@@ -146,7 +199,7 @@ fn plain<'a>(
     level: usize,
     from: &str,
     message: &str,
-    fields: impl Iterator<Item = (&'a str, &'a Val)>,
+    fields: impl Iterator<Item = (Cow<'a, str>, &'a Val)>,
 ) -> String {
     let seconds = ms.div_euclid(1000);
     let local = seconds + i64::from(crate::zone::ahead(seconds)) * 60;
@@ -160,11 +213,11 @@ fn plain<'a>(
     }
     line.escape(message, false);
     for (key, value) in fields {
-        if !line.fits(key) {
+        if !line.fits(&key) {
             break;
         }
         line.text.push(' ');
-        line.word(key);
+        line.word(&key);
         line.text.push('=');
         match value {
             Str(text) => line.word(text),
@@ -319,30 +372,36 @@ impl Line {
     }
 }
 
-/// What a test reads back, as it stands in a line.
+/// What a test reads back, with the names that stand in a line. One that is too
+/// large to keep says so, as a line does.
 #[cfg(feature = "testing")]
 fn entry<'a>(
     level: usize,
     from: &str,
     message: &str,
-    fields: impl Iterator<Item = (&'a str, &'a Val)>,
+    fields: impl Iterator<Item = (Cow<'a, str>, &'a Val)>,
 ) -> Option<crate::packed::Packed> {
-    let from = if from.is_empty() {
-        Null
-    } else {
-        Str(from.into())
+    let pack = |from: &str, message: &str, fields| {
+        let from = match from {
+            "" => Null,
+            from => Str(from.into()),
+        };
+        let entry = [
+            ("level", Str(LEVELS[level].into())),
+            ("message", Str(message.into())),
+            ("logger", from),
+            ("fields", fields),
+        ];
+        let entry = entry.into_iter();
+        let entry = map(entry.map(|(key, value)| (key.to_owned(), value)));
+        crate::packed::Room::new(10_000, 1 << 20).pack(&entry, 0)
     };
-    let fields = fields.map(|(key, value)| (key.to_owned(), kept(value, 0)));
-    let entry = [
-        ("level", Str(LEVELS[level].into())),
-        ("message", Str(message.into())),
-        ("name", from),
-        ("fields", map(fields)),
-    ];
-    let entry = map(entry
-        .into_iter()
-        .map(|(key, value)| (key.to_owned(), value)));
-    crate::packed::Room::new(10_000, 1 << 20).pack(&entry, 0)
+    let fields = map(fields.map(|(key, value)| (key.into_owned(), kept(value, 0))));
+    pack(from, message, fields).or_else(|| {
+        let short = |text: &str| text.chars().take(LONGEST).collect::<String>();
+        let cut = map([("cut".to_owned(), Bool(true))].into_iter());
+        pack(&short(from), &short(message), cut)
+    })
 }
 
 #[cfg(feature = "testing")]

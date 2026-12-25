@@ -222,6 +222,7 @@ struct Host {
     #[cfg(feature = "testing")]
     private: bool,
     stream: Option<Connection>,
+    failure: Failure,
     sockets: crate::sockets::Sockets,
     // The socket whose event this request runs, held back from other workers.
     current: Option<u64>,
@@ -251,17 +252,31 @@ struct Connection {
     replay: Option<String>,
     // The head of the request, kept to check an upgrade against.
     head: Option<String>,
-    // An HTTP request, so the host can answer it where the program could not.
-    http: bool,
+    // The method of an HTTP request, or nothing for one that HTTP does not
+    // name, so the host can answer it where the program could not.
+    http: Option<&'static str>,
     // Its place among its address's connections, held until the reply is out.
     claim: Option<crate::sockets::Claim>,
     // The client sends a body that nobody has read.
     unread: bool,
 }
 
-fn http(head: &str) -> bool {
+fn http(head: &str) -> Option<&'static str> {
     let line = head.lines().next().unwrap_or_default();
-    line.ends_with(" HTTP/1.1") || line.ends_with(" HTTP/1.0")
+    if !line.ends_with(" HTTP/1.1") && !line.ends_with(" HTTP/1.0") {
+        return None;
+    }
+    let word = line.split(' ').next().unwrap_or_default();
+    let known = ["GET", "POST", "HEAD", "PUT", "PATCH", "DELETE", "OPTIONS"];
+    Some(known.into_iter().find(|m| *m == word).unwrap_or_default())
+}
+
+/// What the log says of a run that failed.
+#[derive(Default)]
+struct Failure {
+    /// The type of a thrown error, or nothing.
+    kind: String,
+    places: Vec<String>,
 }
 
 /// Answers a request whose program ended before it did. Without memory in time
@@ -278,6 +293,42 @@ fn failed(stream: &TcpStream, short: bool) {
     if send(TimedSocket(stream, until), reply, until).is_ok() {
         let _ = end(stream);
     }
+}
+
+/// What a run that failed tells whoever started it. Nobody reads that of a
+/// service: `said` is then the type of the error, and its log gets it.
+pub(crate) fn told(
+    code: &str,
+    said: Option<String>,
+    places: &[crate::runtime::Place],
+    table: &str,
+) -> Option<String> {
+    let service = crate::runtime::logged();
+    HOST.with_borrow_mut(|host| {
+        if service {
+            // Anybody can choose a type, so only a name is one.
+            let name = |kind: &String| {
+                let letter = |c: char| c.is_alphanumeric() || matches!(c, '_' | '.');
+                kind.len() <= 64 && kind.chars().all(letter)
+            };
+            host.failure = Failure {
+                kind: said.map_or(String::new(), |kind| {
+                    Some(kind).filter(name).unwrap_or_else(|| "Error".into())
+                }),
+                places: crate::log::places(places, table),
+            };
+            return None;
+        }
+        let late = |until| Instant::now() >= until;
+        let flag = match code {
+            "KS_TIMEOUT" if host.until.is_some_and(late) => "--deadline",
+            "KS_STEP_LIMIT" if host.steps.is_some() => "--steps",
+            _ => return said,
+        };
+        Some(format!(
+            "This run reached the limit of its {flag}. Raise it, or leave it out"
+        ))
+    })
 }
 
 thread_local! {
@@ -491,14 +542,22 @@ fn worker<T, E>(
         // A failure can leave a block before its end.
         crate::ahead::finish();
         let failed = result.is_err();
+        let mut line = crate::log::Failed::default();
         let handled = HOST.with_borrow_mut(|host| {
             host.service.done();
-            if !host.serve || host.deadline.take().is_none() {
+            let until = host.serve.then(|| host.deadline.take()).flatten();
+            let Some(until) = until else {
                 return false;
-            }
+            };
+            line.ms = took(until);
             let stream = host.stream.take();
             let short = crate::memory::waited();
-            if failed && let Some(connection) = stream.filter(|c| c.http) {
+            if failed
+                && let Some(connection) = stream
+                && let Some(method) = connection.http
+            {
+                line.method = method;
+                line.status = Some(if short { 503 } else { 500 });
                 self::failed(&connection.socket, short);
                 // A client that still sends its body would not see the reply.
                 if connection.unread {
@@ -531,9 +590,24 @@ fn worker<T, E>(
             && !told
             && error_code(&error) != STOPPED
         {
-            crate::log::failed(&[("error", Val::Str(error_code(&error).into()))]);
+            log_failure(error_code(&error), line);
         }
     }
+}
+
+/// How long a request took that had to end by then.
+fn took(until: Instant) -> Option<u64> {
+    let left = until.saturating_duration_since(Instant::now());
+    Some(TIMEOUT.saturating_sub(left).as_millis() as u64)
+}
+
+fn log_failure(code: &str, line: crate::log::Failed) {
+    let Failure { kind, places } = HOST.with_borrow_mut(|host| std::mem::take(&mut host.failure));
+    crate::log::failed(&crate::log::Failed {
+        error: if kind.is_empty() { code } else { &kind },
+        places: &places,
+        ..line
+    });
 }
 
 pub fn configure(flags: &[String]) -> Result<(), String> {
@@ -1812,7 +1886,10 @@ impl Host {
         self.stream = Some(Connection {
             socket: stream,
             remainder: Some(remainder),
-            http: matches!(&value, Val::Str(head) if http(head)),
+            http: match &value {
+                Val::Str(head) => http(head),
+                _ => None,
+            },
             claim: None,
             head: head.clone(),
             replay: head,
@@ -2066,8 +2143,8 @@ impl Host {
             socket: back.stream,
             remainder: Some(back.incoming.begun),
             replay: None,
+            http: http(&back.head).or(Some("")),
             head: Some(back.head),
-            http: true,
             claim: back.claim,
             unread: true,
         });
@@ -2298,22 +2375,26 @@ fn serve_managed(
         let result = execute();
         // As in `worker`: nothing of a failed block reaches the next request.
         crate::ahead::finish();
-        let handled = HOST.with_borrow_mut(|h| {
+        let until = HOST.with_borrow_mut(|h| {
             h.service.done();
             h.stream = None;
             h.pending = None;
-            h.deadline.take().is_some()
+            h.deadline.take()
         });
-        if !handled {
+        let Some(until) = until else {
             result?;
             return Err(crate::diagnostic(
                 "KS_SERVE",
                 "Entry did not receive the request",
             ));
-        }
+        };
         if let Err(err) = result {
-            let code = err["code"].as_str().unwrap_or_default();
-            crate::log::failed(&[("error", Val::Str(code.into()))]);
+            let ms = took(until);
+            let line = crate::log::Failed {
+                ms,
+                ..Default::default()
+            };
+            log_failure(err["code"].as_str().unwrap_or_default(), line);
         }
     }
     Ok(String::new())

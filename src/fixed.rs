@@ -61,23 +61,26 @@ pub(crate) fn clear() {
     });
 }
 
-/// Keeps what a test logs. False outside one.
-pub(crate) fn log(entry: impl FnOnce() -> Option<Packed>) -> Checked<bool> {
+/// Keeps what a test logs. False outside one. A log never ends a program, so
+/// only a test that reads too many entries is told.
+pub(crate) fn log(entry: impl FnOnce() -> Option<Packed>) -> bool {
     with(|fixed| {
         let Some(logged) = &mut fixed.logged else {
-            return Ok(false);
+            return false;
         };
-        if logged.len() == ENTRIES {
-            return Err("KS_RESOURCE_LIMIT");
+        if logged.len() <= ENTRIES {
+            logged.extend(entry());
         }
-        logged.push(entry().ok_or("KS_RESOURCE_LIMIT")?);
-        Ok(true)
+        true
     })
 }
 
 pub(crate) fn logged() -> Checked<Val> {
     with(|fixed| {
         let entries = fixed.logged.as_ref().ok_or("KS_TEST_ONLY")?;
+        if entries.len() > ENTRIES {
+            return Err("KS_RESOURCE_LIMIT");
+        }
         Ok(Val::List(List::new(entries.iter().map(unpack).collect())))
     })
 }

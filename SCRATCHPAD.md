@@ -793,7 +793,7 @@ Executed: `tests/moments.rs`, `tests/web_addresses.rs`, `tests/clock_and_random.
 
 ### ERRORS-1 · Caught mistakes, large values, the log, security review · Open
 
-25 December · Scripts, errors part · `feat/scripts`. Files: `src/faults.rs`, `src/room.rs`, `src/log.rs`, `src/memory.rs` (`ask`, `said`), `src/system.rs` (`steps`, `answering`, `call`), `src/words.rs` (`stopped`, `written`), `src/compiler/exceptions.rs`, `src/compiler/entry.rs`, `src/modules/grants.rs`.
+25 December · Scripts, errors part · `feat/scripts`. Files: `src/faults.rs`, `src/room.rs`, `src/log.rs`, `src/memory.rs` (`ask`, `said`), `src/system.rs` (`steps`, `answering`, `call`, `told`, `worker`), `src/words.rs` (`stopped`, `written`), `src/native.rs` (`dispatch`), `src/compiler/exceptions.rs`, `src/compiler/entry.rs`, `src/modules/grants.rs`.
 
 | Change to review | Rule it must keep |
 | --- | --- |
@@ -803,7 +803,8 @@ Executed: `tests/moments.rs`, `tests/web_addresses.rs`, `tests/clock_and_random.
 | `catch Index` and the other names | Limits, rights, hidden values and wrong types of a program stay fatal, also inside such a `catch` |
 | `path` of `FileNotFound` | The name that the program gave, never the folder on the machine |
 | Names in a built program | Only paths from the folder of the main file. `--no-places` has none. A visitor sees none |
-| A line of the log | No hidden value, no line end or control character of a value, no field of the logger's own, 16 KiB. A failed request has no address, header, body or text of its error |
+| A line of the log | No hidden value, no line end or control character of a value, 16 KiB. A field cannot replace one of the logger's own: `log::named` gives it an underscore, also when that name is taken |
+| The line of a failed request, `log::failed` and `system::told` | Method when it is a usual one, status, type or code, `file:line` of the program, time. No address, query, header, body, visitor or text of the error. A thrown type can hold anything, so only a short name passes |
 | `hostLog` without a right | A package learns nothing from it and writes nowhere else. `hostLogged` is `KS_TEST_ONLY` |
 
 Executed on macOS, in the VM and as built programs: the tests named in [the progress file](progress/2026-12-24-scripts.md#errors-limits-and-the-log). Not run: Windows, a real collector of log lines.

@@ -470,7 +470,13 @@ fn launch(options: &[String], table: &str, run: impl FnOnce() -> Result<String, 
         Err(e) => {
             let mut places = vec![(e.body, e.pc)];
             places.extend(e.callers.iter().rev());
-            let text = words::stopped(&e.code, e.message.as_deref(), &places, table, &e.problems);
+            let text = words::stopped::<true, true>(
+                &e.code,
+                e.message.as_deref(),
+                &places,
+                table,
+                &e.problems,
+            );
             eprintln!("{text}");
             3
         }

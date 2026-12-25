@@ -349,8 +349,11 @@ if not http.respond(request, request.status, request.body) => throw Response "Se
             assert_eq!(reply.is_empty(), status.is_empty(), "{reply}");
             assert!(!reply.contains("Deliberate"), "{reply}");
         }
-        // The person who runs a script sees its message. A visitor and the log do not.
-        assert_eq!(support::program::logged(&server.log_line()), "KS_THROW");
+        // The person who runs a script sees its message. A visitor does not, and
+        // the log has only its type.
+        let failure = server.log_line();
+        assert_eq!(support::program::logged(&failure), "Request");
+        assert!(!failure.contains("Deliberate"), "{failure}");
         server.assert_response("bad\r\n\r\n", 400, "400 Bad Request");
         let mut socket = server.connect();
         socket

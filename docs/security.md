@@ -337,10 +337,10 @@ Each entry with delegated operations can also measure UTF-8 length through `host
 | --- | --- |
 | Hidden value | `<hidden>`, also inside a list, a map or a struct. A private field is left out |
 | Text of a visitor | Every line end, control character and mark that turns text around is escaped, in text and in JSON. So it can neither forge a line nor steer a terminal |
-| Names of the logger | A field cannot be called `time`, `level`, `message`, `name` or `cut` |
+| Names of the logger | A field called `time`, `level`, `message`, `logger` or `cut` is written with an underscore after it, so it cannot stand in for them |
 | Size | 16 KiB a line. A service that nobody reads keeps 256 KiB and drops the rest |
 | Time | The clock of the machine. A package learns nothing from it: the calls give nothing back, and `log.entries()` is `KS_TEST_ONLY` outside a test |
-| Failed request | The name of the error only. Never the address, a header, the body or the text of the error |
+| Failed request | The type of the error when it is a name of at most 64 letters, digits, `_` and `.`, else `Error`. The method when it is a usual one. The status, the time it took and places of the program. Never the address, a header, the body or the text of the error |
 
 Decided on 24 December: no right, because a line reaches only whoever runs the program and `echo` already does that. ⚠️ A text that holds a secret and is not `hidden` is written as it is. Give keys and passwords the type `hidden string`.
 

@@ -525,6 +525,11 @@ fn command(
             .any(|s| s == "--serve" || s.starts_with("--listen") || s == "--gc-stats")
         && receives(&compiled.program)
         && web_entry(&modules);
+    // The log of a service names where a request failed.
+    #[cfg(feature = "host")]
+    if serves || action == "serve" || action == "run" && extra.iter().any(|s| s == "--serve") {
+        compiled.trace(&modules[0].path, false);
+    }
     #[cfg(feature = "host")]
     let extra = if action == "run"
         && extra != ["--gc-stats"]
@@ -1608,8 +1613,7 @@ fn script_words(mut args: Vec<String>) -> std::result::Result<Vec<String>, words
     {
         args.extend(rest.splice(at..at + 2, None));
     }
-    let (mut options, words) = words::split(rest)?;
-    words::stack_trace(&mut options);
+    let (options, words) = words::split(rest)?;
     if !file && !words.is_empty() {
         return Err(words::Problem {
             reason: "file",
@@ -1718,6 +1722,7 @@ fn managed_site(
                 candidate.check_settings()?;
                 candidate.program.arm_reads();
                 candidate.program.lend();
+                candidate.trace(path, false);
                 let p = &candidate.program;
                 if !p.bodies.iter().flat_map(|b| &b.ops).any(
                         |op| matches!(*op,vm::Op::Host(k) if matches!(p.strings[k].as_ref(), "hostReceive" | "hostSocket")),

@@ -276,6 +276,11 @@ pub fn serving() {
     ERRORS.lock().on = true;
 }
 
+/// Whether this process is a service, which nobody reads the output of.
+pub fn logged() -> bool {
+    LOG.lock().on
+}
+
 /// Waits a moment for what a service printed, before the process ends.
 #[allow(dead_code)]
 pub fn served() {
@@ -799,8 +804,8 @@ pub fn called(code: String, place: Place, depth: usize) -> String {
 
 /// What the failure that ended a run with `code` says, and where it happened
 /// and each caller. Without a value the VM alone knows this, and generated Rust
-/// noted the callers of `at`. Nobody is told what a service threw: its visitors
-/// must not see it.
+/// noted the callers of `at`. A service says only the type of what it threw, for
+/// its log: a visitor may have written the message.
 pub fn uncaught(code: &str, at: Option<Place>) -> (Option<String>, Vec<Place>) {
     let thrown = match RAISED.replace(false) {
         true => THROWN.take().filter(|thrown| thrown.live),
@@ -812,8 +817,9 @@ pub fn uncaught(code: &str, at: Option<Place>) -> (Option<String>, Vec<Place>) {
     let Some(value) = value else {
         return (None, at.into_iter().chain(places).collect());
     };
-    let message = match text_of(&value, "message") {
-        Ok(Some(text)) if code == "KS_THROW" && !LOG.lock().on => Some(shown(text, MESSAGE)),
+    let says = if logged() { "type" } else { "message" };
+    let message = match text_of(&value, says) {
+        Ok(Some(text)) if code == "KS_THROW" => Some(shown(text, MESSAGE)),
         _ => None,
     };
     (message, places)

@@ -142,7 +142,8 @@ fn standalone_runtime_sources_match_the_stripped_files() {
     ]) {
         assert_eq!(*packed, crate::pack_codec::strip(file));
         // The blanks before a line are gone, so no text may go over one.
-        assert_eq!(text_over_a_line(file), None);
+        // Windows has checked it out with its own line ends.
+        assert_eq!(text_over_a_line(&file.replace('\r', "")), None);
     }
     assert_eq!(packed.len(), 27);
 }
@@ -662,7 +663,10 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             r#"use crate::values::Val;
             pub fn set(_:&str,_:&str)->Option<()>{None}
             pub fn call(_:&str,_:&[Val])->Result<Val,&'static str>{Err("KS_TYPE")}
-            pub fn failed(_:&[(&str,Val)]){}"#
+            #[derive(Default)]
+            pub struct Failed<'a>{pub method:&'a str,pub status:Option<u16>,pub error:&'a str,pub places:&'a [String],pub ms:Option<u64>}
+            pub fn failed(_:&Failed){}
+            pub fn places(_:&[crate::runtime::Place],_:&str)->Vec<String>{Vec::new()}"#
         };
         writeln!(source, "mod log {{\n{log}\n}}").unwrap();
         let entropy = if draws {
@@ -725,7 +729,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         source.push_str("fn dispatch(slots: usize, options: &[String]) -> Execution { memory::arguments(options).map_err(|code| (code.into(), None, Vec::new(), Default::default()))?; execute(slots) }\nfn check_deadline() -> Result<(), &'static str> { Ok(()) }\nfn check_run() -> Result<(), &'static str> { Ok(()) }\nfn answering() -> bool { false }\nfn step_budget() -> usize { runtime::steps() }\n");
     } else {
         source.push_str(
-            "use system::{answering, check_deadline, check_run, steps as step_budget};\nfn dispatch(slots: usize, _: &[String]) -> Execution { system::run(|| execute(slots), || || execute(slots), |error| &error.0) }\n"
+            "use system::{answering, check_deadline, check_run, steps as step_budget};\nfn run(slots: usize) -> Execution { execute(slots).map_err(|(code, said, places, found)| { let said = system::told(&code, said, &places, PLACES); (code, said, places, found) }) }\nfn dispatch(slots: usize, _: &[String]) -> Execution { system::run(|| run(slots), || || run(slots), |error| &error.0) }\n"
         );
     }
     let throws = reached().any(|(_, b)| b.ops.iter().any(|op| matches!(op, Op::Raise)));
@@ -749,6 +753,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
     )
     .unwrap();
     source.push_str(standalone);
+    let start = source.len();
     source.push_str("fn rules() -> Vec<refinement::Rule> { vec![");
     for rule in &program.rules {
         write!(
@@ -1068,6 +1073,9 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         }
         source.push_str("_=>Ok(())}; if THROWS { runtime::uncaught(\"\", None); } else { runtime::stood((0, 0)); } }\n");
     }
+    // Without a call that can fail nothing has a caller to name.
+    let calls = source[start..].contains("runtime::called(");
+    writeln!(source, "const CALLS: bool = {calls};").unwrap();
     writeln!(
         source,
         // The first thread has whatever stack the system gives it.

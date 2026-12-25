@@ -6,7 +6,10 @@ fn values(entries: Vec<(&'static str, Val)>) -> Vec<(&'static str, Val)> {
 }
 
 fn written_as(message: &str, from: &str, fields: &[(&'static str, Val)]) -> (String, String) {
-    let fields = || fields.iter().map(|(key, value)| (*key, value));
+    let fields = || {
+        let fields = fields.iter();
+        fields.map(|(key, value)| (Cow::Borrowed(*key), value))
+    };
     (
         json(1_766_567_523_120, 1, from, message, fields()),
         plain(1_766_567_523_120, 1, from, message, fields()),
@@ -55,7 +58,7 @@ fn json_is_one_object_that_a_program_reads_back() {
         ("time", Str("2025-12-24T09:12:03.120Z".into())),
         ("level", Str("info".into())),
         ("message", Str("a \"b\"\nc".into())),
-        ("name", Str("db".into())),
+        ("logger", Str("db".into())),
         ("a", fields[0].1.clone()),
         ("b", fields[1].1.clone()),
         ("c", Float(0.5)),
@@ -68,7 +71,7 @@ fn json_is_one_object_that_a_program_reads_back() {
     let (line, _) = written_as("deep", "", &[("deep", deep)]);
     let read = read(&line);
     assert_eq!(read["cut"], Bool(true));
-    assert!(!read.contains_key("name"));
+    assert!(!read.contains_key("logger"));
 }
 
 #[test]
@@ -121,4 +124,28 @@ fn a_terminal_shows_a_field_so_that_it_is_clear_where_it_ends() {
         "[db] saved\\n\\u001b[31m id=4 took=12ms who=\"Ann Lee\" odd=\"a=b\" none=\"\" \
          tags=[\"x\",1] key=<hidden>"
     );
+}
+
+#[test]
+fn a_field_with_a_name_of_the_logger_gets_one_that_is_free() {
+    let taken = ["message", "message_", "message__", "cut", "name", "times"];
+    let name = |key| named(key, |name| taken.contains(&name)).into_owned();
+    assert_eq!(
+        taken.map(name).join(" "),
+        "message___ message_ message__ cut_ name times"
+    );
+    for own in OWN {
+        assert_eq!(named(own, |_| false), format!("{own}_"));
+    }
+}
+
+#[test]
+fn a_failed_request_names_places_of_the_program_once() {
+    // Function 1 is in the first file, function 2 in the second.
+    let table = "a.kscript\tb.kscript\n1\t0\tone\t0 2:5 4 3:9\n2\t1\ttwo\t3 1:4";
+    let found = places(&[(1, 4), (1, 5), (2, 3), (9, 0), (1, 0)], table);
+    assert_eq!(found, ["a.kscript:3", "b.kscript:1", "a.kscript:2"]);
+    assert_eq!(places(&[(1, 4)], ""), [""; 0]);
+    let deep: Vec<_> = (0..4000).map(|n| (1 + n % 2, 4)).collect();
+    assert_eq!(places(&deep, table).len(), CALLS + 1);
 }
