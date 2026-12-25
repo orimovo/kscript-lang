@@ -3,8 +3,9 @@
 //! and the inputs of a component action read by these rules. Everything else
 //! stays strict: no other text becomes a number.
 use crate::{
+    Name,
     gc::Shared,
-    refinement::{Failure, MAX_FAILURES, Rule, name, rule_id},
+    refinement::{Failure, MAX_FAILURES, Rule, name, owned, rule_id},
     runtime,
     values::{Val, distinct, ordered},
 };
@@ -32,7 +33,7 @@ pub(crate) fn item<'a>(kind: &'a str, rules: &'a [Rule]) -> Option<&'a str> {
         return Some(item);
     }
     let rule = rule(kind, rules).filter(|rule| rule.base == "list")?;
-    rule.fields.get("#item").map(String::as_str)
+    rule.fields.get("#item").map(Name::as_str)
 }
 
 fn blank(value: &Val) -> bool {
@@ -123,10 +124,10 @@ fn unticked(kind: &str, rules: &[Rule]) -> Option<Val> {
 /// a spread never carries `role=admin`.
 fn fields(sent: &BTreeMap<String, Val>, rule: &Rule, rules: &[Rule]) -> BTreeMap<String, Val> {
     ordered(rule.fields.iter().filter_map(|(key, kind)| {
-        let value = sent.get(key);
+        let value = sent.get(key.as_str());
         // Refused by the check, and never filled in here.
         if rule.private(key).is_some() {
-            return Some((key.clone(), value?.clone()));
+            return Some((owned(key), value?.clone()));
         }
         let nullable = kind.ends_with('?');
         let value = match value.filter(|value| !(nullable && blank(value))) {
@@ -135,7 +136,7 @@ fn fields(sent: &BTreeMap<String, Val>, rule: &Rule, rules: &[Rule]) -> BTreeMap
             None if nullable => Val::Null,
             None => unticked(kind, rules)?,
         };
-        Some((key.clone(), value))
+        Some((owned(key), value))
     }))
 }
 
@@ -148,7 +149,7 @@ pub fn inputs(value: Val, ty: &str, rules: &[Rule]) -> Val {
     };
     let mut read = (**sent).clone();
     for (key, kind) in &record.fields {
-        let value = match sent.get(key) {
+        let value = match sent.get(key.as_str()) {
             // Left blank, as in any other form.
             Some(value) if kind.ends_with('?') && blank(value) => Val::Null,
             Some(value) => convert(value.clone(), kind, rules),
@@ -157,7 +158,7 @@ pub fn inputs(value: Val, ty: &str, rules: &[Rule]) -> Val {
                 None => continue,
             },
         };
-        read.insert(key.clone(), value);
+        read.insert(owned(key), value);
     }
     Val::Map(Shared::new(read))
 }
@@ -247,7 +248,10 @@ pub fn showable(ty: &str, rules: &[Rule]) -> Vec<String> {
         .filter(|rule| rule.base == "map")
         .flat_map(|rule| rule.fields.keys())
         .filter(|key| members.iter().all(|rule| open(rule, key)));
-    distinct(names).into_iter().cloned().collect()
+    distinct(names)
+        .into_iter()
+        .map(|name| owned(name))
+        .collect()
 }
 
 /// How the language spells `list<…>` of the type named `item`.
@@ -284,7 +288,7 @@ fn named(failures: &[Val], field: &str) -> bool {
 
 /// The type a failure of `field` expects, as every other failure spells it.
 fn declared(record: &Rule, field: &str, rules: &[Rule]) -> String {
-    let kind = record.fields.get(field).map_or("", String::as_str);
+    let kind = record.fields.get(field).map_or("", Name::as_str);
     match record.optional.contains(field) {
         true => name(kind.trim_end_matches('?'), rules),
         false => name(kind, rules),
