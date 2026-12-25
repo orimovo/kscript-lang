@@ -28,3 +28,16 @@ cargo test --locked --features host,debug,ide,mcp,fast-build --test it -- echo::
 ```
 
 The first test fails without the change (waited 60 seconds). The second reads both streams: all lines printed before the failure and the reason after them. Run on macOS arm64. Linux in CI; the first test needs Unix.
+
+## Review
+
+Read and tried by somebody who did not write it, on main with 354, macOS arm64, `--fast` and `--native`, 20 cases against the compiler of `7805aa90`. No fault found.
+
+| Case | Before | Now |
+| --- | --- | --- |
+| Service, port taken, nobody reads | Still there after 8 seconds | Code 3 after about a second |
+| Service or plain program, log closed | Crash: abort, or code 101 | Its own code, 2 or 3 |
+| Service, reader comes after 0.4 seconds | The whole reason | The same |
+| Plain program, reader comes after 3 seconds, also with the word `--serve` | The whole reason | The same |
+
+A service refuses `--gc-stats` with `KS_GRANT`. So that case of the first test covers refused options, not the line with the statistics.
