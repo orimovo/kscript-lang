@@ -95,6 +95,8 @@ In the application directory beside `math/`, save this as `kscript.json`.
 {"schemaVersion":1,"dependencies":{"acme/math":{"path":"math"}}}
 ```
 
+`kscript lib add ./math` writes this line for a folder inside the application. It copies nothing and gives the library no right.
+
 Save this as `main.kscript`.
 
 ```kscript fragment
@@ -198,12 +200,15 @@ Neither list command creates a directory, modifies a lock or executes a command.
 | Command | What it does |
 | --- | --- |
 | `kscript lib add PACKAGE` | Installs the package and every shared package it declares, all or nothing. A package you already have is never changed: it is listed as kept. A copy whose folder is gone comes back as `kscript.json` pins it. Prints what still needs your permission and grants nothing |
+| `kscript lib add ./FOLDER` | Takes a library of your own, inside the project, by its path. It stays where it is and gets no right |
 | `kscript lib add PACKAGE --allow service` | Also gives the rights you type (`service`, `listen`, `write`, `edit`, with commas between them) to the packages that ask for them, and prints which. A right that none of them asks for is refused |
 | `kscript lib update [PACKAGE...]` | [Moves libraries up](#move-libraries-up) to the versions of your KScript release |
 | `kscript lib remove PACKAGE...` | Removes the declaration, the pin and the folder. A folder that was changed or is broken is left and named. Refused with `KS_PACKAGE_CONFLICT` while another installed library needs the package. Prints the grants that went with it and the packages nothing needs any more |
 | `kscript lib why PACKAGE` | Version, grants, the libraries that need it and the [bundles](#decision-one-import-for-several-libraries) that offer it |
 
 After a change to a grant in `kscript.json`, run `kscript lib get` and `kscript lock FILE`.
+
+In a fresh copy of a project without `libraries/`, `kscript lib update` puts them all back at once, at the versions that `kscript.json` pins. A newer KScript release moves them up instead.
 
 A copy that your project keeps can be too old for a new library. Then `lib add` changes nothing, shows what does not compile, and names the command that helps: `kscript lib update kscript/sql`.
 

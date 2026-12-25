@@ -505,6 +505,69 @@ fn a_cut_short_update_of_a_copy_without_a_pin_puts_it_back() {
     }
 }
 
+#[test]
+fn a_fresh_copy_gets_its_libraries_back_with_one_command() {
+    let app = App::new(after());
+    app.ok(&["lib", "add", WIRE]);
+    app.put("main.kscript", USES);
+    let state = app.state();
+    // As after a clone that did not take libraries/.
+    fs::remove_dir_all(app.root.join("libraries")).unwrap();
+    let reply = app.ok(&["lib", "update"]);
+    assert_eq!(reply["updated"], json!([]));
+    assert_eq!(app.state(), state);
+    app.prints("11");
+}
+
+/// A library of your own stays where it is, and gets nothing by being added.
+#[test]
+fn a_folder_of_your_own_is_added_by_its_path() {
+    let app = App::new(before());
+    Package::new("acme/conf", "0.1.0")
+        .file("src/index.kscript", OLD)
+        .write_to(&app.root.join("conf"));
+    let added = app.ok(&["lib", "add", "./conf"]);
+    assert_eq!(added["installed"][0]["status"], "added");
+    assert_eq!(app.dependency("acme/conf"), json!({"path": "conf"}));
+    assert_eq!(
+        app.ok(&["lib", "add", "./conf/"])["installed"][0]["status"],
+        "present"
+    );
+    app.put(
+        "main.kscript",
+        "import \"acme/conf\" as conf\necho conf.one()",
+    );
+    app.prints("1");
+    // Its changes count at once: nothing was copied.
+    app.put("conf/src/index.kscript", "export fn one(): int => 5");
+    app.prints("5");
+}
+
+#[test]
+fn a_folder_that_cannot_be_added_changes_nothing() {
+    let app = App::new(before());
+    let folder = |at: &str, source: &str| {
+        Package::new("acme/conf", "0.1.0")
+            .file("src/index.kscript", source)
+            .write_to(&app.root.join(at));
+    };
+    folder("conf", OLD);
+    folder("other", OLD);
+    folder("broken", "export fn one(): int => \"no\"");
+    app.put("kscript.json", "{\"schemaVersion\": 1}");
+    let manifest = app.text("kscript.json");
+    // It does not compile, it leaves the project, or it is a link.
+    app.fails(&["lib", "add", "./broken"], "KS_TYPE");
+    app.fails(&["lib", "add", "./../conf"], "KS_IMPORT_PATH");
+    let inside = app.root.join("conf").to_str().unwrap().to_owned();
+    app.fails(&["lib", "add", &inside], "KS_USAGE");
+    app.fails(&["lib", "add", "./conf", "--allow", "write"], "KS_USAGE");
+    assert_eq!(app.text("kscript.json"), manifest);
+    app.ok(&["lib", "add", "./conf"]);
+    app.fails(&["lib", "add", "./other"], "KS_PACKAGE_CONFLICT");
+    assert_eq!(app.dependency("acme/conf"), json!({"path": "conf"}));
+}
+
 #[cfg(unix)]
 #[test]
 fn a_link_in_the_libraries_is_never_followed() {
