@@ -3,7 +3,7 @@
 //! use this file, so a script means the same in each. Words are only data:
 //! nothing here makes a grant, a path or code of them.
 use crate::gc::Shared;
-use crate::refinement::{Rule, rule_id};
+use crate::refinement::{Rule, owned, rule_id};
 use crate::runtime::{self, Place, shown};
 use crate::values::{MAX_BYTES, Val};
 use std::io::Write;
@@ -425,11 +425,11 @@ fn needs<const WANTS: u8>(p: &Param, rules: &[Rule]) -> String {
     let Some(rule) = rule.filter(|rule| WANTS == ANYTHING && !rule.hidden) else {
         return text;
     };
-    let names = |list: &[crate::Name]| list.iter().map(|name| str::to_owned(name)).collect();
-    let mut listed: Vec<String> = names(&rule.variants);
-    let named = !listed.is_empty();
+    let named = !rule.variants.is_empty();
+    let more = if p.hidden { &[][..] } else { &rule.text };
+    let names = rule.variants.iter().chain(more);
+    let mut listed: Vec<String> = names.map(|name| owned(name)).collect();
     if !p.hidden {
-        listed.append(&mut names(&rule.text));
         listed.extend(rule.numbers.iter().map(i64::to_string));
     }
     let listed = shown(&listed.join(", "), 1000);
