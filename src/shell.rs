@@ -402,9 +402,8 @@ fn read(asks: bool) -> std::io::Result<Option<String>> {
 }
 
 pub(crate) fn run(args: &[String], human: bool) -> Result<ExitCode> {
-    let mut given = [&["shell".to_owned()], args].concat();
-    let dev = crate::chosen(&mut given, ELSEWHERE)?;
-    given.remove(0);
+    let mut given = args.to_vec();
+    let (_, dev) = crate::chosen(&mut given, ELSEWHERE)?;
     let (mut options, given) = words::split(given).map_err(misfit)?;
     options.retain(|flag| flag != "--json");
     let ours = |flag: &String| !flag.starts_with("--") || OPTIONS.contains(&flag.as_str());

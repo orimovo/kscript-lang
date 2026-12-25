@@ -1674,15 +1674,28 @@ fn while_developing(args: &[String], elsewhere: &str) -> Result<()> {
     Err(error)
 }
 
-/// Takes the environment out of the words of a developer command, as
-/// `kscript run` does, and says whether packages for development are part of
-/// it.
+/// Takes the environment out of the words of a developer command and chooses
+/// it as `kscript run` of the main program does, without its steps and
+/// services. The answer is the words that named it, and whether packages for
+/// development may be there.
 #[cfg(all(feature = "host", feature = "ide"))]
-fn chosen(args: &mut Vec<String>, elsewhere: &str) -> Result<bool> {
-    while_developing(args, elsewhere)?;
-    let mut named = false;
-    modules::environment::ask(args, &mut named)?;
-    Ok(!named && environment(args)? != "prod")
+fn chosen(args: &mut Vec<String>, elsewhere: &str) -> Result<(Vec<String>, bool)> {
+    let mut named = vec![];
+    // Wherever it stands among the rights.
+    if let Some(at) = args.iter().position(|arg| arg == "--env") {
+        if at + 1 == args.len() {
+            return Err(usage());
+        }
+        named = args.drain(at..at + 2).collect();
+    }
+    while_developing(&named, elsewhere)?;
+    let main = ["run", "main.kscript"].map(str::to_owned);
+    let mut run = [&main[..], &named].concat();
+    let mut taken = false;
+    modules::commands::launch(&mut run, &mut taken, &mut None)?;
+    modules::environment::ask(&mut run, &mut taken)?;
+    let dev = !taken && environment(&mut run)? != "prod";
+    Ok((named, dev))
 }
 
 /// Refuses such a command once its program is compiled: a `.env` file can

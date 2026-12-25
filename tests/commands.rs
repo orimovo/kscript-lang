@@ -1103,6 +1103,18 @@ environment test(extends: local) { fn build(setup: Setup) => setup->without([myS
     ] {
         assert_eq!(p.invoke(args, false), "KS_WORKER");
     }
+    // And so does the shell. This one has no line to read.
+    #[cfg(feature = "ide")]
+    for (name, works) in [("test", true), ("nobody", false)] {
+        let output = Command::new(env!("CARGO_BIN_EXE_kscript"))
+            .env_remove("KSCRIPT_ENV")
+            .current_dir(&p.0)
+            .args(["shell", "--env", name])
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        assert_eq!(output.status.success(), works, "{name} {output:?}");
+    }
     fs::write(p.0.join(".env.test"), "").unwrap();
     assert_eq!(p.invoke(&[], true)["output"], "child");
     fs::remove_file(p.0.join(".env.test")).unwrap();

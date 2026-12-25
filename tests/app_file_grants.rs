@@ -181,6 +181,16 @@ fn a_program_that_only_sends_needs_no_right_for_the_handler() {
     // The application calls its own handler in its own name.
     let own = format!("{HANDLER}echo Ping->handle({{n: 1}})\n");
     assert_eq!(p.output(&own), "net 1");
+    // A library function that calls what it is given asks only once it is used.
+    let calls = "export fn call(f: function): any => f()\n";
+    p.library("app/wrap", "acme/wrap", &format!("{TASKS}{calls}"));
+    let kept = format!("{HANDLER}let kept = fn() => a.name()\necho kept()\n");
+    assert_eq!(p.output(&kept), "net");
+    p.reject(
+        &format!("{kept}echo task.call(kept)\n"),
+        "KS_GRANT",
+        "wrap/src/index.kscript",
+    );
     // Also one of another file, but only when that file exports it.
     p.put(
         "app/lib/tasks.kscript",

@@ -49,20 +49,6 @@ fn load(dev: bool, locked: bool) -> Result<modules::Worker> {
     modules::load_worker(&entry, dev)
 }
 
-/// Gives the handlers the environment that `kscript run` of the main program
-/// has, without its steps and services. Says whether packages for development
-/// may be there.
-fn choose(named: &[String]) -> Result<bool> {
-    let entry = entry()?;
-    let entry = entry.to_str().ok_or_else(|| failed(""))?;
-    let mut run = [&["run".to_owned(), entry.to_owned()], named].concat();
-    let mut taken = false;
-    modules::commands::launch(&mut run, &mut taken, &mut None)?;
-    modules::environment::ask(&mut run, &mut taken)?;
-    modules::environment::mode(modules::environment::Mode::Run);
-    Ok(!taken && crate::environment(&mut run)? != "prod")
-}
-
 /// The graph for `kscript build worker`.
 pub(crate) fn graph(dev: bool, locked: bool) -> Result<Vec<modules::Module>> {
     Ok(load(dev, locked)?.graph)
@@ -206,19 +192,12 @@ fn say(error: Value, human: bool) {
 
 pub(crate) fn run(args: &[String], json: bool, human: bool) -> Result<ExitCode> {
     let mut args = args.to_vec();
-    let mut named = vec![];
-    // Wherever it stands among the rights.
-    if let Some(at) = args.iter().position(|arg| arg == "--env") {
-        if at + 1 == args.len() {
-            return Err(crate::usage());
-        }
-        named = args.drain(at..at + 2).collect();
-    }
-    crate::while_developing(
-        &named,
+    let (named, dev) = crate::chosen(
+        &mut args,
         "Build the worker with kscript build worker --out FILE, and run that file.",
     )?;
-    let dev = choose(&named)?;
+    // The handlers have the settings that `kscript run` of the main program has.
+    modules::environment::mode(modules::environment::Mode::Run);
     let modules::Worker { graph, jobs } = load(dev, false)?;
     graph[0].start_environment()?;
     let mut compiled = compiler::compile(&graph)?;

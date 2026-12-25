@@ -255,8 +255,10 @@ pub(crate) fn heads_for_production(args: &[String]) -> Result<bool> {
         return Ok(true);
     }
     let settled = STATE.with_borrow(|s| s.chosen.is_some() || s.asked.is_some());
-    let words = args.iter().any(|s| s == "--env") || env::var_os("KSCRIPT_ENV").is_some();
-    if settled || words || args.first().is_some_and(|s| s == "test") {
+    // Behind `--` stand the words of a script, which choose nothing.
+    let mut options = args.iter().take_while(|s| *s != "--");
+    let named = options.any(|s| s == "--env") || env::var_os("KSCRIPT_ENV").is_some();
+    if settled || named || args.first().is_some_and(|s| s == "test") {
         return Ok(false);
     }
     let file = args.iter().take(2).find(|s| s.ends_with(".kscript"));

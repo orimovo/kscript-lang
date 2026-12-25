@@ -263,6 +263,8 @@ fn it_is_for_development_and_out_of_reach_of_an_edit() {
         fs::write(place.at("app/.env"), format!("KSCRIPT_ENV={name}\n")).unwrap();
         place.refused(&RUN);
         place.refused(&["schedule"]);
+        // A word of the scheduled program is no environment.
+        place.refused(&["schedule", "--service", "local", "--", "--env", "x"]);
     }
     fs::remove_file(place.at("app/.env")).unwrap();
     place.refused(&["build", "main.kscript", "--out", "x"]);
