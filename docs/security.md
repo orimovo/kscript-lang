@@ -492,6 +492,31 @@ The provider uses [rustls server certificate verification](https://docs.rs/rustl
 
 Compare the same operations with the same initial privileges. For example, try an unreviewed dependency edit with the lock unchanged, observe whether an import can have side effects, and test access to an ungranted resource. Record the exact compiler, flags, failure stage and observed side effects. A passing KScript test demonstrates that particular property only. Comparative results need equivalent tests on the other platforms.
 
+## Files inside a built program
+
+`build.files` in the `kscript.json` of an application puts files of the project into what `kscript build` makes. The build prints each one.
+
+```json
+{"schemaVersion": 1, "build": {"files": ["pages", "pictures/logo.png", "data/rates.csv"]}}
+```
+
+⚠️ The program cannot read them yet: that is the second step. It reads nothing without a flag that it did not read without one before.
+
+| Question | Answer |
+| --- | --- |
+| What goes in | Each listed file, and the files of a listed folder. Nothing else. The list has the form of [`app.files`](desktop.md#make-an-app-to-open-with-a-double-click) |
+| Settings files | `.env`, `.env.NAME`, `NAME.env`, `.envrc` and their copies, in any case, stop the build, listed or inside a folder. `.env.example` stays out |
+| Hidden names | Listed, they stop the build. Inside a listed folder they stay out, and the build names them (not `.DS_Store`) |
+| Links | A symbolic link or junction, on the way or inside, stops the build. So does a file with a second name, which Windows cannot show |
+| Names | With `/`, inside the project and spelt as on disk: no `..`, `\`, `:`, absolute path, or dot or space at the end |
+| Limits | 256 names, 4,096 files and folders, 32 deep. 16 MB with the program, and 1 MB for a program with a window |
+| Which builds | The usual one, `--session` and `--app`. `--native` refuses, as does a command built without `fast-build`. A command without host calls, such as the production one, refuses a `kscript.json` with `build`, as with `settings` |
+| Who decides | The owner of the project. A library cannot have `build` |
+
+⚠️ Whoever has the program can read every file in it. A secret under another name, such as `keys.json`, goes in when it is listed. The project must not change while it is built.
+
+Checks: [the build tests](../tests/built_files.rs).
+
 ## Tagged enums: unmarked data is rejected
 
 A tagged enum value is a map with a `#tag` key and its payload, plus a runtime **constructed mark**. Only a variant's construction (`Auth.admin(id: 1)`) or an explicit `Auth.decode(x)` sets it. Every implicit check of a value as the enum (`let`, a parameter or result, a struct field, `list<Auth>`, `Auth?`, `Page<Auth>`, a `hidden` field, an `any` `match` subject) rejects a map without the mark as `KS_TYPE`, so `'{"role": {"#tag": "admin", "id": 0}}'->parseJson()` read as a struct with a `role: Auth` field fails instead of becoming `Auth.admin`. Regression: [`tests/tagged_enums.rs`](../tests/tagged_enums.rs) runs each hostile input on the VM and as a standalone program.

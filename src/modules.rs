@@ -1586,7 +1586,7 @@ impl Package {
         if data["schemaVersion"] != 1
             || !fields.keys().all(|key| manifest::known(key))
             || member_count(text) != member_count(&data.to_string())
-            || ["http", "settings", "environments"]
+            || ["build", "http", "settings", "environments"]
                 .iter()
                 .any(|k| fields.contains_key(*k) && (!cfg!(feature = "host") || expected.is_some()))
             || (expected.is_some()

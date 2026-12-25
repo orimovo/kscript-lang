@@ -107,7 +107,8 @@ pub fn run(file: &str, options: &[String], dev: bool, human: bool) -> Result<()>
         .and_then(|text| serde_json::from_slice::<Value>(&text).ok())
         .map_or(Value::Null, |mut manifest| manifest["app"].take());
     let rights = settings["rights"].clone();
-    let program = crate::image(&loaded, &all)?;
+    let carried = crate::built_files::carried(&root)?;
+    let program = crate::image(&loaded, &all, carried.pack.len())?;
     if !matches!(program.kind, image::Kind::Own) {
         return Err(failed(
             "This script opens no window. Build it without --app",
@@ -140,7 +141,7 @@ pub fn run(file: &str, options: &[String], dev: bool, human: bool) -> Result<()>
             return Err(usage());
         }
         let file = parts.work.join(format!("program-{target}"));
-        fs::write(&file, parts.program(&program.bytes, target)?)
+        fs::write(&file, parts.program(&program.bytes, &carried.pack, target)?)
             .map_err(|_| failed("The program could not be written"))?;
         let service = rights["service"].is_string();
         let service = service
@@ -153,6 +154,7 @@ pub fn run(file: &str, options: &[String], dev: bool, human: bool) -> Result<()>
         });
         let mut notes = pack(&packer, &request)?;
         let path = usual(&notes.remove(0)).to_owned();
+        notes.extend(carried.lines());
         for line in &missing {
             notes.push(line.clone());
         }
@@ -285,7 +287,7 @@ impl Parts<'_> {
         Ok(copy)
     }
 
-    fn program(&self, image: &[u8], system: &str) -> Result<Vec<u8>> {
+    fn program(&self, image: &[u8], files: &[u8], system: &str) -> Result<Vec<u8>> {
         let there;
         let runtime = if system == target() {
             backend::PACKAGED
@@ -293,10 +295,10 @@ impl Parts<'_> {
             there = self.runtime(system)?;
             &there
         };
-        match backend::filled(runtime, image) {
+        match backend::filled(runtime, image, files) {
             Some(Ok(program)) => Ok(program),
             Some(Err(most)) => Err(failed(&format!(
-                "The script and its packages are larger than an app can hold ({} KB)",
+                "The script, its packages and its build.files are larger than an app can hold ({} KB)",
                 most / 1024
             ))),
             None => Err(failed(&format!(
