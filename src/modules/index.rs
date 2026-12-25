@@ -182,68 +182,40 @@ pub(super) fn link(graph: &mut [Module]) -> Result<()> {
     Ok(())
 }
 
-/// `kscript/routes` answers a path that no route has with the file of the
-/// `--public` folder, which would pass by the guard of a route that sends it.
-/// So the library's `autoFiles(): bool` stays false unless nothing outside it
-/// and `kscript/http` names its `files`, `Files` or `handleFiles`, or
-/// `serveFile`. A mention counts, used or not: a program that may send files
-/// itself sends them all.
+/// The functions and the type with which a program sends the files of the
+/// `--public` folder by a route of its own.
 #[cfg(feature = "host")]
-pub(super) fn auto_files(graph: &mut [Module]) {
-    let has = |m: &Module, name: &str| {
-        m.stmts
-            .iter()
-            .any(|s| matches!(&s.kind, S::Fn(f) if f.export && f.name == name))
-    };
-    let routes: Vec<usize> = (0..graph.len())
-        .filter(|&m| has(&graph[m], "autoFiles") && has(&graph[m], "files"))
+pub(crate) const FILES: [&str; 3] = ["files", "Files", "handleFiles"];
+
+/// Whether a file beside the module `routes`, which is `kscript/routes`, lists
+/// one of [`FILES`] at its import or writes `Files` as a type, used or not.
+/// Calls are looked for in the finished program.
+#[cfg(feature = "host")]
+pub(crate) fn names_files(graph: &[Module], routes: usize) -> bool {
+    // Each alias, from every file: the routes of a file that `bootstrap` lists
+    // are compiled with its own names, but written into the entry.
+    let imports = graph.iter().flat_map(|module| &module.imports);
+    let aliases: Vec<&str> = imports
+        .filter(|(_, target)| **target == routes)
+        .map(|(alias, _)| alias.as_str())
         .collect();
-    // A package can bring a version of `kscript/http` of its own.
-    let http: Vec<usize> = (0..graph.len())
-        .filter(|&m| !routes.is_empty() && has(&graph[m], "serveFile"))
-        .collect();
-    // Each spelling, from every file: the routes of a file that `bootstrap`
-    // lists are compiled with its own names, but written into the entry.
-    let mut spelled = vec![];
-    let mut own = false;
-    for (id, module) in graph.iter().enumerate() {
-        for (alias, target) in &module.imports {
-            let names: &[&str] = if routes.contains(target) {
-                &["files", "Files", "handleFiles"]
-            } else if http.contains(target) {
-                &["serveFile"]
-            } else {
-                continue;
-            };
-            spelled.extend(names.iter().map(|&name| (alias.as_str(), name)));
-            own |= !routes.contains(&id)
-                && module.stmts.iter().any(|s| {
-                    matches!(&s.kind, S::Import { alias: a, names: listed, .. }
-                        if a == alias && listed.iter().any(|n| names.contains(&n.0.as_str())))
-                });
-        }
-    }
-    let named = |alias: &str, name: &str| spelled.contains(&(alias, name));
     let typed = |ty: &str| {
-        ty.match_indices(".Files").any(|(at, _)| {
-            let before = &ty[..at];
-            spelled.iter().any(|(alias, _)| before.ends_with(alias))
-        })
+        ty.match_indices(".Files")
+            .any(|(at, _)| aliases.iter().any(|alias| ty[..at].ends_with(alias)))
     };
-    for (id, module) in graph.iter().enumerate() {
-        if own || routes.contains(&id) || http.contains(&id) {
-            continue;
-        }
+    let others = graph.iter().enumerate().filter(|(id, _)| *id != routes);
+    others.into_iter().any(|(_, module)| {
+        let mut named = false;
         visit(&module.stmts, &mut |item| {
-            own |= match item {
-                Item::Expr(Expr {
-                    kind: E::Property(base, name, ..) | E::Method(base, name, ..),
-                    ..
-                }) => matches!(&base.kind, E::Name(alias) if named(alias, name)),
+            named |= match item {
                 Item::Function(f) => {
                     f.params.iter().any(|p| typed(&p.ty)) || f.result.as_deref().is_some_and(typed)
                 }
                 Item::Stmt(Stmt { kind, .. }) => match kind {
+                    S::Import { alias, names, .. } => {
+                        module.imports.get(alias) == Some(&routes)
+                            && names.iter().any(|n| FILES.contains(&n.0.as_str()))
+                    }
                     S::Type(d) => typed(&d.base) || d.members.iter().any(|m| typed(&m.1)),
                     S::Bind { ty, .. } => ty.as_deref().is_some_and(typed),
                     _ => false,
@@ -251,29 +223,6 @@ pub(super) fn auto_files(graph: &mut [Module]) {
                 _ => false,
             };
         });
-    }
-    if own {
-        return;
-    }
-    for r in routes {
-        for stmt in &mut graph[r].stmts {
-            let (start, end) = (stmt.start, stmt.end);
-            if let S::Fn(f) = &mut stmt.kind
-                && f.export
-                && f.name == "autoFiles"
-            {
-                let yes = Expr {
-                    kind: E::Bool(true),
-                    start,
-                    end,
-                };
-                f.body.truncate(crate::syntax::prefix_count(f));
-                f.body.push(Stmt {
-                    kind: S::Return(Some(yes)),
-                    start,
-                    end,
-                });
-            }
-        }
-    }
+        named
+    })
 }

@@ -3792,6 +3792,49 @@ impl Context<'_> {
         Ok(needed)
     }
 
+    /// The body of `autoFiles` in `kscript/routes`, when a path that no route
+    /// has may be answered with the file of the `--public` folder. That would
+    /// pass by the check of a program that sends such a file itself, so nothing
+    /// outside this library and the reviewed adapter may lead to sending one,
+    /// used or not. The finished program says so: names and exports do not.
+    pub(super) fn auto_files(&self, sources: &[(String, Vec<Span>)]) -> Option<usize> {
+        let mut routes = (0..self.modules.len()).filter(|&m| self.modules[m].chosen_routes());
+        let routes = routes.next().filter(|_| routes.next().is_none())?;
+        let named = |name: &str| self.names[routes].get(name).copied();
+        let answer = named("autoFiles")?;
+        // Only the placeholder is ever replaced.
+        if !matches!(self.program.bodies[answer].ops[..], [Op::Bool(false), ..]) {
+            return None;
+        }
+        let bodies = self.bodies(sources);
+        let own = crate::modules::index::FILES.into_iter().filter_map(named);
+        let mut sending: HashSet<usize> = own.collect();
+        let sends = |op: &Op| {
+            matches!(*op, Op::Host(k)
+                if matches!(&*self.program.strings[k], "hostSendFile" | "hostSendPublic"))
+        };
+        loop {
+            let known = sending.len();
+            for (id, (module, body, _)) in bodies.iter().enumerate() {
+                let next = self.next.get(&id).map(|next| next.id);
+                let mut leads = body.ops.iter().filter_map(reached).chain(next);
+                if *module == routes
+                    || !(body.ops.iter().any(sends) || leads.any(|id| sending.contains(&id)))
+                {
+                    continue;
+                }
+                if !self.modules[*module].http_adapter() {
+                    return None;
+                }
+                sending.insert(id);
+            }
+            if sending.len() == known {
+                break;
+            }
+        }
+        (!crate::modules::index::names_files(self.modules, routes)).then_some(answer)
+    }
+
     /// The bodies of packages that a call of the host can come from, whatever
     /// function a value in them holds. The application's are not among them: a
     /// package that runs one answers for it.

@@ -4,7 +4,7 @@ Third train, from the security reading of 25 December. Both rules were decided b
 
 | Finding | Change |
 | --- | --- |
-| With `--public`, a file behind a guarded `routes.files` route was also served without the guard at `/name` and `/static/name` | A program that names `routes.files`, the type `routes.Files` or `http.serveFile` gets no automatic serving. `modules::index::auto_files` sets the library's `autoFiles()`, which is false as written, so an unsure case serves less |
+| With `--public`, a file behind a guarded `routes.files` route was also served without the guard at `/name` and `/static/name` | A program that names `routes.files`, the type `routes.Files` or `http.serveFile` gets no automatic serving. The compiler sets the library's `autoFiles()`, which is false as written, so an unsure case serves less |
 | `kscript serve --locked` in a terminal showed the error page with source | No page with `--locked`. Production and built programs had none already |
 
 ## Choices
@@ -23,7 +23,7 @@ The first version left two ways to guard a file and still send it openly. Both a
 | --- | --- |
 | A handler or an `after:` that writes the `asset` of `web.Response`, or `routes.handleFiles` in the program | `routes.send` refuses such an answer with 500 while automatic serving is on. `handleFiles` counts as a files route |
 | `routes.file`, or any read of the program, in a `--read` folder that shares files with `--public` | The host never serves a file below `--read` by itself |
-| A package with a `kscript/http` of its own (by reading) | `serveFile` of any module counts, not only of the one that kscript/routes uses |
+| A package with a `kscript/http` of its own (by reading) | Whatever sends a file counts, not only the one that kscript/routes uses |
 
 ⚠️ `kscript serve --read . --public public` sends no file without a route. Give `--read` a folder of its own.
 
@@ -37,6 +37,10 @@ The first version left two ways to guard a file and still send it openly. Both a
 | No source page in production, with `--locked` or built | `tests/http_answers.py` of kscript-libraries |
 
 Run on macOS (arm64) only, with release builds without LTO: the VM, built programs and `--native --release`.
+
+## The finished program decides
+
+`Context::auto_files` looks at what each compiled function leads to, and no longer at which names a module exports. kscript/routes is the package that the application itself names, by its place in the graph. In doubt it is off. Three tests in `tests/app_bootstrap.rs` failed before the change: modules of the application, path packages, and other packages with the same exports.
 
 ## Joined with main (#362, #366, #374)
 

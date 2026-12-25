@@ -420,6 +420,13 @@ impl Module {
         owner.map(|(_, program)| *program)
     }
 
+    /// Whether this is the `kscript/routes` that the application itself names.
+    /// Neither a file of the application is, whatever it exports, nor a package
+    /// of that name which only a library brought.
+    pub(crate) fn chosen_routes(&self) -> bool {
+        self.chosen && !self.local && self.package() == Some("kscript/routes")
+    }
+
     /// Whether the application's functions keep its rights when this package
     /// calls them, as its button handlers do.
     pub(crate) fn runs_handlers(&self) -> bool {
@@ -3213,9 +3220,6 @@ pub(crate) fn link_factories(graph: &mut [Module]) -> Result<()> {
     }
     // Last, so that generated types can be listed and lowered code binds.
     named::bind(graph)?;
-    // After it, so that a member of a bundle reads as one name.
-    #[cfg(feature = "host")]
-    index::auto_files(graph);
     #[cfg(all(feature = "host", feature = "ide"))]
     at_once::link(graph);
     crate::compiler::link_marks(graph);

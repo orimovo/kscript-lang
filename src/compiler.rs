@@ -2524,6 +2524,10 @@ fn compile_with_root(
     #[cfg(feature = "host")]
     cx.check_deferred_grants(&sources, &needed)?;
     #[cfg(feature = "host")]
+    if let Some(answer) = cx.auto_files(&sources) {
+        cx.program.bodies[answer].ops[0] = Op::Bool(true);
+    }
+    #[cfg(feature = "host")]
     cx.check_computed(&sources)?;
     // Instances may be interned while function bodies compile.
     types.resize(cx.program.rules.len(), Value::Null);
