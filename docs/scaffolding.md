@@ -127,9 +127,11 @@ export struct Address {
 | Fields, in a script, in CI or with `--json` | Nothing is asked. You get the sample file |
 | A name, in a script | An error with an example |
 
+The fields of a model become columns, so their names have small letters, digits and `_`, such as `per_page`.
+
 `--dry-run` shows the files and lines and writes nothing. A word that does not fit is named in the error, and then nothing is written either. No command writes over a file.
 
-⚠️ `kscript make error CardRefused --status 402` needs errors with a status, which this release does not have yet. The command says so.
+`kscript make error CardRefused reason:string --status 402` writes the [status](language.md) that a route answers with.
 
 ## A model with everything around it
 
@@ -169,7 +171,9 @@ kscript test --service "$PWD/kscript-services" --temp-data
 | Safety | Rule |
 | --- | --- |
 | Who may change rows | ⚠️ Anyone, until you write it into the policy. The command and the file say so. When a file of the project imports `kscript/auth`, adding, changing and deleting need a signed-in user. Ownership is never checked |
-| `hidden` and `private` fields | Not taken from a request and not in an answer. One without a default stops the command |
+| What a request may set | ⚠️ Every field of the model that is not `hidden`, also one such as `admin`. They are listed in `BookInput`, in the controller. Take out what only you decide |
+| `hidden` fields | Not taken from a request and not in an answer. One without a default stops the command |
+| The list, `GET /books` | It asks no policy and shows every row |
 | Seeder | Adds one example book, and nothing when the table has rows |
 | Together or not at all | Every file is compiled in a copy of the project first. If one cannot be written, the others are taken back |
 
@@ -177,7 +181,7 @@ kscript test --service "$PWD/kscript-services" --temp-data
 
 A project without `kscript/orm` gets nothing written. The command lists the libraries and the rights they need, such as `kscript/orm needs service`. At a terminal it asks, and Enter means no. In a script add `--add`. It then does what [`kscript lib add`](packages.md) does and allows the listed rights in `kscript.json`, no others.
 
-A [lock](packages.md#one-lock-for-a-project) is refreshed when the new files bring no library and no right. Otherwise the command prints the `kscript lock` line for you to run.
+A [lock](packages.md#one-lock-for-a-project) is refreshed when the new files bring no library and no right, and every library is still the one in the lock. Otherwise the command prints the `kscript lock` line for you to run.
 
 ## Add a route
 
@@ -198,7 +202,8 @@ kscript make route /health --to health.show --api
 | `--method post` | `get` when left out |
 | `--api` | `routes/api.kscript`, below `/api`. Else `routes/web.kscript`. A program that lists one route file uses that one |
 | New route file | Also listed in the `bootstrap` block of the program |
-| Policy | A model with a policy gets `->can(…)` for its route |
+| Policy | A model with a policy gets `->can(…)` for its route. A policy without that function stops the command, and `--resource` is refused, because it asks no policy |
+| No policy | The command says that anyone can send the request, when it is not a `get` |
 
 The line goes to the end of the `routes` block. Every other byte of the file stays as it was. The command refuses a route that an earlier one would answer, and says which line that is. If the file has no `routes` block or two of them, the error says which line goes where.
 

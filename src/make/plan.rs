@@ -2,7 +2,10 @@
 //! Only what compiles there is written, all of it or nothing.
 use super::words::{answer, attended, refused};
 use super::*;
-use std::process::{Command, Stdio};
+use std::{
+    process::{Command, Stdio},
+    sync::atomic::{AtomicBool, Ordering},
+};
 
 /// What the generated code imports. No other package gets a right from here.
 const PACKAGES: [&str; 20] = [
@@ -28,14 +31,14 @@ const PACKAGES: [&str; 20] = [
     "kscript/web",
 ];
 const LIBRARIES: &str = "kscript.libs.lock";
+const MANIFEST: &str = "kscript.json";
 const LOCKS: [(&str, &[&str]); 2] = [
     ("kscript.lock", &["lock"]),
     ("kscript.dev.lock", &["lock", "--env", "dev"]),
 ];
-/// Data and keys, which no source file needs.
-const LEFT_OUT: [&str; 10] = [
-    "crt", "db", "db-shm", "db-wal", "key", "log", "p12", "pem", "sqlite", "sqlite3",
-];
+/// How the folder of a copy begins, and the file that a running command holds.
+const STAGE: &str = "kscript-make-";
+const HELD: &str = ".held";
 const COPY_FILES: usize = 20_000;
 const COPY_BYTES: u64 = 256 << 20;
 
@@ -56,12 +59,70 @@ pub(super) struct Plan {
     pub alone: bool,
 }
 
+/// While files are written, Ctrl-C waits for all of them.
+static WRITING: AtomicBool = AtomicBool::new(false);
+
 /// A copy of the project that is gone when the command ends.
-struct Stage(PathBuf);
+struct Stage(PathBuf, Option<fs::File>);
 
 impl Drop for Stage {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+        // Windows removes no file that is open.
+        drop(self.1.take());
+        remove(&self.0);
+    }
+}
+
+fn remove(dir: &Path) {
+    // A program that was stopped may still write into it.
+    for _ in 0..20 {
+        match fs::remove_dir_all(dir) {
+            Err(e) if e.kind() != ErrorKind::NotFound => {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            _ => return,
+        }
+    }
+}
+
+/// Ctrl-C and a request to end leave no copy behind either.
+#[cfg(feature = "ide")]
+fn stopped(dir: PathBuf) {
+    /// What a shell tells of a command that Ctrl-C ended.
+    const INTERRUPTED: i32 = 130;
+    let _ = ctrlc::set_handler(move || {
+        if !WRITING.load(Ordering::SeqCst) {
+            remove(&dir);
+            std::process::exit(INTERRUPTED);
+        }
+    });
+}
+
+/// Removes the copies of this user's commands that were killed.
+fn sweep(base: &Path, own: &Path) {
+    #[cfg(unix)]
+    let same_user = {
+        use std::os::unix::fs::MetadataExt;
+        let user = own.symlink_metadata().map(|meta| meta.uid()).ok();
+        move |meta: &fs::Metadata| Some(meta.uid()) == user
+    };
+    #[cfg(not(unix))]
+    let same_user = |_: &fs::Metadata| true;
+    for entry in fs::read_dir(base).into_iter().flatten().flatten() {
+        let path = entry.path();
+        let ours = entry.file_name().to_string_lossy().starts_with(STAGE);
+        if !ours || path == own || !modules::regular(&path).is_ok_and(|m| same_user(&m)) {
+            continue;
+        }
+        let held = path.join(HELD);
+        if !modules::regular(&held).is_ok_and(|meta| meta.is_file()) {
+            continue;
+        }
+        // Whoever still runs holds its file.
+        let free = fs::File::open(&held).is_ok_and(|file| file.try_lock().is_ok());
+        if free {
+            let _ = fs::remove_dir_all(path);
+        }
     }
 }
 
@@ -75,16 +136,23 @@ impl Stage {
         let base = env::temp_dir().canonicalize().map_err(unable)?;
         let mut made = None;
         for i in 0..100 {
-            let path = base.join(format!("kscript-make-{}-{i}", std::process::id()));
+            let path = base.join(format!("{STAGE}{}-{i}", std::process::id()));
             let mut dir = fs::DirBuilder::new();
             #[cfg(unix)]
             std::os::unix::fs::DirBuilderExt::mode(&mut dir, 0o700);
             if dir.create(&path).is_ok() {
-                made = Some(Self(path));
+                made = Some(path);
                 break;
             }
         }
-        let stage = made.ok_or_else(|| failed("The folder for temporary files does not work"))?;
+        let path = made.ok_or_else(|| failed("The folder for temporary files does not work"))?;
+        #[cfg(feature = "ide")]
+        stopped(path.clone());
+        let held = fs::File::create_new(path.join(HELD)).map_err(unable)?;
+        // Without locks on this file system, no later command removes the copy.
+        let _ = held.try_lock();
+        sweep(&base, &path);
+        let stage = Self(path, Some(held));
         copy(root, &stage.0, &mut 0, &mut 0)?;
         Ok(stage)
     }
@@ -131,8 +199,8 @@ impl Stage {
     }
 }
 
-/// Copies what the compiler may read. Hidden files, links, data and the
-/// configuration of a provider stay where they are.
+/// Copies what the compiler reads: sources and manifests. Any other file may
+/// hold a secret, whatever its name is.
 fn copy(from: &Path, to: &Path, files: &mut usize, bytes: &mut u64) -> Result<()> {
     for entry in fs::read_dir(from).map_err(|_| conflict())? {
         let path = entry.map_err(|_| conflict())?.path();
@@ -143,12 +211,8 @@ fn copy(from: &Path, to: &Path, files: &mut usize, bytes: &mut u64) -> Result<()
             continue;
         };
         if name.starts_with('.')
-            || name.starts_with("kscript-services")
+            || name.starts_with(STAGE)
             || matches!(name, "target" | "node_modules")
-            || name
-                .rsplit_once('.')
-                .is_some_and(|(_, end)| LEFT_OUT.contains(&end.to_ascii_lowercase().as_str()))
-            || LOCKS.iter().any(|(lock, _)| *lock == name)
         {
             continue;
         }
@@ -157,7 +221,8 @@ fn copy(from: &Path, to: &Path, files: &mut usize, bytes: &mut u64) -> Result<()
             copy(&path, &to.join(name), files, bytes)?;
             continue;
         }
-        if meta.len() > 4 << 20 {
+        let read = name.ends_with(".kscript") || matches!(name, MANIFEST | LIBRARIES);
+        if !read || meta.len() > 4 << 20 {
             continue;
         }
         *files += 1;
@@ -170,6 +235,17 @@ fn copy(from: &Path, to: &Path, files: &mut usize, bytes: &mut u64) -> Result<()
         fs::copy(&path, to.join(name)).map_err(|_| conflict())?;
     }
     Ok(())
+}
+
+/// Whether a package is not the one that the old lock holds. `kscript lock`
+/// accepts that, so a person has to run it.
+fn other_package(old: &str, new: &str) -> bool {
+    let read = |text| serde_json::from_str::<Value>(text).unwrap_or_default();
+    let (old, new) = (read(old), read(new));
+    let files = new["files"].as_object();
+    files.into_iter().flatten().any(|(file, record)| {
+        !record["manifest"]["name"].is_null() && *record != old["files"][file.as_str()]
+    })
 }
 
 /// The text files below `dir`, by their path from `root`.
@@ -422,6 +498,12 @@ impl Plan {
                 continue;
             }
             let new = stage.read(name)?;
+            if other_package(&old, &new) {
+                self.notes
+                    .push(format!("A package differs from {name}. Review it first."));
+                later(self);
+                continue;
+            }
             if new != old {
                 self.changed.insert(name.to_owned(), (old, new));
             }
@@ -508,10 +590,11 @@ impl Plan {
         if !self.alone {
             self.locks(root, &stage)?;
         }
-        drop(stage);
         if !words.dry {
+            WRITING.store(true, Ordering::SeqCst);
             self.write(root)?;
         }
+        drop(stage);
         Ok(self.report(root, words.dry))
     }
 
@@ -613,11 +696,10 @@ fn replace(root: &Path, file: &str, text: &str) -> Result<()> {
         .ok_or_else(conflict)?;
     let temp = path.with_file_name(format!(".{name}.{}.tmp", std::process::id()));
     let mut out = fs::File::create_new(&temp).map_err(|_| conflict())?;
-    let done = out
-        .write_all(text.as_bytes())
+    let done = fs::metadata(&path)
+        .and_then(|meta| out.set_permissions(meta.permissions()))
+        .and_then(|()| out.write_all(text.as_bytes()))
         .and_then(|()| out.sync_all())
-        .and_then(|()| fs::metadata(&path))
-        .and_then(|meta| fs::set_permissions(&temp, meta.permissions()))
         .and_then(|()| fs::rename(&temp, &path));
     done.map_err(|_| {
         let _ = fs::remove_file(&temp);

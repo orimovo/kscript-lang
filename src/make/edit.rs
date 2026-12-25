@@ -185,6 +185,33 @@ impl Source {
             .any(|stmt| matches!(&stmt.kind, S::Fn(f) if f.name == name))
     }
 
+    /// The names that this file imports from other files of the project.
+    pub fn names(&self) -> Vec<String> {
+        let mut found = vec![];
+        for stmt in &self.stmts {
+            if let S::Import { path, names, .. } = &stmt.kind
+                && path.starts_with('.')
+            {
+                found.extend(names.iter().map(|(name, ..)| name.clone()));
+            }
+        }
+        found
+    }
+
+    /// What the policy block called `name` decides, if there is one.
+    pub fn abilities(&self, name: &str) -> Option<Vec<String>> {
+        let policy = self.alias("kscript/policy")?;
+        self.stmts.iter().find_map(|stmt| {
+            let (_, _, value) = modules::named_block(stmt).filter(|b| b.1 == name)?;
+            let E::Scope(target, _, children) = &value.kind else {
+                return None;
+            };
+            matches!(&target.kind, E::Name(n) if n == policy).then_some(())?;
+            let methods = children.iter().filter_map(|c| c.method.as_ref());
+            Some(methods.map(|f| f.name.clone()).collect())
+        })
+    }
+
     /// The files a `bootstrap` block lists as `routes`, each with its prefix.
     pub fn listed(&self) -> Result<Vec<(String, String)>> {
         let mut files = vec![];
@@ -420,10 +447,14 @@ impl Source {
             })
             .collect::<Vec<_>>();
         if let Some((word, lines)) = block {
-            let start = self.block(word).map_or(0, |b| self.line(b.start));
+            let start = self.block(word).ok().map(|b| self.line(b.start));
+            let place = match start {
+                Some(start) => format!("in the block that starts on line {start}"),
+                None => format!("in one {word} block at the top level"),
+            };
             for line in lines {
                 places.push(json!({"block":start,"line":line}));
-                text.push(format!("in the block that starts on line {start}: {line}"));
+                text.push(format!("{place}: {line}"));
             }
         }
         let mut e = refused(

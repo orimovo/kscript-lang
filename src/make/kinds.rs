@@ -26,6 +26,15 @@ struct Build<'a> {
     words: &'a Words,
 }
 
+/// The policy that a file of the project declares for a model.
+struct Guards {
+    file: String,
+    /// Its functions. Routes ask for one of them by name.
+    abilities: Vec<String>,
+    /// It asks who is signed in.
+    signed: bool,
+}
+
 /// The imports of one new file.
 #[derive(Default)]
 struct Imports {
@@ -488,10 +497,9 @@ impl Build<'_> {
             .files()
             .iter()
             .filter(|f| !f.starts_with("tests/"));
-        files.filter_map(|f| self.view.read(f)).any(|text| {
-            text.lines()
-                .any(|l| l.starts_with("import \"kscript/auth\""))
-        })
+        files
+            .filter_map(|f| self.view.read(f))
+            .any(|text| text.contains("\"kscript/auth\""))
     }
 
     fn policy(&mut self, model: &Model, file: &str) -> Result<()> {
@@ -513,7 +521,7 @@ impl Build<'_> {
         };
         let comma = if signed { ", " } else { "" };
         let text = format!(
-            "{}{note}\npolicy {name}(strict: true) {{\n    fn view({camel}: {name}): bool => true\n    fn create({who}): bool => true\n    fn update({who}{comma}{camel}: {name}): bool => true\n    fn delete({who}{comma}{camel}: {name}): bool => true\n}}\n",
+            "{}{note}\n// The list of all rows asks nothing here.\npolicy {name}(strict: true) {{\n    fn view({camel}: {name}): bool => true\n    fn create({who}): bool => true\n    fn update({who}{comma}{camel}: {name}): bool => true\n    fn delete({who}{comma}{camel}: {name}): bool => true\n}}\n",
             imports.text()
         );
         self.put("policy", file, name, &camel, text)?;
@@ -526,22 +534,32 @@ impl Build<'_> {
         Ok(())
     }
 
-    /// The policy file of a model, if it has every ability that routes ask.
-    fn guards(&self, model: &Model) -> Option<String> {
-        let mut files = self
-            .view
-            .files()
-            .iter()
-            .filter(|f| f.starts_with("policies/"));
+    /// The policy of a model, read by the parser.
+    fn guards(&self, model: &Model) -> Option<Guards> {
+        let files = self.view.files().iter();
         files
-            .find(|file| {
-                let text = self.view.read(file).unwrap_or_default();
-                text.contains(&format!("policy {}", model.name))
-                    && ABILITIES
-                        .iter()
-                        .all(|(_, a)| text.contains(&format!("fn {a}(")))
+            .filter(|f| f.starts_with("policies/"))
+            .find_map(|file| {
+                let source = Source::read(file, self.view.read(file)?).ok()?;
+                Some(Guards {
+                    abilities: source.abilities(&model.name)?,
+                    signed: source.alias("kscript/auth").is_some(),
+                    file: file.clone(),
+                })
             })
-            .cloned()
+    }
+
+    /// The models that a controller imports by name and that have a policy.
+    fn guarded(&self, controller: &str) -> Vec<(Model, Guards)> {
+        let source = self
+            .view
+            .read(controller)
+            .and_then(|text| Source::read(controller, text).ok());
+        let names = source.map(|s| s.names()).unwrap_or_default();
+        let models = names.iter().filter_map(|n| self.view.model(n).ok());
+        models
+            .filter_map(|m| self.guards(&m).map(|g| (m, g)))
+            .collect()
     }
 
     fn controller(&mut self, model: &Model, alias: &str, file: &str) -> Result<()> {
@@ -597,7 +615,9 @@ impl Build<'_> {
         };
         let body = match rows.is_empty() {
             true => String::new(),
-            false => format!("export struct {input} {{\n{inside}}}\n\n"),
+            false => format!(
+                "// Whoever may add or change a row sets all of these. Take out what only you decide.\nexport struct {input} {{\n{inside}}}\n\n"
+            ),
         };
         let update = match rows.is_empty() {
             true => one.clone(),
@@ -612,6 +632,11 @@ impl Build<'_> {
         self.plan.alone = false;
         let address = format!("/{file}");
         let guards = self.guards(model);
+        if let Some(guards) = &guards {
+            for (_, ability) in ABILITIES {
+                guards.decides(model, ability)?;
+            }
+        }
         let target = self.target(true)?;
         let source = self.source(&target)?;
         let mut added = vec![];
@@ -623,12 +648,12 @@ impl Build<'_> {
         added.extend(books.1);
         let mut policy = String::new();
         if let Some(guards) = &guards {
-            let wanted = Import::Alias(relative(&target.file, guards), format!("{one}Policy"));
+            let wanted =
+                Import::Alias(relative(&target.file, &guards.file), format!("{one}Policy"));
             let (found, line) = source.import(&wanted)?;
             policy = format!("{found}.{name}");
             before.extend(line);
-            let text = self.view.read(guards).unwrap_or_default();
-            if text.contains("import \"kscript/auth\"") {
+            if guards.signed {
                 let auth = Import::Alias("kscript/auth".into(), "auth".into());
                 before.extend(source.import(&auth)?.1);
             }
@@ -658,9 +683,8 @@ impl Build<'_> {
         }
         self.append(&target, &source, &added, &routes, &written)?;
         self.test(model, file, &format!("{}{address}", target.prefix), &rows)?;
-        let open = self.signs_in();
-        if policy.is_empty() || !open {
-            let place = guards.unwrap_or_else(|| path.clone());
+        if !guards.as_ref().is_some_and(|g| g.signed) {
+            let place = guards.map_or(path, |g| g.file);
             self.plan.notes.push(format!(
                 "Anyone can add, change and delete {}. Decide who may in {place}.",
                 file.replace('-', " ")
@@ -852,7 +876,7 @@ impl Build<'_> {
                 None => whole = false,
             }
         }
-        let guarded = self.guards(model).is_some() && self.signs_in();
+        let guarded = self.guards(model).is_some_and(|g| g.signed);
         let mut body = vec![];
         let mut tables: Vec<_> = rows.models.clone();
         tables.retain(|(name, _)| matches!(self.view.model(name), Ok(m) if m.name == *name));
@@ -1038,7 +1062,13 @@ impl Build<'_> {
         let main = self.main()?;
         let mut there = vec![];
         if target.list.is_none() {
-            for route in source.routes(&target.word, &target.prefix)? {
+            let routes = source.routes(&target.word, &target.prefix);
+            let by_hand = |e: Value| {
+                let mut all = source.unchanged(imports, Some((&target.word, lines)));
+                all["message"] = e["message"].clone();
+                all
+            };
+            for route in routes.map_err(by_hand)? {
                 there.push((target.file.clone(), route, true));
             }
         }
@@ -1225,6 +1255,17 @@ impl Build<'_> {
                 .filter(|(handler, ..)| there.declares(handler))
                 .map(|(_, method, end)| ((*method).to_owned(), format!("{path}{end}")))
                 .collect();
+            if let Some((model, guards)) = self.guarded(&file).first() {
+                let help = format!(
+                    "Add each route with --to, or write kscript make controller NAME --model {}. Those ask {}",
+                    model.name, guards.file
+                );
+                return Err(bad_word(
+                    resource,
+                    "A resource route asks no policy, and this controller has one",
+                    &help,
+                ));
+            }
             if all.is_empty() {
                 let help = "It needs index, show, store, update or destroy";
                 return Err(bad_word(
@@ -1232,6 +1273,9 @@ impl Build<'_> {
                     "This controller answers no resource",
                     help,
                 ));
+            }
+            if all.iter().any(|(method, _)| method != "get") {
+                self.open(&file);
             }
             return self.append(&target, &source, &line, &all, &[text]);
         }
@@ -1244,11 +1288,14 @@ impl Build<'_> {
         };
         let handler = list("route", "--to", handler)?.join("");
         let file = self.handlers(controller)?;
-        let guard = self.handler(&file, &handler, &segments, &target, &source)?;
+        let guard = self.handler(&file, &handler, &segments, &method, &target, &source)?;
         let wanted = Import::Alias(relative(&target.file, &file), camel(controller));
         let (alias, line) = source.import(&wanted)?;
         types.extend(line);
         types.extend(guard.1);
+        if guard.0.is_empty() && method != "get" {
+            self.open(&file);
+        }
         let text = format!("{method}({written}, {alias}.{handler}){}{name}", guard.0);
         self.append(
             &target,
@@ -1257,6 +1304,13 @@ impl Build<'_> {
             &[(method, path.to_owned())],
             &[text],
         )
+    }
+
+    /// Says that nothing asks who sends this request.
+    fn open(&mut self, controller: &str) {
+        self.plan.notes.push(format!(
+            "Anyone can send this request. Ask a policy with ->can(...), or decide who may in {controller}."
+        ));
     }
 
     fn handlers(&self, name: &str) -> Result<String> {
@@ -1278,12 +1332,14 @@ impl Build<'_> {
         file: &str,
         handler: &str,
         path: &[(String, Option<String>)],
+        method: &str,
         target: &Target,
         routes: &Source,
     ) -> Result<(String, Vec<String>)> {
         let mut params = vec![];
         let mut imports = vec![];
         let mut guard = (String::new(), vec![]);
+        let mut asked = vec![];
         for (name, ty) in path {
             let title = match ty {
                 Some(ty) => ty.clone(),
@@ -1310,23 +1366,33 @@ impl Build<'_> {
             params.push(format!("{name}: {ty}"));
             let Some(model) = model else { continue };
             if let Some(policy) = self.guards(&model) {
-                let ability = match self.words.value("--method").unwrap_or("get") {
+                let ability = match method {
                     "get" => "view",
                     "delete" => "delete",
                     _ => "update",
                 };
-                let wanted =
-                    Import::Alias(relative(&target.file, &policy), format!("{name}Policy"));
-                let (alias, line) = routes.import(&wanted)?;
-                guard
-                    .0
-                    .push_str(&format!("->can({alias}.{title}.{ability})"));
-                guard.1.extend(line);
-                let text = self.view.read(&policy).unwrap_or_default();
-                if ability != "view" && text.contains("import \"kscript/auth\"") {
-                    let auth = Import::Alias("kscript/auth".into(), "auth".into());
-                    guard.1.extend(routes.import(&auth)?.1);
-                }
+                asked.push((name.clone(), model, policy, ability));
+            }
+        }
+        // A new row has no record in the path to ask about.
+        if asked.is_empty() && handler == "store" {
+            let models = self.guarded(file).into_iter();
+            asked.extend(models.map(|(m, g)| (lower(&m.name), m, g, "create")));
+        }
+        for (name, model, policy, ability) in asked {
+            policy.decides(&model, ability)?;
+            let wanted = Import::Alias(
+                relative(&target.file, &policy.file),
+                format!("{name}Policy"),
+            );
+            let (alias, line) = routes.import(&wanted)?;
+            guard
+                .0
+                .push_str(&format!("->can({alias}.{}.{ability})", model.name));
+            guard.1.extend(line);
+            if ability != "view" && policy.signed {
+                let auth = Import::Alias("kscript/auth".into(), "auth".into());
+                guard.1.extend(routes.import(&auth)?.1);
             }
         }
         let code = format!(
@@ -1356,6 +1422,20 @@ impl Build<'_> {
         let new = source.with(&lines, None, &code)?;
         self.change(&source, new);
         Ok(guard)
+    }
+}
+
+impl Guards {
+    /// A policy without an ability would leave its route open without a word.
+    fn decides(&self, model: &Model, ability: &str) -> Result<()> {
+        if self.abilities.iter().any(|a| a == ability) {
+            return Ok(());
+        }
+        let help = format!("Write fn {ability}(...): bool in {}", self.file);
+        let text = format!("The policy of {} does not decide this", model.name);
+        let mut e = bad_word(ability, &text, &help);
+        e["file"] = json!(self.file);
+        Err(e)
     }
 }
 
@@ -1422,16 +1502,10 @@ fn lower_first(text: &str) -> String {
 fn status(text: &str) -> Result<u16> {
     let status = text.parse().ok();
     let status = status.filter(|s| (400..600).contains(s) && !matches!(s, 405 | 500));
-    let status = status.ok_or_else(|| {
+    status.ok_or_else(|| {
         let help = "Write a number from 400 to 599. 405 and 500 have their own meaning";
         bad_word(text, "This is no status of an error", help)
-    })?;
-    let module = modules::memory(&format!("error X(status: {status}) {{ reason: string }}\n"));
-    if module.and_then(|m| crate::compiler::compile(&[m])).is_err() {
-        let help = "Leave out --status, or use a newer kscript";
-        return Err(refused("This kscript has no errors with a status", help));
-    }
-    Ok(status)
+    })
 }
 
 /// The fields that a page can show, each on a line of its own.

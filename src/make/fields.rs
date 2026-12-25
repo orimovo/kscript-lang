@@ -180,6 +180,14 @@ pub(super) fn parse_all(kind: &str, words: &[String]) -> Result<Vec<Field>> {
     let mut fields: Vec<Field> = vec![];
     for word in words {
         let field = parse(kind, word)?;
+        if kind == "model" && !column(&field.name) {
+            let help = "Use small letters, digits and _, such as per_page, and at most 60 of them";
+            return Err(bad_word(
+                word,
+                "A table takes no column with this name",
+                help,
+            ));
+        }
         if kind == "model" && field.name == "id" {
             let help = "Every model gets id: orm.Id. Leave this field out";
             return Err(bad_word(word, "The model has this field already", help));
@@ -205,6 +213,12 @@ pub(super) fn parse_all(kind: &str, words: &[String]) -> Result<Vec<Field>> {
         fields.push(field);
     }
     Ok(fields)
+}
+
+/// The names that kscript/orm takes, with room for `_id`.
+fn column(name: &str) -> bool {
+    let plain = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_';
+    name.len() <= 60 && name.bytes().all(plain) && !name.starts_with("sqlite_")
 }
 
 /// The compiler knows the type, and the default fits it.
@@ -554,6 +568,10 @@ fn sources(root: &Path, dir: &Path, files: &mut Vec<String>) -> Result<()> {
             continue;
         }
         if meta.is_dir() {
+            // A package beside the application keeps its names to itself.
+            if modules::has_manifest(&path)? {
+                continue;
+            }
             sources(root, &path, files)?;
         } else if name.ends_with(".kscript") && meta.len() <= 1 << 20 {
             if files.len() >= 4096 {

@@ -3,10 +3,11 @@
 #![cfg(feature = "host")]
 use serde_json::Value;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
+    ffi::OsStr,
     fs,
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
     sync::atomic::{AtomicUsize, Ordering},
 };
 
@@ -44,13 +45,17 @@ struct Work(PathBuf);
 
 impl Work {
     fn new() -> Self {
+        let work = Self::empty();
+        work.put("kscript.json", r#"{"schemaVersion":1,"dependencies":{}}"#);
+        work
+    }
+
+    fn empty() -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
         let root = std::env::temp_dir().join(format!("ks-fields-{}-{id}", std::process::id()));
         fs::create_dir(&root).unwrap();
-        let work = Self(root);
-        work.put("kscript.json", r#"{"schemaVersion":1,"dependencies":{}}"#);
-        work
+        Self(root)
     }
 
     /// A program with one route file.
@@ -80,14 +85,15 @@ impl Work {
         fs::read_to_string(self.0.join(file)).unwrap()
     }
 
+    fn command(&self, args: &[&str]) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_kscript"));
+        command.current_dir(&self.0).env_remove("KSCRIPT_ENV");
+        command.args(args).arg("--json");
+        command
+    }
+
     fn call(&self, args: &[&str]) -> (bool, Value) {
-        let out = Command::new(env!("CARGO_BIN_EXE_kscript"))
-            .current_dir(&self.0)
-            .env_remove("KSCRIPT_ENV")
-            .args(args)
-            .arg("--json")
-            .output()
-            .unwrap();
+        let out = self.command(args).output().unwrap();
         let data: Value = serde_json::from_slice(&out.stdout).unwrap();
         (out.status.success(), data)
     }
@@ -179,6 +185,10 @@ fn each_word_becomes_a_field() {
             &["reason: string"],
         ),
         (
+            &["error", "Lost", "reason:string", "--status", "404"],
+            &["reason: string"],
+        ),
+        (
             &["config", "Shop", "perPage:int = 20", "names:list<string>"],
             &["perPage: int = 20", "names: list<string>"],
         ),
@@ -232,7 +242,7 @@ fn each_word_becomes_a_field() {
         work.check(&result);
         tried += 1;
     }
-    assert_eq!(tried, 11);
+    assert_eq!(tried, 12);
 }
 
 #[test]
@@ -252,6 +262,8 @@ fn a_wrong_word_is_named_and_nothing_is_written() {
         (&["type", "Card", "a:int = "], "a:int = "),
         (&["type", "Card", "a:Nothing"], "Nothing"),
         (&["type", "Card", "a:text"], "a:text"),
+        (&["model", "Card", "perPage:int"], "perPage:int"),
+        (&["model", "Card", "Title:string"], "Title:string"),
         (&["type", "Card", "--unknown"], "--unknown"),
         (&["type", "Card", "a:int", "--al"], "--al"),
         (&["enum", "Kind", "--values", "a,a"], "a"),
@@ -491,6 +503,9 @@ fn a_file_that_cannot_be_changed_says_which_lines_go_where() {
         work.put("routes/web.kscript", text);
         let e = work.refuse(&["route", "/pens", "--to", "pens.index"]);
         assert_eq!(e["code"], code, "{e}");
+        // The import and the route, where no one block can take them.
+        let lines = e["lines"].as_array().map_or(0, Vec::len);
+        assert_eq!(lines, if code == "KS_MAKE" { 2 } else { 0 }, "{e}");
     }
     // The import shares its line with a statement.
     work.put(
@@ -543,6 +558,149 @@ fn a_write_that_fails_takes_back_the_others() {
     assert!(!done, "{data}");
     assert!(!work.0.join("controllers/pens.kscript").exists());
     assert_eq!(work.read("routes/web.kscript"), WEB);
+}
+
+/// `kscript lock` accepts the content of a package, so a person runs it.
+#[test]
+fn a_package_that_changed_is_never_locked() {
+    let work = Work::site();
+    assert!(work.call(&["lock"]).0);
+    let lock = work.read("kscript.lock");
+    // An edit of the project itself refreshes the lock.
+    let result = work.make(&["route", "/pens", "--to", "pens.index"]);
+    assert_eq!(result["next"], serde_json::json!([]));
+    let lock = [lock, work.read("kscript.lock")];
+    assert!(work.call(&["check", "main.kscript", "--locked"]).0);
+    work.put("library/index.kscript", &format!("{LIBRARY}// other\n"));
+    let result = work.make(&["route", "/cups", "--to", "cups.index"]);
+    assert_eq!(work.read("kscript.lock"), lock[1]);
+    assert_eq!(result["next"].as_array().unwrap().len(), 1, "{result}");
+    let (done, data) = work.call(&["check", "main.kscript", "--locked"]);
+    assert!(!done);
+    assert_eq!(data["diagnostics"][0]["code"], "KS_LOCK_DRIFT", "{data}");
+}
+
+#[test]
+fn a_package_beside_the_application_keeps_its_names() {
+    let work = Work::site();
+    let source = format!("{LIBRARY}export struct Address {{ street: string }}\n");
+    work.put("library/index.kscript", &source);
+    let e = work.refuse(&["type", "House", "place:Address"]);
+    assert_eq!(e["word"], "Address", "{e}");
+    work.make(&["type", "Address", "city:string"]);
+    let result = work.make(&["type", "House", "place:Address"]);
+    work.check(&result);
+}
+
+/// The folders of copies in `temp`.
+fn copies(temp: &Path) -> Vec<PathBuf> {
+    let entries = fs::read_dir(temp).unwrap();
+    entries.map(|entry| entry.unwrap().path()).collect()
+}
+
+/// `kscript make` with this folder for temporary files.
+fn making(work: &Work, temp: &Path, args: &[&str]) -> Command {
+    let mut command = work.command(&[&["make"][..], args].concat());
+    for name in ["TMPDIR", "TMP", "TEMP"] {
+        command.env(name, temp);
+    }
+    command.stdout(Stdio::null());
+    command
+}
+
+const ROUTE: [&str; 4] = ["route", "/pens", "--to", "pens.index"];
+
+#[test]
+fn a_copy_of_the_project_holds_no_other_files() {
+    let work = Work::site();
+    let temp = Work::empty();
+    let secrets = [
+        "secrets.json",
+        "notes/prod.env",
+        "id_rsa",
+        "kscript-services.json",
+    ];
+    for file in secrets {
+        work.put(file, "hush");
+    }
+    let mut child = making(&work, &temp.0, &ROUTE).spawn().unwrap();
+    let mut seen = BTreeSet::new();
+    let done = loop {
+        for copy in copies(&temp.0) {
+            for dir in ["", "notes", "routes"] {
+                let entries = fs::read_dir(copy.join(dir)).into_iter().flatten();
+                seen.extend(entries.flatten().map(|e| e.file_name()));
+            }
+        }
+        if let Some(done) = child.try_wait().unwrap() {
+            break done;
+        }
+    };
+    assert!(done.success());
+    assert!(seen.contains(OsStr::new("web.kscript")), "{seen:?}");
+    for file in secrets {
+        let name = Path::new(file).file_name().unwrap();
+        assert!(!seen.contains(name), "{file}");
+    }
+    assert!(copies(&temp.0).is_empty());
+}
+
+#[test]
+fn a_copy_that_a_killed_command_left_is_removed_by_the_next() {
+    let work = Work::site();
+    let temp = Work::empty();
+    temp.put("kscript-make-1-0/.held", "");
+    temp.put("kscript-make-1-0/main.kscript", "");
+    // Not a copy, or not known to be one.
+    temp.put("kscript-make-2-0/main.kscript", "");
+    temp.put("notes/.held", "");
+    // A command that still runs holds its file.
+    let held = fs::File::open(temp.0.join("kscript-make-1-0/.held")).unwrap();
+    held.try_lock().unwrap();
+    let run = |name: &str| {
+        let args = ["type", name, "a:int"];
+        let done = making(&work, &temp.0, &args).status().unwrap();
+        assert!(done.success());
+    };
+    run("Cup");
+    assert_eq!(copies(&temp.0).len(), 3);
+    drop(held);
+    run("Pen");
+    assert_eq!(copies(&temp.0).len(), 2);
+    assert!(!temp.0.join("kscript-make-1-0").exists());
+}
+
+#[cfg(all(unix, feature = "ide"))]
+#[test]
+fn a_command_that_is_stopped_leaves_no_copy() {
+    let work = Work::site();
+    let temp = Work::empty();
+    let before = work.files();
+    let mut child = making(&work, &temp.0, &ROUTE).spawn().unwrap();
+    while !copies(&temp.0).iter().any(|c| c.join(".held").exists()) {
+        assert!(child.try_wait().unwrap().is_none(), "it ended too early");
+    }
+    let id = child.id().to_string();
+    assert!(
+        Command::new("kill")
+            .args(["-INT", &id])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let done = child.wait().unwrap();
+    assert!(copies(&temp.0).is_empty());
+    // All of it or nothing, whenever the signal came.
+    assert_eq!(before == work.files(), !done.success());
+}
+
+#[test]
+fn temporary_files_inside_the_project_are_not_copied_too() {
+    let work = Work::site();
+    let temp = work.0.join("tmp");
+    fs::create_dir(&temp).unwrap();
+    assert!(making(&work, &temp, &ROUTE).status().unwrap().success());
+    assert!(copies(&temp).is_empty());
 }
 
 /// The commands of the guide that need no library, as they are printed there.
