@@ -518,7 +518,9 @@ impl Compiler<'_, '_> {
                     };
                     let typed = self.cx.functions[id - 1].1.typed_field();
                     let ty = if typed {
-                        self.field_type(owner, kind, *type_start, child, None, record)?
+                        let ty = self.field_type(owner, kind, *type_start, child, None, record)?;
+                        self.check_fill(owner, kind, child)?;
+                        ty
                     } else if let Some(flag) = child.modifiers.first() {
                         return Err(err(
                             "KS_ARGUMENT",
@@ -974,6 +976,28 @@ impl Compiler<'_, '_> {
             fields.push((flag.name.clone(), expr(E::Bool(true))));
         }
         Ok(expr(E::Map(fields, vec![])))
+    }
+
+    /// A default with a record literal in it is built here once and dropped, so
+    /// that one that never ends is told even where nothing uses it.
+    fn check_fill(&mut self, owner: usize, kind: &str, child: &Child) -> Result<()> {
+        let value = child.args.first().map(|arg| &arg.value);
+        let Some(value) = value.filter(|value| holds_record(value)) else {
+            return Ok(());
+        };
+        // A settings block has held its defaults to their types already.
+        #[cfg(feature = "host")]
+        if self.cx.modules[owner].settings_library() {
+            return Ok(());
+        }
+        // As the record's own rule names it, which is what a literal is held to.
+        let at = (value.start, value.end);
+        let kind = self.cx.checked_type(self.module, kind, at)?;
+        let start = self.body.ops.len();
+        self.default_argument(owner, &kind, value)?;
+        self.body.ops.truncate(start);
+        self.spans.truncate(start);
+        Ok(())
     }
 
     fn fixed_hook(&self, c: &Contract, name: &str, count: usize) -> Result<usize> {

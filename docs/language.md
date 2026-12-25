@@ -1696,6 +1696,15 @@ This prints `{"settings":{},"title":"Home","todos":[]}` and `0`. Each value has 
 
 Check: `cargo test --locked --test it empty_defaults::`, and `live_components::a_component_starts_with_the_entries` for a component.
 
+A record in a component's default takes its own [defaults](#literals-take-defaults), in any order of the file.
+
+| Default | Result |
+| --- | --- |
+| Leads back to itself, such as `next: Board? = {title: "a"}` in `Board` with another such field left out | `KS_DEFAULT`, also where nothing uses it. Write the field: `{title: "a", next: null}` |
+| More than 64 maps and lists inside one another through other defaults, or more than 10,000 fills from one | `KS_LIMIT` |
+
+Check: `cargo test --locked --features host --test it -- live_components::a_default live_components::defaults_that`.
+
 ### Declared fields only
 
 A value checked against an interface is a copy holding only its declared fields. Anything else is dropped (a key written in a literal is refused instead, below), so `toJson`, `echo`, state and SQL never see it.

@@ -492,6 +492,163 @@ export component Board {
     assert_eq!(printed, ["[tea] {sort: name} 2"]);
 }
 
+// A default is filled in wherever a field is left out, so what one means cannot
+// depend on which literal the compiler came to first.
+#[test]
+fn a_default_is_the_same_in_any_order() {
+    let p = Project::new("ordered");
+    let declared = "struct Place { row: int, col: int = 7 }
+export component Board {
+    place: Place = {row: 2}
+    places: list<Place> = [{row: 3}]
+    action nop() => {}
+    ```html
+<button on:click={nop()}>{place}</button>
+    ```
+}
+";
+    let parts = [
+        "let a: Board = {}\necho \"{a.place.col} {a.places[0].col}\"\n",
+        "if 1 == 2 {\n    let b: Board = {}\n    echo \"{b.place}\"\n}\n",
+        "fn unused(): Board {\n    let c: Board = {}\n    return c\n}\n",
+        "fn page(): string => Board()\necho page()->contains(\"col: 7\")\n",
+    ];
+    for i in 0..24 {
+        let mut left: Vec<_> = parts.to_vec();
+        let order: String = [(i / 6, 4), (i / 2 % 3, 3), (i % 2, 2), (0, 1)]
+            .iter()
+            .map(|&(at, _)| left.remove(at))
+            .collect();
+        p.put("main.kscript", &format!("{IMPORTS}{declared}{order}"));
+        if i == 0 {
+            let (code, data) = p.run(&["lock", "main.kscript"]);
+            assert_eq!(code, Some(0), "{data}");
+        }
+        let (code, data) = p.run(&["run", "main.kscript"]);
+        assert_eq!(code, Some(0), "{order}\n{data}");
+        let printed = data["result"]["output"].as_str().unwrap();
+        let mut lines: Vec<_> = printed.lines().collect();
+        lines.sort_unstable();
+        assert_eq!(lines, ["7 7", "true"], "{order}");
+    }
+}
+
+fn holds(name: &str, fields: &str) -> String {
+    format!(
+        "export component {name} {{\n    {fields}\n    action nop() => {{}}\n    ```html\n<button on:click={{nop()}}>x</button>\n    ```\n}}\n"
+    )
+}
+
+#[test]
+fn a_default_that_leads_back_to_itself_is_named() {
+    let p = Project::new("circle");
+    let used = "let b: Board = {}\necho \"{b}\"\n";
+    let one = |field: &str| holds("Board", field) + used;
+    let two = holds("Board", "other: Side? = {name: \"a\"}")
+        + &holds(
+            "Side",
+            "name: string = \"s\"\n    back: Board? = {other: null}\n    next: Board? = {}",
+        );
+    for (source, at) in [
+        (
+            one("kid: Board? = {title: \"leaf\"}\n    title: string = \"t\""),
+            "{title: \"leaf\"}",
+        ),
+        (
+            one("kids: list<Board> = [{title: \"leaf\"}]\n    title: string = \"t\""),
+            "[{title: \"leaf\"}]",
+        ),
+        // Nothing has to use the component.
+        (
+            holds(
+                "Board",
+                "kid: Board? = {title: \"leaf\"}\n    title: string = \"t\"",
+            ),
+            "{title: \"leaf\"}",
+        ),
+        (
+            holds("Board", "other: Side? = {name: \"a\"}")
+                + &holds(
+                    "Side",
+                    "name: string = \"s\"\n    back: Board? = {}\n    all: list<Board> = [{}]",
+                ),
+            "[{}]",
+        ),
+    ] {
+        let (code, text) = p.refused(&source);
+        assert_eq!(
+            (code.as_str(), text.as_str()),
+            ("KS_DEFAULT", at),
+            "{source}"
+        );
+    }
+    // Naming the field that goes back ends the circle.
+    let printed = p.both(&(two.replace("next: Board? = {}", "next: Board? = null") + used));
+    assert_eq!(printed.len(), 1);
+    p.put(
+        "cards.kscript",
+        &format!(
+            "{IMPORTS}{}",
+            holds(
+                "Board",
+                "kid: Board? = {title: \"leaf\"}\n    title: string = \"t\""
+            )
+        ),
+    );
+    p.put(
+        "main.kscript",
+        &format!("{IMPORTS}import \"./cards.kscript\" as cards\nlet b: cards.Board = {{}}\n"),
+    );
+    let (code, data) = p.run(&["check", "main.kscript"]);
+    assert_eq!(code, Some(3), "{data}");
+    // The file that wrote the default is named, not the one that used it.
+    let told = &data["diagnostics"][0];
+    assert_eq!(told["code"], "KS_DEFAULT", "{data}");
+    assert!(
+        told["file"].as_str().unwrap().ends_with("cards.kscript"),
+        "{data}"
+    );
+}
+
+#[test]
+fn defaults_that_fill_defaults_end() {
+    let p = Project::new("nested");
+    // `C0` holds a `C1`, which holds a `C2`, and so on to a last one.
+    let chain = |levels: usize, fields: usize| {
+        let mut source = holds(&format!("C{levels}"), "n: int = 1");
+        for i in (0..levels).rev() {
+            let held: String = (0..fields)
+                .map(|f| format!("kid{f}: C{}? = {{n: 2}}\n    ", i + 1))
+                .collect();
+            source += &holds(&format!("C{i}"), &(held + "n: int = 1"));
+        }
+        source + "let c: C0 = {}\necho \"{c.n}\"\n"
+    };
+    assert_eq!(p.both(&chain(8, 2)), ["1"]);
+    assert_eq!(p.both(&chain(31, 1)), ["1"]);
+    // The longest chain that compiles, which the stack has to hold. A value
+    // this deep is past what a run holds.
+    p.put("main.kscript", &format!("{IMPORTS}{}", chain(63, 1)));
+    let (code, data) = p.run(&["lock", "main.kscript"]);
+    assert_eq!(code, Some(0), "{data}");
+    // Too long a chain, too many fields in one that is short enough, and a
+    // short chain whose literals are deep.
+    let mut deep = holds("C31", "up: C31? = null\n    n: int = 1");
+    for i in (0..31).rev() {
+        let next = i + 1;
+        let lit = "{up: ".repeat(10) + "{n: 2}" + &"}".repeat(10);
+        deep += &holds(
+            &format!("C{i}"),
+            &format!("up: C{i}? = null\n    kid: C{next}? = {lit}\n    n: int = 1"),
+        );
+    }
+    deep += "let c: C0 = {}\n";
+    for source in [chain(100, 1), chain(24, 2), deep] {
+        let (code, _) = p.refused(&source);
+        assert_eq!(code, "KS_LIMIT", "{source}");
+    }
+}
+
 #[test]
 fn a_control_and_a_call_are_checked_against_the_action() {
     let p = Project::new("checked");

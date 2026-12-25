@@ -457,6 +457,15 @@ struct DeferredBody {
     debug: Option<DebugInfo>,
 }
 
+/// The defaults being filled in, each inside the one before it.
+#[derive(Default)]
+struct Filling {
+    /// Each one's place, and how deep the literals are together up to it.
+    within: Vec<((usize, Span), usize)>,
+    /// How many the outermost one has filled.
+    filled: usize,
+}
+
 struct Context<'a> {
     modules: &'a [Module],
     entry: Option<usize>,
@@ -464,6 +473,7 @@ struct Context<'a> {
     functions: Vec<(usize, &'a Function)>,
     // `(constructor, parameter)` to the module that declared its default.
     default_owners: HashMap<(usize, usize), usize>,
+    filling: Filling,
     /// A model and the rule for one its library gives back.
     returned: Vec<(usize, usize)>,
     /// Copies of a model's rule that check what its library is given.
@@ -551,6 +561,27 @@ fn rule_literal(e: &Expr, blocks: &Blocks<'_>) -> Option<std::result::Result<Val
         );
     }
     literal(e, blocks)
+}
+
+/// Whether a default has a literal that may leave fields to be filled.
+fn holds_record(e: &Expr) -> bool {
+    match &e.kind {
+        E::Map(items, _) => !items.is_empty(),
+        E::List(items) => items
+            .iter()
+            .any(|item| matches!(item.kind, E::Map(..)) || holds_record(item)),
+        _ => false,
+    }
+}
+
+/// How many maps and lists are inside one another in a literal.
+fn literal_depth(e: &Expr) -> usize {
+    let inside = match &e.kind {
+        E::Map(items, _) => items.iter().map(|(_, v)| literal_depth(v)).max(),
+        E::List(items) => items.iter().map(literal_depth).max(),
+        _ => return 0,
+    };
+    1 + inside.unwrap_or(0)
 }
 
 // The declared type a `#id[]` list holds.
@@ -877,6 +908,7 @@ impl<'a> Context<'a> {
             functions: vec![],
             stamped: HashMap::new(),
             default_owners: HashMap::new(),
+            filling: Default::default(),
             returned: vec![],
             views: vec![],
             copies: HashMap::new(),
@@ -5684,7 +5716,33 @@ impl Compiler<'_, '_> {
         }
         self.bind_call(owner, id, args, None)
     }
+    /// Every default that is filled in comes through here. A record literal in
+    /// one can leave out a field, which fills another, so the bounds are here.
     pub(super) fn default_argument(&mut self, owner: usize, written: &str, d: &Expr) -> Result<()> {
+        if !holds_record(d) {
+            return self.fill_default(owner, written, d);
+        }
+        let at = (owner, span(d));
+        // It may be another file's, whose place the mistake has to name.
+        let wrote = &self.cx.modules[owner];
+        let mistake = |code, text| Err(in_module(wrote, err(code, at.1, text)));
+        let Filling { within, filled } = &mut self.cx.filling;
+        if within.iter().any(|(outer, _)| *outer == at) {
+            let text = "This default leads back to itself. Write the field that closes the circle";
+            return mistake("KS_DEFAULT", text);
+        }
+        *filled = if within.is_empty() { 1 } else { *filled + 1 };
+        // A long chain of deep literals would outgrow the stack as one would.
+        let deep = within.last().map_or(0, |(_, deep)| *deep) + literal_depth(d);
+        if deep > 64 || *filled > 10000 {
+            return mistake("KS_LIMIT", "Defaults fill defaults too deeply or too often");
+        }
+        within.push((at, deep));
+        let done = self.fill_default(owner, written, d);
+        self.cx.filling.within.pop();
+        done
+    }
+    fn fill_default(&mut self, owner: usize, written: &str, d: &Expr) -> Result<()> {
         if let Some(value) = empties::empty(d) {
             // Its place is in a literal of the caller, so nothing looks it up.
             let (op, kind) = match value {
@@ -5715,13 +5773,16 @@ impl Compiler<'_, '_> {
         };
         // A plain fence in the default cannot bind a caller's import.
         let caller = std::mem::replace(&mut self.module, owner);
-        let t = self.expression(d)?;
         // A header-list default is `null`: the word type is a string inside.
         let ty = if queries::header_form(written) {
             "string?".to_owned()
         } else {
             self.cx.resolve(owner, written)
         };
+        // Which record each literal in it is must be known before it is built,
+        // or only a later use would fill what it leaves out.
+        self.strict_literal(d, &ty)?;
+        let t = self.expression(d)?;
         self.cast(&t, &ty, Some(d))?;
         self.module = caller;
         Ok(())
