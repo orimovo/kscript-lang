@@ -130,5 +130,9 @@ uninstall_kscript() (
     rm "$marker"
     rmdir "$bin" 2>/dev/null || :
     printf 'Removed KScript %s from %s. Open a new terminal to refresh PATH.\n' "$version" "$bin"
+    if [ -d "$bin" ]; then
+        printf 'Left in %s, not installed by KScript. Move these out before you install here again:\n' "$bin"
+        ls -Aq "$bin"
+    fi
 )
 uninstall_kscript "$@"

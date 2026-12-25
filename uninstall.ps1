@@ -97,6 +97,11 @@ try {
         $env:Path = Remove-KScriptPath $env:Path $bin
     }
     [IO.File]::Delete($marker)
-    if (![IO.Directory]::GetFileSystemEntries($bin).Length) { [IO.Directory]::Delete($bin) }
+    $left = [IO.Directory]::GetFileSystemEntries($bin)
+    if (!$left.Length) { [IO.Directory]::Delete($bin) }
     Write-Output "Removed KScript from $bin."
+    if ($left.Length) {
+        Write-Output "Left in $bin, not installed by KScript. Move these out before you install here again:"
+        foreach ($entry in $left) { [IO.Path]::GetFileName($entry) }
+    }
 } finally { $lock.Dispose() }
