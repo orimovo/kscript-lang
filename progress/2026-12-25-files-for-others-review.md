@@ -7,16 +7,17 @@ Parity rows 15-144 (`build.files`) and the `files` of `kscript build --app`. Rev
 | `build.files` (`src/built_files.rs`) | No way found to put in a settings file, a hidden file, a link or a file from outside. `cargo test --features host,fast-build --test it built_files::` on main `85ee439a`, macOS: 14 passed |
 | `app.files` (`desktop/src/pack.rs` of kscript-libraries) | Copies of settings files went into the app, such as `live.env~` and `.envrc.local`. Repaired in [kscript-libraries 178](https://github.com/orimovo/kscript-libraries/pull/178), test seen failing first |
 
-## Open in `app.files`
+## Found in `app.files`, then closed
 
-Seen with a test that was not kept, for `linux-x64` on macOS. Each needs a decision, as it changes what an app gets.
+Seen with a test that was not kept, for `linux-x64` on macOS. Closed the same day in [kscript-libraries 178](https://github.com/orimovo/kscript-libraries/pull/178), by the rule of `build.files`.
 
-| What goes into the app today | `build.files` |
+| Went into the app | Now |
 | --- | --- |
-| `.git/config`, `.npmrc` and `.kscript/services/` from a listed folder | Leaves them out and names them |
-| A file with a second name (hard link) | Stops the build |
-| Neither is named in the output | Names each file that goes in |
+| `.git/config`, `.npmrc` and `.kscript/services/` from a listed folder | Left out and named, at most ten. A listed hidden name stops the build |
+| A file with a second name (hard link) | Stops the build. Windows asks the open file, as `build.files` does |
 
-The [desktop chapter](../docs/desktop.md#what-the-app-may-do) now warns of the first two.
+`tests/app_files.py` there asks `build.files` and `app.files` about the same files, and compares the text of the function that says which names hold settings. The [desktop chapter](../docs/desktop.md#what-goes-into-the-app) has the rules.
 
-Not tried: Windows, Linux, a real app of the released window program.
+⚠️ Behaviour change: an app that listed a hidden name, or needed a hidden file of a listed folder, no longer gets it.
+
+Still different: `build.files` also refuses a name spelt in another case, and names that end in a dot or a space. It holds 16 MB and prints each file that goes in.

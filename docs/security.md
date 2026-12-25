@@ -533,7 +533,7 @@ Compare the same operations with the same initial privileges. For example, try a
 
 | Question | Answer |
 | --- | --- |
-| What goes in | Each listed file, and the files of a listed folder. Nothing else. The list has the form of [`app.files`](desktop.md#make-an-app-to-open-with-a-double-click). The rules below are not those of `app.files`, which [copies hidden files](desktop.md#what-the-app-may-do) |
+| What goes in | Each listed file, and the files of a listed folder. Nothing else. The list has the form of [`app.files`](desktop.md#make-an-app-to-open-with-a-double-click). [`app.files`](desktop.md#what-goes-into-the-app) keeps the same rules for settings files, hidden names and links |
 | Settings files | `.env`, `.env.NAME`, `NAME.env`, `.envrc` and their copies, in any case, stop the build, listed or inside a folder. `.env.example` stays out |
 | Hidden names | Listed, they stop the build. Inside a listed folder they stay out, and the build names them (not `.DS_Store`) |
 | Links | A symbolic link or junction, on the way or inside, stops the build. So does a file with a second name, which Windows cannot show, and a folder that becomes a link while the build reads it |
