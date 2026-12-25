@@ -48,6 +48,8 @@ SHOWN = 40
 CODE = re.compile(r'"code"\s*:\s*"([A-Za-z0-9_.-]+)"|\b(KS_[A-Z0-9_]+)\b')
 PACKAGE = re.compile(r"(?:libraries|providers)/kscript-([a-z0-9-]+)/")
 EXAMPLE = re.compile(r"examples/([^/]+)/")
+# A script that goes on past a failure ends with this and its failed cases, as JSON.
+CASES = "ecosystem-cases "
 
 PACKAGES, SERVICES = "tools/test_packages.sh", "tools/test_services.sh"
 # What the package job of CI builds the tested command with.
@@ -87,6 +89,17 @@ def case_key(case):
     found = PACKAGE.search(file) or EXAMPLE.search(file)
     code = (case.get("diagnostic") or {}).get("code") or first_code(json.dumps(case))
     return [file[found.start():] if found else file, str(case.get("name")), str(code)]
+
+
+def named_cases(text):
+    """The failed cases that a script names itself, or None."""
+    for line in reversed(text.splitlines()):
+        if line.startswith(CASES):
+            try:
+                return sorted(map(case_key, json.loads(line[len(CASES):]))) or None
+            except (ValueError, TypeError, AttributeError):
+                return None
+    return None
 
 
 def library_results(stdout, exit_code, check="kscript test libraries"):
@@ -144,6 +157,8 @@ def check(args, output, seconds=SECONDS):
     # A file and not a pipe: a program that a check leaves behind holds a pipe open.
     with open(log, "wb") as file:
         def once():
+            nonlocal begun
+            begun = log.stat().st_size
             # A group of its own: a test is often a program of the one started here.
             with subprocess.Popen([sys.executable, *args], stdout=file, stderr=file, start_new_session=True) as running:
                 try:
@@ -154,6 +169,7 @@ def check(args, output, seconds=SECONDS):
                     if isinstance(stopped, subprocess.TimeoutExpired):
                         return TIMEOUT
                     raise
+        begun = 0
         status, detail = PASS, once()
         if detail:
             if detail == TIMEOUT or len(broken(earlier)) >= REPEATS:
@@ -161,10 +177,14 @@ def check(args, output, seconds=SECONDS):
             else:
                 say("again", f"{time.monotonic() - started:.0f} s", name)
                 status = FAIL if once() else PASS
-    found = first_code(log.read_text(encoding="utf-8", errors="replace")) if detail else None
+    said = log.read_bytes()
+    found = first_code(said.decode("utf-8", errors="replace")) if detail else None
     if status == PASS and detail:
         detail = UNSTABLE
     row = result(*describe(path), name, status, found, detail, time.monotonic() - started)
+    # Of the last run only: an earlier one got further, or failed something else.
+    if status == FAIL and (cases := named_cases(said[begun:].decode("utf-8", errors="replace"))):
+        row["cases"] = cases
     with open(kept, "a", encoding="utf-8") as file:
         file.write(json.dumps({**row, "log": log.name}) + "\n")
     say(row["status"], f"{row['seconds']:.0f} s", name)
@@ -245,8 +265,9 @@ def same(row, other):
     # A list's own row says that it ended early, so checks did not run.
     if row["check"] in (PACKAGES, SERVICES) or any(row[key] != other[key] for key in ("subject", "check")):
         return False
-    if "cases" in row:
-        return {*map(tuple, row["cases"])} <= {*map(tuple, other.get("cases", []))}
+    if "cases" in row or "cases" in other:
+        # A run that ended before it named its failures is not one that named them.
+        return "cases" in row and "cases" in other and {*map(tuple, row["cases"])} <= {*map(tuple, other["cases"])}
     return (row["code"], row["detail"]) == (other["code"], other["detail"])
 
 

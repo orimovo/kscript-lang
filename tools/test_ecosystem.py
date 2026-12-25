@@ -248,6 +248,25 @@ class Lists(unittest.TestCase):
         # Only its repeat, in the same run, sees what it left.
         self.assertEqual((self.root / "output/base/found").read_text(encoding="utf-8").split()[0], "False")
 
+    def script_cases(self, text):
+        self.put(e.SERVICES, "python3 -B tests/named.py\n")
+        self.put("tests/named.py", "from pathlib import Path\nimport sys\nran = Path('ran')\n"
+                                   "again = ran.exists()\nran.touch()\n" + text + "\nsys.exit(1)")
+        self.run_it("--service", self.root / "service")
+        rows = json.loads((self.root / "output/ecosystem.json").read_text(encoding="utf-8"))["results"]
+        return next(row for row in rows if row["check"] == "tests/named.py").get("cases")
+
+    def test_a_script_names_its_failed_cases(self):
+        line = e.CASES + json.dumps([case("libraries/kscript-b/", "two", False, "KS_TYPE"),
+                                     case("libraries/kscript-a/src/a.test.kscript", "one", False)])
+        found = self.script_cases(f"print('kscript-a: FAILED')\nprint({line!r})")
+        self.assertEqual(found, [["libraries/kscript-a/src/a.test.kscript", "one", "None"],
+                                 ["libraries/kscript-b/", "two", "KS_TYPE"]])
+
+    def test_only_the_last_run_of_a_script_names_its_cases(self):
+        line = e.CASES + json.dumps([case("libraries/kscript-a/", "one", False)])
+        self.assertIsNone(self.script_cases(f"if not again: print({line!r}, flush=True)"))
+
     def test_nothing_is_built_while_every_check_passes(self):
         code, status, _, built = self.without(set(), set())
         self.assertEqual((code, status, built), (0, e.PASS, []))
@@ -278,6 +297,12 @@ class Excuses(unittest.TestCase):
         self.assertTrue(self.excused(self.group(("two", "KS_FIELD")), before))
         for cases in ([("one", "KS_TYPE"), ("three", "KS_TYPE")], [("one", "KS_TYPE"), ("two", "KS_TYPE")]):
             self.assertFalse(self.excused(self.group(*cases), before), cases)
+
+    def test_a_run_that_named_no_case_is_not_one_that_named_them(self):
+        named, bare = self.row(cases=[["libraries/kscript-a/", "one", "None"]]), self.row()
+        self.assertFalse(self.excused({**named}, {**bare}))
+        self.assertFalse(self.excused({**bare}, {**named}))
+        self.assertTrue(self.excused({**named}, {**named}))
 
     def test_a_list_that_ends_early_is_never_excused(self):
         for check in (e.PACKAGES, e.SERVICES):
