@@ -931,18 +931,14 @@ Reviewed on 25 December by somebody who built none of it: [what was attacked and
 ## 25 December · Scripts joined with the third train: two cost figures over
 
 ```text
-SCRIPTS-JOIN-1 · Performance · Open
-25 December, Unni. Next: whoever reads the joined head.
-kscript-lang 922e08ce, kscript-libraries 83d6cd2. Runs 51795115165 and 51796101967.
-tools/deployed.py, fast: "body order" of the starter is 1.43 (released catalogue) and
-1.56 and 1.71 (branch libraries), limit 1.35. Main reads 1.11 to 1.29, Scripts alone
-1.11 to 1.22. With the branch libraries ownKiB is 496, limit 492.
-Not reproduced on macOS, whose counter also counts the kernel. Needs a Linux reading
-of bodyInstructions (artifact "growth" of the kscript-lang run).
+SCRIPTS-JOIN-1 · Performance · Closed
+25 December, Unni. Fixed in 7d19c665: a built program copied its place table for the
+log, which moved the request buffer more often. Linux run 51801043713: "body order"
+1.11 and 1.10, ownKiB 436 and 476.
 
 SCRIPTS-JOIN-2 · Tests · Open
-io::vm_and_standalone_serve_each_connection_with_a_fresh_handler times out at
-tests/io.rs:211 (10 s for a log line) in kscript-libraries, libraries (macos-15),
-both runs. It passes alone on macOS (server start 2.7 s) and in the other jobs.
-The same test on main takes over 60 s there. Not known which wait fails.
+25 December, Unni. Next: whoever reads the next macOS libraries run.
+io::vm_and_standalone_serve_each_connection_with_a_fresh_handler timed out at a wait
+for a log line in libraries (macos-15). The wait is now 30 s and names the line.
+It passed in run 51799377870. The cause is not known.
 ```

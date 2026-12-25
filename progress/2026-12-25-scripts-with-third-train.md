@@ -18,4 +18,4 @@ Checks: `tests/request_log.rs`, `tests/logging.rs`. Narrow tests with `--feature
 
 `--steps N` alone is allowed, as Scripts has it: main refused it without `--deadline`.
 
-Open: SCRIPTS-JOIN-1 and 2 in the [scratch pad](../SCRATCHPAD.md).
+Open: SCRIPTS-JOIN-2 in the [scratch pad](../SCRATCHPAD.md). Later repairs: [the next note](2026-12-25-scripts-repairs.md).
