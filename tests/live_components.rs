@@ -195,6 +195,51 @@ echo sent("add", {}, {count: "abc"}, {})
     assert_eq!(said[4], json!({"count": "1"}));
 }
 
+/// The same as in any other form: an input left blank is no value.
+#[test]
+fn a_blank_input_is_null_only_where_its_type_allows_it() {
+    let p = Project::new("blank");
+    let source = r#"type Name with [string] { min: 2 }
+component Form {
+    note: string? = "old"
+    kept: string = ""
+    action save(name: Name, note: string?, count: int?, more?: string, words: list<string>, sizes: list<int>) {
+        return {kept: "{note == null} {count == null} {more == null} {words->toJson()} {sizes->toJson()}"}
+    }
+    ```html
+<input bind={note}><form on:submit={save}><input bind={name}><input bind={note}><input type="number" bind={count}><input bind={more}><input type="checkbox" value="a" bind={words}><input type="checkbox" value="1" bind={sizes}></form>
+    ```
+}
+fn sent(call: string, inputs: map, fields: map): string {
+    component.send(call, inputs, fields, {})
+    let _: string = Form()
+    return component.said()
+}
+"#;
+    let printed = p.both(
+        &(source.to_owned()
+            + r#"echo sent("save", {name: "Tea", note: "", count: " ", more: "", words: ["a", "b"], sizes: "1"}, {})
+echo sent("save", {name: "Tea", note: "x", count: "0", more: "y"}, {})
+echo sent("save", {name: "", note: "", count: "", words: "a", sizes: ["1", ""]}, {})
+echo sent("save", {note: "", count: ""}, {})
+echo sent("", {}, {note: ""})
+"#),
+    );
+    let said: Vec<Value> = printed
+        .iter()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let kept = |at: usize| said[at]["kept"].as_str().unwrap().replace('\\', "");
+    assert_eq!(kept(0), r#""true true true ["a","b"] [1]""#);
+    assert_eq!(kept(1), r#""false false false [] []""#);
+    // A required one has a problem beside it, and so has a blank item of a list.
+    let paths = |at: usize| said[at]["paths"].clone();
+    assert_eq!(paths(2), json!(["name:KS_REFINEMENT", "sizes[1]:KS_TYPE"]));
+    assert_eq!(paths(3), json!(["name:KS_FIELD"]));
+    // The same for a field that the page itself changes.
+    assert_eq!(said[4], json!({"note": "null"}));
+}
+
 #[test]
 fn the_markup_carries_the_calls_and_kinds_that_the_library_writes() {
     let p = Project::new("markup");
@@ -216,6 +261,187 @@ fn the_markup_carries_the_calls_and_kinds_that_the_library_writes() {
         assert!(html.contains(part), "{part}\n{html}");
     }
     assert!(!html.contains("Milk"), "{html}");
+}
+
+/// Everything but `click`, `submit` and `bind` that an element may hold.
+const BOARD: &str = r#"struct Card { id: int, name: string }
+component Row {
+    card: Card
+    more: int = 0
+    action add(times: int, note?: string) => {more: more + times}
+    ```html
+<li drag={card.id}><button on:click.limit.1s={add(1)}>{card.name}</button></li>
+    ```
+}
+component Board {
+    column: string
+    changes: int = 0
+    text: string = ""
+    action place(item: int, at: int, column: string) => {changes: changes + 1}
+    action find(value: string) => {text: value}
+    action keys(key: string) => {text: key}
+    action changed(times: int, why: string = "") => {changes: changes + times}
+    action save(text: string) => {text: text}
+    ```html
+<ol on:sort.row={place(column: column)} on:done.Row.add={changed} on:done.Row.add.page={changed(times: 3)}>{Row(card: Card(id: 7, name: "Tea"))}</ol>
+<input on:input.300ms={find} on:keydown.escape={draw} on:keydown.k.page={keys}>
+<div on:drop.row={place(at: 0, column: "x")} on:every.5s={draw} drag.board={column}></div>
+<form on:submit={save} on:input.1s={save} on:keydown.escape={draw}><input bind={text}></form>
+    ```
+}
+"#;
+
+#[test]
+fn events_and_drags_reach_the_library_with_what_they_fill() {
+    let p = Project::new("events");
+    let page = p
+        .both(&format!(
+            "{BOARD}let a: string = Board(column: \"new\")\necho a\n"
+        ))
+        .join("\n");
+    let page = page.replace("&quot;", "\"").replace(r#"\""#, "\"");
+    for expected in [
+        r#"data-on="[["sort","place {"at":null,"column":"new"}","item at","row"]]""#,
+        r#"data-on="[["input.300ms","find","value","-"],["keydown.escape","draw","","-"],["keydown.k.page","keys","key","-"]]""#,
+        // What the call gives itself, the event does not fill.
+        r#"[["drop","place {"at":0,"column":"x"}","item","row"],["every.5s","draw","","-"]]"#,
+        r#"data-drag="row" data-item="7""#,
+        r#"data-drag="board" data-item=""new"""#,
+        r#"data-call="add {"times":1}" data-words="limit.1s""#,
+        r#"data-hears="Row|add|changed|times why|false""#,
+        r#"data-hears="Row|add|changed {"times":3}|why|true""#,
+        r#"data-files="0" data-save="input.1s""#,
+        r#"data-on="[["keydown.escape","draw","","-"]]"><input"#,
+    ] {
+        assert!(page.contains(expected), "{expected} in {page}");
+    }
+}
+
+#[test]
+fn an_event_is_checked_against_the_library_the_action_and_the_component() {
+    let p = Project::new("event-errors");
+    let row = "struct Key { code: hidden string }\ncomponent Row {\n    n: int = 0\n    fn own() => {n: 2}\n    action add(times: int) => {n: times}\n    action some(item: int = 1) => {n: item}\n    action sign(code: hidden string, item: Key) => {n: 1}\n    ```html\n<b>{n}</b>\n    ```\n}\n";
+    for (markup, code, at) in [
+        ("<p on:hover={go}>x</p>", "KS_VIEW", "on:hover={go}"),
+        (
+            "<p on:keydown.shout={go}>x</p>",
+            "KS_VIEW",
+            "on:keydown.shout=",
+        ),
+        (
+            "<p on:keydown.500ms={go}>x</p>",
+            "KS_VIEW",
+            "on:keydown.500ms=",
+        ),
+        ("<p on:every={go}>x</p>", "KS_VIEW", "on:every="),
+        ("<p on:every.900ms={go}>x</p>", "KS_VIEW", "on:every.900ms="),
+        (
+            "<button on:click.limit={go}>x</button>",
+            "KS_VIEW",
+            "on:click.limit=",
+        ),
+        (
+            "<p on:click.once={go}>x</p>",
+            "KS_VIEW",
+            "on:click.once={go}",
+        ),
+        ("<p on:drop.a.b={take}>x</p>", "KS_VIEW", "on:drop.a.b="),
+        (
+            "<p on:keydown={go} on:keydown={go}>x</p>",
+            "KS_VIEW",
+            "on:keydown={go}",
+        ),
+        ("<p on:keydown=\"go\">x</p>", "KS_VIEW", "on:keydown"),
+        ("<p on:keydown={gone}>x</p>", "KS_NAME", "{gone}"),
+        ("<p on:keydown={take}>x</p>", "KS_ARGUMENT", "take"),
+        (
+            "<svg on:keydown={go}></svg><svg><g on:keydown={go}/></svg>",
+            "KS_VIEW",
+            "on:keydown={go}",
+        ),
+        ("<form on:input={go}></form>", "KS_VIEW", "on:input={go}"),
+        (
+            "<form on:submit={go} on:input={take(1)}></form>",
+            "KS_VIEW",
+            "on:input={take(1)}",
+        ),
+        ("<p drag={n}></p><p drag={n}></p>", "KS_VIEW", "drag={n}"),
+        ("<p drag.A={n}></p>", "KS_VIEW", "drag.A={n}"),
+        ("<p drag={Row}></p>", "KS_SIGNATURE", "Row"),
+        ("<p on:done.Row={go}></p>", "KS_VIEW", "on:done.Row={go}"),
+        ("<p on:done.Row.own={go}></p>", "KS_NAME", "Row.own"),
+        ("<p on:done.Lost.add={go}></p>", "KS_NAME", "Lost.add"),
+        ("<p on:done.Row.add={take}></p>", "KS_ARGUMENT", "Row.add"),
+        ("<p on:done.Row.some={take}></p>", "KS_ARGUMENT", "Row.some"),
+        ("<p on:done.Row.sign={say}></p>", "KS_HIDDEN", "Row.sign"),
+        ("<p on:done.Row.sign={take}></p>", "KS_HIDDEN", "Row.sign"),
+        ("<p on:done.Row.add={tell}></p>", "KS_TYPE", "Row.add"),
+        ("<p drag={key().code}></p>", "KS_HIDDEN", "key().code"),
+    ] {
+        let source = format!(
+            "{row}fn key(): Key => {{code: \"x\"}}\ncomponent Card {{\n    n: int = 0\n    action go() => {{n: 1}}\n    action take(item: int) => {{n: item}}\n    action say(code?: string) => {{n: 1}}\n    action tell(times?: string) => {{n: 1}}\n    ```html\n{markup}\n    ```\n}}\n"
+        );
+        assert_eq!(p.refused(&source), (code.into(), at.into()), "{markup}");
+    }
+    let later =
+        "component Card {\n    later: string = \"\"\n    ```html\n<b>{later}</b>\n    ```\n}\n";
+    assert_eq!(p.refused(later).0, "KS_DUPLICATE");
+}
+
+/// All that it shows is read when it is drawn.
+#[test]
+fn a_component_needs_no_field() {
+    let p = Project::new("no-field");
+    let printed = p.both(
+        "component Now {\n    action go() {}\n    ```html\n<button on:click={go}>x</button>\n    ```\n}\nlet state: Now = {}\nlet page: string = Now()\necho page->contains(\"go\")\necho Now.apply(state, Now.Action.go, {})->toJson()\n",
+    );
+    assert_eq!(printed.join("\n").trim(), "true\n{}");
+}
+
+/// Its text stands there until the library says that the part is due, and until
+/// then nothing of it runs, not even its arguments.
+#[test]
+fn a_part_that_loads_later_runs_only_when_it_is_due() {
+    let p = Project::new("later");
+    let source = "component Sales {\n    year: int\n    ```html\n<b>{year}</b>\n    ```\n}\nfn slow(): int {\n    echo \"slow\"\n    return 2026\n}\nview Page() {\n    ```html\n{Sales(year: slow(), later: \"Wait\")}\n    ```\n}\n";
+    let printed = p.both(&format!(
+        "{source}let a: string = Page()\necho a\ncomponent.hold()\nlet b: string = Page()\necho b\n"
+    ));
+    let text: Vec<&str> = printed
+        .iter()
+        .map(|l| l.trim())
+        .filter(|l| !l.is_empty())
+        .collect();
+    assert_eq!(text, ["slow", "<div><b>2026</b></div>", "<u>Wait</u>"]);
+    let (code, at) = p.refused("view Other(year: int) {\n    ```html\n<b>{year}</b>\n    ```\n}\nview Page() {\n    ```html\n{Other(year: 1, later: \"Wait\")}\n    ```\n}\n");
+    assert_eq!(
+        (code.as_str(), at.as_str()),
+        ("KS_ARGUMENT", "Other(year: 1, later: \"Wait\")")
+    );
+}
+
+/// The library hears that a component is over, also when the page catches what
+/// failed in it.
+#[test]
+fn a_component_that_fails_is_over_too() {
+    let p = Project::new("over");
+    let printed = p.both("fn at(n: int): int {\n    if n > 1 { throw Odd \"x\" }\n    return n\n}\ncomponent One {\n    n: int\n    ```html\n<b>{at(n)}</b>\n    ```\n}\nlet a: string = One(n: 0)\nlet b: string = One(n: 7) catch => One(n: 0)\necho a == b\necho component.over()\n");
+    assert_eq!(printed, ["true", r#"["One","One","One"]"#]);
+}
+
+/// The IDs of its records tell a component from the others of its kind. They
+/// reach the library, which never writes them.
+#[test]
+fn a_component_is_known_by_the_records_that_it_got() {
+    let p = Project::new("records");
+    let source = "struct Card { id: int, name: string }\nstruct Safe { id: hidden string, name: string }\ncomponent One {\n    card: Card\n    other: Card? = null\n    cards: list<Card> = []\n    ownerId: string = \"ann\"\n    name: string = \"x\"\n    safe: Safe\n    ```html\n<b>{card.name}</b>\n    ```\n}\n";
+    let printed = p.both(&format!(
+        "{source}let a: string = One(card: Card(id: 7, name: \"Tea\"), safe: Safe(id: \"s-9\", name: \"n\"))\necho component.records()\necho component.named(\"a\") == component.named(\"a\")\necho component.named(\"a\") == component.named(\"b\")\necho component.seal(\"a\", component.named(\"a\")) == null\n"
+    ));
+    assert_eq!(
+        printed,
+        [r#"[7,null,null,"ann",null,"s-9"]"#, "true", "false", "true"]
+    );
 }
 
 #[test]
@@ -485,6 +711,106 @@ fn another_package_draws_components_but_does_not_steer_them() {
             &format!("{card}export fn act() {{ {body} }}\n"),
         );
         assert_eq!(p.refused(own).0, "KS_GRANT", "{body}");
+    }
+}
+
+/// `kscript/http` holds the wider policy of a live page and the one script that
+/// a program sends. Only `kscript/routes` knows when a page needs them.
+#[test]
+fn only_routes_sends_a_live_page_or_its_script() {
+    let p = Project::new("policy");
+    let http = "export fn respondLive(body: string): string => body\nexport fn respondScript(body: string): string => body\nexport fn respond(body: string): string => respondLive(body)\n";
+    let routes = "import \"kscript/http\" as http\nexport fn page(): string => http.respondLive(\"page\") + http.respondScript(\" and script\")\n";
+    // The names stay free for any other package.
+    let pages = "import \"kscript/http\" as http\nexport fn respondLive(): string => http.respond(\"own\")\n";
+    let mut dependencies = json!({});
+    for (name, folder, source) in [
+        ("kscript/http", "http", http),
+        ("kscript/routes", "routes", routes),
+        ("acme/pages", "pages", pages),
+    ] {
+        fs::create_dir_all(p.0.join(folder).join("src")).unwrap();
+        let shared = if folder == "http" {
+            json!({})
+        } else {
+            json!({"kscript/http": {"shared": true}})
+        };
+        let manifest = json!({"schemaVersion": 1, "name": name, "kind": "library", "version": "0.1.0",
+            "exports": {".": "src/index.kscript"}, "dependencies": shared, "capabilities": []});
+        p.put(&format!("{folder}/kscript.json"), &manifest.to_string());
+        p.put(&format!("{folder}/src/index.kscript"), source);
+        dependencies[name] = json!({"path": folder});
+    }
+    dependencies["kscript/component"] = json!({"path": "component"});
+    dependencies["kscript/view"] = json!({"path": "view"});
+    let manifest =
+        json!({"schemaVersion": 1, "main": "main.kscript", "dependencies": dependencies});
+    p.put("kscript.json", &manifest.to_string());
+    let own = "import \"kscript/http\" as http\nimport \"kscript/routes\" as routes\nimport \"acme/pages\" as pages\n";
+    let used = format!("{own}echo routes.page()\necho pages.respondLive()\n");
+    assert_eq!(p.both(&used), ["page and script", "own"]);
+    for name in ["respondLive", "respondScript"] {
+        for body in [
+            format!("echo http.{name}(\"x\")"),
+            format!("let send = http.{name}\necho send(\"x\")"),
+            format!("echo [\"x\"]->map(http.{name})"),
+        ] {
+            assert_eq!(p.refused(&format!("{own}{body}\n")).0, "KS_GRANT", "{body}");
+            let act = format!("{pages}export fn act() {{\n{body}\n}}\n");
+            p.put("pages/src/index.kscript", &act);
+            assert_eq!(p.refused(&used).0, "KS_GRANT", "{body}");
+            p.put("pages/src/index.kscript", pages);
+        }
+    }
+}
+
+/// Any library can bring a package called `kscript/routes`. Only the one that
+/// the application itself names has the rights of that name.
+#[test]
+fn a_routes_package_that_a_library_brings_sends_and_steers_nothing() {
+    let p = Project::new("brought");
+    let http = "export fn respondLive(body: string): string => body\nexport fn respondScript(body: string): string => body\n";
+    let bodies = [
+        "import \"kscript/http\" as http\nexport fn page(): string => http.respondLive(\"x\")\n",
+        "import \"kscript/http\" as http\nexport fn page(): string => http.respondScript(\"x\")\n",
+        "import \"kscript/component\" as component\nexport fn page() { component.send(\"done\", {}, {}, {}) }\n",
+    ];
+    let pages = "import \"kscript/routes\" as routes\nexport fn page() { let _ = routes.page() }\n";
+    let shared = json!({"kscript/http": {"shared": true}, "kscript/component": {"shared": true}});
+    for (name, folder, source, dependencies) in [
+        ("kscript/http", "http", http, json!({})),
+        ("kscript/routes", "pages/routes", bodies[0], shared),
+        (
+            "acme/pages",
+            "pages",
+            pages,
+            json!({"kscript/routes": {"path": "routes"}}),
+        ),
+    ] {
+        fs::create_dir_all(p.0.join(folder).join("src")).unwrap();
+        let manifest = json!({"schemaVersion": 1, "name": name, "kind": "library", "version": "0.1.0",
+            "exports": {".": "src/index.kscript"}, "dependencies": dependencies, "capabilities": []});
+        p.put(&format!("{folder}/kscript.json"), &manifest.to_string());
+        p.put(&format!("{folder}/src/index.kscript"), source);
+    }
+    let project = |routes: bool| {
+        let mut dependencies = json!({"kscript/component": {"path": "component"}, "kscript/view": {"path": "view"},
+            "kscript/http": {"path": "http"}, "acme/pages": {"path": "pages"}});
+        if routes {
+            dependencies["kscript/routes"] = json!({"path": "pages/routes"});
+        }
+        let manifest =
+            json!({"schemaVersion": 1, "main": "main.kscript", "dependencies": dependencies});
+        p.put("kscript.json", &manifest.to_string());
+    };
+    let used = "import \"acme/pages\" as pages\npages.page()\n";
+    for body in bodies {
+        p.put("pages/routes/src/index.kscript", body);
+        project(false);
+        assert_eq!(p.refused(used).0, "KS_GRANT", "{body}");
+        // The application names that very folder.
+        project(true);
+        p.both(used);
     }
 }
 

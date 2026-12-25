@@ -49,7 +49,7 @@ Each repair was broken on purpose, and its test failed.
 
 `component.policy` adds `script-src 'self'` and `connect-src 'self'` to the strict one. So a page may run every script file of the same site and ask every address of it. Inline script, `eval`, other sites, styles, images and frames stay closed.
 
-`kscript/routes` could send it by itself. It already does so only for a page that drew a component, and `/none` in the same site kept the strict policy. `kscript/http` would have to accept exactly this text without an entry in `kscript.json`. ⚠️ On a site that also serves files of its visitors as scripts, it is wider than the strict one. Not built.
+`kscript/routes` could send it by itself. It already does so only for a page that drew a component, and `/none` in the same site kept the strict policy. `kscript/http` would have to accept exactly this text without an entry in `kscript.json`. ⚠️ On a site that also serves files of its visitors as scripts, it is wider than the strict one. Built since, and that way is closed: [the policy of a live page](2026-12-25-live-page-policy.md).
 
 ## Checks
 

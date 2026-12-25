@@ -12,6 +12,13 @@ pub(crate) fn sign(text: &str, now: u64) -> String {
     format!("{now}.{}", mac(key(), &format!("{now}.{text}")))
 }
 
+/// What stands for `text` in a page that may not show it. The same text gives
+/// the same name under one secret.
+pub(crate) fn name(text: &str) -> String {
+    // A signed text starts with a time, so neither can pass for the other.
+    mac(key(), &format!("name.{text}"))
+}
+
 /// Whether `stamp` was made here for this text, at most `seconds` ago.
 pub(crate) fn holds(text: &str, stamp: &str, now: u64, seconds: i64) -> bool {
     let Some((time, sent)) = stamp.split_once('.') else {
@@ -136,6 +143,8 @@ mod tests {
         ] {
             assert!(!holds("a", forged, 1000, 10), "{forged}");
         }
+        assert!(name("a") == name("a") && name("a") != name("b"));
+        assert!(!holds("a", &format!("name.{}", name("a")), 1000, 10));
         assert_ne!(random(), random());
     }
 }

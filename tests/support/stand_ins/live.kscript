@@ -4,6 +4,7 @@ import "./view.kscript" as view
 // and no page, seal or browser. `send` says what a visitor pressed, and `said`
 // tells what the component made of it.
 export const events: string = "live change blur address"
+export const triggers: string = "click():limit,once submit(): input(value):wait,limit keydown(key):page,escape,k every():every1000 sort(item,at):kind drop(item):kind"
 export interface FieldType { name: string, nullable: bool, refinement: string?, default: any }
 export interface Comp { name: string }
 export interface Live { name: string, version: string, kept: map, pressed: bool }
@@ -18,8 +19,9 @@ export fn send(call: string, inputs: map, fields: map, kept: map) { keep("press"
 export fn said(): string { return note("said")->toJson() }
 
 export fn passed(): string { return note("passed")->toJson() }
-export fn begin(name: string, version: string, given: map): Live {
+export fn begin(name: string, version: string, given: map, records: list): Live {
     keep("passed", {version: version, given: given})
+    keep("records", records)
     let press = note("press") ?? false
     return {name: name, version: version, kept: press == false ? {} : press.kept, pressed: press != false}
 }
@@ -41,9 +43,32 @@ export fn done(live: Live, set: map, patch: map) {
 }
 export fn refused(live: Live, err: map) { keep("said", {refused: err.type, paths: err.type == "Validation" ? err.errors->map(fn(e) => "{e.path}:{e.code}") : []}) }
 export fn finish(live: Live, content: view.Html): view.Html => content
+export fn ended(live: Live) { let before: list = note("ended") ?? []; keep("ended", before->push(live.name)) }
+export fn over(): string { return note("ended")->toJson() }
 
-export fn press(live: Live?, call: string, disabled: bool): map => {"data-call": call, "data-off": disabled}
-export fn open(live: Live?, call: string, files: int): map => {method: "post", "data-files": files}
+export fn records(): string { return note("records")->toJson() }
+export fn press(live: Live?, call: string, disabled: bool, words: string): map => {"data-call": call, "data-off": disabled, "data-words": words == "" ? null : words}
+export fn trigger(live: Live?, heard: list): map => {"data-on": heard->toJson()}
+export fn drag(live: Live?, kind: string, item: any): map => {"data-drag": kind, "data-item": item->toJson()}
+export fn listen(live: Live?, event: string, action: string, call: string, takes: string, page: bool): map {
+    return {"data-hears": [event->before(" "), action, call, takes, page->toJson()]->join("|")}
+}
+export fn due(name: string, version: string): bool => (note("due") ?? true) == true
+export fn hold() { keep("due", false) }
+view Later(words: string) {
+    ```html
+<u>{words}</u>
+    ```
+}
+view Part(content: view.Html) {
+    ```html
+<div>{content}</div>
+    ```
+}
+export fn waiting(words: string): view.Html => Later(words)
+export fn arrived(content: view.Html): view.Html => Part(content)
+export fn open(live: Live?, call: string, files: int, saves: string): map => {method: "post", "data-files": files, "data-save": saves == "" ? null : saves}
+export fn close(live: Live?): map => {}
 export fn input(live: Live?, call: string, name: string, kind: string, value: any, choice: any, disabled: bool, words: string): map {
     return {name: call == "" ? "_set." + name : name, "data-kind": kind, "data-value": value->toJson(), "data-choice": choice, "data-off": disabled, "data-words": words == "" ? null : words}
 }
@@ -62,3 +87,5 @@ view Problem(name: string) {
 export fn problem(live: Live?, call: string, name: string): view.Html => Problem(name)
 // What the real library signs a page with.
 export fn seal(text: string, stamp: string?): string? => hostSeal(text, stamp, 60)
+// What stands for a record in a page that may not show it.
+export fn named(text: string): string => hostSeal(text, null, -1) ?? ""

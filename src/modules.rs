@@ -179,6 +179,9 @@ impl Module {
     }
 }
 
+#[cfg(feature = "host")]
+const ROUTES: &str = "kscript/routes";
+
 /// Test status belongs to the defining file, never a directory, import
 /// alias, command-line profile or the caller's suite.
 pub(crate) fn is_test_source(path: &Path) -> bool {
@@ -424,7 +427,14 @@ impl Module {
     /// Neither a file of the application is, whatever it exports, nor a package
     /// of that name which only a library brought.
     pub(crate) fn chosen_routes(&self) -> bool {
-        self.chosen && !self.local && self.package() == Some("kscript/routes")
+        self.chosen && !self.local && self.package() == Some(ROUTES)
+    }
+
+    /// The same, or a file of `kscript/routes` in a test of that library, which
+    /// has no application to name it.
+    fn trusted_routes(&self) -> bool {
+        let tested = !self.package && !self.local && self.package() == Some(ROUTES);
+        self.chosen_routes() || tested
     }
 
     /// Whether the application's functions keep its rights when this package
@@ -487,7 +497,18 @@ impl Module {
     /// state that no visitor reached.
     #[cfg(feature = "host")]
     pub(crate) fn steers(&self) -> bool {
-        self.local || self.draws() || self.package() == Some("kscript/routes")
+        self.local || self.draws() || self.trusted_routes()
+    }
+
+    /// Whether this file may call `name` of this module. The wider policy of a
+    /// live page is for the package that knows whether one was drawn, and only
+    /// that package sends a script which a visitor did not write.
+    #[cfg(feature = "host")]
+    pub(crate) fn opens(&self, name: &str, caller: &Module) -> bool {
+        !matches!(name, "respondLive" | "respondScript")
+            || self.package() != Some("kscript/http")
+            || caller.package() == Some("kscript/http")
+            || caller.trusted_routes()
     }
 
     pub(crate) fn host_adapter(&self) -> bool {
@@ -629,11 +650,13 @@ pub(crate) fn app_name(root: &Module) -> String {
 
 // 0.3.0-rc.10 has headers for every answer, other sites and body limits, and
 // says what an answer got wrong with `hostTell`. 0.3.0-rc.11 does the same for
-// fewer instructions, and passes its request to `hostPeer`.
+// fewer instructions, and passes its request to `hostPeer`. 0.3.0-rc.13 is that
+// one and 0.3.0-rc.12 below, which knows none of these keys, in one.
 #[cfg(feature = "host")]
-const HTTP_ADAPTERS: [&str; 2] = [
+const HTTP_ADAPTERS: [&str; 3] = [
     "13bf3946f5eb7d5ad86dc3e5c0f9b504a9eeab34b1b77f366d9c1a9b5bfe1eee",
     "525f0f4f1e7266052a1aeab3869501419b55fd3810a49e4b8a9a17a8feef99b8",
+    "0b3bab2f7083a35352c605c46a51eb90305135f6b61e5d7c3731474608311978",
 ];
 
 // Only a reviewed adapter is known to apply the policy of an application.
@@ -682,7 +705,7 @@ type Adapter = (
 // change validation just as an implementation can.
 #[cfg(feature = "host")]
 #[rustfmt::skip]
-const REVIEWED: [Adapter; 21] = [
+const REVIEWED: [Adapter; 23] = [
     ("kscript/http", "7466ddc79a76831433660b58df0bc5bd6712b7b98f5b53f03dcfd7b3957fe505", &[
         ("status.kscript", "bbb7c91035bce9f97499f597d43d7f065f2e081ff375121b80e80bdf2112aa50"),
         ("types.kscript", "adad1408254bd6bd9f74cfdb959345c57a262e72c9502fe8845bb8527e9f246d"),
@@ -704,6 +727,15 @@ const REVIEWED: [Adapter; 21] = [
     ("kscript/http", HTTP_ADAPTERS[1], &[
         ("status.kscript", "09e4717632283a2e2f97f2fbc7f0084c3bdb376261d394c4592e02844121a837"),
         ("types.kscript", "2ce598d22a617d3a41592e5ff47e94583409807e112b1454a044ab2bb21d7b1b"),
+    ]),
+    ("kscript/http", HTTP_ADAPTERS[2], &[
+        ("status.kscript", "09e4717632283a2e2f97f2fbc7f0084c3bdb376261d394c4592e02844121a837"),
+        ("types.kscript", "2ce598d22a617d3a41592e5ff47e94583409807e112b1454a044ab2bb21d7b1b"),
+    ]),
+    // 0.3.0-rc.12 sends the page and the client of live components, and no other script.
+    ("kscript/http", "f8fd2824dd6a2a7845e58818281151739a7732718273e8ac7d449b76ed1ca9af", &[
+        ("status.kscript", "bbb7c91035bce9f97499f597d43d7f065f2e081ff375121b80e80bdf2112aa50"),
+        ("types.kscript", "bfc54f9f5c317794e0efaf346bc85d363edf0e7e1e8d0ab94099e606ff1d2ef7"),
     ]),
     ("kscript/service", "5ba1af08e1a66169a7018b85107eb9378baa0c70b73c87b8b699eb402ac54f6e", &[
         ("types.kscript", "c0878b349a0c4025197a0a1344dcdb78ae8fd9d3053328c7890d96190ad6024c"),
@@ -3681,7 +3713,8 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
         })
         .collect();
     let html: Vec<bool> = graph.iter().map(|m| exports_html(&m.stmts)).collect();
-    let events: Vec<Option<String>> = graph.iter().map(|m| live::words(&m.stmts)).collect();
+    let events: Vec<Option<(String, String)>> =
+        graph.iter().map(|m| live::words(&m.stmts)).collect();
     let looks: Vec<Option<LookHook>> = graph.iter().map(|m| look_hook(&m.stmts)).collect();
     for module in graph {
         let imports = &module.imports;
@@ -3877,7 +3910,7 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
                 }
                 let drawn = events[imports[alias]]
                     .as_ref()
-                    .map(|words| (alias.as_str(), words.as_str()));
+                    .map(|(words, on)| (alias.as_str(), words.as_str(), on.as_str()));
                 let mut plan = match view_plan(name, children, imports, &html, drawn, stmt.start) {
                     Ok(plan) => plan,
                     // The markup may only fail because of the name.
@@ -3887,6 +3920,15 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
                         None
                     }
                 };
+                if drawn.is_some()
+                    && let Some(c) = children
+                        .iter()
+                        .find(|c| c.property.is_some() && c.name == "later")
+                {
+                    let message =
+                        "later is the text that stands there while a part loads. Rename the field";
+                    unknown = unknown.or(Some((at, (c.start, c.end), "KS_DUPLICATE", message)));
+                }
                 let acts = methods.iter().any(|m| m.action);
                 if let Some(m) = methods.iter().find(|m| match m.name.as_str() {
                     "apply" => acts,
@@ -4423,7 +4465,7 @@ fn fence_text(fence: &syntax::Child) -> (usize, String) {
 fn view_component<'a>(
     name: &'a str,
     children: &'a [syntax::Child],
-    live: Option<(&'a str, &'a str)>,
+    live: Option<(&'a str, &'a str, &'a str)>,
 ) -> crate::views::Component<'a> {
     let named = |pick: fn(&syntax::Child) -> bool| {
         let picked = children.iter().filter(move |c| pick(c));
@@ -5090,7 +5132,7 @@ fn view_plan(
     children: &[syntax::Child],
     imports: &BTreeMap<String, usize>,
     html: &[bool],
-    drawn: Option<(&str, &str)>,
+    drawn: Option<(&str, &str, &str)>,
     start: usize,
 ) -> std::result::Result<Option<ViewPlan>, crate::views::Rejection> {
     let Some(fence) = children.iter().find(|c| c.name == "#html") else {
@@ -5136,7 +5178,7 @@ fn view_plan(
     body.extend(built.body);
     Ok(Some(ViewPlan {
         result: format!("{alias}.Html"),
-        live: drawn.map(|(library, _)| live::Plan {
+        live: drawn.map(|(library, ..)| live::Plan {
             library: library.to_owned(),
             place: String::new(),
             calls: built.calls,
@@ -5549,7 +5591,9 @@ pub(crate) fn block_type(
             }
         }
     }
-    if record.members.is_empty() && record.with.is_empty() {
+    // A component may show only what it reads when it is drawn.
+    let drawn = children.iter().any(|c| c.name == "#html" || c.look);
+    if record.members.is_empty() && record.with.is_empty() && !drawn {
         return None;
     }
     let rules = children.iter().filter_map(|c| c.rule.as_deref().cloned());
@@ -5590,7 +5634,10 @@ pub(crate) fn block_type(
         .skip(1)
         .filter_map(|arg| header_list(name, export, arg))
         .collect();
-    let mut declared = vec![stmt(S::Type(record)), stmt(S::Type(field))];
+    let mut declared = vec![stmt(S::Type(record))];
+    if !(field.members.is_empty() && field.with.is_empty()) {
+        declared.push(stmt(S::Type(field)));
+    }
     declared.extend(own.map(|own| stmt(S::Type(own))));
     declared.extend(lists.into_iter().map(|list| stmt(S::Type(list))));
     declared.extend(targets.into_iter().map(|target| stmt(S::Type(target))));

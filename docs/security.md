@@ -247,7 +247,7 @@ Bytes that a visitor or another server sends, and files that a program sends bac
 | A file as an answer | Rule |
 | --- | --- |
 | Which | One below `--read` with the size and time it had when it was chosen, else 503. Links are refused as everywhere |
-| Shown in the browser | Only pictures, PDF, sound, video and plain text. Anything else is a download. Every file has `nosniff`, `default-src 'none'` and, as a download, `sandbox` |
+| Shown in the browser | Only pictures, PDF, sound, video and plain text. Anything else is a download. Every file has `nosniff`, `default-src 'none'` and, as a download, `sandbox`. A script is sent as `application/octet-stream`, so no page of the site can run it |
 | Slow | The host sends it, so no worker waits. The client keeps up 128 KiB a second or is cut off. There is no longest time, since a large file takes long |
 
 | A download | Rule |
@@ -699,15 +699,26 @@ A [component](components.md) keeps the values that changed in the page. The page
 | ⚠️ The same page is sent twice in that time | Possible. The press is checked against the data of that moment. Pass a revision for a change that may happen once |
 | An action or a value that the page did not offer | The page function runs for this request, with its guards. The press must equal one that it wrote now, else 403 |
 | A field that nobody offered | Only a field that a control of the drawn page binds is read, and only a choice that it offers. Another one is 403 |
+| An event that no person caused | It runs like a button: only a call that the drawn page writes, and only with the inputs that this event fills. Another input, kind or value is 403 |
+| An item that was never shown | Something dropped or sorted must be an item that the page draws for this visitor now, else 403 |
+| A listener used as a way in | `on:done` runs only after an action that ran, on the server. A press that names it is 403. It runs once and sets off no other |
+| An action removes what its page shows | The page answers 404 or 403 from then on. Only the address or the file that this very action gave is sent instead |
+| Something on a page asks again and again | What comes into view asks again only when more has come above it, and never after a failure. A key that is held down runs as often as it is answered. `every` is at least a second |
+| A file name that hides what it is | `component.download` keeps `a-z`, `0-9`, `.` and `_`, so no letter turns the others around |
+| A hidden input told to another component | A build error (`KS_HIDDEN`), as is a hidden value in `drag=` |
+| An ID that the page may not show | An element is named by a keyed digest of it, never by the ID |
+| An action that sends the visitor away | `component.go` takes an address of this site only. The browser client checks that again |
 | A secret in the page | Signed text can be read. A `hidden` or `private` field and an unexposed model cannot be kept: a build error, at any depth. A password input outside a form is one too. What was typed into a `hidden` input of an action is not written back |
 | A post from another site | `Sec-Fetch-Site` or `Origin` must be this site |
 | A guessed key | `KSCRIPT_SECRET` has at least 32 bytes, else nothing starts (`KS_SECRET`). Only its length is checked, so make it random. Without it, each start draws its own. It is in no log and in no answer, and programs that KScript starts do not get it. ⚠️ Whoever may read the environment of the process can read it |
 | A large post | 16 KiB of state for each component. Files up to the size that the type of that form allows |
-| Script in the page | None inline. One file from the same site, whose address is its hash |
+| Script in the page | None inline. Two files from the same site, whose addresses are their hashes |
+| A wider policy for other pages | A page that holds a live component, known by the seal made for this request, is sent with `script-src 'self'` and `connect-src 'self'` beside the strict policy, with no line in `kscript.json`. Only `kscript/routes` sends it. For the application or another package the call is `KS_GRANT`. Every other answer keeps the strict policy: a page without a component, a server error, a redirect, JSON, a file, and a page that names a policy of its own |
+| A script that a visitor uploaded | Such a page runs any script file of the same site, so no answer of a program is one, whatever the file is called. A download named `x.js` says `application/octet-stream` and `nosniff`, because `<script src>` runs a download too. Two things are scripts: the client of live components, and `.js` and `.mjs` below `--public`. That folder may not overlap `--write` or `--edit`. ⚠️ Another program that copies the files of visitors into `--public` undoes this |
 
-⚠️ The page function runs twice for each press, and three times when files over 1 MiB come with it. The guards run once, before. Keep changes in actions.
+⚠️ The page function runs twice for each press. It runs once more for files over 1 MiB, for a component that hears another, and for an item from a component further down. The guards run once, before. Keep changes in actions.
 
-Tests: `live_components::`, `component_actions::` and `tests/live.py` in kscript-libraries, which also uses three browsers. Reviewed independently on 25 December. The [progress note](../progress/2026-12-25-live-components-review.md) says what was run.
+Tests: `live_components::`, `component_actions::` and `tests/live.py` in kscript-libraries, which also uses three browsers. Both halves were reviewed independently on 25 December: [the first](../progress/2026-12-25-live-components-review.md) and [the second](../progress/2026-12-24-live-state.md#review-of-the-second-half-25-december).
 
 ## Derived fields and nested structs
 

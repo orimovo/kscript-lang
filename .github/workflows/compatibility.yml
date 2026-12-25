@@ -129,18 +129,18 @@ jobs:
       fail-fast: false
       matrix:
         os: ${{ fromJSON((inputs.cli || github.event_name == 'push') && '["ubuntu-24.04"]' || '["ubuntu-24.04","macos-15","windows-2022"]') }}
-        # The tests with a database take too long for one job, so tools/ecosystem.py
-        # has parts of them. Only Linux runs them.
-        part: [rest, queues, deaths]
+        # The tests take too long for one job. `packages` is the packages list.
+        # The others are parts of the list with a database, which only Linux runs.
+        part: [packages, rest, queues, deaths]
         exclude:
+          - {os: macos-15, part: rest}
           - {os: macos-15, part: queues}
           - {os: macos-15, part: deaths}
+          - {os: windows-2022, part: rest}
           - {os: windows-2022, part: queues}
           - {os: windows-2022, part: deaths}
     runs-on: ${{ matrix.os }}
-    # A stopgap: 25 and not 15, so that tests/worker_deaths.py of the libraries,
-    # about 11 minutes, can still run a second time after one failure.
-    timeout-minutes: ${{ inputs.cli && 25 || 60 }}
+    timeout-minutes: ${{ inputs.cli && 15 || 60 }}
     outputs:
       passed: ${{ steps.libraries.outputs.passed }}
     defaults:
@@ -192,17 +192,17 @@ jobs:
       # Two minutes of work, and always the same for the same sources. Only main
       # saves it, so a pull request never chooses what another one runs.
       - name: Name the native service by its sources
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && matrix.part != 'packages'
         id: service
         run: echo "key=library-service-1.95.0-$(git -C target/libraries-main rev-parse HEAD:services)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && matrix.part != 'packages'
         id: built
         with:
           path: target/native/release/kscript-services
           key: ${{ steps.service.outputs.key }}
       - name: Build the native service the libraries test against
-        if: runner.os == 'Linux' && steps.built.outputs.cache-hit != 'true'
+        if: runner.os == 'Linux' && matrix.part != 'packages' && steps.built.outputs.cache-hit != 'true'
         env:
           RUSTUP_TOOLCHAIN: 1.95.0
           CARGO_TARGET_DIR: ${{ github.workspace }}/target/native
@@ -210,7 +210,7 @@ jobs:
           rustup toolchain install 1.95.0 --profile minimal
           cargo build --locked --release --manifest-path target/libraries-main/services/Cargo.toml
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: runner.os == 'Linux' && steps.built.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: runner.os == 'Linux' && matrix.part != 'packages' && steps.built.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
         with:
           path: target/native/release/kscript-services
           key: ${{ steps.service.outputs.key }}
@@ -222,7 +222,7 @@ jobs:
           set -euo pipefail
           py=python3; ext=""; if [[ "$RUNNER_OS" == Windows ]]; then py=python; ext=.exe; fi
           args=(--libraries target/libraries-main --kscript "target/release/kscript$ext" --output target/ecosystem --part "$PART")
-          if [[ "$RUNNER_OS" == Linux ]]; then args+=(--service target/native/release/kscript-services); fi
+          if [[ "$RUNNER_OS" == Linux && "$PART" != packages ]]; then args+=(--service target/native/release/kscript-services); fi
           $py -B tools/ecosystem.py run "${args[@]}"
       # ci.yml has a job of its own for this, without the database.
       - name: Send hostile traffic to a built application with a database and sign-in

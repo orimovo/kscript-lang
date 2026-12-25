@@ -109,6 +109,7 @@ pub(crate) type Range = (usize, usize);
 /// One part of a checked fence. A `code` range holds the source between the
 /// braces (after the keyword), `at` covers the braces.
 #[cfg_attr(test, derive(Debug))]
+#[cfg_attr(not(feature = "host"), allow(dead_code))]
 pub(crate) enum Piece {
     Static(String),
     Slot(Range, Site),
@@ -119,12 +120,16 @@ pub(crate) enum Piece {
     /// `on={close}` in a component whose library draws no live page: the
     /// action's name.
     Control(Range),
-    /// The end of `<button on:click={remove(item.id)}`: the call, and whether
-    /// the button is disabled.
-    Press(Range, Option<Given>),
-    /// `<form on:submit={rename}`, with the inputs that its controls bind and
-    /// whether one of them sends files.
-    Open(Range, Vec<String>, bool),
+    /// The end of `<button on:click={remove(item.id)}`: the call, whether the
+    /// button is disabled, and the words after `on:click.`.
+    Press(Range, Option<Given>, String),
+    /// The end of a tag with other events, such as `on:keydown.escape={close}`.
+    On(Vec<Heard>),
+    /// `drag.card={card.id}`: what is dragged, and its value.
+    Drag(Option<String>, Range),
+    /// `<form on:submit={rename}`, with the inputs that its controls bind,
+    /// whether one of them sends files, and the event that saves by itself.
+    Open(Range, Vec<String>, bool, String),
     /// The hidden fields of that form, after its start tag.
     Hidden,
     /// `</form>` of that form.
@@ -165,6 +170,22 @@ pub(crate) struct Field {
     pub disabled: Option<Given>,
     /// When to send it: the words after `bind.`, each after a space.
     pub words: String,
+}
+
+/// One event of an element, and the action that it runs.
+#[cfg_attr(test, derive(Debug))]
+#[cfg_attr(not(feature = "host"), allow(dead_code))]
+#[derive(Clone)]
+pub(crate) struct Heard {
+    /// The event and its words, such as `keydown.ctrl.k`.
+    pub event: String,
+    pub call: Range,
+    /// The inputs that the event itself fills.
+    pub fills: Vec<String>,
+    /// What `sort` and `drop` take.
+    pub kind: Option<String>,
+    /// `on:done.Row.more`: where the component and its action are named.
+    pub done: Option<(Range, Range)>,
 }
 
 #[cfg_attr(test, derive(Debug))]
@@ -305,8 +326,9 @@ pub(crate) struct Component<'a> {
     pub actions: Vec<(&'a str, Vec<(&'a str, bool)>)>,
     /// Values the markup reads as `{name()}`.
     pub computed: Vec<&'a str>,
-    /// The library that draws live pages, and the words it knows after `bind.`.
-    pub live: Option<(&'a str, &'a str)>,
+    /// The library that draws live pages, the words it knows after `bind.` and
+    /// the events that it knows after `on:`.
+    pub live: Option<(&'a str, &'a str, &'a str)>,
 }
 
 impl Component<'_> {
@@ -350,6 +372,10 @@ enum Sink {
 #[derive(Default)]
 struct Sent {
     press: Option<Range>,
+    /// The words after `on:click.`.
+    presses: String,
+    heard: Vec<Heard>,
+    drag: Option<(Option<String>, Range)>,
     bind: Option<Range>,
     words: String,
     name: Option<Range>,
@@ -396,6 +422,8 @@ struct Scan<'a> {
     /// Of the tag being read, and whether a slot already relied on it.
     sink: Sink,
     relied: bool,
+    /// The one thing that this component drags without a name for it.
+    dragged: bool,
     page: Document,
     /// Only blank text and comments may stand between here and the next
     /// `<head>`, `<body>` or `</k:page>` of the page.
@@ -505,6 +533,20 @@ impl<'a> Scan<'a> {
         Some(live.1)
     }
 
+    /// The events that this library knows.
+    fn triggers(&self) -> &'a str {
+        let live = self.component().and_then(|component| component.live);
+        live.map_or("", |live| live.2)
+    }
+
+    /// Whether this attribute is an event or a drag of a live component.
+    fn acting(&self, attribute: &str) -> bool {
+        self.live().is_some()
+            && (attribute.starts_with("on:") && !listed("on:click on:submit", attribute)
+                || attribute == "drag"
+                || attribute.starts_with("drag."))
+    }
+
     /// An attribute beside `bind`: one text, or one slot.
     fn given(&self, (from, to): Range) -> Result<Given, Bad> {
         let text = &self.source[from..to];
@@ -535,7 +577,15 @@ impl<'a> Scan<'a> {
         let disabled = self.flagged(sent.disabled)?;
         if let Some(call) = sent.press {
             self.flush(at);
-            self.push(Piece::Press(call, disabled.clone()), at, at)?;
+            self.push(Piece::Press(call, disabled.clone(), sent.presses), at, at)?;
+        }
+        if let Some((kind, code)) = sent.drag {
+            self.flush(at);
+            self.push(Piece::Drag(kind, code), at, at)?;
+        }
+        if !sent.heard.is_empty() {
+            self.flush(at);
+            self.push(Piece::On(sent.heard), at, at)?;
         }
         if tag == "option"
             && let Some(input) = self.chosen
@@ -646,7 +696,7 @@ impl<'a> Scan<'a> {
         }
         self.bound.push(Bound(bind, choice, always));
         if (kind == "file" || kind == "files")
-            && let Some(Piece::Open(_, _, files)) = self.pieces.get_mut(self.open.piece)
+            && let Some(Piece::Open(_, _, files, _)) = self.pieces.get_mut(self.open.piece)
         {
             *files = true;
         }
@@ -728,6 +778,200 @@ impl<'a> Scan<'a> {
         Ok(())
     }
 
+    /// `on:keydown.escape={close}` or `drag.card={card.id}`, whose brace is at
+    /// `at`. The library names the events and says what may follow each.
+    fn heard(&mut self, tag: &str, name: usize, at: usize, close: usize) -> Result<usize, Bad> {
+        let source = self.source;
+        let end = close + 1;
+        let written = source[name..at].trim_end_matches(|c: char| c == '=' || c.is_whitespace());
+        if self.select || !self.foreign.is_empty() {
+            return Err(self.reject("An event cannot be inside a select, svg or math", name, end));
+        }
+        let code = (at + 1, close);
+        let plain = |word: &str| {
+            word.starts_with(|c: char| c.is_ascii_lowercase())
+                && word.len() <= 32
+                && word.bytes().all(|b| b.is_ascii_alphanumeric())
+        };
+        let mut words = written.split('.');
+        let first = words.next().unwrap_or_default();
+        if first.eq_ignore_ascii_case("drag") {
+            let kind = words.next().map(str::to_owned);
+            if words.next().is_some() || kind.as_deref().is_some_and(|kind| !plain(kind)) {
+                return Err(self.reject("Write drag.card={card.id}", name, end));
+            }
+            if self.sent.drag.is_some() {
+                return Err(self.reject("This element is dragged already", name, end));
+            }
+            if kind.is_none() && std::mem::replace(&mut self.dragged, true) {
+                return Err(self.reject(
+                    "This component drags two things. Name each, as in drag.card={card.id}",
+                    name,
+                    end,
+                ));
+            }
+            self.flush(name);
+            self.from = end;
+            self.sent.drag = Some((kind, code));
+            return Ok(end);
+        }
+        self.call(at, close)?;
+        let event = first.get(3..).unwrap_or_default().to_ascii_lowercase();
+        let mut heard = Heard {
+            event: event.clone(),
+            call: code,
+            fills: vec![],
+            kind: None,
+            done: None,
+        };
+        if event == "done" {
+            // `on:done.Row.more` or `on:done.parts.Row.more`, and `.page`.
+            let from = name + first.len() + 1;
+            let named = written.get(first.len() + 1..).unwrap_or_default();
+            let (named, page) = match named.strip_suffix(".page") {
+                Some(named) => (named, true),
+                None => (named, false),
+            };
+            let Some((component, action)) = named.rsplit_once('.').filter(|(component, action)| {
+                let last = component.rsplit('.').next().unwrap_or_default();
+                last.starts_with(|c: char| c.is_ascii_uppercase()) && plain(action)
+            }) else {
+                return Err(self.reject(
+                    "Name the component and its action, as in on:done.Row.remove={changed}",
+                    name,
+                    end,
+                ));
+            };
+            let to = from + component.len();
+            heard.done = Some(((from, to), (to + 1, to + 1 + action.len())));
+            if page {
+                heard.event = "done.page".into();
+            }
+        } else {
+            let known = self.triggers();
+            let of = |entry: &str| entry.split('(').next() == Some(event.as_str());
+            let Some(entry) = known.split(' ').find(|entry| of(entry)) else {
+                let names = known.split(' ').filter_map(|entry| entry.split('(').next());
+                let names: Vec<&str> = names.filter(|name| !name.is_empty()).collect();
+                let mut rejection = self.reject("", name, end);
+                rejection.message = format!(
+                    "Unknown event. Use {} or done.Component.action",
+                    names.join(", ")
+                )
+                .into();
+                return Err(rejection);
+            };
+            let (fills, takes) = entry[event.len() + 1..]
+                .split_once("):")
+                .unwrap_or_default();
+            let takes: Vec<&str> = takes.split(',').filter(|word| !word.is_empty()).collect();
+            let fills = fills.split(',').filter(|name| !name.is_empty());
+            heard.fills = fills.map(str::to_owned).collect();
+            let mut limited = false;
+            let mut every = false;
+            for word in words {
+                let digits = word.bytes().take_while(u8::is_ascii_digit).count();
+                let time = match &word[digits..] {
+                    "ms" => word[..digits].parse::<u32>().ok(),
+                    "s" => word[..digits]
+                        .parse::<u32>()
+                        .ok()
+                        .map(|n| n.saturating_mul(1000)),
+                    _ => None,
+                };
+                let time = time.filter(|_| (1..=5).contains(&digits));
+                let allowed = match time {
+                    Some(time) if takes.contains(&"every1000") => {
+                        every = true;
+                        time >= 1000
+                    }
+                    Some(_) => std::mem::take(&mut limited) || takes.contains(&"wait"),
+                    None if limited => false,
+                    None if takes.contains(&"kind") => {
+                        plain(word) && heard.kind.replace(word.to_owned()).is_none()
+                    }
+                    None => {
+                        limited = word == "limit";
+                        takes.contains(&word) && word != "wait" && word != "every1000"
+                    }
+                };
+                if !allowed {
+                    return Err(self.word(&event, &takes, name, at));
+                }
+                if heard.kind.is_none() {
+                    heard.event.push('.');
+                    heard.event.push_str(word);
+                }
+            }
+            if limited || takes.contains(&"every1000") && !every {
+                return Err(self.word(&event, &takes, name, at));
+            }
+        }
+        if event == "click" {
+            if tag != "button" {
+                return Err(self.reject("Only a button takes on:click", name, end));
+            }
+            if self.sent.press.is_some() {
+                return Err(self.reject("A button has one action", name, end));
+            }
+            self.sent.press = Some(code);
+            self.sent.presses = heard.event.split_once('.').map_or("", |e| e.1).to_owned();
+        } else if tag == "form" && matches!(event.as_str(), "input" | "change") {
+            // A form saves itself with the action that it submits.
+            let same = self
+                .submit
+                .is_some_and(|(from, to)| source[from..to] == source[code.0..code.1]);
+            if !same {
+                return Err(self.reject(
+                    "On a form, on:input and on:change run the action of its on:submit, so that it saves by itself. Put another action on an element around the form",
+                    name,
+                    end,
+                ));
+            }
+            if let Some(Piece::Open(.., saves)) = self.pieces.get_mut(self.open.piece) {
+                *saves = heard.event;
+            }
+        } else {
+            if self
+                .sent
+                .heard
+                .iter()
+                .any(|h| h.event == heard.event && h.done.is_none() && h.kind == heard.kind)
+            {
+                return Err(self.reject("This element has that event already", name, end));
+            }
+            self.sent.heard.push(heard);
+        }
+        self.flush(name);
+        self.from = end;
+        Ok(end)
+    }
+
+    /// What may follow `on:keydown.`.
+    fn word(&self, event: &str, takes: &[&str], from: usize, to: usize) -> Bad {
+        let mut words: Vec<&str> = takes
+            .iter()
+            .map(|word| match *word {
+                "wait" => "a wait such as 300ms",
+                "limit" => "limit.1s",
+                "every1000" => "a time of at least 1s, as in on:every.5s",
+                "kind" => "one name for what is dragged",
+                word => word,
+            })
+            .filter(|word| word.len() > 1)
+            .collect();
+        if takes.contains(&"k") {
+            words.push("a letter or digit");
+        }
+        let mut rejection = self.reject("", from, to);
+        rejection.message = match words.is_empty() {
+            true => format!("Nothing follows on:{event}"),
+            false => format!("After on:{event} write {}", words.join(", ")),
+        }
+        .into();
+        rejection
+    }
+
     /// `bind={title}`, whose brace is at `at`. The library writes what it needs
     /// at the end of the tag.
     fn bind(
@@ -768,7 +1012,7 @@ impl<'a> Scan<'a> {
         let source = self.source;
         let inputs = self.bound.drain(self.open.bound..);
         let names = inputs.map(|b| source[b.0.0..b.0.1].to_owned()).collect();
-        if let Some(Piece::Open(_, bound, _)) = self.pieces.get_mut(self.open.piece) {
+        if let Some(Piece::Open(_, bound, ..)) = self.pieces.get_mut(self.open.piece) {
             *bound = names;
         }
     }
@@ -1131,6 +1375,7 @@ impl<'a> Scan<'a> {
             data: None,
             sink: Sink::Unknown,
             relied: false,
+            dragged: false,
             page: self.page,
             page_from: 0,
             blocks: vec![],
@@ -1650,7 +1895,9 @@ impl<'a> Scan<'a> {
             // As text these would leave a control that does nothing.
             let named = !self.raw
                 && self.component().is_some()
-                && (listed("on:click bind", &attribute) || attribute.starts_with("bind."));
+                && (listed("on:click bind", &attribute)
+                    || attribute.starts_with("bind.")
+                    || self.acting(&attribute));
             if bytes.get(at) != Some(&b'=') {
                 last = value.1;
                 match attribute.as_str() {
@@ -1817,6 +2064,9 @@ impl<'a> Scan<'a> {
         if self.component().is_some() && (attribute == "bind" || attribute.starts_with("bind.")) {
             return self.bind(tag, attribute, name, at, close);
         }
+        if ends && self.acting(attribute) {
+            return self.heard(tag, name, at, close);
+        }
         let submit = attribute == "on:submit";
         // `on:click` names the event of the only control a page has: a button.
         let control = (submit || listed("on on:click", attribute))
@@ -1864,7 +2114,7 @@ impl<'a> Scan<'a> {
                 }
                 self.flush(start.len());
                 let call = (at + 1, close);
-                self.push(Piece::Open(call, vec![], false), at, end)?;
+                self.push(Piece::Open(call, vec![], false, String::new()), at, end)?;
                 self.submit = Some(call);
                 self.open = Form {
                     depth: self.blocks.len(),
@@ -2184,6 +2434,7 @@ pub(crate) fn check(
         data: None,
         sink: Sink::Unknown,
         relied: false,
+        dragged: false,
         page: Document::Absent,
         page_from: 0,
         blocks: vec![],

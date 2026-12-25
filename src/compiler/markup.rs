@@ -21,13 +21,40 @@ impl Compiler<'_, '_> {
             return Ok(self.passed(property, value));
         }
         #[cfg(feature = "host")]
+        if let Markup::Names(field) = kind {
+            return Ok(self.names(field, value));
+        }
+        #[cfg(feature = "host")]
+        if let Markup::Part(part) = kind {
+            let E::List(items) = &value.kind else {
+                return Err(sealed_error(span(value)));
+            };
+            let args: Vec<Arg> = items[1..]
+                .iter()
+                .map(|item| crate::view_html::argument(item.clone()))
+                .collect();
+            let (owner, name) = self.component_named(&items[0])?;
+            let id = self.cx.names[owner].get(format!("{name}.{part}").as_str());
+            let id = *id.ok_or_else(|| {
+                let message = "later is for a component that keeps its own values in the page";
+                err("KS_ARGUMENT", span(value), message)
+            })?;
+            return self.bind_call(owner, id, &args, None);
+        }
+        #[cfg(feature = "host")]
+        if let Markup::Told(heard) = kind {
+            let (action, open, listener) = &**heard;
+            return self.told(action, open, listener, value);
+        }
+        #[cfg(feature = "host")]
         if let Markup::Files(record) = kind {
             let ty = self.cx.checked_type(self.module, record, self.at)?;
             self.emit(Op::Int(self.files_of(&ty).unwrap_or(0)));
             return Ok("int".into());
         }
         #[cfg(feature = "host")]
-        if let Markup::Fits(record, input) = kind {
+        if let Markup::Fits(control) = kind {
+            let (record, input) = &**control;
             let hidden = self.fitting(record, input, value)?;
             // What was typed into it is not written back, as for a password.
             if hidden
@@ -206,6 +233,131 @@ impl Compiler<'_, '_> {
         let layout = self.layout((0..=literals.len()).collect());
         self.emit(Op::Call(id, layout));
         Ok("string".into())
+    }
+
+    /// The component that `Row` or `parts.Row` names in the markup.
+    #[cfg(feature = "host")]
+    fn component_named<'a>(&self, callee: &'a Expr) -> Result<(usize, &'a str)> {
+        Ok(match &callee.kind {
+            E::Name(name) => (self.module, name),
+            E::Property(base, name, false, _) => {
+                let alias = match &base.kind {
+                    E::Name(alias) => self.cx.modules[self.module].imports.get(alias.as_str()),
+                    _ => None,
+                };
+                let unknown = || err("KS_IMPORT", span(callee), "Unknown import alias");
+                (*alias.ok_or_else(unknown)?, name)
+            }
+            _ => return Err(err("KS_VIEW", span(callee), "Name a component")),
+        })
+    }
+
+    /// `on:done.Row.more={changed}`: that `Row` has the action `more`, and that
+    /// it has each input that `changed` still needs.
+    #[cfg(feature = "host")]
+    fn told(
+        &mut self,
+        action: &str,
+        open: &[(String, bool)],
+        listener: &str,
+        value: &Expr,
+    ) -> Result<String> {
+        let (owner, name) = self.component_named(value)?;
+        let names = &self.cx.names[owner];
+        let find = |part: &str| names.get(format!("{name}.{part}").as_str()).copied();
+        let Some(heard) = find("@heard") else {
+            let message = format!("{name} is not a component that draws live pages");
+            return Err(err("KS_NAME", self.at, &message));
+        };
+        self.reachable(owner, *names.get(name).unwrap_or(&heard), self.at)?;
+        let Some(id) = find(&format!("@patch:{action}")) else {
+            let start = format!("{name}.@patch:");
+            let mut known: Vec<&str> = names
+                .keys()
+                .filter_map(|k| k.strip_prefix(&*start))
+                .collect();
+            known.sort_unstable();
+            let message = format!("{name} has no action {action}. It has {}", known.join(", "));
+            return Err(err("KS_NAME", self.at, &message));
+        };
+        let params = &self.cx.functions[id - 1].1.params;
+        for (input, needed) in open {
+            let message = match params.iter().find(|p| p.name == *input) {
+                // A listener could keep it in a field that travels.
+                Some(p) if self.concealed(owner, &p.ty)? => {
+                    let message = format!(
+                        "{name}.{action} takes {input} as a hidden value, which no other component hears. Give {input} another value in the call"
+                    );
+                    return Err(err("KS_HIDDEN", self.at, &message));
+                }
+                // Nobody would see that the listener refused it.
+                Some(p) if self.unlike(owner, &p.ty, listener, input)? => {
+                    let message = format!(
+                        "{name}.{action} takes {input} as another type. Give both the same one, or write it in the call"
+                    );
+                    return Err(err("KS_TYPE", self.at, &message));
+                }
+                _ if !needed => continue,
+                Some(p) if !p.optional && p.default.is_none() => continue,
+                // What was left out there would be missing here.
+                Some(_) => format!(
+                    "{name}.{action} can leave {input} out. Give {input} a default in your action too"
+                ),
+                None => format!(
+                    "{name}.{action} has no input {input}. Give it in the call, as in ({input}: value)"
+                ),
+            };
+            return Err(err("KS_ARGUMENT", self.at, &message));
+        }
+        let layout = self.layout(vec![]);
+        self.emit(Op::Call(heard, layout));
+        Ok("string".into())
+    }
+
+    /// Whether that type and the one of this input of `listener` have nothing in
+    /// common.
+    #[cfg(feature = "host")]
+    fn unlike(&self, owner: usize, told: &str, listener: &str, input: &str) -> Result<bool> {
+        let Some(id) = self.cx.names[self.module].get(listener) else {
+            return Ok(false);
+        };
+        let params = &self.cx.functions[id - 1].1.params;
+        let Some(taken) = params.iter().find(|p| p.name == input) else {
+            return Ok(false);
+        };
+        let base = |module, ty: &str| -> Result<String> {
+            let ty = self.cx.checked_type(module, ty, self.at)?;
+            let base = self.cx.underlying(ty.trim_end_matches('?'));
+            Ok(base.trim_end_matches('?').to_owned())
+        };
+        let (told, taken) = (base(owner, told)?, base(self.module, &taken.ty)?);
+        Ok(told != taken && taken != "any" && (told.as_str(), taken.as_str()) != ("int", "float"))
+    }
+
+    /// Whether a type is hidden, or holds something hidden.
+    #[cfg(feature = "host")]
+    fn concealed(&self, module: usize, ty: &str) -> Result<bool> {
+        let ty = self.cx.checked_type(module, ty, self.at)?;
+        let stays = self.stays(&ty, &mut HashSet::default());
+        Ok(stays.is_some_and(|(code, _)| code == "KS_HIDDEN"))
+    }
+
+    /// The ID that this field of a component holds or leads to.
+    #[cfg(feature = "host")]
+    fn names(&mut self, field: &str, value: &Expr) -> String {
+        if field == "id" || field.ends_with("Id") {
+            return self.passed("", value);
+        }
+        let start = self.body.ops.len();
+        let ty = self.expr(value).unwrap_or_default();
+        self.body.ops.truncate(start);
+        let plain = ty.trim_end_matches('?');
+        let named =
+            rule_id(plain).is_some_and(|id| self.cx.program.rules[id].fields.contains_key("id"));
+        match named {
+            true => self.passed("id", value),
+            false => self.none(),
+        }
     }
 
     /// Refuses a control that cannot send what its input takes, and names one

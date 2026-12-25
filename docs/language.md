@@ -2382,7 +2382,7 @@ An action has the same body as a component `fn`: it sees each field as a local a
 | `Cart(owner: "ann")` | The live component as `view.Html`. It takes each field by name, and a default may be left out. Only this one keeps its values and can be pressed |
 | `Cart.Action` | A closed enum of the declared actions. A `fn` is never in it. Not generated without an action |
 | `Cart.apply(this, action, input: map): Cart` | Runs the named action and returns the next state. It stores nothing |
-| `Cart.view(this)` | The markup of one state, for a test or a mail. With a sealed `Html` it is a [typed view](#typed-views), with no `<k:layout>`. With only `declare` it is that library's result, holding just the fields the markup names |
+| `Cart.view(this)` | The markup of one state, for a test or a mail. It is a [typed view](#typed-views), with no `<k:layout>` |
 | `Cart.dispatch(this, action, input)` | `view` of what `apply` returns |
 
 A state value is a literal with its type: `let now: Cart = {owner: "ann"}`.
@@ -2394,6 +2394,11 @@ A state value is a literal with its type: `let now: Cart = {owner: "ann"}`.
 | `on:click={remove(item.id)}`, `on={remove(item.id)}` | A button that runs the action with these values. They are checked like any call (`KS_TYPE`, `KS_ARGUMENT`). Without parameters, leave the brackets out |
 | `<form on:submit={save}>` | A real POST form. Each parameter needs one `bind={parameter}` or an `<input name="parameter">` in it (`KS_ARGUMENT`), and `on:submit={move(item.id)}` gives the first ones itself |
 | `on:click={draw}` | Draws again. An action that you name `draw` runs instead |
+| `on:EVENT.word={action}` | Any element. The library names its events, their words and the inputs that each fills. An unknown event or word is `KS_VIEW` with those that exist. `click` is for a `<button>` only |
+| `on:input.1s={save}`, `on:change={save}` on a form | Only with the action of its `on:submit`, which it sends by itself |
+| `on:done.NAME.ACTION={call}`, with `.page` | After that action of a component. What the call leaves open must be an input of it that is always there (`KS_ARGUMENT`), of the same type (`KS_TYPE`) and not hidden (`KS_HIDDEN`) |
+| `drag.kind={value}`, `on:sort.kind`, `on:drop.kind` | Without a kind, it is the name of the component in lower case |
+| `{Part(args, later: "text")}` | Draws the text, and the part once it is due. A field cannot be named `later` (`KS_DUPLICATE`) |
 | `disabled={expression}` | The press is not offered while it is true, and the server refuses it |
 | Where a form posts | ⚠️ No component's `html` fence can hold `formaction`, `formmethod` or `<base>` (`KS_VIEW`). Markup inserted from another view is not checked for them |
 | The library | `on:` and `bind` need a component library that draws live pages, `KS_VIEW` otherwise |

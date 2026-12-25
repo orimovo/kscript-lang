@@ -617,6 +617,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         } else {
             r#"pub fn check()->Result<(),&'static str>{Ok(())}
             pub fn sign(_:&str,_:u64)->String{String::new()}
+            pub fn name(_:&str)->String{String::new()}
             pub fn holds(_:&str,_:&str,_:u64,_:i64)->bool{false}"#
         };
         writeln!(source, "mod seal {{\n{seal}\n}}").unwrap();
