@@ -30,9 +30,9 @@ mod domain;
 mod email;
 #[cfg(feature = "host")]
 mod entropy;
-mod faults;
 #[cfg(feature = "host")]
 mod failures;
+mod faults;
 #[cfg(feature = "host")]
 mod files;
 mod form;
