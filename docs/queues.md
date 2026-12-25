@@ -77,7 +77,7 @@ The compiler checks each dispatch. A wrong type is `KS_TYPE`, an unknown field i
 
 ## Run the jobs
 
-`kscript worker` runs every job of a file that the main program imports. It never runs the main program itself.
+`kscript worker` runs every job of a file that the main program imports. It never runs the main program itself, and no job that a package declares.
 
 | Command | What it does |
 | --- | --- |
@@ -86,7 +86,7 @@ The compiler checks each dispatch. A wrong type is `KS_TYPE`, an unknown field i
 | `kscript worker list` | Shows the jobs and their queues. Asks no service |
 | `--queue Mail,Reading` | Only these queues. The first one goes first |
 | `--workers 4` | Up to 16 jobs at once, each worker in a process of its own |
-| `--json` | One JSON line for each job on standard output. Everything else goes to standard error |
+| `--json` | One JSON line for each job on standard output. Everything else goes to standard error. With `list`, one document |
 
 | About | Rule |
 | --- | --- |
@@ -100,23 +100,32 @@ The compiler checks each dispatch. A wrong type is `KS_TYPE`, an unknown field i
 
 ### On a server
 
-Build the worker. It then needs no `kscript` command and takes the same words and options.
+Build the worker. It then needs no `kscript` command.
 
 ```sh
 kscript build worker --out bin/worker
-./bin/worker --service /srv/app/bin/kscript-services --workers 4
+./bin/worker --service /srv/app/bin/kscript-services
 ```
+
+| A built worker | Rule |
+| --- | --- |
+| Words | `once`, `list` and `--queue` as above, and `--log json` for `--json` |
+| Jobs at once | One. It has no `--workers`: start several, such as `systemctl enable --now worker@1 worker@2` with the file below |
+| Stopped by a signal | Ends at once with its job. The job comes back when its `lease` is over, which uses one attempt. Give its queue two `retries` or more |
+
+As `/etc/systemd/system/worker@.service`:
 
 ```
 [Service]
 ExecStart=/srv/app/bin/worker --service /srv/app/bin/kscript-services
 Restart=always
 RestartSec=10
-KillMode=mixed
-SuccessExitStatus=130
+
+[Install]
+WantedBy=multi-user.target
 ```
 
-A built worker ends with code 3 when a job runs out of steps or its service is away, and systemd starts it again. `KillMode=mixed` sends the stop to the worker alone, so the running job can still finish and report to its service. systemd waits 90 seconds for it, or `TimeoutStopSec`.
+It ends with code 3 when a job runs out of steps or its service is away, and systemd starts it again.
 
 On a server the queue has a place that you choose. Put `kscript-services` in a private folder, check it against the release checksum, and create `kscript-services.json` beside it (mode 0600 on macOS and Linux).
 
@@ -236,7 +245,7 @@ queue Dead {}
 queue Reading(retries: 3, backoff: 30s, lease: 60s, deadLetter: Dead, labels: {team: "books"}) {}
 ```
 
-`outcome.code` says why: `rejected`, `failed`, `threw` or `unclaimed`. The dead-letter record holds the payload, the attempt count and the error type, never the error message. Without `deadLetter`, the queue keeps the job as failed.
+`outcome.code` says why: `rejected`, `failed`, `threw` or `unclaimed`. The dead-letter record holds the payload, the attempt count, and the type and message of the error, so keep that queue as private as the first. Use it for nothing else: `kscript queue failed` uses up an attempt of any other job there. Without `deadLetter`, the queue keeps the job as failed.
 
 | Queue option | Default | Meaning |
 | --- | --- | --- |

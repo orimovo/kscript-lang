@@ -78,7 +78,7 @@ fn processes(options: &mut Vec<String>) -> Result<usize> {
 struct Helpers(Vec<Child>);
 
 impl Helpers {
-    fn start(count: usize, args: &[String], json: bool) -> Result<Self> {
+    fn start(count: usize, args: &[String], environment: &str, json: bool) -> Result<Self> {
         let mut args = args.to_vec();
         if let Some(at) = args.iter().position(|arg| arg == "--workers") {
             args.drain(at..at + 2);
@@ -90,7 +90,13 @@ impl Helpers {
             command
                 .arg("worker")
                 .args(&args)
-                .args(json.then_some("--json"));
+                .args(json.then_some("--json"))
+                .args(
+                    (environment != "prod")
+                        .then_some(["--env", environment])
+                        .into_iter()
+                        .flatten(),
+                );
             command.env(HELPER, "1").stdin(Stdio::piped());
             helpers.0.push(command.spawn().map_err(failed)?);
         }
@@ -190,8 +196,18 @@ fn say(error: Value, human: bool) {
 }
 
 pub(crate) fn run(args: &[String], json: bool, human: bool) -> Result<ExitCode> {
-    let environment = crate::environment(&mut vec![])?;
-    if env::var_os("KSCRIPT_ENV").is_some() && environment == "prod" {
+    let mut args = [&["worker".to_owned()], args].concat();
+    let mut chosen = env::var_os("KSCRIPT_ENV").is_some();
+    if let Some(at) = args.iter().position(|arg| arg == "--env") {
+        chosen = true;
+        // Wherever it stands among the rights.
+        if at + 2 < args.len() {
+            args[at..].rotate_left(2);
+        }
+    }
+    let environment = crate::environment(&mut args)?;
+    args.remove(0);
+    if chosen && environment == "prod" {
         let mut error = diagnostic(
             "KS_TOOL_ENVIRONMENT",
             "Developer commands are disabled in production",
@@ -205,8 +221,7 @@ pub(crate) fn run(args: &[String], json: bool, human: bool) -> Result<ExitCode> 
     words::repeat(&mut compiled.program.rules);
     compiled.program.arm_reads();
     compiled.program.lend();
-    let all = args.to_vec();
-    let (mut options, mut given) = words::split(all).map_err(misfit)?;
+    let (mut options, mut given) = words::split(args.clone()).map_err(misfit)?;
     // Wherever it stands, unlike in a command that ends with one document.
     let json = json || options.iter().any(|flag| flag == "--json");
     options.retain(|flag| flag != "--json");
@@ -228,7 +243,7 @@ pub(crate) fn run(args: &[String], json: bool, human: bool) -> Result<ExitCode> 
     });
     let mut helpers = Helpers(vec![]);
     if !listing && !helper {
-        helpers = Helpers::start(count, args, json)?;
+        helpers = Helpers::start(count, &args, environment, json)?;
         if human {
             println!("Working on {}. Stop with Ctrl-C.", jobs.join(", "));
         }
@@ -245,7 +260,10 @@ pub(crate) fn run(args: &[String], json: bool, human: bool) -> Result<ExitCode> 
         );
         match turn {
             Ok((text, _)) => {
-                if json {
+                // A list is one document, as in the other commands.
+                if json && listing && runtime::exit_code() == 0 {
+                    println!("{}", text.trim_end_matches('\n'));
+                } else if json {
                     lines(&text);
                 }
                 match runtime::exit_code() {
