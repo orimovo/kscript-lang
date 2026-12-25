@@ -528,6 +528,9 @@ impl Compiler<'_, '_> {
             };
             // Another struct's value may be data, which never sets a private
             // field, not even in the file that declares it.
+            if given != record && self.holds_sql() && self.cx.written_field(record, name) {
+                return Err(err(super::written::CODE, at, super::written::DATA));
+            }
             let private = self.cx.private_field(given, name);
             if private.is_some_and(|(module, set)| !set && module != self.module)
                 || given != record && self.cx.private_field(record, name).is_some()

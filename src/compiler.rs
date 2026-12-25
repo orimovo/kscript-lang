@@ -512,6 +512,8 @@ struct Context<'a> {
     held: std::cell::RefCell<HashMap<(usize, bool, bool), Option<usize>>>,
     /// Whether each type asked about holds a sealed one.
     sealed_in: std::cell::RefCell<HashMap<usize, bool>>,
+    /// Whether no struct of the program has a `written` field.
+    no_written: std::cell::OnceCell<bool>,
     constructing: bool,
     /// Warnings found while compiling, such as a skipped model field.
     notes: Vec<Value>,
@@ -637,6 +639,7 @@ static SIGNATURE: Refinement = Refinement {
     error: false,
     hidden: false,
     private: Vec::new(),
+    written: vec![],
     mapping: None,
     rules: vec![],
     asked: None,
@@ -901,6 +904,7 @@ impl<'a> Context<'a> {
             unions: false,
             held: Default::default(),
             sealed_in: Default::default(),
+            no_written: Default::default(),
             constructing: true,
             notes: vec![],
             links: Default::default(),
@@ -3014,6 +3018,7 @@ impl Compiler<'_, '_> {
             self.strict_literal(value, expected)?;
             self.one_or_list(value, actual, expected)?;
         }
+        self.written_cast(actual, expected, value)?;
         if let Some(inner) = expected.strip_prefix("hidden ") {
             if actual == expected || Some(actual) == expected.strip_suffix('?') {
                 return Ok(());
@@ -3818,6 +3823,20 @@ impl Compiler<'_, '_> {
         }
         if let Some(kind) = self.union_items(e, expected)? {
             return Ok(kind);
+        }
+        // Each item of a list of structs with SQL is checked as it is put in.
+        if let E::List(items) = &e.kind
+            && self.holds_sql()
+            && let Some(item) = item_rule(expected)
+            && self.cx.holds_written(&format!("#{item}"))
+        {
+            let wanted = format!("#{item}");
+            for value in items {
+                let kind = self.expr_for(value, &wanted)?;
+                self.cast(&kind, &wanted, Some(value))?;
+            }
+            self.emit(Op::List(items.len()));
+            return Ok(format!("{wanted}[]"));
         }
         // Once in a list, an ID no longer says which model it is of.
         if let E::List(items) = &e.kind
@@ -4730,8 +4749,12 @@ impl Compiler<'_, '_> {
                 }
                 // A nonempty list of money is money[], so ->total() applies.
                 let mut money = !items.is_empty();
+                // Structs with SQL keep their type, so the list can be given.
+                let mut one: Option<String> = None;
+                let mut same = true;
                 for item in items {
                     let t = self.expr(item)?;
+                    same &= *one.get_or_insert_with(|| t.clone()) == t;
                     if matches!(e.kind, E::Interpolate(_)) && is_hidden(&t) {
                         return Err(hidden_error(span(item)));
                     }
@@ -4742,6 +4765,12 @@ impl Compiler<'_, '_> {
                 }
                 if matches!(e.kind, E::List(_)) {
                     self.emit(Op::List(items.len()));
+                    if let Some(item) = one.filter(|t| same && rule_id(t).is_some())
+                        && self.cx.holds_written(&item)
+                        && !item.ends_with(['?', ']'])
+                    {
+                        return Ok(format!("{item}[]"));
+                    }
                     if money { "money[]" } else { "list" }
                 } else {
                     self.emit(Op::Join(items.len()));

@@ -9,6 +9,8 @@ use crate::syntax::Param;
 /// The rule refuses with one code, while compiling and while running.
 pub(super) const CODE: &str = "KS_SQL";
 const ARGUMENT: &str = "SQL must be written in the program. Pass what changes as params";
+pub(super) const DATA: &str =
+    "Data cannot become a value that holds SQL. Make it with the functions that take written SQL";
 const SERVICE: &str = "Call the database through kscript/sql, with SQL written in the program";
 
 /// Reads expressions of the source, and the functions that they call.
@@ -224,5 +226,57 @@ impl Compiler<'_, '_> {
                 .params
                 .iter()
                 .any(|p| p.written || self.guards_frame(owner, p))
+    }
+
+    /// What a field of a literal that the app wrote may hold: a `written` field
+    /// takes written text, and a struct with one is written in place too.
+    pub(super) fn written_item(&self, id: usize, key: &str, kind: &str, value: &Expr) -> Result<()> {
+        if !self.holds_sql() {
+            return Ok(());
+        }
+        if self.cx.written_field(id, key) && !self.is_written(value) {
+            return Err(err(CODE, span(value), ARGUMENT));
+        }
+        if self.cx.holds_written(kind) && !made_here(value) {
+            return Err(err(CODE, span(value), DATA));
+        }
+        Ok(())
+    }
+
+    /// A value becomes a type that holds SQL only if it already has that type,
+    /// or is put together right here, where each field is checked.
+    pub(super) fn written_cast(
+        &self,
+        actual: &str,
+        expected: &str,
+        value: Option<&Expr>,
+    ) -> Result<()> {
+        let same = actual == expected || Some(actual) == expected.strip_suffix('?');
+        if same || actual == "null" || !self.holds_sql() || !self.cx.holds_written(expected) {
+            return Ok(());
+        }
+        if value.is_some_and(made_here) || self.cx.same_marks(actual, expected) {
+            return Ok(());
+        }
+        Err(err(CODE, value.map_or(self.at, span), DATA))
+    }
+}
+
+/// A literal, or a choice of them: every part of it is checked on the way down.
+fn made_here(e: &Expr) -> bool {
+    match &e.kind {
+        E::Null => true,
+        E::Map(items, keys) => {
+            items.len() == keys.len() && items.iter().all(|(key, _)| !key.starts_with('#'))
+        }
+        E::List(items) => items.iter().all(made_here),
+        E::Ternary(_, a, b) | E::Binary(a, _, b) | E::Catch(a, _, b) => {
+            made_here(a) && made_here(b)
+        }
+        E::Match(_, cases, fallback) => {
+            cases.iter().all(|(_, result)| made_here(result))
+                && fallback.as_ref().is_none_or(|(_, f)| made_here(f))
+        }
+        _ => false,
     }
 }

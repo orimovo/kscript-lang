@@ -215,8 +215,57 @@ impl<'a> Context<'a> {
         found
     }
 
-    /// Untyped data can become this type: every union in it can be told apart.
+    /// Whether the struct `id` marks `field` as `written`.
+    pub(super) fn written_field(&self, id: usize, field: &str) -> bool {
+        let Ok(made) = self.contributors(self.base_of(id), (0, 0)) else {
+            return false;
+        };
+        let named = |t: usize| self.declarations.get(t).map(|d| &d.written);
+        made.into_iter()
+            .any(|t| named(t).is_some_and(|w| w.iter().any(|w| w == field)))
+    }
+
+    /// Whether a type is a struct with a `written` field, or holds one.
+    pub(super) fn holds_written(&self, ty: &str) -> bool {
+        let none = || self.declarations.iter().all(|d| d.written.is_empty());
+        if *self.no_written.get_or_init(none) {
+            return false;
+        }
+        let writes = |id: usize| {
+            let rule = &self.program.rules[id];
+            rule.base == "map" && rule.fields.keys().any(|f| self.written_field(id, f))
+        };
+        held_rule(ty).is_some_and(|id| self.held_by(id, true, writes).is_some())
+    }
+
+    /// Whether `actual` marks every field that `expected` marks, so each such
+    /// field of a value was written where it was made.
+    pub(super) fn same_marks(&self, actual: &str, expected: &str) -> bool {
+        let plain = |ty: &str| {
+            let item = ty.trim_end_matches('?').trim_end_matches("[]");
+            (ty.matches("[]").count(), rule_id(item))
+        };
+        let ((from_depth, Some(from)), (depth, Some(to))) = (plain(actual), plain(expected))
+        else {
+            return false;
+        };
+        let rule = &self.program.rules[to];
+        from_depth == depth
+            && rule.base == "map"
+            && rule.fields.iter().all(|(field, kind)| {
+                match self.written_field(to, field) {
+                    true => self.written_field(from, field),
+                    false => !self.holds_written(kind),
+                }
+            })
+    }
+
+    /// Untyped data can become this type: every union in it can be told apart,
+    /// and nothing in it must be written in the program.
     pub(super) fn decodable(&self, ty: &str, at: Span) -> Result<()> {
+        if self.holds_written(ty) {
+            return Err(err(super::written::CODE, at, super::written::DATA));
+        }
         self.told_apart(ty, true, at)
     }
 

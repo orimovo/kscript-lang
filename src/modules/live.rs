@@ -699,6 +699,7 @@ pub(super) fn interface(
         spans: vec![],
         hidden: false,
         private: vec![],
+        written: vec![],
         mapping: None,
         rules: vec![],
         asked: None,

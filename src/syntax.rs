@@ -189,6 +189,9 @@ pub struct Refinement {
     /// Struct fields this declaration marks `private`, with `true` for
     /// `private set`.
     pub private: Vec<(String, bool)>,
+    /// Struct fields marked `written`: what app code puts there must be
+    /// written in the program, so no data can become this struct.
+    pub written: Vec<String>,
     /// `json Name for Type { field: "key" }`: the type, then each renamed
     /// field, its wire key and the entry's span.
     pub mapping: Option<Box<JsonMapping>>,
@@ -2169,6 +2172,7 @@ impl<'a> Parser<'a> {
         let mut seen: Vec<String> = vec![];
         let mut defaults = false;
         let mut private: Vec<(String, bool)> = vec![];
+        let mut written_fields: Vec<String> = vec![];
         let mut requires: Vec<(String, String, usize, usize)> = vec![];
         let mut rules: Vec<StructRule> = vec![];
         let mut asks: Vec<Ask> = vec![];
@@ -2381,6 +2385,11 @@ impl<'a> Parser<'a> {
                 }
                 self.need(":")?;
                 let access = self.access()?;
+                let mark = self.peek();
+                let written = self.text() == "written" && self.word_follows();
+                if written {
+                    self.bump();
+                }
                 let literal = if keyword.text == "struct" && self.text().starts_with(['\'', '"']) {
                     let id = format!("{name}#{field}");
                     let (rule, value) = derive::literal(self, id, marked || access.is_some())?;
@@ -2398,6 +2407,17 @@ impl<'a> Parser<'a> {
                     Some(_) => "string".to_owned(),
                     None => self.ty()?,
                 };
+                if written {
+                    if !matches!(ty.trim_end_matches('?'), "string" | "string[]" | "list") {
+                        return Err(diagnostic_at(
+                            "KS_TYPE",
+                            "written stands before string, list<string> or list",
+                            mark.start,
+                            mark.end,
+                        ));
+                    }
+                    written_fields.push(field.clone());
+                }
                 if let Some(set) = access {
                     private.push((field.clone(), set));
                     if !set && !ty.starts_with("hidden ") {
@@ -2446,7 +2466,7 @@ impl<'a> Parser<'a> {
                     optional: marked,
                     default,
                     group: None,
-                    written: false,
+                    written,
                     start: token.start,
                     end: token.end,
                 });
@@ -2548,6 +2568,7 @@ impl<'a> Parser<'a> {
                 choices: vec![],
                 hidden: false,
                 private,
+                written: written_fields,
                 mapping: None,
                 rules,
                 asked: (!asks.is_empty()).then(|| Box::new(Asks(asks))),
@@ -3436,6 +3457,7 @@ impl<'a> Parser<'a> {
                             choices: vec![],
                             hidden: false,
                             private: vec![],
+                            written: vec![],
                             mapping: None,
                             rules: vec![],
                             asked: None,
@@ -3465,6 +3487,7 @@ impl<'a> Parser<'a> {
                 choices: vec![],
                 hidden: false,
                 private: vec![],
+                written: vec![],
                 mapping: None,
                 rules: vec![],
                 asked: None,
@@ -3611,6 +3634,7 @@ impl<'a> Parser<'a> {
             choices: choices.unwrap_or_default(),
             hidden,
             private: vec![],
+            written: vec![],
             mapping: None,
             rules: vec![],
             asked: None,
@@ -6523,6 +6547,7 @@ mod tests {
                 choices: vec![],
                 hidden: false,
                 private: vec![],
+                written: vec![],
                 mapping: None,
                 rules: vec![],
                 asked: None,

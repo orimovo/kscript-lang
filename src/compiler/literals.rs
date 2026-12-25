@@ -43,7 +43,8 @@ impl<'a> Compiler<'a, '_> {
     /// where the type of a field gives its value a meaning: a private or hidden
     /// field, a function, or the bare word of an enum.
     pub(super) fn checked_whole(&self, e: &Expr, expected: &str) -> bool {
-        if is_hidden(expected) {
+        // Each field of a struct with SQL is checked as it is compiled.
+        if is_hidden(expected) || self.holds_sql() && self.cx.holds_written(expected) {
             return false;
         }
         let expected = expected.trim_end_matches('?');
@@ -147,6 +148,7 @@ impl<'a> Compiler<'a, '_> {
                         let unused = fields().filter(|f| !written.contains(f));
                         return Err(unknown_field(at, key, unused));
                     };
+                    self.written_item(id, key, kind, value)?;
                     self.literal(value, kind, own)?;
                 }
                 let defaults = self.left_out(id, &written, own);
