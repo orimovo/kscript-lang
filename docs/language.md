@@ -2371,7 +2371,7 @@ A state value is a literal with its type: `let now: Cart = {owner: "ann"}`.
 | `on:click={draw}` | Draws again. An action that you name `draw` runs instead |
 | `on:EVENT.word={action}` | Any element. The library names its events, their words and the inputs that each fills. An unknown event or word is `KS_VIEW` with those that exist. `click` is for a `<button>` only |
 | `on:input.1s={save}`, `on:change={save}` on a form | Only with the action of its `on:submit`, which it sends by itself |
-| `on:done.NAME.ACTION={call}`, with `.page` | After that action of a component. What the call leaves open must be an input of it that is always there (`KS_ARGUMENT`) and not hidden (`KS_HIDDEN`) |
+| `on:done.NAME.ACTION={call}`, with `.page` | After that action of a component. What the call leaves open must be an input of it that is always there (`KS_ARGUMENT`), of the same type (`KS_TYPE`) and not hidden (`KS_HIDDEN`) |
 | `drag.kind={value}`, `on:sort.kind`, `on:drop.kind` | Without a kind, it is the name of the component in lower case |
 | `{Part(args, later: "text")}` | Draws the text, and the part once it is due. A field cannot be named `later` (`KS_DUPLICATE`) |
 | `disabled={expression}` | The press is not offered while it is true, and the server refuses it |

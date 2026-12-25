@@ -42,8 +42,8 @@ impl Compiler<'_, '_> {
             return self.bind_call(owner, id, &args, None);
         }
         #[cfg(feature = "host")]
-        if let Markup::Told(action, open) = kind {
-            return self.told(action, open, value);
+        if let Markup::Told(action, open, listener) = kind {
+            return self.told(action, open, listener, value);
         }
         #[cfg(feature = "host")]
         if let Markup::Files(record) = kind {
@@ -253,7 +253,13 @@ impl Compiler<'_, '_> {
     /// `on:done.Row.more={changed}`: that `Row` has the action `more`, and that
     /// it has each input that `changed` still needs.
     #[cfg(feature = "host")]
-    fn told(&mut self, action: &str, open: &[(String, bool)], value: &Expr) -> Result<String> {
+    fn told(
+        &mut self,
+        action: &str,
+        open: &[(String, bool)],
+        listener: &str,
+        value: &Expr,
+    ) -> Result<String> {
         let (owner, name) = self.component_named(value)?;
         let names = &self.cx.names[owner];
         let find = |part: &str| names.get(format!("{name}.{part}").as_str()).copied();
@@ -282,6 +288,13 @@ impl Compiler<'_, '_> {
                     );
                     return Err(err("KS_HIDDEN", self.at, &message));
                 }
+                // Nobody would see that the listener refused it.
+                Some(p) if self.unlike(owner, &p.ty, listener, input)? => {
+                    let message = format!(
+                        "{name}.{action} takes {input} as another type. Give both the same one, or write it in the call"
+                    );
+                    return Err(err("KS_TYPE", self.at, &message));
+                }
                 _ if !needed => continue,
                 Some(p) if !p.optional && p.default.is_none() => continue,
                 // What was left out there would be missing here.
@@ -297,6 +310,26 @@ impl Compiler<'_, '_> {
         let layout = self.layout(vec![]);
         self.emit(Op::Call(heard, layout));
         Ok("string".into())
+    }
+
+    /// Whether that type and the one of this input of `listener` have nothing in
+    /// common.
+    #[cfg(feature = "host")]
+    fn unlike(&self, owner: usize, told: &str, listener: &str, input: &str) -> Result<bool> {
+        let Some(id) = self.cx.names[self.module].get(listener) else {
+            return Ok(false);
+        };
+        let params = &self.cx.functions[id - 1].1.params;
+        let Some(taken) = params.iter().find(|p| p.name == input) else {
+            return Ok(false);
+        };
+        let base = |module, ty: &str| -> Result<String> {
+            let ty = self.cx.checked_type(module, ty, self.at)?;
+            let base = self.cx.underlying(ty.trim_end_matches('?'));
+            Ok(base.trim_end_matches('?').to_owned())
+        };
+        let (told, taken) = (base(owner, told)?, base(self.module, &taken.ty)?);
+        Ok(told != taken && taken != "any" && (told.as_str(), taken.as_str()) != ("int", "float"))
     }
 
     /// Whether a type is hidden, or holds something hidden.

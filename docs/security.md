@@ -609,6 +609,9 @@ A [component](components.md) keeps the values that changed in the page. The page
 | An event that no person caused | It runs like a button: only a call that the drawn page writes, and only with the inputs that this event fills. Another input, kind or value is 403 |
 | An item that was never shown | Something dropped or sorted must be an item that the page draws for this visitor now, else 403 |
 | A listener used as a way in | `on:done` runs only after an action that ran, on the server. A press that names it is 403. It runs once and sets off no other |
+| An action removes what its page shows | The page answers 404 or 403 from then on. Only the address or the file that this very action gave is sent instead |
+| Something on a page asks again and again | What comes into view asks again only when more has come above it, and never after a failure. A key that is held down runs as often as it is answered. `every` is at least a second |
+| A file name that hides what it is | `component.download` keeps `a-z`, `0-9`, `.` and `_`, so no letter turns the others around |
 | A hidden input told to another component | A build error (`KS_HIDDEN`), as is a hidden value in `drag=` |
 | An ID that the page may not show | An element is named by a keyed digest of it, never by the ID |
 | An action that sends the visitor away | `component.go` takes an address of this site only. The browser client checks that again |
@@ -620,7 +623,7 @@ A [component](components.md) keeps the values that changed in the page. The page
 
 ⚠️ The page function runs twice for each press. It runs once more for files over 1 MiB, for a component that hears another, and for an item from a component further down. The guards run once, before. Keep changes in actions.
 
-Tests: `live_components::`, `component_actions::` and `tests/live.py` in kscript-libraries, which also uses three browsers. Reviewed independently on 25 December. The [progress note](../progress/2026-12-25-live-components-review.md) says what was run.
+Tests: `live_components::`, `component_actions::` and `tests/live.py` in kscript-libraries, which also uses three browsers. Both halves were reviewed independently on 25 December: [the first](../progress/2026-12-25-live-components-review.md) and [the second](../progress/2026-12-24-live-state.md#review-of-the-second-half-25-december).
 
 ## Derived fields and nested structs
 

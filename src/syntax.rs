@@ -568,9 +568,9 @@ pub enum Markup {
     #[cfg(feature = "host")]
     Part(&'static str),
     /// `on:done.Row.more`: the name of that component, once it has this action
-    /// with these inputs.
+    /// with these inputs, for the named action that listens.
     #[cfg(feature = "host")]
-    Told(String, Vec<(String, bool)>),
+    Told(String, Vec<(String, bool)>, String),
 }
 
 /// The parameter of a shorthand callback such as `.active` or `->trim()`.

@@ -434,6 +434,7 @@ impl Lower<'_> {
             // Whatever the call leaves open is an input of the other action.
             let text = self.source[at.0..at.1].to_owned();
             let named = text.split('(').next().unwrap_or_default().trim().to_owned();
+            let listener = format!("{component}.@patch:{named}");
             let inputs = self
                 .component
                 .and_then(|c| c.action(&named))
@@ -459,7 +460,7 @@ impl Lower<'_> {
             };
             let told = node(
                 E::Markup(
-                    Markup::Told(action.clone(), open),
+                    Markup::Told(action.clone(), open, listener),
                     self.alias.into(),
                     Box::new(named),
                 ),

@@ -375,10 +375,11 @@ fn an_event_is_checked_against_the_library_the_action_and_the_component() {
         ("<p on:done.Row.some={take}></p>", "KS_ARGUMENT", "Row.some"),
         ("<p on:done.Row.sign={say}></p>", "KS_HIDDEN", "Row.sign"),
         ("<p on:done.Row.sign={take}></p>", "KS_HIDDEN", "Row.sign"),
+        ("<p on:done.Row.add={tell}></p>", "KS_TYPE", "Row.add"),
         ("<p drag={key().code}></p>", "KS_HIDDEN", "key().code"),
     ] {
         let source = format!(
-            "{row}fn key(): Key => {{code: \"x\"}}\ncomponent Card {{\n    n: int = 0\n    action go() => {{n: 1}}\n    action take(item: int) => {{n: item}}\n    action say(code?: string) => {{n: 1}}\n    ```html\n{markup}\n    ```\n}}\n"
+            "{row}fn key(): Key => {{code: \"x\"}}\ncomponent Card {{\n    n: int = 0\n    action go() => {{n: 1}}\n    action take(item: int) => {{n: item}}\n    action say(code?: string) => {{n: 1}}\n    action tell(times?: string) => {{n: 1}}\n    ```html\n{markup}\n    ```\n}}\n"
         );
         assert_eq!(p.refused(&source), (code.into(), at.into()), "{markup}");
     }
@@ -417,6 +418,15 @@ fn a_part_that_loads_later_runs_only_when_it_is_due() {
         (code.as_str(), at.as_str()),
         ("KS_ARGUMENT", "Other(year: 1, later: \"Wait\")")
     );
+}
+
+/// The library hears that a component is over, also when the page catches what
+/// failed in it.
+#[test]
+fn a_component_that_fails_is_over_too() {
+    let p = Project::new("over");
+    let printed = p.both("fn at(n: int): int {\n    if n > 1 { throw Odd \"x\" }\n    return n\n}\ncomponent One {\n    n: int\n    ```html\n<b>{at(n)}</b>\n    ```\n}\nlet a: string = One(n: 0)\nlet b: string = One(n: 7) catch => One(n: 0)\necho a == b\necho component.over()\n");
+    assert_eq!(printed, ["true", r#"["One","One","One"]"#]);
 }
 
 /// The IDs of its records tell a component from the others of its kind. They

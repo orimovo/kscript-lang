@@ -506,20 +506,20 @@ pub(super) fn lower(
     }
 
     let kept = hook("kept", vec![live()]);
-    let mount = vec![
-        at.bind(
-            LIVE,
-            None,
-            hook(
-                "begin",
-                vec![
-                    at.text(name),
-                    at.text(version),
-                    at.map(passed),
-                    at.expr(E::List(records)),
-                ],
-            ),
+    let begin = at.bind(
+        LIVE,
+        None,
+        hook(
+            "begin",
+            vec![
+                at.text(name),
+                at.text(version),
+                at.map(passed),
+                at.expr(E::List(records)),
+            ],
         ),
+    );
+    let drawn = vec![
         at.bind(
             PATCH,
             Some(patch),
@@ -540,6 +540,10 @@ pub(super) fn lower(
         )),
         at.give(hook("finish", vec![live(), at.name("#drawn")])),
     ];
+    // A page may catch what fails in here and go on. What it draws next does
+    // not stand inside this one.
+    let ended = vec![at.stmt(S::Expr(hook("ended", vec![live()])))];
+    let mount = vec![begin, at.stmt(S::Try(drawn, vec![], ended))];
     declared.push(at.function(own("@mount"), vec![at.param("this", name)], result, mount));
 
     // Counter(count: int = 0). A parameter takes only a literal as its default,

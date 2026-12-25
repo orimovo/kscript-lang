@@ -43,6 +43,8 @@ export fn done(live: Live, set: map, patch: map) {
 }
 export fn refused(live: Live, err: map) { keep("said", {refused: err.type, paths: err.type == "Validation" ? err.errors->map(fn(e) => "{e.path}:{e.code}") : []}) }
 export fn finish(live: Live, content: view.Html): view.Html => content
+export fn ended(live: Live) { let before: list = note("ended") ?? []; keep("ended", before->push(live.name)) }
+export fn over(): string { return note("ended")->toJson() }
 
 export fn records(): string { return note("records")->toJson() }
 export fn press(live: Live?, call: string, disabled: bool, words: string): map => {"data-call": call, "data-off": disabled, "data-words": words == "" ? null : words}
