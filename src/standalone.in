@@ -169,10 +169,10 @@ fn launch(slots: usize, options: &[String]) {
     runtime::printing(runtime::Printing::Live);
     let result = if options.first().is_some_and(|flag| flag == "--gc-stats") {
         let (result, stats) = gc::measure(|| dispatch(slots, options));
-        eprintln!(
+        runtime::last(format_args!(
             r#"{{"gc":{{"strategy":"referenceCounting","created":{},"reclaimed":{},"peakLive":{},"live":{}}}}}"#,
             stats.created, stats.reclaimed, stats.peak_live, stats.live()
-        );
+        ));
         result
     } else {
         dispatch(slots, options)
@@ -181,7 +181,7 @@ fn launch(slots: usize, options: &[String]) {
         Ok(()) => runtime::exit_code().into(),
         Err((code, message, places, found)) => {
             let text = words::stopped::<CALLS, LISTS>(&code, message.as_deref(), &places, PLACES, &found);
-            eprintln!("{text}");
+            runtime::last(format_args!("{text}"));
             3
         }
     };
