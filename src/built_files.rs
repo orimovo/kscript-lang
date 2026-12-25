@@ -74,6 +74,8 @@ mod carried {
     const NAMES: usize = 256;
     const ENTRIES: usize = 4096;
     const DEPTH: usize = 32;
+    #[cfg(windows)]
+    const SHARE_READ_WRITE: u32 = 3;
 
     #[derive(Default)]
     pub(crate) struct Carried {
@@ -139,55 +141,8 @@ mod carried {
         name != ".env.example" && name.split('.').skip(1).any(env)
     }
 
-    /// The way from the project to a file, through folders that are open and no
-    /// links. It leads to the same place whatever takes their names meanwhile.
-    struct Way {
-        file: system::Place,
-        /// Windows renames and deletes no folder that is open like this.
-        #[cfg(windows)]
-        _folders: Vec<fs::File>,
-    }
-
-    impl Way {
-        fn to(root: &Path, name: &str) -> system::Checked<Self> {
-            let mut file = system::Place::new(root.to_owned());
-            #[cfg(windows)]
-            let mut folders = vec![held(&file)?];
-            let mut parts = name.split('/').peekable();
-            while let Some(part) = parts.next() {
-                file = file.below(part);
-                if parts.peek().is_some() {
-                    file.enter()?;
-                    #[cfg(windows)]
-                    folders.push(held(&file)?);
-                }
-            }
-            Ok(Self {
-                file,
-                #[cfg(windows)]
-                _folders: folders,
-            })
-        }
-    }
-
-    /// Opens a folder, and no link, so that it keeps its name.
-    #[cfg(windows)]
-    fn held(path: &Path) -> system::Checked<fs::File> {
-        use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
-        const SHARE_READ_WRITE: u32 = 3;
-        const FOLDER_ITSELF: u32 = 0x0220_0000;
-        const REPARSE_POINT: u32 = 0x400;
-        let mut options = fs::OpenOptions::new();
-        options.read(true).share_mode(SHARE_READ_WRITE);
-        let folder = options.custom_flags(FOLDER_ITSELF).open(path);
-        let folder = folder.map_err(system::since)?;
-        let meta = folder.metadata().map_err(system::since)?;
-        let plain = meta.is_dir() && meta.file_attributes() & REPARSE_POINT == 0;
-        plain.then_some(folder).ok_or(system::MOVED)
-    }
-
     struct Found {
-        /// The project, without links on the way.
+        /// The project as the loader found it: without links on the way.
         root: PathBuf,
         files: BTreeMap<String, Vec<u8>>,
         left_out: Vec<String>,
@@ -207,7 +162,7 @@ mod carried {
 
         /// A name of the list: each part of it is on the disk exactly like
         /// that, and none of them is a link.
-        fn listed(&mut self, root: &Path, given: &str) -> Result<()> {
+        fn listed(&mut self, project: &system::Place, given: &str) -> Result<()> {
             let name = given.strip_suffix('/').unwrap_or(given);
             let no = |reason| Err(refused(reason, given));
             if !local_path(name) {
@@ -223,34 +178,43 @@ mod carried {
             if parts.len() > DEPTH {
                 return no("many");
             }
-            let mut at = root.to_owned();
-            for part in &parts {
+            let mut at = project.clone();
+            for (n, part) in parts.iter().enumerate() {
                 // A disk can open a file under other names too: with other
                 // case, or with a short one.
-                let spelt = fs::read_dir(&at).is_ok_and(|mut all| {
+                let spelt = fs::read_dir(&*at).is_ok_and(|mut all| {
                     all.any(|entry| entry.is_ok_and(|entry| entry.file_name() == *part))
                 });
                 if !spelt {
                     return no("missing");
                 }
-                at.push(part);
-                looked_at(&at, given)?;
+                at = at.below(part);
+                let found = looked_at(&at, given)?;
+                if n + 1 < parts.len() {
+                    if !found.is_dir() {
+                        return no("missing");
+                    }
+                    at.enter().map_err(|_| refused("link", given))?;
+                }
             }
-            self.walk(&at, name, parts.len())
+            self.walk(at, name, parts.len())
         }
 
-        fn walk(&mut self, at: &Path, name: &str, depth: usize) -> Result<()> {
+        /// `at` is reached from the project folder, which is held, and so is
+        /// all below it: no folder on the way is looked up again by name.
+        fn walk(&mut self, mut at: system::Place, name: &str, depth: usize) -> Result<()> {
             self.count(name)?;
-            let meta = looked_at(at, name)?;
+            let meta = looked_at(&at, name)?;
             if !meta.is_dir() {
-                return self.file(at, name, &meta);
+                return self.file(&at, name, &meta);
             }
             if depth >= DEPTH {
                 return Err(refused("many", name));
             }
+            at.enter().map_err(|_| refused("link", name))?;
             let read = || refused("read", name);
             let mut all = Vec::new();
-            for entry in fs::read_dir(at).map_err(|_| read())? {
+            for entry in fs::read_dir(&*at).map_err(|_| read())? {
                 all.push(entry.map_err(|_| read())?.file_name());
                 if all.len() > self.entries {
                     return Err(refused("many", name));
@@ -276,12 +240,12 @@ mod carried {
                 if !local_path(own) || !local_path(&below) {
                     return Err(refused("path", &below));
                 }
-                self.walk(&at.join(own), &below, depth + 1)?;
+                self.walk(at.below(own), &below, depth + 1)?;
             }
             Ok(())
         }
 
-        fn file(&mut self, at: &Path, name: &str, meta: &system::Found) -> Result<()> {
+        fn file(&mut self, at: &system::Place, name: &str, meta: &system::Found) -> Result<()> {
             if !meta.is_file() {
                 return Err(refused("special", name));
             }
@@ -297,25 +261,33 @@ mod carried {
             if meta.len() > room as u64 {
                 return Err(size());
             }
-            let link = |_| refused("link", name);
-            let from = Way::to(&self.root, name).map_err(link)?;
-            let read = fs::OpenOptions::new().read(true).clone();
+            let mut read = fs::OpenOptions::new();
+            read.read(true);
+            // Nothing takes the name away from a file that is open like this.
+            #[cfg(windows)]
+            std::os::windows::fs::OpenOptionsExt::share_mode(&mut read, SHARE_READ_WRITE);
             let (file, _opened) =
-                system::open(&from.file, &read, meta).map_err(|_| refused("read", name))?;
+                system::open(at, &read, meta).map_err(|_| refused("read", name))?;
             // The file that was looked at, not another that took its name.
             #[cfg(unix)]
             if !system::same(&_opened, meta) {
                 return Err(refused("read", name));
             }
-            // Asked of what is open and read below, never of the name again.
-            #[cfg(windows)]
-            if kscript_meter::links::links(&file) != Some(1) {
-                return Err(refused("link", name));
-            }
             #[cfg(test)]
             tests::OPEN.get()();
+            let named = name
+                .split('/')
+                .fold(self.root.clone(), |path, part| path.join(part));
+            // Asked of what is open and read below, never of a name: it has one
+            // name, and that is the listed one inside the project.
+            #[cfg(windows)]
+            if kscript_meter::links::links(&file) != Some(1)
+                || kscript_meter::links::path(&file).as_deref() != Some(named.as_path())
+            {
+                return Err(refused("link", name));
+            }
             // Where a folder cannot be held there is only its name.
-            if !fs::canonicalize(at).is_ok_and(|real| real == at) {
+            if !fs::canonicalize(&named).is_ok_and(|real| real == named) {
                 return Err(refused("link", name));
             }
             let mut bytes = Vec::with_capacity(meta.len() as usize);
@@ -341,16 +313,19 @@ mod carried {
         if names.is_empty() {
             return Ok(Carried::default());
         }
-        let root = fs::canonicalize(root).map_err(|_| refused("read", "."))?;
+        // Held from here on, and every listed file is reached from it. A link in
+        // its place is refused.
+        let mut project = system::Place::new(root.to_owned());
+        project.enter().map_err(|_| refused("link", "."))?;
         let mut found = Found {
-            root: root.clone(),
+            root: root.to_owned(),
             files: BTreeMap::new(),
             left_out: vec![],
             room: LIMIT - 4,
             entries: ENTRIES,
         };
         for name in &names {
-            found.listed(&root, name)?;
+            found.listed(&project, name)?;
         }
         let mut carried = Carried {
             left_out: found.left_out,
@@ -422,45 +397,51 @@ mod carried {
             }
         }
 
+        thread_local! {
+            /// The folder of the test. A hook gets a path from a held folder.
+            static BASE: std::cell::RefCell<PathBuf> =
+                const { std::cell::RefCell::new(PathBuf::new()) };
+        }
+
+        fn of(name: &str) -> PathBuf {
+            BASE.with_borrow(|base| base.join(name))
+        }
+
         /// The check has seen `d` and `d/b`. Then another takes its place.
         #[cfg(unix)]
         #[test]
         fn what_takes_the_place_of_a_checked_path_does_not_go_in() {
             use std::os::unix::fs::symlink;
-            fn away(path: &Path) -> PathBuf {
-                path.ancestors().nth(2).unwrap().join("away")
-            }
             fn file(path: &Path) {
-                if path.ends_with("p/d/b") {
+                if path.ends_with("b") {
                     // Both are there at once, so it has a number of its own.
-                    let new = away(path).with_file_name("new");
-                    fs::write(&new, "new").unwrap();
-                    fs::rename(new, path).unwrap();
+                    fs::write(of("new"), "new").unwrap();
+                    fs::rename(of("new"), of("p/d/b")).unwrap();
                 }
             }
             fn linked(path: &Path) {
-                if path.ends_with("p/d/b") {
-                    let _ = fs::remove_file(path);
-                    symlink(path.ancestors().nth(3).unwrap().join("away/b"), path).unwrap();
+                if path.ends_with("b") {
+                    let _ = fs::remove_file(of("p/d/b"));
+                    symlink(of("away/b"), of("p/d/b")).unwrap();
                 }
             }
             fn folder(path: &Path) {
-                if path.ends_with("p/d") && !path.is_symlink() {
-                    fs::remove_dir_all(path).unwrap();
-                    symlink(away(path), path).unwrap();
+                if path.ends_with("d") && !of("p/d").is_symlink() {
+                    fs::remove_dir_all(of("p/d")).unwrap();
+                    symlink(of("away"), of("p/d")).unwrap();
                 }
             }
             // The second check of a listed folder is the last one before it is read.
             fn later(path: &Path) {
                 thread_local!(static SEEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
-                if path.ends_with("p/d") && SEEN.replace(true) {
+                if path.ends_with("d") && SEEN.replace(true) {
                     folder(path);
                 }
             }
             for (n, listed) in ["d", "d/b"].into_iter().enumerate() {
                 for (m, swap) in [file, linked, folder, later].into_iter().enumerate() {
-                    let base = std::env::temp_dir()
-                        .join(format!("ks-swap-{}-{n}-{m}", std::process::id()));
+                    let base = fs::canonicalize(std::env::temp_dir()).unwrap();
+                    let base = base.join(format!("ks-swap-{}-{n}-{m}", std::process::id()));
                     let root = base.join("p");
                     fs::create_dir_all(root.join("d")).unwrap();
                     fs::create_dir_all(base.join("away")).unwrap();
@@ -468,6 +449,7 @@ mod carried {
                     fs::write(root.join("d/b"), "old").unwrap();
                     let list = json!({"build":{"files":[listed]}}).to_string();
                     fs::write(root.join("kscript.json"), list).unwrap();
+                    BASE.set(base.clone());
                     system::CHECKED.set(swap);
                     let result = carried(&root).map(|carried| carried.pack);
                     system::CHECKED.set(|_| {});
@@ -480,30 +462,27 @@ mod carried {
             }
         }
 
-        /// `d` is another folder while its file is looked at and opened, and
-        /// itself again before the last check.
+        /// `d`, or the project folder itself, is another folder while its file
+        /// is looked at and opened, and itself again before the last check.
         #[test]
         fn a_folder_that_is_swapped_there_and_back_gives_only_its_own_files() {
             thread_local! {
-                static BASE: std::cell::RefCell<PathBuf> = const { std::cell::RefCell::new(PathBuf::new()) };
+                static FOLDER: Cell<(&'static str, &'static str)> = const { Cell::new(("", "")) };
                 static SEEN: Cell<usize> = const { Cell::new(0) };
                 static AWAY: Cell<bool> = const { Cell::new(false) };
             }
             /// Windows can refuse, and then nothing was swapped.
             fn swap(from: &str, to: &str) {
-                let away = AWAY.get();
-                BASE.with_borrow(|base| {
-                    let (d, from, to) = (base.join("p/d"), base.join(from), base.join(to));
-                    if fs::rename(&d, &to).is_ok() {
-                        match fs::rename(&from, &d) {
-                            Ok(()) => AWAY.set(!away),
-                            Err(_) => fs::rename(&to, &d).unwrap(),
-                        }
+                let (folder, away) = (of(FOLDER.get().0), AWAY.get());
+                if fs::rename(&folder, of(to)).is_ok() {
+                    match fs::rename(of(from), &folder) {
+                        Ok(()) => AWAY.set(!away),
+                        Err(_) => fs::rename(of(to), &folder).unwrap(),
                     }
-                });
+                }
             }
             fn there(path: &Path) {
-                if path.ends_with("p/d") {
+                if path.ends_with("d") {
                     SEEN.set(SEEN.get() + 1);
                     if SEEN.get() == 2 && !AWAY.get() {
                         swap("link", "own");
@@ -515,47 +494,58 @@ mod carried {
                     swap("own", "link");
                 }
             }
-            let base = fs::canonicalize(std::env::temp_dir()).unwrap();
-            let base = base.join(format!("ks-there-{}", std::process::id()));
-            let root = base.join("p");
-            fs::create_dir_all(root.join("d")).unwrap();
-            fs::create_dir_all(base.join("away")).unwrap();
-            fs::write(base.join("away/b"), "secret").unwrap();
-            fs::write(root.join("d/b"), "old").unwrap();
-            fs::write(root.join("kscript.json"), r#"{"build":{"files":["d"]}}"#).unwrap();
-            #[cfg(unix)]
-            std::os::unix::fs::symlink(base.join("away"), base.join("link")).unwrap();
-            #[cfg(windows)]
-            {
-                // The usual form: `mklink` takes no long one.
-                let usual = |name: &str| {
-                    let path = base.join(name).to_str().unwrap().to_owned();
-                    path.strip_prefix(r"\\?\")
-                        .map_or(path.clone(), str::to_owned)
-                };
-                let made = std::process::Command::new("cmd")
-                    .args(["/d", "/c", "mklink", "/J", &usual("link"), &usual("away")])
-                    .output()
-                    .unwrap();
-                assert!(made.status.success(), "{made:?}");
+            // The folder that is swapped, and the one that takes its place.
+            for (n, folders) in [("p/d", "away/d"), ("p", "away")].into_iter().enumerate() {
+                let base = fs::canonicalize(std::env::temp_dir()).unwrap();
+                let base = base.join(format!("ks-there-{}-{n}", std::process::id()));
+                let root = base.join("p");
+                fs::create_dir_all(root.join("d")).unwrap();
+                fs::create_dir_all(base.join("away/d")).unwrap();
+                fs::write(base.join("away/d/b"), "secret").unwrap();
+                fs::write(root.join("d/b"), "old").unwrap();
+                fs::write(root.join("kscript.json"), r#"{"build":{"files":["d"]}}"#).unwrap();
+                BASE.set(base.clone());
+                FOLDER.set(folders);
+                #[cfg(unix)]
+                std::os::unix::fs::symlink(of(folders.1), of("link")).unwrap();
+                #[cfg(windows)]
+                {
+                    // The usual form: `mklink` takes no long one, and no `/`.
+                    let usual = |name: &str| {
+                        let path = of(name).to_str().unwrap().replace('/', r"\");
+                        path.strip_prefix(r"\\?\")
+                            .map_or(path.clone(), str::to_owned)
+                    };
+                    let made = std::process::Command::new("cmd")
+                        .args([
+                            "/d",
+                            "/c",
+                            "mklink",
+                            "/J",
+                            &usual("link"),
+                            &usual(folders.1),
+                        ])
+                        .output()
+                        .unwrap();
+                    assert!(made.status.success(), "{made:?}");
+                }
+                for turn in 0..50 {
+                    SEEN.set(0);
+                    system::CHECKED.set(there);
+                    OPEN.set(back);
+                    let result = carried(&root).map(|carried| carried.pack);
+                    system::CHECKED.set(|_| {});
+                    OPEN.set(|| {});
+                    assert!(SEEN.get() >= 2, "{n} {turn}");
+                    back();
+                    assert!(!AWAY.get(), "{n} {turn}");
+                    let secret = |pack: &Vec<u8>| pack.windows(6).any(|w| w == b"secret");
+                    assert!(!result.as_ref().is_ok_and(secret), "{n} {turn}");
+                }
+                // Left alone it goes in.
+                assert!(carried(&root).unwrap().pack.ends_with(b"old"));
+                fs::remove_dir_all(base).unwrap();
             }
-            BASE.set(base.clone());
-            for turn in 0..50 {
-                SEEN.set(0);
-                system::CHECKED.set(there);
-                OPEN.set(back);
-                let result = carried(&root).map(|carried| carried.pack);
-                system::CHECKED.set(|_| {});
-                OPEN.set(|| {});
-                assert!(SEEN.get() >= 2, "{turn}");
-                back();
-                assert!(!AWAY.get(), "{turn}");
-                let secret = |pack: &Vec<u8>| pack.windows(6).any(|w| w == b"secret");
-                assert!(!result.as_ref().is_ok_and(secret), "{turn}");
-            }
-            // Left alone it goes in.
-            assert!(carried(&root).unwrap().pack.ends_with(b"old"));
-            fs::remove_dir_all(base).unwrap();
         }
 
         #[test]
