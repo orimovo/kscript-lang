@@ -453,13 +453,13 @@ It needs `"service": true` for the package and `--service` with [kscript-service
 | --- | --- |
 | Without `maxAge:` | The browser forgets it when it closes |
 | `maxAge: 0` | The browser deletes it |
-| Any text as the value | Spaces, `;` and letters such as `é` are sent as `%XX`, and `http.cookie` gives the text back |
+| Text as the value | Spaces, `;` and letters such as `é` are sent as `%XX`, and `http.cookie` gives the text back. A line break is a 500 |
 
 ## Answers that a browser keeps
 
 Let a browser keep an answer, and it asks next time whether it has changed. An answer that has not is sent as `304` without its body.
 
-```kscript
+```kscript service
 import "kscript/routes" as routes
 import "kscript/web" as web
 

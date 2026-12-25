@@ -715,7 +715,7 @@ const HTTP_ADAPTERS: [&str; 5] = [
     "525f0f4f1e7266052a1aeab3869501419b55fd3810a49e4b8a9a17a8feef99b8",
     "0b3bab2f7083a35352c605c46a51eb90305135f6b61e5d7c3731474608311978",
     "0af0613f68c24d35e7ea93788f07c392bab9c94faea705b458f533f3a6fa5c89",
-    "004a3ef9f91293a0ef128f34022300ff69593a2ad00dc83e2fc3e864551ec383",
+    "737ea5e2a1e4ae071d6c405ca2c8cb00c873c5f0d0b033b3595b12f72c3f9847",
 ];
 
 /// The adapters that tell the program which site a request came to:
