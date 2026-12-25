@@ -137,7 +137,7 @@ export fn render(key: string, value: Card): string => key + value.title
 
     fn graph(body: &str, library: &str) -> Vec<Module> {
         let mut root = crate::modules::memory_source("", true).unwrap();
-        root.source = format!("import './cards.kscript' as tag\n{body}");
+        root.source = format!("import './cards.kscript' as tag\n{body}").into();
         root.stmts = crate::syntax::parse(&root.source).unwrap();
         root.imports.insert("tag".into(), 1);
         vec![root, memory(library).unwrap()]
