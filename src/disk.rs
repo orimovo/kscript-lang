@@ -12,6 +12,7 @@ use crate::{
 };
 use std::{
     collections::BTreeMap,
+    ffi::OsString,
     fs,
     io::{self, Read, Write},
     path::{Path, PathBuf},
@@ -137,15 +138,8 @@ impl Listing {
         below: usize,
         deadline: Instant,
     ) -> Checked<()> {
-        let mut names = Vec::new();
-        for entry in fs::read_dir(&**path).map_err(gone)? {
-            check(deadline)?;
-            // Without all of them there is no order to stop in.
-            if names.len() == NAMES {
-                return Err(LIMIT);
-            }
-            names.push(entry.map_err(|_| IO)?.file_name());
-        }
+        // Without all of them there is no order to stop in.
+        let mut names = names(path, NAMES, deadline)?;
         names.sort_unstable();
         // Some disks name a file twice that is replaced meanwhile.
         names.dedup();
@@ -199,13 +193,68 @@ impl Listing {
     }
 }
 
-/// The code for a folder that is read: it can be gone since it was found.
+/// Whether a folder and those above it are folders still, none of them a link.
+/// A link above ends the call: what comes next would be read through it too.
+fn unmoved(path: &Path) -> Checked<()> {
+    // From the top, so that nothing is looked at through a link.
+    let above: Vec<_> = path.ancestors().skip(1).collect();
+    for part in above.into_iter().rev() {
+        match look(part) {
+            Ok(found) if found.is_dir() => {}
+            Err(DENIED) => return Err(IO),
+            Ok(_) => return Err(MISSING),
+            Err(code) => return Err(code),
+        }
+    }
+    match look(path)?.is_dir() {
+        true => Ok(()),
+        false => Err(MISSING),
+    }
+}
+
+/// The names in a folder, and `KS_VALUE_LIMIT` when it holds more than `most`.
+/// Windows refuses one that is being deleted as it refuses one that may not be
+/// read, so this looks again: the first is missing then, the second stays.
+fn names(path: &Path, most: usize, deadline: Instant) -> Checked<Vec<OsString>> {
+    let mut again = false;
+    settled(|| {
+        check(deadline)?;
+        // Windows follows a link that came while this waited, so look again.
+        if again && cfg!(windows) {
+            unmoved(path)?;
+        }
+        again = true;
+        let mut names = Vec::new();
+        for entry in fs::read_dir(path).map_err(gone)? {
+            check(deadline)?;
+            if names.len() == most {
+                return Err(LIMIT);
+            }
+            names.push(entry.map_err(part_way)?.file_name());
+        }
+        Ok(names)
+    })
+}
+
+/// The code for a folder that is read, inside `settled`: it can be gone since it
+/// was found.
 fn gone(error: io::Error) -> &'static str {
     let refused = cfg!(unix) && error.kind() == io::ErrorKind::PermissionDenied;
     match since(error) {
         MOVED => MISSING,
         _ if refused => DENIED,
-        _ => IO,
+        code => code,
+    }
+}
+
+/// As `gone`, for a failure part way through the names. Only a name that is not
+/// found says that the folder went: a disk that fails must not pass for that.
+fn part_way(error: io::Error) -> &'static str {
+    let missing = error.kind() == io::ErrorKind::NotFound;
+    match since(error) {
+        MOVED if missing => MISSING,
+        MOVED => IO,
+        code => code,
     }
 }
 
@@ -457,10 +506,11 @@ fn inspect(
     if below == 0 {
         return Err(LIMIT);
     }
-    for entry in fs::read_dir(&**path).map_err(gone)? {
+    let names = names(path, *left, deadline)?;
+    *left -= names.len();
+    for name in names {
         check(deadline)?;
-        *left = left.checked_sub(1).ok_or(LIMIT)?;
-        let mut path = path.below(entry.map_err(|_| IO)?.file_name());
+        let mut path = path.below(name);
         // What is gone since the folder was read is no reason to stop.
         let found = match patient(until, || look(&path)) {
             Err(MISSING) => continue,
