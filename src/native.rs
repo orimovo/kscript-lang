@@ -805,7 +805,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
                 writeln!(source, "s.tick({id},{pc})?;").unwrap();
                 writeln!(source, "s.tick_at({id},{},1)?;", pc + 1).unwrap();
                 writeln!(source, "s.tick_at({id},{},2)?;", pc + 2).unwrap();
-                writeln!(source, "{{let value=s.locals[base+{receiver}].index(&s.locals[base+{index}])?; s.stack.push(value);}}").unwrap();
+                writeln!(source, "{{let value=local(&s.locals,base,{receiver}).index(local(&s.locals,base,{index}))?; s.push(value);}}").unwrap();
                 pc += 3;
             } else {
                 writeln!(source, "s.tick({id},{pc})?;").unwrap();
@@ -820,11 +820,11 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
                     match keys {
                         0 => writeln!(
                             source,
-                            "runtime::release(&s.stack,{n},&mut s.locals[base+{slot}]);"
+                            "runtime::release(&s.stack,{n},local_mut(&mut s.locals,base,{slot}));"
                         ),
                         _ => writeln!(
                             source,
-                            "s.locals[base+{slot}].release_path(&s.stack,{n},{keys});"
+                            "local_mut(&mut s.locals,base,{slot}).release_path(&s.stack,{n},{keys});"
                         ),
                     }
                     .unwrap();
@@ -1136,7 +1136,7 @@ impl Scalars<'_> {
                         batch.slots.insert(i);
                         format!("v{i}")
                     } else {
-                        format!("match s.locals[base+{i}]{{ Val::Int(n)=>Some(n), _=>None }}")
+                        format!("match local(&s.locals,base,{i}){{ Val::Int(n)=>Some(*n), _=>None }}")
                     }
                 }
                 Binary(k) if self.batch.is_some() && d >= entry + 2 && &*p.strings[k] == "%" => {
@@ -1245,12 +1245,12 @@ fn instruction(code: &mut String, p: &Program, op: Op, operands: &mut Operands, 
         Bool(b) => format!("Val::Bool({b})"),
         String(i) => format!("Val::Str(values::Text::literal({}))", operands.text(p, i)),
         Literal(i) => format!("Val::literal({})?", string(i)),
-        Load(i) => format!("s.locals[base+{i}].clone()"),
+        Load(i) => format!("local(&s.locals,base,{i}).clone()"),
         List(n) => format!("runtime::list(&mut s.stack,{n})?"),
         Map(n) => format!("runtime::map(&mut s.stack,{n})?"),
         Join(n) => format!("runtime::join(&mut s.stack,{n})?"),
         LocalField(slot, k, optional) => format!(
-            "runtime::local_field(&s.locals[base+{slot}], {}, {optional}, s.stack.len())?",
+            "runtime::local_field(local(&s.locals,base,{slot}), {}, {optional}, s.stack.len())?",
             string(k)
         ),
         Field(k, optional) => format!(
@@ -1311,9 +1311,9 @@ fn instruction(code: &mut String, p: &Program, op: Op, operands: &mut Operands, 
         ),
         _ => {
             let stmt = match op {
-                Store(i) => format!("s.locals[base+{i}]=s.pop()?;"),
+                Store(i) => format!("*local_mut(&mut s.locals,base,{i})=s.pop()?;"),
                 SetPath(i, n) => format!(
-                    "{{let v=s.pop()?;let at=s.stack.len().checked_sub({n}).ok_or(\"KS_STACK\")?;let mut cost=0;let done=s.locals[base+{i}].set_path(&s.stack[at..],v,&mut cost);s.stack.truncate(at);s.charge(cost)?;done?;}}"
+                    "{{let v=s.pop()?;let at=s.stack.len().checked_sub({n}).ok_or(\"KS_STACK\")?;let mut cost=0;let done=local_mut(&mut s.locals,base,{i}).set_path(&s.stack[at..],v,&mut cost);s.stack.truncate(at);s.charge(cost)?;done?;}}"
                 ),
                 Clear(start, end) => {
                     format!("s.locals[base+{start}..base+{end}].fill(Val::Null);")
@@ -1331,7 +1331,7 @@ fn instruction(code: &mut String, p: &Program, op: Op, operands: &mut Operands, 
                     format!("if {cond}{{block={d};continue}}s.pop()?;")
                 }
                 RangeEnd(a, b, d) => {
-                    format!("if s.locals[base+{a}]==s.locals[base+{b}]{{block={d};continue}}")
+                    format!("if local(&s.locals,base,{a})==local(&s.locals,base,{b}){{block={d};continue}}")
                 }
                 Advance(a, b, d) => format!(
                     "if !runtime::advance(&mut s.locals[base..],{a},{b})?{{block={d};continue}}"
@@ -1366,5 +1366,5 @@ fn instruction(code: &mut String, p: &Program, op: Op, operands: &mut Operands, 
             return;
         }
     };
-    writeln!(code, "{{let value={text}; s.stack.push(value);}}").unwrap();
+    writeln!(code, "{{let value={text}; s.push(value);}}").unwrap();
 }
