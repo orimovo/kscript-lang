@@ -33,4 +33,5 @@ Unreleased. Decided by the owner on 25 December. Security-relevant: it needs an 
 | Provider | `cargo test --locked --manifest-path services/Cargo.toml passkeys`, and `session` |
 | VM and built programs | `tests/signed_in.py`, `tests/passkeys.py`, `tests/make_auth.py`, `tests/accounts.py`, `tests/sessions.py` and `tests/browser_auth.py` of kscript-libraries |
 | That the tests see a fault | 13 broken forms of the library and 13 of the provider, each red |
-| Not checked | A real browser that comes from another site, Safari, Firefox |
+| Chromium: a link on another site opens the page of the signed-in person, a form there signs nobody out | `tests/accounts.py --browser`, by hand on macOS. Red with the library of before |
+| Not checked | Safari and Firefox |
