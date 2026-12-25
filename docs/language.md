@@ -2217,7 +2217,7 @@ See the [form tests](../tests/typed_forms.rs).
 
 A named block can declare a record type. The library opts in when the third parameter of `field` has the type `FieldType`, an interface it exports as `{name: string, nullable: bool, refinement: string?, default: any}`. This is the F7 experiment of elegant blocks.
 
-```kscript fragment
+```kscript service
 import "kscript/orm" as model
 
 type Title with [string] { max: 200 }
@@ -2243,9 +2243,9 @@ echo column(title) == Book.Field.title
 
 ### Exposed models
 
-A route handler returns a model only when its declaration says `exposed`. This applies once the model library opts in with an `exposed: bool = false` parameter on `block`. ⚠️ `kscript/orm` in the current catalogue does not have it yet, so nothing is checked until it does.
+A route handler returns a model only when its declaration says `exposed`. The rule belongs to the model library: it has an `exposed: bool = false` parameter on `block`, as `kscript/orm` does. The two lines marked `KS_EXPOSE` are refused when a route uses them.
 
-```kscript fragment
+```kscript service
 import "kscript/orm" as orm
 
 orm User { id: int, passwordHash: string }
@@ -2253,7 +2253,7 @@ orm Post(exposed) { id: int, title: string }
 
 fn post(): Post => {id: 1, title: "Hi"}          // returned
 fn user(): User => {id: 1, passwordHash: "x"}    // KS_EXPOSE
-fn rows(): list => User->page(limit: 10).rows    // KS_EXPOSE: untyped
+fn rows(): list => User->rows(10)               // KS_EXPOSE, the list has no type
 ```
 
 | Handler result, in a program that holds an opted-in library | Outcome |
@@ -2276,9 +2276,9 @@ Check: `cargo test --locked --all-features --test it model_exposure::`.
 
 ### Model IDs and relations
 
-The library supplies both types. The compiler gives each model its own ID type, describes each relation and never adds a query. ⚠️ `kscript/orm` in the current catalogue has neither `Id`, relations nor `with` yet.
+The library supplies both types. The compiler gives each model its own ID type, describes each relation and never adds a query.
 
-```kscript fragment
+```kscript service
 import "kscript/orm" as orm
 
 orm User(table: "users") { id: orm.Id, name: string, posts: orm.HasMany<Post>(by: .author), profile: orm.HasOne<Profile> }
@@ -2286,7 +2286,7 @@ orm Post(table: "posts") { id: orm.Id, author: User.Id, editor: User.Id?, title:
 orm Tag(table: "tags") { id: orm.Id, name: string, posts: orm.ManyToMany<Post> }
 orm Profile(table: "profiles") { id: orm.Id, user: User.Id(unique), bio: string }
 
-let user: User = User->with([.posts])->find(1).row ?? {}
+let user = User->with([.posts])->find(1)   // the user with its posts, or null
 ```
 
 | Rule | Detail |
@@ -2297,7 +2297,7 @@ let user: User = User->with([.posts])->find(1).row ?? {}
 | The other side | `author: orm.BelongsTo<Author>` is the one record that a field of this model points to. The library receives `by` (this model's field), `toKey` and `model`. It needs one field typed `Author.Id`, or `(by: .author_id)` |
 | Relation | A field of a one-parameter generic record the library exports, such as `HasMany<Post>`, when its `FieldType` declares `relation?`. The library receives `{kind, by, model}` |
 | Linking field | `by` is the one field of the other model typed as this model's ID. With several, the relation names one: `(by: .author)`. None, an unnamed choice, a field of another type, or a model without its own ID is `KS_RELATION`. In a model related to itself, its own ID does not count: `parent: Cat.Id?, kittens: orm.HasMany<Cat>` |
-| Default table | When the library's `block` takes `table: string? = null`, a model without `table:` is named in snake case and plural: `BlogPost` is `blog_posts`, `HTTPLog` is `http_logs`. `kscript/orm` needs a release that does this. See the endings below |
+| Default table | When the library's `block` takes `table: string? = null`, a model without `table:` is named in snake case and plural: `BlogPost` is `blog_posts`, `HTTPLog` is `http_logs`. `kscript/orm` does this. See the endings below |
 | Shared table | Two models on one table are `KS_DUPLICATE`, unless both write `table:`. This covers other files, libraries, models declared inside functions and blocks, casing (`HTTPLog`, `HttpLog`) and a default equal to a written `table:`. No model may share a hidden link table, with or without `table:`, because it would read and write the pairs. Write `(through: PostTag)` to use your own model |
 | Written table | With such a library, `table:` is text or a constant. Anything computed, `null` included, is `KS_CONST`. A direct `orm.block(..)` call is not a model declaration and is not checked |
 | Many to many | The record named `ManyToMany`. Both models need an `Id`. The library receives `by` and `to`, the link table's columns for this model's ID and the other's: each model's name in lower case with underscores, `BlogPost` as `blog_post`. It creates the table |
@@ -2321,9 +2321,12 @@ Default table endings apply to the whole name. There are no irregular plurals, s
 
 #### The ID of one of several models
 
-```kscript fragment
+```kscript service
+import "kscript/orm" as orm
+
 orm Comment { id: orm.Id, target: Post.Id | Video.Id, text: string }
 orm Post { id: orm.Id, comments: orm.HasMany<Comment> }
+orm Video { id: orm.Id }
 
 fn title(target: Comment.target): string => match target {
     Post.Id => "post {target.id}"
@@ -2343,7 +2346,7 @@ echo title(note.target)
 | The other side | `orm.HasMany<Comment>` on `Post` matches the field and its `type`. It counts as a linking field, so a second one needs `by:`. A link model cannot use such a field |
 | Library | `FieldType` declares `targets?: list<string>` and `Relation` declares `target?: string`, else the field is `KS_RELATION`. `name` is the type of the IDs |
 
-⚠️ `kscript/orm` in the current catalogue does not declare them yet. Not built: loading the target itself through `with`. Match, then `find`.
+⚠️ Not built: loading the target itself through `with`. Match, then `find`.
 
 Check: `cargo test --locked --all-features --test it -- model_relations:: default_tables:: polymorphic_ids::`.
 

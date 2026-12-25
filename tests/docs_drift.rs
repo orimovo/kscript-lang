@@ -293,11 +293,11 @@ const KNOWN_PROSE: &[&str] = &[
 
 /// Examples that illustrate a design or a planned form are tagged
 /// `kscript fragment` and are not checked. The count may only fall.
-const FRAGMENT_CEILING: usize = 38;
+const FRAGMENT_CEILING: usize = 31;
 /// Libraries that reach a service program, which a project grants by name.
 const SERVICES: &[&str] = &[
-    "ai", "auth", "cache", "client", "desktop", "job", "mail", "oidc", "orm", "queue", "shared",
-    "sql", "worker",
+    "ai", "auth", "cache", "client", "database", "desktop", "job", "mail", "oidc", "orm", "queue",
+    "shared", "sql", "worker",
 ];
 
 /// Libraries the pinned catalogue does not hold yet. Their examples are
@@ -305,7 +305,11 @@ const SERVICES: &[&str] = &[
 const NEXT: &[&str] = &["session", "settings", "test-app"];
 /// Versions that a `kscript next` example needs. It is checked from the first
 /// catalogue that holds them. Then change its tag and take the line out.
-const NEWER: &[(&str, &str)] = &[("client", "0.1.0-rc.8"), ("routes", "0.6.0-rc.10")];
+const NEWER: &[(&str, &str)] = &[
+    ("client", "0.1.0-rc.8"),
+    ("http", "0.3.0-rc.10"),
+    ("routes", "0.6.0-rc.18"),
+];
 
 /// `0.6.0-rc.10` in the order of versions. The catalogue has no other form.
 fn order(version: &str) -> Vec<u64> {
