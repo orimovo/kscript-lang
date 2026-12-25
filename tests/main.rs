@@ -157,6 +157,7 @@ mod service_workers;
 mod settings;
 mod shell;
 mod sockets;
+mod start_notices;
 mod struct_unions;
 mod stylesheets;
 mod tagged_enums;

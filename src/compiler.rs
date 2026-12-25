@@ -2525,8 +2525,12 @@ fn compile_with_root(
     #[cfg(feature = "host")]
     cx.check_deferred_grants(&sources, &needed)?;
     #[cfg(feature = "host")]
-    if let Some(answer) = cx.auto_files(&sources) {
-        cx.program.bodies[answer].ops[0] = Op::Bool(true);
+    {
+        cx.program.ahead.1 = crate::modules::live_policy(modules);
+        if let Some(answer) = cx.auto_files(&sources) {
+            cx.program.bodies[answer].ops[0] = Op::Bool(true);
+            cx.program.ahead.1 |= crate::system::FILES;
+        }
     }
     #[cfg(feature = "host")]
     cx.check_computed(&sources)?;

@@ -125,7 +125,7 @@ The other computer needs no KScript. The window program and the script are insid
 | `environments` | The one of `kscript build --app --env NAME`. Without `--env` none, whatever this computer has |
 | `.env` and `.env.NAME` | Never read, neither at the build nor where the app starts. Name a variable under `rights.env` instead |
 
-⚠️ A person can read what is in the app: the settings of the service, with a password in them, are a file inside.
+⚠️ A person can read what is in the app: the settings of the service, with a password in them, are a file inside. The file of `rights.service` is checked as one of [`build.files`](security.md#files-inside-a-built-program), and the build names it.
 
 ### What goes into the app
 

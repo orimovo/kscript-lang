@@ -108,10 +108,12 @@ pub struct Program {
     #[cfg(feature = "host")]
     pub ahead: Ahead,
 }
-/// How a helper thread runs an entry of this program, if a block has any.
+/// What only the host needs of a program beside its instructions: how a helper
+/// thread runs an entry of it, if a block has any, and what a service says when
+/// it starts, as `system::FILES` and its neighbours.
 #[cfg(feature = "host")]
 #[derive(Clone, Default)]
-pub struct Ahead(pub Option<std::sync::Arc<crate::ahead::Run>>);
+pub struct Ahead(pub Option<std::sync::Arc<crate::ahead::Run>>, pub u8);
 #[cfg(feature = "host")]
 impl std::fmt::Debug for Ahead {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

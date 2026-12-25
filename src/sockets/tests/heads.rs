@@ -1441,6 +1441,85 @@ fn a_busy_worker_wakes_the_host_for_a_request_in_pieces() {
     assert!(host.join().unwrap());
 }
 
+/// The next request that a worker gets, without waiting for one.
+fn taken(sockets: &Sockets) -> String {
+    ready(sockets, Duration::ZERO).map_or(String::new(), |got| got.head)
+}
+
+/// A request that comes in pieces is read by a worker between two whole ones,
+/// so it waits for no thread to wake. No host thread runs here.
+#[test]
+fn a_worker_reads_a_request_in_pieces_between_whole_ones() {
+    for (first, rest) in [
+        ("GET /split HTTP/1.1\r\n", "\r\n"),
+        ("POST /split HTTP/1.1\r\nContent-Length: 4\r\n\r\nab", "cd"),
+    ] {
+        let sockets = Sockets::default();
+        let (mut client, stream) = by_hand(&sockets);
+        client.write_all(first.as_bytes()).unwrap();
+        arrived(&stream);
+        sockets.lock().admit(stream, HERE);
+        sockets.lock().clock.advance(POLL_FRESH_FOR);
+        client.write_all(rest.as_bytes()).unwrap();
+        arrived(&sockets.lock().heads[0].stream);
+        sockets.lock().ready.push_back(waits("GET /whole"));
+        assert_eq!(taken(&sockets), "GET /whole");
+        // Whole ones keep coming. It goes before those that come after it.
+        sockets.lock().ready.push_back(waits("GET /whole"));
+        assert!(taken(&sockets).contains("/split"), "{first:?}");
+    }
+}
+
+/// The rest of a large body is the host's to read, not a worker's.
+#[test]
+fn a_worker_leaves_a_large_body_to_the_host() {
+    let sockets = Sockets::default();
+    let (mut client, stream) = by_hand(&sockets);
+    let head = format!(
+        "POST /large HTTP/1.1\r\nContent-Length: {}\r\n\r\n",
+        PIECE + 1
+    );
+    client.write_all(head.as_bytes()).unwrap();
+    arrived(&stream);
+    sockets.lock().admit(stream, HERE);
+    client.write_all(b"a").unwrap();
+    arrived(&sockets.lock().heads[0].stream);
+    sockets.lock().clock.advance(POLL_FRESH_FOR);
+    assert_eq!(taken(&sockets), "");
+    assert!(sockets.lock().heads[0].bytes.is_empty());
+}
+
+/// Workers look at those that are slow once in a while, not before each request.
+#[test]
+fn a_worker_looks_at_a_slow_request_once_in_a_while() {
+    let sockets = Sockets::default();
+    let (mut client, stream) = by_hand(&sockets);
+    client.write_all(b"GET /slow HTTP/1.1\r\n").unwrap();
+    arrived(&stream);
+    sockets.lock().admit(stream, HERE);
+    sockets.lock().clock.advance(POLL_FRESH_FOR);
+    assert_eq!(taken(&sockets), "");
+    client.write_all(b"\r\n").unwrap();
+    arrived(&sockets.lock().heads[0].stream);
+    assert_eq!(taken(&sockets), "");
+    sockets.lock().clock.advance(POLL_FRESH);
+    assert!(taken(&sockets).contains("/slow"));
+}
+
+/// A pause of the host is nobody's fault, also when a worker is first to look.
+#[test]
+fn a_worker_that_looks_after_a_pause_turns_no_slow_client_away() {
+    let sockets = Sockets::default();
+    let (mut client, stream) = by_hand(&sockets);
+    client.write_all(b"GET /paused HTTP/1.1\r\n").unwrap();
+    arrived(&stream);
+    sockets.lock().admit(stream, HERE);
+    client.write_all(b"\r\n").unwrap();
+    arrived(&sockets.lock().heads[0].stream);
+    sockets.lock().clock.advance(DEFAULT_HEAD * 3);
+    assert!(taken(&sockets).contains("/paused"));
+}
+
 /// A flood of clients that only connect does not cost a wait for each of them.
 #[test]
 fn a_silent_client_is_not_waited_for_right_after_another() {

@@ -108,6 +108,10 @@ pub fn run(file: &str, options: &[String], dev: bool, human: bool) -> Result<()>
         .map_or(Value::Null, |mut manifest| manifest["app"].take());
     let rights = settings["rights"].clone();
     let carried = crate::built_files::carried(&root)?;
+    // It goes into the app, where everybody who gets it can read it.
+    if let Some(given) = rights["service"].as_str() {
+        crate::built_files::one(&root, "\"service\" in \"rights\"", given)?;
+    }
     let program = crate::image(&loaded, &all, carried.pack.len())?;
     if !matches!(program.kind, image::Kind::Own) {
         return Err(failed(
