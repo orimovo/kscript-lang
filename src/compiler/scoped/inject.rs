@@ -2,7 +2,7 @@
 //! The raw request, a provider type from an imported library and a validated
 //! body come from block hooks and an application call, never from a function
 //! value the library holds. Host builds only.
-use super::{asks::Asked, *};
+use super::{asks::Asked, reads::LIST_INPUT, *};
 
 /// How many files a field for several has room for.
 const FILES: i64 = 16;
@@ -125,7 +125,7 @@ impl Compiler<'_, '_> {
         let ty = self.cx.resolve(owner, &p.ty);
         let base = ty.trim_end_matches('?');
         let Some(id) = rule_id(base) else {
-            return false;
+            return self.listed(c, &ty);
         };
         let rule = &self.cx.program.rules[id];
         self.cx.type_ids[c.owner].get("Context") == Some(&id)
@@ -147,7 +147,7 @@ impl Compiler<'_, '_> {
         let ty = self.cx.resolve(owner, &p.ty);
         let base = ty.trim_end_matches('?');
         let Some(id) = rule_id(base) else {
-            return false;
+            return self.listed(c, &ty);
         };
         let rule = &self.cx.program.rules[id];
         let request = self.cx.names[c.owner].get("request").is_some_and(|&f| {
@@ -278,7 +278,11 @@ impl Compiler<'_, '_> {
         let ty = self.cx.resolve(owner, &p.ty);
         let base = ty.trim_end_matches('?');
         let Some(id) = rule_id(base) else {
-            return Ok(false);
+            let listed = self.listed(c, &ty);
+            if listed {
+                self.body(c, p, &ty, args, s, first)?;
+            }
+            return Ok(listed);
         };
         // The older `ctx: routes.Context` shape.
         if self.cx.type_ids[c.owner].get("Context") == Some(&id) {
@@ -500,7 +504,8 @@ impl Compiler<'_, '_> {
         // A body interface that shares a name with an imported provider's
         // type is almost certainly a missing qualifier, and would let the
         // request choose the identity. Refuse it.
-        if let Some(id) = rule_id(ty)
+        let listed = self.listed(c, ty);
+        if let Some(id) = rule_id(ty.trim_end_matches('?').trim_end_matches("[]"))
             && let Some(decl) = self.cx.declarations.get(id)
         {
             let shadows = self.cx.modules[self.module].imports.values().any(|&m| {
@@ -533,14 +538,18 @@ impl Compiler<'_, '_> {
                 "A handler binds at most one request body",
             ));
         }
-        let input = self.fixed_hook(c, "input", 1)?;
+        let (hook, sent, missing) = match listed {
+            true => (LIST_INPUT, "list?", "body[]"),
+            false => ("input", "map?", "body"),
+        };
+        let input = self.fixed_hook(c, hook, 1)?;
         let reject = self.fixed_hook(c, "reject", 2)?;
         let invalid = self.fixed_hook(c, "invalid", 2)?;
         let result = &self.cx.functions[s.hit - 1].1.result;
         if self.cx.resolve(
             c.owner,
             self.cx.functions[input - 1].1.result.as_deref().unwrap(),
-        ) != "map?"
+        ) != sent
             || &self.cx.functions[reject - 1].1.result != result
             || &self.cx.functions[invalid - 1].1.result != result
             || self.cx.functions[invalid - 1].1.params[1].ty != "map"
@@ -549,7 +558,7 @@ impl Compiler<'_, '_> {
         }
         // A library with this hook tells a form from JSON. A form is read by
         // the declared types, and JSON as strictly as any other data.
-        let form = self.form_hook(c)?;
+        let form = self.form_hook(c)?.filter(|_| !listed);
         let base = ty.trim_end_matches('?');
         let hidden = format!("#{}", p.name);
         let slot = self.declare(&hidden, base.to_owned(), false)?;
@@ -575,12 +584,12 @@ impl Compiler<'_, '_> {
         self.emit(Op::Call(input, s.one));
         let have = self.emit(Op::KeepValue(0));
         self.emit(Op::Unguard);
-        self.reject_tail(c, s, first, reject, "body", true)?;
+        self.reject_tail(c, s, first, reject, missing, true)?;
         self.patch(have);
         // `&` reads a form and `%` is strict. `~` converts the text of either
         // for a library that cannot tell them apart.
         // A mapping's rule names the struct, and says how alone.
-        let mapped = c.reads.take().map(|id| format!("={id}"));
+        let mapped = c.reads.as_ref().map(|id| format!("={id}"));
         let read = |this: &mut Self, how: char| {
             let mapped = mapped.as_deref().filter(|_| how == '%');
             if let Some(asked) = asked {
@@ -595,6 +604,7 @@ impl Compiler<'_, '_> {
             this.spans[boundary] = at;
         };
         match filled {
+            None if listed => read(self, '%'),
             None => read(self, '~'),
             Some(filled) => {
                 read(self, '%');
@@ -626,7 +636,7 @@ impl Compiler<'_, '_> {
             self.patch(refused);
         }
         self.emit(Op::Store(errslot));
-        if form.is_some() || c.page.is_some() {
+        if form.is_some() || listed || c.page.is_some() {
             let names = crate::form::showable(base, &self.cx.program.rules);
             self.mark_showable(errslot, &names);
         }

@@ -1067,7 +1067,8 @@ fn declared_names(
         return Some(left.map(|(word, after)| (word.to_owned(), after)).collect());
     }
     let want = match head {
-        [.., ")", "->", compiler::READS_MODIFIER, "("] => Want::Mapping,
+        [.., ")", "->", compiler::READS_MODIFIER, "("]
+        | [.., ")", "->", compiler::READS_MODIFIER, "(", "["] => Want::Mapping,
         [.., "->", "parseJson", "("] | [.., "->", "parseJson" | "toJson", "(", "["] => {
             Want::Mapping
         }

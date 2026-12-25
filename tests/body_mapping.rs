@@ -22,6 +22,8 @@ json RepoApi for Repo {
 fn store(repo: Repo): string => "stored {repo.login} {repo.stars}"
 "#;
 
+const MANY: &str = "fn many(repos: list<Repo>): string => \"stored {repos->map(fn(r) => \"{r.login} {r.stars}\")->join(\", \")}\"\n";
+
 fn project() -> Project {
     let p = Project::new();
     p.put("http.kscript", HTTP);
@@ -53,6 +55,66 @@ echo form({{name: "a", stargazers_count: "12"}})
             "422 login:KS_FIELD:string stars:KS_FIELD:int | login,name,stars",
         ]
     );
+}
+
+#[test]
+fn a_list_arrives_under_the_keys_of_each_item() {
+    let source = format!(
+        r#"{REPO}{MANY}
+struct Secret {{ name: string, code: hidden string, note?: private string }}
+json SecretApi for Secret {{ code: "the_code" }}
+fn quiet(all: list<Secret>): string => "{{all.length}} {{all->toJson()}}"
+fn json(body: list?): string => routes("/repos", many: body, browser: false) {{ post("/repos", many)->reads([RepoApi]) }}
+fn secret(body: list): string => routes("/s", many: body, browser: false) {{ post("/s", quiet)->reads([SecretApi]) }}
+fn one(body: map): string => routes("/repos", json: body, browser: false) {{ post("/repos", many)->reads([RepoApi]) }}
+fn form(body: map): string => routes("/repos", sent: body, browser: false) {{ post("/repos", many)->reads([RepoApi]) }}
+fn next(body: list): string => routes("/b", many: body, browser: false) {{ post("/a", many)->reads([RepoApi]); post("/b", many)->reads([RepoApi]) }}
+let ok = {{name: "a", stargazers_count: 12, owner: {{login: "kyle", id: 1}}}}
+echo json([ok, ok->set("stargazers_count", 3)])
+echo json([])
+echo json([ok, {{name: "b", stargazers_count: "many", owner: {{id: 1}}}}])
+echo json([null, 3, ok->set("owner", 5)])
+echo json([[ok]])
+echo json(null)
+echo one(ok)
+echo form({{name: "a", stars: "12", login: "kyle"}})
+echo next([ok])
+echo secret([{{name: "n", the_code: "topsecret"}}])
+echo secret([{{name: 1, the_code: ["topsecret"]}}])
+echo secret([{{name: "n", the_code: "topsecret", note: "own"}}])
+"#
+    );
+    assert_eq!(
+        project().lines(&source),
+        [
+            "stored kyle 12, kyle 3",
+            "stored ",
+            "422 [1].owner.login:KS_FIELD:string [1].stargazers_count:KS_TYPE:int | ",
+            "422 [0]:KS_TYPE:Repo [1]:KS_TYPE:Repo [2].owner:KS_TYPE:map | ",
+            "422 [0]:KS_TYPE:Repo | ",
+            "reject body[]",
+            "reject body[]",
+            "reject body[]",
+            "stored kyle 12",
+            "1 [{\"name\":\"n\"}]",
+            "422 [0].the_code:KS_TYPE:string [0].name:KS_TYPE:string | ",
+            "422 [0].note:KS_PRIVATE:hidden string? | ",
+        ]
+    );
+}
+
+/// The database cannot be asked about each item of a list, and a check that
+/// is left out is no pass.
+#[test]
+fn a_struct_with_an_ask_line_has_no_list() {
+    let source = format!(
+        r#"{APP}
+json SignupApi for Signup {{ email: "mail" }}
+fn all(people: list<Signup>): string => "{{people.length}}"
+let r = routes("/a") {{ post("/a", all)->reads([SignupApi]) }}
+"#
+    );
+    asks::application().refuses(&source, "KS_TYPE", "reads");
 }
 
 #[test]
@@ -97,7 +159,7 @@ echo form({{email: "bob@example.test", team: "7", password: long()}})
 fn a_wrong_mapping_is_reported_at_its_name() {
     let p = project();
     let head = format!(
-        "{REPO}struct Other {{ id: int }}\njson OtherApi for Other {{ id: \"n\" }}\nfn plain(): string => \"plain\"\n"
+        "{REPO}struct Other {{ id: int }}\njson OtherApi for Other {{ id: \"n\" }}\nfn plain(): string => \"plain\"\n{MANY}fn allowed(repos: list<Repo>): bool => true\n"
     );
     for (route, code, at) in [
         (
@@ -116,6 +178,28 @@ fn a_wrong_mapping_is_reported_at_its_name() {
             "KS_TYPE",
             "[RepoApi]",
         ),
+        ("post(\"/a\", many)->reads(RepoApi)", "KS_TYPE", "RepoApi"),
+        (
+            "post(\"/a\", many)->reads([OtherApi])",
+            "KS_TYPE",
+            "[OtherApi]",
+        ),
+        (
+            "post(\"/a\", plain)->reads([RepoApi])",
+            "KS_ROUTE_PARAM",
+            "reads",
+        ),
+        (
+            "post(\"/a\", many)->reads([RepoApi, RepoApi])",
+            "KS_TYPE",
+            "[RepoApi, RepoApi]",
+        ),
+        ("post(\"/a\", many)", "KS_ROUTE_PARAM", "many"),
+        (
+            "post(\"/a\", many)->use(allowed)->reads([RepoApi])",
+            "KS_ROUTE_PARAM",
+            "allowed",
+        ),
         ("post(\"/a\", store)->reads()", "KS_MISSING", "reads"),
         (
             "post(\"/a\", store)->reads(RepoApi)->reads(RepoApi)",
@@ -129,6 +213,12 @@ fn a_wrong_mapping_is_reported_at_its_name() {
             at,
         );
     }
+    let hook = "export fn inputList(";
+    assert!(ROUTES.contains(hook));
+    p.put("routes.kscript", &ROUTES.replace(hook, "fn inputList("));
+    let route = "post(\"/a\", many)->reads([RepoApi])";
+    let source = format!("{head}let r = routes(\"/a\") {{ {route} }}");
+    p.refuses(&source, "KS_SIGNATURE", "reads");
     // A library that takes every body as text cannot leave forms alone.
     let hook = "export fn form(";
     assert!(ROUTES.contains(hook));
@@ -144,6 +234,7 @@ fn the_modifier_and_the_mappings_complete() {
     for (route, item) in [
         ("post(\"/a\", store)->re", "reads()"),
         ("post(\"/a\", store)->reads(", "RepoApi"),
+        ("post(\"/a\", store)->reads([", "RepoApi"),
     ] {
         let source = format!("{REPO}let r = routes(\"/a\") {{ {route}");
         p.put("main.test.kscript", &source);

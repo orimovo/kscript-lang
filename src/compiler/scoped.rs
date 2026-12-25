@@ -1408,6 +1408,10 @@ impl Compiler<'_, '_> {
         #[cfg_attr(not(feature = "host"), allow(unused_mut))]
         let mut binding = (checks.clone(), modules.clone());
         #[cfg(feature = "host")]
+        {
+            c.reads = None;
+        }
+        #[cfg(feature = "host")]
         if selection {
             c.page = self.refused_page(c, child, reference)?;
             if let Some(page) = &mut c.page {
@@ -2532,11 +2536,14 @@ impl Compiler<'_, '_> {
                                 && !self.injected(c, owner, p)
                         })
                     {
-                        return Err(err(
-                            "KS_ROUTE_PARAM",
-                            self.at,
-                            &format!("The route has no :{} path segment", p.name),
-                        ));
+                        let text = match item_rule(&self.cx.resolve(owner, &p.ty)) {
+                            Some(id) if self.cx.program.rules[id].base == "map" => {
+                                "A JSON list is read with a mapping of its struct: ->reads([Name])"
+                                    .to_owned()
+                            }
+                            _ => format!("The route has no :{} path segment", p.name),
+                        };
+                        return Err(err("KS_ROUTE_PARAM", self.at, &text));
                     }
                     "param"
                 }
