@@ -1101,13 +1101,13 @@ fn test_only(from: &Path, to: &Path) -> Result<()> {
     Ok(())
 }
 
-/// One copy of the sort, about 6 KB, for every list of JSON values.
+/// One copy of the sort for every list of JSON values.
 #[inline(never)]
 pub(crate) fn sort_values(
     items: &mut [Value],
     compare: &mut dyn FnMut(&Value, &Value) -> std::cmp::Ordering,
 ) {
-    items.sort_by(compare);
+    crate::maps::arrange(items, compare);
 }
 
 fn denied() -> Value {
@@ -1915,7 +1915,7 @@ pub fn lib_get(root: &Path, omit: &[String]) -> Result<Value> {
     if !pins.is_empty() {
         lock["packages"] = json!(pins);
     }
-    let text = serde_json::to_string_pretty(&lock).unwrap() + "\n";
+    let text = locks::canonical(&lock);
     if text.len() > 64 * 1024 {
         return Err(error("KS_LOCK", "Library selection too large"));
     }
@@ -2424,7 +2424,7 @@ impl<'a> Graph<'a> {
             .filter(|(n, _)| package.dependencies.contains_key(*n))
             .flat_map(|(_, p)| p.folders.iter().cloned())
             .collect();
-        folders.sort();
+        crate::maps::sort(&mut folders);
         folders.dedup();
         let mut names: BTreeMap<&str, &str> = BTreeMap::new();
         for folder in &folders {
@@ -2493,7 +2493,7 @@ impl<'a> Graph<'a> {
                     files.push(file);
                 }
             }
-            files.sort();
+            crate::maps::sort(&mut files);
             if files.len() > 256 {
                 return Err(bad("A folder holds at most 256 files"));
             }
@@ -5862,7 +5862,7 @@ pub fn new_library(name: &str, root: &Path) -> Result<Value> {
     }
     directory(root.parent().ok_or_else(crate::usage)?)?;
     let manifest = json!({"schemaVersion":1,"name":name,"version":"0.1.0","kind":"library","exports":{".":"src/index.kscript"},"capabilities":[],"dependencies":{}});
-    let text = serde_json::to_string_pretty(&manifest).unwrap() + "\n";
+    let text = locks::canonical(&manifest);
     let fail = |_| {
         error(
             "KS_CREATE",
