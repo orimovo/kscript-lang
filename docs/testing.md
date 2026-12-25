@@ -133,7 +133,9 @@ fn testGuest() {
 
 `press` sends the form as a browser does, with its hidden inputs and what the page had filled in. It works on a live component too. No script runs.
 
-```kscript fragment
+```kscript next
+import "kscript/test-app" as app
+
 fn testRename() {
     let page = app.get("/books/7/edit")
     let saved = page->press("Save", {Title: "Dune Messiah", read: true})
