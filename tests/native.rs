@@ -107,6 +107,45 @@ echo "{site} {site.size} {v} {v.prerelease} {hw} {port}"
 }
 
 #[test]
+fn dates_and_times_are_checked_ordered_and_written_in_one_form() {
+    let s = Script::new(
+        r#"
+struct Entry { due: date, at: datetime }
+let due: date = " 2028-02-29 "
+let at: datetime = "2026-12-31t23:30:05.999-01:30"
+echo "{due} {at}"
+echo "{due.year} {due.month} {due.day} {at.date} {at.year} {at.hour} {at.minute} {at.second}"
+let next: date = "2028-03-01"
+assert(due < next and due == "2028-02-29" and due != next and next >= "2028-03-01")
+assert(at > "2027-01-01T00:00:00Z" and at == "2027-01-01T02:00:05+01:00")
+let text: string = due
+assert(text == "2028-02-29" and due->type() == "date" and at->type() == "datetime")
+// Each form of one moment prints the same, and every text has the same width.
+let same: list<datetime> = ["2026-06-01 12:00+02:00", "2026-06-01T10:00:00Z", "2026-06-01t10:00:00.000001z", "2026-05-31T23:00:00-11:00"]
+for one in same { assert(one == "2026-06-01T10:00:00Z" and "{one}".length == 20) }
+// An offset may move a moment over a month, a year or a leap day.
+let over: datetime = "2028-03-01T00:30:00+01:00"
+let back: datetime = "2026-12-31T23:30:00-01:00"
+echo "{over} {back}"
+let entry: Entry = '{"due": "2026-01-02", "at": "2026-01-02T03:04:05+00:00"}'->parseJson()
+echo entry->toJson()
+let form = Entry.fromForm({due: "2028-02-29", at: "2026-01-02T03:04:05+01:00"})
+echo "{form.due} {form.at}"
+fn taken(text: string): bool {
+    let _: date = text catch Type => return false
+    return true
+}
+assert(taken("2028-02-29") and not taken("2027-02-29"))
+"#,
+    );
+    let expected = "2028-02-29 2027-01-01T01:00:05Z\n2028 2 29 2027-01-01 2027 1 0 5\n2028-02-29T23:30:00Z 2027-01-01T00:30:00Z\n{\"at\":\"2026-01-02T03:04:05Z\",\"due\":\"2026-01-02\"}\n2028-02-29 2026-01-02T02:04:05Z";
+    assert_eq!(s.invoke("run", &[], 0)["output"], expected);
+    let out = s.native();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(out.stdout, format!("{expected}\n").as_bytes());
+}
+
+#[test]
 fn malformed_literals_and_dynamic_boundaries_have_precise_diagnostics() {
     for (kind, literal, code) in [
         ("ip", "'1.2.3.999'", "KS_IP"),
@@ -121,6 +160,29 @@ fn malformed_literals_and_dynamic_boundaries_have_precise_diagnostics() {
         ("port", "0", "KS_PORT"),
         ("port", "65536", "KS_PORT"),
         ("slug", "'bad--tag'", "KS_SLUG"),
+        ("date", "'2026-02-29'", "KS_DATE"),
+        ("date", "'1900-02-29'", "KS_DATE"),
+        ("date", "'2026-04-31'", "KS_DATE"),
+        ("date", "'2026-13-01'", "KS_DATE"),
+        ("date", "'2026-00-10'", "KS_DATE"),
+        ("date", "'0000-01-01'", "KS_DATE"),
+        ("date", "'2026-1-02'", "KS_DATE"),
+        ("date", "'26-01-02'", "KS_DATE"),
+        ("date", "'2026-01-02T00:00:00Z'", "KS_DATE"),
+        ("date", "''", "KS_DATE"),
+        ("datetime", "'2026-01-02'", "KS_DATETIME"),
+        ("datetime", "'2026-01-02T10:00:00'", "KS_DATETIME"),
+        ("datetime", "'2026-02-30T10:00:00Z'", "KS_DATETIME"),
+        ("datetime", "'2026-01-02T24:00:00Z'", "KS_DATETIME"),
+        ("datetime", "'2026-01-02T10:60:00Z'", "KS_DATETIME"),
+        ("datetime", "'2026-01-02T10:00:60Z'", "KS_DATETIME"),
+        ("datetime", "'2026-01-02T10:00:00+24:00'", "KS_DATETIME"),
+        ("datetime", "'2026-01-02T10:00:00+0100'", "KS_DATETIME"),
+        ("datetime", "'2026-01-02T10:00:00.Z'", "KS_DATETIME"),
+        ("datetime", "'2026-01-02T10Z'", "KS_DATETIME"),
+        ("datetime", "'0001-01-01T00:00:00+01:00'", "KS_DATETIME"),
+        ("datetime", "'9999-12-31T23:00:00-01:00'", "KS_DATETIME"),
+        ("datetime", "'2026-01-02T10:00:00Zé'", "KS_DATETIME"),
     ] {
         let prefix = format!("// 🧭\nlet x: {kind} = ");
         let s = Script::new(&format!("{prefix}{literal}"));
@@ -166,6 +228,8 @@ fn editor_offers_typed_members_once() {
         ("semver", "->sat", "satisfies()"),
         ("slug", ".wo", "words"),
         ("hex", "->toN", "toNumber()"),
+        ("date", ".ye", "year"),
+        ("datetime", ".sec", "second"),
     ] {
         let prefix = format!("fn demo(value: {t}) => value{suffix}");
         let s = Script::new(&format!("{prefix}XX"));

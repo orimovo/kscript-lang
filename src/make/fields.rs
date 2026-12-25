@@ -6,7 +6,9 @@ use crate::syntax::{self, Child, E, S, Stmt};
 
 const LIMIT: usize = 64;
 /// What kscript/orm stores, beside the types of the project.
-const COLUMNS: [&str; 7] = ["string", "int", "float", "bool", "email", "uuid", "slug"];
+const COLUMNS: [&str; 9] = [
+    "string", "int", "float", "bool", "email", "uuid", "slug", "date", "datetime",
+];
 
 /// A field of a struct, a model or a block, as it was written.
 #[derive(Clone, Debug, Default, PartialEq)]
