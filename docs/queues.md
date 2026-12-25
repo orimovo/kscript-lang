@@ -246,7 +246,7 @@ queue Dead {}
 queue Reading(retries: 3, backoff: 30s, lease: 60s, deadLetter: Dead, labels: {team: "books"}) {}
 ```
 
-`outcome.code` says why: `rejected`, `failed`, `threw` or `unclaimed`. The dead-letter record holds the payload, the attempt count, and the type and message of the error, so keep that queue as private as the first. Use it for nothing else: `kscript queue failed` uses up an attempt of any other job there. Without `deadLetter`, the queue keeps the job as failed.
+`outcome.code` says why: `rejected`, `failed`, `threw` or `unclaimed`. The dead-letter record holds the payload, the attempt count, and the type and message of the error, so keep that queue as private as the first. Without `deadLetter`, the queue keeps the job as failed.
 
 | Queue option | Default | Meaning |
 | --- | --- | --- |
