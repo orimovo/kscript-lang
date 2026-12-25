@@ -558,6 +558,24 @@ fn a_default_that_leads_back_to_itself_is_named() {
             one("kids: list<Board> = [{title: \"leaf\"}]\n    title: string = \"t\""),
             "[{title: \"leaf\"}]",
         ),
+        // The literal can be behind a branch.
+        (
+            one(
+                "kids: list<Board> = [true ? {title: \"leaf\"} : {title: \"other\"}]\n    title: string = \"t\"",
+            ),
+            "[true ? {title: \"leaf\"} : {title: \"other\"}]",
+        ),
+        (
+            one("kids: list<Board> = [null ?? {title: \"leaf\"}]\n    title: string = \"t\""),
+            "[null ?? {title: \"leaf\"}]",
+        ),
+        (
+            holds(
+                "Board",
+                "kids: list<Board> = [true ? {title: \"leaf\"} : {title: \"other\"}]\n    title: string = \"t\"",
+            ),
+            "[true ? {title: \"leaf\"} : {title: \"other\"}]",
+        ),
         // Nothing has to use the component.
         (
             holds(
@@ -572,7 +590,7 @@ fn a_default_that_leads_back_to_itself_is_named() {
                     "Side",
                     "name: string = \"s\"\n    back: Board? = {}\n    all: list<Board> = [{}]",
                 ),
-            "[{}]",
+            "{name: \"a\"}",
         ),
     ] {
         let (code, text) = p.refused(&source);
@@ -581,6 +599,22 @@ fn a_default_that_leads_back_to_itself_is_named() {
             ("KS_DEFAULT", at),
             "{source}"
         );
+    }
+    // One behind something worked out is met where it is built.
+    for field in [
+        "kids: list<int> = [count({title: \"leaf\"})]",
+        "kids: map = {a: {b: count({title: \"leaf\"})}}",
+        "kids: list<string> = [\"n{count({title: \"leaf\"})}\"]",
+        "kids: list<int> = [1 + [count({title: \"leaf\"})][0]]",
+        "kids: map = {a: Side(kid: {title: \"leaf\"})}",
+    ] {
+        let asked = holds("Board", &format!("{field}\n    title: string = \"t\""))
+            + "struct Side { kid: Board? = null }\nfn count(b: Board): int => 1\n";
+        // Used or not: the component's own function fills it in.
+        for source in [asked.clone() + used, asked.clone() + "echo \"ran\"\n"] {
+            let (code, _) = p.refused(&source);
+            assert_eq!(code, "KS_DEFAULT", "{source}");
+        }
     }
     // Naming the field that goes back ends the circle.
     let printed = p.both(&(two.replace("next: Board? = {}", "next: Board? = null") + used));
@@ -626,9 +660,9 @@ fn defaults_that_fill_defaults_end() {
     };
     assert_eq!(p.both(&chain(8, 2)), ["1"]);
     assert_eq!(p.both(&chain(31, 1)), ["1"]);
-    // The longest chain that compiles, which the stack has to hold. A value
-    // this deep is past what a run holds.
-    p.put("main.kscript", &format!("{IMPORTS}{}", chain(63, 1)));
+    // A chain near the longest that compiles, which the stack has to hold. A
+    // value this deep is past what a run holds.
+    p.put("main.kscript", &format!("{IMPORTS}{}", chain(47, 1)));
     let (code, data) = p.run(&["lock", "main.kscript"]);
     assert_eq!(code, Some(0), "{data}");
     // Too long a chain, too many fields in one that is short enough, and a
@@ -643,10 +677,54 @@ fn defaults_that_fill_defaults_end() {
         );
     }
     deep += "let c: C0 = {}\n";
-    for source in [chain(100, 1), chain(24, 2), deep] {
+    // Calls take the most stack, and a chain can go through them.
+    let mut calls = String::from("fn id(n: int): int => n\n") + &holds("C8", "n: int = 1");
+    for i in (0..8).rev() {
+        let next = i + 1;
+        let lit = "id(".repeat(20) + &format!("f{next}({{}})") + &")".repeat(20);
+        calls += &format!("fn f{next}(c: C{next}): int => c.n\n");
+        calls += &holds(
+            &format!("C{i}"),
+            &format!("k: list<int> = [{lit}]\n    n: int = 1"),
+        );
+    }
+    calls += "let c: C0 = {}\n";
+    for source in [chain(100, 1), chain(24, 2), deep, calls] {
         let (code, _) = p.refused(&source);
         assert_eq!(code, "KS_LIMIT", "{source}");
     }
+}
+
+// Names in a default are bound where the component is built, so nothing may
+// build it where it is only declared. Every line here ran on 0.17.0.
+#[test]
+fn a_default_with_names_in_it_still_runs() {
+    let p = Project::new("named");
+    let fields = "calls: list<any> = [{a: three()}]
+    ahead: map = {a: after()}
+    named: map = {a: LIMIT, b: Color.red}
+    place: map = {a: Place(row: 1)}
+    places: list<Place> = [Place(row: 1), {row: 2}]
+    held: map = {a: Other()}
+    worked: map = {a: 1 + 2, b: true ? 1 : 2, c: \"x\"->upper(), d: \"n{LIMIT}\"}
+    asked: list<int> = [rowOf({row: 9})]";
+    let shown = "{calls} {ahead} {named} {place} {places} {held.length} {worked} {asked}";
+    let source = format!(
+        "struct Place {{ row: int, col: int = 7 }}
+enum Color {{ red, blue }}
+const LIMIT = 4
+fn three(): int => 3
+{}{}{}fn after(): int => 5
+fn rowOf(p: Place): int => p.row + p.col
+fn page(): string => Board()
+let drawn = page()
+echo drawn->contains(\"a: 5\") and drawn->contains(\"b: red\") and drawn->contains(\"col: 7, row: 1\")
+",
+        holds("Other", "title: string = \"t\""),
+        holds("Board", fields).replace(">x</button>", &format!(">{shown}</button>")),
+        holds("Unused", fields),
+    );
+    assert_eq!(p.both(&source), ["true"]);
 }
 
 #[test]

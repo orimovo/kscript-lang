@@ -50,6 +50,7 @@ mod iteration;
 mod literals;
 mod mappings;
 mod written;
+use literals::CIRCLE;
 pub(crate) use literals::near_miss;
 mod markup;
 mod nullability;
@@ -460,10 +461,12 @@ struct DeferredBody {
 /// The defaults being filled in, each inside the one before it.
 #[derive(Default)]
 struct Filling {
-    /// Each one's place, and how deep the literals are together up to it.
-    within: Vec<((usize, Span), usize)>,
-    /// How many the outermost one has filled.
+    /// Each one's place, and whether it has filled another.
+    within: Vec<((usize, Span), bool)>,
+    /// How many of those under the outermost one have filled another.
     filled: usize,
+    /// How deep the building was at the outermost one.
+    base: usize,
 }
 
 struct Context<'a> {
@@ -474,6 +477,8 @@ struct Context<'a> {
     // `(constructor, parameter)` to the module that declared its default.
     default_owners: HashMap<(usize, usize), usize>,
     filling: Filling,
+    /// How many expressions and maps are being built one inside another.
+    nesting: usize,
     /// A model and the rule for one its library gives back.
     returned: Vec<(usize, usize)>,
     /// Copies of a model's rule that check what its library is given.
@@ -561,27 +566,6 @@ fn rule_literal(e: &Expr, blocks: &Blocks<'_>) -> Option<std::result::Result<Val
         );
     }
     literal(e, blocks)
-}
-
-/// Whether a default has a literal that may leave fields to be filled.
-fn holds_record(e: &Expr) -> bool {
-    match &e.kind {
-        E::Map(items, _) => !items.is_empty(),
-        E::List(items) => items
-            .iter()
-            .any(|item| matches!(item.kind, E::Map(..)) || holds_record(item)),
-        _ => false,
-    }
-}
-
-/// How many maps and lists are inside one another in a literal.
-fn literal_depth(e: &Expr) -> usize {
-    let inside = match &e.kind {
-        E::Map(items, _) => items.iter().map(|(_, v)| literal_depth(v)).max(),
-        E::List(items) => items.iter().map(literal_depth).max(),
-        _ => return 0,
-    };
-    1 + inside.unwrap_or(0)
 }
 
 // The declared type a `#id[]` list holds.
@@ -909,6 +893,7 @@ impl<'a> Context<'a> {
             stamped: HashMap::new(),
             default_owners: HashMap::new(),
             filling: Default::default(),
+            nesting: 0,
             returned: vec![],
             views: vec![],
             copies: HashMap::new(),
@@ -3964,6 +3949,8 @@ impl Compiler<'_, '_> {
         ids: Option<usize>,
         held: Option<usize>,
     ) -> Result<()> {
+        // A typed literal is built from here, with no `expression` around it.
+        self.cx.nesting += 1;
         let mut keys = HashSet::new();
         if items.len() > 10000 {
             return Err(err("KS_LIMIT", self.at, "Too many keys"));
@@ -4019,6 +4006,7 @@ impl Compiler<'_, '_> {
             }
         }
         self.emit(Op::Map(kept));
+        self.cx.nesting -= 1;
         Ok(())
     }
     // Naming a private field by a literal key is naming it. A `private set`
@@ -4509,6 +4497,12 @@ impl Compiler<'_, '_> {
         Ok(t)
     }
     fn expression(&mut self, e: &Expr) -> Result<String> {
+        self.cx.nesting += 1;
+        let built = self.build(e);
+        self.cx.nesting -= 1;
+        built
+    }
+    fn build(&mut self, e: &Expr) -> Result<String> {
         if let Some(entry) = self.inline_constant(e) {
             return Ok(self.emit_constant(entry));
         }
@@ -5716,28 +5710,33 @@ impl Compiler<'_, '_> {
         }
         self.bind_call(owner, id, args, None)
     }
-    /// Every default that is filled in comes through here. A record literal in
-    /// one can leave out a field, which fills another, so the bounds are here.
+    /// Every default that is filled in comes through here, whatever it holds:
+    /// a literal anywhere in it can leave out a field, which fills another.
     pub(super) fn default_argument(&mut self, owner: usize, written: &str, d: &Expr) -> Result<()> {
-        if !holds_record(d) {
-            return self.fill_default(owner, written, d);
-        }
         let at = (owner, span(d));
+        let nesting = self.cx.nesting;
         // It may be another file's, whose place the mistake has to name.
         let wrote = &self.cx.modules[owner];
         let mistake = |code, text| Err(in_module(wrote, err(code, at.1, text)));
-        let Filling { within, filled } = &mut self.cx.filling;
+        let Filling {
+            within,
+            filled,
+            base,
+        } = &mut self.cx.filling;
         if within.iter().any(|(outer, _)| *outer == at) {
-            let text = "This default leads back to itself. Write the field that closes the circle";
-            return mistake("KS_DEFAULT", text);
+            return mistake("KS_DEFAULT", CIRCLE);
         }
-        *filled = if within.is_empty() { 1 } else { *filled + 1 };
-        // A long chain of deep literals would outgrow the stack as one would.
-        let deep = within.last().map_or(0, |(_, deep)| *deep) + literal_depth(d);
-        if deep > 64 || *filled > 10000 {
+        match within.last_mut() {
+            None => (*filled, *base) = (0, nesting),
+            Some((_, filled_one)) if !*filled_one => (*filled_one, *filled) = (true, *filled + 1),
+            Some(_) => {}
+        }
+        // Each level takes stack, and a few fields each can be very many.
+        let deep = nesting.saturating_sub(*base) > 2 * crate::syntax::LIMIT;
+        if within.len() == 64 || deep || *filled > 10000 {
             return mistake("KS_LIMIT", "Defaults fill defaults too deeply or too often");
         }
-        within.push((at, deep));
+        within.push((at, false));
         let done = self.fill_default(owner, written, d);
         self.cx.filling.within.pop();
         done
