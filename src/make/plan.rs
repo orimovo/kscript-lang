@@ -387,6 +387,8 @@ impl Plan {
     /// Refreshes the locks of the project where the new code brings neither a
     /// package nor a right.
     fn locks(&mut self, root: &Path, stage: &Stage) -> Result<()> {
+        // Everything else that comes next needs the locks.
+        let after = std::mem::take(&mut self.next);
         let test = self.new.keys().any(|f| f.ends_with(".test.kscript"));
         for (name, args) in LOCKS {
             let path = root.join(name);
@@ -399,7 +401,7 @@ impl Plan {
             };
             if !exists(&path)? || !modules::regular(&path)?.is_file() {
                 // Only a person says yes to the rights in a first lock.
-                if test && name == "kscript.dev.lock" {
+                if test || self.migration {
                     later(self);
                 }
                 continue;
@@ -424,6 +426,7 @@ impl Plan {
                 self.changed.insert(name.to_owned(), (old, new));
             }
         }
+        self.next.extend(after);
         Ok(())
     }
 

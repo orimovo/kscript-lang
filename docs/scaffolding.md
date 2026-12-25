@@ -137,12 +137,13 @@ Unreleased. It needs the next library catalogue.
 ```sh
 kscript make model Author name:string
 kscript make model Book title:string "pages:int = 100" "price:float?" author:Author --all
+kscript lock
 kscript lock --env dev
 kscript lock --tests
 kscript test --service "$PWD/kscript-services" --temp-data
 ```
 
-`kscript-services` is the [program that holds the database](https://github.com/orimovo/kscript-libraries/blob/main/services/README.md). The test makes its own data and throws it away.
+`kscript-services` is the [program that holds the database](https://github.com/orimovo/kscript-libraries/blob/main/services/README.md). The test makes its own data and throws it away. To see the pages of your own database, run `kscript db migrate`, the seeder and `kscript serve`, each with the same `--service`. The command prints these lines too.
 
 | Flag | File | On its own |
 | --- | --- | --- |

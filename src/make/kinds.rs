@@ -452,6 +452,9 @@ impl Build<'_> {
         let model = self.view.model(title)?;
         let many = plural(file);
         self.plan.migration = self.words.wants("--migration");
+        if self.plan.migration {
+            self.plan.next.push(format!("kscript db migrate {SERVICE}"));
+        }
         if self.words.wants("--policy") {
             self.policy(&model, file)?;
             if !self.words.wants("--controller") {

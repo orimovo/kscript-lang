@@ -288,8 +288,8 @@ pub(crate) fn display(result: &Value) {
         let file = terminal::clean(item["file"].as_str().unwrap_or_default());
         let lines = item["lines"].as_array().map_or(&[][..], Vec::as_slice);
         match item["routes"].as_u64() {
-            Some(1) if !dry => println!("Added a route to  {file}"),
-            Some(n) if n > 1 && !dry => println!("Added {n} routes to  {file}"),
+            Some(1) if !dry => println!("Added a route to {file}"),
+            Some(n) if n > 1 && !dry => println!("Added {n} routes to {file}"),
             _ if dry => println!("Would change  {file}"),
             _ => println!("Changed  {file}"),
         }
