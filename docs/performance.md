@@ -145,12 +145,12 @@ Until 24 December CI built the runtime of these programs with 16 code generation
 
 **The start.** The runtime reads a `--fast` program once, before it runs. Until 24 December it copied each text and each list of locals into memory of its own, and every worker and helper thread read the program again. Now they share one program, and its text stays in the executable. Libraries of catalog/576.1, one worker, x86-64 musl on GitHub:
 
-| `--fast` | Startup | With one request | Peak KiB |
-| --- | ---: | ---: | ---: |
-| Starter, before → after | 1,090,574 → 745,038 | 1,282,786 → 929,723 | 4,052 → 3,892 |
-| Issues, before → after | 1,073,869 → 724,176 | 1,409,304 → 1,044,304 | 4,116 → 3,956 |
+| `--fast` | Startup | With one request |
+| --- | ---: | ---: |
+| Starter, before → after | 1,090,574 → 742,053 | 1,282,786 → 926,953 |
+| Issues, before → after | 1,073,869 → 725,636 | 1,409,304 → 1,046,044 |
 
-The deployed check starts one worker, the default, whatever the machine has. With more, macOS arm64 shows the memory of the starter: 2,608 → 1,968 KB with four workers and 3,600 → 2,160 KB with eight.
+The peak of one worker stayed the same within the spread above. The deployed check starts one worker, the default, whatever the machine has. With more, macOS arm64 shows the memory of the starter: 2,608 → 1,968 KB with four workers and 3,600 → 2,160 KB with eight.
 
 ```sh
 cargo build --release --locked --features host,mcp,fmt,lsp,debug,ide,fast-build --bins
