@@ -5265,11 +5265,13 @@ impl Compiler<'_, '_> {
     #[cfg(feature = "host")]
     fn check_steering(&self, owner: usize, id: usize, at: Span) -> Result<()> {
         let modules = &self.cx.modules;
+        let name = self.cx.functions[id - 1].1.name.as_str();
+        if !modules[owner].opens(name, &modules[self.module]) {
+            let message = "Only kscript/routes sends a live page. Return the page from a route";
+            return Err(err("KS_GRANT", at, message));
+        }
         let open = ["block", "field", "member"];
-        if !modules[owner].draws()
-            || modules[self.module].steers()
-            || open.contains(&self.cx.functions[id - 1].1.name.as_str())
-        {
+        if !modules[owner].draws() || modules[self.module].steers() || open.contains(&name) {
             return Ok(());
         }
         let message = "Only the application and the pages that it draws may call this";

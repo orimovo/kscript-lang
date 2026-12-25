@@ -30,7 +30,7 @@ routes { get("/", home) }
 
 `{Counter()}{Counter(count: 5)}` puts two on the page. Each keeps its own count.
 
-Add the packages with `kscript lib add`, and [one line of policy](https://github.com/orimovo/kscript-libraries/blob/main/libraries/kscript-component/README.md) so that the browser may load the script. Without the script, each button is a plain form that loads the page again.
+Add the packages with `kscript lib add`. There is nothing else to set up. Without JavaScript, each button is a plain form that loads the page again.
 
 | Generated | Meaning |
 | --- | --- |

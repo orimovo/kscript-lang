@@ -566,6 +566,8 @@ A [component](components.md) keeps the values that changed in the page. The page
 | A guessed key | `KSCRIPT_SECRET` has at least 32 bytes, else nothing starts (`KS_SECRET`). Only its length is checked, so make it random. Without it, each start draws its own. It is in no log and in no answer, and programs that KScript starts do not get it. ⚠️ Whoever may read the environment of the process can read it |
 | A large post | 16 KiB of state for each component. Files up to the size that the type of that form allows |
 | Script in the page | None inline. One file from the same site, whose address is its hash |
+| A wider policy for other pages | Only `kscript/routes` sends the policy that lets that file run, and only for a page on which a component was drawn. For the application or another package the call is `KS_GRANT`. Any other page keeps the strict policy |
+| ⚠️ A script that a visitor uploaded | A page with a component runs any script file of the same site. Serve the files of visitors from another address, or as downloads |
 
 ⚠️ The page function runs twice for each press, and three times when files over 1 MiB come with it. The guards run once, before. Keep changes in actions.
 

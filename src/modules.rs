@@ -152,6 +152,9 @@ impl Module {
     }
 }
 
+#[cfg(feature = "host")]
+const ROUTES: &str = "kscript/routes";
+
 /// Test status belongs to the defining file, never a directory, import
 /// alias, command-line profile or the caller's suite.
 pub(crate) fn is_test_source(path: &Path) -> bool {
@@ -318,7 +321,16 @@ impl Module {
     /// state that no visitor reached.
     #[cfg(feature = "host")]
     pub(crate) fn steers(&self) -> bool {
-        self.local || self.draws() || self.package() == Some("kscript/routes")
+        self.local || self.draws() || self.package() == Some(ROUTES)
+    }
+
+    /// Whether this file may call `name` of this module. The wider policy of a
+    /// live page is for the package that knows whether one was drawn.
+    #[cfg(feature = "host")]
+    pub(crate) fn opens(&self, name: &str, caller: &Module) -> bool {
+        name != "respondLive"
+            || self.package() != Some("kscript/http")
+            || matches!(caller.package(), Some("kscript/http" | ROUTES))
     }
 
     pub(crate) fn host_adapter(&self) -> bool {
@@ -652,7 +664,12 @@ fn http_set(types: &str, status: &str, source: &str) -> bool {
         // 0.3.0-rc.5 sends and takes files.
         "bfc54f9f5c317794e0efaf346bc85d363edf0e7e1e8d0ab94099e606ff1d2ef7" => {
             status == "bbb7c91035bce9f97499f597d43d7f065f2e081ff375121b80e80bdf2112aa50"
-                && source == "3d6f9b0745858dc1fc5db2984d1f8018e985724d905ef0568e07e1e54a7efc5d"
+                && matches!(
+                    source,
+                    "3d6f9b0745858dc1fc5db2984d1f8018e985724d905ef0568e07e1e54a7efc5d"
+                    // 0.3.0-rc.9 sends the page of a live component.
+                    | "f4db66595229f59ac435d14b86797d20f8c81a90e88d3f29bb047bf3e0155e66"
+                )
         }
         _ => false,
     }
