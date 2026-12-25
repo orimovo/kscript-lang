@@ -542,7 +542,7 @@ Compare the same operations with the same initial privileges. For example, try a
 | Which builds | The usual one, `--session` and `--app`. `--native` refuses, as does a command built without `fast-build`. A command without host calls, such as the production one, refuses a `kscript.json` with `build`, as with `settings` |
 | Who decides | The owner of the project. A library cannot have `build` |
 
-⚠️ Whoever has the program can read every file in it. A secret under another name, such as `keys.json`, goes in when it is listed. The project must not change while it is built. The build cannot tell every such change: where a system or disk cannot hold a folder open, and for the folders above the project, it goes by their names.
+⚠️ Whoever has the program can read every file in it. A secret under another name, such as `keys.json`, goes in when it is listed. The project must not change while it is built. The build cannot tell every such change: where a system or disk cannot hold a folder open, and for the folders above the project, it goes by their names. A system whose time of last change (ctime) moves in coarse steps can still be hit inside one step.
 
 Checks: [the build tests](../tests/built_files.rs).
 
