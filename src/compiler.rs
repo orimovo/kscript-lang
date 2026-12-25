@@ -58,6 +58,8 @@ mod queries;
 mod records;
 mod relations;
 mod scoped;
+#[cfg(all(feature = "host", feature = "ide"))]
+pub(crate) mod shell;
 mod suggest;
 mod tables;
 mod unions;
@@ -5024,6 +5026,11 @@ impl Compiler<'_, '_> {
                 if let Some(id) = rule_id(&t) {
                     if let Some((owner, signature, required)) = self.deferred_signature(&t, name)? {
                         self.check_access(owner, signature, self.at)?;
+                        // `Resize->handle(item)` by the application that declares it.
+                        #[cfg(feature = "host")]
+                        if self.cx.application(self.module) {
+                            self.receiver_model = model;
+                        }
                         let result = self.bind_call(owner, signature, args, Some((&t, v)))?;
                         let call = self.body.ops.last_mut().unwrap();
                         let Op::Call(_, layout) = *call else {

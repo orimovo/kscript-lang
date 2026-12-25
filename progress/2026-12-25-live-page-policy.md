@@ -14,7 +14,7 @@ Decided by the owner on 25 December: a page with a live component gets the wider
 | The component has to be in the page. One that was drawn and left out, or failed, does not count | `reply` in `kscript/component` |
 | Any other page keeps the strict policy, and a page that names its own keeps that | `page` in `kscript/routes` |
 | A page with only `component.links()` holds no component. It needs the line in `kscript.json`, as before | `page` in `kscript/routes` |
-| The source of `kscript/http` is a reviewed adapter. `REVIEWED` has the digest of 0.3.0-rc.11 beside the older ones. That of rc.9 is not there, as it still sent downloads as scripts | `src/modules.rs` |
+| The source of `kscript/http` is a reviewed adapter. `REVIEWED` has the digest of 0.3.0-rc.12 beside the older ones. That of rc.9 is not there, as it still sent downloads as scripts | `src/modules.rs` |
 
 ## A file of a visitor as a script
 

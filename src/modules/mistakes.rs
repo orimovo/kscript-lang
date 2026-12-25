@@ -440,6 +440,8 @@ impl Mask<'_> {
             members: None,
             clash: None,
             views: None,
+            #[cfg(all(feature = "host", feature = "ide"))]
+            jobs: None,
             mask: Some(self),
         };
         for stmt in stmts.iter_mut() {

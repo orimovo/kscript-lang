@@ -184,7 +184,7 @@ jobs:
       - name: Name the native service by its sources
         if: runner.os == 'Linux'
         id: service
-        run: echo "key=library-service-1.91.1-$(git -C target/libraries-main rev-parse HEAD:services)" >> "$GITHUB_OUTPUT"
+        run: echo "key=library-service-1.95.0-$(git -C target/libraries-main rev-parse HEAD:services)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: runner.os == 'Linux'
         id: built
@@ -194,10 +194,10 @@ jobs:
       - name: Build the native service the libraries test against
         if: runner.os == 'Linux' && steps.built.outputs.cache-hit != 'true'
         env:
-          RUSTUP_TOOLCHAIN: 1.91.1
+          RUSTUP_TOOLCHAIN: 1.95.0
           CARGO_TARGET_DIR: ${{ github.workspace }}/target/native
         run: |
-          rustup toolchain install 1.91.1 --profile minimal
+          rustup toolchain install 1.95.0 --profile minimal
           cargo build --locked --release --manifest-path target/libraries-main/services/Cargo.toml
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: runner.os == 'Linux' && steps.built.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'

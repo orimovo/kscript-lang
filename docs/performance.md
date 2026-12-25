@@ -317,9 +317,18 @@ Use `ordered` for a new map from an iterator of pairs. Both keep the last value 
 
 [Script arguments, exit codes and uncaught messages](language.md#script-arguments) use about 52,000 of these bytes. On main at `2d5735e5` the CLI goes from 2,992,152 to 2,985,784. Sort with [`maps::sort`](#one-copy-of-the-same-code).
 
+25 December, main `f1d25429`, production command for `x86_64-unknown-linux-musl`, built on GitHub ([run](https://github.com/orimovo/kscript-lang/actions/runs/51725811858)):
+
+| Rust | Long addresses | Short addresses (`-z pack-relative-relocs`) |
+| --- | ---: | ---: |
+| 1.91.1 | 2,875,440 | 2,734,496, crashes at the start |
+| 1.95.0 | 2,758,080 | **2,655,984** |
+
+`build.rs` asks for short addresses in musl builds. The musl of Rust 1.93 and later reads them. [On one machine, in turns](https://github.com/orimovo/kscript-lang/actions/runs/51729582864), 1.95.0 with long addresses takes the same time as 1.91.1: −0.6% on glibc and −0.7% on musl over 12 timings.
+
 | Not adopted | Bytes | Reason |
 | --- | ---: | --- |
-| Packed relocations (`--pack-dyn-relocs=relr`) | −114,880 | The musl 1.2.3 in Rust 1.91.1 cannot apply them: the binary crashes at start. Retry when the pinned Rust ships musl 1.2.4 or later |
+| `-Cllvm-args=-enable-machine-outliner` | −4.1% | Programs that `kscript` runs take 14 to 18% longer over 12 timings, single ones up to 73% |
 
 #### One copy of the same code
 

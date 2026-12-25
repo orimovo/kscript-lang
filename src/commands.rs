@@ -9,6 +9,8 @@ mod project;
 pub(crate) use project::dispatch;
 #[cfg(feature = "host")]
 pub(crate) use project::launch;
+#[cfg(all(feature = "host", feature = "ide"))]
+pub(crate) use project::launch_setups;
 #[cfg(feature = "host")]
 pub(crate) use project::{program, programs};
 #[cfg(feature = "host")]
@@ -22,9 +24,14 @@ mod tools_registry;
 use tools_registry::CHROME;
 pub(crate) use tools_registry::{available, discovery, registrations};
 
+#[path = "lib_change.rs"]
+mod change;
 #[path = "install.rs"]
 mod install;
+#[path = "lib_update.rs"]
+mod update;
 pub(crate) use install::{remove, why};
+pub(crate) use update::update;
 
 const IDE: &str = "kscript/ide";
 use crate::catalogue::Catalogue;
@@ -105,29 +112,76 @@ fn tool(root: &Path, name: &str, version: &str) -> Result<()> {
     }
 }
 
-pub(crate) fn add(spec: &str, global: bool) -> Result<Value> {
-    let (name, selector) = spec.rsplit_once('@').unwrap_or((spec, "latest"));
-    let unavailable = || {
+/// Finishes or takes back a change of the packages that was cut short.
+pub(crate) fn recover() -> Result<()> {
+    change::Change::recover(Path::new("."))
+}
+
+/// The version of a tool that comes with the compiler.
+fn tool_release(libraries: &Catalogue, name: &str) -> Result<String> {
+    if name != LSP {
+        return Ok(TOOL_VERSION.to_owned());
+    }
+    let (raw, _) = libraries.package(name)?;
+    let manifest: Value = serde_json::from_str(raw).map_err(|_| manifest_error())?;
+    let none = || {
         error(
             "KS_PACKAGE_VERSION",
             "No matching version in this KScript release",
         )
     };
+    let known = manifest["version"] == LSP_VERSION;
+    known.then(|| LSP_VERSION.to_owned()).ok_or_else(none)
+}
+
+/// Whether the release has the version that was asked for. Without a selector
+/// it is the stable one, or the only one there is.
+fn select(name: &str, version: &str, selector: Option<&str>) -> Result<()> {
+    let Some(selector) = selector else {
+        return Ok(());
+    };
+    if permitted(version, selector)? {
+        return Ok(());
+    }
+    let mut e = error(
+        "KS_PACKAGE_VERSION",
+        "No matching version in this KScript release",
+    );
+    e["package"] = json!(name);
+    e["available"] = json!(version);
+    let parsed = Version::parse(version).ok();
+    let label = parsed.as_ref().and_then(|v| v.pre.split('.').next());
+    let how = match label.filter(|label| matches!(*label, "alpha" | "beta" | "rc")) {
+        Some(label) => format!("kscript lib add {name}@{label}"),
+        None => format!("kscript lib add {name}"),
+    };
+    e["help"] = json!(format!("This release has {version}. To add it: {how}"));
+    Err(e)
+}
+
+pub(crate) fn add(spec: &str, global: bool, allow: &[String]) -> Result<Value> {
+    let (name, selector) = match spec.rsplit_once('@') {
+        Some((name, selector)) => (name, Some(selector)),
+        None => (spec, None),
+    };
+    let unavailable = || {
+        let mut e = error(
+            "KS_PACKAGE_VERSION",
+            "No such library in this KScript release",
+        );
+        e["package"] = json!(name);
+        e
+    };
+    let unasked = || error("KS_USAGE", "--allow is for libraries of a project");
     if matches!(name, MCP | FMT | LSP | "kscript/debug") {
-        let version = if name == LSP {
-            let libraries = Catalogue::load()?;
-            let (raw, _) = libraries.package(name)?;
-            let manifest: Value = serde_json::from_str(raw).map_err(|_| manifest_error())?;
-            if manifest["version"] != LSP_VERSION {
-                return Err(unavailable());
-            }
-            LSP_VERSION
-        } else {
-            TOOL_VERSION
-        };
-        if !permitted(version, selector)? {
-            return Err(unavailable());
+        if !allow.is_empty() {
+            return Err(unasked());
         }
+        let version = match name {
+            LSP => tool_release(&Catalogue::load()?, name)?,
+            _ => TOOL_VERSION.to_owned(),
+        };
+        select(name, &version, selector)?;
         let root = if global {
             let root = crate::global_root()?;
             fs::create_dir_all(&root).map_err(|_| denied())?;
@@ -135,7 +189,7 @@ pub(crate) fn add(spec: &str, global: bool) -> Result<Value> {
         } else {
             PathBuf::from(".")
         };
-        tool(&root, name, version)?;
+        tool(&root, name, &version)?;
         return Ok(json!({"package":name, "version":version}));
     }
     let libraries;
@@ -174,8 +228,8 @@ pub(crate) fn add(spec: &str, global: bool) -> Result<Value> {
     let data = release.info.clone();
     let id = data["name"].as_str().ok_or_else(manifest_error)?;
     let ver = data["version"].as_str().ok_or_else(manifest_error)?;
-    if !local && !permitted(ver, selector)? {
-        return Err(unavailable());
+    if !local {
+        select(id, ver, selector)?;
     }
     // Report an unmet compiler range before writing a manifest or lock.
     release.compiler()?;
@@ -194,9 +248,12 @@ pub(crate) fn add(spec: &str, global: bool) -> Result<Value> {
         installed["commands"] = json!(entries.keys().collect::<Vec<_>>());
         merge(
             &mut installed,
-            install::install(Path::new("."), release, libraries.as_ref())?,
+            install::install(Path::new("."), release, libraries.as_ref(), allow)?,
         );
     } else if id == CHROME || local || data["commands"].is_object() {
+        if !allow.is_empty() {
+            return Err(unasked());
+        }
         let (command, export) = if id == CHROME {
             // The package declares no command: this one is part of the CLI.
             ("chrome", "extension")
@@ -223,8 +280,12 @@ pub(crate) fn add(spec: &str, global: bool) -> Result<Value> {
     } else {
         merge(
             &mut installed,
-            install::install(Path::new("."), release, libraries.as_ref())?,
+            install::install(Path::new("."), release, libraries.as_ref(), allow)?,
         );
+    }
+    // Nobody asked for one, so it is said.
+    if !local && selector.is_none() && Version::parse(ver).is_ok_and(|v| !v.pre.is_empty()) {
+        installed["prerelease"] = json!(true);
     }
     Ok(installed)
 }

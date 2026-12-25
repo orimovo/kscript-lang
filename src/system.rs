@@ -233,6 +233,8 @@ struct Host {
     deadline: Option<Instant>,
     // Operator budget for a whole run. Unlike `deadline` it never marks a request.
     until: Option<Instant>,
+    /// What `--deadline` said, for each job of a worker.
+    budget: Option<Duration>,
     steps: Option<usize>,
 }
 
@@ -315,6 +317,13 @@ pub fn check_deadline() -> Checked<()> {
         return Err(STOPPED);
     }
     Ok(())
+}
+
+/// Gives the next job of a worker the whole time of `--deadline`.
+pub fn renew() {
+    HOST.with_borrow_mut(|host| {
+        host.until = host.budget.map(|budget| Instant::now() + budget);
+    });
 }
 
 /// A person started this command and can stop it, so one call may take as long
@@ -711,7 +720,8 @@ fn configure_host(flags: &[String], serve_command: bool) -> Result<(), String> {
         match flag.as_str() {
             "--deadline" if host.until.is_none() => {
                 let seconds = budget(value, MAX_RUN_SECONDS)?;
-                host.until = Some(Instant::now() + Duration::from_secs(seconds));
+                host.budget = Some(Duration::from_secs(seconds));
+                host.until = host.budget.map(|budget| Instant::now() + budget);
             }
             "--steps" if host.steps.is_none() => {
                 let steps = budget(value, MAX_RUN_STEPS)?;
