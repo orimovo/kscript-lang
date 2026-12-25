@@ -1464,8 +1464,29 @@ fn a_worker_reads_a_request_in_pieces_between_whole_ones() {
         arrived(&sockets.lock().heads[0].stream);
         sockets.lock().ready.push_back(waits("GET /whole"));
         assert_eq!(taken(&sockets), "GET /whole");
+        // Whole ones keep coming. It goes before those that come after it.
+        sockets.lock().ready.push_back(waits("GET /whole"));
         assert!(taken(&sockets).contains("/split"), "{first:?}");
     }
+}
+
+/// The rest of a large body is the host's to read, not a worker's.
+#[test]
+fn a_worker_leaves_a_large_body_to_the_host() {
+    let sockets = Sockets::default();
+    let (mut client, stream) = by_hand(&sockets);
+    let head = format!(
+        "POST /large HTTP/1.1\r\nContent-Length: {}\r\n\r\n",
+        PIECE + 1
+    );
+    client.write_all(head.as_bytes()).unwrap();
+    arrived(&stream);
+    sockets.lock().admit(stream, HERE);
+    client.write_all(b"a").unwrap();
+    arrived(&sockets.lock().heads[0].stream);
+    sockets.lock().clock.advance(POLL_FRESH_FOR);
+    assert_eq!(taken(&sockets), "");
+    assert!(sockets.lock().heads[0].bytes.is_empty());
 }
 
 /// Workers look at those that are slow once in a while, not before each request.
