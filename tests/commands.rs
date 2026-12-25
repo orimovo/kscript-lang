@@ -84,12 +84,12 @@ fn explicit_add_never_runs_the_editor_or_package_hooks() {
 fn selection_is_explicit_and_does_not_clobber_local_packages() {
     let p = Project::new("selectors");
     support::needs_released_catalogue!();
-    for id in [
-        "kscript/test@latest",
-        "kscript/test@^0.1.0",
-        "kscript/test@0.1.2",
-    ] {
-        assert_eq!(p.invoke(&["lib", "add", id], true)["version"], "0.1.2");
+    // The catalogue decides the version, so a raise changes nothing here.
+    let latest = p.invoke(&["lib", "add", "kscript/test@latest"], true)["version"].clone();
+    let version = latest.as_str().unwrap();
+    for range in ["^", ""] {
+        let id = format!("kscript/test@{range}{version}");
+        assert_eq!(p.invoke(&["lib", "add", &id], true)["version"], latest);
     }
     assert_eq!(
         p.invoke(&["lib", "add", "kscript/test@beta"], false),
