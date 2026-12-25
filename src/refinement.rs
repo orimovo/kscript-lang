@@ -1,6 +1,7 @@
 // A rule is data only. The same code checks constants and dynamic inputs in
 // both backends. Values keep the representation of their base type.
 use crate::{
+    Name,
     gc::{MEMBER, Shared, TAGGED},
     values::{Val, ordered},
 };
@@ -36,13 +37,13 @@ pub struct Rule {
     /// A compiled `pattern` rule, checked after the mapping flags.
     pub pattern: Option<Box<Pat>>,
     pub numbers: Vec<i64>,
-    pub text: Vec<String>,
-    pub variants: Vec<String>,
-    pub fields: BTreeMap<String, String>,
+    pub text: Vec<Name>,
+    pub variants: Vec<Name>,
+    pub fields: BTreeMap<Name, Name>,
     /// Fields declared `name?: T`. An absent one reads as `null`.
-    pub optional: BTreeSet<String>,
+    pub optional: BTreeSet<Name>,
     /// The declared name, reported as `expected` by a catchable boundary.
-    pub name: String,
+    pub name: Name,
     /// `hidden: true`: every checked value of this type is covered.
     pub hidden: bool,
     /// A struct's cross-field rules as postfix terms, each ended by `;`. A
@@ -50,7 +51,7 @@ pub struct Rule {
     /// and a `*field` for each required field, or `-` to refuse. A rule that
     /// starts with `~field` or `^field` runs only when the record holds that
     /// field, for `~` also with a value.
-    pub checks: Vec<String>,
+    pub checks: Vec<Name>,
 }
 
 /// Mapping flags in fixed order: trim, then lower or upper.
@@ -385,15 +386,15 @@ impl Rule {
             return Ok(only);
         }
         // No member's mark is zero.
-        let known = |kind: &&String| Self::member_mark(kind, rules) == Some(mark);
+        let known = |kind: &&Name| Self::member_mark(kind, rules) == Some(mark);
         if let Some(kind) = self.fields.values().find(known) {
             return Ok(kind);
         }
         let key = self.text.first().ok_or("KS_TYPE")?;
-        let Val::Str(value) = items.get(key).ok_or("KS_FIELD")? else {
+        let Val::Str(value) = items.get(key.as_str()).ok_or("KS_FIELD")? else {
             return Err("KS_TYPE");
         };
-        let holds = |kind: &&String| {
+        let holds = |kind: &&Name| {
             rule_id(kind)
                 .and_then(|id| rules.get(id)?.fields.get(key))
                 .and_then(|field| rules.get(rule_id(field)?)?.literal())
@@ -402,7 +403,7 @@ impl Rule {
         self.fields
             .values()
             .find(holds)
-            .map(String::as_str)
+            .map(Name::as_str)
             .ok_or("KS_REFINEMENT")
     }
 
@@ -475,7 +476,7 @@ impl Rule {
                 return Err("KS_PRIVATE".into());
             }
             for (key, kind) in &self.fields {
-                let Some(raw) = items.get(key) else {
+                let Some(raw) = items.get(key.as_str()) else {
                     // An absent optional field stays absent and reads as null.
                     if self.optional.contains(key) {
                         continue;
@@ -502,7 +503,7 @@ impl Rule {
                 // map when conversion changes a field's representation.
                 if !checked.unchanged(raw) {
                     copy.get_or_insert_with(|| (**items).clone())
-                        .insert(key.clone(), checked);
+                        .insert(str::to_owned(key), checked);
                 }
             }
             let fields = copy.as_ref().unwrap_or(items);
@@ -516,7 +517,10 @@ impl Rule {
             // undeclared travels on into JSON, state or a response.
             if items.len() > present {
                 let source = copy.as_ref().unwrap_or(items);
-                let declared = self.fields.keys().filter_map(|k| source.get_key_value(k));
+                let declared = self
+                    .fields
+                    .keys()
+                    .filter_map(|k| source.get_key_value(k.as_str()));
                 copy = Some(ordered(declared.map(|(k, v)| (k.clone(), v.clone()))));
             }
             // A value with no private field to vouch for is this type too,
@@ -639,7 +643,7 @@ fn name(ty: &str, rules: &[Rule]) -> String {
     }
     match rule_id(ty) {
         Some(id) if ty.ends_with('?') => format!("{}?", rules[id].name),
-        Some(id) => rules[id].name.clone(),
+        Some(id) => str::to_owned(&rules[id].name),
         None => ty.to_owned(),
     }
 }
@@ -728,11 +732,11 @@ fn fault(
             Err(code) => {
                 let path = match (rule.text.first(), path) {
                     (None, _) => path.to_owned(),
-                    (Some(key), "") => key.clone(),
+                    (Some(key), "") => str::to_owned(key),
                     (Some(key), _) => format!("{path}.{key}"),
                 };
                 let expected = match rule.text.is_empty() {
-                    true => rule.name.clone(),
+                    true => str::to_owned(&rule.name),
                     false => "string".to_owned(),
                 };
                 found.push(Failure {
@@ -762,11 +766,11 @@ fn fault(
             return;
         }
         let path = match path {
-            "" => key.clone(),
+            "" => str::to_owned(key),
             _ => format!("{path}.{key}"),
         };
         let (mark, own) = rule.mark();
-        let supplied = items.contains_key(key) && rule.private(key).is_some();
+        let supplied = items.contains_key(key.as_str()) && rule.private(key).is_some();
         if supplied && !own && !rule.vouched(&items) {
             found.push(Failure {
                 path,
@@ -779,11 +783,11 @@ fn fault(
         // The type's own covered value was checked when it was marked.
         if items.proof() == mark
             && rule.private(key) == Some(true)
-            && items.get(key).is_some_and(Val::is_private)
+            && items.get(key.as_str()).is_some_and(Val::is_private)
         {
             continue;
         }
-        match items.get(key) {
+        match items.get(key.as_str()) {
             None if rule.optional.contains(key) => {}
             // An explicit null is as good as an absent optional field.
             Some(Val::Null) if kind.ends_with('?') => {}
@@ -825,7 +829,7 @@ fn fault(
         found.push(Failure {
             fields: fields.into_iter().map(str::to_owned).collect(),
             path: path.to_owned(),
-            expected: rule.name.clone(),
+            expected: str::to_owned(&rule.name),
             code: "KS_REFINEMENT".into(),
         });
     }

@@ -811,7 +811,10 @@ pub fn boundary(
         (Val::Map(fields), Some(id)) if text => {
             // Undeclared fields are dropped, so a spread never carries `role=admin`.
             let converted = |(k, v): (&String, &Val)| {
-                let parsed = rules[id].fields.get(k).filter(|_| matches!(v, Val::Str(_)));
+                let parsed = rules[id]
+                    .fields
+                    .get(k.as_str())
+                    .filter(|_| matches!(v, Val::Str(_)));
                 let parsed = parsed.map(|t| parse(v.clone(), t.trim_end_matches('?'), rules));
                 (
                     k.clone(),
@@ -822,7 +825,7 @@ pub fn boundary(
             };
             let declared = fields
                 .iter()
-                .filter(|(k, _)| rules[id].fields.contains_key(*k));
+                .filter(|(k, _)| rules[id].fields.contains_key(k.as_str()));
             Val::Map(Shared::new(ordered(declared.map(converted))))
         }
         _ => value,
@@ -884,14 +887,17 @@ fn read(
             let declared = map.fields.iter().filter(|(f, _)| !f.starts_with('#'));
             let mut fields = ordered(declared.filter_map(|(field, key)| {
                 // A supplied private field is refused, never dropped.
-                let own = owner.private(field).and_then(|_| data.get(field));
-                Some((field.clone(), own.or_else(|| data.get(key))?.clone()))
+                let own = owner.private(field).and_then(|_| data.get(field.as_str()));
+                Some((
+                    str::to_owned(field),
+                    own.or_else(|| data.get(key.as_str()))?.clone(),
+                ))
             }));
             let wire = wire_keys(map);
             if let Some(rest) = map.fields.get("#rest") {
                 let extra = data.iter().filter(|(key, _)| kept(key, rest, &wire, owner));
                 let extra = ordered(extra.map(|(key, value)| (key.clone(), value.clone())));
-                fields.insert(rest.clone(), Val::Map(Shared::new(extra)));
+                fields.insert(str::to_owned(rest), Val::Map(Shared::new(extra)));
             }
             if map.fields.contains_key("#strict") {
                 // A private field's name is already refused as `KS_PRIVATE`.
@@ -901,7 +907,7 @@ fn read(
                     .take(crate::refinement::MAX_FAILURES)
                     .map(|key| crate::refinement::Failure {
                         path: key.chars().take(MAX_KEY_SHOWN).collect(),
-                        expected: owner.name.clone(),
+                        expected: str::to_owned(&owner.name),
                         code: "KS_FIELD".into(),
                         fields: vec![],
                     })
@@ -1030,13 +1036,13 @@ fn written(value: Val, table: &str, rules: &[crate::refinement::Rule]) -> Result
         .iter()
         .filter(|(field, _)| !field.starts_with('#') && !map.optional.contains(*field));
     let mut out = ordered(declared.filter_map(|(field, key)| {
-        let value = data.get(field).filter(|v| !v.is_private())?;
-        Some((key.clone(), value.clone()))
+        let value = data.get(field.as_str()).filter(|v| !v.is_private())?;
+        Some((str::to_owned(key), value.clone()))
     }));
     // Kept keys go back beside the declared ones and never replace one,
     // whatever code put in the map. A hidden map is not opened.
     if let Some(rest) = map.fields.get("#rest")
-        && let Some(Val::Map(extra)) = data.get(rest)
+        && let Some(Val::Map(extra)) = data.get(rest.as_str())
     {
         let owner = mapping(map.fields.get("#json").ok_or("KS_TYPE")?, rules)?;
         let wire = wire_keys(map);

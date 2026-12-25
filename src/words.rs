@@ -425,10 +425,11 @@ fn needs<const WANTS: u8>(p: &Param, rules: &[Rule]) -> String {
     let Some(rule) = rule.filter(|rule| WANTS == ANYTHING && !rule.hidden) else {
         return text;
     };
-    let mut listed = rule.variants.clone();
+    let names = |list: &[crate::Name]| list.iter().map(|name| str::to_owned(name)).collect();
+    let mut listed: Vec<String> = names(&rule.variants);
     let named = !listed.is_empty();
     if !p.hidden {
-        listed.extend(rule.text.iter().cloned());
+        listed.append(&mut names(&rule.text));
         listed.extend(rule.numbers.iter().map(i64::to_string));
     }
     let listed = shown(&listed.join(", "), 1000);
