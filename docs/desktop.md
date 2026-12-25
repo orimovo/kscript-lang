@@ -131,10 +131,11 @@ The app is not signed by a developer. That needs an account with Apple or a cert
 | Windows | Windows protected your PC | More info, Run anyway |
 | Linux | Nothing | |
 
-| Later | The window says |
+| Later | What the person sees |
 | --- | --- |
 | A part of the app is missing | Keep the program and its folder together |
 | The script's program is not the one you packed | The app is damaged. Nothing starts |
+| The computer has no OpenGL 2, as over some remote desktops | On Windows a message of the system says so. Elsewhere the terminal does |
 | The script ended with an error | The last lines it wrote, with a button to copy them |
 
 ### Build for other systems
@@ -145,7 +146,9 @@ kscript build --app --target macos-arm64,windows-x64,linux-x64
 
 The names are `macos-arm64`, `macos-x64`, `windows-x64`, `windows-arm64`, `linux-x64` and `linux-arm64`. The parts for another system come from the release of KScript and of the libraries, and are checked against their digests. `--parts DIR` takes them from a folder instead.
 
-⚠️ No release has these parts yet. Until then, build on each system. A workflow on GitHub does it for all three:
+⚠️ No release has these parts yet, nor the window program of your own system. Until then build it from kscript-libraries, and add `--service desktop=/absolute/path/to/kscript-desktop` on each system.
+
+An app made on another system has not been opened on its own. This workflow on GitHub builds each where it belongs:
 
 ```yaml
 jobs:
