@@ -438,7 +438,7 @@ fn make(root: &Path, choices: &Choices, dry: bool) -> Result<Value> {
         return Ok(result);
     }
     let files = files.into_iter().map(|(f, text)| (f, Cow::Owned(text)));
-    crate::starters::place(root, files.collect(), || Ok(()))?;
+    crate::starters::place(root, files.collect(), |_| Ok(()))?;
     Ok(result)
 }
 

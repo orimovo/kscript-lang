@@ -342,3 +342,49 @@ fn a_deployment_is_one_new_file_with_names_only() {
         assert_eq!(make(args, false)["code"], "KS_MAKE", "{args:?}");
     }
 }
+
+#[test]
+fn a_new_project_appears_whole_or_not_at_all() {
+    crate::support::needs_released_catalogue!();
+    let work = Work::new();
+    // What a command that was killed left, and a folder that only looks so.
+    for (folder, file) in [(".kscript-new-1", ".held"), (".kscript-new-2", "mine")] {
+        fs::create_dir(work.0.join(folder)).unwrap();
+        fs::write(work.0.join(folder).join(file), "").unwrap();
+    }
+    let root = work.0.join("shop");
+    let mut run = Command::new(env!("CARGO_BIN_EXE_kscript"))
+        .current_dir(&work.0)
+        .env_remove("KSCRIPT_ENV")
+        .args(["make", "app", "shop", "--api", "--database", "none"])
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    while !root.exists() && run.try_wait().unwrap().is_none() {}
+    // The moment that the folder has its name, before the command ends.
+    let first = files(&root);
+    assert!(run.wait().unwrap().success());
+    assert!(!first.is_empty());
+    assert_eq!(first, files(&root));
+    let mut left: Vec<_> = fs::read_dir(&work.0).unwrap().flatten().collect();
+    left.retain(|e| e.file_name().to_string_lossy().starts_with(".kscript-new-"));
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].file_name(), ".kscript-new-2");
+    // A file that is there stays the only one.
+    fs::create_dir(work.0.join("own")).unwrap();
+    fs::write(work.0.join("own/mine"), "mine").unwrap();
+    work.make(&["app", "own", "--api", "--database", "none"], false);
+    assert_eq!(files(&work.0.join("own")).len(), 1);
+}
+
+fn files(root: &Path) -> Vec<PathBuf> {
+    let mut found = vec![];
+    for entry in fs::read_dir(root).into_iter().flatten().flatten() {
+        match entry.path().is_dir() {
+            true => found.extend(files(&entry.path())),
+            false => found.push(entry.path()),
+        }
+    }
+    found.sort();
+    found
+}
