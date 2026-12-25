@@ -55,6 +55,33 @@ def spent(pid):
     return int(f[11]) / TICK, int(f[12]) / TICK
 
 
+KSCRIPT = [("VM loop", r"Program::execute|vm::"),
+           ("Copy and drop of values", r"drop_in_place|as core::clone::Clone|drop_slow|::clone$|memcpy|memmove|memset"),
+           ("Allocation and memory budget", r"malloc|_int_|^free|cfree|realloc|kscript_meter|memory::|unlink_chunk"),
+           ("Method calls", r"Val::method|domain::call|Rows::get|accepts_method"),
+           ("Text search, split, UTF-8", r"text_method|TwoWaySearcher|StrSearcher|from_utf8|is_ascii|to_lowercase|Split|Text|memchr|str::|char"),
+           ("Comparisons", r"memcmp|bcmp|equal|PartialEq|compare|Val::order|::eq$"),
+           ("Building answer text", r"render|JoinBuffer|TextOutput|fmt::"),
+           ("Maps, lists, fields", r"map_method|list_method|Val::field|BTree|btree|runtime::map|Val::index|updates"),
+           ("Type casts and size checks", r"coerce|cast|measure"),
+           ("Host calls (receive, respond)", r"system::|proxy::"),
+           ("Host threads and clock", r"sockets::|Mutex|Condvar|futex|Timespec|Instant|pthread|sched_yield")]
+GO = [("Scheduler", r"findRunnable|stealWork|schedule|lock2|unlock2|runq|casgstatus|exitsyscall|reentersyscall|netpoll|wakep|park|ready|futex|nanotime|procyield|usleep|osyield"),
+      ("Stack growth", r"morestack|copystack|adjust|pcvalue|runtime\.step|findfunc|unwinder|StackMap|funcMaxSPDelta|textAddr|moduledata|newstack"),
+      ("Allocation and collector", r"malloc|gc|scan|heapBits|HeapBits|memclr|sweep|mspan|mcache|mheap|greyobject|wbBuf|newobject|makeslice|growslice"),
+      ("Reading the request (HTTP)", r"textproto|readRequest|ReadRequest|net/url|ParseHTTP|bufio.\(\*Reader"),
+      ("Writing the answer (HTTP)", r"Header|chunkWriter|bufio|appendFormat|time\.|net/http.\(\*response|strconv"),
+      ("Maps and hashing", r"maps\.|aeshash|mapaccess|mapassign|mapiter|strhash"),
+      ("Copy and compare", r"memmove|memequal|cmpstring|IndexByte|indexbytebody|Index")]
+
+
+def group(name, symbol):
+    for title, pattern in GO if name == "Go" else KSCRIPT:
+        if re.search(pattern, symbol):
+            return title
+    return "Other user code"
+
+
 def times():
     print("\n== processor time of a request, 8 clients, one KScript worker (microseconds)")
     for round_ in range(3):
@@ -73,25 +100,40 @@ def times():
 
 
 def sampled():
-    """cpu-clock needs no hardware counter and sees the kernel too."""
+    """cpu-clock needs no hardware counter and sees the kernel too. Every sample is counted once:
+    under the system call it is in, or else under the group of its innermost function."""
     for name in ("Go", "KScript"):
         p, addr = start(name)
         load(addr)
         data = str(ROOT / f"perf-{name}.data")
-        errors = ROOT / f"perf-{name}.err"
         rec = sp.Popen(["sudo", "perf", "record", "-e", "cpu-clock", "-F", "20000", "-g", "-p", str(p.pid), "-o", data, "--", "sleep", "12"],
-                       stdout=sp.DEVNULL, stderr=errors.open("wb"))
+                       stdout=sp.DEVNULL, stderr=sp.DEVNULL)
         while rec.poll() is None:
             load(addr)
         p.kill()
         p.wait()
-        print(f"\n== PERF {name}, record said: {errors.read_text()[-600:]}")
-        for title, args in (("by part", ["--no-children", "--sort", "dso"]), ("by thread", ["--no-children", "--sort", "comm"]),
-                            ("self", ["--no-children", "--sort", "dso,sym"]), ("with what it calls", ["--children", "--sort", "sym"])):
-            out = sp.run(["sudo", "perf", "report", "-i", data, "--stdio", "-g", "none", *args], capture_output=True, text=True)
-            rows = [l for l in out.stdout.splitlines() if l.strip() and not l.startswith("#")]
-            print(f"\n== PERF {name}, {title} (exit {out.returncode}) {out.stderr[-600:] if not rows else ''}")
-            print("\n".join("PF " + l[:200] for l in rows[:60]))
+        out = sp.run(["sudo", "perf", "script", "-i", data, "-F", "comm,ip,sym,dso"], capture_output=True, text=True, errors="replace").stdout
+        found, total = collections.Counter(), 0
+        for block in out.split("\n\n"):
+            lines = [l for l in block.splitlines() if l.strip()]
+            if len(lines) < 2:
+                continue
+            thread = lines[0].strip()
+            frames = [l.split(None, 1)[1] if len(l.split(None, 1)) > 1 else "?" for l in lines[1:]]
+            call = next((m[1] for f in frames if (m := re.match(r"__(?:x64|arm64)_sys_(\w+)", f))), None)
+            if call:
+                title = f"Kernel: {call}"
+            elif "[kernel" in frames[0]:
+                title = "Kernel: outside a system call"
+            else:
+                title = group(name, frames[0].rsplit(" (", 1)[0])
+            where = "one" if name == "Go" else ("worker" if thread == "built" else "other threads")
+            found[where, title] += 1
+            total += 1
+        print(f"\n== SAMPLES {name}: {total}")
+        for (where, title), n in found.most_common():
+            if n * 1000 >= total:
+                print(f"SM {name} | {where} | {title} | {100 * n / total:.2f}")
 
 
 def read(path, cost):
@@ -148,8 +190,15 @@ def counted(count=2000):
         for part in out.glob("cg.*"):
             read(part, cost)
         print(f"\n== INSTRUCTIONS {name}: total per request {sum(cost.values()) / count:.0f}")
+        grouped = collections.Counter()
+        for f, v in cost.items():
+            grouped[group("Go" if name == "Go" else "KScript", f)] += v
+        for title, v in grouped.most_common():
+            print(f"IG {name} | {title} | {v / count:.0f}")
         for f, v in cost.most_common(60):
             print(f"IR {name} | {v / count:8.0f} | {f[:180]}")
 
 
+times()
 sampled()
+counted()
