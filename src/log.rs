@@ -88,7 +88,7 @@ fn written(level: usize) -> bool {
 
 /// A request that no answer of the program came out of. The caller gives names
 /// from the program only: no address, header or text that a visitor chose.
-pub fn failed<'a>(fields: &[(&'a str, Val)]) {
+pub fn failed(fields: &[(&str, Val)]) {
     let fields = fields.iter().map(|(key, value)| (*key, value));
     write(3, "http", "request failed", fields);
 }

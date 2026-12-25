@@ -784,6 +784,19 @@ pub fn uncaught(code: &str, at: Option<Place>) -> (Option<String>, Vec<Place>) {
     (message, places)
 }
 
+/// The places alone, for a program that makes no value of a failure.
+#[allow(dead_code)]
+pub fn stood(at: Place) -> Vec<Place> {
+    let mut places = vec![at];
+    if RAISED.replace(false)
+        && let Some(thrown) = THROWN.take()
+        && thrown.live
+    {
+        places.extend(thrown.places);
+    }
+    places
+}
+
 /// What the failure that ended a run found wrong, unless a service ran it.
 pub fn problems(code: &str) -> crate::problems::Listed {
     let found = crate::problems::take(code);

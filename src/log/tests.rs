@@ -21,6 +21,17 @@ fn map(entries: Vec<(&str, Val)>) -> Val {
     Map(crate::gc::Shared::new(entries))
 }
 
+/// As any other program reads the line.
+fn read(line: &str) -> BTreeMap<String, Val> {
+    match crate::codec::method(&Str(line.into()), "parseJson", &[]) {
+        Ok(Map(entries)) => entries
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect(),
+        other => panic!("{other:?} {line}"),
+    }
+}
+
 fn list(items: Vec<Val>) -> Val {
     List(crate::gc::Shared::new(items))
 }
@@ -40,20 +51,24 @@ fn json_is_one_object_that_a_program_reads_back() {
     ]);
     let (line, _) = written_as("a \"b\"\nc", "db", &fields);
     assert!(!line.contains(['\n', '\u{1b}', '\u{85}', '\u{202e}']));
-    let read: serde_json::Value = serde_json::from_str(&line).unwrap();
-    assert_eq!(
-        read,
-        serde_json::json!({
-            "time": "2025-12-24T09:12:03.120Z", "level": "info", "message": "a \"b\"\nc",
-            "name": "db", "a": "say \"hi\"\\\n\u{1b}[2J\u{85}\u{202e}é",
-            "b": {"x": 1, "y": [true, null]}, "c": 0.5, "d": "12ms", "e": "<hidden>",
-        })
-    );
+    let expected = [
+        ("time", Str("2025-12-24T09:12:03.120Z".into())),
+        ("level", Str("info".into())),
+        ("message", Str("a \"b\"\nc".into())),
+        ("name", Str("db".into())),
+        ("a", fields[0].1.clone()),
+        ("b", fields[1].1.clone()),
+        ("c", Float(0.5)),
+        ("d", Str("12ms".into())),
+        ("e", Str("<hidden>".into())),
+    ];
+    let expected = expected.into_iter().map(|(k, v)| (k.to_owned(), v));
+    assert_eq!(read(&line), expected.collect());
     assert!(line.starts_with("{\"time\":"));
     let (line, _) = written_as("deep", "", &[("deep", deep)]);
-    let read: serde_json::Value = serde_json::from_str(&line).unwrap();
-    assert_eq!(read["cut"], true);
-    assert!(read.get("name").is_none());
+    let read = read(&line);
+    assert_eq!(read["cut"], Bool(true));
+    assert!(!read.contains_key("name"));
 }
 
 #[test]
@@ -77,14 +92,14 @@ fn a_line_has_a_largest_size_and_stays_whole() {
             line.len()
         );
         assert!(text.len() <= LONGEST && text.ends_with(" cut=true"));
-        let read: serde_json::Value = serde_json::from_str(&line).unwrap();
-        assert_eq!((&read["cut"], read.get("g")), (&true.into(), None));
+        let read = read(&line);
+        assert_eq!((&read["cut"], read.get("g")), (&Bool(true), None));
     }
     let (line, text) = written_as("m", "", &[(name, Int(1))]);
     assert!(line.len() < 200 && text.len() < 200);
     let (line, _) = written_as(&"m\n".repeat(20_000), &"n".repeat(20_000), &[]);
-    let read: serde_json::Value = serde_json::from_str(&line).unwrap();
-    assert!(line.len() <= LONGEST && read["cut"] == true);
+    let read = read(&line);
+    assert!(line.len() <= LONGEST && read["cut"] == Bool(true));
 }
 const KEYS: [&str; 5] = ["a", "b", "c", "d", "e"];
 

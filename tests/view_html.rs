@@ -465,9 +465,9 @@ fn views_are_bounded() {
     let (status, data) = p.run(&[
         "run",
         "main.test.kscript",
-        "--locked",
         "--steps",
         "50000000",
+        "--locked",
     ]);
     assert_ne!(status, Some(0), "{data}");
     assert_eq!(data["diagnostics"][0]["code"], "KS_STEP_LIMIT", "{data}");

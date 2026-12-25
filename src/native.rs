@@ -643,7 +643,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
     writeln!(
         source,
         "const WANTS: u8 = {wants};\nconst THROWS: bool = {};\nconst LISTS: bool = {lists};\nconst PLACES: &str = {:?};",
-        throws || traced,
+        lists || mistakes,
         program.places
     )
     .unwrap();
@@ -948,7 +948,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
                 write!(source, "{id}=>e{id}(s,0,pc),").unwrap();
             }
         }
-        source.push_str("_=>Ok(())}; if THROWS { runtime::uncaught(\"\", None); } }\n");
+        source.push_str("_=>Ok(())}; if THROWS { runtime::uncaught(\"\", None); } else { runtime::stood((0, 0)); } }\n");
     }
     writeln!(
         source,
@@ -1316,6 +1316,7 @@ fn checked_method(op: Op) -> &'static str {
     }
 }
 
+#[cfg_attr(not(feature = "host"), allow(unused_variables))] // Only a host call asks `catches`.
 fn instruction(
     code: &mut String,
     p: &Program,

@@ -7,6 +7,7 @@ use crate::problems::{Listed, lines};
 use crate::refinement::{Rule, rule_id};
 use crate::runtime::{self, Place, shown};
 use crate::values::{MAX_BYTES, Val};
+use std::fmt::Write as _;
 use std::io::{IsTerminal, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -532,6 +533,8 @@ pub fn begin<const WANTS: u8>(rules: &[Rule]) -> Vec<String> {
 /// What a standalone program says when it stops: its code and place, and then
 /// each call that led there.
 #[allow(dead_code)]
+#[cold]
+#[inline(never)]
 pub fn stopped(
     code: &str,
     message: Option<&str>,
@@ -539,45 +542,47 @@ pub fn stopped(
     table: &str,
     problems: &Listed,
 ) -> String {
-    let (function, pc) = places.first().copied().unwrap_or_default();
-    let message = message.unwrap_or_else(|| crate::faults::said(code));
-    let mut text = match written(table, (function, pc)) {
-        Some(at) => format!("{code} {}:{}:{}", at.file, at.line, at.column),
-        None => format!("{code} (function {function}, instruction {pc})"),
+    let first = places.first().copied().unwrap_or_default();
+    let mut text = String::from(code);
+    let _ = match written(table, first) {
+        Some(at) => write!(text, " {}:{}:{}", at.file, at.line, at.column),
+        None => write!(text, " (function {}, instruction {})", first.0, first.1),
     };
+    let message = message.unwrap_or_else(|| crate::faults::said(code));
     if !message.is_empty() {
-        text = text + "  " + message;
+        let _ = write!(text, "  {message}");
     }
     for problem in lines(problems) {
-        text = text + "\n  = " + &problem;
+        let _ = write!(text, "\n  = {problem}");
     }
-    let mut calls = places.windows(2).filter_map(|pair| {
-        let name = written(table, pair[0]).map_or("", |at| at.name);
-        let at = written(table, pair[1])?;
-        let name = if name.is_empty() { "a function" } else { name };
-        Some(format!(
-            "in {name}, called at {}:{}:{}",
-            at.file, at.line, at.column
-        ))
-    });
     let most = self::calls(std::io::stderr().is_terminal());
-    let (mut next, mut shown) = (calls.next(), 0);
-    while let Some(call) = next {
+    let (mut next, mut shown) = (1, 0);
+    while let Some(&caller) = places.get(next) {
+        let called = places[next - 1];
+        let name = written(table, called).map_or("", |at| at.name);
+        next += 1;
+        let Some(at) = written(table, caller) else {
+            continue;
+        };
         if shown == most {
             text += MORE;
             break;
         }
-        let mut times = 1;
-        next = calls.next();
-        while next.as_ref() == Some(&call) {
-            times += 1;
-            next = calls.next();
-        }
-        text = text + "\n  " + &call;
-        if times > 1 {
-            text += &format!(" ({times} times)");
-        }
         shown += 1;
+        let name = if name.is_empty() { "a function" } else { name };
+        let _ = write!(
+            text,
+            "\n  in {name}, called at {}:{}:{}",
+            at.file, at.line, at.column
+        );
+        // A function that calls itself from one place is one line.
+        let from = next;
+        while places.get(next) == Some(&caller) && caller.0 == called.0 {
+            next += 1;
+        }
+        if next > from {
+            let _ = write!(text, " ({} times)", next - from + 1);
+        }
     }
     text
 }
@@ -611,26 +616,51 @@ pub struct At<'a> {
 /// function has a line with its number, its file's place among them, its name
 /// and `instruction line:column` pairs. One that the table leaves out cannot
 /// fail or stands with the one before it.
+#[cold]
+#[inline(never)]
 pub fn written(table: &str, (function, pc): Place) -> Option<At<'_>> {
-    let (files, functions) = table.split_once('\n')?;
-    let number = function.to_string();
-    let mut parts = functions
-        .lines()
-        .map(|line| line.split('\t'))
-        .find_map(|mut parts| (parts.next()? == number).then_some(parts))?;
-    let file = files.split('\t').nth(parts.next()?.parse().ok()?)?;
-    let name = parts.next()?;
-    let mut pairs = parts.next()?.split(' ');
-    let mut found = None;
-    let before = |at: &str| at.parse().is_ok_and(|at: usize| at <= pc);
-    while pairs.next().is_some_and(before) {
-        found = pairs.next();
+    let mut rows = table;
+    let mut files = part(&mut rows, '\n')?;
+    let mut row = loop {
+        let mut row = part(&mut rows, '\n')?;
+        if number(part(&mut row, '\t')?) == function {
+            break row;
+        }
+    };
+    for _ in 0..number(part(&mut row, '\t')?) {
+        part(&mut files, '\t')?;
     }
-    let (line, column) = found?.split_once(':')?;
+    let file = part(&mut files, '\t')?;
+    let name = part(&mut row, '\t')?;
+    let mut found = None;
+    while part(&mut row, ' ').is_some_and(|at| number(at) <= pc) {
+        found = part(&mut row, ' ');
+    }
+    // The compiler marks a call of its own with a dash.
+    let mut place = found.filter(|at| *at != "-")?;
     Some(At {
         file,
-        line: line.parse().ok()?,
-        column: column.parse().ok()?,
+        line: number(part(&mut place, ':')?) as i64,
+        column: number(place) as i64,
         name,
     })
+}
+
+/// Takes what stands before `end`, or all that is left.
+#[inline(never)]
+fn part<'a>(text: &mut &'a str, end: char) -> Option<&'a str> {
+    if text.is_empty() {
+        return None;
+    }
+    let at = text.bytes().position(|b| b == end as u8);
+    let (found, rest) = text.split_at(at.unwrap_or(text.len()));
+    *text = rest.get(1..).unwrap_or_default();
+    Some(found)
+}
+
+/// The compiler wrote the table, so a number is only digits.
+#[inline(never)]
+fn number(text: &str) -> usize {
+    let digit = |n: usize, b: u8| n.wrapping_mul(10).wrapping_add(usize::from(b & 15));
+    text.bytes().fold(0, digit)
 }

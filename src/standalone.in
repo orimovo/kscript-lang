@@ -157,7 +157,7 @@ fn execute(slots: usize) -> Execution {
     });
     // Also when it ends well: a caught exception does not outlive its run.
     let ended = result.as_ref().err().map_or("", String::as_str);
-    let (message, places) = if THROWS { runtime::uncaught(ended, Some(at)) } else { (None, vec![at]) };
+    let (message, places) = if THROWS { runtime::uncaught(ended, Some(at)) } else { (None, runtime::stood(at)) };
     let found = if LISTS { runtime::problems(ended) } else { Default::default() };
     let result = result.and_then(|()| check_run().map_err(String::from));
     result.map_err(|code| (code, message, places, found))
