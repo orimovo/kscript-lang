@@ -116,12 +116,16 @@ class Server:
         self.process.wait(timeout=30)
 
     def memory(self):
-        """Resident memory now and at its peak, in KiB. Linux only."""
+        """What `memory` reads for this process. Linux only."""
         status = Path(f"/proc/{self.process.pid}/status")
-        if not status.exists():
-            return 0, 0
-        rows = dict(line.split(":", 1) for line in status.read_text().splitlines() if ":" in line)
-        return tuple(int(rows[key].split()[0]) for key in ("VmRSS", "VmHWM"))
+        return memory(status.read_text()) if status.exists() else (0, 0, 0)
+
+
+def memory(status):
+    """Resident memory now, its peak, and its peak without pages of files, in KiB."""
+    rows = dict(line.split(":", 1) for line in status.splitlines() if ":" in line)
+    now, peak, files = (int(rows[key].split()[0]) for key in ("VmRSS", "VmHWM", "RssFile"))
+    return now, peak, peak - files
 
 
 def counted(command, folder, flags, requests):
@@ -146,15 +150,19 @@ def measure(command, folder, app):
                 ask(server.port, *request)
         return server.memory()
 
-    ready, peaks = [], []
+    ready, peaks, own = [], [], []
     for _ in range(STARTS):
         with Server(command, folder, flags) as server:
             ask(server.port, *first)
             ready.append((time.perf_counter_ns() - server.start) / 1e6)
-            peaks.append(warm(server)[1])
+            # Files read later would hide memory that only the start needed.
+            _, _, started = server.memory()
+            _, peak, private = warm(server)
+            peaks.append(peak)
+            own.append(max(started, private))
     timings = {}
     with Server(command, folder, flags) as server:
-        before, _ = warm(server)
+        before, *_ = warm(server)
         for name, request in requests.items():
             samples = []
             for _ in range(TIMED):
@@ -164,17 +172,19 @@ def measure(command, folder, app):
             timings[name] = {"p50Us": round(statistics.median(samples), 1),
                              "p95Us": round(percentile(samples, 0.95), 1),
                              "p99Us": round(percentile(samples, 0.99), 1)}
-        after, _ = server.memory()
+        after, *_ = server.memory()
     counts, startup = {}, None
     for name, request in requests.items():
         few, many = (counted(command, folder, flags, [request] * n) for n in (FEW, MANY))
         counts[name] = (many - few) // (MANY - FEW)
         startup = few - FEW * counts[name] if startup is None else startup
-    # The same program peaks up to 130 KiB apart from start to start, because the
-    # system decides how much of the file it reads ahead. The smallest is what the
-    # program needs. `keptKiB` finds memory that grows with the requests.
+    # The system decides how much of the program and its shared libraries it reads
+    # ahead, so the same program peaks up to 160 KiB apart on two machines. `ownKiB`
+    # leaves pages of files out, and `bytes` limits the program file. `keptKiB` finds memory that grows with the
+    # requests.
     result = {"startupMs": round(statistics.median(ready), 2), "peakKiB": min(peaks),
-              "peaksKiB": sorted(peaks), "keptKiB": after - before, "latency": timings,
+              "peaksKiB": sorted(peaks), "ownKiB": min(own), "ownsKiB": sorted(own),
+              "keptKiB": after - before, "latency": timings,
               "startupInstructions": startup, "requestInstructions": counts}
     if "health" in requests:
         result["bodyInstructions"] = [
@@ -188,7 +198,8 @@ def measure(command, folder, app):
 
 def gated(result):
     """The figures one machine cannot change much, by name."""
-    return {"startup": result["startupInstructions"], "peakKiB": result["peakKiB"],
+    return {"startup": result["startupInstructions"], "ownKiB": result["ownKiB"],
+            **{key: result[key] for key in ("bytes",) if key in result},
             **{f"request {name}": n for name, n in result["requestInstructions"].items()}}
 
 
@@ -214,13 +225,14 @@ def compare(results, baseline):
 
 def table(results, rows):
     lines = ["### Deployed KScript applications", "",
-             "| Application | Size | Start | Peak RSS | Kept | Request: p50 / p95 / p99 µs | Body order |",
-             "| --- | ---: | ---: | ---: | ---: | --- | ---: |"]
+             "| Application | Size | Start | Peak RSS | Own | Kept | Request: p50 / p95 / p99 µs | Body order |",
+             "| --- | ---: | ---: | ---: | ---: | ---: | --- | ---: |"]
     for key, r in results.items():
         latency = "; ".join(f"{name} {t['p50Us']} / {t['p95Us']} / {t['p99Us']}"
                             for name, t in r["latency"].items())
         size = f"{r['bytes']:,}" if "bytes" in r else "CLI"
         lines.append(f"| {key} | {size} | {r['startupMs']} ms | {r['peakKiB']:,} KiB | "
+                     f"{r['ownKiB']:,} KiB | "
                      f"{r['keptKiB']} KiB | {latency} | {r.get('bodyOrder', '')} |")
     if rows:
         lines += ["", f"| Application | Figure | Baseline | Now | Change (limit +{PERCENT}%) | Result |",
