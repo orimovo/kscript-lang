@@ -119,6 +119,10 @@ impl Encoder {
                 self.usize(i)?;
             }
         }
+        #[cfg(feature = "host")]
+        self.usize(program.ahead.1.into())?;
+        #[cfg(not(feature = "host"))]
+        self.usize(0)?;
         self.usize(program.rules.len())?;
         for rule in &program.rules {
             self.text(rule.base)?;

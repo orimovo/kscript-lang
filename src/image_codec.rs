@@ -39,7 +39,7 @@ macro_rules! instructions {
             37 Group(layout:at,required:bool), 38 Return, 39 Halt, 41 Guard(dest:at), 42 Unguard, 43 Raise,
             44 Attach(id:at,body:usize,layout:usize), 45 Invoke(id:at,layout:usize,required:bool),
             46 Closure(body:at,layout:usize,arity:usize), 47 Apply(n:at), 48 Boundary(k:at), 49 Parse(k:at),
-            50 OptionalField(k:at), 51 SetPath(i:at,n:usize)
+            50 OptionalField(k:at), 51 SetPath(i:at,n:usize), 52 NotSql
         }
     };
 }

@@ -80,6 +80,43 @@ fn one_address_waits_for_its_own_connections_to_end() {
 }
 
 #[test]
+fn a_visitor_behind_a_trusted_proxy_counts_alone() {
+    let mut trust = crate::proxy::Trust::default();
+    trust.add("127.0.0.1").unwrap();
+    let (sockets, address) = serve(2, 1);
+    sockets.trust(trust);
+    let ask = |visitor: &str| {
+        let mut stream = connect(address);
+        let from = format!("X-Forwarded-For: {visitor}");
+        write!(stream, "GET / HTTP/1.1\r\n{from}\r\n\r\n").unwrap();
+        stream
+    };
+    let mut held = vec![];
+    // Two are the most of one visitor, and of one network with IPv6.
+    for visitor in [
+        "203.0.113.9",
+        "2001:db8:1:2::1",
+        "203.0.113.9",
+        "2001:db8:1:2::2",
+    ] {
+        let client = ask(visitor);
+        let got = ready(&sockets, Duration::from_secs(2)).expect(visitor);
+        assert!(got.seen.unwrap().proxied);
+        held.push((client, got));
+    }
+    for visitor in ["203.0.113.9", "2001:db8:1:2::3"] {
+        let mut reply = String::new();
+        ask(visitor).read_to_string(&mut reply).unwrap();
+        assert!(reply.starts_with("HTTP/1.1 503"), "{reply}");
+    }
+    let other = ask("203.0.113.10");
+    let got = ready(&sockets, Duration::from_secs(2)).unwrap();
+    assert_eq!(got.seen.unwrap().network(), "203.0.113.10");
+    drop((other, got, held));
+    assert!(sockets.lock().ips.is_empty());
+}
+
+#[test]
 fn a_full_address_is_answered_after_a_while() {
     let (sockets, address) = serve(1, 1);
     let mut first = connect(address);
@@ -343,6 +380,7 @@ fn waits(head: &str) -> Ready {
         claim: None,
         unread: false,
         body: None,
+        seen: None,
         ip: HERE,
         since: Duration::ZERO,
     }
@@ -415,6 +453,7 @@ fn the_last_place_is_given_once() {
             claim: None,
             unread: false,
             body: None,
+            seen: None,
             ip: HERE,
             since: Duration::ZERO,
         });
@@ -1094,6 +1133,7 @@ fn upload(got: Ready, size: usize) -> Upload {
         stream: got.stream,
         head: got.head,
         claim: got.claim,
+        seen: got.seen,
         incoming: crate::bodies::Incoming {
             file: crate::bodies::nameless(&folder).unwrap(),
             size: size as u64,
@@ -1399,6 +1439,85 @@ fn a_busy_worker_wakes_the_host_for_a_request_in_pieces() {
     busy();
     assert!(ready(&sockets, Duration::ZERO).is_some());
     assert!(host.join().unwrap());
+}
+
+/// The next request that a worker gets, without waiting for one.
+fn taken(sockets: &Sockets) -> String {
+    ready(sockets, Duration::ZERO).map_or(String::new(), |got| got.head)
+}
+
+/// A request that comes in pieces is read by a worker between two whole ones,
+/// so it waits for no thread to wake. No host thread runs here.
+#[test]
+fn a_worker_reads_a_request_in_pieces_between_whole_ones() {
+    for (first, rest) in [
+        ("GET /split HTTP/1.1\r\n", "\r\n"),
+        ("POST /split HTTP/1.1\r\nContent-Length: 4\r\n\r\nab", "cd"),
+    ] {
+        let sockets = Sockets::default();
+        let (mut client, stream) = by_hand(&sockets);
+        client.write_all(first.as_bytes()).unwrap();
+        arrived(&stream);
+        sockets.lock().admit(stream, HERE);
+        sockets.lock().clock.advance(POLL_FRESH_FOR);
+        client.write_all(rest.as_bytes()).unwrap();
+        arrived(&sockets.lock().heads[0].stream);
+        sockets.lock().ready.push_back(waits("GET /whole"));
+        assert_eq!(taken(&sockets), "GET /whole");
+        // Whole ones keep coming. It goes before those that come after it.
+        sockets.lock().ready.push_back(waits("GET /whole"));
+        assert!(taken(&sockets).contains("/split"), "{first:?}");
+    }
+}
+
+/// The rest of a large body is the host's to read, not a worker's.
+#[test]
+fn a_worker_leaves_a_large_body_to_the_host() {
+    let sockets = Sockets::default();
+    let (mut client, stream) = by_hand(&sockets);
+    let head = format!(
+        "POST /large HTTP/1.1\r\nContent-Length: {}\r\n\r\n",
+        PIECE + 1
+    );
+    client.write_all(head.as_bytes()).unwrap();
+    arrived(&stream);
+    sockets.lock().admit(stream, HERE);
+    client.write_all(b"a").unwrap();
+    arrived(&sockets.lock().heads[0].stream);
+    sockets.lock().clock.advance(POLL_FRESH_FOR);
+    assert_eq!(taken(&sockets), "");
+    assert!(sockets.lock().heads[0].bytes.is_empty());
+}
+
+/// Workers look at those that are slow once in a while, not before each request.
+#[test]
+fn a_worker_looks_at_a_slow_request_once_in_a_while() {
+    let sockets = Sockets::default();
+    let (mut client, stream) = by_hand(&sockets);
+    client.write_all(b"GET /slow HTTP/1.1\r\n").unwrap();
+    arrived(&stream);
+    sockets.lock().admit(stream, HERE);
+    sockets.lock().clock.advance(POLL_FRESH_FOR);
+    assert_eq!(taken(&sockets), "");
+    client.write_all(b"\r\n").unwrap();
+    arrived(&sockets.lock().heads[0].stream);
+    assert_eq!(taken(&sockets), "");
+    sockets.lock().clock.advance(POLL_FRESH);
+    assert!(taken(&sockets).contains("/slow"));
+}
+
+/// A pause of the host is nobody's fault, also when a worker is first to look.
+#[test]
+fn a_worker_that_looks_after_a_pause_turns_no_slow_client_away() {
+    let sockets = Sockets::default();
+    let (mut client, stream) = by_hand(&sockets);
+    client.write_all(b"GET /paused HTTP/1.1\r\n").unwrap();
+    arrived(&stream);
+    sockets.lock().admit(stream, HERE);
+    client.write_all(b"\r\n").unwrap();
+    arrived(&sockets.lock().heads[0].stream);
+    sockets.lock().clock.advance(DEFAULT_HEAD * 3);
+    assert!(taken(&sockets).contains("/paused"));
 }
 
 /// A flood of clients that only connect does not cost a wait for each of them.

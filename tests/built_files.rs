@@ -37,6 +37,18 @@ impl Project {
         self
     }
 
+    /// `build --app`. A script without windows gets as far as being told so.
+    #[cfg(all(feature = "host", feature = "fast-build"))]
+    fn app(&self) -> (Option<i32>, Value) {
+        let output = Command::new(env!("CARGO_BIN_EXE_kscript"))
+            .args(["build", "main.kscript", "--app"])
+            .current_dir(&self.0)
+            .output()
+            .unwrap();
+        let value = serde_json::from_slice(&output.stdout).unwrap_or(Value::Null);
+        (output.status.code(), value)
+    }
+
     fn out(&self) -> PathBuf {
         self.0.join(format!("app{EXE_SUFFIX}"))
     }
@@ -102,6 +114,47 @@ mod carried {
         let run = Command::new(project.out()).output().unwrap();
         assert_eq!(run.stdout, b"built\n", "{run:?}");
         (value["result"].take(), fs::read(project.out()).unwrap())
+    }
+
+    /// The file of `rights.service` goes to other people, as a listed file does.
+    #[test]
+    fn the_services_file_of_an_app_is_checked_as_a_listed_file() {
+        let asked = |service: &str| {
+            let project = Project::new(json!({}))
+                .file("service.json", "{}")
+                .file(".service.json", "{}")
+                .file("prod.env", "{}")
+                .file("prod.envbak", "{}")
+                .file("in/service.json", "{}")
+                .file("twice.json", "{}");
+            fs::hard_link(project.0.join("twice.json"), project.0.join("../second")).unwrap();
+            let app = json!({"schemaVersion":1,"app":{"rights":{"service":service}}});
+            let project = project.file("kscript.json", &app.to_string());
+            let (status, mut value) = project.app();
+            assert_eq!(status, Some(3), "{value}");
+            let diagnostic = value["diagnostics"][0].take();
+            assert_eq!(diagnostic["code"], "KS_APP", "{diagnostic}");
+            diagnostic
+        };
+        for (service, reason) in [
+            (".service.json", "hidden"),
+            ("prod.env", "env"),
+            ("prod.envbak", "env"),
+            ("Service.json", "missing"),
+            ("none.json", "missing"),
+            ("in", "file"),
+            ("twice.json", "link"),
+            ("../project/service.json", "path"),
+        ] {
+            let diagnostic = asked(service);
+            assert_eq!(diagnostic["reason"], reason, "{service}: {diagnostic}");
+            assert_eq!(diagnostic["path"], service, "{diagnostic}");
+        }
+        // These go past the check.
+        for service in ["service.json", "in/service.json"] {
+            let diagnostic = asked(service);
+            assert!(diagnostic["reason"].is_null(), "{service}: {diagnostic}");
+        }
     }
 
     #[test]
@@ -342,12 +395,23 @@ mod carried {
         let project = Project::new(json!({"files":["data"]})).file("data/b.txt", "b");
         symlink("nowhere", project.0.join("data/broken")).unwrap();
         project.refused("link");
-        // A second name of a file that can be anywhere.
-        let project = Project::new(json!({"files":["data"]})).file("data/b.txt", "b");
-        let outside = project.0.parent().unwrap().join("outside.txt");
-        fs::write(&outside, "secret").unwrap();
-        fs::hard_link(outside, project.0.join("data/second")).unwrap();
-        project.refused("link");
+    }
+
+    /// A second name of a file that can be anywhere.
+    #[test]
+    fn a_file_with_a_second_name_never_goes_in() {
+        for listed in ["data", "data/second"] {
+            let project = Project::new(json!({"files":[listed]})).file("data/b.txt", "b");
+            let outside = project.0.parent().unwrap().join("outside.txt");
+            fs::write(&outside, "secret").unwrap();
+            let second = project.0.join("data/second");
+            fs::hard_link(&outside, &second).unwrap();
+            project.refused("link");
+            // The same file under one name goes in.
+            fs::remove_file(outside).unwrap();
+            let (result, bytes) = built(&project);
+            assert!(holds(&bytes, "secret"), "{result}");
+        }
     }
 
     #[cfg(unix)]

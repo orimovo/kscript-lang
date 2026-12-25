@@ -710,6 +710,8 @@ impl<'a> Context<'a> {
                     optional: false,
                     default: None,
                     group: None,
+                    // A call of the wrapped function is checked as one of it.
+                    written: p.written,
                     start: p.start,
                     end: p.end,
                 })
@@ -799,14 +801,18 @@ impl<'a> Context<'a> {
                                 | "hostReceiveBytes"
                                 | "hostSocket"
                                 | "hostNote"
+                                | "hostTell"
                                 | "hostSend"
                                 | "hostSendFile"
                                 | "hostSendRange"
+                                | "hostSendPublic"
+                                | "hostCookie"
                                 | "hostReceiveRaw"
                                 | "hostBodyAccept"
                                 | "hostBodyParts"
                                 | "hostBodyBytes"
                                 | "hostBodySave"
+                                | "hostPeer"
                         ) =>
                     {
                         reason[id].get_or_insert(
@@ -1039,25 +1045,31 @@ impl Compiler<'_, '_> {
         };
         if found != "any" {
             // Hold it to the declared result again. One that fails is a miss.
-            let kept = self.slot()?;
-            self.emit(Op::Store(kept));
-            let guard = self.emit(Op::Guard(0));
-            self.emit(Op::Load(kept));
-            // A list of a declared type is checked through a rule of its own.
-            let checked = match item_rule(&found) {
-                Some(item) => format!("#{}?", self.cx.list_rule(item)),
-                None => found.clone(),
-            };
-            let ty = self.key(&checked);
-            self.emit(Op::Boundary(ty));
-            self.emit(Op::Unguard);
-            let done = self.emit(Op::Jump(0));
-            self.patch(guard);
-            self.emit(Op::Pop);
-            self.emit(Op::Null);
-            self.patch(done);
+            self.fits_or_null(&found)?;
         }
         Ok(found)
+    }
+
+    /// The value on the stack, or null when it is not of this type.
+    pub(super) fn fits_or_null(&mut self, kind: &str) -> Result<()> {
+        let kept = self.slot()?;
+        self.emit(Op::Store(kept));
+        let guard = self.emit(Op::Guard(0));
+        self.emit(Op::Load(kept));
+        // A list of a declared type is checked through a rule of its own.
+        let checked = match item_rule(kind) {
+            Some(item) => format!("#{}?", self.cx.list_rule(item)),
+            None => kind.to_owned(),
+        };
+        let ty = self.key(&checked);
+        self.emit(Op::Boundary(ty));
+        self.emit(Op::Unguard);
+        let done = self.emit(Op::Jump(0));
+        self.patch(guard);
+        self.emit(Op::Pop);
+        self.emit(Op::Null);
+        self.patch(done);
+        Ok(())
     }
 
     /// `next()` in an add-on: the wrapped function's result.

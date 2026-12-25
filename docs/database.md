@@ -179,11 +179,26 @@ Then change a model and do both again. `SERVICES` is the path of `kscript-servic
 
 Read a file before you run it, and never change one that ran. Add `--plan` to see the SQL and change nothing. A change that deletes data is refused until you name what may go, with `--lose NAME`. Back up before a rollback.
 
-You can write the files yourself with a [`migration` block](https://kscript.orimovo.co.uk/docs/lib/migration/).
+You can write the files yourself with a [`migration` block](https://kscript.orimovo.co.uk/docs/lib/migration/). `database.tables([Book])` is the migration that makes a model's table: what `Book->schema(dialect)` returns is built SQL, which `sql.migration` does not take.
 
 ## Raw SQL and transactions
 
-Use numbered parameters (`$1`, `$2`). Values travel apart from the SQL text. Never build SQL, a table name or a column name from user input.
+Use numbered parameters (`$1`, `$2`). Values travel apart from the SQL text.
+
+The SQL that you pass to `kscript/sql` is written in your program: a text, a constant, texts joined or chosen with `? :` or `match`, or a function that returns only such texts. Anything else is `KS_SQL` when the program compiles. A migration that is put together by hand, or parsed from JSON, is not checked. To choose a column, match the word to written texts.
+
+```kscript service
+import "kscript/service" as service
+import "kscript/sql" as sql
+
+fn column(word: string): string => match word { "pages" => "pages", any => "title" }
+
+var sort = "pages"
+let sorted = sql.query("SELECT title, pages FROM books ORDER BY " + column(sort))
+if sorted.ok => echo sorted.rows.length
+```
+
+Your own function cannot pass SQL on: write it where you call `kscript/sql`. A package that you pin may build SQL.
 
 ```kscript service
 import "kscript/service" as service

@@ -49,6 +49,7 @@ mod instances;
 mod iteration;
 mod literals;
 mod mappings;
+mod written;
 pub(crate) use literals::near_miss;
 mod markup;
 mod nullability;
@@ -390,6 +391,8 @@ struct Binding {
     mutable: bool,
     // A block-declared model carried by this value (F8).
     model: Option<queries::Model>,
+    // A `let` or `const` of texts that are written in the program.
+    written: bool,
     #[cfg(feature = "debug")]
     start_pc: usize,
 }
@@ -479,6 +482,8 @@ struct Context<'a> {
     // Scalar top-level `const` bindings that declared functions may read.
     // A repeated name maps to None and stays an ordinary duplicate binding.
     local_constants: Vec<HashMap<&'a str, Option<usize>>>,
+    /// Whether every result of a function is written: see `written.rs`.
+    written: std::cell::RefCell<HashMap<usize, bool>>,
     constant_values: Vec<Constant>,
     program: Program,
     deferred: Vec<DeferredBody>,
@@ -882,6 +887,7 @@ impl<'a> Context<'a> {
             declarations: vec![],
             constants: vec![HashMap::new(); modules.len()],
             local_constants: vec![HashMap::new(); modules.len()],
+            written: Default::default(),
             constant_values: vec![],
             program: Program::default(),
             strings: HashMap::new(),
@@ -2525,6 +2531,14 @@ fn compile_with_root(
     #[cfg(feature = "host")]
     cx.check_deferred_grants(&sources, &needed)?;
     #[cfg(feature = "host")]
+    {
+        cx.program.ahead.1 = crate::modules::live_policy(modules);
+        if let Some(answer) = cx.auto_files(&sources) {
+            cx.program.bodies[answer].ops[0] = Op::Bool(true);
+            cx.program.ahead.1 |= crate::system::FILES;
+        }
+    }
+    #[cfg(feature = "host")]
     cx.check_computed(&sources)?;
     // Instances may be interned while function bodies compile.
     types.resize(cx.program.rules.len(), Value::Null);
@@ -2635,6 +2649,9 @@ struct Compiler<'a, 'b> {
     /// The slot kind a plain call is compiled for, read once by its binding
     /// so a generic record constructor can take its instance from it.
     wanted: Option<String>,
+    /// The same for the call at this place, for a result such as `T?` whose
+    /// `T` no argument fixes.
+    placed: Option<(Span, String)>,
     /// Calls in the current statement whose value nothing reads.
     dropped: updates::Drops,
     /// The slot a method call is updating.
@@ -2683,6 +2700,7 @@ impl<'a, 'b> Compiler<'a, 'b> {
             at: (0, 0),
             spans: vec![],
             wanted: None,
+            placed: None,
             dropped: Default::default(),
             updating: None,
             returned: (usize::MAX, updates::Back::Other),
@@ -2861,6 +2879,7 @@ impl Compiler<'_, '_> {
                 .insert(
                     name.into(),
                     Binding {
+                        written: false,
                         slot,
                         kind,
                         mutable,
@@ -2914,6 +2933,7 @@ impl Compiler<'_, '_> {
         self.scopes.last_mut().unwrap().insert(
             "any".into(),
             Binding {
+                written: false,
                 slot,
                 kind: SKIPPED.into(),
                 mutable: false,
@@ -3542,9 +3562,12 @@ impl Compiler<'_, '_> {
                         _ => kind,
                     };
                     let model = self.declared_model(name, value).or(self.model.take());
+                    // Read before the name is declared, which may hide one.
+                    let written = mode != "var" && self.holds_sql() && self.is_written(value);
                     let slot = self.declare(name, kind, mode == "var")?;
                     if let Some(b) = self.scopes.last_mut().unwrap().get_mut(name.as_str()) {
                         b.model = model;
+                        b.written = written;
                     }
                     self.emit(Op::Store(slot));
                 }
@@ -3824,6 +3847,13 @@ impl Compiler<'_, '_> {
             let kind = self.expr(e);
             self.wanted = None;
             return kind;
+        }
+        let first = match &e.kind {
+            E::Binary(first, op, _) if op == "??" => first,
+            _ => e,
+        };
+        if matches!(first.kind, E::Call(..)) && expected != "any" {
+            self.placed = Some((span(first), expected.trim_end_matches('?').to_owned()));
         }
         self.expr(e)
     }
@@ -5403,17 +5433,23 @@ impl Compiler<'_, '_> {
                 let adapter = self.cx.modules[self.module].http_adapter();
                 let (count, result) = match n.as_str() {
                     "hostFileInfo" if adapter => (1, "map?"),
+                    "hostRoute" if adapter => (1, "bool"),
                     "hostSendFile" if adapter => (3, "bool"),
-                    "hostSendRange" if adapter => (6, "bool"),
+                    "hostSendRange" | "hostSendPublic" if adapter => (6, "bool"),
                     "hostReceiveRaw" if adapter => (1, "bytes?"),
                     "hostBodyAccept" if adapter => (2, "bool?"),
                     "hostBodyParts" if adapter => (1, "any"),
                     "hostBodyBytes" if adapter => (3, "bytes"),
                     "hostBodySave" if adapter => (2, "bool"),
+                    // With the request as a map, who asks goes into it.
+                    "hostPeer" if adapter => (1, if args.is_empty() { "map?" } else { "map" }),
+                    "hostTell" | "hostCookie" if adapter => (2, "bool"),
+                    "hostCookies" if adapter => (0, "string"),
                     "hostRead" | "hostReceive" => (1, "string"),
                     "hostReadBytes" => (3, "bytes"),
                     "hostReceiveBytes" => (1, "string?"),
                     "hostByteLength" => (1, "int"),
+                    "hostInRequest" => (0, "bool"),
                     "hostClock" => (0, "int"),
                     "hostEnv" => (1, "string?"),
                     "hostExchange" => (2, "string"),
@@ -5450,12 +5486,18 @@ impl Compiler<'_, '_> {
                         "hostFileInfo"
                             | "hostSendFile"
                             | "hostSendRange"
+                            | "hostSendPublic"
                             | "hostStat"
                             | "hostReceiveRaw"
                             | "hostBodyAccept"
                             | "hostBodyParts"
                             | "hostBodyBytes"
                             | "hostBodySave"
+                            | "hostPeer"
+                            | "hostTell"
+                            | "hostRoute"
+                            | "hostCookie"
+                            | "hostCookies"
                     );
                 if !files && (explicit || grants.any()) && !grants.allows(n) {
                     let mut refusal = err(
@@ -5474,7 +5516,7 @@ impl Compiler<'_, '_> {
                 // how it runs. A reply may take its body, which can be bytes.
                 let optional = match n.as_str() {
                     "hostProcess" => 2,
-                    "hostSend" => 1,
+                    "hostSend" | "hostPeer" => 1,
                     _ => 0,
                 };
                 // How it runs can hand on variables that the application has,
@@ -5520,6 +5562,7 @@ impl Compiler<'_, '_> {
                 for missing in args.len()..count {
                     let default = match (n.as_str(), missing) {
                         ("hostSend", _) => Op::String(self.key("")),
+                        ("hostPeer", _) => Op::Null,
                         (_, 1) => Op::Literal(self.key("5s")),
                         _ => Op::Null,
                     };
@@ -5671,6 +5714,7 @@ impl Compiler<'_, '_> {
         let f = self.cx.functions[id - 1].1;
         let model = self.receiver_model.take();
         let wanted = self.wanted.take();
+        let placed = self.placed.take().filter(|(at, _)| *at == self.at);
         let generic = f.generic.as_deref();
         let mut inferred: Vec<(String, String)> = vec![];
         if let (Some(g), Some(slot)) = (generic, &wanted)
@@ -5692,6 +5736,9 @@ impl Compiler<'_, '_> {
         // Method selection already evaluated the receiver. Bind its stack
         // value once, ahead of the explicit arguments in source order.
         if let Some((actual, value)) = receiver {
+            if f.params[0].written {
+                self.written_argument(value)?;
+            }
             self.cast(
                 actual,
                 &self.cx.resolve(owner, &f.params[0].ty),
@@ -5915,6 +5962,9 @@ impl Compiler<'_, '_> {
                 } else {
                     None
                 };
+                if p.written {
+                    self.written_argument(&arg.value)?;
+                }
                 let actual = match word {
                     Some(kind) => kind,
                     None => self.expr_for(&arg.value, &expected)?,
@@ -5944,6 +5994,9 @@ impl Compiler<'_, '_> {
                     self.emit(Op::CastChoice(ty));
                 } else {
                     self.cast(&actual, &expected, Some(&arg.value))?;
+                }
+                if self.guards_frame(owner, p) {
+                    self.guard_frame(&arg.value)?;
                 }
             }
             layout.push(i);
@@ -5996,6 +6049,22 @@ impl Compiler<'_, '_> {
         if let Some(g) = generic {
             // A variable no argument fixed is `any`.
             self.hold_contracts(owner, g, &mut inferred);
+            // `fn read<T>(key: string): T?` gives what its caller asks for,
+            // and null for a value that is something else.
+            let open = g
+                .result
+                .as_deref()
+                .and_then(|result| result.strip_suffix('?'));
+            if let (Some(open), Some((_, place))) = (open, placed)
+                && !g.record
+                && g.vars.iter().any(|v| v == open)
+                && !inferred.iter().any(|(name, _)| name == open)
+            {
+                let found = format!("{place}?");
+                self.fits_or_null(&found)?;
+                self.returned = (self.body.ops.len(), back);
+                return Ok(found);
+            }
             let mut map = inferred;
             for v in &g.vars {
                 if !map.iter().any(|(n, _)| n == v) {

@@ -75,6 +75,9 @@ pub enum Op {
     Guard(usize),
     Unguard,
     Raise,
+    /// Refuse an SQL operation in the frame on the stack: see
+    /// `compiler/written.rs`.
+    NotSql,
     Return,
     Halt,
     /// The first key of a `parallel` block, armed to join its entries.
@@ -108,10 +111,12 @@ pub struct Program {
     #[cfg(feature = "host")]
     pub ahead: Ahead,
 }
-/// How a helper thread runs an entry of this program, if a block has any.
+/// What only the host needs of a program beside its instructions: how a helper
+/// thread runs an entry of it, if a block has any, and what a service says when
+/// it starts, as `system::FILES` and its neighbours.
 #[cfg(feature = "host")]
 #[derive(Clone, Default)]
-pub struct Ahead(pub Option<std::sync::Arc<crate::ahead::Run>>);
+pub struct Ahead(pub Option<std::sync::Arc<crate::ahead::Run>>, pub u8);
 #[cfg(feature = "host")]
 impl std::fmt::Debug for Ahead {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -246,6 +251,8 @@ impl Ranges {
 
 fn fault(code: String, here: &Frame, frames: &[Frame]) -> Fault {
     let (thrown, problems) = (runtime::uncaught(&code), runtime::problems(&code));
+    let place = |f: &Frame| (f.body, f.pc.saturating_sub(1));
+    runtime::fatal(&code, place(here), frames.iter().rev().map(place));
     let mut fault = Fault {
         code,
         body: here.body,
@@ -662,6 +669,15 @@ impl Program {
                 }
             };
         }
+        // Where the program stands and each caller, the nearest first.
+        macro_rules! places {
+            () => {{
+                // The frame that a helper thread starts in has run nothing.
+                let callers = frames.iter().rev();
+                let callers = callers.map(|f| (f.body, f.pc.saturating_sub(1)));
+                std::iter::once((f.body, f.pc - 1)).chain(callers)
+            }};
+        }
         macro_rules! raise {
             ($value:expr,$code:expr) => {{
                 let exception = $value;
@@ -913,12 +929,10 @@ impl Program {
                     guards.pop().ok_or("KS_STACK")?;
                     continue;
                 }
-                Raise => {
-                    // The frame that a helper thread starts in has run nothing.
-                    let callers = frames.iter().rev();
-                    let callers = callers.map(|f| (f.body, f.pc.saturating_sub(1)));
-                    let here = std::iter::once((f.body, f.pc - 1));
-                    raise!(runtime::raise(pop!(), here.chain(callers))?, "KS_THROW")
+                Raise => raise!(runtime::raise(pop!(), places!())?, "KS_THROW"),
+                NotSql => {
+                    stack.last().ok_or("KS_STACK")?.not_sql()?;
+                    continue;
                 }
                 Method(k, n) => {
                     // A debugger may show the variable before it is stored.
@@ -934,7 +948,8 @@ impl Program {
                     }
                     match runtime::method(&mut stack, &strings[k], n) {
                         Err(code) if code == "KS_TYPE" => {
-                            raise!(runtime::type_error(), "KS_TYPE")
+                            let failure = runtime::type_error();
+                            raise!(runtime::raise(failure, places!())?, "KS_TYPE")
                         }
                         other => matched!(other?),
                     }
@@ -982,7 +997,7 @@ impl Program {
                     Ok(value) => matched!(value),
                     Err(failure) => {
                         let code = runtime::failure_code(&failure);
-                        raise!(failure, code)
+                        raise!(runtime::raise(failure, places!())?, code)
                     }
                 },
                 CastChoice(k) => runtime::choice(pop!(), &strings[k])?,

@@ -24,12 +24,16 @@ pub(crate) mod buffers;
 pub(crate) mod environment;
 #[cfg(feature = "host")]
 mod grants;
+#[cfg(feature = "host")]
+pub(crate) mod http;
 pub(crate) mod index;
 #[cfg(all(feature = "host", feature = "ide"))]
 mod jobs;
 #[cfg(feature = "host")]
 mod live;
 mod locks;
+mod source;
+pub use source::Source;
 mod manifest;
 #[cfg(feature = "host")]
 pub(crate) use manifest::{escaped, nearest};
@@ -47,6 +51,8 @@ pub(crate) use blocks::load_call;
 pub(crate) use grants::Grants;
 #[cfg(all(feature = "host", feature = "ide"))]
 pub(crate) use jobs::{WORK, Worker, load_worker};
+#[cfg(all(feature = "host", feature = "ide"))]
+pub(crate) use locks::file_name as lock_name;
 #[cfg(feature = "lsp")]
 pub(crate) use locks::recorded;
 pub(crate) use locks::{Demand, Mode, lock_auto, lock_program, verify, why};
@@ -113,8 +119,11 @@ pub struct Module {
     // The file is a package's. A library's own test reads its files without
     // the application's rights, so those are neither local nor a package's.
     package: bool,
+    /// Whether the file may give the database SQL that it built itself: see
+    /// `Graph::builds_sql`.
+    pub(crate) builds_sql: bool,
     dev: bool,
-    pub source: String,
+    pub source: Source,
     pub imports: BTreeMap<String, usize>,
     /// Each listed name and the alias of the import that lists it.
     pub(crate) named: BTreeMap<String, String>,
@@ -215,6 +224,43 @@ impl Module {
         Some(manifest)
     }
 
+    /// What a running site never takes over by itself: the port, what
+    /// kscript.json gives to packages, and the packages. Another one than
+    /// before means a restart.
+    #[cfg(all(feature = "host", feature = "ide"))]
+    pub(crate) fn fixed(modules: &[Self]) -> (String, BTreeMap<PathBuf, (String, bool)>) {
+        let first = &modules[0];
+        let mut manifest = first.pinned_manifest().unwrap_or_default();
+        if let Some(fields) = manifest.as_object_mut() {
+            for key in ["http", "httpPolicy"] {
+                fields.remove(key);
+            }
+        }
+        let chosen = environment::chosen();
+        let port = first.port(chosen.as_ref().map(|(name, _)| name.as_str()));
+        let packages = modules.iter().filter(|m| m.package).map(|m| {
+            let rights = m.grants.any() || m.listen_access || m.write_access || m.edit_access;
+            (
+                m.path.clone(),
+                (m.fingerprint(), rights || m.service_access),
+            )
+        });
+        (digest(&format!("{port:?} {manifest}")), packages.collect())
+    }
+
+    /// Every file it was read from.
+    #[cfg(all(feature = "host", feature = "ide"))]
+    pub(crate) fn files(&self) -> impl Iterator<Item = &Path> {
+        let parts = self.part_starts.iter().map(|(_, part)| part.as_path());
+        parts.chain([self.path.as_path()])
+    }
+
+    /// The folder of kscript.json.
+    #[cfg(feature = "host")]
+    pub(crate) fn root(&self) -> &Path {
+        &self.project.root
+    }
+
     /// Choose the environment this program runs in, when the project has any.
     #[cfg(feature = "host")]
     pub(crate) fn start_environment(&self) -> Result<()> {
@@ -296,6 +342,14 @@ impl Module {
         Some(())
     }
 }
+
+/// The packages of KScript that write SQL of their own: see `Graph::builds_sql`.
+const SQL_PACKAGES: [&str; 4] = [
+    "kscript/database",
+    "kscript/migration",
+    "kscript/orm",
+    "kscript/sql",
+];
 
 // An application may pass data to these reviewed adapters. A dependency
 // cannot acquire their host interface by copying a name or changing code.
@@ -382,6 +436,20 @@ impl Module {
         owner.map(|(_, program)| *program)
     }
 
+    /// Whether this is the `kscript/routes` that the application itself names.
+    /// Neither a file of the application is, whatever it exports, nor a package
+    /// of that name which only a library brought.
+    pub(crate) fn chosen_routes(&self) -> bool {
+        self.chosen && !self.local && self.package() == Some(ROUTES)
+    }
+
+    /// The same, or a file of `kscript/routes` in a test of that library, which
+    /// has no application to name it.
+    fn trusted_routes(&self) -> bool {
+        let tested = !self.package && !self.local && self.package() == Some(ROUTES);
+        self.chosen_routes() || tested
+    }
+
     /// Whether the application's functions keep its rights when this package
     /// calls them, as its button handlers do.
     pub(crate) fn runs_handlers(&self) -> bool {
@@ -406,6 +474,13 @@ impl Module {
     /// application delegates `settings` to.
     pub(crate) fn settings_library(&self) -> bool {
         self.grants.settings() || self.names_settings() && self.host_adapter()
+    }
+
+    /// Whether a service of this application writes a line for every request.
+    #[cfg(feature = "host")]
+    pub(crate) fn logs_requests(&self) -> bool {
+        let manifest = self.manifest.as_ref();
+        manifest.is_some_and(|m| m["httpPolicy"]["log"].is_array())
     }
 
     /// The package has the name of that library, whatever it holds.
@@ -435,7 +510,7 @@ impl Module {
     /// state that no visitor reached.
     #[cfg(feature = "host")]
     pub(crate) fn steers(&self) -> bool {
-        self.local || self.draws() || self.package() == Some(ROUTES)
+        self.local || self.draws() || self.trusted_routes()
     }
 
     /// Whether this file may call `name` of this module. The wider policy of a
@@ -445,7 +520,8 @@ impl Module {
     pub(crate) fn opens(&self, name: &str, caller: &Module) -> bool {
         !matches!(name, "respondLive" | "respondScript")
             || self.package() != Some("kscript/http")
-            || matches!(caller.package(), Some("kscript/http" | ROUTES))
+            || caller.package() == Some("kscript/http")
+            || caller.trusted_routes()
     }
 
     pub(crate) fn host_adapter(&self) -> bool {
@@ -562,6 +638,26 @@ pub(crate) fn policy_lines(root: &Module) -> String {
     lines.join("\n")
 }
 
+/// What the policy that kscript.json gives every answer does to the live
+/// components of this program, in the bits of `system::SCRIPT` and
+/// `system::CONNECT`. A handler's own header is its own matter.
+#[cfg(feature = "host")]
+pub(crate) fn live_policy(modules: &[Module]) -> u8 {
+    let policy = modules[0].manifest.as_ref();
+    let lines = policy.and_then(|m| m["httpPolicy"]["headers"].as_array());
+    let line = lines.into_iter().flatten().filter_map(Value::as_str);
+    let mut values = line.filter_map(|line| line.split_once(": "));
+    let found = values.find(|(name, _)| name.eq_ignore_ascii_case("content-security-policy"));
+    // Only a live component brings a function of this name.
+    let live = |s: &Stmt| matches!(&s.kind, S::Fn(f) if f.name.ends_with(".@keep"));
+    match found {
+        Some((_, policy)) if modules.iter().any(|m| m.stmts.iter().any(live)) => {
+            http::blocks_live(policy)
+        }
+        _ => 0,
+    }
+}
+
 /// The name of the folders that the system keeps for an application: that of
 /// its project, or `kscript/FILE` for a script of its own. Empty when neither
 /// tells it from another application.
@@ -585,19 +681,40 @@ pub(crate) fn app_name(root: &Module) -> String {
     }
 }
 
-// Only the reviewed adapter is known to apply `http.sessionSameSite`. Another
-// one could ignore it and send Lax cookies, so the application is refused.
+// 0.3.0-rc.10 has headers for every answer, other sites and body limits, and
+// says what an answer got wrong with `hostTell`. 0.3.0-rc.11 does the same for
+// fewer instructions, and passes its request to `hostPeer`. 0.3.0-rc.13 is that
+// one and 0.3.0-rc.12 below, which knows none of these keys, in one.
+#[cfg(feature = "host")]
+const HTTP_ADAPTERS: [&str; 3] = [
+    "13bf3946f5eb7d5ad86dc3e5c0f9b504a9eeab34b1b77f366d9c1a9b5bfe1eee",
+    "525f0f4f1e7266052a1aeab3869501419b55fd3810a49e4b8a9a17a8feef99b8",
+    "0b3bab2f7083a35352c605c46a51eb90305135f6b61e5d7c3731474608311978",
+];
+
+// Only a reviewed adapter is known to apply the policy of an application.
+// Another one could ignore it and send Lax cookies, so it is refused.
 #[cfg(feature = "host")]
 fn session_policy(modules: &[Module]) -> Result<()> {
-    let declared = modules[0]
-        .manifest
-        .as_ref()
-        .is_some_and(|m| m["httpPolicy"].get("sessionSameSite").is_some());
-    let ignored = modules.iter().any(|module| {
-        let manifest = module.manifest.as_ref();
-        manifest.is_some_and(|m| m["name"] == "kscript/http") && !module.host_adapter()
-    });
-    if declared && ignored {
+    let policy = modules[0].manifest.as_ref().map(|m| &m["httpPolicy"]);
+    let declared = |key: &str| policy.is_some_and(|p| p.get(key).is_some());
+    let across = ["corsOrigins", "headers", "bodyLimit", "uploadLimit"];
+    let newest = across.into_iter().find(|key| declared(key));
+    let ignored = |known: fn(&Module) -> bool| {
+        modules.iter().any(|module| {
+            let manifest = module.manifest.as_ref();
+            manifest.is_some_and(|m| m["name"] == "kscript/http") && !known(module)
+        })
+    };
+    let newer =
+        |module: &Module| module.host_adapter() && HTTP_ADAPTERS.contains(&module.source.digest());
+    if let Some(key) = newest.filter(|_| ignored(newer)) {
+        return Err(error(
+            "KS_MANIFEST",
+            &format!("http.{key} needs kscript/http 0.3.0-rc.10 or later"),
+        ));
+    }
+    if declared("sessionSameSite") && ignored(Module::host_adapter) {
         return Err(error(
             "KS_MANIFEST",
             "http.sessionSameSite needs a reviewed kscript/http",
@@ -620,7 +737,7 @@ type Adapter = (
 // change validation just as an implementation can.
 #[cfg(feature = "host")]
 #[rustfmt::skip]
-const REVIEWED: [Adapter; 19] = [
+const REVIEWED: [Adapter; 23] = [
     ("kscript/http", "7466ddc79a76831433660b58df0bc5bd6712b7b98f5b53f03dcfd7b3957fe505", &[
         ("status.kscript", "bbb7c91035bce9f97499f597d43d7f065f2e081ff375121b80e80bdf2112aa50"),
         ("types.kscript", "adad1408254bd6bd9f74cfdb959345c57a262e72c9502fe8845bb8527e9f246d"),
@@ -635,6 +752,18 @@ const REVIEWED: [Adapter; 19] = [
         ("status.kscript", "bbb7c91035bce9f97499f597d43d7f065f2e081ff375121b80e80bdf2112aa50"),
         ("types.kscript", "bfc54f9f5c317794e0efaf346bc85d363edf0e7e1e8d0ab94099e606ff1d2ef7"),
     ]),
+    ("kscript/http", HTTP_ADAPTERS[0], &[
+        ("status.kscript", "09e4717632283a2e2f97f2fbc7f0084c3bdb376261d394c4592e02844121a837"),
+        ("types.kscript", "2ce598d22a617d3a41592e5ff47e94583409807e112b1454a044ab2bb21d7b1b"),
+    ]),
+    ("kscript/http", HTTP_ADAPTERS[1], &[
+        ("status.kscript", "09e4717632283a2e2f97f2fbc7f0084c3bdb376261d394c4592e02844121a837"),
+        ("types.kscript", "2ce598d22a617d3a41592e5ff47e94583409807e112b1454a044ab2bb21d7b1b"),
+    ]),
+    ("kscript/http", HTTP_ADAPTERS[2], &[
+        ("status.kscript", "09e4717632283a2e2f97f2fbc7f0084c3bdb376261d394c4592e02844121a837"),
+        ("types.kscript", "2ce598d22a617d3a41592e5ff47e94583409807e112b1454a044ab2bb21d7b1b"),
+    ]),
     // 0.3.0-rc.12 sends the page and the client of live components, and no other script.
     ("kscript/http", "f8fd2824dd6a2a7845e58818281151739a7732718273e8ac7d449b76ed1ca9af", &[
         ("status.kscript", "bbb7c91035bce9f97499f597d43d7f065f2e081ff375121b80e80bdf2112aa50"),
@@ -645,6 +774,10 @@ const REVIEWED: [Adapter; 19] = [
     ]),
     // 0.1.0-rc.4 carries bytes.
     ("kscript/service", "4847959d7c2752f93ec971aafc26fc0a554fb06b32814bba4e91aef2b344f9b7", &[
+        ("types.kscript", "a7588c26065cf1a83ad2bab20408b451d6ae960804a0d3949238c0b044d93c2c"),
+    ]),
+    // 0.1.0-rc.5 adds `inRequest`.
+    ("kscript/service", "1de79e5f26580eeccf6f5a41f23d59c0cd02a45968f4f466d33648bb3651f7e0", &[
         ("types.kscript", "a7588c26065cf1a83ad2bab20408b451d6ae960804a0d3949238c0b044d93c2c"),
     ]),
     // orimovo.co.uk is built with 0.1.1. Catalogue 542.1 has 0.2.0.
@@ -672,8 +805,8 @@ const REVIEWED: [Adapter; 19] = [
 /// Whether this is a reviewed adapter. `parts` holds the digest of each file
 /// beside the entry file.
 #[cfg(feature = "host")]
-pub(crate) fn reviewed(name: &str, source: &str, parts: Option<&Value>) -> bool {
-    entries(name, parts).any(|entry| digest(source) == entry)
+pub(crate) fn reviewed(name: &str, source: &Source, parts: Option<&Value>) -> bool {
+    entries(name, parts).any(|entry| source.digest() == entry)
 }
 
 /// The digests of the entry files that make a package with these other files
@@ -696,90 +829,6 @@ fn same_files(files: &[(&str, &str)], parts: Option<&Value>) -> bool {
         && files.iter().all(|(file, digest)| parts[*file] == *digest)
 }
 
-// The root manifest's `http` object. Every entry is an exact value the
-// reviewed HTTP adapter may emit beyond its strict defaults.
-#[cfg(feature = "host")]
-fn http_policy(policy: &Value) -> bool {
-    let Some(fields) = policy.as_object() else {
-        return false;
-    };
-    fields.iter().all(|(key, values)| {
-        let valid: fn(&str) -> bool = match key.as_str() {
-            "contentSecurityPolicy"
-            | "cacheControl"
-            | "referrerPolicy"
-            | "openerPolicy"
-            | "permissionsPolicy" => header_text,
-            "cookieDomains" => domain_name,
-            "redirectOrigins" => https_origin,
-            "sessionSameSite" => same_site,
-            _ => return false,
-        };
-        let Some(list) = values.as_array() else {
-            return false;
-        };
-        let mut seen = BTreeSet::new();
-        // One answer only, so a manifest can never hold both.
-        let limit = if key == "sessionSameSite" { 1 } else { 16 };
-        (1..=limit).contains(&list.len())
-            && list
-                .iter()
-                .all(|v| v.as_str().is_some_and(|v| valid(v) && seen.insert(v)))
-    })
-}
-
-#[cfg(feature = "host")]
-// The sign-in cookies' SameSite. `None` and other spellings are never accepted.
-fn same_site(value: &str) -> bool {
-    matches!(value, "Lax" | "Strict")
-}
-
-#[cfg(feature = "host")]
-// Printable ASCII only, so a value can never end a header or a policy line.
-fn header_text(value: &str) -> bool {
-    (1..=4096).contains(&value.len())
-        && value.bytes().all(|b| (b' '..=b'~').contains(&b))
-        && value.trim() == value
-}
-
-#[cfg(feature = "host")]
-// A lowercase DNS name with at least two labels. No IP address, wildcard,
-// leading dot or trailing dot.
-fn domain_name(value: &str) -> bool {
-    value.len() <= 253
-        && value.contains('.')
-        && value.split('.').all(|label| {
-            (1..=63).contains(&label.len())
-                && !label.starts_with('-')
-                && !label.ends_with('-')
-                && label
-                    .bytes()
-                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-        })
-        && value
-            .rsplit('.')
-            .next()
-            .is_some_and(|last| last.bytes().any(|b| b.is_ascii_lowercase()))
-}
-
-#[cfg(feature = "host")]
-// `https://host` or `https://host:port` in canonical form. No path, query,
-// user information or default port.
-fn https_origin(value: &str) -> bool {
-    let Some(authority) = value.strip_prefix("https://") else {
-        return false;
-    };
-    match authority.split_once(':') {
-        None => domain_name(authority),
-        Some((host, port)) => {
-            domain_name(host)
-                && port
-                    .parse::<u16>()
-                    .is_ok_and(|p| p != 0 && p != 443 && p.to_string() == port)
-        }
-    }
-}
-
 #[cfg(all(test, feature = "host"))]
 #[test]
 fn an_altered_service_adapter_is_not_reviewed() {
@@ -791,8 +840,8 @@ fn an_altered_service_adapter_is_not_reviewed() {
         "export fn read(fields: list<string>): Reply => hostServiceRead(fields)\n",
         "export fn read(fields: list<string>): Reply => hostService(fields)\n",
     ] {
-        assert!(!reviewed("kscript/service", source, Some(&types)));
-        assert!(!reviewed("kscript/service", source, None));
+        assert!(!reviewed("kscript/service", &source.into(), Some(&types)));
+        assert!(!reviewed("kscript/service", &source.into(), None));
     }
 }
 
@@ -804,7 +853,7 @@ fn an_altered_redis_adapter_is_not_reviewed() {
         "export fn get(key: string): string => hostRedisRead([\"GET\", key])\n",
         "export fn get(key: string): string => hostExchange(key, \"\")\n",
     ] {
-        assert!(!reviewed("kscript/redis", source, None));
+        assert!(!reviewed("kscript/redis", &source.into(), None));
     }
 }
 
@@ -812,8 +861,12 @@ fn an_altered_redis_adapter_is_not_reviewed() {
 #[test]
 fn an_altered_socket_adapter_is_not_reviewed() {
     // Only the reviewed bytes may call the socket host operation.
-    assert!(!reviewed("kscript/socket", "export fn x() => 1", None));
-    assert!(!reviewed("acme/socket", "", None));
+    assert!(!reviewed(
+        "kscript/socket",
+        &"export fn x() => 1".into(),
+        None
+    ));
+    assert!(!reviewed("acme/socket", &"".into(), None));
 }
 
 #[cfg(all(test, feature = "host"))]
@@ -909,6 +962,7 @@ fn isolated(path: PathBuf, source: &str, stmts: Vec<Stmt>) -> Module {
         project: Rc::default(),
         local: true,
         package: false,
+        builds_sql: false,
         #[cfg(feature = "lsp")]
         pinned: false,
         dev: false,
@@ -1102,10 +1156,12 @@ fn catalogue_visit(
         project: Rc::default(),
         local: false,
         package: true,
+        // It came from the catalogue.
+        builds_sql: true,
         #[cfg(feature = "lsp")]
         pinned: false,
         dev: false,
-        source: source.to_owned(),
+        source: source.into(),
         imports: BTreeMap::new(),
         named: BTreeMap::new(),
         members,
@@ -1781,9 +1837,18 @@ impl Package {
                 }
                 info["port"] = port;
             }
-            if !http_policy(&policy) {
-                return Err(manifest_error());
-            }
+            let policy = http::policy(&policy).map_err(|(key, help)| {
+                let mut found = manifest::locate(manifest_error(), text, &key, true);
+                if !help.is_empty() {
+                    let name = key.trim_start_matches("/http/");
+                    found["reason"] = json!("value");
+                    found["message"] = json!(format!(
+                        "{name} in kscript.json has a value that is not allowed"
+                    ));
+                    found["help"] = json!(help);
+                }
+                found
+            })?;
             if policy.as_object().is_some_and(|p| !p.is_empty()) || info.get("port").is_none() {
                 info["httpPolicy"] = policy;
             }
@@ -2083,6 +2148,8 @@ struct Graph<'a> {
     // from a shared dependency that has already been parsed.
     seen: BTreeMap<PathBuf, Option<usize>>,
     packages: BTreeMap<String, Rc<Package>>,
+    /// The folders of `SQL_PACKAGES` that another one of them brought.
+    brought_sql: BTreeSet<PathBuf>,
     budget: u64,
     /// The files that a shell has read, and those that this line reads.
     #[cfg(all(feature = "host", feature = "ide"))]
@@ -2122,6 +2189,7 @@ impl<'a> Graph<'a> {
             modules: Vec::new(),
             seen: BTreeMap::new(),
             packages,
+            brought_sql: BTreeSet::new(),
             budget: MAX_BYTES,
             #[cfg(all(feature = "host", feature = "ide"))]
             texts: None,
@@ -2145,6 +2213,36 @@ impl<'a> Graph<'a> {
             });
         }
         self.library = library;
+    }
+
+    /// The application's own line for this very folder.
+    fn chosen(&self, package: &Package) -> Option<&'a Dependency> {
+        let dep = self.app.dependencies.get(package.name.as_ref()?)?;
+        let path = dep.path.as_ref()?;
+        (self.app.root.join(path) == package.root).then_some(dep)
+    }
+
+    /// Whether this is one of `SQL_PACKAGES` that the application lists, or
+    /// that such a package brings. A name alone, as in the folder of another
+    /// library, gives nothing.
+    fn sql_package(&self, package: &Package) -> bool {
+        let name = package.name.as_deref();
+        name.is_some_and(|name| SQL_PACKAGES.contains(&name))
+            && !std::ptr::eq(package, self.app)
+            && (self.chosen(package).is_some() || self.brought_sql.contains(&package.root))
+    }
+
+    /// Whether a file may give the database SQL that it built: one of an
+    /// `sql_package`, or the entry of a package that the application pins,
+    /// which is all that a pin covers. No file of the application may, by
+    /// any name. `compiler/written.rs` holds every other file to SQL that is
+    /// written in it.
+    fn builds_sql(&self, package: &Package, path: &Path) -> bool {
+        let pinned = |dep: &Dependency| dep.pin.is_some() || dep.published.is_some();
+        self.sql_package(package)
+            || (!std::ptr::eq(package, self.app)
+                && path == package.entry
+                && self.chosen(package).is_some_and(pinned))
     }
 
     /// Whether the application took this package from GitHub.
@@ -2254,6 +2352,9 @@ impl<'a> Graph<'a> {
         }
         let path = dep.path.as_ref().ok_or_else(unavailable)?;
         let root = resolve_path(package, &package.root, path, true)?;
+        if SQL_PACKAGES.contains(&spec) && self.sql_package(package) {
+            self.brought_sql.insert(root.clone());
+        }
         if let Some(loaded) = self.packages.get(spec) {
             if loaded.root != root {
                 return Err(error(
@@ -2401,16 +2502,7 @@ impl<'a> Graph<'a> {
         let contracts: Vec<_> = package.parts.iter().cloned().zip(parts).collect();
         // Only the precise package entry at the application's chosen local path
         // can hold a delegation. Never inherit it in a relative source file.
-        let direct = package
-            .name
-            .as_ref()
-            .filter(|_| path == package.entry)
-            .and_then(|name| self.app.dependencies.get(name))
-            .filter(|d| {
-                d.path
-                    .as_ref()
-                    .is_some_and(|p| self.app.root.join(p) == package.root)
-            });
+        let direct = self.chosen(package).filter(|_| path == package.entry);
         let service_access = direct.is_some_and(|d| d.service);
         let listen_access = direct.is_some_and(|d| d.listen);
         let write_access = direct.is_some_and(|d| d.write);
@@ -2443,6 +2535,7 @@ impl<'a> Graph<'a> {
             project: Rc::clone(&self.project),
             local: std::ptr::eq(package, self.app) && (depth == 0 || self.library.is_none()),
             package: !std::ptr::eq(package, self.app),
+            builds_sql: self.builds_sql(package, &path),
             #[cfg(feature = "lsp")]
             pinned: self.app.dependencies.values().any(|dep| {
                 (dep.pin.is_some() || dep.published.is_some())
@@ -2470,7 +2563,7 @@ impl<'a> Graph<'a> {
             #[cfg(feature = "host")]
             grants,
             path: path.clone(),
-            source,
+            source: source.into(),
             imports: BTreeMap::new(),
             named: BTreeMap::new(),
             members,
@@ -2718,8 +2811,14 @@ impl<'a> Graph<'a> {
         else {
             unreachable!()
         };
-        if !args.is_empty() {
-            return Err(at_span(bad(), path, Some((start, end))));
+        // `after:` sees every answer. A guard covers every route.
+        let (mut after, mut guards) = (vec![], vec![]);
+        for arg in std::mem::take(args) {
+            match arg.label.as_deref() {
+                Some("after") => after.push(arg),
+                None | Some("prefix") => return Err(at_span(bad(), path, Some((start, end)))),
+                Some(_) => guards.push(arg),
+            }
         }
         let children = std::mem::take(children);
         let mut library = None;
@@ -2842,10 +2941,17 @@ impl<'a> Graph<'a> {
             return Ok(());
         };
         imports.insert("#routes".into(), lib);
+        if !guards.is_empty() {
+            let mut group = syntax::module_child(id, joined, (start, end));
+            group.name = "group".into();
+            group.args[0].value.kind = E::Str("/".into());
+            group.args.extend(guards);
+            joined = vec![syntax::module_child(id, vec![group], (start, end))];
+        }
         let at = |kind| syntax::Expr { kind, start, end };
         stmts[pos].kind = S::Expr(at(E::Scope(
             Box::new(at(E::Name("#routes".into()))),
-            vec![],
+            after,
             joined,
         )));
         Ok(())
@@ -4340,6 +4446,7 @@ fn lower_view_declaration(
             optional: false,
             default: None,
             group: None,
+            written: false,
             start: arg.start,
             end: arg.end,
         });
@@ -4916,6 +5023,7 @@ fn lower_component(
             optional: false,
             default: None,
             group: None,
+            written: false,
             start: child.start,
             end: child.end,
         };
@@ -5158,6 +5266,7 @@ fn component_param(name: &str, ty: &str, start: usize, end: usize) -> syntax::Pa
         optional: false,
         default: None,
         group: None,
+        written: false,
         start,
         end,
     }
@@ -5842,6 +5951,7 @@ fn listed_builder(
             optional: false,
             default: None,
             group: None,
+            written: false,
             start: target.start,
             end: target.end,
         }],
@@ -5990,8 +6100,16 @@ fn builder_steps(
     Ok((lets, chain))
 }
 
+#[cfg(test)]
+std::thread_local! {
+    /// The bytes that [`digest`] has read in this thread.
+    static HASHED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 pub(crate) fn digest(data: &str) -> String {
     use sha2::{Digest, Sha256};
+    #[cfg(test)]
+    HASHED.with(|read| read.set(read.get() + data.len()));
     format!("{:x}", Sha256::digest(data.as_bytes()))
 }
 
@@ -6171,7 +6289,7 @@ mod tests {
             format!("{IMPORT}\nimport \"./consumer.kscript\" as consumer\necho math.double(2)");
         let graph = project.parse(&code).unwrap();
         assert_eq!(graph.len(), 4);
-        assert_eq!(graph[0].source, code);
+        assert_eq!(*graph[0].source, code);
         assert!(graph[1].path.ends_with(INDEX));
         assert_eq!(graph[0].imports["math"], 1);
         assert_eq!(graph[1].imports["add"], 2);

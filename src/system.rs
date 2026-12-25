@@ -11,12 +11,17 @@ use std::{
     io::{self, Read, Seek, SeekFrom, Write},
     net::{Ipv4Addr, SocketAddrV4, TcpListener, TcpStream, ToSocketAddrs},
     path::{Path, PathBuf},
-    sync::{Arc, Condvar, Mutex, OnceLock, mpsc},
+    sync::{
+        Arc, Condvar, Mutex, OnceLock,
+        atomic::{AtomicU8, Ordering},
+        mpsc,
+    },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 const FRAME: usize = 64 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(5);
+const COOKIES: usize = 8;
 /// How long a worker keeps what the host has no room to send.
 pub(crate) const ROOM: Duration = Duration::from_secs(2);
 // The longest run deadline an operator can set.
@@ -203,6 +208,8 @@ struct Host {
     apps: Option<Option<PathBuf>>,
     // Static files the HTTP adapter may serve, and their remembered hashes.
     assets: Option<PathBuf>,
+    /// By name and domain, what `hostCookie` keeps for the answer.
+    cookies: Vec<(String, String)>,
     files: crate::files::Files,
     listen: Option<SocketAddrV4>,
     listener: Option<Arc<OnceLock<Checked<TcpListener>>>>,
@@ -222,13 +229,25 @@ struct Host {
     // What a debugger gives a script in place of the process's variables.
     #[cfg(feature = "debug")]
     given: BTreeMap<String, Option<String>>,
-    #[cfg(any(feature = "ide", feature = "testing"))]
+    trust: crate::proxy::Trust,
+    // A person develops here, and sees why something fails.
+    dev: bool,
+    #[cfg(feature = "testing")]
     pending: Option<(TcpStream, std::net::SocketAddr)>,
     // A test hands over each connection in `pending`. It never listens.
     #[cfg(feature = "testing")]
     private: bool,
     stream: Option<Connection>,
     sockets: crate::sockets::Sockets,
+    // Who asked, and whether that is the developer on this computer.
+    seen: Option<crate::proxy::Seen>,
+    near: bool,
+    // The developer's browser opens a page with this request.
+    #[cfg(feature = "ide")]
+    opened: bool,
+    // Method and address of the request, and the pattern of its route.
+    asked: String,
+    route: String,
     // The socket whose event this request runs, held back from other workers.
     current: Option<u64>,
     // The socket this request upgraded. An error after the upgrade closes it.
@@ -263,6 +282,8 @@ struct Connection {
     claim: Option<crate::sockets::Claim>,
     // The client sends a body that nobody has read.
     unread: bool,
+    // Who asks, as far as the host believes it.
+    seen: Option<crate::proxy::Seen>,
     // Reads and writes wait, unlike those of a connection as the host has it.
     waits: bool,
 }
@@ -272,19 +293,30 @@ fn http(head: &str) -> bool {
     line.ends_with(" HTTP/1.1") || line.ends_with(" HTTP/1.0")
 }
 
+/// The host's own answer. The page it can hold is for the developer, and no
+/// page of another site can read it.
+fn bare(status: &str, text: &str) -> String {
+    format!(
+        "HTTP/1.1 {status}\r\nContent-Type: text/plain; charset=utf-8\r\n\
+            Content-Length: {}\r\nX-Content-Type-Options: nosniff\r\nCache-Control: no-store\r\n\
+            Cross-Origin-Resource-Policy: same-origin\r\nContent-Security-Policy: default-src 'none'\r\n\
+            Connection: close\r\n\r\n{text}",
+        text.len()
+    )
+}
+
 /// Answers a request whose program ended before it did. Without memory in time
 /// another try is worth it.
-fn failed(stream: &TcpStream, short: bool) {
+fn failed(stream: &TcpStream, short: bool, page: &str) {
     let until = Instant::now() + Duration::from_secs(1);
-    let reply: &[u8] = if short {
-        b"HTTP/1.1 503 Service Unavailable\r\nRetry-After: 5\r\n\
-            Content-Length: 0\r\nConnection: close\r\n\r\n"
+    let status = if short {
+        "503 Service Unavailable\r\nRetry-After: 5"
     } else {
-        b"HTTP/1.1 500 Internal Server Error\r\n\
-            Content-Length: 0\r\nConnection: close\r\n\r\n"
+        "500 Internal Server Error"
     };
+    let reply = bare(status, page);
     if stream.set_nonblocking(false).is_ok()
-        && send(TimedSocket(stream, until), reply, until).is_ok()
+        && send(TimedSocket(stream, until), reply.as_bytes(), until).is_ok()
     {
         let _ = end(stream);
     }
@@ -444,6 +476,7 @@ pub fn run<T, E, F: Fn() -> Result<T, E>>(
                 public: host.public,
                 workers: host.workers,
                 sockets: host.sockets.clone(),
+                dev: host.dev,
                 ..Host::default()
             });
             // A host with a lower thread quota can still serve requests with
@@ -500,27 +533,22 @@ fn worker<T, E>(
         let result = execute();
         // A failure can leave a block before its end.
         crate::ahead::finish();
-        let failed = result.is_err();
+        let code = result.as_ref().err().map(&error_code);
         let handled = HOST.with_borrow_mut(|host| {
             host.service.done();
-            if !host.serve || host.deadline.take().is_none() {
-                return false;
-            }
-            let stream = host.stream.take();
-            let short = crate::memory::waited();
-            if failed && let Some(connection) = stream.filter(|c| c.http) {
-                self::failed(&connection.socket, short);
-                // A client that still sends its body would not see the reply.
-                if connection.unread {
-                    host.sockets.linger(connection.socket);
-                }
-            }
-            host.finish(failed);
-            true
+            host.ended(code)
         });
 
         // Between requests the process can be out of memory for a moment. A
         // program that starts is worth another try, one that never did is not.
+        #[cfg(feature = "ide")]
+        if !handled {
+            match crate::reload::after(code) {
+                crate::reload::After::Again => continue,
+                crate::reload::After::Stop => return result,
+                crate::reload::After::End => {}
+            }
+        }
         let short = served
             && result
                 .as_ref()
@@ -533,17 +561,40 @@ fn worker<T, E>(
             std::thread::sleep(Duration::from_millis(50));
         }
         // Say once that it waits, not at every try.
-        let told = std::mem::replace(&mut waiting, !handled) && !handled;
-        // The report of the test says it.
-        #[cfg(feature = "testing")]
-        let told = told || HOST.with_borrow(|host| host.private);
+        let told = std::mem::replace(&mut waiting, !handled) || handled;
         if let Err(error) = result
             && !told
-            && error_code(&error) != STOPPED
         {
             crate::runtime::report(format_args!("Request failed: {}", error_code(&error)));
         }
     }
+}
+
+/// What the thread that reloads a site needs of the host: the public folder,
+/// the connections, and the names of variables the settings may read.
+#[cfg(feature = "ide")]
+pub fn shared() -> (Option<PathBuf>, crate::sockets::Sockets, Vec<String>) {
+    HOST.with_borrow(|h| (h.assets.clone(), h.sockets.clone(), h.env.clone()))
+}
+
+#[cfg(feature = "ide")]
+pub fn only_env(env: Vec<String>) {
+    HOST.set(Host {
+        env,
+        ..Host::default()
+    });
+}
+
+/// Whether changes are taken over while the site runs.
+#[cfg(feature = "ide")]
+pub fn local() -> bool {
+    HOST.with_borrow(|host| !host.public)
+}
+
+/// Whether a person develops here.
+#[cfg(feature = "ide")]
+pub fn developing() -> bool {
+    HOST.with_borrow(|host| host.dev)
 }
 
 pub fn configure(flags: &[String]) -> Result<(), String> {
@@ -665,6 +716,48 @@ fn turn() -> Checked<Duration> {
     Ok(TIMEOUT)
 }
 
+/// What the compiler saw in the program, for [`notices`]: that paths without a
+/// route get files of the `--public` folder, and what the policy of the site
+/// does to the script and to the requests of live components. Each of those two
+/// is a number in two bits: 0 allowed, 1 may not be, 2 not.
+pub(crate) const FILES: u8 = 1;
+pub(crate) const SCRIPT: u8 = 2;
+pub(crate) const CONNECT: u8 = 8;
+static AT_START: AtomicU8 = AtomicU8::new(0);
+
+/// Takes what the compiler saw in the program that is about to run.
+pub fn at_start(notices: u8) {
+    AT_START.store(notices, Ordering::Relaxed);
+}
+
+/// What would quietly not work in a service that starts now. A line has the
+/// same words every time, and what differs is in its fields.
+fn notices(public: Option<&Path>, read: Option<&Path>) {
+    let seen = AT_START.load(Ordering::Relaxed);
+    if seen & FILES != 0
+        && let (Some(public), Some(read)) = (public, read)
+        && public.starts_with(read)
+    {
+        announce(format_args!(
+            "Public files are not sent without a route, because --read holds the --public folder. Give --read another folder public=\"{}\" read=\"{}\"",
+            public.display(),
+            read.display()
+        ));
+    }
+    let (script, connect) = (seen / SCRIPT % 4, seen / CONNECT % 4);
+    let message = match script.max(connect) {
+        0 => return,
+        1 => "The Content-Security-Policy of kscript.json may stop live components",
+        _ => "The Content-Security-Policy of kscript.json stops live components",
+    };
+    let level = |level: u8| ["allowed", "may", "stops"][usize::from(level.min(2))];
+    announce(format_args!(
+        "{message}: it must allow script-src 'self' and connect-src 'self' setting=http.headers script={} connect={}",
+        level(script),
+        level(connect)
+    ));
+}
+
 /// What a person who starts a service needs to know. It is no log.
 fn announce(line: std::fmt::Arguments) {
     #[cfg(feature = "debug")]
@@ -729,6 +822,10 @@ fn configure_host(flags: &[String], serve_command: bool) -> Result<(), String> {
             host.serve = true;
             continue;
         }
+        if flag == "--dev" && serve_command {
+            host.dev = true;
+            continue;
+        }
         if flag == "--app-data" && host.apps.is_none() {
             host.apps = Some(None);
             continue;
@@ -768,6 +865,10 @@ fn configure_host(flags: &[String], serve_command: bool) -> Result<(), String> {
             "--socket-per-ip" if host.socket_per_ip.is_none() => {
                 host.socket_per_ip = Some(budget(value, 256)?);
             }
+            "--trust-proxy" => host.trust.add(value).map_err(|why| {
+                crate::runtime::report(format_args!("{why}"));
+                DENIED
+            })?,
             "--connect" if host.connect.is_none() => {
                 host.connect = Some(crate::connect::grant(value)?)
             }
@@ -843,12 +944,14 @@ fn configure_host(flags: &[String], serve_command: bool) -> Result<(), String> {
     if !host.serve
         && (host.socket_idle.is_some()
             || host.socket_head.is_some()
-            || host.socket_per_ip.is_some())
+            || host.socket_per_ip.is_some()
+            || !host.trust.is_empty())
     {
         return Err(DENIED.into());
     }
     host.sockets
         .configure(host.socket_idle, host.socket_head, host.socket_per_ip);
+    host.sockets.trust(host.trust.clone());
     // Run budgets are for trusted workers. Request handling keeps its own.
     if (host.serve && host.listen.is_none())
         || (host.workers.is_some() && !host.serve)
@@ -1059,6 +1162,28 @@ impl Host {
     }
 }
 
+/// `ip`, `scheme` and `visitor` of who asks: added to the request that the
+/// adapter passes, or a map of their own. A request that a test made has none.
+fn with_peer(seen: Option<crate::proxy::Seen>, into: Val) -> Val {
+    let Some(seen) = seen else { return into };
+    let mut map = match into {
+        Val::Map(map) => map,
+        _ => Shared::new(BTreeMap::new()),
+    };
+    let ip = Val::Str(seen.ip.to_string().into());
+    // An IPv4 address is its own network.
+    let visitor = match seen.ip {
+        std::net::IpAddr::V4(_) => ip.clone(),
+        std::net::IpAddr::V6(_) => Val::Str(seen.network().into()),
+    };
+    let scheme = Val::Str(if seen.https { "https" } else { "http" }.into());
+    let fields = map.make_mut();
+    fields.insert("ip".to_owned(), ip);
+    fields.insert("scheme".to_owned(), scheme);
+    fields.insert("visitor".to_owned(), visitor);
+    Val::Map(map)
+}
+
 /// A window is for the one person at this computer: no service has one. A wait
 /// without an end would hold its worker, and a guarded call gives it new steps.
 pub(crate) fn alone() -> Checked<()> {
@@ -1091,25 +1216,25 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         | "hostReceiveBytes" | "hostByteLength" | "hostFileInfo" | "hostSocket" => 1,
         "hostProcess" | "hostSendFile" | "hostReadBytes" | "hostBodyBytes" | "hostServiceSave"
         | "hostServiceReplace" => 3,
-        "hostSendRange" => 6,
+        "hostSendRange" | "hostSendPublic" => 6,
         "hostReceiveRaw" | "hostBodyParts" => 1,
         "hostExchange" | "hostWrite" | "hostSend" | "hostBodyAccept" | "hostBodySave"
         | "hostServiceBytes" => 2,
         "hostEnv" | "hostStat" | "hostCreateFolder" | "hostAsk" | "hostAskHidden"
-        | "hostPrintError" => 1,
+        | "hostPrintError" | "hostRoute" => 1,
         "hostList" | "hostCopy" | "hostReplace" | "hostAppend" | "hostMove" | "hostDelete"
-        | "hostReadOrNull" => 2,
-        "hostReadLines" | "hostApp" => 4,
-        "hostClock" | "hostTerminal" => 0,
-        "hostNote" => 2,
+        | "hostNote" | "hostTell" | "hostCookie" | "hostReadOrNull" => 2,
         "hostSeal" => 3,
+        "hostReadLines" | "hostApp" => 4,
+        "hostClock" | "hostTerminal" | "hostInRequest" | "hostCookies" => 0,
+        "hostPeer" => 1,
         "hostOwn" | "hostOwnWait" if crate::own::HERE => 2,
         #[cfg(feature = "testing")]
         crate::test_app::CALL => 1,
         _ => return Err(DENIED.into()),
     };
     let start = stack.len().checked_sub(count).ok_or("KS_STACK")?;
-    let args = stack.drain(start..);
+    let mut args = stack.drain(start..);
     // A declared setting is read by every worker alike, may be secret and
     // stays in the program.
     if name.starts_with("hostSetting") {
@@ -1149,10 +1274,13 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
             name,
             "hostReceive"
                 | "hostByteLength"
+                | "hostInRequest"
                 | "hostClock"
                 | "hostEnv"
                 | "hostTerminal"
                 | "hostPrintError"
+                | "hostTell"
+                | "hostRoute"
         )
         && !matches!(args.as_slice(), [Val::Map(m)] if name == "hostSocket" && matches!(m.get("op"), Some(Val::Str(op)) if &**op == "next"))
     {
@@ -1180,8 +1308,13 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
     }
     // A helper thread is lent reads only. The compiler admits nothing else in
     // an entry, and this holds even if it did.
-    if crate::ahead::helping() && name != "hostByteLength" {
+    if crate::ahead::helping() && !matches!(name, "hostByteLength" | "hostInRequest") {
         return Err(DENIED.into());
+    }
+    // Taken by value: a request that nothing else holds is not copied.
+    if name == "hostPeer" {
+        let seen = HOST.with_borrow(|host| host.seen);
+        return Ok(with_peer(seen, args.next().unwrap_or(Val::Null)));
     }
     HOST.with_borrow_mut(|host| match (name, args.as_slice()) {
         ("hostExchange", [Val::Str(data), Val::Str(delimiter)]) => {
@@ -1294,6 +1427,33 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
             crate::runtime::report(format_args!("{}", &**text));
             Ok(Val::Bool(true))
         }
+        // What an answer got wrong is for the developer alone.
+        ("hostTell", [Val::Str(text), Val::Bool(always)]) => {
+            if !text.is_empty() && (*always || host.near) {
+                crate::runtime::report(format_args!("{}", &**text));
+            }
+            Ok(Val::Bool(host.near))
+        }
+        ("hostRoute", [Val::Str(pattern)]) => {
+            host.route.clear();
+            host.route.push_str(pattern);
+            Ok(Val::Bool(true))
+        }
+        // The lines that every answer to this request carries. Without a line it
+        // says whether there is still an answer to come.
+        ("hostCookie", [Val::Str(name), Val::Str(line)]) => {
+            let cookies = &mut host.cookies;
+            cookies.retain(|(known, _)| **known != **name);
+            let room = host.stream.is_some() && cookies.len() < COOKIES;
+            if room && !line.is_empty() {
+                cookies.push((name.to_string(), line.to_string()));
+            }
+            Ok(Val::Bool(room))
+        }
+        ("hostCookies", []) => {
+            let lines: String = host.cookies.iter().map(|(_, line)| &**line).collect();
+            Ok(Val::Str(lines.into()))
+        }
         ("hostSocket", [Val::Map(request)]) => host.socket(request, deadline),
         ("hostReceive", [Val::Str(delimiter)]) => host.receive(delimiter, deadline),
         ("hostReceiveBytes", [Val::Int(size)]) => host.receive_bytes(*size, deadline),
@@ -1337,10 +1497,38 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
                 }
             })
         }
+        // Whether the few seconds of a request are all there is.
+        ("hostInRequest", []) => Ok(Val::Bool(host.deadline.is_some())),
         ("hostByteLength", [Val::Str(text)]) => Ok(Val::Int(text.len() as i64)),
         ("hostFileInfo", [Val::Str(file)]) => {
-            let root = host.assets.as_deref().ok_or(DENIED)?;
-            host.files.info(root, file, deadline)
+            // `?` asks for a path that no route answers. Without a folder of
+            // files there is just no such file. No visitor can write it here,
+            // because a path ends at a question mark.
+            let (raw, public) = match file.strip_prefix('?') {
+                Some(rest) if host.assets.is_none() => (rest, None),
+                Some(rest) => (rest, host.assets.as_deref()),
+                None => (&**file, Some(host.assets.as_deref().ok_or(DENIED)?)),
+            };
+            let near = host.near;
+            let note = |why: &str| {
+                if near {
+                    crate::runtime::report(format_args!("Not served: {raw}. {why}"));
+                }
+            };
+            let Some(root) = public else {
+                return Ok(Val::Null);
+            };
+            let found = host.files.info(root, raw, deadline, note)?;
+            // The program can read this one itself, and may have a check of its
+            // own before it answers with it. That needs no second address.
+            if raw.len() < file.len()
+                && !matches!(found, Val::Null)
+                && crate::files::below(root, raw, &host.read)
+            {
+                note("It is below the --read folder, so only a route sends it");
+                return Ok(Val::Null);
+            }
+            Ok(found)
         }
         ("hostSendFile", [Val::Str(head), Val::Str(file), Val::Str(sha256)]) => {
             host.listen.ok_or(DENIED)?;
@@ -1354,10 +1542,11 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
             let stream = host.stream.take().ok_or("KS_STREAM")?;
             let rest = crate::files::Rest::new(body, seen);
             host.deliver(stream, [head, b""], Some(rest), deadline)?;
+            host.told(head, None);
             Ok(Val::Bool(true))
         }
         (
-            "hostSendRange",
+            "hostSendRange" | "hostSendPublic",
             [
                 Val::Str(head),
                 Val::Str(file),
@@ -1368,20 +1557,25 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
             ],
         ) => {
             host.listen.ok_or(DENIED)?;
-            if host.read.is_none() {
-                return Err(DENIED);
-            }
+            let public = name == "hostSendPublic";
+            let root = if public { &host.assets } else { &host.read };
+            let folder = root.as_deref().ok_or(DENIED)?;
             let head = payload(head)?;
             let part = (*from, *length);
+            let found = match public {
+                true => crate::files::public(folder, file, deadline),
+                false => crate::files::chosen(root, file, deadline),
+            };
             // As above when it is no longer the file that was looked at.
             let Some(rest) =
-                crate::files::part(&host.read, file, part, (*size, *changed), deadline)
+                found.and_then(|found| crate::files::part(found, part, (*size, *changed)))
             else {
                 return Ok(Val::Bool(false));
             };
             check(deadline)?;
             let stream = host.stream.take().ok_or("KS_STREAM")?;
             host.deliver(stream, [head, b""], Some(rest), deadline)?;
+            host.told(head, None);
             Ok(Val::Bool(true))
         }
         ("hostSend", [Val::Str(head), body]) => {
@@ -1390,7 +1584,32 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
             check(deadline)?;
             let stream = host.stream.take().ok_or("KS_STREAM")?;
             let bytes = [payload(head)?, contents(body)?];
-            host.deliver(stream, bytes, None, deadline)?;
+            let failed = Some(bytes[0])
+                .filter(|head| status(head).is_some_and(|status| status >= 500))
+                .and_then(|_| crate::runtime::failed());
+            // What the program wrote about its own failure gives way to more.
+            let page = failed.as_ref().filter(|failed| !failed.exposed);
+            let page = page.map_or(String::new(), |failed| host.page(status(bytes[0]), failed));
+            let page = match page.as_str() {
+                "" => page,
+                text => {
+                    let line = head.lines().next().unwrap_or("");
+                    bare(line.split_once(' ').map_or("500", |line| line.1), text)
+                }
+            };
+            let sent = if page.is_empty() {
+                bytes
+            } else {
+                [page.as_bytes(), b""]
+            };
+            #[cfg(feature = "ide")]
+            let more = (host.opened && crate::reload::on())
+                .then(|| crate::reload::page::with_script(&sent.concat()))
+                .flatten();
+            #[cfg(feature = "ide")]
+            let sent = more.as_ref().map_or(sent, |more| [more, b""]);
+            host.deliver(stream, sent, None, deadline)?;
+            host.told(bytes[0], failed.as_ref());
             Ok(Val::Bool(true))
         }
         (_, args) => {
@@ -2324,9 +2543,16 @@ impl Host {
                 announce(format_args!("LISTENING {address}"));
                 if self.announce_http {
                     announce(format_args!("Serving http://{address}/"));
+                    #[cfg(feature = "ide")]
+                    if crate::reload::on() {
+                        announce(format_args!("Reloads on a save"));
+                    }
                     if self.public {
                         announce(format_args!("Warning  --listen-public exposes plain HTTP. Use a TLS reverse proxy for public HTTPS."));
                     }
+                }
+                if serve {
+                    notices(self.assets.as_deref(), self.read.as_deref());
                 }
                 Ok(listener)
             })
@@ -2350,7 +2576,7 @@ impl Host {
         if delimiter.len() > FRAME {
             return Err(LIMIT);
         }
-        #[cfg(any(feature = "ide", feature = "testing"))]
+        #[cfg(feature = "testing")]
         if let Some((stream, peer)) = self.pending.take() {
             return self.admit(stream, peer, addr, delimiter, deadline, false);
         }
@@ -2365,8 +2591,17 @@ impl Host {
         let (stream, peer) = if serve {
             sockets.attach(listener, addr.ip().is_loopback(), delimiter)?;
             loop {
-                if let Some(crate::sockets::Next::Http(ready)) = sockets.next(turn()?, false) {
-                    return self.accepted(ready, false);
+                match sockets.next(turn()?, false) {
+                    Some(crate::sockets::Next::Http(ready)) => {
+                        #[cfg(feature = "ide")]
+                        let Some(ready) = self.page_asks(ready) else {
+                            continue;
+                        };
+                        return self.accepted(ready, false);
+                    }
+                    #[cfg(feature = "ide")]
+                    Some(crate::sockets::Next::Turned) => return Err(STOPPED),
+                    _ => {}
                 }
             }
         } else {
@@ -2375,10 +2610,48 @@ impl Host {
         self.admit(stream, peer, addr, delimiter, deadline, false)
     }
 
+    // Knows who asks. A page that another computer or another name leads to is
+    // not the developer's own, however this program was started.
+    fn meet(&mut self, seen: Option<crate::proxy::Seen>, head: &str) {
+        self.seen = seen;
+        let line = head.lines().next().unwrap_or_default();
+        let line = line.rsplit_once(' ').map_or(line, |(line, _)| line);
+        let line = line.split_once('?').map_or(line, |(line, _)| line);
+        self.asked.clear();
+        self.asked.push_str(line);
+        let own = |line: &str| {
+            let host = line
+                .split_once(':')
+                .filter(|(name, _)| name.eq_ignore_ascii_case("host"));
+            host.is_some_and(|(_, host)| {
+                let host = host.trim();
+                let port = host
+                    .rsplit_once(':')
+                    .filter(|(_, port)| !port.ends_with(']'));
+                matches!(
+                    port.map_or(host, |p| p.0),
+                    "localhost" | "127.0.0.1" | "[::1]"
+                )
+            })
+        };
+        self.near = self.dev
+            && !self.public
+            && seen.is_some_and(|seen| seen.ip.is_loopback() && !seen.forwarded)
+            && head.lines().skip(1).any(own);
+        #[cfg(feature = "ide")]
+        {
+            let page = |line: &str| line.eq_ignore_ascii_case("sec-fetch-dest: document");
+            self.opened = self.near && self.asked.starts_with("GET ") && head.lines().any(page);
+        }
+    }
+
     // Work is in: the usual budget, no more.
     fn begin(&mut self) -> Instant {
         let until = Instant::now() + TIMEOUT;
         self.deadline = Some(until);
+        // What an earlier request left behind says nothing about this one.
+        crate::runtime::failed();
+        self.cookies.clear();
         crate::runtime::until(until);
         crate::memory::accepted(until);
         until
@@ -2406,11 +2679,20 @@ impl Host {
         if !serve || replay {
             stream.set_nonblocking(false).map_err(|_| "KS_IO")?;
         }
-        let (value, remainder) = read_text(
+        let (mut value, remainder) = read_text(
             TimedSocket(&stream, deadline),
             Some(delimiter.as_bytes()),
             deadline,
         )?;
+        let mut seen = None;
+        if let Val::Str(head) = &value
+            && http(head)
+        {
+            let mut head = head.to_string();
+            seen = Some(self.trust.read(peer.ip(), &mut head));
+            self.meet(seen, &head);
+            value = Val::Str(head.into());
+        }
         let head = match (&value, replay) {
             (Val::Str(head), true) => Some(head.to_string()),
             _ => None,
@@ -2423,6 +2705,7 @@ impl Host {
             head: head.clone(),
             replay: head,
             unread: false,
+            seen,
             waits: true,
         });
         Ok(value)
@@ -2437,7 +2720,7 @@ impl Host {
             return Err("KS_STREAM");
         }
         self.release();
-        #[cfg(any(feature = "ide", feature = "testing"))]
+        #[cfg(feature = "testing")]
         if let Some((stream, peer)) = self.pending.take() {
             let head = self.admit(stream, peer, addr, "\r\n\r\n", deadline, true)?;
             return Ok(crate::sockets::http(head));
@@ -2463,7 +2746,15 @@ impl Host {
                         self.begin();
                         break Ok(event);
                     }
-                    Some(crate::sockets::Next::Http(ready)) => break self.accepted(ready, true),
+                    Some(crate::sockets::Next::Http(ready)) => {
+                        #[cfg(feature = "ide")]
+                        let Some(ready) = self.page_asks(ready) else {
+                            continue;
+                        };
+                        break self.accepted(ready, true);
+                    }
+                    #[cfg(feature = "ide")]
+                    Some(crate::sockets::Next::Turned) => break Err(STOPPED),
                     None => {}
                 }
             };
@@ -2500,6 +2791,27 @@ impl Host {
         }
     }
 
+    /// Answers a page of this site that asks which version is there. Anybody
+    /// else's request is for the program.
+    #[cfg(feature = "ide")]
+    fn page_asks(&mut self, ready: crate::sockets::Ready) -> Option<crate::sockets::Ready> {
+        self.meet(ready.seen, &ready.head);
+        let own = |line: &str| line.eq_ignore_ascii_case("sec-fetch-site: same-origin");
+        if self.asked != crate::reload::ADDRESS
+            || !(crate::reload::on() && self.near && ready.head.lines().any(own))
+        {
+            return Some(ready);
+        }
+        let until = Instant::now() + Duration::from_secs(1);
+        let reply = bare("200 OK", &crate::reload::answer());
+        if ready.stream.set_nonblocking(false).is_ok()
+            && send(TimedSocket(&ready.stream, until), reply.as_bytes(), until).is_ok()
+        {
+            let _ = end(&ready.stream);
+        }
+        None
+    }
+
     // A connection whose request the host has already read. `next` gives the
     // head again to the library that asks for it.
     fn accepted(&mut self, ready: crate::sockets::Ready, next: bool) -> Checked<Val> {
@@ -2510,8 +2822,10 @@ impl Host {
             claim,
             unread,
             body,
+            seen,
             ..
         } = ready;
+        self.meet(seen, &head);
         self.begin();
         BODY.set(body.map(Into::into));
         let again = next.then(|| head.clone());
@@ -2524,6 +2838,7 @@ impl Host {
             replay: again,
             claim,
             unread,
+            seen,
             waits: false,
         });
         let head = Val::Str(head.into());
@@ -2532,6 +2847,75 @@ impl Host {
         } else {
             head
         })
+    }
+
+    /// Whether the run that ended was one of a request. Its failure has a line,
+    /// and its client an answer.
+    fn ended(&mut self, code: Option<&str>) -> bool {
+        if !self.serve || self.deadline.is_none() {
+            return false;
+        }
+        let stream = self.stream.take();
+        let short = crate::memory::waited();
+        if let Some(code) = code.filter(|code| *code != STOPPED) {
+            let failed = crate::runtime::failed();
+            let failed = failed.unwrap_or_else(|| crate::runtime::Failed {
+                kind: code.to_owned(),
+                message: String::new(),
+                exposed: false,
+                places: Vec::new(),
+            });
+            let mut status = None;
+            if let Some(connection) = stream.filter(|c| c.http) {
+                status = Some(if short { 503 } else { 500 });
+                let page = self.page(status, &failed);
+                self::failed(&connection.socket, short, &page);
+                // A client that still sends its body would not see the reply.
+                if connection.unread {
+                    self.sockets.linger(connection.socket);
+                }
+            }
+            #[cfg(feature = "testing")]
+            let quiet = self.private;
+            #[cfg(not(feature = "testing"))]
+            let quiet = false;
+            // The report of a test says it.
+            if !quiet {
+                self.request(status).tell(Some(&failed));
+            }
+        }
+        self.deadline = None;
+        self.finish(code.is_some());
+        true
+    }
+
+    fn request(&self, status: Option<u16>) -> crate::failures::Told<'_> {
+        let left = self
+            .deadline
+            .map(|until| until.saturating_duration_since(Instant::now()));
+        crate::failures::Told {
+            asked: &self.asked,
+            route: &self.route,
+            status,
+            took: TIMEOUT.saturating_sub(left.unwrap_or(TIMEOUT)),
+            near: self.near,
+        }
+    }
+
+    /// A page about a failure for the developer at this computer, else nothing.
+    fn page(&self, status: Option<u16>, failed: &crate::runtime::Failed) -> String {
+        let shown = self.near && !self.asked.starts_with("HEAD ");
+        let page = crate::failures::PAGE.get().filter(|_| shown);
+        page.map_or(String::new(), |page| page(&self.request(status), failed))
+    }
+
+    /// An answer is out.
+    fn told(&self, head: &[u8], failed: Option<&crate::runtime::Failed>) {
+        #[cfg(feature = "testing")]
+        if self.private {
+            return;
+        }
+        self.request(status(head)).tell(failed);
     }
 
     // The request ended. One that upgraded a socket and then failed leaves
@@ -2547,6 +2931,11 @@ impl Host {
 
     fn release(&mut self) {
         self.upgraded = None;
+        self.seen = None;
+        self.near = false;
+        self.asked.clear();
+        self.route.clear();
+        self.cookies.clear();
         BODY.take();
         NOTES.take();
         if let Some(id) = self.current.take() {
@@ -2567,9 +2956,13 @@ impl Host {
                 let connection = self.stream.as_ref().ok_or("KS_STREAM")?;
                 let head = connection.head.as_deref().ok_or("KS_STREAM")?;
                 let remainder = connection.remainder.clone().unwrap_or_default();
-                let result = self
-                    .sockets
-                    .upgrade(&connection.socket, remainder, head, request)?;
+                let result = self.sockets.upgrade(
+                    &connection.socket,
+                    connection.seen,
+                    remainder,
+                    head,
+                    request,
+                )?;
                 // The host owns the connection now. Its first event waits
                 // for this request to finish.
                 if let Val::Map(m) = &result
@@ -2670,6 +3063,7 @@ impl Host {
             head: connection.head.take().ok_or("KS_STREAM")?,
             claim: connection.claim.take(),
             incoming,
+            seen: connection.seen,
         };
         let Some(back) = self.sockets.receive(upload)? else {
             return Err(STOPPED);
@@ -2682,6 +3076,7 @@ impl Host {
             http: true,
             claim: back.claim,
             unread: true,
+            seen: back.seen,
             waits: true,
         });
         Ok(Val::Null)
@@ -2845,6 +3240,12 @@ fn hang_up(mut stream: &TcpStream) -> Checked<()> {
     Ok(())
 }
 
+/// The status in the first line of an answer.
+fn status(head: &[u8]) -> Option<u16> {
+    let digits = head.strip_prefix(b"HTTP/1.1 ")?.get(..3)?;
+    std::str::from_utf8(digits).ok()?.parse().ok()
+}
+
 fn payload(text: &str) -> Checked<&[u8]> {
     if text.len() > MAX_BYTES {
         return Err(LIMIT);
@@ -2875,63 +3276,3 @@ pub(crate) fn send(mut output: impl Write, mut bytes: &[u8], deadline: Instant) 
 
 #[cfg(test)]
 mod tests;
-
-#[cfg(feature = "ide")]
-pub(crate) fn managed(
-    stopped: fn() -> bool,
-    execute: impl FnMut() -> crate::Result<String>,
-) -> crate::Result<String> {
-    crate::runtime::serving();
-    let result = serve_managed(stopped, execute);
-    crate::ahead::close();
-    crate::runtime::served();
-    result
-}
-
-#[cfg(feature = "ide")]
-fn serve_managed(
-    stopped: fn() -> bool,
-    mut execute: impl FnMut() -> crate::Result<String>,
-) -> crate::Result<String> {
-    let io_error = |_| crate::diagnostic("KS_IO", "Managed listener failed");
-    let listener = HOST
-        .with_borrow_mut(|h| {
-            h.listener()
-                .and_then(|l| l.try_clone().map_err(|_| "KS_IO"))
-        })
-        .map_err(|code| crate::diagnostic(code, "Cannot bind managed listener"))?;
-    listener.set_nonblocking(true).map_err(io_error)?;
-    while !stopped() {
-        let pair = match listener.accept() {
-            Ok(pair) => pair,
-            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-                std::thread::sleep(Duration::from_millis(10));
-                continue;
-            }
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-            Err(e) => return Err(io_error(e)),
-        };
-        pair.0.set_nonblocking(false).map_err(io_error)?;
-        HOST.with_borrow_mut(|h| h.pending = Some(pair));
-        let result = execute();
-        // As in `worker`: nothing of a failed block reaches the next request.
-        crate::ahead::finish();
-        let handled = HOST.with_borrow_mut(|h| {
-            h.service.done();
-            h.stream = None;
-            h.pending = None;
-            h.deadline.take().is_some()
-        });
-        if !handled {
-            result?;
-            return Err(crate::diagnostic(
-                "KS_SERVE",
-                "Entry did not receive the request",
-            ));
-        }
-        if let Err(err) = result {
-            crate::runtime::report(format_args!("Request failed: {}", err["code"]));
-        }
-    }
-    Ok(String::new())
-}
