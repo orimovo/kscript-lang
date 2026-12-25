@@ -514,7 +514,7 @@ impl<'a> Context<'a> {
                 continue;
             };
             if field.hidden() {
-                return Err(here(self.secret(field, "env(set:)")));
+                return Err(here(self.misplaced(field, "env(set:)")));
             }
             let parsed = crate::runtime::parse(
                 Val::Str(value.as_str().into()),
@@ -576,7 +576,7 @@ impl<'a> Context<'a> {
         ))
     }
 
-    fn secret(&self, field: &Field, from: &str) -> Value {
+    fn misplaced(&self, field: &Field, from: &str) -> Value {
         let how = match &field.variable {
             Some(name) => format!("is hidden. Put {name} in .env.NAME or the server's environment"),
             None => "holds a hidden value. Give that one a setting of its own".to_owned(),
@@ -651,7 +651,7 @@ impl<'a> Context<'a> {
                             Some(_) => "kscript.json",
                             None => "config({..})",
                         };
-                        self.secret(field, from)
+                        self.misplaced(field, from)
                     } else {
                         let extra = match &checked {
                             Ok(Ok(kept)) => extra(value, kept),

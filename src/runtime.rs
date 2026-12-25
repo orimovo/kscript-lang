@@ -403,11 +403,11 @@ pub fn last(line: std::fmt::Arguments) {
     served();
 }
 
-/// Ends a program that cannot start with the options it got. Only its words
-/// say whether it is a service.
+/// Ends a program that cannot start with the options it got. Of one that can be
+/// a service only its words say whether it is.
 #[allow(dead_code)]
-pub fn refuse(status: i32, line: std::fmt::Arguments) -> ! {
-    if std::env::args_os().any(|word| word == "--serve") {
+pub fn refuse(serves: bool, status: i32, line: std::fmt::Arguments) -> ! {
+    if serves && std::env::args_os().any(|word| word == "--serve") {
         serving();
     }
     last(line);
@@ -803,6 +803,57 @@ thread_local! {
     static RAISED: Cell<bool> = const { Cell::new(false) };
     /// How deep the last caller was that generated Rust noted.
     static DEPTH: Cell<usize> = const { Cell::new(0) };
+    /// The last failure that a service answers for.
+    static FAILED: RefCell<Option<Failed>> = const { RefCell::new(None) };
+}
+
+/// What a service knows of a failure. The message is for its developer alone.
+#[cfg_attr(not(feature = "host"), allow(dead_code))]
+pub struct Failed {
+    pub kind: String,
+    pub message: String,
+    /// The error itself says that a visitor may read it.
+    pub exposed: bool,
+    pub places: Vec<Place>,
+}
+
+/// The failure that a service answers for, once.
+#[allow(dead_code)]
+pub fn failed() -> Option<Failed> {
+    FAILED.take()
+}
+
+/// Keeps an exception for the log of a service. Its type is free text too.
+fn keep(value: &Val, exposed: bool, places: Vec<Place>) {
+    let text = |key| text_of(value, key).ok().flatten().map(|text| &**text);
+    let name = |text: &&str| {
+        let letter = |c: char| c.is_alphanumeric() || matches!(c, '_' | '.');
+        text.len() <= 64 && text.chars().all(letter)
+    };
+    // A failed check says more by its code.
+    let code = text("code").filter(|_| text("type") == Some("Type"));
+    let kind = code.or(text("type")).filter(name).unwrap_or("Error");
+    FAILED.set(Some(Failed {
+        kind: kind.to_owned(),
+        message: shown(text("message").unwrap_or_default(), MESSAGE),
+        exposed,
+        places,
+    }));
+}
+
+/// Keeps a failure of a request with where it happened and each caller. What
+/// `uncaught` kept of a thrown error stays.
+#[allow(dead_code)]
+pub fn fatal(code: &str, places: &[Place]) {
+    if code == "KS_THROW" && FAILED.with_borrow(Option::is_some) {
+        return;
+    }
+    FAILED.set(Some(Failed {
+        kind: code.to_owned(),
+        message: String::new(),
+        exposed: false,
+        places: places.to_vec(),
+    }));
 }
 
 fn begin(value: Option<Val>, places: impl Iterator<Item = Place>) {
@@ -873,8 +924,8 @@ pub fn called(code: String, place: Place, depth: usize) -> String {
 
 /// What the failure that ended a run with `code` says, and where it happened
 /// and each caller. Without a value the VM alone knows this, and generated Rust
-/// noted the callers of `at`. A service says only the type of what it threw, for
-/// its log: a visitor may have written the message.
+/// noted the callers of `at`. A service says nothing: what it threw is kept for
+/// its log, since a visitor may have written the message.
 pub fn uncaught(code: &str, at: Option<Place>) -> (Option<String>, Vec<Place>) {
     let thrown = match RAISED.replace(false) {
         true => THROWN.take().filter(|thrown| thrown.live),
@@ -886,8 +937,13 @@ pub fn uncaught(code: &str, at: Option<Place>) -> (Option<String>, Vec<Place>) {
     let Some(value) = value else {
         return (None, at.into_iter().chain(places).collect());
     };
-    let says = if logged() { "type" } else { "message" };
-    let message = match text_of(&value, says) {
+    if logged() {
+        if code == "KS_THROW" {
+            keep(&value, false, places.clone());
+        }
+        return (None, places);
+    }
+    let message = match text_of(&value, "message") {
         Ok(Some(text)) if code == "KS_THROW" => Some(shown(text, MESSAGE)),
         _ => None,
     };
@@ -1054,6 +1110,18 @@ pub fn boundary(
 /// writes the status that the mark allows as `#answer`, or null. The mark is no
 /// part of the data, so no failure can claim one.
 fn answer(value: Val, ty: &str, rules: &[crate::refinement::Rule]) -> Val {
+    if ty.is_empty() && LOG.lock().on {
+        let places = THROWN.with_borrow(|thrown| {
+            let same = thrown.as_ref().filter(|thrown| {
+                let last = thrown.value.as_ref();
+                last.is_some_and(|last| last.same_object(&value))
+            });
+            same.map(|thrown| thrown.places.clone())
+        });
+        let exposed = matches!(&value, Val::Map(failure) if failure.mark() > 1
+            && rules.get(failure.mark() as usize - 2).is_some_and(|rule| rule.one_of));
+        keep(&value, exposed, places.unwrap_or_default());
+    }
     let Val::Map(mut failure) = value else {
         return value;
     };

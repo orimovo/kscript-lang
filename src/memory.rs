@@ -399,6 +399,8 @@ impl Drop for Run {
         pool.running -= usize::from(own.guaranteed);
         pool.promised -= own.share;
         pool.lent -= own.lent;
+        // Any other state than this can be asleep.
+        let asleep = pool.turns.iter().any(|other| other.1 != State::Runs);
         if let Some((turn, _)) = own.turn {
             pool.turns.retain(|other| other.0 != turn);
             pool.wake();
@@ -413,7 +415,9 @@ impl Drop for Run {
             }
         }
         drop(pool);
-        FREED.notify_all();
+        if asleep {
+            FREED.notify_all();
+        }
         (own.lent, own.lane, own.turn) = (0, 0, None);
         (own.entered, own.failed) = (false, false);
         OWN.set(own);

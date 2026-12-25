@@ -151,6 +151,8 @@ pub fn inputs(value: Val, ty: &str, rules: &[Rule]) -> Val {
     let mut read = (**sent).clone();
     for (key, kind) in record.fields.iter() {
         let value = match sent.get(key.as_str()) {
+            // Left blank, as in any other form.
+            Some(value) if kind.ends_with('?') && blank(value) => Val::Null,
             Some(value) => convert(value.clone(), kind, rules),
             None => match unticked(kind, rules) {
                 Some(value) => value,

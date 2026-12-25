@@ -257,10 +257,15 @@ impl Compiled {
     }
 
     /// A handler can read where a mistake was made, also without a build.
-    pub(super) fn traced(mut self, root: &std::path::Path) -> Self {
+    pub(super) fn traced(mut self, entry: &crate::modules::Module) -> Self {
         let mut ops = self.program.bodies.iter().flat_map(|body| &body.ops);
         if ops.any(|op| matches!(op, Op::Guard(_, true))) {
-            self.trace(root, false);
+            self.trace(&entry.path, false);
+        }
+        #[cfg(feature = "host")]
+        if entry.logs_requests() && crate::receives(&self.program) {
+            let mark = note(words::LOGGED, String::new());
+            self.program.rules.push(mark);
         }
         self
     }

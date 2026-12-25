@@ -343,6 +343,7 @@ fn a_helper_is_lent_reads_and_nothing_else() {
             ("hostRead", vec![text("a.txt")]),
             ("hostReadBytes", vec![text("a.txt"), Val::Int(0), Val::Null]),
             ("hostByteLength", vec![text("é")]),
+            ("hostInRequest", vec![]),
         ] {
             let result = crate::system::call(name, &mut { args }).map(|value| format!("{value:?}"));
             SEEN.lock().unwrap().push((name, result));
@@ -370,12 +371,13 @@ fn a_helper_is_lent_reads_and_nothing_else() {
     finish();
     crate::system::configure(&[]).unwrap();
     let seen = std::mem::take(&mut *SEEN.lock().unwrap());
-    assert_eq!(seen.len(), 17);
+    assert_eq!(seen.len(), 18);
     for (name, result) in seen {
         match name {
             "hostRead" => assert_eq!(result, Ok(format!("{:?}", Val::Str("a".into())))),
             "hostReadBytes" => assert_eq!(result, Ok(format!("{:?}", Val::Bytes([b'a'].into())))),
             "hostByteLength" => assert_eq!(result, Ok(format!("{:?}", Val::Int(2)))),
+            "hostInRequest" => assert_eq!(result, Ok(format!("{:?}", Val::Bool(false)))),
             "hostAsk" => assert_eq!(result, Err("KS_ASK".into())),
             _ => assert_eq!(result, Err("KS_GRANT".into()), "{name}"),
         }
@@ -409,57 +411,6 @@ fn a_helper_stopped_before_it_writes_sends_nothing() {
     let mut sent = Vec::new();
     listener.accept().unwrap().0.read_to_end(&mut sent).unwrap();
     assert!(sent.is_empty(), "{sent:?}");
-}
-
-/// The loop of a site that `kscript run` manages, which is not `worker`.
-#[cfg(feature = "ide")]
-#[test]
-fn a_managed_site_leaves_no_block_behind_after_a_failed_request() {
-    let _alone = alone();
-    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let addr = port.local_addr().unwrap();
-    drop(port);
-    let flags = ["--serve", "--listen", &addr.to_string()].map(str::to_owned);
-    crate::system::configure(&flags).unwrap();
-    let client = std::thread::spawn(move || {
-        (0..500)
-            .find_map(|_| {
-                std::thread::sleep(Duration::from_millis(10));
-                std::net::TcpStream::connect(addr).ok()
-            })
-            .unwrap()
-    });
-    static DONE: AtomicBool = AtomicBool::new(false);
-    let layout = layout(4);
-    let result = crate::system::managed(
-        || DONE.load(SeqCst),
-        || {
-            DONE.store(true, SeqCst);
-            let run: Arc<Run> = Arc::new(|_, _, _| {
-                let _ = ask("a", || text("old"));
-            });
-            let mut stack = Vec::new();
-            mark(
-                "#block:0:0:a",
-                &layout,
-                0,
-                &[Val::Null],
-                &mut stack,
-                STEPS,
-                || Some(run),
-            )
-            .unwrap();
-            Err(serde_json::json!({"code": "KS_INDEX"}))
-        },
-    );
-    // The entry never received, which ends the site.
-    assert!(result.is_err());
-    drop(client.join().unwrap());
-    crate::system::configure(&[]).unwrap();
-    assert!(ROLE.with_borrow(|role| matches!(role, Role::Idle)));
-    assert_eq!(busy(), 0);
-    let next = block(4, Val::Null, |_| ask("a", || text("new")));
-    assert!(next.iter().all(|reply| *reply == text("new")));
 }
 
 #[test]

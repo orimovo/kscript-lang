@@ -227,10 +227,17 @@ fn only_this_starter_has_a_dry_run() {
 #[test]
 fn the_released_issue_tracker_checks_and_tests_offline() {
     support::needs_released_catalogue!();
-    let (path, _) = support::catalogue().unwrap();
+    let (path, data) = support::catalogue().unwrap();
     let work = Work::new("released");
     let made = run(&work.0, &path, &["make", "app", "tracker", "--issues"]).unwrap();
-    assert_eq!(made["grants"], json!(["--service", "--public"]));
+    // Its live components need no files of their own.
+    let mut grants = vec!["--service"];
+    grants.extend(
+        data["files"]["_starter/issues/public/component.js"]
+            .is_string()
+            .then_some("--public"),
+    );
+    assert_eq!(made["grants"], json!(grants));
     let root = work.0.join("tracker");
     let none = work.0.join("none.json");
     run(&root, &none, &["check", "--locked"]).unwrap();

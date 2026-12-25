@@ -75,7 +75,7 @@ At a terminal it is text. Everywhere else each line is one JSON object:
 
 ## Read the log of a server
 
-A request that no answer came out of is one line of the same kind:
+A request that fails is one line of the same kind: one that no answer came out of, or one answered with 500 or more.
 
 ```json
 {"time":"2026-12-24T09:12:03.120Z","level":"error","message":"request failed","logger":"http","method":"GET","status":500,"error":"KS_INDEX","at":"src/books.kscript:14","calls":["src/main.kscript:4"],"ms":3}
@@ -83,12 +83,16 @@ A request that no answer came out of is one line of the same kind:
 
 | Field | Is |
 | --- | --- |
+| `route` | The pattern of the route and not the address, when the program has routes |
 | `error` | The type of a thrown error, such as `OutOfStock`, or the code of any other failure. `kscript explain KS_INDEX` says more |
 | `at`, `calls` | Where it failed, then up to 8 calls that led there. A program built with `--no-places` has neither |
-| `method`, `status` | Left out when the visitor already had an answer |
+| `method` | Left out for a word that HTTP does not name |
+| `status` | Left out when the visitor already had an answer |
 | `ms` | How long the request took |
 
-It never holds the address, a header, the body or the message of an error, because a visitor can put a secret there.
+`"http": {"log": "requests"}` in `kscript.json` adds a `request answered` line at level `info` for every other request.
+
+It never holds the address, a header, the body or the message of an error, because a visitor can put a secret there. One exception: while you develop, a request of your own computer also has `path` and `message_`.
 
 ## Step through in the terminal
 

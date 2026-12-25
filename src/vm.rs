@@ -279,9 +279,8 @@ fn places<'a>(here: &'a Frame, frames: &'a [Frame]) -> impl Iterator<Item = (usi
 }
 
 /// The failure `code` that ended a run: where it happened and what whoever
-/// started it is told. `table` says where the instructions were written.
-#[cfg_attr(not(feature = "host"), allow(unused_variables))]
-fn fault(code: String, here: &Frame, frames: &[Frame], table: &str) -> Fault {
+/// started it is told.
+fn fault(code: String, here: &Frame, frames: &[Frame]) -> Fault {
     let (message, places) = runtime::uncaught(&code, None);
     let problems = runtime::problems(&code);
     let mut fault = Fault {
@@ -305,7 +304,7 @@ fn fault(code: String, here: &Frame, frames: &[Frame], table: &str) -> Fault {
             .chain(fault.callers.iter().rev().copied())
             .collect();
         let said = fault.message.take();
-        fault.message = crate::system::told(&fault.code, said, &places, table);
+        fault.message = crate::system::told(&fault.code, said, &places);
     }
     fault
 }
@@ -416,7 +415,7 @@ impl Program {
                 runtime::problems("");
                 Ok(done)
             }
-            Err(code) => Err(fault(code, &here, &frames, &self.places)),
+            Err(code) => Err(fault(code, &here, &frames)),
         }
     }
 
@@ -455,7 +454,7 @@ impl Program {
                 runtime::problems("");
                 Ok(done)
             }
-            Err(code) => Err(fault(code, &here, &frames, &self.places)),
+            Err(code) => Err(fault(code, &here, &frames)),
         }
     }
 
@@ -1044,7 +1043,9 @@ impl Program {
                     match runtime::method(&mut stack, &strings[k], n) {
                         Ok(value) => matched!(value),
                         Err(code) if runtime::unusable(&code) => {
-                            raise!(runtime::type_error(), code)
+                            let failure = runtime::type_error();
+                            runtime::first(&failure, places(f, frames));
+                            raise!(failure, code)
                         }
                         Err(code) => failed!(code, null),
                     }
@@ -1106,6 +1107,7 @@ impl Program {
                     Ok(value) => matched!(value),
                     Err(failure) => {
                         let code = runtime::failure_code(&failure);
+                        runtime::first(&failure, places(f, frames));
                         raise!(failure, code)
                     }
                 },

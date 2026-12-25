@@ -69,7 +69,7 @@ enum List<'a> {
     Tests,
 }
 
-fn file_name(dev: bool) -> &'static str {
+pub(crate) fn file_name(dev: bool) -> &'static str {
     if dev {
         "kscript.dev.lock"
     } else {

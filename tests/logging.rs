@@ -314,7 +314,7 @@ fn a_failed_request_is_one_line_that_says_where() {
         // The visitor had an answer before it failed.
         let (answer, found) = ask("GET /late");
         assert!(answer.starts_with("HTTP/1.1 200"));
-        let own = json!({"error": "KS_INDEX"});
+        let own = json!({"method": "GET", "error": "KS_INDEX"});
         assert_eq!(
             found,
             line(

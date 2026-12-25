@@ -86,7 +86,7 @@ if not http.serveFile(request) {
 }
 ```
 
-HTML responses block stylesheets by default. Allow your own in `kscript.json`, with exactly the same text as the header. Also set `"listen": true` on the `kscript/http` dependency.
+HTML responses block stylesheets by default. With `kscript/routes`, [one line in kscript.json](http.md#the-same-headers-on-every-answer) allows your own on every page. In a script that calls `http.respond` itself, allow them in `kscript.json` with exactly the same text as the header. Also set `"listen": true` on the `kscript/http` dependency.
 
 ```json
 {

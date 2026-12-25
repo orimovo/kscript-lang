@@ -56,6 +56,25 @@ The [follow-up data](https://github.com/orimovo/kscript-lang/tree/624c124/eviden
 
 Both KScript modes led on throughput and p95 in the two EPYC runs. Go had lower median latency there, 321 and 332 µs against standalone's 346 and 349 µs. The one-worker comparison reversed on the i9. The EPYC host had substantial variability. During development some closely spaced probes timed out. We spaced the final pairs to allow older connections to drain. These short HTTP/1.1 probes cover a health check. They do not measure HTTPS, keep-alive, database workloads or sustained capacity.
 
+**Since 25 December** threads of the host wake each other only when one waits. The [measurements](../progress/2026-12-25-health-against-go.md) have Go in the same job, on six kinds of processor. A body or a reply of 900 KB takes 22% to 51% less time:
+
+| Requests/s against Go | Built app | `kscript run` |
+| --- | ---: | ---: |
+| One worker, one client | +8% to +34% | +7% to +28% |
+| One worker, eight clients, AMD | −6% to +14% | −12% to +9% |
+| One worker, eight clients, Intel and ARM | −10% to −4% | −13% to −8% |
+
+**One load is slower.** A request is sent in two pieces 6 ms apart, beside eight busy `/health` clients. Its slowest 5% takes longer than on [9d2ec0e](https://github.com/orimovo/kscript-lang/commit/9d2ec0e45252852f3abe9424772dc236e9feaef6), the main before this change:
+
+| Workers, built app | Before | Now |
+| --- | ---: | ---: |
+| One | 0.2–0.9 ms | 1.0–1.5 ms |
+| Four | 0.3–0.9 ms | 0.7–1.2 ms |
+
+These are the lowest and highest p95 of the trials in GitHub runs 51758966210 and 51764905886, on Linux x64 and ARM64. The time runs from the second piece to the end of the reply. `kscript run` was not measured with this load.
+
+The measuring step is on the branch `perf/health-vs-go` ([d56225f](https://github.com/orimovo/kscript-lang/commit/d56225f78d17f5886c7f0cddacadd2a572fe6b9c), [7efbe19](https://github.com/orimovo/kscript-lang/commit/7efbe19aec821303cd5baa0b5dca63f85df306bc)), which is never merged. To repeat it, name the commits to compare in `REFS` in `.github/workflows/vs-go.yml` there and push that branch. Its step "Attacks on a running server" runs the case `gsplit` of `attacks/attack.py`: 300 such requests. Read the lines `split head 6 ms, 8 on /health`.
+
 The [stream host](../src/system.rs) can coalesce single-frame writes on Linux and flush on write shutdown. The optional socket dependency is used in the developer VM and Linux host templates. The source-emitted Rust path remains independent. The HTTP library parses a content length once and defers constructing error results. Five pure templates remained byte-identical. The GNU web executable grew by 20,600 bytes to 1,230,512 bytes. Its median sampled RSS was 3,534 and 3,530 KiB on EPYC, against 14,408 and 14,144 KiB for Go.
 
 The measured development snapshot used CLI `28f4925f`, catalogue `09e77a2d`, HTTP source `202c0894` and web executable `a901ddfc`. The same web executable and lock ran on both systems. Later editor and live component checks changed the development kit. The [offline verifier](https://github.com/orimovo/kscript-lang/blob/624c124/evidence/2026-12-16/verify.py) checks complete hashes, inputs and calculated results.
@@ -151,6 +170,14 @@ Until 24 December CI built the runtime of these programs with 16 code generation
 | Issues, before → after | 1,073,869 → 725,636 | 1,409,304 → 1,046,044 |
 
 The peak of one worker stayed the same within the spread above. The deployed check starts one worker, the default, whatever the machine has. With more, macOS arm64 shows the memory of the starter: 2,608 → 1,968 KB with four workers and 3,600 → 2,160 KB with eight.
+
+The same on Linux x64 (GitHub, run 51722467452): peak of the starter, and in brackets without the pages of files.
+
+| Workers | `--fast`, before → after, KiB | `--native`, before → after, KiB |
+| ---: | ---: | ---: |
+| 1 | 3,940 (384) → 3,968 (392) | 4,168 (300) → 4,160 (320) |
+| 4 | 4,520 (960) → 4,168 (596) | 4,376 (516) → 4,392 (540) |
+| 8 | 5,296 (1,720) → 4,448 (892) | 4,720 (812) → 4,700 (840) |
 
 ```sh
 cargo build --release --locked --features host,mcp,fmt,lsp,debug,ide,fast-build --bins

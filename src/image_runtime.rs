@@ -32,6 +32,8 @@ mod email;
 mod entropy;
 mod faults;
 #[cfg(feature = "host")]
+mod failures;
+#[cfg(feature = "host")]
 mod files;
 mod form;
 mod gc;
@@ -53,10 +55,14 @@ mod packed;
 mod problems;
 #[cfg(feature = "host")]
 mod process;
+#[cfg(feature = "host")]
+mod proxy;
 mod refinement;
 mod regex;
 mod room;
 mod runtime;
+#[cfg(feature = "host")]
+mod seal;
 #[cfg(feature = "host")]
 mod service;
 #[cfg(feature = "host")]
@@ -306,7 +312,7 @@ fn check_deadline() -> Result<(), &'static str> {
 
 pub fn start(bytes: &'static [u8]) {
     let program = shared(bytes);
-    let options = words::begin::<{ words::ANYTHING }>(&program.rules);
+    let options = words::begin::<{ words::ANYTHING }>(&program.rules, cfg!(feature = "host"));
     #[cfg(not(feature = "host"))]
     launch(&options, &program.places, || {
         memory::arguments(&options).map_err(|code| fault(code.into(), 0))?;
@@ -315,8 +321,9 @@ pub fn start(bytes: &'static [u8]) {
     #[cfg(feature = "host")]
     {
         if let Err(code) = system::configure(&options) {
-            runtime::refuse(3, format_args!("{code}"))
+            runtime::refuse(true, 3, format_args!("{code}"))
         }
+        failures::watch(&program.places, &program.rules);
         launch(&options, &program.places, || {
             words::turns(&program.rules, || {
                 system::renew();
@@ -412,7 +419,7 @@ pub fn print_scalars(bytes: &'static [u8]) {
     while !input.end() {
         values.push(next(&mut input).unwrap_or_else(|| invalid()));
     }
-    let options = words::begin::<{ words::NOTHING }>(&[]);
+    let options = words::begin::<{ words::NOTHING }>(&[], false);
     launch(&options, "", || {
         let mut output = runtime::Output::new();
         let end = 2 * values.len();

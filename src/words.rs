@@ -22,6 +22,9 @@ pub const GROUP: i64 = 4;
 
 /// The name of the main rule in a program that does one job in each run.
 pub const TURNS: &str = "turns";
+/// The mark of a service that writes a line for every request.
+#[allow(dead_code)] // Only a build with a host serves.
+pub const LOGGED: &str = "logged";
 /// What such a program answers after a job, or after none came: run it again.
 #[allow(dead_code)]
 pub const AGAIN: u8 = 75;
@@ -51,8 +54,9 @@ pub fn turns<T, E>(rules: &[Rule], run: impl Fn() -> Result<T, E>) -> Result<T, 
 
 /// Options of KScript itself, the first with a value. They mean the same in
 /// every profile and wherever they stand, so no parameter can have their name.
-const TAKES: &str = "read write edit exec read-env service connect listen listen-public workers deadline steps memory log-level log-format env port public socket-idle socket-head socket-per-ip pass-env step-exec docker timeout-ms jobs";
-const PLAIN: &str = "serve app-data gc-stats audit locked json list plan help version stack-trace";
+const TAKES: &str = "read write edit exec read-env service connect listen listen-public workers deadline steps memory log-level log-format env port public socket-idle socket-head socket-per-ip trust-proxy pass-env step-exec docker timeout-ms jobs";
+const PLAIN: &str =
+    "serve app-data dev no-reload gc-stats audit locked json list plan help version stack-trace";
 
 const MOST: usize = 10_000;
 const CALLS: usize = 16;
@@ -539,7 +543,7 @@ pub fn help<const WANTS: u8>(rules: &[Rule], command: &str) -> String {
 /// Starts a standalone program: help and wrong words end it here. What is
 /// left are options of KScript.
 #[allow(dead_code)]
-pub fn begin<const WANTS: u8>(rules: &[Rule]) -> Vec<String> {
+pub fn begin<const WANTS: u8>(rules: &[Rule], serves: bool) -> Vec<String> {
     let problem = match typed().and_then(split) {
         Ok((options, words)) => {
             if options.iter().any(|flag| flag == "--help" || flag == "-h") {
@@ -558,6 +562,7 @@ pub fn begin<const WANTS: u8>(rules: &[Rule]) -> Vec<String> {
         Err(problem) => problem,
     };
     crate::runtime::refuse(
+        serves,
         2,
         format_args!("KS_USAGE {problem}\n  = help: Add --help to see what this program takes"),
     )

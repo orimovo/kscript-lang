@@ -25,7 +25,7 @@ const DEPTH: usize = 32;
 pub const LEVELS: [&str; 4] = ["debug", "info", "warn", "error"];
 /// The logger's own. A field with such a name gets an underscore after it.
 const OWN: [&str; 5] = ["time", "level", "message", "logger", "cut"];
-/// How many callers the line of a failed request names.
+/// How many callers the line of a request names.
 const CALLS: usize = 8;
 
 /// The first level that is written.
@@ -102,10 +102,12 @@ fn named(key: &str, taken: impl Fn(&str) -> bool) -> Cow<'_, str> {
     name
 }
 
-/// A request that no answer of the program came out of. Empty is not known.
-/// These are names of the program, never what a visitor chose.
+/// One request and its answer. Empty is not known. The names are those of the
+/// program, never what a visitor chose, except `path` and `said`: they are only
+/// for the developer at this computer.
 #[derive(Default)]
-pub struct Failed<'a> {
+pub struct Request<'a> {
+    pub failed: bool,
     pub method: &'a str,
     /// The pattern of the route, not the address.
     pub route: &'a str,
@@ -116,10 +118,17 @@ pub struct Failed<'a> {
     /// `file:line` where it failed, and then of each caller.
     pub places: &'a [String],
     pub ms: Option<u64>,
+    pub path: &'a str,
+    /// What the error says.
+    pub said: &'a str,
 }
 
-/// The one line that a failed request gets.
-pub fn failed(request: &Failed) {
+/// The one line that a request gets.
+pub fn request(request: &Request) {
+    let level = if request.failed { 3 } else { 1 };
+    if !written(level) {
+        return;
+    }
     let text = |text: &str| (!text.is_empty()).then(|| Str(text.into()));
     let calls = request.places.iter().skip(1).take(CALLS);
     let calls: Vec<_> = calls.map(|at| Str(at.as_str().into())).collect();
@@ -134,11 +143,19 @@ pub fn failed(request: &Failed) {
             (!calls.is_empty()).then(|| List(crate::gc::Shared::new(calls))),
         ),
         ("ms", request.ms.map(|ms| Int(ms as i64))),
+        ("path", text(request.path)),
+        // The logger has a `message` of its own.
+        ("message_", text(request.said)),
     ];
     let known = fields
         .iter()
         .filter_map(|(key, value)| Some((Cow::Borrowed(*key), value.as_ref()?)));
-    write(3, "http", "request failed", known);
+    let message = if request.failed {
+        "request failed"
+    } else {
+        "request answered"
+    };
+    write(level, "http", message, known);
 }
 
 /// `file:line` of each place that the program names, without repeats.
@@ -146,7 +163,8 @@ pub fn places(places: &[crate::runtime::Place], table: &str) -> Vec<String> {
     let found = places.iter().take(4 * CALLS);
     let mut found: Vec<_> = found
         .filter_map(|&place| crate::words::written(table, place))
-        .map(|at| format!("{}:{}", at.file, at.line()))
+        // A log reads the same on every system.
+        .map(|at| format!("{}:{}", at.file.replace('\\', "/"), at.line()))
         .collect();
     found.dedup();
     found.truncate(CALLS + 1);

@@ -7,8 +7,10 @@ that they gain runs here too. On its own each list stops at the first failure. H
 one run names each broken package or example with the failing check and the first
 diagnostic code. It never installs packages, fetches code or widens any grant.
 
-Each check is named when it starts, and again with its time when it ends. With
-`--part` a run does only its own checks, so that CI can run the parts side by side.
+Each check is named when it starts, and again with its time when it ends, and the
+run ends with the ten slowest. CI runs the parts side by side with `--part`:
+`packages` is the packages list, and the others are parts of the services list, which
+the libraries choose themselves (tools/test_list.sh there).
 
     python3 -B tools/ecosystem.py run --libraries DIR --kscript BIN --output DIR [--part NAME]
 """
@@ -27,17 +29,11 @@ import time
 
 PASS, FAIL, SKIP = "pass", "fail", "skip"
 TIMEOUT, MISSING, UNSTABLE = "timeout", "missing", "passed when it was repeated"
-# A stopgap: tests/worker_deaths.py alone takes 540 to 630 seconds. Back to 600
-# when the libraries have made it shorter.
-SECONDS = 900
-# The long checks of the services list. `--part rest` runs what no other part
-# names, so that a new check is never left out.
-PARTS = {
-    "deaths": ("tests/worker_deaths.py",),
-    "queues": ("tests/queue_insight.py", "tests/queue_ops.py", "tests/schedule.py",
-               "tests/shared_state.py", "tests/worker_command.py", "tests/workers.py"),
-}
-REST = "rest"
+SECONDS = 600
+# A check that takes longer than this is a warning, before it stops somebody.
+SLOW = 120
+# The part that is the packages list. Every other one is of the services list.
+LISTED = "packages"
 # Some library tests race with programs that they kill. So a failed check runs once
 # more, but only until this many have failed: a change that breaks much is not unstable.
 REPEATS = 3
@@ -74,11 +70,6 @@ def describe(path):
 def result(subject, kind, check, status, code=None, detail=None, seconds=0.0):
     return {"subject": subject, "kind": kind, "check": check, "status": status,
             "code": code, "detail": detail, "seconds": round(seconds, 1)}
-
-
-def part_of(args):
-    """The part that runs a check. Its script can come after that of a program that starts it."""
-    return next((name for name, scripts in PARTS.items() if set(scripts) & set(args)), REST)
 
 
 def library_results(stdout, exit_code, check="kscript test libraries"):
@@ -121,10 +112,6 @@ def check(args, output, seconds=SECONDS):
     if args[:1] != ["-B"] or not args[1:2] or not args[1].endswith(".py"):
         return subprocess.run([sys.executable, *args]).returncode
     path = args[1]
-    part = os.environ.get("ECOSYSTEM_PART")
-    # What the list builds with its own tools, every part needs.
-    if part and not path.startswith("tools/") and part_of(args) != part:
-        return 0
     # Without the paths that differ from one machine to the next.
     name = " ".join([path, *(a for a in args[2:] if not os.path.isabs(a))])
     log = output / "logs" / (re.sub(r"[^\w.-]+", "_", name) + ".log")
@@ -195,7 +182,7 @@ def run_list(path, args, libraries, output, part=None):
         system = {"Darwin": "macOS"}.get(platform.system(), platform.system())
         env = {"RUNNER_OS": system, **os.environ, "PYTHONUTF8": "1", "BASH_ENV": shell.as_posix(),
                "ECOSYSTEM_PYTHON": sys.executable, "ECOSYSTEM_TOOL": str(Path(__file__).resolve()),
-               "ECOSYSTEM_OUTPUT": str(output), "ECOSYSTEM_PART": part or "",
+               "ECOSYSTEM_OUTPUT": str(output), "KSCRIPT_TEST_PART": part or "",
                # The log of a check that is stopped has what it had printed.
                "PYTHONUNBUFFERED": "1"}
         # On Windows a bare `bash` is the one of WSL, whatever PATH says.
@@ -216,9 +203,11 @@ def run_list(path, args, libraries, output, part=None):
 
 def run_all(libraries, kscript, output, service=None, part=None):
     results = []
-    # The packages list adds the .exe itself. It is short, and one part has all of it.
-    if part in (None, REST):
+    # The packages list adds the .exe itself.
+    if part in (None, LISTED):
         results = run_list(PACKAGES, [str(kscript).removesuffix(".exe")], libraries, output)
+    if part == LISTED:
+        return results
     if service:
         return results + run_list(SERVICES, [str(kscript), str(service)], libraries, output, part)
     return [*results, result(SERVICES, "test", SERVICES, SKIP, detail=MISSING)]
@@ -265,11 +254,17 @@ def cell(value):
     return str(value or "").replace("|", "\\|").replace("\n", " ")[:200]
 
 
+def slowest(results):
+    """The ten checks that took longest."""
+    return sorted(results, key=lambda r: -r["seconds"])[:10]
+
+
 def annotations(results):
-    """One GitHub error per broken package or example, and a warning per unstable one."""
+    """One GitHub error per broken package or example, a warning per unstable one and per slow check."""
     return [f"::{level} title=Library tests::{name}"
             for level, rows in (("error", broken(results)), ("warning", unstable(results)))
-            for name in sorted({r["subject"] for r in rows})]
+            for name in sorted({r["subject"] for r in rows})] + [
+        f"::warning title=Slow test::{r['check']} took {r['seconds']:.0f} s" for r in results if r["seconds"] > SLOW]
 
 
 def git_revision(folder):
@@ -292,10 +287,10 @@ def main(argv=None):
     run.add_argument("--output", type=Path, required=True)
     run.add_argument("--catalog", type=Path, default=os.environ.get("KSCRIPT_CATALOG"))
     run.add_argument("--service", type=Path, help="The native service. Without it the service checks are left out")
-    run.add_argument("--part", choices=[REST, *PARTS], help="Run only the checks of this part. Without it, all")
+    run.add_argument("--part", help=f"`{LISTED}`, or a part of the services list. Without it, all")
     args = parser.parse_args(argv)
 
-    if args.part not in (None, REST) and not args.service:
+    if args.part not in (None, LISTED) and not args.service:
         parser.error(f"--part {args.part} needs --service")
     if not args.catalog:
         parser.error("--catalog or KSCRIPT_CATALOG is needed")
@@ -321,6 +316,7 @@ def main(argv=None):
         text = (output / "logs" / name).read_text(encoding="utf-8", errors="replace")
         print(f"\n--- {name}", *text.splitlines()[-SHOWN:], sep="\n")
     print(report)
+    print("The slowest checks:", *(f"{r['seconds']:.0f} s  {r['check']}" for r in slowest(results)), sep="\n")
     if os.environ.get("GITHUB_ACTIONS"):
         print(*annotations(results), sep="\n")
     return 1 if broken(results) else 0
