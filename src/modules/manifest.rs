@@ -16,8 +16,8 @@ const DEPENDENCY: &str = "s*path s*version l*labels o*pin b*service b*listen \
     b*write b*edit b*handlers l*host blshared sacommit sasha256";
 const HTTP: &str = "l*contentSecurityPolicy l*cacheControl l*referrerPolicy l*openerPolicy \
     l*permissionsPolicy l*cookieDomains l*redirectOrigins l*sessionSameSite n*port \
-    o*headers l*corsOrigins l*corsHeaders l*corsPaths b*corsCredentials s*bodyLimit s*uploadLimit s*log";
-const ENVIRONMENT: &str = "o*settings n*port b*default";
+    s*origin o*headers l*corsOrigins l*corsHeaders l*corsPaths b*corsCredentials s*bodyLimit s*uploadLimit s*log";
+const ENVIRONMENT: &str = "o*settings n*port s*origin b*default";
 /// How often a wrong part is looked for by leaving some out.
 const TRIES: usize = 512;
 
@@ -215,6 +215,11 @@ fn say(text: &str, all: &[Place], library: bool, wrong: Wrong) -> Value {
     if let Some(near) = near {
         message = [&message, ". Did you mean ", near, "?"].concat();
         found["suggestion"] = json!(near);
+    }
+    if place.key == "origin" {
+        found["help"] = json!(
+            "Write one https address without a path, such as \"origin\": \"https://shop.example\". For http://localhost leave it out and start with --env local."
+        );
     }
     found["message"] = json!(message);
     found["reason"] = json!(reason);

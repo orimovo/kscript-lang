@@ -113,6 +113,33 @@ pub(crate) fn building() -> bool {
     STATE.with_borrow(|s| s.mode == Mode::Build)
 }
 
+/// The program runs from its source.
+pub(crate) fn running() -> bool {
+    STATE.with_borrow(|s| s.mode == Mode::Run)
+}
+
+/// The name of the environment a program is compiled for, also when only the
+/// command line gave one of the CLI's own.
+pub(crate) fn current() -> Option<String> {
+    STATE.with_borrow(|s| {
+        if s.mode == Mode::Test {
+            return Some("test".into());
+        }
+        let asked = || s.asked.as_ref().map(|(name, _)| name);
+        let chosen = s.chosen.as_ref().map(|(_, chosen)| &chosen.name);
+        chosen.map_or_else(asked, Option::as_ref).cloned()
+    })
+}
+
+#[cfg(test)]
+pub(crate) fn pretend(mode: Mode, name: &str) {
+    STATE.with_borrow_mut(|s| {
+        s.mode = mode;
+        s.chosen = None;
+        s.asked = Some((name.to_owned(), "flag"));
+    });
+}
+
 /// One folder has two spellings on Windows, and through a link anywhere.
 fn real(root: &Path) -> PathBuf {
     root.canonicalize().unwrap_or_else(|_| root.to_owned())
@@ -170,6 +197,7 @@ pub(super) fn declared(value: &Value) -> bool {
             fields.iter().all(|(key, value)| match key.as_str() {
                 "settings" => value.is_object(),
                 "port" => port(value),
+                "origin" => super::site::origin(value),
                 // Nobody lands in production by leaving out a name.
                 "default" => value == true && !guarded(name),
                 _ => false,

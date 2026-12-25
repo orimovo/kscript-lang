@@ -256,6 +256,9 @@ pub struct Generic {
     /// The function is a generic record's constructor. Every variable must
     /// be fixed by the slot or the arguments.
     pub record: bool,
+    /// `fn value<T>(fallback: T): T catch fallback`: the parameter a caller
+    /// gets when the result does not fit its type.
+    pub fallback: Option<String>,
 }
 
 /// Replace whole type-variable words in a type spelling.
@@ -2308,12 +2311,14 @@ impl<'a> Parser<'a> {
                     method.result = method.result.take().map(|r| substitute(&r, &erase));
                     let mut params = vec![self_type.clone()];
                     params.extend(written);
+                    let fallback = own.and_then(|g| g.fallback);
                     method.generic = Some(Box::new(Generic {
                         vars,
                         bounds,
                         params,
                         result: written_result,
                         record: false,
+                        fallback,
                     }));
                 }
                 method.params.insert(
@@ -2583,6 +2588,7 @@ impl<'a> Parser<'a> {
                     params: written,
                     result: Some(self_type.clone()),
                     record: true,
+                    fallback: None,
                 })
             });
             output.push(Stmt {
@@ -3654,6 +3660,37 @@ impl<'a> Parser<'a> {
         }
         Ok(Some(false))
     }
+    /// `T catch fallback` after a parameter list.
+    fn result_fallback(
+        &mut self,
+        vars: &[(String, Option<String>)],
+        params: &[Param],
+        result: Option<&str>,
+    ) -> Result<Option<String>> {
+        if vars.is_empty() || self.text() != "catch" || self.peek().newline {
+            return Ok(None);
+        }
+        self.bump();
+        let token = self.peek();
+        let name = self.name()?;
+        let free = vars
+            .iter()
+            .any(|(v, bound)| Some(v.as_str()) == result && bound.is_none());
+        if !free
+            || !params.iter().any(|p| {
+                p.name == name
+                    && Some(p.ty.as_str()) == result
+                    && !p.optional
+                    && p.default.is_none()
+            })
+            || self.bodyless_ok && !matches!(self.text(), "{" | "=>")
+        {
+            return Err(
+                token.error("Write fn value<T>(fallback: T): T catch fallback, then the body")
+            );
+        }
+        Ok(Some(name))
+    }
     fn result_type(&mut self) -> Result<Option<String>> {
         if self.take(":") {
             Ok(Some(self.ty()?))
@@ -4244,6 +4281,7 @@ impl<'a> Parser<'a> {
         } else {
             self.result_type()?
         };
+        let fallback = self.result_fallback(&vars, &params, result.as_deref())?;
         let mut guards = vec![];
         while self.guard_ahead() {
             guards.push(self.guard()?);
@@ -4281,6 +4319,7 @@ impl<'a> Parser<'a> {
                 params: params.iter().map(|p: &Param| p.ty.clone()).collect(),
                 result: result.clone(),
                 record: false,
+                fallback,
             };
             for p in &mut params {
                 p.ty = substitute(&p.ty, &erased);
@@ -6272,6 +6311,22 @@ mod tests {
             guard_count(f)
         };
         assert_eq!((guards(source), guards(&formatted)), (2, 2));
+    }
+
+    #[test]
+    fn a_result_with_a_fallback_formats_and_keeps_its_meaning() {
+        let source =
+            "fn read<T>( text: string,  or: T ) : T   catch  or{ return text->parseJson() }";
+        let formatted = format(source).unwrap();
+        assert_eq!(format(&formatted).unwrap(), formatted);
+        assert!(formatted.starts_with("fn read<T>(text: string, or: T): T catch or {"));
+        for text in [source, &formatted] {
+            let S::Fn(f) = &parse(text).unwrap()[0].kind else {
+                panic!()
+            };
+            let fallback = f.generic.as_ref().and_then(|g| g.fallback.as_deref());
+            assert_eq!(fallback, Some("or"), "{text}");
+        }
     }
 
     #[test]

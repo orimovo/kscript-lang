@@ -803,6 +803,7 @@ impl<'a> Context<'a> {
                                 | "hostSend"
                                 | "hostSendFile"
                                 | "hostSendRange"
+                                | "hostNear"
                                 | "hostSendPublic"
                                 | "hostCookie"
                                 | "hostReceiveRaw"

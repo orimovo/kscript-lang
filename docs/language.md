@@ -1319,6 +1319,32 @@ The call site infers the variables from its arguments and receiver, then checks 
 
 A callback parameter may name a type variable: `fn find<T>(self: list<T>, test: fn(T): bool): T?`. Each variable the arguments before it fixed becomes that type, so `fn(i) => i.closed` reads `Issue` fields and a callback for another type is `KS_TYPE` at the callback. A variable no earlier argument fixed is `any`, so a callback result variable is not inferred yet. Put the list first. A list method over any element type is written `self: list<T>` and applies to a typed list. A callback result variable is still not inferred. Tests: `callback` in `tests/generics.rs`.
 
+A function that reads stored data can end its result in `catch` and a parameter of the same type (unreleased). The call checks the result as a request body is checked. When it does not fit, the caller gets that argument.
+
+```kscript
+struct Basket { items: list<int> }
+
+fn read<T>(text: string, fallback: T): T catch fallback {
+    return text->parseJson() catch Type => fallback
+}
+
+let empty = Basket(items: [])
+echo read('{"items": [7, 9]}', empty).items.length
+echo read('{"items": "x"}', empty).items.length
+echo read("5", 0) + 1
+```
+
+This prints `2`, `0` and `6`. Without `catch fallback` the second line ends the program with `KS_TYPE`. The result is one type variable without a bound, and the parameter has no default. A type that data cannot become is `KS_TYPE` at the call.
+
+A declared type decides what is read: `let count: int? = read("[1]", null)` is `null`, and `let ids: list<int> = read('["x"]', [])` is `[]`. The argument must fit that type. Null without a declared type is `KS_TYPE`, because it does not say what to read.
+
+| | `T catch fallback` after the parameters | `catch Name` after a call |
+| --- | --- | --- |
+| Acts on | A result that does not fit the caller's type | An error of that name |
+| An error thrown in the body | Reaches the caller | Is handled |
+
+Tests: `a_result_that_does_not_fit_is_the_fallback`, `a_declared_result_is_what_a_fallback_reads` and `an_error_in_the_body_is_not_a_fallback` in `tests/generics.rs`.
+
 ### A result of the type you ask for
 
 A function that reads untyped data can give it the type that its caller asks for.

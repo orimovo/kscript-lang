@@ -585,6 +585,12 @@ fn command(
     {
         modules::environment::announce();
     }
+    #[cfg(feature = "host")]
+    if (serves || action == "serve") && modules::site::missing(&modules, &compiled.program) {
+        runtime::report(format_args!(
+            "NOTE Sign-in needs the address of the site. Start with --env local to use http://localhost, or add \"http\": {{\"origin\": \"https://shop.example\"}} to kscript.json"
+        ));
+    }
     if live {
         runtime::printing(runtime::Printing::Live);
     } else if action == "run" {
@@ -1290,6 +1296,17 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         }
         if name == "agents" {
             return agents::run(rest, environment != "prod", json_mode, human);
+        }
+        #[cfg(feature = "ide")]
+        if let [kind, flags @ ..] = rest
+            && kind == "auth"
+        {
+            let made = modules::commands::auth::make(flags)?;
+            match human {
+                true => modules::commands::auth::display(&made),
+                false => terminal::result(&args, &made, human),
+            }
+            return Ok(ExitCode::SUCCESS);
         }
         terminal::result(&args, &make::run(rest, human)?, human);
         return Ok(ExitCode::SUCCESS);

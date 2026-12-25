@@ -27,6 +27,34 @@ fn a_widened_http_policy_needs_an_explicit_lock() {
         (out.status.success(), answer)
     };
     fs::write(root.join("main.kscript"), "echo 1").unwrap();
+    // The address of the site, for the project and for one environment.
+    for (wider, grant) in [
+        (
+            json!({"http": {"origin": "https://shop.example"}}),
+            "http.origin:https://shop.example",
+        ),
+        (
+            json!({"http": {"origin": "https://other.example"}}),
+            "http.origin:https://other.example",
+        ),
+        (
+            json!({"environments": {"staging": {"origin": "https://staging.example"}}}),
+            "http.origin.staging:https://staging.example",
+        ),
+    ] {
+        let mut data = wider;
+        data["schemaVersion"] = json!(1);
+        fs::write(root.join("kscript.json"), data.to_string()).unwrap();
+        let first = !root.join("kscript.lock").exists();
+        let (ok, answer) = invoke(&["run", "main.kscript"]);
+        assert_eq!(ok, first, "{answer}");
+        if !first {
+            assert_eq!(answer["diagnostics"][0]["code"], "KS_LOCK_DRIFT");
+            assert_eq!(answer["diagnostics"][0]["grant"], json!([grant]));
+        }
+        assert!(invoke(&["lock", "main.kscript"]).0);
+        assert!(invoke(&["run", "main.kscript", "--locked"]).0);
+    }
     manifest(&[]);
     assert!(invoke(&["lock", "main.kscript"]).0);
 

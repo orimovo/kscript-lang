@@ -304,6 +304,7 @@ Example
               [--cache] [--port N] [--docker] [--deploy TARGET] [--dry-run]
   kscript make docker [--dry-run] [--add]
   kscript make deploy [--to server|fly|kubernetes|systemd] [--dry-run] [--add]
+  kscript make auth [--api] [--passkeys] [--dry-run]
   kscript make lib NAME DIR
 
 Examples
@@ -331,7 +332,10 @@ With kscript/run installed, a name like Staging generates a named environment.
 Hyphenated and reserved names keep the Docker block.
 Review the image digest and inspect kscript deploy --env staging --plan.
 Run it with --exec ABSOLUTE_FILE for each program and --pass-env NAME for each value.
-Generators install a library and allow what it needs only after a yes, or with --add."#
+auth writes the pages to sign up and sign in, adds the packages they import
+and says which rights they get. --api adds tokens for programs, --passkeys
+makes accounts without a password. Every other generator installs a library
+and allows what it needs only after a yes, or with --add."#
         }
         #[cfg(not(feature = "host"))]
         "make" => "kscript make app DIR\n  kscript make lib NAME DIR\n\nChoose a new directory.",

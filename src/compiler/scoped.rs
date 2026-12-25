@@ -1120,6 +1120,7 @@ impl Compiler<'_, '_> {
             at: self.at,
             spans: vec![],
             wanted: None,
+            reads: None,
             placed: None,
             dropped: Default::default(),
             updating: None,

@@ -2643,6 +2643,9 @@ struct Compiler<'a, 'b> {
     /// The slot kind a plain call is compiled for, read once by its binding
     /// so a generic record constructor can take its instance from it.
     wanted: Option<String>,
+    /// The declared type that a call is compiled for, and where the call is.
+    /// Only `T catch fallback` reads it.
+    reads: Option<((usize, Span), String)>,
     /// The same for the call at this place, for a result such as `T?` whose
     /// `T` no argument fixes.
     placed: Option<(Span, String)>,
@@ -2694,6 +2697,7 @@ impl<'a, 'b> Compiler<'a, 'b> {
             at: (0, 0),
             spans: vec![],
             wanted: None,
+            reads: None,
             placed: None,
             dropped: Default::default(),
             updating: None,
@@ -3767,6 +3771,9 @@ impl Compiler<'_, '_> {
         self.refuse_listed_member(e, expected)?;
         let named = self.id_entry(e, expected)?;
         let expected = named.as_deref().unwrap_or(expected);
+        if matches!(e.kind, E::Call(..) | E::Method(..)) {
+            self.reads = Some(((self.module, span(e)), expected.to_owned()));
+        }
         self.strict_literal(e, expected)?;
         if let Some(kind) = self.contextual(e, expected) {
             return Ok(kind);
@@ -5400,6 +5407,23 @@ impl Compiler<'_, '_> {
                 if let Some(kind) = self.settings_host(n, args, target)? {
                     return Ok(kind);
                 }
+                // The address of the site is fixed at compile time too.
+                if self.cx.modules[self.module].http_adapter() && args.is_empty() {
+                    let local = crate::modules::site::local();
+                    if n == "hostOrigin" {
+                        let own = crate::modules::site::chosen(&self.cx.modules[0]);
+                        let op = match own.or_else(|| local.then_some("")) {
+                            Some(own) => Op::String(self.key(own)),
+                            None => Op::Null,
+                        };
+                        self.emit(op);
+                        return Ok("string?".into());
+                    }
+                    if n == "hostLocal" || n == "hostNear" && !local {
+                        self.emit(Op::Bool(local));
+                        return Ok("bool".into());
+                    }
+                }
                 // The folders of the application itself are for the reviewed
                 // kscript/io alone, which no package can call. The name of the
                 // application is fixed here, so no script gives another one.
@@ -5425,6 +5449,7 @@ impl Compiler<'_, '_> {
                     "hostRoute" if adapter => (1, "bool"),
                     "hostSendFile" if adapter => (3, "bool"),
                     "hostSendRange" | "hostSendPublic" if adapter => (6, "bool"),
+                    "hostNear" if adapter => (0, "bool"),
                     "hostReceiveRaw" if adapter => (1, "bytes?"),
                     "hostBodyAccept" if adapter => (2, "bool?"),
                     "hostBodyParts" if adapter => (1, "any"),
@@ -5477,6 +5502,7 @@ impl Compiler<'_, '_> {
                             | "hostSendRange"
                             | "hostSendPublic"
                             | "hostStat"
+                            | "hostNear"
                             | "hostReceiveRaw"
                             | "hostBodyAccept"
                             | "hostBodyParts"
@@ -5703,9 +5729,14 @@ impl Compiler<'_, '_> {
         let f = self.cx.functions[id - 1].1;
         let model = self.receiver_model.take();
         let wanted = self.wanted.take();
+        // A receiver or an argument is a call of its own, and leaves it alone.
+        let here = (self.module, self.at);
+        let reads = self.reads.take_if(|(at, _)| *at == here);
         let placed = self.placed.take().filter(|(at, _)| *at == self.at);
         let generic = f.generic.as_deref();
         let mut inferred: Vec<(String, String)> = vec![];
+        // Where the argument that `T catch fallback` names is kept.
+        let mut fallback = None;
         if let (Some(g), Some(slot)) = (generic, &wanted)
             && let Some(result) = &g.result
             && result.contains('<')
@@ -5948,10 +5979,21 @@ impl Compiler<'_, '_> {
                 } else {
                     None
                 };
-                let actual = match word {
+                let mut actual = match word {
                     Some(kind) => kind,
                     None => self.expr_for(&arg.value, &expected)?,
                 };
+                if let Some(g) = generic
+                    && g.fallback.as_ref() == Some(&p.name)
+                {
+                    let known = inferred.iter().any(|(v, _)| Some(v) == g.result.as_ref());
+                    let slot = reads.as_ref().map(|(_, slot)| slot.as_str());
+                    if !known && let Some(kind) = self.fallback_kind(&actual, slot, &arg.value)? {
+                        let var = g.result.clone().unwrap_or_default();
+                        inferred.push((var, kind.clone()));
+                        actual = kind;
+                    }
+                }
                 if let Some(g) = generic
                     && !g.params.get(i).is_none_or(|p| {
                         // An empty list or a null says nothing about T.
@@ -5978,6 +6020,12 @@ impl Compiler<'_, '_> {
                 } else {
                     self.cast(&actual, &expected, Some(&arg.value))?;
                 }
+            }
+            if generic.is_some_and(|g| g.fallback.as_ref() == Some(&p.name)) {
+                let slot = self.slot()?;
+                self.emit(Op::Store(slot));
+                self.emit(Op::Load(slot));
+                fallback = Some(slot);
             }
             layout.push(i);
         }
@@ -6063,7 +6111,9 @@ impl Compiler<'_, '_> {
             let result = self.bound_result(owner, model, &result)?;
             // The body only proved the erased result. Check the value against
             // what the caller will trust.
-            if result != erased && queries::holding(erased, "map").is_none() {
+            if let Some(slot) = fallback {
+                self.or_fallback(&result, slot)?;
+            } else if result != erased && queries::holding(erased, "map").is_none() {
                 let erased = self.bound_type(owner, model, erased)?;
                 if result != erased {
                     self.cast(&erased, &result, None)?;
@@ -6078,6 +6128,65 @@ impl Compiler<'_, '_> {
         self.check_self_result(model, declared, &result)?;
         self.returned = (self.body.ops.len(), back);
         Ok(result)
+    }
+    /// What `T catch fallback` reads when the caller declares a type, as in
+    /// `let n: int? = read(text, null)`. The argument has to fit that type, so
+    /// a value that does not is never seen. Null alone names no type.
+    fn fallback_kind(
+        &mut self,
+        actual: &str,
+        slot: Option<&str>,
+        value: &Expr,
+    ) -> Result<Option<String>> {
+        let null = matches!(value.kind, E::Null);
+        let Some(slot) = slot
+            .filter(|slot| *slot != "any" && (null || self.cx.decodable(slot, self.at).is_ok()))
+        else {
+            if null && slot != Some("any") {
+                return Err(err(
+                    "KS_TYPE",
+                    span(value),
+                    "Null does not say what to read. Declare the result, as in let count: int? = read(text, null)",
+                ));
+            }
+            return Ok(None);
+        };
+        self.cast(actual, slot, Some(value))?;
+        // A stored null does not take the place of a fallback that is a value.
+        let nullable = null || actual == "any" || actual.ends_with('?');
+        let kind = if nullable {
+            slot
+        } else {
+            slot.trim_end_matches('?')
+        };
+        Ok(Some(kind.to_owned()))
+    }
+    /// Read the value on the stack as `kind`, by the rules of a request body.
+    /// One that does not fit is replaced with what `fallback` holds.
+    fn or_fallback(&mut self, kind: &str, fallback: usize) -> Result<()> {
+        if kind == "any" {
+            return Ok(());
+        }
+        self.cx.decodable(kind, self.at)?;
+        // A list of a declared type is checked through a rule of its own.
+        let checked = match item_rule(kind) {
+            Some(item) if kind.ends_with('?') => format!("%#{}?", self.cx.list_rule(item)),
+            Some(item) => format!("%#{}", self.cx.list_rule(item)),
+            None => format!("%{kind}"),
+        };
+        let given = self.slot()?;
+        self.emit(Op::Store(given));
+        let guard = self.emit(Op::Guard(0));
+        self.emit(Op::Load(given));
+        let key = self.key(&checked);
+        self.emit(Op::Boundary(key));
+        self.emit(Op::Unguard);
+        let done = self.emit(Op::Jump(0));
+        self.patch(guard);
+        self.emit(Op::Pop);
+        self.emit(Op::Load(fallback));
+        self.patch(done);
+        Ok(())
     }
     // The type a verb returns to its caller, `Paged<Book>` for `Paged<Self>`.
     fn bound_result(

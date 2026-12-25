@@ -474,7 +474,8 @@ The HTTP adapter sends strict headers, same-origin redirects and no cross-site c
     "permissionsPolicy": ["camera=(self)"],
     "cookieDomains": ["example.org"],
     "redirectOrigins": ["https://git.example.org"],
-    "sessionSameSite": ["Strict"]
+    "sessionSameSite": ["Strict"],
+    "origin": "https://shop.example"
   }
 }
 ```
@@ -488,6 +489,19 @@ The HTTP adapter sends strict headers, same-origin redirects and no cross-site c
 | `bodyLimit`, `uploadLimit` | They only lower what a request may bring. Nothing raises the 1 MiB of one value |
 
 `headers`, `corsOrigins`, `bodyLimit` and `uploadLimit` need `kscript/http` 0.3.0-rc.7 or later. An older one would ignore them, so the application is refused as `KS_MANIFEST`.
+
+`origin` is the one public address of the site, unreleased. An environment can have its own: `"environments": {"staging": {"origin": "https://staging.shop.example"}}`. Session cookies count only for a request to it.
+
+| Rule for `origin` | Why |
+| --- | --- |
+| One `https` address without a path, user info, wildcard or default port. Anything else is `KS_MANIFEST` with a correct example | A host that is almost right must not count |
+| Compiled into the program, and in the lock as `http.origin:…` and `http.origin.staging:…` | A change is reviewed as a new right |
+| `Host` is compared with it byte by byte and never copied into an answer. `X-Forwarded-Host` is not read | A visitor chooses both |
+| A dependency manifest with `http` or `environments` is `KS_MANIFEST` | A package must not choose whose cookies count |
+| `http://localhost`, `127.0.0.1` and `[::1]` count only in a run from source, in the environment `dev` or `local`, from a loopback peer without a proxy header. A tunnel that adds none is not noticed. The compiler writes `false` into every other program | Cookies on `http` have no `Secure` |
+| It needs `kscript/http` 0.3.0-rc.8. An older adapter with this key is `KS_MANIFEST` | It would ignore the key |
+
+Tests: `tests/http_policy.rs`, `modules::site`, and `tests/signed_in.py` of kscript-libraries.
 
 Each entry is an exact value. A dependency manifest with `http` is `KS_MANIFEST`. A new or widened entry stops with `KS_LOCK_DRIFT` until `kscript lock`, and the values are fixed into a standalone build. A build without the `host` feature, such as the production `kscript`, refuses a manifest with `http` as `KS_MANIFEST`. A library can select a declared value, so declare only values that are safe for every response. A library delegated raw `listen` writes its own responses and is not bound by these entries.
 
@@ -1264,22 +1278,24 @@ A handler of a job is the application's code. It runs with the application's rig
 
 ## The local service
 
-`--service local` starts the `kscript-services` beside `kscript`, with settings and data in `.kscript/services` of the project.
+`--service local` starts the `kscript-services` beside `kscript`, with settings and data in `.kscript/services` of the project, and accounts when it uses `kscript/auth`.
 
 | Threat | Guard |
 | --- | --- |
 | Another program in its place | Its SHA-256 must be the one that the installed library release lists. A project, `PATH` and the network are never asked |
 | A project that brings a changed copy | The copy and its settings are written again at each start when they differ |
-| Settings that point elsewhere | They name files of this folder, and at most one PostgreSQL database. There is no mail or key in them |
+| Settings that point elsewhere | They name files of this folder, and at most one PostgreSQL database. With accounts also the outbox there. There is no mail service or key in them |
 | A `.env` of somebody else that names your database | Read only when it is yours, has one link and mode 0600. Git and an archive do not keep that mode. It is opened once, so a file that is exchanged after the check is not read. The address must be `127.0.0.1` or `::1`, and only `sslmode`, `connect_timeout` and `application_name` may stand after `?`. The start names the database when it changes |
 | The password in `.env` | It goes into the settings with mode 0600. No error, log, argument or lock holds it |
 | A migration of a project that you just got | Runs only with `--service local`, so only in the data of this project. Any other service needs `kscript db migrate` |
+| A mailed link in a log | `kscript serve` shows it only when its error output is a terminal, once, without control characters. Otherwise it stays in the outbox (mode 0700) |
+| A link that leads to somebody else | It always starts with `http://localhost` and the port of this server. With accounts, `--listen-public` is refused |
 | A link, a hard link or a folder of somebody else at one of these paths | Refused, also for `.kscript` itself |
 | Another user of the machine | The folder has mode 0700 and its files 0600. On Windows it has the rights of the project folder |
 | A program that changes the service it uses | Refused when a folder of `--edit` contains it |
 | Use on a server | Refused in `prod` and `production`, before a file is made or a migration runs, whether `KSCRIPT_ENV`, `--env`, `.env` or a launch setup chooses it. A launch setup that extends one of them counts too. Refused in `kscript build` |
 
-Tests: [worker.rs](../tests/worker.rs), [local_service.rs](../tests/local_service.rs) and, in kscript-libraries, `worker_command.py` and `new_projects.py`.
+Tests: [worker.rs](../tests/worker.rs), [local_service.rs](../tests/local_service.rs) and, in kscript-libraries, `worker_command.py`, `new_projects.py` and `signed_in.py`.
 
 ## New projects and deployment files
 
