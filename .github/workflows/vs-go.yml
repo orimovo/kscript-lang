@@ -19,7 +19,7 @@ jobs:
     timeout-minutes: 45
     env:
       # NAME=COMMIT each. All of them and Go run in the same job.
-      REFS: ${{ matrix.refs || 'main=7805aa904e8e059afb81c5236d2d7ec61d03bd8d five=fdb725a92f0400fe623f2cacef87d15471d0e068 six=2a788c851ac73854ef56784a2f5144f094e2db62' }}
+      REFS: ${{ matrix.refs || 'main=7805aa904e8e059afb81c5236d2d7ec61d03bd8d five=fdb725a92f0400fe623f2cacef87d15471d0e068 seven=b8a5e37bee83f1f0cb932fb0ccb6404f4c29c761' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
