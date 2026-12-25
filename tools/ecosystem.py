@@ -19,6 +19,7 @@ from pathlib import Path
 import platform
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -26,7 +27,7 @@ import time
 
 PASS, FAIL, SKIP = "pass", "fail", "skip"
 TIMEOUT, MISSING, UNSTABLE = "timeout", "missing", "passed when it was repeated"
-# A stopgap: tests/worker_deaths.py alone takes about 540 seconds. Back to 600
+# A stopgap: tests/worker_deaths.py alone takes 540 to 630 seconds. Back to 600
 # when the libraries have made it shorter.
 SECONDS = 900
 # The long checks of the services list. `--part rest` runs what no other part
@@ -107,6 +108,14 @@ def library_results(stdout, exit_code, check="kscript test libraries"):
     return found
 
 
+def stop(running):
+    """End a check and all that it started, so that none of it runs beside the next one."""
+    if hasattr(os, "killpg"):
+        os.killpg(running.pid, signal.SIGKILL)
+    else:
+        running.kill()
+
+
 def check(args, output, seconds=SECONDS):
     """What `python3 ARGS` does in a list. A failed check is kept and does not end the list."""
     if args[:1] != ["-B"] or not args[1:2] or not args[1].endswith(".py"):
@@ -130,11 +139,16 @@ def check(args, output, seconds=SECONDS):
     # A file and not a pipe: a program that a check leaves behind holds a pipe open.
     with open(log, "wb") as file:
         def once():
-            try:
-                code = subprocess.run([sys.executable, *args], stdout=file, stderr=file, timeout=seconds).returncode
-                return f"exit {code}" if code else None
-            except subprocess.TimeoutExpired:
-                return TIMEOUT
+            # A group of its own: a test is often a program of the one started here.
+            with subprocess.Popen([sys.executable, *args], stdout=file, stderr=file, start_new_session=True) as running:
+                try:
+                    code = running.wait(timeout=seconds)
+                    return f"exit {code}" if code else None
+                except BaseException as stopped:
+                    stop(running)
+                    if isinstance(stopped, subprocess.TimeoutExpired):
+                        return TIMEOUT
+                    raise
         status, detail = PASS, once()
         if detail:
             if detail == TIMEOUT or len(broken(earlier)) >= REPEATS:

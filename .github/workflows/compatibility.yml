@@ -138,9 +138,9 @@ jobs:
           - {os: windows-2022, part: queues}
           - {os: windows-2022, part: deaths}
     runs-on: ${{ matrix.os }}
-    # A stopgap: 20 and not 15, so that tests/worker_deaths.py of the libraries,
-    # about 9 minutes, can still run a second time after one failure.
-    timeout-minutes: ${{ inputs.cli && 20 || 60 }}
+    # A stopgap: 25 and not 15, so that tests/worker_deaths.py of the libraries,
+    # about 11 minutes, can still run a second time after one failure.
+    timeout-minutes: ${{ inputs.cli && 25 || 60 }}
     outputs:
       passed: ${{ steps.libraries.outputs.passed }}
     defaults:

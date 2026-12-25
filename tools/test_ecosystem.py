@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -193,6 +194,19 @@ class Lists(unittest.TestCase):
         # And again when it ends, with what became of it.
         self.assertTrue(any("tests/slow.py" in line and e.PASS in line for line in run.stdout))
 
+
+    @unittest.skipIf(sys.platform == "win32", "A stopped check is ended with its group, which Windows has not")
+    def test_a_stopped_check_leaves_nothing_running(self):
+        late = self.root / "late"
+        # As the queue tests start: the test is a program of the one that the check starts.
+        self.put("tests/child.py", f"import time\ntime.sleep(3)\nopen({str(late)!r}, 'w').close()")
+        wrap = self.put("tests/wrap.py", "import subprocess, sys\nsubprocess.run([sys.executable, *sys.argv[1:]])")
+        (self.root / "logs").mkdir()
+        e.check(["-B", str(wrap), str(wrap.with_name("child.py"))], self.root, seconds=1)
+        row = json.loads((self.root / "results.jsonl").read_text(encoding="utf-8"))
+        self.assertEqual(row["detail"], e.TIMEOUT)
+        time.sleep(4)
+        self.assertFalse(late.exists(), "the test went on after the check was stopped")
 
 class Reports(unittest.TestCase):
     ROWS = [e.result("kscript-a", "package", "x", e.FAIL, "KS_TYPE", "boom"),
