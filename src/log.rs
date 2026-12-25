@@ -44,8 +44,15 @@ pub fn set(flag: &str, value: &str) -> Option<()> {
     Some(())
 }
 
+static TERMINAL: LazyLock<bool> = LazyLock::new(|| std::io::stderr().is_terminal());
+
+/// Asks for the terminal before a service writes. Windows keeps the question
+/// waiting as long as a write to a full pipe does, and a request would wait too.
+pub fn ready() {
+    LazyLock::force(&TERMINAL);
+}
+
 fn text() -> bool {
-    static TERMINAL: LazyLock<bool> = LazyLock::new(|| std::io::stderr().is_terminal());
     match SHAPE.load(Relaxed) {
         0 => *TERMINAL,
         shape => shape == 1,

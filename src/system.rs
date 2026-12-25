@@ -439,6 +439,7 @@ pub fn run<T, E, F: Fn() -> Result<T, E>>(
 ) -> Result<T, E> {
     let serve = HOST.with_borrow(|host| host.serve);
     if serve {
+        crate::log::ready();
         crate::runtime::serving();
     }
     if !parallel() {
@@ -2340,6 +2341,7 @@ pub(crate) fn managed(
     stopped: fn() -> bool,
     execute: impl FnMut() -> crate::Result<String>,
 ) -> crate::Result<String> {
+    crate::log::ready();
     crate::runtime::serving();
     let result = serve_managed(stopped, execute);
     crate::ahead::close();

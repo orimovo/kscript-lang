@@ -665,6 +665,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             pub fn call(_:&str,_:&[Val])->Result<Val,&'static str>{Err("KS_TYPE")}
             #[derive(Default)]
             pub struct Failed<'a>{pub method:&'a str,pub status:Option<u16>,pub error:&'a str,pub places:&'a [String],pub ms:Option<u64>}
+            pub fn ready(){}
             pub fn failed(_:&Failed){}
             pub fn places(_:&[crate::runtime::Place],_:&str)->Vec<String>{Vec::new()}"#
         };
