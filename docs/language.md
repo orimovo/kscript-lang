@@ -204,7 +204,7 @@ Calls through `->map`, `->filter`, `->count` and `->sortBy` are not yet checked 
 
 ### Written parameters
 
-A library marks a parameter that takes only what is written in the program: `export fn query(text: written string)`. It stands before `string` or `list<string>`. The caller gives a text, a constant, texts joined or chosen with `? :` or `match`, or a function with only such results; anything else is `KS_SQL` when the program compiles, and such a function is no value. [`kscript/sql`](database.md#raw-sql-and-transactions) marks every SQL text. See [security](security.md) for who may build SQL.
+A library marks a parameter that takes only what is written in the program: `export fn query(text: written string)`. It stands before `string` or `list<string>`. The caller gives a text, a constant, texts joined or chosen with `? :` or `match`, or a function with only such results; anything else is `KS_SQL` when the program compiles, and such a function is no value. [`kscript/sql`](database.md#raw-sql-and-transactions) marks its SQL text parameters; a migration put together by hand is not checked. See [security](security.md) for who may build SQL.
 
 ## Hidden fields
 
@@ -1412,7 +1412,7 @@ Only four failures are catchable: a `throw` of text or of a value with text `typ
 | Values | `KS_TYPE` outside a method call or a catchable typed boundary, `KS_MONEY`, `KS_MONEY_PRECISION`, `KS_CURRENCY`, `KS_DURATION`, `KS_DURATION_PRECISION`, `KS_HANDLE`, `KS_EMAIL`, `KS_UUID`, `KS_UUID_VERSION`, `KS_UUID_VARIANT`, `KS_IP`, `KS_IP_VERSION`, `KS_CIDR`, `KS_MAC`, `KS_PORT`, `KS_HEX`, `KS_SLUG`, `KS_SEMVER`, `KS_SEMVER_RANGE`, `KS_REGEX`, `KS_ENUM`, `KS_REFINEMENT`, `KS_HIDDEN`, `KS_PRIVATE` (a private field, catchable at a typed boundary) |
 | Failures | `KS_THROW` for an uncaught failure or a thrown value that is neither text nor has text `type` and `message`, `KS_ASSERT` |
 | Limits | `KS_VALUE_LIMIT`, `KS_RESOURCE_LIMIT`, `KS_MEMORY`, `KS_STEP_LIMIT`, `KS_TIMEOUT`, `KS_PROCESS_TIMEOUT`, `KS_CANCELLED` |
-| Host services | `KS_GRANT`, `KS_PROGRAM`, `KS_IO`, `KS_UTF8`, `KS_EXISTS`, `KS_FILE_MISSING`, `KS_FILE_CHANGED`, `KS_EDIT`, `KS_NOT_EMPTY`, `KS_ASK`, `KS_STREAM`, `KS_SERVE`, `KS_SERVICE`, `KS_READ_ONLY`, `KS_CLEANUP`, `KS_COPY`, `KS_SOURCE`, `KS_DESTINATION` |
+| Host services | `KS_GRANT`, `KS_PROGRAM`, `KS_IO`, `KS_UTF8`, `KS_EXISTS`, `KS_FILE_MISSING`, `KS_FILE_CHANGED`, `KS_EDIT`, `KS_NOT_EMPTY`, `KS_ASK`, `KS_STREAM`, `KS_SERVE`, `KS_SERVICE`, `KS_SQL` for built SQL sent to `kscript/service`, `KS_READ_ONLY`, `KS_CLEANUP`, `KS_COPY`, `KS_SOURCE`, `KS_DESTINATION` |
 | Entry | `KS_EXIT` for an [exit code](#exit-code) that is not from 0 to 255 |
 | Internal | `KS_STACK`, `KS_INSTRUCTION`, and `KS_OUTPUT` or `KS_RETURN` from a tool handler |
 

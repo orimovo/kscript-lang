@@ -182,7 +182,9 @@ fn only_the_database_packages_build_sql() {
     for name in ["kscript/mail", "acme/query"] {
         app.depends(&[name]);
         app.library(name, BUILDS);
-        let codes = app.refused(&format!("import \"{name}\" as lib\necho lib.built(\"a\")\n"));
+        let codes = app.refused(&format!(
+            "import \"{name}\" as lib\necho lib.built(\"a\")\n"
+        ));
         assert_eq!(codes, ["KS_SQL"], "{name}");
     }
     for name in [
@@ -193,7 +195,9 @@ fn only_the_database_packages_build_sql() {
     ] {
         app.depends(&[name]);
         app.library(name, BUILDS);
-        app.passes(&format!("import \"{name}\" as lib\necho lib.built(\"a\")\n"));
+        app.passes(&format!(
+            "import \"{name}\" as lib\necho lib.built(\"a\")\n"
+        ));
     }
 }
 
@@ -261,7 +265,9 @@ fn the_host_service_is_no_way_round() {
     app.depends(&["kscript/service"]);
     app.library("kscript/service", SERVICE);
     let head = "import \"kscript/service\" as service\n";
-    app.passes(&format!("{head}echo service.call([\"redis.get\", \"k\"])\n"));
+    app.passes(&format!(
+        "{head}echo service.call([\"redis.get\", \"k\"])\n"
+    ));
     let codes = app.refused(&format!(
         "{head}echo service.call([\"sql.query\", \"SELECT 1\"])\n"
     ));

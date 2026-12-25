@@ -185,7 +185,7 @@ You can write the files yourself with a [`migration` block](https://kscript.orim
 
 Use numbered parameters (`$1`, `$2`). Values travel apart from the SQL text.
 
-The SQL itself is written in your program: a text, a constant, texts joined or chosen with `? :` or `match`, or a function that returns only such texts. Anything else is `KS_SQL` when the program compiles. To choose a column, match the word to written texts.
+The SQL that you pass to `kscript/sql` is written in your program: a text, a constant, texts joined or chosen with `? :` or `match`, or a function that returns only such texts. Anything else is `KS_SQL` when the program compiles. A migration that is put together by hand, or parsed from JSON, is not checked. To choose a column, match the word to written texts.
 
 ```kscript service
 import "kscript/service" as service

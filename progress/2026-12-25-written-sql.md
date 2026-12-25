@@ -1,6 +1,6 @@
-# SQL is written in the program
+# Written SQL
 
-Parity row 14-151: SQL that the program builds is a build error.
+Parity row 14-151: built SQL text passed to `kscript/sql` or a `migration` block is a build error. Migration values made by hand are not checked (`docs/security.md`).
 
 | Done | |
 | --- | --- |

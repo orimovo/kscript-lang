@@ -8,7 +8,7 @@ use crate::syntax::Param;
 
 /// The rule refuses with one code, while compiling and while running.
 pub(super) const CODE: &str = "KS_SQL";
-const ARGUMENT: &str = "SQL must be written in the program. Pass what changes as params";
+const ARGUMENT: &str = "This SQL must be written in the program. Pass what changes as params";
 const SERVICE: &str = "Call the database through kscript/sql, with SQL written in the program";
 
 /// Reads expressions of the source, and the functions that they call.
