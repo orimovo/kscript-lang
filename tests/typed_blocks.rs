@@ -1707,3 +1707,18 @@ export fn run(self: Spec, data: map): string {\n    let ok = self->handle(data) 
         p.parity(&source(case), expected);
     }
 }
+
+// An exported block of another file is a function that builds it. Passing its
+// name alone says to call it.
+#[test]
+fn an_uncalled_block_of_another_file_says_to_call_it() {
+    let p = Project::new();
+    p.put("badges.kscript", "import './badge.kscript' as tag\nexport tag Ready {}\n");
+    let source = "import './badges.kscript' as all\nimport './badge.kscript' as tag\nfn shown(badge: tag.Badge): string => badge.title\necho shown(all.Ready)\n";
+    p.put("main.test.kscript", source);
+    let diagnostic = p.invoke("check", &[], "KS_TYPE");
+    assert!(
+        diagnostic["message"].as_str().unwrap().contains("call it"),
+        "{diagnostic}"
+    );
+}
