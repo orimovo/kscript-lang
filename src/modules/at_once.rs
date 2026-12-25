@@ -115,6 +115,7 @@ fn runs(alias: &str, job: &str, at: (usize, usize)) -> Stmt {
                 optional: false,
                 default: None,
                 group: None,
+                written: false,
                 start: at.0,
                 end: at.1,
             }],

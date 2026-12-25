@@ -75,6 +75,9 @@ pub enum Op {
     Guard(usize),
     Unguard,
     Raise,
+    /// Refuse an SQL operation in the frame on the stack: see
+    /// `compiler/written.rs`.
+    NotSql,
     Return,
     Halt,
     /// The first key of a `parallel` block, armed to join its entries.
@@ -927,6 +930,10 @@ impl Program {
                     continue;
                 }
                 Raise => raise!(runtime::raise(pop!(), places!())?, "KS_THROW"),
+                NotSql => {
+                    stack.last().ok_or("KS_STACK")?.not_sql()?;
+                    continue;
+                }
                 Method(k, n) => {
                     // A debugger may show the variable before it is stored.
                     if !observed
