@@ -48,7 +48,7 @@ fn listed(lines: &[String]) -> Vec<&str> {
         "{lines:?}"
     );
     let own = lines.iter().filter_map(|line| line.strip_prefix("  = "));
-    own.filter(|line| !line.starts_with("called at")).collect()
+    own.collect()
 }
 
 #[test]

@@ -33,6 +33,7 @@ mod crossfield;
 mod entry;
 #[cfg(feature = "ide")]
 pub(crate) use builders::compile_builder;
+pub use entry::hide_places;
 mod error_names;
 mod exceptions;
 mod exposure;
@@ -2436,7 +2437,7 @@ fn compile_with_root(
         own.push(modules[deferred.module].is_local());
         cx.program.bodies.push(deferred.body);
     }
-    Ok(Compiled {
+    let compiled = Compiled {
         entry: cx.entry,
         program: cx.program,
         notes: cx.notes,
@@ -2450,7 +2451,8 @@ fn compile_with_root(
                 .filter(|t| !t.is_null())
                 .collect::<Vec<_>>()
         ),
-    })
+    };
+    Ok(compiled.traced(&modules[0].path))
 }
 struct Compiler<'a, 'b> {
     #[cfg(feature = "lsp")]
@@ -2670,7 +2672,7 @@ impl Compiler<'_, '_> {
     fn patch(&mut self, i: usize) {
         let dest = self.body.ops.len();
         match &mut self.body.ops[i] {
-            Op::Guard(d)
+            Op::Guard(d, _)
             | Op::Jump(d)
             | Op::BranchFalse(d)
             | Op::KeepTrue(d)

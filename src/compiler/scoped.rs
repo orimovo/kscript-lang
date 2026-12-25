@@ -1462,7 +1462,7 @@ impl Compiler<'_, '_> {
             .cx
             .resolve(c.owner, &self.cx.functions[s.hit - 1].1.params[1].ty);
         let first = self.live;
-        let guard = s.fail.map(|_| self.emit(Op::Guard(0)));
+        let guard = s.fail.map(|_| self.emit(Op::Guard(0, false)));
         let open = s.text.is_some();
         let hook = if let Some(target) = reference {
             self.handler_reference(c, target, &value, s)?
@@ -2106,7 +2106,7 @@ impl Compiler<'_, '_> {
             two: self.layout(vec![0, 1]),
             hit: self.fixed_hook(c, "handle", 2)?,
         };
-        let guard = fail.map(|_| self.emit(Op::Guard(0)));
+        let guard = fail.map(|_| self.emit(Op::Guard(0, false)));
         self.decision(c, check, site, first)?;
         if let (Some(guard), Some(fail)) = (guard, fail) {
             self.emit(Op::Unguard);

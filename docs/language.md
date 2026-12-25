@@ -1356,7 +1356,14 @@ The output is `1`. The function-level handler returns its value.
 
 ### Fatal failures
 
-Only three failures are catchable: a `throw` of text or of a value with text `type` and `message`, `KS_TYPE` from a method call such as `"x"->toInt()`, and a value checked in front of a `catch`: [a typed binding or a record for a model library](#catchable-typed-boundary). The last two are caught as type `Type`. Every other runtime diagnostic is fatal. No `catch` or `finally` runs, and the program stops with that code. For example `echo (1 / 0) catch => 5` fails with `KS_DIV_ZERO`. The [language tests](../tests/language.rs) check that this list covers every code the VM and host services return.
+| Failure | Which `catch` takes it |
+| --- | --- |
+| A `throw` of text, or of a value with text `type` and `message` | Any |
+| `KS_TYPE` from a method call such as `"x"->toInt()`, and a value checked in front of a `catch`: [a typed binding or a record for a model library](#catchable-typed-boundary) | Any, as `Type` |
+| [A file that is missing, taken or refused, and a program that ran too long](errors.md#catch-what-goes-wrong-outside): `KS_FILE_MISSING`, `KS_EXISTS`, `KS_NOT_EMPTY`, `KS_IO`, `KS_PROCESS_TIMEOUT` | Any, as `FileNotFound`, `FileExists`, `IO` or `Timeout` |
+| [A mistake in a value](errors.md#catch-a-mistake-in-a-value): `KS_INDEX`, `KS_KEY`, `KS_DIV_ZERO`, `KS_OVERFLOW`, and a field, method or operator on null | Only one that names `Index`, `Key`, `Math` or `Null` |
+
+Every other runtime diagnostic is fatal. No `catch` or `finally` runs, and the program stops with that code. When nothing takes one of the failures above, the program stops with the code in the table. For example `echo (1 / 0) catch => 5` fails with `KS_DIV_ZERO`, and `echo (1 / 0) catch Math => 5` prints 5. The [language tests](../tests/language.rs) check that this list covers every code the VM and host services return.
 
 | Area | Fatal codes |
 | --- | --- |
@@ -1365,11 +1372,9 @@ Only three failures are catchable: a `throw` of text or of a value with text `ty
 | Values | `KS_TYPE` outside a method call or a catchable typed boundary, `KS_MONEY`, `KS_MONEY_PRECISION`, `KS_CURRENCY`, `KS_DURATION`, `KS_DURATION_PRECISION`, `KS_HANDLE`, `KS_EMAIL`, `KS_UUID`, `KS_UUID_VERSION`, `KS_UUID_VARIANT`, `KS_IP`, `KS_IP_VERSION`, `KS_CIDR`, `KS_MAC`, `KS_PORT`, `KS_HEX`, `KS_SLUG`, `KS_SEMVER`, `KS_SEMVER_RANGE`, `KS_ENUM`, `KS_REFINEMENT`, `KS_HIDDEN`, `KS_PRIVATE` (a private field, catchable at a typed boundary) |
 | Failures | `KS_THROW` for an uncaught failure or a thrown value that is neither text nor has text `type` and `message`, `KS_ASSERT` |
 | Limits | `KS_VALUE_LIMIT`, `KS_RESOURCE_LIMIT`, `KS_MEMORY`, `KS_STEP_LIMIT`, `KS_TIMEOUT`, `KS_PROCESS_TIMEOUT`, `KS_CANCELLED` |
-| Host services | `KS_GRANT`, `KS_IO`, `KS_UTF8`, `KS_EXISTS`, `KS_FILE_MISSING`, `KS_EDIT`, `KS_NOT_EMPTY`, `KS_ASK`, `KS_STREAM`, `KS_SERVE`, `KS_SERVICE`, `KS_READ_ONLY`, `KS_CLEANUP`, `KS_COPY`, `KS_SOURCE`, `KS_DESTINATION` |
+| Host services | `KS_USAGE` for options that do not go together, `KS_GRANT`, `KS_IO`, `KS_UTF8`, `KS_EXISTS`, `KS_FILE_MISSING`, `KS_EDIT`, `KS_NOT_EMPTY`, `KS_ASK`, `KS_STREAM`, `KS_SERVE`, `KS_SERVICE`, `KS_READ_ONLY`, `KS_CLEANUP`, `KS_COPY`, `KS_SOURCE`, `KS_DESTINATION` |
 | Entry | `KS_EXIT` for an [exit code](#exit-code) that is not from 0 to 255 |
 | Internal | `KS_STACK`, `KS_INSTRUCTION`, and `KS_OUTPUT` or `KS_RETURN` from a tool handler |
-
-**Open question.** Should arithmetic and access faults such as `KS_DIV_ZERO`, `KS_OVERFLOW` and `KS_INDEX` become catchable types? Today a guard such as `if divisor == 0` or `list->first()` avoids them. Decide before relying on either behaviour.
 
 ### Catchable typed boundary
 

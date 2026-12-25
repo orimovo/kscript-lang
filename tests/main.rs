@@ -23,6 +23,7 @@ mod budgets;
 mod build_session;
 mod bytes;
 mod catalogue;
+mod caught_mistakes;
 mod choices;
 mod cli;
 mod clock_and_random;

@@ -4310,6 +4310,14 @@ impl<'a> Parser<'a> {
     }
     // The last arm of a `match`: `any =>`, or `_ =>` until libraries move.
     // `any` is a type name elsewhere and an ordinary word in a longer pattern.
+    /// `catch =>`, `catch Name =>`, `catch errors.Name | Other =>`.
+    fn recovers(&self) -> bool {
+        let mut at = 1;
+        while matches!(self.ahead(at + 1), "." | "|") {
+            at += 2;
+        }
+        self.ahead(1) == "=>" || self.ahead(at + 1) == "=>"
+    }
     fn catch_all(&self) -> bool {
         self.text() == "_" || self.text() == "any" && self.ahead(1) == "=>"
     }
@@ -4960,15 +4968,7 @@ impl<'a> Parser<'a> {
         loop {
             let op = self.text();
             let prec = match op {
-                "catch"
-                    if !self.clause
-                        && !self.peek().newline
-                        && (self.ahead(1) == "=>"
-                            || self.ahead(2) == "=>"
-                            || self.ahead(2) == "." && self.ahead(4) == "=>") =>
-                {
-                    0
-                }
+                "catch" if !self.clause && !self.peek().newline && self.recovers() => 0,
                 "?" => 1,
                 "??" => 2,
                 "or" | "||" => 3,
@@ -5024,10 +5024,17 @@ impl<'a> Parser<'a> {
                         None
                     } else {
                         let mut word = self.name()?;
-                        // `alias.Name` selects an error another module declared.
-                        if self.take(".") {
-                            word.push('.');
-                            word.push_str(&self.type_name()?);
+                        loop {
+                            // `alias.Name` selects an error another module declared.
+                            if self.take(".") {
+                                word.push('.');
+                                word.push_str(&self.type_name()?);
+                            }
+                            if !self.take("|") {
+                                break;
+                            }
+                            word.push('|');
+                            word.push_str(&self.name()?);
                         }
                         Some(word)
                     };

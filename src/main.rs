@@ -41,6 +41,7 @@ mod embedded;
 mod entropy;
 #[cfg(feature = "host")]
 mod entry;
+mod faults;
 #[cfg(feature = "host")]
 mod files;
 #[cfg(all(feature = "testing", feature = "host"))]
@@ -493,6 +494,7 @@ fn command(
                 strings,
                 slots,
                 rules,
+                places,
                 ahead,
                 ..
             } = &compiled.program;
@@ -510,6 +512,7 @@ fn command(
                         bodies: bodies.clone(),
                         slots: slots.clone(),
                         rules: rules.clone(),
+                        places: places.clone(),
                         strings: literals.iter().map(|s| (*s).into()).collect(),
                         ahead: ahead.clone(),
                         vetted: Default::default(),
@@ -1052,6 +1055,14 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
     if let [action, file, options @ ..] = args.as_slice()
         && action == "build"
     {
+        let mut options = options.to_vec();
+        options.retain(|flag| {
+            let hide = flag == "--no-places";
+            if hide {
+                compiler::hide_places();
+            }
+            !hide
+        });
         let locked = options.last().is_some_and(|s| s == "--locked");
         let (flags, musl) = build_target(&options[..options.len() - usize::from(locked)]);
         // Only the final executable of a one-shot native build.
@@ -1381,7 +1392,8 @@ fn script_words(mut args: Vec<String>) -> std::result::Result<Vec<String>, words
         args[usize::from(run)..=at].rotate_right(1);
     }
     let rest = args.split_off(usize::from(run) + usize::from(file));
-    let (options, words) = words::split(rest)?;
+    let (mut options, words) = words::split(rest)?;
+    words::stack_trace(&mut options);
     if !file && !words.is_empty() {
         return Err(words::Problem {
             reason: "file",

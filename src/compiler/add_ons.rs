@@ -1040,7 +1040,7 @@ impl Compiler<'_, '_> {
             // Hold it to the declared result again. One that fails is a miss.
             let kept = self.slot()?;
             self.emit(Op::Store(kept));
-            let guard = self.emit(Op::Guard(0));
+            let guard = self.emit(Op::Guard(0, false));
             self.emit(Op::Load(kept));
             // A list of a declared type is checked through a rule of its own.
             let checked = match item_rule(&found) {
@@ -1125,7 +1125,7 @@ impl Compiler<'_, '_> {
         let failure = self.slot()?;
         let loops = self.loops.len();
         let outer = self.next.as_mut().and_then(|n| n.cleanup.replace(loops));
-        let guard = self.emit(Op::Guard(0));
+        let guard = self.emit(Op::Guard(0, false));
         self.block(body)?;
         self.emit(Op::Unguard);
         let done = self.emit(Op::Jump(0));

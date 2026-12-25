@@ -83,6 +83,14 @@ impl Program {
     }
 }
 
+/// How a built program begins to say what the VM said as `error`.
+#[allow(dead_code)]
+pub fn stood(error: &Value) -> String {
+    let file = error["file"].as_str().unwrap().rsplit(['/', '\\']).next();
+    let (code, at) = (error["code"].as_str().unwrap(), &error["span"]);
+    format!("{code} {}:{}:{}", file.unwrap(), at["line"], at["column"])
+}
+
 /// `check` reports `code` at the last `offending` text of `source`.
 pub fn rejects(source: &str, code: &str, offending: &str) {
     let program = Program::new(source);

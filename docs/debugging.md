@@ -66,6 +66,23 @@ The launch configuration it generates is this.
 
 A launch never grants file or network access. A stop offers up to 128 variables per page.
 
+## Where a program stopped
+
+A program names the line and every call that led to it, also after `kscript build`:
+
+```text
+KS_INDEX prices.kscript:2:12  Index out of range
+  in price, called at prices.kscript:6:12
+  in total, called at main.kscript:3:6
+```
+
+| Want | Use |
+| --- | --- |
+| More than the nearest 16 calls at a terminal | `--stack-trace`, for `kscript run` and for the built program |
+| A built program without names of files and functions | `kscript build main.kscript --out app --no-places` |
+
+A file is named from the folder of the main file, never with the path on the machine that built it. A visitor of a website sees none of this.
+
 ## Narrow a problem down
 
 - Write a failing [test](testing.md) so the fault stays reproducible.

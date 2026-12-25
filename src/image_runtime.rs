@@ -27,6 +27,7 @@ mod domain;
 mod email;
 #[cfg(feature = "host")]
 mod entropy;
+mod faults;
 #[cfg(feature = "host")]
 mod files;
 mod form;
@@ -171,6 +172,7 @@ impl Input {
                     .filter(|terms| image_codec::checks(base, bodies.len(), terms))?,
             })
         })?;
+        let places = self.text()?;
         // A mapping flag needs a string base and normalised rule values.
         let mapped = rules.iter().all(|r: &Rule| {
             r.fold == 0 && r.pattern.is_none()
@@ -181,6 +183,7 @@ impl Input {
             strings,
             slots,
             rules,
+            places: places.into(),
             #[cfg(feature = "host")]
             ahead: Default::default(),
             vetted: Default::default(),
@@ -195,7 +198,7 @@ pub fn start(bytes: &'static [u8]) {
     let program = lent(bytes);
     let options = words::begin::<{ words::ANYTHING }>(&program.rules);
     #[cfg(not(feature = "host"))]
-    launch(&options, &program.rules, || {
+    launch(&options, &program.places, || {
         memory::arguments(&options).map_err(|code| fault(code.into(), 0))?;
         program.run()
     });
@@ -205,7 +208,7 @@ pub fn start(bytes: &'static [u8]) {
             eprintln!("{code}");
             std::process::exit(3);
         }
-        launch(&options, &program.rules, || {
+        launch(&options, &program.places, || {
             system::run(
                 || program.run(),
                 || {
@@ -274,7 +277,7 @@ pub fn print_scalars(bytes: &'static [u8]) {
     use values::{Text, Val};
     let mut input = Input(bytes);
     let options = words::begin::<{ words::NOTHING }>(&[]);
-    launch(&options, &[], || {
+    launch(&options, "", || {
         let mut output = runtime::Output::new();
         let mut i = 0;
         while !input.0.is_empty() {
@@ -295,7 +298,7 @@ pub fn print_scalars(bytes: &'static [u8]) {
     })
 }
 
-fn launch(options: &[String], rules: &[Rule], run: impl FnOnce() -> Result<String, vm::Fault>) {
+fn launch(options: &[String], table: &str, run: impl FnOnce() -> Result<String, vm::Fault>) {
     runtime::printing(runtime::Printing::Live);
     // Match standalone.in, including collection telemetry on failed runs.
     let result = if options.first().is_some_and(|flag| flag == "--gc-stats") {
@@ -316,10 +319,7 @@ fn launch(options: &[String], rules: &[Rule], run: impl FnOnce() -> Result<Strin
         Err(e) => {
             let mut places = vec![(e.body, e.pc)];
             places.extend(e.callers.iter().rev());
-            let text = match &e.message {
-                Some(message) => words::uncaught(rules, message, &places, &e.problems),
-                None => words::stopped(&e.code, places[0], &e.problems),
-            };
+            let text = words::stopped(&e.code, e.message.as_deref(), &places, table, &e.problems);
             eprintln!("{text}");
             3
         }

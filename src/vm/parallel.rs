@@ -266,6 +266,7 @@ pub(crate) fn join(
     }
     let strings: Vec<&str> = program.strings.iter().map(|s| &**s).collect();
     let (bodies, slots, rules) = (&program.bodies, &program.slots, &program.rules);
+    let places = &program.places;
     #[cfg(feature = "host")]
     let deadline = crate::system::deadline();
     let next = AtomicUsize::new(0);
@@ -281,6 +282,7 @@ pub(crate) fn join(
             bodies: bodies.clone(),
             slots: slots.clone(),
             rules: rules.clone(),
+            places: places.clone(),
             strings: strings.iter().map(|s| (*s).into()).collect(),
             #[cfg(feature = "host")]
             ahead: Default::default(),

@@ -25,6 +25,8 @@ struct State {
     // multiple of the interval, or past it.
     next_check: usize,
     location: (usize, usize),
+    // The last instruction that had a null operand.
+    null: (usize, usize),
     // Calls end here. The rest is for the function that is called last.
     floor: usize,
 }
@@ -37,7 +39,7 @@ impl State {
             methods: runtime::MethodScope::default(),
             thrown: None,
             rules: RULES.get_or_init(rules), locals, stack: Vec::with_capacity(32),
-            output: runtime::Output::held(), depth: 0, remaining: step_budget(), next_check: State::next_check(step_budget()), location: (0, 0),
+            output: runtime::Output::held(), depth: 0, remaining: step_budget(), next_check: State::next_check(step_budget()), location: (0, 0), null: (usize::MAX, 0),
             floor: runtime::stack().saturating_sub(memory::stack())
         }
     }
@@ -58,6 +60,21 @@ impl State {
 
     fn top(&self) -> Result<&Val, String> {
         self.stack.last().ok_or_else(|| "KS_STACK".into())
+    }
+
+    fn holds_null(&self, below: usize) -> bool {
+        let at = self.stack.len().checked_sub(below + 1);
+        at.is_some_and(|at| matches!(self.stack[at], Val::Null))
+    }
+
+    fn null(&mut self, null: bool) {
+        self.null = if null { self.location } else { (usize::MAX, 0) };
+    }
+
+    // The failure `code` as a value, when its name can be caught.
+    fn mistake(&mut self, code: &str) -> Option<Val> {
+        let (_, places) = runtime::uncaught("", Some(self.location));
+        faults::caught(code, self.null == self.location, places, PLACES)
     }
 
     fn tick(&mut self, function: usize, offset: usize) -> Result<(), &'static str> {
@@ -117,9 +134,9 @@ impl State {
 }
 
 type Execution = Result<(), Stopped>;
-// The code, where the program stood, what an uncaught exception says, and what
-// a failure of a document found wrong.
-type Stopped = (String, (usize, usize), Option<(String, Vec<runtime::Place>)>, problems::Listed);
+// The code, what an uncaught exception says, where the program stood and each
+// caller, and what a failure of a document found wrong.
+type Stopped = (String, Option<String>, Vec<runtime::Place>, problems::Listed);
 
 fn execute(slots: usize) -> Execution {
     // Before the run begins: they stay when it ends.
@@ -138,10 +155,10 @@ fn execute(slots: usize) -> Execution {
     });
     // Also when it ends well: a caught exception does not outlive its run.
     let ended = result.as_ref().err().map_or("", String::as_str);
-    let thrown = if THROWS { runtime::uncaught(ended) } else { None };
+    let (message, places) = if THROWS { runtime::uncaught(ended, Some(at)) } else { (None, vec![at]) };
     let found = if LISTS { runtime::problems(ended) } else { Default::default() };
     let result = result.and_then(|()| check_run().map_err(String::from));
-    result.map_err(|code| (code, at, thrown, found))
+    result.map_err(|code| (code, message, places, found))
 }
 
 fn launch(slots: usize, options: &[String]) {
@@ -158,12 +175,8 @@ fn launch(slots: usize, options: &[String]) {
     };
     let code = match result {
         Ok(()) => runtime::exit_code().into(),
-        Err((code, at, thrown, found)) => {
-            let text = if THROWS && let Some((message, places)) = thrown {
-                words::uncaught(RULES.get_or_init(rules), &message, &places, &found)
-            } else {
-                words::stopped(&code, at, &found)
-            };
+        Err((code, message, places, found)) => {
+            let text = words::stopped(&code, message.as_deref(), &places, PLACES, &found);
             eprintln!("{text}");
             3
         }

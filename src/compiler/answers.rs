@@ -18,6 +18,13 @@ impl Context<'_> {
         for (owner, module) in modules.iter().enumerate().skip(first) {
             for (index, stmt) in module.stmts.iter().enumerate() {
                 let S::Type(decl) = &stmt.kind else { continue };
+                if decl.error && crate::faults::NAMES.contains(&decl.name.as_str()) {
+                    let text = "KScript gives this name to a mistake in a value";
+                    let from = module.source.get(stmt.start..).unwrap_or_default();
+                    let start = stmt.start + from.find(decl.name.as_str()).unwrap_or_default();
+                    let at = (start, start + decl.name.len());
+                    return Err(in_declaration(module, index, err("KS_NAME", at, text)));
+                }
                 let Some(status) = decl.choices.first().filter(|_| decl.error) else {
                     continue;
                 };

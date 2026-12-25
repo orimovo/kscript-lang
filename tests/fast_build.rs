@@ -85,7 +85,7 @@ impl Project {
             }
             Err(message) => {
                 assert_eq!(vm["code"], message.split_whitespace().next().unwrap());
-                assert_eq!(diagnostic, format!("{message}\n"));
+                assert!(diagnostic.starts_with(message), "{diagnostic}");
                 assert_eq!(run.stdout, printed.as_bytes());
             }
         }
@@ -221,7 +221,7 @@ echo cost.total(ship, row: {qty: qty, unit: "pc"})"#,
     project.verify_after(
         &fault,
         "partial\n",
-        Err("KS_REFINEMENT (function 0, instruction 7)"),
+        Err("KS_REFINEMENT main.test.kscript:4:"),
     );
 
     // Project files cannot substitute an archive for the built-in runtime.

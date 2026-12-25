@@ -140,13 +140,14 @@ Examples
         }
         "build" if cfg!(feature = "fast-build") => {
             r#"kscript build FILE (--out PATH | --session) [--fast | --native [--release]]
-              [--target x86_64-unknown-linux-musl] [--locked]
+              [--target x86_64-unknown-linux-musl] [--no-places] [--locked]
 
   --out PATH   Write a new executable without replacing an existing file
   --session    Read one JSON request per line, e.g. {"out":"demo"}
   --fast       Use the bundled runtime (default)
   --native     Compile generated Rust with an external compiler and linker
   --release    With --out and --native: a smaller executable, slower to build
+  --no-places  Leave out file and function names: a stop names numbers only
   --locked     Verify the dependency lock before each build
 
 Example

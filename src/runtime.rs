@@ -41,11 +41,12 @@ pub fn method(stack: &mut Vec<Val>, name: &str, count: usize) -> Result<Val, Str
 
 /// `xs = xs->push(x)` replaces the variable the receiver came from. Let that
 /// variable go first when it holds the same object, so the method can change
-/// the object in place. Only for a method `updates` names, whose failure ends
-/// the program before anything reads the variable.
-pub fn release(stack: &[Val], count: usize, local: &mut Val) {
-    let receiver = stack.len().checked_sub(count + 1).map(|at| &stack[at]);
-    if receiver.is_some_and(|value| value.same_object(local)) {
+/// the object in place. Only for a method whose failure no program can catch:
+/// a handler would find the variable empty.
+pub fn release(stack: &[Val], count: usize, name: &str, local: &mut Val) {
+    if crate::values::certain(stack, count, name)
+        && stack[stack.len() - count - 1].same_object(local)
+    {
         *local = Val::Null;
     }
 }
@@ -641,7 +642,7 @@ pub fn advance(locals: &mut [Val], counter: usize, bound: usize) -> Result<bool,
     Ok(true)
 }
 
-pub fn exception(value: Val) -> Result<Val, String> {
+fn exception(value: Val) -> Result<Val, &'static str> {
     // `throw "text"` is an exception of the plainest kind.
     if matches!(value, Val::Str(_)) {
         return Ok(Val::Map(Shared::new(ordered([
@@ -650,7 +651,7 @@ pub fn exception(value: Val) -> Result<Val, String> {
         ]))));
     }
     if text_of(&value, "type")?.is_none() || text_of(&value, "message")?.is_none() {
-        return Err("KS_THROW".into());
+        return Err("KS_THROW");
     }
     Ok(value)
 }
@@ -661,7 +662,7 @@ fn text_of<'a>(value: &'a Val, key: &str) -> Result<Option<&'a Text>, &'static s
     let Val::Map(fields) = value else {
         return Ok(None);
     };
-    match fields.get(key).ok_or("KS_KEY")? {
+    match fields.get(key).ok_or("KS_THROW")? {
         Val::Str(text) => Ok(Some(text)),
         _ => Ok(None),
     }
@@ -676,39 +677,81 @@ const MESSAGE: usize = 1000;
 /// How many callers an exception remembers, so deep recursion costs no more.
 const CALLERS: usize = 256;
 
+/// A failure on its way out.
+struct Thrown {
+    /// What a handler gets, unless nothing made it yet.
+    value: Option<Val>,
+    /// Where it happened, once it has a value, and each caller, the nearest
+    /// first.
+    places: Vec<Place>,
+    /// No handler has it.
+    live: bool,
+}
+
 thread_local! {
-    /// The exception on its way, where it was thrown, and each caller, the
-    /// nearest first.
-    static THROWN: RefCell<Option<(Val, Vec<Place>)>> = const { RefCell::new(None) };
+    static THROWN: RefCell<Option<Thrown>> = const { RefCell::new(None) };
     /// Whether `THROWN` was used. Asking this costs a run no allocation.
     static RAISED: Cell<bool> = const { Cell::new(false) };
     /// How deep the last caller was that generated Rust noted.
     static DEPTH: Cell<usize> = const { Cell::new(0) };
 }
 
-/// What `throw` raises. An exception that a handler passes on keeps its place.
-pub fn raise(value: Val, places: impl Iterator<Item = Place>) -> Result<Val, String> {
+fn begin(value: Option<Val>, places: impl Iterator<Item = Place>) {
     RAISED.set(true);
-    THROWN.with_borrow_mut(|thrown| {
-        let value = exception(value).inspect_err(|_| *thrown = None)?;
-        if !thrown
-            .as_ref()
-            .is_some_and(|(last, _)| last.same_object(&value))
-        {
-            *thrown = Some((value.clone(), places.take(CALLERS).collect()));
-            DEPTH.set(usize::MAX);
-        }
-        Ok(value)
-    })
+    DEPTH.set(usize::MAX);
+    THROWN.set(Some(Thrown {
+        value,
+        places: places.take(CALLERS).collect(),
+        live: true,
+    }));
 }
 
-/// Notes a caller that an exception leaves. The VM knows them all at once.
+/// Remembers where a failure happened that the runtime made a value of.
+pub fn first(value: &Val, places: impl Iterator<Item = Place>) {
+    begin(Some(value.clone()), places);
+}
+
+/// What `throw` raises, and the code that ends the run if nothing catches it.
+/// An exception that a handler passes on keeps its place.
+pub fn raise(
+    value: Val,
+    places: impl Iterator<Item = Place>,
+) -> Result<(Val, String), &'static str> {
+    let value = exception(value)?;
+    let again = THROWN.with_borrow_mut(|thrown| match thrown {
+        Some(thrown) if thrown.value.as_ref().is_some_and(|v| v.same_object(&value)) => {
+            thrown.live = true;
+            true
+        }
+        _ => false,
+    });
+    if !again {
+        first(&value, places);
+    }
+    let code = crate::faults::code_of(&value);
+    Ok((value, code.unwrap_or_else(|| "KS_THROW".into())))
+}
+
+/// A handler has the failure now. What fails next is another one.
+pub fn handled() {
+    THROWN.with_borrow_mut(|thrown| {
+        if let Some(thrown) = thrown {
+            thrown.live = false;
+        }
+    });
+}
+
+/// Notes a caller that a failure leaves. The VM knows them all at once.
 /// One that a handler passes on from another function has left some already.
 #[allow(dead_code)]
 #[cold]
 pub fn called(code: String, place: Place, depth: usize) -> String {
+    let new = THROWN.with_borrow(|thrown| !thrown.as_ref().is_some_and(|t| t.live));
+    if new {
+        begin(None, std::iter::empty());
+    }
     THROWN.with_borrow_mut(|thrown| {
-        if let Some((_, places)) = thrown
+        if let Some(Thrown { places, .. }) = thrown
             && depth < DEPTH.get()
             && places.len() < CALLERS
         {
@@ -719,19 +762,26 @@ pub fn called(code: String, place: Place, depth: usize) -> String {
     code
 }
 
-/// The message and places of the exception that ended a run. Nobody is told
-/// what a service threw: its visitors must not see it.
-pub fn uncaught(code: &str) -> Option<(String, Vec<Place>)> {
-    if !RAISED.replace(false) {
-        return None;
-    }
-    let (value, places) = THROWN.take()?;
-    match text_of(&value, "message") {
-        Ok(Some(text)) if code == "KS_THROW" && !LOG.lock().on => {
-            Some((shown(text, MESSAGE), places))
-        }
+/// What the failure that ended a run with `code` says, and where it happened
+/// and each caller. Without a value the VM alone knows this, and generated Rust
+/// noted the callers of `at`. Nobody is told what a service threw: its visitors
+/// must not see it.
+pub fn uncaught(code: &str, at: Option<Place>) -> (Option<String>, Vec<Place>) {
+    let thrown = match RAISED.replace(false) {
+        true => THROWN.take().filter(|thrown| thrown.live),
+        false => None,
+    };
+    let Some(Thrown { value, places, .. }) = thrown else {
+        return (None, at.into_iter().collect());
+    };
+    let Some(value) = value else {
+        return (None, at.into_iter().chain(places).collect());
+    };
+    let message = match text_of(&value, "message") {
+        Ok(Some(text)) if code == "KS_THROW" && !LOG.lock().on => Some(shown(text, MESSAGE)),
         _ => None,
-    }
+    };
+    (message, places)
 }
 
 /// What the failure that ended a run found wrong, unless a service ran it.

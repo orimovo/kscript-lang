@@ -82,5 +82,6 @@ pub fn call(id: usize, value: Val) -> Result<Val, String> {
         )
     });
     RUNNING.set(depth);
-    result
+    // What fails next is another failure.
+    result.inspect_err(|_| crate::runtime::handled())
 }

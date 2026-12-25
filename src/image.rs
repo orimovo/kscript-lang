@@ -144,6 +144,7 @@ impl Encoder {
                 self.text(term)?;
             }
         }
+        self.text(&program.places)?;
         (self.0.len() <= LIMIT).then_some(self.0)
     }
 }

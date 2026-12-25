@@ -291,7 +291,8 @@ impl Compiler<'_, '_> {
                 self.literal(fallback, expected, false)?;
             }
         }
-        let guard = self.emit(Op::Guard(0));
+        let mistakes = names_mistake(kind);
+        let guard = self.emit(Op::Guard(0, mistakes));
         // A record the input gives a library is checked inside the guard.
         let outer = self.catching;
         self.catching |= kind.is_none_or(|kind| kind.split('|').any(|part| part == "Type"));
@@ -329,6 +330,7 @@ impl Compiler<'_, '_> {
             None => self.with_ids(input, expected.unwrap_or("any"))?,
         };
         self.catching = outer;
+        self.can_fail(guard, kind, (input.end, fallback.start));
         self.emit(Op::Unguard);
         let end = self.emit(Op::Jump(0));
         self.patch(guard);
@@ -342,7 +344,9 @@ impl Compiler<'_, '_> {
             .and_then(|k| {
                 let before = self.cx.modules[self.module].source.get(..fallback.start)?;
                 let end = before[..before.rfind("=>")?].trim_end().len();
-                Some((end.checked_sub(k.len())?, end))
+                let first = k.split('|').next().unwrap_or(k);
+                let start = before[..end].rfind("catch")?;
+                Some((start + before[start + 5..end].find(first)? + 5, end))
             })
             .unwrap_or_else(|| span(fallback));
         self.refusal_filter(kind, at)?;
@@ -397,10 +401,18 @@ impl Compiler<'_, '_> {
             mode,
             pending: vec![],
         });
-        let guard = self.emit(Op::Guard(0));
+        // A `finally` runs for every failure, and a mistake then goes on.
+        let mistakes = !cleanup.is_empty()
+            || catches
+                .iter()
+                .any(|catch| names_mistake(catch.kind.as_deref()));
+        let guard = self.emit(Op::Guard(0, mistakes));
         let entry = self.facts.clone();
         let mut after = None;
         self.block(body)?;
+        for catch in catches {
+            self.can_fail(guard, catch.kind.as_deref(), catch.kind_at);
+        }
         if !exits(body) {
             merge(&mut after, &self.facts);
         }
@@ -414,7 +426,7 @@ impl Compiler<'_, '_> {
         // the handler's local binding for a bare rethrow.
         self.emit(Op::Store(payload));
         // Establish the handler with a clean operand stack.
-        let second = self.emit(Op::Guard(0));
+        let second = self.emit(Op::Guard(0, mistakes));
         // Raised under the second guard, so the cleanup still runs.
         if !catches.is_empty() {
             self.pass_refusal(payload);
@@ -429,7 +441,17 @@ impl Compiler<'_, '_> {
             let slot = self.declare(&catch.name, "map".into(), false)?;
             self.emit(Op::Load(payload));
             self.emit(Op::Store(slot));
-            let skip = catch.kind.as_ref().map(|k| self.filter_error(slot, k));
+            let skip = match &catch.kind {
+                Some(kind) => Some(self.filter_error(slot, kind)),
+                // Without a name it does not take a mistake.
+                None if mistakes => {
+                    self.emit(Op::Load(slot));
+                    let ordinary = self.key("#ordinary");
+                    self.emit(Op::Method(ordinary, 0));
+                    Some(self.emit(Op::BranchFalse(0)))
+                }
+                None => None,
+            };
             let typed =
                 self.typed_failure(slot, &catch.name, catch.kind.as_deref(), catch.kind_at)?;
             // A bare `throw` in a typed handler rethrows the checked copy, so
@@ -505,5 +527,52 @@ impl Compiler<'_, '_> {
         self.clear_from(mode);
         self.live = mode;
         Ok(())
+    }
+
+    /// Notes a name of `kind` that nothing between `guard` and here fails with.
+    fn can_fail(&mut self, guard: usize, kind: Option<&str>, within: Span) {
+        let module = &self.cx.modules[self.module];
+        if self.module != 0 && !module.is_local() {
+            return;
+        }
+        for part in kind.unwrap_or_default().split('|') {
+            let ops = &self.body.ops[guard + 1..];
+            if !crate::faults::NAMES.contains(&part) || ops.iter().any(|op| may(op, part)) {
+                continue;
+            }
+            let text = module.source.get(within.0..within.1).unwrap_or_default();
+            let start = within.0 + text.find(part).unwrap_or_default();
+            let message = format!("Nothing here can fail with {part}, so this catch never runs");
+            let mut note = err("KS_CATCH_UNUSED", (start, start + part.len()), &message);
+            note["severity"] = "warning".into();
+            note["file"] = json!(module.path.to_string_lossy());
+            if !self.cx.notes.contains(&note) {
+                self.cx.notes.push(note);
+            }
+        }
+    }
+}
+
+/// Whether a `catch` with this type names a mistake in a value.
+fn names_mistake(kind: Option<&str>) -> bool {
+    kind.is_some_and(|kind| {
+        kind.split('|')
+            .any(|part| crate::faults::NAMES.contains(&part))
+    })
+}
+
+/// Whether an instruction can fail with the mistake `name`. A call can hold
+/// any other instruction.
+fn may(op: &Op, name: &str) -> bool {
+    match op {
+        Op::Call(..) | Op::Apply(_) | Op::Invoke(..) | Op::Method(..) => true,
+        #[cfg(feature = "host")]
+        Op::Host(_) => true,
+        Op::Index | Op::SetPath(..) => name != "Math",
+        Op::Field(..) | Op::LocalField(..) => matches!(name, "Key" | "Null"),
+        Op::Map(_) => name == "Key",
+        Op::AddInt | Op::SubInt | Op::MulInt => name == "Math",
+        Op::Binary(_) | Op::Compare(_) | Op::Unary(_) => matches!(name, "Math" | "Null"),
+        _ => false,
     }
 }
