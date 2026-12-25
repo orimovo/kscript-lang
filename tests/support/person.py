@@ -56,6 +56,10 @@ try:
         visible.append(echo())
         os.write(main, typed.encode())
     if "signal" in plan:
+        # The system hands typing to the terminal a moment later. A command that
+        # has ended by then no longer hides it, and nothing here can see an
+        # unfinished line arrive.
+        time.sleep(0.2)
         child.send_signal(getattr(signal, plan["signal"]))
     while child.poll() is None:
         take(0.05)
