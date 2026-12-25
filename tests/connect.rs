@@ -26,6 +26,13 @@ impl Project {
         project
     }
 
+    /// Until 0.2.0 `kscript/redis` speaks to the server itself. Later ones ask
+    /// `kscript-services`, and kscript-libraries tests them there.
+    fn redis_connects(&self) -> bool {
+        let source = fs::read_to_string(self.0.join("redis/src/index.kscript")).unwrap();
+        !source.contains("import \"kscript/service\"")
+    }
+
     fn write(&self, file: &str, source: &str) {
         fs::write(self.0.join(file), source).unwrap();
     }
@@ -66,6 +73,9 @@ fn only_the_entry_can_use_exact_adapters_with_host_support() {
     let project = Project::new();
     project.rejected(r#"echo hostExchange("data", "")"#, "KS_CALL");
     for (name, call) in [("net", r#"line("hi")"#), ("redis", "ping()")] {
+        if name == "redis" && !project.redis_connects() {
+            continue;
+        }
         let import = format!(r#"import "kscript/{name}" as api"#);
         let source = format!("{import}\necho api.{call}");
         if cfg!(feature = "host") {
@@ -98,14 +108,15 @@ fn locked_vm_and_native_enforce_framing_limits_and_grants() {
     };
 
     let project = Project::new();
-    project.rejected(
-        r#"import "kscript/redis" as redis
+    let redis = project.redis_connects();
+    if redis {
+        project.rejected(
+            r#"import "kscript/redis" as redis
 echo redis.set("x", "v", ttlSeconds: -1)"#,
-        "KS_REFINEMENT",
-    );
-    project.write(
-        "main.test.kscript",
-        r#"import "kscript/net" as net
+            "KS_REFINEMENT",
+        );
+    }
+    let program = r#"import "kscript/net" as net
 import "kscript/redis" as redis
 import "kscript/io" as io
 
@@ -136,8 +147,12 @@ else if mode == "frame" { echo net.exchange("x", "\r\n") }
 else if mode == "raw" { echo net.exchange("x") }
 else if mode == "incr" { echo redis.increment("n") }
 else { echo redis.get("x") }
-"#,
-    );
+"#;
+    let program: Vec<_> = program
+        .lines()
+        .filter(|line| redis || !line.contains("redis"))
+        .collect();
+    project.write("main.test.kscript", &program.join("\n"));
     let app = project
         .0
         .join(format!("app{}", std::env::consts::EXE_SUFFIX));
@@ -236,7 +251,7 @@ else { echo redis.get("x") }
 
     run("raw", &[], Some("KS_GRANT"), &|| {});
     run(
-        "get",
+        "raw",
         &["--listen", "127.0.0.1:0"],
         Some("KS_GRANT"),
         &|| {},
@@ -249,7 +264,9 @@ else { echo redis.get("x") }
     );
     run("raw", &[grant, grant].concat(), Some("KS_GRANT"), &|| {});
     run("line", &grant, Some("KS_THROW"), &|| {});
-    run("ttl", &grant, Some("KS_REFINEMENT"), &|| {});
+    if redis {
+        run("ttl", &grant, Some("KS_REFINEMENT"), &|| {});
+    }
     run("delimiter", &grant, Some("KS_VALUE_LIMIT"), &|| {});
 
     let get = "*2\r\n$3\r\nGET\r\n$1\r\nx\r\n";
@@ -261,6 +278,9 @@ else { echo redis.get("x") }
         split.write_all(b"NDignored").unwrap();
         // The client must return at the delimiter even while the socket is open.
         accept("all", &vec![b'x'; 1 << 20]);
+        if !redis {
+            return;
+        }
         resp("*1\r\n$4\r\nPING\r\n", "+PONG");
         resp(
             "*5\r\n$3\r\nSET\r\n$3\r\nhé\r\n$8\r\na\r\n+OK\r\n\r\n$2\r\nEX\r\n$2\r\n60\r\n",
@@ -288,6 +308,9 @@ else { echo redis.get("x") }
     run("raw", &grant, Some("KS_VALUE_LIMIT"), &|| {
         accept("x", &vec![b'x'; (1 << 20) + 1]);
     });
+    if !redis {
+        return;
+    }
     run("get", &grant, Some("KS_THROW"), &|| {
         resp(get, "$1\r\né");
     });
