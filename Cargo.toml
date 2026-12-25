@@ -77,7 +77,7 @@ stats_alloc = ["dep:stats_alloc"]
 lsp = ["dep:ed25519-dalek"]
 host = ["dep:socket2", "dep:ed25519-dalek"]
 debug = ["lsp"]
-# A page of a library for tests only needs the calls that only a test may make.
+# Describes every library, also the one that only tests may use.
 docs = ["lsp", "host", "testing"]
 testing = []
 ide = ["lsp", "docs", "fmt", "css", "testing", "dep:ctrlc", "dep:rawzip"]
