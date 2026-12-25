@@ -169,7 +169,12 @@ fn text_over_a_line(source: &str) -> Option<usize> {
             let mut chars = found.char_indices().skip(1);
             while let Some((_, c)) = chars.next() {
                 match c {
-                    '\\' => drop(chars.next()),
+                    // Windows has two characters at the end of a line.
+                    '\\' => {
+                        if let Some((_, '\r')) = chars.next() {
+                            chars.next();
+                        }
+                    }
                     '"' => break,
                     '\n' => return Some(source[..start].lines().count()),
                     _ => {}
@@ -257,6 +262,7 @@ fn a_text_over_a_line_is_found() {
     let fine =
         "// don't \"\nlet c = ('\"', '\\'', 'a', b\"\\\"\", \"a\\\n  b\", r\"/\");\nfn f<'a>() {}";
     assert_eq!(text_over_a_line(fine), None);
+    assert_eq!(text_over_a_line(&fine.replace('\n', "\r\n")), None);
 }
 
 /// The operations of service.rs.

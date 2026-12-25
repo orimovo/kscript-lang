@@ -1359,3 +1359,44 @@ fn a_connection_that_waits_for_its_address_is_let_in_when_the_host_sleeps() {
     host.pass(Duration::from_millis(60));
     host.until(|table| table.parked.is_empty());
 }
+
+/// A request that comes in pieces is read soon, although each worker finds
+/// another one to run whenever it looks.
+#[test]
+fn a_busy_worker_wakes_the_host_for_a_request_in_pieces() {
+    let sockets = Sockets::default();
+    let (mut client, stream) = by_hand(&sockets);
+    client.write_all(b"GET /slow HTTP/1.1\r\n").unwrap();
+    arrived(&stream);
+    sockets.lock().admit(stream, HERE);
+    let busy = || sockets.lock().ready.push_back(waits("GET /"));
+    // This one stands in for the host. It looks when somebody wakes it.
+    let sleep = || {
+        let inner = Arc::clone(&sockets.0);
+        let host = std::thread::spawn(move || {
+            let mut table = inner.lock();
+            table.tick(true);
+            table.dozes = Some(table.now);
+            let wait = inner.wake.wait_timeout(table, Duration::from_secs(10));
+            let (mut table, late) = wait.unwrap();
+            table.dozes = None;
+            !late.timed_out()
+        });
+        while sockets.lock().dozes.is_none() {
+            std::thread::yield_now();
+        }
+        host
+    };
+    let host = sleep();
+    sockets.lock().clock.advance(POLL_FRESH_FOR);
+    busy();
+    assert!(ready(&sockets, Duration::ZERO).is_some());
+    assert!(host.join().unwrap());
+    // It has just looked, so the next worker lets it rest.
+    let host = sleep();
+    assert!(!sockets.lock().overdue());
+    sockets.lock().clock.advance(POLL_MIN);
+    busy();
+    assert!(ready(&sockets, Duration::ZERO).is_some());
+    assert!(host.join().unwrap());
+}

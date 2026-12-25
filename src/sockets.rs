@@ -1327,6 +1327,14 @@ impl Table {
         heads.any(|head| unseen(head) && (!body || head.head.is_some()))
     }
 
+    /// Whether a request takes longer to come, and the reactor sleeps since a
+    /// while. A worker reads no such request, however much else it has to do.
+    fn overdue(&self) -> bool {
+        let gone = |since: Time| self.now.saturating_sub(since);
+        let slow = |head: &Head| gone(head.since) >= POLL_FRESH_FOR;
+        self.dozes.is_some() && gone(self.passed) >= POLL_MIN && self.heads.iter().any(slow)
+    }
+
     /// Whether anything came, and the request if it is not all here yet.
     fn read_head(&mut self, mut head: Head) -> (bool, Option<Head>) {
         let mut active = false;
@@ -2290,10 +2298,12 @@ impl Sockets {
         }
         loop {
             table.turn = !table.turn;
-            if table.ready.is_empty() && !table.heads.is_empty() {
+            if !table.heads.is_empty() {
                 table.refresh();
-                table.read_heads(true);
-                if table.unseen(true) {
+                if table.ready.is_empty() {
+                    table.read_heads(true);
+                }
+                if table.unseen(true) || table.overdue() {
                     self.0.wake.notify_all();
                 }
             }
