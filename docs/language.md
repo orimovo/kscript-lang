@@ -2231,7 +2231,7 @@ orm Post(exposed) { id: int, title: string }
 
 fn post(): Post => {id: 1, title: "Hi"}          // returned
 fn user(): User => {id: 1, passwordHash: "x"}    // KS_EXPOSE
-fn rows(): list => User->rows(10)               // KS_EXPOSE: untyped
+fn rows(): list => User->rows(10)               // KS_EXPOSE, the list has no type
 ```
 
 | Handler result, in a program that holds an opted-in library | Outcome |
