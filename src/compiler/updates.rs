@@ -791,6 +791,18 @@ impl Compiler<'_, '_> {
         }
         Ok(())
     }
+
+    /// A last expression that leaves its value to be shown, unless it updates a
+    /// `var`. With `show` it is an expression alone, which drops nothing.
+    #[cfg(all(feature = "host", feature = "ide"))]
+    pub(super) fn shown_statement(&mut self, e: &Expr, show: bool) -> Result<Option<String>> {
+        let found = if show { Drops::new() } else { drops(e) };
+        let outer = std::mem::replace(&mut self.dropped, found);
+        let kind = self.expr(e);
+        let inner = std::mem::replace(&mut self.dropped, outer);
+        let stored = inner.get(&node(e)).is_some_and(|d| d.stored);
+        kind.map(|kind| (!stored).then_some(kind))
+    }
 }
 
 /// A key that costs nothing to compile again and changes nothing.

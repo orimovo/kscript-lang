@@ -90,6 +90,8 @@ mod schedule;
 #[cfg(feature = "host")]
 mod service;
 mod sha256;
+#[cfg(all(feature = "host", feature = "ide"))]
+mod shell;
 mod slots;
 #[cfg(feature = "host")]
 mod sockets;
@@ -157,6 +159,8 @@ const COMMANDS: &[&str] = &[
     "schedule",
     #[cfg(all(feature = "host", feature = "ide"))]
     "worker",
+    #[cfg(all(feature = "host", feature = "ide"))]
+    "shell",
     "emit-rust",
     "build",
     "bench",
@@ -1057,6 +1061,12 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         && name == "worker"
     {
         return worker::run(rest, json_mode, human);
+    }
+    #[cfg(all(feature = "host", feature = "ide"))]
+    if let [name, rest @ ..] = args.as_slice()
+        && name == "shell"
+    {
+        return shell::run(rest, human);
     }
     if let [name, rest @ ..] = args.as_slice()
         && name == "update"

@@ -150,6 +150,7 @@ pub(crate) const CHAPTERS: &[Chapter] = &[
         "docs/convert.md"
     ),
     chapter!("testing", "Test and debug", "Testing", "docs/testing.md"),
+    chapter!("shell", "Test and debug", "The shell", "docs/shell.md"),
     chapter!(
         "debugging",
         "Test and debug",

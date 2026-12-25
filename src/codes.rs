@@ -45,7 +45,20 @@ fn position(text: &str, at: usize) -> (usize, usize) {
     (line, column)
 }
 
+/// What was typed in the shell, and the name that a diagnostic gives it.
+#[cfg(all(feature = "host", feature = "ide"))]
+pub(crate) static TYPED: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+#[cfg(all(feature = "host", feature = "ide"))]
+pub(crate) const SHELL: &str = "shell";
+
 pub fn read(file: &str) -> Option<String> {
+    #[cfg(all(feature = "host", feature = "ide"))]
+    if file == SHELL
+        && let Ok(typed) = TYPED.lock()
+        && !typed.is_empty()
+    {
+        return Some(typed.clone());
+    }
     let meta = fs::symlink_metadata(file).ok()?;
     if !meta.is_file() || meta.len() > 4 * 1024 * 1024 {
         return None;

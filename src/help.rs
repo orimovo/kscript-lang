@@ -228,6 +228,25 @@ Example
   kscript schedule --service /srv/app/kscript-services"#
         }
         #[cfg(all(feature = "host", feature = "ide"))]
+        "shell" => {
+            r#"kscript shell [OPTIONS]
+
+Type a line and see its value. Later lines see the imports, functions, types
+and variables of earlier ones. A line that fails changes no variable.
+End with exit or Ctrl-D.
+
+It has no rights except those that you give here, and no line can add one:
+  --read DIR, --write DIR, --edit DIR, --read-env NAME, --connect IP:PORT,
+  --service FILE, --exec FILE. 'kscript help run' explains them.
+  --memory SIZE, --deadline SECONDS and --steps N set the limits.
+
+Lines can also come from a pipe. The exit code is then 1 if one failed.
+
+Examples
+  kscript shell --read .
+  echo '1 + 1' | kscript shell"#
+        }
+        #[cfg(all(feature = "host", feature = "ide"))]
         "worker" => {
             r#"kscript worker [WORDS] [OPTIONS]
   kscript build worker --out FILE [--locked]
@@ -475,7 +494,8 @@ fn print_help(name: Option<&str>, json_mode: bool) -> Result<bool> {
             let serve = "  serve       Serve an HTTP application on loopback by default\n";
             let schedule = "  schedule    Run the scheduled tasks of schedule.kscript\n";
             let worker = "  worker      Run the jobs of the project's queues\n";
-            text = text.replace(serve, &format!("{serve}{schedule}{worker}"));
+            let shell = "  shell       Type lines and see their values\n";
+            text = text.replace(serve, &format!("{serve}{schedule}{worker}{shell}"));
         }
         let commands = crate::modules::commands::discovery();
         // A library command owns its name, so the core line would list it twice.

@@ -998,6 +998,20 @@ A handler of a job is the application's code. It runs with the application's rig
 
 Tests: [worker.rs](../tests/worker.rs), [local_service.rs](../tests/local_service.rs) and, in kscript-libraries, `worker_command.py`.
 
+## Lines typed in the shell
+
+[`kscript shell`](shell.md) runs what somebody types, with the checks of a file.
+
+| About | Rule |
+| --- | --- |
+| Rights | Only the flags of the start. A line, an import or a pasted text cannot add one, and `terminal.ask` is no way to a right either |
+| Packages | The versions, digests and rights in `kscript.lock`. A package that asks for more than the lock says is refused, and the shell never writes the lock |
+| Hidden values | `<hidden>` at any depth, also as the value of a line. Reading one needs `->reveal()`, as in a file |
+| Private fields and sealed types | A line is a file of its own. It cannot read a `private` field of an imported type or make a sealed one |
+| A checked value | Keeps its proof for the lines after it, and loses it when its type is declared again. `any` data that only looks like a struct gets none |
+| What is kept | Variables in memory, inside `--memory`. Nothing is written to disk |
+| Production | Not in the production `kscript`. The developer command refuses with `KSCRIPT_ENV=prod` |
+
 ## Plain runs of a web entry
 
 `kscript FILE` opens the default loopback listener (127.0.0.1:8000, never public) only when the file is the manifest `main`, the graph calls `http.receive`, and the application manifest delegates `listen` to a package the entry imports directly. Delegations are read only from the application manifest, which the lock pins; editing it afterwards is `KS_LOCK_DRIFT`. Any other file runs as a plain script and `http.receive` is denied with `KS_GRANT`; use `kscript serve` or the manifest `main`. The program blocks in accept like `kscript serve`.

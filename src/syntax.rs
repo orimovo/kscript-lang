@@ -5599,6 +5599,56 @@ pub(crate) fn parse_source(source: &str, allow_assert: bool) -> Result<Vec<Stmt>
     parser.statements(true)
 }
 
+/// The statements from the byte `from` on, as if they stood after `earlier`.
+#[cfg(all(feature = "host", feature = "ide"))]
+pub(crate) fn typed(source: &str, from: usize, earlier: &[Stmt]) -> Result<Vec<Stmt>> {
+    let mut parser = Parser::new(source, from, 0)?;
+    parser.allow_assert = false;
+    let new = parser.statements(true)?;
+    let mut all = earlier.to_vec();
+    all.extend(new);
+    derive::finish(&mut all);
+    Ok(all.split_off(earlier.len()))
+}
+
+/// Whether what was typed goes on with the next line: a bracket, a text block
+/// or a comment is still open, or it ends with an operator.
+#[cfg(all(feature = "host", feature = "ide"))]
+pub(crate) fn goes_on(source: &str) -> bool {
+    const OPERATORS: [&str; 30] = [
+        "=", "+", "-", "*", "/", "%", "**", "==", "!=", "===", "!==", "<=", ">=", "&&", "||",
+        "and", "or", "??", "=>", "->", ",", ".", "+=", "-=", "*=", "/=", "%=", ":", "|", "?.",
+    ];
+    // These need what follows them, so no line can end with one.
+    const OPEN: [&str; 5] = [
+        "Missing */",
+        "Unterminated text block",
+        "Expected newline after opening fence",
+        "Expected } to close this view, or a { in it is still open",
+        "A tag is not closed",
+    ];
+    let mut lexer = Lexer::new(source, 0);
+    let (mut depth, mut last) = (0usize, "");
+    loop {
+        match lexer.next(0) {
+            Err(e) => return OPEN.iter().any(|message| e["message"] == *message),
+            Ok(token) if token.text.is_empty() => {
+                return depth > 0 || OPERATORS.contains(&last);
+            }
+            Ok(token) if token.comment() => {}
+            Ok(token) => {
+                match token.text {
+                    "(" | "[" | "{" => depth += 1,
+                    ")" | "]" | "}" if depth == 0 => return false,
+                    ")" | "]" | "}" => depth -= 1,
+                    _ => {}
+                }
+                last = token.text;
+            }
+        }
+    }
+}
+
 /// Every syntax mistake of a file that has one, in the order they were met.
 #[cold]
 pub(crate) fn mistakes(source: &str, allow_assert: bool, legacy: bool) -> Vec<Value> {

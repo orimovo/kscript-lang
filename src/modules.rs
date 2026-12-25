@@ -30,6 +30,8 @@ mod members;
 pub(crate) mod mistakes;
 mod named;
 #[cfg(all(feature = "host", feature = "ide"))]
+pub(crate) mod shell;
+#[cfg(all(feature = "host", feature = "ide"))]
 pub(crate) use at_once::{at_once, take_at_once};
 #[cfg(feature = "ide")]
 pub(crate) use blocks::load_call;
@@ -1950,6 +1952,9 @@ struct Graph<'a> {
     seen: BTreeMap<PathBuf, Option<usize>>,
     packages: BTreeMap<String, Rc<Package>>,
     budget: u64,
+    /// The files that a shell has read, and those that this line reads.
+    #[cfg(all(feature = "host", feature = "ide"))]
+    texts: Option<(shell::Texts, shell::Texts)>,
     /// The library whose command this program is.
     #[cfg(feature = "host")]
     command: Option<String>,
@@ -1986,6 +1991,8 @@ impl<'a> Graph<'a> {
             seen: BTreeMap::new(),
             packages,
             budget: MAX_BYTES,
+            #[cfg(all(feature = "host", feature = "ide"))]
+            texts: None,
             #[cfg(feature = "host")]
             command: None,
             #[cfg(feature = "host")]
@@ -2133,6 +2140,10 @@ impl<'a> Graph<'a> {
         #[cfg(feature = "lsp")]
         if let Some(reads) = &mut self.reads {
             return reads.read(path, &mut self.budget);
+        }
+        #[cfg(all(feature = "host", feature = "ide"))]
+        if let Some((known, new)) = &mut self.texts {
+            return shell::read(path, known, new, &mut self.budget);
         }
         read(path, &mut self.budget)
     }
