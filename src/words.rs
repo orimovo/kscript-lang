@@ -525,8 +525,10 @@ pub fn begin<const WANTS: u8>(rules: &[Rule]) -> Vec<String> {
         }
         Err(problem) => problem,
     };
-    eprintln!("KS_USAGE {problem}\n  = help: Add --help to see what this program takes");
-    std::process::exit(2)
+    crate::runtime::refuse(
+        2,
+        format_args!("KS_USAGE {problem}\n  = help: Add --help to see what this program takes"),
+    )
 }
 
 /// What a standalone program says when it stops.

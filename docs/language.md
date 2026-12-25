@@ -133,6 +133,37 @@ echo {up: fn(s) => s->upper()}.up("hi")
 
 A function that is not a value of one parameter reports `KS_ARGUMENT` as a callback. A library that calls a function value needs every host delegation that any function value in the program requires, as for block methods. The check does not follow which values reach the library, so a generic helper such as `apply(f)` fails to lock with `KS_GRANT` once the application creates any function value that uses a granted library.
 
+`terminal.askAs` of `kscript/terminal` is the one exception. It is reviewed and calls only the function you give it, so whoever calls `askAs` answers for that function: your application may use any library in it, another package only what it was given.
+
+### A result that its caller can catch
+
+A `fn` written with a result type checks that type. A caller can catch a result that breaks it, as the type `Type`, and try something else.
+
+```kscript
+type Age with [int] { min: 18 }
+
+fn first<T>(answers: list<string>, read: fn(string): T): T? {
+    for answer in answers {
+        try { return read(answer) } catch Type as wrong => echo "no: {answer}"
+    }
+    return null
+}
+echo first(["ten", "12", "21"], fn(answer: string): Age => answer->toInt())
+```
+
+This prints `no: ten`, `no: 12` and `21`.
+
+| Case | Result |
+| --- | --- |
+| Nobody catches it | The program stops with the same code and place as before, such as `KS_REFINEMENT` |
+| The function has a `try` of its own around the `return` | It does not catch its own result. The caller does |
+| A declared function that is passed on, such as `first(answers, readAge)` | Its result check stays fatal. Write `fn(answer: string): Age => readAge(answer)` and let `readAge` return the base type |
+| A `fn` without a written result type, a direct call of `let f = fn…`, a callback of a list method | Fatal, as before |
+| A record written in the `return` with a mistake that can be seen | An error while compiling |
+| A record written with a call, such as `Guest(name: answer)`, or one with a field that is private, hidden, a function or the bare word of an enum | Its fields are checked one by one, and a wrong one stays fatal |
+
+Tests: [typed_readers.rs](../tests/typed_readers.rs), on the VM and as a program.
+
 ### Typed function types
 
 `fn(T, U): R` is the type of a function with those parameters and that result. Write it wherever a type is written. Without `: R` the result is `any`. A real provider and a fake fill the same slot, and a mismatch is found before the program runs.
@@ -1154,6 +1185,37 @@ for i in 0..=6 by 3 { echo i }
 
 A range counts up. A reversed range such as `3..0` is empty, in a loop and as a list. Count down with an explicit step: `by -1` visits 3, 2 and 1. The step is a nonzero integer literal, and the sign chooses the direction.
 
+#### A loop over something that comes in parts
+
+⚠️ Needs a KScript newer than 0.16.0.
+
+A `struct` with a method `part()` gives its items some at a time, such as the lines of a long file or the pages of a list. The loop asks for the next part when it needs one and holds one part at a time.
+
+```kscript
+struct Page { items: list<string>, rest: Pages }
+struct Pages {
+    number: int = 1
+    fn part(): Page? {
+        if this.number > 2 => return null
+        return Page(items: ["{this.number}a", "{this.number}b"], rest: Pages(number: this.number + 1))
+    }
+}
+
+for row in Pages() { echo row }
+```
+
+This prints `1a`, `1b`, `2a` and `2b`.
+
+| Rule | Behaviour |
+| --- | --- |
+| Shape | `fn part(): Part?` without parameters. `Part` is a struct with `items: list<T>` and `rest` of the struct's own type. Another shape is `KS_TYPE` at the loop |
+| End | `part()` gives `null`. A part without items is no end |
+| `break`, `continue` | `break` leaves the whole loop, `continue` goes to the next item |
+| A second loop | Starts from the value you give it, so from the beginning again |
+| Value of type `any` | Loops over the names of the fields, as for every struct without `part()` |
+
+Tests: `tests/part_loops.rs`.
+
 ### Output
 
 `echo` prints one line. The text goes out while the program runs, so there is no limit on how much a program prints. [What that means for a service](security.md#memory-budget).
@@ -1337,7 +1399,7 @@ The output is `1`. The function-level handler returns its value.
 
 ### Fatal failures
 
-Only three failures are catchable: a `throw` of text or of a value with text `type` and `message`, `KS_TYPE` from a method call such as `"x"->toInt()`, and a value checked in front of a `catch`: [a typed binding or a record for a model library](#catchable-typed-boundary). The last two are caught as type `Type`. Every other runtime diagnostic is fatal. No `catch` or `finally` runs, and the program stops with that code. For example `echo (1 / 0) catch => 5` fails with `KS_DIV_ZERO`. The [language tests](../tests/language.rs) check that this list covers every code the VM and host services return.
+Only four failures are catchable: a `throw` of text or of a value with text `type` and `message`, `KS_TYPE` from a method call such as `"x"->toInt()`, a value checked in front of a `catch`: [a typed binding or a record for a model library](#catchable-typed-boundary), and [the result of a `fn` with a written result type](#a-result-that-its-caller-can-catch). All but the first are caught as type `Type`. Every other runtime diagnostic is fatal. No `catch` or `finally` runs, and the program stops with that code. For example `echo (1 / 0) catch => 5` fails with `KS_DIV_ZERO`. The [language tests](../tests/language.rs) check that this list covers every code the VM and host services return.
 
 | Area | Fatal codes |
 | --- | --- |
@@ -1346,7 +1408,7 @@ Only three failures are catchable: a `throw` of text or of a value with text `ty
 | Values | `KS_TYPE` outside a method call or a catchable typed boundary, `KS_MONEY`, `KS_MONEY_PRECISION`, `KS_CURRENCY`, `KS_DURATION`, `KS_DURATION_PRECISION`, `KS_HANDLE`, `KS_EMAIL`, `KS_UUID`, `KS_UUID_VERSION`, `KS_UUID_VARIANT`, `KS_IP`, `KS_IP_VERSION`, `KS_CIDR`, `KS_MAC`, `KS_PORT`, `KS_HEX`, `KS_SLUG`, `KS_SEMVER`, `KS_SEMVER_RANGE`, `KS_REGEX`, `KS_ENUM`, `KS_REFINEMENT`, `KS_HIDDEN`, `KS_PRIVATE` (a private field, catchable at a typed boundary) |
 | Failures | `KS_THROW` for an uncaught failure or a thrown value that is neither text nor has text `type` and `message`, `KS_ASSERT` |
 | Limits | `KS_VALUE_LIMIT`, `KS_RESOURCE_LIMIT`, `KS_MEMORY`, `KS_STEP_LIMIT`, `KS_TIMEOUT`, `KS_PROCESS_TIMEOUT`, `KS_CANCELLED` |
-| Host services | `KS_GRANT`, `KS_IO`, `KS_UTF8`, `KS_EXISTS`, `KS_FILE_MISSING`, `KS_EDIT`, `KS_NOT_EMPTY`, `KS_ASK`, `KS_STREAM`, `KS_SERVE`, `KS_SERVICE`, `KS_READ_ONLY`, `KS_CLEANUP`, `KS_COPY`, `KS_SOURCE`, `KS_DESTINATION` |
+| Host services | `KS_GRANT`, `KS_PROGRAM`, `KS_IO`, `KS_UTF8`, `KS_EXISTS`, `KS_FILE_MISSING`, `KS_FILE_CHANGED`, `KS_EDIT`, `KS_NOT_EMPTY`, `KS_ASK`, `KS_STREAM`, `KS_SERVE`, `KS_SERVICE`, `KS_READ_ONLY`, `KS_CLEANUP`, `KS_COPY`, `KS_SOURCE`, `KS_DESTINATION` |
 | Entry | `KS_EXIT` for an [exit code](#exit-code) that is not from 0 to 255 |
 | Internal | `KS_STACK`, `KS_INSTRUCTION`, and `KS_OUTPUT` or `KS_RETURN` from a tool handler |
 

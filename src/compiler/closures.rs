@@ -277,7 +277,10 @@ impl Compiler<'_, '_> {
                 f.result.as_deref().unwrap_or("any"),
                 self.at,
             )?;
-            child.handler_body(&f.body, result)?;
+            match lambda.typed {
+                true => child.raising_body(&f.body, result)?,
+                false => child.handler_body(&f.body, result)?,
+            }
         }
         child.emit(Op::Return);
         let used = child.read_slots();

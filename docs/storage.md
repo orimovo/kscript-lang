@@ -72,6 +72,7 @@ kscript tidy.kscript --read data --edit data
 | --- | --- |
 | `replaceText`, `appendText` | Replaces a file in one step, or adds to its end. Both create a missing file |
 | `readTextOrNull`, `exists`, `info` | For a file that may be missing. `info` has `folder`, `size` and `changed` |
+| `lines(name)` | The lines of a file that is longer than one text (1 MiB), for a `for` loop |
 | `list(folder, pattern, deep)` | Files and folders in order, with `*` and `?`. `more` is true when it holds only the first ones |
 | `createFolder`, `copy`, `move` | Never over something that is there |
 | `delete(name, all)` | A folder with something in it needs `all` |

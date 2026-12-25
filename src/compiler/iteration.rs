@@ -6,9 +6,97 @@ use closures::Callback;
 use scoped::Lambda;
 use std::rc::Rc;
 
+/// How a loop inside the loop over the parts of a struct was left by `break`,
+/// and how many slots it held.
+#[derive(Default)]
+struct Left {
+    breaks: Vec<usize>,
+    slots: usize,
+}
+
 impl Compiler<'_, '_> {
     pub(super) fn for_loop(&mut self, l: &ForLoop) -> Result<()> {
+        self.each(l, &l.items, None)
+    }
+
+    /// The method that gives the next part of a struct, if it has one. Looked
+    /// up in the file that declares the struct, whoever loops over it.
+    fn part_method(&self, kind: &str) -> Option<usize> {
+        let id = rule_id(kind.trim_end_matches('?'))?;
+        let record = self.cx.base_of(id);
+        if self.cx.program.rules[id].base != "map" || record >= self.cx.declarations.len() {
+            return None;
+        }
+        let name = format!("#{}.part", self.cx.declarations[record].name);
+        let own = self.cx.names[self.cx.owner_of(id)].get(name.as_str());
+        let composed = || self.cx.stamped.get(&(id, "part".into())).map(|(_, id)| *id);
+        own.copied().or_else(composed)
+    }
+
+    /// `for item in pages` over a struct with `fn part(): Part?`, whose value
+    /// is on the stack. Each part holds `items` and the `rest` to ask next, so
+    /// the loop holds one part at a time.
+    fn each_part(&mut self, l: &ForLoop, kind: &str, method: usize) -> Result<()> {
         let e = &l.items;
+        let shape = |this: &Self| {
+            let kind = this.cx.spell_kind(kind);
+            let text = format!(
+                "A loop over {kind} takes one name and needs fn part(): Part?, where Part has items: list<T> and rest: {kind}"
+            );
+            err("KS_TYPE", span(e), &text)
+        };
+        let plain = self.cx.functions[method - 1].1.params.len() == 1;
+        if !plain || l.value.is_some() {
+            return Err(shape(self));
+        }
+        self.forget_assigned(&l.body);
+        let entry = self.facts.clone();
+        self.scopes.push(HashMap::new());
+        let first = self.live;
+        let source = self.bind("#source", kind.into(), true)?;
+        self.emit(Op::Store(source));
+        let begin = self.body.ops.len();
+        let at = |kind| Expr {
+            kind,
+            start: e.start,
+            end: e.end,
+        };
+        let named = |name: &str| Box::new(at(E::Name(name.into())));
+        let call = at(E::Method(named("#source"), "part".into(), vec![], e.start));
+        let part = self.expr(&call)?;
+        let known = part.strip_suffix('?').and_then(rule_id);
+        let fields = known.map(|id| &self.cx.program.rules[id].fields);
+        let field = |name| fields.and_then(|f| f.get(name)).map(String::as_str);
+        if field("rest") != Some(kind) || !field("items").is_some_and(|k| k.ends_with("[]")) {
+            return Err(shape(self));
+        }
+        let held = self.bind("#part", part.trim_end_matches('?').into(), false)?;
+        self.emit(Op::Store(held));
+        self.emit(Op::Load(held));
+        self.emit(Op::Null);
+        let same = self.key("!=");
+        self.emit(Op::Binary(same));
+        let end = self.emit(Op::BranchFalse(0));
+        let rest = self.key("rest");
+        self.emit(Op::LocalField(held, rest, false));
+        self.emit(Op::Store(source));
+        let items = at(E::Property(named("#part"), "items".into(), false, e.start));
+        let mut left = Left::default();
+        self.each(l, &items, Some(&mut left))?;
+        self.emit(Op::Jump(begin));
+        for jump in left.breaks {
+            self.patch(jump);
+        }
+        self.patch(end);
+        self.live = left.slots;
+        self.clear_from(first);
+        self.live = first;
+        self.pop_scope();
+        self.facts = entry;
+        Ok(())
+    }
+
+    fn each(&mut self, l: &ForLoop, e: &Expr, left: Option<&mut Left>) -> Result<()> {
         let range = match &e.kind {
             E::Binary(a, op, b) if matches!(op.as_str(), ".." | "..=") => Some((a, b, op == "..=")),
             _ => None,
@@ -25,6 +113,16 @@ impl Compiler<'_, '_> {
         }
         if range.is_some() && l.value.is_some() {
             return Err(err("KS_TYPE", span(e), "Use for key, value with a map"));
+        }
+        // A struct that comes in parts has a loop around the one for its items.
+        let mut before = None;
+        if range.is_none() {
+            let kind = self.expr(e)?;
+            if let Some(method) = self.part_method(&kind) {
+                present(&kind, span(e))?;
+                return self.each_part(l, &kind, method);
+            }
+            before = Some(kind);
         }
         self.forget_assigned(&l.body);
         let entry = self.facts.clone();
@@ -50,7 +148,7 @@ impl Compiler<'_, '_> {
             }
         } else {
             let slot = self.slot()?;
-            let t = self.expr(e)?;
+            let t = before.unwrap_or_default();
             let (items, kind) = self.iterable(&t, e, l.value.is_some())?;
             if let Some(method) = items {
                 let k = self.key(method);
@@ -100,6 +198,11 @@ impl Compiler<'_, '_> {
         }
         self.begin_loop_body();
         self.scoped_statements(&l.body)?;
+        if let Some(left) = left {
+            let held = self.loops.last_mut().unwrap();
+            left.breaks = std::mem::take(&mut held.breaks);
+            left.slots = held.first_local;
+        }
         self.loop_end(begin, end, Some((counter, bound)))?;
         if let Some(skip) = skip {
             self.patch(skip);

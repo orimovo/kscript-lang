@@ -30,6 +30,8 @@ mod files;
 mod form;
 mod gc;
 mod host;
+#[cfg(feature = "host")]
+mod lines;
 mod mapped;
 mod memory;
 #[cfg(feature = "host")]
@@ -333,8 +335,7 @@ pub fn start(bytes: &'static [u8]) {
     #[cfg(feature = "host")]
     {
         if let Err(code) = system::configure(&options) {
-            eprintln!("{code}");
-            std::process::exit(3);
+            runtime::refuse(3, format_args!("{code}"))
         }
         failures::watch(&program.rules);
         launch(&options, &program.rules, || {
@@ -435,13 +436,13 @@ fn launch(options: &[String], rules: &[Rule], run: impl FnOnce() -> Result<Strin
     // Match standalone.in, including collection telemetry on failed runs.
     let result = if options.first().is_some_and(|flag| flag == "--gc-stats") {
         let (result, stats) = gc::measure(run);
-        eprintln!(
+        runtime::last(format_args!(
             r#"{{"gc":{{"strategy":"referenceCounting","created":{},"reclaimed":{},"peakLive":{},"live":{}}}}}"#,
             stats.created,
             stats.reclaimed,
             stats.peak_live,
             stats.live()
-        );
+        ));
         result
     } else {
         run()
@@ -455,7 +456,7 @@ fn launch(options: &[String], rules: &[Rule], run: impl FnOnce() -> Result<Strin
                 Some(message) => words::uncaught(rules, message, &places, &e.problems),
                 None => words::stopped(&e.code, places[0], &e.problems),
             };
-            eprintln!("{text}");
+            runtime::last(format_args!("{text}"));
             3
         }
     };

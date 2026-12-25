@@ -98,6 +98,26 @@ pub fn live() -> bool {
     *PRINTING.lock().unwrap_or_else(PoisonError::into_inner) == Printing::Live
 }
 
+/// Whether another program may write to the streams of this one, and that it
+/// does. Not where they carry something else, such as a result as JSON, what
+/// a debugger speaks, or what a service prints without waiting for its reader.
+#[allow(dead_code)]
+pub fn lend() -> bool {
+    #[cfg(feature = "debug")]
+    if LISTENER
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .is_some()
+    {
+        return false;
+    }
+    let own = live() && !LOG.lock().on;
+    if own {
+        PRINTED.store(true, Ordering::Relaxed);
+    }
+    own
+}
+
 /// How much is written at once, and for how long a line can wait for others.
 const PIECE: usize = 8 * 1024;
 const PAUSE: Duration = Duration::from_millis(50);
@@ -317,6 +337,25 @@ pub fn report(line: std::fmt::Arguments) {
     if !ERRORS.take(&line) {
         let _ = std::io::stderr().write_all(line.as_bytes());
     }
+}
+
+/// The last line of a program that stops. A service does not wait for ever for
+/// whoever reads its log.
+#[allow(dead_code)]
+pub fn last(line: std::fmt::Arguments) {
+    report(line);
+    served();
+}
+
+/// Ends a program that cannot start with the options it got. Only its words
+/// say whether it is a service.
+#[allow(dead_code)]
+pub fn refuse(status: i32, line: std::fmt::Arguments) -> ! {
+    if std::env::args_os().any(|word| word == "--serve") {
+        serving();
+    }
+    last(line);
+    std::process::exit(status)
 }
 
 pub struct Output {

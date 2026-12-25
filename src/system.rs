@@ -190,7 +190,7 @@ impl Drop for Start {
 #[derive(Default)]
 struct Host {
     connect: Option<std::net::SocketAddr>,
-    exec: Option<PathBuf>,
+    exec: crate::process::Programs,
     provider: Option<PathBuf>,
     service: crate::service::Service,
     read: Option<PathBuf>,
@@ -799,7 +799,13 @@ fn configure_host(flags: &[String], serve_command: bool) -> Result<(), String> {
             "--service" if host.provider.is_none() => {
                 host.provider = Some(crate::process::grant(value)?)
             }
-            "--exec" if host.exec.is_none() => host.exec = Some(crate::process::grant(value)?),
+            "--exec" if host.exec.len() < crate::process::MAX_PROGRAMS => {
+                let (name, path) = crate::process::named(value)?;
+                if host.exec.iter().any(|(taken, _)| *taken == name) {
+                    return Err(DENIED.into());
+                }
+                host.exec.push((name, path));
+            }
             "--read-env"
                 if host.env.len() < MAX_ENV && env_name(value) && !host.env.contains(value) =>
             {
@@ -841,7 +847,8 @@ fn configure_host(flags: &[String], serve_command: bool) -> Result<(), String> {
             return Err(DENIED.into());
         }
         // Replacing a granted program would grant every other one.
-        let mut programs = host.exec.iter().chain(&host.provider);
+        let programs = host.exec.iter().map(|(_, path)| path);
+        let mut programs = programs.chain(&host.provider);
         if programs.any(|program| program.starts_with(edit)) {
             return Err(DENIED.into());
         }
@@ -1039,18 +1046,19 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         "hostSetting" | "hostSettingKeep" | "hostSettingOverride" => 2,
         "hostService" | "hostServiceRead" | "hostRedisRead" | "hostRead" | "hostReceive"
         | "hostReceiveBytes" | "hostByteLength" | "hostFileInfo" | "hostSocket" => 1,
-        "hostSendFile" | "hostReadBytes" | "hostBodyBytes" | "hostServiceSave"
+        "hostProcess" | "hostSendFile" | "hostReadBytes" | "hostBodyBytes" | "hostServiceSave"
         | "hostServiceReplace" => 3,
         "hostSendRange" | "hostSendPublic" => 6,
         "hostReceiveRaw" | "hostBodyParts" => 1,
-        "hostExchange" | "hostWrite" | "hostProcess" | "hostSend" | "hostBodyAccept"
-        | "hostBodySave" | "hostServiceBytes" => 2,
+        "hostExchange" | "hostWrite" | "hostSend" | "hostBodyAccept" | "hostBodySave"
+        | "hostServiceBytes" => 2,
         "hostEnv" | "hostStat" | "hostCreateFolder" | "hostAsk" | "hostAskHidden"
         | "hostPrintError" | "hostRoute" => 1,
         "hostList" | "hostCopy" | "hostReplace" | "hostAppend" | "hostMove" | "hostDelete"
         | "hostNote" | "hostTell" | "hostCookie" => 2,
-        "hostClock" | "hostTerminal" | "hostPeer" | "hostInRequest" | "hostCookies" => 0,
         "hostSeal" => 3,
+        "hostReadLines" => 4,
+        "hostClock" | "hostTerminal" | "hostPeer" | "hostInRequest" | "hostCookies" => 0,
         #[cfg(feature = "testing")]
         crate::test_app::CALL => 1,
         _ => return Err(DENIED.into()),
@@ -1151,17 +1159,28 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
             "hostServiceSave" | "hostServiceReplace",
             [args, Val::Str(file), Val::Duration(limit)],
         ) => host.fetch(args, file, *limit, name == "hostServiceReplace"),
-        ("hostProcess", [args, Val::Duration(limit)]) => {
-            let path = host.exec.as_deref().ok_or(DENIED)?;
+        ("hostProcess", [args, Val::Duration(limit), how]) => {
             // The program's own limit, inside any request or run deadline.
             let outer = host.deadline.into_iter().chain(host.until).min();
             let (deadline, own) = process_deadline(*limit, outer)?;
-            crate::process::run(path, args, deadline).map_err(|code| match code {
-                "KS_TIMEOUT" if own => "KS_PROCESS_TIMEOUT",
-                code => code,
+            let root = host.read.as_ref().or(host.write.as_ref()).cloned();
+            // As `hostEnv` finds a value, but always with a flag.
+            let kept = |name: &str| {
+                if !host.env.iter().any(|granted| granted == name) {
+                    return Err(DENIED);
+                }
+                let line = || crate::settings::line(name).map(|(value, _)| value.into());
+                Ok(host.shell(name).or_else(line))
+            };
+            crate::process::run(&host.exec, &root, kept, args, how, deadline).map_err(|code| {
+                match code {
+                    "KS_TIMEOUT" if own => "KS_PROCESS_TIMEOUT",
+                    code => code,
+                }
             })
         }
         ("hostProcess", _) => Err("KS_TYPE"),
+        ("hostReadLines", args) => crate::lines::call(&host.read, args, deadline),
         ("hostClock", []) => SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .ok()

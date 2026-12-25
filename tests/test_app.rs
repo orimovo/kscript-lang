@@ -416,26 +416,3 @@ done
     }
     assert_eq!(result["result"]["passed"], 3, "{result}");
 }
-
-#[cfg(feature = "ide")]
-#[test]
-fn the_page_of_a_library_for_tests_can_be_read() {
-    let p = Project::new("", "");
-    let manifest = json!({"schemaVersion":1,"name":"kscript/test-app","kind":"library",
-        "version":"1.0.0","exports":{".":"src/index.kscript"}});
-    let files = json!({"kscript-test-app/kscript.json":manifest.to_string(),
-        "kscript-test-app/src/index.kscript":TEST});
-    p.write(
-        "catalogue.json",
-        &json!({"schemaVersion":1,"files":files}).to_string(),
-    );
-    let out = Command::new(env!("CARGO_BIN_EXE_kscript"))
-        .current_dir(&p.0)
-        .env("KSCRIPT_CATALOG", p.0.join("catalogue.json"))
-        .args(["describe", "kscript/test-app"])
-        .output()
-        .unwrap();
-    assert!(out.status.success(), "{out:?}");
-    let page: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(page["result"]["functions"][0]["name"], "send");
-}

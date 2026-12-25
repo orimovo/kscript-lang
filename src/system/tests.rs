@@ -28,7 +28,7 @@ fn only_serve_command_grants_loopback_by_default() {
         assert!(host.serve && host.announce_http && !host.public);
         assert!(host.listener.is_none() && host.workers.is_none());
         assert!(host.read.is_none() && host.write.is_none());
-        assert!(host.connect.is_none() && host.exec.is_none() && host.provider.is_none());
+        assert!(host.connect.is_none() && host.exec.is_empty() && host.provider.is_none());
     });
     configure_serve(&["--listen-public".into(), "192.0.2.7:8000".into()]).unwrap();
     HOST.with_borrow(|host| {
@@ -126,7 +126,7 @@ fn a_failed_start_stops_the_others_and_is_not_retried() {
             assert!(host.serve && host.stream.is_none());
             assert!(host.listener.as_ref().unwrap().get().is_none());
             assert!(host.read.is_none() && host.write.is_none());
-            assert!(host.exec.is_none() && host.connect.is_none());
+            assert!(host.exec.is_empty() && host.connect.is_none());
         });
         Err::<(), _>("KS_ASSERT")
     };
