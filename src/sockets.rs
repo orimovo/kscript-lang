@@ -610,6 +610,8 @@ struct Table {
     /// Since when the reactor waits, unless it soon looks again by itself. It
     /// knows of no connection that came later.
     dozes: Option<Time>,
+    /// Whether a client sends or takes much at the moment.
+    flows: bool,
     /// When a worker was last asked for, from those that wait for memory.
     asked: Option<Time>,
     /// Of replies, and of what sockets have to send.
@@ -1356,6 +1358,7 @@ impl Table {
         }
         let mut buf = std::mem::take(&mut self.piece);
         buf.resize(PIECE, 0);
+        let before = self.arrived;
         for _ in 0..4 {
             let left = head.left();
             if left == 0 {
@@ -1394,6 +1397,7 @@ impl Table {
             }
         }
         self.piece = buf;
+        self.flows |= self.arrived - before >= 4 * PIECE;
         let Some(whole) = verdict else {
             return (active, Some(head));
         };
@@ -1456,6 +1460,7 @@ impl Table {
             let steady = reply.rest.as_ref().is_some_and(|rest| rest.steady());
             let late = steady && reply.behind(now) > crate::files::STALL;
             let mut ended = late || now > reply.until;
+            let before = reply.taken;
             for _ in 0..16 {
                 if ended {
                     break;
@@ -1492,6 +1497,7 @@ impl Table {
                     Err(_) => ended = true,
                 }
             }
+            self.flows |= reply.taken - before >= CHUNK as u64;
             if !ended {
                 self.replies.push(reply);
             } else if let Some(ip) = reply.ip {
@@ -3089,7 +3095,7 @@ fn reactor(inner: Arc<Inner>) {
             && table.refused.is_empty();
         let now = table.now;
         let new = |head: &Head| now.saturating_sub(head.since) < POLL_FRESH_FOR;
-        pause = if table.heads.iter().any(new) {
+        pause = if std::mem::take(&mut table.flows) || table.heads.iter().any(new) {
             // Most clients send their request right after they connect.
             POLL_FRESH
         } else if active {
