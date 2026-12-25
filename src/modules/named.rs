@@ -386,11 +386,12 @@ impl Walk<'_, '_> {
                 self.expr(a);
                 self.expr(b);
             }
-            E::Interpolate(items) | E::List(items) => {
+            E::Interpolate(items) | E::List(items) | E::Either(items) => {
                 for item in items {
                     self.expr(item);
                 }
             }
+            E::Block(stmts) => self.block(stmts),
             E::Map(items, _) => {
                 for (_, value) in items {
                     self.expr(value);
@@ -415,7 +416,7 @@ impl Walk<'_, '_> {
                 }
             }
             E::Unary(_, a) | E::Markup(_, _, a) | E::Parallel(a) => self.expr(a),
-            E::Binary(a, _, b) | E::Index(a, b) => {
+            E::Binary(a, _, b) | E::Index(a, b) | E::Safe(a, b) => {
                 self.expr(a);
                 self.expr(b);
             }
