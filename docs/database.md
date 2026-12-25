@@ -1,6 +1,8 @@
 # Databases, models and queries
 
-Keep records in SQLite or PostgreSQL. You describe each table as a typed model with `kscript/orm`, or write bound SQL with `kscript/sql`.
+Keep records in SQLite or PostgreSQL. You describe each table as a typed model with `kscript/orm`, and `kscript db` writes and runs the changes of the tables. `kscript/sql` takes SQL of your own.
+
+⚠️ Needs a KScript newer than 0.16.0.
 
 A script never holds the database address. A separate program, `kscript-services`, opens the database for it.
 
@@ -20,9 +22,10 @@ kscript lib add kscript/service@rc
 kscript lib add kscript/sql@rc
 kscript lib add kscript/orm@rc
 kscript lib add kscript/migration@rc
+kscript lib add kscript/database@rc
 ```
 
-4. In `kscript.json`, add `"service": true` to the `kscript/sql` and `kscript/orm` records. Without it the check fails with `KS_GRANT`.
+4. In `kscript.json`, add `"service": true` to the records of `kscript/sql`, `kscript/orm` and `kscript/database`. Without it the check fails with `KS_GRANT`.
 5. Save the new selection, lock and run. Name the service by its absolute path.
 
 ```sh
@@ -35,32 +38,23 @@ kscript run main.kscript --service /srv/books/bin/kscript-services --locked
 
 ## A first example
 
-This program creates the table, saves a row and reads it back. It uses raw SQL for the insert so that the database picks the ID.
+This program makes the table, saves two rows and reads one back.
 
 ```kscript service
-import "kscript/service" as service
-import "kscript/sql" as sql
 import "kscript/orm" as orm
-import "kscript/migration" as migration
+import "kscript/database" as database
 
-migration createBooks {
-    create("books") {
-        id()
-        string("title")->unique()
-        integer("pages")->default(0)
-    }
-}
+orm Book { id: orm.Id, title: string(unique), pages: int = 100 }
 
-orm Book { id: orm.Id, title: string, pages: int }
+database.migrate([database.tables([Book])])
 
-let plan = migration.plan([createBooks], sql.dialect())
-if not sql.migrate(plan).ok => throw ExampleError "Migration failed"
+let dune = Book->create(title: "Dune", pages: 412)
+Book->create(title: "Emma")
 
-let saved = sql.executeReturning("INSERT INTO books (title, pages) VALUES ($1, $2) RETURNING id", params: ["Dune", 412])
-if not saved.ok => throw ExampleError "Unable to save the book"
-
-for book in Book->where(title: "Dune")->rows(20) => echo "{book.id}: {book.title}"
+for book in Book->where(.pages > 300)->rows(20) => echo "{book.id}: {book.title}"
 ```
+
+It prints `1: Dune`. Run it a second time and it stops, because the title is taken. In an application, let [`kscript db`](#migrations) make the tables instead.
 
 ## Models
 
@@ -68,76 +62,97 @@ An `orm` block declares the model and a record type with the same name.
 
 | Part | Rule |
 | --- | --- |
-| Table name | The model name in snake case and plural: `BlogPost` is `blog_posts`. Or write `orm Book(table: "books")` |
-| Key | `id`. Name another with `key: "book_id"` |
-| Field types | `int`, `float`, `bool`, `string`, `email`, `uuid`, `slug`, and refined types or enums of text |
-| `float?` | The column may be null |
-| `title: string(unique)` | A duplicate is reported against this field |
-| `secret: hidden string` | The value stays out of output and logs until `->reveal()` |
+| `id: orm.Id` | The database numbers the row. For a key of your own write `key: "code"` in the header |
+| Table name | The model name in snake case and plural: `BlogPost` is `blog_posts`. Or write `orm Shelf(table: "shelves")` |
+| Field types | `int`, `float`, `bool`, `string`, `email`, `uuid`, `slug`, your own types and enums of text |
+| `price: float?` | May be null |
+| `pages: int = 100` | Used when you leave the field out |
+| `title: string(unique)` | No two rows with the same value |
+| `secret: hidden string` | The value stays out of output, logs and JSON |
+| `author_id: Author.Id` | The ID of an author, with a foreign key |
+| `rule starts < ends` | Checked before anything is saved |
 
 A model only reads and writes its declared fields. The table may have more columns. A model holds at most 64 fields.
 
 ## Create, update and delete
 
 ```kscript service
-import "kscript/service" as service
-import "kscript/sql" as sql
 import "kscript/orm" as orm
 
-orm Book { id: orm.Id, title: string, pages: int }
+orm Book { id: orm.Id, title: string(unique), pages: int = 100 }
 
-let made = Book->create({id: 7, title: "Emma", pages: 448})
-if not made.ok => echo "Not saved: {made.code}"
+let sea = Book->create(title: "The Sea", pages: 195)
+let longer = Book->update(sea.id, pages: 200)
+echo "{longer.title}: {longer.pages} pages"
 
-let changed = Book->update(7, {pages: 450})
-if changed.ok and changed.affected == 0 => echo "No such book"
-
-let gone = Book->delete(7)
-echo gone.affected
+if Book->delete(sea.id) => echo "Gone"
 ```
 
-`create` needs every field, including the ID. To let the database pick the ID, use `sql.executeReturning` as above. `update` takes only the fields that change and cannot change the key.
+It prints `The Sea: 200 pages` and `Gone`.
 
-Each write returns `ok`, `code` and `affected`. Check `ok` first. The codes you are likely to meet:
+`create` and `update` give the row back. `update` takes only the fields that change. Each call either works or throws, so there is no code to check:
 
-| Code | Meaning | A route would answer |
+| Thrown | When | A route answers |
 | --- | --- | --- |
-| `unique` | `field` names a duplicate value | 422 |
-| `check` | `field` breaks its value rule | 422 |
-| `sql_constraint` | Another constraint, such as a duplicate ID | 409 |
-| `invalid_field` | Unknown field or wrong type | 422 |
+| `Type` | A field is missing, or a value breaks its type or a rule | 422 |
+| `Validation` | The stored data refuses it. `errors[0].path` names the field, `.code` is `unique`, `reference` or `rule` | 422 |
+| `NotFound` | `update` or `save` found no row | 404 |
+| `Conflict` | Other rows still need the row you delete, or your own key is taken | 500, so catch it |
+| `Unavailable` | The database failed | 500 |
+
+Give a reader an answer of your own with `catch`:
+
+```kscript service
+import "kscript/orm" as orm
+
+orm Book { id: orm.Id, title: string(unique), pages: int = 100 }
+
+fn add(title: string): string {
+    let book = Book->create(title: title) catch Validation => return "We have {title} already"
+    return "Saved {book.title}"
+}
+echo add("Emma")
+```
+
+After the first example it prints `We have Emma already`.
 
 ## Read rows
 
 | Call | Gives |
 | --- | --- |
-| `Book->find(7)` | A lookup with `ok`, `code` and `row`. `row` is null when there is no such book |
-| `Book->findBy(title: "Dune")` | The book or null. Two matches throw `ModelError` |
-| `Book->where(pages: 412)` | The model, narrowed. Add more fields or another `where` |
-| `Book->rows(20, offset: 40)` | A list of books |
-| `Book->page(20, offset: 40)` | The same rows with `ok` and `code` |
+| `Book->find(7)` | The book, or null |
+| `Book->findBy(title: "Dune")` | The one book that matches, or null. Two matches throw `ModelError` |
+| `Book->where(pages: 412)` | Only books with exactly this value |
+| `Book->where(.pages > 300 and .title->contains("sea", ignoreCase))` | Only books that pass the condition |
+| `->orderBy(.title)`, `->latest()`, `->oldest(.day)` | The order |
+| `->rows(20, offset: 40)` | A list, at most 100 |
+| `->paginate(20, page: text)` | `items`, `page`, `lastPage`, `total` and `hasMore` |
+| `->count()`, `->sum(.pages)`, `->average(.pages)`, `->min(.pages)`, `->max(.pages)` | One figure |
 
-`where` compares for equality only. `null` matches a null column. Rows are always ordered by the key. `rows` and `page` return at most 100 rows. `findBy` and `rows` throw `Unavailable` if the read fails.
+A condition takes `==`, `!=`, `<`, `<=`, `>`, `>=`, `in`, `and`, `or`, `not`, `startsWith`, `endsWith` and `contains`. Values are always bound, never written into the SQL.
 
-`where` also narrows `update` and `delete`. Use it to stop one user changing another's row: `Post->where(author: user.id)->update(4, {title: "New"})` changes nothing if post 4 belongs to someone else.
+`where` also narrows `update` and `delete`. Use it to stop one user changing another's row: `Post->where(author_id: user.id)->update(4, title: "New")` throws `NotFound` if post 4 belongs to someone else.
 
 ## Relations
 
 ```kscript service
-import "kscript/service" as service
-import "kscript/sql" as sql
 import "kscript/orm" as orm
 
 orm Author { id: orm.Id, name: string, books: orm.HasMany<Book> }
-orm Book { id: orm.Id, author: Author.Id, title: string }
+orm Book { id: orm.Id, author_id: Author.Id, title: string, author: orm.BelongsTo<Author> }
 
-let author: Author = Author->with([.books])->find(1).row ?? throw NotFound "No author"
+let author = Author->with([.books])->find(1) ?? throw NotFound "No author"
 for book in author.books->all() => echo book.title
 ```
 
-`HasMany`, `HasOne` and `ManyToMany` are supported. Only `with` loads them, with one extra query per relation. Reading one you did not name throws `NotLoaded`. A read loads at most 1,000 related rows.
+| Field | Reads |
+| --- | --- |
+| `orm.HasMany<Book>` | The books with this author's ID, with `->all()` |
+| `orm.HasOne<Profile>` | The one row with this ID, or null, with `->one()` |
+| `orm.BelongsTo<Author>` | The row that `author_id` points to, with `->one()` |
+| `orm.ManyToMany<Tag>` | Rows linked by a table that KScript makes. `Book->link(1, .tags, 7)` and `unlink` change the links |
 
-For `ManyToMany` without a link model, `Post->linkSchema(sql.dialect())` returns the table statements for a migration. `Post->link(1, .tags, 7)` and `unlink` add and remove pairs.
+Only `with` loads them, with one query for each relation. Reading one you did not name throws `NotLoaded`. `with([.books.notes])` loads the notes of the books too.
 
 ## Models in routes
 
@@ -145,17 +160,26 @@ A route handler can take a model, as in `fn show(book: Book): Book`. A missing r
 
 ## Migrations
 
-Describe each change in a `migration` block. `create` makes a table and `table` alters one. Columns are `id`, `string`, `text`, `integer`, `bigInteger`, `boolean`, `float`, `foreignId` and `timestamps`. Add `->nullable()`, `->unique()`, `->index()` or `->default(value)`.
+`kscript db` compares your models with the database and writes each change as a file.
 
-| Task | Call |
+```sh
+kscript db make                          # writes database/migrations/0001_create_books.kscript
+kscript db migrate --service SERVICES    # runs it
+```
+
+Then change a model and do both again. `SERVICES` is the path of `kscript-services`.
+
+| Command | Does |
 | --- | --- |
-| Apply pending migrations | `sql.migrate(plan)` |
-| Check the database matches | `sql.verify(plan)` |
-| Undo the last one | `sql.rollback(plan)` |
+| `kscript db make [NAME]` | Writes one new file. No database needed |
+| `kscript db migrate` | Runs what waits, all of it or nothing |
+| `kscript db status` | Shows which files ran and which wait |
+| `kscript db rollback` | Undoes the last one. `--steps N` undoes more |
+| `kscript db check` | For CI: fails when a file waits or a model changed |
 
-Add new migrations to the end of the list. Never edit or reorder one you have shipped: it reports `stale_schema`. A migration that drops data needs its own `down()` block. Back up before a rollback.
+Read a file before you run it, and never change one that ran. Add `--plan` to see the SQL and change nothing. A change that deletes data is refused until you name what may go, with `--lose NAME`. Back up before a rollback.
 
-`Book->schema(sql.dialect())` also returns a `CREATE TABLE` statement built from a model, with `CHECK`s for its value rules. Put it in `sql.migration(1, [statement], ["DROP TABLE books"])`.
+You can write the files yourself with a [`migration` block](https://kscript.orimovo.co.uk/docs/lib/migration/).
 
 ## Raw SQL and transactions
 
@@ -182,7 +206,7 @@ if not moved.ok => echo "Nothing changed: {moved.code}"
 | `executeReturning` | A write with `RETURNING` |
 | `transaction` | 1 to 128 writes that succeed or fail together |
 
-Use raw SQL for ordering, counting, joins and ranges. A transaction is a fixed list of writes. An update that matches no row still succeeds, so check `affected`.
+Use raw SQL for what a model cannot say, such as a join or a group. A transaction is a fixed list of writes. An update that matches no row still succeeds, so check `affected`.
 
 ## PostgreSQL
 
@@ -207,4 +231,4 @@ Leave the password out of the address when a container gets it as a file. `priva
 - A timed-out write may still have happened. Check before you try again.
 - One `kscript-services.json` serves the whole application. A model grants no row-level authorisation: check ownership yourself.
 
-Reference: [kscript/orm](https://kscript.orimovo.co.uk/docs/lib/orm/), [kscript/sql](https://kscript.orimovo.co.uk/docs/lib/sql/) and [kscript/migration](https://kscript.orimovo.co.uk/docs/lib/migration/).
+Reference: [kscript/orm](https://kscript.orimovo.co.uk/docs/lib/orm/), [kscript/database](https://kscript.orimovo.co.uk/docs/lib/database/), [kscript/sql](https://kscript.orimovo.co.uk/docs/lib/sql/) and [kscript/migration](https://kscript.orimovo.co.uk/docs/lib/migration/).

@@ -5,7 +5,7 @@ use crate::{
     modules::Module,
     refinement::{Rule, rule_id},
     syntax::{Arg, E, Expr, Function, Refinement, S, Stmt, UNION},
-    values::{FIELDS, TYPES, Val, distinct},
+    values::{TYPES, Val, distinct, fields},
     vm::{Body, Fault, Op, Program},
 };
 use serde_json::Value;
@@ -1442,7 +1442,7 @@ impl<'a> Context<'a> {
             // them all, and none is covered.
             let set = |id: usize| {
                 let mut names: Vec<_> = self.declarations[id].private.iter().collect();
-                names.sort_unstable();
+                maps::sort(&mut names);
                 names.dedup();
                 names.iter().all(|(_, set)| *set) && names.len() == rule.text.len()
             };
@@ -4950,8 +4950,7 @@ impl Compiler<'_, '_> {
                 if matches!(base, "any" | "map") || base == "null" && *optional {
                     "any"
                 } else {
-                    let (_, _, kind) = FIELDS
-                        .iter()
+                    let (_, _, kind) = fields()
                         .find(|(recv, n, _)| *recv == base && n == name)
                         .ok_or_else(|| {
                             err("KS_FIELD", (*at, at + name.len()), "Unknown property")
@@ -5122,7 +5121,7 @@ impl Compiler<'_, '_> {
                     }
                     None => {}
                 }
-                let owned = foreign.is_some() && !crate::codec::METHODS.iter().any(|m| m.1 == name);
+                let owned = foreign.is_some() && !crate::domain::CODEC.iter().any(|m| m.1 == name);
                 if let Some(mark) = mark
                     && let Some(kind) = self.builtin_update(e, &t, owned, &mark)?
                 {
@@ -5136,7 +5135,7 @@ impl Compiler<'_, '_> {
                 // JSON and base64url never replace a type's own method: a
                 // `toJson` that leaves a field out must stay the one called.
                 if let Some((owner, method)) = foreign
-                    && (crate::codec::METHODS.iter().any(|m| m.1 == name)
+                    && (crate::domain::CODEC.iter().any(|m| m.1 == name)
                         || !crate::domain::methods()
                             .any(|(recv, n, ..)| accepts_receiver(recv, &base) && n == name))
                 {

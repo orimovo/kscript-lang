@@ -49,7 +49,7 @@ It prints `example.com owes GBP37.50` and then `ADA, JOAN, LIN`. Set `seats` to 
 
 ⚠️ Needs a KScript newer than 0.16.0. Run `kscript lib add kscript/terminal@rc` first.
 
-```kscript fragment
+```kscript
 import "kscript/terminal" as terminal
 
 let name = terminal.ask("What is your name?")

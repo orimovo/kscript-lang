@@ -2,6 +2,7 @@
 //! that does. `suggestion` is what to write; `fix` replaces the error's span.
 use super::literals::near_miss;
 use super::*;
+use crate::values::{Method, table};
 
 /// Names from other languages and what KScript calls them. A `.` marks a
 /// property. Used only where the receiver has the replacement.
@@ -45,6 +46,18 @@ const WORDS: &[(&str, &str)] = &[
     ("uppercase", "upper"),
 ];
 
+table!(
+    PACKED = &{
+        let mut rows = [("", "", 0, ""); WORDS.len()];
+        let mut i = 0;
+        while i < rows.len() {
+            rows[i] = (WORDS[i].0, "", 0, WORDS[i].1);
+            i += 1;
+        }
+        rows
+    }
+);
+
 /// Those of `WORDS` that mean just the same, so that a tool can write them.
 const SAME: &[&str] = &[
     "append",
@@ -66,8 +79,8 @@ const SAME: &[&str] = &[
 pub(super) const LONGEST: usize = 64;
 
 fn word(name: &str, has: impl Fn(&str) -> bool) -> Option<&'static str> {
-    let known = |(from, to): &&(&str, &str)| *from == name && has(to);
-    WORDS.iter().find(known).map(|(_, to)| *to)
+    let known = |(from, _, _, to): &Method| *from == name && has(to);
+    PACKED.iter().find(known).map(|(_, _, _, to)| to)
 }
 
 impl Compiler<'_, '_> {
@@ -155,7 +168,7 @@ impl Compiler<'_, '_> {
         let kind = receiver(base);
         let record = rule_id(t).map(|id| &self.cx.program.rules[id]);
         let has = |to: &str| match to.strip_prefix('.') {
-            Some(field) => FIELDS.iter().any(|f| f.0 == kind && f.1 == field),
+            Some(field) => fields().any(|f| f.0 == kind && f.1 == field),
             None => named().any(|m| m.1 == to),
         };
         let property = format!(".{name}");
