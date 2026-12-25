@@ -1,12 +1,12 @@
 # Text and lists: old KScript against native
 
-[All areas](README.md). 77 of 109 work.
+[All areas](README.md). 84 of 109 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
 | 03-001 | Text before or after a marker, first or last one | ✅ Works |  | src/values.rs:78,80 Test: tests/methods.rs::text_and_collection_helpers |  |  |
 | 03-002 | Search text: contains, starts with, ends with, position, number of matches | ✅ Works |  | src/values.rs:61,59,60,82,65. Regex arguments are a separate row Test: tests/methods.rs::text_and_collection_helpers |  |  |
-| 03-003 | Ignore case for letters outside A to Z | 🔨 Partly | low | docs/language.md:38 folds ASCII only. `contains`, `startsWith`, `endsWith` and `indexOf` work with both sides through `lower()` | ignoreCase treats É and é as different letters, silently. `replace` has no short way round it. The old one matched them | docs/language.md:38 records ASCII folding. Is that final, or should ignoreCase fold as `lower()` does? |
+| 03-003 | Ignore case for letters outside A to Z | 🔨 Partly | low | A pattern with the `i` flag, `/é/i`, matches É and replaces it. Test: tests/regex.rs | The `ignoreCase` option of the text methods folds A to Z only | docs/language.md:38 records ASCII folding. Is that final, or should ignoreCase fold as `lower()` does? |
 | 03-004 | Number of characters in a text | ✅ Works, written differently |  | `.length`, the only size spelling (docs/language.md:48) Test: tests/methods.rs::length_is_the_only_size_spelling |  |  |
 | 03-005 | Characters of a text: list, first, last, backwards, part of it | ✅ Works |  | src/values.rs:91,87,88,86,89, and `text[0]` Test: tests/methods.rs::text_and_collection_helpers |  |  |
 | 03-006 | Emoji with a skin tone, flags and accents built from two parts count as one character | 🔨 Partly | low | docs/language.md:38: offsets count Unicode scalar values, so one-part emoji are right | first, last, slice, reverse, chars, mask and .length split 👍🏽 and 🇬🇧 into parts, so cutting a name short can leave a broken character. The old ones kept them whole | docs/language.md:38 records offsets as Unicode scalars. Should `chars` and `slice` get a whole-character form? |
@@ -81,16 +81,16 @@
 | 03-075 | Union, shared items, difference, part of, overlaps | ✅ Works |  | List methods: src/values.rs:167,166,165 Test: tests/methods.rs::list_transformations_and_map_updates_leave_sources_unchanged |  |  |
 | 03-076 | The list methods on a set | ✅ Works |  | A set is a list here, so the list rows above apply |  |  |
 | 03-077 | A lazy pipeline that reads only the items it needs | 🔨 Partly | low | A `for` loop over a range with `break` reads only what it needs | No lazy type. A range over 10,000 items cannot even be a value, so filter, map and take cannot be chained on it. Stopping early needs a loop written for the number of items picked | A lazy range for chained filter, map and take would also ease the 10,000 item limit |
-| 03-078 | Regular expressions as values, with flags and a pattern you can read back | ❌ Missing | high | Planned type (docs/native-types.md:191). Not in the binary | No /…/ literal, no flags i, m, s or x, no regex parameter or field | docs/native-types.md:191 plans the type, with flags and bounded execution. Open: how a /…/ literal is told apart from division and paths (docs/language.md:717), and which methods come first. The linear matcher behind `pattern:` could be the base |
-| 03-079 | Does a text match a pattern | 🔨 Partly | high | A refinement with `pattern:` tests the whole text (docs/native-types.md:97). `containsOnly` tests the characters used | Whole text only, ASCII only, a constant pattern, and a type has to be declared for each. No search inside text | Part of the regex type |
-| 03-080 | Find matches in text with their position and named groups | ❌ Missing | high | none. `numbers()`, `words()`, `before` and `after` cover simple cases | Reading log lines, dates, links or codes out of text needs a hand-written scanner | Part of the regex type |
-| 03-081 | Replace by pattern, with groups or a function | ❌ Missing | high | none. Only fixed text | No pattern replace, so clean-ups such as "digits to #" or "swap two parts" need a loop over the characters | Part of the regex type |
-| 03-082 | Split by pattern | ❌ Missing | medium | none. Only fixed text or spaces | Text with mixed separators needs one replace for each separator first | Part of the regex type |
-| 03-083 | Escape text for use in a pattern | ❌ Missing | low | none | Only useful with the regex type | Part of the regex type |
+| 03-078 | Regular expressions as values, with flags and a pattern you can read back | ✅ Works | high | `/…/` literals with flags, as values, parameters and fields. Test: tests/regex.rs::a_pattern_is_a_value_with_flags |  |  |
+| 03-079 | Does a text match a pattern | ✅ Works | high | A text is tested against a pattern, whole or in part. Test: tests/regex.rs::a_text_matches |  |  |
+| 03-080 | Find matches in text with their position and named groups | ✅ Works | high | Matches with their position and named groups. Test: tests/regex.rs::a_match_has_its_place_and_groups |  |  |
+| 03-081 | Replace by pattern, with groups or a function | ✅ Works | high | Replace by pattern, with groups or a function. Test: tests/regex.rs::a_pattern_replaces |  |  |
+| 03-082 | Split by pattern | ✅ Works | medium | Split by pattern. Test: tests/regex.rs::a_pattern_splits |  |  |
+| 03-083 | Escape text for use in a pattern | ✅ Works | low | Text becomes a pattern that matches itself. Test: tests/regex.rs::text_becomes_a_pattern |  |  |
 | 03-084 | Jobs that run one after another, each only when the one before succeeds | 🔨 Partly | medium | library:queue and library:job have no chain. A handler can queue the next job as its last step (area 10) | No list of jobs to pass around, count, delay or run in a test. Each handler has to know the next one | Owned by area 10 |
 | 03-085 | Read JSON text, and write a value as JSON | ✅ Works |  | `text->parseJson()`, `value->toJson()` in core (docs/language.md:15), or library:convert `convert(from: json)` Test: tests/codec.rs::json_round_trips_values |  |  |
 | 03-086 | Check what was read against a type | ✅ Works |  | A typed `let` checks JSON and YAML maps field by field Test: tests/boundary.rs |  |  |
-| 03-087 | JSON laid out over several lines | 🔨 Partly | medium | `toJson()` writes one line. A recursive helper of nine lines lays it out | No option or library helper, so settings files and output for people come out as one long line unless each project writes the helper |  |
+| 03-087 | JSON laid out over several lines | ✅ Works | medium | `encode(value, to: json, indented: true)` of `kscript/convert`. Test: tests/fixtures/convert/convert.test.kscript in kscript-libraries |  |  |
 | 03-088 | Read YAML | ✅ Works |  | `text->convert(from: yaml)` reads lists and maps on one line, quotes, comments after a value, text over several lines and one `---`. Anchors, tags and repeated keys are refused with their line Test: convert.test.kscript in kscript-libraries |  |  |
 | 03-089 | Write YAML | ✅ Works |  | `formats.encode(value, to: yaml)`. Hidden fields stay out Test: convert.test.kscript in kscript-libraries |  |  |
 | 03-090 | Read CSV with or without a header row | ✅ Works |  | library:convert `convert(from: csv)` gives maps, `not header` gives lists. `csv.decode` for the raw rows with an error code Test: kscript-csv/src/csv.test.kscript |  |  |

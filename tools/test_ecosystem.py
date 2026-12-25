@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -144,6 +145,68 @@ class Lists(unittest.TestCase):
         row = json.loads((self.root / "results.jsonl").read_text(encoding="utf-8"))
         self.assertEqual((row["status"], row["code"], row["detail"]), (e.FAIL, "KS_TYPE", e.TIMEOUT))
 
+
+    def test_the_parts_together_run_every_check_once(self):
+        ran = self.root / "ran"
+        note = f"import sys\nwith open({str(ran)!r}, 'a') as file: print(sys.argv[0], file=file)"
+        # As the queue tests start: through a program that starts the test itself.
+        self.put("tests/wrap.py", "import subprocess, sys\nsys.exit(subprocess.run([sys.executable, *sys.argv[2:]]).returncode)")
+        names = sorted({script for scripts in e.PARTS.values() for script in scripts} | {"tests/other.py"})
+        for name in names:
+            self.put(name, note)
+        self.put(e.SERVICES, "set -e\n" + "".join(f"python3 -B tests/wrap.py python3 -B {name}\n" for name in names))
+        seen = {}
+        for part in [*e.PARTS, e.REST]:
+            ran.write_text("")
+            found = self.run_it("--service", self.root / "service", "--part", part)
+            self.assertEqual({status for status, _ in found.values()}, {e.PASS})
+            seen[part] = ran.read_text().split()
+            # The packages list runs in one part only.
+            self.assertEqual("tests/good.py" in found, part == e.REST)
+        self.assertEqual(sorted(sum(seen.values(), [])), names)
+        self.assertEqual(seen[e.REST], ["tests/other.py"])
+
+    def test_a_part_that_runs_nothing_is_a_failure(self):
+        self.put("tests/other.py", "")
+        self.put(e.SERVICES, "python3 -B tests/other.py\n")
+        for part in e.PARTS:
+            with self.subTest(part):
+                self.assertEqual(self.run_it("--service", self.root / "service", "--part", part)[e.SERVICES][0], e.FAIL)
+
+    def test_a_check_is_named_while_it_runs(self):
+        go = self.root / "go"
+        self.put("tests/slow.py", f"import os, time\nfor _ in range(600):\n    if os.path.exists({str(go)!r}): break\n    time.sleep(0.05)")
+        self.put(e.SERVICES, "python3 -B tests/slow.py\n")
+        cli = self.root / "libraries/cli"
+        run = subprocess.Popen([sys.executable, "-B", e.__file__, "run", "--libraries", self.root / "libraries", "--kscript", cli,
+                                "--catalog", cli, "--output", self.root / "output", "--service", self.root / "service"],
+                               env={"PATH": "/usr/bin:/bin:/usr/local/bin"}, stdout=subprocess.PIPE, text=True)
+        self.addCleanup(run.communicate)
+        try:
+            for line in run.stdout:
+                if "tests/slow.py" in line:
+                    break
+            else:
+                self.fail("the check was never named")
+            self.assertIsNone(run.poll(), "named only after the run ended")
+        finally:
+            go.touch()
+        # And again when it ends, with what became of it.
+        self.assertTrue(any("tests/slow.py" in line and e.PASS in line for line in run.stdout))
+
+
+    @unittest.skipIf(sys.platform == "win32", "A stopped check is ended with its group, which Windows has not")
+    def test_a_stopped_check_leaves_nothing_running(self):
+        late = self.root / "late"
+        # As the queue tests start: the test is a program of the one that the check starts.
+        self.put("tests/child.py", f"import time\ntime.sleep(3)\nopen({str(late)!r}, 'w').close()")
+        wrap = self.put("tests/wrap.py", "import subprocess, sys\nsubprocess.run([sys.executable, *sys.argv[1:]])")
+        (self.root / "logs").mkdir()
+        e.check(["-B", str(wrap), str(wrap.with_name("child.py"))], self.root, seconds=1)
+        row = json.loads((self.root / "results.jsonl").read_text(encoding="utf-8"))
+        self.assertEqual(row["detail"], e.TIMEOUT)
+        time.sleep(4)
+        self.assertFalse(late.exists(), "the test went on after the check was stopped")
 
 class Reports(unittest.TestCase):
     ROWS = [e.result("kscript-a", "package", "x", e.FAIL, "KS_TYPE", "boom"),
