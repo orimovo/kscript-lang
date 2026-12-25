@@ -361,11 +361,11 @@ pub fn last(line: std::fmt::Arguments) {
     served();
 }
 
-/// Ends a program that cannot start with the options it got. Only its words
-/// say whether it is a service.
+/// Ends a program that cannot start with the options it got. Of one that can be
+/// a service only its words say whether it is.
 #[allow(dead_code)]
-pub fn refuse(status: i32, line: std::fmt::Arguments) -> ! {
-    if std::env::args_os().any(|word| word == "--serve") {
+pub fn refuse(serves: bool, status: i32, line: std::fmt::Arguments) -> ! {
+    if serves && std::env::args_os().any(|word| word == "--serve") {
         serving();
     }
     last(line);
