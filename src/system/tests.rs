@@ -562,6 +562,8 @@ fn public_files_need_their_own_grant_and_reject_a_changed_file() {
         panic!("the hash is text");
     };
     assert_eq!(invoke("hostFileInfo", &["missing.css"]), Ok(Val::Null));
+    // Another disk may tell these names apart. Neither gives the file.
+    assert_eq!(invoke("hostFileInfo", &["A.css"]), Ok(Val::Null));
     fs::write(&file, "three").unwrap();
     // The reply socket is left alone, so no listener is needed to see this.
     assert_eq!(

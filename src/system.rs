@@ -858,7 +858,7 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         | "hostReceiveBytes" | "hostByteLength" | "hostFileInfo" | "hostSocket" => 1,
         "hostSendFile" | "hostReadBytes" | "hostBodyBytes" | "hostServiceSave"
         | "hostServiceReplace" => 3,
-        "hostSendRange" => 6,
+        "hostSendRange" | "hostSendPublic" => 6,
         "hostReceiveRaw" | "hostBodyParts" => 1,
         "hostExchange" | "hostWrite" | "hostProcess" | "hostSend" | "hostBodyAccept"
         | "hostBodySave" | "hostServiceBytes" => 2,
@@ -1087,8 +1087,21 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         ("hostInRequest", []) => Ok(Val::Bool(host.deadline.is_some())),
         ("hostByteLength", [Val::Str(text)]) => Ok(Val::Int(text.len() as i64)),
         ("hostFileInfo", [Val::Str(file)]) => {
-            let root = host.assets.as_deref().ok_or(DENIED)?;
-            host.files.info(root, file, deadline)
+            // The start of a path that no route answers. Without a folder of
+            // files there is just no such file.
+            let (raw, public) = match file.strip_prefix('/') {
+                Some(rest) if host.assets.is_none() => (rest, None),
+                Some(rest) => (rest, host.assets.as_deref()),
+                None => (&**file, Some(host.assets.as_deref().ok_or(DENIED)?)),
+            };
+            let near = host.near;
+            public.map_or(Ok(Val::Null), |root| {
+                host.files.info(root, raw, deadline, |why| {
+                    if near {
+                        crate::runtime::report(format_args!("Not served: {raw}. {why}"));
+                    }
+                })
+            })
         }
         ("hostSendFile", [Val::Str(head), Val::Str(file), Val::Str(sha256)]) => {
             host.listen.ok_or(DENIED)?;
@@ -1106,7 +1119,7 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
             Ok(Val::Bool(true))
         }
         (
-            "hostSendRange",
+            "hostSendRange" | "hostSendPublic",
             [
                 Val::Str(head),
                 Val::Str(file),
@@ -1117,14 +1130,18 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
             ],
         ) => {
             host.listen.ok_or(DENIED)?;
-            if host.read.is_none() {
-                return Err(DENIED);
-            }
+            let public = name == "hostSendPublic";
+            let root = if public { &host.assets } else { &host.read };
+            let folder = root.as_deref().ok_or(DENIED)?;
             let head = payload(head)?;
             let part = (*from, *length);
+            let found = match public {
+                true => crate::files::public(folder, file, deadline),
+                false => crate::files::chosen(root, file, deadline),
+            };
             // As above when it is no longer the file that was looked at.
             let Some(rest) =
-                crate::files::part(&host.read, file, part, (*size, *changed), deadline)
+                found.and_then(|found| crate::files::part(found, part, (*size, *changed)))
             else {
                 return Ok(Val::Bool(false));
             };

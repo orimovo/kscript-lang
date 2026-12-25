@@ -467,7 +467,7 @@ const SESSION_POLICY_ADAPTERS: [&str; 5] = [
 
 /// 0.3.0-rc.7 also has headers for every answer, other sites and body limits.
 #[cfg(feature = "host")]
-const HTTP_ADAPTER: &str = "a6c85dfed5dcbdac5b5e636613d802b6f28f75d56241a3b5c940b4698a4f67b2";
+const HTTP_ADAPTER: &str = "651c330373cecc69e00c350082cdc5cae1ae713ef222ea6e5f4cddc8ca5042f7";
 #[cfg(feature = "host")]
 const HTTP_TYPES: &str = "0d6c8668d9f7ac67f7fc0d94bae688f8ddbcc0144c7b530c1c530237b6ecc81a";
 #[cfg(feature = "host")]

@@ -5133,7 +5133,7 @@ impl Compiler<'_, '_> {
                     "hostFileInfo" if adapter => (1, "map?"),
                     "hostRoute" if adapter => (1, "bool"),
                     "hostSendFile" if adapter => (3, "bool"),
-                    "hostSendRange" if adapter => (6, "bool"),
+                    "hostSendRange" | "hostSendPublic" if adapter => (6, "bool"),
                     "hostReceiveRaw" if adapter => (1, "bytes?"),
                     "hostBodyAccept" if adapter => (2, "bool?"),
                     "hostBodyParts" if adapter => (1, "any"),
@@ -5180,6 +5180,7 @@ impl Compiler<'_, '_> {
                         "hostFileInfo"
                             | "hostSendFile"
                             | "hostSendRange"
+                            | "hostSendPublic"
                             | "hostStat"
                             | "hostReceiveRaw"
                             | "hostBodyAccept"
