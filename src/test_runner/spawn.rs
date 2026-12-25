@@ -11,7 +11,7 @@ use std::{
 
 /// The same program with the same settings, to run `args` of `kscript test`.
 fn again(args: &[String], environment: &str, human: bool) -> Result<Command> {
-    let program = std::env::current_exe().map_err(|_| json!({"code":"KS_PROCESS"}))?;
+    let program = std::env::current_exe().map_err(|_| json!({"code":"KS_TEST_PROCESS"}))?;
     let mut command = Command::new(program);
     command.arg("test").args(args);
     #[cfg(all(feature = "host", feature = "ide"))]
@@ -39,9 +39,9 @@ pub(super) fn one(args: &[String], environment: &str, exact: bool) -> Result<Vec
         .stdin(Stdio::null())
         .stderr(Stdio::inherit())
         .output()
-        .map_err(|_| json!({"code":"KS_PROCESS"}))?;
+        .map_err(|_| json!({"code":"KS_TEST_PROCESS"}))?;
     let mut report: Value =
-        serde_json::from_slice(&output.stdout).map_err(|_| json!({"code":"KS_PROCESS"}))?;
+        serde_json::from_slice(&output.stdout).map_err(|_| json!({"code":"KS_TEST_PROCESS"}))?;
     match report["result"]["cases"].take() {
         Value::Array(cases) => Ok(cases),
         _ => Err(report["diagnostics"][0].take()),
@@ -84,7 +84,7 @@ pub(super) fn watch(
         let before = seen(root);
         again(args, environment, human)?
             .status()
-            .map_err(|_| json!({"code":"KS_PROCESS"}))?;
+            .map_err(|_| json!({"code":"KS_TEST_PROCESS"}))?;
         if human {
             eprintln!("\nWaiting for a saved file. Ctrl+C stops.");
         }

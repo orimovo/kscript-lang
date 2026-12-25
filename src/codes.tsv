@@ -217,6 +217,7 @@ KS_TEST_LIMIT	Test discovery limit exceeded	Test discovery is capped on director
 KS_TEST_OMITTED	Test library is excluded by library selection	The project's selected library labels exclude the kscript/test developer tool.	Remove the omitting label from your library selection, for example rerun kscript lib get without --omit=dev.
 KS_TEST_ONLY	Test feature used outside a test	Only .test.kscript files may import test modules or give a setting another value for a test.	Move the code into a .test.kscript file.
 KS_TEST_PATH	Invalid test path	The test path must exist and be a readable file or directory.	Pass an existing file or directory to kscript test.
+KS_TEST_PROCESS	A test run could not start kscript again	--watch and --parallel run test files in processes of their own, and read the report that each one gives.	Run the tests without --parallel or --watch, which shows the failure where it happens.
 KS_TEST_REPORT	The test report could not be written	The file that --junit names must be one that can be written, and not hold something else than an XML report.	Name a new file, or an earlier report, in a folder that you may write.
 KS_THROW	Uncaught thrown error	A thrown error must be caught, and a bare throw is only valid inside a catch.	Wrap the call in a try and catch, or throw an error value outside of catch.
 KS_THROWS	Thrown type not listed in @throws	A function's documented throws must list every error type it can throw.	Add the missing type to the function's @throws doc tag.

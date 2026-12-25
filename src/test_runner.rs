@@ -1103,7 +1103,7 @@ fn in_parallel(
         .into_iter()
         .map(|slot| {
             let answer = slot.into_inner().ok().flatten();
-            answer.unwrap_or_else(|| Err(json!({"code":"KS_PROCESS"})))
+            answer.unwrap_or_else(|| Err(json!({"code":"KS_TEST_PROCESS"})))
         })
         .collect()
 }
