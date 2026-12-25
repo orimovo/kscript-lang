@@ -1,0 +1,46 @@
+name: Memory of health
+on:
+  push:
+    branches: [perf/health-vs-go]
+    paths: [.github/workflows/health-mem.yml, mem.py]
+permissions:
+  contents: read
+jobs:
+  mem:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { on: ubuntu-24.04, copy: 1 }
+          - { on: ubuntu-24.04-arm, copy: 1 }
+    name: ${{ matrix.on }} ${{ matrix.copy }}
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 30
+    env:
+      REF: 255d14a2
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: lscpu | grep -E 'Model name|^CPU\(s\)'; go version; uname -r
+      - name: Build
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/src" "$REF"
+          cd "$RUNNER_TEMP/src"
+          sed -i 's/"-Cstrip=symbols",/"-Cstrip=none",/' build.rs
+          python3 -B tools/catalogue.py fetch --output target
+          cargo build --locked --release --features host,debug,ide,mcp,fast-build --bin kscript
+          w="$RUNNER_TEMP/work"; mkdir -p "$w"
+          cp target/release/kscript target/kscript-libraries-v1.json benchmarks/http/health.kscript benchmarks/http/health.go benchmarks/http/client.go "$w"
+          cd "$w"
+          export KSCRIPT_CATALOG="$w/kscript-libraries-v1.json" KSCRIPT_HOME="$w/config" KSCRIPT_ENV=prod
+          ./kscript make app app --web > /dev/null
+          cp health.kscript app/
+          (cd app && ../kscript lock health.kscript > /dev/null && ../kscript build health.kscript --out ../built --locked)
+          go build -o health-go health.go
+          go build -o client client.go
+      - name: Memory
+        run: |
+          sudo sysctl -w net.netfilter.nf_conntrack_max=1048576 net.netfilter.nf_conntrack_tcp_timeout_time_wait=5 kernel.kptr_restrict=0 kernel.perf_event_paranoid=-1 || true
+          python3 -B mem.py "$RUNNER_TEMP/work"
