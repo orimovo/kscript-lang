@@ -11,6 +11,9 @@ pub(super) const CODE: &str = "KS_SQL";
 const ARGUMENT: &str = "This SQL must be written in the program. Pass what changes as params";
 const SERVICE: &str = "Call the database through kscript/sql, with SQL written in the program";
 
+/// Whether a name outside is written, or None for one that is not there.
+type Outer<'c> = &'c dyn Fn(&str) -> Option<bool>;
+
 /// Reads expressions of the source, and the functions that they call.
 struct Reading<'c, 'a> {
     cx: &'c Context<'a>,
@@ -19,7 +22,7 @@ struct Reading<'c, 'a> {
     names: Vec<(&'c str, bool)>,
     /// What is known of the names outside, for an expression of a body that
     /// is being compiled.
-    outer: Option<&'c dyn Fn(&str) -> Option<bool>>,
+    outer: Option<Outer<'c>>,
 }
 
 impl<'c, 'a> Reading<'c, 'a> {
@@ -166,7 +169,7 @@ impl Compiler<'_, '_> {
             found.map(|binding| binding.written)
         };
         let mut reading = Reading {
-            cx: &self.cx,
+            cx: self.cx,
             module: self.module,
             names: vec![],
             outer: Some(&find),
