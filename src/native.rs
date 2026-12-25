@@ -187,6 +187,59 @@ fn text_over_a_line(source: &str) -> Option<usize> {
     None
 }
 
+#[cfg(test)]
+#[path = "name.rs"]
+#[allow(dead_code)]
+mod name;
+
+/// The fields of a rule are searched in the order in which they are written.
+#[test]
+fn fields_in_the_data_of_a_program_are_found_as_in_a_map() {
+    use name::{Fields, Name, Names};
+    let texts = [
+        "",
+        "#item",
+        "#tag",
+        "#tag2",
+        "Zebra",
+        "a",
+        "aB",
+        "ab",
+        "z",
+        "\u{e9}t\u{e9}",
+    ];
+    for count in 0..=texts.len() {
+        let map: std::collections::BTreeMap<String, String> = texts[..count]
+            .iter()
+            .rev()
+            .map(|text| ((*text).to_owned(), format!("{text}?")))
+            .collect();
+        let written: Vec<_> = map
+            .iter()
+            .map(|(key, kind)| {
+                let text = |text: &str| Name(String::leak(text.to_owned()));
+                (text(key), text(kind))
+            })
+            .collect();
+        let names = Names(Vec::leak(written.iter().map(|(key, _)| *key).collect()));
+        let fields = Fields(Vec::leak(written));
+        assert_eq!(
+            (fields.len(), fields.is_empty()),
+            (map.len(), map.is_empty())
+        );
+        assert!(fields.keys().map(Name::as_str).eq(map.keys()));
+        assert!(fields.values().map(Name::as_str).eq(map.values()));
+        for text in texts.iter().chain(&["#", "A", "b", "zz"]) {
+            assert_eq!(
+                fields.get(*text).map(Name::as_str),
+                map.get(*text).map(String::as_str)
+            );
+            assert_eq!(fields.contains_key(*text), map.contains_key(*text));
+            assert_eq!(names.contains(*text), map.contains_key(*text));
+        }
+    }
+}
+
 #[test]
 fn a_text_over_a_line_is_found() {
     assert_eq!(text_over_a_line("a\nlet b = \"c\n  d\";"), Some(2));
