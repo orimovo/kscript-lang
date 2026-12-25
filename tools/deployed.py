@@ -116,13 +116,16 @@ class Server:
         self.process.wait(timeout=30)
 
     def memory(self):
-        """Resident memory now, its peak, and its peak without pages of files, in KiB. Linux only."""
+        """What `memory` reads for this process. Linux only."""
         status = Path(f"/proc/{self.process.pid}/status")
-        if not status.exists():
-            return 0, 0, 0
-        rows = dict(line.split(":", 1) for line in status.read_text().splitlines() if ":" in line)
-        now, peak, files = (int(rows[key].split()[0]) for key in ("VmRSS", "VmHWM", "RssFile"))
-        return now, peak, peak - files
+        return memory(status.read_text()) if status.exists() else (0, 0, 0)
+
+
+def memory(status):
+    """Resident memory now, its peak, and its peak without pages of files, in KiB."""
+    rows = dict(line.split(":", 1) for line in status.splitlines() if ":" in line)
+    now, peak, files = (int(rows[key].split()[0]) for key in ("VmRSS", "VmHWM", "RssFile"))
+    return now, peak, peak - files
 
 
 def counted(command, folder, flags, requests):
@@ -152,9 +155,11 @@ def measure(command, folder, app):
         with Server(command, folder, flags) as server:
             ask(server.port, *first)
             ready.append((time.perf_counter_ns() - server.start) / 1e6)
+            # Files read later would hide memory that only the start needed.
+            _, _, started = server.memory()
             _, peak, private = warm(server)
             peaks.append(peak)
-            own.append(private)
+            own.append(max(started, private))
     timings = {}
     with Server(command, folder, flags) as server:
         before, *_ = warm(server)
@@ -173,9 +178,9 @@ def measure(command, folder, app):
         few, many = (counted(command, folder, flags, [request] * n) for n in (FEW, MANY))
         counts[name] = (many - few) // (MANY - FEW)
         startup = few - FEW * counts[name] if startup is None else startup
-    # The system decides how much of the program file it reads ahead, so the same
-    # program peaks up to 160 KiB apart on two machines. `ownKiB` leaves those pages
-    # out, and `bytes` limits the file. `keptKiB` finds memory that grows with the
+    # The system decides how much of the program and its shared libraries it reads
+    # ahead, so the same program peaks up to 160 KiB apart on two machines. `ownKiB`
+    # leaves pages of files out, and `bytes` limits the program file. `keptKiB` finds memory that grows with the
     # requests.
     result = {"startupMs": round(statistics.median(ready), 2), "peakKiB": min(peaks),
               "peaksKiB": sorted(peaks), "ownKiB": min(own), "ownsKiB": sorted(own),

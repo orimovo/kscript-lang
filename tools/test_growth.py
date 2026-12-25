@@ -81,6 +81,10 @@ class Deployed(unittest.TestCase):
                        {"requestInstructions": {"page": 111}}, {"bodyOrder": 2.0}):
             self.assertEqual(len(self.failures(**change)), 1, change)
 
+    def test_pages_of_files_are_no_memory_of_the_program(self):
+        status = "Name:\tapp\nVmHWM:\t    4180 kB\nVmRSS:\t    4000 kB\nRssAnon:\t 380 kB\nRssFile:\t    3616 kB\n"
+        self.assertEqual(deployed.memory(status), (4000, 4180, 564))
+
     def test_a_figure_without_a_baseline_is_refused(self):
         with self.assertRaises(ValueError):
             self.failures(requestInstructions={"page": 100, "other": 1})

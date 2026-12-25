@@ -133,7 +133,7 @@ Pull requests measure the default `--fast` build. The [nightly run](../.github/w
 
 [The deployed check](../tools/deployed.py) builds the web starter and the [issues benchmark](../benchmarks/application/issues.kscript), serves them as in production and compares startup instructions, instructions for each request, the peak of the program's own memory and the size of the file with [baseline.json](../benchmarks/growth/baseline.json). Over 10% more of any fails. It also reports resident memory, startup time, p50, p95 and p99 without failing on them. After an intended change, copy the figures the job prints into the baseline.
 
-The resident peak also counts the pages of the program file that the system has read ahead. One commit had 4,020 KiB on one machine and 4,180 KiB on another. The check therefore leaves the pages of files out, takes the smallest of seven starts and limits the size of the file by itself.
+The resident peak also counts pages of the program file and of shared libraries that the system has read ahead. One commit had 4,020 KiB on one machine and 4,180 KiB on another. The check therefore leaves the pages of files out, takes the smallest of seven starts and limits the size of the program file by itself. It does not limit a new shared library or a file that the program maps: only the reported resident peak shows those.
 
 | Peak of the `--fast` starter | KiB |
 | --- | ---: |
