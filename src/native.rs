@@ -882,7 +882,10 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
     } else {
         source.push_str("use system::{answering, check_deadline, check_run, steps as step_budget};\nfn run(slots: usize) -> Execution { execute(slots).map_err(|(code, said, places, found)| { let said = system::told(&code, said, &places); (code, said, places, found) }) }\n");
         let once = "system::run(|| run(slots), || || run(slots), |error| &error.0)";
-        let turns = program.rules.iter().any(|r| r.name == crate::words::TURNS);
+        let turns = program
+            .rules
+            .iter()
+            .any(|r| r.name == crate::words::TURNS || r.base == crate::words::ROUNDS);
         let once = if turns {
             format!("words::turns(RULES.get_or_init(rules), || {{ system::renew(); {once} }})")
         } else {

@@ -262,6 +262,10 @@ impl Compiled {
         if ops.any(|op| matches!(op, Op::Guard(_, true))) {
             self.trace(&entry.path, false);
         }
+        if entry.path.ends_with("schedule.kscript") {
+            let mark = note(words::ROUNDS, String::new());
+            self.program.rules.push(mark);
+        }
         #[cfg(feature = "host")]
         if entry.logs_requests() && crate::receives(&self.program) {
             let mark = note(words::LOGGED, String::new());

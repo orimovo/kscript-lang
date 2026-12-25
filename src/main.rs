@@ -1989,6 +1989,10 @@ fn main() -> ExitCode {
         args
     });
     let args = args.and_then(script_words).map_err(misfit);
+    #[cfg(all(feature = "host", feature = "ide"))]
+    let _round = env::var_os(schedule::ROUND)
+        .is_some()
+        .then(runtime::bounded);
     let result = args.and_then(|args| {
         human = terminal::interactive(&args);
         dispatch(args)
@@ -1996,10 +2000,13 @@ fn main() -> ExitCode {
     match result {
         Ok(status) => status,
         Err(error) => {
-            let status = if matches!(error["code"].as_str(), Some("KS_INPUT" | "KS_USAGE")) {
-                2
-            } else {
-                3
+            let status = match error["code"].as_str() {
+                Some("KS_INPUT" | "KS_USAGE") => 2,
+                #[cfg(all(feature = "host", feature = "ide"))]
+                Some("KS_STEP_LIMIT") if env::var_os(schedule::ROUND).is_some() => {
+                    schedule::RAN_OUT
+                }
+                _ => 3,
             };
             let report = report(error);
             if human {

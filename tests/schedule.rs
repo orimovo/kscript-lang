@@ -187,3 +187,48 @@ fn a_stop_ends_the_round_as_well() {
         }
     }
 }
+
+#[test]
+fn a_round_that_runs_out_of_steps_is_followed_by_the_next() {
+    // The first round never ends by itself, and no option bounds it.
+    let source = counting("var n = 0\n    while round == 1 { n = (n + 1) % 1000 }\n    return n");
+    for (name, word, code, rounds) in [
+        ("loop", None, 0, 2),
+        ("once", Some("once"), 1, 2),
+        ("by-hand", Some("run"), 3, 1),
+    ] {
+        let project = Scheduled::new(&format!("steps-{name}"), Some(&source));
+        let command = project.start(word.as_slice());
+        let output = command.wait_with_output().unwrap();
+        let seen = (output.status.code(), project.rounds());
+        assert_eq!(seen, (Some(code), rounds), "{name} {output:?}");
+    }
+}
+
+#[test]
+fn a_built_schedule_has_a_step_budget() {
+    let source = counting("var n = 0\n    while round > 0 { n = (n + 1) % 1000 }\n    return n");
+    let project = Scheduled::new("built", Some(&source));
+    let root = project.path("");
+    let root = root.to_str().unwrap();
+    for backend in [None, Some("--native")] {
+        let name = backend.unwrap_or("default");
+        let app = project.path(&format!("app{name}{}", std::env::consts::EXE_SUFFIX));
+        let built = Command::new(env!("CARGO_BIN_EXE_kscript"))
+            .current_dir(&project.0.0)
+            .args(["build", "schedule.kscript", "--out"])
+            .arg(&app)
+            .args(backend)
+            .output()
+            .unwrap();
+        assert!(built.status.success(), "{built:?}");
+        fs::write(project.path("rounds"), "").unwrap();
+        let output = Command::new(&app)
+            .current_dir(&project.0.0)
+            .args(["--read", root, "--edit", root])
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&output.stderr);
+        assert!(said.contains("KS_STEP_LIMIT"), "{backend:?} {output:?}");
+    }
+}

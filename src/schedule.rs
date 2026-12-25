@@ -1,6 +1,7 @@
 //! `kscript schedule`: the project's `schedule.kscript` as an ordinary run,
 //! started again after each round. Its library ends a round with AGAIN, so
-//! every round has a new step budget and reads the files again.
+//! every round has a new step budget and reads the files again. Nobody watches
+//! a round, so it has a step budget without `--steps` too.
 use crate::{Result, diagnostic, modules};
 use serde_json::Value;
 use std::{
@@ -14,6 +15,13 @@ use std::{
 
 /// `schedule.run` of kscript/schedule returns this when its round is over.
 const AGAIN: i32 = 75;
+/// Set for a round: its steps are bounded without `--steps`, and it ends with
+/// `RAN_OUT` when it has none left.
+pub(crate) const RAN_OUT: u8 = 77;
+pub(crate) const ROUND: &str = "KSCRIPT_SCHEDULE_ROUND";
+/// Rounds in a row that may run out of steps with no pause: one for each task
+/// that a scheduler may have.
+const RERUNS: usize = 64;
 /// After a round that failed, such as one without its store.
 const PAUSE: Duration = Duration::from_secs(10);
 const LOOK: Duration = Duration::from_millis(50);
@@ -65,24 +73,53 @@ fn follow(mut round: Child) -> Result<Option<ExitStatus>> {
     }
 }
 
+/// False when the scheduler has to stop.
+fn pause() -> bool {
+    let until = Instant::now() + PAUSE;
+    while Instant::now() < until {
+        if STOP.load(Ordering::Relaxed) {
+            return false;
+        }
+        thread::sleep(LOOK);
+    }
+    true
+}
+
 pub(crate) fn run(words: &[String], json: bool) -> Result<ExitCode> {
     let file = file()?;
     let program = env::current_exe().map_err(failed)?;
     ctrlc::set_handler(|| STOP.store(true, Ordering::Relaxed)).map_err(failed)?;
+    let given = |word: &str| words.iter().any(|w| w == word);
+    let (by_hand, once) = (given("run"), given("once"));
     let mut first = true;
+    let mut ran_out = 0;
     loop {
         let round = Command::new(&program)
             .arg(&file)
             .args(words)
             .args(json.then_some("--json"))
+            .env(ROUND, "1")
             .spawn()
             .map_err(failed)?;
         let Some(status) = follow(round)? else {
             return Ok(ExitCode::from(INTERRUPTED));
         };
         match status.code() {
-            Some(AGAIN) => {}
+            Some(AGAIN) => ran_out = 0,
+            // Its task failed, though the rounds after it did the others.
+            Some(0) if once && ran_out > 0 => return Ok(ExitCode::from(1)),
             Some(0) => return Ok(ExitCode::SUCCESS),
+            // The task that ran out is still held, so the next round does the
+            // others first. A pause could outlast the hold.
+            Some(code) if code == i32::from(RAN_OUT) => {
+                ran_out += 1;
+                if by_hand || once && ran_out > RERUNS {
+                    return Ok(ExitCode::from(3));
+                }
+                if ran_out > RERUNS && !pause() {
+                    return Ok(ExitCode::from(INTERRUPTED));
+                }
+            }
             // It has said why. Wrong words or a missing grant never get better.
             code if first => {
                 return Ok(ExitCode::from(
@@ -90,12 +127,8 @@ pub(crate) fn run(words: &[String], json: bool) -> Result<ExitCode> {
                 ));
             }
             _ => {
-                let until = Instant::now() + PAUSE;
-                while Instant::now() < until {
-                    if STOP.load(Ordering::Relaxed) {
-                        return Ok(ExitCode::from(INTERRUPTED));
-                    }
-                    thread::sleep(LOOK);
+                if !pause() {
+                    return Ok(ExitCode::from(INTERRUPTED));
                 }
             }
         }

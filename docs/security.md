@@ -453,7 +453,7 @@ kscript run worker.kscript --steps 200000000 --deadline 900
 | What runs | Steps | Time |
 | --- | --- | --- |
 | Your own run, a built program with host calls, a worker script | No limit, or `--steps N` | No limit, or `--deadline SECONDS` |
-| Each job of `kscript worker` or a built worker, each line of `kscript shell`, each click, tick or drawing of a window | 50,000,000, or `--steps N` | No limit, or `--deadline SECONDS` |
+| Each job of `kscript worker` or a built worker, each round of `kscript schedule` or of a built `schedule.kscript`, each line of `kscript shell`, each click, tick or drawing of a window | 50,000,000, or `--steps N` | No limit, or `--deadline SECONDS` |
 | A request | 50,000,000 | 5 seconds, whichever comes first |
 | A test, a benchmark, a command plan | 50,000,000 | None, or `--deadline SECONDS` for a test |
 | A function that a type runs | 100,000 for each call, the calls inside it included. They count for the run too | That of the run |

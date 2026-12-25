@@ -25,6 +25,10 @@ pub const TURNS: &str = "turns";
 /// The mark of a service that writes a line for every request.
 #[allow(dead_code)] // Only a build with a host serves.
 pub const LOGGED: &str = "logged";
+/// The mark of a built `schedule.kscript`: nobody watches it, so its run has a
+/// step budget.
+#[allow(dead_code)]
+pub const ROUNDS: &str = "rounds";
 /// What such a program answers after a job, or after none came: run it again.
 #[allow(dead_code)]
 pub const AGAIN: u8 = 75;
@@ -37,7 +41,8 @@ pub const FAILED: u8 = 76;
 #[allow(dead_code)]
 pub fn turns<T, E>(rules: &[Rule], run: impl Fn() -> Result<T, E>) -> Result<T, E> {
     let jobs = rules.iter().any(|r| r.base == MAIN && *r.name == *TURNS);
-    let _each = jobs.then(crate::runtime::bounded);
+    let rounds = rules.iter().any(|r| r.base == ROUNDS);
+    let _each = (jobs || rounds).then(crate::runtime::bounded);
     let mut failed = false;
     loop {
         let result = run()?;
