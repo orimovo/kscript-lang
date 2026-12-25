@@ -205,6 +205,7 @@ impl Question<'_> {
             scope.insert(
                 local.name.clone(),
                 Binding {
+                    written: false,
                     slot: slots.len(),
                     kind,
                     mutable: false,

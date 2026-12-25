@@ -1088,6 +1088,19 @@ impl Val {
         }
     }
 
+    /// A frame of kscript/service from a file that may not send SQL of its
+    /// own: see `compiler/written.rs`.
+    pub fn not_sql(&self) -> Result<(), &'static str> {
+        let first = match self {
+            List(items) => items.first(),
+            _ => None,
+        };
+        match first.is_none_or(|operation| !operation.text().starts_with("sql.")) {
+            true => Ok(()),
+            false => Err("KS_SQL"),
+        }
+    }
+
     /// Text for a person reading output: hidden values are masked.
     pub fn text(&self) -> String {
         self.masked_text()

@@ -359,6 +359,9 @@ pub struct Param {
     pub default: Option<Expr>,
     /// Members of a named choice share a zero-based group ID.
     pub group: Option<usize>,
+    /// `text: written string`: only a text that is written in the program, or
+    /// a list of such texts. See `compiler/written.rs`.
+    pub written: bool,
     pub start: usize,
     pub end: usize,
 }
@@ -2329,6 +2332,7 @@ impl<'a> Parser<'a> {
                         optional: false,
                         default: None,
                         group: None,
+                        written: false,
                         start: token.start,
                         end: token.end,
                     },
@@ -2363,6 +2367,7 @@ impl<'a> Parser<'a> {
                         optional: marked,
                         default,
                         group: None,
+                        written: false,
                         start: token.start,
                         end: token.end,
                     });
@@ -2446,6 +2451,7 @@ impl<'a> Parser<'a> {
                     optional: marked,
                     default,
                     group: None,
+                    written: false,
                     start: token.start,
                     end: token.end,
                 });
@@ -4218,17 +4224,33 @@ impl<'a> Parser<'a> {
                     self.tokens[self.at - 1].left = true;
                     optional = true
                 }
+                let mut written = false;
                 let ty = if lambda && self.text() != ":" {
                     "any".into()
                 } else {
                     self.need(":")?;
-                    self.ty()?
+                    let mark = self.peek();
+                    written = self.text() == "written" && self.word_follows();
+                    if written {
+                        self.bump();
+                    }
+                    let ty = self.ty()?;
+                    if written && !matches!(ty.trim_end_matches('?'), "string" | "string[]") {
+                        return Err(diagnostic_at(
+                            "KS_TYPE",
+                            "written stands before string or list<string>",
+                            mark.start,
+                            mark.end,
+                        ));
+                    }
+                    ty
                 };
                 if names.len().saturating_mul(ty.len()) > 1024 * 1024 {
                     return Err(self.peek().error("Expanded choice type exceeds 1 MiB"));
                 }
                 for (t, name) in names {
                     params.push(Param {
+                        written,
                         name,
                         ty: ty.clone(),
                         optional: false,
@@ -4447,6 +4469,7 @@ impl<'a> Parser<'a> {
                         None
                     },
                     group: None,
+                    written: false,
                     start: token.start,
                     end: token.end,
                 });
@@ -4750,6 +4773,7 @@ impl<'a> Parser<'a> {
                         optional: false,
                         default: None,
                         group: None,
+                        written: false,
                         start: t.start,
                         end: t.start,
                     }],

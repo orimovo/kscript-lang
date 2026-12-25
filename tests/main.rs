@@ -183,3 +183,4 @@ mod view_html;
 mod vm_loop;
 mod vm_recurrence;
 mod worker;
+mod written_sql;

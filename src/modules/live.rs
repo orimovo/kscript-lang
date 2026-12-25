@@ -567,6 +567,7 @@ pub(super) fn lower(
                 .filter(|_| !filled)
                 .map(|default| default.value.clone()),
             group: None,
+            written: false,
             start: field.start,
             end: field.end,
         }

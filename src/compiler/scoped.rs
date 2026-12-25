@@ -2984,6 +2984,7 @@ impl Compiler<'_, '_> {
                 optional: false,
                 default: None,
                 group: None,
+                written: false,
                 start: t.start,
                 end: t.end,
             };
