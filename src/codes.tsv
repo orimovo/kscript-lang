@@ -88,6 +88,7 @@ KS_EXPERIMENTAL	Use of an experimental API	Experimental members may change or be
 KS_EXPOSE	Model is not exposed	A route handler returns only an exposed model, or a type whose whole shape is declared.	Mark the model exposed, or declare the result as a struct or list<T> with only the public fields.
 KS_FAST_UNAVAILABLE	Fast build is not available	The --fast build path is included only in the developer CLI.	Install the developer CLI, or build without --fast.
 KS_FIELD	Missing or invalid field	A value of a refined type must provide every required field and no unknown fields.	Add the missing field, or mark it optional in the type declaration.
+KS_FILE_CHANGED	File changed while it was read	The name belongs to another file now, or the file became shorter, since the loop over its lines began.	Read it again, or read a copy that nobody changes.
 KS_FILE_MISSING	No such file or folder	Nothing in the granted folder has this name.	Check the name. For a file that may be missing use readTextOrNull or exists of kscript/io.
 KS_FMT_ENVIRONMENT	Formatter is not available in this environment	The formatter is a developer tool and is disabled in prod.	Run kscript fmt without --env prod.
 KS_FMT_OMITTED	Formatter library is omitted	The fmt command needs the kscript/fmt library, and the current library selection excludes it.	Remove kscript/fmt from the omitted libraries, or add it with kscript lib add kscript/fmt.
@@ -168,6 +169,7 @@ KS_POLICY	Strict policy requires an ability guard	A route for a model with a str
 KS_PORT	Invalid port number	A port is a whole number from 0 to 65535 written with digits only.	Use a port made of digits only within the valid range.
 KS_PRIVATE	Item is private to its module	Only exported items, and struct fields not marked private or private set, can be used from another file. Data never sets a private field.	Export the declaration, or set the field in the file that declares its struct.
 KS_PROCESS_TIMEOUT	Program ran longer than its time limit	A program started through hostProcess, such as by p.run, is stopped when its timeout expires.	Pass a longer timeout, for example timeout: 30s. The default is 5s and the longest is 15m.
+KS_PROGRAM	No such program was granted	Several programs were granted and the call names none, or it names one that was not granted.	Pass program: with the name of a program from --exec. That is NAME of --exec NAME=/absolute/file, or the file name.
 KS_PROJECT	Not inside a KScript project	make needs a project directory containing kscript.json.	Run it from a project root, or create one with kscript make app DIR.
 KS_READ_ONLY	Operation is not a read	hostServiceRead sends only operations the host knows are reads: sql.query, and http.request with GET or HEAD. hostRedisRead sends only PING, GET and EXISTS.	Use hostService or hostExchange for any other operation, outside a parallel block.
 KS_REEXPORT	Invalid export import	Only the entry file of a library may offer another library, by its identity and under a new name, and only one that the application chooses.	Write export import "owner/name" as member and declare the library as {"shared": true} in the kscript.json of the package.

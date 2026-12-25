@@ -61,6 +61,8 @@ mod ir;
 #[cfg(feature = "host")]
 mod issues_starter;
 mod json;
+#[cfg(feature = "host")]
+mod lines;
 #[cfg(all(feature = "host", feature = "ide"))]
 mod local_service;
 #[cfg(feature = "lsp")]
