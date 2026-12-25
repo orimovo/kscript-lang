@@ -207,6 +207,14 @@ fn nothing_is_made_when_something_is_wrong() {
         work.refused(&["--passkeys", "--dry-run"], "KS_CREATE");
         fs::remove_file(work.0.join("site").join(name)).unwrap();
     }
+    // A program that is not there yet cannot have the name of a page.
+    for name in ["auth.kscript", "auth-views.kscript", "Auth.Test.kscript"] {
+        let manifest = json!({"schemaVersion": 1, "main": name});
+        work.put("kscript.json", &manifest.to_string());
+        work.refused(&[], "KS_CREATE");
+        work.refused(&["--dry-run"], "KS_CREATE");
+    }
+    work.put("kscript.json", "{\"schemaVersion\": 1}\n");
     // Pages that do not compile, here as with an old copy of a package.
     work.catalogue(&PAGES.replace("auth.name()", "auth.gone()"));
     work.refused(&[], "KS_CALL");

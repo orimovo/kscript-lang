@@ -157,7 +157,7 @@ Without an address and without localhost, `kscript serve` says at the start that
 
 ### The pages of kscript make auth
 
-Unreleased: this part needs `kscript/auth` 0.1.0-rc.17.
+Unreleased: this part needs `kscript/auth` 0.1.0-rc.19.
 
 | Command | Makes |
 | --- | --- |
@@ -182,10 +182,12 @@ They are your files from then on. Rename a page in both of the first two files, 
 | `http.referrerPolicy`, and with `--passkeys` `http.contentSecurityPolicy` | A browser hides where a form comes from without the first. The second lets one script of your site run |
 | `environments.local` | Sign-in at `http://localhost`. It becomes the default when no other environment is |
 
-- The command changes all of it or nothing. It stops at a file with one of these names, and at a link in place of a file or a folder. There is no `--force`: move your file first.
+- The command changes all of it or nothing. It stops at a file with one of these names, and at a link in place of a file or a folder. There is no `--force`: move your file first. It also stops when `main` in `kscript.json` names a page, such as `auth.kscript`.
 - A value of yours that says something else stays. The command shows the line to change.
 - It gives no right to a run. You still type `--service` and `--public`, and review the lock.
 - Set `http.origin` before the first build, then run `kscript lib get` and `kscript lock main.kscript`. A built program without it signs nobody in.
+
+⚠️ No page says that an address has an account, but somebody can still conclude it by trying to sign up. A new address gets in: with `--passkeys` at once, with a password at the next sign-in. Do not promise your users more.
 
 ⚠️ An account with only a passkey needs a confirmed address before a mailed link can help its owner. The account page asks for it.
 

@@ -274,6 +274,18 @@ pub(crate) fn make(args: &[String]) -> Result<Value> {
         _ => ENTRY.to_owned(),
     };
     let connect = if missing(&root.join(&main)) {
+        // The program would take the place of a page.
+        if files.keys().any(|name| name.eq_ignore_ascii_case(&main)) {
+            let mut e = error(
+                "KS_CREATE",
+                "Nothing was made. The main of the project has the name of a page",
+            );
+            e["file"] = json!(root.join(&main));
+            e["help"] = json!(
+                "Name another file as main in kscript.json, such as main.kscript, then run kscript make auth again."
+            );
+            return Err(e);
+        }
         files.insert(main.clone(), CONNECT.to_owned());
         settings.set(&["main"], json!(main));
         Value::Null
