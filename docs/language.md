@@ -1116,6 +1116,37 @@ for i in 0..=6 by 3 { echo i }
 
 A range counts up. A reversed range such as `3..0` is empty, in a loop and as a list. Count down with an explicit step: `by -1` visits 3, 2 and 1. The step is a nonzero integer literal, and the sign chooses the direction.
 
+#### A loop over something that comes in parts
+
+⚠️ Needs a KScript newer than 0.16.0.
+
+A `struct` with a method `part()` gives its items some at a time, such as the lines of a long file or the pages of a list. The loop asks for the next part when it needs one and holds one part at a time.
+
+```kscript
+struct Page { items: list<string>, rest: Pages }
+struct Pages {
+    number: int = 1
+    fn part(): Page? {
+        if this.number > 2 => return null
+        return Page(items: ["{this.number}a", "{this.number}b"], rest: Pages(number: this.number + 1))
+    }
+}
+
+for row in Pages() { echo row }
+```
+
+This prints `1a`, `1b`, `2a` and `2b`.
+
+| Rule | Behaviour |
+| --- | --- |
+| Shape | `fn part(): Part?` without parameters. `Part` is a struct with `items: list<T>` and `rest` of the struct's own type. Another shape is `KS_TYPE` at the loop |
+| End | `part()` gives `null`. A part without items is no end |
+| `break`, `continue` | `break` leaves the whole loop, `continue` goes to the next item |
+| A second loop | Starts from the value you give it, so from the beginning again |
+| Value of type `any` | Loops over the names of the fields, as for every struct without `part()` |
+
+Tests: `tests/part_loops.rs`.
+
 ### Output
 
 `echo` prints one line. The text goes out while the program runs, so there is no limit on how much a program prints. [What that means for a service](security.md#memory-budget).
@@ -1274,7 +1305,7 @@ Only four failures are catchable: a `throw` of text or of a value with text `typ
 | Values | `KS_TYPE` outside a method call or a catchable typed boundary, `KS_MONEY`, `KS_MONEY_PRECISION`, `KS_CURRENCY`, `KS_DURATION`, `KS_DURATION_PRECISION`, `KS_HANDLE`, `KS_EMAIL`, `KS_UUID`, `KS_UUID_VERSION`, `KS_UUID_VARIANT`, `KS_IP`, `KS_IP_VERSION`, `KS_CIDR`, `KS_MAC`, `KS_PORT`, `KS_HEX`, `KS_SLUG`, `KS_SEMVER`, `KS_SEMVER_RANGE`, `KS_ENUM`, `KS_REFINEMENT`, `KS_HIDDEN`, `KS_PRIVATE` (a private field, catchable at a typed boundary) |
 | Failures | `KS_THROW` for an uncaught failure or a thrown value that is neither text nor has text `type` and `message`, `KS_ASSERT` |
 | Limits | `KS_VALUE_LIMIT`, `KS_RESOURCE_LIMIT`, `KS_MEMORY`, `KS_STEP_LIMIT`, `KS_TIMEOUT`, `KS_PROCESS_TIMEOUT`, `KS_CANCELLED` |
-| Host services | `KS_GRANT`, `KS_IO`, `KS_UTF8`, `KS_EXISTS`, `KS_FILE_MISSING`, `KS_EDIT`, `KS_NOT_EMPTY`, `KS_ASK`, `KS_STREAM`, `KS_SERVE`, `KS_SERVICE`, `KS_READ_ONLY`, `KS_CLEANUP`, `KS_COPY`, `KS_SOURCE`, `KS_DESTINATION` |
+| Host services | `KS_GRANT`, `KS_IO`, `KS_UTF8`, `KS_EXISTS`, `KS_FILE_MISSING`, `KS_FILE_CHANGED`, `KS_EDIT`, `KS_NOT_EMPTY`, `KS_ASK`, `KS_STREAM`, `KS_SERVE`, `KS_SERVICE`, `KS_READ_ONLY`, `KS_CLEANUP`, `KS_COPY`, `KS_SOURCE`, `KS_DESTINATION` |
 | Entry | `KS_EXIT` for an [exit code](#exit-code) that is not from 0 to 255 |
 | Internal | `KS_STACK`, `KS_INSTRUCTION`, and `KS_OUTPUT` or `KS_RETURN` from a tool handler |
 

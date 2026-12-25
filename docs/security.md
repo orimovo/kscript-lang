@@ -151,7 +151,7 @@ Decided 24 December (user): `--write` never touches a file that is there, and `-
 
 | Flag | Permits below the folder | Host operations |
 | --- | --- | --- |
-| `--read DIR` | Text files up to 1 MiB, other files in parts of up to 1 MiB, and whether something is there, its size and time, and what a folder holds. A file of any size [as an answer](#files-from-outside) | `hostRead`, `hostReadBytes`, `hostStat`, `hostList`, `hostSendRange` |
+| `--read DIR` | Text files up to 1 MiB, the [lines of a longer one](#lines-of-a-file), other files in parts of up to 1 MiB, and whether something is there, its size and time, and what a folder holds. A file of any size [as an answer](#files-from-outside) | `hostRead`, `hostReadBytes`, `hostReadLines`, `hostStat`, `hostList`, `hostSendRange` |
 | `--write DIR` | New files and folders. With `--read`, copies of files up to 64 MiB. What a visitor or another server sent, [as a new file](#files-from-outside) | `hostWrite`, `hostCreateFolder`, `hostCopy`, `hostBodyAccept`, `hostBodySave`, `hostServiceSave` |
 | `--edit DIR` | The same as `--write`, and replacing, extending, moving and deleting | `hostReplace`, `hostAppend`, `hostMove`, `hostDelete`, `hostServiceReplace` |
 
@@ -178,6 +178,21 @@ Decided 24 December (user): `--write` never touches a file that is there, and `-
 - The five seconds of a host call end between calls to the system, not inside one. A deletion that has started runs to its end, and one that fails can leave a part.
 
 Tests: [files](../tests/edit_files.rs), [host rules](../src/disk/tests.rs).
+
+#### Lines of a file
+
+`hostReadLines(name, from, until, seen)` gives some whole lines as `{items, next, until, seen}`, or `null` after the last one. The first call has `0`, `null` and `null`, and each later one passes on what it got. `io.lines` of `kscript/io` does this in a loop.
+
+| Rule | Detail |
+| --- | --- |
+| Checks | Each call checks the name and opens the file again, as every read does |
+| One call | Reads 64 KiB and ends at a line end, `\n` or `\r\n`. A longer line needs a longer read. A line over 1 MiB is `KS_VALUE_LIMIT`, text that is not UTF-8 `KS_UTF8` |
+| A file that grows | Ends where it ended at the first call |
+| Another file under the name | `KS_FILE_CHANGED`: another file number or time of making, a file shorter than at the first call, no file, or other bytes in the 64 before the next line |
+
+⚠️ A change of the same file in its middle, more than 64 bytes before or anywhere behind the next line, is not noticed when the file is not shorter. The loop then reads what is there now.
+
+Tests: [host rules](../src/lines/tests.rs).
 
 #### Files from outside
 
@@ -315,7 +330,7 @@ For a new non-`kscript/` package, the application can [delegate specific operati
 
 | Application delegation | Operations available to that package entry | Additional runtime limit |
 | --- | --- | --- |
-| `read` | `hostRead`, `hostReadBytes`, `hostStat`, `hostList` | `--read DIR` |
+| `read` | `hostRead`, `hostReadBytes`, `hostReadLines`, `hostStat`, `hostList` | `--read DIR` |
 | `write` | `hostWrite`, `hostCreateFolder`, and `hostCopy` together with `read` | `--write DIR` or `--edit DIR` |
 | `edit` | `hostReplace`, `hostAppend`, `hostMove`, `hostDelete` | `--edit DIR` |
 | `ask` | `hostAsk`, `hostAskHidden`, and the questions of `kscript/terminal` | [Who may ask](#asking-a-person) |

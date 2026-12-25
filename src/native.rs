@@ -416,6 +416,12 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             pub fn replace_by(_:&Option<std::path::PathBuf>,_:&str,_:std::time::Instant,_:impl FnOnce(&std::fs::File)->Result<(),&'static str>)->Result<crate::values::Val,&'static str>{Err("KS_GRANT")}"#
         };
         writeln!(source, "mod disk {{\n{disk}\n}}").unwrap();
+        let lines = if uses("hostReadLines") {
+            runtime_source(include_str!("lines.rs"))
+        } else {
+            r#"pub fn call(_:&Option<std::path::PathBuf>,_:&[crate::values::Val],_:std::time::Instant)->Result<crate::values::Val,&'static str>{Err("KS_GRANT")}"#
+        };
+        writeln!(source, "mod lines {{\n{lines}\n}}").unwrap();
         let asking = if asks {
             include_str!("asking.rs")
         } else {

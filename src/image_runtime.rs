@@ -28,6 +28,8 @@ mod files;
 mod form;
 mod gc;
 mod host;
+#[cfg(feature = "host")]
+mod lines;
 mod memory;
 #[cfg(feature = "host")]
 mod packed;

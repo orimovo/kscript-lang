@@ -315,7 +315,9 @@ pub(crate) fn rights(flags: &[String]) -> Result<(), String> {
 /// The flag that allows a host operation, with a value to start from.
 fn right(operation: &str) -> Option<[&'static str; 2]> {
     Some(match operation {
-        "hostRead" | "hostStat" | "hostList" => ["--read", "data"],
+        "hostRead" | "hostReadBytes" | "hostReadLines" | "hostStat" | "hostList" => {
+            ["--read", "data"]
+        }
         "hostWrite" | "hostCreateFolder" | "hostCopy" => ["--write", "data"],
         "hostReplace" | "hostAppend" | "hostMove" | "hostDelete" => ["--edit", "data"],
         "hostEnv" => ["--read-env", "NAME"],

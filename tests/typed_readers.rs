@@ -9,7 +9,7 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
-struct Script(PathBuf);
+pub struct Script(PathBuf);
 
 impl Drop for Script {
     fn drop(&mut self) {
@@ -37,6 +37,11 @@ struct Guest { name: Title, age: Age }
 
 impl Script {
     fn new(source: &str) -> Self {
+        Self::with(&[("first.kscript", LIBRARY)], &format!("{TYPES}{source}"))
+    }
+
+    /// A script and the files beside it.
+    pub fn with(files: &[(&str, &str)], source: &str) -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let dir = std::env::temp_dir().join(format!(
             "ks-reader-{}-{}",
@@ -44,12 +49,13 @@ impl Script {
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
         fs::create_dir(&dir).unwrap();
-        fs::write(dir.join("first.kscript"), LIBRARY).unwrap();
-        fs::write(dir.join("main.kscript"), format!("{TYPES}{source}")).unwrap();
+        for (name, text) in files.iter().chain(&[("main.kscript", source)]) {
+            fs::write(dir.join(name), text).unwrap();
+        }
         Script(dir)
     }
 
-    fn cli(&self, action: &str, args: &[&str], status: i32) -> Value {
+    pub fn cli(&self, action: &str, args: &[&str], status: i32) -> Value {
         let output = Command::new(env!("CARGO_BIN_EXE_kscript"))
             .arg(action)
             .arg(self.0.join("main.kscript"))
@@ -65,7 +71,7 @@ impl Script {
     }
 
     /// The same lines, or the same code, on the VM and as a program.
-    fn both(&self, expected: Result<&[&str], &str>) -> Value {
+    pub fn both(&self, expected: Result<&[&str], &str>) -> Value {
         let status = if expected.is_ok() { 0 } else { 3 };
         let vm = self.cli("run", &[], status);
         let app = self.0.join(format!("app{}", std::env::consts::EXE_SUFFIX));

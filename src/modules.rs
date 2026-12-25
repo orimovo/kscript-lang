@@ -478,6 +478,8 @@ pub(crate) fn reviewed(name: &str, source: &str, parts: Option<&Value>) -> bool 
                     | "94076a7220ef74fc26a48cb7adf5c86eb7f3e37269102b09de94e656331d157a"
                     // 0.3.0 reads and writes bytes.
                     | "24296f8b7e39a85e4f5558ad08f97c13f1d3955997551afcaa8aa3798bf43cba"
+                    // 0.4.0 reads the lines of a file in parts.
+                    | "362b510477b2aac8af86d6901f950da7160c54477b5539fddccaf8a214c61506"
             );
         }
         // 0.1.0-rc.1 has no host operation, so it needs no review.

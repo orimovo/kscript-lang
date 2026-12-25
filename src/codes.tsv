@@ -86,6 +86,7 @@ KS_EXPERIMENTAL	Use of an experimental API	Experimental members may change or be
 KS_EXPOSE	Model is not exposed	A route handler returns only an exposed model, or a type whose whole shape is declared.	Mark the model exposed, or declare the result as a struct or list<T> with only the public fields.
 KS_FAST_UNAVAILABLE	Fast build is not available	The --fast build path is included only in the developer CLI.	Install the developer CLI, or build without --fast.
 KS_FIELD	Missing or invalid field	A value of a refined type must provide every required field and no unknown fields.	Add the missing field, or mark it optional in the type declaration.
+KS_FILE_CHANGED	File changed while it was read	The name belongs to another file now, or the file became shorter, since the loop over its lines began.	Read it again, or read a copy that nobody changes.
 KS_FILE_MISSING	No such file or folder	Nothing in the granted folder has this name.	Check the name. For a file that may be missing use readTextOrNull or exists of kscript/io.
 KS_FMT_ENVIRONMENT	Formatter is not available in this environment	The formatter is a developer tool and is disabled in prod.	Run kscript fmt without --env prod.
 KS_FMT_OMITTED	Formatter library is omitted	The fmt command needs the kscript/fmt library, and the current library selection excludes it.	Remove kscript/fmt from the omitted libraries, or add it with kscript lib add kscript/fmt.

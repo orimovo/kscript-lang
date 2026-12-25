@@ -970,6 +970,7 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         "hostEnv" | "hostStat" | "hostCreateFolder" | "hostAsk" | "hostAskHidden"
         | "hostPrintError" => 1,
         "hostList" | "hostCopy" | "hostReplace" | "hostAppend" | "hostMove" | "hostDelete" => 2,
+        "hostReadLines" => 4,
         "hostClock" | "hostTerminal" => 0,
         #[cfg(feature = "testing")]
         crate::test_app::CALL => 1,
@@ -1073,6 +1074,7 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
             })
         }
         ("hostProcess", _) => Err("KS_TYPE"),
+        ("hostReadLines", args) => crate::lines::call(&host.read, args, deadline),
         ("hostClock", []) => SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .ok()

@@ -59,6 +59,10 @@ fn reaching(name: &str) -> Vec<(&'static str, Vec<Val>)> {
         ("hostRead", vec![text(name)]),
         ("hostReadBytes", vec![text(name), Val::Int(0), Val::Null]),
         ("hostStat", vec![text(name)]),
+        (
+            "hostReadLines",
+            vec![text(name), Val::Int(0), Val::Null, Val::Null],
+        ),
         ("hostList", vec![text(name), Val::Bool(true)]),
         ("hostCopy", vec![text(name), text("new")]),
         ("hostReplace", vec![text(name), text("x")]),
@@ -241,7 +245,7 @@ fn a_call_past_its_deadline_changes_nothing() {
     };
     let past = Instant::now();
     std::thread::sleep(Duration::from_millis(1));
-    // The first two are not in this file.
+    // The first two and the one that reads lines are not in this file.
     for (name, args) in reaching("a/file")
         .into_iter()
         .skip(2)
@@ -250,6 +254,7 @@ fn a_call_past_its_deadline_changes_nothing() {
             ("hostList", vec![text(""), Val::Bool(true)]),
             ("hostCreateFolder", vec![text("new")]),
         ])
+        .filter(|(name, _)| *name != "hostReadLines")
     {
         let result = call(name, &args, &folders, past);
         assert_eq!(result, Err("KS_TIMEOUT"), "{name}");

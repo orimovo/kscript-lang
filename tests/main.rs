@@ -114,6 +114,7 @@ mod package_refusals;
 mod packages;
 mod parallel;
 mod parallel_reads;
+mod part_loops;
 mod perf;
 mod policy_block;
 mod polymorphic_ids;
