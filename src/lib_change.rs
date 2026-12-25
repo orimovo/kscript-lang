@@ -71,7 +71,8 @@ fn hold(work: &Path) -> Result<fs::File> {
     Ok(file)
 }
 
-/// The files of a folder that holds exactly what its pin names.
+/// The files of a folder that holds exactly what its pin names, or its line for
+/// a package from GitHub.
 pub(super) fn untouched(place: &Path, pin: &Value) -> Option<Vec<String>> {
     // Never delete through a link.
     for folder in [place.parent()?, place, &place.join("src")] {
@@ -84,7 +85,11 @@ pub(super) fn untouched(place: &Path, pin: &Value) -> Option<Vec<String>> {
     files.extend(part_names(&info).ok()?.into_iter().map(str::to_owned));
     let parts: Vec<String> = files[1..].iter().map(|f| text(f)).collect::<Option<_>>()?;
     let source = package_digest(&text(&files[0])?, &parts);
-    let same = pin["manifestSha256"] == digest(&manifest) && pin["sourceSha256"] == source;
+    let manifest = digest(&manifest);
+    let same = match pin.get("sha256") {
+        Some(all) => *all == publisher::sha256(&manifest, &source),
+        None => pin["manifestSha256"] == manifest && pin["sourceSha256"] == source,
+    };
     files.push(MANIFEST.into());
     same.then_some(files)
 }

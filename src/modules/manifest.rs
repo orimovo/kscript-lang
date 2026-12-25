@@ -13,7 +13,7 @@ const KEYS: &str = "n*schemaVersion s*name s*version s*kind samain oapaths llfol
     llparts o*dependencies oadevDependencies l*capabilities olcommands oahttp oasettings \
     oaenvironments oaapp slkscript";
 const DEPENDENCY: &str = "s*path s*version l*labels o*pin b*service b*listen \
-    b*write b*edit b*handlers l*host blshared";
+    b*write b*edit b*handlers l*host blshared sacommit sasha256";
 const HTTP: &str = "l*contentSecurityPolicy l*cacheControl l*referrerPolicy l*openerPolicy \
     l*permissionsPolicy l*cookieDomains l*redirectOrigins l*sessionSameSite n*port";
 const ENVIRONMENT: &str = "o*settings n*port b*default";
