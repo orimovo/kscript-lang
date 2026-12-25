@@ -433,13 +433,15 @@ pub(crate) fn policy_lines(root: &Module) -> String {
 // Adapters that apply `http.sessionSameSite`. An older one would ignore the
 // key and send Lax cookies, so the application is refused instead.
 #[cfg(feature = "host")]
-const SESSION_POLICY_ADAPTERS: [&str; 3] = [
+const SESSION_POLICY_ADAPTERS: [&str; 4] = [
     // 0.3.0-rc.3
     "d7746bc847c72dbb25fccc2880dc87dcbbf8cd9cb494966cf042dc43256f2f4e",
     // 0.3.0-rc.4
     "7466ddc79a76831433660b58df0bc5bd6712b7b98f5b53f03dcfd7b3957fe505",
     // 0.3.0-rc.5
     "3d6f9b0745858dc1fc5db2984d1f8018e985724d905ef0568e07e1e54a7efc5d",
+    // 0.3.0-rc.9
+    "f4db66595229f59ac435d14b86797d20f8c81a90e88d3f29bb047bf3e0155e66",
 ];
 
 #[cfg(feature = "host")]
