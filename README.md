@@ -189,6 +189,7 @@ Start with the [implementation sequence](plans/plan-index.md) for the proposed c
 | [Web pages](docs/web.md) | How do I use web pages? |
 | [Routes and APIs](docs/http.md) | How do I use routes and APIs? |
 | [Components](docs/components.md) | How do I use components? |
+| [Settings and environments](docs/settings.md) | How do I give an application its settings, secrets and environments? |
 | [Sign-in](docs/auth.md) | How do I use sign-in? |
 | [Desktop dialogs](docs/desktop.md) | How do I use desktop dialogs? |
 | [Documents](docs/documents.md) | How do I use documents? |

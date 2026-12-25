@@ -11,12 +11,12 @@ export interface Comp { members: int }
 export fn block(name: string): Comp => {members: 0}
 export fn field(self: Comp, name: string, type: FieldType): Comp => self
 export fn member(self: Comp, name: string): Comp => {members: self.members + 1}
-export fn view(self: Comp, source: string, refs: list): Comp => self
 "#;
 
 const VIEW: &str = r#"
-export interface View { source: string, refs: list, values: map }
-export fn declare(source: string, refs: list, values: map): View => {source: source, refs: refs, values: values}
+export sealed type Html with [string] {}
+export fn escapeValue(value: any): string => "{value}"
+export fn control(action: string): string => 'value="' + action + '"'
 "#;
 
 /// A window library: an element is data and a handler returns the next state.
@@ -98,9 +98,10 @@ impl Drop for Project {
     }
 }
 
-const APP: &str = "let next = ui.window(s, Card.ui)\necho next.count\necho Card.ui(next).label\nlet slide = Card.ui({title: \"Tea\", count: 9}).change\nif slide != null { let moved: Card = slide(4)\necho moved.count }\necho Card.terminal(next)\necho Card.terminal({title: \"Tea\", count: 0})\necho Card.view(next).values.title\n";
+const APP: &str = "let next = ui.window(s, Card.ui)\necho next.count\necho Card.ui(next).label\nlet slide = Card.ui({title: \"Tea\", count: 9}).change\nif slide != null { let moved: Card = slide(4)\necho moved.count }\necho Card.terminal(next)\necho Card.terminal({title: \"Tea\", count: 0})\necho Card.view(next)\n";
 
-const EXPECTED: &str = "2\nTea: 2\n13\nTea: 2\nTea is new\nTea";
+const EXPECTED: &str =
+    "2\nTea: 2\n13\nTea: 2\nTea is new\n<p>Tea</p><button value=\"up\">+</button>";
 
 #[test]
 fn one_component_draws_on_each_surface_with_the_same_actions_on_both_backends() {

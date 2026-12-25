@@ -199,6 +199,15 @@ fn dev_packages_cannot_be_reached_via_relative_paths_or_libraries() {
     );
     p.fails(&["run", MAIN], "KS_MANIFEST");
     p.fails(&["run", MAIN, "--env", "dev"], "KS_MANIFEST");
+    // A tool that ships with the command is for the application alone.
+    p.write(
+        "libs/math/kscript.json",
+        &MATH.replace(
+            "1,",
+            r#"1,"dependencies":{"kscript/mcp":{"version":"0.1.0"}},"#,
+        ),
+    );
+    p.fails(&["run", MAIN], "KS_MANIFEST");
     let nested = MATH.replace(
         "1,",
         r#"1,"dependencies":{"acme/probe":{"path":"vendor"}},"#,

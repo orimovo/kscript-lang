@@ -5,7 +5,9 @@ use crate::json::json;
 use crate::{
     Result, codes,
     compiler::shell::{self as lines, Kind, Variable},
-    diagnostic, failure, memory, misfit, modules, runtime, syntax,
+    diagnostic, failure, memory, misfit,
+    modules::{self, environment},
+    runtime, syntax,
     syntax::{S, Stmt},
     system, terminal, usage,
     values::Val,
@@ -15,7 +17,6 @@ use crate::{
 use serde_json::Value;
 use std::{
     collections::{BTreeSet, HashSet},
-    env,
     io::{BufRead, ErrorKind, IsTerminal, Read, Write},
     path::Path,
     process::ExitCode,
@@ -34,6 +35,8 @@ const OPTIONS: [&str; 10] = [
     "--steps",
     "--memory",
 ];
+
+const ELSEWHERE: &str = "Start the shell on your own machine.";
 
 struct Session {
     typed: modules::shell::Typed,
@@ -192,6 +195,8 @@ impl Session {
         let mut stmts = kept.clone();
         stmts.extend(new.iter().cloned());
         let graph = self.typed.load(&self.text, stmts, self.dev)?;
+        environment::mode(environment::Mode::Run);
+        graph[0].start_environment()?;
         let names: HashSet<&str> = new.iter().filter_map(declaration).collect();
         let earlier: Vec<Variable> = self.variables.clone();
         let earlier: Vec<Variable> = earlier
@@ -199,6 +204,7 @@ impl Session {
             .filter(|var| !names.contains(var.name.as_str()))
             .collect();
         let mut line = lines::line(&graph, &earlier, from)?;
+        crate::not_in_production()?;
         line.compiled.program.arm_reads();
         line.compiled.program.lend();
         system::renew();
@@ -396,16 +402,9 @@ fn read(asks: bool) -> std::io::Result<Option<String>> {
 }
 
 pub(crate) fn run(args: &[String], human: bool) -> Result<ExitCode> {
-    let environment = crate::environment(&mut vec![])?;
-    if env::var_os("KSCRIPT_ENV").is_some() && environment == "prod" {
-        let mut error = diagnostic(
-            "KS_TOOL_ENVIRONMENT",
-            "Developer commands are disabled in production",
-        );
-        error["help"] = "Start the shell on your own machine.".into();
-        return Err(error);
-    }
-    let given: Vec<String> = args.to_vec();
+    let mut given = [&["shell".to_owned()], args].concat();
+    let dev = crate::chosen(&mut given, ELSEWHERE)?;
+    given.remove(0);
     let (mut options, given) = words::split(given).map_err(misfit)?;
     options.retain(|flag| flag != "--json");
     let ours = |flag: &String| !flag.starts_with("--") || OPTIONS.contains(&flag.as_str());
@@ -414,7 +413,7 @@ pub(crate) fn run(args: &[String], human: bool) -> Result<ExitCode> {
     }
     system::configure(&options).map_err(|code| failure(&code))?;
     runtime::printing(runtime::Printing::Live);
-    let mut session = Session::open(environment != "prod")?;
+    let mut session = Session::open(dev)?;
     let entry = session.typed.entry().to_owned();
     let asks = std::io::stdin().is_terminal();
     if asks {

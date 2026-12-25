@@ -256,7 +256,7 @@ fn a_right_is_only_a_flag_of_the_start() {
     for flags in [
         &["--listen", "127.0.0.1:0"][..],
         &["--serve"],
-        &["--env", "dev"],
+        &["--env", "missing"],
         &["words"],
         &["--read"],
         &["--read", "missing"],
@@ -690,4 +690,38 @@ fn a_long_block_is_read_in_one_go() {
     let (short, long) = (time(500), time(8_000));
     // Read again for each line it would take 256 times as long.
     assert!(long < short * 100, "{short:?} {long:?}");
+}
+
+/// The environment of the project gives a line its settings. Production is
+/// refused, also when only a `.env` file names it.
+#[test]
+fn the_shell_has_the_environment_of_the_project_and_never_production() {
+    let project = Project::new("shell-environment");
+    let library = include_str!("support/stand_ins/settings.kscript");
+    project.write("files/index.kscript", library);
+    let manifest = project.0.join("kscript.json");
+    let grant = |more: Value| {
+        project.grant(serde_json::json!(["settings"]));
+        let mut all: Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+        for (key, value) in more.as_object().unwrap() {
+            all[key] = value.clone();
+        }
+        fs::write(&manifest, all.to_string()).unwrap();
+    };
+    let staged = |name: &str| serde_json::json!({"environments":{name:{"settings":{"name":"from kscript.json"}},"other":{}}});
+    grant(staged("staging"));
+    project.main("echo 1");
+    let lines = "import \"acme/files\" as files\nfiles App { name: string }\necho App.name\n";
+    let run = typed(&project, &["--env", "staging"], lines);
+    assert_eq!(run.ok(), ["from kscript.json"]);
+    grant(staged("production"));
+    project.write(".env", "KSCRIPT_ENV=production\n");
+    // It does not start, and then no line runs.
+    for flags in [&["--env", "production"][..], &[]] {
+        let run = typed(&project, flags, lines);
+        assert_ne!(run.code, Some(0), "{flags:?}");
+        assert!(run.all.contains("KS_TOOL_ENVIRONMENT"), "{flags:?}");
+        let ran = |line: &String| line == "from kscript.json";
+        assert!(!run.lines.iter().any(ran), "{flags:?}");
+    }
 }

@@ -328,6 +328,31 @@ fn a_worker_takes_an_environment_and_lists_on_standard_output() {
     assert_eq!(text(&output), "Resize,Send all json\n");
 }
 
+/// A `.env` file can name production as well. Then no command for development
+/// goes on, and an environment of the project's own gets its worker.
+#[test]
+fn a_file_that_names_production_ends_what_is_for_development() {
+    let jobs = Jobs::new("dotenv");
+    let manifest = fs::read_to_string(jobs.0.0.join("kscript.json")).unwrap();
+    let mut manifest: Value = serde_json::from_str(&manifest).unwrap();
+    manifest["environments"] = json!({"production":{},"staging":{}});
+    jobs.0.write("kscript.json", &manifest.to_string());
+    jobs.0.ok(&["lock", "main.kscript"]);
+    for words in [
+        &["--env", "staging"][..],
+        &["--env", "staging", "--workers", "2"],
+    ] {
+        assert_eq!(jobs.work(None, 1, words).0, Some(0), "{words:?}");
+    }
+    jobs.0.write(".env", "KSCRIPT_ENV=production\n");
+    assert_eq!(jobs.code(&["worker", "once"]), "KS_TOOL_ENVIRONMENT");
+    assert_eq!(jobs.code(&["queue"]), "KS_TOOL_ENVIRONMENT");
+    let now = ["run", "main.kscript", "send", "--jobs", "now"];
+    assert_eq!(jobs.code(&now), "KS_JOBS_NOW");
+    let named = [&now[..], &["--env", "production"]].concat();
+    assert_eq!(jobs.code(&named), "KS_JOBS_NOW");
+}
+
 /// Names of the program that the made worker uses itself.
 #[test]
 fn a_program_may_use_any_name() {

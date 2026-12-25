@@ -6,7 +6,7 @@
 
 ## Generate a project guide
 
-The developer CLI on main can write offline guidance for a project. The published 0.1.5 preview predates this command. Start in a project containing a checked application entry.
+The developer CLI on main can write offline guidance for a project. Start in a project containing a checked application entry.
 
 ```sh
 kscript agents --print
@@ -66,9 +66,9 @@ Configure a standard LSP client to launch the developer CLI with the following p
 {"command":"kscript","args":["lsp","--env","dev"],"transport":"stdio"}
 ```
 
-The [kscript/lsp library](https://github.com/orimovo/kscript-libraries/blob/0b9f58df8d1eb70ec3005cc2b3061844e07855a9/libraries/kscript-lsp/src/index.kscript) declares the capabilities and builds protocol replies. The optional [host](../src/lsp.rs) handles bounded transport, UTF-16 positions, document snapshots and compiler queries. The production build leaves the server out. Older catalogues retain diagnostics and completion.
+The [kscript/lsp library](https://github.com/orimovo/kscript-libraries/blob/0b9f58df8d1eb70ec3005cc2b3061844e07855a9/libraries/kscript-lsp/src/index.kscript) declares the capabilities and builds protocol replies. The optional [host](../src/lsp.rs) handles bounded transport, UTF-16 positions, document snapshots and compiler queries. The production build leaves the server out.
 
-With 0.2.0, editors can request hover, signatures, detailed completions, definitions, type definitions, references, highlights, local rename, outline, folding, hints, semantic tokens, quick fixes, formatting, links, code lenses and offline docs. See [transcript tests](../tests/lsp.rs). Formatting respects the formatter selection. By default the server only analyses open buffers. Open sibling files can supply exported definitions and same-directory file renames can update relative imports in open buffers.
+Editors can request hover, signatures, detailed completions, definitions, type definitions, references, highlights, local rename, outline, folding, hints, semantic tokens, quick fixes, formatting, links, code lenses and offline docs. See [transcript tests](../tests/lsp.rs). Formatting respects the formatter selection. By default the server only analyses open buffers. Open sibling files can supply exported definitions and same-directory file renames can update relative imports in open buffers.
 
 The VS Code extension starts the server with the folders of a trusted window ([settings](editor.md#what-the-editor-may-read)). Other LSP clients name up to 8 trusted folders. Nothing else grants one, and `workspaceFolders` in a message is ignored.
 

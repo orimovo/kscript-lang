@@ -66,6 +66,8 @@ This prints `2  int`, without a prompt. A line that fails does not stop the ones
 | `T?` that has a value | Counts as `T` in the lines after it |
 | Budget | Each line has the [step budget](security.md) and `--deadline` of a run of its own. All variables together stay inside `--memory` |
 | Hidden values | Show as `<hidden>`, also inside a list or a struct. A line that you type with a secret stays in your terminal's own history |
-| Production | The shell is a developer command. It does not start with `KSCRIPT_ENV=prod`, and the production `kscript` does not have it |
+| Environment | `--env NAME` and [a project's own environments](settings.md) work as for a program |
+| Production | The shell is a developer command. It does not run in `prod` or `production`, however that is chosen, and the production `kscript` does not have it |
+| Size | A line, or a block over more lines, of more than 4 MB ends the shell with `KS_MODULE_LIMIT` |
 
 It writes no history file. For arrow keys and history use a tool of your system, such as `rlwrap kscript shell`. That tool keeps what you type, secrets too.

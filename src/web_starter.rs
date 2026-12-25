@@ -19,6 +19,7 @@ pub(crate) fn create(root: &Path) -> crate::Result<Value> {
         starters::library(&libs, name, &format!("kscript-{name}"), &mut files)?;
     }
     files.extend([
+        starters::ignored(),
         ("data/name.txt".into(), "KScript".into()),
         (
             "home.test.kscript".into(),

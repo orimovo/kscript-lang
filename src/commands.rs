@@ -117,23 +117,19 @@ pub(crate) fn recover() -> Result<()> {
 
 /// The version of a tool that comes with the compiler.
 fn tool_release(libraries: &Catalogue, name: &str) -> Result<String> {
-    if name != "kscript/lsp" {
+    if name != LSP {
         return Ok(TOOL_VERSION.to_owned());
     }
     let (raw, _) = libraries.package(name)?;
     let manifest: Value = serde_json::from_str(raw).map_err(|_| manifest_error())?;
-    let version = manifest["version"].as_str().unwrap_or_default();
-    let known = matches!(
-        version,
-        "0.3.2" | "0.3.1" | "0.3.0" | "0.2.0" | TOOL_VERSION
-    );
     let none = || {
         error(
             "KS_PACKAGE_VERSION",
             "No matching version in this KScript release",
         )
     };
-    known.then(|| version.to_owned()).ok_or_else(none)
+    let known = manifest["version"] == LSP_VERSION;
+    known.then(|| LSP_VERSION.to_owned()).ok_or_else(none)
 }
 
 /// Whether the release has the version that was asked for. Without a selector
@@ -175,12 +171,12 @@ pub(crate) fn add(spec: &str, global: bool, allow: &[String]) -> Result<Value> {
         e
     };
     let unasked = || error("KS_USAGE", "--allow is for libraries of a project");
-    if matches!(name, MCP | FMT | "kscript/lsp" | "kscript/debug") {
+    if matches!(name, MCP | FMT | LSP | "kscript/debug") {
         if !allow.is_empty() {
             return Err(unasked());
         }
         let version = match name {
-            "kscript/lsp" => tool_release(&Catalogue::load()?, name)?,
+            LSP => tool_release(&Catalogue::load()?, name)?,
             _ => TOOL_VERSION.to_owned(),
         };
         select(name, &version, selector)?;
@@ -257,7 +253,7 @@ pub(crate) fn add(spec: &str, global: bool, allow: &[String]) -> Result<Value> {
             return Err(unasked());
         }
         let (command, export) = if id == CHROME {
-            // The published 0.1.0 package predates the command declaration.
+            // The package declares no command: this one is part of the CLI.
             ("chrome", "extension")
         } else {
             let entries = data["commands"]

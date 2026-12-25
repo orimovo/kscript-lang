@@ -16,6 +16,7 @@ mod asks;
 mod bundles;
 #[cfg(feature = "lsp")]
 mod models;
+mod patterns;
 
 // cursor() can only return finished top-level statements. Give the parser a
 // complete member and close the surrounding expression and blocks so it can
@@ -369,6 +370,7 @@ fn literal_type<'a>(value: &E, fence: &impl Fn(&str) -> &'a str) -> &'a str {
         E::Money(_) => "money",
         E::Duration(_) => "duration",
         E::Handle(_) => "handle",
+        E::Regex(_) => "regex",
         E::List(_) => "list",
         E::Map(..) | E::Parallel(_) => "map",
         _ => "any",
@@ -443,7 +445,8 @@ fn outer_enum<'a>(
 }
 
 /// What follows `Card.` for a component `ty`, written `Card` or `alias.Card`:
-/// its methods, and `Action`. The flag says that the name is called.
+/// its methods, and `Action`. Settings `App.` have their fields. The flag says
+/// that the name is called.
 fn component_members<'a>(
     decls: &'a [Stmt],
     graph: Option<&'a [Module]>,
@@ -464,6 +467,11 @@ fn component_members<'a>(
         (!name.contains(['#', '@', '.'])).then_some(name)
     };
     let shared = |export: bool| home == 0 || export;
+    #[cfg(feature = "host")]
+    if shared(outer.export) && compiler::is_settings(graph, home, &outer.name) {
+        let fields = outer.members.iter();
+        return fields.map(|(name, _)| (name.as_str(), false)).collect();
+    }
     graph[home]
         .stmts
         .iter()
@@ -1041,12 +1049,28 @@ fn declared_names(
         Error,
         Policy(usize),
         Keys(&'a str, usize),
+        // The mapping of a nested field: the struct around it and the field.
+        Nested(&'a str, &'a str),
         // The payload of `throw Name`: its error, the bracket that holds the
         // fields, and whether `message` is one of them.
         Payload(&'a str, Option<&'a str>, usize, bool),
     }
+    if let Some(open) = head.iter().rposition(|t| *t == "(")
+        && matches!(head.last(), Some(&("(" | ",")))
+        && qualifier.is_none()
+        && matches!(head[..open], [.., "error", name] if name.starts_with(char::is_alphabetic))
+    {
+        let left = [("status", ": "), ("exposed", "")];
+        let left = left
+            .into_iter()
+            .filter(|(word, _)| !head[open..].contains(word));
+        return Some(left.map(|(word, after)| (word.to_owned(), after)).collect());
+    }
     let want = match head {
-        [.., "->", "parseJson", "("] => Want::Mapping,
+        [.., ")", "->", compiler::READS_MODIFIER, "("] => Want::Mapping,
+        [.., "->", "parseJson", "("] | [.., "->", "parseJson" | "toJson", "(", "["] => {
+            Want::Mapping
+        }
         [.., "->", "toJson", "("] => Want::Written,
         [.., "json", _, "for"] => Want::Struct,
         [.., "throw" | "catch"] => Want::Error,
@@ -1077,10 +1101,12 @@ fn declared_names(
                 _ => return None,
             };
             let line = s[..start].trim_end_matches([' ', '\t']);
-            if !(matches!(head.last(), Some(&("{" | ","))) || line.ends_with('\n')) {
-                return None;
+            match &head[open..] {
+                [.., field, ":"] | [.., field, ":", _, "with"] => Want::Nested(ty, field),
+                [.., "{" | ","] => Want::Keys(ty, open),
+                _ if line.ends_with('\n') => Want::Keys(ty, open),
+                _ => return None,
             }
-            Want::Keys(ty, open)
         }
     };
     let tree = syntax::parse(s)
@@ -1099,6 +1125,20 @@ fn declared_names(
                 .collect(),
         );
     }
+    // The last part of a type's name, which a file may import another way.
+    fn plain(ty: &str) -> &str {
+        let ty = ty.strip_prefix("hidden ").unwrap_or(ty);
+        let ty = ty.trim_end_matches(['?', '[', ']']);
+        ty.rsplit('.').next().unwrap_or(ty)
+    }
+    let nested = match want {
+        Want::Nested(ty, field) => {
+            let rule = declaration(tree, graph.as_deref(), 0, ty)?;
+            let (_, kind) = rule.members.iter().find(|(name, _)| name == field)?;
+            Some(plain(kind))
+        }
+        _ => None,
+    };
     if let Want::Payload(name, alias, open, call) = want {
         let ty = alias.map_or_else(|| name.to_owned(), |alias| format!("{alias}.{name}"));
         let error = declaration(tree, graph.as_deref(), 0, &ty).filter(|d| d.error)?;
@@ -1116,6 +1156,13 @@ fn declared_names(
     let fits = |stmt: &S| -> Option<String> {
         match (want, stmt) {
             (Want::Mapping | Want::Written, S::Type(d)) if d.mapping.is_some() => {
+                Some(d.name.clone())
+            }
+            (Want::Nested(..), S::Type(d))
+                if d.mapping
+                    .as_ref()
+                    .is_some_and(|m| Some(plain(&m.target.0)) == nested) =>
+            {
                 Some(d.name.clone())
             }
             (Want::Written, S::Type(d))
@@ -1818,6 +1865,12 @@ fn contract_site(
                             })
                             .map(|name| format!("{name}{parens}")),
                     );
+                    // A library that tells a form from JSON reads by a mapping.
+                    if functions(library, true).any(|f| compiler::form_receiver(init, f))
+                        && !items.iter().any(|name| name.starts_with("reads("))
+                    {
+                        items.push(format!("{}{parens}", compiler::READS_MODIFIER));
+                    }
                 }
                 return Some(ContractSite::Names(items));
             }
@@ -2479,6 +2532,12 @@ fn complete_in(
             return Ok(empty);
         }
     }
+    if let Some(names) = patterns::names(&tokens) {
+        for name in names {
+            offer(&name, "");
+        }
+        return Ok(json!({"items":items,"start":start,"end":end}));
+    }
     if let [.., receiver, op @ ("." | "?." | "->")] = tokens.as_slice() {
         let Some(tree) = member_tree(s, start, &tokens) else {
             return Ok(empty);
@@ -2546,6 +2605,17 @@ fn complete_in(
             }
             target => target,
         };
+        // `App` is bound to its block, and stands for its values.
+        #[cfg(feature = "host")]
+        if *op == "."
+            && let Some(g) = graph.as_deref()
+            && compiler::is_settings(g, 0, receiver)
+        {
+            for (name, _) in component_members(&tree, Some(g), receiver) {
+                offer(name, "");
+            }
+            return Ok(json!({"items":items,"start":start,"end":end}));
+        }
         match target {
             // A behaviour contract exposes only its own methods.
             Some(Site::Kind(_, Some(rule))) if *op == "->" && !rule.contract.is_empty() => {

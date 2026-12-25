@@ -120,6 +120,8 @@ pub fn result(args: &[String], value: &Value, human: bool) {
             }
             println!("Checked  {}   No errors", file())
         }
+        #[cfg(feature = "host")]
+        "env" if value["settings"].is_array() => environment(value),
         "build" => println!("Built  {}", field("executable")),
         "lock" => println!("Locked dependencies for {}", file()),
         "make" if value["name"].is_string() => println!(
@@ -232,6 +234,62 @@ pub fn result(args: &[String], value: &Value, human: bool) {
             println!("Locked inputs for {}", clean(name))
         }
         _ => println!("{}", escaped(&format!("{value:#}"))),
+    }
+}
+
+/// `kscript env` for a person.
+#[cfg(feature = "host")]
+fn environment(value: &Value) {
+    let text = |value: &Value| match value {
+        Value::Null => String::new(),
+        Value::String(text) => clean(text),
+        other => clean(&other.to_string()),
+    };
+    match value["environment"].as_str() {
+        Some(name) => println!("Environment  {}  ({})", clean(name), text(&value["reason"])),
+        None => println!("Environment  none"),
+    }
+    let rows = |key: &str| value[key].as_array().cloned().unwrap_or_default();
+    let all = rows("environments");
+    if !all.is_empty() {
+        println!(
+            "\n  {:<16} {:<8} {:<16} Declared in",
+            "Name", "Default", ".env.NAME"
+        );
+    }
+    for entry in all {
+        let yes = |key: &str, word: &'static str| if entry[key] == true { word } else { "" };
+        let extends = match entry["extends"].as_str().filter(|s| !s.is_empty()) {
+            Some(parent) => format!("  extends {}", clean(parent)),
+            None => String::new(),
+        };
+        println!(
+            "  {:<16} {:<8} {:<16} {}{extends}",
+            text(&entry["name"]),
+            yes("default", "yes"),
+            yes("file", "present"),
+            text(&entry["from"])
+        );
+    }
+    let settings = rows("settings");
+    if !settings.is_empty() {
+        println!(
+            "\n  {:<24} {:<24} {:<20} Value",
+            "Setting", "Variable", "From"
+        );
+    }
+    for entry in settings {
+        let shown = match (&entry["value"], entry["hidden"] == true) {
+            (Value::Null, true) if entry["state"] == "set" => "<hidden>".into(),
+            (Value::Null, _) => text(&entry["state"]),
+            (value, _) => text(value),
+        };
+        let name = format!("{}.{}", text(&entry["block"]), text(&entry["field"]));
+        println!(
+            "  {name:<24} {:<24} {:<20} {shown}",
+            text(&entry["variable"]),
+            text(&entry["from"])
+        );
     }
 }
 

@@ -886,6 +886,19 @@ fn process_deadline(limit: i64, outer: Option<Instant>) -> Checked<(Instant, boo
 }
 
 impl Host {
+    /// A variable of the shell, or what a debugger gives in its place, for a
+    /// name that is allowed.
+    fn shell(&self, name: &str) -> Option<std::ffi::OsString> {
+        if !self.env.iter().any(|n| n == name) {
+            return None;
+        }
+        #[cfg(feature = "debug")]
+        if let Some(value) = self.given.get(name) {
+            return value.clone().map(Into::into);
+        }
+        std::env::var_os(name)
+    }
+
     /// Lets the provider fetch an answer of any size and writes it to a file,
     /// which has its name only once all of it is there. The provider never
     /// learns the name. An answer without a file, such as a 404, is no error.
@@ -969,6 +982,9 @@ impl Host {
 
 pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
     let count = match name {
+        "hostSettingReady" => 0,
+        "hostSettingKept" | "hostSettingFailed" => 1,
+        "hostSetting" | "hostSettingKeep" | "hostSettingOverride" => 2,
         "hostService" | "hostServiceRead" | "hostRedisRead" | "hostRead" | "hostReceive"
         | "hostReceiveBytes" | "hostByteLength" | "hostFileInfo" | "hostSocket" => 1,
         "hostSendFile" | "hostReadBytes" | "hostBodyBytes" | "hostServiceSave"
@@ -987,6 +1003,12 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
     };
     let start = stack.len().checked_sub(count).ok_or("KS_STACK")?;
     let args = stack.drain(start..);
+    // A declared setting is read by every worker alike, may be secret and
+    // stays in the program.
+    if name.starts_with("hostSetting") {
+        let shell = |name: &str| HOST.with_borrow(|host| host.shell(name));
+        return crate::settings::call(name, args.as_slice(), shell);
+    }
     // Nothing hidden leaves the program: reveal it where it is sent.
     if args.as_slice().iter().any(Val::holds_hidden) {
         return Err("KS_HIDDEN".into());
@@ -1089,19 +1111,16 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
             .and_then(|d| i64::try_from(d.as_millis()).ok())
             .map(Val::Int)
             .ok_or("KS_IO"),
-        // Read at the call, never at build time. Errors carry codes only.
+        // Read at the call, never at build time. Errors carry codes only. A
+        // `.env` file of the project needs no flag, the shell does.
         ("hostEnv", [Val::Str(name)]) => {
-            if !host.env.iter().any(|n| n.as_str() == &**name) {
-                return Err(DENIED);
-            }
-            #[cfg(feature = "debug")]
-            if let Some(value) = host.given.get(&**name) {
-                return Ok(value
-                    .as_deref()
-                    .map_or(Val::Null, |value| Val::Str(value.into())));
-            }
-            match std::env::var_os(&**name) {
-                None => Ok(Val::Null),
+            let granted = host.env.iter().any(|n| n.as_str() == &**name);
+            match host.shell(name) {
+                None => match crate::settings::line(name) {
+                    Some((value, _)) => Ok(Val::Str(value.into())),
+                    None if granted => Ok(Val::Null),
+                    None => Err(DENIED),
+                },
                 Some(value) if value.len() > MAX_ENV_BYTES => Err(LIMIT),
                 Some(value) => value
                     .into_string()

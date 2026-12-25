@@ -172,6 +172,7 @@ impl Compiler<'_, '_> {
             if name.contains('.') {
                 return Err(err("KS_TYPE", (*start, *end), &super::unknown_type(name)));
             }
+            self.error_names(name, (*start, *end));
             return Ok(false);
         };
         // A payload names only declared fields, so a misspelling is not
@@ -196,6 +197,7 @@ impl Compiler<'_, '_> {
         }
         let actual = self.expr_for(&checked, &ty)?;
         self.cast(&actual, &ty, Some(&checked))?;
+        self.mark_answer(&ty);
         Ok(true)
     }
     pub(super) fn return_value(&mut self, v: Option<&Expr>) -> Result<()> {
@@ -302,6 +304,9 @@ impl Compiler<'_, '_> {
         statement: bool,
     ) -> Result<String> {
         let boundary = expected.filter(|_| typed);
+        if let Some(kind) = kind {
+            self.error_names(kind, (input.end, fallback.start));
+        }
         // Built as data and checked when it runs, so its literals are noted here.
         if let Some(expected) = expected {
             self.literal(input, expected, false)?;
@@ -443,6 +448,9 @@ impl Compiler<'_, '_> {
         }
         for catch in catches {
             self.refusal_filter(catch.kind.as_deref(), catch.kind_at)?;
+            if let Some(kind) = &catch.kind {
+                self.error_names(kind, catch.kind_at);
+            }
             self.facts = failed_entry.clone();
             self.scopes.push(HashMap::new());
             let slot = self.declare(&catch.name, "map".into(), false)?;

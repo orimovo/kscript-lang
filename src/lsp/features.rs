@@ -123,6 +123,10 @@ impl Analysis<'_> {
                 "comment"
             } else if t.starts_with(['\'', '"', '`', '@']) {
                 "string"
+            } else if crate::syntax::pattern_parts(t).is_some() {
+                // A client that knows no patterns shows text.
+                let known = names.iter().any(|name| name == "regexp");
+                if known { "regexp" } else { "string" }
             } else if t.starts_with(|c: char| c.is_ascii_digit()) {
                 "number"
             } else if matches!(
@@ -671,7 +675,11 @@ pub(super) fn contextual_keyword(tokens: &[(usize, &str)], at: usize) -> bool {
         "json" => word(near(1)) && near(2) == "for",
         "for" => near(-2) == "json",
         "strict" => near(1) == "{" && near(-2) == "for",
-        "error" => word(near(1)) && near(2) == "{",
+        "reads" => near(-2) == ")" && near(-1) == "->" && near(1) == "(",
+        "error" => word(near(1)) && matches!(near(2), "{" | "("),
+        "status" | "exposed" => {
+            (3..=8).any(|n| near(-n) == "error" && word(near(1 - n)) && near(2 - n) == "(")
+        }
         "private" => near(-1) == ":" && word(near(1)),
         "set" => near(-1) == "private",
         "can" => near(-1) == "->" && near(1) == "(",

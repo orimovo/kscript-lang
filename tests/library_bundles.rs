@@ -265,7 +265,6 @@ export interface Comp { members: int }
 export fn block(name: string): Comp => {members: 0}
 export fn field(self: Comp, name: string, type: FieldType): Comp => self
 export fn member(self: Comp, name: string): Comp => {members: self.members + 1}
-export fn view(self: Comp, source: string, refs: list): Comp => self
 "#;
 
 #[cfg(feature = "host")]

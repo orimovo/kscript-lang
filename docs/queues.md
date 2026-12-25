@@ -141,7 +141,7 @@ On a server the queue has a place that you choose. Put `kscript-services` in a p
 | Program | Only the `kscript-services` beside `kscript`, and only when it is the one of the installed library release. Nothing is downloaded, and nothing in the project can replace it |
 | Data | `.kscript/services/jobs.sqlite` in the project folder. Only you can read it, and Git ignores it. Delete the folder to start again |
 | Has only | A queue. For a database, mail and the rest write [your own configuration](https://github.com/orimovo/kscript-libraries/blob/main/services/README.md) |
-| Refused | With `KSCRIPT_ENV=prod`, in `build`, and with an `--edit` folder that contains it |
+| Refused | In [`prod` and `production`](settings.md), in `build`, and with an `--edit` folder that contains it |
 
 It gives a right only because you write it. Leave out `--service`, and a program has no queue.
 
@@ -168,7 +168,7 @@ Reading  2      1        0        1
 | `kscript queue delete ID` or `delete --all` | Deletes a failed job, or all of them |
 | `kscript queue clear QUEUE` | Deletes the jobs that wait, also the delayed ones. Not those that run or failed |
 
-`clear` and `delete --all` first say how many jobs they would delete. Add `--yes` to do it. A list shows 100 jobs of a queue and says how to see the next ones. Add `--json` for a script. With `KSCRIPT_ENV=prod` the command is refused, because it can read every job.
+`clear` and `delete --all` first say how many jobs they would delete. Add `--yes` to do it. A list shows 100 jobs of a queue and says how to see the next ones. Add `--json` for a script. In production the command is refused, because it can read every job.
 
 ## Common tasks
 
@@ -198,7 +198,7 @@ kscript run main.kscript --jobs now
 | `dispatch` returns 0 | It returns the number of the job |
 | `->schedule`, `job.batch` and `queue.enqueue` stop with an error that says what to do | They need a store |
 
-It works with `run` and `test`, never with `serve`, `build` or `KSCRIPT_ENV=prod` (`KS_JOBS_NOW`). Only a `->dispatch(..)` in your own files runs a job. A library cannot start one, because it would do so with your rights.
+It works with `run` and `test`, never with `serve`, `build` or in production (`KS_JOBS_NOW`). Only a `->dispatch(..)` in your own files runs a job. A library cannot start one, because it would do so with your rights.
 
 ### Run one job from your program
 

@@ -1,15 +1,17 @@
 //! `--service local`: the `kscript-services` beside `kscript`, with a store of
 //! its own for the project in `.kscript/services`. The program runs from a
 //! private copy, because it reads its settings from the file beside it.
-use crate::{Result, catalogue, diagnostic, environment, modules};
+use crate::{Result, catalogue, diagnostic, modules};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
     env, fs,
     io::{ErrorKind, Write},
     path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
 };
 
+static USED: AtomicBool = AtomicBool::new(false);
 const LOCAL: &str = "local";
 const FOLDER: [&str; 2] = [".kscript", "services"];
 const SETTINGS: &str = "kscript-services.json";
@@ -47,9 +49,26 @@ fn asset() -> String {
     format!("kscript-services-{system}-{cpu}{end}")
 }
 
+fn production() -> Value {
+    refused(
+        "The local service is for development",
+        r#"Put kscript-services in a private folder with a kscript-services.json beside it, such as {"jobs":"/srv/app/data/jobs.sqlite"}. Then use --service /srv/app/bin/kscript-services."#.into(),
+    )
+}
+
+/// Refuses to go on in production, which a `.env` file can choose as well.
+pub(crate) fn check() -> Result<()> {
+    match USED.load(Ordering::Relaxed) && modules::environment::production() {
+        true => Err(production()),
+        false => Ok(()),
+    }
+}
+
 /// Puts the program that starts in the place of `--service local`.
 pub(crate) fn expand(args: &mut Vec<String>) -> Result<()> {
-    let Some(at) = args
+    // Behind `--` are the words of the script.
+    let end = args.iter().position(|arg| arg == "--");
+    let Some(at) = args[..end.unwrap_or(args.len())]
         .windows(2)
         .position(|pair| pair == ["--service", LOCAL])
     else {
@@ -62,14 +81,10 @@ pub(crate) fn expand(args: &mut Vec<String>) -> Result<()> {
         ));
     }
     // Only a chosen production environment, as for the other tools.
-    if (env::var_os("KSCRIPT_ENV").is_some() || args.iter().any(|arg| arg == "--env"))
-        && environment(&mut args.clone())? == "prod"
-    {
-        return Err(refused(
-            "The local service is for development",
-            r#"Put kscript-services in a private folder with a kscript-services.json beside it, such as {"jobs":"/srv/app/data/jobs.sqlite"}. Then use --service /srv/app/bin/kscript-services."#.into(),
-        ));
+    if modules::environment::asks_production(args) {
+        return Err(production());
     }
+    USED.store(true, Ordering::Relaxed);
     let bytes = program()?;
     let folder = if args[0] == "test" {
         // Each test file gets data of its own, and nothing of the project's.

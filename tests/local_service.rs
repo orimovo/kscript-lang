@@ -257,11 +257,16 @@ fn it_is_for_development_and_out_of_reach_of_an_edit() {
         .unwrap();
     let data: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(data["diagnostics"][0]["code"], "KS_LOCAL_SERVICE", "{data}");
+    place.refused(&["run", "main.kscript", "--env", "production"]);
     place.refused(&["build", "main.kscript", "--out", "x"]);
     for folder in ["app", "."] {
         let folder = place.at(folder);
         place.refused(&["run", "main.kscript", "--edit", folder.to_str().unwrap()]);
     }
+    assert!(!place.at("app/.kscript").exists());
+    // Behind `--` it is a word of the script, which takes none.
+    let output = place.run("app", &["run", "main.kscript", "--"]);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
     assert!(!place.at("app/.kscript").exists());
     let deep = place.at("app/deep");
     let output = place.run(

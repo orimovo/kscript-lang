@@ -78,7 +78,7 @@ fn processes(options: &mut Vec<String>) -> Result<usize> {
 struct Helpers(Vec<Child>);
 
 impl Helpers {
-    fn start(count: usize, args: &[String], environment: &str, json: bool) -> Result<Self> {
+    fn start(count: usize, args: &[String], environment: Option<&str>, json: bool) -> Result<Self> {
         let mut args = args.to_vec();
         if let Some(at) = args.iter().position(|arg| arg == "--workers") {
             args.drain(at..at + 2);
@@ -92,8 +92,8 @@ impl Helpers {
                 .args(&args)
                 .args(json.then_some("--json"))
                 .args(
-                    (environment != "prod")
-                        .then_some(["--env", environment])
+                    environment
+                        .map(|name| ["--env", name])
                         .into_iter()
                         .flatten(),
                 );
@@ -197,27 +197,19 @@ fn say(error: Value, human: bool) {
 
 pub(crate) fn run(args: &[String], json: bool, human: bool) -> Result<ExitCode> {
     let mut args = [&["worker".to_owned()], args].concat();
-    let mut chosen = env::var_os("KSCRIPT_ENV").is_some();
-    if let Some(at) = args.iter().position(|arg| arg == "--env") {
-        chosen = true;
-        // Wherever it stands among the rights.
-        if at + 2 < args.len() {
-            args[at..].rotate_left(2);
-        }
-    }
-    let environment = crate::environment(&mut args)?;
+    let environment = args.iter().position(|arg| arg == "--env");
+    let environment = environment.and_then(|at| args.get(at + 1)).cloned();
+    let dev = crate::chosen(
+        &mut args,
+        "Build the worker with kscript build worker --out FILE, and run that file.",
+    )?;
     args.remove(0);
-    if chosen && environment == "prod" {
-        let mut error = diagnostic(
-            "KS_TOOL_ENVIRONMENT",
-            "Developer commands are disabled in production",
-        );
-        error["help"] =
-            "Build the worker with kscript build worker --out FILE, and run that file.".into();
-        return Err(error);
-    }
-    let modules::Worker { graph, jobs } = load(environment != "prod", false)?;
+    let modules::Worker { graph, jobs } = load(dev, false)?;
+    // The settings of the program, checked before a job is taken.
+    modules::environment::mode(modules::environment::Mode::Run);
+    graph[0].start_environment()?;
     let mut compiled = compiler::compile(&graph)?;
+    crate::not_in_production()?;
     words::repeat(&mut compiled.program.rules);
     compiled.program.arm_reads();
     compiled.program.lend();
@@ -243,7 +235,7 @@ pub(crate) fn run(args: &[String], json: bool, human: bool) -> Result<ExitCode> 
     });
     let mut helpers = Helpers(vec![]);
     if !listing && !helper {
-        helpers = Helpers::start(count, &args, environment, json)?;
+        helpers = Helpers::start(count, &args, environment.as_deref(), json)?;
         if human {
             println!("Working on {}. Stop with Ctrl-C.", jobs.join(", "));
         }
