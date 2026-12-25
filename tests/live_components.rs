@@ -714,6 +714,56 @@ fn another_package_draws_components_but_does_not_steer_them() {
     }
 }
 
+/// `kscript/http` holds the wider policy of a live page and the one script that
+/// a program sends. Only `kscript/routes` knows when a page needs them.
+#[test]
+fn only_routes_sends_a_live_page_or_its_script() {
+    let p = Project::new("policy");
+    let http = "export fn respondLive(body: string): string => body\nexport fn respondScript(body: string): string => body\nexport fn respond(body: string): string => respondLive(body)\n";
+    let routes = "import \"kscript/http\" as http\nexport fn page(): string => http.respondLive(\"page\") + http.respondScript(\" and script\")\n";
+    // The names stay free for any other package.
+    let pages = "import \"kscript/http\" as http\nexport fn respondLive(): string => http.respond(\"own\")\n";
+    let mut dependencies = json!({});
+    for (name, folder, source) in [
+        ("kscript/http", "http", http),
+        ("kscript/routes", "routes", routes),
+        ("acme/pages", "pages", pages),
+    ] {
+        fs::create_dir_all(p.0.join(folder).join("src")).unwrap();
+        let shared = if folder == "http" {
+            json!({})
+        } else {
+            json!({"kscript/http": {"shared": true}})
+        };
+        let manifest = json!({"schemaVersion": 1, "name": name, "kind": "library", "version": "0.1.0",
+            "exports": {".": "src/index.kscript"}, "dependencies": shared, "capabilities": []});
+        p.put(&format!("{folder}/kscript.json"), &manifest.to_string());
+        p.put(&format!("{folder}/src/index.kscript"), source);
+        dependencies[name] = json!({"path": folder});
+    }
+    dependencies["kscript/component"] = json!({"path": "component"});
+    dependencies["kscript/view"] = json!({"path": "view"});
+    let manifest =
+        json!({"schemaVersion": 1, "main": "main.kscript", "dependencies": dependencies});
+    p.put("kscript.json", &manifest.to_string());
+    let own = "import \"kscript/http\" as http\nimport \"kscript/routes\" as routes\nimport \"acme/pages\" as pages\n";
+    let used = format!("{own}echo routes.page()\necho pages.respondLive()\n");
+    assert_eq!(p.both(&used), ["page and script", "own"]);
+    for name in ["respondLive", "respondScript"] {
+        for body in [
+            format!("echo http.{name}(\"x\")"),
+            format!("let send = http.{name}\necho send(\"x\")"),
+            format!("echo [\"x\"]->map(http.{name})"),
+        ] {
+            assert_eq!(p.refused(&format!("{own}{body}\n")).0, "KS_GRANT", "{body}");
+            let act = format!("{pages}export fn act() {{\n{body}\n}}\n");
+            p.put("pages/src/index.kscript", &act);
+            assert_eq!(p.refused(&used).0, "KS_GRANT", "{body}");
+            p.put("pages/src/index.kscript", pages);
+        }
+    }
+}
+
 #[test]
 fn only_the_component_package_signs_and_keeps_notes() {
     let p = Project::new("host");

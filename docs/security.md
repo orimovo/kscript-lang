@@ -219,7 +219,7 @@ Bytes that a visitor or another server sends, and files that a program sends bac
 | A file as an answer | Rule |
 | --- | --- |
 | Which | One below `--read` with the size and time it had when it was chosen, else 503. Links are refused as everywhere |
-| Shown in the browser | Only pictures, PDF, sound, video and plain text. Anything else is a download. Every file has `nosniff`, `default-src 'none'` and, as a download, `sandbox` |
+| Shown in the browser | Only pictures, PDF, sound, video and plain text. Anything else is a download. Every file has `nosniff`, `default-src 'none'` and, as a download, `sandbox`. A script is sent as `application/octet-stream`, so no page of the site can run it |
 | Slow | The host sends it, so no worker waits. The client keeps up 128 KiB a second or is cut off. There is no longest time, since a large file takes long |
 
 | A download | Rule |
@@ -620,6 +620,8 @@ A [component](components.md) keeps the values that changed in the page. The page
 | A guessed key | `KSCRIPT_SECRET` has at least 32 bytes, else nothing starts (`KS_SECRET`). Only its length is checked, so make it random. Without it, each start draws its own. It is in no log and in no answer, and programs that KScript starts do not get it. ⚠️ Whoever may read the environment of the process can read it |
 | A large post | 16 KiB of state for each component. Files up to the size that the type of that form allows |
 | Script in the page | None inline. Two files from the same site, whose addresses are their hashes |
+| A wider policy for other pages | A page that holds a live component is sent with `script-src 'self'` and `connect-src 'self'` beside the strict policy, with no line in `kscript.json`. Only `kscript/routes` sends it. For the application or another package the call is `KS_GRANT`. Every other answer keeps the strict policy: a page without a component, a server error, a redirect, JSON, a file, and a page that names a policy of its own |
+| A script that a visitor uploaded | Such a page runs any script file of the same site, so no answer of a program is one, whatever the file is called. A download named `x.js` says `application/octet-stream` and `nosniff`, because `<script src>` runs a download too. Two things are scripts: the client of live components, and `.js` and `.mjs` below `--public`. That folder may not overlap `--write` or `--edit`. ⚠️ Another program that copies the files of visitors into `--public` undoes this |
 
 ⚠️ The page function runs twice for each press. It runs once more for files over 1 MiB, for a component that hears another, and for an item from a component further down. The guards run once, before. Keep changes in actions.
 

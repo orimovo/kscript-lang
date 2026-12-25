@@ -73,7 +73,7 @@ Until the tag is raised, the pinned `kscript/component` is the old one. `on:` an
 
 ## Second half, 25 December
 
-Components in components, one that hears another, events, dragging, files and links after an action, parts that load later, and the signs for them. The page policy is not in it.
+Components in components, one that hears another, events, dragging, files and links after an action, parts that load later, and the signs for them. The page policy came after it, see [its own note](2026-12-25-live-page-policy.md).
 
 | Change | Why a library cannot do it |
 | --- | --- |
@@ -136,5 +136,4 @@ Browser client: 25,206 bytes, 8.0 kB compressed. The part for dragging and links
 | --- | --- |
 | Text that arrives bit by bit in one action (07-061, 06-119) | Needs a step in the host: an answer that stays open. Not started |
 | Dragging by touch | Phones start no drag. Items need buttons there |
-| `component.policy` has to be copied into `kscript.json` | A decision |
 | WebKit | Runs only in the CI of kscript-libraries. [Run 51731775891](https://github.com/orimovo/kscript-libraries/actions/runs/51731775891) passed in Chromium and Firefox. In WebKit two cases stopped after a download, as Playwright waits for a page that a file never becomes. The test opens a page itself there now. The next run has to confirm it |

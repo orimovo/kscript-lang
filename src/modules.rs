@@ -157,6 +157,9 @@ impl Module {
     }
 }
 
+#[cfg(feature = "host")]
+const ROUTES: &str = "kscript/routes";
+
 /// Test status belongs to the defining file, never a directory, import
 /// alias, command-line profile or the caller's suite.
 pub(crate) fn is_test_source(path: &Path) -> bool {
@@ -382,7 +385,17 @@ impl Module {
     /// state that no visitor reached.
     #[cfg(feature = "host")]
     pub(crate) fn steers(&self) -> bool {
-        self.local || self.draws() || self.package() == Some("kscript/routes")
+        self.local || self.draws() || self.package() == Some(ROUTES)
+    }
+
+    /// Whether this file may call `name` of this module. The wider policy of a
+    /// live page is for the package that knows whether one was drawn, and only
+    /// that package sends a script which a visitor did not write.
+    #[cfg(feature = "host")]
+    pub(crate) fn opens(&self, name: &str, caller: &Module) -> bool {
+        !matches!(name, "respondLive" | "respondScript")
+            || self.package() != Some("kscript/http")
+            || matches!(caller.package(), Some("kscript/http" | ROUTES))
     }
 
     pub(crate) fn host_adapter(&self) -> bool {
@@ -525,7 +538,7 @@ type Adapter = (
 // change validation just as an implementation can.
 #[cfg(feature = "host")]
 #[rustfmt::skip]
-const REVIEWED: [Adapter; 17] = [
+const REVIEWED: [Adapter; 18] = [
     ("kscript/http", "7466ddc79a76831433660b58df0bc5bd6712b7b98f5b53f03dcfd7b3957fe505", &[
         ("status.kscript", "bbb7c91035bce9f97499f597d43d7f065f2e081ff375121b80e80bdf2112aa50"),
         ("types.kscript", "adad1408254bd6bd9f74cfdb959345c57a262e72c9502fe8845bb8527e9f246d"),
@@ -537,6 +550,11 @@ const REVIEWED: [Adapter; 17] = [
     ]),
     // 0.3.0-rc.6 answers with any status from 400.
     ("kscript/http", "546b629209e851e3e58df87509c838232d7c2c82ebd1379a1a204db56102b936", &[
+        ("status.kscript", "bbb7c91035bce9f97499f597d43d7f065f2e081ff375121b80e80bdf2112aa50"),
+        ("types.kscript", "bfc54f9f5c317794e0efaf346bc85d363edf0e7e1e8d0ab94099e606ff1d2ef7"),
+    ]),
+    // 0.3.0-rc.11 sends the page and the client of live components, and no other script.
+    ("kscript/http", "5521da72f72497996f021e1a47dd0a697739ef570342d9af16024febcdef1c47", &[
         ("status.kscript", "bbb7c91035bce9f97499f597d43d7f065f2e081ff375121b80e80bdf2112aa50"),
         ("types.kscript", "bfc54f9f5c317794e0efaf346bc85d363edf0e7e1e8d0ab94099e606ff1d2ef7"),
     ]),
