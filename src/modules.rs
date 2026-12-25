@@ -708,23 +708,26 @@ pub(crate) fn app_name(root: &Module) -> String {
 // one and 0.3.0-rc.12 below, which knows none of these keys, in one.
 // 0.3.0-rc.14 is 0.3.0-rc.13 with the site of a request, as 0.3.0-rc.8 has it.
 // 0.3.0-rc.15 tags an answer that a browser may keep, reads `Expect` and has
-// cookies for one visit of the browser.
+// cookies for one visit of the browser. 0.3.0-rc.16 adds the path of a cookie
+// and `SameSite=None`.
 #[cfg(feature = "host")]
-const HTTP_ADAPTERS: [&str; 5] = [
+const HTTP_ADAPTERS: [&str; 6] = [
     "13bf3946f5eb7d5ad86dc3e5c0f9b504a9eeab34b1b77f366d9c1a9b5bfe1eee",
     "525f0f4f1e7266052a1aeab3869501419b55fd3810a49e4b8a9a17a8feef99b8",
     "0b3bab2f7083a35352c605c46a51eb90305135f6b61e5d7c3731474608311978",
     "0af0613f68c24d35e7ea93788f07c392bab9c94faea705b458f533f3a6fa5c89",
     "737ea5e2a1e4ae071d6c405ca2c8cb00c873c5f0d0b033b3595b12f72c3f9847",
+    "50f371840d6306c9421aff3e4ea6e743fa5098f9998e0681cf30237d6336f1a4",
 ];
 
 /// The adapters that tell the program which site a request came to:
 /// 0.3.0-rc.8, 0.3.0-rc.14 and later.
 #[cfg(feature = "host")]
-const SITE_ADAPTERS: [&str; 3] = [
+const SITE_ADAPTERS: [&str; 4] = [
     "703c20e6b20c3cb52efdbeea360ad4cb36cfb5f1fdaeb90f00c013dd79ef19e3",
     HTTP_ADAPTERS[3],
     HTTP_ADAPTERS[4],
+    HTTP_ADAPTERS[5],
 ];
 
 // Only a reviewed adapter is known to apply the policy of an application.
@@ -784,7 +787,7 @@ type Adapter = (
 // change validation just as an implementation can.
 #[cfg(feature = "host")]
 #[rustfmt::skip]
-const REVIEWED: [Adapter; 26] = [
+const REVIEWED: [Adapter; 27] = [
     ("kscript/http", "7466ddc79a76831433660b58df0bc5bd6712b7b98f5b53f03dcfd7b3957fe505", &[
         ("status.kscript", "bbb7c91035bce9f97499f597d43d7f065f2e081ff375121b80e80bdf2112aa50"),
         ("types.kscript", "adad1408254bd6bd9f74cfdb959345c57a262e72c9502fe8845bb8527e9f246d"),
@@ -829,6 +832,10 @@ const REVIEWED: [Adapter; 26] = [
     ("kscript/http", HTTP_ADAPTERS[4], &[
         ("status.kscript", "09e4717632283a2e2f97f2fbc7f0084c3bdb376261d394c4592e02844121a837"),
         ("types.kscript", "50182843736acba2125d88f3a693c647e1e4f09f161e1cc0bf885cbf1955c068"),
+    ]),
+    ("kscript/http", HTTP_ADAPTERS[5], &[
+        ("status.kscript", "09e4717632283a2e2f97f2fbc7f0084c3bdb376261d394c4592e02844121a837"),
+        ("types.kscript", "f1e9454ae77995cb0b83141c6bad4a7722c62a4c85a602d6a3adb490b0c4bb10"),
     ]),
     ("kscript/service", "5ba1af08e1a66169a7018b85107eb9378baa0c70b73c87b8b699eb402ac54f6e", &[
         ("types.kscript", "c0878b349a0c4025197a0a1344dcdb78ae8fd9d3053328c7890d96190ad6024c"),

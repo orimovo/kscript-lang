@@ -452,7 +452,9 @@ It needs `"service": true` for the package and `--service` with [kscript-service
 | Cookie | |
 | --- | --- |
 | Without `maxAge:` | The browser forgets it when it closes |
-| `maxAge: 0` | The browser deletes it |
+| `maxAge: 0` | The browser deletes it, when `path:` and `domain:` are those it was set with |
+| `path: "/widget"` | The browser sends it only below that path. `/` without it |
+| ⚠️ `sameSite: http.SameSite.None` | The browser sends this cookie with requests from any site, for a widget inside another site. It stays `Secure`, a sign-in cookie never takes it, and [forms of other sites](#forms-of-other-sites) are still refused |
 | Text as the value | Spaces, `;` and letters such as `é` are sent as `%XX`, and `http.cookie` gives the text back. A line break is a 500 |
 
 ## Answers that a browser keeps
@@ -658,7 +660,7 @@ For full control, call `http.receive()` and `http.respond(request, status, body)
 | Request | 896 KB of body. A form for a struct is at most 8,192 characters, not counting its files |
 | A larger form | `"http": {"formLimit": "64KB"}` holds up to that in its texts, and up to 896 KB |
 | A client that asks first | `Expect: 100-continue`, as curl sends before a large body, is answered by the server |
-| A body without its length | `Transfer-Encoding` answers 400. A proxy such as nginx sends the length |
+| A body without its length | A plain `Transfer-Encoding: chunked` is read, up to 1 MiB and within the same limits. With a `Content-Length`, a second or another encoding, extensions or trailers it answers 400 |
 | A smaller body | `"http": {"bodyLimit": "64KB"}` for the whole site, or `->bodyLimit(4096)` for one route. Larger is 413 |
 | Files in a form | At most what their types allow, up to 1 GiB, or `"uploadLimit": "20MB"`. Over 1 MiB needs `--write` |
 | More than 896 KB of JSON | Send it as a file of a form. One value of a program holds at most 1 MiB |

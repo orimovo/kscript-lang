@@ -292,10 +292,22 @@ struct Head {
     body: usize,
     /// Its body is too large to read here.
     unread: bool,
+    /// Its body comes in chunks, which the host takes apart.
+    chunked: Option<Chunked>,
+}
+
+#[derive(Default)]
+struct Chunked {
+    /// The body so far is at the start of `bytes`, and this is its length.
+    done: usize,
+    whole: bool,
 }
 
 impl Head {
     fn left(&self) -> usize {
+        if let Some(chunked) = &self.chunked {
+            return if chunked.whole { 0 } else { PIECE };
+        }
         let whole = self.head.as_ref().map_or(MAX_HEAD_BYTES + 1, |_| self.body);
         whole.saturating_sub(self.bytes.len())
     }
@@ -1259,6 +1271,7 @@ impl Table {
             seen: None,
             body: 0,
             unread: false,
+            chunked: None,
         };
         // Most clients have sent their request by now.
         if let Some(head) = self.read_head(head).1 {
@@ -1426,6 +1439,11 @@ impl Table {
                 Read::read(&mut head.stream, &mut buf[..size])
             };
             match read {
+                // Chunks that end early are no body.
+                Ok(0) if head.chunked.is_some() => {
+                    self.turn_away(&head.stream, "400 Bad Request");
+                    verdict = Some(false);
+                }
                 // The program sees that the body ends early.
                 Ok(0) => verdict = Some(head.head.is_some()),
                 Ok(n) => {
@@ -1438,7 +1456,9 @@ impl Table {
                         head.bytes.reserve_exact(n.max(left.min(old / 4)));
                     }
                     head.bytes.extend_from_slice(&buf[..n]);
-                    if head.head.is_none() && !self.end_head(&mut head, old) {
+                    if head.head.is_none() && !self.end_head(&mut head, old)
+                        || !self.take_chunks(&mut head)
+                    {
                         verdict = Some(false);
                     }
                 }
@@ -1455,10 +1475,12 @@ impl Table {
         let Some(whole) = verdict else {
             return (active, Some(head));
         };
+        let length = head.bytes.len();
+        let sent = head.chunked.is_some();
         match head.head.filter(|_| whole) {
             Some(text) => self.ready.push_back(Ready {
                 stream: head.stream,
-                head: text,
+                head: if sent { sized(&text, length) } else { text },
                 remainder: head.bytes,
                 claim: None,
                 unread: head.unread,
@@ -1493,10 +1515,11 @@ impl Table {
         };
         if self.http() {
             (head.body, head.unread) = body(&text);
+            head.chunked = chunked(&text).then(Chunked::default);
             if !self.look_behind(head, &mut text) {
                 return false;
             }
-            if head.bytes.len() < head.body && waits_for_word(&text) {
+            if (head.chunked.is_some() || head.bytes.len() < head.body) && waits_for_word(&text) {
                 send_continue(&head.stream);
             }
         }
@@ -1504,6 +1527,24 @@ impl Table {
         head.since = self.now;
         head.pace = Pace::new(self.now);
         true
+    }
+
+    /// Takes apart the chunks that came. False drops the connection.
+    fn take_chunks(&mut self, head: &mut Head) -> bool {
+        let Some(chunked) = &mut head.chunked else {
+            return true;
+        };
+        let status = match dechunk(&mut head.bytes, &mut chunked.done) {
+            Chunks::More => return true,
+            Chunks::Whole => {
+                chunked.whole = true;
+                return true;
+            }
+            Chunks::Bad => "400 Bad Request",
+            Chunks::TooLarge => "413 Content Too Large",
+        };
+        self.turn_away(&head.stream, status);
+        false
     }
 
     /// Who asks behind a proxy. The connection then counts for that visitor, so
@@ -3064,6 +3105,124 @@ fn waits_for_word(head: &str) -> bool {
 /// A client that does not get it sends the body after a while anyway.
 fn send_continue(mut stream: &TcpStream) {
     let _ = stream.write(b"HTTP/1.1 100 Continue\r\n\r\n");
+}
+
+/// Whether the host takes the chunks of this request apart. Only the plain form
+/// counts: one `Transfer-Encoding: chunked`, no `Content-Length`, no `Upgrade`,
+/// no other `Expect` and no bare line break. Every other request with
+/// `Transfer-Encoding` goes to the program as it is, which refuses it.
+fn chunked(head: &str) -> bool {
+    let Some(head) = head.strip_suffix("\r\n\r\n") else {
+        return false;
+    };
+    let mut lines = head.split("\r\n");
+    let first = lines.next().unwrap_or_default();
+    if first.starts_with("GET ")
+        || first.starts_with("HEAD ")
+        || !first.ends_with(" HTTP/1.1")
+        || first.contains(['\r', '\n'])
+    {
+        return false;
+    }
+    let mut encodings = 0;
+    for line in lines {
+        let Some((name, value)) = line.split_once(':') else {
+            return false;
+        };
+        if line.contains(['\r', '\n']) || line.starts_with([' ', '\t']) {
+            return false;
+        }
+        let value = value.trim_matches([' ', '\t']);
+        let is = |other: &str| name.eq_ignore_ascii_case(other);
+        if is("transfer-encoding") {
+            encodings += 1;
+            if !value.eq_ignore_ascii_case("chunked") {
+                return false;
+            }
+        } else if is("content-length")
+            || is("upgrade")
+            || is("expect") && !value.eq_ignore_ascii_case("100-continue")
+        {
+            return false;
+        }
+    }
+    encodings == 1
+}
+
+enum Chunks {
+    More,
+    Whole,
+    Bad,
+    TooLarge,
+}
+
+/// Takes apart the chunks that are in. `bytes[..*done]` is the body so far, and
+/// what follows it is as it came. A size is up to eight hex digits and nothing
+/// else, and after the last chunk comes one empty line and no more: no
+/// extensions, no trailers, no bare line breaks.
+fn dechunk(bytes: &mut Vec<u8>, done: &mut usize) -> Chunks {
+    let mut at = *done;
+    let state = loop {
+        let rest = &bytes[at..];
+        let Some(end) = rest.iter().take(10).position(|b| *b == b'\n') else {
+            break if rest.len() < 10 {
+                Chunks::More
+            } else {
+                Chunks::Bad
+            };
+        };
+        let size = rest[..end]
+            .strip_suffix(b"\r")
+            .filter(|digits| digits.iter().all(u8::is_ascii_hexdigit))
+            .and_then(|digits| std::str::from_utf8(digits).ok())
+            .and_then(|digits| usize::from_str_radix(digits, 16).ok());
+        let Some(size) = size else {
+            break Chunks::Bad;
+        };
+        let from = end + 1;
+        if size == 0 {
+            break match &rest[from..] {
+                b"\r\n" => Chunks::Whole,
+                after if b"\r\n".starts_with(after) => Chunks::More,
+                _ => Chunks::Bad,
+            };
+        }
+        if size > crate::values::MAX_BYTES - *done {
+            break Chunks::TooLarge;
+        }
+        let Some(after) = rest.get(from + size..from + size + 2) else {
+            break Chunks::More;
+        };
+        if after != b"\r\n" {
+            break Chunks::Bad;
+        }
+        bytes.copy_within(at + from..at + from + size, *done);
+        *done += size;
+        at += from + size + 2;
+    };
+    match state {
+        Chunks::Whole => bytes.truncate(*done),
+        _ => drop(bytes.drain(*done..at)),
+    }
+    state
+}
+
+/// The head of a chunked request once its body is whole: its length takes the
+/// place of the encoding, so a program reads it as any other.
+fn sized(head: &str, length: usize) -> String {
+    let mut out = String::with_capacity(head.len() + 8);
+    for line in head.split_inclusive("\r\n") {
+        let encoding = line
+            .split_once(':')
+            .is_some_and(|(name, _)| name.eq_ignore_ascii_case("transfer-encoding"));
+        if line == "\r\n" {
+            out.push_str(&format!("Content-Length: {length}\r\n"));
+        }
+        if !encoding {
+            out.push_str(line);
+        }
+    }
+    out
 }
 
 // Runs while any host holds the sockets. It sleeps between ticks, longer while
