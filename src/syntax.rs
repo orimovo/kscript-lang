@@ -3261,7 +3261,7 @@ impl<'a> Parser<'a> {
         let word = self.peek();
         let name = self.type_name()?;
         // The language and the host already throw these with their own shape.
-        if matches!(name.as_str(), "Type" | "Validation") {
+        if matches!(name.as_str(), "Type" | "Validation" | "Math" | "Index") {
             return Err(diagnostic_at(
                 "KS_DUPLICATE",
                 "A failure the runtime throws cannot be declared",

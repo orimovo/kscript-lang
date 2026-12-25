@@ -250,9 +250,13 @@ impl Ranges {
 }
 
 fn fault(code: String, here: &Frame, frames: &[Frame]) -> Fault {
+    let origin = runtime::origin(&code);
     let (thrown, problems) = (runtime::uncaught(&code), runtime::problems(&code));
     let place = |f: &Frame| (f.body, f.pc.saturating_sub(1));
-    runtime::fatal(&code, place(here), frames.iter().rev().map(place));
+    match origin.as_deref() {
+        Some([first, callers @ ..]) => runtime::fatal(&code, *first, callers.iter().copied()),
+        _ => runtime::fatal(&code, place(here), frames.iter().rev().map(place)),
+    }
     let mut fault = Fault {
         code,
         body: here.body,
@@ -264,6 +268,10 @@ fn fault(code: String, here: &Frame, frames: &[Frame]) -> Fault {
         message: None,
         problems,
     };
+    if let Some([(body, pc), callers @ ..]) = origin.as_deref() {
+        (fault.body, fault.pc) = (*body, *pc);
+        fault.callers = callers.iter().rev().copied().collect();
+    }
     if let Some((message, places)) = thrown
         && let [(body, pc), callers @ ..] = places.as_slice()
     {
@@ -701,6 +709,7 @@ impl Program {
                     crate::checked::threw(&exception);
                     let code: std::string::String = $code.into();
                     crate::problems::note(&exception, &code);
+                    runtime::escaped();
                     return Err(code);
                 };
                 crate::problems::forget();
@@ -717,6 +726,22 @@ impl Program {
                 stack.truncate(height);
                 exception
             }};
+        }
+        // A bad index, a missing key, a division by zero or an overflow is an
+        // exception where a handler stands around it.
+        macro_rules! taken {
+            ($result:expr) => {
+                match $result {
+                    Ok(value) => value,
+                    Err(code) => {
+                        let code: std::string::String = code.into();
+                        if guards.is_empty() || runtime::kind_of_fault(&code).is_none() {
+                            return Err(code);
+                        }
+                        raise!(runtime::fault(&code, places!())?, code)
+                    }
+                }
+            };
         }
         // Copying captures checks every captured value. Charge that work
         // as steps, so creating values in a loop stays within the budget.
@@ -832,7 +857,7 @@ impl Program {
                     match &literals[i] {
                         Some(value) => value.clone(),
                         None => {
-                            let value = Val::literal(&strings[i])?;
+                            let value = taken!(Val::literal(&strings[i]));
                             literals[i] = Some(value.clone());
                             value
                         }
@@ -850,7 +875,10 @@ impl Program {
                     let done = locals[f.base + i].set_path(&stack[at..], value, &mut cost);
                     stack.truncate(at);
                     charge!(cost);
-                    done?;
+                    if let Err(code) = done {
+                        let exception = taken!(Err::<Val, _>(code));
+                        stack.push(exception);
+                    }
                     continue;
                 }
                 Clear(start, end) => {
@@ -870,24 +898,24 @@ impl Program {
                 Join(n) => runtime::join(&mut stack, n)?,
                 Index => {
                     let idx = pop!();
-                    pop!().index(&idx)?
+                    taken!(pop!().index(&idx))
                 }
                 LocalField(slot, key, optional) => {
                     // This fuses a Load with a Field. Charge both steps.
                     remaining = remaining.checked_sub(1).ok_or("KS_STEP_LIMIT")?;
-                    runtime::local_field(
+                    taken!(runtime::local_field(
                         &locals[f.base + slot],
                         &strings[key],
                         optional,
                         stack.len(),
-                    )?
+                    ))
                 }
                 Field(k, optional) => {
                     let v = pop!();
                     if optional && v == Val::Null {
                         v
                     } else {
-                        v.field(&strings[k])?
+                        taken!(v.field(&strings[k]))
                     }
                 }
                 #[cfg(feature = "host")]
@@ -916,7 +944,7 @@ impl Program {
                     if &*strings[k] == "hostRandom" {
                         charge!(crate::system::random_steps(&stack));
                     }
-                    let value = crate::system::call(&strings[k], &mut stack)?;
+                    let value = taken!(crate::system::call(&strings[k], &mut stack));
                     // What came before the wait is over: a window may stay open.
                     if crate::own::HERE && &*strings[k] == "hostOwnWait" {
                         remaining = crate::system::steps();
@@ -932,15 +960,23 @@ impl Program {
                     guards.pop().ok_or("KS_STACK")?;
                     continue;
                 }
-                Raise => raise!(runtime::raise(pop!(), places!())?, "KS_THROW"),
+                Raise => {
+                    let value = runtime::raise(pop!(), places!())?;
+                    let code = runtime::passed_on(&value);
+                    raise!(value, code)
+                }
                 NotSql => {
                     stack.last().ok_or("KS_STACK")?.not_sql()?;
                     continue;
                 }
                 Method(k, n) => {
                     // A debugger may show the variable before it is stored.
+                    // A check that fails in front of a handler must find the
+                    // variable as it was.
                     if !observed
                         && let Some((slot, keys)) = destination(&ops[f.pc..])
+                        && (guards.is_empty()
+                            || matches!(ops[f.pc], Op::Store(_) | Op::SetPath(..)))
                         && crate::values::updates(&strings[k], n)
                     {
                         let local = &mut locals[f.base + slot];
@@ -954,10 +990,10 @@ impl Program {
                             let failure = runtime::type_error();
                             raise!(runtime::raise(failure, places!())?, "KS_TYPE")
                         }
-                        other => matched!(other?),
+                        other => matched!(taken!(other)),
                     }
                 }
-                Unary(k) => pop!().unary(&strings[k])?,
+                Unary(k) => taken!(pop!().unary(&strings[k])),
                 AddInt | SubInt | MulInt => {
                     let (Val::Int(rhs), Val::Int(lhs)) = (pop!(), pop!()) else {
                         return Err("KS_TYPE".into());
@@ -967,7 +1003,7 @@ impl Program {
                         SubInt => lhs.checked_sub(rhs),
                         _ => lhs.checked_mul(rhs),
                     };
-                    Val::Int(n.ok_or("KS_OVERFLOW")?)
+                    taken!(n.map(Val::Int).ok_or("KS_OVERFLOW"))
                 }
                 RangeEnd(counter, bound, end) => {
                     // The header has already consumed one step. Charging full
@@ -980,21 +1016,21 @@ impl Program {
                 }
                 Binary(k) => {
                     let right = pop!();
-                    pop!().binary(&strings[k], right)?
+                    taken!(pop!().binary(&strings[k], right))
                 }
                 Compare(k) => {
                     let right = pop!();
-                    crate::checked::compare(pop!(), &strings[k], right)?
+                    taken!(crate::checked::compare(pop!(), &strings[k], right))
                 }
                 Handle(k) => Val::Handle((&strings[k]).into()),
                 Refine(k, nullable, choice) => {
-                    matched!(crate::refinement::refine(
+                    matched!(taken!(crate::refinement::refine(
                         &self.rules,
                         k,
                         pop!(),
                         nullable,
                         choice
-                    )?)
+                    )))
                 }
                 Boundary(k) => match runtime::boundary(pop!(), &strings[k], &self.rules)? {
                     Ok(value) => matched!(value),
@@ -1003,10 +1039,10 @@ impl Program {
                         raise!(runtime::raise(failure, places!())?, code)
                     }
                 },
-                CastChoice(k) => runtime::choice(pop!(), &strings[k])?,
-                Parse(k) => matched!(runtime::parse_op(pop!(), &strings[k], &self.rules)?),
-                OptionalField(k) => runtime::optional_field(pop!(), &strings[k])?,
-                Cast(k) => matched!(runtime::cast(pop!(), &strings[k], &self.rules)?),
+                CastChoice(k) => taken!(runtime::choice(pop!(), &strings[k])),
+                Parse(k) => matched!(taken!(runtime::parse_op(pop!(), &strings[k], &self.rules))),
+                OptionalField(k) => taken!(runtime::optional_field(pop!(), &strings[k])),
+                Cast(k) => matched!(taken!(runtime::cast(pop!(), &strings[k], &self.rules))),
                 Assert => {
                     if !boolean(&pop!())? {
                         return Err("KS_ASSERT".into());

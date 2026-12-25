@@ -1088,7 +1088,7 @@ echo route("absent") + "!""#,
 }
 
 #[test]
-fn fail_hook_keeps_fatal_codes_fatal_and_is_optional() {
+fn fail_hook_does_not_take_a_fault_and_is_optional() {
     let p = Project::new();
     p.put("badge.kscript", &format!("{MENU}{FAILING}"));
     let zero = "import './badge.kscript' as tag\nfn zero(): int => 0\necho tag { page('home') { return (1 / zero())->toString() } }";
@@ -1096,6 +1096,11 @@ fn fail_hook_keeps_fatal_codes_fatal_and_is_optional() {
     p.invoke("lock", &[], "");
     p.invoke("run", &["--locked"], "KS_DIV_ZERO");
     assert!(!p.standalone("zero").status.success());
+    // The handler itself can answer for it.
+    p.parity(
+        "import './badge.kscript' as tag\nfn zero(): int => 0\necho tag { page('home') { return (1 / zero())->toString() catch Math => 'own' } }",
+        "selected own",
+    );
     // A failure raised by fail itself is not caught again.
     p.put(
         "badge.kscript",

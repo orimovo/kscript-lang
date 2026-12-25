@@ -63,6 +63,7 @@ mod error_status;
 mod example_environment;
 mod extensions;
 mod fast_build;
+mod faults;
 mod field_rules;
 mod formatter;
 mod function_guards;

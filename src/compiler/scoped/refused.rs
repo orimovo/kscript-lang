@@ -231,6 +231,7 @@ impl Compiler<'_, '_> {
         // called twice for one request.
         if let (Some(guard), Some(fail)) = (guard, s.fail) {
             self.patch(guard);
+            self.pass_fault()?;
             self.emit(Op::Store(shown));
             self.emit(Op::Load(s.slot));
             self.emit(Op::Load(shown));

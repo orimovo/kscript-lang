@@ -847,7 +847,7 @@ A known [currency code](../src/syntax.rs) followed by a digit is a money literal
 
 Propose `let` for immutable bindings, `var` for reassignment and `const` for compile-time values. Infer static types where possible, require explicit nullable `T?`, narrow after checks and support `?.` and `??`. Distinguish nullable values from omitted arguments.
 
-Every build profile accepts assignment to an element or field of a `var`: `xs[i] = v`, `m['k'] = v`, `rows[i].total += 1`. A list index may equal the length, which appends. Only the final map key may be new. Values stay values: another binding holding the same collection does not change. Assigning under a `let` reports `KS_IMMUTABLE`; models and other typed values report `KS_TYPE`. A bad index, key or size is catchable. A local `fn` called in place writes the outer `var`; once it is held as a function value, its captures are immutable and the write reports `KS_IMMUTABLE`.
+Every build profile accepts assignment to an element or field of a `var`: `xs[i] = v`, `m['k'] = v`, `rows[i].total += 1`. A list index may equal the length, which appends. Only the final map key may be new. Values stay values: another binding holding the same collection does not change. Assigning under a `let` reports `KS_IMMUTABLE`; models and other typed values report `KS_TYPE`. A bad index or key is [catchable](#failures-of-the-machine) as `Index`. A value over its size limit is not. A local `fn` called in place writes the outer `var`; once it is held as a function value, its captures are immutable and the write reports `KS_IMMUTABLE`.
 
 ### Methods on their own line
 
@@ -890,7 +890,7 @@ Two cases still drop a changed value: a function value that is only an update, s
 
 Steps inside a block declaration, such as `get("/", home)->name("home")` in `routes { }`, are applied in order as before.
 
-`pop` is the exception that also gives a value: `let last = xs->pop()` stores the list without its last item and gives that item, wherever it is written. It needs a `var` list. An empty list is `KS_INDEX`, which stops the program, so check `xs.length` first. Use `xs->last()` to read without removing, and `xs->take(xs.length - 1)` for the rest of any list.
+`pop` is the exception that also gives a value: `let last = xs->pop()` stores the list without its last item and gives that item, wherever it is written. It needs a `var` list. An empty list is `KS_INDEX`, which [`catch Index`](#failures-of-the-machine) takes. Use `xs->last()` to read without removing, and `xs->take(xs.length - 1)` for the rest of any list.
 
 An unknown method or function names itself and, where there is one, what to write instead: `KS_METHOD` for `xs->append(1)` suggests `->push`, `xs->length()` suggests `.length`, and `KS_CALL` for `int(x)` suggests `x->toInt()`. The JSON diagnostic has `method` or `function`, `suggestion`, and `fix` where an editor can apply it.
 
@@ -1295,7 +1295,7 @@ The output is `ab after 3: Issue missing`, then `cd`.
 
 | Rule | Detail |
 | --- | --- |
-| Declaring | Top level only, `export error Name { ... }` to share. Names start with a capital. `type`, `message` and `cause` are reserved fields (`KS_DUPLICATE`), as are the names `Type` and `Validation`, which the runtime throws itself. At most 16 fields |
+| Declaring | Top level only, `export error Name { ... }` to share. Names start with a capital. `type`, `message` and `cause` are reserved fields (`KS_DUPLICATE`), as are the names `Type`, `Validation`, `Math` and `Index`, which the runtime throws itself. At most 16 fields |
 | Status | `error Name(status: 409, exposed) { ... }`, with the braces only if there are fields. A number or a constant such as `http.conflict`, from 400 to 599 except 405 and 500 (`KS_REFINEMENT`, or `KS_CONST` for a computed one). `exposed` without a status is `KS_MISSING`. With `exposed` a field that may hold anything is `KS_EXPOSE`, by the rule of [exposed models](#exposed-models). `retryAfter` is a `duration` or an `int` (`KS_TYPE`). [What a visitor gets](errors.md#tell-a-visitor-of-a-site) |
 | Who has the status | The value that `throw Name` made, also after a `catch` that throws it on, from `parallel` or from an add-on. A copy with a changed entry, a parsed document and a map that only claims the `type` have none |
 | Throwing | A missing field is `KS_FIELD`, an undeclared field is `KS_FIELD` at its name, a wrong type is `KS_TYPE`, a broken refinement is `KS_REFINEMENT`. A literal that fails is reported at the throw. Throws of undeclared names stay as before |
@@ -1429,22 +1429,59 @@ echo f()
 
 The output is `1`. The function-level handler returns its value.
 
+### Failures of the machine
+
+A bad index, a missing key, a division by zero and a number out of range are caught like a `throw` (unreleased).
+
+```kscript
+fn share(total: int, people: int): int => total->divFloor(people)
+
+var sum = 0
+for people in [2, 0, 5] {
+    try {
+        sum += share(10, people)
+    } catch Math as e {
+        echo "skipped: {e.code}"
+    }
+}
+echo sum
+let row = {a: 1}
+echo row["b"] catch Index => 0
+```
+
+This prints `skipped: KS_DIV_ZERO`, `7` and `0`.
+
+| Type | `err.code` |
+| --- | --- |
+| `Math` | `KS_DIV_ZERO`, `KS_OVERFLOW` |
+| `Index` | `KS_INDEX` for a list or text position, `KS_KEY` for a missing map key |
+
+| Rule | Detail |
+| --- | --- |
+| `err` | `type`, a fixed `message` and `code`. Nothing of the data is in it |
+| Who takes it | Also `catch` alone and `catch err`, so name the type where only a thrown error is meant |
+| `finally` | Runs |
+| Passed on | A handler for another type, a `finally` or a bare `throw` leaves the code and the place as they were |
+| Nothing catches it | The program stops with the code, as before |
+| `fail` of a block | Is not called. A service answers 500 and logs the code and place |
+| Names | `error Math` and `error Index` are `KS_DUPLICATE` |
+
+Check: `cargo test --locked --all-features --test it -- faults::`.
+
 ### Fatal failures
 
-Only four failures are catchable: a `throw` of text or of a value with text `type` and `message`, `KS_TYPE` from a method call such as `"x"->toInt()`, a value checked in front of a `catch`: [a typed binding or a record for a model library](#catchable-typed-boundary), and [the result of a `fn` with a written result type](#a-result-that-its-caller-can-catch). All but the first are caught as type `Type`. Every other runtime diagnostic is fatal. No `catch` or `finally` runs, and the program stops with that code. For example `echo (1 / 0) catch => 5` fails with `KS_DIV_ZERO`. The [language tests](../tests/language.rs) check that this list covers every code the VM and host services return.
+Besides `KS_DIV_ZERO`, `KS_OVERFLOW`, `KS_INDEX` and `KS_KEY` above, these are catchable: a `throw` of text or of a value with text `type` and `message`, `KS_TYPE` from a method call such as `"x"->toInt()`, a value checked in front of a `catch`: [a typed binding or a record for a model library](#catchable-typed-boundary), and [the result of a `fn` with a written result type](#a-result-that-its-caller-can-catch). The last three are caught as type `Type`. Every other runtime diagnostic is fatal. No `catch` or `finally` runs, and the program stops with that code. For example `echo (GBP1 + USD1) catch => 5` fails with `KS_CURRENCY`. The [language tests](../tests/language.rs) check that this section covers every code the VM and host services return.
 
 | Area | Fatal codes |
 | --- | --- |
-| Arithmetic | `KS_DIV_ZERO`, `KS_OVERFLOW`, `KS_OPERATOR`, `KS_COMPARE`, `KS_NUMBER`, `KS_DECIMAL` |
-| Access | `KS_INDEX`, `KS_FIELD`, `KS_KEY`, `KS_METHOD`, `KS_MISSING`, `KS_ARGUMENT`, `KS_CALL` for a function value from another execution, `KS_GROUP_CONFLICT`, `KS_EXPECT_BOOL`, `KS_BLOCK_METHOD` |
+| Arithmetic | `KS_OPERATOR`, `KS_COMPARE`, `KS_NUMBER`, `KS_DECIMAL` |
+| Access | `KS_FIELD`, `KS_METHOD`, `KS_MISSING`, `KS_ARGUMENT`, `KS_CALL` for a function value from another execution, `KS_GROUP_CONFLICT`, `KS_EXPECT_BOOL`, `KS_BLOCK_METHOD` |
 | Values | `KS_TYPE` outside a method call or a catchable typed boundary, `KS_MONEY`, `KS_MONEY_PRECISION`, `KS_CURRENCY`, `KS_DURATION`, `KS_DURATION_PRECISION`, `KS_HANDLE`, `KS_EMAIL`, `KS_UUID`, `KS_UUID_VERSION`, `KS_UUID_VARIANT`, `KS_IP`, `KS_IP_VERSION`, `KS_CIDR`, `KS_MAC`, `KS_PORT`, `KS_HEX`, `KS_SLUG`, `KS_SEMVER`, `KS_SEMVER_RANGE`, `KS_REGEX`, `KS_ENUM`, `KS_REFINEMENT`, `KS_HIDDEN`, `KS_PRIVATE` (a private field, catchable at a typed boundary) |
 | Failures | `KS_THROW` for an uncaught failure or a thrown value that is neither text nor has text `type` and `message`, `KS_ASSERT` |
 | Limits | `KS_VALUE_LIMIT`, `KS_RESOURCE_LIMIT`, `KS_MEMORY`, `KS_STEP_LIMIT`, `KS_TIMEOUT`, `KS_PROCESS_TIMEOUT`, `KS_CANCELLED` |
 | Host services | `KS_GRANT`, `KS_PROGRAM`, `KS_IO`, `KS_UTF8`, `KS_EXISTS`, `KS_FILE_MISSING`, `KS_FILE_CHANGED`, `KS_EDIT`, `KS_NOT_EMPTY`, `KS_ASK`, `KS_STREAM`, `KS_SERVE`, `KS_SERVICE`, `KS_SQL` for built SQL sent to `kscript/service`, `KS_READ_ONLY`, `KS_CLEANUP`, `KS_COPY`, `KS_SOURCE`, `KS_DESTINATION`, `KS_ENTROPY`, `KS_TEST_ONLY` |
 | Entry | `KS_EXIT` for an [exit code](#exit-code) that is not from 0 to 255 |
 | Internal | `KS_STACK`, `KS_INSTRUCTION`, and `KS_OUTPUT` or `KS_RETURN` from a tool handler |
-
-**Open question.** Should arithmetic and access faults such as `KS_DIV_ZERO`, `KS_OVERFLOW` and `KS_INDEX` become catchable types? Today a guard such as `if divisor == 0` or `list->first()` avoids them. Decide before relying on either behaviour.
 
 ### Catchable typed boundary
 

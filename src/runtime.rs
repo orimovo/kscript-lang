@@ -729,8 +729,8 @@ fn text_of<'a>(value: &'a Val, key: &str) -> Result<Option<&'a Text>, &'static s
     let Val::Map(fields) = value else {
         return Ok(None);
     };
-    match fields.get(key).ok_or("KS_KEY")? {
-        Val::Str(text) => Ok(Some(text)),
+    match fields.get(key) {
+        Some(Val::Str(text)) => Ok(Some(text)),
         _ => Ok(None),
     }
 }
@@ -748,6 +748,10 @@ thread_local! {
     /// The exception on its way, where it was thrown, and each caller, the
     /// nearest first.
     static THROWN: RefCell<Option<(Val, Vec<Place>)>> = const { RefCell::new(None) };
+    /// The last fault a handler was given, and its code.
+    static FAULT: RefCell<Option<(Val, &'static str)>> = const { RefCell::new(None) };
+    /// Whether what was thrown last left every handler.
+    static ESCAPED: Cell<bool> = const { Cell::new(false) };
     /// Whether `THROWN` was used. Asking this costs a run no allocation.
     static RAISED: Cell<bool> = const { Cell::new(false) };
     /// How deep the last caller was that generated Rust noted.
@@ -827,6 +831,62 @@ pub fn ended(code: &str, here: Place) {
     let noted = THROWN.with_borrow_mut(|held| held.take_if(|(value, _)| *value == Val::Null));
     let callers = noted.map(|(_, places)| places).unwrap_or_default();
     fatal(code, here, callers.into_iter());
+}
+
+/// The type and message of a fault that a `catch` can take. Every other
+/// failure of the machine ends the program.
+pub fn kind_of_fault(code: &str) -> Option<(&'static str, &'static str, &'static str)> {
+    [
+        ("KS_DIV_ZERO", "Math", "Division by zero"),
+        ("KS_OVERFLOW", "Math", "Number out of range"),
+        ("KS_INDEX", "Index", "Index out of range"),
+        ("KS_KEY", "Index", "Missing key"),
+    ]
+    .into_iter()
+    .find(|fault| fault.0 == code)
+}
+
+/// Raises a fault where a handler stands around it. It keeps its code and its
+/// place when a handler passes it on.
+#[cold]
+pub fn fault(code: &str, places: impl Iterator<Item = Place>) -> Result<Val, String> {
+    let (code, kind, message) = kind_of_fault(code).ok_or("KS_STACK")?;
+    let text = |text: &str| Val::Str(text.into());
+    let value = Val::Map(Shared::new(ordered([
+        ("type".into(), text(kind)),
+        ("message".into(), text(message)),
+        ("code".into(), text(code)),
+    ])));
+    let value = raise(value, places)?;
+    ESCAPED.set(false);
+    FAULT.set(Some((value.clone(), code)));
+    Ok(value)
+}
+
+/// The code a `throw` of this value ends with when nothing catches it. A fault
+/// keeps its own.
+pub fn passed_on(value: &Val) -> String {
+    FAULT.with_borrow(|fault| match fault {
+        Some((raised, code)) if raised.same_object(value) => (*code).to_owned(),
+        _ => "KS_THROW".to_owned(),
+    })
+}
+
+/// Where the fault that now ends the run began, when a handler passed it on.
+/// Ask before `uncaught` takes the places.
+pub fn origin(code: &str) -> Option<Vec<Place>> {
+    let escaped = ESCAPED.replace(false);
+    let (value, raised) = FAULT.take()?;
+    let passed = escaped && raised == code;
+    THROWN.with_borrow(|thrown| match thrown {
+        Some((last, places)) if passed && last.same_object(&value) => Some(places.clone()),
+        _ => None,
+    })
+}
+
+/// A passed on value found no handler.
+pub fn escaped() {
+    ESCAPED.set(true);
 }
 
 /// What `throw` raises. An exception that a handler passes on keeps its place.

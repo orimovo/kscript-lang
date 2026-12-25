@@ -1705,6 +1705,7 @@ impl Compiler<'_, '_> {
             if first < self.body.slots {
                 self.emit(Op::Clear(first, self.body.slots));
             }
+            self.pass_fault()?;
             #[cfg(feature = "host")]
             self.thrown_validation(c, s);
             self.say_answer();
@@ -2317,6 +2318,7 @@ impl Compiler<'_, '_> {
             self.emit(Op::Unguard);
             let decided = self.emit(Op::Jump(0));
             self.patch(guard);
+            self.pass_fault()?;
             let failure = self.slot()?;
             self.emit(Op::Store(failure));
             self.emit(Op::Load(state));

@@ -142,22 +142,26 @@ echo parse({title: "Dune", pages: 0})
 
 `err.errors` lists every failing field. See the [catchable typed boundary](language.md#catchable-typed-boundary).
 
+## A bad position or a division by zero
+
+`catch Math` takes a division by zero and a number out of range. `catch Index` takes a position outside a list and a missing key (unreleased). See [failures of the machine](language.md#failures-of-the-machine).
+
+```kscript
+let totals = [10, 20]
+echo totals[5] catch Index => 0
+echo 30->divFloor(0) catch Math => 0
+```
+
 ## What you cannot catch
 
 | Can be caught | Stops the program |
 | --- | --- |
-| Your own `throw` | `KS_DIV_ZERO`, `KS_OVERFLOW`, `KS_INDEX`, `KS_KEY` |
+| Your own `throw` | A limit such as `KS_STEP_LIMIT` or `KS_MEMORY` |
+| `Math` and `Index` | A grant such as `KS_GRANT` |
 | A failed method conversion, such as `"x"->toInt()`, as `Type` | A type or refinement failure outside a typed boundary |
-| A typed binding with a `catch` | Limits such as `KS_MEMORY`, and grants such as `KS_GRANT` |
+| A typed binding with a `catch` | A failure of a file, a program or a service |
 
-A fatal failure runs no `catch` and no `finally`. Check first instead. The full list is under [fatal failures](language.md#fatal-failures).
-
-```kscript
-let totals = [10, 20]
-let count = 0
-echo count == 0 ? 0.0 : 30 / count
-echo totals->first() ?? 0
-```
+A fatal failure runs no `catch` and no `finally`. The full list is under [fatal failures](language.md#fatal-failures).
 
 ## Uncaught errors
 

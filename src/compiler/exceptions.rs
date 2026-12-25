@@ -115,6 +115,18 @@ impl Compiler<'_, '_> {
         }
         self.emit(Op::BranchFalse(0))
     }
+    /// A block's `fail` answers what was thrown. A fault is passed on as it
+    /// was, so a service answers 500 and logs its code and place.
+    pub(super) fn pass_fault(&mut self) -> Result<()> {
+        let slot = self.slot()?;
+        self.emit(Op::Store(slot));
+        let other = self.filter_error(slot, "Math|Index");
+        self.emit(Op::Load(slot));
+        self.emit(Op::Raise);
+        self.patch(other);
+        self.emit(Op::Load(slot));
+        Ok(())
+    }
     /// The type a declared `error` gives a handler's binding, when the clause
     /// names exactly one.
     fn declared_error(&self, kind: &str) -> Option<String> {

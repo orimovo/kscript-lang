@@ -989,6 +989,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
                 }
                 if let Op::Method(k, n) = op
                     && let Some((slot, keys)) = crate::vm::destination(&body.ops[pc + 1..])
+                    && (!guarded || matches!(body.ops[pc + 1], Op::Store(_) | Op::SetPath(..)))
                     && crate::values::updates(&program.strings[k], n)
                 {
                     // As the VM does before the call.
@@ -1060,7 +1061,8 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             } else {
                 ""
             };
-            write!(source, "}})(); if let Some(value)=s.thrown.take(){{if let Some((height,dest))=guards.pop(){{{reset}{caught}{spent}s.stack.truncate(height);s.stack.push(value);block=dest;continue}} s.thrown=Some(value);}}return result;}}").unwrap();
+            let fault = "let thrown=s.thrown.take().or_else(||match &result{Err(code) if !guards.is_empty()&&runtime::kind_of_fault(code).is_some()=>runtime::fault(code,std::iter::once(s.location)).ok(),_=>None});";
+            write!(source, "}})(); {fault} if let Some(value)=thrown{{if let Some((height,dest))=guards.pop(){{{reset}{caught}{spent}s.stack.truncate(height);s.stack.push(value);block=dest;continue}} s.thrown=Some(value);runtime::escaped();}}return result;}}").unwrap();
         }
         source.push_str("}\n");
     }
@@ -1581,7 +1583,7 @@ fn instruction(
                 Unguard => "guards.pop().ok_or(\"KS_STACK\")?;".into(),
                 NotSql => "s.stack.last().ok_or(\"KS_STACK\")?.not_sql()?;".into(),
                 Raise => {
-                    "s.thrown=Some(runtime::raise(s.pop()?,std::iter::once(s.location))?);return Err(\"KS_THROW\".into());"
+                    "let value=runtime::raise(s.pop()?,std::iter::once(s.location))?;let code=runtime::passed_on(&value);s.thrown=Some(value);return Err(code);"
                         .into()
                 }
                 Return | Halt => "return Ok(());".into(),

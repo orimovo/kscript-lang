@@ -143,6 +143,11 @@ fn execute(slots: usize) -> Execution {
         state.output = runtime::Output::new();
         let result = f0(&mut state, 0).and_then(|()| runtime::exit(state.stack.pop()));
         at = state.location;
+        if state.thrown.is_some() && let Err(code) = &result
+            && let Some([first, ..]) = runtime::origin(code).as_deref()
+        {
+            at = *first;
+        }
         if LISTS && let (Err(code), Some(failure)) = (&result, &state.thrown) { problems::note(failure, code) }
         // Also what it printed before it failed.
         let sent = state.output.send();

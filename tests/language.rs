@@ -1059,14 +1059,19 @@ echo "done""#;
 }
 
 #[test]
-fn only_throw_and_method_type_failures_are_catchable() {
+fn faults_and_thrown_failures_are_catchable() {
+    for source in [
+        "echo (1 / 0) catch => 5",
+        "echo [1][5] catch => 5",
+        "echo (9223372036854775807 + 1) catch => 5",
+        "echo {a: 1}.b catch => 5",
+    ] {
+        assert_eq!(Script::new(source).run(), "5", "{source}");
+    }
     for (source, code) in [
-        ("echo (1 / 0) catch => 5", "KS_DIV_ZERO"),
-        ("echo [1][5] catch => 5", "KS_INDEX"),
-        ("echo (9223372036854775807 + 1) catch => 5", "KS_OVERFLOW"),
         ("echo (GBP1 + USD1) catch => 5", "KS_CURRENCY"),
-        ("echo {a: 1}.b catch => 5", "KS_KEY"),
         ("echo (throw 5) catch => 5", "KS_THROW"),
+        ("let m = {a: 1}\necho (throw m) catch => 5", "KS_THROW"),
     ] {
         Script::new(source).fails("run", code);
     }
@@ -1075,7 +1080,7 @@ fn only_throw_and_method_type_failures_are_catchable() {
         Script::new("echo \"x\"->toInt() catch Type => err.type").run(),
         "Type"
     );
-    // Every runtime code is fatal except a thrown failure. List them all.
+    // Every runtime code is fatal unless the section says otherwise. List them all.
     let doc = fs::read_to_string("docs/language.md").unwrap();
     let section = &doc[doc.find("### Fatal failures").unwrap()..];
     let section = &section[..section[4..].find("\n#").map_or(section.len(), |i| i + 4)];

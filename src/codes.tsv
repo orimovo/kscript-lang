@@ -58,7 +58,7 @@ KS_DECIMAL	Invalid decimal number	Decimal text must be digits with an optional f
 KS_DEFAULT	Invalid parameter default	A default is a literal, [] or {}. Self parameters and choice parameters cannot have one.	Remove the default from the Self or choice parameter, or replace it with a literal value.
 KS_DEPRECATED	Use of a deprecated API	Deprecated members still work but are scheduled for removal.	Replace the call with the replacement named in the deprecation note.
 KS_DESTINATION	Destination not allowed	A copy or move destination must be a creatable path whose parent exists and that is not inside the source folder.	Choose a destination outside the source folder in an existing, permitted directory.
-KS_DIV_ZERO	Division by zero	Division and remainder by zero are not defined.	Guard the divisor so it is never zero before dividing.
+KS_DIV_ZERO	Division by zero	Division and remainder by zero are not defined.	Test the divisor before dividing, or take it with catch Math.
 KS_DOC	Invalid documentation comment	Doc comments may only describe parameters and members that exist on the documented declaration.	Remove or rename the doc tag so it matches a real parameter or member.
 KS_DOCS_CONFIG	Invalid docs options or config file	The docs command accepts only valid options and a config file that is small and well formed.	Correct the docs command options or the config file it reads.
 KS_DOCS_EXPORT	Docs export directory not usable	A docs export must write into a new or empty directory so existing files are never overwritten.	Pass a new or empty directory, for example kscript docs --export DIR.
@@ -115,7 +115,7 @@ KS_IMMUTABLE	Assignment to an immutable binding	Only a var can be reassigned, by
 KS_IMPORT	Unknown or indirect import	A name or command provider must come from an import alias declared directly in the entry file.	Add import 'NAME' as alias at the top of the file, or add the package with kscript lib add NAME. A package's own imports are not visible to your file.
 KS_IMPORT_CYCLE	Cyclic module import	Modules cannot import each other in a cycle.	Move shared code into a third module that both files import.
 KS_IMPORT_PATH	Import path is not a safe local path	Local imports must stay inside the package and cannot go through links.	Use a relative path such as './helpers.kscript' to a regular file inside the project. Symbolic links, '..' escapes and absolute paths are refused.
-KS_INDEX	Index out of range	A list or string index must be a non-negative integer inside the value's bounds.	Check the length first, or use a safe accessor that tolerates missing items.
+KS_INDEX	Index out of range	A list or string index must be a non-negative integer inside the value's bounds.	Check the length first, use a safe accessor such as first(), or take it with catch Index.
 KS_INPUT	Invalid input	Input must be readable UTF-8 source and meet the command's input requirements.	Save the file as UTF-8, or define the missing target the command asks for.
 KS_INSTRUCTION	Invalid compiled program	The runtime only executes well-formed compiled programs with valid instruction and function references.	Recompile the program with the current kscript version and discard stale compiled output.
 KS_IO	Input or output failed	A host read, write or socket operation failed at the operating system level.	Check that the file or address exists, is reachable and permitted, then retry.

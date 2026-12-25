@@ -9,6 +9,8 @@ const KNOWN: &[&str] = &[
     "Conflict",
     "Error",
     "Forbidden",
+    "Index",
+    "Math",
     "NotFound",
     "TooManyRequests",
     "Type",
