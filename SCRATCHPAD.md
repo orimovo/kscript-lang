@@ -19,6 +19,29 @@ Observation and reproduction command
 Evidence, remaining checks and next owner
 ```
 
+### OLD-1 · Code for earlier native versions · Reviewed
+
+24 December · Compiler maintainers · `perf/drop-old-version-code`. Files: `src/modules.rs` (`REVIEWED`, `session_policy`, `view_plan`), `src/views.rs`, `src/view_html.rs`.
+
+| Change to review | Rule it must keep |
+| --- | --- |
+| Reviewed adapters are one table: package, entry digest, digests of the other files | An adapter passes only with exactly the files of its row |
+| `http.sessionSameSite` needs the reviewed `kscript/http` | Any other one is refused |
+| One scan of the markup: the scan for views kept as data is gone | Everything that a compiled view refused is still refused, and in a component too |
+
+| For another branch | What to do |
+| --- | --- |
+| `feat/settings`, `feat/binary-data` | Add a row to `REVIEWED` for each new adapter, in place of the lists that conflict |
+| `feat/typed-forms` | Once it is merged, remove the `context` hook of a block library: only local tests export one |
+
+| Kept on purpose | Why |
+| --- | --- |
+| The row of `kscript/io` 0.1.1 | `orimovo/orimovo` builds its native site with it. Raise that site first |
+
+The review read the three rules above and changed each on purpose: a test now fails for every such change. A project made with 0.16.0 has `kscript/http` 0.3.0-rc.3 and is refused by name until it takes the current one.
+
+Reproduce with `cargo test --locked --all-features --bin kscript -- views:: modules::`.
+
 ### RECORDS-1 · Records for a model library · Reviewed, one decision owed
 
 24 December · Compiler maintainers · `feat/model-records`. Files: `src/compiler/records.rs`, `src/compiler/queries.rs`, `src/compiler/relations.rs` (`returned_instance`), `src/refinement.rs` (`broken`).
@@ -630,6 +653,46 @@ Reproduce with `cargo test --locked --features host,ide,fast-build --test it -- 
 Merged with BUNDLE-1 afterwards: a program's list holds the bundle members it names, and the editor compares an open file with that list. Tests: `library_bundles::a_second_program_has_the_members_it_names_on_its_own_list`, `a_member_with_a_right_joins_no_list_by_itself`, `completion::a_lock_of_several_programs_still_fits_an_open_file`.
 
 Accepted: `kscript/test-app` is known by its name, not by a reviewed digest, because the call gives nothing that the test lacks. The copy of the service program is run from the temporary folder of the system, from a folder that only the user can open.
+
+### SETTINGS-1 · Settings and environments, security review · Reviewed, tests in place
+
+24 December · Compiler maintainers, branch `feat/settings` here and in kscript-libraries. Reviewed on 24 December by someone who wrote none of it. Rules: [settings](docs/security.md#settings-of-the-application). Tests: [tests/settings.rs](tests/settings.rs), `debug::protocol::a_program_has_its_settings_and_no_step_shows_a_secret`.
+
+| Trace | Where |
+| --- | --- |
+| Only the application declares a block. Only the reviewed `kscript/settings`, or a package with `"host": ["settings"]`, reaches the calls | `find_settings` and `settings_host` in `src/compiler/settings.rs`, `reviewed` in `src/modules.rs` |
+| The host looks up a name only when it is among the declared names that the compiler passes, and a name of the shell only with `--read-env` | `call` and `find` in `src/settings.rs`, `src/system.rs` |
+| A hidden value is hidden before the library sees it. A hidden field takes none from a committed file | `call` in `src/settings.rs`, `secret` in `src/compiler/settings.rs` |
+| `.env` files are read for a run, a test (`.env.test` only) and the debugger, never for a build. A link, a large file and a name of the shell in `${NAME}` are refused | `open`, `lines` and `value` in `src/modules/environment.rs` |
+| Production is never chosen without its name | `pick` and `declared` in `src/modules/environment.rs` |
+| The lock holds names, for each program. The digest of `kscript.json` leaves the values out | `Reached::of` in `src/modules/locks.rs`, `pinned` in `src/modules/manifest.rs` |
+| The message of a deploy provider reaches the person on one line of at most 1,000 characters, and a hidden value in it stays hidden | `src/project_command.rs`, `tests/commands.rs` |
+| A deployment plan has the names of the settings, never a value of a `.env` file or the shell. It loads the entry in the mode of a build, so no such file is read | `deployed` in `src/project_command.rs`, `settings_plan` in `src/compiler/settings.rs` |
+| The names the server must have reach the target as `env(require:)`. The CLI writes them into the block it evaluates, after the lock is checked | `require` in `src/command_registry.rs` |
+| A target sends a value, or stops and names it. A value with a mark of the host such as `${file:KEY}` is refused | In kscript-libraries: `deploy` in `kscript/run`, `literal` in `kscript/server`. The host itself refuses a mark whose name the plan does not declare |
+| A file on the server of `kscript/systemd` `variables:` is read by root only. The receiver does not open it | `unit_file` in `remote/receiver.py` |
+
+| Found by the review and fixed | Test in `tests/settings.rs` |
+| --- | --- |
+| A `kscript/run` project ran in production without its name: as the only environment, by `.env.production` or marked default. `--env none` still took `.env.local` | `production_runs_only_by_its_name_and_none_means_none` |
+| A program carried every key of `kscript.json` and `config({..})`, also a password that no setting declares | `a_program_holds_no_committed_value_that_it_does_not_declare` |
+| A `hidden` field inside a list took its value from `kscript.json`. A misspelt key there, and `"mail.from"`, were ignored | `a_committed_list_holds_no_secret_and_no_unknown_key` |
+| `KS_MANIFEST` showed the line of a secret below a misspelt key or beside a syntax error, and named no key when two were wrong | `a_line_that_may_hold_a_value_is_only_named` in `src/modules/manifest.rs`, `a_wrong_manifest_says_where_and_what_was_meant` |
+| A `.env` file that is a link, a folder or not UTF-8, and a shell value that no setting can hold, were errors without a name. A chain of `${NAME}` could take much memory | `a_file_that_cannot_be_read_is_named` |
+| A package got nothing, without a word, for a line that cannot be read. One that calls the settings got an empty hint | `a_line_that_cannot_be_read_stops_a_delegated_package`, `a_package_that_reaches_for_the_settings_is_told_to_take_a_value` |
+| A `KSCRIPT_ENV` line in `.env` that cannot be read was skipped, so another environment ran | `an_environment_is_chosen_for_a_reason_or_not_at_all` |
+| `.env.local` beside a declared `production` was ignored. A setting read in `parallel` was refused | `a_file_of_ones_own_counts_beside_a_declared_production`, `an_entry_that_runs_beside_others_reads_a_setting` |
+
+| Still open | Note |
+| --- | --- |
+| Names of variables on Windows, which ignores their case | Read only |
+| Whether a value that is not `hidden` may stand in a built program and in a plan | Decided so: it is in a committed file already |
+| The settings a test overrides do not reach the main program it asks | A gap, not a leak |
+| The files that `docker build` of `kscript/server` gets | The image and its programs hold no `.env` file. The files still go to the Docker machine unless `.dockerignore` names them |
+
+### LANE-1 · A lane of a queue stays behind when workers are killed · Open
+
+24 December · kscript-libraries, owner: whoever works on `kscript/queue`. `tests/queue_insight.py` kills workers at random moments. In [one run](https://github.com/orimovo/kscript-libraries/actions/runs/51657965513/attempts/1) it ended with one `ks-lane-imports` row too many, and passed on the second attempt with the same commits. The cause is not known. It may be the test or the queue.
 
 ### CI-BYPASS-1 · Merge gate · Open
 

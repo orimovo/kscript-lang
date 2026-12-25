@@ -15,12 +15,17 @@ const HOST: &str = "A parallel entry can only read through the host";
 /// operation or Redis command the host itself knows is a read. Anything not listed is refused,
 /// so a new operation stays out until it is added here.
 #[cfg(feature = "host")]
-const READS: [&str; 5] = [
+const READS: [&str; 9] = [
     "hostRead",
     "hostReadBytes",
     "hostByteLength",
     "hostServiceRead",
     "hostRedisRead",
+    // Every thread finds the values the program started with.
+    "hostSetting",
+    "hostSettingKept",
+    "hostSettingKeep",
+    "hostSettingFailed",
 ];
 const SLOT: &str = "A parallel entry cannot use an add-on's slot";
 const DYNAMIC: &str = "A parallel entry cannot call a function value or a contract method";
@@ -135,6 +140,13 @@ impl Context<'_> {
             let _ = write!(spelled, "{name}: {kind}");
         }
         spelled.push_str(" }");
+        let id = self.push_record(fields.clone(), spelled);
+        self.record_ids.insert(fields, id);
+        id
+    }
+
+    /// A record type that no declaration names.
+    pub(super) fn push_record(&mut self, fields: BTreeMap<String, String>, name: String) -> usize {
         // IDs name declarations and rules alike, so pad as signatures do.
         while self.declarations.len() < self.program.rules.len() {
             self.declarations.push(&SIGNATURE);
@@ -152,12 +164,11 @@ impl Context<'_> {
             text: vec![],
             variants: vec![],
             checks: vec![],
-            fields: fields.clone(),
+            fields,
             optional: Default::default(),
-            name: spelled,
+            name,
             hidden: false,
         });
-        self.record_ids.insert(fields, id);
         id
     }
 

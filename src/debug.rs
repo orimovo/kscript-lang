@@ -14,7 +14,7 @@ use crate::{
     lsp, modules,
     runtime::{self, Output},
     values::Val,
-    vm::{Fault, Live, Moment, Program},
+    vm::{Fault, Frame, Live, Moment, Program},
     words,
 };
 use ask::{Asker, Place, mistake, said};
@@ -73,6 +73,13 @@ struct Code {
 }
 
 impl Code {
+    /// Whether a program is at its first line. The check of its settings runs
+    /// ahead of that, and has no place to show.
+    fn begun(&self, outer: &Frame) -> bool {
+        let first = self.bodies[outer.body].statements.first();
+        first.is_none_or(|&(pc, _)| outer.pc >= pc)
+    }
+
     /// The byte of the statement that starts at this instruction.
     fn start(&self, body: usize, pc: usize) -> Option<usize> {
         let index = self.starts[body].get(pc).and_then(|at| at.checked_sub(1))?;
@@ -340,6 +347,11 @@ fn load(
 ) -> Result<(Session, Program, Env), Value> {
     let path = Path::new(&launch.path);
     let modules = modules::load(path, true)?;
+    #[cfg(feature = "host")]
+    {
+        modules::environment::mode(modules::environment::Mode::Run);
+        modules[0].start_environment()?;
+    }
     modules::lock_auto(&modules, launch.locked)?;
     let mut debugging = Debugging::default();
     let compiled = compiler::compile_debug(&modules, &mut debugging)?;
@@ -509,7 +521,9 @@ impl Session {
                     *waited += 1;
                 }
                 let late = self.pausing.is_some_and(|waited| waited > PATIENCE);
-                if start.is_none() && !late {
+                if start.is_none() && !late
+                    || !self.code.begun(live.callers.first().unwrap_or(live.frame))
+                {
                     return true;
                 }
                 self.arrived(&mut live, start)
@@ -808,6 +822,9 @@ impl Session {
         let mut text = format!("{path}:{line}: {}", fault.code);
         if let Some(message) = fault.message {
             text += &format!(" {message}");
+        }
+        for problem in crate::problems::lines(&fault.problems) {
+            text += &format!("\n  = {problem}");
         }
         self.wire.output("stderr", &(text + "\n"), &Value::Null);
     }

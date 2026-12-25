@@ -29,6 +29,9 @@ impl Project {
         fs::create_dir(&root).unwrap();
         Self(root)
     }
+    pub(crate) fn path(&self, path: &str) -> PathBuf {
+        self.0.join(path)
+    }
     pub(crate) fn put(&self, path: &str, source: &str) {
         fs::write(self.0.join(path), source).unwrap();
     }
@@ -75,7 +78,7 @@ impl Project {
         vm.lines().map(str::to_owned).collect()
     }
     /// The code the program ends with, on both.
-    fn ends(&self, source: &str) -> String {
+    pub(crate) fn ends(&self, source: &str) -> String {
         self.put("main.test.kscript", source);
         let (_, data) = self.run(&["run", "main.test.kscript"]);
         let code = data["diagnostics"][0]["code"].as_str().unwrap().to_owned();

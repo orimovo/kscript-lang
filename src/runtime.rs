@@ -1,9 +1,7 @@
 // Shared value and effect checks for both execution backends.
 use crate::gc::Shared;
-use crate::values::{
-    JOIN_BYTES, MAX_BYTES, Text, TextOutput, Val, copy_fragment, distinct, ordered,
-};
-use std::collections::{BTreeMap, BTreeSet};
+use crate::values::{JOIN_BYTES, MAX_BYTES, Text, TextOutput, Val, copy_fragment, ordered};
+use std::collections::BTreeMap;
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
@@ -559,7 +557,7 @@ pub fn cast(value: Val, ty: &str, rules: &[crate::refinement::Rule]) -> Result<V
     cast_in(value, ty, rules, false)
 }
 // `decode` reads a tagged enum's wire shape wherever the type nests one.
-fn cast_in(
+pub fn cast_in(
     value: Val,
     ty: &str,
     rules: &[crate::refinement::Rule],
@@ -619,7 +617,7 @@ pub fn parse_op(value: Val, ty: &str, rules: &[crate::refinement::Rule]) -> Resu
 #[inline(never)]
 pub fn parse(value: Val, ty: &str, rules: &[crate::refinement::Rule]) -> Val {
     if let Some(inner) = ty.strip_prefix("hidden ") {
-        return parse(value, inner, rules).hide();
+        return parse(value.reveal(), inner, rules).hide();
     }
     let Val::Str(text) = value else {
         return Val::Null;
@@ -793,6 +791,16 @@ pub fn turns(c: char) -> bool {
     matches!(c, '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
 }
 
+/// What the failure that ended a run found wrong, unless a service ran it.
+pub fn problems(code: &str) -> crate::problems::Listed {
+    let found = crate::problems::take(code);
+    if LOG.lock().on {
+        Default::default()
+    } else {
+        found
+    }
+}
+
 /// One bounded line that a terminal shows and never obeys.
 pub fn shown(text: &str, most: usize) -> String {
     let mut line: String = text
@@ -855,10 +863,10 @@ pub fn boundary(
 ) -> Result<Result<Val, Val>, String> {
     // `=` and `+` name a `json` mapping's table: read by its keys, or write.
     if let Some(table) = ty.strip_prefix('+') {
-        return written(value, table, rules).map(Ok);
+        return crate::mapped::written(value, table, rules).map(Ok);
     }
     if let Some(table) = ty.strip_prefix('=') {
-        return read(value, table, rules);
+        return crate::mapped::read(value, table, rules);
     }
     // A leading `&` reads a form: see `form`.
     if let Some(ty) = ty.strip_prefix('&') {
@@ -871,6 +879,9 @@ pub fn boundary(
     }
     if let Some(spec) = ty.strip_prefix('!') {
         return crate::form::answered(value, spec, rules).map(Ok);
+    }
+    if let Some(ty) = ty.strip_prefix('^') {
+        return Ok(Ok(answer(value, ty, rules)));
     }
     // A leading `~` marks decoded request text: each field of the interface
     // is converted from text to its declared scalar type first (F22).
@@ -899,6 +910,42 @@ pub fn boundary(
             Ok(Err(type_failure(&code, &failures)))
         }
     }
+}
+
+/// `^#4` marks a thrown failure as the declared error it was checked as. `^`
+/// writes the status that the mark allows as `#answer`, or null. The mark is no
+/// part of the data, so no failure can claim one.
+fn answer(value: Val, ty: &str, rules: &[crate::refinement::Rule]) -> Val {
+    let Val::Map(mut failure) = value else {
+        return value;
+    };
+    if let Some(id) = crate::refinement::rule_id(ty) {
+        return Val::Map(failure.with_mark(id as u32 + 2));
+    }
+    let id = failure.mark().checked_sub(2);
+    let rule = id
+        .and_then(|id| rules.get(id as usize))
+        .filter(|r| r.base == "map");
+    let answer = rule.and_then(|rule| {
+        let fields = [
+            ("status", Val::Int(rule.min?)),
+            ("exposed", Val::Bool(rule.one_of)),
+        ];
+        Some(Val::Map(Shared::new(ordered(
+            fields.map(|(key, value)| (key.to_owned(), value)),
+        ))))
+    });
+    let fields = failure.make_mut();
+    // Not even that a hidden field is null may be sent.
+    if let Some(rule) = rule {
+        let covered = |field: &str| {
+            let kind = rule.fields.get(field);
+            kind.is_some_and(|kind| kind.starts_with("hidden "))
+        };
+        fields.retain(|field, _| !covered(field));
+    }
+    fields.insert("#answer".into(), answer.unwrap_or(Val::Null));
+    Val::Map(failure)
 }
 
 /// Each field of a decoded request that is text, as its declared scalar type.
@@ -963,89 +1010,6 @@ fn filled(
     Ok(Err(failure))
 }
 
-fn mapping<'a>(
-    table: &str,
-    rules: &'a [crate::refinement::Rule],
-) -> Result<&'a crate::refinement::Rule, String> {
-    crate::refinement::rule_id(table)
-        .and_then(|id| rules.get(id))
-        .ok_or_else(|| "KS_TYPE".into())
-}
-
-/// The wire keys a mapping's table names.
-fn wire_keys(map: &crate::refinement::Rule) -> BTreeSet<&str> {
-    let mapped = map
-        .fields
-        .iter()
-        .filter(|(field, _)| !field.starts_with('#'));
-    distinct(mapped.map(|(_, key)| key.as_str()))
-}
-
-/// Whether `key` may sit in the `...field` map `rest`: not a mapped key, and
-/// not the name of another declared field, so it can never pose as one.
-fn kept(key: &str, rest: &str, wire: &BTreeSet<&str>, owner: &crate::refinement::Rule) -> bool {
-    !wire.contains(key) && (key == rest || !owner.fields.contains_key(key))
-}
-
-/// Each declared field under its key. Other keys are dropped, kept in the
-/// `...field` map or, when `strict`, reported. The struct's own check decides
-/// the rest.
-fn read(
-    value: Val,
-    table: &str,
-    rules: &[crate::refinement::Rule],
-) -> Result<Result<Val, Val>, String> {
-    let map = mapping(table, rules)?;
-    let target = map.fields.get("#json").ok_or("KS_TYPE")?;
-    let owner = mapping(target, rules)?;
-    let mut unknown = vec![];
-    let value = match value {
-        Val::Map(data) => {
-            let declared = map.fields.iter().filter(|(f, _)| !f.starts_with('#'));
-            let mut fields = ordered(declared.filter_map(|(field, key)| {
-                // A supplied private field is refused, never dropped.
-                let own = owner.private(field).and_then(|_| data.get(field.as_str()));
-                Some((
-                    crate::refinement::owned(field),
-                    own.or_else(|| data.get(key.as_str()))?.clone(),
-                ))
-            }));
-            let wire = wire_keys(map);
-            if let Some(rest) = map.fields.get("#rest") {
-                let extra = data.iter().filter(|(key, _)| kept(key, rest, &wire, owner));
-                let extra = ordered(extra.map(|(key, value)| (key.clone(), value.clone())));
-                fields.insert(crate::refinement::owned(rest), Val::Map(Shared::new(extra)));
-            }
-            if map.fields.contains_key("#strict") {
-                // A private field's name is already refused as `KS_PRIVATE`.
-                unknown = data
-                    .keys()
-                    .filter(|key| !wire.contains(key.as_str()) && owner.private(key).is_none())
-                    .take(crate::refinement::MAX_FAILURES)
-                    .map(|key| crate::refinement::Failure {
-                        path: key.chars().take(MAX_KEY_SHOWN).collect(),
-                        expected: crate::refinement::owned(&owner.name),
-                        code: "KS_FIELD".into(),
-                        fields: vec![],
-                    })
-                    .collect();
-            }
-            Val::Map(Shared::new(fields))
-        }
-        other => other,
-    };
-    let checked =
-        boundary(value, &format!("%{target}"), rules)?.map_err(|failure| keyed(failure, map));
-    Ok(match checked {
-        _ if unknown.is_empty() => checked,
-        Ok(_) => Err(type_failure("KS_FIELD", &unknown)),
-        Err(failure) => Err(with_failures(failure, &unknown)),
-    })
-}
-
-/// An unknown key is named in a failure up to this many characters.
-const MAX_KEY_SHOWN: usize = 128;
-
 fn failure_record(failure: &crate::refinement::Failure) -> BTreeMap<String, Val> {
     let mut record: BTreeMap<String, Val> = [
         ("code", &failure.code),
@@ -1095,82 +1059,6 @@ pub fn with_failures(failure: Val, more: &[crate::refinement::Failure]) -> Val {
         fields.insert("errors".into(), Val::List(Shared::new(all)));
     }
     Val::Map(Shared::new(fields))
-}
-
-/// A failure names fields by the sender's keys.
-fn keyed(failure: Val, map: &crate::refinement::Rule) -> Val {
-    let rename = |record: &Val| {
-        let Val::Map(fields) = record else {
-            return record.clone();
-        };
-        let mut fields = (**fields).clone();
-        // A rule of the mapped struct itself names its fields by its keys.
-        if matches!(fields.get("path"), Some(Val::Str(path)) if path.is_empty())
-            && let Some(Val::List(names)) = fields.get("fields")
-        {
-            let names = names.iter().map(|name| match name {
-                Val::Str(field) => match map.fields.get(&**field) {
-                    Some(key) => Val::Str(key.as_str().into()),
-                    None => name.clone(),
-                },
-                _ => name.clone(),
-            });
-            let names = Val::List(Shared::new(names.collect()));
-            fields.insert("fields".into(), names);
-        }
-        if let Some(Val::Str(path)) = fields.get("path") {
-            let at = path.find(['.', '[']).unwrap_or(path.len());
-            if let Some(key) = map.fields.get(&path[..at]) {
-                let path = format!("{key}{}", &path[at..]);
-                fields.insert("path".into(), Val::Str(path.into()));
-            }
-        }
-        Val::Map(Shared::new(fields))
-    };
-    let mut failure = rename(&failure);
-    if let Val::Map(fields) = &mut failure {
-        let mut copy = (**fields).clone();
-        if let Some(Val::List(all)) = copy.get("errors") {
-            let all = all.iter().map(rename).collect();
-            copy.insert("errors".into(), Val::List(Shared::new(all)));
-        }
-        *fields = Shared::new(copy);
-    }
-    failure
-}
-
-/// The declared fields of a checked struct under their keys, without the
-/// hidden and private ones.
-fn written(value: Val, table: &str, rules: &[crate::refinement::Rule]) -> Result<Val, String> {
-    let map = mapping(table, rules)?;
-    let data = match value {
-        Val::Map(data) => data,
-        Val::Hidden(_) => return Err("KS_HIDDEN".into()),
-        _ => return Err("KS_TYPE".into()),
-    };
-    let declared = map
-        .fields
-        .iter()
-        .filter(|(field, _)| !field.starts_with('#') && !map.optional.contains(*field));
-    let mut out = ordered(declared.filter_map(|(field, key)| {
-        let value = data.get(field.as_str()).filter(|v| !v.is_private())?;
-        Some((crate::refinement::owned(key), value.clone()))
-    }));
-    // Kept keys go back beside the declared ones and never replace one,
-    // whatever code put in the map. A hidden map is not opened.
-    if let Some(rest) = map.fields.get("#rest")
-        && let Some(Val::Map(extra)) = data.get(rest.as_str())
-    {
-        let owner = mapping(map.fields.get("#json").ok_or("KS_TYPE")?, rules)?;
-        let wire = wire_keys(map);
-        out.extend(
-            extra
-                .iter()
-                .filter(|(key, value)| kept(key, rest, &wire, owner) && !value.is_private())
-                .map(|(key, value)| (key.clone(), value.clone())),
-        );
-    }
-    Ok(Val::Map(Shared::new(out)))
 }
 
 // Methods are private metadata on a map handle. Reading, rendering and

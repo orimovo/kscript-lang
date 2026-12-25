@@ -883,16 +883,17 @@ fn process_deadline(limit: i64, outer: Option<Instant>) -> Checked<(Instant, boo
 }
 
 impl Host {
-    /// A variable of this process that was granted with `--read-env`.
-    fn variable(&self, name: &str) -> Checked<Option<std::ffi::OsString>> {
-        if !self.env.iter().any(|granted| granted == name) {
-            return Err(DENIED);
+    /// A variable of the shell, or what a debugger gives in its place, for a
+    /// name that is allowed.
+    fn shell(&self, name: &str) -> Option<std::ffi::OsString> {
+        if !self.env.iter().any(|n| n == name) {
+            return None;
         }
         #[cfg(feature = "debug")]
         if let Some(value) = self.given.get(name) {
-            return Ok(value.as_ref().map(Into::into));
+            return value.clone().map(Into::into);
         }
-        Ok(std::env::var_os(name))
+        std::env::var_os(name)
     }
 
     /// Lets the provider fetch an answer of any size and writes it to a file,
@@ -978,6 +979,9 @@ impl Host {
 
 pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
     let count = match name {
+        "hostSettingReady" => 0,
+        "hostSettingKept" | "hostSettingFailed" => 1,
+        "hostSetting" | "hostSettingKeep" | "hostSettingOverride" => 2,
         "hostService" | "hostServiceRead" | "hostRedisRead" | "hostRead" | "hostReceive"
         | "hostReceiveBytes" | "hostByteLength" | "hostFileInfo" | "hostSocket" => 1,
         "hostProcess" | "hostSendFile" | "hostReadBytes" | "hostBodyBytes" | "hostServiceSave"
@@ -997,6 +1001,12 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
     };
     let start = stack.len().checked_sub(count).ok_or("KS_STACK")?;
     let args = stack.drain(start..);
+    // A declared setting is read by every worker alike, may be secret and
+    // stays in the program.
+    if name.starts_with("hostSetting") {
+        let shell = |name: &str| HOST.with_borrow(|host| host.shell(name));
+        return crate::settings::call(name, args.as_slice(), shell);
+    }
     // Nothing hidden leaves the program: reveal it where it is sent.
     if args.as_slice().iter().any(Val::holds_hidden) {
         return Err("KS_HIDDEN".into());
@@ -1087,7 +1097,14 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
             let outer = host.deadline.into_iter().chain(host.until).min();
             let (deadline, own) = process_deadline(*limit, outer)?;
             let root = host.read.as_ref().or(host.write.as_ref()).cloned();
-            let kept = |name: &str| host.variable(name);
+            // As `hostEnv` finds a value, but always with a flag.
+            let kept = |name: &str| {
+                if !host.env.iter().any(|granted| granted == name) {
+                    return Err(DENIED);
+                }
+                let line = || crate::settings::line(name).map(|(value, _)| value.into());
+                Ok(host.shell(name).or_else(line))
+            };
             crate::process::run(&host.exec, &root, kept, args, how, deadline).map_err(|code| {
                 match code {
                     "KS_TIMEOUT" if own => "KS_PROCESS_TIMEOUT",
@@ -1103,15 +1120,23 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
             .and_then(|d| i64::try_from(d.as_millis()).ok())
             .map(Val::Int)
             .ok_or("KS_IO"),
-        // Read at the call, never at build time. Errors carry codes only.
-        ("hostEnv", [Val::Str(name)]) => match host.variable(name)? {
-            None => Ok(Val::Null),
-            Some(value) if value.len() > MAX_ENV_BYTES => Err(LIMIT),
-            Some(value) => value
-                .into_string()
-                .map(|v| Val::Str(v.into()))
-                .map_err(|_| "KS_UTF8"),
-        },
+        // Read at the call, never at build time. Errors carry codes only. A
+        // `.env` file of the project needs no flag, the shell does.
+        ("hostEnv", [Val::Str(name)]) => {
+            let granted = host.env.iter().any(|n| n.as_str() == &**name);
+            match host.shell(name) {
+                None => match crate::settings::line(name) {
+                    Some((value, _)) => Ok(Val::Str(value.into())),
+                    None if granted => Ok(Val::Null),
+                    None => Err(DENIED),
+                },
+                Some(value) if value.len() > MAX_ENV_BYTES => Err(LIMIT),
+                Some(value) => value
+                    .into_string()
+                    .map(|v| Val::Str(v.into()))
+                    .map_err(|_| "KS_UTF8"),
+            }
+        }
         ("hostWrite", [Val::Str(file), data]) => {
             let path = resolve(&host.write, file, deadline)?;
             let bytes = contents(data)?;
