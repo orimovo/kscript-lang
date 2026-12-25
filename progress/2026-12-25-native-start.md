@@ -11,7 +11,7 @@ The nightly `growth` job was red since 24 December: `--native` programs took 24%
 | `962c530d` (349) | | 448,120 |
 | `a3d81ae2` (346) | the library catalogue went from 560.1 to 576.1, and `kscript/http` has more types and functions | 497,421 |
 
-The compiler of `a3d81ae2` with the old catalogue takes 447,843, so the last step is the catalogue alone. The figures of three counts differ by up to 5%.
+The compiler of `a3d81ae2` with the old catalogue takes 447,843, so the last step is the catalogue alone. Three counts of one program differ by up to 9%, so only the last step is certain from one line.
 
 Two things in the program grew with every type and every function of a library, used or not:
 
