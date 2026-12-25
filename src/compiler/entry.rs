@@ -159,6 +159,7 @@ impl Compiled {
     /// uncaught exception says and what called the function that failed.
     pub fn report(&self, mut fault: Fault) -> Value {
         let message = fault.message.take();
+        let message = message.or_else(|| crate::memory::said(&fault.code));
         let (found, all) = std::mem::take(&mut fault.problems);
         let calls = fault.callers.iter().rev().copied();
         let calls: Vec<_> = calls.filter(|&at| !self.implicit(at)).collect();

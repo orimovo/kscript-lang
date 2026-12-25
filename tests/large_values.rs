@@ -104,6 +104,25 @@ fn one_operation_asks_before_it_takes_the_memory() {
 }
 
 #[test]
+fn a_program_without_room_says_how_much_it_had() {
+    let program = Program::new("let x = (0..100)->map(fn(i) => 'a'->repeat(1000000))");
+    let failed = program.invoke("run", &["--memory", "48MB"], 3);
+    // The number and the option, whatever the words around them.
+    let message = failed["message"].as_str().unwrap();
+    assert!(message.contains("48") && message.contains("--memory"));
+    let app = program
+        .0
+        .join(format!("app{}", std::env::consts::EXE_SUFFIX));
+    program.invoke("build", &["--out", app.to_str().unwrap()], 0);
+    let built = std::process::Command::new(app)
+        .args(["--memory", "48MB"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8(built.stderr).unwrap();
+    assert!(text.starts_with("KS_MEMORY ") && text.contains("48") && text.contains("--memory"));
+}
+
+#[test]
 fn no_single_value_is_larger_than_two_gigabytes() {
     let source = "echo 'ab'->repeat(2000000000).length";
     assert_eq!(stops(source, &[]), ["KS_VALUE_LIMIT", "KS_VALUE_LIMIT"]);

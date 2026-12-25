@@ -434,6 +434,14 @@ pub fn check() -> Result<(), &'static str> {
     if left() < 0 { more() } else { Ok(()) }
 }
 
+/// What a person who ran out of the budget can do. Nobody else reads it.
+pub fn said(code: &str) -> Option<String> {
+    (code == CODE).then(|| {
+        let most = pool().budget / MB;
+        format!("The program needs more than its {most} MB. Give it more with --memory")
+    })
+}
+
 /// Whether a program runs on this thread.
 pub fn entered() -> bool {
     OWN.get().entered

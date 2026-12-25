@@ -60,7 +60,8 @@ pub fn request() -> bool {
 /// Refuses `bytes` that the budget does not have. Outside a run, where nothing
 /// counts, a value keeps to a few MiB.
 pub fn room(bytes: usize) -> Result<(), &'static str> {
-    if bytes > MOST || bytes > 4 * MAX_BYTES && !memory::entered() {
+    // The value itself and the copy that it is made from.
+    if bytes > 2 * MOST || bytes > 4 * MAX_BYTES && !memory::entered() {
         return Err(LIMIT);
     }
     memory::ask(bytes)
@@ -71,8 +72,8 @@ pub fn items(n: usize) -> Result<(), &'static str> {
     room(n.saturating_mul(ITEM))
 }
 
-/// A list doubles, a large one grows by half, and asks first. The old block is copied to the new
-/// one, so both are there for a moment.
+/// A list doubles, a large one grows by half, and asks first. The old block is
+/// copied to the new one, so both are there for a moment.
 #[cold]
 #[inline(never)]
 pub fn grow(list: &mut Vec<Val>, more: usize) -> Result<(), &'static str> {

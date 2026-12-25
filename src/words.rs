@@ -548,6 +548,8 @@ pub fn stopped(
         Some(at) => write!(text, " {}:{}:{}", at.file, at.line, at.column),
         None => write!(text, " (function {}, instruction {})", first.0, first.1),
     };
+    let room = crate::memory::said(code);
+    let message = message.or(room.as_deref());
     let message = message.unwrap_or_else(|| crate::faults::said(code));
     if !message.is_empty() {
         let _ = write!(text, "  {message}");
