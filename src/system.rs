@@ -1221,7 +1221,10 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
             let page = page.map_or(String::new(), |failed| host.page(status(bytes[0]), failed));
             let page = match page.as_str() {
                 "" => page,
-                text => bare("500 Internal Server Error", text),
+                text => {
+                    let line = head.lines().next().unwrap_or("");
+                    bare(line.split_once(' ').map_or("500", |line| line.1), text)
+                }
             };
             let sent = if page.is_empty() {
                 bytes
