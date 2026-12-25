@@ -31,6 +31,7 @@ pub fn run(command: &str, args: &[String], human: bool) -> Result<Option<ExitCod
     let graph = modules::load_call(&entry, &program.library, &program.function, &words)?;
     // The settings of the project are checked first, with the values a run has.
     modules::environment::mode(modules::environment::Mode::Run);
+    modules::environment::ask(&mut vec![], &mut false)?;
     graph[0].start_environment()?;
     let mut compiled = compiler::compile(&graph)?;
     compiled.program.arm_reads();
