@@ -1339,6 +1339,14 @@ impl Val {
         }
     }
 
+    /// The type a map carries, as a number: 0 for none.
+    pub(crate) fn mark(&self) -> i64 {
+        match self {
+            Val::Map(items) => items.shape().into(),
+            _ => 0,
+        }
+    }
+
     /// Whether a check left this value as it was. Unlike `==` it also sees
     /// which union member a map was marked as.
     pub(crate) fn unchanged(&self, r: &Self) -> bool {
@@ -1346,6 +1354,7 @@ impl Val {
             (Map(a), Map(b)) => {
                 a.same(b)
                     || a.mark() == b.mark()
+                        && a.shape() == b.shape()
                         && a.len() == b.len()
                         && a.iter()
                             .zip(b.iter())
@@ -1758,6 +1767,13 @@ impl Val {
             (Str(s), _, _) => text_method(s, name, args),
             (Bytes(b), _, _) => bytes_method(&b, name, args),
             (List(xs), _, _) => list_method(&xs, name, args),
+            // An error stays the one it is when it is written to.
+            (Map(xs), "set" | "merge" | "remove", _) if xs.shape() != 0 => {
+                Ok(match map_method(&xs, name, args)? {
+                    Map(out) => Map(out.with_shape(xs.shape())),
+                    other => other,
+                })
+            }
             (Map(xs), _, _) => map_method(&xs, name, args),
             (Money(c, n), "split", [Int(p)]) if (1..=10000).contains(p) => Ok(List(Shared::new(
                 (0..*p)

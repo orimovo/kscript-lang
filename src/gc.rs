@@ -42,6 +42,9 @@ struct Object<T> {
     // explicit decode produced, or the type of a struct with private fields.
     // Any write clears it. An add-on's `slot` keeps `TAGGED` and `MEMBER`.
     mark: Cell<u32>,
+    // The declared error a check made of this map: its rule ID plus one, else
+    // zero. A write keeps it. Never part of equality, never written out.
+    shape: Cell<u32>,
     // What `jsonAs` asked JSON to write: one entry's key, or "" for nothing.
     // Not part of the value's equality. Any write clears it.
     written: Option<Rc<str>>,
@@ -65,6 +68,7 @@ impl<T: Clone> Clone for Object<T> {
             height: self.height.clone(),
             checked: self.checked.clone(),
             mark: self.mark.clone(),
+            shape: self.shape.clone(),
             written: self.written.clone(),
         }
     }
@@ -79,6 +83,7 @@ impl<T, M: Default> Shared<T, M> {
                 height: Cell::new(0),
                 checked: Cell::new((0, 0)),
                 mark: Cell::new(0),
+                shape: Cell::new(0),
                 written: None,
             }),
             metadata: M::default(),
@@ -124,6 +129,18 @@ impl<T: Clone, M> Shared<T, M> {
     pub fn with_mark(mut self, mark: u32) -> Self {
         if self.mark() != mark {
             Rc::make_mut(&mut self.value).mark.set(mark);
+        }
+        self
+    }
+
+    pub fn shape(&self) -> u32 {
+        self.value.shape.get()
+    }
+
+    /// This map as a value of the declared type `shape`, copied first when shared.
+    pub fn with_shape(mut self, shape: u32) -> Self {
+        if self.shape() != shape {
+            Rc::make_mut(&mut self.value).shape.set(shape);
         }
         self
     }

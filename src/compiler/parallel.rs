@@ -169,6 +169,7 @@ impl Context<'_> {
             optional: Default::default(),
             name,
             hidden: false,
+            shape: 0,
         });
         id
     }

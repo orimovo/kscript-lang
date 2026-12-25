@@ -101,6 +101,7 @@ pub(super) fn placeholder() -> Rule {
         optional: Default::default(),
         name: String::new(),
         hidden: false,
+        shape: 0,
     }
 }
 

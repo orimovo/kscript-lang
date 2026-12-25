@@ -627,6 +627,7 @@ fn signature_rule(params: Vec<String>, result: String, sealed: bool, name: Strin
         optional: Default::default(),
         name,
         hidden: false,
+        shape: 0,
     }
 }
 

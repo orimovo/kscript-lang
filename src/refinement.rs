@@ -42,6 +42,9 @@ pub struct Rule {
     /// starts with `~field` or `^field` runs only when the record holds that
     /// field, for `~` also with a value.
     pub checks: Vec<Name>,
+    /// The type ID plus one that a checked value carries, so that a `catch`
+    /// can tell two errors of one name apart. Zero for the rest.
+    pub shape: u32,
 }
 
 /// Copies a text of a rule. A `Name` has no `clone` that gives a `String`, and
@@ -197,9 +200,18 @@ impl Rule {
         if self.hidden {
             return self
                 .shape(input.reveal(), rules, depth, decode)
-                .map(Val::hide);
+                .map(|value| self.typed(value).hide());
         }
-        self.shape(input, rules, depth, decode)
+        let value = self.shape(input, rules, depth, decode)?;
+        Ok(self.typed(value))
+    }
+
+    /// `value`, which this rule accepted, as a struct of its type.
+    fn typed(&self, value: Val) -> Val {
+        match value {
+            Val::Map(items) if self.shape != 0 => Val::Map(items.with_shape(self.shape)),
+            other => other,
+        }
     }
 
     // A struct with private fields keeps them in the lists a struct rule

@@ -746,6 +746,7 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
             false => decl.name.clone(),
         },
         hidden: decl.hidden,
+        shape: 0,
     };
     for (i, (key, kind)) in decl.members.iter().enumerate() {
         if tagged {
@@ -866,6 +867,7 @@ impl<'a> Context<'a> {
                         name => format!("{name}[]"),
                     },
                     hidden: false,
+                    shape: 0,
                 });
                 rules.len() - 1
             }
@@ -989,6 +991,12 @@ impl<'a> Context<'a> {
             }
             .map_err(|e| in_declaration(&modules[owner], index, e))
             .or_else(|e| cx.keep(Err(e)).map(|()| Rule::default()))?;
+            // Each declared error is one of its own, whatever another is
+            // called, so what a check makes of it says which.
+            let mut rule = rule;
+            if decl.error {
+                rule.shape = id as u32 + 1;
+            }
             cx.program.rules.push(rule);
         }
         cx.kept()?;
@@ -4001,7 +4009,13 @@ impl Compiler<'_, '_> {
                 ));
             }
         }
-        self.emit(Op::Map(kept));
+        // An error written out is checked here, so it is marked here.
+        self.emit(
+            match interface.filter(|&id| self.cx.program.rules[id].shape != 0) {
+                Some(id) => Op::MapAs(kept, id),
+                None => Op::Map(kept),
+            },
+        );
         Ok(())
     }
     // Naming a private field by a literal key is naming it. A `private set`

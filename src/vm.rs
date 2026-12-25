@@ -78,6 +78,10 @@ pub enum Op {
     /// Refuse an SQL operation in the frame on the stack: see
     /// `compiler/written.rs`.
     NotSql,
+    /// `Map` for a declared error, which a `catch` tells by its type.
+    MapAs(usize, usize),
+    /// The type the value on top carries, as a number: 0 for none.
+    Mark,
     Return,
     Halt,
     /// The first key of a `parallel` block, armed to join its entries.
@@ -895,6 +899,8 @@ impl Program {
                 }
                 List(n) => runtime::list(&mut stack, n)?,
                 Map(n) => runtime::map(&mut stack, n)?,
+                MapAs(n, k) => runtime::map_as(&mut stack, n, self.rules[k].shape)?,
+                Mark => Val::Int(pop!().mark()),
                 Join(n) => runtime::join(&mut stack, n)?,
                 Index => {
                     let idx = pop!();

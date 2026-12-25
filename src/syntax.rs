@@ -3039,7 +3039,8 @@ impl<'a> Parser<'a> {
             "export"
                 if top
                     && (matches!(self.ahead(1), "type" | "interface" | "enum")
-                        || self.ahead(1) == "error" && matches!(self.ahead(3), "{" | "(" | "extends")
+                        || self.ahead(1) == "error"
+                            && matches!(self.ahead(3), "{" | "(" | "extends")
                         || self.ahead(1) == "sealed" && self.ahead(2) == "type"
                         || self.ahead(1) == "json" && self.ahead(3) == "for") =>
             {
@@ -6623,6 +6624,7 @@ mod tests {
                 rules: vec![],
                 asked: None,
                 error: false,
+                defaults: vec![],
                 spans: vec![],
             })
         );

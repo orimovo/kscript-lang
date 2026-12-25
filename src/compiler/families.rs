@@ -63,22 +63,24 @@ impl<'a> Context<'a> {
         (None, false)
     }
 
-    /// The errors below one of `names`, each with its type. A name that two
-    /// modules declare has no one type to check it by.
-    pub(super) fn checked_below(&self, names: &str) -> Vec<(&'a str, usize)> {
-        let below = self.below(names);
-        let declared = |name: &str| {
-            let ids = 0..self.declarations.len();
-            let mut ids = ids.filter(|&id| {
-                let decl = self.declarations[id];
-                decl.error && decl.name == name
-            });
-            ids.next().filter(|_| ids.next().is_none())
+    /// The declared errors below the declared error `id`.
+    pub(super) fn descendants(&self, id: usize) -> Vec<usize> {
+        let above = |mut at: usize| {
+            for _ in 0..32 {
+                let Some(parent) = self.declarations[at].with.first() else {
+                    break;
+                };
+                match self.lookup(self.owner_of(at), parent) {
+                    Some(next) if next == id => return true,
+                    Some(next) => at = next,
+                    None => break,
+                }
+            }
+            false
         };
-        let typed = below
-            .into_iter()
-            .filter_map(|name| Some((name, declared(name)?)));
-        typed.collect()
+        (0..self.declarations.len())
+            .filter(|&child| child != id && self.declarations[child].error && above(child))
+            .collect()
     }
 
     /// The names of the errors below one of `names`.
@@ -97,13 +99,82 @@ impl<'a> Context<'a> {
 }
 
 impl Compiler<'_, '_> {
-    /// What a `catch` of `kind` takes: the names it says and every child.
-    pub(super) fn family(&self, kind: &str) -> String {
-        let mut all = kind.to_owned();
-        for child in self.cx.below(kind) {
-            all.push('|');
-            all.push_str(child);
+    /// The declaration that a part of a `catch` names, where this file sees one.
+    pub(super) fn named_error(&self, part: &str) -> Option<usize> {
+        let id = self.cx.lookup(self.module, part)?;
+        self.cx.declarations[id].error.then_some(id)
+    }
+
+    /// Jump past a `catch` of `kind` unless it takes the error in `slot`. A
+    /// name that a declaration stands behind takes that error and its
+    /// children, never another of the same name. A value that no declaration
+    /// made, such as one from JSON, has only its name to go by.
+    pub(super) fn filter_kind(&mut self, slot: usize, kind: &str) -> usize {
+        let field = self.key("type");
+        let equal = self.key("==");
+        let mut taken = vec![];
+        for part in kind.split('|') {
+            let (names, ids) = match self.named_error(part) {
+                Some(id) => {
+                    let mut ids = vec![id];
+                    ids.extend(self.cx.descendants(id));
+                    let mut names: Vec<_> = ids
+                        .iter()
+                        .map(|&id| self.cx.declarations[id].name.as_str())
+                        .collect();
+                    names.sort_unstable();
+                    names.dedup();
+                    (names, ids)
+                }
+                None => {
+                    let name = part.rsplit('.').next().unwrap_or(part);
+                    let mut names = vec![name];
+                    names.extend(self.cx.below(name));
+                    (names, vec![])
+                }
+            };
+            let named = self.any_of(&names, |compiler, name| {
+                let word = compiler.key(name);
+                compiler.emit(Op::LocalField(slot, field, false));
+                compiler.emit(Op::String(word));
+                compiler.emit(Op::Binary(equal));
+            });
+            let mut next = vec![named];
+            if !ids.is_empty() {
+                let marks: Vec<i64> = std::iter::once(0)
+                    .chain(ids.iter().map(|&id| id as i64 + 1))
+                    .collect();
+                next.push(self.any_of(&marks, |compiler, &mark| {
+                    compiler.emit(Op::Load(slot));
+                    compiler.emit(Op::Mark);
+                    compiler.emit(Op::Int(mark));
+                    compiler.emit(Op::Binary(equal));
+                }));
+            }
+            taken.push(self.emit(Op::Jump(0)));
+            for jump in next {
+                self.patch(jump);
+            }
         }
-        all
+        let skip = self.emit(Op::Jump(0));
+        for jump in taken {
+            self.patch(jump);
+        }
+        skip
+    }
+
+    /// Jump on unless one of the tests that `test` writes for `items` holds.
+    fn any_of<T>(&mut self, items: &[T], mut test: impl FnMut(&mut Self, &T)) -> usize {
+        let mut found = vec![];
+        for (i, item) in items.iter().enumerate() {
+            if i > 0 {
+                found.push(self.emit(Op::KeepTrue(0)));
+            }
+            test(self, item);
+        }
+        for jump in found {
+            self.patch(jump);
+        }
+        self.emit(Op::BranchFalse(0))
     }
 }

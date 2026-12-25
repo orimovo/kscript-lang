@@ -45,6 +45,21 @@ impl Script {
         }
     }
 
+    /// As `parity`, and the same output from native code.
+    fn everywhere(&self, expected: &[&str]) {
+        self.parity(Ok(expected));
+        let binary = self
+            .0
+            .join(format!("native{}", std::env::consts::EXE_SUFFIX));
+        self.invoke("build", &["--out", binary.to_str().unwrap(), "--native"], 0);
+        let native = Command::new(binary).output().unwrap();
+        assert!(native.status.success(), "{native:?}");
+        assert_eq!(
+            native.stdout,
+            format!("{}\n", expected.join("\n")).as_bytes()
+        );
+    }
+
     /// The VM and the standalone executable agree on output, or on the code of
     /// the failure and the line it began on.
     fn parity(&self, expected: Result<&[&str], (&str, u64)>) {
@@ -277,9 +292,16 @@ try { fail(1) } catch Gone { echo "no" } catch Missing { echo "child first" } ca
         ("error A extends Nothing\n", "KS_TYPE"),
         ("error A extends Forbidden\n", "KS_TYPE"),
         ("struct S { a: int }\nerror A extends S\n", "KS_TYPE"),
-        ("error A { n: int }\nerror B extends A { n: string }\n", "KS_DUPLICATE"),
+        (
+            "error A { n: int }\nerror B extends A { n: string }\n",
+            "KS_DUPLICATE",
+        ),
     ] {
-        assert_eq!(Script::new(source).invoke("check", &[], 3)["code"], code, "{source}");
+        assert_eq!(
+            Script::new(source).invoke("check", &[], 3)["code"],
+            code,
+            "{source}"
+        );
     }
 }
 
@@ -332,4 +354,80 @@ try {
 "#,
     )
     .parity(Ok(&["3s false", "3s true", "4s"]));
+}
+
+#[test]
+fn a_catch_takes_the_declared_error_not_its_name() {
+    let script = Script::new(
+        r#"import './jobs.kscript' as jobs
+error GiveUp {}
+error Stopped extends GiveUp
+fn name(action: int): string {
+    try {
+        if action == 0 => jobs.fail()
+        if action == 1 => throw GiveUp "mine"
+        if action == 2 => throw Stopped "stopped"
+        if action == 3 => jobs.lost()
+        throw {type: "GiveUp", message: "sent"}
+    } catch GiveUp as e {
+        return "own {e.message}"
+    } catch err {
+        return "other {err.message}"
+    }
+}
+for action in 0..5 { echo name(action) }
+echo jobs.run(fn() { throw GiveUp "mine" })
+echo jobs.run(fn() => jobs.fail())
+echo jobs.run(fn() { throw Stopped "stopped" })
+"#,
+    );
+    fs::write(
+        script.0.join("jobs.kscript"),
+        r#"export error GiveUp {}
+export error Lost extends GiveUp
+export fn fail() { throw GiveUp "theirs" }
+export fn lost() { throw Lost "lost" }
+export fn run(work: any): string {
+    try { work() } catch GiveUp as e { return "job gave up: {e.message}" }
+    catch err { return "not the job's: {err.message}" }
+    return "done"
+}
+"#,
+    )
+    .unwrap();
+    script.everywhere(&[
+        "other theirs",
+        "own mine",
+        "own stopped",
+        "other lost",
+        // Nothing but the name says what a map that no declaration made is.
+        "own sent",
+        "not the job's: mine",
+        "job gave up: theirs",
+        "not the job's: stopped",
+    ]);
+}
+
+#[test]
+fn an_imported_error_and_its_children_are_taken_by_the_import() {
+    let script = Script::new(
+        r#"import './jobs.kscript' as jobs
+error Lost {}
+for n in 0..2 {
+    try { jobs.lost() } catch jobs.GiveUp as e { echo "{e.type} {e.at}" }
+}
+try { jobs.lost() } catch Lost { echo "no" } catch err { echo "not mine" }
+try { throw Lost "x" } catch jobs.GiveUp { echo "no" } catch err { echo "mine" }
+try { jobs.lost() } catch Lost { echo "no" } catch jobs.Lost as e { echo "theirs {e.at}" }
+"#,
+    );
+    fs::write(
+        script.0.join("jobs.kscript"),
+        r#"export error GiveUp { at: int = 1 }
+export error Lost extends GiveUp
+export fn lost() { throw Lost "lost" { at: 7 } }
+"#,
+    )
+    .unwrap();
+    script.everywhere(&["Lost 7", "Lost 7", "not mine", "mine", "theirs 7"]);
 }

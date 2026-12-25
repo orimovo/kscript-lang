@@ -21,6 +21,7 @@ fn note(base: &'static str, name: String) -> Rule {
         optional: Default::default(),
         name,
         hidden: false,
+        shape: 0,
     }
 }
 

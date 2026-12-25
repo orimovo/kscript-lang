@@ -74,6 +74,8 @@ try {
 
 Use `export error Name { ... }` to share it, and `catch lib.Name` in the importing file. The full rules are in [typed payloads](language.md#typed-payloads).
 
+Two declarations of one name are two errors (unreleased). Your `catch GiveUp` takes your `GiveUp`. It does not take the `GiveUp` of a package, which is `catch jobs.GiveUp`.
+
 A declaration can hold the message and the values a `throw` leaves out (unreleased).
 
 ```text

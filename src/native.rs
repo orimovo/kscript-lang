@@ -791,8 +791,8 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         }
         write!(
             source,
-            "],name:Name({:?}),hidden:{}}},",
-            rule.name, rule.hidden
+            "],name:Name({:?}),hidden:{},shape:{}}},",
+            rule.name, rule.hidden, rule.shape
         )
         .unwrap();
     }
@@ -1450,6 +1450,8 @@ fn instruction(
         Load(i) => format!("local(&s.locals,base,{i}).clone()"),
         List(n) => format!("runtime::list(&mut s.stack,{n})?"),
         Map(n) => format!("runtime::map(&mut s.stack,{n})?"),
+        MapAs(n, k) => format!("runtime::map_as(&mut s.stack,{n},s.rules[{k}].shape)?"),
+        Mark => "{let v=s.pop()?;Val::Int(v.mark())}".into(),
         Join(n) => format!("runtime::join(&mut s.stack,{n})?"),
         LocalField(slot, k, optional) => format!(
             "runtime::local_field(local(&s.locals,base,{slot}), {}, {optional}, s.stack.len())?",

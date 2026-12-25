@@ -128,8 +128,11 @@ impl Compiler<'_, '_> {
         Ok(())
     }
     /// A `catch` after that of its parent never runs.
-    fn not_taken(&self, kind: &str, below: &[&str], at: Span) -> Result<()> {
-        let taken = |part: &str| below.contains(&part.rsplit('.').next().unwrap_or(part));
+    fn not_taken(&self, kind: &str, below: &[&str], ids: &[usize], at: Span) -> Result<()> {
+        let taken = |part: &str| {
+            below.contains(&part.rsplit('.').next().unwrap_or(part))
+                || self.named_error(part).is_some_and(|id| ids.contains(&id))
+        };
         if kind.split('|').all(taken) {
             let text = "An earlier catch of the parent takes this error";
             return Err(err("KS_UNREACHABLE", at, text));
@@ -164,12 +167,43 @@ impl Compiler<'_, '_> {
         let Some(ty) = kind.and_then(|k| self.declared_error(k)) else {
             return Ok(false);
         };
-        // A child is checked as itself, so it keeps its own fields.
+        // A child is checked as itself, so it keeps its own fields. A value
+        // that no declaration made has only a name, which two may share.
+        let children = match kind.and_then(|k| self.named_error(k)) {
+            Some(id) => self.cx.descendants(id),
+            None => vec![],
+        };
         let mut checked = vec![];
-        for (child, id) in self.cx.checked_below(kind.unwrap_or_default()) {
-            let other = self.filter_error(slot, child);
+        let type_key = self.key("type");
+        let equal = self.key("==");
+        for &child in &children {
+            let name = self.cx.declarations[child].name.as_str();
+            let alone = children
+                .iter()
+                .filter(|&&id| self.cx.declarations[id].name == name)
+                .count()
+                == 1;
             self.emit(Op::Load(slot));
-            self.cast("any", &format!("#{id}"), None)?;
+            self.emit(Op::Mark);
+            self.emit(Op::Int(child as i64 + 1));
+            self.emit(Op::Binary(equal));
+            if alone {
+                let marked = self.emit(Op::KeepTrue(0));
+                self.emit(Op::Load(slot));
+                self.emit(Op::Mark);
+                self.emit(Op::Int(0));
+                self.emit(Op::Binary(equal));
+                let other = self.emit(Op::KeepFalse(0));
+                let word = self.key(name);
+                self.emit(Op::LocalField(slot, type_key, false));
+                self.emit(Op::String(word));
+                self.emit(Op::Binary(equal));
+                self.patch(other);
+                self.patch(marked);
+            }
+            let other = self.emit(Op::BranchFalse(0));
+            self.emit(Op::Load(slot));
+            self.cast("any", &format!("#{child}"), None)?;
             self.emit(Op::Store(slot));
             checked.push(self.emit(Op::Jump(0)));
             self.patch(other);
@@ -418,7 +452,7 @@ impl Compiler<'_, '_> {
         let slot = self.declare("err", "map".into(), false)?;
         self.emit(Op::Store(slot));
         self.pass_refusal(slot);
-        let skip = kind.map(|k| self.filter_error(slot, &self.family(k)));
+        let skip = kind.map(|k| self.filter_kind(slot, k));
         // The type sits between `catch` and the `=>` before the fallback.
         let at = kind
             .and_then(|k| {
@@ -504,7 +538,7 @@ impl Compiler<'_, '_> {
             self.pass_refusal(payload);
         }
         // The errors that an earlier `catch` of their parent takes.
-        let mut below = vec![];
+        let (mut below, mut below_ids) = (vec![], vec![]);
         for catch in catches {
             self.refusal_filter(catch.kind.as_deref(), catch.kind_at)?;
             if let Some(kind) = &catch.kind {
@@ -516,13 +550,18 @@ impl Compiler<'_, '_> {
             self.emit(Op::Load(payload));
             self.emit(Op::Store(slot));
             if let Some(kind) = &catch.kind {
-                self.not_taken(kind, &below, catch.kind_at)?;
+                self.not_taken(kind, &below, &below_ids, catch.kind_at)?;
                 if catch.filter.is_none() {
-                    below.extend(self.cx.below(kind));
+                    for part in kind.split('|') {
+                        match self.named_error(part) {
+                            Some(id) => below_ids.extend(self.cx.descendants(id)),
+                            None => below.extend(self.cx.below(part)),
+                        }
+                    }
                 }
             }
             let kind = catch.kind.as_deref();
-            let skip = kind.map(|k| self.filter_error(slot, &self.family(k)));
+            let skip = kind.map(|k| self.filter_kind(slot, k));
             let typed = self.typed_failure(slot, &catch.name, kind, catch.kind_at)?;
             // A bare `throw` in a typed handler rethrows the checked copy, so
             // nothing outside the declaration travels on.
