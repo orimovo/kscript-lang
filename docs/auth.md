@@ -86,7 +86,7 @@ const origin: string = "https://accounts.example.test"
 fn home(request: http.Request): web.Response {
     let view = auth.browser(request, origin)
     let page = view.identity->isSignedIn() ? "Signed in" : '<form method="post" action="/login"><input type="hidden" name="csrf" value="' + view.csrf + '"><input name="address" type="email"><input name="password" type="password"><button>Sign in</button></form>'
-    var reply = routes.html(page)->withHeader("Referrer-Policy", auth.referrerPolicy)
+    var reply = routes.html(page)
     if view.setCookie != "" => reply = reply->withSession(view.setCookie)
     return reply
 }
@@ -105,7 +105,7 @@ routes {
 }
 ```
 
-⚠️ Declare `"http": {"referrerPolicy": ["same-origin"]}` in the root `kscript.json`. Without it every browser form is refused.
+⚠️ Never send `Referrer-Policy: no-referrer` with a page that has a form. The browser then hides where the form came from, and every form is refused. `kscript/http` 0.3.0-rc.7 or later sends `same-origin`.
 
 | Call | Use |
 | --- | --- |

@@ -52,8 +52,9 @@ pub fn turns<T, E>(rules: &[Rule], run: impl Fn() -> Result<T, E>) -> Result<T, 
 
 /// Options of KScript itself, the first with a value. They mean the same in
 /// every profile and wherever they stand, so no parameter can have their name.
-const TAKES: &str = "read write edit exec read-env service connect listen listen-public workers deadline steps memory env port public socket-idle socket-head socket-per-ip pass-env step-exec docker timeout-ms jobs";
-const PLAIN: &str = "serve app-data gc-stats audit locked json list plan help version";
+const TAKES: &str = "read write edit exec read-env service connect listen listen-public workers deadline steps memory env port public socket-idle socket-head socket-per-ip trust-proxy pass-env step-exec docker timeout-ms jobs";
+const PLAIN: &str =
+    "serve app-data dev no-reload gc-stats audit locked json list plan help version";
 
 const MOST: usize = 10_000;
 const CALLS: usize = 16;
@@ -578,7 +579,12 @@ pub fn uncaught(rules: &[Rule], message: &str, places: &[Place], problems: &List
     let table = rules.iter().find(|rule| rule.base == TRACE);
     let written: Vec<_> = places
         .iter()
-        .filter_map(|place| written(&table?.name, *place))
+        .filter_map(|place| {
+            Some(match written(&table?.name, *place)? {
+                (at, "") => at,
+                (at, name) => format!("{at} in {name}"),
+            })
+        })
         .take(CALLS + 1)
         .collect();
     match written.as_slice() {
@@ -600,10 +606,11 @@ pub fn uncaught(rules: &[Rule], message: &str, places: &[Place], problems: &List
     }
 }
 
-/// `file:line in name` of one instruction. The table has the files on its
-/// first line, then for each function its number, its file's place among
-/// them, its name and `instruction line` pairs.
-fn written(table: &str, (function, pc): Place) -> Option<String> {
+/// `file:line` of one instruction and the name of its function. The table has
+/// the files on its first line, then for each function its number, its file's
+/// place among them, its name and `instruction line` pairs. A pair holds until
+/// the next one.
+pub fn written(table: &str, (function, pc): Place) -> Option<(String, &str)> {
     let (files, functions) = table.split_once('\n')?;
     let number = function.to_string();
     let mut parts = functions
@@ -612,16 +619,14 @@ fn written(table: &str, (function, pc): Place) -> Option<String> {
         .find_map(|mut parts| (parts.next()? == number).then_some(parts))?;
     let file = files.split('\t').nth(parts.next()?.parse().ok()?)?;
     let name = parts.next()?;
-    let pc = pc.to_string();
     let mut pairs = parts.next()?.split(' ');
+    let mut found = None;
     while let Some(at) = pairs.next() {
         let line = pairs.next()?;
-        if at == pc {
-            return Some(match name {
-                "" => format!("{file}:{line}"),
-                _ => format!("{file}:{line} in {name}"),
-            });
+        if at.parse::<usize>().ok()? > pc {
+            break;
         }
+        found = Some(line);
     }
-    None
+    Some((format!("{file}:{}", found?), name))
 }

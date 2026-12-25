@@ -154,7 +154,7 @@ Embedding the chapters replaces the catalogue `assets` field and `tools/docs_gui
 | Error table | A `"KS_*"` literal in `src/` has no row, or a row has no literal |
 | Environment table | Same, for `KSCRIPT_*` |
 | Prose names | A published chapter names a `KS_*` code, `kscript <command>` or `--flag` that the reference data does not contain. Planned or feature-gated names are listed in the test |
-| Code blocks | A ` ```kscript ` block fails `kscript check`. ` ```kscript error ` must fail; ` ```kscript fragment ` is not checked, and the fragment count may only fall (43 today) |
+| Code blocks | A ` ```kscript ` block fails `kscript check`. ` ```kscript error ` must fail; ` ```kscript next ` waits for a newer library; ` ```kscript fragment ` is not checked, and the fragment count may only fall (43 today) |
 | Library pages | An exported page signature differs from `describe` (`library_pages_match_describe`, mandatory once the catalogue includes `kscript/docs`) |
 | Links | The site builder finds a broken relative link or fragment |
 

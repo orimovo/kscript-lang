@@ -26,6 +26,8 @@ mod disk;
 mod domain;
 mod email;
 #[cfg(feature = "host")]
+mod failures;
+#[cfg(feature = "host")]
 mod files;
 mod form;
 mod gc;
@@ -45,6 +47,8 @@ mod packed;
 mod problems;
 #[cfg(feature = "host")]
 mod process;
+#[cfg(feature = "host")]
+mod proxy;
 mod refinement;
 mod regex;
 mod runtime;
@@ -304,6 +308,7 @@ pub fn start(bytes: &'static [u8]) {
         if let Err(code) = system::configure(&options) {
             runtime::refuse(true, 3, format_args!("{code}"))
         }
+        failures::watch(&program.rules);
         launch(&options, &program.rules, || {
             words::turns(&program.rules, || {
                 system::renew();
