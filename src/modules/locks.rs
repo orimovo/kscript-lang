@@ -156,8 +156,33 @@ fn version_one(entry: &str, files: Files, settings: &Value, dev: bool) -> Value 
     data
 }
 
-fn canonical(data: &Value) -> String {
-    serde_json::to_string_pretty(data).unwrap() + "\n"
+/// The text of a file of the project. `{:#}` is `to_string_pretty` of serde_json
+/// without a second writer.
+pub(super) fn canonical(data: &Value) -> String {
+    format!("{data:#}\n")
+}
+
+#[test]
+fn a_file_of_the_project_is_written_as_serde_json_does() {
+    let odd = "\u{0}\u{1f}\u{7f}\"\\/\n\t\u{2028}é日😀";
+    let mut deep = json!({});
+    for at in 0..100 {
+        deep = json!({"list": [deep, [], {}, [[]]], "at": at});
+    }
+    for data in [
+        json!(null),
+        json!([]),
+        json!({}),
+        json!(""),
+        json!({"": [true, false, null, -1, u64::MAX, i64::MIN, 0.1, -0.0, 1e300]}),
+        json!({odd: odd, "b": [odd], "a": {}}),
+        json!("x".repeat(100_000)),
+        json!((0..5000).collect::<Vec<_>>()),
+        deep,
+    ] {
+        let plain = serde_json::to_string_pretty(&data).unwrap() + "\n";
+        assert!(canonical(&data) == plain);
+    }
 }
 
 /// The files of one package.
