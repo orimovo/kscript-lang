@@ -1,6 +1,6 @@
 # Documents: old KScript against native
 
-[All areas](README.md). 64 of 81 work.
+[All areas](README.md). 66 of 81 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -14,7 +14,7 @@
 | 12-008 | Render in memory and answer a route or attach to an email: ->bytes(as: pdf) | ✅ Works, written differently | high | `routes.bytes(pdf.bytes(doc), "a.pdf")` answers a route, and `->attach` takes the same bytes into a mail. Test: tests/documents.py in kscript-libraries |  |  |
 | 12-009 | Saving needs the right to write files | ✅ Works |  | --write DIR, else KS_GRANT (docs/security.md:171) Test: tests/io.rs |  |  |
 | 12-010 | Save a document again over the old file | ✅ Works |  | `io.replaceText` and `io.replaceBytes` swap the file in one step, in the folder of `--edit DIR` Test: tests/io_files.py in kscript-libraries, in the VM and a built program |  |  |
-| 12-011 | Make a document from Markdown or LaTeX text: @document(source) | 🔨 Partly | medium | md.html(text) or a ```md fence turns Markdown into HTML | Markdown to HTML only. LaTeX text is checked, not read into anything |  |
+| 12-011 | Make a document from Markdown or LaTeX text: @document(source) | ✅ Works, written differently | medium | `document.new()->markdown(text)` or `->latex(text)` in `kscript/document` 0.2.0. Test: tests/documents-latex.test.kscript (run by tests/documents.py) in kscript-libraries |  |  |
 | 12-012 | Keep Markdown source in a fence and read its text | ✅ Works |  | A ```markdown fence without an import of that name is plain text. The file ending is written by hand Test: tests/blocks.rs |  |  |
 | 12-013 | Find, insert and replace text in a document's or Markdown's source | ✅ Works |  | Source is plain text: ->indexOf(), ->replace(), ->slice() with + |  |  |
 | 12-014 | Title and number of sections of a document | ✅ Works |  | md.sections(text): the first heading's text and the length Test: kscript-libraries tests/content.test.kscript |  |  |
@@ -49,9 +49,9 @@
 | 12-043 | Cross-references: [#id] becomes the number of a section, table, figure or equation, and a wrong or repeated id is an error | ✅ Works | medium | `document.ref("id")` is the number of a section, table, figure or formula, as a link; an unknown or repeated id is `DocumentError`. Test: tests/documents.test.kscript (run by tests/documents.py) in kscript-libraries |  |  |
 | 12-044 | Footnotes | ✅ Works, written differently | medium | `document.note`, or `^[text]` in `->markdown` and `markdown.blocks(extras: true)`. `md.html` leaves it as typed. Test: tests/documents.test.kscript, tests/markdown-blocks.test.kscript in kscript-libraries |  |  |
 | 12-045 | Put Markdown text or a Markdown file into a document | ✅ Works, written differently | medium | `->markdown(text, values, down: 1)` lowers its headings. Test: tests/documents.test.kscript (run by tests/documents.py) in kscript-libraries |  |  |
-| 12-046 | Put LaTeX text or a .tex file into a document | ❌ Missing | medium | kscript/latex returns its input | LaTeX sections, lists and text commands are not read into anything (04-040) |  |
+| 12-046 | Put LaTeX text or a .tex file into a document | ✅ Works, written differently | medium | `->latex(text, pictures:, down:)`; a .tex file is `io.readText` first. It reads what the old part read, but not `\cite` with its bibliography, and a `\label` in a paragraph is passed over. Test: tests/documents-latex.test.kscript (run by tests/documents.py) in kscript-libraries |  |  |
 | 12-047 | Reuse a part in several documents as a component with a slot | ✅ Works, written differently | low | `document.part()` is a piece that any document takes, and a component can carry a `look document`. Test: tests/documents.test.kscript (run by tests/documents.py) in kscript-libraries |  |  |
-| 12-048 | Make text safe inside LaTeX: @latex_escape | ✅ Works |  | A function of three lines: ->chars()->map() with a map of the special ones |  |  |
+| 12-048 | Make text safe inside LaTeX: @latex_escape | ✅ Works |  | `latex.escape(text)` in `kscript/latex` |  |  |
 | 12-049 | Start a new document script: kscript make document | 🔨 Partly | low | kscript make document Name writes a function that returns numbered lines of plain text (src/make/stubs/document.kscript) | It does not write a file, and has no headings, maths, table or template choice |  |
 | 12-050 | Editor and check know the fields of a table's rows | 🔨 Partly | low | Typed structs in a view: kscript check names a wrong field (KS_FIELD). The editor completes fields in ordinary code, not inside a view | No suggestions after p. inside a view, where the table is written (same cause as 14-060) |  |
 | 12-051 | Documents written in the XML form | ➖ Dropped |  | Recorded: AGENTS.md:20 "Do not introduce an XML script dialect" |  |  |

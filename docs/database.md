@@ -191,6 +191,53 @@ A developer command such as `kscript db migrate` can also print the database's o
 
 Whatever a provider prints is never shown. A program that runs shows neither.
 
+### When a statement fails
+
+Every file of the run is undone. The message names the file, the statement and a code.
+
+| Code | Means |
+| --- | --- |
+| `sql_no_table` | No table of that name |
+| `sql_no_column` | No column of that name |
+| `sql_syntax` | The database cannot read the statement |
+| `sql_constraint`, `sql_reference` | A row does not fit |
+| `sql_error` | Anything else |
+
+⚠️ The database's own text is never shown, because it can quote a row.
+
+## Seeders
+
+A seeder fills the database. `kscript make seeder books` writes `database/seeders/books.kscript`.
+
+```text
+import "kscript/database" as seeder
+import "kscript/orm" as orm
+import "../../models.kscript" { Book }
+
+export seeder books {
+    fn run() {
+        Book->create(title: "Dune")
+    }
+}
+```
+
+| Command | Does |
+| --- | --- |
+| `kscript db seed` | Runs every seeder, in the order of the file names |
+| `kscript db seed books` | Runs that one |
+| `kscript db migrate --seed` | Runs what waits, then the seeders |
+| `kscript db fresh --seed` | Empties the database, then the seeders |
+
+| | |
+| --- | --- |
+| A file | Exports one `seeder` with `fn run()` |
+| Twice | Runs twice. Look before you save what must be there once |
+| A failure | Stops the run and names the file. ⚠️ Rows saved before it stay |
+| Migrations wait | `seed` is refused |
+| Another machine | Needs `--production`. With `KSCRIPT_ENV=prod` there are no `db` commands |
+| A seeder that reads a file or a variable | Needs `"handlers": true` on `kscript/database` in `kscript.json`, [the rule for a library that calls your functions](security.md#a-librarys-own-program). The error says so |
+| From a program | `database.seed()`, or `database.seed("books")` |
+
 ## Raw SQL and transactions
 
 Use numbered parameters (`$1`, `$2`). Values travel apart from the SQL text.

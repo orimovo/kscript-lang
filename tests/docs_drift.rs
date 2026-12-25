@@ -168,6 +168,8 @@ const PLANNED: &[&str] = &[
     "--all",
     "--at",
     "--lock",
+    // Of `kscript db`, which a library reads.
+    "--seed",
     "--offline",
     "--release",
     "--compiler",

@@ -1,6 +1,6 @@
 # Graphs and maths: old KScript against native
 
-[All areas](README.md). 54 of 70 work.
+[All areas](README.md). 57 of 70 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -43,12 +43,12 @@
 | 04-037 | Keep LaTeX source in a latex block and read its text | ✅ Works |  | ```latex fence through kscript/latex returns the text and checks that braces, maths and environments close (libraries/kscript-latex/src/index.kscript:11) Test: kscript-libraries tests/latex.py |  |  |
 | 04-038 | Find, insert and replace text in LaTeX source | ✅ Works |  | A LaTeX value is plain text: ->indexOf(), ->slice() with +, ->replace() |  |  |
 | 04-039 | Save LaTeX as a .tex file | ✅ Works |  | io.writeText("paper.tex", paper) with --write. It creates new files only, and the ending is written by hand |  |  |
-| 04-040 | Render LaTeX to PDF, Word, Markdown or HTML and save it, without a LaTeX engine | ❌ Missing | high | kscript/latex returns its input unchanged and never invokes TeX (README). docs/documents.md on main tells you to compile the .tex with a tool you installed | No PDF, Word, Markdown or HTML from LaTeX | Same as 12-002: a new kscript/document library, a host service, or an outside tool? No recorded decision to drop it |
-| 04-041 | How many pages LaTeX fills | ❌ Missing | low | Needs the PDF layout above (12-016) | No page count |  |
-| 04-042 | Count the words of LaTeX without commands, maths or code | 🔨 Partly | low | A function of about four lines drops $ maths and command names. It does not know \( \) maths or code | No words call. text->words() alone counts commands and maths too |  |
+| 04-040 | Render LaTeX to PDF, Word, Markdown or HTML and save it, without a LaTeX engine | ✅ Works, written differently | high | `document.new()->latex(text)` in `kscript/document` 0.2.0, then `->toHtml()`, `->toMarkdown()`, `pdf.bytes` or `word.bytes`, and `io.writeBytes`. A command it does not read is a `DocumentError` with its line, and `\cite` is one. Test: tests/documents-latex.test.kscript (run by tests/documents.py) in kscript-libraries |  |  |
+| 04-041 | How many pages LaTeX fills | ✅ Works, written differently | low | `pdf.pages(document.new()->latex(text))`. Test: tests/documents-latex.test.kscript (run by tests/documents.py) in kscript-libraries |  |  |
+| 04-042 | Count the words of LaTeX without commands, maths or code | ✅ Works, written differently | low | `document.new()->latex(text)->words()`. Test: tests/documents-latex.test.kscript (run by tests/documents.py) in kscript-libraries |  |  |
 | 04-043 | LaTeX longer than 8,192 characters | 🔨 Partly | low | LaTeX is plain text, so a ```text fence or a file holds any length up to 1 MiB. Only the check is capped (libraries/kscript-latex/src/index.kscript:12): docs/documents.md on main says to check each section and join them | A ```latex block over 8,192 characters fails, and a group or environment that crosses two parts cannot be checked |  |
-| 04-044 | Make text safe to put into LaTeX | ✅ Works |  | A function of three lines with a map of the ten special characters gives the same text as the old one (same as 12-048). The library has no escape call, and docs/documents.md on main warns about it, so adding one is cheap |  |  |
-| 04-045 | Turn Markdown or a document into LaTeX, and show LaTeX maths in a web page or document | 🔨 Partly | medium | `->markdown` and `->toLatex()` of a document turn Markdown into LaTeX, and a formula is MathML in its HTML. Test: tests/latex.test.kscript (run by tests/latex.py), tests/documents.test.kscript in kscript-libraries | LaTeX text is not read into a document, and `md.html` shows no formulas |  |
+| 04-044 | Make text safe to put into LaTeX | ✅ Works |  | `latex.escape(text)` in `kscript/latex` (same as 12-048) Test: tests/latex.test.kscript (run by tests/latex.py) in kscript-libraries |  |  |
+| 04-045 | Turn Markdown or a document into LaTeX, and show LaTeX maths in a web page or document | 🔨 Partly | medium | `->markdown` and `->toLatex()` of a document turn Markdown into LaTeX, `->latex` reads LaTeX back, and a formula is MathML in its HTML. Test: tests/latex.test.kscript (run by tests/latex.py), tests/documents.test.kscript in kscript-libraries | `md.html` shows no formulas |  |
 | 04-046 | Square root and length of the hypotenuse | ✅ Works |  | x \*\* 0.5 and (x \* x + y \* y) \*\* 0.5. No ->sqrt(); the root of a negative number is KS_OVERFLOW where C# gave NaN |  |  |
 | 04-047 | Cube root | ✅ Works |  | kscript/math 0.1.0: math.cbrt(x), also for negative numbers: cbrt(64) is 4.0 and cbrt(-27) is -3.0. The largest error found is 0.5000 units. Test: kscript-libraries testRoots; tests/math_functions.py |  |  |
 | 04-048 | Absolute value and sign | ✅ Works |  | ->abs() and n->max(-1)->min(1) Test: tests/seeded_random.rs::extra_maths |  |  |
@@ -73,4 +73,4 @@
 | 04-067 | Percentile of a list | 🔨 Partly | low | Four lines by hand: sort, rank, and interpolate between neighbours | No call; the interpolation is easy to get wrong | A small statistics package, or methods on lists |
 | 04-068 | Convert a length between units | 🔨 Partly | low | A map of factors by hand | No table of units, and 12 in to cm prints 30.479999999999997 because nothing rounds it |  |
 | 04-069 | Join two nodes both ways in a one-way graph | ✅ Works |  | Give fromEdges both rows, ["a", "b"] and ["b", "a"] |  |  |
-| 04-070 | Put values into a LaTeX block, made safe on the way in | ✅ Works |  | Braces in a fence stay as written, so mark the place with a word and use paper->replace("NAME", escape(value)) with the three-line escape of 04-044 |  |  |
+| 04-070 | Put values into a LaTeX block, made safe on the way in | ✅ Works |  | Braces in a fence stay as written, so mark the place with a word and use paper->replace("NAME", latex.escape(value)), the call of 04-044 |  |  |
