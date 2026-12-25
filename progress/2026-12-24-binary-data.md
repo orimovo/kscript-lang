@@ -28,7 +28,7 @@ Unreleased, `host` builds. Security-relevant: new host operations, two new deleg
 | `web.form` refuses `multipart/form-data`, and a picture in it is a 400 | A route whose type names files takes it. The guards of a route with a form over 1 MiB run twice |
 | `client` answers and bodies stop at 512 KiB | 917,504 bytes for an answer with `maxBytes:`, 1 MiB for a body |
 
-**Order.** This change first, then `feat/binary-data` in kscript-libraries, whose reviewed adapters are pinned here, then a release of `kscript-services` 0.1.0-rc.17 and the catalogue raise. An older `kscript-services` answers `unavailable` to the new calls, and nothing is sent. After the raise, take `fragment` off the new examples in [storage](../docs/storage.md), [http](../docs/http.md) and [mail](../docs/mail.md).
+**Order.** This change first, then `feat/binary-data` in kscript-libraries, whose reviewed adapters are pinned here, then a release of `kscript-services` 0.1.0-rc.20 and the catalogue raise. An older `kscript-services` answers `unavailable` to the new calls, and nothing is sent. After the raise, take `fragment` off the new examples in [storage](../docs/storage.md), [http](../docs/http.md) and [mail](../docs/mail.md).
 
 | Not done | Why |
 | --- | --- |
