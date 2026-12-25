@@ -168,9 +168,12 @@ impl Stage {
         let path = made.ok_or_else(|| failed("The folder for temporary files does not work"))?;
         #[cfg(feature = "ide")]
         stopped(path.clone());
-        let held = fs::File::create_new(path.join(HELD)).map_err(unable)?;
-        // Without locks on this file system, no later command removes the copy.
+        // Held before it has the name that another command looks for. Without
+        // locks on this file system, no later command removes the copy.
+        let early = path.join(STAGE);
+        let held = fs::File::create_new(&early).map_err(unable)?;
         let _ = held.try_lock();
+        fs::rename(early, path.join(HELD)).map_err(unable)?;
         sweep(&base, &path);
         Ok(Self(path, Some(held)))
     }
@@ -735,4 +738,46 @@ fn replace(root: &Path, file: &str, text: &str) -> Result<()> {
         let _ = fs::remove_file(&temp);
         conflict()
     })
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::{HELD, STAGE, Stage};
+    use std::{
+        env, fs,
+        sync::atomic::{AtomicBool, Ordering},
+    };
+
+    /// A command that starts removes each copy whose file it can lock. A copy
+    /// that is being made must never have such a file.
+    #[test]
+    fn a_copy_is_held_from_the_moment_another_command_can_see_it() {
+        let base = env::temp_dir().canonicalize().unwrap();
+        // The unsafe moment is short, so it is tried often.
+        for _ in 0..200 {
+            let ended = AtomicBool::new(false);
+            std::thread::scope(|scope| {
+                let other = scope.spawn(|| {
+                    for i in 0..10 {
+                        let name = format!("{STAGE}{}-{i}", std::process::id());
+                        let held = base.join(name).join(HELD);
+                        loop {
+                            if let Ok(file) = fs::File::open(&held) {
+                                assert!(file.try_lock().is_err(), "the copy was free");
+                                break;
+                            }
+                            if ended.load(Ordering::Relaxed) {
+                                break;
+                            }
+                        }
+                    }
+                });
+                // All stay alive, so that no name is used twice.
+                let made: Vec<_> = (0..10).map(|_| Stage::empty().unwrap()).collect();
+                ended.store(true, Ordering::Relaxed);
+                other.join().unwrap();
+                drop(made);
+            });
+        }
+    }
 }
