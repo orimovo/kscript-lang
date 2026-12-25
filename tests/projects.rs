@@ -615,6 +615,8 @@ fn managed_site_swaps_valid_edits_and_stops_once() {
         client.read_to_string(&mut response).unwrap();
         response
     };
+    // A saved change is taken over soon after, by itself.
+    let fresh = || (0..40).any(|_| get().contains("fresh"));
     // Block routes keep `/ping` in a listed file, which the lock covers: only
     // the entry is editable without relocking.
     let entry = root.join(entry_of(&root));
@@ -631,7 +633,7 @@ fn managed_site_swaps_valid_edits_and_stops_once() {
     } else {
         fs::write(&entry, src.replace("pong", "fresh")).unwrap();
     }
-    assert!(get().contains("fresh"));
+    assert!(fresh());
     // Nobody reads what it prints. Neither a request nor its end waits.
     let src = fs::read_to_string(&entry).unwrap();
     let much = "for i in 0..10 { echo 'x'->repeat(80000) }";
