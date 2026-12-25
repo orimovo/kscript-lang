@@ -724,7 +724,7 @@ fn command(
                     return Err(failure("KS_NONDETERMINISTIC"));
                 }
             }
-            samples.sort_unstable();
+            maps::sort(&mut samples);
             // The program's own code is not what became of the benchmark.
             runtime::exit(None).map_err(|code| failure(&code))?;
             Ok(
