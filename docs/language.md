@@ -1701,7 +1701,7 @@ A record in a component's default takes its own [defaults](#literals-take-defaul
 | Default | Result |
 | --- | --- |
 | Leads back to itself, such as `next: Board? = {title: "a"}` in `Board` with another such field left out | `KS_DEFAULT`, also where nothing uses it. Write the field: `{title: "a", next: null}` |
-| Too deep or too often: 64 defaults inside one another, more than 96 expressions deep through them (about 48 links of `[{..}]`), or more than 10,000 fills from one | `KS_LIMIT` |
+| Too deep or too often: 64 defaults inside one another, more than 96 expressions deep through them, or more than 10,000 defaults that fill others in turn | `KS_LIMIT` |
 
 Check: `cargo test --locked --features host --test it -- live_components::a_default live_components::defaults_that`.
 
