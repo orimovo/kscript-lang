@@ -421,7 +421,8 @@ fn print_help(name: Option<&str>, json_mode: bool) -> Result<bool> {
         {
             let serve = "  serve       Serve an HTTP application on loopback by default\n";
             let schedule = "  schedule    Run the scheduled tasks of schedule.kscript\n";
-            text = text.replace(serve, &format!("{serve}{schedule}"));
+            let worker = "  worker      Run the jobs of the project's queues\n";
+            text = text.replace(serve, &format!("{serve}{schedule}{worker}"));
         }
         let commands = crate::modules::commands::discovery();
         // A library command owns its name, so the core line would list it twice.

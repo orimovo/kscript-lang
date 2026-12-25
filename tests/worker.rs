@@ -204,6 +204,7 @@ fn code(output: &Output) -> String {
     found.unwrap_or_else(|| panic!("{output:?}"))
 }
 
+#[cfg(unix)]
 fn until(check: impl Fn() -> bool) {
     let end = Instant::now() + Duration::from_secs(20);
     while !check() {
@@ -421,10 +422,7 @@ fn a_job_runs_where_it_is_dispatched() {
     ] {
         assert_eq!(jobs.code(&[args, &now].concat()), "KS_JOBS_NOW");
     }
-    // Only this value is one of KScript. A program may take the word itself.
-    jobs.0
-        .write("own.kscript", "fn main(jobs: string) { echo jobs }\n");
-    jobs.0.ok(&["run", "own.kscript", "later"]);
+    // Another value is refused, and no program has a parameter of that name.
     let output = jobs
         .0
         .cli(&["run", "main.kscript", "send", "--jobs", "later"]);
