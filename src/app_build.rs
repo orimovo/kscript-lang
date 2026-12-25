@@ -236,7 +236,7 @@ fn missing(program: &Program, rights: &Value) -> Vec<String> {
         }
     }
     let names = calls.into_iter().filter_map(|option: &str| {
-        let (flag, _) = option.trim_start_matches("--").split_once(' ')?;
+        let flag = option.trim_start_matches("--").split(' ').next()?;
         let name = if flag == "read-env" { "env" } else { flag };
         let edits = name == "write" && !rights["edit"].is_null();
         (rights[name].is_null() && !edits).then_some(name)

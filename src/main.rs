@@ -4,6 +4,8 @@ mod agents;
 mod ahead;
 #[cfg(all(feature = "host", feature = "fast-build"))]
 mod app_build;
+#[cfg(feature = "host")]
+mod app_folders;
 #[cfg(any(feature = "host", feature = "parallel-exec"))]
 mod arm;
 #[cfg(feature = "host")]

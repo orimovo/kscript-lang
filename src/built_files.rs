@@ -232,12 +232,12 @@ mod carried {
             Ok(())
         }
 
-        fn file(&mut self, at: &Path, name: &str, meta: &fs::Metadata) -> Result<()> {
+        fn file(&mut self, at: &Path, name: &str, meta: &system::Found) -> Result<()> {
             if !meta.is_file() {
                 return Err(refused("special", name));
             }
             // A second name can be outside the project.
-            if !system::regular(meta) {
+            if !meta.regular() {
                 return Err(refused("link", name));
             }
             if self.files.contains_key(name) {
@@ -248,8 +248,13 @@ mod carried {
             if meta.len() > room as u64 {
                 return Err(size());
             }
-            let file = system::open(at, fs::OpenOptions::new().read(true), meta)
+            let (file, _opened) = system::open(at, fs::OpenOptions::new().read(true), meta)
                 .map_err(|_| refused("read", name))?;
+            // The file that was looked at, not another that took its name.
+            #[cfg(unix)]
+            if !system::same(&_opened, meta) {
+                return Err(refused("read", name));
+            }
             // A folder above can have become a link since it was looked at.
             if !fs::canonicalize(at).is_ok_and(|real| real == at) {
                 return Err(refused("link", name));
@@ -265,7 +270,7 @@ mod carried {
     }
 
     /// What is at a path itself, which is never a link.
-    fn looked_at(at: &Path, name: &str) -> Result<fs::Metadata> {
+    fn looked_at(at: &Path, name: &str) -> Result<system::Found> {
         system::metadata(at).map_err(|_| refused("link", name))
     }
 
