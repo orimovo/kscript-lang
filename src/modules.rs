@@ -497,6 +497,22 @@ impl Module {
         manifest.is_some_and(|m| m["name"] == crate::test_app::PACKAGE)
     }
 
+    /// Every library may read the clock and draw random bytes, with no right
+    /// (docs/security.md#clock-and-environment). The files of the application
+    /// use a library for both, as for any host operation.
+    #[cfg(feature = "host")]
+    pub(crate) fn free_host(&self, name: &str) -> bool {
+        !self.local && matches!(name, "hostClock" | "hostRandom" | "hostSetClock")
+    }
+
+    /// A file of the one package that may hold the clock of a test. A name is
+    /// enough here too: the host does it in a test only.
+    #[cfg(feature = "host")]
+    pub(crate) fn sets_clock(&self) -> bool {
+        let manifest = self.manifest.as_ref();
+        manifest.is_some_and(|m| m["name"] == "kscript/clock")
+    }
+
     /// A file of the package that draws components. Only the application picks
     /// the one package of a name, so the name is enough here too.
     #[cfg(feature = "host")]

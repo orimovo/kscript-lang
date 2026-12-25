@@ -5395,7 +5395,8 @@ impl Compiler<'_, '_> {
                 if self.module != 0
                     && n.starts_with("host")
                     && (self.cx.modules[self.module].grants.any()
-                        || self.cx.modules[self.module].host_adapter()) =>
+                        || self.cx.modules[self.module].host_adapter()
+                        || self.cx.modules[self.module].free_host(n)) =>
             {
                 // The root application's HTTP policy, fixed at compile time
                 // so a standalone build carries what was reviewed. Only the
@@ -5451,6 +5452,8 @@ impl Compiler<'_, '_> {
                     "hostByteLength" => (1, "int"),
                     "hostInRequest" => (0, "bool"),
                     "hostClock" => (0, "int"),
+                    "hostRandom" => (1, "string"),
+                    "hostSetClock" if self.cx.modules[self.module].sets_clock() => (1, "bool"),
                     "hostEnv" => (1, "string?"),
                     "hostExchange" => (2, "string"),
                     "hostRedisRead" => (1, "string"),
@@ -5477,8 +5480,9 @@ impl Compiler<'_, '_> {
                 };
                 let grants = &self.cx.modules[self.module].grants;
                 // A reviewed adapter has no record of its own delegations.
-                // The clock and the environment always need an explicit one.
-                let explicit = matches!(n.as_str(), "hostClock" | "hostEnv");
+                // The environment always needs an explicit one.
+                let explicit = n == "hostEnv";
+                let free = self.cx.modules[self.module].free_host(n);
                 // What it does with a file is for the caller: see `RIGHTS`.
                 let files = adapter
                     && matches!(
@@ -5499,7 +5503,7 @@ impl Compiler<'_, '_> {
                             | "hostCookie"
                             | "hostCookies"
                     );
-                if !files && (explicit || grants.any()) && !grants.allows(n) {
+                if !files && !free && (explicit || grants.any()) && !grants.allows(n) {
                     let mut refusal = err(
                         "KS_GRANT",
                         span(target),

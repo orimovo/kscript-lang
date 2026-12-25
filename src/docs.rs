@@ -250,6 +250,9 @@ fn requires(program: &Program, body: usize) -> Vec<&'static str> {
                             | "hostInRequest"
                             | "hostTerminal"
                             | "hostPrintError"
+                            | "hostClock"
+                            | "hostRandom"
+                            | "hostSetClock"
                             | "hostGuard"
                             | "hostTestRequest"
                             | "hostNote"
@@ -278,7 +281,6 @@ fn requires(program: &Program, body: usize) -> Vec<&'static str> {
                         "hostExchange" | "hostRedisRead" => "connect",
                         "hostService" | "hostServiceRead" | "hostServiceBytes" => "service",
                         "hostProcess" => "exec",
-                        "hostClock" => "clock",
                         "hostEnv" => "env",
                         s if s.starts_with("hostSetting") => "settings",
                         "hostApp" => "app-data",

@@ -75,6 +75,7 @@ KS_EDITOR_INSTALL	VS Code extension install failed	The KScript editor extension 
 KS_EDITOR_MISSING	VS Code command line not found	Installing the extension needs the VS Code CLI to be locatable.	Install VS Code or set KSCRIPT_CODE to its absolute CLI path, then run kscript ide install.
 KS_EMAIL	Invalid email address	An email value must be a valid address with a local part and a domain.	Pass a well-formed address such as name@example.com.
 KS_EMAIL_UNICODE_UNSUPPORTED	Unicode email addresses are unsupported	Email values accept ASCII addresses only; internationalised addresses are not supported.	Use the ASCII or punycode form of the address.
+KS_ENTROPY	No random bytes from the system	The system's secure random source failed, so the program stopped. KScript never uses a weaker source.	Check that /dev/urandom is there and may be read. On Windows, build without --native.
 KS_ENTRY	No application entry found	Commands that act on an application need an entry script to load.	Run kscript make app NAME, or set "main" in kscript.json to your entry file, or pass the file: kscript FILE.kscript.
 KS_ENTRY_CALL	Entry function called directly	main() is run automatically by KScript and cannot be called from code.	Remove the call, or move shared logic into another function that main() also calls.
 KS_ENUM	Unknown enum member	An enum value must be one of the members declared for that enum.	Use a declared member name, or add the member to the enum declaration.

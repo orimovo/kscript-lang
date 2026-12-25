@@ -169,6 +169,21 @@ fn testMorning() {
 }
 ```
 
+## Fix the date and time
+
+`clock.freeze` of `kscript/clock` holds the clock until the case ends, also for the libraries that read it. `at` is Unix time in milliseconds, and `null` goes back to the real time.
+
+```kscript
+import "kscript/clock" as clock
+
+fn testNewYearsEve() {
+    clock.freeze(at: 1767225599000)
+    assert(clock.today() == {year: 2025, month: 12, day: 31})
+}
+```
+
+Providers keep their own clocks: a lock, a queue or a database query still sees the real time.
+
 ## Give a setting another value
 
 `settings.override(App, {port: 9000})` holds for one case, also for a `hidden` setting. Tests see the defaults, `kscript.json` and `.env.test`, and never `.env`. See [settings](settings.md#test-with-settings).

@@ -1,6 +1,6 @@
 # Types and values: old KScript against native
 
-[All areas](README.md). 78 of 122 work.
+[All areas](README.md). 80 of 122 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -48,7 +48,7 @@
 | 02-042 | Are two dates in the same day, month or year | ✅ Works |  | Compare the date part, or its year and month |  |  |
 | 02-043 | Dates as ISO text, both ways, with an offset | ✅ Works |  | calendar.parseDateTime, formatDateTime, atOffset and toUtc Test: libraries: kscript-calendar/src/calendar.test.kscript::testDateTime |  |  |
 | 02-044 | Unix timestamps to dates and back | ✅ Works |  | kscript/calendar 0.1.0-rc.4: toUnix(value) and fromUnix(seconds). Results outside years 1 to 9999 are null. Test: testUnix |  |  |
-| 02-045 | Today and now, and is a date past, future or today | 🔨 Partly | high | kscript/process with --exec /bin/date gives the time as text, or your own package that is given `clock` in kscript.json (docs/security.md:176). No library offers it | A plain script cannot ask for today's date: it needs a system program with a grant, or a local package with a grant and a lock | docs/security.md:185 says reviewed adapters get no clock implicitly. Open: may kscript/calendar hold the right and export now() and today()? |
+| 02-045 | Today and now, and is a date past, future or today | ✅ Works |  | kscript/clock today() and now(), and isPast(date), isFuture(date), isToday(date), with no right Test: tests/clock.py (kscript-libraries), tests/clock_env.rs |  |  |
 | 02-046 | Write a date for people with a pattern or a style | ✅ Works |  | kscript/calendar 0.1.0-rc.4: formatDateAs(day, pattern) and formatDateTimeAs(value, pattern) with the old letters. Named styles are ready-made patterns: shortDate, mediumDate, longDate, fullDate. Test: testWriteWithPattern, testNamedStyles, testPatternErrors. Random dates also matched the old binary. |  |  |
 | 02-047 | Read dates people type with a pattern, and date format as a type | 🔨 Partly | medium | `kscript/calendar` has `parseDateAs` and `parseDateTimeAs`, month names included. Test: libraries/kscript-calendar/src/calendar.test.kscript (run by examples/calendar/check.py) in kscript-libraries | No date format as a type |  |
 | 02-048 | Time zones: local time in a place, summer time, offset | ✅ Works | high | `kscript/timezone`: local time in a named zone, summer time and offset. Test: tests/timezone.test.kscript, tests/timezone.py in kscript-libraries |  |  |
@@ -76,7 +76,7 @@
 | 02-070 | Handles such as @joan | ✅ Works |  | handle, with @joan as a literal Test: tests/refinements.rs |  |  |
 | 02-071 | Slugs and their words | ✅ Works |  | slug Test: tests/native.rs |  |  |
 | 02-072 | Unique ids: check, tidy, version, time inside | ✅ Works |  | uuid; the time in a version 7 id is its first 12 digits as a number of milliseconds Test: tests/native_types.rs |  |  |
-| 02-073 | Make a new unique id | 🔨 Partly | high | One line with kscript/process and --exec /usr/bin/uuidgen, or put together from crypto.randomToken with the crypto provider; generation is deferred (docs/native-types.md:158) | No uuid() and no version 7 ids; a script needs a system program or a running provider, each with a grant | Random ids belong to kscript/crypto (plans/plan-application.md:156). Open: crypto.uuid() with v4 and v7, and the entropy right of 04-060 |
+| 02-073 | Make a new unique id | ✅ Works |  | kscript/random uuid() and uuid7() give a `uuid`, with no right. Test: libraries/kscript-random/src/random.test.kscript and tests/clock.py (kscript-libraries) |  |  |
 | 02-074 | File paths: name, stem, extension, folder, parts, joining | ✅ Works |  | filePath; folder and parts through text; join with "{folder}/{name}" Test: tests/io.rs |  |  |
 | 02-075 | Join a folder and a name with + | 🔨 Partly | low | + glues text on; write "{folder}/may" | ./reports + may gives ./reportsmay where the old version gave ./reports/may | Same question as 02-030 |
 | 02-076 | JSON and CSV text as types | ✅ Works |  | parseJson, and kscript/csv with kscript/convert; a struct type checks the parsed data. Parsed JSON is equal whatever the spacing and key order Test: tests/codec.rs |  |  |
