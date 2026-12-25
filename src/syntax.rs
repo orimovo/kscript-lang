@@ -570,7 +570,7 @@ pub enum Markup {
     /// `on:done.Row.more`: the name of that component, once it has this action
     /// with these inputs.
     #[cfg(feature = "host")]
-    Told(String, Vec<String>),
+    Told(String, Vec<(String, bool)>),
 }
 
 /// The parameter of a shorthand callback such as `.active` or `->trim()`.

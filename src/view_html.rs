@@ -439,16 +439,16 @@ impl Lower<'_> {
                 .and_then(|c| c.action(&named))
                 .unwrap_or_default();
             let all: Vec<String> = inputs.iter().map(|(name, _)| (*name).to_owned()).collect();
-            let needed: Vec<String> = inputs
-                .iter()
-                .filter(|(_, needed)| *needed)
-                .map(|(name, _)| (*name).to_owned())
-                .collect();
             let (call, open) = self.call(heard.call, &all, true)?;
             let takes = open.join(" ");
-            let needed = open
+            let open = open
                 .into_iter()
-                .filter(|name| needed.contains(name))
+                .map(|name| {
+                    let needed = inputs
+                        .iter()
+                        .any(|(input, needed)| *input == name && *needed);
+                    (name, needed)
+                })
                 .collect();
             let named = self.source[component_at.0..component_at.1].to_owned();
             let named = match named.split_once('.') {
@@ -459,7 +459,7 @@ impl Lower<'_> {
             };
             let told = node(
                 E::Markup(
-                    Markup::Told(action.clone(), needed),
+                    Markup::Told(action.clone(), open),
                     self.alias.into(),
                     Box::new(named),
                 ),

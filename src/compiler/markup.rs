@@ -42,8 +42,8 @@ impl Compiler<'_, '_> {
             return self.bind_call(owner, id, &args, None);
         }
         #[cfg(feature = "host")]
-        if let Markup::Told(action, needed) = kind {
-            return self.told(action, needed, value);
+        if let Markup::Told(action, open) = kind {
+            return self.told(action, open, value);
         }
         #[cfg(feature = "host")]
         if let Markup::Files(record) = kind {
@@ -253,7 +253,7 @@ impl Compiler<'_, '_> {
     /// `on:done.Row.more={changed}`: that `Row` has the action `more`, and that
     /// it has each input that `changed` still needs.
     #[cfg(feature = "host")]
-    fn told(&mut self, action: &str, needed: &[String], value: &Expr) -> Result<String> {
+    fn told(&mut self, action: &str, open: &[(String, bool)], value: &Expr) -> Result<String> {
         let (owner, name) = self.component_named(value)?;
         let names = &self.cx.names[owner];
         let find = |part: &str| names.get(format!("{name}.{part}").as_str()).copied();
@@ -273,8 +273,16 @@ impl Compiler<'_, '_> {
             return Err(err("KS_NAME", self.at, &message));
         };
         let params = &self.cx.functions[id - 1].1.params;
-        for input in needed {
+        for (input, needed) in open {
             let message = match params.iter().find(|p| p.name == *input) {
+                // A listener could keep it in a field that travels.
+                Some(p) if self.concealed(owner, &p.ty)? => {
+                    let message = format!(
+                        "{name}.{action} takes {input} as a hidden value, which no other component hears. Give {input} another value in the call"
+                    );
+                    return Err(err("KS_HIDDEN", self.at, &message));
+                }
+                _ if !needed => continue,
                 Some(p) if !p.optional && p.default.is_none() => continue,
                 // What was left out there would be missing here.
                 Some(_) => format!(
@@ -289,6 +297,14 @@ impl Compiler<'_, '_> {
         let layout = self.layout(vec![]);
         self.emit(Op::Call(heard, layout));
         Ok("string".into())
+    }
+
+    /// Whether a type is hidden, or holds something hidden.
+    #[cfg(feature = "host")]
+    fn concealed(&self, module: usize, ty: &str) -> Result<bool> {
+        let ty = self.cx.checked_type(module, ty, self.at)?;
+        let stays = self.stays(&ty, &mut HashSet::default());
+        Ok(stays.is_some_and(|(code, _)| code == "KS_HIDDEN"))
     }
 
     /// The ID that this field of a component holds or leads to.

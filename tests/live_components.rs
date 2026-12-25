@@ -319,7 +319,7 @@ fn events_and_drags_reach_the_library_with_what_they_fill() {
 #[test]
 fn an_event_is_checked_against_the_library_the_action_and_the_component() {
     let p = Project::new("event-errors");
-    let row = "component Row {\n    n: int = 0\n    fn own() => {n: 2}\n    action add(times: int) => {n: times}\n    action some(item: int = 1) => {n: item}\n    ```html\n<b>{n}</b>\n    ```\n}\n";
+    let row = "struct Key { code: hidden string }\ncomponent Row {\n    n: int = 0\n    fn own() => {n: 2}\n    action add(times: int) => {n: times}\n    action some(item: int = 1) => {n: item}\n    action sign(code: hidden string, item: Key) => {n: 1}\n    ```html\n<b>{n}</b>\n    ```\n}\n";
     for (markup, code, at) in [
         ("<p on:hover={go}>x</p>", "KS_VIEW", "on:hover={go}"),
         (
@@ -372,9 +372,12 @@ fn an_event_is_checked_against_the_library_the_action_and_the_component() {
         ("<p on:done.Lost.add={go}></p>", "KS_NAME", "Lost.add"),
         ("<p on:done.Row.add={take}></p>", "KS_ARGUMENT", "Row.add"),
         ("<p on:done.Row.some={take}></p>", "KS_ARGUMENT", "Row.some"),
+        ("<p on:done.Row.sign={say}></p>", "KS_HIDDEN", "Row.sign"),
+        ("<p on:done.Row.sign={take}></p>", "KS_HIDDEN", "Row.sign"),
+        ("<p drag={key().code}></p>", "KS_HIDDEN", "key().code"),
     ] {
         let source = format!(
-            "{row}component Card {{\n    n: int = 0\n    action go() => {{n: 1}}\n    action take(item: int) => {{n: item}}\n    ```html\n{markup}\n    ```\n}}\n"
+            "{row}fn key(): Key => {{code: \"x\"}}\ncomponent Card {{\n    n: int = 0\n    action go() => {{n: 1}}\n    action take(item: int) => {{n: item}}\n    action say(code?: string) => {{n: 1}}\n    ```html\n{markup}\n    ```\n}}\n"
         );
         assert_eq!(p.refused(&source), (code.into(), at.into()), "{markup}");
     }
