@@ -13,6 +13,8 @@ mod asks;
 #[cfg(feature = "host")]
 mod inject;
 #[cfg(feature = "host")]
+mod reads;
+#[cfg(feature = "host")]
 mod refused;
 
 pub(crate) fn scope_member(name: &str, prefix: &str) -> Option<String> {
@@ -85,6 +87,17 @@ pub(crate) fn receiver_hook(block: &Function, child: &Function) -> bool {
 /// `->refused(page)` of a leaf calls this hook. No library writes a modifier.
 pub(crate) const PAGE_HOOK: &str = "handleRefused";
 pub(crate) const PAGE_MODIFIER: &str = "refused";
+/// `->reads(Name)` of a leaf names the mapping of its JSON body.
+pub(crate) const READS_MODIFIER: &str = "reads";
+
+/// Whether this block tells a form from JSON, so that a mapping may read the
+/// JSON alone.
+pub(crate) fn form_receiver(block: &Function, hook: &Function) -> bool {
+    hook.name == "form"
+        && hook.params.len() == 1
+        && hook.result != block.result
+        && receiver_hook(block, hook)
+}
 
 /// Whether this block shows a refused form with a page of the application.
 pub(crate) fn page_hook(block: &Function, hook: &Function) -> bool {
@@ -171,6 +184,9 @@ struct Contract<'a> {
     // `->refused(page)` of the current leaf.
     #[cfg(feature = "host")]
     page: Option<refused::Page>,
+    // `->reads(Mapping)` of the current leaf, as the mapping's rule.
+    #[cfg(feature = "host")]
+    reads: Option<String>,
     // `asks: check` of the enclosing groups, outermost first.
     #[cfg(feature = "host")]
     budgets: Vec<asks::Budget>,
@@ -397,6 +413,8 @@ impl Compiler<'_, '_> {
             leaf: None,
             #[cfg(feature = "host")]
             page: None,
+            #[cfg(feature = "host")]
+            reads: None,
             #[cfg(feature = "host")]
             budgets: vec![],
             #[cfg(feature = "host")]
@@ -752,6 +770,11 @@ impl Compiler<'_, '_> {
         };
         let value = match default {
             Some(arg) if nullable && matches!(arg.value.kind, E::Null) => arg.value.clone(),
+            // A component keeps a list or a map. A column of a model does not.
+            Some(arg) if self.exported(owner, "member") && empties::empty(&arg.value).is_some() => {
+                self.cx.check_default(self.module, &arg.value, &resolved)?;
+                arg.value.clone()
+            }
             Some(arg) => {
                 self.cx
                     .check_constant(self.module, Some(plain), &arg.value)?;
@@ -759,6 +782,13 @@ impl Compiler<'_, '_> {
             }
             None => composed.unwrap_or_else(|| expr(E::Null)),
         };
+        if empties::empty(&value).is_some() && !self.exported(owner, "member") {
+            let text = format!(
+                "A column cannot start with an empty list or map: {}",
+                child.name
+            );
+            return Err(err("KS_CONST", self.at, &text));
+        }
         let refinement = match rule_id(&resolved) {
             // An inline field rule is named `Struct.field`, never its rule ID.
             Some(id) if self.cx.declarations[id].name.contains('#') => {
@@ -1370,6 +1400,7 @@ impl Compiler<'_, '_> {
                 binding.1.push(self.module);
             }
             c.budget = self.leaf_budget(c, child, reference)?;
+            c.reads = self.body_mapping(c, child, reference)?;
             if let Some((check, module)) = &c.budget {
                 binding.0.push(check.clone());
                 binding.1.push(*module);
@@ -1412,7 +1443,10 @@ impl Compiler<'_, '_> {
                 continue;
             }
             #[cfg(feature = "host")]
-            if c.page.is_some() && self.shows_again(c, m) || self.is_budget(c, &m.name) {
+            if c.page.is_some() && self.shows_again(c, m)
+                || self.is_budget(c, &m.name)
+                || c.reads.is_some() && self.is_reads(c, &m.name)
+            {
                 continue;
             }
             let id =
@@ -1530,6 +1564,7 @@ impl Compiler<'_, '_> {
             }
             #[cfg(feature = "host")]
             self.thrown_validation(c, s);
+            self.say_answer();
             self.emit(Op::Call(fail, s.two));
             c.exits.push(self.emit(Op::Jump(0)));
         }
@@ -2109,16 +2144,34 @@ impl Compiler<'_, '_> {
         self.emit(Op::Load(state));
         self.emit(Op::Call(test, one));
         let skip = self.emit(Op::BranchFalse(0));
+        // A guard that throws is answered like a handler that throws. The
+        // handler and the guards after it never run.
+        let fail = c.selection.and_then(|s| s.fail);
         let site = Site {
             hook: "pathParam",
             slot: state,
             loaded: false,
-            guarded: false,
+            guarded: fail.is_some(),
             one,
             two: self.layout(vec![0, 1]),
             hit: self.fixed_hook(c, "handle", 2)?,
         };
+        let guard = fail.map(|_| self.emit(Op::Guard(0)));
         self.decision(c, check, site, first)?;
+        if let (Some(guard), Some(fail)) = (guard, fail) {
+            self.emit(Op::Unguard);
+            let decided = self.emit(Op::Jump(0));
+            self.patch(guard);
+            let failure = self.slot()?;
+            self.emit(Op::Store(failure));
+            self.emit(Op::Load(state));
+            self.emit(Op::Load(failure));
+            self.emit(Op::Clear(first, self.body.slots));
+            self.say_answer();
+            self.emit(Op::Call(fail, site.two));
+            c.exits.push(self.emit(Op::Jump(0)));
+            self.patch(decided);
+        }
         let at = span(check);
         let allowed = self.declare("#allowed", "bool".into(), false)?;
         self.emit(Op::Store(allowed));

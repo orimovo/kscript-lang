@@ -50,6 +50,8 @@ echo age("no") catch Validation => err.message
 | `catch failure` | Everything, bound as `failure` |
 | `catch err when err.type == "Validation"` | Failures that pass the test |
 
+A misspelt name is a warning in `kscript check` and in your editor: `throw NotFuond` reports `KS_ERROR_NAME` and offers `NotFound`. An `error` that you declare under that name is never questioned.
+
 A capital letter filters by type. A lowercase word only names the failure. `kscript check` reports `KS_CATCH` if a lowercase word looks like a type name, such as `catch custom` for `Custom`.
 
 ## Give an error its own fields
@@ -71,6 +73,30 @@ try {
 ```
 
 Use `export error Name { ... }` to share it, and `catch lib.Name` in the importing file. The full rules are in [typed payloads](language.md#typed-payloads).
+
+## Tell a visitor of a site
+
+Name the HTTP status in the declaration. Without it an error of your own answers 500 with no detail.
+
+```text
+error SeatTaken(status: 409, exposed)
+error OutOfStock(status: http.conflict, exposed) { sku: string, left: int }
+error PaymentDown(status: 503) { provider: string, retryAfter: duration }
+```
+
+| Part | Meaning |
+| --- | --- |
+| `status: 409` | The status of a request that ends with this error, 400 to 599. A number or a constant. Not 500, which every unknown error has, and not 405 |
+| `exposed` | The visitor also gets the message and the fields. Leave it out and only the status goes out |
+| `retryAfter` | A field of this name also goes out as `Retry-After`, in whole seconds. It is a `duration` or an `int` |
+
+`throw OutOfStock "Only 2 left" { sku: "A1", left: 2 }` then answers 409:
+
+```json
+{"error": "OutOfStock", "message": "Only 2 left", "data": {"left": 2, "sku": "A1"}}
+```
+
+A browser gets the message as plain text. A `hidden` field stays out in both, and outside a request the status does nothing. See [HTTP errors](http.md#errors) for the names that have a status already.
 
 ## Put the handler on a function
 
@@ -164,7 +190,24 @@ error[KS_THROW]: No scores yet
 | `kscript test` | The same as above, with [what the test printed](testing.md#when-a-test-fails) |
 | A [library command](packages.md#library-commands-and-imported-methods) | The code only |
 
-Only `message` is shown, never the type or other fields. It is one line of at most 1,000 characters, and control characters are replaced. A [hidden value](language.md#hidden-fields) in it stays `<hidden>`. A failure that is thrown again keeps the place of its first `throw`, unless another one was thrown in between.
+A `Validation` with a list in `errors` also says what is wrong, one line for each place. So does JSON that [a mapping](language.md#json-mappings) reads, and [a form](language.md#read-a-form):
+
+```text
+error[KS_THROW]: The order is not valid
+  = items[0].price: expected float
+  = email: That address is taken
+  = from, to: a rule between these fields
+```
+
+| Part | Rule |
+| --- | --- |
+| Terminal and built program | 16 lines, then how many more |
+| JSON | `problems`, up to 64: `path` and `code`, and `expected`, `message` and `fields` if there are any. `problemsLeftOut` counts the rest |
+| A value | Never shown, also not one that the failure holds. Each text is one line of at most 256 characters, and a hidden one is left out |
+| A service | Tells nobody |
+| `let order: Order = text->parseJson()` | ⚠️ Without a mapping only the code is shown, such as `KS_TYPE`. `parseJson() catch Type => throw Validation(message: "The order is not valid", errors: err.errors)` gives the list |
+
+Of any other exception only `message` is shown, never the type or other fields. It is one line of at most 1,000 characters, and control characters are replaced. A [hidden value](language.md#hidden-fields) in it stays `<hidden>`. A failure that is thrown again keeps the place of its first `throw`, unless another one was thrown in between.
 
 Every other failure, such as a division by zero, lists its calls in the same way in a terminal, in JSON and in `kscript test`. A program from `kscript build` names only its code and a function number.
 

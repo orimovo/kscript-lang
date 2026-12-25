@@ -29,6 +29,22 @@ Use `n->divFloor(divisor)` for exact integer division rounded towards negative i
 
 Use `value->containsOnly(allowed)` to check that every Unicode scalar in a string belongs to a set of allowed characters. It is case sensitive. Empty text passes, so a required digit sequence needs `value != "" and value->containsOnly("0123456789")`.
 
+`text->title()` starts each word with a capital and makes the rest small.
+
+```kscript
+echo "the TEA party"->title()       // The Tea Party
+echo "mary-jane o'brien"->title()   // Mary-Jane O'brien
+echo "3rd place"->title()           // 3rd Place
+```
+
+| Part | Rule |
+| --- | --- |
+| Word | A run of letters, digits and their accents. An apostrophe before a letter stays in the word: `don't` gives `Don't` |
+| Names in capitals | Become small too: `NASA report` gives `Nasa Report` |
+| `ß`, `ﬁ` | Have no single capital, so they stay |
+| Scripts without capitals | Stay as they are |
+| Receiver | Text only. An `email`, `handle` or `uuid` has no title form |
+
 On the development CLI, replace positional booleans with the option names below. For example, `"a/b/c"->indexOf("/", false, true)` becomes `"a/b/c"->indexOf("/", last)`. Existing positional calls still work.
 
 | Receiver and method | Options |
@@ -529,7 +545,7 @@ Not built: narrowing with `if` and unions of models. A model's field can hold [t
 
 ## JSON mappings
 
-`json Name for Type` gives a struct's fields other keys on the wire. It changes keys only; the rules stay on the struct.
+`json Name for Type` gives a struct's fields other keys on the wire, or a place inside nested data. It changes keys only; the rules stay on the struct.
 
 ```kscript
 struct Member {
@@ -569,24 +585,76 @@ echo plan->toJson(PlanApi)
 
 This prints `{"plan_name":"pro","seats":3}`. Read through `StrictPlan`, the same body fails on `seats`.
 
+### Reach into nested data
+
+A key may be a path. A nested struct takes the mapping of its own type, and so does a list of them.
+
+```kscript
+struct Owner {
+    login: string
+    admin: bool
+}
+json OwnerApi for Owner {
+    admin: "site_admin"
+}
+
+struct Repo {
+    name: string
+    stars: int
+    owner: Owner
+    license?: string
+}
+json RepoApi for Repo {
+    stars: "counts.stars"
+    owner: "made_by" with OwnerApi
+    license: "license.spdx_id"
+}
+
+let text = '[{"name": "kscript", "counts": {"stars": 12}, "made_by": {"login": "kyle", "site_admin": true}}]'
+let repos: list<Repo> = text->parseJson([RepoApi])
+echo repos->toJson([RepoApi])
+```
+
+This prints `[{"counts":{"stars":12},"made_by":{"login":"kyle","site_admin":true},"name":"kscript"}]`.
+
+| You write | It means |
+| --- | --- |
+| `"owner.login"` | The key `login` in the object under `owner` |
+| `"items[0].name"` | A position in a list. ⚠️ Such a mapping only reads: `toJson` with it is `KS_TYPE` |
+| `["app.version"]`, `["items", 0, "name"]` | Exact steps, for a key that holds a dot or a bracket |
+| `owner: OwnerApi` | The nested struct, or a list of it, under the field's own name |
+| `owner: "made_by" with OwnerApi` | The same under another key or path |
+| `text->parseJson([RepoApi])`, `repos->toJson([RepoApi])` | A list of the struct. The brackets say so: without them a list is `KS_TYPE` |
+
+| Input | Result |
+| --- | --- |
+| A step is missing or `null` | The field was not sent: `null` for an optional one, `KS_FIELD` with the whole path otherwise |
+| A step holds another kind of value | `KS_TYPE` at that step, `expected` `map` or `list`, also for an optional field |
+| Writing | Fields with one parent share its object. A parent of absent fields is left out, and `null` stays `null` |
+
+A path has at most 16 steps and 256 bytes. An empty step, a first step that is a position or a control character is `KS_SYNTAX`. A path that is another field's path, or goes through it, is `KS_DUPLICATE`. ⚠️ A key with a dot used to be one key: write it in brackets now.
+
+### Rules
+
 | Rule | Behaviour |
 | --- | --- |
 | Keys | A field the mapping leaves out keeps its own name. Two fields under one key are `KS_DUPLICATE`, as is a key that is a `private set` field's name. An unknown field is `KS_FIELD` |
 | `parseJson(Name)` | Reads the mapped keys, then checks the struct, nested tagged enums decoded. Every other key is dropped, a mapped field's own name included |
-| `strict` | Written before `{`. Every unknown key is a `KS_FIELD` failure in [`errors`](#catchable-typed-boundary), with the field failures. `path` is the key, cut at 128 characters, and `errors` holds at most 64 entries. A mapped field's own name is unknown |
-| `...field` | Unknown keys and their values, unchecked, are kept in `field`: a `map` field that is not `hidden`, `private` or `private set` and has no key. It is empty when there are none. A declared field's name or key is never kept |
+| `strict` | Written before `{`. Every unknown key, also in an object that a path goes through (`owner.id`), is a `KS_FIELD` failure in [`errors`](#catchable-typed-boundary), with the field failures. `path` is the key, cut at 128 characters, `expected` is empty, and `errors` holds at most 64 entries. A mapped field's own name is unknown |
+| `...field` | Unknown keys and their values, unchecked, are kept in `field`, those beside a path under their parents (`{"owner":{"id":1}}`): a `map` field that is not `hidden`, `private` or `private set` and has no key. It is empty when there are none. A declared field's name or key is never kept |
 | `...field` on `toJson(Name)` | Writes the kept keys beside the declared ones. An entry under a declared field's name or key is left out, however it got into the map |
-| Both | `strict` with `...field` is `KS_TYPE` |
-| Failures | A `Type` failure lists every failing field in [`errors`](#catchable-typed-boundary), with `path` starting with the sender's key. No input value is carried |
+| Both | `strict` with `...field` is `KS_TYPE`, and so is `strict` with a position in a path. What a list holds beside a position is not kept. A nested mapping has its own `strict` and `...field` |
+| Failures | A `Type` failure lists every failing field in [`errors`](#catchable-typed-boundary), with `path` under the sender's keys, such as `[1].made_by.site_admin`. No input value is carried |
 | `toJson(Name)` | Writes the declared fields under their keys. `hidden` and `private` fields are never written |
 | `private set` | Written under its key. Input that supplies it, under its key or its name, is `KS_PRIVATE` |
 | `private` | Naming it in a mapping is `KS_PRIVATE`, in every file |
-| Editor | Completion offers mapping names in `parseJson(` and `toJson(`, struct names after `for` and unmapped fields inside the braces. `kscript fmt` keeps `...field` |
-| Scope | The keys of this struct only. A nested struct keeps its own names |
+| Editor | Completion offers mapping names in `parseJson(`, `toJson(` and `->reads(`, those that fit after a field, struct names after `for` and unmapped fields inside the braces. Definition and rename follow every one of them |
+| Scope | A nested struct without a mapping keeps its own names. A field that names a mapping holds that struct, a list of it or an optional one. A mapping may name itself |
 | Sharing | `export json`, or `export { Name }`, then import it like a type |
-| Not a type | A mapping is only an argument of these two methods. A struct with its own `toJson` refuses `toJson(Name)` |
+| A request body | `post("/repos", store)->reads(RepoApi)`. See [a mapped body](#a-mapped-body) |
+| Not a type | A mapping is only an argument of these methods. A struct with its own `toJson` refuses `toJson(Name)` |
 
-`json` stays an ordinary name anywhere else. Not built: a typed body that reads through a mapping, lists of a mapped struct and renaming a tagged enum's `#tag`. To accept more keys, declare them, with [`with`](#field-rules) to compose another struct.
+`json` stays an ordinary name anywhere else. Not built: a mapping of a union, and renaming a tagged enum's `#tag`. To accept more keys, declare them, with [`with`](#field-rules) to compose another struct.
 
 ## Read a form
 
@@ -1149,6 +1217,8 @@ The output is `ab after 3: Issue missing`, then `cd`.
 | Rule | Detail |
 | --- | --- |
 | Declaring | Top level only, `export error Name { ... }` to share. Names start with a capital. `type`, `message` and `cause` are reserved fields (`KS_DUPLICATE`), as are the names `Type` and `Validation`, which the runtime throws itself. At most 16 fields |
+| Status | `error Name(status: 409, exposed) { ... }`, with the braces only if there are fields. A number or a constant such as `http.conflict`, from 400 to 599 except 405 and 500 (`KS_REFINEMENT`, or `KS_CONST` for a computed one). `exposed` without a status is `KS_MISSING`. With `exposed` a field that may hold anything is `KS_EXPOSE`, by the rule of [exposed models](#exposed-models). `retryAfter` is a `duration` or an `int` (`KS_TYPE`). [What a visitor gets](errors.md#tell-a-visitor-of-a-site) |
+| Who has the status | The value that `throw Name` made, also after a `catch` that throws it on, from `parallel` or from an add-on. A copy with a changed entry, a parsed document and a map that only claims the `type` have none |
 | Throwing | A missing field is `KS_FIELD`, an undeclared field is `KS_FIELD` at its name, a wrong type is `KS_TYPE`, a broken refinement is `KS_REFINEMENT`. A literal that fails is reported at the throw. Throws of undeclared names stay as before |
 | Catching | `catch Name as e` and `catch Name =>` check the failure against the declaration, then type `e` and `err`. `catch A \| B` and a lowercase name bind an untyped map as before. `cause` keeps the original failure, a bare `throw` in a typed handler rethrows the checked copy (declared fields only) and `finally` runs once |
 | Other modules | Write `lib.NotFound` in `throw` and `catch` for an exported error. A private or unknown one is `KS_TYPE` (Unknown or private type), as for a type. The failure's `type` stays `NotFound` |
@@ -1473,6 +1543,32 @@ let literal: Vehicle = {name: "cart", wheels: 1}
 echo van->describe()
 echo literal->describe()
 ```
+
+### Lists and maps that start empty
+
+```kscript
+struct Board {
+    title: string
+    todos: list<string> = []
+    settings: map = {}
+}
+fn names(only: list<string> = []): int => only.length
+
+echo Board(title: "Home")->toJson()
+echo names()
+```
+
+This prints `{"settings":{},"title":"Home","todos":[]}` and `0`. Each value has a list of its own.
+
+| Rule | Detail |
+| --- | --- |
+| Where | A field of a struct or a component, and a parameter of a function, also an optional or hidden one |
+| `any` | Takes both |
+| `[]` for a map, `{}` for a list or a struct | `KS_TYPE` |
+| A default with content, `[1]` or `{a: 1}` | `KS_DEFAULT`, as before. Give it where the value is made |
+| A column of a model, an argument of an add-on, a query value of a route | Not taken |
+
+Check: `cargo test --locked --test it empty_defaults::`.
 
 ### Declared fields only
 
@@ -1849,7 +1945,7 @@ For a selection block such as [routes](packages.md#text-routes), the library als
 
 The compiler calls each child in order and tests its returned state with `matches`. On the first match it executes that handler body and passes its return value to `handle`. A handler's `return` leaves only that handler. Later children and their arguments are skipped. If no child matches, `finish` receives the last state. Handlers can use enclosing locals. The compiler emits direct calls and branches for both backends. See [the scoped call tests](../tests/typed_blocks.rs).
 
-A selection library can also export `fail(self: S, err: map): R`, with the same `R` as `handle`. A catchable failure that escapes the selected handler then goes to `fail` instead of leaving the block. `err` is the value `catch as err` would bind, so `?? throw NotFound "No book"` reaches `fail` with `err.type == "NotFound"`. A `catch` inside the handler runs first. [Fatal failures](#fatal-failures) never reach `fail`, and a failure raised by `fail` itself leaves the block. A wrong signature reports `KS_SIGNATURE` at the first handler. The `fail` tests in [typed blocks](../tests/typed_blocks.rs) cover both backends. This is the F9 experiment of elegant blocks.
+A selection library can also export `fail(self: S, err: map): R`, with the same `R` as `handle`. A catchable failure that escapes the selected handler then goes to `fail` instead of leaving the block. `err` is the value `catch as err` would bind, so `?? throw NotFound "No book"` reaches `fail` with `err.type == "NotFound"`. The compiler also sets its entry `#answer`: `{status, exposed}` of a [declared error](#typed-payloads) that names a status, and `null` for anything else, whatever the failure claimed. A guard of `->use`, `->can` or a group that throws goes to `fail` in the same way, and neither the handler nor a later guard runs. A `catch` inside the handler runs first. [Fatal failures](#fatal-failures) never reach `fail`, and a failure raised by `fail` itself leaves the block. A wrong signature reports `KS_SIGNATURE` at the first handler. The `fail` tests in [typed blocks](../tests/typed_blocks.rs) cover both backends. This is the F9 experiment of elegant blocks.
 
 ### Library-defined contracts
 
@@ -1901,7 +1997,7 @@ Use lower camelCase for method and modifier names. The compiler rejects `OnLazyL
 
 An exported declaration makes a zero-argument factory. For example, a separate `policies.kscript` file can contain the following check.
 
-```kscript fragment
+```kscript service
 import "kscript/http" as http
 import "kscript/policy" as policy
 
@@ -1981,6 +2077,20 @@ fn owns(user: auth.User, book: Book): bool => book.owner == user.id
 | Production | The resolver, providers, body binding and result hooks need a `host` build. The production CLI keeps F4 behaviour |
 
 See the [injection tests](../tests/handler_injection.rs).
+
+#### A mapped body
+
+**`host` builds.** `->reads(Name)` reads the JSON body of a route through a [`json` mapping](#json-mappings) of its body type: `post("/repos", store)->reads(RepoApi)`. Problems name the sender's keys, also those of an `ask` line. A form keeps the names of the fields.
+
+| Mistake | Code |
+| --- | --- |
+| The handler reads no struct body | `KS_ROUTE_PARAM` at `reads` |
+| No mapping, a list of one or one for another struct | `KS_TYPE` at the name |
+| Two of them | `KS_DUPLICATE` |
+| A library that does not tell a form from JSON (no `form(self)`) | `KS_SIGNATURE` |
+| `reads:` on a group | Refused like any unknown label |
+
+Tests: `body_mapping::`.
 
 #### A page for a refused form
 

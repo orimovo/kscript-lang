@@ -259,9 +259,11 @@ mod protocol {
         let Some(mut c) = Client::editor() else {
             return;
         };
-        let source = "struct U {\n    a: private set int = 0\n}\njson A for U strict {}\nerror E { id: int }\nfn p(): bool => true\nfn f(): int->can(p) => 1\nlet json = 1\necho json\n";
+        let source = "struct U {\n    a: private set int = 0\n}\njson A for U strict {}\nerror E(status: 409, exposed) { id: int }\nfn p(): bool => true\nfn f(): int->can(p) => 1\nlet json = 1\necho json\n";
         let found = c.keywords("untitled:contextual", source);
-        for word in ["private", "set", "json", "for", "strict", "error", "can"] {
+        for word in [
+            "private", "set", "json", "for", "strict", "error", "status", "exposed", "can",
+        ] {
             assert!(found.iter().any(|w| w == word), "{word} {found:?}");
         }
         // A binding of the same name stays an ordinary word.
@@ -1561,6 +1563,17 @@ routes {
         }
         c.finish();
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_misspelt_error_name_is_a_warning_in_the_editor() {
+        let mut c = Client::launch_with(&mut cli(), None);
+        c.initialize();
+        let found = c.open("file:///slip.kscript", "throw NotFuond \"No page\"");
+        assert_eq!(found[0]["code"], "KS_ERROR_NAME", "{found}");
+        assert_eq!(found[0]["severity"], 2, "{found}");
+        assert_eq!(found[0]["range"], span(0, 6, 14), "{found}");
+        c.finish();
     }
 
     // `through:` names a model like any other use, and a wrong `by:` is
@@ -3452,6 +3465,52 @@ echo plain";
                 "{needle} {nth}"
             );
         }
+        p.finish();
+    }
+
+    #[test]
+    fn a_mapping_is_renamed_wherever_it_is_named() {
+        let routes = concat!(
+            "export interface State { sent: map? }\n",
+            "export fn block(sent: map?): State => {sent: sent}\n",
+            "export fn post(self: State, path: string): State => self\n",
+            "export fn matches(self: State): bool => true\n",
+            "export fn param(self: State, name: string): string? => null\n",
+            "export fn pathParam(self: State, name: string): string? => null\n",
+            "export fn form(self: State): map? => null\n",
+            "export fn input(self: State): map? => self.sent\n",
+            "export fn reject(self: State, name: string): string => name\n",
+            "export fn invalid(self: State, err: map): string => err.path\n",
+            "export fn handle(self: State, value: string): string => value\n",
+            "export fn finish(self: State): string => \"\"\n",
+        );
+        let source = concat!(
+            "import './routes.kscript' as routes\n",
+            "struct Owner { login: string }\n",
+            "json OwnerApi for Owner { login: \"user.login\" }\n",
+            "struct Repo { owner: Owner, all: list<Owner> }\n",
+            "json RepoApi for Repo { owner: OwnerApi, all: \"a.b\" with OwnerApi }\n",
+            "fn read(text: string): list<Owner> => text->parseJson([OwnerApi])\n",
+            "fn store(owner: Owner): string => owner->toJson(OwnerApi)\n",
+            "echo routes({}) { post(\"/\", store)->reads(OwnerApi) }\n",
+        );
+        let Some(mut p) = Project::open("mappings", source, &[("routes.kscript", routes)]) else {
+            return;
+        };
+        let renamed = source.replace("OwnerApi", "PersonApi");
+        for nth in 0..source.matches("OwnerApi").count() {
+            let found = p.ask("textDocument/definition", "OwnerApi", nth, 1);
+            assert_eq!(
+                found["range"],
+                word(source, "OwnerApi", 0, 8),
+                "{nth}: {found}"
+            );
+            let found = p.renamed("OwnerApi", nth, 1, "PersonApi");
+            assert_eq!(found.as_deref(), Some(renamed.as_str()), "{nth}");
+        }
+        // A key of a mapping is a field of its struct.
+        let found = p.ask("textDocument/definition", "all: \"a.b\"", 0, 1);
+        assert_eq!(found["range"], word(source, "all: list", 0, 3), "{found}");
         p.finish();
     }
 

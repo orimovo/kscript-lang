@@ -525,6 +525,8 @@ Regression: [`tests/private_fields.rs`](../tests/private_fields.rs) and [`tests/
 
 [`json Name for Type`](language.md#json-mappings) renames keys and chooses what happens to unknown ones. `parseJson(Name)` builds a new map of declared fields and hands it to the struct's ordinary data check, so it adds no way to build a value: a supplied private field is still `KS_PRIVATE`, and failures carry keys, types and codes, never values. Like a typed request body it decodes nested tagged enums. `toJson(Name)` writes declared fields only and leaves `hidden` and `private` ones out; it is refused for a struct whose own `toJson` could leave more out. Regression: [`tests/json_mapping.rs`](../tests/json_mapping.rs).
 
+A path into nested data is fixed when the program is built and has at most 16 steps. All keys are renamed first and the struct is checked once, so nested mappings add no second way in: a private field of a nested struct is refused under its name and under its path. A key that arrives with the mapping's inner separator in it is an unknown key. `->reads(Name)` changes only how the names of a JSON body are read. Regression: [`tests/mapping_paths.rs`](../tests/mapping_paths.rs) and [`tests/body_mapping.rs`](../tests/body_mapping.rs).
+
 `...field` keeps unknown keys inside one `map` field, never beside the declared fields, so none of them can set a field. A declared field's name or key is never kept, and `toJson(Name)` applies the same filter again, so a map filled by code cannot replace or pose as a declared, `hidden` or `private` field. Kept values are unchecked data: check them before use. A `#tag` among them is data like any other and does not make a tagged enum. `strict` failures carry the unknown key itself (cut at 128 characters, 64 entries), never its value, so treat `path` as untrusted text. Both are bounded by the ordinary `parseJson` limits.
 
 ## Forms read by their type
@@ -630,7 +632,7 @@ A `throw` that nothing catches shows its `message` to the person who started the
 | --- | --- |
 | A service never tells it | `kscript serve`, `--serve` and their workers keep the code only. A visitor gets a status with an empty body, and the log has no message. A run that answers one request (`--listen` without `--serve`) tells the person who started it, not the visitor |
 | Hidden values | They are `<hidden>` in the message |
-| Only `message` | The other fields of a payload, and its `cause`, are not shown |
+| Only `message` | The other fields of a payload, and its `cause`, are not shown. A `Validation` or `Type` failure also shows `path`, `code`, `expected`, `message` and `fields` of each entry in `errors`, and nothing else of it. Regression: [`tests/uncaught_problems.rs`](../tests/uncaught_problems.rs) |
 | Control characters | Replaced, as are the characters that turn text around, so a message cannot move the cursor or hide text. It is one line of at most 1,000 characters |
 | Places in a built program | The program holds the file names, function names and lines of its `throw` statements and calls, relative to the project. It holds no path of the computer that built it. A program that answers requests holds none |
 
@@ -675,6 +677,21 @@ Regressions: [`tests/model_records.rs`](../tests/model_records.rs), [`tests/mode
 ## Declared errors: the payload is checked at the handler
 
 `catch Name as e` for an `error Name { ... }` checks the caught failure against the declaration before it types `e`, so a map that only claims `type: "Name"` (built apart from a throw, decoded from JSON or thrown by another module with the same name) cannot give a handler a field of the wrong type. A mismatch is fatal (`KS_TYPE` or `KS_FIELD`) and no handler runs. A bare `throw` in that handler rethrows the checked copy, so undeclared keys of a forged map do not reach an outer untyped `catch`. A private error is not nameable from another module. A tagged enum in a payload is rejected unless it was constructed or decoded, and a payload's own fields never appear in a diagnostic. Its `message` does in [one case](#the-message-of-an-uncaught-throw). Do not use an error's payload as proof of identity: the `type` is only a name.
+
+## Errors that a visitor may read
+
+`error Name(status: 409, exposed)` is the only way an error's message or fields reach a visitor. [How to write one](errors.md#tell-a-visitor-of-a-site).
+
+| Guard | Effect |
+| --- | --- |
+| Nothing by default | An error without `exposed` sends its status alone, also when the library gave it one, such as `NotFound` |
+| The mark is on the value | `throw Name` puts it on the checked failure. No source can write it, and any change to the value removes it |
+| A forged failure | The compiler replaces the entry `#answer` before the library sees it, so a parsed document that claims a status or `exposed` gets a bare 500 |
+| Fields | `KS_EXPOSE` refuses a field that may hold anything. `hidden` fields and the `cause` stay out, also the name of a `hidden` field that is null. The name of the error is sent |
+| ⚠️ The message | It is text that you write. An error that puts a caught message into an `exposed` one sends it |
+| A guard that throws | The handler and the later guards do not run |
+
+Regressions: [`tests/error_status.rs`](../tests/error_status.rs) and `tests/error_answers.py` in kscript-libraries, with real requests.
 
 ## HTML from `view` declarations
 

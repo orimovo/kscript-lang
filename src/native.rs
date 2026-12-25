@@ -119,6 +119,9 @@ fn standalone_runtime_sources_match_the_stripped_files() {
         include_str!("gc.rs"),
         include_str!("refinement.rs"),
         include_str!("form.rs"),
+        include_str!("mapped.rs"),
+        include_str!("problems.rs"),
+        include_str!("title.rs"),
         include_str!("runtime.rs"),
         include_str!("codec.rs"),
         include_str!("assign.rs"),
@@ -132,7 +135,7 @@ fn standalone_runtime_sources_match_the_stripped_files() {
     ]) {
         assert_eq!(*packed, crate::pack_codec::strip(file));
     }
-    assert_eq!(packed.len(), 17);
+    assert_eq!(packed.len(), 20);
 }
 
 /// The operations of service.rs.
@@ -189,6 +192,9 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         gc,
         refinement,
         form,
+        mapped,
+        problems,
+        title,
         runtime,
         codec_source,
         assign,
@@ -199,8 +205,8 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         meter,
         cycle,
         standalone,
-    ] = <[&str; 17]>::try_from(packed.iter().map(String::as_str).collect::<Vec<_>>())
-        .expect("seventeen packed runtime sources");
+    ] = <[&str; 20]>::try_from(packed.iter().map(String::as_str).collect::<Vec<_>>())
+        .expect("twenty packed runtime sources");
     // A function nothing calls is not written out. The others keep their
     // numbers, which a failure prints.
     let entered = program.reachable();
@@ -224,6 +230,9 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         ("gc", gc),
         ("refinement", refinement),
         ("form", form),
+        ("mapped", mapped),
+        ("problems", problems),
+        ("title", title),
         ("values", runtime_source(values)),
         ("runtime", runtime),
         ("words", words),
@@ -462,18 +471,21 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
     }
     if setup.is_empty() {
         writeln!(source, "mod cycle {{\n{cycle}\n}}").unwrap();
-        source.push_str("fn dispatch(slots: usize, options: &[String]) -> Execution { memory::arguments(options).map_err(|code| (code.into(), (0, 0), None))?; execute(slots) }\nfn check_deadline() -> Result<(), &'static str> { Ok(()) }\nfn check_run() -> Result<(), &'static str> { Ok(()) }\nfn step_budget() -> usize { runtime::STEPS }\n");
+        source.push_str("fn dispatch(slots: usize, options: &[String]) -> Execution { memory::arguments(options).map_err(|code| (code.into(), (0, 0), None, Default::default()))?; execute(slots) }\nfn check_deadline() -> Result<(), &'static str> { Ok(()) }\nfn check_run() -> Result<(), &'static str> { Ok(()) }\nfn step_budget() -> usize { runtime::STEPS }\n");
     } else {
         source.push_str(
             "use system::{check_deadline, check_run, steps as step_budget};\nfn dispatch(slots: usize, _: &[String]) -> Execution { system::run(|| execute(slots), || || execute(slots), |error| &error.0) }\n"
         );
     }
     let throws = reached().any(|(_, b)| b.ops.iter().any(|op| matches!(op, Op::Raise)));
+    // Only these fail with a list of what is wrong.
+    let lists =
+        throws || reached().any(|(_, b)| b.ops.iter().any(|op| matches!(op, Op::Boundary(_))));
     // What the program does not use is then not in its executable.
     let wants = crate::words::wants(&program.rules);
     writeln!(
         source,
-        "const WANTS: u8 = {wants};\nconst THROWS: bool = {throws};"
+        "const WANTS: u8 = {wants};\nconst THROWS: bool = {throws};\nconst LISTS: bool = {lists};"
     )
     .unwrap();
     source.push_str(standalone);

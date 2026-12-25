@@ -807,6 +807,9 @@ impl Session {
         if let Some(message) = fault.message {
             text += &format!(" {message}");
         }
+        for problem in crate::problems::lines(&fault.problems) {
+            text += &format!("\n  = {problem}");
+        }
         self.wire.output("stderr", &(text + "\n"), &Value::Null);
     }
 }

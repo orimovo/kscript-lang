@@ -56,6 +56,7 @@ pub const METHODS: &[(&str, &str, usize, &str)] = &[
     ("string", "trim", 0, "string"),
     ("string", "upper", 0, "string"),
     ("string", "lower", 0, "string"),
+    ("string", "title", 0, "string"),
     ("string", "startsWith", 1, "bool"),
     ("string", "endsWith", 1, "bool"),
     ("string", "contains", 1, "bool"),
@@ -2079,11 +2080,11 @@ fn text_method(s: Text, name: &str, args: &[Val]) -> ValueResult {
             }
         }
         ("trim", _) => Ok(Str(s.trim().into())),
-        ("upper" | "lower", _) => {
-            let out = if name == "upper" {
-                s.to_uppercase()
-            } else {
-                s.to_lowercase()
+        ("upper" | "lower" | "title", _) => {
+            let out = match name {
+                "upper" => s.to_uppercase(),
+                "lower" => s.to_lowercase(),
+                _ => crate::title::title(&s),
             };
             if out.len() > MAX_BYTES {
                 return Err(LIMIT.into());

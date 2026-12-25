@@ -65,6 +65,7 @@ mod json;
 mod lsp;
 #[cfg(feature = "host")]
 mod make;
+mod mapped;
 mod maps;
 mod memory;
 #[cfg(feature = "lsp")]
@@ -76,6 +77,7 @@ mod native;
 mod pack_codec;
 #[cfg(any(feature = "host", feature = "parallel-exec"))]
 mod packed;
+mod problems;
 #[cfg(feature = "host")]
 mod process;
 #[cfg(all(feature = "host", feature = "ide"))]
@@ -103,6 +105,7 @@ mod test_app;
 mod test_data;
 #[cfg(feature = "testing")]
 mod test_runner;
+mod title;
 mod update;
 mod values;
 mod version;

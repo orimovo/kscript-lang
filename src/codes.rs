@@ -141,6 +141,31 @@ pub(crate) fn shorten(file: &str) -> String {
         .unwrap_or_else(|| file.to_owned())
 }
 
+/// What an uncaught failure of a form or a document found wrong.
+fn problems(error: &Value) -> Vec<String> {
+    let text = |v: &Value| v.as_str().unwrap_or_default().to_owned();
+    let listed = error["problems"].as_array();
+    let found = listed
+        .into_iter()
+        .flatten()
+        .map(|p| crate::problems::Problem {
+            path: text(&p["path"]),
+            code: text(&p["code"]),
+            expected: text(&p["expected"]),
+            message: text(&p["message"]),
+            fields: p["fields"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(text)
+                .collect(),
+        });
+    let found: Vec<_> = found.collect();
+    let more = error["problemsLeftOut"].as_u64().unwrap_or_default();
+    let all = found.len() + more as usize;
+    crate::problems::lines(&(found, all))
+}
+
 /// The rustc-style human form of a diagnostic that `enrich` has processed.
 pub fn render(error: &Value) -> String {
     let clean = |k: &str| {
@@ -198,6 +223,9 @@ pub fn render(error: &Value) -> String {
         if error[key].is_string() {
             out.push_str(&format!("  = {label} {}\n", clean(key)));
         }
+    }
+    for problem in problems(error) {
+        out.push_str(&format!("  = {}\n", super::terminal::clean(&problem)));
     }
     for call in error["calls"].as_array().into_iter().flatten() {
         if let Some((_, at)) = place(call)

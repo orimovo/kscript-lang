@@ -3,6 +3,7 @@
 //! use this file, so a script means the same in each. Words are only data:
 //! nothing here makes a grant, a path or code of them.
 use crate::gc::Shared;
+use crate::problems::{Listed, lines};
 use crate::refinement::{Rule, rule_id};
 use crate::runtime::{self, Place, shown};
 use crate::values::{MAX_BYTES, Val};
@@ -528,13 +529,17 @@ pub fn begin<const WANTS: u8>(rules: &[Rule]) -> Vec<String> {
 
 /// What a standalone program says when it stops.
 #[allow(dead_code)]
-pub fn stopped(code: &str, (function, pc): Place) -> String {
-    format!("{code} (function {function}, instruction {pc})")
+pub fn stopped(code: &str, (function, pc): Place, problems: &Listed) -> String {
+    let mut text = format!("{code} (function {function}, instruction {pc})");
+    for problem in lines(problems) {
+        text = text + "\n  = " + &problem;
+    }
+    text
 }
 
 /// The same for an exception nothing caught: also its message and places.
 #[allow(dead_code)]
-pub fn uncaught(rules: &[Rule], message: &str, places: &[Place]) -> String {
+pub fn uncaught(rules: &[Rule], message: &str, places: &[Place], problems: &Listed) -> String {
     let code = "KS_THROW";
     let table = rules.iter().find(|rule| rule.base == TRACE);
     let written: Vec<_> = places
@@ -545,10 +550,13 @@ pub fn uncaught(rules: &[Rule], message: &str, places: &[Place]) -> String {
     match written.as_slice() {
         [] => {
             let place = places.first().copied().unwrap_or_default();
-            stopped(&format!("{code} {message}"), place)
+            stopped(&format!("{code} {message}"), place, problems)
         }
         [at, calls @ ..] => {
             let mut text = format!("{code} {message}\n  --> {at}");
+            for problem in lines(problems) {
+                text = text + "\n  = " + &problem;
+            }
             for call in calls {
                 text += "\n  = called at: ";
                 text += call;

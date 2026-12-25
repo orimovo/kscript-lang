@@ -52,7 +52,7 @@ KS_DEBUG_IO	Debug server input or output failed	The debug adapter talks to the e
 KS_DEBUG_OMITTED	Debug adapter omitted from this build	The debug adapter is a separately selected tool library that production builds omit.	Use a tool-enabled development build with the kscript/debug library selected.
 KS_DEBUG_UNAVAILABLE	Debugger is not in this build	The debug adapter ships only in the development CLI.	Install the development CLI, then run kscript debug --env dev.
 KS_DECIMAL	Invalid decimal number	Decimal text must be digits with an optional fractional part that has at least one digit.	Write the value as digits with an optional point and digits, such as 12.50.
-KS_DEFAULT	Invalid parameter default	A default must be a literal, and Self parameters and choice parameters cannot have one.	Remove the default from the Self or choice parameter, or replace it with a literal value.
+KS_DEFAULT	Invalid parameter default	A default is a literal, [] or {}. Self parameters and choice parameters cannot have one.	Remove the default from the Self or choice parameter, or replace it with a literal value.
 KS_DEPRECATED	Use of a deprecated API	Deprecated members still work but are scheduled for removal.	Replace the call with the replacement named in the deprecation note.
 KS_DESTINATION	Destination not allowed	A copy or move destination must be a creatable path whose parent exists and that is not inside the source folder.	Choose a destination outside the source folder in an existing, permitted directory.
 KS_DIV_ZERO	Division by zero	Division and remainder by zero are not defined.	Guard the divisor so it is never zero before dividing.
@@ -78,6 +78,7 @@ KS_ENUM	Unknown enum member	An enum value must be one of the members declared fo
 KS_ENVIRONMENT	Unsupported environment or invalid launch setup	Environments are limited to prod, dev, local and ci, and launch setup must be well formed.	Pass --env with prod, dev, local or ci, and fix the entry in the launch setup to a local .kscript path.
 KS_ENV_CYCLE	Circular environment inheritance	Environments may inherit from a parent only in a chain that has no loop and is at most 16 levels deep.	Remove the loop or shorten the parent chain in the environment definitions.
 KS_ENV_MISSING	Required variable missing or empty	A command that was granted an environment variable needs it to be set to a non-empty value.	Set the variable in the environment, or its env config, before running the command.
+KS_ERROR_NAME	Misspelt error name	Any capitalised word can name an error, so a slip is not refused: no catch takes it, and a visitor gets 500 instead of 404.	Correct the name, or declare it with error Name if you mean a new error.
 KS_EXISTS	Destination file already exists	Writes that must not overwrite refuse to replace an existing file.	Choose a free name, or call replaceText of kscript/io and run with --edit DIR.
 KS_EXIT	Exit code out of range	The int that a script's main returns is the exit code of the program, from 0 to 255.	Return a number from 0 to 255, or declare another result.
 KS_EXPECTED	Missing expected token	The call or declaration syntax requires a specific token at this position.	Add the missing token that the message names, then reparse.

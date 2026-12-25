@@ -155,7 +155,7 @@ CASES = {
     "map.merge small": loop("var m = {}", 'var one = {}\none["k{i}"] = i\nm = m->merge(one)', "m"),
     # Text, one call.
     **{f"string.{name}": once(TEXT, f"s->{call}") for name, call in {
-        "trim/0": "trim()", "upper/0": "upper()", "lower/0": "lower()",
+        "trim/0": "trim()", "upper/0": "upper()", "lower/0": "lower()", "title/0": "title()",
         "contains/1": 'contains("zz")', "contains/2": 'contains("ZZ", true)',
         "containsOnly/1": 'containsOnly("Ab 12,c-d\\n")',
         "split/1": 'split(",")', "replace/2": 'replace("12", "345")',

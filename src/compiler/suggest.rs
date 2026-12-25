@@ -29,7 +29,11 @@ const WORDS: &[(&str, &str)] = &[
     ("strip", "trim"),
     ("substring", "slice"),
     ("toLowerCase", "lower"),
+    ("titleCase", "title"),
+    ("title_case", "title"),
+    ("toTitleCase", "title"),
     ("toUpperCase", "upper"),
+    ("ucwords", "title"),
     ("unshift", "prepend"),
     ("uppercase", "upper"),
 ];

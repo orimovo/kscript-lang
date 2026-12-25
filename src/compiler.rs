@@ -13,9 +13,11 @@ use std::collections::{BTreeMap, BTreeSet};
 type Result<T> = std::result::Result<T, Value>;
 type Span = (usize, usize);
 mod add_ons;
+mod answers;
 mod arguments;
 mod asks;
 mod derived;
+mod empties;
 #[cfg(feature = "docs")]
 pub(crate) use add_ons::describe as describe_add_on;
 pub(crate) use add_ons::{Fits, list as list_add_ons};
@@ -29,6 +31,7 @@ mod entry;
 mod every;
 #[cfg(feature = "ide")]
 pub(crate) use builders::compile_builder;
+mod error_names;
 mod exceptions;
 mod exposure;
 mod filters;
@@ -39,6 +42,7 @@ pub(crate) mod inspect;
 mod instances;
 mod iteration;
 mod literals;
+mod mappings;
 pub(crate) use literals::near_miss;
 mod markup;
 mod nullability;
@@ -55,7 +59,8 @@ use exceptions::Exit;
 use nullability::{Facts, accepts_null, exits, merge, non_null, nullable, present};
 pub(crate) use relations::{PLAIN, column as snake_case};
 pub(crate) use scoped::{
-    PAGE_MODIFIER, page_hook, receiver_hook, scope_child, scope_fields, scope_hook, scope_member,
+    PAGE_MODIFIER, READS_MODIFIER, form_receiver, page_hook, receiver_hook, scope_child,
+    scope_fields, scope_hook, scope_member,
 };
 fn err(code: &str, span: Span, message: &str) -> Value {
     crate::syntax::diagnostic_at(code, message, span.0, span.1)
@@ -138,7 +143,7 @@ fn root(e: &Expr) -> Option<&str> {
     }
 }
 /// `models.Book.New` as the text of a type.
-fn spelled(e: &Expr) -> Option<String> {
+pub(crate) fn spelled(e: &Expr) -> Option<String> {
     match &e.kind {
         E::Name(name) => Some(name.clone()),
         E::Property(owner, name, false, _) => Some(format!("{}.{name}", spelled(owner)?)),
@@ -736,7 +741,8 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
     }
     compose(cx, owner, decl, at, &mut rule)?;
     maps::sort(&mut rule.variants);
-    for item in &decl.choices {
+    // An error has its status there, see `answers`.
+    for item in decl.choices.iter().filter(|_| !decl.error) {
         let value = rule_literal(item, blocks)
             .ok_or_else(|| err("KS_REFINEMENT", span(item), "Expected a literal rule value"))?
             .and_then(|v| v.coerce(base))
@@ -1022,6 +1028,7 @@ impl<'a> Context<'a> {
                     .or_insert(Some(index));
             }
         }
+        cx.finish_answers(first)?;
         Ok(cx)
     }
 
@@ -1098,33 +1105,47 @@ impl<'a> Context<'a> {
         default: &Expr,
         expected: &str,
     ) -> Result<std::result::Result<Val, String>> {
-        Ok(
-            if let Some(index) = self.exported_constant(owner, default) {
-                let constant = &self.constant_values[index];
-                let value = constant.value.clone();
-                if text_native(&constant.kind) {
-                    value.coerce(&constant.kind)
-                } else {
-                    Ok(value)
-                }
-            } else if let E::Name(member) = &default.kind
-                && rule_id(expected).is_some_and(|id| {
-                    self.program.rules[id]
-                        .variants
-                        .binary_search(member)
-                        .is_ok()
-                })
-            {
-                Ok(Val::Str(member.as_str().into()))
-            } else if let E::Property(_, member, _, _) = &default.kind
-                && self.enum_member(owner, default)?.is_some()
-            {
-                Ok(Val::Str(member.as_str().into()))
+        Ok(if let Some(value) = empties::empty(default) {
+            self.empty_default(value, expected)
+        } else if let Some(index) = self.exported_constant(owner, default) {
+            let constant = &self.constant_values[index];
+            let value = constant.value.clone();
+            if text_native(&constant.kind) {
+                value.coerce(&constant.kind)
             } else {
-                rule_literal(default, &self.blocks[owner])
-                    .ok_or_else(|| err("KS_DEFAULT", span(default), "Expected a literal default"))?
-            },
-        )
+                Ok(value)
+            }
+        } else if let E::Name(member) = &default.kind
+            && rule_id(expected).is_some_and(|id| {
+                self.program.rules[id]
+                    .variants
+                    .binary_search(member)
+                    .is_ok()
+            })
+        {
+            Ok(Val::Str(member.as_str().into()))
+        } else if let E::Property(_, member, _, _) = &default.kind
+            && self.enum_member(owner, default)?.is_some()
+        {
+            Ok(Val::Str(member.as_str().into()))
+        } else {
+            rule_literal(default, &self.blocks[owner])
+                .ok_or_else(|| err("KS_DEFAULT", span(default), "Expected a literal default"))?
+        })
+    }
+    fn check_default(&self, owner: usize, default: &Expr, expected: &str) -> Result<()> {
+        self.default_value(owner, default, expected)?
+            .and_then(|v| match rule_id(expected) {
+                Some(id) => self.program.rules[id].check(
+                    v,
+                    expected.ends_with('?'),
+                    false,
+                    &self.program.rules,
+                ),
+                None => v.coerce(expected),
+            })
+            .map_err(|code| err(&code, span(default), "Invalid default"))?;
+        Ok(())
     }
     // Composed interfaces may give one field several defaults. One that
     // composes another overrides it. The rest must agree.
@@ -1219,118 +1240,6 @@ impl<'a> Context<'a> {
             }
         }
         Ok(())
-    }
-    /// A mapping's rule is only a table: each field of its struct to its JSON
-    /// key, `#json` naming the struct and `optional` the fields never written.
-    /// Images and standalone builds carry it as any rule, and no value is
-    /// ever checked against it.
-    fn finish_mappings(&mut self, first: usize) -> Result<()> {
-        for owner in first..self.modules.len() {
-            let module = &self.modules[owner];
-            for (index, stmt) in module.stmts.iter().enumerate() {
-                let S::Type(decl) = &stmt.kind else { continue };
-                let Some(mapping) = &decl.mapping else {
-                    continue;
-                };
-                let (id, rule) = (
-                    self.type_ids[owner][decl.name.as_str()],
-                    self.mapping_rule(owner, mapping),
-                );
-                let rule = rule.map_err(|e| in_declaration(module, index, e))?;
-                let table = &mut self.program.rules[id];
-                table.fields = rule.0;
-                table.optional = rule.1;
-            }
-        }
-        Ok(())
-    }
-    #[allow(clippy::type_complexity)]
-    fn mapping_rule(
-        &self,
-        owner: usize,
-        mapping: &crate::syntax::JsonMapping,
-    ) -> Result<(BTreeMap<String, String>, BTreeSet<String>)> {
-        let (target, start, end) = &mapping.target;
-        let at = (*start, *end);
-        let id = self.lookup(owner, target).filter(|&id| {
-            let decl = self.declarations[id];
-            decl.base == "interface"
-                && decl.contract.is_empty()
-                && decl.params.is_empty()
-                && !decl.error
-                && self.program.rules[id].base == "map"
-        });
-        let Some(id) = id else {
-            return Err(err("KS_TYPE", at, "A JSON mapping names a struct"));
-        };
-        let rule = &self.program.rules[id];
-        let mut keys = BTreeMap::new();
-        for (field, key, start, end) in &mapping.keys {
-            let at = (*start, *end);
-            if !rule.fields.contains_key(field) {
-                return Err(err("KS_FIELD", at, "Unknown interface field"));
-            }
-            if rule.private(field) == Some(true) {
-                return Err(private_error(at));
-            }
-            if keys.insert(field.as_str(), (key.as_str(), at)).is_some() {
-                return Err(err("KS_DUPLICATE", at, "Duplicate field"));
-            }
-        }
-        let mut table = BTreeMap::from([("#json".to_owned(), format!("#{id}"))]);
-        if mapping.strict {
-            table.insert("#strict".to_owned(), String::new());
-        }
-        let rest = mapping.rest.first();
-        if let Some((field, start, end)) = rest {
-            let at = (*start, *end);
-            if mapping.strict {
-                return Err(err("KS_TYPE", at, "A strict mapping keeps no unknown keys"));
-            }
-            let Some(kind) = rule.fields.get(field) else {
-                return Err(err("KS_FIELD", at, "Unknown interface field"));
-            };
-            if rule.private(field).is_some() {
-                return Err(private_error(at));
-            }
-            if kind.trim_end_matches('?') != "map" {
-                return Err(err("KS_TYPE", at, "Unknown keys are kept in a map field"));
-            }
-            if keys.contains_key(field.as_str()) {
-                return Err(err("KS_DUPLICATE", at, "Duplicate field"));
-            }
-            table.insert("#rest".to_owned(), field.clone());
-        }
-        let mut taken = BTreeMap::new();
-        let mut omitted = BTreeSet::new();
-        for (field, kind) in &rule.fields {
-            // The field that keeps unknown keys has no key of its own.
-            if rest.is_some_and(|(name, ..)| name == field) {
-                continue;
-            }
-            let renamed = keys.get(field.as_str());
-            let key = renamed.map_or(field.as_str(), |(key, _)| *key);
-            // Input under a private field's name is refused, so no other
-            // field could ever be read from it.
-            if key != field
-                && rule.private(key).is_some()
-                && let Some((_, at)) = renamed
-            {
-                return Err(err("KS_DUPLICATE", *at, "Two fields share a JSON key"));
-            }
-            // Two fields under one key would make input and output ambiguous.
-            if let Some(other) = taken.insert(key, field) {
-                let at = renamed
-                    .or_else(|| keys.get(other.as_str()))
-                    .map_or(at, |(_, at)| *at);
-                return Err(err("KS_DUPLICATE", at, "Two fields share a JSON key"));
-            }
-            if is_hidden(kind) || rule.private(field) == Some(true) {
-                omitted.insert(field.clone());
-            }
-            table.insert(field.clone(), key.to_owned());
-        }
-        Ok((table, omitted))
     }
     fn lookup(&self, owner: usize, t: &str) -> Option<usize> {
         if let Some((head, args)) = instances::split_instance(t.trim_end_matches('?')) {
@@ -1854,18 +1763,7 @@ impl<'a> Context<'a> {
                 // The literal is checked as the value under the cover.
                 let expected = expected.strip_prefix("hidden ").unwrap_or(&expected);
                 let expected = expected.to_owned();
-                let literal = self.default_value(owner, default, &expected)?;
-                literal
-                    .and_then(|v| match rule_id(&expected) {
-                        Some(id) => self.program.rules[id].check(
-                            v,
-                            expected.ends_with('?'),
-                            false,
-                            &self.program.rules,
-                        ),
-                        None => v.coerce(&expected),
-                    })
-                    .map_err(|code| err(&code, span(default), "Invalid default"))?;
+                self.check_default(owner, default, &expected)?;
             }
         }
         Ok(())
@@ -2323,17 +2221,7 @@ fn compile_with_root(
             match decl.base.as_str() {
                 "json" => {
                     descriptor["kind"] = json!("json");
-                    let mut keys = rule.fields.clone();
-                    let target = keys.remove("#json").unwrap_or_default();
-                    if keys.remove("#strict").is_some() {
-                        descriptor["strict"] = json!(true);
-                    }
-                    if let Some(rest) = keys.remove("#rest") {
-                        descriptor["rest"] = json!(rest);
-                    }
-                    keys.retain(|field, _| !rule.optional.contains(field));
-                    descriptor["for"] = json!(cx.written_kind(&target));
-                    descriptor["keys"] = json!(keys);
+                    cx.describe_mapping(rule, &mut descriptor);
                 }
                 "enum" => {
                     descriptor["kind"] = json!("enum");
@@ -2364,6 +2252,10 @@ fn compile_with_root(
                 }
                 "interface" => {
                     descriptor["kind"] = json!(if decl.error { "error" } else { "interface" });
+                    if let Some(status) = rule.min {
+                        descriptor["status"] = json!(status);
+                        descriptor["exposed"] = json!(rule.one_of);
+                    }
                     // A `private` field is not part of what others see.
                     for (key, set_only) in &decl.private {
                         if *set_only {
@@ -3032,6 +2924,7 @@ impl Compiler<'_, '_> {
         let where_ = value.map_or(self.at, span);
         if let Some(value) = value {
             self.strict_literal(value, expected)?;
+            self.one_or_list(value, actual, expected)?;
         }
         if let Some(inner) = expected.strip_prefix("hidden ") {
             if actual == expected || Some(actual) == expected.strip_suffix('?') {
@@ -4109,81 +4002,6 @@ impl Compiler<'_, '_> {
         self.spans[pc] = span(call);
         Ok(ty)
     }
-    /// The `json` mapping an argument names, unless a binding shadows it.
-    fn json_mapping(&self, e: &Expr) -> Option<usize> {
-        let spelled = match &e.kind {
-            E::Name(name) if self.find(name).is_err() => name.clone(),
-            E::Property(alias, name, false, _) => match &alias.kind {
-                E::Name(alias) if self.find(alias).is_err() => format!("{alias}.{name}"),
-                _ => return None,
-            },
-            _ => return None,
-        };
-        let id = self.cx.lookup(self.module, &spelled)?;
-        self.cx
-            .declarations
-            .get(id)
-            .is_some_and(|d| d.base == "json")
-            .then_some(id)
-    }
-    /// `text->parseJson(Name)` renames the wire keys, then checks the struct
-    /// like any decoded data. `value->toJson(Name)` writes its declared
-    /// fields under those keys. Both are a `Boundary`: `=` reads, `+` writes.
-    fn mapped_json(
-        &mut self,
-        receiver: &Expr,
-        name: &str,
-        mapping: usize,
-        call: &Expr,
-    ) -> Result<String> {
-        let target = self.cx.program.rules[mapping].fields["#json"].clone();
-        let kind = self.expr(receiver)?;
-        present(&kind, span(receiver))?;
-        let reads = name == "parseJson";
-        if reads {
-            if !matches!(&*self.cx.underlying(&kind), "string" | "any") {
-                return Err(err("KS_TYPE", span(receiver), "parseJson reads a string"));
-            }
-            self.cx.decodable(&target, span(call))?;
-            let k = self.key(name);
-            self.emit(Op::Method(k, 0));
-        } else {
-            // Indexing a list reads `any`: check it as the struct first.
-            let kind = if kind == "any" {
-                self.cast_argument(&kind, &target, None, false)?;
-                target.clone()
-            } else {
-                kind
-            };
-            if kind != target {
-                return Err(err(
-                    "KS_TYPE",
-                    span(receiver),
-                    "The mapping is for another type",
-                ));
-            }
-            // A type's own `toJson` may leave fields out, which a mapping
-            // must not put back.
-            if let Some(id) = rule_id(&target)
-                && self.cx.method_of(self.cx.owner_of(id), id, name).is_some()
-            {
-                return Err(err(
-                    "KS_TYPE",
-                    span(call),
-                    "A type with its own toJson takes no mapping",
-                ));
-            }
-        }
-        let k = self.key(&format!("{}#{mapping}", if reads { '=' } else { '+' }));
-        let pc = self.emit(Op::Boundary(k));
-        self.spans[pc] = span(call);
-        if reads {
-            return Ok(target);
-        }
-        let k = self.key(name);
-        self.emit(Op::Method(k, 0));
-        Ok("string".into())
-    }
     /// Read a match arm's variant and the names it binds, in payload order.
     fn variant_pattern(&self, pattern: &Expr, enum_id: usize) -> Result<VariantPattern> {
         let (callee, args) = match &pattern.kind {
@@ -5024,9 +4842,9 @@ impl Compiler<'_, '_> {
                 if matches!(name.as_str(), "parseJson" | "toJson")
                     && let [arg] = args.as_slice()
                     && arg.label.is_none()
-                    && let Some(mapping) = self.json_mapping(&arg.value)
+                    && let Some(mapping) = self.json_mapping(&arg.value)?
                 {
-                    return self.mapped_json(v, name, mapping, e);
+                    return self.mapped_json(v, name, mapping, &arg.value, e);
                 }
                 if name == "toJson"
                     && let [shape] | [shape, _] = args.as_slice()
@@ -5530,6 +5348,15 @@ impl Compiler<'_, '_> {
         self.bind_call(owner, id, args, None)
     }
     pub(super) fn default_argument(&mut self, owner: usize, written: &str, d: &Expr) -> Result<()> {
+        if let Some(value) = empties::empty(d) {
+            // Its place is in a literal of the caller, so nothing looks it up.
+            let (op, kind) = match value {
+                Val::List(_) => (Op::List(0), "any[]"),
+                _ => (Op::Map(0), "map"),
+            };
+            self.emit(op);
+            return self.cast(kind, &self.cx.resolve(owner, written), None);
+        }
         // The declaration was checked in its own file. Instructions
         // inserted here belong to the caller's whole call expression.
         // Lower a checked enum member as text so a caller's local
