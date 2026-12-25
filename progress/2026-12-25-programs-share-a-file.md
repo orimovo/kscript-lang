@@ -76,3 +76,19 @@ Run 51754665129 on `3f4ef319` was red in two jobs, and `ci-ok` because of them:
 Windows, found by reading: a file could be opened while its name was held for another, and read as empty. Regression `a_name_that_is_held_after_the_look_is_not_read_as_empty`, which runs only there.
 
 After: 609,000 tries on Linux and 173,000 on macOS, nothing outside read or changed. Sixteen processes that replace, add, copy and read: every text whole by its own length and checksum, no line lost, the longest call 105 ms with them all at work.
+
+## Second security review
+
+By somebody who built none of it and did not write the first review. Four threads swap names, second names, links, pipes and folders while four others make all calls.
+
+| Attack | Before | Now | Regression |
+| --- | --- | --- | --- |
+| A second name of a file outside is opened, and taken away or renamed to `.kscript-NUMBER.tmp` before the open file is looked at. The file then has one name, or seems to have one of the host | Linux: outside was read in 2 of 1,875,870 calls. In the test `copy` took it too, and `append` wrote to it | An open file counts only when the name of the call still belongs to it | `a_second_name_that_goes_once_the_file_is_open_is_noticed` |
+| The host stands still for 50 ms between its look and the question how old that is. Read, not seen | The name that was renamed counts as one of the host | Both names are looked at after that question | `a_look_that_took_long_does_not_count_a_name_that_moved` |
+| `.kscript-app` written with the Kelvin sign or a long s | On APFS, the disk of every Mac, a script could read, change and delete files of the host in its folder. HFS+ passes over characters that nobody sees | `KS_GRANT` | `no_other_spelling_reaches_a_file_of_the_host` |
+| A folder takes the place of a file that is being deleted, on macOS | The folder kept a hidden name, and `delete` said false | It gets its name back | `a_folder_that_takes_the_place_of_a_deleted_file_keeps_its_name` |
+| A folder that this user may not list | `KS_IO` for the whole listing, on Linux always and on macOS when it may be entered | Counted in `skipped` | `a_folder_that_may_not_be_entered_does_not_stop_a_listing` |
+
+After: 1,619,730 calls on Linux and 162,900 on macOS, nothing outside read or changed.
+
+Also run by hand: the host rules on HFS+, exFAT and FAT images on macOS, and on Linux without `/proc`. There a swapped folder leads outside, as docs/security.md says. HFS+ opens a folder by its number, exFAT and FAT do not. CI 51763852310 on `38dd6141`, before these repairs, passed all Windows jobs.

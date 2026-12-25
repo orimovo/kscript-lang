@@ -157,8 +157,8 @@ Decided 24 December (user): `--write` never touches a file that is there, and `-
 
 | Rule | Detail |
 | --- | --- |
-| Names | One relative grammar for every operation and for both ends of a move or copy. No `..`, absolute path, drive, stream, device name or trailing dot, and no name of the host's own files (`.kscript-*.tmp` for an unfinished one, `.kscript-app`), which a listing leaves out too. The whole name is checked before the disk, so a name outside the folder gives `KS_GRANT` whether or not something is there |
-| Links | Symbolic links, junctions, special files and, on Unix, files with a second name are never read, followed, changed, moved or deleted: `KS_GRANT`. A listing leaves them out and counts them. Only a second name of the host itself in the same folder is no reason to refuse: a new file has it for a moment, and it says which file it belongs to. It counts when neither name has changed for 50 ms, so nobody can pass off another one as it |
+| Names | One relative grammar for every operation and for both ends of a move or copy. No `..`, absolute path, drive, stream, device name or trailing dot, and no name of the host's own files (`.kscript-*.tmp` for an unfinished one, `.kscript-app`), in no spelling that a disk of Linux or macOS takes for one of them. A listing leaves them out too. The whole name is checked before the disk, so a name outside the folder gives `KS_GRANT` whether or not something is there |
+| Links | Symbolic links, junctions, special files and, on Unix, files with a second name are never read, followed, changed, moved or deleted: `KS_GRANT`. A listing leaves them out and counts them. Only a second name of the host itself in the same folder is no reason to refuse: a new file has it for a moment, and it says which file it belongs to. It counts when neither name has changed for 50 ms, so nobody can pass off another one as it. An open file is used only when it still has the name of the call, so a second name that goes at that moment does not hide a file from outside |
 | Swapped at that moment | On Linux and macOS a file is opened without following a link and without waiting for a pipe. A folder below the granted one is opened too, and what follows starts from the opened folder: a link that takes its place later leads nowhere |
 | Nothing there | `KS_FILE_MISSING`, only for a name inside a granted folder |
 | Granted folders | Neither they nor a folder that holds one can be moved or deleted |
@@ -173,11 +173,13 @@ Decided 24 December (user): `--write` never touches a file that is there, and `-
 
 ⚠️ What these checks cannot prevent:
 
-- Another program that swaps a folder on the path between the check and the call, on Windows, on Linux without `/proc`, and on macOS disks without file numbers, such as exFAT. Everywhere: one that swaps the granted folder itself or a folder above it. Grant folders that only you can change.
+- Another program that swaps a folder on the path between the check and the call, on Windows, on Linux without `/proc`, and on macOS disks that open nothing by its number, such as exFAT and FAT. Everywhere: one that swaps the granted folder itself or a folder above it. Grant folders that only you can change.
 - A folder that somebody moves out of the granted one during a call. The call still ends in it.
+- A file that somebody moves in, and does not only link, for a moment. While it is there it is a file of the folder.
 - A folder that is moved can take the place of an empty one that another program makes at that same moment.
 - A program that is killed in the middle of a move can leave the link that held the new name. Every call then gives `KS_FILE_CHANGED` for that name. Nothing is lost: delete the link by hand.
 - Hard links on Windows.
+- Windows: a short name such as `KSCRIP~1.TMP`, where the disk makes them, can reach a file of the host in the folder. Never one outside it.
 - A script that changes what decides over it. Grant a folder that holds data, not one with your scripts, `kscript.json`, `kscript.lock` or programs that you start later.
 - The five seconds of a host call end between calls to the system, not inside one. A deletion that has started runs to its end, and one that fails can leave a part.
 
