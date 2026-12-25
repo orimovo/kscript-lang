@@ -3,7 +3,7 @@
 //! use this file, so a script means the same in each. Words are only data:
 //! nothing here makes a grant, a path or code of them.
 use crate::gc::Shared;
-use crate::refinement::{Rule, rule_id};
+use crate::refinement::{Rule, owned, rule_id};
 use crate::runtime::{self, Place, shown};
 use crate::values::{MAX_BYTES, Val};
 use std::io::Write;
@@ -34,13 +34,13 @@ pub const FAILED: u8 = 76;
 #[allow(dead_code)]
 pub fn repeat(rules: &mut [Rule]) {
     for rule in rules.iter_mut().filter(|rule| rule.base == MAIN) {
-        rule.name = TURNS.to_owned();
+        rule.name = TURNS.into();
         rule.fields = rule
             .fields
             .values()
-            .map(|v| ("log".to_owned(), v.clone()))
+            .map(|v| ("log".into(), v.clone()))
             .collect();
-        rule.text = ["command", "queue", "log"].map(str::to_owned).to_vec();
+        rule.text = ["command", "queue", "log"].map(Into::into).to_vec();
     }
 }
 
@@ -53,7 +53,7 @@ pub fn turns<T, E>(rules: &[Rule], run: impl Fn() -> Result<T, E>) -> Result<T, 
         let result = run()?;
         let code = crate::runtime::exit_code();
         if !matches!(code, AGAIN | FAILED)
-            || !rules.iter().any(|r| r.base == MAIN && r.name == TURNS)
+            || !rules.iter().any(|r| r.base == MAIN && *r.name == *TURNS)
         {
             if failed && code == 0 {
                 let _ = crate::runtime::exit(Some(Val::Int(1)));
@@ -469,10 +469,11 @@ fn needs<const WANTS: u8>(p: &Param, rules: &[Rule]) -> String {
     let Some(rule) = rule.filter(|rule| WANTS == ANYTHING && !rule.hidden) else {
         return text;
     };
-    let mut listed = rule.variants.clone();
-    let named = !listed.is_empty();
+    let named = !rule.variants.is_empty();
+    let more = if p.hidden { &[][..] } else { &rule.text };
+    let names = rule.variants.iter().chain(more);
+    let mut listed: Vec<String> = names.map(|name| owned(name)).collect();
     if !p.hidden {
-        listed.extend(rule.text.iter().cloned());
         listed.extend(rule.numbers.iter().map(i64::to_string));
     }
     let listed = shown(&listed.join(", "), 1000);
