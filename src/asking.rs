@@ -120,15 +120,18 @@ fn plain(line: &str) -> String {
     kept
 }
 
-/// `{input, output, error, colour, width}`. `asks` is whether this run may ask.
+/// `{input, output, live, error, colour, width}`. `asks` is whether this run may ask.
 pub fn screen(asks: bool) -> Val {
     let set = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty());
     let output = printing();
-    let colour = set("NO_COLOR").is_none() && set("TERM").is_none_or(|term| term != "dumb");
+    let moves = set("TERM").is_none_or(|term| term != "dumb");
+    let colour = set("NO_COLOR").is_none() && moves;
     let width = output.then(terminal::columns).flatten();
     Val::Map(Shared::new(BTreeMap::from([
         ("input".into(), Val::Bool(asks && io::stdin().is_terminal())),
         ("output".into(), Val::Bool(output)),
+        // A terminal where a line can be drawn again.
+        ("live".into(), Val::Bool(output && moves)),
         ("error".into(), Val::Bool(io::stderr().is_terminal())),
         ("colour".into(), Val::Bool(colour)),
         (

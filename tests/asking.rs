@@ -300,7 +300,7 @@ fn the_terminal_is_described_without_a_right_to_ask() {
     let project = Project::new(
         "screen",
         r#"let s = form.screen()
-echo [s.input, s.output, s.error, s.colour, s.width]->toJson()"#,
+echo [s.input, s.output, s.error, s.colour, s.width, s.live]->toJson()"#,
     );
     project.write(
         "form/index.kscript",
@@ -316,7 +316,7 @@ echo [s.input, s.output, s.error, s.colour, s.width]->toJson()"#,
             let output = printed(&run.output().unwrap());
             serde_json::from_str::<Value>(&output[0]).unwrap()
         };
-        assert_eq!(seen(&[]), json!([false, false, false, true, null]));
+        assert_eq!(seen(&[]), json!([false, false, false, true, null, false]));
         // An empty value is as good as none (no-color.org).
         assert_eq!(seen(&[("NO_COLOR", "")])[3], true);
         assert_eq!(seen(&[("NO_COLOR", "0")])[3], false);
@@ -413,7 +413,7 @@ echo form.ask("Next? ")"#,
             "end",
             r#"echo form.ask("? ") == null
 let s = form.screen()
-echo [s.input, s.output, s.error, s.colour, s.width]->toJson()"#,
+echo [s.input, s.output, s.error, s.colour, s.width, s.live]->toJson()"#,
         );
         for command in project.both() {
             let seen = types(&project, &command, json!({"steps":[["? ", "\u{3}"]]}));
@@ -422,7 +422,24 @@ echo [s.input, s.output, s.error, s.colour, s.width]->toJson()"#,
             let seen = types(&project, &command, plan);
             assert_eq!(seen["code"], 0, "{seen}");
             let shown = seen["shown"].as_str().unwrap();
-            assert!(shown.contains("true\r\n[true,true,true,true,97]"), "{seen}");
+            assert!(
+                shown.contains("true\r\n[true,true,true,true,97,true]"),
+                "{seen}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_line_is_drawn_again_only_where_the_terminal_can() {
+        let project = Project::new("live", "echo [form.screen().live]->toJson()");
+        for command in project.both() {
+            let plan = json!({"steps": []});
+            let seen = types(&project, &command, plan.clone());
+            assert!(seen["shown"].as_str().unwrap().contains("[true]"), "{seen}");
+            let mut dumb = command.clone();
+            dumb.splice(0..0, ["env", "TERM=dumb"].map(str::to_owned));
+            let seen = types(&project, &dumb, plan);
+            assert!(seen["shown"].as_str().unwrap().contains("[false]"), "{seen}");
         }
     }
 
