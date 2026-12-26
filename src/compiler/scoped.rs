@@ -1375,6 +1375,12 @@ impl Compiler<'_, '_> {
             Some(target) => self.expected_files(c, target)?,
             None => None,
         };
+        // A path that does not fit its typed segments is not this route's, so
+        // the next one is asked, as if this one were not written.
+        let skips = match selection && !group {
+            true => self.typed_fit(c, args, member)?,
+            false => vec![],
+        };
         #[cfg(feature = "host")]
         if let Some((expect, _, bytes)) = files {
             self.emit(Op::Int(bytes));
@@ -1382,6 +1388,14 @@ impl Compiler<'_, '_> {
             self.emit(Op::Call(expect, layout));
         }
         self.bind_call(c.owner, id, args, Some((&c.state, c.alias)))?;
+        if let Some((scope, skips)) = skips.split_first() {
+            let chosen = self.emit(Op::Jump(0));
+            for &skip in skips {
+                self.patch(skip);
+            }
+            self.emit(Op::Load(*scope));
+            self.patch(chosen);
+        }
         // `:name*` takes the rest of the path, so only a leaf may end in one.
         #[cfg(feature = "host")]
         if let Some(path) = literal_path(args)
@@ -1872,7 +1886,17 @@ impl Compiler<'_, '_> {
         let mut named = None;
         if let Some(m) = name.map(|i| &child.modifiers[i]) {
             match &m.args[..] {
-                [Arg { label: None, value: Expr { kind: E::Name(word), .. }, .. }] => {
+                [
+                    Arg {
+                        label: None,
+                        value:
+                            Expr {
+                                kind: E::Name(word),
+                                ..
+                            },
+                        ..
+                    },
+                ] => {
                     named = Some(word.clone());
                 }
                 _ => return invalid((m.start, m.end), "Write ->name(books)"),
@@ -1898,10 +1922,7 @@ impl Compiler<'_, '_> {
                 }
                 (Some("only" | "except"), _) => {}
                 _ => {
-                    return invalid(
-                        (arg.start, arg.end),
-                        "Expected key:, only: or except:",
-                    );
+                    return invalid((arg.start, arg.end), "Expected key:, only: or except:");
                 }
             }
         }
@@ -1946,10 +1967,11 @@ impl Compiler<'_, '_> {
                 })
                 .unwrap_or_default()
         };
-        let exported = match crate::modules::index::chosen(child, table, |a| self.exported(target, a)) {
-            Ok(exported) => exported,
-            Err((start, end, why)) => return invalid((start, end), why),
-        };
+        let exported =
+            match crate::modules::index::chosen(child, table, |a| self.exported(target, a)) {
+                Ok(exported) => exported,
+                Err((start, end, why)) => return invalid((start, end), why),
+            };
         let key = key.unwrap_or_else(|| {
             exported
                 .iter()
@@ -1971,7 +1993,8 @@ impl Compiler<'_, '_> {
             let route = crate::modules::index::action_path(prefix, suffix, &key);
             let mut modifiers = child.modifiers.clone();
             if let (Some(i), Some(word)) = (name, &named) {
-                modifiers[i].args[0].value.kind = E::Name(crate::modules::index::action_name(word, action));
+                modifiers[i].args[0].value.kind =
+                    E::Name(crate::modules::index::action_name(word, action));
             }
             let arg = |value| Arg {
                 label: None,
@@ -2895,6 +2918,61 @@ impl Compiler<'_, '_> {
         let mut new = child.clone();
         new.args[0].value.kind = E::Str(pattern.clone());
         Ok(Some(new))
+    }
+
+    /// Before a route is chosen: with the scope on the stack, jumps away when
+    /// the path fits the pattern but a typed segment does not fit its type.
+    /// Gives the slot of the scope and then each jump, or nothing when the
+    /// library has no `fits(self, path)` hook or there is nothing to check.
+    fn typed_fit(
+        &mut self,
+        c: &mut Contract,
+        args: &[Arg],
+        member: (usize, usize),
+    ) -> Result<Vec<usize>> {
+        let checked: Vec<(String, String)> = c
+            .typed
+            .iter()
+            .filter(|t| rule_id(&t.ty).is_none_or(|id| self.record_model(id).is_none()))
+            .map(|t| (t.name.clone(), t.ty.clone()))
+            .collect();
+        let Some(path) = literal_path(args).filter(|_| !checked.is_empty()) else {
+            return Ok(vec![]);
+        };
+        if !self.exported(c.owner, "fits") {
+            return Ok(vec![]);
+        }
+        self.at = member;
+        let hook = self.fixed_hook(c, "fits", 2)?;
+        let [scope, found] = [self.slot()?, self.slot()?];
+        let mut jumps = vec![scope];
+        self.emit(Op::Store(scope));
+        self.emit(Op::Load(scope));
+        let key = self.key(&path);
+        self.emit(Op::String(key));
+        let layout = self.layout(vec![0, 1]);
+        self.emit(Op::Call(hook, layout));
+        let fitted = self.emit(Op::KeepValue(0));
+        let other = self.emit(Op::Jump(0));
+        self.patch(fitted);
+        self.emit(Op::Store(found));
+        let get = self.key("get");
+        for (name, ty) in checked {
+            self.emit(Op::Load(found));
+            let key = self.key(&name);
+            self.emit(Op::String(key));
+            self.emit(Op::Null);
+            self.emit(Op::Method(get, 2));
+            let key = self.key(&ty);
+            self.emit(Op::Parse(key));
+            let valid = self.emit(Op::KeepValue(0));
+            jumps.push(self.emit(Op::Jump(0)));
+            self.patch(valid);
+            self.emit(Op::Pop);
+        }
+        self.patch(other);
+        self.emit(Op::Load(scope));
+        Ok(jumps)
     }
 
     /// A parameter named like a typed segment has the segment's type, and

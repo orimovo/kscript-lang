@@ -57,8 +57,8 @@ pub(crate) fn table(entries: &str) -> Option<Vec<Action<'_>>> {
         let mut parts = text.trim().split(' ');
         let (action, verb) = (parts.next()?, parts.next()?);
         let suffix = parts.next().unwrap_or("");
-        let path = suffix.is_empty()
-            || suffix.starts_with('/') && suffix[1..].split('/').all(segment);
+        let path =
+            suffix.is_empty() || suffix.starts_with('/') && suffix[1..].split('/').all(segment);
         (parts.next().is_none() && word(action) && word(verb) && path)
             .then_some((action, verb, suffix))
     }
@@ -85,7 +85,11 @@ pub(crate) fn chosen<'a>(
     }
     let mut names = vec![];
     if let Some((label, arg)) = list {
-        let shape = (arg.start, arg.end, "Write a list of actions, such as [index, show]");
+        let shape = (
+            arg.start,
+            arg.end,
+            "Write a list of actions, such as [index, show]",
+        );
         let E::List(items) = &arg.value.kind else {
             return Err(shape);
         };
@@ -112,7 +116,11 @@ pub(crate) fn chosen<'a>(
 /// The name that `->name(books)` gives the route of one action: `booksShow`.
 pub(crate) fn action_name(name: &str, action: &str) -> String {
     let mut letters = action.chars();
-    let first: String = letters.next().map(|c| c.to_ascii_uppercase()).into_iter().collect();
+    let first: String = letters
+        .next()
+        .map(|c| c.to_ascii_uppercase())
+        .into_iter()
+        .collect();
     format!("{name}{first}{}", letters.as_str())
 }
 
@@ -132,7 +140,12 @@ pub(crate) fn action_path(prefix: &str, suffix: &str, key: &str) -> String {
 }
 
 /// For a child that is a resource, each action it routes and its path.
-fn resource(graph: &[Module], lib: usize, at: usize, child: &Child) -> Option<Vec<(String, String)>> {
+fn resource(
+    graph: &[Module],
+    lib: usize,
+    at: usize,
+    child: &Child,
+) -> Option<Vec<(String, String)>> {
     let wanted = format!("{}Children", child.name);
     let stmts = &graph[lib].stmts;
     if stmts
@@ -185,7 +198,8 @@ fn resource(graph: &[Module], lib: usize, at: usize, child: &Child) -> Option<Ve
             .find_map(|(a, ..)| params(a)?.get(lead).map(|p| p.name.clone()))
             .unwrap_or_else(|| "id".into())
     });
-    let route = |(action, _, suffix): &Action| (action.to_string(), action_path(path, suffix, &key));
+    let route =
+        |(action, _, suffix): &Action| (action.to_string(), action_path(path, suffix, &key));
     Some(actions.iter().map(route).collect())
 }
 
@@ -263,7 +277,8 @@ fn collect(
             let named: Vec<(String, String)> = match resource(graph, lib, at, child) {
                 Some(mut routes) => {
                     routes.dedup();
-                    let name = |(action, path): (String, String)| (action_name(word, &action), path);
+                    let name =
+                        |(action, path): (String, String)| (action_name(word, &action), path);
                     routes.into_iter().map(name).collect()
                 }
                 None => vec![(word.clone(), path.to_owned())],
