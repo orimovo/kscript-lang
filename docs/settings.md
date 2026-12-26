@@ -257,7 +257,7 @@ They hold for the whole site and go into a built program. `--locked` stops when 
 | `headers` | Up to 32 headers for [every answer](http.md#the-same-headers-on-every-answer) | Strict ones |
 | `corsOrigins`, `corsPaths`, `corsHeaders`, `corsCredentials` | [Other sites](http.md#answer-a-page-of-another-site) that may read and change things | None |
 | `bodyLimit` | `"1KB"` to `"896KB"` | `"896KB"` |
-| `formLimit` | The texts of one form, `"1KB"` to `"896KB"` | 8,192 characters |
+| `formLimit` | The texts of one form, `"1KB"` to `"896KB"`. Needs `kscript/http` 0.3.0-rc.15 or later | 8,192 characters |
 | `uploadLimit` | A form with files, `"1KB"` to `"1024MB"` | What the types of the route allow |
 | `contentSecurityPolicy`, `cacheControl`, `referrerPolicy`, `openerPolicy`, `permissionsPolicy`, `cookieDomains`, `redirectOrigins`, `sessionSameSite` | What one answer may set itself. See the [security guide](security.md#loosening-http-defaults) | Nothing looser |
 
