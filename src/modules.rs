@@ -75,6 +75,12 @@ pub(crate) struct Project {
     main: Option<String>,
     /// The packages that only development may load.
     dev: Vec<String>,
+    /// The name of the library under test.
+    #[cfg(feature = "host")]
+    tested: Option<String>,
+    /// Its folder.
+    #[cfg(feature = "host")]
+    pub(crate) folder: Option<PathBuf>,
     /// The program is a test of a library, and the project is the one around
     /// that library. Such a test sees nothing else of it.
     pub(crate) library: bool,
@@ -87,6 +93,10 @@ impl Project {
             root: app.root.clone(),
             main: app.main.clone(),
             dev: labelled.map(|(name, _)| name.clone()).collect(),
+            #[cfg(feature = "host")]
+            tested: None,
+            #[cfg(feature = "host")]
+            folder: None,
             library: false,
         }
     }
@@ -499,8 +509,10 @@ impl Module {
     /// The package of that name as the application declares it, or a file of
     /// the project itself under that name, as in a library's own test.
     #[cfg(feature = "host")]
-    fn declared_as(&self, name: &str) -> bool {
+    pub(crate) fn declared_as(&self, name: &str) -> bool {
         (self.chosen || !self.package) && self.package() == Some(name)
+            // Its own test may read a file of the library by a path.
+            || !self.local && !self.package && self.project.tested.as_deref() == Some(name)
     }
 
     /// A file of the one package that may ask the program of a project.
@@ -509,12 +521,26 @@ impl Module {
         self.declared_as(crate::test_app::PACKAGE)
     }
 
+    /// A file of the library whose functions ask the runner of a test.
+    #[cfg(feature = "host")]
+    pub(crate) fn tests(&self) -> bool {
+        self.declared_as("kscript/test")
+    }
+
+    /// A file of the client of web services, which can be faked in a test.
+    #[cfg(feature = "host")]
+    pub(crate) fn calls_web(&self) -> bool {
+        self.declared_as("kscript/client")
+    }
+
     /// Every library may read the clock and draw random bytes, with no right
     /// (docs/security.md#clock-and-environment). The files of the application
     /// use a library for both, as for any host operation.
     #[cfg(feature = "host")]
     pub(crate) fn free_host(&self, name: &str) -> bool {
-        !self.local && matches!(name, "hostClock" | "hostRandom" | "hostSetClock")
+        !self.local
+            && (matches!(name, "hostClock" | "hostRandom" | "hostSetClock")
+                || name.starts_with("hostTest") && (self.tests() || self.calls_web()))
     }
 
     /// A file of the one package that may hold the clock of a test.
@@ -2295,11 +2321,18 @@ impl<'a> Graph<'a> {
 
     /// Makes the program a test or an example of `library`, if there is one.
     fn within(&mut self, library: Option<PathBuf>) {
-        if library.is_some() {
-            self.project = Rc::new(Project {
-                library: true,
-                ..Project::of(self.app)
-            });
+        if let Some(library) = &library {
+            let mut project = Project::of(self.app);
+            project.library = true;
+            #[cfg(feature = "host")]
+            {
+                let name = library_manifest(library);
+                project.tested = name.and_then(|m| m["name"].as_str().map(str::to_owned));
+                project.folder = Some(library.clone());
+            }
+            #[cfg(not(feature = "host"))]
+            let _ = library;
+            self.project = Rc::new(project);
         }
         self.library = library;
     }

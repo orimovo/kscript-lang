@@ -1047,6 +1047,27 @@ impl Program {
                     output.send()?;
                     self.guard(f, frames, &mut stack, output, methods)?
                 }
+                // The steps and the printed text of this program are here.
+                #[cfg(all(feature = "host", feature = "testing"))]
+                Host(k)
+                    if matches!(
+                        &*strings[k],
+                        "hostTestSteps" | "hostTestMark" | "hostTestPrinted"
+                    ) && crate::test_runner::calls::running() =>
+                {
+                    match &*strings[k] {
+                        "hostTestSteps" => Val::Int(remaining as i64),
+                        "hostTestMark" => Val::Int(output.text.len() as i64),
+                        _ => {
+                            let Val::Int(mark) = pop!() else {
+                                return Err("KS_TYPE".into());
+                            };
+                            let mark = usize::try_from(mark).unwrap_or(0).min(output.text.len());
+                            let mark = output.text.floor_char_boundary(mark);
+                            Val::Str(output.text.split_off(mark).into())
+                        }
+                    }
+                }
                 #[cfg(feature = "host")]
                 Host(k) => {
                     output.send()?;

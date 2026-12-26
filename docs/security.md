@@ -274,6 +274,22 @@ Tests: [bodies](../src/bodies.rs), [host rules](../src/system/tests.rs), [provid
 
 Tests: [test_grants.rs](../tests/test_grants.rs).
 
+#### Scripts, budgets and web calls of a test
+
+The calls `hostTest*` are for `kscript/test` and `kscript/client`. Production builds do not contain them.
+
+| Rule | Detail |
+| --- | --- |
+| Who may call them | The package of one of those names that the application declares, or the library itself in its own tests. A package that brings its own under such a name has `KS_CALL`. The same holds for `kscript/test-app` and `kscript/clock` |
+| Who may call `run`, `check`, `within`, `output`, `fake` and `sent` | The application. Another package has `KS_GRANT`, also when it calls a function value that leads to one of them |
+| Outside a test | `KS_TEST_ONLY` |
+| A function given to `within` or `output` | `kscript/test` may call what the application gives it, with the rights of the application. A function of another package keeps to the rights of `kscript/test` |
+| A script that a test runs | A process of its own with the flags of the test run and no other. It needs its own entry in `kscript.dev.lock`, or one that the main program covers, as for `kscript FILE`. Its words and input arrive as input, so none is read as a flag |
+| A script of a library's own test | It gets none of the flags of the test run: a script that needs one stops the case with `KS_TEST_RIGHTS` |
+| Which files | Below the root of the project, ending in `.kscript`. In a test of a library, below the folder of that library. Links are resolved first |
+| What `check` reads | A process of its own reads the file, so the settings of the test stay as they were |
+| A fake client | No web call of the client reaches a provider once replies are given. The fake ends with the case |
+
 #### Asking the app of a test
 
 `kscript test` can answer a made-up HTTP request with the main program of the project. The call is `hostTestRequest(text)`. It gives a map with `head` (text) and `body` (`bytes`).
@@ -281,6 +297,7 @@ Tests: [test_grants.rs](../tests/test_grants.rs).
 | Rule | Detail |
 | --- | --- |
 | Who may call it | Only the `kscript/test-app` that the application declares, reached from a `.test.kscript` file. From other code it is `KS_TEST_ONLY` when you check, and in another package it is an unknown call. Production builds do not contain it |
+| Who may ask through it | The application. Another package has `KS_GRANT` when it calls `request`, `get`, `post`, `put`, `patch`, `delete` or a call of a reply that asks, also through a function value. `kscript/test` calls what a test gives it |
 | Right needed | None. The program gets the folders, variables and service of the test run, never more, and its packages must be in `kscript.dev.lock` |
 | Listener | None. The test and the program hold the two ends of one private connection on the loopback address |
 | Each request | One run in a fresh state, with the budget of a request to `kscript serve`. The program is compiled once for each test file |

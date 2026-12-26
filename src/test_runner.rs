@@ -1,4 +1,6 @@
 //! Test discovery is a developer tool. Discovery and the compiler use the same test suffix.
+#[cfg(feature = "host")]
+pub(crate) mod calls;
 mod history;
 mod report;
 mod select;
@@ -110,6 +112,8 @@ fn execute(graph: &[modules::Module], broken: &mut dyn FnMut(Value) -> Value) ->
     // No case sees what another one kept or set.
     crate::slots::clear();
     #[cfg(feature = "host")]
+    calls::next_case();
+    #[cfg(feature = "host")]
     crate::settings::clear();
     #[cfg(feature = "host")]
     crate::system::real_clock();
@@ -163,6 +167,7 @@ fn execute(graph: &[modules::Module], broken: &mut dyn FnMut(Value) -> Value) ->
             }
             *e = app;
         }
+        requests.extend(calls::missed());
         requests
     };
     #[cfg(not(feature = "host"))]
@@ -439,6 +444,14 @@ fn suite(
         &grants,
         strict,
     );
+    #[cfg(feature = "host")]
+    {
+        // A test of a library reaches the files of that library only.
+        let project = &graph[0].project;
+        let root = project.folder.as_ref().unwrap_or(&project.root);
+        let root = root.canonicalize().unwrap_or_else(|_| root.clone());
+        calls::offer(file, &root, &grants, strict, project.library);
+    }
     let takes_none = |f: &crate::syntax::Function| f.params.is_empty();
     let setup = graph[0].stmts.iter().find_map(|stmt| match &stmt.kind {
         S::Fn(f) if f.name == "beforeEach" => Some(takes_none(f)),
@@ -831,7 +844,25 @@ impl Scan {
     }
 }
 
+/// `kscript test`, or the script that a test of it runs.
+pub(crate) fn dispatch(
+    args: &[String],
+    human: bool,
+    environment: &str,
+) -> Result<std::process::ExitCode> {
+    #[cfg(feature = "host")]
+    match std::env::var_os(spawn::PARENT) {
+        Some(said) if said == "script" => return calls::script(args, false),
+        Some(said) if said == "sample" => return calls::script(args, true),
+        Some(said) if said == "check" => return calls::checked(args),
+        _ => {}
+    }
+    Run::parse(args)?.start(human, environment)
+}
+
 fn run(asked: &Run, human: bool, environment: &str) -> Result<std::process::ExitCode> {
+    #[cfg(feature = "host")]
+    calls::environment(environment);
     // What each path is part of. Links below these are a project's choice.
     let mut folders = Vec::new();
     for path in &asked.paths {
@@ -1009,6 +1040,8 @@ fn run(asked: &Run, human: bool, environment: &str) -> Result<std::process::Exit
             #[cfg(feature = "host")]
             {
                 crate::test_app::withdraw();
+                #[cfg(feature = "host")]
+                calls::withdraw();
                 grant(&[])?;
                 if let Some(data) = &data {
                     data.clear();

@@ -3824,6 +3824,43 @@ impl Context<'_> {
         Ok(())
     }
 
+    /// A test trusts what it runs and what its client answers. Only the
+    /// application says either, and reads what was sent.
+    #[cfg(feature = "host")]
+    pub(super) fn application_only(&self, owner: usize, name: &str) -> bool {
+        self.modules[owner].tests() && matches!(name, "run" | "check" | "within" | "output")
+            || self.modules[owner].calls_web() && matches!(name, "fake" | "sent")
+    }
+
+    /// The bodies that are one of those functions, or lead to one.
+    #[cfg(feature = "host")]
+    fn leads_to_application_only(&self, bodies: &[(usize, &Body, &Vec<Span>)]) -> HashSet<usize> {
+        let functions = self.functions.iter().enumerate();
+        let mut found: HashSet<usize> = functions
+            .filter(|(_, (owner, f))| self.application_only(*owner, &f.name))
+            .map(|(i, _)| i + 1)
+            .collect();
+        loop {
+            let known = found.len();
+            for (id, (_, body, _)) in bodies.iter().enumerate() {
+                let next = self.next.get(&id).map(|next| next.id);
+                let mut leads = body.ops.iter().filter_map(reached).chain(next);
+                if leads.any(|id| found.contains(&id)) {
+                    found.insert(id);
+                }
+            }
+            if found.len() == known {
+                return found;
+            }
+        }
+    }
+
+    /// Whether this is `kscript/test` as the application chose it, in a test.
+    #[cfg(feature = "host")]
+    fn calls_for_a_test(&self, module: usize) -> bool {
+        self.modules[module].tests() && crate::modules::is_test_source(&self.modules[0].path)
+    }
+
     /// Every body, with its module and spans, in the order of its number.
     pub(super) fn bodies<'a>(
         &'a self,
@@ -4059,6 +4096,12 @@ impl Context<'_> {
                 }
             }
         }
+        let mut kept = self.leads_to_application_only(&bodies);
+        for (right, needing) in RIGHTS.iter().zip(needed) {
+            if right.name == APP_ANSWERS {
+                kept.extend(needing.iter().copied());
+            }
+        }
         // Only a package that runs handlers looks closer than whole packages.
         let mut uses = None;
         let mut visited = HashSet::new();
@@ -4085,11 +4128,22 @@ impl Context<'_> {
                 let (owner, body, _) = bodies[id];
                 let by = by || self.application(owner);
                 let invoker = &self.modules[caller];
+                // `test.within` and `test.output` call what a test gives them.
+                // No other package gets to those functions through a value,
+                // whatever else it may call.
+                let tests = self.calls_for_a_test(caller);
+                let own = tests || invoker.declared_as("kscript/test-app");
+                if !own && kept.contains(&id) {
+                    let message =
+                        "A package cannot call a test function that is for the application";
+                    return Err(in_module(invoker, err("KS_GRANT", at, message)));
+                }
+                let handles = invoker.runs_handlers() || tests;
                 // Such as a button's handler: the application wrote it and gave
                 // it to the library to call, so it can do what the application
                 // can. A function of another package never can.
                 // Nor is any other function a way to a right it does not use.
-                if invoker.runs_handlers()
+                if handles
                     && (self.application(owner)
                         || !uses
                             .get_or_insert_with(|| self.uses_host(&bodies, &implementations))
@@ -4146,6 +4200,9 @@ impl Context<'_> {
 /// No manifest can give this one.
 #[cfg(feature = "host")]
 const APP_DATA: &str = "app-data";
+/// Nor this one: asking the app of a test is for the application alone.
+#[cfg(feature = "host")]
+const APP_ANSWERS: &str = "app-answers";
 
 /// Calls of a reviewed adapter that need a right of their own.
 #[cfg(feature = "host")]
@@ -4157,7 +4214,7 @@ pub(super) struct Right {
 }
 
 #[cfg(feature = "host")]
-pub(super) const RIGHTS: [Right; 5] = [
+pub(super) const RIGHTS: [Right; 6] = [
     // A question in somebody else's name could be for a password.
     Right {
         name: "ask",
@@ -4195,6 +4252,13 @@ pub(super) const RIGHTS: [Right; 5] = [
         held: |_| false,
         refused: "Only the application may use its own folders",
     },
+    // The answer can hold whatever the program reads.
+    Right {
+        name: APP_ANSWERS,
+        calls: &["hostTestRequest"],
+        held: |module| module.declared_as("kscript/test-app"),
+        refused: "Only the application may ask the app of a test",
+    },
 ];
 
 /// The bodies that need each of `RIGHTS`.
@@ -4208,7 +4272,7 @@ impl Right {
         match self.name {
             // The declaration has a field for these, which gives nothing else.
             "write" | "edit" => caller.wants(&mut refusal, vec![], &[(self.name, true)]),
-            APP_DATA => {}
+            APP_DATA | APP_ANSWERS => {}
             name => caller.wants(&mut refusal, vec![name.into()], &[]),
         }
         refusal
@@ -4221,7 +4285,7 @@ fn a_refused_right_says_what_to_add_to_the_manifest() {
     let module = crate::modules::memory_source("", false).unwrap();
     for right in &RIGHTS {
         let refusal = right.refused(&module, Span::default());
-        if right.name == APP_DATA {
+        if right.name == APP_DATA || right.name == APP_ANSWERS {
             assert!(refusal["needs"].is_null() && refusal["allow"].is_null());
             continue;
         }

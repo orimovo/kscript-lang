@@ -177,6 +177,7 @@ mod stylesheets;
 mod tagged_enums;
 mod terminal_output;
 mod test_app;
+mod test_calls;
 mod test_grants;
 mod test_reports;
 mod test_runner;
