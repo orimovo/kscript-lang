@@ -186,6 +186,9 @@ CASES = {
     "string.toBool/0": once('let s = " "->repeat(n * 10) + "yes"', "s->toBool()"),
     "string.toInt/0": once('let s = " "->repeat(n * 10) + "7"', "s->toInt()"),
     "string.toInt/1": once(TEXT, "s->toInt(1)"),
+    # The text around the date is trimmed, so the length of the input counts.
+    "string.toDate/0": once('let s = " "->repeat(n * 10) + "2026-12-25"', "s->toDate()"),
+    "string.toDateTime/0": once('let s = " "->repeat(n * 10) + "2026-12-25T10:00:00Z"', "s->toDateTime()"),
     "string.toNumber/0": once('let s = " "->repeat(n * 10) + "7.5"', "s->toNumber()"),
     "string.toNumber/1": once(TEXT, "s->toNumber(1)"),
     "string.iterate": 'let s = "a"->repeat(n)\nvar t = 0\nfor c in s { if c == "a" => t += 1 }\nreturn t',
