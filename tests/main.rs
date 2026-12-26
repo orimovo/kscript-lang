@@ -183,6 +183,7 @@ mod script_arguments;
 mod script_text;
 mod sealed;
 mod seeded_random;
+mod serve_migrate;
 mod service_workers;
 mod settings;
 mod shell;

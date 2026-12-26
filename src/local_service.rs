@@ -110,11 +110,15 @@ pub(crate) fn check() -> Result<()> {
 /// The migrations that wait are for the caller, because the database may be
 /// one of the services that it starts first.
 pub(crate) fn expand(args: &mut Vec<String>) -> Result<Option<Migration>> {
+    let asked = serve_migrates(args);
     let Some(at) = args
         .windows(2)
         .position(|pair| pair == ["--service", LOCAL])
     else {
-        return Ok(None);
+        return match asked {
+            true => named_migration(args).map(Some),
+            false => Ok(None),
+        };
     };
     if args[0] == "build" {
         return Err(refused(
@@ -151,9 +155,49 @@ pub(crate) fn expand(args: &mut Vec<String>) -> Result<Option<Migration>> {
     let waits = args[0] == "serve" && packages.contains_key("kscript/database");
     args[at + 1] = program.clone();
     Ok(waits.then(|| {
-        Box::new(move |started: &[u16]| migrate(&folder, &program, own_database(server, started)))
-            as Migration
+        Box::new(move |started: &[u16]| {
+            let operator = own_database(server, started);
+            migrate(&folder, &["--service".into(), program.clone()], operator)
+        }) as Migration
     }))
+}
+
+/// Takes `--migrate` out of the words of `kscript serve`. It is off without
+/// the word, and no variable turns it on.
+fn serve_migrates(args: &mut Vec<String>) -> bool {
+    let serves = args.first().is_some_and(|action| action == "serve");
+    let count = args.len();
+    if serves {
+        args.retain(|word| word != "--migrate");
+    }
+    args.len() < count
+}
+
+/// The migration of `serve --migrate` with a service that the person names. It
+/// gets the service and the variables that may be read, and never the
+/// operator's mark: this database is not one that this command made.
+fn named_migration(args: &[String]) -> Result<Migration> {
+    let mut rights = Vec::new();
+    for pair in args.windows(2) {
+        let provider = pair[0] == "--service" && !pair[1].contains('=');
+        if provider || pair[0] == "--read-env" {
+            rights.extend_from_slice(pair);
+        }
+    }
+    if !rights.iter().any(|word| word == "--service") {
+        return Err(refused(
+            "--migrate needs a database",
+            "Add --service with the path of kscript-services, or --service local.".into(),
+        ));
+    }
+    let root = folder(args)?;
+    if !packages(&root)?.contains_key("kscript/database") {
+        return Err(refused(
+            "--migrate needs the package kscript/database",
+            "Add it with kscript lib add kscript/database, or leave out --migrate.".into(),
+        ));
+    }
+    Ok(Box::new(move |_: &[u16]| migrate(&root, &rights, false)))
 }
 
 /// The packages that the project names.
@@ -181,7 +225,7 @@ fn withhold(command: &mut std::process::Command, operator: bool) {
 
 /// Runs the migrations that wait, before the program listens. The command of
 /// the library does it, with the rights and the lock that it always has.
-fn migrate(root: &Path, program: &str, operator: bool) -> Result<()> {
+fn migrate(root: &Path, rights: &[String], operator: bool) -> Result<()> {
     let folder = root.join("database/migrations");
     let is_source = |entry: std::io::Result<fs::DirEntry>| {
         entry.is_ok_and(|e| e.path().extension().is_some_and(|end| end == "kscript"))
@@ -196,7 +240,9 @@ fn migrate(root: &Path, program: &str, operator: bool) -> Result<()> {
             withhold(&mut command, operator);
             command
                 .current_dir(root)
-                .args(["db", "migrate", "--service", program, "--json"])
+                .args(["db", "migrate"])
+                .args(rights)
+                .arg("--json")
                 // Its tables are the same in each environment, and it knows
                 // no name that only the project has.
                 .env_remove("KSCRIPT_ENV")
@@ -204,7 +250,7 @@ fn migrate(root: &Path, program: &str, operator: bool) -> Result<()> {
                 .stderr(std::process::Stdio::inherit())
                 .output()
         })
-        .map_err(|_| failed("Run kscript db migrate --service local".into()))?;
+        .map_err(|_| failed("Run kscript db migrate with the same --service".into()))?;
     let answer: Value = serde_json::from_slice(&output.stdout).unwrap_or_default();
     if let Some(problem) = answer["diagnostics"].get(0) {
         let mut error = problem.clone();
