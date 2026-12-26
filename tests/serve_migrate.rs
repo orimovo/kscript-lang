@@ -35,10 +35,6 @@ struct Project(PathBuf);
 
 impl Project {
     fn new(name: &str, command: &str) -> Self {
-        Self::locked(name, command, &[&[], &["--env", "dev"], &["--env", "prod"]])
-    }
-
-    fn locked(name: &str, command: &str, environments: &[&[&str]]) -> Self {
         let root =
             std::env::temp_dir().join(format!("kscript-serve-{}-{name}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
@@ -95,7 +91,7 @@ impl Project {
             .unwrap();
         assert!(warm.status.success(), "{warm:?}");
         let _ = fs::remove_file(project.0.join("provider.seen"));
-        for flags in environments {
+        for flags in [&[][..], &["--env", "dev"], &["--env", "prod"]] {
             let locked = project
                 .command(&[&["lock", "main.kscript"][..], flags].concat())
                 .output()

@@ -170,7 +170,12 @@ fn serve_migrates(args: &mut Vec<String>) -> Option<Vec<String>> {
     }
     let production = args.iter().any(|word| word == "--production");
     args.retain(|word| word != "--migrate" && word != "--production");
-    Some(production.then(|| "--production".to_owned()).into_iter().collect())
+    Some(
+        production
+            .then(|| "--production".to_owned())
+            .into_iter()
+            .collect(),
+    )
 }
 
 /// The migration of `serve --migrate` with a service that the person names. It
