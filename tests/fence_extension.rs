@@ -48,7 +48,10 @@ fn only_a_labelled_block_has_an_extension() {
         ("plain", "let a = \"x\"\necho a->extension()"),
         ("unlabelled", "let a = ```\nx\n```\necho a->extension()"),
         ("var", "var a = ```json\n{}\n```\necho a->extension()"),
-        ("parameter", "fn f(a: string): string => a->extension()\necho f(\"x\")"),
+        (
+            "parameter",
+            "fn f(a: string): string => a->extension()\necho f(\"x\")",
+        ),
     ] {
         let (ok, text) = kscript(source, label);
         assert!(!ok && text.contains("KS_METHOD"), "{label}: {text}");

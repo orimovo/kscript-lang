@@ -272,7 +272,10 @@ fn a_test_cannot_ask() {
 
 #[test]
 fn a_parallel_block_cannot_ask() {
-    for (label, call) in [("parallel", r#"form.ask("? ")"#), ("parallel-key", "form.key()")] {
+    for (label, call) in [
+        ("parallel", r#"form.ask("? ")"#),
+        ("parallel-key", "form.key()"),
+    ] {
         let main = format!("let r = parallel {{ a: {call} }}");
         let project = Project::new(label, &main);
         assert_eq!(code(&project.cli(&["lock", "main.kscript"])), "KS_PARALLEL");
@@ -481,7 +484,10 @@ echo [s.input, s.output, s.error, s.colour, s.width, s.live]->toJson()"#,
             let mut dumb = command.clone();
             dumb.splice(0..0, ["env", "TERM=dumb"].map(str::to_owned));
             let seen = types(&project, &dumb, plan);
-            assert!(seen["shown"].as_str().unwrap().contains("[false]"), "{seen}");
+            assert!(
+                seen["shown"].as_str().unwrap().contains("[false]"),
+                "{seen}"
+            );
         }
     }
 

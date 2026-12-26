@@ -297,8 +297,12 @@ fn requires(program: &Program, body: usize) -> Vec<&'static str> {
                         "hostRead" | "hostReadBytes" | "hostReadLines" | "hostReadOrNull"
                         | "hostStat" | "hostList" => "read",
                         "hostWrite" | "hostCreateFolder" => "write",
-                        "hostReplace" | "hostAppend" | "hostMove" | "hostDelete" | "hostLink" => "edit",
-                        "hostAsk" | "hostAskHidden" | "hostKey" | "hostOwn" | "hostOwnWait" => "ask",
+                        "hostReplace" | "hostAppend" | "hostMove" | "hostDelete" | "hostLink" => {
+                            "edit"
+                        }
+                        "hostAsk" | "hostAskHidden" | "hostKey" | "hostOwn" | "hostOwnWait" => {
+                            "ask"
+                        }
                         "hostExchange" | "hostRedisRead" => "connect",
                         "hostService" | "hostServiceRead" | "hostServiceBytes" => "service",
                         "hostProcess" => "exec",

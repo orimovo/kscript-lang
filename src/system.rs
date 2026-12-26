@@ -1548,12 +1548,12 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         | "hostPrintError" | "hostRoute" | "hostDigest" | "hostRandom" | "hostSetClock"
         | "hostExtend" => 1,
         "hostList" | "hostCopy" | "hostReplace" | "hostAppend" | "hostMove" | "hostDelete"
-        | "hostLink"
-        | "hostNote" | "hostTell" | "hostCookie" | "hostReadOrNull" => 2,
+        | "hostLink" | "hostNote" | "hostTell" | "hostCookie" | "hostReadOrNull" => 2,
         "hostSeal" => 3,
         "hostReadLines" | "hostApp" => 4,
-        "hostClock" | "hostTerminal" | "hostKey" | "hostNear" | "hostInRequest"
-        | "hostCookies" => 0,
+        "hostClock" | "hostTerminal" | "hostKey" | "hostNear" | "hostInRequest" | "hostCookies" => {
+            0
+        }
         "hostLogs" | "hostPeer" => 1,
         "hostRunning" => 2,
         "hostLog" => 4,
@@ -2059,11 +2059,7 @@ fn create(root: &Root, file: &str, data: &Val, deadline: Instant) -> Checked<Val
 }
 
 /// The one way a script's file name becomes an open file to read.
-pub(crate) fn open_text(
-    root: &Root,
-    name: &str,
-    deadline: Instant,
-) -> Checked<fs::File> {
+pub(crate) fn open_text(root: &Root, name: &str, deadline: Instant) -> Checked<fs::File> {
     let (file, found) = opened(root, name, deadline)?;
     (found.len() <= MAX_BYTES as u64)
         .then_some(file)
@@ -2178,24 +2174,14 @@ fn millis(at: SystemTime) -> i64 {
 /// A file to read, and what is known of the file that was opened. Its size, its
 /// age and its rights come from here: a look at the name can be one at another
 /// file, which had the name before.
-pub(crate) fn opened(
-    root: &Root,
-    name: &str,
-    deadline: Instant,
-) -> Checked<(fs::File, Found)> {
+pub(crate) fn opened(root: &Root, name: &str, deadline: Instant) -> Checked<(fs::File, Found)> {
     settled(|| {
         let path = resolve(root, name, deadline)?;
         open(&path, fs::OpenOptions::new().read(true), &look(&path)?)
     })
 }
 
-fn part(
-    root: &Root,
-    name: &str,
-    from: i64,
-    length: &Val,
-    deadline: Instant,
-) -> Checked<Vec<u8>> {
+fn part(root: &Root, name: &str, from: i64, length: &Val, deadline: Instant) -> Checked<Vec<u8>> {
     let length = match length {
         Val::Null => None,
         Val::Int(length) => Some(*length),
@@ -2206,12 +2192,7 @@ fn part(
 
 /// All of a file as text or bytes, or null when nothing has the name. One look:
 /// a file that was there a moment ago can be gone.
-fn read_or_null(
-    root: &Root,
-    name: &str,
-    bytes: bool,
-    deadline: Instant,
-) -> Checked<Val> {
+fn read_or_null(root: &Root, name: &str, bytes: bool, deadline: Instant) -> Checked<Val> {
     let found = if bytes {
         read_part(root, name, 0, None, deadline).map(|bytes| Val::Bytes(bytes.into()))
     } else {

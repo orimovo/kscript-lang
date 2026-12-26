@@ -194,7 +194,10 @@ fn odd_places_are_refused() {
     let args = [Val::Str("log".into()), Val::Int(0), Val::Null, Val::Null];
     let past = Instant::now();
     std::thread::sleep(std::time::Duration::from_millis(1));
-    assert_eq!(call(&Root::one(dir.0.clone()), &args, past), Err("KS_TIMEOUT"));
+    assert_eq!(
+        call(&Root::one(dir.0.clone()), &args, past),
+        Err("KS_TIMEOUT")
+    );
     configure(&[]).unwrap();
     assert_eq!(part(&START), Err("KS_GRANT".into()));
 }

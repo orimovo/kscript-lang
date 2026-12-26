@@ -4,9 +4,9 @@
 use crate::{
     gc::Shared,
     system::{
-        Checked, Folders, Found, MOVED, Patience, Place, Root, beside, changed, check, claim, clear,
-        contents, created, entered, kept, look, open, opened, patient, place, plain, resolve, retry, send,
-        settled, since, single, take, temporary, unfinished, whole,
+        Checked, Folders, Found, MOVED, Patience, Place, Root, beside, changed, check, claim,
+        clear, contents, created, entered, kept, look, open, opened, patient, place, plain,
+        resolve, retry, send, settled, since, single, take, temporary, unfinished, whole,
     },
     values::{MAX_BYTES, MAX_ITEMS, Val},
 };
@@ -415,7 +415,13 @@ fn holds(path: &Path, found: &Found, granted: &[&PathBuf]) -> Checked<bool> {
 
 /// Gives a file or a folder another name below the same folder. A name that is
 /// taken is refused, not replaced.
-fn rename(root: &Root, from: &str, to: &str, granted: &[&PathBuf], deadline: Instant) -> Checked<Val> {
+fn rename(
+    root: &Root,
+    from: &str,
+    to: &str,
+    granted: &[&PathBuf],
+    deadline: Instant,
+) -> Checked<Val> {
     settled(|| {
         let source = resolve(root, from, deadline)?;
         let (_turn, found) = claim(&source)?;

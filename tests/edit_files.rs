@@ -583,7 +583,10 @@ fn a_link_is_refused_out_of_its_folder_and_over_what_is_there() {
         (r#"files.link("out", "../secret.txt")"#, "KS_GRANT"),
         (r#"files.link("out", "/etc/hosts")"#, "KS_GRANT"),
         (r#"files.link("../out", "a.txt")"#, "KS_DESTINATION"),
-        (r#"files.link("full/.kscript-app", "full/b.txt")"#, "KS_GRANT"),
+        (
+            r#"files.link("full/.kscript-app", "full/b.txt")"#,
+            "KS_GRANT",
+        ),
         (r#"files.link("gone", "nothing.txt")"#, "KS_FILE_MISSING"),
         (r#"files.link("a.txt", "full/b.txt")"#, "KS_EXISTS"),
         (r#"files.link("full", "a.txt")"#, "KS_EXISTS"),
@@ -683,12 +686,25 @@ let made: map = below.items[1]
 echo moved.name
 echo made.name"#;
     let flags = [
-        "--read", "data/one", "--read", "b=data/two", "--read", "c=data/three", "--edit",
-        "b=data/two", "--edit", "c=data/three",
+        "--read",
+        "data/one",
+        "--read",
+        "b=data/two",
+        "--read",
+        "c=data/three",
+        "--edit",
+        "b=data/two",
+        "--edit",
+        "c=data/three",
     ];
     project.both(main, &flags, before, |result, data| {
         let lines = [
-            "first", "second", "b:a.txt", "b:a.txt", "c:sub/moved.txt", "c:sub/new",
+            "first",
+            "second",
+            "b:a.txt",
+            "b:a.txt",
+            "c:sub/moved.txt",
+            "c:sub/new",
         ];
         assert_eq!(result.unwrap(), lines);
         assert_eq!(read(data, "three/sub/moved.txt"), "x");

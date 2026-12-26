@@ -5937,9 +5937,7 @@ impl Compiler<'_, '_> {
                     "hostReadLines" => (4, "map?"),
                     "hostCreateFolder" => (1, "bool"),
                     "hostCopy" | "hostReplace" | "hostAppend" | "hostMove" | "hostDelete"
-                    | "hostLink" => {
-                        (2, "bool")
-                    }
+                    | "hostLink" => (2, "bool"),
                     "hostAsk" => (1, "string?"),
                     "hostKey" => (0, "string?"),
                     "hostAskHidden" => (1, "hidden string?"),

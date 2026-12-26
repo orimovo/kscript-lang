@@ -856,7 +856,10 @@ fn a_new_file_has_its_name_only_when_it_is_whole() {
             "{name}"
         );
     }
-    assert_eq!(whole(&Root::default(), "new", until, false, |_| Ok(())), Err(DENIED));
+    assert_eq!(
+        whole(&Root::default(), "new", until, false, |_| Ok(())),
+        Err(DENIED)
+    );
     assert_eq!(names(), ["late", "new", "sub"]);
 }
 
