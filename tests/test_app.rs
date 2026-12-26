@@ -416,3 +416,59 @@ done
     }
     assert_eq!(result["result"]["passed"], 3, "{result}");
 }
+
+// These libraries have host calls of their own. They belong to the package
+// that the application declares under the name.
+#[test]
+fn only_the_declared_package_has_the_host_calls_of_its_name() {
+    for (name, call) in [
+        ("kscript/test-app", "hostTestRequest(\"\")"),
+        ("kscript/clock", "hostSetClock(1)"),
+        ("kscript/component", "hostNote(\"a\", 1)"),
+    ] {
+        let p = Project::new("", "");
+        p.write("main.kscript", "echo 1\n");
+        p.write(
+            "kscript.json",
+            &json!({"schemaVersion":1,"dependencies":{"acme/other":{"path":"libs/other"},
+                (name):{"path":"libs/declared"}}})
+            .to_string(),
+        );
+        for (folder, id, source, deps) in [
+            (
+                "other",
+                "acme/other",
+                format!("import \"{name}\" as own\nexport fn go(): any => own.field()\n"),
+                json!({(name):{"path":"own"}}),
+            ),
+            (
+                "other/own",
+                name,
+                format!("export fn field(): any => {call}\n"),
+                json!({}),
+            ),
+            (
+                "declared",
+                name,
+                "export fn field() {}\n".to_owned(),
+                json!({}),
+            ),
+        ] {
+            let manifest = json!({"schemaVersion":1,"name":id,"kind":"library",
+                "version":"1.0.0","exports":{".":"index.kscript"},"dependencies":deps});
+            p.write(
+                &format!("libs/{folder}/kscript.json"),
+                &manifest.to_string(),
+            );
+            p.write(&format!("libs/{folder}/index.kscript"), &source);
+        }
+        p.write(
+            "tests/a.test.kscript",
+            "import \"acme/other\" as other\nfn testGo() { other.go() }\n",
+        );
+        let locked = p.run(&["lock", "--tests"]);
+        assert_eq!(locked["diagnostics"], Value::Null, "{locked}");
+        let case = p.case(&["test"]);
+        assert_eq!(case["diagnostic"]["code"], "KS_CALL", "{name}: {case}");
+    }
+}
