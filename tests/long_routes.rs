@@ -254,8 +254,7 @@ fn one_long_request_leaves_the_rest_served(server: &Server) {
     let first = answer(first);
     assert!(first.ends_with("slept 8000"), "{first}");
     assert!(started.elapsed() > Duration::from_secs(7));
-    let next = server.get("/probe");
-    assert!(next.ends_with("probe"), "{next}");
+    freed(server);
 }
 
 #[test]
@@ -320,18 +319,24 @@ fn a_visitor_who_left_frees_the_worker() {
     freed(&server);
 }
 
-// The place of a long request is free again.
-fn freed(server: &Server) {
-    let left = Instant::now();
+// A long request holds its place until its worker is done, which can be after
+// the client has the answer. So the next one asks again while it hears 503.
+fn once_free(mut request: impl FnMut() -> String) -> String {
+    let asked = Instant::now();
     loop {
-        let next = server.get("/probe");
-        if next.ends_with("probe") {
-            break;
+        let text = request();
+        if !busy(&text) {
+            return text;
         }
-        assert!(busy(&next), "{next}");
-        assert!(left.elapsed() < Duration::from_secs(5), "{next}");
+        assert!(asked.elapsed() < Duration::from_secs(5), "{text}");
         thread::sleep(Duration::from_millis(100));
     }
+}
+
+// The place of a long request is free again.
+fn freed(server: &Server) {
+    let next = once_free(|| server.get("/probe"));
+    assert!(next.ends_with("probe"), "{next}");
 }
 
 #[test]
@@ -369,7 +374,7 @@ fn a_request_has_more_time_only_once_it_is_all_in() {
         "Content-Length: 1\r\n\r\nx",
         "Transfer-Encoding: chunked\r\n\r\n1\r\nx\r\n0\r\n\r\n",
     ] {
-        let text = answer(send(whole));
+        let text = once_free(|| answer(send(whole)));
         assert!(text.ends_with("slept 8000"), "{text}");
     }
 }

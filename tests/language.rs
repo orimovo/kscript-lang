@@ -1120,6 +1120,11 @@ fn naming_rules_warn_and_a_lowercase_type_name_is_an_error() {
     let source = "import './lib.kscript' as my_lib\nlet first_name = 1\nfn f_snake(my_arg: int) => my_arg\nenum Colour { Red, blue }\ntype Bad_Name with [int] { min: 1 }\ninterface Person { first_name: string\nfn full_name() => this.first_name }\nfor Row in [1] => echo Row\nlet m = {user_id: 1}\necho m.user_id\nlet _ = f_snake(first_name)\necho my_lib.one\nconst MAX = 1\nenum Method { GET, HEAD, HTTP2 }";
     let s = Script::new(source);
     s.write("lib.kscript", "export const one = 1");
+    // The source leaves names unused on purpose.
+    s.write(
+        "kscript.json",
+        r#"{"schemaVersion":1,"check":{"KS_UNUSED":"off"}}"#,
+    );
     let result = s.call("check", &[], 0);
     let words: Vec<_> = result["diagnostics"]
         .as_array()
