@@ -60,7 +60,7 @@ pub(super) fn exits(body: &[Stmt]) -> bool {
         S::Try(body, catches, cleanup) => {
             exits(cleanup) || (exits(body) && catches.iter().all(|c| exits(&c.body)))
         }
-        _ => false,
+        _ => crate::naming::every_arm(s, exits),
     })
 }
 

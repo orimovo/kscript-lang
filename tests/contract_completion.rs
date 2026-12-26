@@ -146,10 +146,13 @@ fn interface_fields_follow_binding_scope_and_declared_result_types() {
             "interface Request { local: int }\nfn f(r: Request) => r.▏",
             json!(["local"]),
         ),
-        ("enum Method { LOCAL }\necho Method.▏", json!(["LOCAL"])),
+        (
+            "enum Method { LOCAL }\necho Method.▏",
+            json!(["LOCAL", "values"]),
+        ),
         (
             "enum Method { LOCAL }\necho api.Method.▏",
-            json!(["GET", "POST"]),
+            json!(["GET", "POST", "values"]),
         ),
     ] {
         assert_eq!(p.complete(source)["items"], items, "{source}");
@@ -216,7 +219,7 @@ fn stale_locks_and_omitted_dependencies_hide_only_imported_contracts() {
     p.invoke(&["lock", "main.kscript"]);
     assert_eq!(
         p.complete("echo api.Method.▏")["items"],
-        json!(["GET", "POST"])
+        json!(["GET", "POST", "values"])
     );
     let hidden = || {
         for source in [
@@ -229,7 +232,7 @@ fn stale_locks_and_omitted_dependencies_hide_only_imported_contracts() {
         }
         assert_eq!(
             p.complete("enum Method { LOCAL }\necho Method.▏")["items"],
-            json!(["LOCAL"])
+            json!(["LOCAL", "values"])
         );
     };
     p.write("http/index.kscript", &format!("{LIBRARY}\n// drift"));
@@ -250,8 +253,14 @@ fn a_missing_member_preserves_imports_after_the_caret_for_lock_validation() {
     );
     p.invoke(&["lock", "main.kscript"]);
     let source = format!("echo api.Method.▏{tail}");
-    assert_eq!(p.complete(&source)["items"], json!(["GET", "POST"]));
+    assert_eq!(
+        p.complete(&source)["items"],
+        json!(["GET", "POST", "values"])
+    );
     // An edit to the application's own module needs no lock refresh.
     p.write("other.kscript", "export enum Code { CHANGED }");
-    assert_eq!(p.complete(&source)["items"], json!(["GET", "POST"]));
+    assert_eq!(
+        p.complete(&source)["items"],
+        json!(["GET", "POST", "values"])
+    );
 }

@@ -252,6 +252,10 @@ pub(crate) const ENVIRONMENT: &[(&str, &str)] = &[
         "Internal: `frames` tells a program started by `--service` that its input carries messages.",
     ),
     (
+        "KSCRIPT_TEST_WORKER",
+        "Internal: set for the processes that `kscript test --parallel` starts.",
+    ),
+    (
         "KSCRIPT_UPDATE_CLI",
         "Internal: the updater passes the CLI path to its helper.",
     ),

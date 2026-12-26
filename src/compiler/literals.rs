@@ -2,6 +2,10 @@
 // declared type lacks is a mistake there. Values that are already typed, maps
 // and parsed text keep projecting onto the declared fields at run time.
 use super::*;
+use crate::syntax::Child;
+
+pub(super) const CIRCLE: &str =
+    "This default leads back to itself. Write the field that closes the circle";
 
 impl<'a> Compiler<'a, '_> {
     /// Check the literals `e` can produce against the declared type, and note
@@ -105,6 +109,10 @@ impl<'a> Compiler<'a, '_> {
                     None => Ok(()),
                 }
             }
+            E::Block(stmts) => match stmts.last().map(|s| &s.kind) {
+                Some(S::Expr(last)) => self.literal(last, expected, false),
+                _ => Ok(()),
+            },
             E::Binary(a, op, b) if op == "??" => {
                 self.literal(a, expected, false)?;
                 self.literal(b, expected, false)
@@ -169,6 +177,121 @@ impl<'a> Compiler<'a, '_> {
                         Ok(())
                     }
                 }
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Tells a default that never ends where it is written, also when nothing
+    /// uses it.
+    pub(super) fn check_circle(&mut self, owner: usize, kind: &str, child: &Child) -> Result<()> {
+        let value = child.args.first().map(|arg| &arg.value);
+        let Some(value) = value.filter(|value| empties::empty(value).is_none()) else {
+            return Ok(());
+        };
+        // A settings block has held its defaults to their types already.
+        #[cfg(feature = "host")]
+        if self.cx.modules[owner].settings_library() {
+            return Ok(());
+        }
+        // What is wrong with the type is told where the field is described.
+        let at = (value.start, value.end);
+        let Ok(kind) = self.cx.checked_type(self.module, kind, at) else {
+            return Ok(());
+        };
+        // Noted here, so that the library's data has the same fields whatever
+        // uses the record first. A mistake in it is told where it is built.
+        let _ = self.strict_literal(value, &kind);
+        let mut path = vec![(self.module, span(value))];
+        self.endless(value, &kind, true, &mut path, &mut HashSet::new())
+    }
+
+    /// Follows the record literals of a default into the defaults they leave
+    /// out, as building it would. Nothing is built, as a name in it may not be
+    /// bound here, so a circle is the only mistake this tells.
+    fn endless(
+        &mut self,
+        e: &Expr,
+        expected: &str,
+        own: bool,
+        path: &mut Vec<(usize, Span)>,
+        seen: &mut HashSet<(usize, Span)>,
+    ) -> Result<()> {
+        let own = own && !is_hidden(expected);
+        let expected = expected.strip_prefix("hidden ").unwrap_or(expected);
+        let expected = expected.trim_end_matches('?');
+        match &e.kind {
+            E::Ternary(_, a, b) | E::Catch(a, _, b) => {
+                self.endless(a, expected, false, path, seen)?;
+                self.endless(b, expected, false, path, seen)
+            }
+            E::Binary(a, op, b) if op == "??" => {
+                self.endless(a, expected, false, path, seen)?;
+                self.endless(b, expected, false, path, seen)
+            }
+            E::Match(_, cases, fallback) => {
+                let results = cases.iter().map(|(_, result)| result);
+                for result in results.chain(fallback.iter().map(|(_, result)| &**result)) {
+                    self.endless(result, expected, false, path, seen)?;
+                }
+                Ok(())
+            }
+            E::List(items) => {
+                let Some(item) = self.declared_item(expected) else {
+                    return Ok(());
+                };
+                items
+                    .iter()
+                    .try_for_each(|v| self.endless(v, &item, false, path, seen))
+            }
+            E::Map(items, keys) if items.len() == keys.len() => {
+                let Some(id) = rule_id(expected) else {
+                    return Ok(());
+                };
+                let rule = &self.cx.program.rules[id];
+                if let Some(member) = self.labelled(rule, items).map(str::to_owned) {
+                    return self.endless(e, &member, own, path, seen);
+                }
+                if rule.base != "map" {
+                    return Ok(());
+                }
+                let (fields, optional) = (rule.fields.clone(), rule.optional.clone());
+                let written: HashSet<&String> = items.iter().map(|(key, _)| key).collect();
+                for (key, value) in items {
+                    if let Some(kind) = fields.get(key) {
+                        self.endless(value, kind, own, path, seen)?;
+                    }
+                }
+                let left = self.left_out(id, &written, own);
+                // One that misses a field is refused and not filled.
+                if fields.keys().any(|field| {
+                    !field.starts_with('#')
+                        && !optional.contains(field)
+                        && !written.contains(field)
+                        && !left.iter().any(|(name, ..)| *name == field)
+                }) {
+                    return Ok(());
+                }
+                for (name, from, default) in left {
+                    let at = (from, span(default));
+                    // An empty list or map takes no defaults.
+                    if empties::empty(default).is_some() {
+                        continue;
+                    }
+                    if path.contains(&at) {
+                        let mistake = err("KS_DEFAULT", at.1, CIRCLE);
+                        return Err(in_module(&self.cx.modules[from], mistake));
+                    }
+                    if path.len() < 64 && seen.insert(at) {
+                        path.push(at);
+                        let here = std::mem::replace(&mut self.module, from);
+                        let told = self.endless(default, &fields[name], true, path, seen);
+                        self.module = here;
+                        path.pop();
+                        told?;
+                    }
+                }
+                Ok(())
             }
             _ => Ok(()),
         }

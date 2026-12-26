@@ -395,6 +395,14 @@ pub enum E {
         Vec<(Expr, Expr)>,
         Option<((usize, usize), Box<Expr>)>,
     ),
+    /// The patterns of an arm that names several, `1, 2 =>`.
+    Either(Vec<Expr>),
+    /// `x?->upper()`: the receiver, and the call on `#it`, which names it
+    /// once it holds a value.
+    Safe(Box<Expr>, Box<Expr>),
+    /// The body of an arm with statements, `{ .. }` or `=> echo x`. A last
+    /// expression is the arm's value.
+    Block(Vec<Stmt>),
     Throw(Option<Box<Expr>>),
     Catch(Box<Expr>, Option<String>, Box<Expr>),
     Null,
@@ -711,7 +719,7 @@ type Result<T> = std::result::Result<T, Value>;
 pub(crate) const LIMIT: usize = 48;
 
 /// The closed F19 attribute set. There are no user-defined attributes.
-pub(crate) const ATTRIBUTES: [&str; 7] = [
+pub(crate) const ATTRIBUTES: [&str; 9] = [
     "example",
     "deprecated",
     "see",
@@ -719,6 +727,8 @@ pub(crate) const ATTRIBUTES: [&str; 7] = [
     "experimental",
     "internal",
     "throws",
+    "only",
+    "cases",
 ];
 
 /// Whether a type is written as the `Html` of a view library: `view.Html`, or
@@ -1188,6 +1198,10 @@ impl<'a> Lexer<'a> {
 
     fn next(&mut self, level: usize) -> Result<Token<'a>> {
         let from = self.pos;
+        // Some Windows editors begin a file with a byte order mark.
+        if from == 0 && self.rest().starts_with('\u{feff}') {
+            self.pos = '\u{feff}'.len_utf8();
+        }
         self.take(char::is_whitespace);
         let start = self.pos;
         let Some(c) = self.advance() else {
@@ -1241,6 +1255,9 @@ impl<'a> Lexer<'a> {
                 Err(error) => return Err(error),
             };
         } else if c == '`' && self.eat("``") {
+            // A longer fence holds a shorter one: it ends with as many marks.
+            self.take(|x| x == '`');
+            let fence = &self.source[start..self.pos];
             // Keep the optional label and raw data together, without interpolation.
             self.take(|x| x.is_ascii_alphanumeric() || matches!(x, '_' | '-' | '.'));
             if !(self.eat("\n") || self.eat("\r\n")) {
@@ -1248,10 +1265,10 @@ impl<'a> Lexer<'a> {
                     .token(start)
                     .error("Expected newline after opening fence"));
             }
-            let Some(end) = self.rest().find("```") else {
+            let Some(end) = self.rest().find(fence) else {
                 return Err(self.token(start).error("Unterminated text block"));
             };
-            self.pos += end + 3;
+            self.pos += end + fence.len();
         } else if c == '"' || c == '\'' {
             loop {
                 match self.advance() {
@@ -1617,6 +1634,11 @@ impl<'a> Lexer<'a> {
     }
 }
 
+/// Whether `text` opens a text block of HTML, with three or more marks.
+fn html_fence(text: &str) -> bool {
+    text.starts_with("```") && text.trim_start_matches('`').starts_with("html")
+}
+
 /// Whether `text` starts with `{` and a name, which opens a slot.
 fn opens_slot(text: &str) -> bool {
     text.strip_prefix('{')
@@ -1624,9 +1646,14 @@ fn opens_slot(text: &str) -> bool {
         .is_some_and(|t| t.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_'))
 }
 
+/// The members of an enum: enough for every country, currency or time zone.
+const MOST_MEMBERS: usize = 4096;
+
 fn record_limit(token: &Token<'_>, members: usize, name: &str) -> Result<()> {
     if members > 256 || name.len() > 128 {
-        return Err(token.error("Record exceeds member or name limit"));
+        let mut error = token.error("A record has at most 256 fields, each name at most 128 bytes");
+        error["limit"] = json!(if members > 256 { 256 } else { 128 });
+        return Err(error);
     }
     Ok(())
 }
@@ -1806,9 +1833,25 @@ impl<'a> Parser<'a> {
                     | "finally"
             )
         {
-            Err(self.peek().error("Expected a name"))
+            let word = self.text();
+            let mut error = self.peek().error("Expected a name");
+            if self.peek().word() {
+                error = self.peek().error(&format!(
+                    "`{word}` is a reserved word, so it names nothing here"
+                ));
+                error["reserved"] = json!(word);
+            }
+            Err(error)
         } else {
             Ok(self.bump().text.to_owned())
+        }
+    }
+    // After `.` and in an enum's list every word is a name, so a member may be
+    // called `not` or `for`.
+    fn member_name(&mut self) -> Result<String> {
+        match self.peek().word() {
+            true => Ok(self.bump().text.to_owned()),
+            false => self.name(),
         }
     }
     // A capitalised word in `catch` filters by type, so a type name must
@@ -2269,9 +2312,7 @@ impl<'a> Parser<'a> {
                         start: token.start,
                         end: self.end(),
                     });
-                    if fields.len() + contract.len() > 256 || name.len() > 128 {
-                        return Err(token.error("Record exceeds member or name limit"));
-                    }
+                    record_limit(&token, fields.len() + contract.len(), &name)?;
                     if !self.take(",")
                         && !self.take(";")
                         && !self.peek().newline
@@ -3000,7 +3041,10 @@ impl<'a> Parser<'a> {
                 self.bump();
                 S::Return(
                     if self.peek().newline
-                        || matches!(self.text(), ";" | "}" | "" | "else" | "catch" | "finally")
+                        || matches!(
+                            self.text(),
+                            ";" | "}" | "" | "," | "else" | "catch" | "finally"
+                        )
                     {
                         None
                     } else {
@@ -3350,15 +3394,21 @@ impl<'a> Parser<'a> {
                     self.tokens[self.at].statement = true;
                 }
                 let member = self.peek();
-                let key = self.name()?;
+                let key = self.member_name()?;
+                if key == "values" {
+                    let message = "`values` lists the members, so no member has this name";
+                    return Err(member.error(message));
+                }
                 if !seen.insert(key.clone()) {
                     return Err(member.error("Duplicate declaration member"));
                 }
                 if key == "decode" {
                     decoded = Some((member.start, member.end));
                 }
-                if members.len() >= 256 {
-                    return Err(member.error("Too many declaration members"));
+                if members.len() >= MOST_MEMBERS {
+                    let mut error = member.error("An enum has at most 4096 members");
+                    error["limit"] = json!(MOST_MEMBERS);
+                    return Err(error);
                 }
                 let mut payload = None;
                 if self.text() == "(" && !self.peek().newline {
@@ -3880,6 +3930,17 @@ impl<'a> Parser<'a> {
             .get(self.at + 1)
             .is_some_and(|next| next.word() && !next.newline)
     }
+    // Whether space follows the current token.
+    fn spaced(&self) -> bool {
+        let next = self.tokens.get(self.at + 1);
+        next.is_some_and(|t| t.start > self.peek().end)
+    }
+    // `?->`: two tokens with nothing between them, as `int?->cache()` also
+    // has after a result type.
+    fn safe_arrow(&self) -> bool {
+        let next = self.tokens.get(self.at + 1);
+        self.text() == "?" && next.is_some_and(|t| t.text == "->" && t.start == self.peek().end)
+    }
     fn join(&mut self) {
         self.tokens[self.at].left = true;
         self.tokens[self.at].right = true;
@@ -4011,7 +4072,7 @@ impl<'a> Parser<'a> {
     fn fenced_body(&self) -> bool {
         let end = self.after_args(0);
         let body = self.ahead(end + 1);
-        self.ahead(end) == "{" && (body.starts_with("```html") || body == "let" || is_markup(body))
+        self.ahead(end) == "{" && (html_fence(body) || body == "let" || is_markup(body))
     }
 
     // `view Name(title: string?, count: int = 0)`. Plain types stay the
@@ -4700,9 +4761,9 @@ impl<'a> Parser<'a> {
                 return Err(error);
             }
             self.tokens[self.at].statement = true;
-            let pattern = self.expr(0)?;
+            let pattern = self.arm_patterns()?;
             self.need("=>")?;
-            cases.push((pattern, self.expr(0)?));
+            cases.push((pattern, self.arm_body()?));
             self.take(",");
         }
         let mut fallback = None;
@@ -4710,7 +4771,7 @@ impl<'a> Parser<'a> {
             self.tokens[self.at].statement = true;
             let word = self.bump();
             self.need("=>")?;
-            fallback = Some(((word.start, word.end), Box::new(self.expr(0)?)));
+            fallback = Some(((word.start, word.end), Box::new(self.arm_body()?)));
             self.take(",");
         } else if cases.is_empty() {
             let mut error = self.peek().error("Add an `any` arm");
@@ -4721,6 +4782,75 @@ impl<'a> Parser<'a> {
         self.need("}")?;
         Ok(E::Match(Box::new(input), cases, fallback))
     }
+    fn arm_patterns(&mut self) -> Result<Expr> {
+        let first = self.expr(0)?;
+        if self.text() != "," {
+            return Ok(first);
+        }
+        let start = first.start;
+        let mut patterns = vec![first];
+        while self.take(",") {
+            if self.catch_all() {
+                return Err(self
+                    .peek()
+                    .error("`any` takes what is left, so it stands alone"));
+            }
+            patterns.push(self.expr(0)?);
+        }
+        let end = self.end();
+        Ok(Expr {
+            start,
+            end,
+            kind: E::Either(patterns),
+        })
+    }
+
+    // `{` opens statements, unless it opens a map: `{}` or `{key: ..}`.
+    fn statements_ahead(&self) -> bool {
+        let first = self.ahead(1);
+        let key = first.starts_with(|c: char| c.is_alphabetic() || matches!(c, '_' | '"' | '\''))
+            && self.ahead(2) == ":";
+        self.text() == "{" && first != "}" && !key
+    }
+
+    fn arm_body(&mut self) -> Result<Expr> {
+        let start = self.peek().start;
+        let outer = std::mem::replace(&mut self.condition, false);
+        let kind = if self.statements_ahead() {
+            E::Block(self.block()?)
+        } else if matches!(self.text(), "echo" | "return" | "break" | "continue") {
+            E::Block(vec![self.statement(false)?])
+        } else {
+            let value = self.expr(0)?;
+            if !matches!(self.text(), "=" | "+=" | "-=" | "*=" | "/=" | "%=") {
+                self.condition = outer;
+                return Ok(value);
+            }
+            let (name, path) = match value.kind {
+                E::Name(name) => (name, vec![]),
+                _ => self.path(value)?,
+            };
+            let op = self.bump().text.into();
+            let value = self.expr(0)?;
+            E::Block(vec![Stmt {
+                start,
+                end: value.end,
+                kind: S::Assign {
+                    name,
+                    path,
+                    op,
+                    value,
+                },
+            }])
+        };
+        self.condition = outer;
+        Ok(Expr {
+            start,
+            end: self.end(),
+            kind,
+        })
+    }
+
     // `a not in b` is `not (a in b)`.
     fn not_in(&mut self, left: Box<Expr>) -> Result<E> {
         self.bump();
@@ -4856,7 +4986,8 @@ impl<'a> Parser<'a> {
             }
             s if s.starts_with("```") => {
                 self.bump();
-                let (label, raw) = s[3..s.len() - 3]
+                let marks = s.bytes().take_while(|&byte| byte == b'`').count();
+                let (label, raw) = s[marks..s.len() - marks]
                     .split_once('\n')
                     .ok_or_else(|| t.error("Expected text block"))?;
                 let body = raw.trim_end_matches([' ', '\t']);
@@ -4870,8 +5001,8 @@ impl<'a> Parser<'a> {
                 } else {
                     E::Fence {
                         label: label.into(),
-                        start: t.start + 3,
-                        from: t.start + 4 + s[3..].find('\n').unwrap_or_default(),
+                        start: t.start + marks,
+                        from: t.start + marks + 1 + s[marks..].find('\n').unwrap_or_default(),
                         body: body.into(),
                     }
                 })
@@ -5167,7 +5298,9 @@ impl<'a> Parser<'a> {
                     if typed && self.take(":") {
                         properties += 1;
                         if properties > 256 {
-                            return Err(self.peek().error("Too many declaration members"));
+                            let mut error = self.peek().error("A block has at most 256 properties");
+                            error["limit"] = json!(256);
+                            return Err(error);
                         }
                         let at = self.peek().start;
                         child.property = Some((at, self.ty()?));
@@ -5329,6 +5462,7 @@ impl<'a> Parser<'a> {
                 {
                     0
                 }
+                "?" if self.safe_arrow() => 13,
                 "?" => 1,
                 "??" => 2,
                 "or" | "||" => 3,
@@ -5337,7 +5471,8 @@ impl<'a> Parser<'a> {
                 "<" | ">" | "<=" | ">=" | "in" => 6,
                 "not" if self.ahead(1) == "in" => 6,
                 ".." | "..=" => 7,
-                "+" | "-" if self.peek().newline => break,
+                // `- 2` goes on from the line before, `-2` is its own value.
+                "+" | "-" if self.peek().newline && !self.spaced() => break,
                 "+" | "-" => 8,
                 "*" | "/" | "%" => 9,
                 "**" => 10,
@@ -5430,12 +5565,31 @@ impl<'a> Parser<'a> {
                 "." | "?." => {
                     self.join();
                     let start = self.peek().start;
-                    E::Property(left, self.name()?, op == "?.", start)
+                    E::Property(left, self.member_name()?, op == "?.", start)
                 }
                 "->" => {
                     self.join();
                     let start = self.peek().start;
                     E::Method(left, self.name()?, self.args(false)?, start)
+                }
+                // `x?->upper()` is `null` for a `null` receiver.
+                "?" if self.safe_arrow() => {
+                    self.join();
+                    self.join();
+                    let start = self.peek().start;
+                    let name = self.name()?;
+                    let receiver = Expr {
+                        kind: E::Name(IMPLICIT.into()),
+                        start: left.start,
+                        end: left.end,
+                    };
+                    let call = E::Method(Box::new(receiver), name, self.args(false)?, start);
+                    let call = Expr {
+                        kind: call,
+                        start: left.start,
+                        end: self.end(),
+                    };
+                    E::Safe(left, Box::new(call))
                 }
                 "?" => {
                     self.bump();
@@ -5649,7 +5803,7 @@ impl<'a> Names<'a> {
                         _ => {}
                     }
                 }
-            } else if text.starts_with("```html") || is_markup(text) {
+            } else if html_fence(text) || is_markup(text) {
                 self.markup(&source[..token.end], token.start, level + 1);
             }
             before = text;
@@ -6068,12 +6222,14 @@ pub fn cursor(prefix: &str) -> Option<(Vec<Stmt>, Vec<&str>)> {
         }
         parser.take(";");
     }
-    let tokens = parser
-        .tokens
-        .iter()
-        .filter(|t| !t.text.is_empty())
-        .map(|t| t.text)
-        .collect();
+    let mut tokens: Vec<&str> = vec![];
+    for t in parser.tokens.iter().filter(|t| !t.text.is_empty()) {
+        // Both arrows list the same members.
+        if t.text == "->" && tokens.last() == Some(&"?") && prefix[..t.start].ends_with('?') {
+            tokens.pop();
+        }
+        tokens.push(t.text);
+    }
     Some((declarations, tokens))
 }
 

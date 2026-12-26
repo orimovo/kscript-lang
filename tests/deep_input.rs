@@ -28,7 +28,7 @@ fn nested(n: usize) -> [(&'static str, String); 4] {
     };
     let functions: String = (0..n).map(|i| format!("fn f{i}() {{ ")).collect();
     [
-        ("list", around("[", "1", "]")),
+        ("list", format!("echo {}", around("[", "1", "]"))),
         ("block", around("if true { ", "echo 1", " }")),
         ("function", functions + "echo 1" + &" }".repeat(n) + "\n"),
         (

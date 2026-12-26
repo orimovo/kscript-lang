@@ -42,6 +42,10 @@ pub struct Thrown {
     pub failure: bool,
     pub expected: Option<String>,
     pub actual: Option<String>,
+    /// Why `test.skip` of `kscript/test` ended the test.
+    pub skipped: Option<String>,
+    /// The names in the table that the runner asked for.
+    pub rows: Option<Vec<Option<String>>>,
 }
 
 #[cfg(feature = "testing")]
@@ -53,7 +57,19 @@ thread_local! {
 #[cfg(feature = "testing")]
 #[cold]
 pub fn threw(value: &Val) {
-    let failure = matches!(value.field("type"), Ok(Val::Str(name)) if &*name == "TestFailure");
+    let kind = |expected| matches!(value.field("type"), Ok(Val::Str(name)) if &*name == expected);
+    let failure = kind("TestFailure");
+    let text = |value: &Val, field| match value.field(field) {
+        Ok(Val::Str(text)) => Some(text.to_string()),
+        _ => None,
+    };
+    let skipped = kind("TestSkipped").then(|| text(value, "message").unwrap_or_default());
+    let rows = match value.field("rows") {
+        Ok(Val::List(rows)) if kind("TestRows") => {
+            Some(rows.iter().map(|row| text(row, "name")).collect())
+        }
+        _ => None,
+    };
     let side = |name| {
         let Val::Map(fields) = value else { return None };
         fields.get(name).filter(|_| failure).map(literal)
@@ -62,6 +78,8 @@ pub fn threw(value: &Val) {
         failure,
         expected: side("expected"),
         actual: side("actual"),
+        skipped,
+        rows,
     }));
 }
 
