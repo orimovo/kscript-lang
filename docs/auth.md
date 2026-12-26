@@ -83,7 +83,7 @@ routes {
 }
 ```
 
-Passwords need at least 15 characters (`auth.minimumPasswordLength`). `register` gives `null` for a duplicate or invalid input. `login` gives `null` for wrong details. `auth.logout(token)` ends a session.
+Passwords need at least 15 characters (`auth.minimumPasswordLength`). A project can [lower that to 8](https://github.com/orimovo/kscript-libraries/blob/main/services/README.md#a-shorter-password-minimum). `register` gives `null` for a duplicate or invalid input. `login` gives `null` for wrong details. `auth.logout(token)` ends a session.
 
 Store `user.subject` as the owner of records. Compare it on every read and write.
 
