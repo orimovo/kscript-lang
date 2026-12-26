@@ -8,5 +8,6 @@
 | 10-044, 14-135 | A handler has its queue's `lease` as its time under `kscript worker` and a built worker. It ends with `KS_TIMEOUT` and the worker goes on | `tests/worker.rs`, libraries `tests/worker_command.py` |
 | 10-064, 10-101 | A built worker finishes its job on a signal, and goes on after a failure past the first round | `tests/worker.rs` |
 | 10-102 | `--max-time SECONDS`. A changed job is still taken up only by the next start | `tests/worker.rs` |
+| 10-082 | `kscript make schedule --every 10m` | `tests/schedule.rs` |
 
 The library half is on the `feat/wave-queue` branch of kscript-libraries. The compiler change for the time limit: only the generated file of `kscript worker` may call `hostRunning` without a library.

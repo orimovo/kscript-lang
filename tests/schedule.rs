@@ -130,6 +130,41 @@ fn a_project_without_the_file_is_told_what_to_write() {
 }
 
 #[test]
+fn make_writes_the_calendar_time_that_every_says() {
+    let project = Scheduled::new("every", None);
+    let make = |more: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_kscript"))
+            .current_dir(project.path("deep"))
+            .env_remove("KSCRIPT_ENV")
+            .args([&["make", "schedule"], more].concat())
+            .output()
+            .unwrap()
+    };
+    for wrong in [
+        &["--every", "7m"][..],
+        &["--every", "90m"],
+        &["--every", "5s"],
+        &["--every", "0m"],
+        &["nightly", "--every", "1d"],
+    ] {
+        let output = make(wrong);
+        let error: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(error["diagnostics"][0]["code"], "KS_MAKE", "{wrong:?}");
+    }
+    for (every, cron) in [
+        ("5m", "*/5 * * * *"),
+        ("1h", "0 * * * *"),
+        ("2h", "0 */2 * * *"),
+        ("1d", "0 0 * * *"),
+    ] {
+        let output = make(&["--every", every, "--dry-run"]);
+        let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let source = reply["result"]["preview"]["schedule.kscript"].as_str();
+        assert!(source.is_some_and(|s| s.contains(cron)), "{every}: {output:?}");
+    }
+}
+
+#[test]
 fn a_round_that_is_over_is_followed_by_the_next_from_the_file_as_it_is() {
     let changed = "import \"acme/files\" as files\necho files.text(\"rounds\")";
     let source = counting(&format!(

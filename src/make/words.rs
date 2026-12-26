@@ -4,9 +4,10 @@ use super::*;
 use std::io::IsTerminal;
 
 /// The flags that a value follows.
-const VALUED: [&str; 13] = [
+const VALUED: [&str; 14] = [
     "--database",
     "--deploy",
+    "--every",
     "--functions",
     "--method",
     "--model",
@@ -59,6 +60,7 @@ const FLAGS: &[(&str, &[&str])] = &[
     ("type", &["--sample"]),
     ("view", &["--add"]),
     ("enum", &["--values"]),
+    ("schedule", &["--every"]),
     ("module", &["--functions"]),
     ("extension", &["--functions"]),
     ("error", &["--status"]),

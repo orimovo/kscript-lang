@@ -314,6 +314,7 @@ Example
   kscript make docker [--dry-run] [--add]
   kscript make deploy [--to server|fly|kubernetes|systemd] [--dry-run] [--add]
   kscript make auth [--api] [--passkeys] [--dry-run] [--add]
+  kscript make schedule [--every 10m]
   kscript make lib NAME DIR
 
 Examples

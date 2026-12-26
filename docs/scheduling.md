@@ -4,7 +4,7 @@ Do things at calendar times or at an interval, with one command that keeps runni
 
 ## Run tasks at calendar times
 
-Put them in `schedule.kscript`, beside `kscript.json`. `kscript make schedule` writes a first one.
+Put them in `schedule.kscript`, beside `kscript.json`. `kscript make schedule` writes a first one. Its task runs every ten minutes, or as often as `--every` says: a time that divides the hour or the day, such as `5m`, `2h` or `1d`.
 
 ```
 import "kscript/job" as job

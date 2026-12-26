@@ -265,19 +265,30 @@ pub(crate) fn run(args: &[String], human: bool) -> Result<Value> {
     if kind == "templates" || kind == "component" && rest.iter().any(|s| s == "--for") {
         let dry = rest.iter().any(|s| s == "--dry-run");
         let names: Vec<_> = rest.iter().filter(|s| *s != "--dry-run").cloned().collect();
-        return samples(&root, kind, &names, dry);
+        return samples(&root, kind, &names, dry, None);
     }
     let mut words = words::Words::parse(kind, rest)?;
     let single = TEMPLATES
         .iter()
         .any(|t| t.0 == kind && !t.1.contains("{{file}}"));
     if single && words.name.is_none() && words.flags.is_empty() {
-        return samples(&root, kind, &[], words.dry);
+        return samples(&root, kind, &[], words.dry, None);
+    }
+    if kind == "schedule"
+        && let Some(every) = words.value("--every")
+    {
+        if let Some(name) = words.name.as_deref() {
+            let help = "Example: kscript make schedule --every 10m";
+            let text = "The one schedule.kscript takes no name";
+            return Err(words::bad_word(name, text, help));
+        }
+        let cron = cron_every(every)?;
+        return samples(&root, kind, &[], words.dry, Some(cron));
     }
     words.ask(human)?;
     let made = kinds::plan(&root, &words).and_then(|plan| match plan {
         Some(plan) => plan.finish(&root, &words, human),
-        None => samples(&root, kind, words.name.as_slice(), words.dry),
+        None => samples(&root, kind, words.name.as_slice(), words.dry, None),
     });
     made.map_err(|mut e| {
         // The path of a file as the user knows it, from the project.
@@ -290,9 +301,47 @@ pub(crate) fn run(args: &[String], human: bool) -> Result<Value> {
     })
 }
 
+/// The calendar times that come again after this long. A cron line can only say
+/// a time that divides the hour or the day.
+fn cron_every(every: &str) -> Result<String> {
+    let at = every.len().saturating_sub(1);
+    let minutes = every.get(..at).zip(every.get(at..)).and_then(|(n, unit)| {
+        let each = match unit {
+            "m" => 1,
+            "h" => 60,
+            "d" => 1440,
+            _ => return None,
+        };
+        n.parse::<u32>().ok()?.checked_mul(each)
+    });
+    Ok(match minutes {
+        Some(m @ 1..60) if 60 % m == 0 => format!("*/{m} * * * *"),
+        Some(60) => "0 * * * *".to_owned(),
+        Some(1440) => "0 0 * * *".to_owned(),
+        Some(m @ 120..1440) if m % 60 == 0 && 1440 % m == 0 => {
+            format!("0 */{} * * *", m / 60)
+        }
+        _ => {
+            let help = "Write a time that divides the hour or the day, such as 5m, 15m, 2h or 1d";
+            return Err(words::bad_word("--every", every, help));
+        }
+    })
+}
+
 /// Files with the plain text of a template.
-fn samples(root: &Path, kind: &str, names: &[String], dry: bool) -> Result<Value> {
-    let files = generate(root, kind, names)?;
+fn samples(
+    root: &Path,
+    kind: &str,
+    names: &[String],
+    dry: bool,
+    cron: Option<String>,
+) -> Result<Value> {
+    let mut files = generate(root, kind, names)?;
+    if let Some(cron) = cron {
+        for source in files.values_mut() {
+            *source = source.replace("*/10 * * * *", &cron);
+        }
+    }
     if !dry {
         write(root, &files)?;
     }
