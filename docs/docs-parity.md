@@ -135,7 +135,7 @@ The site regenerates from code. Nothing generated is committed, and no docs edit
 
 | Content | Source of truth | How it reaches the site |
 | --- | --- | --- |
-| Library reference | Pinned catalogue through `describe kscript/NAME` | `site.libraries` |
+| Library reference | Pinned catalogue through `describe kscript/NAME` | `site.libraries`: all of them for the index, the search and the quickstart, its own for a library page, none for a guide page |
 | Built-in types, properties, methods, native types | `values::TYPES`, `values::FIELDS`, `domain::methods()` via `frontend::catalog()` (the existing `kscript describe`) | `site.reference.language` |
 | Error codes | `"KS_*"` string literals in `src/`, collected by `build.rs` | `site.reference.errors` |
 | CLI commands | `COMMANDS` and `help::topic` | `site.reference.commands` |
