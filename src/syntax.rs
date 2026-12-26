@@ -5055,6 +5055,15 @@ impl<'a> Parser<'a> {
                 }
                 self.tokens[self.at].right = !matches!(t.text, "not" | "!");
                 self.bump();
+                // A minus before a number belongs to it when a member or
+                // method follows: `-5->abs()` is 5. The formatter drops a space
+                // after the minus, so a space must not change the meaning.
+                let onto = t.text == "-"
+                    && self.text().starts_with(|c: char| c.is_ascii_digit())
+                    && self
+                        .tokens
+                        .get(self.at + 1)
+                        .is_some_and(|next| matches!(next.text, "." | "?." | "->"));
                 // The magnitude of the minimum integer has no positive
                 // literal. A following postfix still binds first. A bracket
                 // on the next line starts another statement.
@@ -5067,7 +5076,17 @@ impl<'a> Parser<'a> {
                     self.bump();
                     return Ok(E::Int(i64::MIN));
                 }
-                Ok(E::Unary(t.text.into(), Box::new(self.expr(12)?)))
+                if onto {
+                    match self.atom()? {
+                        E::Int(n) => return Ok(E::Int(-n)),
+                        E::Float(n) => return Ok(E::Float(-n)),
+                        // A duration keeps the minus as an operator.
+                        _ => self.at -= 1,
+                    }
+                }
+                // `**` binds tighter than a sign before it: `-2 ** 2` is -4.
+                let binds = if matches!(t.text, "-" | "+") { 10 } else { 12 };
+                Ok(E::Unary(t.text.into(), Box::new(self.expr(binds)?)))
             }
             "(" => {
                 self.bump();
