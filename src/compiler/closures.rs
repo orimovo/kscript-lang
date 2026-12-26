@@ -72,7 +72,7 @@ impl Compiler<'_, '_> {
             layout.extend([source, dest]);
         }
         let layout = self.layout(layout);
-        self.emit(Op::Closure(body, layout, signature));
+        self.emit(Op::Closure(body as u32, layout as u32, signature as u32));
         if self.live != first {
             self.clear_from(first);
             self.live = first;
@@ -269,7 +269,7 @@ impl Compiler<'_, '_> {
                 child.emit(Op::Load(i));
             }
             let layout = child.layout((0..arity).collect());
-            child.emit(Op::Call(id, layout));
+            child.emit(Op::Call(id as u32, layout as u32));
         } else {
             let f = &lambda.function;
             for (i, param) in f.params.iter().enumerate() {
@@ -364,12 +364,18 @@ impl Compiler<'_, '_> {
         let mut used = HashSet::new();
         for op in &self.body.ops {
             match *op {
-                Op::Load(slot) | Op::LocalField(slot, _, _) => {
+                Op::Load(slot) => {
                     used.insert(slot);
                 }
-                Op::Attach(_, _, layout) | Op::Closure(_, layout, _) => {
-                    used.extend(self.cx.program.slots[layout].iter().step_by(2).copied())
+                Op::LocalField(slot, _, _) => {
+                    used.insert(slot as usize);
                 }
+                Op::Attach(_, _, layout) | Op::Closure(_, layout, _) => used.extend(
+                    self.cx.program.slots[layout as usize]
+                        .iter()
+                        .step_by(2)
+                        .copied(),
+                ),
                 _ => {}
             }
         }

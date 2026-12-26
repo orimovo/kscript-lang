@@ -358,3 +358,41 @@ fn an_action_with_a_default_is_a_handler_of_its_required_inputs() {
         EXPECTED.replace("13", "17")
     );
 }
+
+/// Each look is a function of its own, listed before the function that makes
+/// the whole component, so a name read in one look is not read in another.
+#[test]
+fn a_name_that_one_look_reads_is_still_unused_in_another() {
+    let p = Project::new("unused");
+    p.put(
+        r#"import './component.kscript' as component
+import './ui.kscript' as ui
+import './terminal.kscript' as terminal
+
+component Card {
+    title: string
+    count: int = 0
+    action up() => {count: count + 1}
+    look ui {
+        let shade = count
+        return ui.button("{title} {shade}", up)
+    }
+    look terminal {
+        let shade = 1
+        return title
+    }
+}
+let s: Card = {title: "Tea", count: 1}
+echo Card.ui(s).label
+echo Card.terminal(s)
+"#,
+    );
+    let data = p.ok(&["check", "main.kscript"]);
+    let found: Vec<_> = data["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| (d["span"]["line"].as_u64(), d["code"].as_str()))
+        .collect();
+    assert_eq!(found, [(Some(14), Some("KS_UNUSED"))]);
+}

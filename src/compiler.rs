@@ -400,7 +400,7 @@ impl Compiled {
                 .get(f.body)
                 .and_then(|b| b.ops.get(f.pc))
         {
-            diag["method"] = json!(updates::short(&self.program.strings[name]));
+            diag["method"] = json!(updates::short(&self.program.strings[name as usize]));
         }
         // Faults inside a package name the application's own call into it.
         if !self.own[f.body]
@@ -2082,7 +2082,7 @@ pub(crate) fn compile_export(modules: &[Module], name: &str) -> Result<Program> 
             c.cast("any", &c.cx.resolve(0, &param.ty), None)?;
         }
         let layout = c.layout((0..f.params.len()).collect());
-        c.emit(Op::Call(id, layout));
+        c.emit(Op::Call(id as u32, layout as u32));
         c.emit(Op::Halt);
         Ok(())
     };
@@ -2193,12 +2193,12 @@ pub(crate) fn compile_command(
                 let (id, f) = config.unwrap();
                 c.emit(Op::Load(slot));
                 let layout = c.layout(vec![0]);
-                c.emit(Op::Call(id, layout));
+                c.emit(Op::Call(id as u32, layout as u32));
                 c.cx.resolve(0, f.result.as_ref().unwrap())
             };
             c.cast(&actual, &expected, None)?;
             let layout = c.layout(vec![0, 1]);
-            c.emit(Op::Call(command, layout));
+            c.emit(Op::Call(command as u32, layout as u32));
             c.end_plan(guard);
             Ok(())
         },
@@ -3046,9 +3046,8 @@ impl Compiler<'_, '_> {
             | Op::BranchFalse(d)
             | Op::KeepTrue(d)
             | Op::KeepFalse(d)
-            | Op::RangeEnd(_, _, d)
-            | Op::Advance(_, _, d)
             | Op::KeepValue(d) => *d = dest,
+            Op::RangeEnd(_, _, d) | Op::Advance(_, _, d) => *d = dest as u32,
             _ => unreachable!(),
         }
     }
@@ -3485,7 +3484,7 @@ impl Compiler<'_, '_> {
             self.emit(Op::List(names.len()));
         }
         let k = self.key("#toJsonShown");
-        self.emit(Op::Method(k, usize::from(fields.is_some())));
+        self.emit(Op::Method(k as u32, (usize::from(fields.is_some())) as u32));
         Ok("string".into())
     }
     // `reveal`, `hide` and `isHidden` work on any value. A hidden value has no
@@ -3524,7 +3523,7 @@ impl Compiler<'_, '_> {
             }
         };
         let k = self.key(name);
-        self.emit(Op::Method(k, 0));
+        self.emit(Op::Method(k as u32, 0));
         Ok(Some(kind))
     }
     fn condition(&mut self, e: &Expr) -> Result<()> {
@@ -3574,7 +3573,7 @@ impl Compiler<'_, '_> {
     }
     fn clear_from(&mut self, start: usize) {
         if start < self.live {
-            self.emit(Op::Clear(start, self.live));
+            self.emit(Op::Clear(start as u32, self.live as u32));
         }
     }
     fn scoped_statements(&mut self, body: &[Stmt]) -> Result<()> {
@@ -3665,7 +3664,7 @@ impl Compiler<'_, '_> {
         if kind != "any" {
             self.cast(&actual, &kind, (op == "=").then_some(value))?;
         }
-        self.emit(Op::SetPath(b.slot, path.len()));
+        self.emit(Op::SetPath(b.slot as u32, path.len() as u32));
         Ok(())
     }
     /// Whether a test in the reviewed kscript/http can only be false in the
@@ -3943,7 +3942,8 @@ impl Compiler<'_, '_> {
         for i in l.continues {
             self.patch(i)
         }
-        let advance = inc.map(|(counter, bound)| self.emit(Op::Advance(counter, bound, 0)));
+        let advance =
+            inc.map(|(counter, bound)| self.emit(Op::Advance(counter as u32, bound as u32, 0)));
         self.emit(Op::Jump(begin));
         if let Some(i) = advance {
             self.patch(i)
@@ -4253,8 +4253,8 @@ impl Compiler<'_, '_> {
         }
         // A struct written out is checked here, so it is marked as one too.
         self.emit(match interface {
-            Some(id) => Op::MapAs(kept, id),
-            None => Op::Map(kept),
+            Some(id) => Op::MapAs(kept, id as u32),
+            None => Op::Map(kept as usize),
         });
         self.cx.nesting -= 1;
         Ok(())
@@ -4775,7 +4775,7 @@ impl Compiler<'_, '_> {
                 )
             })?;
             let layout = self.layout(vec![0]);
-            self.emit(Op::Call(id, layout));
+            self.emit(Op::Call(id as u32, layout as u32));
             return Ok(self.cx.resolve(owner, result));
         }
         if let Some(lit) = literal(e, self.blocks()) {
@@ -5214,7 +5214,7 @@ impl Compiler<'_, '_> {
                         self.emit(Op::Load(binding.slot));
                         self.emit(Op::OptionalField(key));
                     } else {
-                        self.emit(Op::LocalField(binding.slot, key, *optional));
+                        self.emit(Op::LocalField(binding.slot as u32, key as u32, *optional));
                     }
                     binding.kind
                 } else {
@@ -5271,7 +5271,7 @@ impl Compiler<'_, '_> {
                             return Err(private_error((*at, at + name.len())));
                         }
                         let own = self.key("#own");
-                        self.emit(Op::Method(own, 0));
+                        self.emit(Op::Method(own as u32, 0));
                     }
                     return Ok(kind);
                 }
@@ -5367,7 +5367,7 @@ impl Compiler<'_, '_> {
                         let Op::Call(_, layout) = *call else {
                             unreachable!()
                         };
-                        *call = Op::Invoke(signature, layout, required);
+                        *call = Op::Invoke(signature as u32, layout, required);
                         // Keep the resolved owner for navigation even if two imports
                         // use the same interface and method spellings.
                         #[cfg(feature = "lsp")]
@@ -5508,7 +5508,7 @@ impl Compiler<'_, '_> {
                 if let Some(kind) = given.kind {
                     if !given.done {
                         let k = self.key(name);
-                        self.emit(Op::Method(k, arity));
+                        self.emit(Op::Method(k as u32, arity as u32));
                     }
                     return Ok(kind);
                 }
@@ -5523,7 +5523,7 @@ impl Compiler<'_, '_> {
                         .3
                 };
                 let k = self.key(name);
-                self.emit(Op::Method(k, arity));
+                self.emit(Op::Method(k as u32, arity as u32));
                 kind
             }
             E::Call(target, args) => {
@@ -5916,6 +5916,25 @@ impl Compiler<'_, '_> {
                 let key = self.key(n);
                 self.emit(Op::Host(key));
                 return Ok(result.into());
+            }
+            E::Name(n) if n == crate::syntax::FITS_CALL => {
+                let [
+                    value,
+                    Arg {
+                        value:
+                            Expr {
+                                kind: E::Str(ty), ..
+                            },
+                        ..
+                    },
+                ] = args
+                else {
+                    return Err(err("KS_ARGUMENT", self.at, "Unknown call"));
+                };
+                self.expr(&value.value)?;
+                let key = self.key(&format!("|{ty}"));
+                self.emit(Op::Boundary(key));
+                return Ok("bool".into());
             }
             E::Name(n) if n == "assert" => {
                 // Synthetic trees and editor overlays can bypass file parsing.
@@ -6469,9 +6488,9 @@ impl Compiler<'_, '_> {
         }
         let key = self.layout(layout);
         if picked {
-            self.emit(Op::Unwritten(id, PICKED_CALL));
+            self.emit(Op::Unwritten(id as u32, PICKED_CALL));
         }
-        self.emit(Op::Call(id, key));
+        self.emit(Op::Call(id as u32, key as u32));
         let called = self.body.ops.len();
         let back = updates::Back::of(f, |f| self.cx.gives_value(owner, f));
         if let Some(g) = generic {

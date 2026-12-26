@@ -149,13 +149,19 @@ struct Allow<'a> {
     at: usize,
 }
 
-fn line_of(source: &str, at: usize) -> usize {
-    let before = source.as_bytes().iter().take(at);
-    before.filter(|&&byte| byte == b'\n').count()
+/// Where each line after the first one starts.
+fn starts(source: &str) -> Vec<usize> {
+    source.match_indices('\n').map(|(at, _)| at + 1).collect()
 }
 
-/// The comments that allow a warning on the next line of code.
-fn allows(source: &str) -> Vec<Allow<'_>> {
+/// The line of a place, counted from zero.
+fn line_of(starts: &[usize], at: usize) -> usize {
+    starts.partition_point(|&from| from <= at)
+}
+
+/// The comments that allow a warning on the next line of code, in the order of
+/// those lines.
+fn allows<'a>(source: &'a str, starts: &[usize]) -> Vec<Allow<'a>> {
     let mut found = vec![];
     if !source.contains("kscript: allow") {
         return found;
@@ -167,12 +173,12 @@ fn allows(source: &str) -> Vec<Allow<'_>> {
         else {
             continue;
         };
-        let comment = line_of(source, start);
-        let below = source.lines().enumerate().skip(comment + 1);
-        let Some((line, _)) = below
-            .map(|(line, text)| (line, text.trim()))
-            .find(|(_, text)| !text.is_empty() && !text.starts_with("//"))
-        else {
+        let comment = line_of(starts, start);
+        let mut below = (comment + 1..).zip(starts.iter().skip(comment));
+        let Some((line, _)) = below.find(|&(_, &from)| {
+            let text = source[from..].split('\n').next().unwrap_or_default().trim();
+            !text.is_empty() && !text.starts_with("//")
+        }) else {
             continue;
         };
         for word in codes
@@ -198,7 +204,8 @@ fn allows(source: &str) -> Vec<Allow<'_>> {
 /// needs.
 fn allowed(graph: &[Module], levels: &Levels, mut found: Vec<Value>) -> Vec<Value> {
     let mut used = BTreeSet::new();
-    let mut files: BTreeMap<String, Vec<Allow<'_>>> = BTreeMap::new();
+    // Each file is read through once, however many warnings it has.
+    let mut files: BTreeMap<String, (Vec<usize>, Vec<Allow<'_>>)> = BTreeMap::new();
     found.retain(|warning| {
         let (Some(file), Some(start)) = (warning["file"].as_str(), warning["start"].as_u64())
         else {
@@ -207,16 +214,19 @@ fn allowed(graph: &[Module], levels: &Levels, mut found: Vec<Value>) -> Vec<Valu
         let Some(module) = graph.iter().find(|m| m.path.to_string_lossy() == file) else {
             return true;
         };
-        let list = files
-            .entry(file.to_owned())
-            .or_insert_with(|| allows(&module.source));
+        let (starts, list) = files.entry(file.to_owned()).or_insert_with(|| {
+            let starts = starts(&module.source);
+            let list = allows(&module.source, &starts);
+            (starts, list)
+        });
         if list.is_empty() {
             return true;
         }
-        let line = line_of(&module.source, start as usize);
+        let line = line_of(starts, start as usize);
+        let first = list.partition_point(|allow| allow.line < line);
         let mut kept = true;
-        for allow in list.iter() {
-            if allow.line == line && warning["code"] == allow.code {
+        for allow in list[first..].iter().take_while(|allow| allow.line == line) {
+            if warning["code"] == allow.code {
                 used.insert((file.to_owned(), allow.at));
                 kept = false;
             }
@@ -227,7 +237,7 @@ fn allowed(graph: &[Module], levels: &Levels, mut found: Vec<Value>) -> Vec<Valu
         return found;
     };
     let file = entry.path.to_string_lossy().into_owned();
-    for allow in allows(&entry.source) {
+    for allow in allows(&entry.source, &starts(&entry.source)) {
         // A build without the editor does not look for these.
         let unseen = !cfg!(feature = "lsp")
             && matches!(

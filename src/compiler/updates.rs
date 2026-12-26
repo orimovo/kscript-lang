@@ -139,14 +139,24 @@ fn drops(e: &Expr) -> Drops {
     found
 }
 
-/// The binding a bare method call may assign. Used before types are known.
-pub(super) fn may_update(e: &Expr) -> Option<&str> {
-    match &e.kind {
-        E::Method(target, ..) => match &target.kind {
-            E::Name(root) => Some(root),
-            _ => None,
-        },
-        _ => None,
+/// The bindings that the statement `e` may assign by a bare method call: its
+/// own, the one behind `?->` and those of the arms of a `match`. Used before
+/// types are known.
+pub(super) fn may_update<'a>(e: &'a Expr, found: &mut Vec<&'a str>) {
+    let receiver = match &e.kind {
+        E::Method(target, ..) => target,
+        E::Safe(receiver, call) if matches!(call.kind, E::Method(..)) => receiver,
+        E::Match(_, cases, fallback) => {
+            let arms = cases.iter().map(|(_, value)| value);
+            for arm in arms.chain(fallback.iter().map(|(_, value)| &**value)) {
+                may_update(arm, found);
+            }
+            return;
+        }
+        _ => return,
+    };
+    if let E::Name(root) = &receiver.kind {
+        found.push(root);
     }
 }
 

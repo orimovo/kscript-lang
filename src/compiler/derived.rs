@@ -433,7 +433,7 @@ impl Compiler<'_, '_> {
         self.spans[pc] = span(call);
         self.at = saved;
         let key = self.key("toJson");
-        self.emit(Op::Method(key, 0));
+        self.emit(Op::Method(key as u32, 0));
         Ok("string".into())
     }
 

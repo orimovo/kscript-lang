@@ -248,7 +248,7 @@ impl Compiler<'_, '_> {
         }
         let key = self.key(name);
         self.emit(Op::String(key));
-        self.emit(Op::Call(hook, s.two));
+        self.emit(Op::Call(hook as u32, s.two as u32));
         c.exits.push(self.emit(Op::Jump(0)));
         Ok(())
     }
@@ -315,7 +315,7 @@ impl Compiler<'_, '_> {
             );
             if base == request {
                 self.emit(Op::Load(s.slot));
-                self.emit(Op::Call(hook, s.one));
+                self.emit(Op::Call(hook as u32, s.one as u32));
                 let slot = self.declare(&hidden, ty, false)?;
                 self.emit(Op::Store(slot));
                 c.requests.push(slot);
@@ -397,7 +397,7 @@ impl Compiler<'_, '_> {
             false,
         )?;
         self.emit(Op::Load(s.slot));
-        self.emit(Op::Call(request, s.one));
+        self.emit(Op::Call(request as u32, s.one as u32));
         self.emit(Op::Store(rq));
         let call = node(E::Call(
             Box::new(node(E::Property(
@@ -443,13 +443,13 @@ impl Compiler<'_, '_> {
         };
         self.deferred_policy(c, self.at)?;
         self.emit(Op::Load(s.slot));
-        self.emit(Op::Call(take, s.one));
+        self.emit(Op::Call(take as u32, s.one as u32));
         self.emit(Op::Store(s.slot));
         // The state that waits for the result is the one before the form.
         self.emit(Op::Pop);
         self.emit(Op::Load(s.slot));
         self.emit(Op::Load(s.slot));
-        self.emit(Op::Call(selection.test, s.one));
+        self.emit(Op::Call(selection.test as u32, s.one as u32));
         let refused = self.emit(Op::BranchFalse(0));
         let taken = self.emit(Op::Jump(0));
         self.patch(refused);
@@ -464,7 +464,7 @@ impl Compiler<'_, '_> {
         for slot in std::mem::take(&mut c.requests) {
             let request = self.fixed_hook(c, "request", 1)?;
             self.emit(Op::Load(s.slot));
-            self.emit(Op::Call(request, s.one));
+            self.emit(Op::Call(request as u32, s.one as u32));
             self.emit(Op::Store(slot));
         }
         Ok(())
@@ -582,11 +582,11 @@ impl Compiler<'_, '_> {
         let guard = self.emit(Op::Guard(0));
         let filled = form.map(|form| {
             self.emit(Op::Load(s.slot));
-            self.emit(Op::Call(form, s.one));
+            self.emit(Op::Call(form as u32, s.one as u32));
             self.emit(Op::KeepValue(0))
         });
         self.emit(Op::Load(s.slot));
-        self.emit(Op::Call(input, s.one));
+        self.emit(Op::Call(input as u32, s.one as u32));
         let have = self.emit(Op::KeepValue(0));
         self.emit(Op::Unguard);
         self.reject_tail(c, s, first, reject, missing, true)?;
@@ -660,7 +660,7 @@ impl Compiler<'_, '_> {
         self.emit(Op::Load(errslot));
         self.clear_from(first);
         self.show_again(c, s.slot, s.two);
-        self.emit(Op::Call(invalid, s.two));
+        self.emit(Op::Call(invalid as u32, s.two as u32));
         c.exits.push(self.emit(Op::Jump(0)));
         self.patch(ok);
         if asked.is_none() {
@@ -703,14 +703,14 @@ impl Compiler<'_, '_> {
             let key = self.key(name);
             self.emit(Op::Load(sent));
             self.emit(Op::String(key));
-            self.emit(Op::Method(has, 1));
+            self.emit(Op::Method(has as u32, 1));
             let absent = self.emit(Op::BranchFalse(0));
             let given = self.emit(Op::Jump(0));
             self.patch(absent);
             self.emit(Op::Load(sent));
             self.emit(Op::String(key));
             self.default_argument(from, &kind, default)?;
-            self.emit(Op::Method(set, 2));
+            self.emit(Op::Method(set as u32, 2));
             self.emit(Op::Store(sent));
             self.patch(given);
         }

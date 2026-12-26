@@ -5,9 +5,9 @@
 use super::*;
 
 /// In the second place of `Op::Unwritten`: the end of a pick.
-const END: usize = usize::MAX;
+const END: u32 = u32::MAX;
 /// The same, before the call that a pick makes.
-pub(super) const PICKED_CALL: usize = usize::MAX - 1;
+pub(super) const PICKED_CALL: u32 = u32::MAX - 1;
 
 /// Each branch of a pick compiles its arguments again, so picks among arguments
 /// multiply. This is the most times any one call is compiled for them: eight
@@ -120,7 +120,7 @@ impl Context<'_> {
                 None => &mut self.program.bodies[pick.body],
             };
             if needing.contains(&pick.method) {
-                let refused = Op::Unwritten(pick.method, pick.name);
+                let refused = Op::Unwritten(pick.method as u32, pick.name as u32);
                 body.ops[pick.start..=pick.end].fill(refused);
             } else {
                 let marks = [Some(pick.start), pick.call, Some(pick.end)];
@@ -155,8 +155,8 @@ impl Context<'_> {
                         body,
                         start: at,
                         end: at,
-                        method,
-                        name,
+                        method: method as usize,
+                        name: name as usize,
                         call: None,
                     }),
                     _ => {}
@@ -200,12 +200,14 @@ impl Context<'_> {
         for id in 0..bodies.len() {
             for op in outside(id) {
                 match op {
-                    Op::Attach(signature, body, _) => {
-                        implementations.entry(signature).or_default().push(body)
-                    }
-                    Op::Closure(body, _, _) => {
-                        implementations.entry(FUNCTIONS).or_default().push(body)
-                    }
+                    Op::Attach(signature, body, _) => implementations
+                        .entry(signature as usize)
+                        .or_default()
+                        .push(body as usize),
+                    Op::Closure(body, _, _) => implementations
+                        .entry(FUNCTIONS)
+                        .or_default()
+                        .push(body as usize),
                     _ => {}
                 }
             }
@@ -226,7 +228,7 @@ impl Context<'_> {
                             || RIGHTS.iter().any(|right| right.calls.contains(&name))
                     }
                     Op::Apply(_) => any(FUNCTIONS),
-                    Op::Invoke(signature, _, _) => any(signature),
+                    Op::Invoke(signature, _, _) => any(signature as usize),
                     op => reached(&op).is_some_and(|id| needing.contains(&id)),
                 };
                 if guarded(module)
@@ -302,9 +304,9 @@ impl Context<'_> {
             .flat_map(|body| &mut body.ops)
         {
             if let Op::MapAs(n, k) = *op
-                && self.program.rules[k].shape == 0
+                && self.program.rules[k as usize].shape == 0
             {
-                *op = Op::Map(n);
+                *op = Op::Map(n as usize);
             }
         }
     }
@@ -428,7 +430,7 @@ impl Compiler<'_, '_> {
             let next = self.emit(Op::BranchFalse(0));
             // Which right the method needs is known once every body is.
             let word = self.key(method);
-            self.emit(Op::Unwritten(method_id, word));
+            self.emit(Op::Unwritten(method_id as u32, word as u32));
             let gives = match self.attempt(|c| c.call_own(of, method, args, held, v)) {
                 Ok(kind) => kind,
                 Err(mistake) if mistake["code"] == "KS_LIMIT" => return Err(mistake),
@@ -441,8 +443,8 @@ impl Compiler<'_, '_> {
             let owner = &self.cx.declarations[of].name;
             let words = format!("{owner}.{method} {}", self.spelled_member(&gives));
             self.cx.picked.insert(of);
-            self.emit(Op::Unwritten(method_id, END));
-            self.emit(Op::Clear(held, held + 1));
+            self.emit(Op::Unwritten(method_id as u32, END));
+            self.emit(Op::Clear(held as u32, (held + 1) as u32));
             let out = self.emit(Op::Jump(0));
             done.push(out);
             ran.push((out, self.key(&words)));
@@ -454,7 +456,7 @@ impl Compiler<'_, '_> {
         let reads = matches!(root.kind, E::Name(_)) && updates::all_simple(&steps);
         let written;
         let plain = if reads {
-            self.emit(Op::Clear(held, held + 1));
+            self.emit(Op::Clear(held as u32, (held + 1) as u32));
             e
         } else {
             let holder = "#receiver";
@@ -494,7 +496,7 @@ impl Compiler<'_, '_> {
             Err(mistake) => self.refuse(mistake)?,
         }
         if !reads {
-            self.emit(Op::Clear(held, held + 1));
+            self.emit(Op::Clear(held as u32, (held + 1) as u32));
         }
         for jump in done {
             self.patch(jump);
@@ -530,7 +532,7 @@ impl Compiler<'_, '_> {
         let mut ends = vec![self.emit(Op::Jump(0))];
         for (jump, words) in result.jumps {
             self.patch(jump);
-            let pc = self.emit(Op::CastOwn(kind, words));
+            let pc = self.emit(Op::CastOwn(kind as u32, words as u32));
             self.spans[pc] = span;
             ends.push(self.emit(Op::Jump(0)));
         }
