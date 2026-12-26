@@ -72,10 +72,23 @@ fn every_template_can_be_generated_and_checked() {
         // runnable forms in tests/projects.rs with the installed catalogue.
         if matches!(
             kind,
-            "route" | "env" | "job" | "migration" | "schedule" | "seeder" | "window"
+            "route"
+                | "env"
+                | "job"
+                | "migration"
+                | "schedule"
+                | "seeder"
+                | "window"
+                | "component"
+                | "page"
+                | "layout"
+                | "view"
+                | "partial"
         ) {
             let source = fs::read_to_string(project.0.join(file)).unwrap();
             assert!(source.contains(match kind {
+                "component" => "export component BlogPost {",
+                "page" | "layout" | "view" | "partial" => "export view BlogPost(",
                 "route" => r#"get(path: "/blog-post") => "Hello BlogPost""#,
                 "schedule" => r#"schedule.run(words, ["#,
                 "migration" => r#"export migration blogPost {"#,
@@ -443,7 +456,17 @@ fn windows_components_and_apps_are_generated() {
     let source = fs::read_to_string(work.0.join("_components/note-card.kscript")).unwrap();
     assert!(source.contains("component NoteCard {") && source.contains("look ui =>"));
     let page = work.make(&["component", "Page", "--for", "page"], true);
-    assert!(page["missing"].is_null());
+    assert_eq!(page["missing"].as_array().unwrap().len(), 3);
+    for (place, look) in [("terminal", "look terminal"), ("document", "look document")] {
+        let name = format!("Card{place}");
+        let made = work.make(&["component", &name, "--for", place], true);
+        let file = made["files"][0].as_str().unwrap();
+        assert!(
+            fs::read_to_string(work.0.join(file))
+                .unwrap()
+                .contains(look)
+        );
+    }
     work.make(&["component", "Other", "--for", "watch"], false);
     work.make(&["model", "Other", "--for", "window"], false);
     // A template of the project is used here too.

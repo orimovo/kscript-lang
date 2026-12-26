@@ -299,7 +299,7 @@ Example
               [--method get] [--name NAME] [--api]
   kscript make templates [TYPE...] [--dry-run]
   kscript make app DIR [--web|--desktop|--issues|--defaults]
-  kscript make component NAME --for window [--dry-run]
+  kscript make component NAME --for window|terminal|document [--dry-run]
   kscript make app DIR --api|--fullstack [--database sqlite|postgres|none]
               [--cache] [--port N] [--docker] [--deploy TARGET] [--dry-run]
   kscript make docker [--dry-run] [--add]

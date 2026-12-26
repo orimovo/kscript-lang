@@ -1,6 +1,17 @@
-export interface {{Name}} { title: string, count: int }
+import "kscript/component" as component
+import "kscript/html" as html
+import "kscript/view" as view
 
-export fn render(props: {{Name}}): string {
-    let title = props.title->replace("&", "&amp;")->replace("<", "&lt;")->replace(">", "&gt;")
-    return "<article class=\"{{file}}\"><h2>{title}</h2><p>{props.count} items</p></article>"
+export component {{Name}} {
+    title: string = "{{Name}}"
+    open: bool = false
+    action toggle() => {open: not open}
+
+    ```html
+    <article class="{{file}}">
+      <h2>{title}</h2>
+      <button on={toggle}>{open ? "Show less" : "Show more"}</button>
+      <k:if open><p>Here is the rest</p></k:if>
+    </article>
+    ```
 }
