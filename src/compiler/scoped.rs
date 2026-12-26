@@ -292,6 +292,8 @@ pub(super) struct Handler {
     raises: bool,
     // The check of a result that a `try` of the body itself must not catch.
     late: Option<(Op, Span)>,
+    // A function value with no written result may end without one.
+    open: bool,
 }
 
 /// What a refusal says. Also how a compiled guard is told from other code.
@@ -518,7 +520,9 @@ impl Compiler<'_, '_> {
                     };
                     let typed = self.cx.functions[id - 1].1.typed_field();
                     let ty = if typed {
-                        self.field_type(owner, kind, *type_start, child, None, record)?
+                        let ty = self.field_type(owner, kind, *type_start, child, None, record)?;
+                        self.check_circle(owner, kind, child)?;
+                        ty
                     } else if let Some(flag) = child.modifiers.first() {
                         return Err(err(
                             "KS_ARGUMENT",
@@ -1117,12 +1121,15 @@ impl Compiler<'_, '_> {
             checked: Default::default(),
             required: vec![],
             handler: None,
+            no_address: None,
             at: self.at,
             spans: vec![],
             wanted: None,
             reads: None,
             placed: None,
             dropped: Default::default(),
+            place: None,
+            stacked: None,
             updating: None,
             returned: (usize::MAX, updates::Back::Other),
             kept: None,
@@ -1375,6 +1382,12 @@ impl Compiler<'_, '_> {
             Some(target) => self.expected_files(c, target)?,
             None => None,
         };
+        // A path that does not fit its typed segments is not this route's, so
+        // the next one is asked, as if this one were not written.
+        let skips = match selection && !group {
+            true => self.typed_fit(c, args, member)?,
+            false => vec![],
+        };
         #[cfg(feature = "host")]
         if let Some((expect, _, bytes)) = files {
             self.emit(Op::Int(bytes));
@@ -1382,6 +1395,14 @@ impl Compiler<'_, '_> {
             self.emit(Op::Call(expect, layout));
         }
         self.bind_call(c.owner, id, args, Some((&c.state, c.alias)))?;
+        if let Some((scope, skips)) = skips.split_first() {
+            let chosen = self.emit(Op::Jump(0));
+            for &skip in skips {
+                self.patch(skip);
+            }
+            self.emit(Op::Load(*scope));
+            self.patch(chosen);
+        }
         // `:name*` takes the rest of the path, so only a leaf may end in one.
         #[cfg(feature = "host")]
         if let Some(path) = literal_path(args)
@@ -1663,7 +1684,7 @@ impl Compiler<'_, '_> {
             #[cfg(not(feature = "host"))]
             let named = vec![];
             let body = child.body.as_ref().unwrap();
-            self.handler_hook(body, value, open, Some(named), false)?
+            self.handler_hook(body, value, open, Some(named), false, false)?
         };
         self.at = member;
         // A page that changed something while it was drawn is drawn once more,
@@ -1862,46 +1883,31 @@ impl Compiler<'_, '_> {
             return Ok(None);
         };
         let invalid = |at, message| Err(err("KS_SIGNATURE", at, message));
-        // Every entry is `action verb [/suffix]` in plain ASCII. The table
-        // comes from the block library, but a malformed one never routes.
-        let word = |w: &str| {
-            !w.is_empty() && w.len() <= 64 && w.chars().all(|ch| ch.is_ascii_alphabetic())
+        let Some(table) = crate::modules::index::table(&entries) else {
+            return invalid(member, "Invalid resource table in the library");
         };
-        let segment = |s: &str| {
-            !s.is_empty()
-                && s != "."
-                && s != ".."
-                && s.chars()
-                    .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | ':' | '.'))
-        };
-        if entries.len() > 1024 {
-            return invalid(
-                member,
-                "The library's resource table exceeds 1024 characters",
-            );
-        }
-        let mut table = vec![];
-        for entry in entries.split(',') {
-            let parts: Vec<&str> = entry.trim().split(' ').collect();
-            let (action, verb, suffix) = match parts[..] {
-                [action, verb] => (action, verb, ""),
-                [action, verb, suffix] => (action, verb, suffix),
-                _ => return invalid(member, "Invalid resource table in the library"),
-            };
-            if !word(action)
-                || !word(verb)
-                || !(suffix.is_empty()
-                    || suffix.starts_with('/') && suffix[1..].split('/').all(segment))
-            {
-                return invalid(member, "Invalid resource table in the library");
-            }
-            table.push((action, verb, suffix));
-        }
         if child.body.is_some() || child.children.is_some() {
             return invalid(member, "Expected resource(path, module) without a body");
         }
-        if let Some(m) = child.modifiers.iter().find(|m| m.name == "name") {
-            return invalid((m.start, m.end), "Name each route of a resource separately");
+        let name = child.modifiers.iter().position(|m| m.name == "name");
+        let mut named = None;
+        if let Some(m) = name.map(|i| &child.modifiers[i]) {
+            match &m.args[..] {
+                [
+                    Arg {
+                        label: None,
+                        value:
+                            Expr {
+                                kind: E::Name(word),
+                                ..
+                            },
+                        ..
+                    },
+                ] => {
+                    named = Some(word.clone());
+                }
+                _ => return invalid((m.start, m.end), "Write ->name(books)"),
+            }
         }
         let mut key: Option<String> = None;
         let mut positional = vec![];
@@ -1921,11 +1927,9 @@ impl Compiler<'_, '_> {
                         ));
                     }
                 }
+                (Some("only" | "except"), _) => {}
                 _ => {
-                    return invalid(
-                        (arg.start, arg.end),
-                        "Expected key: a literal parameter name",
-                    );
+                    return invalid((arg.start, arg.end), "Expected key:, only: or except:");
                 }
             }
         }
@@ -1970,10 +1974,11 @@ impl Compiler<'_, '_> {
                 })
                 .unwrap_or_default()
         };
-        let exported: Vec<_> = table
-            .into_iter()
-            .filter(|(a, _, _)| self.exported(target, a))
-            .collect();
+        let exported =
+            match crate::modules::index::chosen(child, table, |a| self.exported(target, a)) {
+                Ok(exported) => exported,
+                Err((start, end, why)) => return invalid((start, end), why),
+            };
         let key = key.unwrap_or_else(|| {
             exported
                 .iter()
@@ -1992,22 +1997,12 @@ impl Compiler<'_, '_> {
         }
         let mut out = vec![];
         for (action, verb, suffix) in exported {
-            let suffix: Vec<String> = suffix
-                .split('/')
-                .map(|s| {
-                    if s == ":key" {
-                        format!(":{key}")
-                    } else {
-                        s.to_string()
-                    }
-                })
-                .collect();
-            let route = format!("{}{}", prefix.trim_end_matches('/'), suffix.join("/"));
-            let route = if route.is_empty() {
-                "/".to_string()
-            } else {
-                route
-            };
+            let route = crate::modules::index::action_path(prefix, suffix, &key);
+            let mut modifiers = child.modifiers.clone();
+            if let (Some(i), Some(word)) = (name, &named) {
+                modifiers[i].args[0].value.kind =
+                    E::Name(crate::modules::index::action_name(word, action));
+            }
             let arg = |value| Arg {
                 label: None,
                 start: path.start,
@@ -2034,7 +2029,7 @@ impl Compiler<'_, '_> {
                         )),
                     },
                 ],
-                modifiers: child.modifiers.clone(),
+                modifiers,
                 ..child.clone()
             });
         }
@@ -2932,6 +2927,61 @@ impl Compiler<'_, '_> {
         Ok(Some(new))
     }
 
+    /// Before a route is chosen: with the scope on the stack, jumps away when
+    /// the path fits the pattern but a typed segment does not fit its type.
+    /// Gives the slot of the scope and then each jump, or nothing when the
+    /// library has no `fits(self, path)` hook or there is nothing to check.
+    fn typed_fit(
+        &mut self,
+        c: &mut Contract,
+        args: &[Arg],
+        member: (usize, usize),
+    ) -> Result<Vec<usize>> {
+        let checked: Vec<(String, String)> = c
+            .typed
+            .iter()
+            .filter(|t| rule_id(&t.ty).is_none_or(|id| self.record_model(id).is_none()))
+            .map(|t| (t.name.clone(), t.ty.clone()))
+            .collect();
+        let Some(path) = literal_path(args).filter(|_| !checked.is_empty()) else {
+            return Ok(vec![]);
+        };
+        if !self.exported(c.owner, "fits") {
+            return Ok(vec![]);
+        }
+        self.at = member;
+        let hook = self.fixed_hook(c, "fits", 2)?;
+        let [scope, found] = [self.slot()?, self.slot()?];
+        let mut jumps = vec![scope];
+        self.emit(Op::Store(scope));
+        self.emit(Op::Load(scope));
+        let key = self.key(&path);
+        self.emit(Op::String(key));
+        let layout = self.layout(vec![0, 1]);
+        self.emit(Op::Call(hook, layout));
+        let fitted = self.emit(Op::KeepValue(0));
+        let other = self.emit(Op::Jump(0));
+        self.patch(fitted);
+        self.emit(Op::Store(found));
+        let get = self.key("get");
+        for (name, ty) in checked {
+            self.emit(Op::Load(found));
+            let key = self.key(&name);
+            self.emit(Op::String(key));
+            self.emit(Op::Null);
+            self.emit(Op::Method(get, 2));
+            let key = self.key(&ty);
+            self.emit(Op::Parse(key));
+            let valid = self.emit(Op::KeepValue(0));
+            jumps.push(self.emit(Op::Jump(0)));
+            self.patch(valid);
+            self.emit(Op::Pop);
+        }
+        self.patch(other);
+        self.emit(Op::Load(scope));
+        Ok(jumps)
+    }
+
     /// A parameter named like a typed segment has the segment's type, and
     /// reading it is that segment's check.
     fn match_segments(
@@ -3386,16 +3436,23 @@ impl Compiler<'_, '_> {
         Ok(())
     }
 
+    /// As `handler_body`, for a function with no written result: it may end,
+    /// or `return` alone, and then gives `null`.
+    pub(super) fn open_body(&mut self, stmts: &[Stmt], result: String) -> Result<()> {
+        self.handler_hook(stmts, result, false, None, false, true)
+            .map(|_| ())
+    }
+
     pub(super) fn handler_body(&mut self, stmts: &[Stmt], result: String) -> Result<()> {
         // A block method answers its library, not a client.
-        self.handler_hook(stmts, result, false, None, false)
+        self.handler_hook(stmts, result, false, None, false, false)
             .map(|_| ())
     }
 
     /// As `handler_body`, for a function value: whoever calls it can catch a
     /// result that is not of its type.
     pub(super) fn raising_body(&mut self, stmts: &[Stmt], result: String) -> Result<()> {
-        self.handler_hook(stmts, result, false, None, true)
+        self.handler_hook(stmts, result, false, None, true, false)
             .map(|_| ())
     }
 
@@ -3408,8 +3465,10 @@ impl Compiler<'_, '_> {
         text: bool,
         named: Option<Vec<(String, usize)>>,
         raises: bool,
+        open: bool,
     ) -> Result<Hook> {
-        if !result.is_empty() && !returns(stmts) {
+        let ends = !result.is_empty() && !returns(stmts);
+        if ends && !open {
             return Err(err(
                 "KS_RETURN",
                 self.at,
@@ -3430,6 +3489,7 @@ impl Compiler<'_, '_> {
             named: named.unwrap_or_default(),
             raises,
             late: None,
+            open,
         }));
         let loops = std::mem::take(&mut self.loops);
         let regions = std::mem::take(&mut self.regions);
@@ -3437,7 +3497,7 @@ impl Compiler<'_, '_> {
         self.regions = regions;
         self.loops = loops;
         let handler = std::mem::replace(&mut self.handler, outer).unwrap();
-        if handler.result.is_empty() {
+        if handler.result.is_empty() || ends {
             self.emit(Op::Null);
         }
         for i in handler.exits {
@@ -3458,6 +3518,10 @@ impl Compiler<'_, '_> {
             if value.is_some() {
                 return Err(err("KS_RETURN", self.at, "Unexpected method result"));
             }
+            self.emit(Op::Null);
+            return self.finish_exit(Exit::Return);
+        }
+        if value.is_none() && self.handler.as_ref().unwrap().open {
             self.emit(Op::Null);
             return self.finish_exit(Exit::Return);
         }
@@ -3699,7 +3763,10 @@ impl Compiler<'_, '_> {
         let caught = std::mem::take(&mut self.caught);
         // Another call may give the same literals other types.
         let checked = std::mem::take(&mut self.checked);
-        self.handler_body(&f.body, ty.clone())?;
+        match f.result {
+            Some(_) => self.handler_body(&f.body, ty.clone())?,
+            None => self.open_body(&f.body, ty.clone())?,
+        }
         self.checked = checked;
         self.expanding -= 1;
         self.caught = caught;
