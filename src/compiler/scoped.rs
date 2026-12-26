@@ -1862,46 +1862,21 @@ impl Compiler<'_, '_> {
             return Ok(None);
         };
         let invalid = |at, message| Err(err("KS_SIGNATURE", at, message));
-        // Every entry is `action verb [/suffix]` in plain ASCII. The table
-        // comes from the block library, but a malformed one never routes.
-        let word = |w: &str| {
-            !w.is_empty() && w.len() <= 64 && w.chars().all(|ch| ch.is_ascii_alphabetic())
+        let Some(table) = crate::modules::index::table(&entries) else {
+            return invalid(member, "Invalid resource table in the library");
         };
-        let segment = |s: &str| {
-            !s.is_empty()
-                && s != "."
-                && s != ".."
-                && s.chars()
-                    .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | ':' | '.'))
-        };
-        if entries.len() > 1024 {
-            return invalid(
-                member,
-                "The library's resource table exceeds 1024 characters",
-            );
-        }
-        let mut table = vec![];
-        for entry in entries.split(',') {
-            let parts: Vec<&str> = entry.trim().split(' ').collect();
-            let (action, verb, suffix) = match parts[..] {
-                [action, verb] => (action, verb, ""),
-                [action, verb, suffix] => (action, verb, suffix),
-                _ => return invalid(member, "Invalid resource table in the library"),
-            };
-            if !word(action)
-                || !word(verb)
-                || !(suffix.is_empty()
-                    || suffix.starts_with('/') && suffix[1..].split('/').all(segment))
-            {
-                return invalid(member, "Invalid resource table in the library");
-            }
-            table.push((action, verb, suffix));
-        }
         if child.body.is_some() || child.children.is_some() {
             return invalid(member, "Expected resource(path, module) without a body");
         }
-        if let Some(m) = child.modifiers.iter().find(|m| m.name == "name") {
-            return invalid((m.start, m.end), "Name each route of a resource separately");
+        let name = child.modifiers.iter().position(|m| m.name == "name");
+        let mut named = None;
+        if let Some(m) = name.map(|i| &child.modifiers[i]) {
+            match &m.args[..] {
+                [Arg { label: None, value: Expr { kind: E::Name(word), .. }, .. }] => {
+                    named = Some(word.clone());
+                }
+                _ => return invalid((m.start, m.end), "Write ->name(books)"),
+            }
         }
         let mut key: Option<String> = None;
         let mut positional = vec![];
@@ -1921,10 +1896,11 @@ impl Compiler<'_, '_> {
                         ));
                     }
                 }
+                (Some("only" | "except"), _) => {}
                 _ => {
                     return invalid(
                         (arg.start, arg.end),
-                        "Expected key: a literal parameter name",
+                        "Expected key:, only: or except:",
                     );
                 }
             }
@@ -1970,10 +1946,10 @@ impl Compiler<'_, '_> {
                 })
                 .unwrap_or_default()
         };
-        let exported: Vec<_> = table
-            .into_iter()
-            .filter(|(a, _, _)| self.exported(target, a))
-            .collect();
+        let exported = match crate::modules::index::chosen(child, table, |a| self.exported(target, a)) {
+            Ok(exported) => exported,
+            Err((start, end, why)) => return invalid((start, end), why),
+        };
         let key = key.unwrap_or_else(|| {
             exported
                 .iter()
@@ -1992,22 +1968,11 @@ impl Compiler<'_, '_> {
         }
         let mut out = vec![];
         for (action, verb, suffix) in exported {
-            let suffix: Vec<String> = suffix
-                .split('/')
-                .map(|s| {
-                    if s == ":key" {
-                        format!(":{key}")
-                    } else {
-                        s.to_string()
-                    }
-                })
-                .collect();
-            let route = format!("{}{}", prefix.trim_end_matches('/'), suffix.join("/"));
-            let route = if route.is_empty() {
-                "/".to_string()
-            } else {
-                route
-            };
+            let route = crate::modules::index::action_path(prefix, suffix, &key);
+            let mut modifiers = child.modifiers.clone();
+            if let (Some(i), Some(word)) = (name, &named) {
+                modifiers[i].args[0].value.kind = E::Name(crate::modules::index::action_name(word, action));
+            }
             let arg = |value| Arg {
                 label: None,
                 start: path.start,
@@ -2034,7 +1999,7 @@ impl Compiler<'_, '_> {
                         )),
                     },
                 ],
-                modifiers: child.modifiers.clone(),
+                modifiers,
                 ..child.clone()
             });
         }
