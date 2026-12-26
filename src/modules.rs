@@ -1603,6 +1603,12 @@ fn identifier_part(part: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
+/// Whether `name` is one that `dependencies` can name and an import can spell.
+#[cfg(feature = "lsp")]
+pub(crate) fn package_name(name: &str) -> bool {
+    identity(name) || matches!(name, MCP | FMT)
+}
+
 fn identity(name: &str) -> bool {
     let Some((owner, package)) = name.split_once('/') else {
         return false;

@@ -397,13 +397,17 @@ impl Workspace {
     pub(super) fn chosen(&self, uri: &str) -> Vec<String> {
         let found = || {
             let (root, path) = self.path(uri)?;
+            // A linked folder would lead the read out of the granted folder.
+            directory(path.parent()?)?;
             let manifest = self.project(root, &path).join(modules::MANIFEST);
             let meta = single_file(&manifest)?;
             (meta.len() <= 64 * 1024).then_some(())?;
             let data: serde_json::Value =
                 serde_json::from_str(&fs::read_to_string(manifest).ok()?).ok()?;
             let names = data["dependencies"].as_object()?.keys();
-            Some(names.cloned().collect())
+            // The name is written into the file as it is offered.
+            let named = names.filter(|name| modules::package_name(name));
+            Some(named.cloned().collect())
         };
         found().unwrap_or_default()
     }
