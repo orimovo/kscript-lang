@@ -173,8 +173,13 @@ impl Graph<'_> {
                 }
                 if let Some(first) = found.insert(name, module) {
                     let root = &module.project.root;
-                    let shown =
-                        |m: &Module| m.path.strip_prefix(root).unwrap_or(&m.path).display().to_string();
+                    let shown = |m: &Module| {
+                        m.path
+                            .strip_prefix(root)
+                            .unwrap_or(&m.path)
+                            .display()
+                            .to_string()
+                    };
                     let mut e = error(
                         "KS_DUPLICATE",
                         &format!(

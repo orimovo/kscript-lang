@@ -671,9 +671,7 @@ impl Context<'_> {
                 return Some("A computed value only reads the component's fields");
             }
             // What an add-on kept depends on earlier calls and the clock.
-            Op::Method(k, _)
-                if self.program.strings[k as usize].starts_with("#slot") =>
-            {
+            Op::Method(k, _) if self.program.strings[k as usize].starts_with("#slot") => {
                 return Some("A computed value cannot use an add-on that keeps results");
             }
             // Which function runs is not known here.

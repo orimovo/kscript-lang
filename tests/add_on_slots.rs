@@ -303,9 +303,7 @@ fn a_kept_result_is_cleared_for_one_call_or_for_all() {
     ]);
     assert!(ok, "{data}");
     let both = "load mon GBP\nload tue GBP\n-\n";
-    let expected = format!(
-        "{both}-\nload mon GBP\n-\nload tue GBP\n-\n{both}work 1\nwork 1\n"
-    );
+    let expected = format!("{both}-\nload mon GBP\n-\nload tue GBP\n-\n{both}work 1\nwork 1\n");
     for standalone in [false, true] {
         let mut command = Command::new(if standalone {
             exe.to_str().unwrap()

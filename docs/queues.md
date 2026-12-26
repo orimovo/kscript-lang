@@ -87,6 +87,7 @@ The compiler checks each dispatch. A wrong type is `KS_TYPE`, an unknown field i
 | `--queue Mail,Reading` | Only these queues. The first one goes first |
 | `--workers 4` | Up to 16 jobs at once, each worker in a process of its own |
 | `--json` | One JSON line for each job on standard output. Everything else goes to standard error. With `list`, one document |
+| `--max-time 3600` | Ends after this many seconds, after the job that runs then |
 
 | About | Rule |
 | --- | --- |
@@ -94,6 +95,7 @@ The compiler checks each dispatch. A wrong type is `KS_TYPE`, an unknown field i
 | Settings | A handler has the [environment and settings](settings.md#choose-an-environment) of `kscript run main.kscript`, also with `--env staging`. No launch step or service starts. An environment `production` is refused: build the worker, with `kscript build worker --env production --out FILE` |
 | A missing right | The worker ends with code 3 and names the flag. The job comes back when its `lease` is over, which uses one attempt |
 | Each job | Has a [step budget](security.md) of its own. One that never ends fails, and the worker goes on |
+| Time of a job | The `lease` of its queue. A handler that is still running then is stopped with `KS_TIMEOUT`, the attempt is used and the worker goes on. Needs `kscript/worker` 0.2.0-rc.10 or newer |
 | What it shows | The job, its number, the attempt and the type of an error. Never a field, and never the message of an error |
 | The service is away | In the first round the command ends. Later it is tried again after 10 seconds |
 | Your code | Is read once, at the start. Start the worker again after a change |
@@ -110,15 +112,20 @@ kscript build worker --out bin/worker
 
 | A built worker | Rule |
 | --- | --- |
-| Words | `once`, `list` and `--queue` as above, and `--log json` for `--json` |
+| Words | `once`, `list`, `--queue` and `--max-time` as above, and `--log json` for `--json` |
 | Jobs at once | One. It has no `--workers`: start several, such as `systemctl enable --now worker@1 worker@2` with the file below |
-| Stopped by a signal | Ends at once with its job. The job comes back when its `lease` is over, which uses one attempt. Give its queue two `retries` or more |
+| Stopped by a signal | The first `SIGINT` or `SIGTERM`, or Ctrl-C, lets the running job finish, and the worker ends with code 130. A second one ends it at once, and the job comes back when its `lease` is over |
+| A job that fails or runs too long | Is shown, and the worker goes on |
 
 As `/etc/systemd/system/worker@.service`:
 
 ```
 [Service]
 ExecStart=/srv/app/bin/worker --service /srv/app/bin/kscript-services
+# Only the worker is told to stop. Give the running job as long as your longest lease.
+KillMode=mixed
+TimeoutStopSec=90
+SuccessExitStatus=130
 Restart=always
 RestartSec=10
 
@@ -126,7 +133,7 @@ RestartSec=10
 WantedBy=multi-user.target
 ```
 
-It ends with code 3 when its service is away, or when a job ends with an error of KScript itself, such as a missing file or no steps left. systemd starts it again, and the job comes back when its `lease` is over.
+It ends with code 3 when a right is missing, or when the first round fails without a job, such as with its service away. Later it tries again after 10 seconds.
 
 On a server the queue has a place that you choose. Put `kscript-services` in a private folder, check it against the release checksum, and create `kscript-services.json` beside it (mode 0600 on macOS and Linux).
 
@@ -203,6 +210,26 @@ if card == "" { job.giveUp("no card number") }
 
 `job.current()` has `id`, `attempt`, `attempts` and `queue`, and is null outside a worker. It needs `kscript-services` 0.1.0-rc.34, so a test that calls `->handle` of such a job runs with `--service local`. After `job.giveUp` the job is not tried again: it is in the failed list with your text.
 
+### When a job has failed for good
+
+Add `fn failed` to the job. It runs once after the job is kept as failed: its attempts are used up, or it was given up.
+
+```
+job Import(queues: [Reading]) {
+    file: string
+
+    fn failed(item: Import) { echo "Gave up on {item.file}" }
+    fn handle(item: Import): bool { return item.file != "" }
+}
+```
+
+| About `failed` | Rule |
+| --- | --- |
+| Rights | Those of `handle`: under `kscript worker` those of the command, in a `worker` block those of the library |
+| An error in it | Is shown. The job stays failed and is not queued again |
+| Does not run | With `--jobs now`, for a payload that no job takes, or when no worker settled the job, such as a last attempt that ran out of time |
+| Needs | `kscript/job` 0.2.0-rc.14 and `kscript/worker` 0.2.0-rc.10 or newer |
+
 ### Run a job without a queue
 
 `--jobs now` runs each job in the line that dispatches it. There is no service and no worker.
@@ -275,7 +302,7 @@ queue Reading(retries: 3, backoff: 30s, lease: 60s, deadLetter: Dead, labels: {t
 | `backoff` | 30s | Wait before a retry |
 | `waits` | none | `[10s, 1m, 10m]`: a longer wait from try to try, the last one repeats |
 | `retryFor` | none | `1h`: no try starts later than this after the first failure |
-| `lease` | 60s | How long a taken job is reserved |
+| `lease` | 60s | How long a taken job is reserved, and the time its handler has under `kscript worker` |
 | `deadLetter` | none | Queue that receives failures |
 | `labels` | none | Up to eight entries, copied into the dead letter |
 | `driver` | `service` | The only choice. Where the jobs are kept is up to `kscript-services.json`: a file, PostgreSQL, or Redis and Valkey from `kscript-services` 0.1.0-rc.21 ([choose one](https://github.com/orimovo/kscript-libraries/blob/main/services/README.md#where-jobs-are-kept)) |
