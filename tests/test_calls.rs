@@ -780,7 +780,7 @@ fn a_script_of_a_library_test_gets_no_flags() {
         "app/libs/other/sample/kscript.json",
         &json!({"schemaVersion":1,"name":"acme/sample","kind":"application","version":"0.1.0",
             "dependencies":{"acme/reach":{"path":"reach",
-                "host":["env:SECRET","read","exec","connect"]}}})
+                "host":["env:SECRET","read","edit","exec","connect"]}}})
         .to_string(),
     );
     p.write(
@@ -794,13 +794,15 @@ fn a_script_of_a_library_test_gets_no_flags() {
         "export fn secret(): string? => hostEnv(\"SECRET\")\n\
          export fn file(): string => hostRead(\"note.txt\")\n\
          export fn program(): map => hostProcess([\"tool\"])\n\
-         export fn call(): string => hostExchange(\"x\", \"\\n\")\n",
+         export fn call(): string => hostExchange(\"x\", \"\\n\")\n\
+         export fn remove(): bool => hostDelete(\"note.txt\", false)\n",
     );
     for (script, body) in [
         ("env", "echo reach.secret()"),
         ("read", "echo reach.file()"),
         ("exec", "reach.program()"),
         ("connect", "echo reach.call()"),
+        ("edit", "reach.remove()"),
     ] {
         p.write(
             &format!("app/libs/other/sample/{script}.kscript"),
@@ -815,10 +817,11 @@ fn a_script_of_a_library_test_gets_no_flags() {
          fn testRead() { test.run(\"sample/read.kscript\") }\n\
          fn testExec() { test.run(\"sample/exec.kscript\") }\n\
          fn testConnect() { test.run(\"sample/connect.kscript\") }\n\
+         fn testEdit() { test.run(\"sample/edit.kscript\") }\n\
          fn testPlain() { assert(test.run(\"sample/plain.kscript\").output == \"1\\n\") }\n",
     );
     // The sample is locked, with its rights, as its author would have it.
-    for script in ["env", "read", "exec", "connect", "plain"] {
+    for script in ["env", "read", "exec", "connect", "edit", "plain"] {
         let path = format!("libs/other/sample/{script}.kscript");
         let out = p.output(&["lock", &path, "--env", "dev"]);
         assert!(out.status.success(), "{out:?}");
@@ -834,7 +837,14 @@ fn a_script_of_a_library_test_gets_no_flags() {
     let refused = json!("KS_TEST_RIGHTS");
     assert_eq!(
         codes,
-        [&refused, &refused, &refused, &refused, &Value::Null],
+        [
+            &refused,
+            &refused,
+            &refused,
+            &refused,
+            &refused,
+            &Value::Null
+        ],
         "{report}"
     );
     assert!(!report.to_string().contains("not-for-tests"), "{report}");

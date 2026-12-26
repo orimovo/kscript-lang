@@ -541,7 +541,8 @@ pub(super) fn script(args: &[String], library: bool) -> Result<ExitCode> {
         Ok(_) => Ok(ExitCode::from(runtime::exit_code())),
         Err(fault) => {
             let report = code.report(fault);
-            if library && report["code"] == "KS_GRANT" {
+            // Changing a file has a code of its own.
+            if library && matches!(report["code"].as_str(), Some("KS_GRANT" | "KS_EDIT")) {
                 unpassed("a right of the command line");
             }
             stopped(report, 3)
