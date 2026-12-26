@@ -255,7 +255,7 @@ $ kscript test
 | --- | --- | --- |
 | A program or the tests would get a new right, or a moved library lacks one | `right`, with `package` and `rights` | Give the right in `kscript.json` if you want it, then run the commands in `locks.run` |
 | Something differs that the update did not move: `kscript.json` or a package of your own changed since the lock, or a lock cannot be read | `different` | Review it, then run the commands in `locks.run` |
-| A program or test does not compile, as after `--anyway` | `compile` | Change your code, then run the commands in `locks.run` |
+| The main program or a moved library does not compile, as after `--anyway`, or a listed program or the tests cannot be loaded. Other programs and tests are not compiled | `compile` | Change your code, then run the commands in `locks.run` |
 | A lock cannot be written | `write` | Make it writable, then run the commands in `locks.run` |
 
 Tests: [library_updates.rs](../tests/library_updates.rs). Every pull request also moves the starters of the last release to the new build ([starter_upgrade.py](../tools/starter_upgrade.py)).
