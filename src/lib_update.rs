@@ -94,6 +94,29 @@ fn changed(all: &[(&str, String)]) -> Value {
     e
 }
 
+/// What each of these programs reaches, for those that compile.
+fn vouching(
+    root: &Path,
+    data: &Value,
+    change: &Change,
+    omit: &[String],
+    programs: Vec<PathBuf>,
+) -> Result<Vec<crate::modules::Reached>> {
+    let mut found = vec![];
+    for program in programs {
+        let Ok(program) = program.canonicalize() else {
+            continue;
+        };
+        // Its own, for the rights that one program lacks are not another's.
+        let mut check = Check::new(root, data, change, omit)?;
+        check.enter(program)?;
+        if check.refusal(None)?.is_none() {
+            found.push(check.reached()?);
+        }
+    }
+    Ok(found)
+}
+
 /// Why a library cannot move without another that the project keeps.
 fn alone(id: &str, kept: &[String], cause: Value) -> Value {
     let message = "The new version does not work with the version of this library in the project";
@@ -278,31 +301,30 @@ pub(crate) fn update(names: &[String], dry: bool, anyway: bool) -> Result<Value>
     // Also when nothing moves: the reply says whether the project compiles.
     let there = main.is_file();
     let mut lacks = false;
-    // A moved library that does not compile, so no lock may vouch for it.
-    let mut unfit = false;
+    // A moved library is what does not compile, so the main program is not.
+    let mut library = false;
     if !ids.is_empty() || there {
         let mut check = Check::new(root, &data, &change, &omit)?;
         // The main program first: a right that only a library lacks is not its.
         let mut broken = None;
-        let mut reached = None;
         if there {
             let scratch = check.entry();
             check.enter(main.canonicalize().map_err(|_| denied())?)?;
             broken = check.refusal(None)?;
             lacks = !check.needs.is_empty();
-            if broken.is_none() {
-                reached = Some(check.reached()?);
-            }
             check.enter(scratch)?;
         }
+        // What each program and test that compiles reaches, and the project
+        // as it is now. Read only when a library does not compile alone.
+        let mut held = None;
+        let mut before = None;
         for id in &ids {
             let source = format!("import {} as it\n", json!(id));
-            let Some(e) = check.refusal(Some(source))? else {
+            let Some(mut e) = check.refusal(Some(source.clone()))? else {
                 continue;
             };
             // It may only compile inside a program, unless an older copy that
-            // stays is in the way. Without such a program it counts as broken.
-            unfit |= !reached.as_ref().is_some_and(|program| program.holds(id));
+            // stays is in the way.
             let behind = |other: &String| {
                 let pin = pins.get(other.as_str());
                 let had = pin.and_then(|pin| pin["version"].as_str());
@@ -312,8 +334,35 @@ pub(crate) fn update(names: &[String], dry: bool, anyway: bool) -> Result<Value>
             let needed = beside.iter().filter(|(user, _)| user == id);
             let needed = needed.map(|(_, other)| other).filter(|other| behind(other));
             let kept: Vec<String> = needed.cloned().collect();
-            if !kept.is_empty() && problems.is_null() {
-                problems = alone(id, &kept, change.named(e));
+            if !kept.is_empty() {
+                if problems.is_null() {
+                    problems = alone(id, &kept, change.named(e));
+                }
+                continue;
+            }
+            if held.is_none() {
+                let mut programs = renewal.programs();
+                if there {
+                    programs.push(main.clone());
+                }
+                #[cfg(feature = "testing")]
+                programs.extend(crate::test_runner::test_files(root)?);
+                held = Some(vouching(root, &data, &change, &omit, programs)?);
+            }
+            if held.iter().flatten().any(|program| program.holds(id)) {
+                continue;
+            }
+            // One that failed this way before the move needs a program that
+            // nothing here is, and is no worse now.
+            if before.is_none() {
+                before = Some(Check::current(root, &omit)?);
+            }
+            let was = before.as_mut().map(|check| check.refusal(Some(source)));
+            let was = was.transpose()?.flatten();
+            if was.is_none_or(|was| was["code"] != e["code"]) && problems.is_null() {
+                e["package"] = json!(id);
+                problems = change.named(e);
+                library = true;
             }
         }
         if problems.is_null()
@@ -330,7 +379,10 @@ pub(crate) fn update(names: &[String], dry: bool, anyway: bool) -> Result<Value>
     if !problems.is_null() && !anyway && !ids.is_empty() {
         let mut e = error(
             "KS_PACKAGE_CONFLICT",
-            "The main program does not compile with the new versions",
+            match library {
+                true => "A library does not compile with the new versions",
+                false => "The main program does not compile with the new versions",
+            },
         );
         e["help"] = json!(
             "Nothing was changed. To take the new versions first and then change your code: kscript lib update --anyway"
@@ -352,7 +404,7 @@ pub(crate) fn update(names: &[String], dry: bool, anyway: bool) -> Result<Value>
             at.is_some_and(|at| exact(&root.join(at), pin))
         });
         let clean: BTreeSet<String> = clean.map(|(id, _)| (*id).to_owned()).collect();
-        let blocked = if !problems.is_null() || unfit {
+        let blocked = if !problems.is_null() {
             Some(json!({"why": "compile"}))
         } else {
             needs.first().map(
@@ -366,14 +418,16 @@ pub(crate) fn update(names: &[String], dry: bool, anyway: bool) -> Result<Value>
         locks = renewal.renew(&moved, &clean, blocked);
     }
     // Unknown without a main program, unless a library already failed.
-    let compiles =
-        (there || !problems.is_null() || unfit).then(|| problems.is_null() && !lacks && !unfit);
+    let compiles = (there || !problems.is_null()).then(|| problems.is_null() && !lacks);
     let mut reply = json!({
         "updated": updated, "added": added, "kept": kept, "needs": needs,
         "changed": changed && !dry, "compiles": compiles
     });
     if !locks.is_null() {
         reply["locks"] = locks;
+    }
+    if !problems.is_null() {
+        reply["problems"] = problems;
     }
     Ok(reply)
 }

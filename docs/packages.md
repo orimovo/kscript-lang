@@ -237,7 +237,7 @@ $ kscript lib update
 | A copy without a pin that you changed | Its version is not known, so it counts as old: the whole update stops and names it, also when nothing newer goes there |
 | Where a new library goes, something of yours is there | The whole update stops and names it. `lib add` and `make` do the same |
 | A package of your own | Stays |
-| Your program | The main program is compiled with the new versions first. If that fails, nothing changes and you see the errors. `--anyway` takes the versions, so that you can change your code after it |
+| Your program | The main program and each moved library are compiled with the new versions first. If that fails, nothing changes and you see the errors. A library that does not compile alone passes if a program or test that compiles uses it, or if it failed in the same way before. `--anyway` takes the versions, so that you can change your code after it |
 | `compiles` in the reply | Also said when nothing moved. `false` when the main program does not compile, or lacks a right. `null` without a main program |
 | `kscript.lock` and `kscript.dev.lock` | Both are renewed for the libraries that moved, or neither is. A lock that the project does not have is not made. `locks` in the reply says which happened |
 | All or nothing | A failure puts everything back. If the command is killed, the next `kscript lib get`, `add`, `why` or `update` repairs the folders |
@@ -255,7 +255,7 @@ $ kscript test
 | --- | --- | --- |
 | A program or the tests would get a new right, or a moved library lacks one | `right`, with `package` and `rights` | Give the right in `kscript.json` if you want it, then run the commands in `locks.run` |
 | Something differs that the update did not move: `kscript.json` or a package of your own changed since the lock, or a lock cannot be read | `different` | Review it, then run the commands in `locks.run` |
-| The main program or a moved library does not compile, as after `--anyway`, or a listed program or the tests cannot be loaded. Other programs and tests are not compiled | `compile` | Change your code, then run the commands in `locks.run` |
+| The main program or a moved library does not compile, as after `--anyway`, or a listed program or the tests cannot be loaded. Errors of your other programs and tests do not count here | `compile` | Change your code, then run the commands in `locks.run` |
 | A lock cannot be written | `write` | Make it writable, then run the commands in `locks.run` |
 
 Tests: [library_updates.rs](../tests/library_updates.rs). Every pull request also moves the starters of the last release to the new build ([starter_upgrade.py](../tools/starter_upgrade.py)).

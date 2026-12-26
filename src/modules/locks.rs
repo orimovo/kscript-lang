@@ -995,6 +995,21 @@ impl Renewal {
         }
     }
 
+    /// Each program that a lock lists.
+    pub(super) fn programs(&self) -> Vec<PathBuf> {
+        let mut found = BTreeSet::new();
+        for (_, text) in &self.locks {
+            let lock = serde_json::from_str::<Value>(text).unwrap_or_default();
+            for (program, _) in lock["programs"].as_object().into_iter().flatten() {
+                let mut parts = Path::new(program).components();
+                if parts.all(|part| matches!(part, Component::Normal(_))) {
+                    found.insert(self.root.join(program));
+                }
+            }
+        }
+        found.into_iter().collect()
+    }
+
     /// What happens to the locks, now that the libraries have moved. `moved`
     /// are those, and `clean` the ones whose folders hold what their pins name.
     /// `blocked` is why none can be renewed, when the update knows one already.

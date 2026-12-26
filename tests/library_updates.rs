@@ -338,21 +338,48 @@ fn an_update_renews_both_locks_or_neither() {
     assert_eq!(locks(&app), old);
 }
 
-/// Also when no program imports it, so that only the library itself can tell.
-#[test]
-fn an_update_renews_no_lock_for_a_library_that_does_not_compile() {
-    let mut app = locked();
+/// Locked with programs that import no library, so that only a library itself
+/// can tell what is wrong with it.
+fn unused(old: &str, new: &str) -> App {
+    let tint = library(TINT, "1.0.0", "export fn mix(): int => 2", &[]);
+    let wire = library(WIRE, "0.1.0-rc.1", old, &[]);
+    let mut app = App::new(Catalogue::new().add(wire).add(tint));
+    app.ok(&["lib", "add", WIRE]);
     app.put("main.kscript", "echo 1");
     app.ok(&["lock"]);
     app.ok(&["lock", "--env", "dev"]);
-    let wrong = "export fn one(): int => \"two\"";
-    let wire = library(WIRE, "0.1.0-rc.2", wrong, &[]);
+    let wire = library(WIRE, "0.1.0-rc.2", new, &[]);
     app.catalogue = Catalogue::new().add(wire).build();
+    app
+}
+
+const SOUND: &str = "export fn one(): int => 1";
+const WRONG: &str = "export fn one(): int => \"two\"";
+
+#[test]
+fn a_library_that_does_not_compile_stops_the_update_and_is_named() {
+    let app = unused(SOUND, WRONG);
+    let state = app.state();
+    let refused = app.fails(&["lib", "update"], "KS_PACKAGE_CONFLICT");
+    assert_eq!(refused[1]["package"], WIRE, "{refused}");
+    assert_eq!(app.state(), state);
+    // Taken anyway, no lock vouches for it.
     let old = locks(&app);
-    let reply = app.ok(&["lib", "update"]);
+    let reply = app.ok(&["lib", "update", "--anyway"]);
     assert_eq!(reply["compiles"], false, "{reply}");
+    assert_eq!(reply["problems"]["package"], WIRE, "{reply}");
     assert_eq!(reply["locks"]["why"], "compile", "{reply}");
     assert_eq!(locks(&app), old);
+}
+
+/// Some libraries compile only inside a program. One that the project does not
+/// reach and that failed alone before the move holds nothing back.
+#[test]
+fn a_library_that_never_compiled_alone_does_not_stop_the_update() {
+    let app = unused(WRONG, &format!("{WRONG}\nexport fn two(): int => 2"));
+    let reply = app.ok(&["lib", "update"]);
+    assert_eq!(reply["compiles"], true, "{reply}");
+    assert!(reply["locks"]["renewed"].is_array(), "{reply}");
 }
 
 #[test]

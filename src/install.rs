@@ -478,6 +478,17 @@ impl Check {
         })
     }
 
+    /// The project as its files are now.
+    pub(super) fn current(root: &Path, omit: &[String]) -> Result<Self> {
+        let root = root.canonicalize().map_err(|_| denied())?;
+        let entry = root.join(".lib-add.kscript");
+        Ok(Self {
+            app: Rc::new(Package::load(root, None, entry)?),
+            omit: omit.iter().cloned().collect(),
+            needs: vec![],
+        })
+    }
+
     /// Where a text stands, to come back to it after a program.
     pub(super) fn entry(&self) -> PathBuf {
         self.app.entry.clone()
