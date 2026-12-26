@@ -97,15 +97,15 @@ jobs:
         with:
           cache-bin: 'false'
           key: frontend
-          # The first host shard also lints the workspace with every feature.
+          # Save one full host build per OS.
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.suite == 'host' && matrix.shard == 1 }}
       # After rust-cache: a partial cache restore empties target/.
       - name: Fetch the catalogue named by catalogue.json
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/catalogue.py fetch --output target
       - if: matrix.suite == 'host' && matrix.shard == 1 && inputs.only == ''
         run: cargo fmt --all --check
-      - if: matrix.suite == 'host' && matrix.shard == 1 && inputs.only == ''
-        run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+      - if: matrix.suite == 'host' && matrix.shard == 1 && inputs.only == '' && runner.os != 'Windows'
+        run: &workspace-lint cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
       - name: Install cargo-nextest by digest
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/nextest.py
       - name: Run only the tests asked for
@@ -180,10 +180,15 @@ jobs:
           save-if: false
       - run: python -B tools/catalogue.py fetch --output target
       - run: python -B tools/nextest.py
-      - run: *parallel-tests
+      # Keep the lint on Windows, on its shortest job. Run it after tests
+      # so a lint failure never prevents this suite from running.
+      - id: parallel
+        run: *parallel-tests
       - name: Name the failed tests
         if: failure()
         run: python -B tools/failed_tests.py target/nextest/default/junit.xml
+      - if: ${{ !cancelled() && (steps.parallel.outcome == 'success' || steps.parallel.outcome == 'failure') }}
+        run: *workspace-lint
 
   # What a change to documents only runs beside `checks`: the tests that read
   # documents, on Linux. tools/check.py holds the list to every such test.
