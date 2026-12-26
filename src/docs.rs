@@ -65,7 +65,6 @@ pub(crate) fn describe(catalogue: &Catalogue, name: &str) -> Result<Value> {
         if symbol["module"] != 1 || symbol["exported"] != true {
             continue;
         }
-        let start = symbol["start"].as_u64().unwrap_or(0) as usize;
         let id = symbol["id"].as_u64().unwrap_or(0) as usize;
         let mut item = json!({
             "name": symbol["name"],
@@ -76,7 +75,14 @@ pub(crate) fn describe(catalogue: &Catalogue, name: &str) -> Result<Value> {
         if let Some(guards) = symbol.get("guards") {
             item["guards"] = guards.clone();
         }
-        comment(&mut item, &root.source, start);
+        // A struct in a contract part gives a function of its own, whose
+        // offsets point into that part.
+        let name = symbol["name"].as_str().unwrap_or_default();
+        if let Some((source, start)) =
+            declaration(root, |s| matches!(s, S::Fn(f) if f.name == name))
+        {
+            comment(&mut item, source, start);
+        }
         functions.push(item);
     }
     let mut types = Vec::new();
