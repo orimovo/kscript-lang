@@ -444,6 +444,24 @@ A [`settings` block](settings.md) names every value a program may get.
 
 The [tests](../tests/settings.rs) cover these cases with a made-up secret that no output may repeat. ⚠️ A setting that is not `hidden` is ordinary data, so the program may print it. Mark a password, key or connection text `hidden`.
 
+### The operator runs a migration
+
+A migration can make what a program may not, such as a view. So the database provider has to know that a person runs it, and only the host can say so.
+
+| Threat | Guard |
+| --- | --- |
+| A program that says it | The host sets `KSCRIPT_OPERATOR_MIGRATION=1` on the provider process. A request cannot carry it |
+| A shell, a CI setting or a list of the host that already has it | A provider starts with an empty environment, and the host removes the name before it decides |
+| Another command | Only `db migrate`, `db rollback` and `db fresh` of the package the application lists as `kscript/database` set it |
+| Seeders and other code in the same command | The mark is for one change of the tables. That provider ends with it, and also before anything that is no question about the migrations, such as the first row a seeder saves. The next one has none |
+| A person who wants no mark | Set `KSCRIPT_NO_OPERATOR_MARK`: no command gives the mark back, `serve` included |
+| `kscript serve` | It runs `db migrate` with the mark only with `--service local`, and only on the data of the local service or on a database that this command started. A server that runs already (`external: true`) gets none, and nor does another `--service` |
+| A program that calls `database.migrate()` | No mark. The same holds for a built program, a worker and `kscript test`, also with a fresh database for each file |
+
+⚠️ The migrations are those of the project's own folder. When nothing waits, a `migrate --seed` whose first database call is a migration of its own still has the mark.
+
+Tests: [operator_mark.rs](../tests/operator_mark.rs), and the unit tests of [program_command.rs](../src/program_command.rs), [local_service.rs](../src/local_service.rs) and [service.rs](../src/service.rs).
+
 ### Serving HTTP
 
 A library that delegates HTTP calls to the reviewed adapter needs `"listen": true` on its direct dependency record in the application manifest. Review the wrapper code and lock the graph. The delegation permits use of the adapter and still requires a runtime listener grant. Removing or changing a delegation requires another lock review.

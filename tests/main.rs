@@ -127,6 +127,7 @@ mod native_unreachable;
 mod no_effect;
 mod nullability;
 mod open_functions;
+mod operator_mark;
 mod optional_fields;
 mod own_methods;
 mod own_program;

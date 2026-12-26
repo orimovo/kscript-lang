@@ -145,7 +145,7 @@ pub(crate) struct Lifecycle {
     /// The secrets, until the containers have stopped.
     files: std::sync::Arc<Files>,
     /// Runs when the services are there, before the first step.
-    pub(crate) migrate: Option<Box<dyn Fn() -> Result<()>>>,
+    pub(crate) migrate: Option<crate::local_service::Migration>,
     pub(crate) reload: bool,
 }
 fn call(
@@ -474,7 +474,8 @@ impl Lifecycle {
                 }
             }
             if let Some(migrate) = &self.migrate {
-                migrate()?;
+                let ports: Vec<_> = self.services.iter().filter_map(|s| s.port).collect();
+                migrate(&ports)?;
             }
             self.steps(&self.before)?;
             let result = if Self::stopped() {

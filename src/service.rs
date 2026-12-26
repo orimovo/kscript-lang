@@ -109,6 +109,8 @@ struct Channel {
     id: u64,
     /// The run began a transaction, so the provider is told when it ends.
     held: bool,
+    /// Started with `OPERATOR`, so it goes when the mark does.
+    marked: bool,
 }
 /// What a provider lists as its features.
 #[derive(Clone, Copy)]
@@ -128,6 +130,20 @@ impl Drop for Channel {
 /// Tells a provider that a person reads the notes it puts beside a reply.
 const DEVELOPING: &str = "KSCRIPT_DEVELOPING";
 static SHOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Tells a provider that the operator runs a migration, so it may make what a
+/// program may not. A frame cannot say it, and no environment of a program or
+/// a shell reaches a provider.
+const OPERATOR: &str = "KSCRIPT_OPERATOR_MIGRATION";
+static MIGRATES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// What changes the tables. The mark ends with the first of these that is
+/// answered, and with anything else that is no `sql.status`.
+const CHANGES: [&str; 4] = ["sql.apply", "sql.change", "sql.migrate", "sql.rollback"];
+/// The next provider is started with `OPERATOR`, for one change of the tables.
+/// Only the developer command that runs migrations says this.
+#[cfg(all(feature = "host", feature = "ide"))]
+pub(crate) fn operator_migrates() {
+    MIGRATES.store(true, Ordering::Relaxed);
+}
 /// The mark of a note: a field of a reply that is for that person and is no
 /// value of it.
 const NOTE: u32 = 1 << 30;
@@ -189,6 +205,7 @@ impl Channel {
         path: &Path,
         helper: Option<usize>,
         environment: Vec<(OsString, OsString)>,
+        marked: bool,
     ) -> Checked<Self> {
         let permit = Arc::new(Permit::take(helper)?);
         let mut command = Command::new(path);
@@ -198,18 +215,24 @@ impl Channel {
             .envs(environment)
             .envs([crate::system::FRAMES])
             .env_remove(DEVELOPING)
+            .env_remove(OPERATOR)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
         if SHOWN.load(Ordering::Relaxed) {
             command.env(DEVELOPING, "1");
         }
+        if marked {
+            command.env(OPERATOR, "1");
+        }
         #[cfg(feature = "ide")]
         apart(&mut command);
         let mut child = crate::process::start(&mut command).map_err(|_| IO)?;
         let input = child.stdin.take().unwrap();
         let output = child.stdout.take().unwrap();
-        Self::over(input, output, Some(child), permit)
+        let mut channel = Self::over(input, output, Some(child), permit)?;
+        channel.marked = marked;
+        Ok(channel)
     }
 
     /// Without a child the other end is the program that started this one.
@@ -249,6 +272,7 @@ impl Channel {
             known: None,
             id: 0,
             held: false,
+            marked: false,
         };
         // At most one outstanding request, and a cancel behind it. A child
         // that never drains its stdin or stalls midway through a reply cannot
@@ -577,8 +601,14 @@ pub struct Service {
     /// For a helper thread: the workers of the process, and the provider the
     /// channel leads to.
     helper: Option<(usize, PathBuf)>,
+    /// A test has a mark of its own.
+    mark: Option<&'static std::sync::atomic::AtomicBool>,
 }
 impl Service {
+    fn mark(&self) -> &'static std::sync::atomic::AtomicBool {
+        self.mark.unwrap_or(&MIGRATES)
+    }
+
     pub fn help(&mut self, workers: usize) {
         let path = self.helper.take().map(|(_, path)| path);
         self.helper = Some((workers, path.unwrap_or_default()));
@@ -617,7 +647,7 @@ impl Service {
             self.channel = None;
         }
         if self.channel.is_none() {
-            self.channel = Channel::start(path, Some(*workers), vec![]).ok();
+            self.channel = Channel::start(path, Some(*workers), vec![], false).ok();
         }
         let answers = self
             .channel
@@ -641,10 +671,22 @@ impl Service {
         if read && matches!(args, Val::List(fields) if !reads(fields)) {
             return Err("KS_READ_ONLY");
         }
+        let op = match args {
+            Val::List(fields) => match fields.first() {
+                Some(Val::Str(op)) => Some(&**op),
+                _ => None,
+            },
+            _ => None,
+        };
+        let changes = op.is_some_and(|op| CHANGES.contains(&op));
+        // Such as the first row that a seeder saves.
+        if !changes && op != Some("sql.status") {
+            self.mark().store(false, Ordering::Relaxed);
+        }
         let begins = matches!(args, Val::List(fields) if begins(fields));
         let (fields, encoded) = encode(args, if read { 4 } else { usize::from(begins) })?;
         let bytes = matches!(fields.first(), Some(Val::Str(op)) if &**op == "http.requestBytes");
-        self.with(path, deadline, |channel| {
+        let reply = self.with(path, deadline, |channel| {
             if bytes
                 && !channel
                     .features(deadline)
@@ -661,7 +703,11 @@ impl Service {
             frame(mark, &encoded, None)
                 .and_then(|request| channel.exchange(request, deadline))
                 .map_err(|code| (code, false))
-        })
+        });
+        if changes && self.mark().swap(false, Ordering::Relaxed) {
+            self.channel = None;
+        }
+        reply
     }
 
     /// A call that ends with bytes. A provider that does not know them gets
@@ -674,6 +720,7 @@ impl Service {
         deadline: Instant,
     ) -> Checked<Reply> {
         let (fields, encoded) = encode(args, 1)?;
+        self.mark().store(false, Ordering::Relaxed);
         self.with(path, deadline, |channel| {
             let lost = |code| (code, false);
             channel.held |= begins(fields);
@@ -695,6 +742,7 @@ impl Service {
         keep: &mut dyn FnMut(&[u8]) -> Checked<()>,
     ) -> Checked<(Reply, bool)> {
         let (_, encoded) = encode(args, 3)?;
+        self.mark().store(false, Ordering::Relaxed);
         self.with(path, deadline, |channel| {
             if !channel
                 .features(deadline)
@@ -728,7 +776,7 @@ impl Service {
         let request = frame(&[], &texts(fields, 1)?, data)?;
         if self.channel.is_none() {
             self.channel = Some(match path {
-                Some(path) => Channel::start(path, None, environment())?,
+                Some(path) => Channel::start(path, None, environment(), false)?,
                 #[cfg(feature = "own")]
                 None => {
                     let permit = Arc::new(Permit::take(None)?);
@@ -758,9 +806,14 @@ impl Service {
         if deadline <= Instant::now() {
             return Err(TIMEOUT);
         }
+        let marked = self.mark().load(Ordering::Relaxed);
+        if self.channel.as_ref().is_some_and(|c| c.marked && !marked) {
+            self.channel = None;
+        }
         if self.channel.is_none() {
             let helper = self.helper.as_ref().map(|(workers, _)| *workers);
-            self.channel = Some(Channel::start(path, helper, vec![])?);
+            let marked = marked && helper.is_none();
+            self.channel = Some(Channel::start(path, helper, vec![], marked)?);
         }
         let channel = self.channel.as_mut().unwrap();
         run(channel).map_err(|(code, keep)| {
@@ -866,6 +919,63 @@ mod tests {
             assert!(!reads(&fields(other)), "{other:?}");
         }
         assert!(!reads(&[Val::Null, Val::Str("sql.query".into())]));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_provider_is_marked_for_one_change_of_the_tables() {
+        const SAYS: &str = r#"#!/bin/sh
+echo "${KSCRIPT_OPERATOR_MIGRATION-unset}" >> starts
+while :; do
+    size=$(dd bs=1 count=4 2>/dev/null | od -An -tu4 | tr -d ' ')
+    [ -n "$size" ] || exit 0
+    dd bs=1 count="$size" 2>/dev/null >/dev/null
+    printf '\004\000\000\000\000\000\000\000'
+done
+"#;
+        static OWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        let provider = Stoppable::with("mark", SAYS);
+        let path = provider.0.join("provider");
+        let deadline = || Instant::now() + Duration::from_secs(30);
+        // The marks of the providers that these operations started.
+        let marks = |operations: &[&str]| {
+            OWN.store(true, Ordering::Relaxed);
+            let _ = std::fs::remove_file(provider.0.join("starts"));
+            let mut service = Service {
+                mark: Some(&OWN),
+                ..Default::default()
+            };
+            for op in operations {
+                let args = Val::List(Shared::new(vec![Val::Str((*op).into())]));
+                assert!(service.call(&path, &args, false, deadline()).is_ok());
+            }
+            let starts = std::fs::read_to_string(provider.0.join("starts")).unwrap();
+            starts.split_whitespace().collect::<Vec<_>>().join(" ")
+        };
+        assert_eq!(marks(&["sql.status", "sql.status", "sql.apply"]), "1");
+        // What comes after the change, such as a seeder, has no mark.
+        for change in CHANGES {
+            assert_eq!(
+                marks(&["sql.status", change, change]),
+                "1 unset",
+                "{change}"
+            );
+        }
+        // Nor has a seeder when nothing had to change.
+        assert_eq!(
+            marks(&["sql.status", "sql.execute", "sql.apply"]),
+            "1 unset"
+        );
+        assert_eq!(marks(&["sql.query"]), "unset");
+
+        // Not even a list of the host's own can carry it.
+        let _ = std::fs::remove_file(provider.0.join("starts"));
+        let claim = vec![(OPERATOR.into(), "1".into())];
+        let channel = Channel::start(&path, None, claim, false).unwrap();
+        let request = frame(&["done"], &[], None).unwrap();
+        assert!(channel.exchange(request, deadline()).is_ok());
+        let starts = std::fs::read_to_string(provider.0.join("starts")).unwrap();
+        assert_eq!(starts, "unset\n");
     }
 
     // Nothing starts: the path does not exist, so an attempt would be KS_SERVICE.
