@@ -1,5 +1,5 @@
-//! `= []` and `= {}` as the default of a field or a parameter. Nothing else
-//! that is built from parts is a default.
+//! `= []` and `= {}` as the default of a field or a parameter. They
+//! are constants. Anything else that is built from parts runs: `defaults`.
 use super::*;
 
 /// The value of an empty list or map as it is written.

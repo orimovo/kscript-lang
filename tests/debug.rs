@@ -1330,6 +1330,35 @@ echo "end"
     }
 
     #[test]
+    fn a_mistake_in_a_value_counts_as_caught_only_where_its_name_is() {
+        for (handler, stops) in [
+            ("let n = [1, 2][9] catch Index => 0\necho n", false),
+            ("try {\n    echo [1, 2][9]\n} catch {\n    echo 0\n}", true),
+            (
+                "try {\n    echo [1, 2][9]\n} catch Key {\n    echo 0\n}",
+                true,
+            ),
+        ] {
+            let mut client = Client::start(&format!("{handler}\n"));
+            client.launch(false);
+            client.request("setExceptionBreakpoints", json!({"filters":["uncaught"]}));
+            client.go();
+            if stops {
+                client.stack("exception");
+                let info = client.request("exceptionInfo", json!({"threadId":1}));
+                assert_eq!(info["breakMode"], "unhandled", "{handler}");
+                assert_eq!(info["exceptionId"], "KS_INDEX", "{handler}");
+                client.on();
+                client.event("output");
+                client.exit(3);
+            } else {
+                client.prints("0\n");
+                client.exit(0);
+            }
+        }
+    }
+
+    #[test]
     fn a_failure_of_the_language_pauses_with_its_help() {
         for (failing, code) in [
             ("n * 9223372036854775807", "KS_OVERFLOW"),

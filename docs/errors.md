@@ -1,6 +1,6 @@
 # Handle errors
 
-A function reports a failure with `throw`, and a caller handles it with `catch`. Only expected failures can be caught. Faults such as dividing by zero stop the program.
+A function reports a failure with `throw`, and a caller handles it with `catch`. A mistake in a value, such as dividing by zero, stops the program unless a `catch` names it.
 
 ## Throw and catch
 
@@ -54,6 +54,99 @@ A misspelt name is a warning in `kscript check` and in your editor: `throw NotFu
 
 A capital letter filters by type. A lowercase word only names the failure. `kscript check` reports `KS_CATCH` if a lowercase word looks like a type name, such as `catch custom` for `Custom`.
 
+## Catch a mistake in a value
+
+```kscript
+let xs = ["a", "b"]
+let row = {name: "Ada"}
+let person: any = null
+
+echo xs[3] catch Index => "none" // none
+echo row["city"] catch Key => "unknown" // unknown
+echo 10 / 0 catch Math => 0.5 // 0.5
+echo person.name->upper() catch Null => "-" // -
+
+for text in ["4", "0", "x"] {
+    try {
+        echo 100->divFloor(text->toInt())
+    } catch Math | Type as err {
+        echo err.type
+    }
+}
+// 25
+// Math
+// Type
+```
+
+| Name | Mistake |
+| --- | --- |
+| `Index` | No item at this position |
+| `Key` | No entry with this key |
+| `Math` | Division by zero, or a number too large for `int` |
+| `Null` | A field, a method or an operator on null |
+
+- ⚠️ Only a `catch` that names the mistake takes it, also in a list such as `Math | Key`. `catch =>`, `catch err` and `catch Error` do not, so a slip in the program is never hidden. The program then stops with its code, such as `KS_INDEX`, and the help shows what to write.
+- `finally` runs for a mistake too. A `return`, `break` or `continue` out of it does not drop the mistake.
+- The value has `type`, `message` and `code`. `throw err` passes it on, and [`err->where()`](#where-an-error-came-from) says where it happened.
+- A change that failed leaves the list or map as it was.
+- `kscript check` reports `KS_CATCH_UNUSED` for a name that nothing there can fail with.
+- `error Index {}` is `KS_NAME`. The four names belong to KScript.
+
+A visitor of a website gets a plain 500 for a mistake that nothing catches.
+
+## Catch what goes wrong outside
+
+These come from files and programs. A `catch` without a name takes them too.
+
+| Name | Failure | Code when nothing catches it |
+| --- | --- | --- |
+| `FileNotFound` | No such file or folder | `KS_FILE_MISSING` |
+| `FileExists` | The file is there already, or the folder is not empty | `KS_EXISTS`, `KS_NOT_EMPTY` |
+| `IO` | The system refused, or the disk is full. `catch IO` also takes `FileNotFound` and `FileExists` | `KS_IO` |
+| `Timeout` | A program ran longer than its `timeout:` | `KS_PROCESS_TIMEOUT` |
+
+```kscript
+import "kscript/io" as io
+
+let notes = io.readText("notes.txt") catch FileNotFound => ""
+
+try {
+    io.writeText("report.txt", notes)
+} catch IO as err {
+    echo "{err.path}: {err.message}"
+}
+```
+
+`err.path` is the name that the program wrote, never the full path on the disk. It is null for `Timeout`.
+
+## Where an error came from
+
+`err->where()` says where a caught error happened, so a log line can name the place.
+
+```kscript
+fn price(row: map): int => row["price"]
+
+fn total(rows: list<map>): int => rows->map(price)->sum()
+
+try {
+    echo total([{price: 4}, {cost: 5}])
+} catch Key as err {
+    echo err->where()?.file // main.kscript
+    echo err->where()?.line // 1
+}
+```
+
+| Field | What it holds |
+| --- | --- |
+| `file` | The file, as a path in the project |
+| `line`, `column` | The place in it |
+| `calls` | The calls from the `catch` to that place, the nearest first. Each has `file`, `line`, `column` and `function` |
+
+- Ask on the name that the `catch` gives. A copy of the error or a parameter with the same name does not know.
+- An error that `throw err` passes on keeps its first place.
+- The error itself holds no place, so none reaches its JSON or a visitor.
+- A program that was built with `--no-places` answers `null`.
+
 ## Give an error its own fields
 
 Declare the error to have its fields checked where it is thrown.
@@ -73,6 +166,33 @@ try {
 ```
 
 Use `export error Name { ... }` to share it, and `catch lib.Name` in the importing file. The full rules are in [typed payloads](language.md#typed-payloads).
+
+Two declarations of one name are two errors (unreleased). Your `catch GiveUp` takes your `GiveUp`. It does not take the `GiveUp` of a package, which is `catch jobs.GiveUp`.
+
+A declaration can hold the message and the values a `throw` leaves out (unreleased).
+
+```text
+error OutOfStock(message: "Out of stock") { left: int = 0 }
+throw OutOfStock
+```
+
+## Group errors into a family
+
+`extends` makes one error a kind of another (unreleased). A `catch` of the parent takes the child too.
+
+```text
+error Storage { path: string }
+error FileGone extends Storage
+error UserGone extends NotFound
+
+try {
+    throw FileGone "No file" { path: "a.txt" }
+} catch Storage as e {
+    echo "{e.type}: {e.path}"
+}
+```
+
+The output is `FileGone: a.txt`. A site answers 404 for `UserGone`, the status of `NotFound`. The full rules are in [typed payloads](language.md#typed-payloads).
 
 ## Tell a visitor of a site
 
@@ -146,11 +266,13 @@ echo parse({title: "Dune", pages: 0})
 
 | Can be caught | Stops the program |
 | --- | --- |
-| Your own `throw` | `KS_DIV_ZERO`, `KS_OVERFLOW`, `KS_INDEX`, `KS_KEY` |
-| A failed method conversion, such as `"x"->toInt()`, as `Type` | A type or refinement failure outside a typed boundary |
-| A typed binding with a `catch` | Limits such as `KS_MEMORY`, and grants such as `KS_GRANT` |
+| Your own `throw` | A type or refinement failure outside a typed boundary |
+| A failed method conversion, such as `"x"->toInt()`, as `Type` | A limit: `KS_MEMORY`, `KS_RESOURCE_LIMIT`, `KS_STEP_LIMIT`, `KS_TIMEOUT` |
+| A typed binding with a `catch` | A right that was not given, `KS_GRANT` |
+| [A mistake in a value](#catch-a-mistake-in-a-value), by its name | A stream or a request that ended, `KS_STREAM`, `KS_CANCELLED` |
+| [A file or a program that failed](#catch-what-goes-wrong-outside) | |
 
-A fatal failure runs no `catch` and no `finally`. Check first instead. The full list is under [fatal failures](language.md#fatal-failures).
+A fatal failure runs no `catch` and no `finally`. The full list is under [fatal failures](language.md#fatal-failures). Often a check says it better than a `catch`:
 
 ```kscript
 let totals = [10, 20]
@@ -161,7 +283,7 @@ echo totals->first() ?? 0
 
 ## Uncaught errors
 
-An uncaught `throw` ends the program with `KS_THROW` and exit code 3. The person who runs it sees the message, the line, and what called it.
+An uncaught `throw` ends the program with `KS_THROW` and exit code 3, a mistake with its own code. The person who runs it sees the message, the line, and what called it.
 
 ```kscript
 fn best(scores: list<int>): int {
@@ -184,12 +306,21 @@ error[KS_THROW]: No scores yet
 | Where | What it shows |
 | --- | --- |
 | A terminal | As above |
-| JSON (`--json`, or output that is not a terminal) | `message`, the place, and `calls`: up to 16 places with `file`, `function` and `span`, the nearest first |
-| A program from `kscript build` | The message, then `file:line in function` for the `throw` and each call |
+| JSON (`--json`, or output that is not a terminal) | `message`, the place, and `calls`: every place with `file`, `function` and `span`, the nearest first |
+| A program from `kscript build` | The code, the place and the message, then each function with the place of its call |
 | A web visitor | A status only, as [HTTP errors](http.md#errors) describes |
-| The log of a service | The type, the place and the calls, [never the message](http.md#see-what-failed) |
+| [The log of a server](debugging.md#read-the-log-of-a-server) | The type of the error or the code, the file, the line and the calls. Never the message |
 | `kscript test` | The same as above, with [what the test printed](testing.md#when-a-test-fails) |
 | A [library command](packages.md#library-commands-and-imported-methods) | The code only |
+
+A terminal shows the nearest 16 calls. Add `--stack-trace` to see them all, also to a built program. A function that calls itself again and again is one line with its count:
+
+```text
+KS_DIV_ZERO prices.kscript:3:18  Division by zero
+  in average, called at prices.kscript:9:12
+  in walk, called at prices.kscript:14:5 (40 times)
+  in report, called at main.kscript:6:1
+```
 
 A `Validation` with a list in `errors` also says what is wrong, one line for each place. So does JSON that [a mapping](language.md#json-mappings) reads, and [a form](language.md#read-a-form):
 
@@ -210,7 +341,7 @@ error[KS_THROW]: The order is not valid
 
 Of any other exception only `message` is shown, never the type or other fields. It is one line of at most 1,000 characters, and control characters are replaced. A [hidden value](language.md#hidden-fields) in it stays `<hidden>`. A failure that is thrown again keeps the place of its first `throw`, unless another one was thrown in between.
 
-Every other failure, such as a division by zero, lists its calls in the same way in a terminal, in JSON and in `kscript test`. A program from `kscript build` names only its code and a function number.
+Every other failure, such as a division by zero, lists its calls in the same way, also in a program from `kscript build`. One that was built with `--no-places` names only its code and the number of a function.
 
 `throw "No scores yet"` has the type `Error`, so `catch Error` and a plain `catch` handle it.
 

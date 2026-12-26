@@ -1,4 +1,6 @@
 //! Standalone source formatter. Use the compiler's grammar without loading modules.
+#[path = "../currencies.rs"]
+mod currencies;
 #[path = "../in_place.rs"]
 mod in_place;
 #[path = "../json.rs"]

@@ -338,6 +338,20 @@ echo kept.length"
     project.prints(&["--steps", "20000", "--deadline", "60"], &lines);
 }
 
+#[test]
+fn a_handler_has_a_budget_although_a_person_started_the_run() {
+    let main = "let made = desk.guard(fn() {
+    var i = 0
+    while true { i = (i + 1) % 9 }
+    return i
+})
+echo made.ok
+echo made.code";
+    let project = Project::new("endless", main);
+    // Without the budget the deadline would end the whole run.
+    project.prints(&["--deadline", "60"], &["false", "KS_STEP_LIMIT"]);
+}
+
 /// The terminal lists what a handler refused, as it does at the end of a run.
 /// The window has the message only, and the next failure nothing of this one.
 #[test]

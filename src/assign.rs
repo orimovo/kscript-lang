@@ -1,8 +1,11 @@
 //! Index and field assignment. Kept apart from `values` so a standalone program
 //! that never assigns under a binding does not carry it.
-use crate::values::{
-    LIMIT, MAX_BYTES, MAX_ITEMS, SECRET,
-    Val::{self, *},
+use crate::{
+    room,
+    values::{
+        LIMIT, MAX_BYTES, SECRET,
+        Val::{self, *},
+    },
 };
 
 impl Val {
@@ -21,7 +24,10 @@ impl Val {
     /// `r.xs = r.xs->push(x)` replaces what `keys` lead to. Put null there
     /// first when it is the method's receiver and nothing else holds any
     /// container on the way, so the method can change it in place.
-    pub(crate) fn release_path(&mut self, stack: &[Val], count: usize, keys: usize) {
+    pub(crate) fn release_path(&mut self, stack: &[Val], count: usize, name: &str, keys: usize) {
+        if !crate::values::certain(stack, count, name) {
+            return;
+        }
         let Some(at) = stack.len().checked_sub(count + 1) else {
             return;
         };
@@ -73,6 +79,22 @@ impl Val {
         *at = Null;
     }
 
+    /// Whether `keys` lead over a null.
+    pub(crate) fn null_on(&self, keys: &[Val]) -> bool {
+        let mut at = self;
+        for key in keys {
+            let next = match (at, key) {
+                (List(xs), Int(n)) => usize::try_from(*n).ok().and_then(|n| xs.get(n)),
+                (Map(xs), Str(k)) => xs.get(&**k),
+                (Null, _) => return true,
+                _ => None,
+            };
+            let Some(next) = next else { return false };
+            at = next;
+        }
+        false
+    }
+
     /// `root[k1][k2] = value`, in place wherever nothing else holds the
     /// container. Nothing changes on failure. The caller charges `cost` either
     /// way, so failed writes cannot do unpaid work.
@@ -90,9 +112,6 @@ impl Val {
                 (List(xs), Int(n)) => {
                     let n = usize::try_from(*n).map_err(|_| "KS_INDEX")?;
                     if last && n == xs.len() {
-                        if n == MAX_ITEMS {
-                            return Err(LIMIT.into());
-                        }
                         extra = if n == 0 { 0 } else { 2 };
                         None
                     } else {
@@ -104,9 +123,6 @@ impl Val {
                     if found.is_none() {
                         if !last {
                             return Err("KS_KEY".into());
-                        }
-                        if xs.len() == MAX_ITEMS {
-                            return Err(LIMIT.into());
                         }
                         extra = k.len() + if xs.is_empty() { 2 } else { 4 };
                     }
@@ -134,7 +150,7 @@ impl Val {
         };
         let (held, height) = self.charged(0, cost)?;
         let total = (held + added + extra).saturating_sub(removed);
-        if total > MAX_BYTES {
+        if total > room::MOST {
             return Err(LIMIT.into());
         }
         let height = height.max(keys.len() + levels);
@@ -149,6 +165,7 @@ impl Val {
                     let n = *n as usize;
                     if xs.is_shared() {
                         *cost += xs.len();
+                        room::items(xs.len())?;
                     }
                     let (kind, checked) = xs.checked_items();
                     xs.make_mut();
@@ -159,7 +176,7 @@ impl Val {
                         let value = value.take().ok_or("KS_STACK")?;
                         match items.get_mut(n) {
                             Some(slot) => *slot = value,
-                            None => items.push(value),
+                            None => room::keep(items, value)?,
                         }
                         break;
                     }
@@ -168,6 +185,7 @@ impl Val {
                 (Map(xs), Str(k)) => {
                     if xs.is_shared() {
                         *cost += xs.len();
+                        room::room(xs.len() * room::ENTRY)?;
                     }
                     xs.make_mut();
                     xs.set_measured(size, height);

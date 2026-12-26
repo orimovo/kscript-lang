@@ -2097,6 +2097,34 @@ fn shadowed(
         })
 }
 
+// Whether `name` is what a `catch` around the cursor calls its error.
+fn caught(source: &str, start: usize, tokens: &[&str], name: &str) -> bool {
+    let at = |i: usize| {
+        tokens[i + 1..]
+            .iter()
+            .position(|t| matches!(*t, "{" | "=>"))
+    };
+    let catches = (0..tokens.len()).filter(|&i| tokens[i] == "catch");
+    let mut found = catches.filter_map(|i| Some((i, i + 1 + at(i)?)));
+    found.any(|(i, open)| match tokens[open] {
+        // The first `{` can also be the one after a filter.
+        "{" => {
+            let named = tokens[i + 1..open].iter().take(1);
+            let after = tokens[i + 1..open].windows(2).filter(|t| t[0] == "as");
+            let mut depth = 0;
+            named.chain(after.map(|t| &t[1])).any(|t| *t == name)
+                && tokens[open..].iter().all(|t| {
+                    depth += i32::from(*t == "{") - i32::from(*t == "}");
+                    depth > 0
+                })
+        }
+        _ => {
+            let line = source[..start].rfind('\n').map_or(0, |at| at + 1);
+            name == "err" && source[line..start].contains("catch")
+        }
+    })
+}
+
 // A parameter name in a handler declaration completes from the `:name`
 // segments of every route path that names the handler. Developer builds only.
 #[cfg(feature = "lsp")]
@@ -2553,6 +2581,19 @@ fn complete_in(
         let Some(tree) = member_tree(s, start, &tokens) else {
             return Ok(empty);
         };
+        // `datetime.now()`. The text before the cursor names no such variable.
+        if *op == "."
+            && !matches!(tokens.as_slice(), [.., "." | "->" | "?.", _, _])
+            && let Some(call) = compiler::moments::type_call(receiver)
+            && !tokens
+                .windows(2)
+                .any(|t| matches!(t[0], "let" | "var") && t[1] == *receiver)
+        {
+            offer(call, parens);
+        }
+        if *op == "->" && caught(s, start, &tokens, receiver) {
+            offer("where", parens);
+        }
         let graph = project(&tree);
         let target = match tokens.as_slice() {
             // `cards.Card.Action.` names an enum an imported block declares.

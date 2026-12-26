@@ -584,6 +584,29 @@ fn planning_deadline_respects_and_restores_the_callers_budget() {
     HOST.with_borrow_mut(|host| assert_eq!(host.deadline.take(), Some(expired)));
 }
 
+/// A thread that helps with a request keeps its limits on what it reads.
+#[cfg(feature = "parallel-exec")]
+#[test]
+fn a_helper_reads_as_strictly_as_the_request_it_helps() {
+    let long = format!("[{}1]", "1,".repeat(20_000));
+    let read = |text: &str| crate::values::Val::Str(text.into()).method("parseJson", &[]);
+    let until = Instant::now() + Duration::from_secs(60);
+    HOST.with_borrow_mut(|host| host.deadline = Some(until));
+    let given = deadline();
+    HOST.with_borrow_mut(|host| host.deadline = None);
+    assert_eq!(given, (Some(until), true));
+    std::thread::scope(|scope| {
+        for (given, fits) in [(given, false), ((Some(until), false), true)] {
+            let (long, read) = (&long, &read);
+            scope.spawn(move || {
+                inherit(given);
+                let _allowed = crate::room::allow(1 << 30, check_deadline, answering);
+                assert_eq!(read(long).is_ok(), fits);
+            });
+        }
+    });
+}
+
 #[test]
 fn an_expired_run_deadline_fails_the_next_check() {
     configure(&["--deadline".into(), "1".into()]).unwrap();
