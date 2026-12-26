@@ -124,6 +124,7 @@ After the first example it prints `We have Emma already`.
 | `Book->findBy(title: "Dune")` | The one book that matches, or null. Two matches throw `ModelError` |
 | `Book->where(pages: 412)` | Only books with exactly this value |
 | `Book->where(.pages > 300 and .title->contains("sea", ignoreCase))` | Only books that pass the condition |
+| `Book->search(text, [.title])` | [Books that hold every word](full-text-search.md#search-your-records), best match first |
 | `->orderBy(.title)`, `->latest()`, `->oldest(.day)` | The order |
 | `->rows(20, offset: 40)` | A list, at most 100 |
 | `->paginate(20, page: text)` | `items`, `page`, `lastPage`, `total` and `hasMore` |

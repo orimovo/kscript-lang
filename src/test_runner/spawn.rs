@@ -1,0 +1,138 @@
+//! `--watch` and `--parallel` start this program again. A new process sees the
+//! files as they are now and shares nothing with another one.
+
+use crate::{Result, json::json};
+use serde_json::Value;
+use std::{
+    io::Read,
+    path::PathBuf,
+    process::{Child, ChildStdin, Command, Stdio},
+    time::{Duration, SystemTime},
+};
+
+/// The same program with the same settings, to run `args` of `kscript test`.
+fn again(args: &[String], environment: &str, human: bool) -> Result<Command> {
+    let program = std::env::current_exe().map_err(|_| json!({"code":"KS_TEST_PROCESS"}))?;
+    let mut command = Command::new(program);
+    command.arg("test").args(args);
+    #[cfg(all(feature = "host", feature = "ide"))]
+    if crate::modules::at_once() {
+        // Before `--locked`, which stays last.
+        let mut all: Vec<_> = args.to_vec();
+        let at = all.len() - usize::from(all.last().is_some_and(|a| a == "--locked"));
+        all.splice(at..at, ["--jobs".to_owned(), "now".to_owned()]);
+        command = Command::new(command.get_program());
+        command.arg("test").args(all);
+    }
+    if !human {
+        command.arg("--json");
+    }
+    if environment != "prod" {
+        command.env("KSCRIPT_ENV", environment);
+    }
+    Ok(command)
+}
+
+/// Set for a process that a run started. It says what `--filter` means to a
+/// process of `--parallel`.
+pub(super) const PARENT: &str = "KSCRIPT_TEST_WORKER";
+
+/// A started process. Its input stays open as long as this one lives.
+struct Started {
+    child: Child,
+    _input: Option<ChildStdin>,
+}
+
+impl Started {
+    fn wait(mut self) -> std::io::Result<std::process::ExitStatus> {
+        self.child.wait()
+    }
+}
+
+fn start(command: &mut Command) -> Result<Started> {
+    let mut child = command
+        .stdin(Stdio::piped())
+        .spawn()
+        .map_err(|_| json!({"code":"KS_TEST_PROCESS"}))?;
+    // Taken, or waiting for the process would close it.
+    let _input = child.stdin.take();
+    Ok(Started { child, _input })
+}
+
+/// In a started process: ends it when the one that started it is gone, however
+/// that one was stopped. Its input closes then.
+pub(super) fn end_with_parent() {
+    std::thread::spawn(|| {
+        let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
+        #[cfg(feature = "host")]
+        crate::test_data::abandon();
+        std::process::exit(130);
+    });
+}
+
+/// The report of one test file run by another process.
+pub(super) fn one(args: &[String], environment: &str, exact: bool) -> Result<Vec<Value>> {
+    let mut command = again(args, environment, false)?;
+    command
+        .env(PARENT, if exact { "exact" } else { "part" })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit());
+    let mut worker = start(&mut command)?;
+    let failed = || json!({"code":"KS_TEST_PROCESS"});
+    let mut answer = Vec::new();
+    let mut out = worker.child.stdout.take().ok_or_else(failed)?;
+    out.read_to_end(&mut answer).map_err(|_| failed())?;
+    worker.wait().map_err(|_| failed())?;
+    let mut report: Value = serde_json::from_slice(&answer).map_err(|_| failed())?;
+    match report["result"]["cases"].take() {
+        Value::Array(cases) => Ok(cases),
+        _ => Err(report["diagnostics"][0].take()),
+    }
+}
+
+/// Every KScript file and manifest under the folders, with when it was written.
+fn seen(roots: &[PathBuf]) -> Vec<(PathBuf, u64, Option<SystemTime>)> {
+    let mut found = Vec::new();
+    let mut folders = roots.to_vec();
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if name.starts_with('.') || matches!(name.as_ref(), "target" | "node_modules") {
+                continue;
+            }
+            let Ok(meta) = entry.metadata() else {
+                continue;
+            };
+            if meta.is_dir() && found.len() + folders.len() < 100_000 {
+                folders.push(entry.path());
+            } else if name.ends_with(".kscript") || name == "kscript.json" {
+                found.push((entry.path(), meta.len(), meta.modified().ok()));
+            }
+        }
+    }
+    found.sort();
+    found.dedup();
+    found
+}
+
+/// Runs, then again after each saved file, until the person stops it.
+pub(super) fn watch(
+    args: &[String],
+    roots: &[PathBuf],
+    environment: &str,
+    human: bool,
+) -> Result<std::process::ExitCode> {
+    loop {
+        let before = seen(roots);
+        start(again(args, environment, human)?.env(PARENT, "watch"))?
+            .wait()
+            .map_err(|_| json!({"code":"KS_TEST_PROCESS"}))?;
+        if human {
+            eprintln!("\nWaiting for a saved file. Ctrl+C stops.");
+        }
+        while seen(roots) == before {
+            std::thread::sleep(Duration::from_millis(300));
+        }
+    }
+}

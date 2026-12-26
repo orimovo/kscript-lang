@@ -1045,7 +1045,7 @@ echo f()
 echo g()
 echo h() catch => 5
 echo Box()->open()
-try { risky() } catch => 6
+try { risky() } catch { }
 echo "done""#;
     let s = Script::new(source);
     let want = "1\n2\nlogged\nnull\n4\ndone";

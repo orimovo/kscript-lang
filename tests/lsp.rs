@@ -3343,7 +3343,7 @@ echo plain";
             ["Action", "add", "apply", "view", "dispatch", "Field"]
         );
         let actions = p.ask("textDocument/completion", "Action.add", 0, 7);
-        assert_eq!(labels(&actions), ["add"]);
+        assert_eq!(labels(&actions), ["add", "values"]);
         let used = p.ask("textDocument/references", "Card.add", 0, 5);
         assert_eq!(used.as_array().unwrap().len(), 5, "{used}");
         let renamed = p.renamed("Card =", 0, 0, "Tile");

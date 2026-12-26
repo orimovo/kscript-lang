@@ -341,7 +341,15 @@ fn enclosing_call<'a>(e: &'a Expr, at: usize) -> Option<&'a E> {
         E::Call(target, args) | E::Method(target, _, args, _) => visit(target)
             .or_else(|| args.iter().find_map(arg))
             .or(Some(&e.kind)),
-        E::List(items) | E::Interpolate(items) => items.iter().find_map(visit),
+        E::List(items) | E::Interpolate(items) | E::Either(items) => items.iter().find_map(visit),
+        E::Block(stmts) => stmts.iter().find_map(|stmt| match &stmt.kind {
+            S::Bind { value, .. }
+            | S::Assign { value, .. }
+            | S::Expr(value)
+            | S::Echo(value)
+            | S::Return(Some(value)) => visit(value),
+            _ => None,
+        }),
         E::Map(items, _) => items.iter().find_map(|(_, item)| visit(item)),
         E::Throw(Some(item)) | E::Unary(_, item) | E::Property(item, ..) | E::Parallel(item) => {
             visit(item)
@@ -354,7 +362,9 @@ fn enclosing_call<'a>(e: &'a Expr, at: usize) -> Option<&'a E> {
                     .find_map(|(a, b)| visit(a).or_else(|| visit(b)))
             })
             .or_else(|| fallback.as_ref().and_then(|(_, fallback)| visit(fallback))),
-        E::Binary(left, _, right) | E::Index(left, right) => visit(left).or_else(|| visit(right)),
+        E::Binary(left, _, right) | E::Index(left, right) | E::Safe(left, right) => {
+            visit(left).or_else(|| visit(right))
+        }
         E::Ternary(test, yes, no) => visit(test).or_else(|| visit(yes)).or_else(|| visit(no)),
         _ => None,
     }
@@ -2634,6 +2644,14 @@ fn complete_in(
                         offer(n, parens)
                     }
                 }
+                // This file's own `self:` functions.
+                for f in functions(&tree, false) {
+                    if f.params.first().is_some_and(|p| {
+                        p.name == "self" && compiler::accepts_receiver(&p.ty, kind)
+                    }) {
+                        offer(&f.name, parens)
+                    }
+                }
                 if kind == "hidden" {
                     for name in ["reveal", "isHidden", "type"] {
                         offer(name, parens)
@@ -2764,6 +2782,9 @@ fn complete_in(
                         }
                     }
                 }
+                if rule.base == "enum" && !rule.members.iter().any(|(_, r)| r.contains('#')) {
+                    offer("values", "");
+                }
             }
             target if *op == "." => {
                 let annotation = matches!(target, Some(Site::Annotation));
@@ -2803,6 +2824,8 @@ fn complete_in(
                     // A tagged enum reads wire data with `Enum.decode(x)`.
                     if d.members.iter().any(|(_, record)| record.contains('#')) {
                         offer("decode", "")
+                    } else {
+                        offer("values", "")
                     }
                 }
                 if !annotation && reads_form(&tree, graph.as_deref(), receiver) {

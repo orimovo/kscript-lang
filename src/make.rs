@@ -303,7 +303,13 @@ fn samples(root: &Path, kind: &str, names: &[String], dry: bool) -> Result<Value
     }
     // Nothing is installed here, so say what the file needs.
     let mut missing = vec![];
-    for name in ["kscript/component", "kscript/database", "kscript/desktop"] {
+    for name in [
+        "kscript/component",
+        "kscript/database",
+        "kscript/desktop",
+        "kscript/job",
+        "kscript/queue",
+    ] {
         let import = format!("import \"{name}\"");
         let wanted = files.values().any(|source| source.contains(&import));
         if wanted && !modules::depends(root, name)? {
