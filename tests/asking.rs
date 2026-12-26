@@ -272,8 +272,11 @@ fn a_test_cannot_ask() {
 
 #[test]
 fn a_parallel_block_cannot_ask() {
-    let project = Project::new("parallel", r#"let r = parallel { a: form.ask("? ") }"#);
-    assert_eq!(code(&project.cli(&["lock", "main.kscript"])), "KS_PARALLEL");
+    for (label, call) in [("parallel", r#"form.ask("? ")"#), ("parallel-key", "form.key()")] {
+        let main = format!("let r = parallel {{ a: {call} }}");
+        let project = Project::new(label, &main);
+        assert_eq!(code(&project.cli(&["lock", "main.kscript"])), "KS_PARALLEL");
+    }
 }
 
 #[test]

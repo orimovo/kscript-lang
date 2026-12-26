@@ -352,6 +352,8 @@ The calls `hostTest*` are for `kscript/test` and `kscript/client`. Production bu
 
 Decided 24 December (user): a script that you run needs no flag to ask you something, as `echo` needs none. `kscript/terminal` asks through `hostAsk` and `hostAskHidden`.
 
+`terminal.key()` waits for one key through `hostKey`, which is a question too: every row below holds for it. It reads a key only where standard input is a terminal, and gives null otherwise, so what is piped in stays to be read as lines. While it waits, typing is not shown and each key arrives as it is pressed. The terminal is as before afterwards, also when a signal ends the program.
+
 | Who | May ask |
 | --- | --- |
 | Files of the application | Yes |
@@ -421,7 +423,7 @@ For a new non-`kscript/` package, the application can [delegate specific operati
 | `read` | `hostRead`, `hostReadBytes`, `hostReadOrNull`, `hostReadLines`, `hostStat`, `hostList` | `--read DIR` |
 | `write` | `hostWrite`, `hostCreateFolder`, and `hostCopy` together with `read` | `--write DIR` or `--edit DIR` |
 | `edit` | `hostReplace`, `hostAppend`, `hostMove`, `hostDelete`, `hostLink` | `--edit DIR` |
-| `ask` | `hostAsk`, `hostAskHidden`, and the questions of `kscript/terminal` | [Who may ask](#asking-a-person) |
+| `ask` | `hostAsk`, `hostAskHidden`, `hostKey`, and the questions of `kscript/terminal` | [Who may ask](#asking-a-person) |
 | `listen` | `hostReceive`, `hostReceiveBytes`, `hostSend`, `hostSocket` | Explicit listener or the local default from `serve` |
 | `connect` | `hostExchange`, `hostRedisRead` | One approved network endpoint. `hostRedisRead` sends listed commands only |
 | `exec` | `hostProcess` with arguments and a time limit | The programs of `--exec` |

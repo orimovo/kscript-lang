@@ -4387,7 +4387,13 @@ pub(super) const RIGHTS: [Right; 6] = [
     Right {
         name: "ask",
         // So could a window, which is also a question.
-        calls: &["hostAsk", "hostAskHidden", "hostOwn", "hostOwnWait"],
+        calls: &[
+            "hostAsk",
+            "hostAskHidden",
+            "hostKey",
+            "hostOwn",
+            "hostOwnWait",
+        ],
         // The owner of the program shows the window.
         held: |module| module.grants.asks() || module.program().is_some(),
         refused: "Only the application may ask the person who runs it, or open a window. Its manifest can allow a package to",
@@ -4444,6 +4450,18 @@ impl Right {
             name => caller.wants(&mut refusal, vec![name.into()], &[]),
         }
         refusal
+    }
+}
+
+/// A call that needs the right to ask as a raw operation needs it too where an
+/// application or a package makes it through `kscript/terminal`.
+#[cfg(all(test, feature = "host"))]
+#[test]
+fn each_call_that_asks_a_person_is_asked_of_the_caller_of_an_adapter() {
+    let none = crate::modules::memory_source("", false).unwrap().grants;
+    for call in ["hostAsk", "hostAskHidden", "hostKey"] {
+        assert_eq!(none.short(call), ["ask"], "{call}");
+        assert!(RIGHTS[0].calls.contains(&call), "{call}");
     }
 }
 
