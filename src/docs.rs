@@ -666,9 +666,9 @@ impl Site {
         let fail = |code: String| crate::failure(&code);
         let colours = Colours::new(&graph, &site["libraries"]);
         let value =
-            |site: &Value| stdio::from_json(site.clone()).map_err(|code| crate::failure(&code));
+            |site: &Value| stdio::own_json(site.clone()).map_err(|code| crate::failure(&code));
         let listed =
-            stdio::to_json(&routes.call(vec![value(&site)?]).map_err(fail)?).map_err(fail)?;
+            stdio::to_json(&routes.call_own(vec![value(&site)?]).map_err(fail)?).map_err(fail)?;
         let listed = listed.as_array().ok_or_else(invalid_page)?;
         if listed.len() > MAX_ROUTES {
             return Err(invalid_page());
@@ -726,7 +726,7 @@ impl Site {
                 Val::Str(path.clone().into()),
                 Val::Str(text.as_str().into()),
             ];
-            let rendered = page.call(args).map_err(|code| {
+            let rendered = page.call_own(args).map_err(|code| {
                 // Name the route so a failing page can be found without a trace.
                 let mut error = crate::failure(&code);
                 error["path"] = json!(path);

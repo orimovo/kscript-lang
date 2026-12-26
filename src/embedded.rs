@@ -64,6 +64,18 @@ impl Handler {
 
     pub(crate) fn call(&self, args: Vec<Val>) -> Result<Val, String> {
         for arg in &args {
+            crate::room::edge(arg)?;
+        }
+        let value = self.call_own(args)?;
+        crate::room::edge(&value)?;
+        Ok(value)
+    }
+
+    /// For data that this command made itself, such as the pages of its
+    /// documentation. It has the room of any value, not of what comes from
+    /// outside.
+    pub(crate) fn call_own(&self, args: Vec<Val>) -> Result<Val, String> {
+        for arg in &args {
             check_bounds(arg)?;
             check_data(arg)?;
         }
@@ -82,8 +94,7 @@ fn check_bounds(value: &Val) -> Result<(), String> {
             Ok(())
         }
     }
-    value.append_text(&mut Sink, "KS_VALUE_LIMIT")?;
-    crate::room::edge(value)
+    value.append_text(&mut Sink, "KS_VALUE_LIMIT")
 }
 
 // Only traverse values after checking their depth. Native representations
@@ -127,6 +138,17 @@ mod tests {
             Handler::compile(source, "other").unwrap().call(vec![]),
             Ok(Int(10))
         );
+    }
+
+    #[test]
+    fn only_data_of_the_command_itself_is_larger_than_a_message() {
+        let handler = Handler::compile("export fn same(x: string): string => x", "same").unwrap();
+        let text = || Str("x".repeat(MAX_BYTES + 1).as_str().into());
+        assert_eq!(handler.call(vec![text()]), Err("KS_VALUE_LIMIT".into()));
+        assert_eq!(handler.call_own(vec![text()]), Ok(text()));
+        let deep = (0..80).fold(Null, |value, _| List(Shared::new(vec![value])));
+        let handler = Handler::compile("export fn same(x: any): any => x", "same").unwrap();
+        assert_eq!(handler.call_own(vec![deep]), Err("KS_VALUE_LIMIT".into()));
     }
 
     #[test]
