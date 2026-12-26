@@ -27,6 +27,18 @@ fn a_long_operation_looks_at_the_deadline_first() {
 }
 
 #[test]
+fn long_texts_that_are_compared_count_as_steps() {
+    let _run = memory::enter(false);
+    let large = Val::Str("a".repeat(3 << 20).into());
+    let _allowed = allow(usize::MAX, || Ok(()), || true);
+    for (op, equal) in [("==", true), ("===", true), ("!=", false), ("!==", false)] {
+        let found = large.clone().equality(op, large.clone());
+        assert_eq!(found, Ok(Val::Bool(equal)));
+        assert_eq!(worked(), (2 << 20) / 16);
+    }
+}
+
+#[test]
 fn nothing_grows_without_a_run() {
     assert_eq!(room(4 * MAX_BYTES), Ok(()));
     assert_eq!(room(4 * MAX_BYTES + 1), Err(LIMIT));
