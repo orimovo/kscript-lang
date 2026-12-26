@@ -1,6 +1,6 @@
 # Tests, debugging and errors: old KScript against native
 
-[All areas](README.md). 93 of 150 work.
+[All areas](README.md). 109 of 150 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -129,7 +129,7 @@
 | 14-124 | Errors a route turns into 400, 401, 409, 429 and 503 | ✅ Works | high | An error with a status answers 400, 401, 403, 404, 409, 422, 429 or 503, with `Retry-After` from `retryAfter`. Test: tests/error_answers.py in kscript-libraries |  |  |
 | 14-125 | A save that breaks a unique or linked field | ✅ Works | medium | `create` and `update` throw `Validation` with the field and the code `unique` or `reference`, and `Conflict` for a used key. Test: tests/storage-everyday.test.kscript (run by tests/storage.py), tests/storage-tables.test.kscript in kscript-libraries |  |  |
 | 14-126 | A record that is not there, or more than one | ✅ Works, written differently |  | find gives row == null, findBy gives null, a route with a model parameter answers 404, and two matches throw ModelError (libraries/kscript-orm/README.md:42-56, Route-model binding) Test: kscript-libraries tests/orm_queries.py |  |  |
-| 14-127 | A failed query or migration | 🔨 Partly | high | Results carry ok and code (libraries/kscript-sql/README.md:94). Mistakes in the call throw SqlError or MigrationError | A wrong table, column or statement says only sql_error. The database's own message is not in the result, in the provider's output or in a log, so you must guess what is wrong | kscript-orm/README.md keeps SQL and driver text out of results. May the provider write it to its own log, or show it in dev? |
+| 14-127 | A failed query or migration | ✅ Works, written differently | high | `"logDatabaseErrors": true` writes what the database said about a failed request of `database`, a migration too, to a log beside the provider; the program still gets a code only. Off by default. Test: services/src/storage/tests_log.rs in kscript-libraries |  |  |
 | 14-128 | A value of the wrong type, or data that does not fit a type | ✅ Works |  | catch Type. A typed variable gives err.path, err.expected and err.errors (docs/language.md#catchable-typed-boundary) Test: tests/boundary.rs |  |  |
 | 14-129 | Text that is not valid JSON, YAML, a number or a date | ✅ Works |  | Built-in conversions throw Type. kscript/convert throws Json, Yaml and Csv Test: kscript-libraries libraries/kscript-convert |  |  |
 | 14-130 | Recover from dividing by zero, a bad position or null | ✅ Works |  | `catch Math`, `Index`, `Key` or `Null` (01-051). Test: tests/caught_mistakes.rs::a_loop_goes_on_after_every_mistake |  |  |
