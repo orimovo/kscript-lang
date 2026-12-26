@@ -660,7 +660,10 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             pub struct Upload { pub stream: TcpStream, pub head: String, pub claim: Option<Claim>, pub incoming: crate::bodies::Incoming, pub seen: Option<crate::proxy::Seen> }
             pub enum Next { Socket(u64, Val), Http(Ready) }
             pub fn http(head: Val) -> Val { head }
+            pub struct Long;
             impl Sockets {
+                pub fn room(&self, _: usize) {}
+                pub fn long(&self) -> Option<Long> { None }
                 pub fn event(&self) -> Option<(u64, Val)> { None }
                 pub fn next(&self, _: Duration, _: bool) -> Option<Next> { None }
                 pub fn attach(&self, _: &TcpListener, _: bool, _: &str) -> Result<(), &'static str> { Err("KS_GRANT") }

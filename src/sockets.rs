@@ -13,7 +13,7 @@ use std::{
     net::{IpAddr, TcpListener, TcpStream},
     sync::{
         Arc, Condvar, Mutex, MutexGuard, Weak,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicU64, AtomicUsize, Ordering},
         mpsc::{Receiver, Sender},
     },
     thread,
@@ -243,6 +243,36 @@ struct Inner {
     // Workers wait here for an event. The reactor waits on `wake`.
     ready: Condvar,
     wake: Condvar,
+    // Requests with a longer time limit, and how many may run at once.
+    long: AtomicUsize,
+    room: AtomicUsize,
+}
+
+/// One of the places for a request with a longer time limit.
+pub struct Long(Sockets);
+
+impl Drop for Long {
+    fn drop(&mut self) {
+        (self.0).0.long.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+impl Sockets {
+    /// Long requests never take the last worker.
+    pub fn room(&self, workers: usize) {
+        self.0
+            .room
+            .store(workers.saturating_sub(1), Ordering::SeqCst);
+    }
+
+    pub fn long(&self) -> Option<Long> {
+        let room = self.0.room.load(Ordering::SeqCst);
+        let taken = |held: usize| (held < room).then_some(held + 1);
+        let held = &self.0.long;
+        held.fetch_update(Ordering::SeqCst, Ordering::SeqCst, taken)
+            .ok()?;
+        Some(Long(self.clone()))
+    }
 }
 
 impl Inner {

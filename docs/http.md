@@ -256,6 +256,31 @@ echo film.ok ? film.sha256 : film.code
 
 `download` writes straight into the `--write` folder. It also needs `"write": true` beside `"service": true` on `kscript/client` in `kscript.json`. In a request the five seconds of the request end it, so download large files in a [job](queues.md).
 
+### A route that takes longer
+
+A request has five seconds. A route that needs more says so, up to 15 minutes.
+
+```kscript next
+import "kscript/routes" as routes
+
+fn build(): string => "done"
+
+routes {
+    post("/report", build)->timeout(30s)
+}
+```
+
+| Rule | |
+| --- | --- |
+| The time | Written out, such as `30s` or `2m`. It counts from the start of the request. Guards still run inside the first five seconds |
+| Workers | Such a program serves with 2 workers or more and says so as it starts. `--workers 1` is refused. It follows the [rules of more than one worker](security.md#serving-http) |
+| Room | Long requests never take the last worker. With none left, the next one gets 503 with `Retry-After` |
+| A visitor who leaves | The request ends and its worker is free again. A client that closes its side of the connection counts as gone |
+| For each visitor | A long request holds its place among that address's connections until it ends |
+| Restart | Restart `serve` after adding the first `->timeout`: until then there is one worker, and the route answers 503 |
+
+`client.get` in a page still gives no more than five seconds.
+
 ### Wait for a slow server
 
 A script or a job waits as long as you say, up to 15 minutes.
@@ -684,7 +709,7 @@ For full control, call `http.receive()` and `http.respond(request, status, body)
 | More than 896 KB of JSON | Send it as a file of a form. One value of a program holds at most 1 MiB |
 | Not text | A body of another type arrives in `request.bytes` |
 | Workers | `--workers 1..32`, default 1. Each request starts with fresh state |
-| Time | Five seconds for each request |
+| Time | Five seconds for each request, or [more for one route](#a-route-that-takes-longer) |
 | Order | Host limits, `OPTIONS` of other sites, the check of other sites, guards from the outside in, `->can`, the body, the handler, `after` from the inside out |
 | Other sites | They cannot read or change anything unless `corsOrigins` names them |
 

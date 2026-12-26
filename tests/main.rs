@@ -92,6 +92,7 @@ mod library_updates;
 mod literal_defaults;
 mod live_components;
 mod local_service;
+mod long_routes;
 mod lsp;
 mod make;
 mod make_auth;
