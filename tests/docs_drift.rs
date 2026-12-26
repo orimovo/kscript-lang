@@ -335,6 +335,10 @@ const NEWER: &[(&str, &str)] = &[
     ("test-app", "0.1.5"),
 ];
 
+/// As `NEWER`, for a newer spelling: only an example that writes it waits, and
+/// the other examples of that library are still checked.
+const NEWER_SPELLING: &[(&str, &str, &str)] = &[("->timeout(", "routes", "0.6.0-rc.25")];
+
 /// `0.6.0-rc.10` in the order of versions. The catalogue has no other form.
 fn order(version: &str) -> Vec<u64> {
     let parts = version.split(|c: char| !c.is_ascii_digit());
@@ -468,7 +472,10 @@ fn kscript_examples_check_and_fragments_do_not_grow() {
             let has = manifest["version"].as_str().unwrap_or("0");
             imports.contains(*name) && order(has) < order(needs)
         };
-        if block.tag == "next" && NEWER.iter().any(older) {
+        let spelled = |(spelling, name, needs): &(&str, &str, &str)| {
+            source.contains(spelling) && older(&(*name, *needs))
+        };
+        if block.tag == "next" && (NEWER.iter().any(older) || NEWER_SPELLING.iter().any(spelled)) {
             continue;
         }
         // The pinned component package is from before components kept their own state.
