@@ -292,6 +292,70 @@ fn the_host_service_is_no_way_round() {
     assert!(String::from_utf8_lossy(&own.stderr).contains("KS_SQL"));
 }
 
+// The provider reads words that stand before an operation, and routes by
+// name. A frame must show which operation it asks for.
+#[test]
+fn a_frame_begins_with_an_operation_outside_the_database() {
+    let app = App::new("frames");
+    app.depends(&["kscript/service"]);
+    app.library("kscript/service", SERVICE);
+    let head = "import \"kscript/service\" as service\n";
+    for frame in [
+        r#""read", "sql.query", "SELECT 1", "0""#,
+        r#""read", "sql.on", "n", "sql.query", "SELECT 1", "0""#,
+        r#""read", "redis.get", "k""#,
+        r#""within", "1", "5000", "read", "sql.query", "SELECT 1", "0""#,
+        r#""stream", "1", "5000", "sql.query", "SELECT 1", "0""#,
+        r#""held", "sql.begin", "1""#,
+        r#""done""#,
+        r#""""#,
+        r#""sql""#,
+        r#""sql.on", "n", "sql.query", "SELECT 1", "0""#,
+        r#""queue.on", "n", "sql.query""#,
+        r#""redis.on", "n", "queue.size""#,
+        r#""redis.on", "n", "redis.on", "n", "sql.query""#,
+        r#""redis.on", "n", "read", "sql.query""#,
+    ] {
+        let program = format!("{head}echo service.call([{frame}])\n");
+        assert_eq!(app.refused(&program), ["KS_SQL"], "{frame}");
+    }
+    // What is only known at run time is refused there.
+    for program in [
+        "var mark = \"read\"\necho service.call([mark, \"sql.query\"])",
+        "echo service.call([\"re\" + \"ad\", \"sql.query\"])",
+        "let mark = \"read\"\necho service.call([\"{mark}\", \"sql.query\"])",
+        "var fields = [\"redis.get\"]\nfields = [\"read\", \"sql.query\"]\necho service.call(fields)",
+        "var verb = \"sql.query\"\necho service.call([\"redis.on\", \"n\", verb])",
+        "echo service.call([\"redis.on\", \"n\"])",
+        "fn send(fields: list<string>): int => service.call(fields)\necho send([\"read\", \"sql.query\"])",
+    ] {
+        let program = format!("{head}{program}\n");
+        app.passes(&program);
+        let ran = app.cli(&["run", "app.kscript"]);
+        assert!(!ran.status.success(), "{program}");
+        let said = String::from_utf8_lossy(&ran.stdout);
+        assert!(said.contains("KS_SQL"), "{program}: {said}");
+    }
+    for frame in [
+        r#""redis.get", "k""#,
+        r#""redis.on", "n", "redis.get", "k""#,
+        r#""queue.on", "n", "queue.size""#,
+        r#""redis." + "get", "k""#,
+        r#""redis.on", "n", "redis." + "get""#,
+    ] {
+        app.put(
+            "app.kscript",
+            &format!("{head}echo service.call([{frame}])\n"),
+        );
+        let ran = app.cli(&["run", "app.kscript"]);
+        assert!(
+            ran.status.success(),
+            "{frame}: {}",
+            String::from_utf8_lossy(&ran.stdout)
+        );
+    }
+}
+
 #[test]
 fn written_stands_before_text_only() {
     let app = App::new("types");
