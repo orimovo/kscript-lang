@@ -28,8 +28,8 @@ done
 struct Project(PathBuf);
 
 impl Project {
-    fn new() -> Self {
-        let root = std::env::temp_dir().join(format!("kscript-mark-{}", std::process::id()));
+    fn new(name: &str) -> Self {
+        let root = std::env::temp_dir().join(format!("kscript-mark-{}-{name}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join("tool")).unwrap();
         let project = Self(root.canonicalize().unwrap());
@@ -96,7 +96,7 @@ impl Drop for Project {
 
 #[test]
 fn neither_the_shell_nor_another_package_marks_a_provider() {
-    let project = Project::new();
+    let project = Project::new("commands");
     // Another package may have a command of the same name.
     for words in [
         &["db", "migrate"][..],
@@ -105,4 +105,21 @@ fn neither_the_shell_nor_another_package_marks_a_provider() {
     ] {
         assert_eq!(project.marks(words), ["unset"], "{words:?}");
     }
+}
+
+#[test]
+fn a_built_program_marks_no_provider() {
+    let project = Project::new("built");
+    let built = project.0.join("built");
+    project.run(&["build", "main.kscript", "--out", built.to_str().unwrap()]);
+    let output = Command::new(built)
+        .args(["--service", project.0.join("provider").to_str().unwrap()])
+        .current_dir(&project.0)
+        .env(MARK, "1")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let marks = fs::read_to_string(project.0.join("marks")).unwrap();
+    assert_eq!(marks, "unset\n");
 }

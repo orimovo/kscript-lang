@@ -9,7 +9,7 @@ use sha2::{Digest, Sha256};
 use std::{
     env, fs,
     io::{self, ErrorKind, IsTerminal, Read, Write},
-    net::SocketAddr,
+    net::{Ipv4Addr, SocketAddr},
     path::{Path, PathBuf},
     sync::{
         OnceLock,
@@ -19,7 +19,18 @@ use std::{
     time::Duration,
 };
 
-pub(crate) type Migration = Box<dyn Fn() -> Result<()>>;
+/// Takes the ports of the services that this command started.
+pub(crate) type Migration = Box<dyn Fn(&[u16]) -> Result<()>>;
+/// Takes the operator's mark from the `db migrate` that `serve` runs. It can
+/// only take away, so a shell that has it gains nothing.
+pub(crate) const NO_OPERATOR: &str = "KSCRIPT_NO_OPERATOR_MARK";
+
+/// Whether `serve` runs the migrations as the operator: only on a database that
+/// it made or started itself. `server` is the one that `.env` names, and
+/// `started` has the ports of the services that this command started.
+fn own_database(server: Option<SocketAddr>, started: &[u16]) -> bool {
+    server.is_none_or(|at| at.ip() == Ipv4Addr::LOCALHOST && started.contains(&at.port()))
+}
 
 static USED: AtomicBool = AtomicBool::new(false);
 const LOCAL: &str = "local";
@@ -135,10 +146,14 @@ pub(crate) fn expand(args: &mut Vec<String>) -> Result<Option<Migration>> {
             "Leave out --listen-public, or name a service with settings of its own: --service /path/to/kscript-services.".into(),
         ));
     }
-    let program = text(&prepare(&folder, &packages, &bytes)?)?;
+    let (program, server) = prepare(&folder, &packages, &bytes)?;
+    let program = text(&program)?;
     let waits = args[0] == "serve" && packages.contains_key("kscript/database");
     args[at + 1] = program.clone();
-    Ok(waits.then(|| Box::new(move || migrate(&folder, &program)) as Migration))
+    Ok(waits.then(|| {
+        Box::new(move |started: &[u16]| migrate(&folder, &program, own_database(server, started)))
+            as Migration
+    }))
 }
 
 /// The packages that the project names.
@@ -158,7 +173,7 @@ fn packages(root: &Path) -> Result<Map<String, Value>> {
 
 /// Runs the migrations that wait, before the program listens. The command of
 /// the library does it, with the rights and the lock that it always has.
-fn migrate(root: &Path, program: &str) -> Result<()> {
+fn migrate(root: &Path, program: &str, operator: bool) -> Result<()> {
     let folder = root.join("database/migrations");
     let is_source = |entry: std::io::Result<fs::DirEntry>| {
         entry.is_ok_and(|e| e.path().extension().is_some_and(|end| end == "kscript"))
@@ -169,7 +184,12 @@ fn migrate(root: &Path, program: &str) -> Result<()> {
     let failed = |help: String| refused("The program did not start: a migration failed", help);
     let output = env::current_exe()
         .and_then(|exe| {
-            std::process::Command::new(exe)
+            let mut command = std::process::Command::new(exe);
+            match operator {
+                true => command.env_remove(NO_OPERATOR),
+                false => command.env(NO_OPERATOR, "1"),
+            };
+            command
                 .current_dir(root)
                 .args(["db", "migrate", "--service", program, "--json"])
                 // Its tables are the same in each environment, and it knows
@@ -575,7 +595,11 @@ impl Folder {
 }
 
 /// Writes what the service needs, and nothing that is there already.
-fn prepare(root: &Path, packages: &Map<String, Value>, program: &[u8]) -> Result<PathBuf> {
+fn prepare(
+    root: &Path,
+    packages: &Map<String, Value>,
+    program: &[u8],
+) -> Result<(PathBuf, Option<SocketAddr>)> {
     let outer = root.join(FOLDER[0]);
     let path = outer.join(FOLDER[1]);
     directory(&outer)?;
@@ -603,6 +627,8 @@ fn prepare(root: &Path, packages: &Map<String, Value>, program: &[u8]) -> Result
     let mut settings = Map::new();
     let mut made = Vec::new();
     let mut named = None;
+    // Where the database that `.env` names listens.
+    let mut listens = None;
     for (name, package) in STORES {
         if !package.is_empty() && !packages.contains_key(package) {
             continue;
@@ -616,6 +642,7 @@ fn prepare(root: &Path, packages: &Map<String, Value>, program: &[u8]) -> Result
             // The host and the name of the database, and nothing else.
             let place = url.split_once('@').map(|(_, place)| place);
             named = place.and_then(|place| place.split('?').next().map(crate::terminal::clean));
+            listens = place.and_then(|place| place.split(['/', '?']).next()?.parse().ok());
             settings.insert(name.into(), json!(url));
             continue;
         }
@@ -675,12 +702,37 @@ fn prepare(root: &Path, packages: &Map<String, Value>, program: &[u8]) -> Result
             made.join(", ")
         );
     }
-    Ok(folder.path.join(name))
+    Ok((folder.path.join(name), listens))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn serve_is_the_operator_only_of_a_database_it_made_or_started() {
+        let at = |text: &str| Some(text.parse().unwrap());
+        // The data of the local service, and a server that was started here.
+        assert!(own_database(None, &[]));
+        assert!(own_database(at("127.0.0.1:5432"), &[6379, 5432]));
+        // One that runs already, as `external: true` says, or that nobody named.
+        assert!(!own_database(at("127.0.0.1:5432"), &[]));
+        assert!(!own_database(at("127.0.0.1:5433"), &[5432]));
+        // A port that was published on another address.
+        assert!(!own_database(at("[::1]:5432"), &[5432]));
+    }
+
+    #[test]
+    fn serve_with_another_service_runs_no_migration() {
+        for words in [
+            &["serve", "--service", "/srv/bin/kscript-services"][..],
+            &["serve"],
+        ] {
+            let mut args: Vec<_> = words.iter().map(|word| (*word).to_owned()).collect();
+            assert!(expand(&mut args).unwrap().is_none(), "{words:?}");
+            assert_eq!(args, words);
+        }
+    }
 
     #[test]
     fn a_mail_is_shown_once_and_only_as_plain_text() {

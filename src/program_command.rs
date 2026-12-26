@@ -42,7 +42,8 @@ pub fn run(command: &str, args: &[String], human: bool) -> Result<Option<ExitCod
     compiled.program.lend();
     system::configure(&options).map_err(|code| failure(&code))?;
     system::attended();
-    if runs_migrations(&program.library, &words) {
+    let refused = env::var_os(crate::local_service::NO_OPERATOR).is_some();
+    if !refused && runs_migrations(&program.library, &words) {
         crate::service::operator_migrates();
     }
     runtime::printing(runtime::Printing::Held);

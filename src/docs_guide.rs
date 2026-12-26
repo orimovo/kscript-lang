@@ -240,6 +240,10 @@ pub(crate) const ENVIRONMENT: &[(&str, &str)] = &[
         "Directory that holds the installed tools and selected libraries.",
     ),
     (
+        "KSCRIPT_NO_OPERATOR_MARK",
+        "Set by `kscript serve` for its own `db migrate` on a database that it did not start: no operator mark.",
+    ),
+    (
         "KSCRIPT_OPERATOR_MIGRATION",
         "Set for a provider by `kscript db migrate`, `rollback` and `fresh`: the operator runs the migrations.",
     ),

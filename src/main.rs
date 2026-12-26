@@ -1210,7 +1210,7 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         if let Some(migrate) = local_service::expand(&mut args)? {
             match &mut lifecycle {
                 Some(plan) => plan.migrate = Some(migrate),
-                None => migrate()?,
+                None => migrate(&[])?,
             }
         }
     }

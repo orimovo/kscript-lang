@@ -4,9 +4,11 @@
 | --- | --- |
 | `kscript db migrate`, `rollback` and `fresh` start the provider with `KSCRIPT_OPERATOR_MIGRATION=1` | `src/program_command.rs`, `src/service.rs` |
 | The name is removed from every provider environment before the host decides | `src/service.rs` |
+| The mark is for one change of the tables, so seeders run without it | `src/service.rs` |
+| `kscript serve` is the operator only on a database it made or started | `src/local_service.rs`, `src/lifecycle.rs` |
 | Threats and guards | [docs/security.md](../docs/security.md#the-operator-runs-a-migration) |
 
-Checks: `tests/operator_mark.rs`, `a_provider_hears_of_the_operator_only_from_the_host`, `only_the_database_actions_that_run_migrations_mark_the_provider`.
+Checks: `tests/operator_mark.rs`, `a_provider_is_marked_for_one_change_of_the_tables`, `serve_is_the_operator_only_of_a_database_it_made_or_started`, `serve_with_another_service_runs_no_migration`, `only_the_database_actions_that_run_migrations_mark_the_provider`.
 
 | Left open | |
 | --- | --- |
