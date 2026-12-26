@@ -9,7 +9,7 @@
 | 15-166 | New projects get a `Makefile`, `.vscode/extensions.json` and `CLAUDE.md` | `--test it make:: issues_starter::` |
 | 07-014, 06-105 | `make component`, `page`, `layout`, `view` and `partial` write typed views; `make component --for terminal\|document` | `--test it make::` |
 | 15-008, 05-068 | `kscript -r 'CODE' [WORDS]` and `kscript run -r` | `--test it shell::` |
-| none | `--locked` counts wherever it stands on the command line | `--test it cli::` |
+| none | `--locked` counts wherever it stands for `run`, `serve`, `build` and `deploy` | `--test it cli::` |
 
 ## Behaviour changes
 

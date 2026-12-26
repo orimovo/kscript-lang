@@ -67,7 +67,9 @@ pub(crate) fn create(kind: &str, root: &Path, dry: bool) -> Result<Value> {
         "app" => &[("check", "kscript check"), ("test", "kscript test")],
         _ => &[("check", "kscript check")],
     };
-    let mut files = Files::from(around(&[tested, &[("start", "kscript main.kscript")]].concat()));
+    let mut files = Files::from(around(
+        &[tested, &[("start", "kscript main.kscript")]].concat(),
+    ));
     let catalogue;
     match kind {
         "app" => files.extend([
@@ -182,7 +184,9 @@ pub(crate) fn free(root: &Path) -> bool {
             modules::regular(root).is_ok_and(|meta| meta.is_dir())
                 && fs::read_dir(root).is_ok_and(|mut files| {
                     files.all(|file| {
-                        file.is_ok_and(|file| UNTOUCHED.iter().any(|name| file.file_name() == *name))
+                        file.is_ok_and(|file| {
+                            UNTOUCHED.iter().any(|name| file.file_name() == *name)
+                        })
                     })
                 })
         }
