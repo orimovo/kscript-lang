@@ -725,3 +725,26 @@ fn the_shell_has_the_environment_of_the_project_and_never_production() {
         assert!(!run.lines.iter().any(ran), "{flags:?}");
     }
 }
+
+#[test]
+fn code_from_the_command_line_runs_like_a_file_with_its_words() {
+    let project = locked("command-line");
+    let run = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_kscript"))
+            .current_dir(&project.0)
+            .env_remove("KSCRIPT_ENV")
+            .args(args)
+            .arg("--json")
+            .output()
+            .unwrap();
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()
+    };
+    let greets = "fn main(name: string) { echo \"Hi {name}\" }";
+    assert_eq!(run(&["-r", greets, "Joan"])["result"]["output"], "Hi Joan");
+    assert_eq!(run(&["run", "-r", "echo 1 + 2"])["result"]["output"], "3");
+    // A mistake in the code has its code, as in a file.
+    assert_eq!(run(&["-r", "echo x"])["diagnostics"][0]["code"], "KS_NAME");
+    // Without code there is nothing to run.
+    assert_eq!(run(&["-r"])["diagnostics"][0]["code"], "KS_USAGE");
+    assert!(!project.0.join(".shell.kscript").exists());
+}

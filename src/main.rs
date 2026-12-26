@@ -411,7 +411,12 @@ fn command(
     if !runnable && !print_config && !extra.is_empty() {
         return Err(usage());
     }
-    let modules = modules::mistakes::of(modules::load(path, dev), path, dev)?;
+    #[cfg(all(feature = "host", feature = "ide"))]
+    let loaded =
+        modules::shell::command_line(path, dev).unwrap_or_else(|| modules::load(path, dev));
+    #[cfg(not(all(feature = "host", feature = "ide")))]
+    let loaded = modules::load(path, dev);
+    let modules = modules::mistakes::of(loaded, path, dev)?;
     if print_config {
         return Ok(json!({"config": lint::config(&modules[0])?}));
     }
@@ -1973,6 +1978,8 @@ fn main() -> ExitCode {
         };
         args
     });
+    #[cfg(all(feature = "host", feature = "ide"))]
+    let args = args.map(modules::shell::from_command_line);
     let args = args.and_then(script_words).map_err(misfit);
     let result = args.and_then(|args| {
         human = terminal::interactive(&args);
