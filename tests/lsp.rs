@@ -1401,14 +1401,19 @@ mod protocol {
             .unwrap()
             .join(format!("ks-lsp-{label}-{}", std::process::id()));
         fs::create_dir(&root).unwrap();
-        let path = root
+        let base = address(&root);
+        (root, base)
+    }
+
+    /// The address of a folder as a client writes it, on Windows too.
+    fn address(folder: &std::path::Path) -> String {
+        let path = folder
             .to_str()
             .unwrap()
             .trim_start_matches(r"\\?\")
             .replace('\\', "/")
             .replace(' ', "%20");
-        let base = format!("file:///{}", path.trim_start_matches('/'));
-        (root, base)
+        format!("file:///{}", path.trim_start_matches('/'))
     }
 
     /// A page that takes everything from a bundle, in a checked workspace.
@@ -1553,7 +1558,7 @@ mod protocol {
         let head = "import \"./lib/hello.kscript\" as h { greet }\n";
         std::fs::write(root.join("main.kscript"), head).unwrap();
         let root = root.canonicalize().unwrap();
-        let uri = format!("file://{}/main.kscript", root.display());
+        let uri = format!("{}/main.kscript", address(&root));
         let mut c = Client::launch_with(&mut cli(), Some(&root));
         c.initialize();
         c.open(&uri, head);
@@ -1613,7 +1618,7 @@ mod protocol {
             std::os::unix::fs::symlink(&elsewhere, root.join("linked")).unwrap();
         }
         let root = root.canonicalize().unwrap();
-        let uri = format!("file://{}/main.kscript", root.display());
+        let uri = format!("{}/main.kscript", address(&root));
         let mut c = Client::launch_with(&mut cli(), Some(&root));
         c.initialize();
         c.open(&uri, "");
@@ -1658,7 +1663,7 @@ mod protocol {
         );
         #[cfg(unix)]
         {
-            let linked = format!("file://{}/linked/main.kscript", root.display());
+            let linked = format!("{}/linked/main.kscript", address(&root));
             let line = "import \"";
             c.open(&linked, line);
             let at = u32::try_from(line.len()).unwrap();
@@ -1687,7 +1692,7 @@ mod protocol {
             std::fs::write(root.join(file), text).unwrap();
         }
         let root = root.canonicalize().unwrap();
-        let base = format!("file://{}", root.display());
+        let base = address(&root);
         let at = |file: &str| format!("{base}/{file}");
         let mut c = Client::launch_with(&mut cli(), Some(&root));
         c.initialize();
