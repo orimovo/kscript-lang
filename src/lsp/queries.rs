@@ -142,9 +142,11 @@ const KEYWORDS: &[(&str, &str, &str)] = &[
     ),
 ];
 
-struct Call<'a> {
-    name: &'a str,
-    receiver: Option<&'a str>,
+pub(super) struct Call<'a> {
+    pub(super) name: &'a str,
+    pub(super) receiver: Option<&'a str>,
+    /// The word before the `.` in `alias.name(..)`.
+    pub(super) alias: Option<&'a str>,
     position: usize,
     label: Option<&'a str>,
 }
@@ -165,7 +167,7 @@ fn record_field<'a>(record: &'a str, name: &str) -> Option<&'a str> {
     .find_map(|field| field.trim().strip_prefix(name)?.strip_prefix(": "))
 }
 
-fn active_call<'a>(tokens: &[&'a str]) -> Option<Call<'a>> {
+pub(super) fn active_call<'a>(tokens: &[&'a str]) -> Option<Call<'a>> {
     let (mut depth, mut commas, mut last) = (0, 0, None);
     for (i, t) in tokens.iter().enumerate().rev() {
         match *t {
@@ -178,9 +180,13 @@ fn active_call<'a>(tokens: &[&'a str]) -> Option<Call<'a>> {
             "[" | "{" => return None,
             "(" => {
                 let (name, before) = tokens[..i].split_last()?;
-                if matches!(before.last(), Some(&"fn" | &"." | &"?.")) {
+                if matches!(before.last(), Some(&"fn" | &"?.")) {
                     return None;
                 }
+                let alias = match before {
+                    [.., alias, "."] => Some(*alias),
+                    _ => None,
+                };
                 let receiver = match before {
                     [.., receiver, "->"] => Some(*receiver),
                     _ => None,
@@ -192,6 +198,7 @@ fn active_call<'a>(tokens: &[&'a str]) -> Option<Call<'a>> {
                 return Some(Call {
                     name,
                     receiver,
+                    alias,
                     position: commas,
                     label,
                 });
@@ -231,7 +238,7 @@ impl Analysis<'_> {
 
     pub fn block_signature(&self, server: &super::Server, uri: &str, at: usize) -> Option<Value> {
         let (_, tokens) = syntax::cursor(&self.source[..at])?;
-        let call = active_call(&tokens)?;
+        let call = active_call(&tokens).filter(|call| call.alias.is_none())?;
         let params = crate::editor::block_parameters(self.source, at, &tokens, |tree, names| {
             let graph = server.open_graph(uri, uri, self.source, tree, names)?;
             compiler::signatures(&graph).ok()?;
@@ -264,56 +271,38 @@ impl Analysis<'_> {
         let Some((_, tokens)) = syntax::cursor(&self.source[..at]) else {
             return Value::Null;
         };
-        let Some(call) = active_call(&tokens) else {
+        let Some(call) = active_call(&tokens).filter(|call| call.alias.is_none()) else {
             return Value::Null;
         };
         let name = self.qualified(&call, at);
         if name == "assert" && !self.doc.test_source {
             return Value::Null;
         }
+        if let Some(&id) = self.functions.get(&name) {
+            return self.declared_signature(id, &call);
+        }
         let mut active = call.position;
         let mut signatures = Vec::new();
-        if let Some(&id) = self.functions.get(&name) {
-            let s = &self.symbols[id];
-            let params: Vec<_> = s.parameters.iter().map(|&i| &self.symbols[i]).collect();
-            if let Some(index) = params
+        for data in docs
+            .iter()
+            .filter(|d| d["name"] == name && d["parameters"].is_array())
+        {
+            let params: Vec<_> = data["parameters"]
+                .as_array()
+                .unwrap()
                 .iter()
-                .position(|p| Some(p.name.as_str()) == call.label)
-            {
-                active = index;
-            }
-            let labels: Vec<_> = params
-                .iter()
-                .map(|p| {
-                    let from = self.utf16(p.selection.start) - self.utf16(s.span.start);
-                    let to = from + p.name.encode_utf16().count();
-                    json!({"label":[from,to],"documentation":crate::doc::parameter_doc_in(&self.docs, s.span.start, &p.name).unwrap_or_else(|| p.signature.clone())})
-                })
+                .map(|p| json!({"label":p}))
                 .collect();
-            signatures
-                .push(json!({"label":s.signature,"documentation":s.docs,"parameters":labels}));
-        } else {
-            for data in docs
-                .iter()
-                .filter(|d| d["name"] == name && d["parameters"].is_array())
+            if let Some(label) = call.label
+                && let Some(i) = params.iter().position(|p| {
+                    p["label"]
+                        .as_str()
+                        .is_some_and(|s| s.split(['?', ':']).next() == Some(label))
+                })
             {
-                let params: Vec<_> = data["parameters"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .map(|p| json!({"label":p}))
-                    .collect();
-                if let Some(label) = call.label
-                    && let Some(i) = params.iter().position(|p| {
-                        p["label"]
-                            .as_str()
-                            .is_some_and(|s| s.split(['?', ':']).next() == Some(label))
-                    })
-                {
-                    active = i;
-                }
-                signatures.push(json!({"label":data["signature"],"documentation":data["description"],"parameters":params}));
+                active = i;
             }
+            signatures.push(json!({"label":data["signature"],"documentation":data["description"],"parameters":params}));
         }
         if signatures.is_empty() {
             return Value::Null;
@@ -324,6 +313,26 @@ impl Analysis<'_> {
             .unwrap_or_default();
         let n = signatures[best]["parameters"].as_array().unwrap().len();
         json!({"signatures":signatures,"activeSignature":best,"activeParameter":active.min(n.saturating_sub(1))})
+    }
+
+    /// Signature help for a function that this file declares.
+    pub(super) fn declared_signature(&self, id: usize, call: &Call<'_>) -> Value {
+        let s = &self.symbols[id];
+        let params: Vec<_> = s.parameters.iter().map(|&i| &self.symbols[i]).collect();
+        let active = params
+            .iter()
+            .position(|p| Some(p.name.as_str()) == call.label)
+            .unwrap_or(call.position);
+        let labels: Vec<_> = params
+            .iter()
+            .map(|p| {
+                let from = self.utf16(p.selection.start) - self.utf16(s.span.start);
+                let to = from + p.name.encode_utf16().count();
+                json!({"label":[from,to],"documentation":crate::doc::parameter_doc_in(&self.docs, s.span.start, &p.name).unwrap_or_else(|| p.signature.clone())})
+            })
+            .collect();
+        let n = labels.len();
+        json!({"signatures":[{"label":s.signature,"documentation":s.docs,"parameters":labels}],"activeSignature":0,"activeParameter":active.min(n.saturating_sub(1))})
     }
 
     /// Inside `export { … }`: the file's declarations not yet listed.
@@ -533,6 +542,7 @@ impl Analysis<'_> {
             _ => None,
         };
         let function = active_call(&tokens)
+            .filter(|call| call.alias.is_none())
             .and_then(|call| self.functions.get(call.name))
             .map(|&i| &self.symbols[i]);
         let mut items = Vec::new();

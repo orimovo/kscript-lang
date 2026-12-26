@@ -5,6 +5,7 @@ use super::{
     features::{local_file, script_path},
 };
 use crate::json::json;
+use crate::syntax;
 use crate::values::MAX_BYTES;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -50,6 +51,28 @@ impl Server {
             .files
             .get(uri)
             .map_or(uri, |f| f.owner.as_str())
+    }
+
+    /// Signature help for a call of a function that another file declares.
+    pub(super) fn imported_signature(
+        &self,
+        uri: &str,
+        a: &Analysis<'_>,
+        at: usize,
+    ) -> Option<Value> {
+        let (_, tokens) = syntax::cursor(&a.source[..at])?;
+        let call = super::queries::active_call(&tokens)?;
+        let alias = match call.alias {
+            Some(alias) => alias,
+            None if call.receiver.is_none() && !a.functions.contains_key(call.name) => {
+                a.listed.get(call.name)?
+            }
+            None => return None,
+        };
+        let path = a.unique_imports().get(alias).copied().flatten()?;
+        let target = self.imported_uri(uri, path, alias)?;
+        let (_, library, id) = self.declaration(&target, call.name, true, true)?;
+        Some(library.declared_signature(id, &call))
     }
 
     // A module and its contract parts share one namespace. External clients

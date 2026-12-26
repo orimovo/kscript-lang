@@ -589,6 +589,7 @@ impl Server {
             "textDocument/signatureHelp" => {
                 let at = offset(a.source, &params["position"])?;
                 a.block_signature(self, uri, at)
+                    .or_else(|| self.imported_signature(uri, &a, at))
                     .unwrap_or_else(|| a.signature(at, &self.docs))
             }
             "textDocument/foldingRange" => a.folding(),

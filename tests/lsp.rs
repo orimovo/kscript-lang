@@ -1487,6 +1487,46 @@ mod protocol {
     }
 
     #[test]
+    fn signature_help_names_the_parameters_of_an_imported_function() {
+        let root = std::env::temp_dir().join(format!("ks-lsp-imported-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("lib")).unwrap();
+        let library = "/// Greets one.\nexport fn greet(name: string, loud: bool = false): string => name\nfn hidden(secret: int): int => secret\n";
+        std::fs::write(root.join("lib/hello.kscript"), library).unwrap();
+        let head = "import \"./lib/hello.kscript\" as h { greet }\n";
+        std::fs::write(root.join("main.kscript"), head).unwrap();
+        let root = root.canonicalize().unwrap();
+        let uri = format!("file://{}/main.kscript", root.display());
+        let mut c = Client::launch_with(&mut cli(), Some(&root));
+        c.initialize();
+        c.open(&uri, head);
+        // The file is unfinished, as it is while a call is typed.
+        for (version, line, active) in [
+            (2, "echo h.greet(", 0),
+            (3, "echo greet(\"a\", ", 1),
+            (4, "echo h.greet(loud: ", 1),
+        ] {
+            let text = format!("{head}{line}");
+            c.send(json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":version},"contentChanges":[{"text":text}]}}));
+            c.problems(&uri);
+            let at = u32::try_from(line.len()).unwrap();
+            let help = c.request("textDocument/signatureHelp", point(&uri, 1, at));
+            let signature = &help["signatures"][0];
+            assert_eq!(signature["documentation"], "Greets one.", "{line}: {help}");
+            assert_eq!(signature["parameters"].as_array().unwrap().len(), 2);
+            assert_eq!(help["activeParameter"], active, "{line}");
+        }
+        // What the file does not export stays out.
+        let text = format!("{head}echo h.hidden(");
+        c.send(json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":5},"contentChanges":[{"text":text}]}}));
+        c.problems(&uri);
+        let help = c.request("textDocument/signatureHelp", point(&uri, 1, 14));
+        assert_eq!(help, json!(null));
+        c.finish();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn block_handler_references_resolve_without_entering_leaf_bodies() {
         use std::fs;
         let (root, base) = block_workspace("handlers");
