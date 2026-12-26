@@ -85,7 +85,9 @@ fn written(body: &[Stmt]) -> HashSet<(String, bool)> {
                 names.insert((name.clone(), true));
             }
             S::Expr(e) => {
-                names.extend(updates::may_update(e).map(|name| (name.to_owned(), false)));
+                let mut updated = vec![];
+                updates::may_update(e, &mut updated);
+                names.extend(updated.into_iter().map(|name| (name.to_owned(), false)));
             }
             _ => {}
         }

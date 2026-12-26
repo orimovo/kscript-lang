@@ -397,9 +397,8 @@ fn scope(tenant: string): string => tenant
         "var n = 0\n while n < 2 {\n echo scope(user.tenant)\n match n { 1 => user->leave(), any => {} }\n n += 1\n }",
         "try {\n match 1 { 1 => user->leave(), any => {} }\n throw State \"no\"\n } catch State {\n echo scope(user.tenant)\n }",
     ] {
-        let source = format!(
-            "{USER}var user = User(tenant: \"a\")\nif user.tenant != null {{\n {body}\n}}"
-        );
+        let source =
+            format!("{USER}var user = User(tenant: \"a\")\nif user.tenant != null {{\n {body}\n}}");
         refuses(&source, "KS_NULLABLE");
     }
     // A match whose value is used updates nothing, so its proof stays.
