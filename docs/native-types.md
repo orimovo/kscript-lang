@@ -17,6 +17,30 @@ Money prints in its literal form, so `echo price` prints `GBP19.99` and a negati
 
 A duration needs a unit. `let d: duration = 5` is a `KS_TYPE` error. Write `5s`. One rule decides which declared types accept text: text converts only to a type whose literal is written as text. That covers `string`, `handle`, `email`, `uuid`, `filePath`, `money`, `duration` and the checked types below. So `let m: money = "GBP1.50"` and `let d: duration = "5m"` work, while `let x: int = "5"` is `KS_TYPE`. Malformed text reports the type's own code, such as `KS_HANDLE`.
 
+## Text beside a typed value
+
+```kscript
+let price = GBP9.50
+echo price + "GBP 0.50"       // GBP10.00
+echo 1h + "45m"               // 1h45m
+echo price > "GBP 5"          // true
+echo "Total: " + price        // Total: GBP9.50
+
+let folder: filePath = "reports"
+echo folder + "may"           // reports/may
+echo folder + ".bak"          // reports.bak
+```
+
+| Left side | `+` with text on the right |
+| --- | --- |
+| Money, duration | The text is read as the same type and added. Other text stops the script, as `let m: money = text` does: write `"{price} each"` |
+| Path | Text that starts with a letter or a digit is added under the path, with one `/`. No `/` is put after one, or after a drive such as `C:`. Any other text is a suffix: `folder + ".bak"` is `reports.bak`, and `folder + "_private/k.txt"` is `reports_private/k.txt`, beside the folder. Text that would add a `..` part stops with `KS_ARGUMENT` |
+| Text | Joined, whatever is on the right |
+
+`<`, `>`, `<=` and `>=` read text beside money or a duration in the same way.
+
+Text that a person typed is read as it is written, sign and all: `price + "-GBP100"` lowers the price. Read it into a `money` of its own and check the amount first.
+
 ## Additional checked types
 
 ```kscript
