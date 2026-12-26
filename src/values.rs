@@ -1362,6 +1362,7 @@ impl Val {
             (Map(a), Map(b)) => {
                 a.same(b)
                     || a.mark() == b.mark()
+                        && a.shape() == b.shape()
                         && a.len() == b.len()
                         && a.iter()
                             .zip(b.iter())
@@ -1411,6 +1412,7 @@ impl Val {
             Part::Equality => self.equality(op, right),
             Part::Order => self.order(op, right),
             Part::Member => self.member(op, right),
+            Part::Power => self.power(op, right),
             Part::Arithmetic => self.arithmetic(op, right),
         }
     }
@@ -1451,6 +1453,26 @@ impl Val {
     pub fn member(self, _: &str, right: Self) -> ValueResult {
         self.open(&right)?;
         crate::domain::call(right, "contains", &[self])
+    }
+
+    /// Apart from `arithmetic`, so only a program that uses `**` carries `pow`, the
+    /// one thing it loads the system's maths library for.
+    pub fn power(self, op: &str, right: Self) -> ValueResult {
+        let number = |v: &Self| match v {
+            Int(n) => Some(*n as f64),
+            Float(n) => Some(*n),
+            _ => None,
+        };
+        match (&self, &right) {
+            (&Int(a), &Int(b)) if b >= 0 => Ok(Int(a
+                .checked_pow(b.try_into().map_err(|_| OVERFLOW)?)
+                .ok_or(OVERFLOW)?)),
+            _ => match (number(&self), number(&right)) {
+                (Some(a), Some(b)) => finite(a.powf(b)),
+                // Nothing else has a power: the error is that of any operator.
+                _ => self.arithmetic(op, right),
+            },
+        }
     }
 
     pub fn arithmetic(self, op: &str, right: Self) -> ValueResult {
@@ -1511,9 +1533,6 @@ impl Val {
             } else {
                 OVERFLOW
             })?)),
-            (Int(a), "**", Int(b)) if b >= 0 => Ok(Int(a
-                .checked_pow(b.try_into().map_err(|_| OVERFLOW)?)
-                .ok_or(OVERFLOW)?)),
             (a @ (Int(_) | Float(_)), _, b @ (Int(_) | Float(_))) => {
                 let number = |v| match v {
                     Int(n) => n as f64,
@@ -1528,7 +1547,6 @@ impl Val {
                     "*" => a * b,
                     "/" => a / b,
                     "%" => a % b,
-                    "**" => a.powf(b),
                     _ => return Err("KS_OPERATOR".into()),
                 })
             }
@@ -1774,6 +1792,13 @@ impl Val {
             (Str(s), _, _) => text_method(s, name, args),
             (Bytes(b), _, _) => bytes_method(&b, name, args),
             (List(xs), _, _) => list_method(&xs, name, args),
+            // A struct stays one while no new field joins it.
+            (Map(xs), "set" | "merge" | "remove", _) if xs.shape() != 0 => {
+                Ok(match map_method(&xs, name, args)? {
+                    Map(out) => Map(out.with_shape(xs.shape())),
+                    other => other,
+                })
+            }
             (Map(xs), _, _) => map_method(&xs, name, args),
             (Money(c, n), "split", [Int(p)]) if (1..=10000).contains(p) => Ok(List(Shared::new(
                 (0..*p)
@@ -1961,6 +1986,7 @@ pub enum Part {
     Equality,
     Order,
     Member,
+    Power,
     Arithmetic,
 }
 
@@ -1970,6 +1996,7 @@ impl Part {
             "==" | "!=" | "===" | "!==" => Self::Equality,
             "<" | ">" | "<=" | ">=" => Self::Order,
             "in" => Self::Member,
+            "**" => Self::Power,
             _ => Self::Arithmetic,
         }
     }

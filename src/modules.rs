@@ -190,6 +190,11 @@ impl Module {
         format!("{}:{file}", self.package().unwrap_or_default())
     }
 
+    /// Whether both files came with one package.
+    pub(crate) fn same_package(&self, other: &Module) -> bool {
+        self.manifest.is_some() && self.package == other.package && self.manifest == other.manifest
+    }
+
     /// The identity of the package the file belongs to.
     pub(crate) fn package(&self) -> Option<&str> {
         self.manifest.as_ref()?["name"].as_str()

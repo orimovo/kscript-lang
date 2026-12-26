@@ -78,6 +78,17 @@ pub enum Op {
     /// Refuse an SQL operation in the frame on the stack: see
     /// `compiler/written.rs`.
     NotSql,
+    /// Whether the value on top is a struct of the type of this rule.
+    IsStruct(usize),
+    /// A call where no type is written, of a method that needs a right: the
+    /// function and its name. See `compiler/own_methods.rs`.
+    Unwritten(usize, usize),
+    /// `Cast` of what a picked method gave. A failure says which one ran.
+    CastOwn(usize, usize),
+    /// Fail with the code in the string table.
+    Fail(usize),
+    /// `Map` for a struct of the type of this rule, which a call may pick by.
+    MapAs(usize, usize),
     Return,
     Halt,
     /// The first key of a `parallel` block, armed to join its entries.
@@ -867,6 +878,7 @@ impl Program {
                 }
                 List(n) => runtime::list(&mut stack, n)?,
                 Map(n) => runtime::map(&mut stack, n)?,
+                MapAs(n, k) => runtime::map_as(&mut stack, n, self.rules[k].shape)?,
                 Join(n) => runtime::join(&mut stack, n)?,
                 Index => {
                     let idx = pop!();
@@ -958,6 +970,9 @@ impl Program {
                     stack.last().ok_or("KS_STACK")?.not_sql()?;
                     continue;
                 }
+                IsStruct(k) => Val::Bool(self.rules[k].holds(&pop!(), &self.rules)),
+                Unwritten(_, name) => return Err(crate::problems::untyped(&strings[name])),
+                Fail(k) => return Err(strings[k].to_string()),
                 Method(k, n) => {
                     // A debugger may show the variable before it is stored.
                     if !observed
@@ -1028,6 +1043,10 @@ impl Program {
                 Parse(k) => matched!(runtime::parse_op(pop!(), &strings[k], &self.rules)?),
                 OptionalField(k) => runtime::optional_field(pop!(), &strings[k])?,
                 Cast(k) => matched!(runtime::cast(pop!(), &strings[k], &self.rules)?),
+                CastOwn(k, words) => {
+                    let (kind, words) = (&strings[k], &strings[words]);
+                    matched!(runtime::cast_own(pop!(), kind, &self.rules, words)?)
+                }
                 Assert => {
                     if !boolean(&pop!())? {
                         return Err("KS_ASSERT".into());
