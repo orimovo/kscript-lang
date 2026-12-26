@@ -133,6 +133,10 @@ jobs:
         env:
           KSCRIPT_REQUIRE_RELEASED_CATALOGUE: "1"
         run: cargo nextest run --locked --no-fail-fast --partition count:${{ matrix.shard }}/${{ inputs.of }} --features host,lsp,mcp,fmt,debug,ide,fast-build --bins --tests
+      # Right after it: target/debug/kscript still has every feature.
+      - name: Move the starters of the last release to this build
+        if: matrix.shard == 1 && inputs.only == '' && runner.os == 'Linux'
+        run: python3 -B tools/starter_upgrade.py --new target/debug/kscript
       - if: matrix.shard == inputs.of && inputs.only == ''
         run: cargo nextest run --locked --features fmt --test it -E 'test(/^formatter::/)'
       - if: matrix.shard == inputs.of && inputs.only == ''
