@@ -1427,7 +1427,7 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         modules::check_tool(&tool_root()?, "kscript/test", "KS_TEST_OMITTED")?;
         #[cfg(feature = "host")]
         modules::environment::mode(modules::environment::Mode::Test);
-        return test_runner::Run::parse(&args[1..])?.start(human);
+        return test_runner::Run::parse(&args[1..])?.start(human, environment);
     }
     if args
         .first()

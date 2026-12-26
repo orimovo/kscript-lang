@@ -4995,7 +4995,9 @@ fn unknown_patch_field(body: &[Stmt], fields: &[&str]) -> Option<(usize, usize)>
                     .find_map(|k| unknown_patch_field(&k.body, fields))
             })
             .or_else(|| unknown_patch_field(c, fields)),
-        _ => None,
+        _ => crate::naming::arm_blocks(s)
+            .into_iter()
+            .find_map(|body| unknown_patch_field(body, fields)),
     })
 }
 

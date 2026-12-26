@@ -15,6 +15,7 @@ type Span = (usize, usize);
 mod add_ons;
 mod answers;
 mod arguments;
+mod arms;
 mod asks;
 mod derived;
 mod empties;
@@ -103,14 +104,6 @@ fn dotted(e: &Expr) -> Option<String> {
         E::Name(name) => Some(name.clone()),
         E::Property(target, member, false, _) => Some(format!("{}.{member}", dotted(target)?)),
         _ => None,
-    }
-}
-fn same_literal(a: &E, b: &E) -> bool {
-    match (a, b) {
-        (E::Int(a), E::Int(b)) => a == b,
-        (E::Str(a), E::Str(b)) => a == b,
-        (E::Bool(a), E::Bool(b)) => a == b,
-        _ => false,
     }
 }
 fn span(e: &Expr) -> Span {
@@ -245,7 +238,9 @@ pub(crate) fn extensions<'a>(
     let mut methods = maps::BTreeMap::new();
     for (alias, owner, f) in candidates {
         let Some(p) = f.params.first() else { continue };
-        if !f.export
+        // The file that declares a function needs no export of it, and its
+        // alias is empty.
+        if !(f.export || alias.is_empty())
             || p.name != "self"
             || p.optional
             || p.default.is_some()
@@ -290,6 +285,14 @@ pub(crate) fn extensions<'a>(
             });
     }
     methods
+}
+
+/// Whether the language itself answers `name` on a value of `base`.
+fn built_in(base: &str, name: &str) -> bool {
+    matches!(name, "reveal" | "hide" | "isHidden")
+        || matches!(name, "map" | "filter" | "count" | "sortBy")
+            && matches!(receiver(base), "list" | "any")
+        || crate::domain::methods().any(|(recv, n, ..)| n == name && accepts_receiver(recv, base))
 }
 
 // Only direct imports can turn labels into calls. The same lookup determines
@@ -1737,7 +1740,12 @@ impl<'a> Context<'a> {
         let E::Property(target, member, false, at) = &e.kind else {
             return Ok(None);
         };
-        let id = match &target.kind {
+        let id = self.named_type(owner, target)?;
+        self.declared_member(id, member, *at)
+    }
+    /// The type of the file or of an import that `target` names.
+    fn named_type(&self, owner: usize, target: &Expr) -> Result<Option<usize>> {
+        Ok(match &target.kind {
             E::Name(name) => self.lookup(owner, name),
             E::Property(outer, name, false, _) => {
                 let (alias, name) = match &outer.kind {
@@ -1753,11 +1761,7 @@ impl<'a> Context<'a> {
                 };
                 let Some(&module) = self.modules[owner].imports.get(alias) else {
                     // `Book.Field.title` names a block-declared enum member.
-                    return self.declared_member(
-                        self.lookup(owner, &format!("{alias}.{name}")),
-                        member,
-                        *at,
-                    );
+                    return Ok(self.lookup(owner, &format!("{alias}.{name}")));
                 };
                 let id = self.type_ids[module].get(name.as_str()).copied();
                 if id.is_some_and(|id| !self.declarations[id].export) {
@@ -1770,8 +1774,30 @@ impl<'a> Context<'a> {
                 id
             }
             _ => None,
+        })
+    }
+    /// The members of the enum that `target` names, in the order written.
+    fn enum_members(&self, owner: usize, target: &Expr) -> Result<Option<(usize, Vec<String>)>> {
+        let Some(id) = self.named_type(owner, target)? else {
+            return Ok(None);
         };
-        self.declared_member(id, member, *at)
+        let rule = &self.program.rules[id];
+        if rule.variants.is_empty() {
+            return Ok(None);
+        }
+        let mut members: Vec<String> = self.declarations[id]
+            .members
+            .iter()
+            .map(|(member, _)| member.clone())
+            .filter(|member| rule.variants.binary_search(member).is_ok())
+            .collect();
+        // Members a block gathered have no written order.
+        for member in &rule.variants {
+            if !members.contains(member) {
+                members.push(member.clone());
+            }
+        }
+        Ok(Some((id, members)))
     }
     fn declared_member(
         &self,
@@ -2784,6 +2810,12 @@ struct Compiler<'a, 'b> {
     placed: Option<(Span, String)>,
     /// Calls in the current statement whose value nothing reads.
     dropped: updates::Drops,
+    /// The match that the current statement runs, with nothing else on the
+    /// stack, and whether it is the whole statement.
+    place: Option<(usize, bool)>,
+    /// The loops around the outermost arm that may not leave, while one is
+    /// compiled with values on the stack.
+    stacked: Option<usize>,
     /// The slot a method call is updating.
     updating: Option<usize>,
     /// Where the last call to a declared function ended, and what it gives.
@@ -2833,6 +2865,8 @@ impl<'a, 'b> Compiler<'a, 'b> {
             reads: None,
             placed: None,
             dropped: Default::default(),
+            place: None,
+            stacked: None,
             updating: None,
             returned: (usize::MAX, updates::Back::Other),
             kept: None,
@@ -3290,7 +3324,12 @@ impl Compiler<'_, '_> {
                 || (base == "string" && rule.base == "handle")
                 || (text_native(base) && rule.base == "string");
             if !compatible {
-                return Err(err("KS_TYPE", where_, "Incompatible refinement base"));
+                // An exported block of another file is a function that builds it.
+                let message = match base {
+                    "function" => "This is a function, not what it gives: call it with ()",
+                    _ => "Incompatible refinement base",
+                };
+                return Err(err("KS_TYPE", where_, message));
             }
             if value.is_some() {
                 self.cx.check_decode(actual, expected, where_)?;
@@ -3658,6 +3697,7 @@ impl Compiler<'_, '_> {
                             "Constant requires a pure constant expression",
                         ));
                     }
+                    self.place = Some((updates::node(value), false));
                     let kind = match (declared, &value.kind) {
                         (Some(declared), E::Catch(input, filter, fallback)) => {
                             let expected = self.cx.checked_type(self.module, declared, self.at)?;
@@ -3724,6 +3764,7 @@ impl Compiler<'_, '_> {
                         continue;
                     }
                     let actual = if op == "=" {
+                        self.place = Some((updates::node(value), false));
                         self.expr_for(value, &b.kind)?
                     } else {
                         self.emit(Op::Load(b.slot));
@@ -3734,8 +3775,12 @@ impl Compiler<'_, '_> {
                     let value = (op == "=").then_some(value);
                     self.assign_binding(name, &b, &actual, value)?;
                 }
-                S::Return(v) => self.return_value(v.as_ref())?,
+                S::Return(v) => {
+                    self.place = v.as_ref().map(|v| (updates::node(v), false));
+                    self.return_value(v.as_ref())?
+                }
                 S::Echo(e) => {
+                    self.place = Some((updates::node(e), false));
                     let t = self.expr(e)?;
                     if is_bytes(&self.cx.underlying(&t)) {
                         return Err(bytes_error(span(e)));
@@ -3743,6 +3788,10 @@ impl Compiler<'_, '_> {
                     self.emit(Op::Echo);
                 }
                 S::Expr(e) => {
+                    if updates::idle(e) {
+                        let message = "This line is only a value and does nothing";
+                        return Err(err("KS_NO_EFFECT", span(e), message));
+                    }
                     let mark = self.assigned.len();
                     self.expression_statement(e)?;
                     // Only an `assert` statement always runs.
@@ -3844,6 +3893,10 @@ impl Compiler<'_, '_> {
             if op != "in" {
                 present(left, self.at)?;
             }
+        }
+        if matches!(op, "==" | "!=" | "===" | "!==") && arms::never_equal(left, right) {
+            let message = format!("A {left} is never equal to a {right}. Convert one of them");
+            return Err(err("KS_TYPE", self.at, &message));
         }
         if matches!(op, "<" | ">" | "<=" | ">=") && (left == "regex" || right == "regex") {
             return Err(err("KS_COMPARE", self.at, "A pattern has no order"));
@@ -4357,23 +4410,6 @@ impl Compiler<'_, '_> {
         error["expected"] = json!("any");
         error
     }
-    /// A literal arm repeating an earlier one can never run.
-    fn literal_duplicates(&self, cases: &[(Expr, Expr)]) -> Result<()> {
-        let mut seen: Vec<&E> = vec![];
-        for (pattern, _) in cases {
-            if matches!(pattern.kind, E::Int(_) | E::Str(_) | E::Bool(_)) {
-                if seen.iter().any(|&kind| same_literal(kind, &pattern.kind)) {
-                    return Err(err(
-                        "KS_UNREACHABLE",
-                        span(pattern),
-                        "Arm repeats an earlier one",
-                    ));
-                }
-                seen.push(&pattern.kind);
-            }
-        }
-        Ok(())
-    }
     /// Arms over a closed enum: none repeats an earlier one, and either every
     /// variant is named or a final `any` stands for the rest, including null.
     fn match_coverage(
@@ -4423,7 +4459,8 @@ impl Compiler<'_, '_> {
                 // Write the arms as the existing ones qualify the enum.
                 let qualifier = cases
                     .iter()
-                    .find_map(|(pattern, _)| {
+                    .flat_map(|(pattern, _)| arms::patterns(pattern))
+                    .find_map(|pattern| {
                         let callee = match &pattern.kind {
                             E::Call(callee, _) => callee,
                             _ => pattern,
@@ -4673,11 +4710,15 @@ impl Compiler<'_, '_> {
         }
         let kind = match &e.kind {
             E::Match(input, cases, fallback) => {
+                let here = updates::node(e);
+                let placed = self.place.take().filter(|p| p.0 == here).map(|p| p.1);
+                let mut after = None;
                 let mut subject = self.expr(input)?;
                 // An untyped subject matched against variants is checked as
                 // that enum once, before any arm reads its payload.
                 if subject == "any"
                     && let Some((pattern, _)) = cases.first()
+                    && let Some(pattern) = arms::patterns(pattern).first()
                 {
                     let callee = match &pattern.kind {
                         E::Call(callee, _) => callee,
@@ -4695,7 +4736,7 @@ impl Compiler<'_, '_> {
                 if let Some(id) =
                     rule_id(&subject).filter(|&id| self.cx.program.rules[id].base == UNION)
                 {
-                    return self.union_match(id, &subject, slot, e);
+                    return self.union_match(id, &subject, slot, e, placed);
                 }
                 let equal = self.key("==");
                 if let Some(enum_id) =
@@ -4707,12 +4748,24 @@ impl Compiler<'_, '_> {
                     let unequal = self.key("!=");
                     let mut members = vec![];
                     for (pattern, _) in cases {
-                        let (member, ..) = self.variant_pattern(pattern, enum_id)?;
-                        members.push((Some(member), span(pattern)));
+                        for one in arms::patterns(pattern) {
+                            let (member, _, names) = self.variant_pattern(one, enum_id)?;
+                            if matches!(pattern.kind, E::Either(_))
+                                && names.iter().any(|(name, _)| name != "_")
+                            {
+                                return Err(err(
+                                    "KS_ARGUMENT",
+                                    span(one),
+                                    "An arm with several patterns binds no payload. Write _",
+                                ));
+                            }
+                            members.push((Some(member), span(one)));
+                        }
                     }
                     self.match_coverage(enum_id, nullable, &members, cases, fallback, e)?;
                     for (i, (pattern, expr)) in cases.iter().enumerate() {
-                        let (member, record, names) = self.variant_pattern(pattern, enum_id)?;
+                        let one = arms::patterns(pattern);
+                        let (_, record, names) = self.variant_pattern(&one[0], enum_id)?;
                         // Covered variants leave the last arm nothing to test.
                         let last = fallback.is_none() && i + 1 == cases.len();
                         // A null subject selects no variant.
@@ -4722,15 +4775,26 @@ impl Compiler<'_, '_> {
                             self.emit(Op::Binary(unequal));
                             self.emit(Op::BranchFalse(0))
                         });
-                        let next = (!last).then(|| {
-                            self.emit(Op::Load(slot));
-                            self.emit(Op::String(tag));
-                            self.emit(Op::Index);
-                            let member = self.key(&member);
-                            self.emit(Op::String(member));
-                            self.emit(Op::Binary(equal));
-                            self.emit(Op::BranchFalse(0))
-                        });
+                        let mut next = None;
+                        if !last {
+                            let mut matched = vec![];
+                            for (i, one) in one.iter().enumerate() {
+                                if i > 0 {
+                                    matched.push(self.emit(Op::KeepTrue(0)));
+                                }
+                                let (member, ..) = self.variant_pattern(one, enum_id)?;
+                                self.emit(Op::Load(slot));
+                                self.emit(Op::String(tag));
+                                self.emit(Op::Index);
+                                let member = self.key(&member);
+                                self.emit(Op::String(member));
+                                self.emit(Op::Binary(equal));
+                            }
+                            for jump in matched {
+                                self.patch(jump);
+                            }
+                            next = Some(self.emit(Op::BranchFalse(0)));
+                        }
                         let start = self.live;
                         self.scopes.push(HashMap::new());
                         for (name, field) in names {
@@ -4751,7 +4815,7 @@ impl Compiler<'_, '_> {
                             let local = self.declare(&name, kind, false)?;
                             self.emit(Op::Store(local));
                         }
-                        kinds.push(self.expr(expr)?);
+                        kinds.extend(self.arm_value(expr, placed, &mut after)?);
                         self.pop_scope();
                         self.clear_from(start);
                         self.live = start;
@@ -4764,19 +4828,15 @@ impl Compiler<'_, '_> {
                         }
                     }
                     if let Some((_, fallback)) = fallback {
-                        kinds.push(self.expr(fallback)?);
+                        kinds.extend(self.arm_value(fallback, placed, &mut after)?);
                     }
                     for i in done {
                         self.patch(i)
                     }
                     self.clear_from(slot);
                     self.live = slot;
-                    let joined = if kinds.windows(2).all(|pair| pair[0] == pair[1]) {
-                        kinds.remove(0)
-                    } else {
-                        "any".into()
-                    };
-                    return Ok(joined);
+                    self.facts = after.unwrap_or_default();
+                    return Ok(arms::joined(kinds));
                 }
                 let mut done = vec![];
                 let mut last_open = false;
@@ -4785,7 +4845,8 @@ impl Compiler<'_, '_> {
                     Some(enum_id) => {
                         let members: Vec<_> = cases
                             .iter()
-                            .map(|(pattern, _)| (self.arm_member(pattern, enum_id), span(pattern)))
+                            .flat_map(|(pattern, _)| arms::patterns(pattern))
+                            .map(|pattern| (self.arm_member(pattern, enum_id), span(pattern)))
                             .collect();
                         self.match_coverage(
                             enum_id,
@@ -4802,37 +4863,29 @@ impl Compiler<'_, '_> {
                             return Err(self.missing_wildcard(e));
                         }
                         self.refuse_struct_arms(cases)?;
-                        self.literal_duplicates(cases)?;
+                        self.overlapping_arms(cases)?;
                     }
                 }
                 for (i, (pattern, expr)) in cases.iter().enumerate() {
                     if last_open && i + 1 == cases.len() {
-                        self.expr(expr)?;
+                        self.arm_value(expr, placed, &mut after)?;
                         continue;
                     }
-                    if patterns::pattern_text(pattern).is_some() {
-                        return Err(err(
-                            "KS_TYPE",
-                            span(pattern),
-                            "An arm compares values. Use if with ->matches() for a pattern",
-                        ));
-                    }
-                    self.emit(Op::Load(slot));
-                    self.expr_for(pattern, &subject)?;
-                    self.emit(Op::Binary(equal));
+                    self.arm_test(pattern, slot, &subject)?;
                     let next = self.emit(Op::BranchFalse(0));
-                    self.expr(expr)?;
+                    self.arm_value(expr, placed, &mut after)?;
                     done.push(self.emit(Op::Jump(0)));
                     self.patch(next);
                 }
                 if let Some((_, fallback)) = fallback {
-                    self.expr(fallback)?;
+                    self.arm_value(fallback, placed, &mut after)?;
                 }
                 for i in done {
                     self.patch(i)
                 }
                 self.clear_from(slot);
                 self.live = slot;
+                self.facts = after.unwrap_or_default();
                 "any"
             }
             E::Throw(value) => {
@@ -5031,6 +5084,18 @@ impl Compiler<'_, '_> {
                 if !*optional && let Some((id, record)) = self.tagged_variant(v, name, span(e))? {
                     return self.construct_variant(id, record, name, &[], e);
                 }
+                if name == "values"
+                    && !*optional
+                    && !matches!(&v.kind, E::Name(local) if self.find(local).is_ok())
+                    && let Some((id, members)) = self.cx.enum_members(self.module, v)?
+                {
+                    for member in &members {
+                        let member = self.key(member);
+                        self.emit(Op::String(member));
+                    }
+                    self.emit(Op::List(members.len()));
+                    return Ok(format!("#{id}[]"));
+                }
                 if let Some(id) = self.enum_member(e)? {
                     self.emit(Op::String(key));
                     return Ok(format!("#{id}"));
@@ -5145,6 +5210,7 @@ impl Compiler<'_, '_> {
                     kind
                 }
             }
+            E::Safe(receiver, call) => return self.safe_call(receiver, call),
             E::Method(v, name, args, _) => {
                 // `alias.Block->method()` acts on the exported block itself.
                 let built = self.imported_block(v).then(|| Expr {
@@ -5262,7 +5328,18 @@ impl Compiler<'_, '_> {
                 let rule = rule_id(&t)
                     .map(|id| self.cx.declarations[id])
                     .filter(|decl| !decl.name.is_empty());
-                match extensions(self.cx.modules, &base, rule, candidates).get(name.as_str()) {
+                let mut found = extensions(self.cx.modules, &base, rule, candidates);
+                // A function of this file is a method too, but comes last: a
+                // type's own method, an import or a built-in keeps the name.
+                if !found.contains_key(name.as_str())
+                    && foreign.is_none()
+                    && !built_in(&base, name)
+                    && let Some(&id) = self.cx.names[self.module].get(name.as_str())
+                {
+                    let own = ("", self.module, self.cx.functions[id - 1].1);
+                    found = extensions(self.cx.modules, &base, rule, [own].into_iter());
+                }
+                match found.get(name.as_str()) {
                     Some(Extension::Conflict(first, second)) => {
                         // A list-only import has no alias to show.
                         let shown = |alias: &str| {
@@ -6452,6 +6529,6 @@ fn returns(stmts: &[Stmt]) -> bool {
             returns(cleanup) || (returns(body) && catches.iter().all(|c| returns(&c.body)))
         }
         S::If(branches, no) => branches.iter().all(|(_, yes)| returns(yes)) && returns(no),
-        _ => false,
+        _ => crate::naming::every_arm(s, returns),
     })
 }

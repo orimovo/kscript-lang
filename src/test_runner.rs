@@ -1,16 +1,23 @@
 //! Test discovery is a developer tool. Discovery and the compiler use the same test suffix.
+mod history;
+mod report;
+mod select;
+mod spawn;
+
 use crate::json::json;
 use crate::{
-    Result, codes, compiler, modules,
+    Result, compiler, modules,
     runtime::Output,
-    syntax::{E, Expr, S, Stmt},
+    syntax::{Arg, E, Expr, S, Stmt},
 };
+use select::{Filter, Mark};
 use serde_json::Value;
 use std::{
     collections::BTreeSet,
     fs,
     io::Write,
     path::{Path, PathBuf},
+    sync::{Mutex, atomic},
 };
 
 /// The most of what a failed case printed that its report keeps.
@@ -22,7 +29,7 @@ const GRANTS: [&str; 5] = ["--read", "--write", "--edit", "--read-env", "--servi
 
 /// What a person asked of `kscript test`.
 pub(crate) struct Run<'a> {
-    path: &'a Path,
+    paths: Vec<&'a str>,
     filter: Option<&'a str>,
     /// The rights every test file gets, as flags.
     grants: Vec<String>,
@@ -31,6 +38,43 @@ pub(crate) struct Run<'a> {
     /// Each test file gets the folders of the application, fresh.
     app_data: bool,
     locked: bool,
+    /// Only what failed the last time it ran.
+    failed: bool,
+    /// Only the files whose code changed since their last whole run.
+    changed: bool,
+    watch: bool,
+    parallel: bool,
+    /// The file for a JUnit report.
+    junit: Option<&'a str>,
+    /// As it was typed, for `--watch`.
+    args: &'a [String],
+}
+
+/// Which cases of one file the run takes.
+struct Pick<'a> {
+    filter: Filter<'a>,
+    /// Some test is marked `@only`, so no other one runs.
+    only: bool,
+    /// The names that `--failed` runs again.
+    again: Option<BTreeSet<String>>,
+}
+
+impl Pick<'_> {
+    fn again(&self, name: &str) -> bool {
+        self.again.as_ref().is_none_or(|failed| {
+            // A table that failed before its rows were made takes all of them.
+            let table = name.split('[').next().unwrap_or(name);
+            failed.contains(name) || failed.contains(table) || failed.contains("suite")
+        })
+    }
+
+    fn takes(&self, name: &str, about: Option<&str>, marked: bool) -> bool {
+        (marked || !self.only) && self.filter.takes(name, about) && self.again(name)
+    }
+
+    fn whole(&self) -> bool {
+        !self.only && self.filter.text.is_none() && self.again.is_none()
+    }
 }
 
 /// What became of one case, and what it printed until then.
@@ -39,6 +83,10 @@ struct Outcome {
     failure: Option<Value>,
     /// What the program of the project did, when the case asked it.
     requests: Vec<Value>,
+    /// Why `test.skip` left it out.
+    skipped: Option<String>,
+    /// The names of the rows of an `@cases` table.
+    rows: Option<Vec<Option<String>>>,
 }
 
 impl From<Value> for Outcome {
@@ -47,6 +95,8 @@ impl From<Value> for Outcome {
             output: String::new(),
             failure: Some(failure),
             requests: Vec::new(),
+            skipped: None,
+            rows: None,
         }
     }
 }
@@ -73,9 +123,12 @@ fn execute(graph: &[modules::Module], broken: &mut dyn FnMut(Value) -> Value) ->
     #[cfg(feature = "host")]
     crate::ahead::finish();
     let mut failure = result.err().map(|fault| code.report(fault));
+    let (mut skipped, mut rows) = (None, None);
     if let (Some(e), Some(thrown)) = (&mut failure, crate::checked::thrown())
         && e["code"] == "KS_THROW"
     {
+        skipped = thrown.skipped;
+        rows = thrown.rows;
         for (key, value) in [("expected", thrown.expected), ("actual", thrown.actual)] {
             if let Some(value) = value {
                 e[key] = json!(value);
@@ -117,10 +170,16 @@ fn execute(graph: &[modules::Module], broken: &mut dyn FnMut(Value) -> Value) ->
     if let Some(e) = &mut failure {
         rights(e);
     }
+    // A skipped case did what its author asked.
+    if skipped.is_some() {
+        failure = None;
+    }
     Outcome {
         output: output.text,
         failure,
         requests,
+        skipped,
+        rows,
     }
 }
 
@@ -256,11 +315,7 @@ fn alias(file: &Path) -> String {
 
 /// Each example of a file: its name, its offset there and a program that
 /// imports the file as a consumer does.
-fn examples(
-    file: &Path,
-    filter: Option<&str>,
-    mut each: impl FnMut(&str, usize, &str) -> Result<()>,
-) -> Result<()> {
+fn examples(file: &Path, mut each: impl FnMut(&str, usize, &str) -> Result<()>) -> Result<()> {
     let source = fs::read_to_string(file).map_err(|_| json!({"code":"KS_INPUT"}))?;
     let alias = alias(file);
     let import = match modules::example_import(file) {
@@ -275,9 +330,6 @@ fn examples(
             Some(title) => format!("example:{}:{title}", example.name),
             None => format!("example:{}", example.name),
         };
-        if filter.is_some_and(|selected| selected != name) {
-            continue;
-        }
         // A module is imported once, so a list in the example replaces ours.
         let path = import.split(" as ").next().unwrap_or(&import);
         let prelude = if example.body.contains(path)
@@ -313,7 +365,7 @@ pub(crate) fn reached(root: &Path) -> Result<modules::Reached> {
             add(&modules::load(&file, true)?)?;
             continue;
         }
-        examples(&file, None, |_, start, source| {
+        examples(&file, |_, start, source| {
             let found = modules::load_beside(&file, source).and_then(|graph| add(&graph));
             found.map_err(|mut e| {
                 e["example"] = json!({"file":file,"start":start});
@@ -345,14 +397,18 @@ fn locked(graph: &[modules::Module], locked: bool, example: bool) -> Result<()> 
 fn suite(
     file: &Path,
     run: &Run,
+    pick: &Pick,
     give: impl FnOnce() -> Result<Vec<String>>,
-    mut report: impl FnMut(&str, Outcome),
+    mut report: impl FnMut(&str, Option<&str>, Outcome),
 ) -> Result<()> {
-    let (filter, strict) = (run.filter, run.locked);
+    let strict = run.locked;
     if !modules::is_test_source(file) {
         // Text in a comment of the code never acts on this machine.
         grant(&[])?;
-        return examples(file, filter, |name, start, source| {
+        return examples(file, |name, start, source| {
+            if !pick.takes(name, None, false) {
+                return Ok(());
+            }
             let mut outcome = modules::load_beside(file, source)
                 .and_then(|graph| {
                     locked(&graph, strict, true)?;
@@ -362,7 +418,7 @@ fn suite(
             if let Some(e) = &mut outcome.failure {
                 e["example"] = json!({"file":file,"start":start});
             }
-            report(name, outcome);
+            report(name, None, outcome);
             Ok(())
         });
     }
@@ -383,17 +439,35 @@ fn suite(
         &grants,
         strict,
     );
+    let takes_none = |f: &crate::syntax::Function| f.params.is_empty();
+    let setup = graph[0].stmts.iter().find_map(|stmt| match &stmt.kind {
+        S::Fn(f) if f.name == "beforeEach" => Some(takes_none(f)),
+        _ => None,
+    });
+    if setup == Some(false) {
+        return Err(json!({"code":"KS_TEST_ARGUMENT","case":"beforeEach"}));
+    }
+    let source = fs::read_to_string(file).map_err(|_| json!({"code":"KS_INPUT"}))?;
+    let mut marks = select::marks(&source);
     let mut cases = Vec::new();
     for stmt in &graph[0].stmts {
         if let S::Fn(f) = &stmt.kind
-            && f.name
-                .strip_prefix("test")
-                .is_some_and(|s| s.starts_with(char::is_uppercase) || s.starts_with('_'))
+            && select::is_test(&f.name)
         {
-            if !f.params.is_empty() {
+            let mark = marks
+                .iter()
+                .position(|mark| mark.name == f.name)
+                .map_or_else(Mark::default, |at| marks.swap_remove(at));
+            // A row of a table, or what `beforeEach` gives.
+            let fits = match f.params.len() {
+                0 => mark.cases.is_none(),
+                1 => mark.cases.is_some() || setup.is_some(),
+                _ => false,
+            };
+            if !fits {
                 return Err(json!({"code":"KS_TEST_ARGUMENT","case":f.name}));
             }
-            cases.push((f.name.clone(), stmt.start, stmt.end));
+            cases.push((f.name.clone(), f.params.len(), mark, stmt.start, stmt.end));
         }
     }
     if cases.is_empty() {
@@ -405,115 +479,205 @@ fn suite(
         }) {
             return Err(json!({"code":"KS_TEST_EMPTY"}));
         }
-        if filter.is_none_or(|name| name == "script") {
-            report("script", execute(&graph, &mut broken));
+        if pick.takes("script", None, false) {
+            report("script", None, execute(&graph, &mut broken));
         }
     }
-    for (name, start, end) in cases {
-        if filter.is_some_and(|selected| selected != name) {
+    let length = graph[0].stmts.len();
+    for (name, params, mark, start, end) in cases {
+        let about = mark.about.as_deref();
+        let at = |kind| Expr { kind, start, end };
+        let call = |function: &str, args: Vec<Expr>| {
+            let target = match function.split_once('.') {
+                Some((alias, function)) => {
+                    let alias = Box::new(at(E::Name(alias.to_owned())));
+                    at(E::Property(alias, function.to_owned(), false, start))
+                }
+                None => at(E::Name(function.to_owned())),
+            };
+            let args = args.into_iter().map(|value| Arg {
+                label: None,
+                value,
+                start,
+                end,
+            });
+            at(E::Call(Box::new(target), args.collect()))
+        };
+        let statement = |expr| Stmt {
+            kind: S::Expr(expr),
+            start,
+            end,
+        };
+        // Leaves out a test before its setup or table runs.
+        if pick.only && !mark.only {
             continue;
         }
-        let target = Expr {
-            kind: E::Name(name.clone()),
-            start,
-            end,
-        };
-        let call = Expr {
-            kind: E::Call(Box::new(target), vec![]),
-            start,
-            end,
-        };
-        graph[0].stmts.push(Stmt {
-            kind: S::Expr(call),
-            start,
-            end,
-        });
-        let mut outcome = execute(&graph, &mut broken);
-        graph[0].stmts.pop();
-        // The call above is the runner's, not one of the test.
-        let calls = outcome.failure.as_mut().and_then(|e| e.get_mut("calls"));
-        if let Some(calls) = calls.and_then(Value::as_array_mut) {
-            calls.retain(|c| c["function"] != "" || c["start"] != start || c["end"] != end);
+        if let Some(text) = pick.filter.text.filter(|_| pick.filter.exact)
+            && !Filter::names(text, &name, mark.cases.is_some())
+        {
+            continue;
         }
-        report(&name, outcome);
-    }
-    Ok(())
-}
-
-/// One case for a person. Everything goes to the same stream, in order.
-fn show(out: &mut impl Write, file: &Path, case: &Value) -> std::io::Result<()> {
-    let clean = crate::terminal::clean;
-    let failed = case["passed"] == false;
-    writeln!(
-        out,
-        "{}  {}  {}",
-        if failed { "FAIL" } else { "PASS" },
-        clean(&file.to_string_lossy()),
-        clean(case["name"].as_str().unwrap_or_default())
-    )?;
-    if failed {
-        if case["outputTruncated"] == true {
-            writeln!(out, "  | …")?;
-        }
-        let mut lines = |text: &Value| {
-            text.as_str()
-                .unwrap_or_default()
-                .lines()
-                .try_for_each(|line| {
-                    let words: Vec<_> = line.split('\t').map(clean).collect();
-                    writeln!(out, "  | {}", words.join("\t"))
-                })
-        };
-        lines(&case["output"])?;
-        for request in case["requests"].as_array().into_iter().flatten() {
-            lines(&request["request"])?;
-            if request["outputTruncated"] == true {
-                lines(&json!("…"))?;
+        let runs: Vec<(String, Vec<Stmt>)> = match &mark.cases {
+            None => {
+                if !pick.takes(&name, about, mark.only) {
+                    continue;
+                }
+                let stmts = match (setup, params) {
+                    (Some(_), 1) => vec![call(&name, vec![call("beforeEach", vec![])])],
+                    (Some(_), _) => vec![call("beforeEach", vec![]), call(&name, vec![])],
+                    _ => vec![call(&name, vec![])],
+                };
+                vec![(name.clone(), stmts.into_iter().map(statement).collect())]
             }
-            lines(&request["output"])?;
-            let failure = &request["diagnostic"];
-            if let Some(code) = failure["code"].as_str() {
-                let (file, line) = (&failure["file"], &failure["span"]["line"]);
-                let file = file.as_str().unwrap_or_default();
-                let name = Path::new(file).file_name().unwrap_or_default();
-                lines(&json!(format!("{code} {}:{line}", name.to_string_lossy())))?;
+            Some(table) => {
+                // The runner reads the rows as the value of a throw of its own.
+                let fields = [
+                    ("type", at(E::Str("TestRows".into()))),
+                    ("message", at(E::Str(String::new()))),
+                    ("rows", call(table, vec![])),
+                ];
+                let keys = vec![(start, end); fields.len()];
+                let fields = fields.map(|(key, value)| (key.to_owned(), value)).into();
+                let thrown = at(E::Throw(Some(Box::new(at(E::Map(fields, keys))))));
+                graph[0].stmts.push(statement(thrown));
+                let mut listed = execute(&graph, &mut broken);
+                graph[0].stmts.truncate(length);
+                if listed.rows.as_ref().is_some_and(Vec::is_empty)
+                    && !pick.filter.takes(&name, about)
+                {
+                    continue;
+                }
+                let Some(rows) = listed.rows.take().filter(|rows| !rows.is_empty()) else {
+                    // The table failed, or gave nothing to test.
+                    if listed
+                        .failure
+                        .as_ref()
+                        .is_none_or(|e| e["code"] == "KS_THROW")
+                    {
+                        listed.failure = Some(json!({
+                            "code":"KS_TEST_CASES","file":file,"start":start,"end":end
+                        }));
+                    }
+                    report(&name, about, listed);
+                    continue;
+                };
+                let mut used = BTreeSet::new();
+                let all: Vec<_> = rows
+                    .into_iter()
+                    .enumerate()
+                    .map(|(row, label)| {
+                        let label = label
+                            .filter(|label| !label.is_empty() && used.insert(label.clone()))
+                            .unwrap_or_else(|| row.to_string());
+                        let one = at(E::Index(
+                            Box::new(call(table, vec![])),
+                            Box::new(at(E::Int(row as i64))),
+                        ));
+                        let mut stmts = vec![call(&name, vec![one])];
+                        if setup.is_some() {
+                            stmts.insert(0, call("beforeEach", vec![]));
+                        }
+                        let stmts = stmts.into_iter().map(statement).collect();
+                        (format!("{name}[{label}]"), stmts)
+                    })
+                    .collect();
+                // A failed row that was renamed or removed takes the table.
+                let gone = pick.again.as_ref().is_some_and(|failed| {
+                    let of_table = |n: &&String| n.split_once('[').is_some_and(|n| n.0 == name);
+                    let mut remembered = failed.iter().filter(of_table).peekable();
+                    remembered.peek().is_some()
+                        && !remembered.any(|n| all.iter().any(|(row, _)| row == n))
+                });
+                all.into_iter()
+                    .filter(|(row, _)| {
+                        if gone {
+                            pick.filter.takes(row, about)
+                        } else {
+                            pick.takes(row, about, mark.only)
+                        }
+                    })
+                    .collect()
             }
-        }
-        if case["diagnostics"].is_null() {
-            writeln!(out, "{}", codes::render(&case["diagnostic"]))?;
-        } else {
-            writeln!(out, "{}", crate::terminal::mistakes(case))?;
+        };
+        for (name, stmts) in runs {
+            graph[0].stmts.extend(stmts);
+            let mut outcome = execute(&graph, &mut broken);
+            graph[0].stmts.truncate(length);
+            // The calls above are the runner's, not ones of the test.
+            let calls = outcome.failure.as_mut().and_then(|e| e.get_mut("calls"));
+            if let Some(calls) = calls.and_then(Value::as_array_mut) {
+                calls.retain(|c| c["function"] != "" || c["start"] != start || c["end"] != end);
+            }
+            report(&name, about, outcome);
         }
     }
     Ok(())
 }
 
 impl<'a> Run<'a> {
-    /// `[PATH] [--filter NAME] [RIGHT]... [--locked]`, in this order.
-    pub(crate) fn parse(args: &'a [String]) -> Result<Self> {
-        let (args, locked) = match args {
+    /// `[PATH]... [CHOICE]... [RIGHT]... [--locked]`, in this order.
+    pub(crate) fn parse(given: &'a [String]) -> Result<Self> {
+        let (mut args, locked) = match given {
             [rest @ .., last] if last == "--locked" => (rest, true),
-            _ => (args, false),
-        };
-        let (path, args) = match args {
-            [path, rest @ ..] if !path.starts_with("--") => (path.as_str(), rest),
-            _ => (".", args),
-        };
-        let (filter, grants) = match args {
-            [flag, name, rest @ ..] if flag == "--filter" && !name.is_empty() => {
-                (Some(name.as_str()), rest)
-            }
-            _ => (None, args),
+            _ => (given, false),
         };
         let mut run = Self {
-            path: Path::new(path),
-            filter,
+            paths: Vec::new(),
+            filter: None,
             grants: Vec::new(),
             temp_data: false,
             app_data: false,
             locked,
+            failed: false,
+            changed: false,
+            watch: false,
+            parallel: false,
+            junit: None,
+            args: given,
         };
-        let mut flags = grants.iter();
+        while let [path, rest @ ..] = args
+            && !path.starts_with("--")
+        {
+            run.paths.push(path);
+            args = rest;
+        }
+        if run.paths.is_empty() {
+            run.paths.push(".");
+        }
+        loop {
+            args = match args {
+                [flag, name, rest @ ..]
+                    if flag == "--filter" && run.filter.is_none() && !name.is_empty() =>
+                {
+                    run.filter = Some(name);
+                    rest
+                }
+                [flag, file, rest @ ..]
+                    if flag == "--junit"
+                        && run.junit.is_none()
+                        && !file.is_empty()
+                        && !file.starts_with('-') =>
+                {
+                    run.junit = Some(file);
+                    rest
+                }
+                [flag, rest @ ..] => {
+                    let choice = match flag.as_str() {
+                        "--failed" => &mut run.failed,
+                        "--changed" => &mut run.changed,
+                        "--watch" => &mut run.watch,
+                        "--parallel" => &mut run.parallel,
+                        _ => break,
+                    };
+                    if std::mem::replace(choice, true) {
+                        break;
+                    }
+                    rest
+                }
+                [] => break,
+            };
+        }
+        let mut flags = args.iter();
         while let Some(flag) = flags.next() {
             if flag == "--temp-data" && !run.temp_data {
                 run.temp_data = true;
@@ -570,131 +734,395 @@ impl<'a> Run<'a> {
         given
     }
 
-    pub(crate) fn start(&self, human: bool) -> Result<std::process::ExitCode> {
+    /// What one process of `--parallel` is asked to run.
+    fn for_file(&self, file: &Path, failed_only: bool) -> Vec<String> {
+        let mut args = vec![file.to_string_lossy().into_owned()];
+        if let Some(filter) = self.filter {
+            args.extend(["--filter".to_owned(), filter.to_owned()]);
+        }
+        // With `--changed` too, a changed file runs as a whole.
+        if failed_only {
+            args.push("--failed".to_owned());
+        }
+        args.extend(self.grants.iter().cloned());
+        for (given, flag) in [
+            (self.temp_data, "--temp-data"),
+            (self.app_data, "--app-data"),
+            (self.locked, "--locked"),
+        ] {
+            if given {
+                args.push(flag.to_owned());
+            }
+        }
+        args
+    }
+
+    pub(crate) fn start(&self, human: bool, environment: &str) -> Result<std::process::ExitCode> {
         // A folder that is not there stops the run, not every case of it.
         grant(&self.grants)?;
-        run(self, human)
+        run(self, human, environment)
     }
 }
 
-fn run(asked: &Run, human: bool) -> Result<std::process::ExitCode> {
-    let path = asked.path;
-    let files = Discovery::of(path)?;
-    if files.is_empty() {
-        return Err(json!({"code":"KS_TEST_EMPTY","file":path}));
+/// The project that a path is in, and the folder that holds all of it: the
+/// project's, or without one the folder of the path.
+fn project(path: &str) -> Result<(Option<PathBuf>, PathBuf)> {
+    let path = Path::new(path);
+    let Ok(path) = path.canonicalize() else {
+        return Ok((None, path.to_owned()));
+    };
+    let folder = if path.is_dir() {
+        path.as_path()
+    } else {
+        path.parent().unwrap_or(&path)
+    };
+    let root = modules::project_root(folder)?.map(Path::to_owned);
+    let all = root.clone().unwrap_or_else(|| folder.to_owned());
+    Ok((root, all))
+}
+
+/// What the files of a run say before any of them runs.
+struct Scan {
+    marks: Vec<Vec<Mark>>,
+    /// The names of the tests and examples of each file, when it parses.
+    names: Vec<Option<BTreeSet<String>>>,
+    /// The filter is the whole name of a test.
+    exact: bool,
+}
+
+impl Scan {
+    fn of(files: &[PathBuf], filter: Option<&str>) -> Result<Self> {
+        let mut exact = false;
+        let mut marks = Vec::new();
+        let mut names = Vec::new();
+        for file in files {
+            let source = fs::read_to_string(file).unwrap_or_default();
+            if modules::is_test_source(file) {
+                let found = select::marks(&source);
+                exact |= filter.is_some_and(|text| {
+                    text == "script" && found.is_empty()
+                        || found
+                            .iter()
+                            .any(|m| Filter::names(text, &m.name, m.cases.is_some()))
+                });
+                let mut named: BTreeSet<String> = found.iter().map(|m| m.name.clone()).collect();
+                if named.is_empty() {
+                    named.insert("script".to_owned());
+                }
+                let parses = crate::syntax::parse_source(&source, true).is_ok();
+                names.push(parses.then_some(named));
+                marks.push(found);
+                continue;
+            }
+            let mut named = BTreeSet::new();
+            let listed = examples(file, |name, _, _| {
+                exact |= filter == Some(name);
+                named.insert(name.to_owned());
+                Ok(())
+            });
+            names.push(listed.is_ok().then_some(named));
+            marks.push(Vec::new());
+        }
+        Ok(Self {
+            marks,
+            names,
+            exact,
+        })
     }
+}
+
+fn run(asked: &Run, human: bool, environment: &str) -> Result<std::process::ExitCode> {
+    // What each path is part of. Links below these are a project's choice.
+    let mut folders = Vec::new();
+    for path in &asked.paths {
+        folders.push(project(path)?.1);
+    }
+    if asked.watch {
+        let args: Vec<String> = asked
+            .args
+            .iter()
+            .filter(|a| *a != "--watch")
+            .cloned()
+            .collect();
+        return spawn::watch(&args, &folders, environment, human);
+    }
+    let root = project(asked.paths[0])?.0;
+    // A process of `--parallel` remembers nothing: its parent does, and says
+    // what `--filter` means for all files.
+    let parent = std::env::var_os(spawn::PARENT);
+    if parent.is_some() {
+        spawn::end_with_parent();
+    }
+    let worker = parent
+        .as_ref()
+        .is_some_and(|said| said == "exact" || said == "part");
+    let mut files = Vec::new();
+    for path in &asked.paths {
+        let found = Discovery::of(Path::new(path))?;
+        if found.is_empty() {
+            return Err(json!({"code":"KS_TEST_EMPTY","file":path}));
+        }
+        files.extend(found);
+    }
+    let mut known = BTreeSet::new();
+    files.retain(|file| known.insert(file.canonicalize().unwrap_or_else(|_| file.clone())));
+
+    let scan = Scan::of(&files, asked.filter)?;
+    let marked: Vec<bool> = scan
+        .marks
+        .iter()
+        .map(|marks| marks.iter().any(|m| m.only))
+        .collect();
+    let only = marked.contains(&true);
+    if only && (environment == "ci" || asked.locked) {
+        let at = marked.iter().position(|m| *m).unwrap_or_default();
+        return Err(json!({"code":"KS_TEST_FOCUS","file":files[at]}));
+    }
+    let filter = Filter {
+        text: asked.filter,
+        exact: scan.exact || parent.is_some_and(|said| said == "exact"),
+    };
+    let mut history = root.as_deref().and_then(history::History::open);
+    if (asked.failed || asked.changed) && history.is_none() {
+        return Err(json!({"code":"KS_TEST_HISTORY"}));
+    }
+
+    // Each file that runs, with what is run again of it.
+    let mut picked = Vec::new();
+    let mut unaffected = false;
+    for ((file, marked), names) in files.into_iter().zip(marked).zip(scan.names) {
+        if only && !marked {
+            continue;
+        }
+        let mut again = None;
+        if let Some(history) = &history
+            && (asked.failed || asked.changed)
+            && !history.first
+        {
+            let mut failed = history.failed(&file);
+            // A failure of a test that is gone is nothing to run.
+            if let Some(names) = &names {
+                failed.retain(|name| {
+                    let table = name.split('[').next().unwrap_or(name);
+                    name == "suite" || names.contains(name) || names.contains(table)
+                });
+            }
+            let changed = asked.changed
+                && root
+                    .as_deref()
+                    .and_then(|root| history::digest(&file, root))
+                    .is_none_or(|now| !history.unchanged(&file, &now));
+            if !changed {
+                // What still fails is not passed over by `--changed`.
+                if failed.is_empty() {
+                    unaffected = true;
+                    continue;
+                }
+                again = asked.failed.then_some(failed);
+            }
+        }
+        picked.push((file, again));
+    }
+    let nothing = match (asked.changed, unaffected && picked.is_empty()) {
+        (_, false) => None,
+        (true, true) => Some("No test is affected by a change."),
+        (false, true) => Some("No test failed the last time."),
+    };
+
+    let junit = asked.junit.map(Path::new);
+    if let Some(path) = junit {
+        // Before the tests run, so that a wrong path costs no time.
+        report::claim(path, &folders)?;
+    }
+    let mut report = report::Report {
+        human,
+        keep: junit.map(|_| Vec::new()),
+        ..Default::default()
+    };
+    let mut out = std::io::BufWriter::new(std::io::stdout().lock());
+    let io = |_| json!({"code":"KS_OUTPUT"});
+    report.open(&mut out).map_err(io)?;
+
+    let together = asked.parallel && picked.len() > 1;
+    let mut answers = if together {
+        in_parallel(asked, &picked, environment, filter.exact)
+    } else {
+        Vec::new()
+    }
+    .into_iter();
+
     #[cfg(feature = "host")]
     let mut data = match asked.service().filter(|_| asked.temp_data) {
         None if !asked.app_data => None,
+        _ if together => None,
         at => Some(crate::test_data::Data::new(
             at.map(|at| asked.grants[at].as_str()),
         )?),
     };
-    let mut passed = 0;
-    let mut failed = 0;
-    let mut out = std::io::BufWriter::new(std::io::stdout().lock());
-    let io = |_| json!({"code":"KS_OUTPUT"});
-    if !human {
-        write!(out, "{{\"schemaVersion\":1,\"result\":{{\"cases\":[").map_err(io)?;
-    }
-    let mut broken = false;
-    for file in files {
-        let mut report = |name: &str, outcome: Outcome| {
-            if !human && passed + failed != 0 && write!(out, ",").is_err() {
-                broken = true;
+
+    for (file, again) in picked {
+        let pick = Pick {
+            filter,
+            only,
+            again,
+        };
+        // Taken before the run, so that a file saved during it runs again.
+        let digest = match (&history, &root) {
+            (Some(_), Some(root)) if !worker && pick.whole() => history::digest(&file, root),
+            _ => None,
+        };
+        let mut ran = Vec::new();
+        let mut add = |out: &mut _, case: Value| {
+            let name = case["name"].as_str().unwrap_or_default().to_owned();
+            ran.push((name, case["passed"] != false));
+            report.case(out, &file, case);
+        };
+        if together {
+            match answers.next().unwrap_or_else(|| Ok(Vec::new())) {
+                Ok(cases) => cases.into_iter().for_each(|case| add(&mut out, case)),
+                Err(diagnostic) => add(
+                    &mut out,
+                    json!({"file":file,"name":"suite","passed":false,"diagnostic":diagnostic}),
+                ),
             }
-            let Outcome {
-                mut output,
-                failure,
-                requests,
-            } = outcome;
-            let mut case = json!({"file":file,"name":name,"passed":failure.is_none()});
-            match failure {
-                None => passed += 1,
-                Some(failure) => {
-                    failed += 1;
-                    let mut all = crate::report(failure);
-                    case["diagnostic"] = all["diagnostics"][0].clone();
-                    if all["diagnostics"]
-                        .as_array()
-                        .is_some_and(|all| all.len() > 1)
-                    {
-                        case["diagnostics"] = all["diagnostics"].take();
-                    }
-                    if !all["more"].is_null() {
-                        case["more"] = all["more"].take();
-                    }
-                    let kept = end(&output, PRINTED);
-                    if kept.len() < output.len() {
-                        output = kept.to_owned();
-                        case["outputTruncated"] = json!(true);
-                    }
-                    if !requests.is_empty() {
-                        case["requests"] = json!(requests);
-                    }
-                }
-            }
-            if !output.is_empty() {
-                case["output"] = json!(output);
-            }
-            let written = if human {
-                show(&mut out, file.strip_prefix(".").unwrap_or(&file), &case)
-            } else {
-                write!(out, "{case}")
+        } else {
+            let mut report = |name: &str, about: Option<&str>, outcome: Outcome| {
+                add(&mut out, case(&file, name, about, outcome));
             };
-            broken |= written.is_err();
-        };
-        let give = || {
-            let mut grants = asked.grants.clone();
+            let give = || {
+                let mut grants = asked.grants.clone();
+                #[cfg(feature = "host")]
+                if let Some(data) = &mut data {
+                    if let (Some(program), Some(at)) = (data.next()?, asked.service()) {
+                        program.clone_into(&mut grants[at]);
+                    }
+                    if asked.app_data {
+                        grants.extend(["--app-data".to_owned(), data.apps()?]);
+                    }
+                }
+                Ok(grants)
+            };
+            if let Err(e) = suite(&file, asked, &pick, give, &mut report) {
+                report("suite", None, e.into());
+            }
+            // Stops the programs of this file before their data goes.
             #[cfg(feature = "host")]
-            if let Some(data) = &mut data {
-                if let (Some(program), Some(at)) = (data.next()?, asked.service()) {
-                    program.clone_into(&mut grants[at]);
-                }
-                if asked.app_data {
-                    grants.extend(["--app-data".to_owned(), data.apps()?]);
+            {
+                crate::test_app::withdraw();
+                grant(&[])?;
+                if let Some(data) = &data {
+                    data.clear();
                 }
             }
-            Ok(grants)
-        };
-        if let Err(e) = suite(&file, asked, give, &mut report) {
-            report("suite", e.into());
         }
-        // Stops the programs of this file before their data goes.
-        #[cfg(feature = "host")]
+        if let Some(history) = &mut history
+            && !worker
         {
-            crate::test_app::withdraw();
-            grant(&[])?;
-            if let Some(data) = &data {
-                data.clear();
-            }
+            // Without `--filter`, `--failed` runs all that failed and is there.
+            let all_failures = !only && filter.text.is_none();
+            history.record(&file, &ran, all_failures, pick.whole(), digest);
         }
-        if broken {
+        if report.broken {
             return Err(json!({"code":"KS_OUTPUT"}));
         }
     }
-    if passed == 0 && failed == 0 {
-        if human {
-            writeln!(out, "No tests matched the filter.").map_err(io)?;
-        } else {
-            writeln!(
-                out,
-                "],\"passed\":0,\"failed\":0,\"error\":\"KS_TEST_EMPTY\"}}}}"
-            )
-            .map_err(io)?;
-        }
-        return Ok(std::process::ExitCode::FAILURE);
+    if let Some(history) = &history
+        && !worker
+    {
+        history.save();
     }
-    if human {
-        writeln!(out, "\n{passed} passed, {failed} failed").map_err(io)?;
-    } else {
-        let grants = if asked.grants.is_empty() && !asked.app_data {
-            String::new()
-        } else {
-            format!(",\"grants\":{}", asked.given())
-        };
-        writeln!(out, "],\"passed\":{passed},\"failed\":{failed}{grants}}}}}").map_err(io)?;
-    }
+    let grants = (!asked.grants.is_empty() || asked.app_data).then(|| asked.given());
+    report.close(&mut out, grants, nothing).map_err(io)?;
     out.flush().map_err(io)?;
-    Ok(std::process::ExitCode::from(u8::from(failed > 0)))
+    if let Some(path) = junit {
+        report.junit(path, &folders)?;
+    }
+    let empty = report.passed + report.failed + report.skipped == 0;
+    Ok(std::process::ExitCode::from(u8::from(
+        report.failed > 0 || empty && nothing.is_none(),
+    )))
+}
+
+/// The report of one case.
+fn case(file: &Path, name: &str, about: Option<&str>, outcome: Outcome) -> Value {
+    let Outcome {
+        mut output,
+        failure,
+        requests,
+        skipped,
+        rows: _,
+    } = outcome;
+    let mut case = json!({"file":file,"name":name,"passed":failure.is_none()});
+    if let Some(about) = about {
+        case["about"] = json!(about);
+    }
+    if let Some(why) = skipped {
+        case["skipped"] = json!(why);
+    }
+    if let Some(failure) = failure {
+        let mut all = crate::report(failure);
+        case["diagnostic"] = all["diagnostics"][0].clone();
+        if all["diagnostics"]
+            .as_array()
+            .is_some_and(|all| all.len() > 1)
+        {
+            case["diagnostics"] = all["diagnostics"].take();
+        }
+        if !all["more"].is_null() {
+            case["more"] = all["more"].take();
+        }
+        let kept = end(&output, PRINTED);
+        if kept.len() < output.len() {
+            output = kept.to_owned();
+            case["outputTruncated"] = json!(true);
+        }
+        if !requests.is_empty() {
+            case["requests"] = json!(requests);
+        }
+    }
+    if !output.is_empty() {
+        case["output"] = json!(output);
+    }
+    case
+}
+
+/// `--parallel`: one process for each file, as many at once as there are cores.
+/// The answers are in the order of the files.
+fn in_parallel(
+    asked: &Run,
+    picked: &[(PathBuf, Option<BTreeSet<String>>)],
+    environment: &str,
+    exact: bool,
+) -> Vec<Result<Vec<Value>>> {
+    let workers = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let jobs: Vec<Vec<String>> = picked
+        .iter()
+        .map(|(file, again)| asked.for_file(file, again.is_some()))
+        .collect();
+    let answers: Vec<Mutex<Option<Result<Vec<Value>>>>> =
+        jobs.iter().map(|_| Mutex::new(None)).collect();
+    let next = atomic::AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        for _ in 0..workers.min(jobs.len()) {
+            scope.spawn(|| {
+                loop {
+                    let at = next.fetch_add(1, atomic::Ordering::Relaxed);
+                    let Some(job) = jobs.get(at) else {
+                        break;
+                    };
+                    let answer = spawn::one(job, environment, exact);
+                    if let Ok(mut slot) = answers[at].lock() {
+                        *slot = Some(answer);
+                    }
+                }
+            });
+        }
+    });
+    answers
+        .into_iter()
+        .map(|slot| {
+            let answer = slot.into_inner().ok().flatten();
+            answer.unwrap_or_else(|| Err(json!({"code":"KS_TEST_PROCESS"})))
+        })
+        .collect()
 }

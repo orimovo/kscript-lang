@@ -1,0 +1,272 @@
+//! An arm of `match` with several values, a range or statements.
+use crate::support::program::{Program, rejects};
+
+/// `check` reports `code`.
+fn refuses(source: &str, code: &str) {
+    let found = Program::new(source).invoke("check", &[], 3);
+    assert_eq!(found["code"], code, "{source}\n{found}");
+}
+
+#[test]
+fn an_arm_names_several_values() {
+    Program::new(
+        r#"enum Size { small, medium, large }
+fn count(n: int): string => match n { 1, 2 => "few", 3 => "three", any => "many" }
+fn wide(s: Size): bool => match s {
+    Size.small, Size.medium => false,
+    large => true,
+}
+echo [count(1), count(2), count(3), count(4)]
+echo [wide(Size.medium), wide(Size.large)]"#,
+    )
+    .prints("[few, few, three, many]\n[false, true]");
+}
+
+#[test]
+fn an_arm_takes_a_range() {
+    Program::new(
+        r#"const HIGH = 100
+fn band(n: int): string => match n {
+    0..3 => "low",
+    3..=9, 20..30 => "middle",
+    HIGH..200 => "high",
+    any => "other",
+}
+fn half(n: float?): string => match n { 0..0.5 => "under", 0.5..=1 => "over", any => "none" }
+echo [0, 2, 3, 9, 10, 25, 100, 200, -1]->map(band(_))
+echo [half(0.25), half(0.5), half(1.0), half(2.0), half(null)]"#
+            .replace("map(band(_))", "map(fn(n) => band(n))")
+            .as_str(),
+    )
+    .prints("[low, low, middle, middle, other, middle, high, other, other]\n[under, over, over, none, none]");
+}
+
+#[test]
+fn a_range_arm_needs_a_number() {
+    rejects(
+        "let x = true\necho match x { 1..3 => 1, any => 2 }",
+        "KS_TYPE",
+        "1..3",
+    );
+    rejects(
+        "echo match 1 { \"a\"..3 => 1, any => 2 }",
+        "KS_TYPE",
+        "\"a\"",
+    );
+}
+
+#[test]
+fn an_arm_runs_statements() {
+    Program::new(
+        r#"fn name(n: int): string {
+    var seen: list<int> = []
+    let word = match n {
+        1 => {
+            seen->push(n)
+            "one {seen.length}"
+        }
+        2 => {a: 1}.a->toString()
+        any => {
+            let twice = n * 2
+            "{twice}"
+        }
+    }
+    return word
+}
+var total = 0
+var names: list<string> = []
+for n in 1..=5 {
+    match n {
+        1 => echo "first",
+        2 => total += n,
+        3 => {
+            total += n
+            names->push(name(n))
+        }
+        4 => continue,
+        any => {}
+    }
+    echo "after {n}"
+}
+echo total
+echo names
+echo [name(1), name(2), name(3)]"#,
+    )
+    .prints("first\nafter 1\nafter 2\nafter 3\nafter 5\n5\n[6]\n[one 1, 1, 6]");
+}
+
+#[test]
+fn an_arm_leaves_the_function_or_the_loop() {
+    Program::new(
+        r#"fn pick(n: int?): string {
+    let value = match n {
+        null => return "none",
+        any => "some"
+    }
+    match value {
+        "some" => {
+            return "{value} {n}"
+        }
+        any => { return "other" }
+    }
+}
+fn upTo(limit: int): int {
+    var sum = 0
+    for i in 1..100 {
+        match i > limit { true => break, any => sum += i }
+    }
+    return sum
+}
+fn first(x: bool): string {
+    return match x { true => return "early", any => "late" }
+}
+echo [pick(null), pick(1)]
+echo upTo(3)
+echo [first(true), first(false)]"#,
+    )
+    .prints("[none, some 1]\n6\n[early, late]");
+}
+
+#[test]
+fn an_arm_of_a_tagged_enum_or_union_takes_statements_and_several_names() {
+    Program::new(
+        r#"enum Found { one(id: int), none, gone }
+struct Cat { lives: int }
+struct Dog { name: string }
+struct Fish { fins: int }
+type Pet = Cat | Dog | Fish
+fn say(f: Found): string {
+    match f {
+        Found.one(id) => { return "one {id}" }
+        Found.none, Found.gone => return "nothing",
+    }
+}
+fn legs(p: Pet): int => match p {
+    Cat, Dog => 4,
+    Fish => {
+        let fins = p.fins
+        fins - fins
+    }
+}
+echo [say(Found.one(2)), say(Found.none), say(Found.gone)]
+let pets: list<Pet> = [Cat(lives: 9), Dog(name: "a"), Fish(fins: 2)]
+echo pets->map(fn(p) => legs(p))"#,
+    )
+    .prints("[one 2, nothing, nothing]\n[4, 4, 0]");
+}
+
+#[test]
+fn what_an_arm_assigns_is_no_longer_known() {
+    refuses(
+        "var x: string? = \"a\"\nif x != null {\n  match 1 { 1 => { x = null }, any => {} }\n  echo x->upper()\n}",
+        "KS_NULLABLE",
+    );
+    // What one arm learns does not hold after the match.
+    refuses(
+        "fn f(x: string?, n: int): string {\n  match n { 1 => { if x == null { return \"\" } }, any => {} }\n  return x->upper()\n}",
+        "KS_NULLABLE",
+    );
+    // What every arm learns does.
+    Program::new(
+        "fn f(x: string?, n: int): string {
+  match n {
+    1 => { if x == null { return \"\" } }
+    any => { if x == null { return \"\" } }
+  }
+  return x->upper()
+}
+echo f(\"a\", 1)",
+    )
+    .prints("A");
+}
+
+#[test]
+fn an_arm_in_a_value_gives_a_value() {
+    rejects(
+        "let a = match 1 { 1 => echo \"x\", any => \"y\" }",
+        "KS_TYPE",
+        "echo \"x\"",
+    );
+}
+
+#[test]
+fn an_arm_with_values_around_it_cannot_leave() {
+    rejects(
+        "fn f(n: int): int {\n  return n + match n { 1 => return 2, any => 3 }\n}",
+        "KS_RETURN",
+        "return 2",
+    );
+    rejects(
+        "for i in 1..3 {\n  echo [i, match i { 1 => { break }, any => 3 }]\n}",
+        "KS_LOOP",
+        "break",
+    );
+}
+
+#[test]
+fn several_patterns_bind_nothing_and_repeat_nothing() {
+    rejects(
+        "enum F { a(x: int), b(x: int) }\nlet f = F.a(1)\necho match f { F.a(x), F.b(x) => 1 }",
+        "KS_ARGUMENT",
+        "F.a(x)",
+    );
+    for arms in [
+        "1, 2 => 1, 2 => 2",
+        "1..5 => 1, 4 => 2",
+        "1..5 => 1, 3..=9 => 2",
+        "5 => 1, 1..=5 => 2",
+        "1..1 => 1",
+        "5..3 => 1",
+        "-3..0 => 1, -1 => 2",
+        "\"1\" => 1",
+    ] {
+        refuses(
+            &format!("let n = 1\necho match n {{ {arms}, any => 3 }}"),
+            "KS_UNREACHABLE",
+        );
+    }
+    refuses(
+        "const LOW = 2\necho match 1 { LOW..5 => 1, 2 => 2, any => 3 }",
+        "KS_UNREACHABLE",
+    );
+    // Ranges that only touch do not overlap.
+    Program::new(
+        "echo [1, 3, 5]->map(fn(n) => match n { 1..3 => 1, 3..5 => 2, 5 => 3, any => 4 })",
+    )
+    .prints("[1, 2, 3]");
+    rejects(
+        "enum E { a, b }\nlet e = E.a\necho match e { E.a, E.a => 1, any => 2 }",
+        "KS_UNREACHABLE",
+        "E.a",
+    );
+}
+
+#[test]
+fn values_that_are_never_equal_are_refused() {
+    for test in [
+        "let n = 1\necho n == \"1\"",
+        "let id: string = \"1\"\necho id != 1",
+        "let l = [1]\necho l == {a: 1}",
+        "let b = true\necho b == 1",
+        "let n: int? = 1\necho n == \"1\"",
+    ] {
+        refuses(test, "KS_TYPE");
+    }
+    Program::new(
+        "let data: any = 1
+let n: int? = 1
+echo [1 == 1.0, data == \"1\", n == null, n == 1, \"a\" != \"b\"]",
+    )
+    .prints("[true, false, false, true, true]");
+}
+
+// Both sides may be null, and null equals null.
+#[test]
+fn two_optional_values_of_other_types_are_compared() {
+    Program::new(
+        "fn same(a: int?, b: string?): bool => a == b
+fn differ(a: bool?, b: int?): bool => a != b
+echo [same(null, null), same(1, null), same(1, \"1\"), differ(null, null)]",
+    )
+    .prints("[true, false, false, false]");
+}
