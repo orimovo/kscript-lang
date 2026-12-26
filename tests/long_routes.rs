@@ -1,5 +1,6 @@
 //! `->timeout(30s)`: a route that may take longer than five seconds, the worker
 //! it never takes from other requests, and the visitor who leaves.
+#![cfg(feature = "host")]
 use serde_json::{Value, json};
 use std::{
     fs,
