@@ -1,17 +1,17 @@
-//! `check:` on a type: the function that typed input runs. The compiler writes a
-//! function of its own that calls it, so that names, arguments and the result
-//! are resolved as anywhere else, and then proves that it needs no host.
+//! `tidy:` and `check:` on a type: the functions that typed input runs. The
+//! compiler writes a function of its own that calls each, so that names,
+//! arguments and the result are resolved as anywhere else, and then proves that
+//! it needs no host.
 use super::*;
 use crate::syntax::Param;
 
 pub(super) const CONSTANT: &str =
-    "A constant cannot have a type with a check: no code runs while building. Use let";
+    "A constant cannot have a type with a tidy or check: no code runs while building. Use let";
 #[cfg(feature = "host")]
-const HOST: &str =
-    "A check cannot use the host, so no file, network, service, setting, time or random numbers";
-const OUTPUT: &str = "A check cannot write output";
-const SLOT: &str = "A check cannot use an add-on's slot";
-const NESTED: &str = "A check cannot use a type that has a check";
+const HOST: &str = "A tidy or check cannot use the host, so no file, network, service, setting, time or random numbers";
+const OUTPUT: &str = "A tidy or check cannot write output";
+const SLOT: &str = "A tidy or check cannot use an add-on's slot";
+const NESTED: &str = "A tidy or check cannot use a type that has a tidy or check";
 
 /// The rule that a kind such as `hidden #3?` or `#3[]` names.
 fn named_rule(kind: &str) -> Option<usize> {
@@ -20,7 +20,7 @@ fn named_rule(kind: &str) -> Option<usize> {
     id[..end].parse().ok()
 }
 
-/// What `check:` names, as written.
+/// What `tidy:` or `check:` names, as written.
 pub(super) fn written(named: &Expr) -> String {
     match &named.kind {
         E::Name(name) => name.clone(),
@@ -29,8 +29,18 @@ pub(super) fn written(named: &Expr) -> String {
     }
 }
 
-/// `fn #check(#value: base): bool { return named(#value) }`
-fn caller(base: &str, named: &Expr) -> Function {
+/// The function that the type names for `tidy:` or for `check:`.
+fn named_by(decl: &Refinement, tidy: bool) -> Option<&Expr> {
+    if tidy {
+        decl.tidy.as_deref()
+    } else {
+        decl.check.as_deref()
+    }
+}
+
+/// `fn #check(#value: base): bool { return named(#value) }`, and for `tidy:`
+/// the same with `base` as the result.
+fn caller(base: &str, result: &str, named: &Expr) -> Function {
     let (start, end) = (named.start, named.end);
     let at = |kind| Expr { start, end, kind };
     let value = vec![Arg {
@@ -55,7 +65,7 @@ fn caller(base: &str, named: &Expr) -> Function {
             start,
             end,
         }],
-        result: Some("bool".into()),
+        result: Some(result.to_owned()),
         body: vec![Stmt {
             kind: S::Return(Some(at(call))),
             start,
@@ -65,17 +75,27 @@ fn caller(base: &str, named: &Expr) -> Function {
 }
 
 impl Context<'_> {
-    /// Each rule with a check, the file that declares it and its caller.
-    pub(super) fn check_functions(&self) -> Vec<(usize, usize, Function)> {
-        let declared = |id| {
-            let decl: &&Refinement = self.declarations.get(id)?;
-            let named = decl.check.as_deref()?;
-            Some((id, self.owner_of(id), caller(&decl.base, named)))
-        };
-        (0..self.program.rules.len()).filter_map(declared).collect()
+    /// Each function of a rule: the rule, whether it tidies, the file that
+    /// declares the type and the caller.
+    pub(super) fn check_functions(&self) -> Vec<(usize, bool, usize, Function)> {
+        let mut made = vec![];
+        for (id, rule) in self.program.rules.iter().enumerate() {
+            for hook in &rule.hooks {
+                let Some(&decl) = self.declarations.get(id) else {
+                    continue;
+                };
+                let Some(named) = named_by(decl, hook.tidy) else {
+                    continue;
+                };
+                let result = if hook.tidy { &decl.base } else { "bool" };
+                let caller = caller(&decl.base, result, named);
+                made.push((id, hook.tidy, self.owner_of(id), caller));
+            }
+        }
+        made
     }
 
-    /// Whether a value of this type runs a check, its own or one of a part.
+    /// Whether a value of this type runs code, its own or that of a part.
     pub(super) fn runs_code(&self, id: usize) -> bool {
         let rules = &self.program.rules;
         let mut seen = vec![id];
@@ -85,7 +105,7 @@ impl Context<'_> {
             let Some(rule) = rules.get(id) else {
                 continue;
             };
-            if rule.custom.is_some() {
+            if !rule.hooks.is_empty() {
                 return true;
             }
             for next in rule.fields.values().filter_map(|kind| named_rule(kind)) {
@@ -111,18 +131,20 @@ impl Context<'_> {
             .iter()
             .chain(self.deferred.iter().map(|d| &d.body))
             .collect();
-        for (id, rule) in self.program.rules.iter().enumerate() {
-            let Some(check) = &rule.custom else {
-                continue;
-            };
+        let rules = self.program.rules.iter().enumerate();
+        for (id, hook) in rules.flat_map(|(id, rule)| rule.hooks.iter().map(move |h| (id, h))) {
             let mut seen = vec![false; bodies.len()];
-            let mut pending = vec![check.body];
+            let mut pending = vec![hook.body];
             while let Some(body) = pending.pop() {
                 if seen.get(body) == Some(&true) {
                     continue;
                 }
                 let (Some(seen), Some(body)) = (seen.get_mut(body), bodies.get(body)) else {
-                    return Err(self.check_error(id, "A check could not be followed"));
+                    return Err(self.check_error(
+                        id,
+                        hook.tidy,
+                        "A tidy or check could not be followed",
+                    ));
                 };
                 *seen = true;
                 for &op in &body.ops {
@@ -141,16 +163,16 @@ impl Context<'_> {
                         }
                         _ => continue,
                     };
-                    return Err(self.check_error(id, message));
+                    return Err(self.check_error(id, hook.tidy, message));
                 }
             }
         }
         Ok(())
     }
 
-    /// At the `check:` of the type, in the file that declares it.
-    fn check_error(&self, id: usize, message: &str) -> Value {
-        let named = self.declarations.get(id).and_then(|d| d.check.as_deref());
+    /// At the `tidy:` or `check:` of the type, in the file that declares it.
+    fn check_error(&self, id: usize, tidy: bool, message: &str) -> Value {
+        let named = self.declarations.get(id).and_then(|d| named_by(d, tidy));
         let Some(named) = named else {
             return err("KS_CHECK", (0, 0), message);
         };

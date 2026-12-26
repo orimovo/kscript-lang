@@ -276,12 +276,14 @@ impl Input {
                 name: r.name()?,
                 hidden: r.bool()?,
                 checks: Some(r.list(Self::name)?).filter(|terms| image_codec::checks(terms))?,
-                custom: if r.bool()? {
-                    let body = r.usize()?;
-                    Some(refinement::Check { body, run: None })
-                } else {
-                    None
-                },
+                hooks: r.list(|r| {
+                    let (tidy, body) = (r.bool()?, r.usize()?);
+                    Some(refinement::Hook {
+                        tidy,
+                        body,
+                        run: None,
+                    })
+                })?,
             })
         })?;
         // A mapping flag needs a string base and normalised rule values.

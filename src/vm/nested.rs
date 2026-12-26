@@ -108,7 +108,7 @@ impl Pass<'_> {
                 Refine(k, false, false) => {
                     let rule = &self.program.rules[k];
                     // A `check:` runs once for each value, as written.
-                    if rule.custom.is_some() {
+                    if !rule.hooks.is_empty() {
                         return None;
                     }
                     let v = pop!();

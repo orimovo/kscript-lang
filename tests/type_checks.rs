@@ -278,6 +278,7 @@ mod host {
 export fn has(name: string): bool => hostRead(name) != ""
 export fn time(value: string): bool => hostClock() > 0
 export fn lucky(value: string): bool => hostRandom(1) != ""
+export fn peek(name: string): string => hostRead(name)
 "#;
 
     fn project(library: &str, main: &str) -> Project {
@@ -357,6 +358,23 @@ export fn lucky(value: string): bool => hostRandom(1) != ""
         denied_with_the_right(
             "export struct Ticket { code: string with { check: has } }\n",
             "echo 1\n",
+        );
+    }
+
+    #[test]
+    fn a_tidy_cannot_call_the_host_either() {
+        for main in [
+            "type Code with [string] { tidy: lib.peek }\n",
+            "fn mine(value: string): string => lib.peek(value)\n\
+             type Code with [string] { tidy: mine }\n",
+            "fn mine(value: string): string {\n    let all = [lib.peek]\n    return all[0](value)\n}\n\
+             type Code with [string] { tidy: mine }\n",
+        ] {
+            denied_with_the_right("", main);
+        }
+        denied_with_the_right(
+            "export type Code with [string] { tidy: peek }\n",
+            "let input = '\"note.txt\"'->parseJson()\nlet code: lib.Code = input\n",
         );
     }
 
@@ -524,4 +542,161 @@ fn describe_names_the_check() {
     for part in [r#""check":"ok""#, r#""messages":{"check":"Not that one"}"#] {
         assert!(text.contains(part), "{part} in {text}");
     }
+}
+
+// `tidy:` gives the value to keep: after `trim` and `lower`, before the other
+// rules.
+const PHONE: &str = r#"
+fn digits(value: string): string => value->replace("x", "")->replace(" ", "")
+fn noBlank(value: string): bool => not value->contains(" ")
+type Phone with [string] {
+    trim
+    lower
+    tidy: digits
+    min: 3 else "Too short"
+    max: 4
+    pattern: /[0-9]+/
+    check: noBlank
+}
+"#;
+
+#[test]
+fn a_tidied_value_is_the_value_everywhere() {
+    let source = format!(
+        r#"{PHONE}{REPORT}
+struct Pet {{
+    phone: Phone
+    others: list<Phone> = []
+    spare: Phone = " 9 9 9 "
+    rule phone != spare else "Two numbers"
+}}
+fn show(phone: Phone) {{
+    echo phone
+}}
+let input = '{{"phone": " X 12 34 ", "others": ["x 5 6 7"], "spare": " 9 9 9 "}}'->parseJson()
+let pet: Pet = input
+echo "{{pet.phone}} {{pet.others[0]}} {{pet.spare}}"
+echo pet->toJson()
+let literal: Pet = {{phone: " 5 5 5 "}}
+echo "{{literal.phone}} {{literal.spare}}"
+let written: Phone = "  X 4 5 6  "
+echo written
+let loose: any = " 7 8 9 "
+show(loose)
+show("x 1 1 1")
+var all: list<Phone> = [" 2 2 2 "]
+all->push(" 3 3 3 ")
+echo all->join(",")
+let short = '{{"phone": " x 1 x ", "others": [], "spare": "999"}}'->parseJson()
+let same = '{{"phone": "99 9", "others": [], "spare": "999"}}'->parseJson()
+let a: Pet? = short catch Type => report(err)
+let b: Pet? = same catch Type => report(err)
+"#
+    );
+    Project::script(&source).everywhere(&[
+        "1234 567 999",
+        r#"{"others":["567"],"phone":"1234","spare":"999"}"#,
+        "555 999",
+        "456",
+        "789",
+        "111",
+        "222,333",
+        "phone|min|Too short",
+        "|-|Two numbers",
+    ]);
+}
+
+#[test]
+fn a_tidy_that_throws_is_a_problem_of_the_field() {
+    let source = format!(
+        r#"fn number(value: string): string {{
+    if not value->matches(/^[0-9]+$/) {{
+        throw {{type: "Bad", message: "saw {{value}}"}}
+    }}
+    return value
+}}
+type Code with [string] {{ tidy: number else "Not a number" }}
+{REPORT}
+struct Pair {{
+    left: Code
+    right: Code
+}}
+let input = '{{"left": "secret", "right": "1"}}'->parseJson()
+let pair: Pair? = input catch Type => report(err)
+echo "after"
+"#
+    );
+    let project = Project::script(&source);
+    project.everywhere(&["left|tidy|Not a number", "after"]);
+}
+
+#[test]
+fn a_runtime_error_in_a_tidy_or_check_keeps_its_own_code() {
+    for (name, result, value) in [("check", "bool", "n > 0"), ("tidy", "string", "\"{n}\"")] {
+        let source = format!(
+            "fn over(value: string): {result} {{\n    var n = 9223372036854775807\n    n += value.length\n    return {value}\n}}\n\
+             type Code with [string] {{ {name}: over else \"Not shown\" }}\n\
+             let input = '\"x\"'->parseJson()\n"
+        );
+        let found = Project::script(&format!("{source}let code: Code = input\n"))
+            .refused(&["run", "main.kscript"]);
+        assert_eq!(found["code"], "KS_OVERFLOW", "{name}: {found}");
+        // A typed boundary reports that code, and no rule of the type.
+        let caught = format!(
+            "{source}fn report(error: map) {{\n    echo error->toJson()\n    return null\n}}\n\
+             let code: Code? = input catch Type => report(err)\n"
+        );
+        let printed = Project::script(&caught).printed(&["run", "main.kscript"]);
+        let error: Value = serde_json::from_str(&printed).unwrap();
+        assert_eq!(
+            error["errors"][0]["code"], "KS_OVERFLOW",
+            "{name}: {printed}"
+        );
+        assert!(error["errors"][0]["rule"].is_null(), "{name}: {printed}");
+    }
+}
+
+#[test]
+fn a_tidy_is_held_to_the_same_limits_as_a_check() {
+    for source in [
+        // Output.
+        "fn noisy(value: string): string {\n    echo value\n    return value\n}\n\
+         type Code with [string] { tidy: noisy }\n",
+        // Its own type, and another type that runs code.
+        "fn again(value: string): string {\n    let code: Code = value\n    return code\n}\n\
+         type Code with [string] { tidy: again }\n",
+        "fn same(value: string): string => value\ntype Other with [string] { tidy: same }\n\
+         fn via(value: string): bool {\n    let other: Other = value\n    return true\n}\n\
+         type Code with [string] { check: via }\n",
+        // A constant of an imported file would run it while building.
+        "fn same(value: string): string => value\ntype Code with [string] { tidy: same }\n\
+         fn give(value: string): string => value\nstruct Box { code: Code }\n\
+         fn boxed(value: string): string => Box(code: value).code\n\
+         type Outer with [string] { tidy: boxed }\n",
+    ] {
+        denied(source);
+    }
+    let project = Project::script(
+        "fn size(value: string): int => value.length\ntype Code with [string] { tidy: size }\n",
+    );
+    let found = project.refused(&["check", "main.kscript"]);
+    assert_eq!(found["code"], "KS_TYPE", "{found}");
+    let project = Project::new(&[
+        (
+            "codes.kscript",
+            "fn same(value: string): string => value\nexport type Code with [string] { tidy: same }\n\
+             export const CODE: Code = \"a\"\n",
+        ),
+        (
+            "main.kscript",
+            "import \"./codes.kscript\" as codes\necho codes.CODE\n",
+        ),
+    ]);
+    let found = project.refused(&["check", "main.kscript"]);
+    assert_eq!(found["code"], "KS_CHECK", "{found}");
+    let spin = "fn spin(value: string): string {\n    var n = 0\n    for i in 0..100000000 {\n        n = n + 1\n    }\n    return value\n}\n\
+         type Code with [string] { tidy: spin }\n\
+         let code: Code = '\"x\"'->parseJson()\n";
+    let found = Project::script(spin).refused(&["run", "main.kscript"]);
+    assert_eq!(found["code"], "KS_STEP_LIMIT", "{found}");
 }

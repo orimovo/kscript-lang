@@ -183,6 +183,8 @@ pub struct Refinement {
     pub messages: Vec<(String, String)>,
     /// `check: money.isIban`: the function that decides about a value.
     pub check: Option<Box<Expr>>,
+    /// `tidy:`, the function that gives the value to keep.
+    pub tidy: Option<Box<Expr>>,
     /// Member spans for a declaration a block lowered. Empty when parsed.
     pub spans: Vec<(usize, usize)>,
     /// `error Name { … }`: a failure type whose payload a `catch` can read.
@@ -2569,6 +2571,7 @@ impl<'a> Parser<'a> {
                 rules,
                 asked: (!asks.is_empty()).then(|| Box::new(Asks(asks))),
                 messages: vec![],
+                tidy: None,
                 check: None,
                 spans: vec![],
             }),
@@ -3460,6 +3463,7 @@ impl<'a> Parser<'a> {
                             rules: vec![],
                             asked: None,
                             messages: vec![],
+                            tidy: None,
                             check: None,
                             spans: vec![],
                         }),
@@ -3491,6 +3495,7 @@ impl<'a> Parser<'a> {
                 rules: vec![],
                 asked: None,
                 messages: vec![],
+                tidy: None,
                 check: None,
                 spans: vec![],
             });
@@ -3546,7 +3551,7 @@ impl<'a> Parser<'a> {
         let mut pattern = None;
         let mut hidden = false;
         let mut messages = vec![];
-        let mut check = None;
+        let (mut tidy, mut check) = (None, None);
         while !matches!(self.text(), "}" | "") {
             // A field's inline rules stay on their line when formatted.
             self.tokens[self.at].statement = !inline;
@@ -3620,21 +3625,27 @@ impl<'a> Parser<'a> {
                     }
                     choices = Some(items);
                 }
+                "tidy" if tidy.is_some() => return Err(rule.error("Duplicate tidy rule")),
                 "check" if check.is_some() => return Err(rule.error("Duplicate check rule")),
-                "check" => {
+                "tidy" | "check" => {
                     self.need(":")?;
                     let at = self.peek();
                     let named = self.expr(0)?;
                     if !path(&named) {
-                        return Err(at.error("Write the name of a function: check: money.isIban"));
+                        return Err(at.error("Write the name of a function, such as money.isIban"));
                     }
-                    check = Some(Box::new(named));
+                    let slot = if rule.text == "tidy" {
+                        &mut tidy
+                    } else {
+                        &mut check
+                    };
+                    *slot = Some(Box::new(named));
                 }
                 _ => return Err(rule.error("Expected a type rule")),
             }
             if matches!(
                 rule.text,
-                "min" | "max" | "pattern" | "not" | "oneOf" | "check"
+                "min" | "max" | "pattern" | "not" | "oneOf" | "tidy" | "check"
             ) && let Some(message) = self.rule_message()?
             {
                 messages.push((rule.text.to_owned(), message));
@@ -3668,6 +3679,7 @@ impl<'a> Parser<'a> {
             pattern,
             choices: choices.unwrap_or_default(),
             messages,
+            tidy,
             check,
             hidden,
             private: vec![],
@@ -6636,6 +6648,7 @@ mod tests {
                 rules: vec![],
                 asked: None,
                 messages: vec![],
+                tidy: None,
                 check: None,
                 error: false,
                 spans: vec![],

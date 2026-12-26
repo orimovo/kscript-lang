@@ -290,7 +290,7 @@ A rule is checked when a value enters the struct type; it is not access control.
 
 ### Your own message for a rule
 
-Write `else "..."` after `min`, `max`, `oneOf`, `not`, `pattern` or a [cross-field rule](#cross-field-rules). The entry in [`errors`](#catchable-typed-boundary) then carries it.
+Write `else "..."` after `min`, `max`, `oneOf`, `not`, `pattern`, [`tidy` or `check`](#your-own-tidying-and-check), or a [cross-field rule](#cross-field-rules). The entry in [`errors`](#catchable-typed-boundary) then carries it.
 
 ```kscript
 type Code with [string] {
@@ -325,16 +325,18 @@ This prints `code|min|Use 3 letters or more`, `uses|min|` and `||The end comes a
 | Not on | `trim`, `lower`, `upper`, `hidden`, sealed types and `rule match` |
 | `describe` | `messages` beside the rules, and `message` on a `crossFieldRules` entry |
 
-### Your own check
+### Your own tidying and check
 
-`check: name` names a function of yours, or of a library, that takes the base type and gives a `bool`. Typed input runs it after the other rules.
+`tidy: name` and `check: name` name a function of yours, or of a library. `tidy:` gives the value to keep. `check:` gives a `bool`. A value goes through `trim` and `lower`, then `tidy:`, then `min`, `max`, `pattern`, `oneOf` and `not`, then `check:`.
 
 ```kscript
-fn isLuhn(digits: string): bool {
+fn digits(text: string): string => text->replace(" ", "")->replace("-", "")
+
+fn isLuhn(number: string): bool {
     var sum = 0
-    for i in 0..digits.length {
-        let at = digits.length - 1 - i
-        var n = digits->slice(at, at + 1)->toInt() ?? 0
+    for i in 0..number.length {
+        let at = number.length - 1 - i
+        var n = number->slice(at, at + 1)->toInt() ?? 0
         if i % 2 == 1 {
             n = n * 2
         }
@@ -344,22 +346,28 @@ fn isLuhn(digits: string): bool {
 }
 
 type Card with [string] {
+    tidy: digits
     pattern: /[0-9]{12,19}/
     check: isLuhn else "That card number is not right"
 }
 
-let card: Card = '"4242424242424242"'->parseJson()
+let card: Card = '"4242 4242 4242 4242"'->parseJson()
 echo card->mask("*", 4)
 ```
 
+This prints `************4242`.
+
 | Part | Behaviour |
 | --- | --- |
-| Runs | When a value is made: input, a struct field, an argument, `let`. A written literal too, when the program runs, not while it builds |
-| Refused | `false`, or anything thrown inside: the usual failure of a rule, with `rule` `check` and your message. What it threw is not shown |
+| Runs | When a value is made: input, a struct field, an argument, `let`. A written literal too, when the program runs, not while it builds. It can run again when the value crosses a typed boundary again, so tidying twice must give the same text |
+| Tidied value | It is the value: stored, shown and seen by the other rules. A `tidy:` may take the base type and give the base type |
+| Refused | `check:` gives `false` or throws: `rule` is `check`. `tidy:` throws: `rule` is `tidy`. Each takes `else "..."`. What was thrown is not shown |
+| Runtime error | An overflow, a bad index or another error of the function keeps its own code, such as `KS_OVERFLOW`, and names no rule |
 | No host | No file, network, database, setting, time or random numbers, and no `echo`. The build refuses it (`KS_CHECK`), in the function and everything it can reach, also a function value it only makes |
-| No nesting | It cannot use a type that has a check |
-| Step limit | 1,000,000 steps a value, also counted against the run. Over it, the run ends with `KS_STEP_LIMIT`, which `catch` cannot handle |
+| No nesting | It cannot use a type that has a `tidy:` or `check:` |
+| Step limit | 1,000,000 steps for each call, also counted against the run. Over it, the run ends with `KS_STEP_LIMIT`, which `catch` cannot handle |
 | Not on | An exported `const`, a settings field, a sealed type |
+| Building | A type with a `tidy:` checks a written literal for its base type only, since the rules look at the tidied value |
 
 ## Cross-field rules
 

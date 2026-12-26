@@ -471,8 +471,8 @@ impl Program {
     /// the bodies that the checks can reach. The compiler refused each one that
     /// could call the host, so the copy holds no instruction that does.
     pub(crate) fn link_checks(&mut self) {
-        let checked = |rule: &crate::refinement::Rule| rule.custom.as_ref().map(|c| c.body);
-        let mut roots: Vec<usize> = self.rules.iter().filter_map(checked).collect();
+        let hooks = self.rules.iter().flat_map(|rule| &rule.hooks);
+        let mut roots: Vec<usize> = hooks.map(|hook| hook.body).collect();
         if roots.is_empty() {
             return;
         }
@@ -498,13 +498,11 @@ impl Program {
             rules: self.rules.clone(),
             strings: self.strings.iter().map(crate::stored).collect(),
         });
-        for rule in &mut self.rules {
-            if let Some(check) = &mut rule.custom {
-                let (parts, body) = (parts.clone(), check.body);
-                check.run = Some(std::sync::Arc::new(move |value| {
-                    Parts::program(&parts).check(body, value)
-                }));
-            }
+        for hook in self.rules.iter_mut().flat_map(|rule| &mut rule.hooks) {
+            let (parts, body) = (parts.clone(), hook.body);
+            hook.run = Some(std::sync::Arc::new(move |value| {
+                Parts::program(&parts).check(body, value)
+            }));
         }
     }
 

@@ -703,6 +703,7 @@ pub(super) fn interface(
         rules: vec![],
         asked: None,
         messages: vec![],
+        tidy: None,
         check: None,
         error: false,
     }

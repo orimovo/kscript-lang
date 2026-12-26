@@ -163,9 +163,10 @@ impl Encoder {
             for term in &rule.checks {
                 self.text(term)?;
             }
-            self.bool(rule.custom.is_some())?;
-            if let Some(check) = &rule.custom {
-                self.usize(check.body)?;
+            self.usize(rule.hooks.len())?;
+            for hook in &rule.hooks {
+                self.bool(hook.tidy)?;
+                self.usize(hook.body)?;
             }
         }
         self.image()

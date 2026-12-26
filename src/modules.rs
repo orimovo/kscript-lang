@@ -5056,6 +5056,7 @@ fn lower_component(
             rules: vec![],
             asked: None,
             messages: vec![],
+            tidy: None,
             check: None,
             error: false,
         })
@@ -5707,6 +5708,7 @@ pub(crate) fn block_type(
         rules: vec![],
         asked: None,
         messages: vec![],
+        tidy: None,
         check: None,
     };
     for child in children {
@@ -5900,6 +5902,7 @@ fn header_list(name: &str, export: bool, arg: &syntax::Arg) -> Option<syntax::Re
         rules: vec![],
         asked: None,
         messages: vec![],
+        tidy: None,
         check: None,
     })
 }

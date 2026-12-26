@@ -310,7 +310,7 @@ fn calls(program: &Program, name: &str) -> bool {
 fn patterns(program: &Program) -> bool {
     program.rules.iter().any(|rule| {
         // The steps of a `check:` are paid where those of a pattern are.
-        rule.custom.is_some()
+        !rule.hooks.is_empty()
             || rule.pattern.is_some()
             || rule.base == "regex"
             || rule.fields.values().any(|kind| kind.contains("regex"))
@@ -793,27 +793,26 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         for term in &rule.checks {
             write!(source, "Name({term:?}),").unwrap();
         }
-        source.push_str("],custom:");
-        match &rule.custom {
-            Some(check) => write!(
+        source.push_str("],hooks:vec![");
+        for hook in &rule.hooks {
+            write!(
                 source,
-                "Some(refinement::Check{{body:{0},run:Some(std::sync::Arc::new(check{0}))}})",
-                check.body
+                "refinement::Hook{{tidy:{},body:{1},run:Some(std::sync::Arc::new(check{1}))}},",
+                hook.tidy, hook.body
             )
-            .unwrap(),
-            None => source.push_str("None"),
+            .unwrap();
         }
         write!(
             source,
-            ",name:Name({:?}),hidden:{}}},",
+            "],name:Name({:?}),hidden:{}}},",
             rule.name, rule.hidden
         )
         .unwrap();
     }
     source.push_str("] }\n");
     // Each check runs on a state of its own, with a budget of its own.
-    let checks = program.rules.iter().filter_map(|rule| rule.custom.as_ref());
-    for body in distinct(checks.map(|check| check.body)) {
+    let hooks = program.rules.iter().flat_map(|rule| &rule.hooks);
+    for body in distinct(hooks.map(|hook| hook.body)) {
         writeln!(
             source,
             "fn check{body}(value:Val)->Result<Val,String>{{\

@@ -678,6 +678,7 @@ static SIGNATURE: Refinement = Refinement {
     rules: vec![],
     asked: None,
     messages: vec![],
+    tidy: None,
     check: None,
     requires: Vec::new(),
     params: Vec::new(),
@@ -755,6 +756,7 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
             || decl.fold != 0
             || pattern.is_some()
             || decl.one_of
+            || decl.tidy.is_some()
             || decl.check.is_some()
             || !decl.choices.is_empty())
     {
@@ -776,11 +778,16 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
         variants: vec![],
         // A type with fields replaces these with the rules between them.
         checks: messages(&decl.messages),
-        // Its body is known once the functions are numbered.
-        custom: decl.check.is_some().then(|| crate::refinement::Check {
-            body: usize::MAX,
-            run: None,
-        }),
+        // Their bodies are known once the functions are numbered.
+        hooks: [(&decl.tidy, true), (&decl.check, false)]
+            .into_iter()
+            .filter(|(named, _)| named.is_some())
+            .map(|(_, tidy)| crate::refinement::Hook {
+                tidy,
+                body: usize::MAX,
+                run: None,
+            })
+            .collect(),
         fields: BTreeMap::new(),
         optional: distinct(decl.optional.iter().cloned()),
         // An inline field rule is reported as its base type, never its
@@ -903,7 +910,7 @@ impl<'a> Context<'a> {
                     text: vec![],
                     variants: vec![],
                     checks: vec![],
-                    custom: None,
+                    hooks: vec![],
                     fields: BTreeMap::from([("#item".into(), element)]),
                     optional: Default::default(),
                     name: match self.declarations[item].name.as_str() {
@@ -1247,9 +1254,10 @@ impl<'a> Context<'a> {
         }
         Ok(())
     }
-    /// Holds a written value to its type while building. A `check:` runs when
-    /// the program does, so only the other rules of such a type are tried, and
-    /// there is then no converted value to keep.
+    /// Holds a written value to its type while building. `tidy:` and `check:`
+    /// run when the program does: only the other rules of a type with a check
+    /// are tried, none of a type that tidies, and there is then no converted
+    /// value to keep.
     fn check_written(
         &self,
         id: usize,
@@ -1263,10 +1271,16 @@ impl<'a> Context<'a> {
                 .check(value.clone(), nullable, choice, rules)
                 .map(Some);
         }
-        if rules[id].custom.is_some() {
+        let rule = &rules[id];
+        if rule.hooks.iter().any(|hook| hook.tidy) {
+            // The rules look at what `tidy:` gives, so only the base is known.
+            if !(nullable && *value == Val::Null || choice && *value == Val::Bool(false)) {
+                value.clone().coerce(rule.base)?;
+            }
+        } else if !rule.hooks.is_empty() {
             let bare = Rule {
-                custom: None,
-                ..rules[id].clone()
+                hooks: vec![],
+                ..rule.clone()
             };
             bare.check(value.clone(), nullable, choice, rules)?;
         }
@@ -2428,6 +2442,9 @@ fn compile_with_root(
                             descriptor["rules"][key][kind] = list;
                         }
                         describe_messages(&mut descriptor["rules"][key], &inline.messages);
+                        if let Some(named) = &inline.tidy {
+                            descriptor["rules"][key]["tidy"] = json!(checks::written(named));
+                        }
                         if let Some(named) = &inline.check {
                             descriptor["rules"][key]["check"] = json!(checks::written(named));
                         }
@@ -2464,6 +2481,9 @@ fn compile_with_root(
                     descriptor["min"] = json!(rule.min);
                     descriptor["max"] = json!(rule.max);
                     describe_messages(&mut descriptor, &decl.messages);
+                    if let Some(named) = &decl.tidy {
+                        descriptor["tidy"] = json!(checks::written(named));
+                    }
                     if let Some(named) = &decl.check {
                         descriptor["check"] = json!(checks::written(named));
                     }
@@ -2541,13 +2561,14 @@ fn compile_with_root(
             cx.settings.blocks[at].reads = cx.functions.len();
         }
     }
-    // The function that runs each `check:` of a type.
+    // The function that runs each `tidy:` and `check:` of a type.
     let built = cx.check_functions();
-    for (id, m, f) in checking.get_or_init(|| built) {
+    for (id, tidy, m, f) in checking.get_or_init(|| built) {
         cx.functions.push((*m, f));
         let body = cx.functions.len();
-        if let Some(check) = &mut cx.program.rules[*id].custom {
-            check.body = body;
+        let mut hooks = cx.program.rules[*id].hooks.iter_mut();
+        if let Some(hook) = hooks.find(|hook| hook.tidy == *tidy) {
+            hook.body = body;
         }
     }
     // A composed method that reads a field of a composing type fails on the

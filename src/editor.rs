@@ -2257,7 +2257,7 @@ fn complete_in(
         } else {
             &[]
         };
-        for name in ["min", "max", "oneOf", "not"] {
+        for name in ["min", "max", "oneOf", "not", "tidy", "check"] {
             if !used.contains(&name) && (name != "not" || !used.contains(&"oneOf")) {
                 offer(name, ": ");
             }

@@ -12,12 +12,10 @@ impl Program {
     pub(crate) fn reachable(&self) -> Vec<bool> {
         let mut found = vec![false; self.bodies.len()];
         let mut pending = vec![0];
-        // A `check:` of a type is entered by its rule, not by an instruction.
-        pending.extend(
-            self.rules
-                .iter()
-                .filter_map(|r| Some(r.custom.as_ref()?.body)),
-        );
+        // `tidy:` and `check:` are entered by their rule, not by an
+        // instruction.
+        let hooks = self.rules.iter().flat_map(|rule| &rule.hooks);
+        pending.extend(hooks.map(|hook| hook.body));
         while let Some(body) = pending.pop() {
             if std::mem::replace(&mut found[body], true) {
                 continue;
@@ -76,8 +74,8 @@ impl Program {
             }
             *old = layouts[*old];
         };
-        for check in self.rules.iter_mut().filter_map(|r| r.custom.as_mut()) {
-            check.body = ids[check.body];
+        for hook in self.rules.iter_mut().flat_map(|rule| &mut rule.hooks) {
+            hook.body = ids[hook.body];
         }
         let old = std::mem::take(&mut self.bodies);
         self.bodies = old

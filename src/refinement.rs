@@ -46,14 +46,17 @@ pub struct Rule {
     /// A type with no fields has no rules between them, so its list holds its
     /// own messages instead, each `$rule:message`, then `;`.
     pub checks: Vec<Name>,
-    /// `check:`, the function that decides about a value after the rules.
-    pub custom: Option<Check>,
+    /// `tidy:` and `check:`, the functions of the type.
+    pub hooks: Vec<Hook>,
 }
 
-/// The `check:` of a type. Its function needs no right and calls no host: the
-/// compiler proves that of every body it can reach.
+/// The `tidy:` or `check:` of a type. Its function needs no right and calls no
+/// host: the compiler proves that of every body it can reach.
 #[derive(Clone, Default)]
-pub struct Check {
+pub struct Hook {
+    /// `tidy:` gives the value to keep, before the rules. `check:` decides
+    /// about it after them.
+    pub tidy: bool,
     /// The body of the program that holds it.
     pub body: usize,
     /// Runs it. There is none while the program is built, and a value is then
@@ -64,7 +67,7 @@ pub struct Check {
 /// The function, ready to call with the value.
 pub type Run = Arc<dyn Fn(Val) -> Result<Val, String> + Send + Sync>;
 
-impl std::fmt::Debug for Check {
+impl std::fmt::Debug for Hook {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         self.body.fmt(f)
     }
@@ -88,11 +91,11 @@ pub(crate) fn left(steps: usize) {
     CHECKING.set(Some(steps));
 }
 
-impl Check {
-    /// Whether the value passes. A check that throws refuses it, and nothing of
-    /// what it threw gets out. No check runs inside another.
+impl Hook {
+    /// What the function gives for the value, or none when it throws: nothing
+    /// of what it threw gets out. No such function runs inside another.
     #[cold]
-    fn passes(&self, value: &Val) -> Result<bool, String> {
+    fn call(&self, value: &Val) -> Result<Option<Val>, String> {
         let run = self.run.as_ref().ok_or("KS_CHECK")?;
         if checking() {
             return Err("KS_CHECK".into());
@@ -103,9 +106,8 @@ impl Check {
         let spent = CHECK_STEPS - CHECKING.take().unwrap_or(0).min(CHECK_STEPS);
         crate::regex::cost(spent)?;
         match result {
-            Ok(Val::Bool(passed)) => Ok(passed),
-            Ok(_) => Err("KS_TYPE".into()),
-            Err(code) if code == "KS_THROW" => Ok(false),
+            Ok(value) => Ok(Some(value)),
+            Err(code) if code == "KS_THROW" => Ok(None),
             Err(code) => Err(code),
         }
     }
@@ -310,10 +312,16 @@ impl Rule {
             return None;
         }
         let value = input.clone().reveal().coerce(self.base).ok()?;
-        let value = match &value {
+        let mut value = match &value {
             Val::Str(s) if self.fold != 0 => Val::Str(fold(self.fold, s).into()),
             _ => value,
         };
+        if let Some(tidy) = self.hook(true) {
+            value = match tidy.call(&value).ok()? {
+                Some(tidied) => tidied.coerce(self.base).ok()?,
+                None => return Some(("tidy", self.message("tidy"))),
+            };
+        }
         let (n, listed) = self.sized(&value)?;
         let sealed = self.one_of && self.text.is_empty() && self.numbers.is_empty();
         let pattern = || match (&self.pattern, &value) {
@@ -328,18 +336,27 @@ impl Rule {
             "pattern"
         } else if listed == self.one_of || sealed {
             // Every other rule holds, so it was the check.
-            self.custom.as_ref().map(|_| "check")?
+            self.hook(false).map(|_| "check")?
         } else if self.one_of {
             "oneOf"
         } else {
             "not"
         };
+        Some((rule, self.message(rule)))
+    }
+
+    /// The rule's own message, or an empty one.
+    fn message(&self, rule: &str) -> &str {
         let mut own = self
             .checks
             .iter()
             .filter_map(|term| term.strip_prefix('$')?.strip_prefix(rule))
             .filter_map(|term| term.strip_prefix(':'));
-        Some((rule, own.next().unwrap_or_default()))
+        own.next().unwrap_or_default()
+    }
+
+    fn hook(&self, tidy: bool) -> Option<&Hook> {
+        self.hooks.iter().find(|hook| hook.tidy == tidy)
     }
 
     /// What `min` and `max` measure, and whether the value is in the list.
@@ -483,7 +500,7 @@ impl Rule {
             && self.min.or(self.max).is_none()
             && self.fold == 0
             && self.pattern.is_none()
-            && self.custom.is_none();
+            && self.hooks.is_empty();
         match self.text.as_slice() {
             [text] if plain => Some(text),
             _ => None,
@@ -704,6 +721,13 @@ impl Rule {
             }
             _ => value,
         };
+        let value = match self.hook(true) {
+            Some(tidy) => tidy
+                .call(&value)?
+                .ok_or("KS_REFINEMENT")?
+                .coerce(self.base)?,
+            None => value,
+        };
         if let (Some(pat), Val::Str(s)) = (&self.pattern, &value)
             && !pat.is_match(s, true)?
         {
@@ -716,9 +740,13 @@ impl Rule {
         {
             return Err("KS_REFINEMENT".into());
         }
-        match &self.custom {
-            Some(check) if !check.passes(&value)? => Err("KS_REFINEMENT".into()),
-            _ => Ok(value),
+        let Some(check) = self.hook(false) else {
+            return Ok(value);
+        };
+        match check.call(&value)? {
+            Some(Val::Bool(true)) => Ok(value),
+            Some(Val::Bool(false)) | None => Err("KS_REFINEMENT".into()),
+            Some(_) => Err("KS_TYPE".into()),
         }
     }
 }
