@@ -34,13 +34,13 @@ pub const FAILED: u8 = 76;
 /// a step budget of its own.
 #[allow(dead_code)]
 pub fn turns<T, E>(rules: &[Rule], run: impl Fn() -> Result<T, E>) -> Result<T, E> {
+    let jobs = rules.iter().any(|r| r.base == MAIN && *r.name == *TURNS);
+    let _each = jobs.then(crate::runtime::bounded);
     let mut failed = false;
     loop {
         let result = run()?;
         let code = crate::runtime::exit_code();
-        if !matches!(code, AGAIN | FAILED)
-            || !rules.iter().any(|r| r.base == MAIN && *r.name == *TURNS)
-        {
+        if !matches!(code, AGAIN | FAILED) || !jobs {
             if failed && code == 0 {
                 let _ = crate::runtime::exit(Some(Val::Int(1)));
             }

@@ -24,12 +24,10 @@ const TIMEOUT: Duration = Duration::from_secs(5);
 const COOKIES: usize = 8;
 /// How long a worker keeps what the host has no room to send.
 pub(crate) const ROOM: Duration = Duration::from_secs(2);
-// The longest run deadline an operator can set.
-const MAX_RUN_SECONDS: u64 = 900;
-// A program cannot be given longer than the longest run.
-const MAX_PROCESS_MS: u64 = MAX_RUN_SECONDS * 1000;
+// The longest that one call can wait for another program.
+const MAX_PROCESS_MS: u64 = 900_000;
 // The largest step budget an operator can set.
-const MAX_RUN_STEPS: u64 = 4_000_000_000;
+const MAX_RUN_STEPS: usize = usize::MAX / 2;
 const DENIED: &str = "KS_GRANT";
 // A helper thread was told to stop, or this run ends here and another begins
 // once all of its request is in. No program sees this.
@@ -363,7 +361,8 @@ pub fn check_deadline() -> Checked<()> {
 /// Gives the next job of a worker the whole time of `--deadline`.
 pub fn renew() {
     HOST.with_borrow_mut(|host| {
-        host.until = host.budget.map(|budget| Instant::now() + budget);
+        let next = (host.budget).and_then(|budget| Instant::now().checked_add(budget));
+        host.until = next.or(host.until);
     });
 }
 
@@ -371,7 +370,7 @@ pub fn renew() {
 /// as the whole run.
 pub(crate) fn attended() {
     HOST.with_borrow_mut(|host| {
-        let longest = Instant::now() + Duration::from_secs(MAX_RUN_SECONDS);
+        let longest = Instant::now() + Duration::from_millis(MAX_PROCESS_MS);
         host.deadline = Some(host.until.unwrap_or(longest));
     });
 }
@@ -393,9 +392,14 @@ pub(crate) fn check_run() -> Checked<()> {
     HOST.with_borrow(|host| host.until.map_or(Ok(()), check))
 }
 
-/// The step budget for one execution.
+/// The step budget for one execution. A service has a count for each request,
+/// beside its deadline.
 pub(crate) fn steps() -> usize {
-    HOST.with_borrow(|host| host.steps.unwrap_or(crate::runtime::STEPS))
+    HOST.with_borrow(|host| match host.steps {
+        Some(steps) => steps,
+        None if host.serve || host.listen.is_some() => crate::runtime::STEPS,
+        None => crate::runtime::steps(),
+    })
 }
 
 // A request is in flight.
@@ -838,13 +842,13 @@ fn configure_host(flags: &[String], serve_command: bool) -> Result<(), String> {
             .ok_or(DENIED)?;
         match flag.as_str() {
             "--deadline" if host.until.is_none() => {
-                let seconds = budget(value, MAX_RUN_SECONDS)?;
-                host.budget = Some(Duration::from_secs(seconds));
-                host.until = host.budget.map(|budget| Instant::now() + budget);
+                let seconds = Duration::from_secs(budget(value, u64::MAX)?);
+                host.until = Some(Instant::now().checked_add(seconds).ok_or(DENIED)?);
+                host.budget = Some(seconds);
             }
             "--steps" if host.steps.is_none() => {
-                let steps = budget(value, MAX_RUN_STEPS)?;
-                host.steps = Some(usize::try_from(steps).map_err(|_| DENIED)?);
+                let steps = budget(value, MAX_RUN_STEPS as u64)?;
+                host.steps = Some(steps as usize);
             }
             "--workers" if host.workers.is_none() => {
                 host.workers = Some(
@@ -954,14 +958,12 @@ fn configure_host(flags: &[String], serve_command: bool) -> Result<(), String> {
     host.sockets
         .configure(host.socket_idle, host.socket_head, host.socket_per_ip);
     host.sockets.trust(host.trust.clone());
-    // Run budgets are for trusted workers. Request handling keeps its own.
-    if (host.serve && host.listen.is_none())
-        || (host.workers.is_some() && !host.serve)
-        || (host.until.is_some() && (host.serve || host.listen.is_some()))
-        // More work needs a clock that ends it.
-        || (host.steps.is_some() && host.until.is_none())
-    {
+    if (host.serve && host.listen.is_none()) || (host.workers.is_some() && !host.serve) {
         return Err(DENIED.into());
+    }
+    // These bound a whole run. Each request keeps the limits it has.
+    if (host.until.is_some() || host.steps.is_some()) && (host.serve || host.listen.is_some()) {
+        return Err("KS_USAGE".into());
     }
     // A service that cannot fit says so now, not at some request.
     if host.serve || host.memory.is_some() {

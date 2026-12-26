@@ -271,6 +271,16 @@ fn a_worker_calls_the_handlers_with_the_rights_of_the_program() {
 #[test]
 fn a_worker_goes_on_after_a_job_that_never_ends() {
     let jobs = Jobs::new("steps");
+    let name = format!("app{}", std::env::consts::EXE_SUFFIX);
+    let built = jobs.0.0.join(name);
+    jobs.0
+        .ok(&["build", "worker", "--out", built.to_str().unwrap()]);
+    let output = jobs
+        .command(Some(&built), 1, &["once", "--queue", "Send:5"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(3), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("KS_STEP_LIMIT"));
     let output = jobs
         .command(None, 1, &["once", "--queue", "Send:5", "--json"])
         .output()

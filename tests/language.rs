@@ -686,11 +686,6 @@ echo [short == short, double == double, adder(1) == adder(1), adder(1) == adder(
             "let f = fn(x) => x\necho [f, f]->sortBy(fn(x) => x)",
             "KS_TYPE",
         ),
-        // Copying captures counts against the step budget.
-        (
-            "let big = (0..10000)->map(fn(i) => i)\nfor i in 0..6000 {\n    let g: any = fn() => big\n}",
-            "KS_STEP_LIMIT",
-        ),
     ]
     .into_iter()
     .enumerate()
@@ -701,6 +696,13 @@ echo [short == short, double == double, adder(1) == adder(1), adder(1) == adder(
             s.native(&s.0.join("main.test.kscript"), code, 3);
         }
     }
+}
+
+#[test]
+fn copying_what_a_function_keeps_counts_as_steps() {
+    let source = "let big = (0..10000)->map(fn(i) => i)\nfor i in 0..6000 {\n    let g: any = fn() => big\n}";
+    let error = Script::new(source).call("run", &["--steps", "50000000"], 3);
+    assert_eq!(error["code"], "KS_STEP_LIMIT");
 }
 
 #[test]

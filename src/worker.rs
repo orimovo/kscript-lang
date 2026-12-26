@@ -233,6 +233,7 @@ pub(crate) fn run(args: &[String], json: bool, human: bool) -> Result<ExitCode> 
             println!("Working on {}. Stop with Ctrl-C.", jobs.join(", "));
         }
     }
+    let _each = runtime::bounded();
     let mut first = true;
     let mut status = 0;
     while !stopped() {

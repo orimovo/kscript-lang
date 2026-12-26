@@ -530,13 +530,19 @@ fn command(
     // the same loopback listener and announcement, no wider grant. A program
     // that never calls receive still runs and exits as before.
     #[cfg(not(feature = "host"))]
-    let extra = match extra {
-        [flag, value] if action == "run" && flag == "--memory" => {
-            memory::configure(Some(value)).map_err(failure)?;
-            &extra[..0]
+    let mut extra = extra;
+    #[cfg(not(feature = "host"))]
+    while action == "run"
+        && let [flag, value, rest @ ..] = extra
+        && !rest.contains(flag)
+    {
+        match flag.as_str() {
+            "--memory" => memory::configure(Some(value)).map_err(failure)?,
+            "--steps" => vm::limit(value).ok_or_else(usage)?,
+            _ => break,
         }
-        _ => extra,
-    };
+        extra = rest;
+    }
     #[cfg(feature = "host")]
     let serves = action == "run"
         && !extra

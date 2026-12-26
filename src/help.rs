@@ -99,15 +99,16 @@ pub(crate) fn topic(name: &str) -> Result<&'static str> {
         #[cfg(not(feature = "host"))]
         "run" => concat!(
             run_usage!(),
-            "  --memory SIZE        Stay inside this much memory, such as 64MB or 2GB\n\n",
+            "  --memory SIZE        Stay inside this much memory, such as 64MB or 2GB\n",
+            "  --steps N            Stop after N steps. Without this there is no limit\n\n",
             "Example\n  kscript run main.kscript --gc-stats"
         ),
         #[cfg(feature = "host")]
         "run" => concat!(
             run_usage!(),
-            r#"Budgets for trusted workers (not with --serve or a listener)
-  --deadline SECONDS   Stop the whole run after 1..900 seconds
-  --steps N            Run up to 4000000000 steps (needs --deadline)
+            r#"Stop a run that takes too long (not with --serve or a listener)
+  --deadline SECONDS   Stop the whole run after this many seconds
+  --steps N            Stop it after N steps. Without this there is no limit
 
 Memory
   --memory SIZE        Stay inside this much, such as 64MB or 2GB. The default

@@ -3,6 +3,24 @@ use crate::runtime::{self, LIMIT, Output, boolean};
 use crate::values::Val;
 use crate::words::{self, ANYTHING};
 
+// The `--steps` of a command without a host. 0 is none.
+#[cfg(not(feature = "host"))]
+static ASKED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+#[cfg(not(feature = "host"))]
+#[allow(dead_code)] // A built program has no such option.
+pub(crate) fn limit(steps: &str) -> Option<()> {
+    let count = steps
+        .parse()
+        .ok()
+        .filter(|n: &usize| *n > 0 && n.to_string() == steps)?;
+    ASKED.store(
+        count.min(usize::MAX / 2),
+        std::sync::atomic::Ordering::Relaxed,
+    );
+    Some(())
+}
+
 mod cycle;
 mod integers;
 mod nested;
@@ -543,6 +561,7 @@ impl Program {
         methods: &runtime::MethodScope,
     ) -> Result<Val, String> {
         let _level = crate::own::enter()?;
+        let _event = runtime::bounded();
         let callee = methods.function(stack, 0)?;
         stack.pop();
         let slots = self.bodies.get(callee.body).ok_or("KS_INSTRUCTION")?.slots;
@@ -746,7 +765,10 @@ impl Program {
         #[cfg(feature = "host")]
         let mut remaining = crate::system::steps();
         #[cfg(not(feature = "host"))]
-        let mut remaining = runtime::STEPS;
+        let mut remaining = match ASKED.load(std::sync::atomic::Ordering::Relaxed) {
+            0 => runtime::steps(),
+            steps => steps,
+        };
         // A joined entry has what is left of its block's budget, and one
         // step for the `Halt` that ends it.
         #[cfg(feature = "parallel-exec")]

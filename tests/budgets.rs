@@ -72,7 +72,7 @@ fn a_run_deadline_leaves_a_quick_program_alone() {
     assert_eq!(value["result"]["output"], "3");
 }
 
-// About sixty million steps: over the default budget.
+// About sixty million steps: over the count of a test.
 const LONG: &str = "var total = 0
 for i in 0..12000000 {
     total = total + 1
@@ -81,14 +81,43 @@ echo total
 ";
 
 #[test]
-fn the_step_budget_is_raised_or_lowered_only_by_the_operator() {
+fn only_a_flag_limits_the_steps_of_a_run() {
     let project = Project::new("steps", LONG);
     let output = project.run(&[]);
-    assert!(reports(&output, "KS_STEP_LIMIT"), "{output:?}");
-    let output = project.run(&["--steps", "1000", "--deadline", "900"]);
-    assert!(reports(&output, "KS_STEP_LIMIT"), "{output:?}");
-    let output = project.run(&["--steps", "200000000", "--deadline", "900"]);
     assert!(output.status.success(), "{output:?}");
+    for flags in [
+        &["--steps", "1000"][..],
+        &["--steps", "1000", "--deadline", "900"],
+    ] {
+        let output = project.run(flags);
+        assert!(reports(&output, "KS_STEP_LIMIT"), "{flags:?} {output:?}");
+    }
+    let output = project.run(&["--steps", "200000000", "--deadline", "90000"]);
+    assert!(output.status.success(), "{output:?}");
+}
+
+#[test]
+fn a_test_and_a_built_program_have_the_steps_that_are_said() {
+    let project = Project::new("counted", "echo 1");
+    fs::write(project.0.join("long.test.kscript"), LONG).unwrap();
+    let cli = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_kscript"))
+            .current_dir(&project.0)
+            .env_remove("KSCRIPT_ENV")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let output = cli(&["test", "long.test.kscript"]);
+    assert!(reports(&output, "KS_STEP_LIMIT"), "{output:?}");
+    fs::write(project.0.join("main.kscript"), LONG).unwrap();
+    let app = project
+        .0
+        .join(format!("app{}", std::env::consts::EXE_SUFFIX));
+    let output = cli(&["build", "main.kscript", "--out", app.to_str().unwrap()]);
+    assert!(output.status.success(), "{output:?}");
+    let output = Command::new(&app).output().unwrap();
+    assert_eq!(output.stdout, b"12000000\n", "{output:?}");
 }
 
 // Ten steps an iteration, one of them the extra charge of a field read on a
@@ -118,26 +147,28 @@ fn the_deadline_is_polled_whatever_the_step_budget() {
 #[test]
 fn a_bad_or_request_time_deadline_is_refused_before_execution() {
     let project = Project::new("refused", "echo 'zq9marker'\n");
-    let refused: &[&[&str]] = &[
-        &["--deadline", "0"],
-        &["--deadline", "901"],
-        &["--deadline", "01"],
-        &["--deadline", "1.5"],
-        &["--deadline"],
-        &["--deadline", "5", "--deadline", "5"],
-        &["--deadline", "5", "--listen", "127.0.0.1:0"],
-        &["--serve", "--listen", "127.0.0.1:0", "--deadline", "5"],
-        &["--steps", "100"],
-        &["--steps", "0", "--deadline", "5"],
-        &["--steps", "4000000001", "--deadline", "5"],
-        &["--steps", "1e6", "--deadline", "5"],
-        &["--steps", "9", "--steps", "9", "--deadline", "5"],
-        &["--steps", "9", "--deadline", "5", "--listen", "127.0.0.1:0"],
+    let refused: &[(&str, &[&str])] = &[
+        ("KS_GRANT", &["--deadline", "0"]),
+        ("KS_GRANT", &["--deadline", "01"]),
+        ("KS_GRANT", &["--deadline", "1.5"]),
+        ("KS_GRANT", &["--deadline", "18446744073709551615"]),
+        ("KS_GRANT", &["--deadline"]),
+        ("KS_GRANT", &["--deadline", "5", "--deadline", "5"]),
+        ("KS_USAGE", &["--deadline", "5", "--listen", "127.0.0.1:0"]),
+        (
+            "KS_USAGE",
+            &["--serve", "--listen", "127.0.0.1:0", "--deadline", "5"],
+        ),
+        ("KS_GRANT", &["--steps", "0"]),
+        ("KS_GRANT", &["--steps", "18446744073709551615"]),
+        ("KS_GRANT", &["--steps", "1e6"]),
+        ("KS_GRANT", &["--steps", "9", "--steps", "9"]),
+        ("KS_USAGE", &["--steps", "9", "--listen", "127.0.0.1:0"]),
     ];
-    for flags in refused {
+    for (code, flags) in refused {
         let output = project.run(flags);
         assert!(!output.status.success(), "{flags:?} {output:?}");
-        assert!(reports(&output, "KS_GRANT"), "{flags:?} {output:?}");
+        assert!(reports(&output, code), "{flags:?} {output:?}");
         assert!(!reports(&output, "zq9marker"), "{flags:?} {output:?}");
     }
 }
@@ -176,10 +207,7 @@ fn a_built_program_honours_the_run_deadline() {
     };
     cli(&["lock", "main.kscript"]);
     cli(&["build", "main.kscript", "--out", app.to_str().unwrap()]);
-    let output = Command::new(&app)
-        .args(["--steps", "10", "--deadline", "900"])
-        .output()
-        .unwrap();
+    let output = Command::new(&app).args(["--steps", "10"]).output().unwrap();
     assert!(reports(&output, "KS_STEP_LIMIT"), "{output:?}");
     let output = Command::new(&app)
         .args(["--deadline", "1"])

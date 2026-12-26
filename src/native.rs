@@ -719,7 +719,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
     }
     if setup.is_empty() {
         writeln!(source, "mod cycle {{\n{cycle}\n}}").unwrap();
-        source.push_str("fn dispatch(slots: usize, options: &[String]) -> Execution { memory::arguments(options).map_err(|code| (code.into(), (0, 0), None, Default::default()))?; execute(slots) }\nfn check_deadline() -> Result<(), &'static str> { Ok(()) }\nfn check_run() -> Result<(), &'static str> { Ok(()) }\nfn step_budget() -> usize { runtime::STEPS }\n");
+        source.push_str("fn dispatch(slots: usize, options: &[String]) -> Execution { memory::arguments(options).map_err(|code| (code.into(), (0, 0), None, Default::default()))?; execute(slots) }\nfn check_deadline() -> Result<(), &'static str> { Ok(()) }\nfn check_run() -> Result<(), &'static str> { Ok(()) }\nfn step_budget() -> usize { runtime::steps() }\n");
     } else {
         source.push_str("use system::{check_deadline, check_run, steps as step_budget};\n");
         let run = "system::run(|| execute(slots), || || execute(slots), |error| &error.0)";
@@ -868,6 +868,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             let locals=std::mem::take(&mut s.locals);
             let stack=std::mem::replace(&mut s.stack,vec![callee]);
             let (depth,remaining,next)=(s.depth,s.remaining,s.next_check);
+            let _event=runtime::bounded();
             s.depth=0; s.remaining=step_budget(); s.next_check=State::next_check(s.remaining);
             let result=apply(s,0).and_then(|()|s.pop());
             s.locals=locals; s.stack=stack;

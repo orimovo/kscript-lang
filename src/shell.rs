@@ -408,6 +408,7 @@ pub(crate) fn run(args: &[String], human: bool) -> Result<ExitCode> {
     }
     system::configure(&options).map_err(|code| failure(&code))?;
     runtime::printing(runtime::Printing::Live);
+    let _each = runtime::bounded();
     let mut session = Session::open(dev)?;
     let entry = session.typed.entry().to_owned();
     let asks = std::io::stdin().is_terminal();

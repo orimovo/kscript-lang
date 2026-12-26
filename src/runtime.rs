@@ -21,7 +21,11 @@ pub fn stack() -> usize {
 }
 
 pub const LIMIT: &str = "KS_RESOURCE_LIMIT";
+/// The count for work that nobody waits for: tests, benchmarks, requests, jobs,
+/// command plans, the compiler and the editor.
 pub const STEPS: usize = 50_000_000;
+/// No limit, with room for one more step and for a cost added to it.
+const ENDLESS: usize = usize::MAX / 2;
 /// Method operands already occupy a contiguous suffix of the value stack.
 /// Draining drops exactly that suffix even when the method returns an error.
 pub fn method(stack: &mut Vec<Val>, name: &str, count: usize) -> Result<Val, String> {
@@ -90,6 +94,38 @@ static PRINTING: Mutex<Printing> = Mutex::new(Printing::Held);
 /// Decides for every run of this process, before the first.
 pub fn printing(how: Printing) {
     *PRINTING.lock().unwrap_or_else(PoisonError::into_inner) = how;
+}
+
+/// Whether each execution has a budget although a person started it.
+static BOUNDED: AtomicBool = AtomicBool::new(false);
+
+/// Until this is dropped.
+pub struct Bounded(bool);
+
+impl Drop for Bounded {
+    fn drop(&mut self) {
+        BOUNDED.store(self.0, Ordering::Relaxed);
+    }
+}
+
+/// Gives each execution from here on a step budget: a job, a line of the shell
+/// or one event of a window. Nobody can stop one of them and keep the others.
+#[allow(dead_code)]
+pub fn bounded() -> Bounded {
+    Bounded(BOUNDED.swap(true, Ordering::Relaxed))
+}
+
+/// The steps of one execution. A program that a person started has no limit:
+/// that person can stop it.
+#[allow(dead_code)]
+pub fn steps() -> usize {
+    if BOUNDED.load(Ordering::Relaxed) {
+        return STEPS;
+    }
+    match *PRINTING.lock().unwrap_or_else(PoisonError::into_inner) {
+        Printing::Held => STEPS,
+        _ => ENDLESS,
+    }
 }
 
 /// Whether what a program prints goes out while it runs.
