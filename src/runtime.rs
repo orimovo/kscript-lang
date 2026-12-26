@@ -589,6 +589,15 @@ pub fn join(stack: &mut Vec<Val>, n: usize) -> Result<Val, String> {
 pub fn cast(value: Val, ty: &str, rules: &[crate::refinement::Rule]) -> Result<Val, String> {
     cast_in(value, ty, rules, false)
 }
+/// `cast` of what a picked method gave. A failure says which method ran.
+pub fn cast_own(
+    value: Val,
+    ty: &str,
+    rules: &[crate::refinement::Rule],
+    words: &str,
+) -> Result<Val, String> {
+    cast(value, ty, rules).inspect_err(|code| crate::problems::picked(code, words))
+}
 // `decode` reads a tagged enum's wire shape wherever the type nests one.
 pub fn cast_in(
     value: Val,

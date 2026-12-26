@@ -732,7 +732,8 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
     // Only these fail with a list of what is wrong.
     let lists = throws
         || reached().any(|(_, b)| {
-            let listed = |op: &Op| matches!(op, Op::Boundary(_) | Op::Unwritten(..));
+            let listed =
+                |op: &Op| matches!(op, Op::Boundary(_) | Op::Unwritten(..) | Op::CastOwn(..));
             b.ops.iter().any(listed)
         });
     // What the program does not use is then not in its executable.
@@ -1025,6 +1026,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
                             | Op::Boundary(_)
                             | Op::Parse(_)
                             | Op::Cast(_)
+                            | Op::CastOwn(..)
                     )
                 {
                     source.push_str("s.charge(regex::spent())?;\n");
@@ -1516,6 +1518,11 @@ fn instruction(
         Parse(k) => format!("runtime::parse_op(s.pop()?,{},&s.rules)?", string(k)),
         OptionalField(k) => format!("runtime::optional_field(s.pop()?,{})?", string(k)),
         Cast(k) => format!("runtime::cast(s.pop()?,{},&s.rules)?", string(k)),
+        CastOwn(k, words) => format!(
+            "runtime::cast_own(s.pop()?,{},&s.rules,{})?",
+            string(k),
+            string(words)
+        ),
         Unary(k) => format!("s.pop()?.unary({})?", string(k)),
         Binary(k) | Compare(k) => {
             use crate::values::Part;

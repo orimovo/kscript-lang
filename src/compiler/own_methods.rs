@@ -30,6 +30,15 @@ fn runs_nothing(value: &Expr) -> bool {
     }
 }
 
+/// A pick as the check of its result needs it: the call written, where it
+/// ends, and for each method the jump out of its branch and the words that say
+/// which method ran and what it gives.
+pub(super) struct OwnResult {
+    node: usize,
+    end: usize,
+    jumps: Vec<(usize, usize)>,
+}
+
 /// A pick as emitted: its body, the ops it covers, the method and its name.
 struct Pick {
     body: usize,
@@ -327,7 +336,8 @@ impl Compiler<'_, '_> {
         } else {
             self.cx.types_with(name)
         };
-        types.retain(|&of| self.could_write(of));
+        // A method for composing types only is not one a value of `of` has.
+        types.retain(|&of| self.could_write(of) && self.cx.own_method(of, name).is_some());
         types.sort_unstable();
         types.dedup();
         types
@@ -395,6 +405,7 @@ impl Compiler<'_, '_> {
         // What each branch drops once its call is made.
         let after = self.live;
         let (mut done, mut fits, mut hidden) = (vec![], false, false);
+        let mut ran = vec![];
         for &of in types {
             let (_, method_id) = self.cx.own_method(of, method).unwrap_or_default();
             let before = self.mark();
@@ -404,18 +415,23 @@ impl Compiler<'_, '_> {
             // Which right the method needs is known once every body is.
             let word = self.key(method);
             self.emit(Op::Unwritten(method_id, word));
-            match self.attempt(|c| c.call_own(of, method, args, held, v)) {
-                Ok(kind) => (fits, hidden) = (true, hidden || is_hidden(&kind)),
+            let gives = match self.attempt(|c| c.call_own(of, method, args, held, v)) {
+                Ok(kind) => kind,
                 Err(mistake) if mistake["code"] == "KS_LIMIT" => return Err(mistake),
                 Err(_) => {
                     self.rewind(&before);
                     continue;
                 }
-            }
+            };
+            (fits, hidden) = (true, hidden || is_hidden(&gives));
+            let owner = &self.cx.declarations[of].name;
+            let words = format!("{owner}.{method} {}", self.spelled_member(&gives));
             self.cx.picked.insert(of);
             self.emit(Op::Unwritten(method_id, END));
             self.emit(Op::Clear(held, after));
-            done.push(self.emit(Op::Jump(0)));
+            let out = self.emit(Op::Jump(0));
+            done.push(out);
+            ran.push((out, self.key(&words)));
             self.patch(next);
         }
         // The built-in, compiled from the receiver again where that only reads
@@ -483,10 +499,41 @@ impl Compiler<'_, '_> {
         self.live = first;
         self.returned = (usize::MAX, updates::Back::Other);
         self.result_model = None;
+        self.own_result = Some(OwnResult {
+            node: updates::node(e),
+            end: self.body.ops.len(),
+            jumps: ran,
+        });
         Ok(match hidden {
             true => "hidden any".into(),
             false => "any".into(),
         })
+    }
+
+    /// Where the check at `start` is all that follows a pick of `value`, give
+    /// each method its own, so a failure says which of them ran. Inside
+    /// `catch` the one check is left, to be made catchable.
+    pub(super) fn name_picked(&mut self, start: usize, value: &Expr) {
+        let Some(result) = self.own_result.take() else {
+            return;
+        };
+        let [Op::Cast(kind)] = self.body.ops[start..] else {
+            return;
+        };
+        if self.catching || result.end != start || result.node != updates::node(value) {
+            return;
+        }
+        let span = self.spans[start];
+        let mut ends = vec![self.emit(Op::Jump(0))];
+        for (jump, words) in result.jumps {
+            self.patch(jump);
+            let pc = self.emit(Op::CastOwn(kind, words));
+            self.spans[pc] = span;
+            ends.push(self.emit(Op::Jump(0)));
+        }
+        for jump in ends {
+            self.patch(jump);
+        }
     }
 
     /// Arguments that hold a pick are compiled once, before the branches, so

@@ -273,7 +273,8 @@ fn methods_of_imported_types_win_over_builtins_and_respect_imports() {
         "export interface Shape { side: int\nfn keys() => 0 }",
     );
     assert_eq!(script.invoke("run", &[], 0)["output"], "0");
-    // A type from a module the caller does not import cannot be called into.
+    // The type's own method also runs where its file is not imported here, when
+    // this file could import it.
     let script = Script::new("import \"./mid.kscript\" as mid\nlet s = mid.make()\necho s->area()");
     script.write(
         "mid.kscript",
@@ -283,7 +284,7 @@ fn methods_of_imported_types_win_over_builtins_and_respect_imports() {
         "shapes.kscript",
         "export interface Shape { side: int\nfn area() => this.side * this.side }",
     );
-    assert_eq!(script.invoke("check", &[], 3)["code"], "KS_METHOD");
+    assert_eq!(script.invoke("run", &[], 0)["output"], "4");
 }
 
 const SIGNED_IN: &str = r#"

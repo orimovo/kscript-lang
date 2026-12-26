@@ -2681,6 +2681,8 @@ struct Compiler<'a, 'b> {
     /// The next call to bind is the one that a pick makes. See
     /// `own_methods.rs`.
     picked_call: bool,
+    /// The pick just emitted, for the check of what it gives.
+    own_result: Option<own_methods::OwnResult>,
     /// Where the last call to a declared function ended, and what it gives.
     returned: (usize, updates::Back),
     /// The other mistakes of this body, when all of them are wanted.
@@ -2731,6 +2733,7 @@ impl<'a, 'b> Compiler<'a, 'b> {
             updating: None,
             plain_call: None,
             picked_call: false,
+            own_result: None,
             returned: (usize::MAX, updates::Back::Other),
             kept: None,
             function,
@@ -2992,7 +2995,12 @@ impl Compiler<'_, '_> {
             .ok_or_else(|| self.unknown_name(name))
     }
     fn cast(&mut self, actual: &str, expected: &str, value: Option<&Expr>) -> Result<()> {
-        self.cast_argument(actual, expected, value, false)
+        let start = self.body.ops.len();
+        self.cast_argument(actual, expected, value, false)?;
+        if let Some(value) = value {
+            self.name_picked(start, value);
+        }
+        Ok(())
     }
     // The only way into a sealed type: the declaring module retyping a string
     // it already holds. Everything dynamic is refused while compiling.

@@ -1126,6 +1126,7 @@ impl Compiler<'_, '_> {
             updating: None,
             plain_call: None,
             picked_call: false,
+            own_result: None,
             returned: (usize::MAX, updates::Back::Other),
             kept: None,
         };

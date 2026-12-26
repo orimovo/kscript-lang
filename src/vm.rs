@@ -83,6 +83,8 @@ pub enum Op {
     /// A call where no type is written, of a method that needs a right: the
     /// function and its name. See `compiler/own_methods.rs`.
     Unwritten(usize, usize),
+    /// `Cast` of what a picked method gave. A failure says which one ran.
+    CastOwn(usize, usize),
     /// Fail with the code in the string table.
     Fail(usize),
     /// `Map` for a struct of the type of this rule, which a call may pick by.
@@ -1020,6 +1022,10 @@ impl Program {
                 Parse(k) => matched!(runtime::parse_op(pop!(), &strings[k], &self.rules)?),
                 OptionalField(k) => runtime::optional_field(pop!(), &strings[k])?,
                 Cast(k) => matched!(runtime::cast(pop!(), &strings[k], &self.rules)?),
+                CastOwn(k, words) => {
+                    let (kind, words) = (&strings[k], &strings[words]);
+                    matched!(runtime::cast_own(pop!(), kind, &self.rules, words)?)
+                }
                 Assert => {
                     if !boolean(&pop!())? {
                         return Err("KS_ASSERT".into());

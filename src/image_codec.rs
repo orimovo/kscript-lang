@@ -20,7 +20,7 @@ pub fn checks(terms: &[impl std::ops::Deref<Target = str>]) -> bool {
 }
 
 // An instruction is a word: its number and, above that, its first index (`at`).
-// Every other operand has words of its own.
+// Every other operand has words of its own, so only one is `at`.
 #[allow(unused_macros)]
 macro_rules! instructions {
     ($visitor:ident) => {
@@ -41,7 +41,8 @@ macro_rules! instructions {
             46 Closure(body:at,layout:usize,arity:usize), 47 Apply(n:at), 48 Boundary(k:at), 49 Parse(k:at),
             50 OptionalField(k:at), 51 SetPath(i:at,n:usize), 52 NotSql,
             53 IsStruct(k:at), 54 Fail(k:at),
-            55 MapAs(n:at,k:usize), 56 Unwritten(body:at,name:at)
+            55 MapAs(n:at,k:usize), 56 Unwritten(body:at,name:usize),
+            57 CastOwn(k:at,words:usize)
         }
     };
 }

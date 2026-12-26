@@ -48,6 +48,22 @@ pub fn untyped(method: &str) -> String {
     code.to_owned()
 }
 
+/// The failed check of what a picked method gave. The built-in did not run,
+/// and nothing else would say so. `words` are the method and its result type.
+#[cold]
+pub fn picked(code: &str, words: &str) {
+    let (method, gives) = words.split_once(' ').unwrap_or((words, "another type"));
+    let message = format!("ran in place of the built-in, and gives {gives}");
+    let problem = Problem {
+        path: shown(method, LENGTH),
+        code: String::new(),
+        expected: String::new(),
+        message: shown(&message, LENGTH),
+        fields: vec![],
+    };
+    LAST.set(Some((code.to_owned(), (vec![problem], 1))));
+}
+
 /// A handler took the failure after all, such as one of a `parallel` branch
 /// that found none of its own.
 pub fn forget() {

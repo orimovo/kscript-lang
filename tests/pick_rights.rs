@@ -419,3 +419,94 @@ export fn named(list: any) => list->map(fn(v) => v->get('a'))
     );
     program.prints("2\n[1]");
 }
+
+/// Where the result of a picked call goes into a written type, a failure names
+/// the method that ran. The built-in's own failures name nothing.
+#[test]
+fn a_type_failure_names_the_method_that_was_picked() {
+    let wrong = |argument: &str| {
+        project(&main(&format!(
+            "import './named.kscript' as named\necho named.run({argument})\n"
+        )))
+        .file(
+            "named.kscript",
+            "export struct Box {
+    n: int
+    fn get(key: string): string => 'own'
+}
+export fn open(): Box => Box(n: 1)
+export fn run(x: any) {
+    let n: int = x->get('n')
+    return n
+}
+",
+        )
+    };
+    let program = wrong("named.open()");
+    let (failed, built) = program.stops("KS_TYPE");
+    assert!(failed.to_string().contains("Box.get"), "{failed}");
+    let said = String::from_utf8_lossy(&built.stderr);
+    assert!(said.contains("Box.get"), "{said}");
+    let ran = native(&program);
+    let said =
+        String::from_utf8_lossy(&ran.stderr).into_owned() + &String::from_utf8_lossy(&ran.stdout);
+    assert!(!ran.status.success() && said.contains("Box.get"), "{ran:?}");
+
+    let (failed, _) = wrong("{n: 'two'}").stops("KS_TYPE");
+    assert!(!failed.to_string().contains("Box.get"), "{failed}");
+    wrong("{n: 2}").prints("2");
+}
+
+/// A `catch` around the same call still takes the failure.
+#[test]
+fn a_picked_result_is_still_caught() {
+    let program = project(&main(
+        "import './caught.kscript' as caught\necho caught.run(caught.open())\necho caught.run({n: 2})\n",
+    ))
+    .file(
+        "caught.kscript",
+        "export struct Box {
+    n: int
+    fn get(key: string): string => 'own'
+}
+export fn open(): Box => Box(n: 1)
+export fn run(x: any) {
+    let n: int = x->get('n') catch => 7
+    return n
+}
+",
+    );
+    program.prints("7\n2");
+}
+
+/// A built program carries both indexes of each instruction that names text.
+#[test]
+fn a_built_program_checks_and_names_as_the_vm_does() {
+    let program = Program::new(
+        "import './counted.kscript' as counted
+echo counted.run(counted.open())
+",
+    )
+    .file(
+        "counted.kscript",
+        "export struct Box {
+    n: int
+    fn get(key: string): int => 3
+}
+export fn open(): Box => Box(n: 1)
+export fn run(x: any) {
+    let n: int = x->get('n')
+    return n
+}
+",
+    );
+    program.prints("3");
+
+    let program = project(&main("echo 'first'\necho own.read(loose)\n"));
+    let (_, built) = program.stops("KS_UNTYPED_CALL");
+    let said = String::from_utf8_lossy(&built.stderr);
+    assert!(
+        said.lines().any(|line| line.trim().starts_with("= get:")),
+        "{said}"
+    );
+}

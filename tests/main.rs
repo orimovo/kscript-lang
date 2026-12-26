@@ -132,6 +132,7 @@ mod parallel;
 mod parallel_reads;
 mod part_loops;
 mod perf;
+#[cfg(feature = "host")]
 mod pick_rights;
 mod policy_block;
 mod polymorphic_ids;

@@ -1700,6 +1700,8 @@ A call picks only a method of a type that the calling file could write, and neve
 
 In such a call, an argument that calls something takes no type from the parameter, so it runs the same whichever method is picked.
 
+The method gives its own type, which need not be the built-in's. Where the result goes straight into a written type that it does not fit, the `KS_TYPE` failure names the method that ran, such as `Box.get`.
+
 `check` warns at a method that needs a right and has the name of a built-in of a map, such as `get` or `set`.
 
 A value stays a struct for these calls only where the code made it one:

@@ -326,3 +326,30 @@ fn a_written_map_or_list_keeps_the_built_in() {
     // With no such method anywhere, a value of no written type stays as before.
     Program::new("let seen: any = {k: 'built'}\necho seen->get('k')\n").prints("built");
 }
+
+/// The call may stand straight on what an imported function gives.
+#[test]
+fn a_method_on_the_result_of_an_imported_function_runs() {
+    Program::new(
+        "import './m.kscript' as m
+let s: m.S = m.make()
+echo m.make()->get('a')
+echo s->has('a')
+echo m.make()->remove('a')
+echo m.make()->contains('a')
+",
+    )
+    .file(
+        "m.kscript",
+        "export struct S {
+    name: private set string
+    fn get(a: string): string => 'got'
+    fn has(a: string): string => 'had'
+    fn remove(a: string): string => 'removed'
+    fn contains(a: string): string => 'contained'
+}
+export fn make(): S => S(name: 'x')
+",
+    )
+    .prints("got\nhad\nremoved\ncontained");
+}
