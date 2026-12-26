@@ -1650,11 +1650,15 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
             runtime::Printing::Live
         });
     }
-    let mut fix = false;
+    let (mut fix, mut strict) = (false, false);
     if args.first().is_some_and(|action| action == "check") {
-        let count = args.len();
-        args.retain(|flag| flag != "--fix");
-        fix = args.len() < count;
+        let mut taken = |wanted: &str| {
+            let count = args.len();
+            args.retain(|flag| flag != wanted);
+            args.len() < count
+        };
+        fix = taken("--fix");
+        strict = taken("--warnings-as-errors");
     }
     if fix && !implicit && environment == "prod" {
         return Err(diagnostic(
@@ -1693,7 +1697,16 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
     } else {
         terminal::result(&args, &data, human);
     }
-    Ok(ExitCode::from(runtime::exit_code()))
+    // The report is the same: only the exit code says that a build should stop.
+    let warned = || {
+        let found = data["diagnostics"].as_array().into_iter().flatten();
+        found.into_iter().any(|one| one["severity"] == "warning")
+    };
+    Ok(ExitCode::from(if strict && warned() {
+        3
+    } else {
+        runtime::exit_code()
+    }))
 }
 
 /// What follows `lib add`: a package, `--global`, and rights to allow.

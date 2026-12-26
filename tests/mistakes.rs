@@ -357,6 +357,28 @@ fn a_correct_file_is_the_same_program_and_the_exit_code_stays() {
     );
 }
 
+#[test]
+fn warnings_fail_a_check_only_when_asked() {
+    let project = Project::new(&[
+        ("main.kscript", "let Total = 1\necho Total\n"),
+        ("clean.kscript", "echo 1\n"),
+    ]);
+    let checked = |file: &str, more: &[&str]| {
+        let out = project.run(&[&["check", file], more, &["--json"]].concat());
+        let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+        (out.status.code(), report)
+    };
+    assert_eq!(checked("main.kscript", &[]).0, Some(0));
+    // The same report, so that the log of a build names the warning.
+    let (code, report) = checked("main.kscript", &["--warnings-as-errors"]);
+    assert_eq!(code, Some(3), "{report}");
+    assert_eq!(report["result"]["diagnostics"][0]["code"], "KS_NAMING");
+    assert_eq!(checked("clean.kscript", &["--warnings-as-errors"]).0, Some(0));
+    // Only `check` has the flag. To a script it is an option that it lacks.
+    let ran = project.run(&["run", "clean.kscript", "--warnings-as-errors"]);
+    assert_eq!(ran.status.code(), Some(2), "{ran:?}");
+}
+
 /// 1,000 functions of six lines. Every `step`-th one is wrong.
 fn large(step: usize) -> String {
     let one = |n: usize| {

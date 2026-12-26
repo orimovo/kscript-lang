@@ -157,7 +157,9 @@ Only the file you name gets warnings, not its imports. Rules cannot be configure
 ## Fail CI on warnings
 
 ```sh
-kscript check main.kscript --json | jq -e '.result.diagnostics == []'
+kscript check main.kscript --warnings-as-errors
 ```
+
+The report is the same, with each warning in it. The exit code is 3 when there is one. `KS_EXPERIMENTAL` is information and does not count.
 
 See the [formatter reference](https://kscript.orimovo.co.uk/docs/lib/fmt/).

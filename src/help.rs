@@ -378,11 +378,12 @@ kscript lock --tests."#
             "kscript test [FILE|DIR] [--env dev|local|ci]\n\nDiscover and run .test.kscript files."
         }
         "check" => {
-            r#"kscript check FILE [--fix] [--locked]
+            r#"kscript check FILE [--fix] [--warnings-as-errors] [--locked]
 
 List every mistake in a program and its imports without executing it.
 
---fix      Correct what is certain in the files of the project first"#
+--fix                    Correct what is certain in the files of the project first
+--warnings-as-errors     End with exit code 3 when there is a warning"#
         }
         "lock" => {
             r#"kscript lock [FILE] [--env dev|local|ci|prod]
