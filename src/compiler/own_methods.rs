@@ -123,8 +123,8 @@ impl Context<'_> {
         found
     }
 
-    /// The bodies that use a right, or lead to one that does. What a pick
-    /// calls is left out: it runs only where it needs none.
+    /// The bodies that use a right, or lead to one that does. The method that
+    /// a pick calls is left out: it runs only where it needs none.
     #[cfg(feature = "host")]
     fn needing_a_right(&self, sources: &[(String, Vec<Span>)], picks: &[Pick]) -> HashSet<usize> {
         use super::scoped::{FUNCTIONS, RIGHTS, reached};
@@ -132,20 +132,23 @@ impl Context<'_> {
             return HashSet::new();
         }
         let bodies = self.bodies(sources);
-        let mut within: HashMap<usize, Vec<(usize, usize)>> = HashMap::new();
-        for pick in picks {
-            within
-                .entry(pick.body)
-                .or_default()
-                .push((pick.start, pick.end));
-        }
-        let outside = |body: usize| {
-            let skipped = within.get(&body);
-            let ops = bodies[body].1.ops.iter().enumerate();
-            ops.filter(move |(at, _)| {
-                !skipped.is_some_and(|s| s.iter().any(|&(a, b)| (a..=b).contains(at)))
+        // The picked call is the last of its method between the two marks. The
+        // arguments before it run like any code.
+        let called: HashSet<(usize, usize)> = picks
+            .iter()
+            .filter_map(|pick| {
+                let ops = &bodies[pick.body].1.ops[pick.start..pick.end];
+                let any = |op: &Op| matches!(op, Op::Call(..) | Op::Invoke(..) | Op::Apply(_));
+                let last = ops.iter().rposition(any)?;
+                let picked = matches!(ops[last], Op::Call(id, _) if id == pick.method);
+                picked.then_some((pick.body, pick.start + last))
             })
-            .map(|(_, &op)| op)
+            .collect();
+        let skipped = &called;
+        let outside = |body: usize| {
+            let ops = bodies[body].1.ops.iter().enumerate();
+            ops.filter(move |&(at, _)| !skipped.contains(&(body, at)))
+                .map(|(_, &op)| op)
         };
         // What a package with no rights could not call.
         let guarded = |module: usize| {

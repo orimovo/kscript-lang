@@ -190,3 +190,44 @@ fn a_method_with_the_name_of_a_built_in_and_a_right_is_noted() {
     assert_eq!(notes[0]["severity"], "warning", "{found}");
     assert_eq!(notes[0]["span"]["line"], 5, "{found}");
 }
+
+/// The arguments of a pick run like any code, so a right that they use is the
+/// method's own.
+#[test]
+fn a_right_used_in_the_arguments_of_another_pick_counts() {
+    for (method, call) in [
+        ("fn load(s: string): string => s", "load(s: net.ping(key))"),
+        (
+            "fn load(s: string, loud: bool = false): string => s",
+            "load(net.ping(key), loud: true)",
+        ),
+        ("fn count(s: string): string => s", "count(net.ping(key))"),
+    ] {
+        let program = project(&main(
+            "import './sink.kscript' as sink\necho own.read(sink.open())\n",
+        ))
+        .file(
+            "sink.kscript",
+            &format!(
+                "import 'acme/net' as net
+struct Sink {{
+    n: int
+    {method}
+}}
+export struct Box {{
+    inner: any
+    fn get(key: string): string => this.inner->{call}
+}}
+export fn open(): Box => Box(inner: Sink(n: 1))
+"
+            ),
+        );
+        let (failed, _) = program.stops("KS_UNTYPED_CALL");
+        assert!(!failed.to_string().contains("sent"), "{call}: {failed}");
+        let ran = native(&program);
+        assert!(
+            !ran.status.success() && ran.stdout.is_empty(),
+            "{call}: {ran:?}"
+        );
+    }
+}
