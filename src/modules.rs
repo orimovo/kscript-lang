@@ -504,7 +504,7 @@ impl Module {
     /// The package of that name as the application declares it, or a file of
     /// the project itself under that name, as in a library's own test.
     #[cfg(feature = "host")]
-    fn declared_as(&self, name: &str) -> bool {
+    pub(crate) fn declared_as(&self, name: &str) -> bool {
         (self.chosen || !self.package) && self.package() == Some(name)
             // Its own test may read a file of the library by a path.
             || !self.local && !self.package && self.project.tested.as_deref() == Some(name)

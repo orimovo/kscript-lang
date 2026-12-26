@@ -4091,7 +4091,12 @@ impl Context<'_> {
                 }
             }
         }
-        let kept = self.leads_to_application_only(&bodies);
+        let mut kept = self.leads_to_application_only(&bodies);
+        for (right, needing) in RIGHTS.iter().zip(needed) {
+            if right.name == APP_ANSWERS {
+                kept.extend(needing.iter().copied());
+            }
+        }
         // Only a package that runs handlers looks closer than whole packages.
         let mut uses = None;
         let mut visited = HashSet::new();
@@ -4122,7 +4127,8 @@ impl Context<'_> {
                 // No other package gets to those functions through a value,
                 // whatever else it may call.
                 let tests = self.calls_for_a_test(caller);
-                if !tests && kept.contains(&id) {
+                let own = tests || invoker.declared_as("kscript/test-app");
+                if !own && kept.contains(&id) {
                     let message =
                         "A package cannot call a test function that is for the application";
                     return Err(in_module(invoker, err("KS_GRANT", at, message)));
@@ -4189,6 +4195,9 @@ impl Context<'_> {
 /// No manifest can give this one.
 #[cfg(feature = "host")]
 const APP_DATA: &str = "app-data";
+/// Nor this one: asking the app of a test is for the application alone.
+#[cfg(feature = "host")]
+const APP_ANSWERS: &str = "app-answers";
 
 /// Calls of a reviewed adapter that need a right of their own.
 #[cfg(feature = "host")]
@@ -4200,7 +4209,7 @@ struct Right {
 }
 
 #[cfg(feature = "host")]
-const RIGHTS: [Right; 5] = [
+const RIGHTS: [Right; 6] = [
     // A question in somebody else's name could be for a password.
     Right {
         name: "ask",
@@ -4238,6 +4247,13 @@ const RIGHTS: [Right; 5] = [
         held: |_| false,
         refused: "Only the application may use its own folders",
     },
+    // The answer can hold whatever the program reads.
+    Right {
+        name: APP_ANSWERS,
+        calls: &["hostTestRequest"],
+        held: |module| module.declared_as("kscript/test-app"),
+        refused: "Only the application may ask the app of a test",
+    },
 ];
 
 /// The bodies that need each of `RIGHTS`.
@@ -4251,7 +4267,7 @@ impl Right {
         match self.name {
             // The declaration has a field for these, which gives nothing else.
             "write" | "edit" => caller.wants(&mut refusal, vec![], &[(self.name, true)]),
-            APP_DATA => {}
+            APP_DATA | APP_ANSWERS => {}
             name => caller.wants(&mut refusal, vec![name.into()], &[]),
         }
         refusal
@@ -4264,7 +4280,7 @@ fn a_refused_right_says_what_to_add_to_the_manifest() {
     let module = crate::modules::memory_source("", false).unwrap();
     for right in &RIGHTS {
         let refusal = right.refused(&module, Span::default());
-        if right.name == APP_DATA {
+        if right.name == APP_DATA || right.name == APP_ANSWERS {
             assert!(refusal["needs"].is_null() && refusal["allow"].is_null());
             continue;
         }

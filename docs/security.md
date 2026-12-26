@@ -296,6 +296,7 @@ The calls `hostTest*` are for `kscript/test` and `kscript/client`. Production bu
 | Rule | Detail |
 | --- | --- |
 | Who may call it | Only the `kscript/test-app` that the application declares, reached from a `.test.kscript` file. From other code it is `KS_TEST_ONLY` when you check, and in another package it is an unknown call. Production builds do not contain it |
+| Who may ask through it | The application. Another package has `KS_GRANT` when it calls `request`, `get`, `post`, `put`, `patch`, `delete` or a call of a reply that asks, also through a function value. `kscript/test` calls what a test gives it |
 | Right needed | None. The program gets the folders, variables and service of the test run, never more, and its packages must be in `kscript.dev.lock` |
 | Listener | None. The test and the program hold the two ends of one private connection on the loopback address |
 | Each request | One run in a fresh state, with the budget of a request to `kscript serve`. The program is compiled once for each test file |

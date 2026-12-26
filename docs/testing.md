@@ -189,7 +189,7 @@ An input is named by its `name` or its label. `reply->element(selector)` gives `
 
 A test reads what a real `->dispatch` queued with [`job.fake()->collect`](https://kscript.orimovo.co.uk/docs/lib/job/) and `--temp-data`.
 
-A site that needs `kscript-services` gets it with [`--service FILE --temp-data`](#use-files-variables-or-a-service). All calls: [kscript/test-app](https://kscript.orimovo.co.uk/docs/lib/test-app/).
+A site that needs `kscript-services` gets it with [`--service FILE --temp-data`](#use-files-variables-or-a-service). All calls: [kscript/test-app](https://kscript.orimovo.co.uk/docs/lib/test-app/). Only your own code asks: a package has `KS_GRANT`.
 
 ## Test failures
 
