@@ -23,7 +23,7 @@ Rules added after review:
 
 | Choice | Rule |
 | --- | --- |
-| `--junit` | A new file or an earlier JUnit report, through no link below the project; written as a new file and renamed |
+| `--junit` | A new file or an earlier JUnit report, through no link below your project or a tested one; written as a new file and renamed |
 | `--watch` | Watches the project, or folder, of every path |
 | `--parallel`, `--watch` | Started processes end with the run that started them |
 | `--filter` | An empty table fails only a run that takes it |

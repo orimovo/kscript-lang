@@ -832,6 +832,11 @@ impl Scan {
 }
 
 fn run(asked: &Run, human: bool, environment: &str) -> Result<std::process::ExitCode> {
+    // What each path is part of. Links below these are a project's choice.
+    let mut folders = Vec::new();
+    for path in &asked.paths {
+        folders.push(project(path)?.1);
+    }
     if asked.watch {
         let args: Vec<String> = asked
             .args
@@ -839,10 +844,6 @@ fn run(asked: &Run, human: bool, environment: &str) -> Result<std::process::Exit
             .filter(|a| *a != "--watch")
             .cloned()
             .collect();
-        let mut folders = Vec::new();
-        for path in &asked.paths {
-            folders.push(project(path)?.1);
-        }
         return spawn::watch(&args, &folders, environment, human);
     }
     let root = project(asked.paths[0])?.0;
@@ -931,7 +932,7 @@ fn run(asked: &Run, human: bool, environment: &str) -> Result<std::process::Exit
     let junit = asked.junit.map(Path::new);
     if let Some(path) = junit {
         // Before the tests run, so that a wrong path costs no time.
-        report::claim(path)?;
+        report::claim(path, &folders)?;
     }
     let mut report = report::Report {
         human,
@@ -1034,7 +1035,7 @@ fn run(asked: &Run, human: bool, environment: &str) -> Result<std::process::Exit
     report.close(&mut out, grants, nothing).map_err(io)?;
     out.flush().map_err(io)?;
     if let Some(path) = junit {
-        report.junit(path)?;
+        report.junit(path, &folders)?;
     }
     let empty = report.passed + report.failed + report.skipped == 0;
     Ok(std::process::ExitCode::from(u8::from(

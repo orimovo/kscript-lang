@@ -433,6 +433,14 @@ fn a_report_goes_through_no_link_and_waits_for_no_pipe() {
         report["diagnostics"][0]["code"], "KS_TEST_REPORT",
         "{report}"
     );
+    // Also from a folder outside the project whose tests run.
+    let elsewhere = Project::new("elsewhere");
+    let into = format!("{}/out/report.xml", p.typed());
+    let report = ended(&mut elsewhere.command(&[p.typed().as_str(), "--junit", &into]));
+    assert_eq!(
+        report["diagnostics"][0]["code"], "KS_TEST_REPORT",
+        "{report}"
+    );
     assert!(!outside.0.join("new.xml").exists());
     assert!(!outside.0.join("report.xml").exists());
     let kept = fs::read_to_string(outside.0.join("old.xml")).unwrap();

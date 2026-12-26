@@ -84,18 +84,18 @@ impl Report {
         writeln!(out, "}}}}")
     }
 
-    pub(super) fn junit(&self, to: &Path) -> Result<()> {
+    pub(super) fn junit(&self, to: &Path, tested: &[PathBuf]) -> Result<()> {
         let cases = self.keep.as_deref().unwrap_or_default();
         // Looked at again: the tests have run since.
-        target(to)
+        target(to, tested)
             .and_then(|path| replace(&path, junit(cases).as_bytes()).ok())
             .ok_or_else(|| json!({"code":"KS_TEST_REPORT","file":to}))
     }
 }
 
 /// Refuses a path that no report may be written to, before the tests run.
-pub(super) fn claim(to: &Path) -> Result<()> {
-    target(to)
+pub(super) fn claim(to: &Path, tested: &[PathBuf]) -> Result<()> {
+    target(to, tested)
         .and_then(|path| {
             // The folder takes a new file.
             let part = beside(&path);
@@ -111,8 +111,9 @@ pub(super) fn claim(to: &Path) -> Result<()> {
 
 /// The path of a report: a new file or an earlier report. A file of a project
 /// must not choose where it goes, so no link is taken, neither as the file nor
-/// as a folder below the project, or without one the folder they started in.
-fn target(to: &Path) -> Option<PathBuf> {
+/// as a folder below the project, or without one the folder they started in,
+/// or below what is tested.
+fn target(to: &Path, tested: &[PathBuf]) -> Option<PathBuf> {
     to.file_name()?;
     let started = std::env::current_dir().ok()?;
     let mut here = started.canonicalize().ok()?;
@@ -122,7 +123,9 @@ fn target(to: &Path) -> Option<PathBuf> {
     let path = started.join(to);
     let mut walked = PathBuf::new();
     for part in path.components() {
-        let inside = walked.canonicalize().is_ok_and(|at| at.starts_with(&here));
+        let inside = walked.canonicalize().is_ok_and(|at| {
+            at.starts_with(&here) || tested.iter().any(|folder| at.starts_with(folder))
+        });
         walked.push(part);
         if let Ok(found) = walked.symlink_metadata()
             && is_link(&found)

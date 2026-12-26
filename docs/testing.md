@@ -257,7 +257,7 @@ kscript test --junit report.xml      # also a report for a build server
 | `--filter TEXT` | The test with exactly that name. If there is none, every test with the text in its name or `///` line |
 | `--failed`, `--changed` | Need a `kscript.json`. The last run is remembered under `~/.kscript`, never in the project. The first time, all run |
 | `--changed` | Runs a file again while it has a failure, and else when something it runs has changed. It looks at the test file, what it imports, `kscript.json` and the lock, and at your app when the test asks it. ⚠️ Not at data files that a test reads |
-| `--junit FILE` | A new file or an earlier JUnit report, reached through no link below your project, or without one the folder you are in. Anything else is left as it is, with `KS_TEST_REPORT` |
+| `--junit FILE` | A new file or an earlier JUnit report, reached through no link below the tested projects or yours, or without a project that folder. Anything else is left as it is, with `KS_TEST_REPORT` |
 | `--watch` | Watches the `.kscript` and `kscript.json` files of the project of each path, or of its folder. Ctrl+C stops |
 | `--parallel` | As many processes as there are cores. The report is in the order of the files. ⚠️ Files that write the same folder can get in each other's way |
 
