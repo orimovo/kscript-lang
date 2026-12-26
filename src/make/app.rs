@@ -386,7 +386,19 @@ fn make(root: &Path, choices: &Choices, dry: bool) -> Result<Value> {
     for (name, text) in crate::agents::starter(&manifest) {
         stage.put(&name, &text)?;
     }
-    stage.put(".gitignore", include_str!("../starters/gitignore"))?;
+    let serve = if choices.database == "postgres" {
+        SERVE.to_owned()
+    } else {
+        choices.serve()
+    };
+    let test = format!("kscript test{}", choices.service());
+    for (name, text) in crate::starters::around(&[
+        ("check", "kscript check"),
+        ("test", &test),
+        ("serve", &serve),
+    ]) {
+        stage.put(&name, &text)?;
+    }
     stage.put("README.md", &readme(root, choices))?;
     // A person reviews the project as a whole, so it starts with its locks.
     for args in [
@@ -421,15 +433,7 @@ fn make(root: &Path, choices: &Choices, dry: bool) -> Result<Value> {
         }
         shown.sort();
     }
-    let mut next = vec![
-        format!("cd {}", typed(root)),
-        format!("kscript test{}", choices.service()),
-        if postgres {
-            SERVE.to_owned()
-        } else {
-            choices.serve()
-        },
-    ];
+    let mut next = vec![format!("cd {}", typed(root)), test, serve];
     next.extend(later);
     let mut result = json!({
         "directory":root,"entry":"main.kscript","files":shown,"changed":[],

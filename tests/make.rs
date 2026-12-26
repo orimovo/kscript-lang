@@ -556,6 +556,12 @@ fn a_new_repository_takes_a_project_in_place() {
     fs::create_dir_all(repo.join(".git")).unwrap();
     work.call(&repo, &["make", "app", "."], true);
     assert!(repo.join("main.kscript").is_file());
+    let make = fs::read_to_string(repo.join("Makefile")).unwrap();
+    let targets: Vec<_> = make.lines().filter_map(|l| l.strip_suffix(':')).collect();
+    assert_eq!(targets, ["check", "test", "start"]);
+    let advice = fs::read_to_string(repo.join(".vscode/extensions.json")).unwrap();
+    let advice: Value = serde_json::from_str(&advice).unwrap();
+    assert_eq!(advice["recommendations"][0], "orimovo.kscript-ide");
     // Work that is there already stays as it was.
     let used = work.0.join("used");
     fs::create_dir_all(used.join(".git")).unwrap();

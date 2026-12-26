@@ -16,9 +16,25 @@ macro_rules! template {
     };
 }
 
-/// The values of one machine stay out of the repository.
-pub(crate) fn ignored() -> (String, Cow<'static, str>) {
-    template!(".gitignore", "gitignore")
+/// What every new project has beside its code: the values of one machine stay
+/// out of the repository, an editor is told its extension, and `make` knows the
+/// commands.
+pub(crate) fn around(targets: &[(&str, &str)]) -> [(String, Cow<'static, str>); 3] {
+    let names: Vec<_> = targets.iter().map(|(name, _)| *name).collect();
+    let mut make = format!(
+        "# The commands of this project. `make` alone runs the first one.\n.PHONY: {}\n",
+        names.join(" ")
+    );
+    for (name, command) in targets {
+        // To `make` a single dollar sign is one of its own names.
+        let command = command.replace('$', "$$");
+        make.push_str(&format!("\n{name}:\n\t{command}\n"));
+    }
+    [
+        template!(".gitignore", "gitignore"),
+        template!(".vscode/extensions.json", "extensions.json"),
+        ("Makefile".into(), make.into()),
+    ]
 }
 
 /// `.` and `..` have no name of their own, so the project takes that of the folder.
@@ -47,7 +63,11 @@ pub(crate) fn create(kind: &str, root: &Path, dry: bool) -> Result<Value> {
     let mut manifest: Value =
         serde_json::from_str(include_str!("../examples/starter/kscript.json")).unwrap();
     let entry = "main.kscript";
-    let mut files = Files::from([ignored()]);
+    let tested: &[_] = match kind {
+        "app" => &[("check", "kscript check"), ("test", "kscript test")],
+        _ => &[("check", "kscript check")],
+    };
+    let mut files = Files::from(around(&[tested, &[("start", "kscript main.kscript")]].concat()));
     let catalogue;
     match kind {
         "app" => files.extend([

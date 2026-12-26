@@ -16,6 +16,8 @@ Choose a new directory. The CLI uses the local library catalogue and needs no ne
 | `kscript make app tracker --issues` | An issue tracker with sign-in, SQL, a job and a component that also updates in place |
 | `kscript make lib acme/pricing pricing` | A library with its own manifest and exported function |
 
+Each application also gets a `.gitignore`, a `Makefile` with its check, test and start commands, the editor extension in `.vscode/extensions.json`, and `AGENTS.md` with `CLAUDE.md` for assistants. `kscript make app .` makes it in the current folder, which may hold `.git` and nothing else.
+
 ### A site that saves
 
 Unreleased. It needs the next library catalogue.
