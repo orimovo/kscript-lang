@@ -1570,6 +1570,53 @@ mod protocol {
     }
 
     #[test]
+    fn moving_a_file_to_another_folder_updates_its_imports_both_ways() {
+        let root = std::env::temp_dir().join(format!("ks-lsp-move-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("lib/deep")).unwrap();
+        let main = "import \"./lib/prices.kscript\" as prices\necho prices.total()\n";
+        let prices = "import \"./rates.kscript\" as rates\nexport fn total(): int => rates.base()\n";
+        for (file, text) in [
+            ("main.kscript", main),
+            ("lib/prices.kscript", prices),
+            ("lib/rates.kscript", "export fn base(): int => 3\n"),
+        ] {
+            std::fs::write(root.join(file), text).unwrap();
+        }
+        let root = root.canonicalize().unwrap();
+        let base = format!("file://{}", root.display());
+        let at = |file: &str| format!("{base}/{file}");
+        let mut c = Client::launch_with(&mut cli(), Some(&root));
+        c.initialize();
+        assert_eq!(c.open(&at("main.kscript"), main), json!([]));
+        let moved = |c: &mut Client, to: &str| {
+            let files = json!({"files":[{"oldUri":at("lib/prices.kscript"),"newUri":to}]});
+            c.request("workspace/willRenameFiles", files)["changes"].clone()
+        };
+        // The importer follows the file, and the file still finds what it imports.
+        let changes = moved(&mut c, &at("lib/deep/prices.kscript"));
+        assert_eq!(
+            changes[at("main.kscript")][0]["newText"],
+            "./lib/deep/prices.kscript"
+        );
+        assert_eq!(
+            changes[at("lib/prices.kscript")][0]["newText"],
+            "../rates.kscript"
+        );
+        let changes = moved(&mut c, &at("costs.kscript"));
+        assert_eq!(changes[at("main.kscript")][0]["newText"], "./costs.kscript");
+        assert_eq!(
+            changes[at("lib/prices.kscript")][0]["newText"],
+            "./lib/rates.kscript"
+        );
+        // A new place outside the folder of the editor changes nothing.
+        let outside = format!("{base}-beside/prices.kscript");
+        assert_eq!(moved(&mut c, &outside), json!({}));
+        c.finish();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn block_handler_references_resolve_without_entering_leaf_bodies() {
         use std::fs;
         let (root, base) = block_workspace("handlers");
