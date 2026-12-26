@@ -4001,6 +4001,15 @@ impl Compiler<'_, '_> {
             ("string", "+", other) | (other, "+", "string") if is_bytes(other) => {
                 return Err(bytes_error(self.at));
             }
+            // A union that may hold money or a duration reads the text.
+            (_, "+", "string")
+                if left.contains('|')
+                    && left
+                        .split('|')
+                        .any(|part| matches!(part.trim(), "money" | "duration")) =>
+            {
+                "any"
+            }
             ("money", "+", "string") => "money",
             ("duration", "+", "string") => "duration",
             ("string", "+", _) | (_, "+", "string") => "string",

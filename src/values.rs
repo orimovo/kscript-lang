@@ -1522,16 +1522,21 @@ impl Val {
                 let right = right.coerce(self.ty())?;
                 return self.arithmetic(op, right);
             }
-            // Text that starts with a letter or a digit is a name under a
-            // path. Other text goes on with the path as it is written.
-            "+" if let (Path(path), Str(name)) = (&self, &right)
-                && !path.is_empty()
-                && !path.ends_with(['/', '\\'])
-                && name.starts_with(char::is_alphanumeric) =>
-            {
+            // Text that starts with a letter or a digit is added under a
+            // path. Other text is a suffix. Neither adds a `..` part.
+            "+" if let (Path(path), Str(name)) = (&self, &right) => {
                 let mut joined = self.checked_text()?;
-                joined.push('/');
+                // `C:data` stays in a folder of the drive. `C:/data` would not.
+                let drive =
+                    matches!(path.as_bytes(), [letter, b':'] if letter.is_ascii_alphabetic());
+                if name.starts_with(char::is_alphanumeric) && !drive && !path.ends_with(['/', '\\'])
+                {
+                    joined.push('/');
+                }
                 right.append_text(&mut joined, LIMIT)?;
+                if parents(&joined) > parents(path) {
+                    return Err("KS_ARGUMENT".into());
+                }
                 return Ok(Str(joined.into()));
             }
             "+" if matches!(self, Str(_)) || matches!(right, Str(_)) => {
@@ -2655,12 +2660,22 @@ fn pluck(xs: &[Val], selector: &Val) -> ValueResult {
     }
 }
 
+// How many `..` parts a path names. Windows drops spaces after a name.
+fn parents(path: &str) -> usize {
+    path.split(['/', '\\'])
+        .filter(|part| part.trim_end_matches(' ') == "..")
+        .count()
+}
+
 // `ignoreCase` compares the small letters that `lower` gives, one for each
-// letter, so a place in the answer is the same place in the text.
+// letter, so a place in the answer is the same place in the text. A letter
+// whose small form is two characters, such as `İ`, stays as it is.
 fn small(c: char) -> char {
-    match c {
-        'ς' => 'σ',
-        _ => c.to_lowercase().next().unwrap_or(c),
+    let mut lower = c.to_lowercase();
+    match (lower.next(), lower.next()) {
+        (Some('ς'), None) => 'σ',
+        (Some(one), None) => one,
+        _ => c,
     }
 }
 

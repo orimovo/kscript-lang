@@ -34,10 +34,12 @@ echo folder + ".bak"          // reports.bak
 | Left side | `+` with text on the right |
 | --- | --- |
 | Money, duration | The text is read as the same type and added. Other text stops the script, as `let m: money = text` does: write `"{price} each"` |
-| Path | Text that starts with a letter or a digit is a name under the path, with one `/`. Other text goes on as written: `folder + ".bak"` and `folder + "_old"` name something beside the folder |
+| Path | Text that starts with a letter or a digit is added under the path, with one `/`. No `/` is put after one, or after a drive such as `C:`. Any other text is a suffix: `folder + ".bak"` is `reports.bak`, and `folder + "_private/k.txt"` is `reports_private/k.txt`, beside the folder. Text that would add a `..` part stops with `KS_ARGUMENT` |
 | Text | Joined, whatever is on the right |
 
 `<`, `>`, `<=` and `>=` read text beside money or a duration in the same way.
+
+Text that a person typed is read as it is written, sign and all: `price + "-GBP100"` lowers the price. Read it into a `money` of its own and check the amount first.
 
 ## Additional checked types
 

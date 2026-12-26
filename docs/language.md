@@ -60,7 +60,7 @@ echo "Hello"->startsWith("h", ignoreCase: true)
 echo [1, 2, 1]->indexOf(1, not last) == 0
 ```
 
-Use an explicit label such as `last: true` when a local named `last` is in scope. Text offsets here count Unicode scalar values. `ignoreCase` compares the small letters that `lower()` gives, so `É` matches `é`. It goes letter by letter: `ß` does not match `SS`. A database query with `ignoreCase` still folds A to Z only, as the database does. Map keys are strings and iteration follows sorted key order.
+Use an explicit label such as `last: true` when a local named `last` is in scope. Text offsets here count Unicode scalar values. `ignoreCase` compares the small letters that `lower()` gives, so `É` matches `é`. It goes letter by letter: `ß` does not match `SS`, and `İ` matches only itself. A database query with `ignoreCase` still folds A to Z only, as the database does. Map keys are strings and iteration follows sorted key order.
 
 A built-in parameter can also take one contextual word, as an [enum parameter](#contextual-enum-members) does. `version->bump(part: major | minor | patch)` accepts `v->bump(minor)`, `v->bump(part: minor)` or the string `"minor"`. The compiler rejects any other word or string literal with `KS_ARGUMENT`. A string value is checked when the call runs. An existing binding wins over the word. `kscript describe` lists these words under `methodWords`.
 

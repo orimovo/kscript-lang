@@ -15,6 +15,7 @@
 | --- | --- |
 | Money or a duration with text on the right adds instead of joining | `"{price}{text}"` |
 | A `filePath` with text that starts with a letter or digit gets a `/` | `"{folder}{text}"` |
+| Text added to a `filePath` that would add a `..` part is `KS_ARGUMENT` | `"{folder}{text}"` |
 | A function held in an `any` value is refused by `countOf`, `indexOf`, `split` (`KS_ARGUMENT`) | give the check itself |
 
 ## Not covered

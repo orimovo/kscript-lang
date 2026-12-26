@@ -98,3 +98,54 @@ echo [folder + "2026", folder + "_old", folder + "-old"]"#,
         "[reports/may, reports/may, reports/may, reports.bak, reports]\n[reports/2026, reports_old, reports-old]",
     );
 }
+
+#[test]
+fn text_added_to_a_path_never_adds_a_parent_part() {
+    for text in [
+        "\"may/../../x\"",
+        "'may\\..\\x'",
+        "\"may/..\"",
+        "\"/../x\"",
+        "\"/..\"",
+    ] {
+        Program::new(&format!(
+            "let folder: filePath = \"reports\"\necho folder + {text}"
+        ))
+        .stops("KS_ARGUMENT");
+    }
+    Program::new("let folder: filePath = \"reports/\"\necho folder + \"..\"").stops("KS_ARGUMENT");
+    // Two dots inside a name are no parent, and a path may hold its own.
+    Program::new(
+        r#"let folder: filePath = "reports"
+let up: filePath = "../shared"
+echo [folder + "a..b", folder + "..b", folder + "..", up + "may"]"#,
+    )
+    .prints("[reports/a..b, reports..b, reports.., ../shared/may]");
+}
+
+#[test]
+fn text_added_to_a_drive_stays_on_that_drive_folder() {
+    // `C:data` is under the folder in use on the drive. `C:/data` is its root.
+    Program::new("let drive: filePath = \"C:\"\necho drive + \"data\"").prints("C:data");
+}
+
+#[test]
+fn ignore_case_matches_only_what_lower_makes_the_same() {
+    Program::new(
+        r#"echo ["admİn"->contains("admin", ignoreCase), "İ"->startsWith("i", ignoreCase)]
+echo ["admİn"->contains("ADMİN", ignoreCase), "admİn"->indexOf("admin", ignoreCase)]
+echo "admİn"->replace("admin", "root", ignoreCase)"#,
+    )
+    .prints("[false, false]\n[true, -1]\nadmİn");
+}
+
+#[test]
+fn a_value_that_may_be_money_is_not_typed_as_text_after_adding_text() {
+    Program::new(
+        r#"let price: money | string = GBP1
+let wait: duration | string = 1h
+echo (price + "GBP2").amount
+echo wait + "1m""#,
+    )
+    .prints("3.0\n1h1m");
+}
