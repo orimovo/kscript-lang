@@ -323,8 +323,8 @@ impl Compiler<'_, '_> {
                     end,
                 },
                 before,
-            // The last line of a block is the arm's value, also where the
-            // match is a statement and nothing reads it.
+                // The last line of a block is the arm's value, also where the
+                // match is a statement and nothing reads it.
             )) if !matches!(value.kind, E::Throw(_)) && (!statement || updates::idle(value)) => {
                 self.statements(before)?;
                 self.at = (*start, *end);
