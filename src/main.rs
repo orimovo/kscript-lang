@@ -67,6 +67,8 @@ mod image;
 mod image_codec;
 mod room;
 // Plan step 11 prototype. No build can read or write one yet.
+#[cfg(all(feature = "host", feature = "ide"))]
+mod beside;
 #[cfg(feature = "lsp")]
 mod in_place;
 #[cfg(test)]
@@ -741,6 +743,9 @@ fn command(
                         places: &compiled.program.places,
                         stopped: plan.map(|_| modules::commands::Lifecycle::stopped as fn() -> bool),
                     };
+                    beside::start(
+                        !locked && modules::environment::developing(modules[0].root()),
+                    )?;
                     if site.reload || plan.is_some() {
                         reload::watch(site)?;
                     }
@@ -1169,6 +1174,8 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
     if json_mode {
         args.pop();
     }
+    #[cfg(all(feature = "host", feature = "ide"))]
+    beside::take(&mut args);
     if matches!(args.as_slice(), [s] if s == "--version" || s == "-V") {
         let version = env!("CARGO_PKG_VERSION");
         if json_mode {

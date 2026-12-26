@@ -2,8 +2,8 @@
 //! job, so that every job has a step budget of its own. Ctrl-C is looked at
 //! between two jobs.
 use crate::{
-    Result, compiler, diagnostic, failure, misfit, modules, runtime, service, system, terminal,
-    words,
+    Result, beside::HELPER, compiler, diagnostic, failure, misfit, modules, runtime, service,
+    system, terminal, words,
 };
 use serde_json::Value;
 use std::{
@@ -21,9 +21,6 @@ const PAUSE: Duration = Duration::from_secs(10);
 const LOOK: Duration = Duration::from_millis(50);
 const INTERRUPTED: u8 = 130;
 const MOST: usize = 16;
-/// Set for the processes of `--workers` that the first one starts. They stop
-/// when it does, because then their input ends.
-const HELPER: &str = "KSCRIPT_WORKER_HELPER";
 static STOP: AtomicBool = AtomicBool::new(false);
 
 fn stopped() -> bool {

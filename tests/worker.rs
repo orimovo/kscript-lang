@@ -789,3 +789,85 @@ fn a_worker_ends_after_its_job_when_it_is_asked_to() {
         assert_eq!(output.status.signal(), Some(15), "{output:?}");
     }
 }
+
+/// `serve --with-worker` runs the jobs beside the server with the rights typed
+/// for it, again from the files after a change, and ends them with the server.
+#[cfg(unix)]
+#[test]
+fn a_server_can_run_the_worker_beside_it() {
+    use std::io::{BufRead, BufReader};
+    let jobs = Jobs::new("beside");
+    fs::create_dir(jobs.0.0.join("web")).unwrap();
+    jobs.0.write(
+        "web/index.kscript",
+        "export fn head(): string => hostReceive(\"\\r\\n\\r\\n\")\n",
+    );
+    jobs.0.write(
+        "web/kscript.json",
+        &json!({"schemaVersion":1,"kind":"library","name":"acme/web","version":"1.0.0",
+            "exports":{".":"index.kscript"},"dependencies":{}})
+        .to_string(),
+    );
+    let manifest = fs::read_to_string(jobs.0.0.join("kscript.json")).unwrap();
+    let mut manifest: Value = serde_json::from_str(&manifest).unwrap();
+    manifest["dependencies"]["acme/web"] = json!({"path":"web","host":["listen"]});
+    jobs.0.write("kscript.json", &manifest.to_string());
+    jobs.0.write(
+        "web.kscript",
+        "import \"acme/web\" as web\necho web.head()\n",
+    );
+    // A round of the scheduler leaves a letter and is followed by the next.
+    jobs.0.write(
+        "schedule.kscript",
+        "import \"acme/files\" as files\nfn main(words?: list<string>): int {\n    let kept = files.append(\"rounds\", \"x\")\n    return 75\n}\n",
+    );
+    jobs.0.write("rounds", "");
+    jobs.0.ok(&["lock", "schedule.kscript"]);
+    jobs.0.ok(&["lock", "web.kscript"]);
+    jobs.0.ok(&["lock", "main.kscript"]);
+    jobs.0.write("done", "");
+    jobs.0.write("most", &"x".repeat(1_000_000));
+    let root = jobs.0.0.to_str().unwrap();
+    let serve = |more: &[&str]| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_kscript"));
+        command
+            .current_dir(&jobs.0.0)
+            .env_remove("KSCRIPT_ENV")
+            .args(["serve", "web.kscript"])
+            .args(["--listen", "127.0.0.1:0", "--read", root, "--edit", root])
+            .args(more)
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped());
+        command
+    };
+    // A server in use has its worker as a program of its own.
+    let mut refused = serve(&["--with-worker", "--locked"]);
+    let refused = refused.stdout(Stdio::piped()).output().unwrap();
+    assert_eq!(code(&refused), "KS_TOOL_ENVIRONMENT");
+    assert_eq!(jobs.turns(), 0);
+    let mut server = serve(&["--with-worker", "--with-scheduler"])
+        .spawn()
+        .unwrap();
+    let mut lines = BufReader::new(server.stderr.take().unwrap());
+    std::thread::spawn(move || {
+        let mut line = String::new();
+        while lines.read_line(&mut line).is_ok_and(|read| read > 0) {
+            line.clear();
+        }
+    });
+    let rounds = || fs::read_to_string(jobs.0.0.join("rounds")).unwrap().len();
+    until(|| jobs.turns() > 2 && rounds() > 1);
+    let changed = JOBS.replace("\"x\")", "\"y\")");
+    jobs.0.write("jobs.kscript", &changed);
+    until(|| {
+        fs::read_to_string(jobs.0.0.join("done"))
+            .unwrap()
+            .contains('y')
+    });
+    server.kill().unwrap();
+    server.wait().unwrap();
+    std::thread::sleep(Duration::from_secs(2));
+    let done = (jobs.turns(), rounds());
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!((jobs.turns(), rounds()), done, "a process goes on");
+}

@@ -101,6 +101,21 @@ The compiler checks each dispatch. A wrong type is `KS_TYPE`, an unknown field i
 | Your code | Is read once, at the start. Start the worker again after a change |
 | Exit code | 0 done, 1 a job failed in `once`, 2 wrong words, 3 a KScript error, 130 stopped from outside |
 
+### Beside the server, while developing
+
+```sh
+kscript serve --with-worker --with-scheduler --service local --read covers
+```
+
+| About the switches | Rule |
+| --- | --- |
+| What runs | `kscript worker` and [`kscript schedule`](scheduling.md), each in a process of its own. A job that hangs does not stop the server |
+| Rights | The rights, settings and limits that you gave `serve`, and nothing else |
+| A change | A saved `.kscript` or `kscript.*` file starts them again, after the running job |
+| Stopped | They end when the server does, after the job that runs then |
+| A second worker | Is fine. The store gives each job to one of them |
+| Not for a server in use | Refused with `--locked` and in production (`KS_TOOL_ENVIRONMENT`) |
+
 ### On a server
 
 Build the worker. It then needs no `kscript` command.

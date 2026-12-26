@@ -160,7 +160,10 @@ fn make_writes_the_calendar_time_that_every_says() {
         let output = make(&["--every", every, "--dry-run"]);
         let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
         let source = reply["result"]["preview"]["schedule.kscript"].as_str();
-        assert!(source.is_some_and(|s| s.contains(cron)), "{every}: {output:?}");
+        assert!(
+            source.is_some_and(|s| s.contains(cron)),
+            "{every}: {output:?}"
+        );
     }
 }
 

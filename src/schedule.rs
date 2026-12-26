@@ -6,6 +6,7 @@ use crate::{Result, diagnostic, modules};
 use serde_json::Value;
 use std::{
     env,
+    io::Read,
     path::PathBuf,
     process::{Child, Command, ExitCode, ExitStatus},
     sync::atomic::{AtomicBool, Ordering},
@@ -91,6 +92,13 @@ pub(crate) fn run(words: &[String], json: bool) -> Result<ExitCode> {
     let file = file()?;
     let program = env::current_exe().map_err(failed)?;
     ctrlc::set_handler(|| STOP.store(true, Ordering::Relaxed)).map_err(failed)?;
+    // Beside `kscript serve`, which closes the input to say that it ends.
+    if env::var_os(crate::beside::HELPER).is_some() {
+        thread::spawn(|| {
+            let _ = std::io::stdin().lock().read_to_end(&mut vec![]);
+            STOP.store(true, Ordering::Relaxed);
+        });
+    }
     let given = |word: &str| words.iter().any(|w| w == word);
     let (by_hand, once) = (given("run"), given("once"));
     let mut first = true;
