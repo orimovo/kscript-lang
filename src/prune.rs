@@ -67,12 +67,12 @@ impl Program {
         }
         let mut layouts = vec![usize::MAX; self.slots.len()];
         let mut slots = Vec::new();
-        let mut layout = |old: &mut usize, all: &mut Vec<Vec<usize>>| {
-            if layouts[*old] == usize::MAX {
-                layouts[*old] = slots.len();
-                slots.push(std::mem::take(&mut all[*old]));
+        let mut layout = |old: usize, all: &mut Vec<Vec<usize>>| {
+            if layouts[old] == usize::MAX {
+                layouts[old] = slots.len();
+                slots.push(std::mem::take(&mut all[old]));
             }
-            *old = layouts[*old];
+            layouts[old]
         };
         for hook in self.rules.iter_mut().flat_map(|rule| &mut rule.hooks) {
             hook.body = ids[hook.body];
@@ -86,15 +86,15 @@ impl Program {
                 for op in &mut body.ops {
                     match op {
                         Op::Call(id, at) | Op::Invoke(id, at, _) | Op::Closure(id, at, _) => {
-                            *id = ids[*id];
-                            layout(at, &mut self.slots);
+                            *id = ids[*id as usize] as u32;
+                            *at = layout(*at as usize, &mut self.slots) as u32;
                         }
                         Op::Attach(key, body, at) => {
-                            *key = ids[*key];
-                            *body = ids[*body];
-                            layout(at, &mut self.slots);
+                            *key = ids[*key as usize] as u32;
+                            *body = ids[*body as usize] as u32;
+                            *at = layout(*at as usize, &mut self.slots) as u32;
                         }
-                        Op::Group(at, _) => layout(at, &mut self.slots),
+                        Op::Group(at, _) => *at = layout(*at, &mut self.slots),
                         _ => {}
                     }
                 }

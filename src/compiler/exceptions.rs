@@ -109,7 +109,7 @@ impl Compiler<'_, '_> {
             }
             // `alias.Name` is the error's own name at run time.
             let word = self.key(part.rsplit('.').next().unwrap_or(part));
-            self.emit(Op::LocalField(slot, field, false));
+            self.emit(Op::LocalField(slot as u32, field as u32, false));
             self.emit(Op::String(word));
             self.emit(Op::Binary(equal));
         }

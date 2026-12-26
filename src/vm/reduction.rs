@@ -22,9 +22,9 @@ pub(super) fn apply(
         _ => None,
     };
     let (acc, value, cost) = fold(program, ops, read, *remaining)?;
-    let stop = read(bound)?;
+    let stop = read(bound as usize)?;
     locals[acc] = Val::Int(value);
-    locals[counter] = Val::Int(stop);
+    locals[counter as usize] = Val::Int(stop);
     *remaining -= cost;
     Some(())
 }
@@ -42,7 +42,7 @@ pub(crate) fn fold(
     let &[ref body @ .., Advance(counter, bound, exit), Jump(start)] = ops else {
         return None;
     };
-    if exit != start + ops.len() {
+    if exit != (start + ops.len()) as u32 {
         return None;
     }
     // Both range kinds can advance to the bound. The original RangeEnd
@@ -60,11 +60,11 @@ pub(crate) fn fold(
     else {
         return None;
     };
-    if acc != dest || acc == counter || acc == bound || expr.len() > MAX_OPS {
+    if acc != dest || acc == counter as usize || acc == bound as usize || expr.len() > MAX_OPS {
         return None;
     }
-    let first = read(counter)?;
-    let stop = read(bound)?;
+    let first = read(counter as usize)?;
+    let stop = read(bound as usize)?;
     let count = usize::try_from(first.abs_diff(stop)).ok()?;
     // Amortise analysis and ensure the first four samples are in the range.
     if count < 64 || count > remaining / ops.len() {
@@ -74,7 +74,7 @@ pub(crate) fn fold(
     let term = expression(expr, Some(program), &mut steps, &|slot| {
         if slot == acc {
             None
-        } else if slot == counter {
+        } else if slot == counter as usize {
             Some(Term::range(first, stop))
         } else {
             Some(Term::constant(read(slot)?))
@@ -110,8 +110,8 @@ fn expression(
             }
             Call(id, layout) => {
                 let program = calls?;
-                let callee = &program.bodies[id];
-                let args = &program.slots[layout];
+                let callee = &program.bodies[id as usize];
+                let args = &program.slots[layout as usize];
                 if args.len() != callee.slots {
                     return None;
                 }

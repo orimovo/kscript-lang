@@ -220,7 +220,10 @@ impl Input {
         let mut index = (word >> 8) as usize;
         macro_rules! operand {
             (at) => {
-                std::mem::take(&mut index)
+                std::mem::take(&mut index).try_into().ok()?
+            };
+            (usize) => {
+                self.word()?.try_into().ok()?
             };
             ($kind:ident) => {
                 self.$kind()?

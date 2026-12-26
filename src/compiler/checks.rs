@@ -154,7 +154,7 @@ impl Context<'_> {
                         #[cfg(feature = "host")]
                         Op::Host(_) => HOST,
                         Op::Echo => OUTPUT,
-                        Op::Method(k, _) if strings[k].starts_with("#slot") => SLOT,
+                        Op::Method(k, _) if strings[k as usize].starts_with("#slot") => SLOT,
                         Op::Refine(k, ..) if self.runs_code(k) => NESTED,
                         Op::Cast(k) | Op::Boundary(k) | Op::Parse(k)
                             if self.kind_runs_code(&strings[k]) =>

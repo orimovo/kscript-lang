@@ -136,7 +136,7 @@ impl Lower<'_> {
             Op::String(k) => Inst::Text(self.text(k)),
             Op::Load(i) => Inst::Load(n(i)?),
             Op::Store(i) => Inst::Store(n(i)?),
-            Op::Clear(a, b) => Inst::Clear(n(a)?, n(b)?),
+            Op::Clear(a, b) => Inst::Clear(n(a as usize)?, n(b as usize)?),
             Op::Pop => Inst::Pop,
             Op::Echo => Inst::Echo,
             Op::Join(count) => Inst::Join(n(count)?),
@@ -150,19 +150,28 @@ impl Lower<'_> {
             Op::SubInt => Inst::SubtractInt,
             Op::MulInt => Inst::MultiplyInt,
             Op::Call(id, layout) => {
-                let params = self.signatures.get(id).ok_or(Reject::Flow)?.0.len();
-                if !self.program.slots[layout].iter().copied().eq(0..params) {
+                let params = self
+                    .signatures
+                    .get(id as usize)
+                    .ok_or(Reject::Flow)?
+                    .0
+                    .len();
+                if !self.program.slots[layout as usize]
+                    .iter()
+                    .copied()
+                    .eq(0..params)
+                {
                     return Err(Reject::Unsupported("argument layout"));
                 }
-                Inst::Call(n(id)?)
+                Inst::Call(n(id as usize)?)
             }
             Op::Jump(d) => Inst::Jump(n(d)?),
             Op::BranchFalse(d) => Inst::BranchFalse(n(d)?),
             Op::KeepTrue(d) => Inst::KeepTrue(n(d)?),
             Op::KeepFalse(d) => Inst::KeepFalse(n(d)?),
             Op::KeepValue(d) => Inst::KeepValue(n(d)?),
-            Op::RangeEnd(a, b, d) => Inst::RangeEnd(n(a)?, n(b)?, n(d)?),
-            Op::Advance(a, b, d) => Inst::Advance(n(a)?, n(b)?, n(d)?),
+            Op::RangeEnd(a, b, d) => Inst::RangeEnd(n(a as usize)?, n(b as usize)?, n(d as usize)?),
+            Op::Advance(a, b, d) => Inst::Advance(n(a as usize)?, n(b as usize)?, n(d as usize)?),
             Op::Return => Inst::Return,
             Op::Halt => Inst::Halt,
             #[cfg(feature = "host")]
@@ -183,10 +192,11 @@ impl Lower<'_> {
                 | Op::BranchFalse(d)
                 | Op::KeepTrue(d)
                 | Op::KeepFalse(d)
-                | Op::KeepValue(d)
-                | Op::RangeEnd(_, _, d)
-                | Op::Advance(_, _, d) => {
+                | Op::KeepValue(d) => {
                     leaders.extend([d, pc + 1]);
+                }
+                Op::RangeEnd(_, _, d) | Op::Advance(_, _, d) => {
+                    leaders.extend([d as usize, pc + 1]);
                 }
                 Op::Return | Op::Halt => {
                     leaders.insert(pc + 1);
@@ -348,7 +358,7 @@ pub fn raise(module: &Module) -> (Program, Vec<Vec<usize>>) {
                 Inst::Text(k) => Op::String(k as usize),
                 Inst::Load(i) => Op::Load(i as usize),
                 Inst::Store(i) => Op::Store(i as usize),
-                Inst::Clear(a, b) => Op::Clear(a as usize, b as usize),
+                Inst::Clear(a, b) => Op::Clear((a as usize) as u32, (b as usize) as u32),
                 Inst::Pop => Op::Pop,
                 Inst::Echo => Op::Echo,
                 Inst::Join(n) => Op::Join(n as usize),
@@ -357,14 +367,18 @@ pub fn raise(module: &Module) -> (Program, Vec<Vec<usize>>) {
                 Inst::AddInt => Op::AddInt,
                 Inst::SubtractInt => Op::SubInt,
                 Inst::MultiplyInt => Op::MulInt,
-                Inst::Call(f) => Op::Call(f as usize, f as usize),
+                Inst::Call(f) => Op::Call((f as usize) as u32, (f as usize) as u32),
                 Inst::Jump(d) => Op::Jump(at(d)),
                 Inst::BranchFalse(d) => Op::BranchFalse(at(d)),
                 Inst::KeepTrue(d) => Op::KeepTrue(at(d)),
                 Inst::KeepFalse(d) => Op::KeepFalse(at(d)),
                 Inst::KeepValue(d) => Op::KeepValue(at(d)),
-                Inst::RangeEnd(a, b, d) => Op::RangeEnd(a as usize, b as usize, at(d)),
-                Inst::Advance(a, b, d) => Op::Advance(a as usize, b as usize, at(d)),
+                Inst::RangeEnd(a, b, d) => {
+                    Op::RangeEnd((a as usize) as u32, (b as usize) as u32, (at(d)) as u32)
+                }
+                Inst::Advance(a, b, d) => {
+                    Op::Advance((a as usize) as u32, (b as usize) as u32, (at(d)) as u32)
+                }
                 Inst::Return => Op::Return,
                 Inst::Halt => Op::Halt,
                 other => {

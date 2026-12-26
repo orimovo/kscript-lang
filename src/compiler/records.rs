@@ -375,7 +375,7 @@ impl Compiler<'_, '_> {
             self.emit(Op::Store(slot));
             self.emit(Op::Load(slot));
             let empty = self.key("isEmpty");
-            self.emit(Op::Method(empty, 0));
+            self.emit(Op::Method(empty as u32, 0));
             let held = self.emit(Op::BranchFalse(0));
             self.emit(Op::Null);
             let done = self.emit(Op::Jump(0));
@@ -488,7 +488,7 @@ impl Compiler<'_, '_> {
         self.emit(Op::Map(lacking.len()));
         self.emit(Op::Load(slot));
         let merge = self.key("merge");
-        self.emit(Op::Method(merge, 1));
+        self.emit(Op::Method(merge as u32, 1));
         self.clear_from(slot);
         self.live = slot;
         Ok(true)
@@ -503,11 +503,11 @@ impl Compiler<'_, '_> {
             self.emit(Op::Load(slot));
             self.emit(Op::String(key));
             self.emit(Op::Null);
-            self.emit(Op::Method(get, 2));
+            self.emit(Op::Method(get as u32, 2));
             let given = self.emit(Op::KeepValue(0));
             self.emit(Op::Load(slot));
             self.emit(Op::String(key));
-            self.emit(Op::Method(remove, 1));
+            self.emit(Op::Method(remove as u32, 1));
             self.emit(Op::Store(slot));
             self.emit(Op::Null);
             self.patch(given);
