@@ -848,7 +848,7 @@ type Adapter = (
 // change validation just as an implementation can.
 #[cfg(feature = "host")]
 #[rustfmt::skip]
-const REVIEWED: [Adapter; 28] = [
+const REVIEWED: [Adapter; 29] = [
     ("kscript/http", "7466ddc79a76831433660b58df0bc5bd6712b7b98f5b53f03dcfd7b3957fe505", &[
         ("status.kscript", "bbb7c91035bce9f97499f597d43d7f065f2e081ff375121b80e80bdf2112aa50"),
         ("types.kscript", "adad1408254bd6bd9f74cfdb959345c57a262e72c9502fe8845bb8527e9f246d"),
@@ -918,6 +918,8 @@ const REVIEWED: [Adapter; 28] = [
     ("kscript/io", "362b510477b2aac8af86d6901f950da7160c54477b5539fddccaf8a214c61506", &[]),
     // 0.5.0 has the folders of the application.
     ("kscript/io", "feddeff64e79d04d78991f43e1fb2823c6ed84223446f2a6eaaf8e15a7e868e4", &[]),
+    // 0.5.1 tells when a file was made and makes a link.
+    ("kscript/io", "933db2dbe71a9331221399bde8e8481b3e153fbf9d8df813073687de6ccd346d", &[]),
     // 0.1.0-rc.1 has no host operation, so it needs no review.
     ("kscript/terminal", "09f40e10a387d7dd463f01cb376605c37e03087900b8c36ce104eded51baf8dd", &[]),
     // 0.1.0-rc.3 asks for a type of the script's own.
