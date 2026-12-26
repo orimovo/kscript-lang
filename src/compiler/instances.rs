@@ -97,6 +97,7 @@ pub(super) fn placeholder() -> Rule {
         text: vec![],
         variants: vec![],
         checks: vec![],
+        custom: None,
         fields: BTreeMap::new(),
         optional: Default::default(),
         name: String::new(),

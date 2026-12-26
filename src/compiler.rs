@@ -24,6 +24,7 @@ pub(crate) use add_ons::{Fits, list as list_add_ons};
 pub(crate) use arguments::{method_flags, method_words};
 pub(crate) use derived::link_marks;
 mod builders;
+mod checks;
 mod closures;
 mod contracts;
 mod crossfield;
@@ -662,6 +663,7 @@ static SIGNATURE: Refinement = Refinement {
     rules: vec![],
     asked: None,
     messages: vec![],
+    check: None,
     requires: Vec::new(),
     params: Vec::new(),
     contract: Vec::new(),
@@ -738,6 +740,7 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
             || decl.fold != 0
             || pattern.is_some()
             || decl.one_of
+            || decl.check.is_some()
             || !decl.choices.is_empty())
     {
         return Err(err(
@@ -758,6 +761,11 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
         variants: vec![],
         // A type with fields replaces these with the rules between them.
         checks: messages(&decl.messages),
+        // Its body is known once the functions are numbered.
+        custom: decl.check.is_some().then(|| crate::refinement::Check {
+            body: usize::MAX,
+            run: None,
+        }),
         fields: BTreeMap::new(),
         optional: distinct(decl.optional.iter().cloned()),
         // An inline field rule is reported as its base type, never its
@@ -880,6 +888,7 @@ impl<'a> Context<'a> {
                     text: vec![],
                     variants: vec![],
                     checks: vec![],
+                    custom: None,
                     fields: BTreeMap::from([("#item".into(), element)]),
                     optional: Default::default(),
                     name: match self.declarations[item].name.as_str() {
@@ -1136,6 +1145,9 @@ impl<'a> Context<'a> {
             ));
         }
         if let Some(id) = rule_id(&kind) {
+            if self.runs_code(id) {
+                return Err(err("KS_CHECK", at, checks::CONSTANT));
+            }
             let rule = &self.program.rules[id];
             rule.check(value.clone(), false, false, &self.program.rules)
                 .map_err(|code| {
@@ -1207,14 +1219,41 @@ impl<'a> Context<'a> {
             .map_err(failed)?;
         match rule_id(expected) {
             Some(id) => {
-                let rule = &self.program.rules[id];
                 let nullable = expected.ends_with('?');
-                rule.check(value.clone(), nullable, false, &self.program.rules)
-                    .map_err(|code| refused(rule, &value, &code, at, "Invalid default"))?;
+                self.check_written(id, &value, nullable, false)
+                    .map_err(|code| {
+                        let rule = &self.program.rules[id];
+                        refused(rule, &value, &code, at, "Invalid default")
+                    })?;
             }
             None => drop(value.coerce(expected).map_err(failed)?),
         }
         Ok(())
+    }
+    /// Holds a written value to its type while building. A `check:` runs when
+    /// the program does, so only the other rules of such a type are tried, and
+    /// there is then no converted value to keep.
+    fn check_written(
+        &self,
+        id: usize,
+        value: &Val,
+        nullable: bool,
+        choice: bool,
+    ) -> std::result::Result<Option<Val>, String> {
+        let rules = &self.program.rules;
+        if !self.runs_code(id) {
+            return rules[id]
+                .check(value.clone(), nullable, choice, rules)
+                .map(Some);
+        }
+        if rules[id].custom.is_some() {
+            let bare = Rule {
+                custom: None,
+                ..rules[id].clone()
+            };
+            bare.check(value.clone(), nullable, choice, rules)?;
+        }
+        Ok(None)
     }
     // Composed interfaces may give one field several defaults. One that
     // composes another overrides it. The rest must agree.
@@ -2274,6 +2313,7 @@ fn compile_with_root(
 ) -> Result<Compiled> {
     let arena = std::cell::OnceCell::new();
     let (wrapping, declared) = (std::cell::OnceCell::new(), std::cell::OnceCell::new());
+    let checking = std::cell::OnceCell::new();
     #[cfg(feature = "host")]
     let reading = std::cell::OnceCell::new();
     let mut cx = Context::new(modules, 0, every)?;
@@ -2371,6 +2411,9 @@ fn compile_with_root(
                             descriptor["rules"][key][kind] = list;
                         }
                         describe_messages(&mut descriptor["rules"][key], &inline.messages);
+                        if let Some(named) = &inline.check {
+                            descriptor["rules"][key]["check"] = json!(checks::written(named));
+                        }
                     }
                     let cross = cx.cross_field_rules(id);
                     if !cross.is_empty() {
@@ -2404,6 +2447,9 @@ fn compile_with_root(
                     descriptor["min"] = json!(rule.min);
                     descriptor["max"] = json!(rule.max);
                     describe_messages(&mut descriptor, &decl.messages);
+                    if let Some(named) = &decl.check {
+                        descriptor["check"] = json!(checks::written(named));
+                    }
                     if decl.sealed {
                         descriptor["sealed"] = json!(true);
                     }
@@ -2476,6 +2522,15 @@ fn compile_with_root(
         for (at, (m, f)) in reading.get_or_init(|| built).iter().enumerate() {
             cx.functions.push((*m, f));
             cx.settings.blocks[at].reads = cx.functions.len();
+        }
+    }
+    // The function that runs each `check:` of a type.
+    let built = cx.check_functions();
+    for (id, m, f) in checking.get_or_init(|| built) {
+        cx.functions.push((*m, f));
+        let body = cx.functions.len();
+        if let Some(check) = &mut cx.program.rules[*id].custom {
+            check.body = body;
         }
     }
     // A composed method that reads a field of a composing type fails on the
@@ -2555,6 +2610,8 @@ fn compile_with_root(
         c.cx.program.bodies.push(c.body);
     }
     cx.kept()?;
+    // Before the rights: no right would allow what a check may not do.
+    cx.check_checks()?;
     cx.check_parallel()?;
     cx.check_keyed_calls()?;
     #[cfg(feature = "host")]
@@ -2613,6 +2670,7 @@ fn compile_with_root(
         own.push(modules[deferred.module].is_local());
         cx.program.bodies.push(deferred.body);
     }
+    cx.program.link_checks();
     Ok(Compiled {
         entry: cx.entry,
         program: cx.program,
@@ -3169,18 +3227,21 @@ impl Compiler<'_, '_> {
             if let Some(lit) = literal {
                 let text = "Value does not satisfy the declared type";
                 let lit = lit.map_err(|code| err(&code, where_, text))?;
-                let checked = rule
-                    .check(lit.clone(), nullable, choice, &self.cx.program.rules)
+                let checked = self
+                    .cx
+                    .check_written(id, &lit, nullable, choice)
                     .map_err(|code| refused(rule, &lit, &code, where_, text))?;
                 // Store the validated representation, including conversions
                 // where the source literal has a different base type.
-                let op = match checked {
-                    Val::Handle(s) => Op::Handle(self.key(&s)),
-                    Val::Str(s) => Op::String(self.key(&s)),
-                    _ => return Ok(()),
-                };
-                *self.body.ops.last_mut().unwrap() = op;
-                return Ok(());
+                if let Some(checked) = checked {
+                    let op = match checked {
+                        Val::Handle(s) => Op::Handle(self.key(&s)),
+                        Val::Str(s) => Op::String(self.key(&s)),
+                        _ => return Ok(()),
+                    };
+                    *self.body.ops.last_mut().unwrap() = op;
+                    return Ok(());
+                }
             }
             let actual_base = self.cx.underlying(actual);
             let base = actual_base.trim_end_matches('?');

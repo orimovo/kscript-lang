@@ -309,7 +309,9 @@ fn calls(program: &Program, name: &str) -> bool {
 /// Whether a program has a pattern, or a way to make one.
 fn patterns(program: &Program) -> bool {
     program.rules.iter().any(|rule| {
-        rule.pattern.is_some()
+        // The steps of a `check:` are paid where those of a pattern are.
+        rule.custom.is_some()
+            || rule.pattern.is_some()
             || rule.base == "regex"
             || rule.fields.values().any(|kind| kind.contains("regex"))
     }) || program.strings.iter().any(|text| {
@@ -326,6 +328,8 @@ const NO_REGEX: &str = r#"#[derive(Clone, Debug, PartialEq)]
                 pub fn is_match(&self, _: &str, _: bool) -> Result<bool, &'static str> { Err("KS_METHOD") }
             }
             pub fn spent() -> usize { 0 }
+            pub fn cost(_: usize) -> Result<(), &'static str> { Ok(()) }
+            pub fn owe(_: usize) -> usize { 0 }
             pub fn parse(_: &str) -> Option<Regex> { None }
             pub fn literal(_: &str) -> Option<std::rc::Rc<Regex>> { None }
             pub fn method(_: &str, _: &str, _: &[crate::values::Val]) -> Result<crate::values::Val, String> {
@@ -789,14 +793,41 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         for term in &rule.checks {
             write!(source, "Name({term:?}),").unwrap();
         }
+        source.push_str("],custom:");
+        match &rule.custom {
+            Some(check) => write!(
+                source,
+                "Some(refinement::Check{{body:{0},run:Some(std::sync::Arc::new(check{0}))}})",
+                check.body
+            )
+            .unwrap(),
+            None => source.push_str("None"),
+        }
         write!(
             source,
-            "],name:Name({:?}),hidden:{}}},",
+            ",name:Name({:?}),hidden:{}}},",
             rule.name, rule.hidden
         )
         .unwrap();
     }
     source.push_str("] }\n");
+    // Each check runs on a state of its own, with a budget of its own.
+    let checks = program.rules.iter().filter_map(|rule| rule.custom.as_ref());
+    for body in distinct(checks.map(|check| check.body)) {
+        writeln!(
+            source,
+            "fn check{body}(value:Val)->Result<Val,String>{{\
+             let mut s=State::new(vec![Val::Null;{}]);\
+             s.locals[0]=value;\
+             s.remaining=refinement::CHECK_STEPS;\
+             s.next_check=State::next_check(s.remaining);\
+             let result=f{body}(&mut s,0).and_then(|()|s.pop());\
+             refinement::left(s.remaining);\
+             result}}",
+            program.bodies[body].slots
+        )
+        .unwrap();
+    }
     let ops = || reached().flat_map(|(_, b)| &b.ops);
     let targets = distinct(ops().filter_map(|op| match op {
         Op::Attach(_, body, _) | Op::Invoke(body, _, _) => Some(*body),

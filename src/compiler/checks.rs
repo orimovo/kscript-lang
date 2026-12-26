@@ -1,0 +1,164 @@
+//! `check:` on a type: the function that typed input runs. The compiler writes a
+//! function of its own that calls it, so that names, arguments and the result
+//! are resolved as anywhere else, and then proves that it needs no host.
+use super::*;
+use crate::syntax::Param;
+
+pub(super) const CONSTANT: &str =
+    "A constant cannot have a type with a check: no code runs while building. Use let";
+#[cfg(feature = "host")]
+const HOST: &str = "A check cannot use the host, so no file, network, service, setting, time or random numbers";
+const OUTPUT: &str = "A check cannot write output";
+const SLOT: &str = "A check cannot use an add-on's slot";
+const NESTED: &str = "A check cannot use a type that has a check";
+
+/// The rule that a kind such as `hidden #3?` or `#3[]` names.
+fn named_rule(kind: &str) -> Option<usize> {
+    let id = &kind[kind.find('#')? + 1..];
+    let end = id.find(|c: char| !c.is_ascii_digit()).unwrap_or(id.len());
+    id[..end].parse().ok()
+}
+
+/// What `check:` names, as written.
+pub(super) fn written(named: &Expr) -> String {
+    match &named.kind {
+        E::Name(name) => name.clone(),
+        E::Property(base, name, ..) => format!("{}.{name}", written(base)),
+        _ => String::new(),
+    }
+}
+
+/// `fn #check(#value: base): bool { return named(#value) }`
+fn caller(base: &str, named: &Expr) -> Function {
+    let (start, end) = (named.start, named.end);
+    let at = |kind| Expr { start, end, kind };
+    let value = vec![Arg {
+        label: None,
+        value: at(E::Name("#value".into())),
+        start,
+        end,
+    }];
+    let call = match &named.kind {
+        E::Property(owner, name, _, offset) => {
+            E::Method(owner.clone(), name.clone(), value, *offset)
+        }
+        _ => E::Call(Box::new(named.clone()), value),
+    };
+    Function {
+        builder: None,
+        generic: None,
+        name: "#check".into(),
+        export: false,
+        params: vec![Param {
+            name: "#value".into(),
+            ty: base.to_owned(),
+            optional: false,
+            default: None,
+            group: None,
+            written: false,
+            start,
+            end,
+        }],
+        result: Some("bool".into()),
+        body: vec![Stmt {
+            kind: S::Return(Some(at(call))),
+            start,
+            end,
+        }],
+    }
+}
+
+impl Context<'_> {
+    /// Each rule with a check, the file that declares it and its caller.
+    pub(super) fn check_functions(&self) -> Vec<(usize, usize, Function)> {
+        let declared = |id| {
+            let decl: &Refinement = self.declarations.get(id)?;
+            let named = decl.check.as_deref()?;
+            Some((id, self.owner_of(id), caller(&decl.base, named)))
+        };
+        (0..self.program.rules.len()).filter_map(declared).collect()
+    }
+
+    /// Whether a value of this type runs a check, its own or one of a part.
+    pub(super) fn runs_code(&self, id: usize) -> bool {
+        let rules = &self.program.rules;
+        let mut seen = vec![id];
+        let mut at = 0;
+        while let Some(&id) = seen.get(at) {
+            at += 1;
+            let Some(rule) = rules.get(id) else {
+                continue;
+            };
+            if rule.custom.is_some() {
+                return true;
+            }
+            for next in rule.fields.values().filter_map(|kind| named_rule(kind)) {
+                if !seen.contains(&next) {
+                    seen.push(next);
+                }
+            }
+        }
+        false
+    }
+
+    /// The same for a kind as the compiler writes it.
+    pub(super) fn kind_runs_code(&self, kind: &str) -> bool {
+        named_rule(kind).is_some_and(|id| self.runs_code(id))
+    }
+
+    /// Looks at every body that a check can reach, also those of the function
+    /// values and methods that it makes, whether or not it calls them.
+    pub(super) fn check_checks(&self) -> Result<()> {
+        let bodies: Vec<&Body> = self
+            .program
+            .bodies
+            .iter()
+            .chain(self.deferred.iter().map(|d| &d.body))
+            .collect();
+        for (id, rule) in self.program.rules.iter().enumerate() {
+            let Some(check) = &rule.custom else {
+                continue;
+            };
+            let mut seen = vec![false; bodies.len()];
+            let mut pending = vec![check.body];
+            while let Some(body) = pending.pop() {
+                if seen.get(body) == Some(&true) {
+                    continue;
+                }
+                let (Some(seen), Some(body)) = (seen.get_mut(body), bodies.get(body)) else {
+                    return Err(self.check_error(id, "A check could not be followed"));
+                };
+                *seen = true;
+                for &op in &body.ops {
+                    crate::vm::named(op, |next| pending.push(next));
+                    let strings = &self.program.strings;
+                    let message = match op {
+                        #[cfg(feature = "host")]
+                        Op::Host(_) => HOST,
+                        Op::Echo => OUTPUT,
+                        Op::Method(k, _) if strings[k].starts_with("#slot") => SLOT,
+                        Op::Refine(k, ..) if self.runs_code(k) => NESTED,
+                        Op::Cast(k) | Op::Boundary(k) | Op::Parse(k)
+                            if self.kind_runs_code(&strings[k]) =>
+                        {
+                            NESTED
+                        }
+                        _ => continue,
+                    };
+                    return Err(self.check_error(id, message));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// At the `check:` of the type, in the file that declares it.
+    fn check_error(&self, id: usize, message: &str) -> Value {
+        let named = self.declarations.get(id).and_then(|d| d.check.as_deref());
+        let Some(named) = named else {
+            return err("KS_CHECK", (0, 0), message);
+        };
+        let error = err("KS_CHECK", span(named), message);
+        in_module(&self.modules[self.owner_of(id)], error)
+    }
+}

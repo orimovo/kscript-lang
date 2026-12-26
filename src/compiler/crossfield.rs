@@ -362,6 +362,10 @@ impl Context<'_> {
             (Kind::Int, Val::Int(_)) | (Kind::Text, Val::Str(_)) => {}
             _ => return Ok(value),
         }
+        // What a check decides is not known while building.
+        if self.kind_runs_code(ty) {
+            return Ok(value);
+        }
         let held = crate::refinement::Rule::kind(ty, value.clone(), &self.program.rules, 0, false);
         match held.map(Val::reveal) {
             // A handle compares normalised, so keep it that way.

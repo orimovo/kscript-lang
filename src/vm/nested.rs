@@ -107,6 +107,10 @@ impl Pass<'_> {
                 }
                 Refine(k, false, false) => {
                     let rule = &self.program.rules[k];
+                    // A `check:` runs once for each value, as written.
+                    if rule.custom.is_some() {
+                        return None;
+                    }
                     let v = pop!();
                     match v {
                         Value::Linear(a, b) if rule.base == "int" && rule.numbers.is_empty() => {

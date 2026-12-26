@@ -78,6 +78,11 @@ use refinement::Rule;
 use vm::{Body, Op, Program};
 
 type Constant = Name;
+/// A constant of a program as data that every thread can read.
+type Stored = Name;
+fn stored(constant: &Constant) -> Stored {
+    *constant
+}
 type Names = std::collections::BTreeSet<Name>;
 type Fields = std::collections::BTreeMap<Name, Name>;
 
@@ -85,7 +90,7 @@ type Fields = std::collections::BTreeMap<Name, Name>;
 static HEAP: meter::Meter = meter::Meter;
 
 /// The lists of locals in one piece, and where each lies in it.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Layouts {
     all: Vec<usize>,
     each: Vec<std::ops::Range<usize>>,
@@ -271,6 +276,12 @@ impl Input {
                 name: r.name()?,
                 hidden: r.bool()?,
                 checks: Some(r.list(Self::name)?).filter(|terms| image_codec::checks(terms))?,
+                custom: if r.bool()? {
+                    let body = r.usize()?;
+                    Some(refinement::Check { body, run: None })
+                } else {
+                    None
+                },
             })
         })?;
         // A mapping flag needs a string base and normalised rule values.
@@ -278,13 +289,17 @@ impl Input {
             r.fold == 0 && r.pattern.is_none()
                 || r.base == "string" && r.text.iter().all(|t| refinement::fold(r.fold, t) == **t)
         });
-        (mapped && self.end() && !bodies.is_empty()).then_some(Program {
-            bodies,
-            strings,
-            slots,
-            rules,
-            #[cfg(feature = "host")]
-            ahead: crate::vm::Ahead(None, seen),
+        (mapped && self.end() && !bodies.is_empty()).then(|| {
+            let mut program = Program {
+                bodies,
+                strings,
+                slots,
+                rules,
+                #[cfg(feature = "host")]
+                ahead: crate::vm::Ahead(None, seen),
+            };
+            program.link_checks();
+            program
         })
     }
 }

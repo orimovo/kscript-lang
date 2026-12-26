@@ -10,20 +10,14 @@ impl Program {
     pub(crate) fn reachable(&self) -> Vec<bool> {
         let mut found = vec![false; self.bodies.len()];
         let mut pending = vec![0];
+        // A `check:` of a type is entered by its rule, not by an instruction.
+        pending.extend(self.rules.iter().filter_map(|r| Some(r.custom.as_ref()?.body)));
         while let Some(body) = pending.pop() {
             if std::mem::replace(&mut found[body], true) {
                 continue;
             }
             for op in &self.bodies[body].ops {
-                match *op {
-                    Op::Call(id, _) | Op::Invoke(id, _, _) | Op::Closure(id, _, _) => {
-                        pending.push(id)
-                    }
-                    // The first operand is the method's key, which is also
-                    // its fallback body.
-                    Op::Attach(key, body, _) => pending.extend([key, body]),
-                    _ => {}
-                }
+                crate::vm::named(*op, |next| pending.push(next));
             }
         }
         found
@@ -76,6 +70,9 @@ impl Program {
             }
             *old = layouts[*old];
         };
+        for check in self.rules.iter_mut().filter_map(|r| r.custom.as_mut()) {
+            check.body = ids[check.body];
+        }
         let old = std::mem::take(&mut self.bodies);
         self.bodies = old
             .into_iter()

@@ -623,6 +623,7 @@ fn signature_rule(params: Vec<String>, result: String, sealed: bool, name: Strin
         text: vec![],
         variants: vec![],
         checks: vec![],
+        custom: None,
         fields,
         optional: Default::default(),
         name,

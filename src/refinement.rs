@@ -46,6 +46,69 @@ pub struct Rule {
     /// A type with no fields has no rules between them, so its list holds its
     /// own messages instead, each `$rule:message`, then `;`.
     pub checks: Vec<Name>,
+    /// `check:`, the function that decides about a value after the rules.
+    pub custom: Option<Check>,
+}
+
+/// The `check:` of a type. Its function needs no right and calls no host: the
+/// compiler proves that of every body it can reach.
+#[derive(Clone, Default)]
+pub struct Check {
+    /// The body of the program that holds it.
+    pub body: usize,
+    /// Runs it. There is none while the program is built, and a value is then
+    /// refused: no code of a program runs to check or build it.
+    pub run: Option<Run>,
+}
+
+/// The function, ready to call with the value.
+pub type Run = Arc<dyn Fn(Val) -> Result<Val, String> + Send + Sync>;
+
+impl std::fmt::Debug for Check {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.body.fmt(f)
+    }
+}
+
+/// What one call of a check may take. A run also pays for it from its own
+/// steps.
+pub const CHECK_STEPS: usize = 1_000_000;
+
+thread_local! {
+    /// The steps that the check on this thread has left, while one runs.
+    static CHECKING: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+pub(crate) fn checking() -> bool {
+    CHECKING.get().is_some()
+}
+
+/// Notes what the running check has left, so that only what it took is paid.
+pub(crate) fn left(steps: usize) {
+    CHECKING.set(Some(steps));
+}
+
+impl Check {
+    /// Whether the value passes. A check that throws refuses it, and nothing of
+    /// what it threw gets out. No check runs inside another.
+    #[cold]
+    fn passes(&self, value: &Val) -> Result<bool, String> {
+        let run = self.run.as_ref().ok_or("KS_CHECK")?;
+        if checking() {
+            return Err("KS_CHECK".into());
+        }
+        // Nothing noted means that all of it is paid.
+        left(0);
+        let result = crate::runtime::aside(|| run(value.clone()));
+        let spent = CHECK_STEPS - CHECKING.take().unwrap_or(0).min(CHECK_STEPS);
+        crate::regex::cost(spent)?;
+        match result {
+            Ok(Val::Bool(passed)) => Ok(passed),
+            Ok(_) => Err("KS_TYPE".into()),
+            Err(code) if code == "KS_THROW" => Ok(false),
+            Err(code) => Err(code),
+        }
+    }
 }
 
 /// Copies a text of a rule. A `Name` has no `clone` that gives a `String`, and
@@ -264,7 +327,8 @@ impl Rule {
         } else if pattern() {
             "pattern"
         } else if listed == self.one_of || sealed {
-            return None;
+            // Every other rule holds, so it was the check.
+            self.custom.as_ref().map(|_| "check")?
         } else if self.one_of {
             "oneOf"
         } else {
@@ -418,7 +482,8 @@ impl Rule {
             && !self.hidden
             && self.min.or(self.max).is_none()
             && self.fold == 0
-            && self.pattern.is_none();
+            && self.pattern.is_none()
+            && self.custom.is_none();
         match self.text.as_slice() {
             [text] if plain => Some(text),
             _ => None,
@@ -649,9 +714,11 @@ impl Rule {
             || self.min.is_some_and(|min| n < min)
             || self.max.is_some_and(|max| n > max)
         {
-            Err("KS_REFINEMENT".into())
-        } else {
-            Ok(value)
+            return Err("KS_REFINEMENT".into());
+        }
+        match &self.custom {
+            Some(check) if !check.passes(&value)? => Err("KS_REFINEMENT".into()),
+            _ => Ok(value),
         }
     }
 }
