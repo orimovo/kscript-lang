@@ -437,6 +437,7 @@ pub fn enter(helper: bool) -> Option<Run> {
 
 impl Drop for Run {
     fn drop(&mut self) {
+        crate::room::settle();
         let mut own = OWN.get();
         crate::meter::settle();
         crate::meter::end(own.took());
@@ -474,7 +475,11 @@ impl Drop for Run {
 /// failure of it, such as text that did not parse.
 #[cold]
 pub fn cause(code: String) -> String {
-    if OWN.get().failed { CODE.into() } else { code }
+    match crate::room::late() {
+        Err(late) => late.into(),
+        Ok(()) if OWN.get().failed => CODE.into(),
+        Ok(()) => code,
+    }
 }
 
 /// Whether what is kept between two runs leaves room for the next.
@@ -493,9 +498,43 @@ pub fn check() -> Result<(), &'static str> {
     if left() < 0 { more() } else { Ok(()) }
 }
 
+/// What a person who ran out of the budget can do. Nobody else reads it.
+pub fn said(code: &str) -> Option<String> {
+    (code == CODE).then(|| {
+        let most = pool().budget / MB;
+        format!("The program needs more than its {most} MB. Give it more with --memory")
+    })
+}
+
+/// Whether a program runs on this thread.
+pub fn entered() -> bool {
+    OWN.get().entered
+}
+
+/// Whether the program may take `bytes` more. It takes nothing yet.
+pub fn ask(bytes: usize) -> Result<(), &'static str> {
+    if left() > bytes as isize {
+        return check();
+    }
+    adopt(bytes as isize);
+    let found = check();
+    adopt(-(bytes as isize));
+    found
+}
+
+/// Makes the next check ask [`crate::room::late`].
+pub fn halt() {
+    let mut own = OWN.get();
+    if own.entered {
+        own.grant(own.granted - SPENT);
+        OWN.set(own);
+    }
+}
+
 #[cold]
 #[inline(never)]
 fn more() -> Result<(), &'static str> {
+    crate::room::late()?;
     let mut own = OWN.get();
     // The compiler and the editor use the same functions outside a run.
     if !own.entered {
@@ -742,15 +781,22 @@ pub fn configure(value: Option<&str>) -> Result<(), &'static str> {
     Ok(())
 }
 
-/// The one option of a built program without host calls. It ignores the rest.
+/// The one option of a built program without host calls. It ignores the rest,
+/// except a limit that would not hold.
 #[allow(dead_code)]
 pub fn arguments(options: &[String]) -> Result<(), &'static str> {
-    let mut options = options.iter().peekable();
-    options.next_if(|flag| *flag == "--gc-stats");
-    if options.next().is_none_or(|flag| flag != "--memory") {
+    let options = match options {
+        [flag, rest @ ..] if flag == "--gc-stats" => rest,
+        all => all,
+    };
+    let Some((flag, rest)) = options.split_first() else {
         return Ok(());
+    };
+    match flag.as_str() {
+        "--memory" => configure(Some(rest.first().map_or("", String::as_str))),
+        "--deadline" | "--steps" => Err("KS_USAGE"),
+        _ => Ok(()),
     }
-    configure(Some(options.next().map_or("", String::as_str)))
 }
 
 /// How many of `wanted` workers the budget has room for, each with a program

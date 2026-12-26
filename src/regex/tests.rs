@@ -14,12 +14,12 @@ fn pattern(pattern: &str) -> Val {
 fn short_texts_ask_for_the_deadline_between_them() {
     let odd = regex("(?:[a-z]*[0-9]*){100}!");
     let past = std::time::Instant::now();
-    crate::system::inherit(Some(past));
+    crate::system::inherit((Some(past), false));
     let stopped = (0..1000).any(|_| {
         odd.is_match("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", true)
             .is_err()
     });
-    crate::system::inherit(None);
+    crate::system::inherit((None, false));
     spent();
     assert!(stopped);
 }

@@ -255,6 +255,7 @@ fn requires(program: &Program, body: usize) -> Vec<&'static str> {
                         "hostByteLength"
                             | "hostDigest"
                             | "hostInRequest"
+                            | "hostRunning"
                             | "hostTerminal"
                             | "hostPrintError"
                             | "hostClock"
@@ -263,6 +264,9 @@ fn requires(program: &Program, body: usize) -> Vec<&'static str> {
                             | "hostSetClock"
                             | "hostGuard"
                             | "hostTestRequest"
+                            | "hostLog"
+                            | "hostLogs"
+                            | "hostLogged"
                             | "hostTestRun"
                             | "hostTestCheck"
                             | "hostTestFake"
@@ -566,6 +570,12 @@ fn title(text: &str) -> String {
         .map_or_else(String::new, |(_, t)| t)
 }
 
+/// The page that lists one library.
+fn library_path(library: &Value) -> String {
+    let name = library["name"].as_str().unwrap_or_default();
+    format!("/lib/{}/", name.rsplit('/').next().unwrap_or_default())
+}
+
 /// Token runs for the `kscript` blocks of the pages, from the grammar the
 /// renderer exports. A library without `grammar` shows plain code.
 struct Colours {
@@ -587,9 +597,7 @@ impl Colours {
             .map(|library| {
                 let mut blocks = Vec::new();
                 crate::highlight::examples_in(library, &mut blocks);
-                let name = library["name"].as_str().unwrap_or_default();
-                let slug = name.rsplit('/').next().unwrap_or_default();
-                (format!("/lib/{slug}/"), blocks)
+                (library_path(library), blocks)
             })
             .collect::<BTreeMap<_, _>>();
         let grammar = Handler::compile_graph(graph, "grammar")
@@ -662,9 +670,9 @@ impl Site {
         let fail = |code: String| crate::failure(&code);
         let colours = Colours::new(&graph, &site["libraries"]);
         let value =
-            |site: &Value| stdio::from_json(site.clone()).map_err(|code| crate::failure(&code));
+            |site: &Value| stdio::own_json(site.clone()).map_err(|code| crate::failure(&code));
         let listed =
-            stdio::to_json(&routes.call(vec![value(&site)?]).map_err(fail)?).map_err(fail)?;
+            stdio::to_json(&routes.call_own(vec![value(&site)?]).map_err(fail)?).map_err(fail)?;
         let listed = listed.as_array().ok_or_else(invalid_page)?;
         if listed.len() > MAX_ROUTES {
             return Err(invalid_page());
@@ -701,6 +709,7 @@ impl Site {
         site["hidden"] = json!(gone);
         site["options"]["editLinks"] =
             json!(!options.published && !options.hide.iter().any(|h| h == "edit-links"));
+        let libraries = site["libraries"].as_array().cloned().unwrap_or_default();
         let site = value(&site)?;
         let mut pages = BTreeMap::new();
         let mut total = 0;
@@ -712,17 +721,30 @@ impl Site {
                 .iter()
                 .find(|c| c.slug == chapter)
                 .map_or_else(String::new, |c| c.body());
+            // All descriptions together are most of what one value can hold. A
+            // guide page shows none and a library page its own.
+            let shown = if !chapter.is_empty() && path != QUICKSTART {
+                Some(Vec::new())
+            } else {
+                libraries
+                    .iter()
+                    .find(|library| library_path(library) == path)
+                    .map(|own| vec![own.clone()])
+            };
             let mut site = site.clone();
             if let Val::Map(site) = &mut site {
-                site.make_mut()
-                    .insert("highlight".into(), value(&colours.of(&path, chapter))?);
+                let site = site.make_mut();
+                if let Some(shown) = shown {
+                    site.insert("libraries".into(), value(&Value::Array(shown))?);
+                }
+                site.insert("highlight".into(), value(&colours.of(&path, chapter))?);
             }
             let args = vec![
                 site,
                 Val::Str(path.clone().into()),
                 Val::Str(text.as_str().into()),
             ];
-            let rendered = page.call(args).map_err(|code| {
+            let rendered = page.call_own(args).map_err(|code| {
                 // Name the route so a failing page can be found without a trace.
                 let mut error = crate::failure(&code);
                 error["path"] = json!(path);
@@ -1024,6 +1046,7 @@ mod tests {
             ("hostByteLength", &[]),
             ("hostDigest", &[]),
             ("hostInRequest", &[]),
+            ("hostRunning", &[]),
             ("hostStat", &["read"]),
             ("hostList", &["read"]),
             ("hostReadLines", &["read"]),
@@ -1042,6 +1065,8 @@ mod tests {
             ("hostGuard", &[]),
             ("hostTerminal", &[]),
             ("hostPrintError", &[]),
+            ("hostLog", &[]),
+            ("hostLogs", &[]),
             ("hostTestRequest", &[]),
             ("hostTestRun", &[]),
             ("hostTestCheck", &[]),

@@ -22,6 +22,12 @@ pub const METHODS: &[(&str, &str, usize, &str)] = &[
     ("semver", "bump", 1, "semver"),
     ("semver", "compare", 1, "int"),
     ("semver", "satisfies", 1, "bool"),
+    ("date", "isPast", 0, "bool"),
+    ("date", "isToday", 0, "bool"),
+    ("date", "isFuture", 0, "bool"),
+    ("datetime", "isPast", 0, "bool"),
+    ("datetime", "isToday", 0, "bool"),
+    ("datetime", "isFuture", 0, "bool"),
 ];
 
 #[derive(Clone, Debug, PartialEq)]
@@ -131,7 +137,7 @@ fn day(s: &str) -> Option<(u32, u32, u32)> {
 
 /// A moment as RFC 3339 writes it, moved to UTC. A fraction of a second is left out.
 fn moment(s: &str) -> Option<String> {
-    let (mut year, mut month, mut date) = day(s.get(..10)?)?;
+    let (year, month, date) = day(s.get(..10)?)?;
     let b = s.as_bytes();
     if !matches!(b.get(10), Some(b'T' | b't' | b' ')) || b.get(13) != Some(&b':') {
         return None;
@@ -169,37 +175,109 @@ fn moment(s: &str) -> Option<String> {
         }
         _ => return None,
     };
-    let mut minutes = (hour * 60 + minute) as i32 - offset;
-    // An offset is under a day, so the date moves by one day at most.
-    if minutes < 0 {
-        minutes += 1440;
-        if date > 1 {
-            date -= 1;
-        } else {
-            if month > 1 {
-                month -= 1;
-            } else {
-                (year, month) = (year - 1, 12);
-            }
-            date = month_length(year, month);
+    let minutes = i64::from((hour * 60 + minute) as i32 - offset);
+    let at = (days(year.into(), month, date) * 1440 + minutes) * 60 + i64::from(second);
+    text_at(at)
+}
+
+/// Days from 1970 to this one. Years start in March here, so a leap day comes
+/// last.
+fn days(year: i64, month: u32, day: u32) -> i64 {
+    let year = year - i64::from(month <= 2);
+    let (era, of_era) = (year.div_euclid(400), year.rem_euclid(400));
+    let of_year = i64::from((153 * ((month + 9) % 12) + 2) / 5 + day) - 1;
+    era * 146_097 + of_era * 365 + of_era / 4 - of_era / 100 + of_year - 719_468
+}
+
+/// Year, month and day of a number of days since 1970.
+pub(crate) fn civil(day: i64) -> (i64, i64, i64) {
+    let day = day + 719_468;
+    let (era, day) = (day.div_euclid(146_097), day.rem_euclid(146_097));
+    let year = (day - day / 1460 + day / 36_524 - day / 146_096) / 365;
+    let rest = day - (365 * year + year / 4 - year / 100);
+    let month = (5 * rest + 2) / 153;
+    let number = rest - (153 * month + 2) / 5 + 1;
+    let month = if month < 10 { month + 3 } else { month - 9 };
+    (era * 400 + year + i64::from(month <= 2), month, number)
+}
+
+/// The moment so many seconds after 1970 began, in the years 1 to 9999.
+fn text_at(seconds: i64) -> Option<String> {
+    let (year, month, date) = civil(seconds.div_euclid(86_400));
+    let rest = seconds.rem_euclid(86_400);
+    let (hour, minute, second) = (rest / 3600, rest / 60 % 60, rest % 60);
+    (1..=9999)
+        .contains(&year)
+        .then(|| format!("{year:04}-{month:02}-{date:02}T{hour:02}:{minute:02}:{second:02}Z"))
+}
+
+/// Seconds from 1970 to a day or a moment. Its text was checked when it was made.
+fn seconds(text: &str) -> Option<i64> {
+    let (year, month, date) = day(text.get(..10)?)?;
+    let of_day = match text.len() {
+        10 => 0,
+        _ => two(text, 11)? * 3600 + two(text, 14)? * 60 + two(text, 17)?,
+    };
+    Some(days(year.into(), month, date) * 86_400 + i64::from(of_day))
+}
+
+const DAY: i64 = 86_400_000;
+
+/// `due + 7d`, `at - 90m`, and what lies between two of a kind.
+pub(crate) fn time_arithmetic(left: &Val, op: &str, right: &Val) -> Option<ValueResult> {
+    let (at, by) = match (left, op, right) {
+        (Native(at @ (Date(_) | DateTime(_))), "+", Val::Duration(by))
+        | (Val::Duration(by), "+", Native(at @ (Date(_) | DateTime(_)))) => (at, Some(*by)),
+        (Native(at @ (Date(_) | DateTime(_))), "-", Val::Duration(by)) => (at, by.checked_neg()),
+        (Native(Date(a)), "-", Native(Date(b)))
+        | (Native(DateTime(a)), "-", Native(DateTime(b))) => {
+            let between = seconds(a).zip(seconds(b)).map(|(a, b)| (a - b) * 1000);
+            return Some(between.map(Val::Duration).ok_or_else(|| "KS_TYPE".into()));
         }
-    } else if minutes >= 1440 {
-        minutes -= 1440;
-        if date < month_length(year, month) {
-            date += 1;
-        } else {
-            date = 1;
-            if month < 12 {
-                month += 1;
-            } else {
-                (year, month) = (year + 1, 1);
-            }
-        }
+        _ => return None,
+    };
+    Some(moved(at, by).map(Native).map_err(String::from))
+}
+
+/// A day moves by whole days. A moment holds whole seconds.
+fn moved(at: &Domain, by: Option<i64>) -> Result<Domain, &'static str> {
+    let (text, code) = match at {
+        DateTime(text) => (text, "KS_DATETIME"),
+        Date(text) => (text, "KS_DATE"),
+        _ => return Err("KS_TYPE"),
+    };
+    let by = by.ok_or(code)?;
+    if matches!(at, Date(_)) && by % DAY != 0 {
+        return Err("KS_DAYS");
     }
-    (1..=9999).contains(&year).then(|| {
-        let (hour, minute) = (minutes / 60, minutes % 60);
-        format!("{year:04}-{month:02}-{date:02}T{hour:02}:{minute:02}:{second:02}Z")
+    let found = seconds(text).and_then(|from| text_at(from + by.div_euclid(1000)));
+    let found = found.ok_or(code)?;
+    Ok(match at {
+        Date(_) => Date(found[..10].into()),
+        _ => DateTime(found.into()),
     })
+}
+
+/// What `#date`, `#datetime`, `#isPast` and its like give. The compiler reads
+/// the clock for them, in milliseconds. A day is one of UTC.
+fn beside(receiver: &Val, name: &str, args: &[Val]) -> Option<ValueResult> {
+    let at = |ms: i64| text_at(ms.div_euclid(1000)).ok_or("KS_DATETIME");
+    let made = match (receiver, name, args) {
+        (Int(ms), "#date", []) => at(*ms).map(|text| Native(Date(text[..10].into()))),
+        (Int(ms), "#datetime", []) => at(*ms).map(|text| Native(DateTime(text.into()))),
+        (Native(Date(text) | DateTime(text)), "#isPast" | "#isToday" | "#isFuture", [Int(ms)]) => {
+            at(*ms).map(|now| {
+                // One width each, so the order of the text is that of time.
+                Bool(match name {
+                    "#isPast" => **text < now[..text.len()],
+                    "#isFuture" => **text > now[..text.len()],
+                    _ => text[..10] == now[..10],
+                })
+            })
+        }
+        _ => return None,
+    };
+    Some(made.map_err(String::from))
 }
 
 impl fmt::Display for Domain {
@@ -353,9 +431,9 @@ impl Domain {
             }
             (Hex(s), "bytes") => Int(s.len().div_ceil(2) as i64),
             (Slug(s), "words") => {
-                let words: Vec<_> = s.split('-').take(10001).map(|p| Str(p.into())).collect();
-                if words.len() > 10000 {
-                    return Err("KS_VALUE_LIMIT".into());
+                let mut words = Vec::new();
+                for word in s.split('-') {
+                    crate::room::keep(&mut words, Str(word.into()))?;
                 }
                 Val::List(Shared::new(words))
             }
@@ -489,6 +567,8 @@ pub fn call(receiver: Val, name: &str, args: &[Val]) -> ValueResult {
             "reveal" if receiver.is_private() => return Err("KS_PRIVATE".into()),
             "reveal" => return Ok(receiver.reveal()),
             "hide" => return Ok(receiver.hide()),
+            // Whether a `catch` without a name takes this failure.
+            "#ordinary" => return Ok(Val::Bool(!crate::faults::named_only(&receiver))),
             "isHidden" => return Ok(Val::Bool(matches!(receiver, Val::Hidden(_)))),
             _ => {}
         }
@@ -502,6 +582,9 @@ pub fn call(receiver: Val, name: &str, args: &[Val]) -> ValueResult {
         return crate::slots::call(&receiver, name, args);
     }
     if name.starts_with('#') {
+        if let Some(found) = beside(&receiver, name, args) {
+            return found;
+        }
         return receiver.internal(name, args);
     }
     let mut receiver = receiver;

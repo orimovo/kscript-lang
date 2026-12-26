@@ -3,6 +3,7 @@
 //! `rustc`.
 use crate::{
     gc::Shared,
+    room,
     values::{MAX_BYTES, MAX_ITEMS, Val},
 };
 use std::collections::BTreeMap;
@@ -109,19 +110,13 @@ fn selected(value: &Val, names: &[Val], out: &mut String, depth: usize) -> Resul
                 if i > 0 {
                     out.push(',');
                 }
-                quote(key, out);
+                quote(key, out)?;
                 out.push(':');
                 encode(item, out, depth + 1, false)?;
-                if out.len() > MAX_BYTES {
-                    return Err("KS_VALUE_LIMIT".into());
-                }
             }
             out.push('}');
         }
         other => encode(other, out, depth, false)?,
-    }
-    if out.len() > MAX_BYTES {
-        return Err("KS_VALUE_LIMIT".into());
     }
     Ok(())
 }
@@ -155,11 +150,14 @@ pub fn method(value: &Val, name: &str, args: &[Val]) -> Result<Val, String> {
         }
         // Every malformed or over-limit input is one catchable code, so hostile
         // input never ends the program.
-        ("parseJson", Val::Str(s)) => parse(s).ok_or_else(|| "KS_TYPE".into()),
+        ("parseJson", Val::Str(s)) => parse(s).ok_or_else(refused),
         ("toBase64Url", Val::Str(s)) => to_base64(s.as_bytes()),
-        ("fromBase64Url", Val::Str(s)) => Ok(from_base64(s.as_bytes())
-            .and_then(|b| String::from_utf8(b).ok())
-            .map_or(Val::Null, |s| Val::Str(s.into()))),
+        ("fromBase64Url", Val::Str(s)) => {
+            room::room(s.len() * 2)?;
+            Ok(from_base64(s.as_bytes())
+                .and_then(|b| String::from_utf8(b).ok())
+                .map_or(Val::Null, |s| Val::Str(s.into())))
+        }
         ("randomGenerator", Val::Str(seed)) => {
             let mut state = seeded(seed).ok_or("KS_TYPE")?;
             for _ in 0..15 {
@@ -167,7 +165,7 @@ pub fn method(value: &Val, name: &str, args: &[Val]) -> Result<Val, String> {
             }
             Ok(Val::Str(text(state).into()))
         }
-        (_, Val::Str(s)) => draw(s, name, args).ok_or_else(|| "KS_TYPE".into()),
+        (_, Val::Str(s)) => draw(s, name, args).ok_or_else(refused),
         ("exp", Val::Float(n)) => float(n.exp()),
         ("atan2", Val::Float(y)) => match args {
             [Val::Float(x)] => float(y.atan2(*x)),
@@ -184,6 +182,11 @@ pub fn method(value: &Val, name: &str, args: &[Val]) -> Result<Val, String> {
         },
         _ => Err("KS_METHOD".into()),
     }
+}
+
+/// Without memory it was not the input that is wrong.
+fn refused() -> String {
+    crate::memory::check().err().unwrap_or("KS_TYPE").into()
 }
 
 fn float(n: f64) -> Result<Val, String> {
@@ -254,6 +257,7 @@ fn draw(generator: &str, name: &str, args: &[Val]) -> Option<Val> {
             items[between(&mut state, 0, items.len() as i64 - 1) as usize].clone()
         }
         ("randomShuffle", [Val::List(items)]) => {
+            room::items(items.len()).ok()?;
             let mut copy = items.to_vec();
             for i in (1..copy.len()).rev() {
                 let j = between(&mut state, 0, i as i64) as usize;
@@ -271,9 +275,7 @@ fn draw(generator: &str, name: &str, args: &[Val]) -> Option<Val> {
 }
 
 fn to_base64(bytes: &[u8]) -> Result<Val, String> {
-    if bytes.len().div_ceil(3) * 4 > MAX_BYTES {
-        return Err("KS_VALUE_LIMIT".into());
-    }
+    room::room(bytes.len().div_ceil(3) * 8)?;
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {
         let mut word = [0; 4];
@@ -316,6 +318,8 @@ fn encode(value: &Val, out: &mut String, depth: usize, shown: bool) -> Result<()
         out.push_str("null");
         return Ok(());
     };
+    // Asked before every value: shared subtrees cannot expand without bound.
+    room::fit(out, 64)?;
     match value {
         Val::Null => out.push_str("null"),
         Val::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
@@ -348,7 +352,7 @@ fn encode(value: &Val, out: &mut String, depth: usize, shown: bool) -> Result<()
                 if i > 0 {
                     out.push(',');
                 }
-                quote(key, out);
+                quote(key, out)?;
                 out.push(':');
                 encode(item, out, depth + 1, shown)?;
             }
@@ -358,22 +362,21 @@ fn encode(value: &Val, out: &mut String, depth: usize, shown: bool) -> Result<()
         Val::Hidden(_) => return Err("KS_HIDDEN".into()),
         // A function has no data form.
         Val::Function(_) => return Err("KS_TYPE".into()),
-        _ => quote(&value.checked_text()?, out),
-    }
-    // Checked after every value: shared subtrees cannot expand without bound.
-    if out.len() > MAX_BYTES {
-        return Err("KS_VALUE_LIMIT".into());
+        Val::Str(text) => quote(text, out)?,
+        _ => quote(&value.checked_text()?, out)?,
     }
     Ok(())
 }
 
-fn quote(text: &str, out: &mut String) {
+fn quote(text: &str, out: &mut String) -> Result<(), &'static str> {
+    // An escape is up to six times as long as what it stands for.
+    let long = text.bytes().map(|b| match b {
+        b' '.. => 1 + usize::from(matches!(b, b'"' | b'\\')),
+        _ => 6,
+    });
+    room::fit(out, long.sum::<usize>() + 64)?;
     out.push('"');
     for c in text.chars() {
-        // Refused by the caller. A control character is written as six.
-        if out.len() > MAX_BYTES {
-            return;
-        }
         match c {
             '"' => out.push_str("\\\""),
             '\\' => out.push_str("\\\\"),
@@ -385,13 +388,19 @@ fn quote(text: &str, out: &mut String) {
         }
     }
     out.push('"');
+    Ok(())
 }
 
 pub(crate) fn parse(text: &str) -> Option<Val> {
-    if text.len() > MAX_BYTES {
+    // What a visitor sent stays small, however short its text is.
+    let small = room::request();
+    if small && text.len() > MAX_BYTES {
         return None;
     }
     let mut parser = Parser::new(text);
+    if !small {
+        (parser.most, parser.items) = (usize::MAX, usize::MAX);
+    }
     let value = parser.value(0)?;
     parser.space();
     // The runtime's aggregate size cap is fatal later, so apply it here where
@@ -403,6 +412,9 @@ pub(crate) struct Parser<'a> {
     text: &'a str,
     at: usize,
     nodes: usize,
+    /// How many values, and how many in one list or map.
+    most: usize,
+    items: usize,
 }
 
 impl<'a> Parser<'a> {
@@ -411,6 +423,8 @@ impl<'a> Parser<'a> {
             text,
             at: 0,
             nodes: 0,
+            most: MAX_NODES,
+            items: MAX_ITEMS,
         }
     }
 
@@ -450,7 +464,7 @@ impl<'a> Parser<'a> {
 
     fn value(&mut self, depth: usize) -> Option<Val> {
         self.nodes += 1;
-        if self.nodes > MAX_NODES || crate::memory::check().is_err() {
+        if self.nodes > self.most || crate::memory::check().is_err() {
             return None;
         }
         self.space();
@@ -461,10 +475,11 @@ impl<'a> Parser<'a> {
                 let mut items = Vec::new();
                 self.space();
                 while !self.eat(b']') {
-                    if !items.is_empty() && !self.eat(b',') || items.len() == MAX_ITEMS {
+                    if !items.is_empty() && !self.eat(b',') || items.len() == self.items {
                         return None;
                     }
-                    items.push(self.value(depth + 1)?);
+                    let item = self.value(depth + 1)?;
+                    room::keep(&mut items, item).ok()?;
                     self.space();
                 }
                 Val::List(Shared::new(items))
@@ -474,7 +489,7 @@ impl<'a> Parser<'a> {
                 let mut items = BTreeMap::new();
                 self.space();
                 while !self.eat(b'}') {
-                    if !items.is_empty() && !self.eat(b',') || items.len() == MAX_ITEMS {
+                    if !items.is_empty() && !self.eat(b',') || items.len() == self.items {
                         return None;
                     }
                     self.space();
@@ -561,6 +576,7 @@ impl<'a> Parser<'a> {
             while matches!(self.peek(), Some(c) if c >= b' ' && c != b'"' && c != b'\\') {
                 self.at += 1;
             }
+            room::fit(&mut out, self.at - start).ok()?;
             out.push_str(&self.text[start..self.at]);
             if self.eat(b'"') {
                 return Some(out);

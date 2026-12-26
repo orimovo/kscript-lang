@@ -1,7 +1,7 @@
 // Revalidate the provider's data at the effect boundary, including hand-built setups.
 use super::project::command_env::Files;
 use crate::json::json;
-use crate::{Result, diagnostic, process, stdio};
+use crate::{Result, diagnostic, process, stdio, system};
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -402,7 +402,11 @@ impl Lifecycle {
         STOP.load(Ordering::Relaxed)
     }
     pub(crate) fn execute<T>(&self, run: impl FnOnce() -> Result<T>) -> Result<T> {
-        ctrlc::set_handler(|| STOP.store(true, Ordering::Relaxed)).map_err(|_| failed())?;
+        ctrlc::set_handler(|| {
+            STOP.store(true, Ordering::Relaxed);
+            system::interrupt();
+        })
+        .map_err(|_| failed())?;
         crate::asking::until(Self::stopped);
         let mut ids = vec![];
         let docker = |args: &[String], input: Option<String>, until| {
@@ -478,10 +482,13 @@ impl Lifecycle {
                 migrate(&ports)?;
             }
             self.steps(&self.before)?;
-            let result = if Self::stopped() {
-                Err(failed())
-            } else {
-                run()
+            let result = {
+                // Its step count has no end, so it looks for the signal itself.
+                let _endable = system::endable();
+                match Self::stopped() {
+                    true => Err(failed()),
+                    false => run(),
+                }
             };
             let cleanup = self.steps(&self.after);
             result.and_then(|v| cleanup.map(|_| v))

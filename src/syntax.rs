@@ -39,6 +39,9 @@ pub struct Catch {
     pub body: Vec<Stmt>,
 }
 
+// A declaration of a type is the largest. A file has few, and a box would be in
+// the way of everything that reads one.
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, PartialEq)]
 pub enum S {
     Lambda(String, Box<Function>),
@@ -202,6 +205,8 @@ pub struct Refinement {
     pub rules: Vec<StructRule>,
     /// See `asks()`. Boxed, because few declarations have any.
     pub asked: Option<Box<Asks>>,
+    /// What a `throw` of an `error` may leave out: `message` and fields.
+    pub defaults: Vec<(String, Expr)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -2621,6 +2626,7 @@ impl<'a> Parser<'a> {
                 tidy: None,
                 check: None,
                 spans: vec![],
+                defaults: Vec::new(),
             }),
         });
         output.append(&mut inline);
@@ -2929,9 +2935,17 @@ impl<'a> Parser<'a> {
                     ));
                 }
             } else {
-                let message = self.expr(1)?;
-                keys.push((message.start, message.end));
-                fields.push(("message".into(), message));
+                // A declared error may have its message: the compiler asks.
+                let bare = self.peek().newline
+                    || matches!(
+                        self.text(),
+                        "" | "{" | "}" | ";" | ")" | "," | "else" | "finally" | "catch"
+                    );
+                if !bare {
+                    let message = self.expr(1)?;
+                    keys.push((message.start, message.end));
+                    fields.push(("message".into(), message));
+                }
                 // `throw Name "message" { field: value }` adds the payload.
                 if self.text() == "{" && !self.peek().newline {
                     let (more, spans) = self.error_fields()?;
@@ -2943,7 +2957,8 @@ impl<'a> Parser<'a> {
             return Ok(E::Throw(Some(Box::new(self.expr(1)?))));
         }
         for key in ["type", "message"] {
-            if !fields.iter().any(|(name, _)| name == key) {
+            let named = key == "message" && fields.iter().any(|(name, _)| name == "type");
+            if !named && !fields.iter().any(|(name, _)| name == key) {
                 return Err(self.peek().error("Expected type and message"));
             }
         }
@@ -3106,16 +3121,18 @@ impl<'a> Parser<'a> {
             "export"
                 if top
                     && (matches!(self.ahead(1), "type" | "interface" | "enum")
-                        || self.ahead(1) == "error" && matches!(self.ahead(3), "{" | "(")
+                        || self.ahead(1) == "error"
+                            && matches!(self.ahead(3), "{" | "(" | "extends")
                         || self.ahead(1) == "sealed" && self.ahead(2) == "type"
                         || self.ahead(1) == "json" && self.ahead(3) == "for") =>
             {
                 self.bump();
                 S::Type(self.refinement(true)?)
             }
-            // `error` stays an ordinary name unless a name and a bracket follow.
+            // `error` stays an ordinary name unless a name and a bracket or
+            // `extends` follow.
             "error"
-                if matches!(self.ahead(2), "{" | "(")
+                if matches!(self.ahead(2), "{" | "(" | "extends")
                     && self.tokens.get(self.at + 1).is_some_and(|next| {
                         next.word()
                             && !next.newline
@@ -3351,9 +3368,29 @@ impl<'a> Parser<'a> {
                 word.end,
             ));
         }
-        let (choices, one_of) = errors::answer(self)?;
-        // The braces may be left out when the brackets already make it one.
-        let fields = choices.is_empty() || self.text() == "{";
+        let (choices, one_of, mut defaults) = errors::answer(self)?;
+        let mut with = vec![];
+        if self.take("extends") {
+            let word = self.peek();
+            // `alias.Name` names an exported error of another file.
+            let parent = if self.ahead(1) == "." {
+                let alias = self.name()?;
+                self.need(".")?;
+                format!("{alias}.{}", self.type_name()?)
+            } else {
+                self.type_name()?
+            };
+            // An add-on passes on a refusal by its name alone.
+            if parent.rsplit('.').next() == Some("Forbidden") {
+                let text = "An error cannot extend Forbidden";
+                return Err(diagnostic_at("KS_TYPE", text, word.start, self.end()));
+            }
+            with.push(parent);
+        }
+        // The braces may be left out when the brackets or a parent already make
+        // it one.
+        let fields =
+            choices.is_empty() && defaults.is_empty() && with.is_empty() || self.text() == "{";
         if fields {
             self.tokens[self.at].block = true;
             self.need("{")?;
@@ -3380,8 +3417,11 @@ impl<'a> Parser<'a> {
             }
             self.need(":")?;
             let kind = self.peek();
-            members.push((label, self.ty()?));
+            members.push((label.clone(), self.ty()?));
             spans.push((kind.start, self.end()));
+            if self.take("=") {
+                defaults.push((label, errors::default(self)?));
+            }
             if !self.take(",") && !self.take(";") && !self.peek().newline && self.text() != "}" {
                 return Err(self.peek().error("Expected a separator between fields"));
             }
@@ -3400,6 +3440,8 @@ impl<'a> Parser<'a> {
             one_of,
             error: true,
             spans,
+            defaults,
+            with,
             ..Refinement::default()
         })
     }
@@ -3537,6 +3579,7 @@ impl<'a> Parser<'a> {
                             tidy: None,
                             check: None,
                             spans: vec![],
+                            defaults: Vec::new(),
                         }),
                     });
                     (key, record)
@@ -3569,6 +3612,7 @@ impl<'a> Parser<'a> {
                 tidy: None,
                 check: None,
                 spans: vec![],
+                defaults: Vec::new(),
             });
         }
         let sealed = self.take("sealed");
@@ -3758,6 +3802,7 @@ impl<'a> Parser<'a> {
             rules: vec![],
             asked: None,
             spans: vec![],
+            defaults: Vec::new(),
         })
     }
     fn integer_bound(&mut self) -> Result<i64> {
@@ -4858,6 +4903,14 @@ impl<'a> Parser<'a> {
         self.depth -= 1;
         Ok(E::Ternary(Box::new(test), Box::new(yes), Box::new(no)))
     }
+    /// `catch =>`, `catch Name =>`, `catch errors.Name | Other =>`.
+    fn recovers(&self) -> bool {
+        let mut at = 1;
+        while matches!(self.ahead(at + 1), "." | "|") {
+            at += 2;
+        }
+        self.ahead(1) == "=>" || self.ahead(at + 1) == "=>"
+    }
     // The last arm of a `match`: `any =>`, or `_ =>` until libraries move.
     // `any` is a type name elsewhere and an ordinary word in a longer pattern.
     fn catch_all(&self) -> bool {
@@ -5055,6 +5108,15 @@ impl<'a> Parser<'a> {
                 }
                 self.tokens[self.at].right = !matches!(t.text, "not" | "!");
                 self.bump();
+                // A minus before a number belongs to it when a member or
+                // method follows: `-5->abs()` is 5. The formatter drops a space
+                // after the minus, so a space must not change the meaning.
+                let onto = t.text == "-"
+                    && self.text().starts_with(|c: char| c.is_ascii_digit())
+                    && self
+                        .tokens
+                        .get(self.at + 1)
+                        .is_some_and(|next| matches!(next.text, "." | "?." | "->"));
                 // The magnitude of the minimum integer has no positive
                 // literal. A following postfix still binds first. A bracket
                 // on the next line starts another statement.
@@ -5067,7 +5129,17 @@ impl<'a> Parser<'a> {
                     self.bump();
                     return Ok(E::Int(i64::MIN));
                 }
-                Ok(E::Unary(t.text.into(), Box::new(self.expr(12)?)))
+                if onto {
+                    match self.atom()? {
+                        E::Int(n) => return Ok(E::Int(-n)),
+                        E::Float(n) => return Ok(E::Float(-n)),
+                        // A duration keeps the minus as an operator.
+                        _ => self.at -= 1,
+                    }
+                }
+                // `**` binds tighter than a sign before it: `-2 ** 2` is -4.
+                let binds = if matches!(t.text, "-" | "+") { 10 } else { 12 };
+                Ok(E::Unary(t.text.into(), Box::new(self.expr(binds)?)))
             }
             "(" => {
                 self.bump();
@@ -5574,15 +5646,7 @@ impl<'a> Parser<'a> {
         loop {
             let op = self.text();
             let prec = match op {
-                "catch"
-                    if !self.clause
-                        && !self.peek().newline
-                        && (self.ahead(1) == "=>"
-                            || self.ahead(2) == "=>"
-                            || self.ahead(2) == "." && self.ahead(4) == "=>") =>
-                {
-                    0
-                }
+                "catch" if !self.clause && !self.peek().newline && self.recovers() => 0,
                 "?" if self.safe_arrow() => 13,
                 "?" => 1,
                 "??" => 2,
@@ -5641,10 +5705,17 @@ impl<'a> Parser<'a> {
                         None
                     } else {
                         let mut word = self.name()?;
-                        // `alias.Name` selects an error another module declared.
-                        if self.take(".") {
-                            word.push('.');
-                            word.push_str(&self.type_name()?);
+                        loop {
+                            // `alias.Name` selects an error another module declared.
+                            if self.take(".") {
+                                word.push('.');
+                                word.push_str(&self.type_name()?);
+                            }
+                            if !self.take("|") {
+                                break;
+                            }
+                            word.push('|');
+                            word.push_str(&self.name()?);
                         }
                         Some(word)
                     };
@@ -5834,19 +5905,14 @@ pub(crate) fn editor_tokens(source: &str) -> impl Iterator<Item = (usize, &str)>
     .take(150_000)
 }
 
-/// Currency codes with a money literal. Keep in step with the precision
-/// table in values.rs. Other words such as MAX1, UTF8 or SHA1 are names.
-pub(crate) const CURRENCIES: [&str; 38] = [
-    "AED", "AUD", "BHD", "BRL", "BTN", "CAD", "CHF", "CLP", "CNY", "CZK", "DKK", "EUR", "GBP",
-    "HKD", "INR", "JOD", "JPY", "KRW", "KWD", "MXN", "NOK", "NZD", "OMR", "PLN", "SEK", "SGD",
-    "THB", "TND", "USD", "VND", "XAF", "XAG", "XAU", "XCD", "XDR", "XOF", "XPF", "ZAR",
-];
-
 /// A known currency code and a digit start a money literal such as GBP5.
-/// An expression never reads a binding with such a name.
+/// An expression never reads a binding with such a name. Other words such as
+/// MAX1, UTF8 or SHA1 are names.
 pub(crate) fn money_literal(word: &str) -> bool {
     word.as_bytes().get(3).is_some_and(u8::is_ascii_digit)
-        && word.get(..3).is_some_and(|code| CURRENCIES.contains(&code))
+        && word
+            .get(..3)
+            .is_some_and(|code| crate::currencies::decimals(code).is_some())
 }
 
 /// The `}` that closes a fence brace whose text starts at `from`, past any
@@ -6863,6 +6929,7 @@ mod tests {
                 tidy: None,
                 check: None,
                 error: false,
+                defaults: Vec::new(),
                 spans: vec![],
             })
         );

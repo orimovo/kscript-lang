@@ -727,5 +727,6 @@ pub(super) fn interface(
         tidy: None,
         check: None,
         error: false,
+        defaults: Vec::new(),
     }
 }

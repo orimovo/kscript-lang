@@ -46,8 +46,9 @@ pub struct Rule {
     /// A type with no fields has no rules between them, so its list holds its
     /// own messages instead, each `$rule:message`, then `;`.
     pub checks: Vec<Name>,
-    /// The type ID plus one that a checked value carries, so that a method is
-    /// picked for it where its type is not written. Zero for the rest.
+    /// The type ID plus one that a checked value carries: of an error, so that a
+    /// `catch` can tell two of one name apart, and of a struct whose method is
+    /// picked where its type is not written. Zero for the rest.
     pub shape: u32,
     /// `tidy:` and `check:`, the functions of the type.
     pub hooks: Vec<Hook>,
@@ -103,6 +104,8 @@ impl Hook {
         if checking() {
             return Err("KS_CHECK".into());
         }
+        // A list of values has no other place that sees the deadline.
+        crate::room::look()?;
         // Nothing noted means that all of it is paid.
         left(0);
         let result = crate::runtime::aside(|| run(value.clone()));
@@ -240,6 +243,10 @@ impl Rule {
             .and_then(|id| u32::try_from(id).ok()?.checked_mul(2)?.checked_add(64))
             .map(|kind| kind + u32::from(item.ends_with('?')));
         let known = kind.map_or(0, |kind| items.checked(kind));
+        if known < items.len() {
+            crate::room::items(items.len() - known)?;
+            crate::room::work(items.measured().0)?;
+        }
         let check = |v: &Val| Self::kind(item, v.clone(), rules, depth + 1, decode);
         let checked = items[known..]
             .iter()
@@ -258,7 +265,7 @@ impl Rule {
                 });
             }
             let (size, height) = known_size
-                .filter(|(size, _)| *size <= crate::values::MAX_BYTES)
+                .filter(|(size, _)| *size <= crate::room::MOST)
                 .unwrap_or_default();
             items.make_mut().splice(known.., checked).for_each(drop);
             items.set_measured(size, height);
