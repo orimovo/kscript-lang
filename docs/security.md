@@ -400,7 +400,7 @@ Each entry with delegated operations can also measure UTF-8 length through `host
 | About | Rule |
 | --- | --- |
 | Hidden value | `<hidden>`, also inside a list, a map or a struct. A private field is left out |
-| Text of a visitor | Every line end, control character and mark that turns text around is escaped, in text and in JSON. So it can neither forge a line nor steer a terminal. At a terminal a message is quoted when it holds `=` or `"` or begins with `[`, so it cannot pass for a field or a logger |
+| Text of a visitor | Every line end, control character, invisible mark and mark that turns text around is escaped, in text and in JSON. So it can neither forge a line nor steer a terminal. At a terminal a message is quoted when it holds `=` or `"` or begins with `[`, so it cannot pass for a field or a logger |
 | Names of the logger | A field called `time`, `level`, `message`, `logger` or `cut` is written with an underscore after it, so it cannot stand in for them. `http` and `schedule` are the loggers of the host, in any case: another logger with such a name is written `http_`. Any other name is what the package says it is |
 | Size | 16 KiB a line. A service that nobody reads keeps 256 KiB and drops the rest |
 | Time | The clock of the machine. A package learns nothing from it: the calls give nothing back, and `log.entries()` is `KS_TEST_ONLY` outside a test |

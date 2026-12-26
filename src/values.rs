@@ -846,10 +846,8 @@ pub(crate) struct Renderer<'a, T> {
 impl<T: TextOutput> Write for Renderer<'_, T> {
     fn write_str(&mut self, s: &str) -> fmt::Result {
         self.remaining = self.remaining.checked_sub(s.len()).ok_or(fmt::Error)?;
-        if !self.overflowed && self.out.push_checked(s).is_err() {
-            self.overflowed = true;
-            // Enough to find what is wrong with an operand of a usual size.
-            self.remaining = self.remaining.min(MAX_BYTES);
+        if !self.overflowed {
+            self.overflowed = self.out.push_checked(s).is_err();
         }
         Ok(())
     }

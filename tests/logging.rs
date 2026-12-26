@@ -422,3 +422,25 @@ log.write("info", "a \"quoted\" word", "http] request failed [x")
         );
     }
 }
+
+/// A mark that nobody sees would make one name look like another.
+#[test]
+fn a_mark_that_shows_nothing_is_escaped() {
+    let marks: String = ('\u{200b}'..='\u{200f}')
+        .chain('\u{2060}'..='\u{2064}')
+        .chain(['\u{61c}', '\u{feff}'])
+        .collect();
+    let program = program(&format!(
+        "log.write(\"error\", \"a{marks}\", \"http{marks}\", {{\"b{marks}\": \"c{marks}\"}})"
+    ));
+    for format in ["json", "text"] {
+        for output in both(&program, &["--log-format", format]) {
+            let line = lines(&output).remove(0);
+            assert!(!line.contains(|c| marks.contains(c)), "{line:?}");
+            for mark in marks.chars() {
+                let escaped = format!("\\u{:04x}", u32::from(mark));
+                assert_eq!(line.matches(&escaped).count(), 4, "{line}");
+            }
+        }
+    }
+}

@@ -334,12 +334,14 @@ impl Line {
                 '\n' => self.text.push_str("\\n"),
                 '\r' => self.text.push_str("\\r"),
                 '\t' => self.text.push_str("\\t"),
-                // They end a line, or make a terminal show another one.
+                // They end a line, make a terminal show another one, or show
+                // nothing and so let one name pass for another.
                 '\u{61c}'
-                | '\u{200e}'
-                | '\u{200f}'
+                | '\u{200b}'..='\u{200f}'
                 | '\u{2028}'..='\u{202e}'
-                | '\u{2066}'..='\u{2069}' => self.code(c),
+                | '\u{2060}'..='\u{2064}'
+                | '\u{2066}'..='\u{2069}'
+                | '\u{feff}' => self.code(c),
                 c if c.is_control() => self.code(c),
                 '"' | '\\' if quoted => {
                     self.text.push('\\');
