@@ -179,7 +179,10 @@ echo "{day} {at}"
     let out = s.native();
     assert!(out.status.success(), "{out:?}");
     assert_eq!(out.stdout, format!("{expected}\n").as_bytes());
-    for source in ["echo '2026-02-29'->toDate()", "echo '2026-01-02'->toDateTime()"] {
+    for source in [
+        "echo '2026-02-29'->toDate()",
+        "echo '2026-01-02'->toDateTime()",
+    ] {
         assert_eq!(Script::new(source).invoke("run", &[], 3)["code"], "KS_TYPE");
     }
 }

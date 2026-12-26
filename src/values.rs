@@ -2313,11 +2313,7 @@ fn text_method(s: Text, name: &str, args: &[Val]) -> ValueResult {
         ("toInt" | "toNumber", _) => number(&s, name == "toInt", args.first()),
         // The rule of a date or datetime literal, and nothing more lenient.
         ("toDate" | "toDateTime", []) => {
-            let kind = if name == "toDate" {
-                "date"
-            } else {
-                "datetime"
-            };
+            let kind = if name == "toDate" { "date" } else { "datetime" };
             let found = Domain::parse(kind, &s).map_err(|_| "KS_TYPE")?;
             Ok(Native(found))
         }
