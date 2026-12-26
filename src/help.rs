@@ -96,6 +96,23 @@ pub(crate) fn topic(name: &str) -> Result<&'static str> {
         "update" => {
             "kscript update\n\nVerify and install the latest prebuilt release in the same directory and profile."
         }
+        #[cfg(all(feature = "host", feature = "ide"))]
+        "version" => {
+            r#"kscript version                    Which KScript runs here, and what chose it
+  kscript version list               The versions on this computer
+  kscript version install [X]        Keep a version, or the one asked for here
+  kscript version use X|latest       Choose the version of this computer
+  kscript version pin X|0.66|latest  Write the version into kscript.json
+  kscript version unpin              Take it out again
+  kscript version remove X           Delete a kept version
+
+X is a release such as 0.18.0, or a series such as 0.18, its newest release.
+KSCRIPT_USE=X runs one command with a version. A version that a project asks
+for is never downloaded by itself: in CI write --install-version in front.
+
+Example
+  kscript --install-version test"#
+        }
         #[cfg(not(feature = "host"))]
         "run" => concat!(
             run_usage!(),
@@ -550,6 +567,9 @@ fn print_help(name: Option<&str>, json_mode: bool) -> Result<bool> {
     #[cfg(feature = "ide")]
     if name.is_none() {
         text = text.replace("  fmt         Format files in place\n", "");
+        let update = "  update      Update this managed CLI in place\n";
+        let version = "  version     Keep several versions and switch between them\n";
+        text = text.replace(update, &[update, version].concat());
         #[cfg(feature = "host")]
         {
             let serve = "  serve       Serve an HTTP application on loopback by default\n";

@@ -4,6 +4,7 @@
 use super::{Result, manifest_error};
 use crate::json::json;
 use crate::maps::BTreeSet;
+use crate::version::Version;
 use serde_json::Value;
 
 // The keys of each object: the type of the value, who may set it (`a` an
@@ -11,7 +12,7 @@ use serde_json::Value;
 // a table of texts costs every program that carries it an address per name.
 const KEYS: &str = "n*schemaVersion s*name s*version s*kind o*check samain oapaths llfolders olexports \
     llparts o*dependencies oadevDependencies l*capabilities olcommands oahttp oasettings \
-    oaenvironments oaapp oabuild slkscript";
+    oaenvironments oaapp oabuild s*kscript";
 const DEPENDENCY: &str = "s*path s*version l*labels o*pin b*service b*listen \
     b*write b*edit b*handlers l*host blshared sacommit sasha256";
 const HTTP: &str = "l*contentSecurityPolicy l*cacheControl l*referrerPolicy l*openerPolicy \
@@ -135,27 +136,82 @@ fn without(text: &str, place: &Place) -> String {
 /// a setting nor its digest.
 #[cfg(feature = "host")]
 pub(super) fn pinned(text: &str, data: &Value, application: bool) -> String {
-    let mut kept = text.to_owned();
     let alone = data["http"].as_object().is_some_and(|http| http.len() == 1);
     let port = if alone { "/http" } else { "/http/port" };
     let mut cut = vec!["/settings", "/environments"];
-    // How an application is checked changes nothing that it runs.
-    cut.extend(application.then_some("/check"));
+    // How an application is checked, and which KScript its project asks for,
+    // change nothing in the packages that the lock covers.
+    cut.extend(application.then_some(["/check", "/kscript"]).into_iter().flatten());
     cut.extend(data.pointer("/http/port").map(|_| port));
-    for pointer in cut {
-        if let Some(place) = places(&kept).iter().find(|p| p.pointer == pointer) {
+    omit(text, &cut)
+}
+
+/// Without a host there are no such values.
+#[cfg(not(feature = "host"))]
+pub(super) fn pinned(text: &str, _: &Value, application: bool) -> String {
+    let cut: &[&str] = if application { &["/check", "/kscript"] } else { &[] };
+    omit(text, cut)
+}
+
+/// The text without the members at these pointers.
+fn omit(text: &str, pointers: &[&str]) -> String {
+    let mut kept = text.to_owned();
+    for pointer in pointers {
+        if let Some(place) = places(&kept).iter().find(|p| p.pointer == *pointer) {
             kept = without(&kept, place);
         }
     }
     kept
 }
 
-/// Without a host there are no such values.
-#[cfg(not(feature = "host"))]
-pub(super) fn pinned(text: &str, _: &Value, application: bool) -> String {
-    let found = application.then(|| places(text)).unwrap_or_default();
-    let check = found.iter().find(|p| p.pointer == "/check");
-    check.map_or_else(|| text.to_owned(), |place| without(text, place))
+/// An exact release, such as `0.66.2` or `0.67.0-rc.1`, and nothing else: no
+/// path, address, range or build note.
+pub(crate) fn release(text: &str) -> Option<Version> {
+    let version = Version::parse(text).ok()?;
+    let candidate = match version.pre.split_once('.') {
+        None => version.pre.is_empty(),
+        Some((word, number)) => {
+            matches!(word, "alpha" | "beta" | "rc") && number.bytes().all(|b| b.is_ascii_digit())
+        }
+    };
+    (candidate && version.text == text && !text.contains('+')).then_some(version)
+}
+
+/// A series such as `0.66`: its releases, never a candidate.
+pub(crate) fn series(text: &str) -> bool {
+    text.matches('.').count() == 1
+        && release(&[text, ".0"].concat()).is_some_and(|v| v.pre.is_empty())
+}
+
+/// The text of an application's kscript.json that asks for this KScript, or for
+/// none. Everything else stays as it was written.
+#[cfg(feature = "ide")]
+pub(crate) fn set_version_pin(text: &str, pin: Option<&str>) -> String {
+    let all = places(text);
+    let found = all.iter().find(|p| p.pointer == "/kscript");
+    let Some(pin) = pin else {
+        return found.map_or_else(|| text.to_owned(), |place| without(text, place));
+    };
+    let value = Value::from(pin).to_string();
+    if let Some(place) = found {
+        return [&text[..place.value.0], &value, &text[place.value.1..]].concat();
+    }
+    let member = ["\"kscript\": ", &value].concat();
+    // After the last member, on a line of its own where it has one.
+    let top = |p: &&Place| p.pointer.matches('/').count() == 1;
+    match all.iter().rev().find(top) {
+        Some(last) => {
+            let before = &text[..last.name.0];
+            let space = &before[before.trim_end().len()..];
+            let space = if space.is_empty() { " " } else { space };
+            let at = last.value.1;
+            [&text[..at], ",", space, &member, &text[at..]].concat()
+        }
+        None => {
+            let at = text.find('{').map_or(0, |at| at + 1);
+            [&text[..at], &member, &text[at..]].concat()
+        }
+    }
 }
 
 /// Put the place of `pointer` into a diagnostic about this text.
