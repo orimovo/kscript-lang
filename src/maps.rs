@@ -765,6 +765,5 @@ fn places(len: usize, order: &mut dyn FnMut(usize, usize) -> Ordering) -> Vec<us
     places
 }
 
-#[path = "maps/tests.rs"]
 #[cfg(test)]
 mod tests;
