@@ -1,13 +1,16 @@
 //! Scoped calls lower to direct calls and branches. Declared methods
 //! are separate bodies attached to the completed interface value.
 use super::*;
-use crate::syntax::{Child, FIELD_TYPE};
+use crate::syntax::{Child, FIELD_TYPE, FITS_CALL, Param};
 
 /// The `FieldType` members the compiler answers: whether a field has a
 /// default, where the ID it holds is stored and whether the library fills it.
 const HAS_DEFAULT: &str = "hasDefault";
 const REFERENCES: &str = "references";
 const FILLED: &str = "filled";
+/// The member through which a library asks for the check of a stored value.
+const FITS: &str = "fits";
+const FITS_TYPE: &str = "fn(any): bool";
 #[cfg(feature = "host")]
 mod after;
 #[cfg(feature = "host")]
@@ -926,6 +929,17 @@ impl Compiler<'_, '_> {
         if covered && asks("hidden") {
             fields.push(("hidden".into(), expr(E::Bool(true))));
         }
+        // Only the compiler knows what a list of records or enums holds, or
+        // what a rule takes, so a library that asks gets the check itself.
+        let takes =
+            declared.is_some_and(|d| d.members.iter().any(|(n, t)| n == FITS && t == FITS_TYPE));
+        if takes
+            && union.is_none()
+            && resolved.contains('#')
+            && let Some(check) = self.fit_check(&resolved, (start, start + kind.len()))
+        {
+            fields.push((FITS.into(), check));
+        }
         // `= null` is a default too, which `default` alone cannot say.
         if declared.is_some_and(|d| d.members.iter().any(|(n, _)| n == HAS_DEFAULT)) {
             fields.push((HAS_DEFAULT.into(), expr(E::Bool(defaulted))));
@@ -985,6 +999,51 @@ impl Compiler<'_, '_> {
             fields.push((flag.name.clone(), expr(E::Bool(true))));
         }
         Ok(expr(E::Map(fields, vec![])))
+    }
+
+    /// `fn(value) => ..` that says whether `value` is one that a field of the
+    /// type `resolved` takes. None where the type cannot be decoded.
+    fn fit_check(&self, resolved: &str, at: (usize, usize)) -> Option<Expr> {
+        let ty = resolved.trim_end_matches('?').to_owned();
+        self.cx.decodable(&ty, at).ok()?;
+        // Of no width, so that no editor takes this for something written.
+        let expr = |kind| Expr {
+            start: at.0,
+            end: at.0,
+            kind,
+        };
+        let arg = |kind| Arg {
+            label: None,
+            value: expr(kind),
+            start: at.0,
+            end: at.0,
+        };
+        let call = expr(E::Call(
+            Box::new(expr(E::Name(FITS_CALL.into()))),
+            vec![arg(E::Name("value".into())), arg(E::Str(ty))],
+        ));
+        Some(expr(E::Fn(Box::new(Function {
+            builder: None,
+            generic: None,
+            name: String::new(),
+            export: false,
+            params: vec![Param {
+                name: "value".into(),
+                ty: "any".into(),
+                optional: false,
+                default: None,
+                group: None,
+                written: false,
+                start: at.0,
+                end: at.0,
+            }],
+            result: Some("bool".into()),
+            body: vec![Stmt {
+                start: at.0,
+                end: at.0,
+                kind: S::Return(Some(call)),
+            }],
+        }))))
     }
 
     fn fixed_hook(&self, c: &Contract, name: &str, count: usize) -> Result<usize> {
