@@ -724,7 +724,9 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         writeln!(source, "mod cycle {{\n{cycle}\n}}").unwrap();
         source.push_str("fn dispatch(slots: usize, options: &[String]) -> Execution { memory::arguments(options).map_err(|code| (code.into(), (0, 0), None, Default::default()))?; execute(slots) }\nfn check_deadline() -> Result<(), &'static str> { Ok(()) }\nfn check_run() -> Result<(), &'static str> { Ok(()) }\nfn answering() -> bool { false }\nfn step_budget() -> usize { runtime::steps() }\n");
     } else {
-        source.push_str("use system::{answering, check_deadline, check_run, steps as step_budget};\n");
+        source.push_str(
+            "use system::{answering, check_deadline, check_run, steps as step_budget};\n",
+        );
         let run = "system::run(|| execute(slots), || || execute(slots), |error| &error.0)";
         let turns = program.rules.iter().any(|r| r.name == crate::words::TURNS);
         let run = if turns {

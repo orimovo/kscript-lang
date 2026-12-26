@@ -2299,8 +2299,16 @@ fn text_method(s: Text, name: &str, args: &[Val]) -> ValueResult {
             // Some letters are longer in the other case.
             if s.len() > 1 << 16 {
                 let long = match name {
-                    "lower" => s.chars().flat_map(char::to_lowercase).map(char::len_utf8).sum(),
-                    _ => s.chars().flat_map(char::to_uppercase).map(char::len_utf8).sum::<usize>(),
+                    "lower" => s
+                        .chars()
+                        .flat_map(char::to_lowercase)
+                        .map(char::len_utf8)
+                        .sum(),
+                    _ => s
+                        .chars()
+                        .flat_map(char::to_uppercase)
+                        .map(char::len_utf8)
+                        .sum::<usize>(),
                 };
                 if long > s.len() {
                     room::room(long * 5 / 2)?;
