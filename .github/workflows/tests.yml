@@ -81,8 +81,8 @@ jobs:
         # The tests are CPU-bound on the runner's 3 or 4 cores, so each shard runs
         # its part of every partitioned step. Together they run every test once;
         # `count` deals them out in turn, which spreads the slow ones better than
-        # `hash`. The first shard also lints and the last runs the unpartitioned
-        # steps. tools/check.py holds every caller to a complete list.
+        # `hash`. Share the unpartitioned checks across the first, second
+        # and last shards. tools/check.py holds every caller to a complete list.
         shard: ${{ fromJSON(inputs.shards) }}
     # runner-warden (home-ci) when the repo variable for that OS is set, never for
     # fork pull requests: their code always runs on GitHub's runners.
@@ -122,6 +122,11 @@ jobs:
       # nextest runs the test binaries in parallel. There are no doctests.
       - if: inputs.only == ''
         run: cargo nextest run --locked --no-fail-fast --partition count:${{ matrix.shard }}/${{ inputs.of }}
+      # Run the examples while the default-feature binary is still in place.
+      - if: matrix.shard == inputs.of && inputs.only == ''
+        run: cargo run --locked -- check examples/copy.kscript --json
+      - if: matrix.shard == inputs.of && inputs.only == ''
+        run: cargo run --locked -- run examples/email.kscript --json
       # The other crates with tests. Cargo leaves them out unless they are named, so
       # tools/check.py asks for each of them.
       - if: matrix.shard == 2 && inputs.only == ''
@@ -144,12 +149,9 @@ jobs:
         run: python3 -B tools/starter_upgrade.py --new target/debug/kscript
       - if: matrix.shard == inputs.of && inputs.only == ''
         run: cargo nextest run --locked --features fmt --test it -E 'test(/^formatter::/)'
-      - if: matrix.shard == inputs.of && inputs.only == ''
+      # The parallel build was the longest unpartitioned step on the last shard.
+      - if: matrix.shard == 2 && inputs.only == ''
         run: cargo nextest run --locked --features parallel-exec,host --bin kscript --test it -E 'kind(bin) | test(/^(parallel|parallel_reads)::/)'
-      - if: matrix.shard == inputs.of && inputs.only == ''
-        run: cargo run --locked -- check examples/copy.kscript --json
-      - if: matrix.shard == inputs.of && inputs.only == ''
-        run: cargo run --locked -- run examples/email.kscript --json
       # Last: it builds kscript again, with a throwaway publisher key.
       - name: Refuse a catalogue that its publisher did not sign
         if: matrix.shard == inputs.of && inputs.only == '' && runner.os == 'Linux'
