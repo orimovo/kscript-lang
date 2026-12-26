@@ -53,8 +53,11 @@ fn a_size_counts_the_bytes_that_text_renders_to() {
         assert_eq!(Str(text.into()).measure(3), Ok((text.len(), 0)));
         assert_eq!(Str(text.into()).hide().measure(0).unwrap().0, text.len());
     }
-    let over = "x".repeat(MAX_BYTES + 1);
-    assert_eq!(Str(over.as_str().into()).measure(0), Err(LIMIT.into()));
+    // A program can make a larger one, but none over the most of one value.
+    let large = Str("x".repeat(MAX_BYTES + 1).as_str().into());
+    assert_eq!(large.measure(0), Ok((MAX_BYTES + 1, 0)));
+    let over = vec![large; room::MOST / MAX_BYTES + 1];
+    assert_eq!(List(Shared::new(over)).measure(0), Err(LIMIT.into()));
 }
 
 #[test]
@@ -302,20 +305,7 @@ fn validation_matches_rendering_at_collection_limits() {
         assert_eq!(value.checked_text().map(drop), expected);
         assert_eq!(value.check_text_limits(), expected);
     };
-    let record = |suffix: &str| {
-        let body = "🦀".repeat((MAX_BYTES - "{k: []}".len()) / 4) + suffix;
-        Map(Shared::new(BTreeMap::from([(
-            "k".into(),
-            List(Shared::new(vec![Str(body.into())])),
-        )])))
-    };
-    check(record("a"), Ok(()));
-    check(record("aa"), Err(LIMIT.into()));
-    check(List(Shared::new(vec![Null; MAX_ITEMS])), Ok(()));
-    check(
-        List(Shared::new(vec![Null; MAX_ITEMS + 1])),
-        Err(LIMIT.into()),
-    );
+    check(List(Shared::new(vec![Null; 3 * MAX_ITEMS])), Ok(()));
     let mut nested = Money("XXX".into(), 0);
     for _ in 0..64 {
         nested = List(Shared::new(vec![nested]));
@@ -335,7 +325,7 @@ fn unicode_and_limits() {
         Str("aa".into())
             .method(
                 "replace",
-                &[Str("a".into()), Str("x".repeat(MAX_BYTES).into())]
+                &[Str("a".into()), Str("x".repeat(3 * MAX_BYTES).into())]
             )
             .is_err()
     );
@@ -543,13 +533,13 @@ fn lists_of_new_values_hold_every_item() {
     }
 }
 
-/// Each of these would give one item more than a list holds.
+/// Outside a run, where no budget counts, a list that is made keeps to a few MiB.
 #[test]
 fn a_list_of_new_values_stops_at_the_limit() {
-    let over = MAX_ITEMS + 1;
+    let most = 4 * MAX_BYTES / size_of::<Val>();
     let nulls = |size| List(Shared::new(vec![Null; size]));
     let text = |size| Str("é".repeat(size).into());
-    for (size, whole) in [(MAX_ITEMS, true), (over, false)] {
+    for (size, whole) in [(3 * MAX_ITEMS, true), (most + 1, false)] {
         let results = [
             text(size).internal("#items", &[]),
             text(size).method("chars", &[]),

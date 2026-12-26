@@ -48,6 +48,7 @@ pub(crate) fn from_json(value: Value) -> Result<Val, String> {
     }
     let value = decode(value, 0)?;
     value.checked_text()?;
+    crate::room::edge(&value)?;
     Ok(value)
 }
 
@@ -94,7 +95,7 @@ pub(crate) fn to_json(value: &Val) -> Result<Value, String> {
         })
     }
     // Validate depth, item count and aggregate size before expanding shared subtrees.
-    value.check_text_limits()?;
+    crate::room::edge(value)?;
     encode(value)
 }
 

@@ -214,10 +214,6 @@ fn invalid_bounds_and_conversions_report_the_call() {
         ("1->divFloor(0)", "KS_DIV_ZERO"),
         ("1->divFloor('1')", "KS_ARGUMENT"),
         ("(-9223372036854775807 - 1)->divFloor(-1)", "KS_OVERFLOW"),
-        (
-            "'é'->repeat(5000)->replace('é','€')->utf8Bytes()",
-            "KS_VALUE_LIMIT",
-        ),
         ("[1]->common(-1)", "KS_ARGUMENT"),
         ("'word'->wrap(0)", "KS_ARGUMENT"),
         ("'x'->toInt()", "KS_TYPE"),
@@ -225,11 +221,8 @@ fn invalid_bounds_and_conversions_report_the_call() {
         ("'maybe'->toBool()", "KS_TYPE"),
         ("'9223372036854775808'->toInt()", "KS_OVERFLOW"),
         ("[9223372036854775807, 2]->product()", "KS_OVERFLOW"),
-        ("'xy'->repeat(50000001)", "KS_VALUE_LIMIT"),
-        ("'x'->repeat(10001)->chars()", "KS_VALUE_LIMIT"),
-        ("(0..10000)->push(1)", "KS_VALUE_LIMIT"),
-        ("(0..10000)->window(5000)", "KS_VALUE_LIMIT"),
-        ("[(0..10000), [1]]->flatten()", "KS_VALUE_LIMIT"),
+        ("'xy'->repeat(1500000000)", "KS_VALUE_LIMIT"),
+        ("(0..100000)->window(5000)", "KS_VALUE_LIMIT"),
     ] {
         let prefix = "// 🧭\necho ";
         let source = format!("{prefix}{expr}");
@@ -240,7 +233,7 @@ fn invalid_bounds_and_conversions_report_the_call() {
         assert_eq!(error["end"], source.len(), "{source}");
         if matches!(
             expr,
-            "['a']->replaceAt(3, 'b')" | "'maybe'->toBool()" | "'xy'->repeat(50000001)"
+            "['a']->replaceAt(3, 'b')" | "'maybe'->toBool()" | "'xy'->repeat(1500000000)"
         ) {
             let bytecode = script.invoke("bytecode", &[], 0);
             let pc = bytecode["bodies"][0]["instructions"]

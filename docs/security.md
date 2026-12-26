@@ -453,12 +453,23 @@ kscript run worker.kscript --steps 200000000 --deadline 900
 - Only the command line sets a limit or leaves it out. Source, packages, libraries, `kscript.json` and the build cannot. A deployment command that you review is your command line: check it for these flags.
 - Each host call still gets at most five seconds, except a [process with a longer `timeout:`](#process-time-limit), which the deadline still ends, and a call of a [command that a person started](packages.md#a-command-that-works-in-the-project), such as `kscript db migrate`.
 - The clock is read at least every 1,024 steps. One long built-in operation can overrun it.
-- A built program without host calls takes only a leading `--memory SIZE`.
+- A built program without host calls reads one option, `--memory SIZE`. `--steps` or `--deadline` in its place is `KS_USAGE`, because no limit would hold.
 - A command that was built without host calls has no clock, so it takes `--steps N` and no `--deadline`. Ctrl+C also ends an endless loop there.
 
 See the [regressions](../tests/budgets.rs).
 
-A process has one memory budget and stays inside it. The limits on single values (1 MiB of text, 10,000 items) stay as they are.
+A process has one memory budget and stays inside it.
+
+**Large values (26 December).** A list, a map or a text that a program makes has the room of the budget. Until then a single value held 10,000 items or 1 MiB of text at most, which stopped scripts that had plenty of memory left. What enters or leaves at once keeps its limit.
+
+| Question | Rule | Checked by |
+| --- | --- | --- |
+| A value the program makes | Before an operation builds a list, a map or a text it asks the budget for the memory. Without room: `KS_MEMORY`, before anything is taken | `tests/large_values.rs` |
+| One value over 2 GB | `KS_VALUE_LIMIT`, whatever the budget | `tests/large_values.rs` |
+| Long work | An operation on more than 1 MiB counts one step for each 16 bytes above it, sorting that many times the depth of the sort, and comparing every item with every other their product. It looks at the deadline before it begins. A request has 50,000,000 steps, so no single operation of it can work on more than about 800 MB | `src/room/tests.rs` |
+| Unchanged | A request body, one read or write of a file, a frame, a reply of a provider, the answer of a host call (1 MiB), nesting (64), arguments of a [slot](#memory-budget), what `kscript test` and the debugger keep of the output | their own tests |
+| JSON | In a request 10,000 items in a list or map, 100,000 values and 1 MiB, as before. A script has the room of the budget | `src/room/tests.rs` |
+| Outside a run | What the compiler or the editor works out keeps to a few MiB | `src/room/tests.rs` |
 
 | Question | Rule | Checked by |
 | --- | --- | --- |
@@ -474,7 +485,7 @@ A process has one memory budget and stays inside it. The limits on single values
 | Short of memory | Kept slots go first. A request that still needs more waits for others to end, until 0.5 s before its own 5 s are over. When every request would wait for another, the youngest that has borrowed ends with the 503 below, so the oldest always goes on. One that would not fit alone fails at once | `memory::tests`, `tests/memory.rs` |
 | Wait over | 503 with `Retry-After: 5`, if the program has sent nothing. The log says `KS_MEMORY`. When another request has waited a second for a worker, and all workers but one wait for memory, the youngest of them ends this way at once: one, and the next no sooner than a second later. Workers that compute are left alone | `tests/memory.rs` |
 | New requests | A free worker takes no request while the guaranteed parts are not really there, for example because the program keeps too much. It waits, read but not started, for at most 5 s. Otherwise new requests are taken: a small one fits its own part and need not wait for large ones | `memory::tests` |
-| When | After every operation of a program, and inside those that build many values. One operation between two checks can take up to about 4 MB, which is what the 4 MB are for | measured |
+| When | After every operation of a program, and inside those that build many values. A large value is asked for before it is built. What an operation takes without asking is at most about 4 MB, which is what the 4 MB are for | measured |
 | Failure | `KS_MEMORY` at the operation that asked. No `catch` sees it. That run or request ends, its memory is free again and the others go on. A worker that finds no memory between two requests tries again until there is some | `tests/memory.rs` |
 | Deep calls | What they used of the stack stays with the process, so with `--native` all workers get a sixteenth of the budget for it: 1 to 8 MiB each, 8 MiB from 128 MB for one worker or 512 MB for four. With 1 MiB, 256 nested calls fit when each function takes at most about 4 KB of stack. Larger ones end with `KS_RESOURCE_LIMIT` sooner than with a larger budget. Give a service with such functions more memory or fewer workers | `memory::tests`, `tests/memory.rs` |
 | Output | `echo` has no limit for a run that prints while it runs. Its text is in memory only up to 8 KiB and a line, and at most 256 KiB waits for a slow reader. The lines with the address at the start go the same way, so a service starts when its log is full. A request can fill whatever collects the log until its own five seconds are over. Limit the size of the log where it is kept, such as `max-size` in Docker, and do not print what a client sends | `tests/echo.rs` |

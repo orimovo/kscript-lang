@@ -780,6 +780,14 @@ impl Program {
         if checking {
             remaining = crate::refinement::CHECK_STEPS;
         }
+        #[cfg(feature = "host")]
+        let _allowed = crate::room::allow(
+            remaining,
+            crate::system::check_deadline,
+            crate::system::answering,
+        );
+        #[cfg(not(feature = "host"))]
+        let _allowed = crate::room::allow(remaining, || Ok(()), || false);
         let mut ranges = Ranges::default();
         let mut literals: Vec<Option<Val>> = Vec::new();
         #[cfg(feature = "debug")]
@@ -883,6 +891,7 @@ impl Program {
         while remaining > 0 {
             remaining -= 1;
             if remaining <= next_check {
+                charge!(crate::room::worked());
                 #[cfg(feature = "host")]
                 crate::system::check_deadline()?;
                 output.late()?;
@@ -1068,6 +1077,7 @@ impl Program {
                     if crate::own::HERE && &*strings[k] == "hostOwnWait" {
                         remaining = crate::system::steps();
                         next_check = remaining.saturating_sub(1) / 1024 * 1024;
+                        crate::room::renew(remaining);
                     }
                     value
                 }

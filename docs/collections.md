@@ -133,6 +133,23 @@ To find, replace or split text by a pattern, see [regular expressions](native-ty
 
 ## Limits
 
-A value holds at most 10,000 items and text is limited to 1 MiB. A run has a [step budget and a memory budget](security.md#memory-budget). Building a long list with `push` inside a loop counts against the steps.
+```kscript
+var squares: list<int> = []
+for i in 0..200000 { squares->push(i * i) }
+echo squares.length // 200000
+
+let lines = squares->map(fn(n) => "{n}")->join("\n")
+echo lines.length // 2253750
+```
+
+| Limit | Rule |
+| --- | --- |
+| A list, map or text that a program makes | As large as the [memory budget](security.md#memory-budget) allows, then `KS_MEMORY`. A single value over 2 GB is `KS_VALUE_LIMIT` |
+| What a [pattern](native-types.md#regular-expressions) makes | `replace` gives at most 1 MiB, `split` and `findAll` at most 10,000 items, then `KS_VALUE_LIMIT` |
+| Nesting | 64 levels |
+| What comes in or goes out at once | 1 MiB for a file, a request body or a reply. [Read a larger file in parts](storage.md) |
+| JSON in a request | 10,000 items in a list or map, 100,000 values in all |
+
+To make a long text, collect its parts in a list and `join` them. `text += part` copies all of the text each time.
 
 Full list of methods: run `kscript describe`, or see the [collections library page](https://kscript.orimovo.co.uk/docs/lib/collections/).

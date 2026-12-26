@@ -64,6 +64,7 @@ mod host;
 mod image;
 #[cfg(feature = "fast-build")]
 mod image_codec;
+mod room;
 // Plan step 11 prototype. No build can read or write one yet.
 #[cfg(feature = "lsp")]
 mod in_place;

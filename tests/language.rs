@@ -255,9 +255,9 @@ fn imported_signature_diagnostics_use_the_declaration_file() {
         ("export fn value(x: bogus) => 1", "KS_TYPE", "x"),
         ("export fn value(x: int, x: int) => 1", "KS_DUPLICATE", "x"),
         (
-            "export fn value(x: int = 1 + 1) => x",
+            "export fn value(x: int = x) => 1",
             "KS_DEFAULT",
-            "1 + 1",
+            "x",
         ),
         (
             "export fn value(): bogus => 1",

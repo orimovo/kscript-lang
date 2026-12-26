@@ -129,6 +129,7 @@ fn standalone_runtime_sources_match_the_stripped_files() {
         include_str!("form.rs"),
         include_str!("mapped.rs"),
         include_str!("problems.rs"),
+        include_str!("room.rs"),
         include_str!("title.rs"),
         include_str!("currencies.rs"),
         include_str!("runtime.rs"),
@@ -147,7 +148,7 @@ fn standalone_runtime_sources_match_the_stripped_files() {
         // The blanks before a line are gone, so no text may go over one.
         assert_eq!(text_over_a_line(file), None);
     }
-    assert_eq!(packed.len(), 23);
+    assert_eq!(packed.len(), 24);
     let host = [include_str!("sockets.rs"), include_str!("system.rs")];
     assert_eq!(packed_host(), host.map(crate::pack_codec::strip));
     assert_eq!(host.map(text_over_a_line), [None, None]);
@@ -353,6 +354,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         form,
         mapped,
         problems,
+        room,
         title,
         currencies,
         runtime,
@@ -366,8 +368,8 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         meter,
         cycle,
         standalone,
-    ] = <[&str; 23]>::try_from(packed.iter().map(String::as_str).collect::<Vec<_>>())
-        .expect("twenty-three packed runtime sources");
+    ] = <[&str; 24]>::try_from(packed.iter().map(String::as_str).collect::<Vec<_>>())
+        .expect("twenty-four packed runtime sources");
     // A function nothing calls is not written out. The others keep their
     // numbers, which a failure prints.
     let entered = program.reachable();
@@ -394,6 +396,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         ("form", form),
         ("mapped", mapped),
         ("problems", problems),
+        ("room", runtime_source(room)),
         ("title", title),
         ("currencies", currencies),
         ("values", runtime_source(values)),
@@ -719,9 +722,9 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
     }
     if setup.is_empty() {
         writeln!(source, "mod cycle {{\n{cycle}\n}}").unwrap();
-        source.push_str("fn dispatch(slots: usize, options: &[String]) -> Execution { memory::arguments(options).map_err(|code| (code.into(), (0, 0), None, Default::default()))?; execute(slots) }\nfn check_deadline() -> Result<(), &'static str> { Ok(()) }\nfn check_run() -> Result<(), &'static str> { Ok(()) }\nfn step_budget() -> usize { runtime::steps() }\n");
+        source.push_str("fn dispatch(slots: usize, options: &[String]) -> Execution { memory::arguments(options).map_err(|code| (code.into(), (0, 0), None, Default::default()))?; execute(slots) }\nfn check_deadline() -> Result<(), &'static str> { Ok(()) }\nfn check_run() -> Result<(), &'static str> { Ok(()) }\nfn answering() -> bool { false }\nfn step_budget() -> usize { runtime::steps() }\n");
     } else {
-        source.push_str("use system::{check_deadline, check_run, steps as step_budget};\n");
+        source.push_str("use system::{answering, check_deadline, check_run, steps as step_budget};\n");
         let run = "system::run(|| execute(slots), || || execute(slots), |error| &error.0)";
         let turns = program.rules.iter().any(|r| r.name == crate::words::TURNS);
         let run = if turns {
@@ -870,6 +873,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             let (depth,remaining,next)=(s.depth,s.remaining,s.next_check);
             let _event=runtime::bounded();
             s.depth=0; s.remaining=step_budget(); s.next_check=State::next_check(s.remaining);
+            let _allowed=room::allow(s.remaining,check_deadline,answering);
             let result=apply(s,0).and_then(|()|s.pop());
             s.locals=locals; s.stack=stack;
             s.depth=depth; s.remaining=remaining; s.next_check=next;
@@ -1099,7 +1103,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         source.push_str("}\n");
     }
     if reads_ahead {
-        source.push_str("fn resume(body:usize,pc:usize,locals:Vec<Val>){ let _memory=memory::enter(true); let mut state=State::new(locals); let s=&mut state; let _=match body {");
+        source.push_str("fn resume(body:usize,pc:usize,locals:Vec<Val>){ let _memory=memory::enter(true); let mut state=State::new(locals); let _allowed=room::allow(state.remaining,check_deadline,answering); let s=&mut state; let _=match body {");
         for (id, _) in reached() {
             if !marked(program, id).is_empty() {
                 write!(source, "{id}=>e{id}(s,0,pc),").unwrap();
@@ -1513,7 +1517,7 @@ fn instruction(
             // What came before the wait is over: a window may stay open.
             let renew = match &*p.strings[k] {
                 "hostOwnWait" => {
-                    "s.remaining=step_budget();s.next_check=State::next_check(s.remaining);"
+                    "s.remaining=step_budget();s.next_check=State::next_check(s.remaining);room::renew(s.remaining);"
                 }
                 _ => "",
             };

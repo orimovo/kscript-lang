@@ -83,6 +83,7 @@ impl State {
         self.location = (function, offset);
         self.remaining = self.remaining.checked_sub(1).ok_or("KS_STEP_LIMIT")?;
         if self.remaining <= self.next_check {
+            self.charge(room::worked())?;
             check_deadline()?;
             // Its only failure is this one.
             self.output.late().map_err(|_| "KS_IO")?;
@@ -142,6 +143,7 @@ fn execute(slots: usize) -> Execution {
     let mut at = (0, 0);
     let result = words::locals::<WANTS>(rules, slots).and_then(|locals| {
         let mut state = State::new(locals);
+        let _allowed = room::allow(state.remaining, check_deadline, answering);
         state.output = runtime::Output::new();
         let result = f0(&mut state, 0).and_then(|()| runtime::exit(state.stack.pop()));
         at = state.location;

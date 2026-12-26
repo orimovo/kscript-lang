@@ -82,7 +82,8 @@ fn check_bounds(value: &Val) -> Result<(), String> {
             Ok(())
         }
     }
-    value.append_text(&mut Sink, "KS_VALUE_LIMIT")
+    value.append_text(&mut Sink, "KS_VALUE_LIMIT")?;
+    crate::room::edge(value)
 }
 
 // Only traverse values after checking their depth. Native representations

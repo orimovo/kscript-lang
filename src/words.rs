@@ -111,8 +111,8 @@ impl std::fmt::Display for Problem {
             "repeated" => write!(out, "--{name} is given twice"),
             "choice" => write!(out, "Give exactly one of {needs}"),
             "form" => write!(out, "--{name} is an option of KScript, written without ="),
-            "extra" => out.write_str("There are more words than this script takes"),
-            "limit" => out.write_str("There are too many words, or too much text in them"),
+            "extra" => out.write_str("More words than this script takes"),
+            "limit" => out.write_str("Too many words, or too much text in them"),
             "text" => out.write_str("Every word must be UTF-8 text"),
             "file" => out.write_str("Name the script before its own words"),
             _ => {
@@ -568,6 +568,9 @@ pub fn begin<const WANTS: u8>(rules: &[Rule], serves: bool) -> Vec<String> {
 #[allow(dead_code)]
 pub fn stopped(code: &str, (function, pc): Place, problems: &Listed) -> String {
     let mut text = format!("{code} (function {function}, instruction {pc})");
+    if let Some(room) = crate::memory::said(code) {
+        text = text + "  " + &room;
+    }
     for problem in lines(problems) {
         text = text + "\n  = " + &problem;
     }

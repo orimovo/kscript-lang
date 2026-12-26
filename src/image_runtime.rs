@@ -52,6 +52,7 @@ mod process;
 mod proxy;
 mod refinement;
 mod regex;
+mod room;
 mod runtime;
 #[cfg(feature = "host")]
 mod seal;

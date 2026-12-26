@@ -223,6 +223,10 @@ impl Rule {
             .and_then(|id| u32::try_from(id).ok()?.checked_mul(2)?.checked_add(64))
             .map(|kind| kind + u32::from(item.ends_with('?')));
         let known = kind.map_or(0, |kind| items.checked(kind));
+        if known < items.len() {
+            crate::room::items(items.len() - known)?;
+            crate::room::work(items.measured().0)?;
+        }
         let check = |v: &Val| Self::kind(item, v.clone(), rules, depth + 1, decode);
         let checked = items[known..]
             .iter()
@@ -241,7 +245,7 @@ impl Rule {
                 });
             }
             let (size, height) = known_size
-                .filter(|(size, _)| *size <= crate::values::MAX_BYTES)
+                .filter(|(size, _)| *size <= crate::room::MOST)
                 .unwrap_or_default();
             items.make_mut().splice(known.., checked).for_each(drop);
             items.set_measured(size, height);

@@ -196,6 +196,7 @@ fn main() {
             "src/form.rs",
             "src/mapped.rs",
             "src/problems.rs",
+            "src/room.rs",
             "src/title.rs",
             "src/currencies.rs",
             "src/runtime.rs",
