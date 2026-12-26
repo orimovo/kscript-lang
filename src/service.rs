@@ -64,8 +64,10 @@ const MAX_ACTIVE: usize = 32;
 static ACTIVE: AtomicUsize = AtomicUsize::new(0);
 /// Those of helper threads, counted in `ACTIVE` too.
 static HELPING: AtomicUsize = AtomicUsize::new(0);
-/// Whether it belongs to a helper thread.
-struct Permit(bool);
+/// Whether it belongs to a helper thread. `None` counts nowhere: the one that a
+/// site asks for its start lines, so that it never takes the place a worker
+/// still has to start.
+struct Permit(Option<bool>);
 impl Permit {
     /// A helper leaves a place for every worker, so reading ahead never takes
     /// the process a worker still has to start.
@@ -88,13 +90,14 @@ impl Permit {
             }
             return Err(LIMIT);
         }
-        Ok(Permit(helper.is_some()))
+        Ok(Permit(Some(helper.is_some())))
     }
 }
 impl Drop for Permit {
     fn drop(&mut self) {
+        let Some(helper) = self.0 else { return };
         ACTIVE.fetch_sub(1, Ordering::Relaxed);
-        if self.0 {
+        if helper {
             HELPING.fetch_sub(1, Ordering::Relaxed);
         }
     }
@@ -210,7 +213,17 @@ impl Channel {
         environment: Vec<(OsString, OsString)>,
         marked: bool,
     ) -> Checked<Self> {
-        let permit = Arc::new(Permit::take(helper)?);
+        let permit = Permit::take(helper)?;
+        Self::spawn(path, permit, environment, marked)
+    }
+
+    fn spawn(
+        path: &Path,
+        permit: Permit,
+        environment: Vec<(OsString, OsString)>,
+        marked: bool,
+    ) -> Checked<Self> {
+        let permit = Arc::new(permit);
         let mut command = Command::new(path);
         command
             .current_dir(path.parent().ok_or(IO)?)
@@ -457,26 +470,38 @@ impl Channel {
 }
 
 /// What the provider says about itself when a site starts: at most 8 lines of
-/// 200 characters of printable ASCII, so nothing can draw on a terminal. A
-/// provider that does not answer says nothing.
-pub(crate) fn notices(path: &Path) -> Vec<String> {
+/// 200 characters of printable ASCII, so nothing can draw on a terminal. `None`
+/// if it gave no answer, which is not the same as nothing to say. A provider
+/// that knows no `features` answers with a code, and has nothing to say.
+pub(crate) fn notices(path: &Path) -> Option<Vec<String>> {
+    notices_within(path, Duration::from_secs(30))
+}
+
+fn notices_within(path: &Path, time: Duration) -> Option<Vec<String>> {
     let asked = || -> Checked<Reply> {
-        let channel = Channel::start(path, None, Vec::new(), false)?;
+        let channel = Channel::spawn(path, Permit(None), Vec::new(), false)?;
         channel.send(frame(&["features"], &[], None)?)?;
-        channel.answer(Instant::now() + Duration::from_secs(30))
+        channel.answer(Instant::now() + time)
     };
     let Ok(Reply::Provider(_, values, _)) = asked() else {
-        return Vec::new();
+        return None;
     };
     let lines = values.iter().filter_map(|value| value.strip_prefix(SAY));
+    let lines = lines.take(8);
+    Some(
+        lines
+            .map(|line| printable(&line.chars().take(200).collect::<String>()))
+            .collect(),
+    )
+}
+
+/// Text for one line of a log, whatever it came from.
+pub(crate) fn printable(text: &str) -> String {
     let plain = |c: char| match c {
         ' '..='~' => c,
         _ => '?',
     };
-    lines
-        .take(8)
-        .map(|line| line.chars().take(200).map(plain).collect())
-        .collect()
+    text.chars().map(plain).collect()
 }
 
 /// The size, the leading fields, then fields already encoded and bytes.
@@ -1308,8 +1333,15 @@ done
         // `features` of 42 bytes: no error, "bytes" and "say:minimum\n8".
         let script = "#!/bin/sh\ndd bs=1 count=16 >/dev/null 2>&1\nprintf '\\037\\000\\000\\000\\000\\000\\000\\000\\005\\000\\000\\000bytes\\016\\000\\000\\000say:minimum\\n8!'\n";
         let provider = Stoppable::with("say", script);
-        assert_eq!(notices(&provider.0.join("provider")), ["minimum?8!"]);
-        assert!(notices(&provider.0.join("missing")).is_empty());
+        let said = notices(&provider.0.join("provider"));
+        assert_eq!(said, Some(vec!["minimum?8!".to_owned()]));
+        // No answer at all: no program, one that ends and one that is late.
+        assert_eq!(notices(&provider.0.join("missing")), None);
+        let ends = Stoppable::with("say-ends", "#!/bin/sh\nexit 1\n");
+        assert_eq!(notices(&ends.0.join("provider")), None);
+        let late = Stoppable::with("say-late", "#!/bin/sh\ncat >/dev/null\n");
+        let short = Duration::from_millis(200);
+        assert_eq!(notices_within(&late.0.join("provider"), short), None);
     }
 
     #[cfg(unix)]

@@ -3060,9 +3060,19 @@ impl Host {
                 }
                 // Asked beside the first requests, as a provider may start slowly.
                 if serve && let Some(provider) = self.provider.clone() {
-                    let asking = move || {
-                        for line in crate::service::notices(&provider) {
-                            announce(format_args!("Service  {line}"));
+                    let asking = move || match crate::service::notices(&provider) {
+                        Some(lines) => {
+                            for line in lines {
+                                announce(format_args!("Service  {line}"));
+                            }
+                        }
+                        // Silence would look like no lowered setting.
+                        None => {
+                            let name = provider.file_name().unwrap_or_default();
+                            announce(format_args!(
+                                "Warning  The provider did not say its start lines, so a setting that lowers a protection is not shown here provider={}",
+                                crate::service::printable(&name.to_string_lossy())
+                            ));
                         }
                     };
                     let _ = std::thread::Builder::new().spawn(asking);

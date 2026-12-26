@@ -6,10 +6,12 @@
 use serde_json::json;
 use std::{
     fs,
-    io::{BufRead, BufReader},
+    io::{BufRead, BufReader, Read, Write},
+    net::TcpStream,
     os::unix::fs::PermissionsExt,
     path::PathBuf,
     process::{Command, Stdio},
+    time::{Duration, Instant},
 };
 
 // Prints to its errors, and answers each frame with the value `v` and a note
@@ -257,48 +259,157 @@ printf '\030\000\000\000\000\000\000\000\020\000\000\000say:minimum is 8'
 cat >/dev/null
 "#;
 
-#[test]
-fn a_site_that_starts_prints_what_its_provider_wants_said() {
-    let project = Project::new("start");
-    project.put("provider", SAYS);
-    project.put("web.kscript", "import \"acme/web\" as web\nweb.receive()\n");
-    fs::create_dir(project.0.join("web")).unwrap();
-    let web = json!({"schemaVersion": 1, "kind": "library", "name": "acme/web",
-        "version": "1.0.0", "exports": {".": "index.kscript"}});
-    project.put("web/kscript.json", &web.to_string());
-    project.put(
-        "web/index.kscript",
-        "export fn receive(): string => hostReceive(\"\\r\\n\\r\\n\")\n",
-    );
-    let manifest = json!({"schemaVersion": 1,
-        "dependencies": {"acme/web": {"path": "web", "host": ["listen"]}}});
-    project.put("kscript.json", &manifest.to_string());
-    let output = project.command(&["lock", "web.kscript"], &[]).output().unwrap();
-    assert!(output.status.success(), "{output:?}");
-    let service = project.0.join("provider");
-    let words = ["run", "web.kscript", "--serve", "--listen", "127.0.0.1:0", "--service"];
-    let mut command = project.command(&words, &[]);
-    command.arg(service).stdout(Stdio::null()).stderr(Stdio::piped());
-    let mut site = command.spawn().unwrap();
-    let log = BufReader::new(site.stderr.take().unwrap());
-    let (send, receive) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        for line in log.lines().map_while(Result::ok) {
-            if send.send(line).is_err() {
-                break;
-            }
-        }
-    });
-    let mut said = Vec::new();
-    while let Ok(line) = receive.recv_timeout(std::time::Duration::from_secs(40)) {
-        said.push(line);
-        if said.last().is_some_and(|line| line.contains("minimum is 8")) {
-            break;
-        }
-    }
-    let _ = site.kill();
-    let _ = site.wait();
-    assert!(said.iter().any(|line| line.contains("minimum is 8")), "{said:?}");
-    assert!(said.iter().all(|line| !line.contains("PRINTED")), "{said:?}");
+// Ends without an answer.
+const ENDS: &str = "#!/bin/sh\nexit 1\n";
+
+// Never answers `features`, and ends with its input. Any other frame is read,
+// held for two seconds, so that every worker needs a process, and answered
+// with the value `v`.
+const SILENT_ON_FEATURES: &str = r#"#!/bin/sh
+while :; do
+    size=$(dd bs=1 count=4 2>/dev/null | od -An -tu4 | tr -d ' ')
+    [ -n "$size" ] || exit 0
+    case "$(dd bs=1 count="$size" 2>/dev/null | tr -d '\000-\037')" in
+    features) cat >/dev/null; exit 0 ;;
+    esac
+    sleep 2
+    printf '\011\000\000\000\000\000\000\000\001\000\000\000v'
+done
+"#;
+
+/// A site that runs, with the lines of its log.
+struct Site {
+    child: std::process::Child,
+    log: std::sync::mpsc::Receiver<String>,
 }
 
+impl Drop for Site {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl Site {
+    /// `body` answers every request and `provider` is granted to the site.
+    fn start(name: &str, provider: &str, body: &str, workers: &str) -> (Project, Self) {
+        let project = Project::new(name);
+        project.put("provider", provider);
+        fs::create_dir(project.0.join("web")).unwrap();
+        let web = json!({"schemaVersion": 1, "kind": "library", "name": "acme/web",
+            "version": "1.0.0", "exports": {".": "index.kscript"}});
+        project.put("web/kscript.json", &web.to_string());
+        project.put(
+            "web/index.kscript",
+            "export fn receive(): string => hostReceive(\"\\r\\n\\r\\n\")\n\
+             export fn reply(text: string): bool => hostSend(text)\n\
+             export fn ask(): any => hostService([\"tool.work\"])\n",
+        );
+        project.put(
+            "web.kscript",
+            &format!("import \"acme/web\" as web\nfn serve() {{\n    web.receive()\n    {body}\n}}\nserve()\n"),
+        );
+        let manifest = json!({"schemaVersion": 1,
+            "dependencies": {"acme/web": {"path": "web", "host": ["listen", "service"]}}});
+        project.put("kscript.json", &manifest.to_string());
+        let lock = project
+            .command(&["lock", "web.kscript"], &[])
+            .output()
+            .unwrap();
+        assert!(lock.status.success(), "{lock:?}");
+        let service = project.0.join("provider");
+        let words = ["run", "web.kscript", "--serve", "--listen", "127.0.0.1:0"];
+        let mut command = project.command(&words, &[]);
+        command
+            .args(["--workers", workers, "--service"])
+            .arg(service);
+        command.stdout(Stdio::null()).stderr(Stdio::piped());
+        let mut child = command.spawn().unwrap();
+        let lines = BufReader::new(child.stderr.take().unwrap());
+        let (send, log) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for line in lines.lines().map_while(Result::ok) {
+                if send.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        (project, Self { child, log })
+    }
+
+    /// The lines up to and with the first that `wanted` takes.
+    fn until(&self, wanted: impl Fn(&str) -> bool) -> Vec<String> {
+        let mut said = Vec::new();
+        while let Ok(line) = self.log.recv_timeout(Duration::from_secs(40)) {
+            let found = wanted(&line);
+            said.push(line);
+            if found {
+                return said;
+            }
+        }
+        panic!("{said:?}");
+    }
+}
+
+#[test]
+fn a_site_that_starts_prints_what_its_provider_wants_said() {
+    let (_project, site) = Site::start("start", SAYS, "web.reply(\"\")", "1");
+    let said = site.until(|line| line.contains("minimum is 8"));
+    assert!(
+        said.iter().all(|line| !line.contains("PRINTED")),
+        "{said:?}"
+    );
+}
+
+#[test]
+fn a_provider_that_gives_no_start_lines_is_named_in_the_log() {
+    let (_project, site) = Site::start("ends", ENDS, "web.reply(\"\")", "1");
+    site.until(|line| line.ends_with(" provider=provider"));
+}
+
+#[test]
+fn a_site_serves_and_stops_while_its_provider_is_asked() {
+    // As many workers as providers may run, each with one of its own.
+    let answer = "let reply = web.ask()\n    \
+        web.reply(\"HTTP/1.1 200 OK\\r\\nContent-Length: {reply.values.length}\\r\\nConnection: close\\r\\n\\r\\n1\")";
+    let began = Instant::now();
+    let (_project, mut site) = Site::start("waits", SILENT_ON_FEATURES, answer, "32");
+    let listening = site.until(|line| line.starts_with("LISTENING "));
+    let address = listening.last().unwrap()["LISTENING ".len()..].to_owned();
+    std::thread::scope(|scope| {
+        let asking: Vec<_> = (0..32)
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut stream = TcpStream::connect(&address).unwrap();
+                    stream
+                        .set_read_timeout(Some(Duration::from_secs(25)))
+                        .unwrap();
+                    stream
+                        .write_all(b"GET / HTTP/1.1\r\nHost: local\r\n\r\n")
+                        .unwrap();
+                    let mut text = String::new();
+                    stream.read_to_string(&mut text).unwrap();
+                    text
+                })
+            })
+            .collect();
+        for one in asking {
+            let text = one.join().unwrap();
+            assert!(text.starts_with("HTTP/1.1 200 "), "{text}");
+        }
+    });
+    // All of that happened before the host gave up asking.
+    assert!(began.elapsed() < Duration::from_secs(30));
+    assert_eq!(
+        site.log
+            .try_iter()
+            .filter(|line| line.contains("provider="))
+            .count(),
+        0
+    );
+    let stopping = Instant::now();
+    let id = site.child.id().to_string();
+    assert!(Command::new("kill").arg(&id).status().unwrap().success());
+    site.child.wait().unwrap();
+    assert!(stopping.elapsed() < Duration::from_secs(10));
+}
