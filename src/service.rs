@@ -463,7 +463,7 @@ pub(crate) fn notices(path: &Path) -> Vec<String> {
     let asked = || -> Checked<Reply> {
         let channel = Channel::start(path, None, Vec::new(), false)?;
         channel.send(frame(&["features"], &[], None)?)?;
-        channel.answer(Instant::now() + Duration::from_secs(5))
+        channel.answer(Instant::now() + Duration::from_secs(30))
     };
     let Ok(Reply::Provider(_, values, _)) = asked() else {
         return Vec::new();

@@ -290,7 +290,7 @@ fn a_site_that_starts_prints_what_its_provider_wants_said() {
         }
     });
     let mut said = Vec::new();
-    while let Ok(line) = receive.recv_timeout(std::time::Duration::from_secs(10)) {
+    while let Ok(line) = receive.recv_timeout(std::time::Duration::from_secs(40)) {
         said.push(line);
         if said.last().is_some_and(|line| line.contains("minimum is 8")) {
             break;
