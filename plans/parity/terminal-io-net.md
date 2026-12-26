@@ -1,6 +1,6 @@
 # Terminal, files and network: old KScript against native
 
-[All areas](README.md). 59 of 76 work.
+[All areas](README.md). 60 of 76 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -52,7 +52,7 @@
 | 05-046 | Build and read query strings, with repeated names | ✅ Works |  | query.encode(pairs) and query.decode(text) in kscript/query, as a list of pairs rather than a map Test: libraries/kscript-query/src/query.test.kscript |  |  |
 | 05-047 | Send a form body | ✅ Works |  | query.encode(pairs, form: true) as the body with the form content type |  |  |
 | 05-048 | Upload files: multipart or binary request bodies | ✅ Works | medium | `client.postForm` with `field`, `file` and `fileFrom`, and `client.upload` for a raw body, up to 64 MiB. Test: tests/client_web.py in kscript-libraries |  |  |
-| 05-049 | Wait longer than a few seconds for an answer | 🔨 Partly | high | `client.download` waits up to 15 minutes. Test: tests/io_files.py in kscript-libraries | A request still waits 4 seconds at most | A longer limit outside a served request, as process.run has? Service calls share the 5 s host rule |
+| 05-049 | Wait longer than a few seconds for an answer | ✅ Works, written differently | high | `client.get(url, timeout: 2m)` in a script or a job waits up to 15 minutes, and so does `client.download`. In a web page a request has 4 seconds; `client.start` and `client.result` fetch a slow answer later. Test: tests/client_waits.py in kscript-libraries |  |  |
 | 05-050 | Read large answers | ✅ Works, written differently |  | An answer in memory has up to 917,504 bytes with `maxBytes:`. A larger one goes into a file with `client.download`, and `io.readBytes(name, from:, length:)` reads it in parts Test: tests/client_files.py in kscript-libraries, in the VM and a built program |  |  |
 | 05-051 | Try a failed request again, with a wait between tries | ✅ Works | low | `client.retry(fn() => client.get(url), tries: 4, wait: 1s)`, which follows `Retry-After`. Test: tests/client_web.py in kscript-libraries |  |  |
 | 05-052 | Download a file to disk | ✅ Works |  | `client.download(url, to)` writes below `--write`, up to 64 MiB, or 4 GiB with `maxBytes:`. `downloadOver` replaces a file and needs `--edit` Test: tests/client_files.py in kscript-libraries, in the VM and a built program |  |  |
