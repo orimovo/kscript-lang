@@ -1253,6 +1253,17 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
     if script {
         args.insert(0, "run".to_owned());
     }
+    // Each command looks for `--locked` at the end, and it counts wherever it stands.
+    if let Some("run" | "serve" | "build" | "test" | "deploy") = args.first().map(String::as_str)
+        && let Some(at) = args
+            .iter()
+            .take_while(|arg| *arg != "--")
+            .position(|arg| arg == "--locked")
+        && !args.iter().any(|arg| arg == "--")
+    {
+        let flag = args.remove(at);
+        args.push(flag);
+    }
     #[cfg(all(feature = "host", feature = "ide"))]
     if let [name, rest @ ..] = args.as_slice()
         && modules::commands::candidate(name)
