@@ -309,7 +309,9 @@ fn calls(program: &Program, name: &str) -> bool {
 /// Whether a program has a pattern, or a way to make one.
 fn patterns(program: &Program) -> bool {
     program.rules.iter().any(|rule| {
-        rule.pattern.is_some()
+        // The steps of a `check:` are paid where those of a pattern are.
+        !rule.hooks.is_empty()
+            || rule.pattern.is_some()
             || rule.base == "regex"
             || rule.fields.values().any(|kind| kind.contains("regex"))
     }) || program.strings.iter().any(|text| {
@@ -326,6 +328,8 @@ const NO_REGEX: &str = r#"#[derive(Clone, Debug, PartialEq)]
                 pub fn is_match(&self, _: &str, _: bool) -> Result<bool, &'static str> { Err("KS_METHOD") }
             }
             pub fn spent() -> usize { 0 }
+            pub fn cost(_: usize) -> Result<(), &'static str> { Ok(()) }
+            pub fn owe(_: usize) -> usize { 0 }
             pub fn parse(_: &str) -> Option<Regex> { None }
             pub fn literal(_: &str) -> Option<std::rc::Rc<Regex>> { None }
             pub fn method(_: &str, _: &str, _: &[crate::values::Val]) -> Result<crate::values::Val, String> {
@@ -793,6 +797,15 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         for term in &rule.checks {
             write!(source, "Name({term:?}),").unwrap();
         }
+        source.push_str("],hooks:vec![");
+        for hook in &rule.hooks {
+            write!(
+                source,
+                "refinement::Hook{{tidy:{},body:{1},run:Some(std::sync::Arc::new(check{1}))}},",
+                hook.tidy, hook.body
+            )
+            .unwrap();
+        }
         write!(
             source,
             "],name:Name({:?}),hidden:{},shape:{}}},",
@@ -801,6 +814,23 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         .unwrap();
     }
     source.push_str("] }\n");
+    // Each check runs on a state of its own, with a budget of its own.
+    let hooks = program.rules.iter().flat_map(|rule| &rule.hooks);
+    for body in distinct(hooks.map(|hook| hook.body)) {
+        writeln!(
+            source,
+            "fn check{body}(value:Val)->Result<Val,String>{{\
+             let mut s=State::new(vec![Val::Null;{}]);\
+             s.locals[0]=value;\
+             s.remaining=refinement::CHECK_STEPS;\
+             s.next_check=State::next_check(s.remaining);\
+             let result=f{body}(&mut s,0).and_then(|()|s.pop());\
+             refinement::left(s.remaining);\
+             result}}",
+            program.bodies[body].slots
+        )
+        .unwrap();
+    }
     let ops = || reached().flat_map(|(_, b)| &b.ops);
     let targets = distinct(ops().filter_map(|op| match op {
         Op::Attach(_, body, _) | Op::Invoke(body, _, _) => Some(*body),

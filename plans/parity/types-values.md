@@ -1,6 +1,6 @@
 # Types and values: old KScript against native
 
-[All areas](README.md). 95 of 122 work.
+[All areas](README.md). 96 of 122 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -38,7 +38,7 @@
 | 02-032 | Durations: parts, adding, subtracting, comparing, scaling | ✅ Works |  | duration (docs/native-types.md:18) Test: tests/methods.rs::durations_need_a_unit |  |  |
 | 02-033 | A number where a duration is asked for means seconds | ✅ Works, written differently |  | A duration needs a unit (docs/native-types.md:18) Test: tests/methods.rs::durations_need_a_unit |  |  |
 | 02-034 | Durations as ISO text (PT1H30M), and reading 1h 30m | ✅ Works |  | "PT{d.seconds}S" writes valid ISO text (PT5400.0S). Drop P and T and lower the rest to read it, and drop spaces to read 1h 30m |  |  |
-| 02-035 | Dates and times as values | 🔨 Partly | high | kscript/calendar has Date, Time and DateTime maps (library, prerelease only). `date` and `datetime` are planned as core types with the arithmetic in kscript/calendar (docs/native-types.md:196, plans/plan-language.md:69) | No date type: a date prints and saves as a map, is not checked when it comes from data (31 February is taken), and cannot be compared with &lt; or taken from a form or column as a date |  |
+| 02-035 | Dates and times as values | ✅ Works |  | `date` and `datetime` are types: checked from code, JSON, forms and command arguments, printed as their text, compared with `<`, with `.year` and the rest. A `datetime` is one moment, written in UTC at one width. Arithmetic stays in kscript/calendar. Test: tests/native.rs |  |  |
 | 02-036 | Parts of a date: year to second, weekday, quarter, day of year, days in month, weekend | ✅ Works |  | Fields of kscript/calendar values, dayOfWeek, daysInMonth and one line for the rest Test: libraries: kscript-calendar/src/calendar.test.kscript::testDate |  |  |
 | 02-037 | ISO week number | ✅ Works |  | kscript/calendar 0.1.0-rc.4: isoWeek(day) gives {year, week}, because 1 January 2027 is in week 53 of 2026. Test: testIsoWeek. 144 dates also matched Python's isocalendar. |  |  |
 | 02-038 | Move a date by days, weeks, months or years | ✅ Works |  | calendar.addDays and addMonths; a month keeps the day where it can Test: libraries: kscript-calendar/src/calendar.test.kscript::testMonthArithmetic |  |  |
@@ -64,8 +64,8 @@
 | 02-058 | Web addresses: scheme, host, port, path, query, fragment | ✅ Works, written differently |  | `kscript/url`: `url.read` checks and tidies, then `join`, `with(query:)`, `without`, `param`. Test: kscript-libraries libraries/kscript-url/src/url.test.kscript `testRead`, `testJoin`, `testQuery` |  |  |
 | 02-059 | Domain names: labels, top level, subdomain of, unicode names | ✅ Works, written differently |  | `url.domain(text)` of `kscript/url`: labels, top level, `isSubdomain`, `xn--` both ways. Test: kscript-libraries libraries/kscript-url/src/url.test.kscript `testDomains` |  |  |
 | 02-060 | Phone numbers: check, country code, national part, tel: link | ✅ Works, written differently |  | `country.phone(text, country: "GB")` of `kscript/country`: number, country code, national part, `tel:` link. Test: kscript-libraries libraries/kscript-country/src/country.test.kscript `testPhones` |  |  |
-| 02-061 | Bank account numbers: check digits, country, groups of four | 🔨 Partly | low | A pattern checks the form, and the check digits take three lines with kscript/collections reduce; groups of four are one line | No ready IBAN type, so a form field cannot check the digits itself |  |
-| 02-062 | Payment card numbers: check digit, brand, masked printing | 🔨 Partly | low | The check digit takes three lines and ->mask('\*', 4) hides the rest; `hidden string` keeps it out of logs and JSON | No card type and no brand; a form field cannot check the digit itself |  |
+| 02-061 | Bank account numbers: check digits, country, groups of four | ✅ Works, written differently |  | type Iban with [string] { check: money.isIban else "..." }; money.account gives the country and the number in groups of four (docs/language.md#your-own-tidying-and-check) Test: tests/type_checks.rs::typed_input_runs_the_check_and_says_the_message |  |  |
+| 02-062 | Payment card numbers: check digit, brand, masked printing | ✅ Works, written differently |  | check: money.isCard on a type; money.card gives the brand and keeps the number hidden; ->mask('\*', 4) prints it (docs/language.md#your-own-tidying-and-check) Test: tests/type_checks.rs::a_field_and_an_argument_run_it_too |  |  |
 | 02-063 | Hexadecimal text: bytes and number | ✅ Works |  | hex Test: tests/native.rs |  |  |
 | 02-064 | Base64 text: decode, length | ✅ Works |  | fromBase64 gives bytes; toBase64 and the url-safe pair Test: tests/bytes.rs::base64_has_one_spelling |  |  |
 | 02-065 | Colours: hex, rgb, css, lighten, darken, mix, contrast | ✅ Works, written differently |  | `kscript/color`: names, hex and `rgb()`, `css`, `lighten`, `darken`, `mix`, `contrast`. Test: kscript-libraries libraries/kscript-color/src/color.test.kscript |  |  |
@@ -91,7 +91,7 @@
 | 02-085 | Keys as PEM or JWK, thumbprint, certificate request | ❌ Missing | low | Keys are url-safe text only | Keys cannot be shared with other tools or used for a certificate |  |
 | 02-086 | Your own checked types on text, whole numbers and handles | ✅ Works |  | type X with [...] (docs/native-types.md:41) Test: tests/refinements.rs |  |  |
 | 02-087 | Checked types on money, fractions, emails, lists, durations and other types | 🔨 Partly | medium | The base must be int, string or handle. A struct rule checks a fraction, and money, lists and the rest go through a function that returns null | A price above zero, a list with 1 to 5 items or a type built on your own type cannot be declared, so typed form and JSON input does not check them |  |
-| 02-088 | Your own check with your own message, and your own tidying step | 🔨 Partly | high | A function that throws with your own message, or returns null. `validate:` is only a design example (docs/native-types.md:199). A failed form gives the field and a code to match with your own text | Typed input never runs your check, and the error names the field but not which rule failed, so "too short" and "wrong letters" look the same | docs/native-types.md:170 defers checks that run code. Open: a message written on a declared rule, which runs no code, and naming the failed rule in errors |
+| 02-088 | Your own check with your own message, and your own tidying step | ✅ Works |  | tidy: and check: on a type run pure functions of your own on typed input, each with a message of its own (docs/language.md#your-own-tidying-and-check) Test: tests/type_checks.rs::a_tidied_value_is_the_value_everywhere |  |  |
 | 02-089 | Rule limits from a constant | ❌ Missing | low | Limits are written out in the type | A limit shared by a type, a form and a message is written several times |  |
 | 02-090 | Read text into parts: 12x4 as width and height | ✅ Works |  | A function that returns the struct or null |  |  |
 | 02-091 | One type of several kinds chosen by what is given (factories) | ✅ Works, written differently |  | Struct unions and tagged enums with match, which must cover every kind (docs/language.md:424) Test: tests/struct_unions.rs |  |  |
@@ -121,7 +121,7 @@
 | 02-115 | Years and months as a length of time: 5y10mo | 🔨 Partly | low | calendar.addMonths(date, 5 \* 12 + 10) moves a date by them; keep the number of months as an int | A duration cannot hold months or years | Belongs with the planned date type? |
 | 02-116 | Loop over dates by day, week or month | ✅ Works |  | A number range with calendar.addDays or addMonths Test: libraries: kscript-calendar/src/calendar.test.kscript |  |  |
 | 02-117 | Loop over network addresses with a step, and count between two | ✅ Works |  | start + i \* 2 in a number range, and stop - start Test: tests/native.rs |  |  |
-| 02-118 | One error lists every field that broke a rule | ✅ Works |  | err.errors after catch Type, with path, code and expected type. Which rule failed is not told (02-088) Test: tests/boundary.rs |  |  |
+| 02-118 | One error lists every field that broke a rule | ✅ Works |  | err.errors after catch Type, with path, code, expected type and the broken rule. Test: tests/boundary.rs, tests/rule_messages.rs |  |  |
 | 02-119 | The same unique id every time for a name: uuid(v: 8, name:, namespace:) | ✅ Works, written differently |  | `random.uuidFor(name, namespace:)` of `kscript/random`, UUID version 8 from SHA-256. Test: kscript-libraries libraries/kscript-random/src/random.test.kscript `testIdsFromNames` |  |  |
 | 02-120 | Zero money, 0s and an empty network range count as false in a condition | ✅ Works, written differently |  | A condition must be a bool, so compare with GBP0 or 0s (docs/language.md:865) Test: tests/language.rs |  |  |
 | 02-121 | A method every kind of a type must have, and calling the right one in a mixed list | ✅ Works |  | A match over a struct union; leaving a kind out is KS_MATCH Test: tests/struct_unions.rs |  |  |

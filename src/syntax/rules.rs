@@ -7,8 +7,9 @@ pub type Named = (String, (usize, usize));
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum StructRule {
-    /// `rule <expression>` with its source text, which `describe` shows.
-    Check(Expr, String),
+    /// `rule <expression>` with its source text, which `describe` shows, and
+    /// the message of an `else` after it.
+    Check(Expr, String, Option<String>),
     Match(RuleMatch),
 }
 
@@ -110,7 +111,8 @@ pub(super) fn rule(p: &mut Parser<'_>) -> Result<StructRule> {
     let start = p.peek().start;
     if p.text() != "match" || p.ahead(1) != "(" {
         let rule = p.expr(0)?;
-        return Ok(StructRule::Check(rule, p.source[start..p.end()].to_owned()));
+        let text = p.source[start..p.end()].to_owned();
+        return Ok(StructRule::Check(rule, text, p.rule_message()?));
     }
     p.bump();
     let open = p.bump();

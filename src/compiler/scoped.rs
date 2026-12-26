@@ -675,7 +675,9 @@ impl Compiler<'_, '_> {
         }
         let (start, end) = self.at;
         let expr = |kind| Expr { start, end, kind };
-        let terms = terms.iter().map(|term| expr(E::Str(term.clone())));
+        // A library evaluates these, and a message is nothing to evaluate.
+        let terms = terms.iter().filter(|term| !term.starts_with('$'));
+        let terms = terms.map(|term| expr(E::Str(term.clone())));
         let terms = Arg {
             label: None,
             start,

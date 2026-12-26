@@ -185,7 +185,8 @@ pub(super) fn emit(
                 }
                 (kind, format!("v{i}"))
             }
-            Refine(k, false, false) if d > 0 => {
+            // A `check:` runs once for each value, as written.
+            Refine(k, false, false) if d > 0 && p.rules[k].hooks.is_empty() => {
                 let (kind, source, variant) = match (p.rules[k].base, stack.pop()?) {
                     ("int", Kind::Int) => (Kind::Int, format!("Val::Int(t{})", d - 1), "Int"),
                     ("handle", Kind::Text) => (
