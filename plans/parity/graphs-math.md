@@ -1,6 +1,6 @@
 # Graphs and maths: old KScript against native
 
-[All areas](README.md). 64 of 70 work.
+[All areas](README.md). 63 of 70 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -34,7 +34,7 @@
 | 04-028 | Make a graph from a grid: open cells joined to their neighbours, corners too, a cost per move | ✅ Works |  | kscript/graph 0.2.0: fromGrid(grid, open: ".", diagonal, by: fn(from, to) => ...) takes text lines or lists of values. Nodes are {row, column}, and graph.cell(0, 0) names one. Test: kscript-libraries testGrid, testGuessFindsTheSameRoute |  |  |
 | 04-029 | Make a graph from an ASCII drawing (a mask with link lines) | ✅ Works, written differently | low | `graph.fromDrawing(text)` reads names joined by lines of `-`, `\|`, `/` and `\`. Test: libraries/kscript-graph/src/graph.test.kscript in kscript-libraries |  |  |
 | 04-030 | Give nodes a place (x, y) and read it back | ✅ Works |  | Keep a map of places beside the graph: places["York"] = {x: 4, y: 2}. The graph does not carry it |  |  |
-| 04-031 | Work out where the nodes of a grid-shaped graph go, with pins, or place them from a drawing | ✅ Works | low | `graph.layout(g, pins:)`, or `drawing:` for the places of a drawing. Test: libraries/kscript-graph/src/graph.test.kscript in kscript-libraries |  |  |
+| 04-031 | Work out where the nodes of a grid-shaped graph go, with pins, or place them from a drawing | ❌ Missing | low | Nothing close | No layout |  |
 | 04-032 | Find every group of nodes that fits a drawing or a pattern graph | ✅ Works | low | `graph.matches(g, pattern, limit:)`. Test: libraries/kscript-graph/src/graph.test.kscript in kscript-libraries |  |  |
 | 04-033 | Print a graph as the lines of a graph block that can be pasted back | ✅ Works |  | kscript/graph 0.2.0: text(g) writes the lines of a graph block, and docblock reads them back to the same nodes in the same order. echo g still prints the record, because the host ignores a record's own toString. Record nodes, such as grid cells, are refused because a block cannot hold them. Test: kscript-libraries testBlockTextReadsBack |  |  |
 | 04-034 | Save a graph as JSON and read it back | ✅ Works |  | g->toJson() and graph.fromEdges over the parsed nodes and edges (two lines). The JSON also carries the internal adjacency lists |  |  |
@@ -48,7 +48,7 @@
 | 04-042 | Count the words of LaTeX without commands, maths or code | ✅ Works, written differently | low | `document.new()->latex(text)->words()`. Test: tests/documents-latex.test.kscript (run by tests/documents.py) in kscript-libraries |  |  |
 | 04-043 | LaTeX longer than 8,192 characters | ✅ Works, written differently | low | `latex.check(source, most: 262144)`; a ```` ```latex ```` block stays at 8,192 characters. Test: tests/latex.test.kscript in kscript-libraries |  |  |
 | 04-044 | Make text safe to put into LaTeX | ✅ Works |  | `latex.escape(text)` in `kscript/latex` (same as 12-048) Test: tests/latex.test.kscript (run by tests/latex.py) in kscript-libraries |  |  |
-| 04-045 | Turn Markdown or a document into LaTeX, and show LaTeX maths in a web page or document | ✅ Works | medium | `markdown.html(text, math: true)` marks formulas up for KaTeX or MathJax; a document turns Markdown into LaTeX and shows MathML. Test: tests/markdown-a25.test.kscript in kscript-libraries |  |  |
+| 04-045 | Turn Markdown or a document into LaTeX, and show LaTeX maths in a web page or document | ✅ Works | medium | `markdown.html(text, math: true)` marks formulas up for KaTeX or MathJax; a document turns Markdown into LaTeX and shows MathML. Test: tests/markdown-a25.test.kscript, tests/documents.test.kscript in kscript-libraries |  |  |
 | 04-046 | Square root and length of the hypotenuse | ✅ Works |  | x \*\* 0.5 and (x \* x + y \* y) \*\* 0.5. No ->sqrt(); the root of a negative number is KS_OVERFLOW where C# gave NaN |  |  |
 | 04-047 | Cube root | ✅ Works |  | kscript/math 0.1.0: math.cbrt(x), also for negative numbers: cbrt(64) is 4.0 and cbrt(-27) is -3.0. The largest error found is 0.5000 units. Test: kscript-libraries testRoots; tests/math_functions.py |  |  |
 | 04-048 | Absolute value and sign | ✅ Works |  | ->abs() and n->max(-1)->min(1) Test: tests/seeded_random.rs::extra_maths |  |  |
