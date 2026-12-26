@@ -1,8 +1,14 @@
-export fn queueName(): slug => "{{file}}"
+import "kscript/job" as job
+import "kscript/queue" as queue
 
-export fn handle(payload: string): string => payload->squish()->lower()
+// Import this file in your main program, queue one with {{Name}}->dispatch(id: 1), and start
+// `kscript worker`.
+export queue {{Name}}Jobs(retries: 3, backoff: 30s) {}
 
-export fn retrySeconds(attempt: int): int {
-    if attempt <= 1 { return 10 }
-    return attempt == 2 ? 60 : 300
+export job {{Name}}(queues: [{{Name}}Jobs]) {
+    id: int
+    fn handle(item: {{Name}}): bool {
+        echo "{{Name}} {item.id}"
+        return true
+    }
 }
