@@ -21,6 +21,9 @@ use std::{
 const ASKED: &str = "KSCRIPT_USE";
 /// In front of a command, for CI: get the release that is asked for first.
 pub(crate) const GET: &str = "--install-version";
+/// The oldest release that a project may choose: the first with `kscript
+/// version`. Raise it with each security fix. A person still chooses any.
+const PROJECT_OLDEST: &str = "0.18.0";
 const MARKER: &str = ".kscript-install";
 const MANIFEST: &str = "kscript.json";
 const DOWNLOADS: &str = "https://github.com/orimovo/kscript-lang/releases/download/v";
@@ -121,18 +124,94 @@ fn spec(text: &str) -> Result<&str> {
     }
 }
 
-/// The nearest kscript.json of this folder or of one above it.
-fn project() -> Option<PathBuf> {
-    let mut dir = env::current_dir().ok()?;
-    loop {
-        let file = dir.join(MANIFEST);
-        if file.symlink_metadata().is_ok() {
-            return Some(file);
-        }
-        if !dir.pop() {
-            return None;
-        }
+/// The commands whose first word can be the file or folder they work on.
+const ON_A_FILE: &[&str] = &[
+    "run",
+    "serve",
+    "check",
+    "lock",
+    "build",
+    "env",
+    "test",
+    "bench",
+    "debug",
+    "explain",
+    "describe",
+    "complete",
+    "tree",
+    "bytecode",
+    "emit-rust",
+    "fmt",
+];
+
+/// The file or folder that a command line works on, when it names one.
+fn named(args: &[OsString]) -> Option<PathBuf> {
+    let script = |word: &OsString| word.to_string_lossy().ends_with(".kscript");
+    let (first, rest) = args.split_first()?;
+    let flag = first.to_string_lossy().starts_with('-');
+    if script(first) && !flag {
+        return Some(first.into());
     }
+    if !ON_A_FILE.iter().any(|command| first == command) {
+        return None;
+    }
+    let mut rest = rest.iter();
+    let word = loop {
+        let word = rest.next()?;
+        match word.to_str() {
+            Some("--env") => {
+                rest.next();
+            }
+            Some("--fix" | "--warnings-as-errors" | "--locked") => {}
+            _ => break word,
+        }
+    };
+    // `build worker` is the worker of the project, not a file.
+    let worker = first == "build" && word == "worker";
+    let file = !word.to_string_lossy().starts_with('-') && !worker;
+    (file && (script(word) || Path::new(word).exists())).then(|| word.into())
+}
+
+/// The kscript.json of the project that a named file or folder is in, found as
+/// the loader finds it. That of this folder only when nothing is named.
+fn project(named: Option<&Path>) -> Option<PathBuf> {
+    let dir = match named {
+        Some(path) if path.is_dir() => path.to_owned(),
+        Some(path) => path
+            .parent()
+            .filter(|folder| !folder.as_os_str().is_empty())
+            .unwrap_or(Path::new("."))
+            .to_owned(),
+        None => env::current_dir().ok()?,
+    };
+    let dir = match named {
+        Some(_) => dir.canonicalize().ok()?,
+        None => dir,
+    };
+    let root = crate::modules::project_root(&dir).ok()??;
+    Some(root.join(MANIFEST))
+}
+
+/// Whether every release that `spec` names is older than a project may choose.
+fn too_old(spec: &str) -> bool {
+    let newest = match series(spec) {
+        true => format!("{spec}.999999"),
+        false => spec.to_owned(),
+    };
+    release(&newest).is_some() && order(&newest, PROJECT_OLDEST).is_lt()
+}
+
+fn below(spec: &str) -> Value {
+    let mut e = diagnostic(
+        "KS_VERSION_PIN",
+        "A project cannot choose a release this old",
+    );
+    e["version"] = json!(spec);
+    e["oldest"] = json!(PROJECT_OLDEST);
+    e["help"] = json!(format!(
+        "Pin {PROJECT_OLDEST} or newer. To run it anyway, set {ASKED} or run kscript version use."
+    ));
+    e
 }
 
 /// The release or series an application asks for. In a library `kscript` is the
@@ -246,8 +325,34 @@ impl Home {
         all
     }
 
-    fn pick(&self, spec: &str) -> Option<String> {
-        newest(spec, self.available())
+    /// Whether `by` may choose this release. A project never goes back to one
+    /// with a fault that was fixed since, only to the installed one.
+    fn allows(&self, by: &str, version: &str) -> bool {
+        by != "project" || version == self.installed || order(version, PROJECT_OLDEST).is_ge()
+    }
+
+    /// The newest release here that `spec` names and `by` may choose.
+    fn pick(&self, spec: &str, by: &str) -> Option<String> {
+        let allowed = self.available().into_iter().filter(|v| self.allows(by, v));
+        newest(spec, allowed)
+    }
+
+    /// The release that `spec` names for `by`: one that is here, else the
+    /// published one. `latest` always asks what is published.
+    fn resolve(&self, spec: &str, by: &str, fetch: Fetch) -> Result<String> {
+        if spec != "latest" {
+            if let Some(version) = self.pick(spec, by) {
+                return Ok(version);
+            }
+            if by == "project" && too_old(spec) {
+                return Err(below(spec));
+            }
+        }
+        let version = published(spec, fetch)?;
+        match self.allows(by, &version) {
+            true => Ok(version),
+            false => Err(below(&version)),
+        }
     }
 
     /// This computer's release, from `kscript version use`.
@@ -257,8 +362,8 @@ impl Home {
         release(version).is_some().then(|| version.to_owned())
     }
 
-    /// The first of these that names a release.
-    fn wanted(&self) -> Result<Wanted> {
+    /// The first of these that names a release, for a command on `named`.
+    fn wanted(&self, named: Option<&Path>) -> Result<Wanted> {
         if let Some(value) = env::var_os(ASKED).filter(|value| !value.is_empty()) {
             let value = value.to_string_lossy();
             return Ok(Wanted {
@@ -267,7 +372,7 @@ impl Home {
                 file: None,
             });
         }
-        if let Some(file) = project()
+        if let Some(file) = project(named)
             && let Some(spec) = pinned(&file)
         {
             return Ok(Wanted {
@@ -300,6 +405,7 @@ impl Home {
         if !folder.symlink_metadata().is_ok_and(|meta| meta.is_dir()) {
             return Err(failed("write"));
         }
+        tidy(&folder);
         // What is there already and is no whole release stays as it is.
         let target = folder.join(version);
         if target.symlink_metadata().is_ok() {
@@ -324,6 +430,34 @@ impl Home {
         }
         // Another command may have put it there meanwhile.
         if self.has(version) { Ok(()) } else { done }
+    }
+}
+
+/// Removes what an install or a removal that was stopped left behind,
+/// `.X.PID.tmp` and `.X.PID.gone`. A young stage may belong to another command
+/// that still runs.
+fn tidy(folder: &Path) {
+    for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let parts = name.to_str().and_then(|name| {
+            let (rest, end) = name.strip_prefix('.')?.rsplit_once('.')?;
+            let (what, id) = rest.rsplit_once('.')?;
+            let ours = what == "default" || release(what).is_some();
+            (ours && id.parse::<u32>().is_ok()).then_some(end)
+        });
+        let Ok(meta) = entry.path().symlink_metadata() else {
+            continue;
+        };
+        let age = meta.modified().ok().and_then(|at| at.elapsed().ok());
+        let old = age.is_some_and(|age| age.as_secs() > 3600);
+        if parts != Some("gone") && !(parts == Some("tmp") && old) {
+            continue;
+        }
+        if meta.is_dir() {
+            let _ = fs::remove_dir_all(entry.path());
+        } else if meta.is_file() {
+            let _ = fs::remove_file(entry.path());
+        }
     }
 }
 
@@ -355,7 +489,8 @@ fn published(spec: &str, fetch: Fetch) -> Result<String> {
     let versions = list.as_array().ok_or_else(|| failed("download"))?;
     let versions = versions
         .iter()
-        .filter(|item| item["draft"] == false && item["prerelease"] == false)
+        // Every release is marked a prerelease, so a candidate is told by name.
+        .filter(|item| item["draft"] == false)
         .filter_map(|item| item["tag_name"].as_str()?.strip_prefix('v'))
         .filter(|version| stable(version))
         .map(str::to_owned);
@@ -459,11 +594,14 @@ pub(crate) fn switch() -> Result<Option<ExitCode>> {
     if home.kept {
         return Ok(None);
     }
-    let wanted = home.wanted()?;
-    let version = match home.pick(&wanted.spec) {
+    let wanted = home.wanted(named(&args).as_deref())?;
+    let version = match home.pick(&wanted.spec, wanted.by) {
         Some(version) => version,
+        None if wanted.by == "project" && too_old(&wanted.spec) => {
+            return Err(wanted.describe(below(&wanted.spec)));
+        }
         None if get => {
-            let version = published(&wanted.spec, &download)?;
+            let version = home.resolve(&wanted.spec, wanted.by, &download)?;
             home.install(&version, &download)?;
             version
         }
@@ -538,14 +676,11 @@ pub(crate) fn command(words: &[String]) -> Result<Value> {
         [] => show(&home),
         ["list"] => Ok(list(&home)),
         ["install"] => {
-            let wanted = home.wanted()?;
+            let wanted = home.wanted(None)?;
             if wanted.by == "installed" {
                 return Err(usage());
             }
-            let version = match home.pick(&wanted.spec) {
-                Some(version) => version,
-                None => published(&wanted.spec, &download)?,
-            };
+            let version = home.resolve(&wanted.spec, wanted.by, &download)?;
             installed(&home, &version)
         }
         ["install", asked] => {
@@ -561,22 +696,25 @@ pub(crate) fn command(words: &[String]) -> Result<Value> {
 }
 
 fn show(home: &Home) -> Result<Value> {
-    let wanted = home.wanted()?;
-    let version = home.pick(&wanted.spec);
+    let wanted = home.wanted(None)?;
+    let version = home.pick(&wanted.spec, wanted.by);
     let path = version.as_deref().map(|version| home.binary(version));
     let mut value = wanted.describe(json!({
         "version": version, "path": path, "managed": true,
         "installed": {"version": home.installed, "path": home.binary(&home.installed)}
     }));
     if version.is_none() {
-        value["help"] = json!(format!("kscript version install {}", wanted.spec));
+        value["help"] = match wanted.by == "project" && too_old(&wanted.spec) {
+            true => below(&wanted.spec)["help"].take(),
+            false => json!(format!("kscript version install {}", wanted.spec)),
+        };
     }
     Ok(value)
 }
 
 fn list(home: &Home) -> Value {
-    let wanted = home.wanted().ok();
-    let here = wanted.and_then(|wanted| home.pick(&wanted.spec));
+    let wanted = home.wanted(None).ok();
+    let here = wanted.and_then(|wanted| home.pick(&wanted.spec, wanted.by));
     let default = home.default_version();
     let versions: Vec<Value> = home
         .available()
@@ -600,21 +738,9 @@ fn installed(home: &Home, version: &str) -> Result<Value> {
     Ok(json!({"version": version, "path": home.binary(version), "downloaded": downloaded}))
 }
 
-/// The release on this computer that `spec` asks for, downloaded if there is
-/// none. Only a person who names a version comes here.
-fn ensure(home: &Home, spec: &str) -> Result<String> {
-    let here = (spec != "latest").then(|| home.pick(spec)).flatten();
-    if let Some(version) = here {
-        return Ok(version);
-    }
-    let version = published(spec, &download)?;
-    home.install(&version, &download)?;
-    Ok(version)
-}
-
 /// Says when something else still picks another release in this folder.
 fn overridden(home: &Home, version: &str, mut reply: Value) -> Value {
-    if let Ok(wanted) = home.wanted()
+    if let Ok(wanted) = home.wanted(None)
         && matches!(wanted.by, "variable" | "project")
         && !asks(&wanted.spec, version)
     {
@@ -624,7 +750,8 @@ fn overridden(home: &Home, version: &str, mut reply: Value) -> Value {
 }
 
 fn choose(home: &Home, spec: &str) -> Result<Value> {
-    let version = ensure(home, spec)?;
+    let version = home.resolve(spec, "default", &download)?;
+    home.install(&version, &download)?;
     let file = home.folder().join("default");
     // The installed release is what runs without a choice, also after an update.
     let chosen = version != home.installed;
@@ -639,7 +766,7 @@ fn choose(home: &Home, spec: &str) -> Result<Value> {
 
 /// The kscript.json of the application here, with its text.
 fn application() -> Result<(PathBuf, String)> {
-    let file = project().ok_or_else(|| {
+    let file = project(None).ok_or_else(|| {
         let mut e = diagnostic("KS_PROJECT", "There is no kscript.json here or above");
         e["help"] = json!("kscript version use sets the version of this computer.");
         e
@@ -689,7 +816,8 @@ fn reads_pins(home: &Home, version: &str) -> bool {
 fn pin(home: &Home, spec: &str) -> Result<Value> {
     // Before anything is downloaded.
     let (file, text) = application()?;
-    let version = ensure(home, spec)?;
+    let version = home.resolve(spec, "project", &download)?;
+    home.install(&version, &download)?;
     if !reads_pins(home, &version) {
         let mut e = diagnostic(
             "KS_VERSION_PIN",
@@ -742,10 +870,10 @@ fn remove(home: &Home, version: &str) -> Result<Value> {
     fs::rename(home.folder().join(version), &gone).map_err(|_| failed("write"))?;
     fs::remove_dir_all(&gone).map_err(|_| failed("write"))?;
     let mut reply = json!({ "removed": version });
-    if let Some(file) = project()
+    if let Some(file) = project(None)
         && let Some(spec) = pinned(&file)
         && asks(&spec, version)
-        && home.pick(&spec).is_none()
+        && home.pick(&spec, "project").is_none()
     {
         reply["pinnedBy"] = json!(file);
     }
@@ -918,10 +1046,11 @@ mod tests {
         home.install("1.2.3", &Releases::new().fetch()).unwrap();
         // A candidate counts as a version, and only its own name picks it.
         assert_eq!(home.available(), ["9.0.0", "1.3.0-rc.1", "1.2.3"]);
-        assert_eq!(home.pick("1.2").as_deref(), Some("1.2.3"));
-        assert_eq!(home.pick("1.3"), None);
-        assert_eq!(home.pick("1.3.0-rc.1").as_deref(), Some("1.3.0-rc.1"));
-        assert_eq!(home.pick("latest").as_deref(), Some("9.0.0"));
+        let pick = |spec| home.pick(spec, "variable");
+        assert_eq!(pick("1.2").as_deref(), Some("1.2.3"));
+        assert_eq!(pick("1.3"), None);
+        assert_eq!(pick("1.3.0-rc.1").as_deref(), Some("1.3.0-rc.1"));
+        assert_eq!(pick("latest").as_deref(), Some("9.0.0"));
     }
 
     #[test]
@@ -963,8 +1092,28 @@ mod tests {
     }
 
     #[test]
+    fn a_stopped_install_or_removal_is_cleaned_up_by_the_next() {
+        let scratch = Scratch::new("left");
+        let releases = Releases::new();
+        releases.add("1.0.0", setup("1.0.0"), None);
+        let folder = scratch.0.folder();
+        for name in [".0.9.0.7.gone", ".0.9.0.7.tmp", ".0.9.0.8.tmp", "mine.tmp"] {
+            fs::create_dir_all(folder.join(name)).unwrap();
+        }
+        let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(7200);
+        let old = fs::File::open(folder.join(".0.9.0.7.tmp")).unwrap();
+        old.set_modified(long_ago).unwrap();
+        scratch.0.install("1.0.0", &releases.fetch()).unwrap();
+        let mut left = scratch.left();
+        left.sort();
+        // The young stage may be of a command that still runs.
+        assert_eq!(left, [".0.9.0.8.tmp", "1.0.0", "mine.tmp"]);
+    }
+
+    #[test]
     fn a_series_and_latest_take_the_newest_published_release() {
-        let item = |tag: &str, prerelease: bool| json!({"tag_name":tag,"draft":false,"prerelease":prerelease});
+        // The release workflow marks every release a prerelease.
+        let item = |tag: &str, draft: bool| json!({"tag_name":tag,"draft":draft,"prerelease":true});
         let list = json!([
             item("v0.66.1", false),
             item("v0.66.2", false),

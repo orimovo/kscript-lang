@@ -99,7 +99,7 @@ kscript version remove 0.18.0
 | Asked for by, first wins | Set with |
 | --- | --- |
 | `KSCRIPT_USE=0.18.0`, for one command | your shell or CI |
-| `"kscript"` in the nearest `kscript.json` of the folder you are in | `kscript version pin` |
+| `"kscript"` in the `kscript.json` of the project: that of the file you name, or of the folder you are in when you name none | `kscript version pin` |
 | This computer's version | `kscript version use` |
 | Otherwise the installed `kscript` | the installer or `kscript update` |
 
@@ -111,11 +111,15 @@ A release is `0.18.0` or a candidate such as `0.19.0-rc.1`. A series such as `0.
 kscript --install-version test
 ```
 
+⚠️ Where CI runs changes from outside, such as a pull request from a fork, set `KSCRIPT_USE`. `--install-version` lets the change choose the release.
+
+A project can choose `0.18.0` or newer, and the installed `kscript`. This floor is raised with each security fix, so a project never brings back a fault. An older one stops with `KS_VERSION_PIN`. `KSCRIPT_USE` and `kscript version use` choose any release.
+
 `install`, `use` and `pin` download. They check a release as [`kscript update`](#update-kscript) does: the platform's installer for the same profile against `SHA256SUMS`, then what the installer verifies. Each version has its own folder, `versions/VERSION` below the installation, with its own [global libraries](packages.md). A step that fails changes nothing.
 
 | Limit | What happens |
 | --- | --- |
-| A release without `kscript version`, 0.17.1 and older among them, cannot read `"kscript"` in a project | `pin` refuses them (`KS_VERSION_PIN`). Use `version use` for them, outside pinned projects |
+| A release without `kscript version`, 0.17.1 and older among them, cannot read `"kscript"` in a project | A project cannot choose them and `pin` refuses them (`KS_VERSION_PIN`). Use `version use` for them, outside pinned projects |
 | The production CLI and built programs | Accept the setting and switch nothing |
 | A build from source | Switches nothing |
 | `kscript update` | Updates the installed `kscript` only. A chosen or pinned version stays |

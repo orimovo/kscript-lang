@@ -12,8 +12,8 @@ use std::{
 
 /// The same program with the same settings, to run `args` of `kscript test`.
 fn again(args: &[String], environment: &str, human: bool) -> Result<Command> {
-    let program = std::env::current_exe().map_err(|_| json!({"code":"KS_TEST_PROCESS"}))?;
-    let mut command = Command::new(program);
+    let own = || crate::this_program(false).map_err(|_| json!({"code":"KS_TEST_PROCESS"}));
+    let mut command = own()?;
     command.arg("test").args(args);
     #[cfg(all(feature = "host", feature = "ide"))]
     if crate::modules::at_once() {
@@ -21,7 +21,7 @@ fn again(args: &[String], environment: &str, human: bool) -> Result<Command> {
         let mut all: Vec<_> = args.to_vec();
         let at = all.len() - usize::from(all.last().is_some_and(|a| a == "--locked"));
         all.splice(at..at, ["--jobs".to_owned(), "now".to_owned()]);
-        command = Command::new(command.get_program());
+        command = own()?;
         command.arg("test").args(all);
     }
     if !human {

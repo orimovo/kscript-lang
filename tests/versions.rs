@@ -12,6 +12,8 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Output},
 };
+#[cfg(feature = "mcp")]
+use std::{io::Write, process::Stdio};
 
 const OWN: &str = env!("CARGO_PKG_VERSION");
 
@@ -353,6 +355,113 @@ fn list_and_remove_keep_what_is_in_use() {
     assert_eq!(said(&ran), "here");
     let ran = computer.run(&["version", "set", "1.2.0", "--json"]);
     assert_eq!(refusal(&ran), "KS_USAGE");
+}
+
+#[test]
+fn the_project_of_the_named_file_chooses_not_the_folder_you_are_in() {
+    let computer = Computer::new("named");
+    computer.keep("1.0.0", true);
+    fs::create_dir_all(computer.0.join("tool")).unwrap();
+    computer.write("tool/tool.kscript", "echo 'tool'\n");
+    computer.write(
+        "shop/kscript.json",
+        r#"{"schemaVersion":1,"kscript":"1.0.0"}"#,
+    );
+    let from = |folder: &str, args: &[&str]| {
+        let mut command = computer.command(&computer.installed(), folder, args);
+        said(&command.output().unwrap())
+    };
+    // A file of another project never gets the version of this folder.
+    for args in [
+        &["../tool/tool.kscript"][..],
+        &["run", "../tool/tool.kscript"],
+        &["run", "--env", "dev", "../tool/tool.kscript"],
+    ] {
+        let ran = from("shop", args);
+        assert!(
+            ran.contains("tool") && !ran.contains("kept"),
+            "{args:?}: {ran}"
+        );
+    }
+    // A file of a pinned project keeps its version from anywhere.
+    for args in [
+        &["../shop/main.kscript"][..],
+        &["run", "../shop/main.kscript"],
+        &["run", "../shop"],
+        &["check", "--locked", "../shop/main.kscript"],
+    ] {
+        let kept = format!("kept 1.0.0: {}", args.join(" "));
+        assert_eq!(from("tool", args), kept, "{args:?}");
+    }
+    // Without a file it is the folder, also from below it.
+    assert_eq!(from("shop/src", &["check"]), "kept 1.0.0: check");
+}
+
+#[test]
+fn a_project_cannot_choose_a_release_from_before_versions() {
+    let computer = Computer::new("floor");
+    computer.keep("0.1.0", true);
+    let pin = |spec: &str| {
+        let manifest = format!(r#"{{"schemaVersion":1,"kscript":"{spec}"}}"#);
+        computer.write("shop/kscript.json", &manifest);
+    };
+    for spec in ["0.1.0", "0.1"] {
+        pin(spec);
+        for args in [
+            &["main.kscript", "--json"][..],
+            &["--install-version", "main.kscript", "--json"],
+            &["lsp", "--env", "dev", "--json"],
+            &["version", "install", "--json"],
+        ] {
+            assert_eq!(refusal(&computer.run(args)), "KS_VERSION_PIN", "{args:?}");
+        }
+        assert_eq!(computer.result(&["version"])["version"], Value::Null);
+    }
+    computer.write("shop/kscript.json", r#"{"schemaVersion":1}"#);
+    for spec in ["0.1.0", "0.1"] {
+        let ran = computer.run(&["version", "pin", spec, "--json"]);
+        assert_eq!(refusal(&ran), "KS_VERSION_PIN", "{spec}");
+    }
+    assert_eq!(computer.read("shop/kscript.json"), r#"{"schemaVersion":1}"#);
+    // A person still chooses it.
+    let ran = computer.asking("0.1.0", &["main.kscript"]);
+    assert_eq!(said(&ran), "kept 0.1.0: main.kscript");
+    computer.result(&["version", "use", "0.1.0"]);
+    let ran = computer.run(&["main.kscript"]);
+    assert_eq!(said(&ran), "kept 0.1.0: main.kscript");
+}
+
+/// `kscript mcp` starts this program again for code that it runs.
+#[cfg(feature = "mcp")]
+#[test]
+fn code_run_by_the_mcp_server_uses_the_release_of_the_server() {
+    let computer = Computer::new("mcp");
+    computer.keep("1.0.0", true);
+    computer.result(&["version", "use", "1.0.0"]);
+    // An installed release reads the catalogue beside it.
+    let catalogue = computer.0.join("home/bin/kscript-libraries-v1.json");
+    fs::copy(support::mcp_stand_in(), catalogue).unwrap();
+    computer.write(
+        "shop/kscript.json",
+        r#"{"schemaVersion":1,"devDependencies":{"kscript/mcp":{"version":"0.1.0"}}}"#,
+    );
+    let mut server = computer
+        .command(&computer.installed(), "shop", &["mcp", "--env", "local"])
+        .env("KSCRIPT_USE", OWN)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let ask = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"ask",
+        "arguments":{"asks":[{"op":"run","code":"echo 'child'"}]}}});
+    let mut input = server.stdin.take().unwrap();
+    writeln!(input, "{ask}").unwrap();
+    drop(input);
+    let output = server.wait_with_output().unwrap();
+    let reply = said(&output);
+    assert!(reply.contains("child"), "{output:?}");
+    assert!(!reply.contains("kept 1.0.0"), "{output:?}");
 }
 
 #[test]

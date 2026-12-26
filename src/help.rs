@@ -109,6 +109,8 @@ pub(crate) fn topic(name: &str) -> Result<&'static str> {
 X is a release such as 0.18.0, or a series such as 0.18, its newest release.
 KSCRIPT_USE=X runs one command with a version. A version that a project asks
 for is never downloaded by itself: in CI write --install-version in front.
+For changes from outside, set KSCRIPT_USE: the change could choose otherwise.
+A project cannot choose releases older than this command; you can.
 
 Example
   kscript --install-version test"#

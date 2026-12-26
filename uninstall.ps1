@@ -95,9 +95,13 @@ try {
     # Releases kept by `kscript version`: the same files, a folder for each.
     $versions = [IO.Path]::Combine($Root, 'versions')
     if (Test-KScriptDirectory $versions) {
+        # A linked folder is not a kept release: leave it and what it points at.
+        $linked = [IO.FileAttributes]::ReparsePoint
         foreach ($kept in [IO.Directory]::GetDirectories($versions)) {
+            if ([IO.File]::GetAttributes($kept) -band $linked) { continue }
             $keptBin = [IO.Path]::Combine($kept, 'bin')
-            if (!(Test-KScriptDirectory $keptBin)) { continue }
+            if (![IO.Directory]::Exists($keptBin)) { continue }
+            if ([IO.File]::GetAttributes($keptBin) -band $linked) { continue }
             if (![IO.File]::Exists([IO.Path]::Combine($keptBin, '.kscript-install'))) { continue }
             foreach ($file in @($files) + $marker) {
                 [IO.File]::Delete([IO.Path]::Combine($keptBin, [IO.Path]::GetFileName($file)))
@@ -105,6 +109,15 @@ try {
             foreach ($folder in $keptBin, $kept) {
                 if (![IO.Directory]::GetFileSystemEntries($folder).Length) { [IO.Directory]::Delete($folder) }
             }
+        }
+        # Left by an install or a removal that was stopped: .X.PID.tmp and .gone.
+        $stopped = '^\.(default|[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?)\.[0-9]+\.(tmp|gone)$'
+        foreach ($left in [IO.Directory]::GetFileSystemEntries($versions)) {
+            if ([IO.Path]::GetFileName($left) -cnotmatch $stopped) { continue }
+            $attributes = [IO.File]::GetAttributes($left)
+            if ($attributes -band $linked) { continue }
+            if ($attributes -band [IO.FileAttributes]::Directory) { [IO.Directory]::Delete($left, $true) }
+            else { [IO.File]::Delete($left) }
         }
         [IO.File]::Delete([IO.Path]::Combine($versions, 'default'))
         if (![IO.Directory]::GetFileSystemEntries($versions).Length) { [IO.Directory]::Delete($versions) }

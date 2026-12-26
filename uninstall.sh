@@ -139,6 +139,13 @@ uninstall_kscript() (
             rm -f "$kept/bin/.kscript-install"
             rmdir "$kept/bin" "$kept" 2>/dev/null || :
         done
+        # Left by an install or a removal that was stopped: .X.PID.tmp and .gone.
+        for left in "$versions"/.*.tmp "$versions"/.*.gone; do
+            printf '%s\n' "${left##*/}" |
+                grep -Eq '^\.(default|[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?)\.[0-9]+\.(tmp|gone)$' &&
+                [ ! -L "$left" ] || continue
+            rm -rf "$left"
+        done
         if regular "$versions/default"; then rm -f "$versions/default"; fi
         rmdir "$versions" 2>/dev/null || :
     fi

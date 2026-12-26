@@ -1990,6 +1990,18 @@ fn repeat(rules: &mut [refinement::Rule]) {
     }
 }
 
+/// This program again, without the environment if `clear`. A process that
+/// KScript starts of itself runs this release, whatever chose this one.
+#[allow(dead_code)] // Not every build starts one.
+pub(crate) fn this_program(clear: bool) -> std::io::Result<std::process::Command> {
+    let mut command = std::process::Command::new(env::current_exe()?);
+    if clear {
+        command.env_clear();
+    }
+    command.env("KSCRIPT_USE", env!("CARGO_PKG_VERSION"));
+    Ok(command)
+}
+
 fn main() -> ExitCode {
     let mut human = env::args_os()
         .next_back()
