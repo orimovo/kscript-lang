@@ -1448,6 +1448,16 @@ impl Val {
 
     /// A hidden value answers only `??` and a test for `null`.
     pub fn equality(self, op: &str, right: Self) -> ValueResult {
+        // Most of what a request compares is two texts or two numbers. Neither
+        // hides anything, and both operators compare them as they are.
+        if let (Str(a), Str(b)) = (&self, &right) {
+            let (a, b) = (a.as_bytes(), b.as_bytes());
+            room::work(a.len().max(b.len()))?;
+            return Ok(Bool((a == b) != op.starts_with('!')));
+        }
+        if let (Int(a), Int(b)) = (&self, &right) {
+            return Ok(Bool((a == b) != op.starts_with('!')));
+        }
         room::work(room::heft(&self).max(room::heft(&right)))?;
         let null = matches!(self, Null) || matches!(right, Null);
         if !null && (self.holds_hidden() || right.holds_hidden()) {
