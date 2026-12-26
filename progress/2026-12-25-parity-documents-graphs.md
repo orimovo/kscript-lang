@@ -11,4 +11,4 @@ Land this after both. Each row names its test.
 
 Outstanding in this group: 12-030, 12-037, 12-042, 12-076, and 12-050 (bunch A17).
 
-26 December: 04-031 is open again. `tests/graph.test.kscript` of the graph package shows only what `pins:` and `drawing:` refuse.
+26 December: 04-031 is open again. `libraries/kscript-graph/src/graph.test.kscript` of kscript-libraries shows only what `pins:` and `drawing:` refuse.
