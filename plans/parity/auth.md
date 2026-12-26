@@ -1,6 +1,6 @@
 # Sign-in: old KScript against native
 
-[All areas](README.md). 63 of 85 work.
+[All areas](README.md). 64 of 85 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -44,7 +44,7 @@
 | 08-038 | Warn when a record is used without asking its policy | ✅ Works |  | policy Book(strict: true) refuses a route that binds a Book without an ability (KS_POLICY) Test: kscript-lang tests/policy_block.rs |  |  |
 | 08-039 | Take the route's record in a component and ask its policy on the way | ✅ Works, written differently |  | Put the ability on the function that draws the piece: fn card(user: auth.User, book: Book): string->can(mayRead). A refusal throws Forbidden, 403 on a route. The caller passes the record, because a piece takes no route parameters itself (kscript-lang docs/language.md#guards-on-functions) Test: kscript-libraries tests/fixtures/routes/policy.test.kscript |  |  |
 | 08-040 | Generate a policy for a model | 🔨 Partly | low | kscript make policy Post writes one owner check as a plain function | Not a policy block, and only update of the four usual abilities |  |
-| 08-041 | Test pages, routes and policies as a chosen user or guest | 🔨 Partly | medium | `kscript/test-app` asks a route with a session cookie, so guards and statuses of signed-in pages can be tested. Test: tests/test_app.py in kscript-libraries | No helper to act as a chosen user: the test signs in first, with the provider |  |
+| 08-041 | Test pages, routes and policies as a chosen user or guest | ✅ Works, written differently | medium | `app.get` is a guest. A chosen person signs in by pressing the app's own sign-in form, and keeps the cookie; a policy is a function, called with any user. Test: tests/test_app.py (testActAsAPerson) in kscript-libraries |  |  |
 | 08-042 | Protect a form with the session's CSRF token | ✅ Works |  | view.csrf in a hidden field, checked by auth.browserPost and every browser helper with the origin (libraries/kscript-auth/src/index.kscript:195) Test: kscript-libraries tests/browser_auth.py |  |  |
 | 08-043 | Send the CSRF token from a script in a header | ✅ Works |  | Pass request->header("X-CSRF-Token") to auth.browserPost |  |  |
 | 08-044 | Have every form post checked without asking | 🔨 Partly | medium | kscript/auth gives no user on a POST until browserPost has checked it. kscript/routes checks nothing itself (libraries/kscript-routes/README.md#read-a-request-body) | A POST handler that takes user: oidc.Account runs with no token and no origin check. Only the browser's SameSite=Lax rule stands in the way | Should oidc.provide give nobody on a POST that oidc.post has not checked? |

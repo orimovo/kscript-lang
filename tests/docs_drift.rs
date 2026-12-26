@@ -329,6 +329,7 @@ const NEWER: &[(&str, &str)] = &[
     ("http", "0.3.0-rc.10"),
     ("orm", "0.1.0-rc.33"),
     ("routes", "0.6.0-rc.18"),
+    ("test-app", "0.1.5"),
 ];
 
 /// `0.6.0-rc.10` in the order of versions. The catalogue has no other form.
@@ -517,7 +518,8 @@ fn kscript_examples_check_and_fragments_do_not_grow() {
             serde_json::json!({"schemaVersion": 1, "dependencies": dependencies}).to_string(),
         )
         .unwrap();
-        let entry = if block.tag == "test" || block.tag == "more" && source.contains("assert(") {
+        let asserts = matches!(block.tag.as_str(), "more" | "next") && source.contains("assert(");
+        let entry = if block.tag == "test" || asserts {
             "main.test.kscript"
         } else {
             "main.kscript"

@@ -3211,7 +3211,12 @@ impl Compiler<'_, '_> {
                 || (base == "string" && rule.base == "handle")
                 || (text_native(base) && rule.base == "string");
             if !compatible {
-                return Err(err("KS_TYPE", where_, "Incompatible refinement base"));
+                // An exported block of another file is a function that builds it.
+                let message = match base {
+                    "function" => "This is a function, not what it gives: call it with ()",
+                    _ => "Incompatible refinement base",
+                };
+                return Err(err("KS_TYPE", where_, message));
             }
             if value.is_some() {
                 self.cx.check_decode(actual, expected, where_)?;

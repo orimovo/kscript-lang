@@ -12,29 +12,29 @@ Every feature of the C# KScript, checked by running it on native KScript 0.16.0.
 
 A way round does not close a row (decided 24 December). When a library cannot do a feature fully, the compiler or host change it needs comes next.
 
-## Where it stands on 25 December
+## Where it stands on 26 December
 
 | Area | Features | Works | Partly | Missing | Dropped | High priority left |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| [Language](language.md) | 129 | 95 | 21 | 11 | 2 | 3 |
-| [Types and values](types-values.md) | 122 | 91 | 23 | 7 | 1 | 3 |
+| [Language](language.md) | 129 | 96 | 20 | 11 | 2 | 3 |
+| [Types and values](types-values.md) | 122 | 95 | 19 | 7 | 1 | 3 |
 | [Text and lists](text-collections.md) | 109 | 85 | 20 | 4 | 0 | 1 |
 | [Graphs and maths](graphs-math.md) | 70 | 63 | 6 | 1 | 0 | 0 |
-| [Terminal, files and network](terminal-io-net.md) | 76 | 46 | 24 | 6 | 0 | 1 |
-| [Web server and pages](http-web.md) | 134 | 66 | 56 | 12 | 0 | 14 |
-| [Components and styles](components-style.md) | 86 | 45 | 22 | 18 | 1 | 5 |
-| [Sign-in](auth.md) | 85 | 63 | 17 | 5 | 0 | 1 |
-| [Databases and search](data-search.md) | 131 | 87 | 38 | 6 | 0 | 1 |
-| [Cache, queues and storage](cache-queue-storage.md) | 103 | 78 | 23 | 2 | 0 | 4 |
+| [Terminal, files and network](terminal-io-net.md) | 76 | 48 | 22 | 6 | 0 | 1 |
+| [Web server and pages](http-web.md) | 134 | 82 | 42 | 10 | 0 | 10 |
+| [Components and styles](components-style.md) | 86 | 73 | 6 | 6 | 1 | 0 |
+| [Sign-in](auth.md) | 85 | 64 | 16 | 5 | 0 | 1 |
+| [Databases and search](data-search.md) | 131 | 100 | 28 | 3 | 0 | 1 |
+| [Cache, queues and storage](cache-queue-storage.md) | 103 | 82 | 19 | 2 | 0 | 2 |
 | [Mail, AI and MCP](mail-ai-mcp.md) | 56 | 50 | 5 | 0 | 1 | 0 |
 | [Documents](documents.md) | 81 | 72 | 7 | 1 | 1 | 0 |
 | [Desktop](desktop.md) | 74 | 67 | 6 | 1 | 0 | 2 |
-| [Tests, debugging and errors](devtools.md) | 150 | 90 | 39 | 20 | 1 | 3 |
-| [Commands and projects](cli-projects.md) | 198 | 109 | 65 | 23 | 1 | 13 |
+| [Tests, debugging and errors](devtools.md) | 150 | 93 | 36 | 20 | 1 | 3 |
+| [Commands and projects](cli-projects.md) | 198 | 111 | 64 | 22 | 1 | 13 |
 | [Found at the end](critic.md) | 23 | 15 | 3 | 5 | 0 | 2 |
-| **Total** | **1627** | **1122** | **375** | **122** | **8** | **53** |
+| **Total** | **1627** | **1196** | **319** | **104** | **8** | **42** |
 
-Done marks count what is on `main` of kscript-lang (up to pull request 387) and of kscript-libraries (up to 190), plus the LaTeX reader of `kscript/document` 0.2.0. The text of an open row can be older. What merged after 0.16.0 needs the next release of the compiler and of the libraries.
+Done marks count what is on `main` of kscript-lang (up to pull request 431) and of kscript-libraries (up to 229), plus the LaTeX reader of `kscript/document` 0.2.0. The text of an open row can be older. What merged after 0.16.0 needs the next release of the compiler and of the libraries.
 
 ## Keep it true
 
