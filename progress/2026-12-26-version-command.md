@@ -37,10 +37,10 @@ Parity rows 15-059 and 15-060. Per-project versions are back: the open question 
 | Finding | Now |
 | --- | --- |
 | A file took the pin of the folder you are in | It takes that of its own project |
-| A project could choose an old release | Floor `PROJECT_OLDEST`, `0.18.0` |
+| A project could choose an old release | Floor `PROJECT_OLDEST`, `0.18.0-rc.2` |
 | KScript's own child processes chose again | They get `KSCRIPT_USE` |
 | A series or `latest` found no release, as every release is a prerelease | Candidates are told by name |
 
-⚠️ `PROJECT_OLDEST` expects the first release with this command to be `0.18.0`. If `0.18.0` is cut without it, raise the constant to `0.18.1`.
+⚠️ `PROJECT_OLDEST` expects the first release with this command to be `0.18.0-rc.2`. If that is cut without it, raise the constant.
 
 Not built: `version set` (a project's own version number), `version list --available`.

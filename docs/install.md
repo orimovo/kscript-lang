@@ -113,7 +113,7 @@ kscript --install-version test
 
 ⚠️ Where CI runs changes from outside, such as a pull request from a fork, set `KSCRIPT_USE`. `--install-version` lets the change choose the release.
 
-A project can choose `0.18.0` or newer, and the installed `kscript`. This floor is raised with each security fix, so a project never brings back a fault. An older one stops with `KS_VERSION_PIN`. `KSCRIPT_USE` and `kscript version use` choose any release.
+A project can choose `0.18.0-rc.2` or newer, and the installed `kscript`. This floor is raised with each security fix, so a project never brings back a fault. An older one stops with `KS_VERSION_PIN`. `KSCRIPT_USE` and `kscript version use` choose any release.
 
 `install`, `use` and `pin` download. They check a release as [`kscript update`](#update-kscript) does: the platform's installer for the same profile against `SHA256SUMS`, then what the installer verifies. Each version has its own folder, `versions/VERSION` below the installation, with its own [global libraries](packages.md). A step that fails changes nothing.
 
