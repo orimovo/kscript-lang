@@ -300,13 +300,28 @@ const KNOWN_PROSE: &[&str] = &[
 const FRAGMENT_CEILING: usize = 31;
 /// Libraries that reach a service program, which a project grants by name.
 const SERVICES: &[&str] = &[
-    "ai", "auth", "cache", "client", "database", "desktop", "job", "mail", "oidc", "orm", "queue",
-    "redis", "session", "shared", "sql", "worker",
+    "ai",
+    "auth",
+    "cache",
+    "client",
+    "database",
+    "desktop",
+    "job",
+    "mail",
+    "oidc",
+    "orm",
+    "queue",
+    "redis",
+    "search-server",
+    "session",
+    "shared",
+    "sql",
+    "worker",
 ];
 
 /// Libraries the pinned catalogue does not hold yet. Their examples are
 /// checked from the first catalogue that does. Then take the name out.
-const NEXT: &[&str] = &[];
+const NEXT: &[&str] = &["search-server"];
 /// Versions that a `kscript next` example needs. It is checked from the first
 /// catalogue that holds them. Then change its tag and take the line out.
 const NEWER: &[(&str, &str)] = &[
