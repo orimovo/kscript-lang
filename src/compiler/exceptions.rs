@@ -257,7 +257,7 @@ impl Compiler<'_, '_> {
         self.at = span(e);
         let kind = match (&e.kind, record, item_rule(expected)) {
             (E::Map(items, keys), Some(id), _) => {
-                self.untyped_map(items, keys, Some(id))?;
+                self.untyped_map(items, keys, Some(id), self.at)?;
                 "map".into()
             }
             (E::List(items), _, Some(item)) if items.len() <= 10000 => {

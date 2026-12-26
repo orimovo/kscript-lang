@@ -1,6 +1,7 @@
 //! A call where no type is written never runs a method that needs a right, and
 //! picks only a type that the calling file could write. See `docs/language.md`,
 //! "A type's own method wins".
+#![cfg(feature = "host")]
 use crate::support::program::Program;
 use serde_json::Value;
 use std::{fs, process::Command};

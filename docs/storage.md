@@ -179,7 +179,7 @@ To choose who may have a file, answer from a handler with [`routes.file`](http.m
 - A list holds about 6,000 files and folders, fewer when their names are long. `more` says that there are others.
 - The folder you allowed can never be moved or deleted.
 - With `--edit` a script can change any file in the folder. Do not allow the folder that your scripts are in.
-- There is no cloud bucket support. [`client.download`](http.md#files-of-other-servers) fetches a file into the `--write` folder.
+- Cloud buckets are in [`kscript/bucket`](https://github.com/orimovo/kscript-libraries/blob/main/libraries/kscript-bucket/README.md). [`client.download`](http.md#files-of-other-servers) fetches a file into the `--write` folder.
 - Links are refused.
 - Use folders that only your program and its operator can change. The checks [cannot stop](security.md#changing-files) everything that another process can do during a call.
 

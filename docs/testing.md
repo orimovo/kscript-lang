@@ -99,7 +99,7 @@ A failed helper throws `TestFailure`. The report shows your line that called it 
 
 ## Ask your site for a page
 
-`kscript lib add kscript/test-app` lets a test open pages, follow links and stay the same visitor. Nothing listens.
+`kscript lib add kscript/test-app` lets a test open pages, follow links, press buttons and stay the same visitor. Nothing listens.
 
 ```kscript test
 import "kscript/test-app" as app
@@ -128,6 +128,31 @@ fn testGuest() {
 | `reply->follow("Books")`, `reply->follow()` | Click the link with this text, or go where a redirect leads |
 | `reply->visit(path)`, `reply->post(path)` | Ask as the same visitor, with the cookies until here. `app.get` is always somebody new |
 | A link that is not there | The report lists the links of the page |
+
+## Fill in a form and press its button
+
+`press` sends the form as a browser does, with its hidden inputs and what the page had filled in. It works on a live component too. No script runs.
+
+```kscript next
+import "kscript/test-app" as app
+
+fn testRename() {
+    let page = app.get("/books/7/edit")
+    let saved = page->press("Save", {Title: "Dune Messiah", read: true})
+    assert(saved.path == "/books/7")
+    assert(saved->element("p.flash")->hasClass("good"))
+}
+
+fn testSignedIn() {
+    let page = app.get("/sign-in", headers: {Host: "shop.example"})
+    let ann = page->press("Sign in", {Email: "ann@example.com", Password: "a fixture passphrase"})
+    assert(ann->visit("/account/orders")->elements("li").length == 2)
+}
+```
+
+An input is named by its `name` or its label. `reply->element(selector)` gives `.text`, `.classes` and `->attribute(name)`. To test as a chosen person, sign them in through your own page. A guest is `app.get`, and a policy is a function that you call with any user.
+
+A test reads what a real `->dispatch` queued with [`job.fake()->collect`](https://kscript.orimovo.co.uk/docs/lib/job/) and `--temp-data`.
 
 A site that needs `kscript-services` gets it with [`--service FILE --temp-data`](#use-files-variables-or-a-service). All calls: [kscript/test-app](https://kscript.orimovo.co.uk/docs/lib/test-app/).
 

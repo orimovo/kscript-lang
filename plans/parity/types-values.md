@@ -1,6 +1,6 @@
 # Types and values: old KScript against native
 
-[All areas](README.md). 81 of 122 work.
+[All areas](README.md). 85 of 122 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -26,15 +26,15 @@
 | 02-020 | Money amounts: read the amount and currency, write literals, compare | ✅ Works |  | money (docs/native-types.md:18) Test: tests/methods.rs::money_prints_its_literal_form |  |  |
 | 02-021 | Money prints as GBP12.50 | ✅ Works, written differently |  | Prints its literal form, without the old space (docs/native-types.md:16) Test: tests/methods.rs::money_prints_its_literal_form |  |  |
 | 02-022 | Add, subtract, multiply and divide money | ✅ Works |  | Operators, ->add and ->subtract in one currency; half pennies round away from zero |  |  |
-| 02-023 | Add money in another currency with an exchange rate | 🔨 Partly | medium | `price + GBP1 * (extra.amount * rate)` converts and rounds to a penny in one line | No rate: argument, and no rates set once for a run, a value or in kscript.json, so a list in several currencies cannot be totalled | docs/native-types.md:181 lists directed exchange rates as a required money case. Open: where the rates of a run are set |
+| 02-023 | Add money in another currency with an exchange rate | ✅ Works, written differently |  | `kscript/money`: `money.total(prices, money.rates("GBP", {EUR: 0.85}))`, `price->convert("EUR", fx)`, `price->exchange("GBP", rate: 0.85)`. Test: kscript-libraries libraries/kscript-money/src/money.test.kscript `testRates` |  |  |
 | 02-024 | Split money into equal parts that add up exactly | ✅ Works |  | money->split(n) Test: tests/methods.rs |  |  |
-| 02-025 | Share money by ratios that add up exactly | 🔨 Partly | medium | A ten-line function that hands out the running total; the parts add up exactly | No ->allocate(ratios): you write the leftover-penny rule yourself |  |
+| 02-025 | Share money by ratios that add up exactly | ✅ Works, written differently |  | `amount->allocate([70, 20, 10])` of `kscript/money`. Test: kscript-libraries libraries/kscript-money/src/money.test.kscript `testAllocate` |  |  |
 | 02-026 | Write money for people: £1,234.50 or 9,50 € | ✅ Works |  | kscript/i18n 0.3.0: money() reads the digits money itself prints, so it never passes through a float. Currency signs and their position follow CLDR for each language and region. Test: testMoney, testCurrencyDecimals (0 and 3 decimals), testMoneyKeepsEveryPenny (largest and smallest amounts), testDollars |  |  |
 | 02-027 | Total of a list of money | ✅ Works |  | ->total(), ->sum() and every list method; an empty list has no total Test: tests/methods.rs::a_money_list_literal_is_typed |  |  |
 | 02-028 | Every world currency | 🔨 Partly | high | 38 codes (src/syntax.rs:5128); the old version took 151 of the 156 codes tried | 116 of the 151 currencies the old version took cannot be held at all: lira, naira, leu, forint, shekel, rupiah and most pesos among them |  |
-| 02-029 | Read money as people type it: £1,234.50 and -£5 | 🔨 Partly | medium | £, $, €, ¥ and codes before or after the amount are read | Thousands commas and a minus before the sign are refused; the old version read both |  |
+| 02-029 | Read money as people type it: £1,234.50 and -£5 | ✅ Works, written differently |  | `money.read("£1,234.50")`, `-£5`, `12.50 EUR` of `kscript/money`. Test: kscript-libraries libraries/kscript-money/src/money.test.kscript `testRead`, `testReadRefuses` |  |  |
 | 02-030 | Text next to a typed value with +: GBP9.50 + "GBP 0.50" | 🔨 Partly | medium | == reads the text as money or a duration; + joins the two as text and > stops at run time | The old answers were GBP 10.00 and 1h45m; now the two texts are glued together without an error. A version compared with text works (v &lt; "1.10.0"), money and durations do not | Read the text as the typed value, or refuse with KS_OPERATOR as "a" + 1 does? |
-| 02-031 | Currency type: name, symbol and decimal places of a currency | 🔨 Partly | medium | kscript/i18n 0.3.0: money() writes the sign and the right number of decimals for each currency. There is still no call for a sign on its own, no currency names and no list of currencies. | No currency type, no symbol or name, and no list of currencies to choose from |  |
+| 02-031 | Currency type: name, symbol and decimal places of a currency | ✅ Works, written differently |  | `money.currency("GBP")` gives code, name, symbol and decimals, `money.currencies()` the list of those `money` holds (02-028 adds the rest). Test: kscript-libraries libraries/kscript-money/src/money.test.kscript `testCurrencies` |  |  |
 | 02-032 | Durations: parts, adding, subtracting, comparing, scaling | ✅ Works |  | duration (docs/native-types.md:18) Test: tests/methods.rs::durations_need_a_unit |  |  |
 | 02-033 | A number where a duration is asked for means seconds | ✅ Works, written differently |  | A duration needs a unit (docs/native-types.md:18) Test: tests/methods.rs::durations_need_a_unit |  |  |
 | 02-034 | Durations as ISO text (PT1H30M), and reading 1h 30m | ✅ Works |  | "PT{d.seconds}S" writes valid ISO text (PT5400.0S). Drop P and T and lower the rest to read it, and drop spaces to read 1h 30m |  |  |
