@@ -425,6 +425,53 @@ impl Compiler<'_, '_> {
     // `items->map(f)`, `->filter(f)`, `->count(f)` and `->sortBy(f, descending?)` expand
     // a resolved callback once, inside a loop over the receiver on the stack.
     // Any other function value is applied through its own frame.
+    /// `countOf`, `indexOf` and `split` of a list run a check that they are
+    /// given, as `filter` does. `None` when the argument is a value to find.
+    pub(super) fn checked_search(
+        &mut self,
+        t: &str,
+        name: &str,
+        args: &[Arg],
+    ) -> Result<Option<String>> {
+        let Some(first) = args.first() else {
+            return Ok(None);
+        };
+        if !self.is_check(&first.value)? {
+            return Ok(None);
+        }
+        match name {
+            "countOf" => self.callback_method(t, "count", args).map(Some),
+            "split" => self.callback_method(t, "#split", args).map(Some),
+            // The answers of the check are searched for `true`, so `last`
+            // means what it does for a value.
+            _ => {
+                self.callback_method(t, "#found", &args[..1])?;
+                let mut wanted = args.to_vec();
+                wanted[0].value.kind = E::Bool(true);
+                let given = self.builtin_args("list", name, &wanted)?;
+                let key = self.key(name);
+                self.emit(Op::Method(key, given.count));
+                Ok(Some("int".into()))
+            }
+        }
+    }
+
+    // Whether a value is known to be a function while the script is compiled.
+    fn is_check(&mut self, e: &Expr) -> Result<bool> {
+        if let E::Name(name) = &e.kind
+            && self.scopes.iter().any(|scope| scope.contains_key(name))
+        {
+            let kind = self.find(name)?.kind.clone();
+            let dynamic = self
+                .cx
+                .underlying(&kind)
+                .split('|')
+                .any(|part| part.trim_end_matches('?') == "any");
+            return Ok(kind == "#lambda" || !dynamic && self.callable(&kind));
+        }
+        Ok(matches!(e.kind, E::Fn(_)) || self.function_value(e)?.is_some())
+    }
+
     pub(super) fn callback_method(&mut self, t: &str, name: &str, args: &[Arg]) -> Result<String> {
         let most = if name == "sortBy" { 2 } else { 1 };
         if args.is_empty() || args.len() > most {
@@ -447,7 +494,7 @@ impl Compiler<'_, '_> {
         let element = base.strip_suffix("[]").unwrap_or("any").to_owned();
         let result = if name == "count" {
             "int".to_owned()
-        } else if name != "map" && base.ends_with("[]") {
+        } else if !matches!(name, "map" | "#found" | "#split") && base.ends_with("[]") {
             base.to_owned()
         } else {
             "list".to_owned()
@@ -503,9 +550,13 @@ impl Compiler<'_, '_> {
             self.emit(Op::Load(out));
             self.emit(Op::Load(item));
         } else {
-            // Map collects results. sortBy collects one key per item.
+            // Map collects results. sortBy collects one key per item, and a
+            // search one answer of its check per item.
             self.emit(Op::Load(out));
-            self.callback(&callback, item, &element)?;
+            let kind = self.callback(&callback, item, &element)?;
+            if name.starts_with('#') {
+                self.boolean(&kind, &args[0].value)?;
+            }
         }
         self.emit(Op::Method(push, 1));
         self.emit(Op::Store(out));
@@ -522,6 +573,11 @@ impl Compiler<'_, '_> {
             self.descending(args.get(1))?;
             let sort = self.key("#sortBy");
             self.emit(Op::Method(sort, 2));
+        } else if name == "#split" {
+            self.emit(Op::Load(items));
+            self.emit(Op::Load(out));
+            let split = self.key("#splitBy");
+            self.emit(Op::Method(split, 1));
         } else {
             self.emit(Op::Load(out));
             if name == "count" {

@@ -60,7 +60,7 @@ echo "Hello"->startsWith("h", ignoreCase: true)
 echo [1, 2, 1]->indexOf(1, not last) == 0
 ```
 
-Use an explicit label such as `last: true` when a local named `last` is in scope. Text offsets here count Unicode scalar values. Case-insensitive searches use ASCII folding. Map keys are strings and iteration follows sorted key order.
+Use an explicit label such as `last: true` when a local named `last` is in scope. Text offsets here count Unicode scalar values. `ignoreCase` compares the small letters that `lower()` gives, so `É` matches `é`. It goes letter by letter: `ß` does not match `SS`. A database query with `ignoreCase` still folds A to Z only, as the database does. Map keys are strings and iteration follows sorted key order.
 
 A built-in parameter can also take one contextual word, as an [enum parameter](#contextual-enum-members) does. `version->bump(part: major | minor | patch)` accepts `v->bump(minor)`, `v->bump(part: minor)` or the string `"minor"`. The compiler rejects any other word or string literal with `KS_ARGUMENT`. A string value is checked when the call runs. An existing binding wins over the word. `kscript describe` lists these words under `methodWords`.
 
@@ -73,6 +73,9 @@ A built-in parameter can also take one contextual word, as an [enum parameter](#
 | `.length` is the size of text, a list or a map, even when the map stores a key named `length`. Read that key with `m["length"]`. A declared record or class field named `length` is still read as the field. There is no `->length()`. `->count(f)` counts the items that match a predicate | `{a: 1}.length` is 1. `{length: "x"}.length` is 1. `[1, 2, 3]->count(fn(x) => x > 1)` is 2 |
 | `in`, `not in` and `contains` test membership. `has` tests a map key | `2 in [1, 2]`, `{a: 1}->has("a")` |
 | `+` joins text with text. It never converts a number. Use interpolation | `"a" + 1` is `KS_OPERATOR`. Write `"a{1}"` |
+| [Text added to a typed value](native-types.md#text-beside-a-typed-value) is read as that type, or joins a path | `GBP9.50 + "GBP 0.50"` is `GBP10.00` |
+| `**` binds tighter than a minus before it, as in maths | `-2 ** 2` is `-4`, `(-2) ** 2` is `4` |
+| A minus before a number belongs to it before `->` or `.` | `-5->abs()` is `5`, `-x->abs()` is `-(x->abs())` |
 | A missing map key fails with `KS_KEY` for `m.b` and `m["b"]`. `m->get("b")` returns null | A list position out of range stays `KS_INDEX` |
 | `take`, `skip` and `repeat` reject a negative count with `KS_ARGUMENT` | `[1, 2]->take(0)` is `[]` |
 | Core type names are those `kscript describe` lists. `text` and `number` are not aliases | Write `string`, and `float` or `int` |
