@@ -1,0 +1,9 @@
+import "kscript/component" as component
+import "kscript/terminal" as terminal
+
+export component {{Name}} {
+    title: string
+    count: int = 0
+
+    look terminal => terminal.text("{title}: {count} items")
+}

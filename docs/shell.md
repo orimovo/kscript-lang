@@ -71,3 +71,12 @@ This prints `2  int`, without a prompt. A line that fails does not stop the ones
 | Size | A line, or a block over more lines, of more than 4 MB ends the shell with `KS_MODULE_LIMIT` |
 
 It writes no history file. For arrow keys and history use a tool of your system, such as `rlwrap kscript shell`. That tool keeps what you type, secrets too.
+
+## Code on the command line
+
+```sh
+kscript -r 'echo 1 + 2'
+kscript -r 'fn main(name: string) { echo "Hi {name}" }' Joan
+```
+
+`-r` runs the code as a file of the current folder would run: it takes the imports and rights of the project, the options of `kscript run`, and the words after the code. `kscript run -r` is the same. Nothing is written for it to the folder, except the lock of a project that imports a library.

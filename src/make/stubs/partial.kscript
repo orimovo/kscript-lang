@@ -1,4 +1,8 @@
-export fn render(count: int): string {
-    if count == 0 { return "<p>No {{Name}} items yet.</p>" }
-    return "<p>{{Name}} items: <strong>{count}</strong></p>"
+import "kscript/html" as html
+import "kscript/view" as view
+
+export view {{Name}}(count: int) {
+    ```html
+    <k:if (count == 0)><p>No {{Name}} items yet.</p><k:else /><p>{{Name}} items: <strong>{count}</strong></p></k:if>
+    ```
 }

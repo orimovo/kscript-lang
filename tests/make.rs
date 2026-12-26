@@ -72,10 +72,23 @@ fn every_template_can_be_generated_and_checked() {
         // runnable forms in tests/projects.rs with the installed catalogue.
         if matches!(
             kind,
-            "route" | "env" | "job" | "migration" | "schedule" | "seeder" | "window"
+            "route"
+                | "env"
+                | "job"
+                | "migration"
+                | "schedule"
+                | "seeder"
+                | "window"
+                | "component"
+                | "page"
+                | "layout"
+                | "view"
+                | "partial"
         ) {
             let source = fs::read_to_string(project.0.join(file)).unwrap();
             assert!(source.contains(match kind {
+                "component" => "export component BlogPost {",
+                "page" | "layout" | "view" | "partial" => "export view BlogPost(",
                 "route" => r#"get(path: "/blog-post") => "Hello BlogPost""#,
                 "schedule" => r#"schedule.run(words, ["#,
                 "migration" => r#"export migration blogPost {"#,
@@ -443,7 +456,17 @@ fn windows_components_and_apps_are_generated() {
     let source = fs::read_to_string(work.0.join("_components/note-card.kscript")).unwrap();
     assert!(source.contains("component NoteCard {") && source.contains("look ui =>"));
     let page = work.make(&["component", "Page", "--for", "page"], true);
-    assert!(page["missing"].is_null());
+    assert_eq!(page["missing"].as_array().unwrap().len(), 3);
+    for (place, look) in [("terminal", "look terminal"), ("document", "look document")] {
+        let name = format!("Card{place}");
+        let made = work.make(&["component", &name, "--for", place], true);
+        let file = made["files"][0].as_str().unwrap();
+        assert!(
+            fs::read_to_string(work.0.join(file))
+                .unwrap()
+                .contains(look)
+        );
+    }
     work.make(&["component", "Other", "--for", "watch"], false);
     work.make(&["model", "Other", "--for", "window"], false);
     // A template of the project is used here too.
@@ -524,4 +547,41 @@ export fn window(title: string, state: any, view: function, width: int = 0, heig
     assert!(made);
     let manifest = fs::read_to_string(work.0.join("2024/kscript.json")).unwrap();
     assert!(manifest.contains("app.kscript.counter"));
+}
+
+#[test]
+fn a_new_repository_takes_a_project_in_place() {
+    let work = Work::new();
+    let repo = work.0.join("repo");
+    fs::create_dir_all(repo.join(".git")).unwrap();
+    work.call(&repo, &["make", "app", "."], true);
+    assert!(repo.join("main.kscript").is_file());
+    let make = fs::read_to_string(repo.join("Makefile")).unwrap();
+    let targets: Vec<_> = make.lines().filter_map(|l| l.strip_suffix(':')).collect();
+    assert_eq!(targets, ["check", "test", "start"]);
+    let advice = fs::read_to_string(repo.join(".vscode/extensions.json")).unwrap();
+    let advice: Value = serde_json::from_str(&advice).unwrap();
+    assert_eq!(advice["recommendations"][0], "orimovo.kscript-ide");
+    // Work that is there already stays as it was.
+    let used = work.0.join("used");
+    fs::create_dir_all(used.join(".git")).unwrap();
+    fs::write(used.join("notes.txt"), "mine").unwrap();
+    let refused = work.call(&used, &["make", "app", "."], false);
+    assert_eq!(refused["code"], "KS_CREATE", "{refused}");
+    assert!(!used.join("main.kscript").exists());
+}
+
+#[test]
+fn a_name_without_a_namespace_says_what_a_name_is() {
+    let work = Work::new();
+    fs::write(
+        work.0.join("kscript.json"),
+        r#"{"schemaVersion":1,"name":"shop"}"#,
+    )
+    .unwrap();
+    fs::write(work.0.join("main.kscript"), "echo 1\n").unwrap();
+    let found = work.call(&work.0, &["check", "main.kscript"], false);
+    assert_eq!(found["code"], "KS_MANIFEST", "{found}");
+    assert_eq!(found["key"], "/name", "{found}");
+    assert!(found["help"].as_str().unwrap().contains("acme/shop"));
 }
