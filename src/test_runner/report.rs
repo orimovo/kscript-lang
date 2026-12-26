@@ -1,9 +1,11 @@
 //! The report of a run: lines for a person or JSON for a program, and a JUnit
 //! file for a build server.
 
+use crate::modules;
 use crate::{Result, codes, json::json};
 use serde_json::Value;
 use std::{
+    fs,
     io::{Read, Write},
     path::{Path, PathBuf},
 };
@@ -84,32 +86,103 @@ impl Report {
 
     pub(super) fn junit(&self, to: &Path) -> Result<()> {
         let cases = self.keep.as_deref().unwrap_or_default();
-        std::fs::write(to, junit(cases)).map_err(|_| json!({"code":"KS_TEST_REPORT","file":to}))
+        // Looked at again: the tests have run since.
+        target(to)
+            .and_then(|path| replace(&path, junit(cases).as_bytes()).ok())
+            .ok_or_else(|| json!({"code":"KS_TEST_REPORT","file":to}))
     }
 }
 
-/// Refuses, before the tests run, a path that cannot be written or that holds
-/// something else than a report.
+/// Refuses a path that no report may be written to, before the tests run.
 pub(super) fn claim(to: &Path) -> Result<()> {
-    let refused = |_| json!({"code":"KS_TEST_REPORT","file":to});
-    let mut file = std::fs::OpenOptions::new()
-        .read(true)
-        .append(true)
-        .create(true)
-        .open(to)
-        .map_err(refused)?;
-    let mut start = [0; 5];
-    let mut read = 0;
-    while read < start.len() {
-        match file.read(&mut start[read..]).map_err(refused)? {
-            0 => break,
-            more => read += more,
+    target(to)
+        .and_then(|path| {
+            // The folder takes a new file.
+            let part = beside(&path);
+            fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&part)
+                .and_then(|_| fs::remove_file(&part))
+                .ok()
+        })
+        .ok_or_else(|| json!({"code":"KS_TEST_REPORT","file":to}))
+}
+
+/// The path of a report: a new file or an earlier report. A file of a project
+/// must not choose where it goes, so no link is taken, neither as the file nor
+/// as a folder below the project, or without one the folder they started in.
+fn target(to: &Path) -> Option<PathBuf> {
+    to.file_name()?;
+    let started = std::env::current_dir().ok()?;
+    let mut here = started.canonicalize().ok()?;
+    if let Ok(Some(project)) = modules::project_root(&here) {
+        here = project.to_owned();
+    }
+    let path = started.join(to);
+    let mut walked = PathBuf::new();
+    for part in path.components() {
+        let inside = walked.canonicalize().is_ok_and(|at| at.starts_with(&here));
+        walked.push(part);
+        if let Ok(found) = walked.symlink_metadata()
+            && is_link(&found)
+            && (inside || walked == path)
+        {
+            return None;
         }
     }
-    if read > 0 && &start[..read] != b"<?xml" {
-        return Err(json!({"code":"KS_TEST_REPORT","file":to}));
+    match path.symlink_metadata() {
+        // A pipe or a device is never opened.
+        Ok(found) => (found.is_file() && earlier(&path)).then_some(path),
+        Err(e) => (e.kind() == std::io::ErrorKind::NotFound).then_some(path),
     }
-    Ok(())
+}
+
+fn is_link(found: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if found.file_attributes() & 0x400 != 0 {
+            return true;
+        }
+    }
+    found.file_type().is_symlink()
+}
+
+/// Whether a file holds nothing, or a JUnit report.
+fn earlier(path: &Path) -> bool {
+    let mut start = Vec::new();
+    let read = fs::File::open(path).and_then(|file| file.take(512).read_to_end(&mut start));
+    let text = String::from_utf8_lossy(&start);
+    let mut text = text.trim_start_matches('\u{feff}').trim_start();
+    if let Some(declared) = text.strip_prefix("<?xml") {
+        text = declared
+            .split_once("?>")
+            .map_or("", |(_, rest)| rest.trim_start());
+    }
+    read.is_ok() && (start.is_empty() || text.starts_with("<testsuites"))
+}
+
+fn beside(path: &Path) -> PathBuf {
+    let mut part = path.as_os_str().to_owned();
+    part.push(format!(".{}.part", std::process::id()));
+    part.into()
+}
+
+/// Writes a new file and puts it in the place of the old one.
+fn replace(path: &Path, text: &[u8]) -> std::io::Result<()> {
+    let part = beside(path);
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&part)?;
+    let done = file.write_all(text);
+    drop(file);
+    let done = done.and_then(|()| fs::rename(&part, path));
+    if done.is_err() {
+        let _ = fs::remove_file(&part);
+    }
+    done
 }
 
 /// Text of a test is untrusted: markup is escaped, and what XML cannot hold is

@@ -542,6 +542,11 @@ fn suite(
                 graph[0].stmts.push(statement(thrown));
                 let mut listed = execute(&graph, &mut broken);
                 graph[0].stmts.truncate(length);
+                if listed.rows.as_ref().is_some_and(Vec::is_empty)
+                    && !pick.filter.takes(&name, about)
+                {
+                    continue;
+                }
                 let Some(rows) = listed.rows.take().filter(|rows| !rows.is_empty()) else {
                     // The table failed, or gave nothing to test.
                     if listed
@@ -759,17 +764,21 @@ impl<'a> Run<'a> {
     }
 }
 
-/// The folder of the project that the first path is in.
-fn project(asked: &Run) -> Result<Option<PathBuf>> {
-    let Ok(path) = Path::new(asked.paths[0]).canonicalize() else {
-        return Ok(None);
+/// The project that a path is in, and the folder that holds all of it: the
+/// project's, or without one the folder of the path.
+fn project(path: &str) -> Result<(Option<PathBuf>, PathBuf)> {
+    let path = Path::new(path);
+    let Ok(path) = path.canonicalize() else {
+        return Ok((None, path.to_owned()));
     };
-    let from = if path.is_dir() {
+    let folder = if path.is_dir() {
         path.as_path()
     } else {
         path.parent().unwrap_or(&path)
     };
-    Ok(modules::project_root(from)?.map(Path::to_owned))
+    let root = modules::project_root(folder)?.map(Path::to_owned);
+    let all = root.clone().unwrap_or_else(|| folder.to_owned());
+    Ok((root, all))
 }
 
 /// What the files of a run say before any of them runs.
@@ -823,7 +832,6 @@ impl Scan {
 }
 
 fn run(asked: &Run, human: bool, environment: &str) -> Result<std::process::ExitCode> {
-    let root = project(asked)?;
     if asked.watch {
         let args: Vec<String> = asked
             .args
@@ -831,13 +839,22 @@ fn run(asked: &Run, human: bool, environment: &str) -> Result<std::process::Exit
             .filter(|a| *a != "--watch")
             .cloned()
             .collect();
-        let folder = root.as_deref().unwrap_or(Path::new("."));
-        return spawn::watch(&args, folder, environment, human);
+        let mut folders = Vec::new();
+        for path in &asked.paths {
+            folders.push(project(path)?.1);
+        }
+        return spawn::watch(&args, &folders, environment, human);
     }
+    let root = project(asked.paths[0])?.0;
     // A process of `--parallel` remembers nothing: its parent does, and says
     // what `--filter` means for all files.
-    let parent = std::env::var_os("KSCRIPT_TEST_WORKER");
-    let worker = parent.is_some();
+    let parent = std::env::var_os(spawn::PARENT);
+    if parent.is_some() {
+        spawn::end_with_parent();
+    }
+    let worker = parent
+        .as_ref()
+        .is_some_and(|said| said == "exact" || said == "part");
     let mut files = Vec::new();
     for path in &asked.paths {
         let found = Discovery::of(Path::new(path))?;
@@ -895,11 +912,12 @@ fn run(asked: &Run, human: bool, environment: &str) -> Result<std::process::Exit
                     .and_then(|root| history::digest(&file, root))
                     .is_none_or(|now| !history.unchanged(&file, &now));
             if !changed {
-                if !asked.failed || failed.is_empty() {
+                // What still fails is not passed over by `--changed`.
+                if failed.is_empty() {
                     unaffected = true;
                     continue;
                 }
-                again = Some(failed);
+                again = asked.failed.then_some(failed);
             }
         }
         picked.push((file, again));

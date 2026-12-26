@@ -347,7 +347,7 @@ Run every test. Choices, before the rights
   --filter TEXT     The test of that name, or every one with TEXT in its name
                     or /// line
   --failed          Only what failed the last time it ran
-  --changed         Only files whose code changed since their last whole run
+  --changed         Only files that fail, or changed since their last whole run
   --watch           Run again after each saved file
   --parallel        One process for each file, as many as there are cores
   --junit FILE      Also write a JUnit report for a build server

@@ -123,6 +123,10 @@ impl History {
 /// One digest of all that a test file runs: its sources, the project's
 /// manifest and lock, and the program when the test asks it.
 pub(super) fn digest(file: &Path, root: &Path) -> Option<String> {
+    // A run can take files of several projects. Each has its own manifest.
+    let real = file.canonicalize().ok()?;
+    let own = modules::project_root(real.parent()?).ok()?;
+    let root = own.unwrap_or(root);
     let mut paths = BTreeSet::new();
     let mut add = |file: &Path| {
         let graph = modules::load(file, true).ok()?;

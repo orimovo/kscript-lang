@@ -87,6 +87,12 @@ impl Project {
         project
     }
 
+    /// The folder as a person types it.
+    fn typed(&self) -> String {
+        let path = self.0.to_str().unwrap();
+        path.strip_prefix(r"\\?\").unwrap_or(path).to_owned()
+    }
+
     fn write(&self, file: &str, source: &str) {
         fs::write(self.0.join(file), source).unwrap();
     }
@@ -239,10 +245,11 @@ fn failed_and_changed_tests_run_again() {
     );
     assert_eq!(p.names(&[]).len(), 3);
     assert_eq!(p.names(&["--failed"]), ["testBad"]);
-    assert!(p.names(&["--changed"]).is_empty());
+    // Only the file that still fails.
+    assert_eq!(p.names(&["--changed"]), ["testGood", "testBad"]);
     // A file that a test imports.
     p.write("lib.kscript", "export fn one(): int => 2");
-    assert_eq!(p.names(&["--changed"]), ["testOne"]);
+    assert_eq!(p.names(&["--changed"]), ["testGood", "testBad", "testOne"]);
     assert_eq!(p.names(&["--failed"]), ["testBad", "testOne"]);
     p.write("a.test.kscript", "fn testGood() {}\nfn testBad() {}");
     p.write("lib.kscript", "export fn one(): int => 1");
@@ -347,4 +354,245 @@ fn a_failed_test_that_is_gone_is_no_mistake() {
     assert_eq!(p.test(&[])["result"]["failed"], 1);
     p.write("a.test.kscript", "let broken =");
     assert_eq!(p.names(&["--failed"]), ["suite"]);
+}
+
+/// Waits for a run, and fails the test instead of hanging with it.
+fn ended(command: &mut Command) -> Value {
+    let mut child = command
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while child.try_wait().unwrap().is_none() {
+        if std::time::Instant::now() > until {
+            child.kill().unwrap();
+            panic!("the run did not end");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    serde_json::from_slice(&child.wait_with_output().unwrap().stdout).unwrap()
+}
+
+#[test]
+fn a_report_replaces_only_an_earlier_report() {
+    let p = Project::new("target");
+    p.write(
+        "a.test.kscript",
+        "fn testOne() { echo 'from a test'\n assert(false) }",
+    );
+    let other = "<?xml version=\"1.0\"?>\n<Project/>\n";
+    p.write("app.csproj", other);
+    fs::create_dir(p.0.join("folder")).unwrap();
+    for path in ["app.csproj", "folder", "a.test.kscript"] {
+        let report = ended(&mut p.command(&["--junit", path]));
+        assert_eq!(report["diagnostics"][0]["code"], "KS_TEST_REPORT", "{path}");
+    }
+    assert_eq!(fs::read_to_string(p.0.join("app.csproj")).unwrap(), other);
+    for _ in 0..2 {
+        ended(&mut p.command(&["--junit", "folder/report.xml"]));
+    }
+    let left: Vec<_> = fs::read_dir(p.0.join("folder"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(left, ["report.xml"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_report_goes_through_no_link_and_waits_for_no_pipe() {
+    use std::os::unix::fs::symlink;
+    let p = Project::new("linked");
+    let outside = Project::new("outside");
+    p.write("a.test.kscript", "fn testOne() {}");
+    outside.write("old.xml", "<testsuites></testsuites>");
+    symlink(outside.0.join("new.xml"), p.0.join("dangling.xml")).unwrap();
+    symlink(outside.0.join("old.xml"), p.0.join("there.xml")).unwrap();
+    symlink(&outside.0, p.0.join("out")).unwrap();
+    assert!(
+        Command::new("mkfifo")
+            .arg(p.0.join("pipe.xml"))
+            .status()
+            .unwrap()
+            .success()
+    );
+    for path in [
+        "dangling.xml",
+        "there.xml",
+        "out/report.xml",
+        "out/../report.xml",
+        "pipe.xml",
+    ] {
+        let report = ended(&mut p.command(&["--junit", path]));
+        assert_eq!(report["diagnostics"][0]["code"], "KS_TEST_REPORT", "{path}");
+    }
+    fs::create_dir(p.0.join("sub")).unwrap();
+    let mut from_sub = p.command(&[p.typed().as_str(), "--junit", "../out/report.xml"]);
+    let report = ended(from_sub.current_dir(p.0.join("sub")));
+    assert_eq!(
+        report["diagnostics"][0]["code"], "KS_TEST_REPORT",
+        "{report}"
+    );
+    assert!(!outside.0.join("new.xml").exists());
+    assert!(!outside.0.join("report.xml").exists());
+    let kept = fs::read_to_string(outside.0.join("old.xml")).unwrap();
+    assert_eq!(kept, "<testsuites></testsuites>");
+}
+
+#[test]
+fn an_empty_table_fails_only_a_run_that_takes_it() {
+    let p = Project::new("empty-table");
+    p.write(
+        "a.test.kscript",
+        "fn none(): list<int> => []\n@cases(none)\nfn testNone(row: int) {}\nfn testPlain() {}",
+    );
+    let report = p.test(&["--filter", "Plai"]);
+    assert_eq!(report["result"]["failed"], 0, "{report}");
+    assert_eq!(report["result"]["passed"], 1);
+    for args in [&[][..], &["--filter", "Non"], &["--filter", "testNone"]] {
+        let report = p.test(args);
+        assert_eq!(report["result"]["failed"], 1, "{args:?} {report}");
+    }
+    // Emptied after one of its rows failed: `--failed` still says so.
+    p.write(
+        "a.test.kscript",
+        "fn none(): list<int> => [1]\n@cases(none)\nfn testNone(row: int) { assert(false) }",
+    );
+    assert_eq!(p.test(&[])["result"]["failed"], 1);
+    p.write(
+        "a.test.kscript",
+        "fn none(): list<int> => []\n@cases(none)\nfn testNone(row: int) {}",
+    );
+    let report = p.test(&["--failed"]);
+    assert_eq!(report["result"]["failed"], 1, "{report}");
+}
+
+#[test]
+fn a_failure_is_not_forgotten_by_changed() {
+    let p = Project::new("still-failing");
+    p.write(
+        "a.test.kscript",
+        "fn testBad() { assert(false) }\nfn testGood() {}",
+    );
+    p.write("b.test.kscript", "fn testOther() {}");
+    assert_eq!(p.names(&[]).len(), 3);
+    assert_eq!(p.names(&["--changed"]), ["testBad", "testGood"]);
+}
+
+/// The reports of a `--watch` run, one for each line, with a limit of time.
+struct Watch {
+    child: std::process::Child,
+    lines: std::sync::mpsc::Receiver<String>,
+}
+
+impl Watch {
+    fn start(command: &mut Command) -> Self {
+        use std::io::{BufRead, BufReader};
+        let mut child = command
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let out = child.stdout.take().unwrap();
+        let (send, lines) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for line in BufReader::new(out).lines().map_while(Result::ok) {
+                if send.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        Self { child, lines }
+    }
+
+    fn passed(&self) -> Value {
+        let line = self.lines.recv_timeout(std::time::Duration::from_secs(20));
+        let report: Value = serde_json::from_str(&line.expect("no new report")).unwrap();
+        report["result"]["passed"].clone()
+    }
+}
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+#[test]
+fn watch_looks_at_the_folder_of_each_path() {
+    let here = Project::new("watch-here");
+    let first = Project::new("watch-first");
+    let second = Project::new("watch-second");
+    // No manifest: the folder of the path is what is watched.
+    fs::remove_file(second.0.join("kscript.json")).unwrap();
+    first.write("a.test.kscript", "fn testOne() {}");
+    second.write("b.test.kscript", "fn testTwo() {}");
+    let paths = [first.typed(), second.typed()];
+    let watch = Watch::start(&mut here.command(&[&paths[0], &paths[1], "--watch"]));
+    assert_eq!(watch.passed(), 2);
+    second.write("b.test.kscript", "fn testTwo() {}\nfn testMore() {}");
+    assert_eq!(watch.passed(), 3);
+}
+
+#[test]
+fn changed_reads_the_manifest_of_each_project() {
+    let first = Project::new("own-first");
+    let second = Project::new("own-second");
+    first.write("a.test.kscript", "fn testOne() {}");
+    second.write("b.test.kscript", "fn testTwo() {}");
+    let other = second.typed();
+    let other = other.as_str();
+    assert_eq!(first.names(&[".", other]).len(), 2);
+    let manifest = fs::read_to_string(second.0.join("kscript.json")).unwrap();
+    second.write("kscript.json", &manifest.replace("0.1.0", "0.2.0"));
+    assert_eq!(first.names(&[".", other, "--changed"]), ["testTwo"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn processes_of_a_run_end_with_it() {
+    use std::{io::Read, time::Duration};
+    let p = Project::new("ended");
+    // Each case runs until the step limit, so that the run is still busy.
+    let spin: String = (0..12)
+        .map(|n| format!("fn testSpin{n}() {{ var n = 0\n while true {{ n += 1 }} }}\n"))
+        .collect();
+    p.write("a.test.kscript", &spin);
+    p.write("b.test.kscript", &spin);
+    for choice in ["--parallel", "--watch"] {
+        let mut child = p
+            .command(&[choice])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut errors = child.stderr.take().unwrap();
+        let started = || {
+            let found = Command::new("pgrep")
+                .args(["-P", &child.id().to_string()])
+                .output();
+            found.unwrap().status.success()
+        };
+        let until = std::time::Instant::now() + Duration::from_secs(20);
+        while !started() {
+            assert!(
+                std::time::Instant::now() < until,
+                "{choice} started nothing"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let stop = Command::new("kill")
+            .args(["-TERM", &child.id().to_string()])
+            .status();
+        assert!(stop.unwrap().success());
+        child.wait().unwrap();
+        // The pipe closes when the last process that has it is gone.
+        let (send, gone) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = errors.read_to_end(&mut Vec::new());
+            let _ = send.send(());
+        });
+        gone.recv_timeout(Duration::from_secs(4))
+            .unwrap_or_else(|_| panic!("{choice} left a process running"));
+    }
 }

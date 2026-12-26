@@ -19,6 +19,16 @@ Robin approved the spellings on 25 December.
 | `--filter` | A text that is no test's whole name now runs every test that has it |
 | New files | A run in a project remembers failed names and digests under `~/.kscript/test-runs` |
 
+Rules added after review:
+
+| Choice | Rule |
+| --- | --- |
+| `--junit` | A new file or an earlier JUnit report, through no link below the project; written as a new file and renamed |
+| `--watch` | Watches the project, or folder, of every path |
+| `--parallel`, `--watch` | Started processes end with the run that started them |
+| `--filter` | An empty table fails only a run that takes it |
+| `--changed` | A file with a failure runs again |
+
 For a reader: `--watch` and `--parallel` start `kscript` again, and `--junit` and the remembered runs write files. Only the flags of the person who starts the tests decide this.
 
 Check: `cargo test --features host,debug,ide,mcp,fast-build --test it test_runner::` on macOS. Not tried here: Linux, Windows.

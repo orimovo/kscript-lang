@@ -4,8 +4,9 @@
 use crate::{Result, json::json};
 use serde_json::Value;
 use std::{
-    path::{Path, PathBuf},
-    process::{Command, Stdio},
+    io::Read,
+    path::PathBuf,
+    process::{Child, ChildStdin, Command, Stdio},
     time::{Duration, SystemTime},
 };
 
@@ -32,26 +33,67 @@ fn again(args: &[String], environment: &str, human: bool) -> Result<Command> {
     Ok(command)
 }
 
+/// Set for a process that a run started. It says what `--filter` means to a
+/// process of `--parallel`.
+pub(super) const PARENT: &str = "KSCRIPT_TEST_WORKER";
+
+/// A started process. Its input stays open as long as this one lives.
+struct Started {
+    child: Child,
+    _input: Option<ChildStdin>,
+}
+
+impl Started {
+    fn wait(mut self) -> std::io::Result<std::process::ExitStatus> {
+        self.child.wait()
+    }
+}
+
+fn start(command: &mut Command) -> Result<Started> {
+    let mut child = command
+        .stdin(Stdio::piped())
+        .spawn()
+        .map_err(|_| json!({"code":"KS_TEST_PROCESS"}))?;
+    // Taken, or waiting for the process would close it.
+    let _input = child.stdin.take();
+    Ok(Started { child, _input })
+}
+
+/// In a started process: ends it when the one that started it is gone, however
+/// that one was stopped. Its input closes then.
+pub(super) fn end_with_parent() {
+    std::thread::spawn(|| {
+        let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
+        #[cfg(feature = "host")]
+        crate::test_data::abandon();
+        std::process::exit(130);
+    });
+}
+
 /// The report of one test file run by another process.
 pub(super) fn one(args: &[String], environment: &str, exact: bool) -> Result<Vec<Value>> {
-    let output = again(args, environment, false)?
-        .env("KSCRIPT_TEST_WORKER", if exact { "exact" } else { "part" })
-        .stdin(Stdio::null())
-        .stderr(Stdio::inherit())
-        .output()
-        .map_err(|_| json!({"code":"KS_TEST_PROCESS"}))?;
-    let mut report: Value =
-        serde_json::from_slice(&output.stdout).map_err(|_| json!({"code":"KS_TEST_PROCESS"}))?;
+    let mut command = again(args, environment, false)?;
+    command
+        .env(PARENT, if exact { "exact" } else { "part" })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit());
+    let mut worker = start(&mut command)?;
+    let failed = || json!({"code":"KS_TEST_PROCESS"});
+    let mut answer = Vec::new();
+    let mut out = worker.child.stdout.take().ok_or_else(failed)?;
+    out.read_to_end(&mut answer).map_err(|_| failed())?;
+    worker.wait().map_err(|_| failed())?;
+    let mut report: Value = serde_json::from_slice(&answer).map_err(|_| failed())?;
     match report["result"]["cases"].take() {
         Value::Array(cases) => Ok(cases),
         _ => Err(report["diagnostics"][0].take()),
     }
 }
 
-/// Every KScript file and manifest under a folder, with when it was written.
-fn seen(root: &Path) -> Vec<(PathBuf, u64, Option<SystemTime>)> {
+/// Every KScript file and manifest under the folders, with when it was written.
+fn seen(roots: &[PathBuf]) -> Vec<(PathBuf, u64, Option<SystemTime>)> {
     let mut found = Vec::new();
-    let mut folders = vec![root.to_owned()];
+    let mut folders = roots.to_vec();
     while let Some(folder) = folders.pop() {
         for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
             let name = entry.file_name();
@@ -70,25 +112,26 @@ fn seen(root: &Path) -> Vec<(PathBuf, u64, Option<SystemTime>)> {
         }
     }
     found.sort();
+    found.dedup();
     found
 }
 
 /// Runs, then again after each saved file, until the person stops it.
 pub(super) fn watch(
     args: &[String],
-    root: &Path,
+    roots: &[PathBuf],
     environment: &str,
     human: bool,
 ) -> Result<std::process::ExitCode> {
     loop {
-        let before = seen(root);
-        again(args, environment, human)?
-            .status()
+        let before = seen(roots);
+        start(again(args, environment, human)?.env(PARENT, "watch"))?
+            .wait()
             .map_err(|_| json!({"code":"KS_TEST_PROCESS"}))?;
         if human {
             eprintln!("\nWaiting for a saved file. Ctrl+C stops.");
         }
-        while seen(root) == before {
+        while seen(roots) == before {
             std::thread::sleep(Duration::from_millis(300));
         }
     }
