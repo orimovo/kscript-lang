@@ -126,7 +126,7 @@ if held != null {
 }
 ```
 
-`timeLeft`, `free` and a lease over 60 seconds need `kscript/shared` 0.1.0-rc.2 and `kscript-services` 0.1.0-rc.33.
+`timeLeft`, `free` and a lease over 60 seconds need `kscript/shared` 0.1.0-rc.2 and `kscript-services` 0.1.0-rc.34.
 
 ## Limits and permissions
 

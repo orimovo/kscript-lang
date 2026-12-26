@@ -192,7 +192,7 @@ While a job with the same `key` is still outstanding, a repeat dispatch does not
 job.chain([Resize->prepare(id: 7), Publish->prepare(id: 7)])->send()
 ```
 
-Each job is queued when the one before succeeded. One that fails for good stops the rest, and running it again goes on from there. Needs `kscript/job` 0.2.0-rc.10 and `kscript/worker` 0.2.0-rc.8 or newer.
+Each job is queued when the one before succeeded. One that fails for good stops the rest, and running it again goes on from there. Needs `kscript/job` 0.2.0-rc.11 and `kscript/worker` 0.2.0-rc.8 or newer.
 
 ### The running job, and giving up
 
@@ -201,7 +201,7 @@ let last = job.current()?.attempt == job.current()?.attempts
 if card == "" { job.giveUp("no card number") }
 ```
 
-`job.current()` has `id`, `attempt`, `attempts` and `queue`, and is null outside a worker. It needs `kscript-services` 0.1.0-rc.33, so a test that calls `->handle` of such a job runs with `--service local`. After `job.giveUp` the job is not tried again: it is in the failed list with your text.
+`job.current()` has `id`, `attempt`, `attempts` and `queue`, and is null outside a worker. It needs `kscript-services` 0.1.0-rc.34, so a test that calls `->handle` of such a job runs with `--service local`. After `job.giveUp` the job is not tried again: it is in the failed list with your text.
 
 ### Run a job without a queue
 
