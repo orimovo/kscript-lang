@@ -468,7 +468,9 @@ fn kscript_examples_check_and_fragments_do_not_grow() {
             let has = manifest["version"].as_str().unwrap_or("0");
             imports.contains(*name) && order(has) < order(needs)
         };
-        if block.tag == "next" && NEWER.iter().any(older) {
+        // Only a route with a time limit needs the routes after the released ones.
+        let timed = source.contains("->timeout(") && older(&("routes", "0.6.0-rc.25"));
+        if block.tag == "next" && (NEWER.iter().any(older) || timed) {
             continue;
         }
         // The pinned component package is from before components kept their own state.
