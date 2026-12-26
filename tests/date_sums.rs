@@ -128,6 +128,7 @@ fn a_moment_holds_whole_seconds() {
     .prints("2026-12-26T10:00:01Z\n2026-12-26T09:59:59Z\n2026-12-26T11:00:00Z");
 }
 
+#[cfg(feature = "host")]
 #[test]
 fn now_is_between_yesterday_and_tomorrow() {
     Program::new(
@@ -148,6 +149,7 @@ fn a_name_of_the_file_hides_the_call() {
     rejects("echo datetime.now(1)", "KS_ARGUMENT", "datetime.now(1)");
 }
 
+#[cfg(feature = "host")]
 #[test]
 fn a_default_can_be_now() {
     Program::new(
@@ -156,6 +158,7 @@ fn a_default_can_be_now() {
     .prints("true");
 }
 
+#[cfg(feature = "host")]
 #[test]
 fn the_documented_sums_run() {
     documented("native-types.md", "### Sums with dates, and now");
