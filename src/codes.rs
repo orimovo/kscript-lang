@@ -27,6 +27,7 @@ pub fn pattern_fault(say: usize) -> &'static str {
     line.split_once('\t').unwrap_or_default().1
 }
 
+#[derive(Clone, Copy)]
 pub struct Entry {
     pub title: &'static str,
     pub why: &'static str,
@@ -44,17 +45,21 @@ pub fn lookup(code: &str) -> Option<Entry> {
     })
 }
 
+/// Where each line after the first one starts.
+fn lines(text: &str) -> Vec<usize> {
+    text.match_indices('\n').map(|(at, _)| at + 1).collect()
+}
+
 /// One-based line and column (in characters) of a byte offset.
-fn position(text: &str, at: usize) -> (usize, usize) {
+fn position(text: &str, lines: &[usize], at: usize) -> (usize, usize) {
     let at = at.min(text.len());
     let at = (0..=at)
         .rev()
         .find(|&i| text.is_char_boundary(i))
         .unwrap_or(0);
-    let before = &text[..at];
-    let line = before.matches('\n').count() + 1;
-    let column = before.rsplit('\n').next().map_or(0, |l| l.chars().count()) + 1;
-    (line, column)
+    let line = lines.partition_point(|&from| from <= at);
+    let from = line.checked_sub(1).map_or(0, |last| lines[last]);
+    (line + 1, text[from..at].chars().count() + 1)
 }
 
 /// What was typed in the shell, and the name that a diagnostic gives it.
@@ -80,19 +85,51 @@ pub fn read(file: &str) -> Option<String> {
     Some(text)
 }
 
+#[cfg(feature = "mcp")]
 pub fn span_in(text: &str, start: usize, end: usize) -> Value {
-    let (line, column) = position(text, start);
-    let (end_line, end_column) = position(text, end.max(start));
+    span(text, &lines(text), start, end)
+}
+
+fn span(text: &str, lines: &[usize], start: usize, end: usize) -> Value {
+    let (line, column) = position(text, lines, start);
+    let (end_line, end_column) = position(text, lines, end.max(start));
     json!({"line":line,"column":column,"endLine":end_line,"endColumn":end_column})
+}
+
+/// The file and the code of the last diagnostic, so that a long list reads
+/// and searches each once: `check` can warn about every line of a file.
+#[derive(Default)]
+struct Last {
+    file: String,
+    text: String,
+    lines: Vec<usize>,
+    code: String,
+    entry: Option<Entry>,
 }
 
 /// Add the registry text and resolved positions to a diagnostic. The original
 /// fields stay as they were, so existing consumers keep working.
 pub fn enrich(error: &mut Value) {
+    add(error, &mut Last::default());
+}
+
+/// `enrich` for each diagnostic of one list.
+pub fn enrich_all(errors: &mut [Value]) {
+    let mut last = Last::default();
+    for error in errors {
+        add(error, &mut last);
+    }
+}
+
+fn add(error: &mut Value, last: &mut Last) {
     let Some(code) = error["code"].as_str().map(str::to_owned) else {
         return;
     };
-    if let Some(entry) = lookup(&code) {
+    if last.code != code {
+        last.entry = lookup(&code);
+        last.code.clone_from(&code);
+    }
+    if let Some(entry) = last.entry {
         error["title"] = json!(entry.title);
         error["why"] = json!(entry.why);
         // A site that knows its trigger supplies its own fix; the registry is the fallback.
@@ -101,24 +138,30 @@ pub fn enrich(error: &mut Value) {
         }
         error["explain"] = json!(format!("kscript explain {code}"));
     }
-    locate(error);
+    locate(error, last);
     if let Some(site) = error.get_mut("callSite") {
-        locate(site);
+        locate(site, last);
     }
     // The callers of a throw, and the second place of a refused permission.
     for key in ["calls", "related"] {
         let places = error.get_mut(key).and_then(Value::as_array_mut);
-        places.into_iter().flatten().for_each(locate);
+        for place in places.into_iter().flatten() {
+            locate(place, last);
+        }
     }
 }
 
-fn locate(target: &mut Value) {
-    if let (Some(file), Some(start)) = (target["file"].as_str(), target["start"].as_u64())
-        && let Some(text) = read(file)
-    {
+fn locate(target: &mut Value, last: &mut Last) {
+    if let (Some(file), Some(start)) = (target["file"].as_str(), target["start"].as_u64()) {
+        if last.file != file {
+            let Some(text) = read(file) else { return };
+            last.lines = lines(&text);
+            last.text = text;
+            file.clone_into(&mut last.file);
+        }
         let end = target["end"].as_u64().unwrap_or(start) as usize;
-        let edit = crate::fixes::edit(&text, target);
-        target["span"] = span_in(&text, start as usize, end);
+        let edit = crate::fixes::edit(&last.text, target);
+        target["span"] = span(&last.text, &last.lines, start as usize, end);
         if let Some(edit) = edit {
             target["edits"] = json!([edit.json()]);
             target["certain"] = json!(target["certain"] == true);

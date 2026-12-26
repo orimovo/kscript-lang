@@ -779,8 +779,8 @@ fn command(
                 })
                 .collect();
             let mut result = json!({"diagnostics":found});
-            for warning in result["diagnostics"].as_array_mut().into_iter().flatten() {
-                codes::enrich(warning);
+            if let Some(warnings) = result["diagnostics"].as_array_mut() {
+                codes::enrich_all(warnings);
             }
             if !loaded.is_empty() {
                 result["loaded"] = json!(loaded);

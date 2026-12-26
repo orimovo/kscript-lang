@@ -12,6 +12,7 @@ def joined(n, item, separator=", "):
 CASES = {
     "check.statements": lambda n: "var t = 0\n" + lines(n, "t += #") + "echo t\n",
     "check.bindings": lambda n: lines(n, "let v# = #") + "echo v0\n",
+    "check.allowed": lambda n: lines(n, "// kscript: allow KS_UNUSED\nlet v# = #"),
     "check.reassigned": lambda n: "var xs = []\n" + lines(n, "xs = xs->push(#)") + "echo xs\n",
     "check.functions": lambda n: lines(n, "fn f#(x: int): int => x + #") + "echo f0(1)\n",
     "check.calls": lambda n: "fn f(x: int): int => x + 1\nvar t = 0\n" + lines(n, "t += f(#)"),
