@@ -5,6 +5,7 @@ Rows 06-069 and 15-094. `post("/report", make)->timeout(30s)`, at most 15m, 5 s 
 | Rule | Where | Test in `tests/long_routes.rs` |
 | --- | --- | --- |
 | Only the compiler emits `hostExtend`, after the route and its guards | `compiler/scoped.rs` | written time, once, at most 15m |
+| Only the application's own `->timeout` on `kscript/routes` counts; in a package it is a build error | `compiler/scoped.rs` | two package tests |
 | Such a program serves with 2 workers; a written `--workers 1` is refused | `system.rs` | refused at start, built program |
 | Long requests never take the last worker: 503 with `Retry-After` | `sockets.rs`, `system.rs` | two long and one short |
 | A visitor who left ends the request: waits look every 100 ms | `system.rs`, `process.rs`, `service.rs` | frees the worker |

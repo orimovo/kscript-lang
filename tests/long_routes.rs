@@ -29,7 +29,7 @@ export fn nap(args: list<string>): map => hostProcess(args, 1m)
 export fn note(text: string): bool => hostPrintError(text)
 "#;
 
-const MAIN: &str = r#"import "./routes.kscript" as routes
+const MAIN: &str = r#"import "kscript/routes" as routes
 import "acme/web" as web
 
 fn nap(ms: string): string {
@@ -60,6 +60,20 @@ if path == "/after" {
 }
 "#;
 
+const APP: &str = r#"{"schemaVersion":1,"dependencies":{
+    "acme/web":{"path":"web","host":["listen","exec"]},
+    "kscript/routes":{"path":"routes"}}}"#;
+
+// A package with a block library of its own.
+const SLOW: &str = r#"import "./blocks.kscript" as blocks
+fn nothing(): string => "x"
+export fn lift(): string {
+    return blocks("/x") {
+        get("/x", nothing)->timeout(15m)
+    }
+}
+"#;
+
 struct Project(PathBuf);
 
 impl Drop for Project {
@@ -84,11 +98,15 @@ impl Project {
             .to_string(),
         );
         project.write("web/index.kscript", WEB);
+        project.write("kscript.json", APP);
+        fs::create_dir_all(project.0.join("routes")).unwrap();
         project.write(
-            "kscript.json",
-            r#"{"schemaVersion":1,"dependencies":{"acme/web":{"path":"web","host":["listen","exec"]}}}"#,
+            "routes/kscript.json",
+            &json!({"schemaVersion":1,"kind":"library","name":"kscript/routes","version":"1.0.0",
+                "exports":{".":"index.kscript"},"dependencies":{}})
+            .to_string(),
         );
-        project.write("routes.kscript", ROUTES);
+        project.write("routes/index.kscript", ROUTES);
         project.write("main.kscript", MAIN);
         project.write(
             "sleep.rs",
@@ -377,4 +395,69 @@ fn a_route_time_is_written_out_once_and_at_most_fifteen_minutes() {
         let data: Value = serde_json::from_slice(&output.stdout).unwrap();
         assert_eq!(data["diagnostics"][0]["code"], code, "{wrong}: {data}");
     }
+}
+
+#[test]
+fn a_package_gives_no_request_more_time() {
+    let project = Project::new("package");
+    fs::create_dir_all(project.0.join("slow")).unwrap();
+    project.write(
+        "slow/kscript.json",
+        &json!({"schemaVersion":1,"kind":"library","name":"acme/slow","version":"1.0.0",
+            "exports":{".":"index.kscript"},"capabilities":[],"dependencies":{}})
+        .to_string(),
+    );
+    project.write("slow/blocks.kscript", ROUTES);
+    project.write("slow/index.kscript", SLOW);
+    project.write(
+        "kscript.json",
+        &APP.replace("}}}", "},\"acme/slow\":{\"path\":\"slow\"}}}"),
+    );
+    let source = MAIN
+        .replace(
+            "fn usual(): string => nap(\"8000\")",
+            "fn usual(): string {\n    let lifted = slow.lift()\n    return nap(\"8000\")\n}",
+        )
+        .replace(
+            "import \"acme/web\" as web",
+            "import \"acme/web\" as web\nimport \"acme/slow\" as slow",
+        );
+    project.write("main.kscript", &source);
+    project.cli(&["lock", "main.kscript"]);
+    let server = project.run(&[]);
+    let usual = server.get("/usual");
+    assert!(usual.starts_with("HTTP/1.1 500 "), "{usual}");
+}
+
+#[test]
+fn a_package_cannot_write_a_time_on_the_applications_routes() {
+    let project = Project::new("written-by-package");
+    fs::create_dir_all(project.0.join("slow")).unwrap();
+    project.write(
+        "slow/kscript.json",
+        &json!({"schemaVersion":1,"kind":"library","name":"acme/slow","version":"1.0.0",
+            "exports":{".":"index.kscript"},
+            "dependencies":{"kscript/routes":{"shared":true}}})
+        .to_string(),
+    );
+    project.write(
+        "slow/index.kscript",
+        &SLOW.replace("./blocks.kscript", "kscript/routes"),
+    );
+    project.write(
+        "kscript.json",
+        &APP.replace("}}}", "},\"acme/slow\":{\"path\":\"slow\"}}}"),
+    );
+    let source = MAIN.replace(
+        "import \"acme/web\" as web",
+        "import \"acme/web\" as web\nimport \"acme/slow\" as slow",
+    );
+    project.write("main.kscript", &source);
+    let kscript = Path::new(env!("CARGO_BIN_EXE_kscript"));
+    let output = project
+        .command(kscript, &["lock", "main.kscript"])
+        .output()
+        .unwrap();
+    let data: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(data["diagnostics"][0]["code"], "KS_SIGNATURE", "{data}");
 }

@@ -447,7 +447,7 @@ impl Module {
 
     /// The same, or a file of `kscript/routes` in a test of that library, which
     /// has no application to name it.
-    fn trusted_routes(&self) -> bool {
+    pub(crate) fn trusted_routes(&self) -> bool {
         let tested = !self.package && !self.local && self.package() == Some(ROUTES);
         self.chosen_routes() || tested
     }

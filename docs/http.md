@@ -276,6 +276,7 @@ routes {
 | Workers | Such a program serves with 2 workers or more and says so as it starts. `--workers 1` is refused. It follows the [rules of more than one worker](security.md#serving-http) |
 | Room | Long requests never take the last worker. With none left, the next one gets 503 with `Retry-After` |
 | A visitor who leaves | The request ends and its worker is free again. A client that closes its side of the connection counts as gone |
+| Who writes it | Only the application's own files, on `kscript/routes`. In a package it is a build error. Another block library's `modifyTimeout` gives no request more time |
 | For each visitor | A long request holds its place among that address's connections until it ends |
 | Restart | Restart `serve` after adding the first `->timeout`: until then there is one worker, and the route answers 503 |
 

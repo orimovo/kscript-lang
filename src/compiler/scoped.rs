@@ -2994,16 +2994,27 @@ impl Compiler<'_, '_> {
         Ok(jumps)
     }
 
-    /// `->timeout(30s)` is the compiler's own where the library declares it.
+    /// `->timeout(30s)` is the compiler's own on the application's
+    /// `kscript/routes`. Another block library's `modifyTimeout` is a modifier
+    /// like any other: it gives no request more time.
     #[cfg(feature = "host")]
     fn is_timeout(&self, c: &Contract, name: &str) -> bool {
-        name == "timeout" && self.exported(c.owner, "modifyTimeout")
+        name == "timeout"
+            && self.cx.modules[c.owner].trusted_routes()
+            && self.exported(c.owner, "modifyTimeout")
     }
 
     /// The time a route asks for. It is written out, as the service needs to
     /// know at its start that a route takes longer.
     #[cfg(feature = "host")]
     fn timeout(&mut self, c: &Contract, m: &crate::syntax::Modifier) -> Result<i64> {
+        if !self.cx.modules[self.module].is_local() {
+            return Err(err(
+                "KS_SIGNATURE",
+                (m.start, m.end),
+                "Only the application's own files set ->timeout",
+            ));
+        }
         let id = self.scoped_export(c.owner, "modifyTimeout", self.at)?;
         let f = self.cx.functions[id - 1].1;
         let declared = f.params.get(1).map(|p| self.cx.resolve(c.owner, &p.ty));
