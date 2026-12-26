@@ -8,9 +8,8 @@ use crate::{
     mapped,
     refinement::{Failure, MAX_FAILURES, Rule, name, owned, rule_id},
     runtime,
-    values::{Val, distinct, ordered},
+    values::{Val, distinct},
 };
-use std::collections::BTreeMap;
 
 /// Digits on each side of the point of a decimal number.
 const DIGITS: usize = 15;

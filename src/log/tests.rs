@@ -1,5 +1,4 @@
 use super::*;
-use std::collections::BTreeMap;
 
 fn values(entries: Vec<(&'static str, Val)>) -> Vec<(&'static str, Val)> {
     entries

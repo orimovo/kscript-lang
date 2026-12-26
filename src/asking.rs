@@ -3,7 +3,6 @@
 //! bounded, checked and without what could command a terminal.
 use crate::{gc::Shared, meter::terminal, system::Checked, values::Val};
 use std::{
-    collections::BTreeMap,
     io::{self, BufRead, IsTerminal, Read, Write},
     sync::{OnceLock, mpsc},
     thread,

@@ -4,7 +4,7 @@ use crate::{
     Name,
     gc::{MEMBER, Shared, TAGGED},
     regex::Regex,
-    values::{Val, ordered},
+    values::Val,
 };
 use std::{collections::BTreeMap, sync::Arc};
 

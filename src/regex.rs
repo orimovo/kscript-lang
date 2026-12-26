@@ -5,7 +5,7 @@
 //! places a match can still end. The way forward then never tries in vain.
 use crate::{
     gc::Shared,
-    values::{MAX_BYTES, MAX_ITEMS, SECRET, Val, ordered},
+    values::{MAX_BYTES, MAX_ITEMS, SECRET, Val},
 };
 use std::{cell::Cell, cell::RefCell, rc::Rc};
 

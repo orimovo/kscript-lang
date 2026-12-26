@@ -6,7 +6,6 @@ use crate::json::json;
 use crate::{Result, codes, compiler, doc, modules, runtime, system, values::Val, words};
 use serde_json::Value;
 use std::{
-    collections::BTreeMap,
     io::{BufRead, Read, Write},
     path::{Path, PathBuf},
     process::{Command, ExitCode, Stdio},

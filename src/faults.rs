@@ -4,7 +4,7 @@
 use crate::{
     gc::Shared,
     runtime::{self, Place},
-    values::{Val, ordered},
+    values::Val,
 };
 
 /// The mistakes in a value. No `error` of a program can have such a name.

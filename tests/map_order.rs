@@ -102,3 +102,11 @@ echo read->toJson(NoteApi)
         r#"{"pinned":true,"name":"Tea","count":2}"#,
     ));
 }
+
+/// The lock file, the catalogue and the protocol replies are written through
+/// `serde_json`, which lists keys sorted unless a feature says otherwise.
+#[test]
+fn json_that_is_hashed_and_locked_still_sorts_its_keys() {
+    let written = serde_json::json!({"b": 1, "a": {"d": 2, "c": 3}}).to_string();
+    assert_eq!(written, r#"{"a":{"c":3,"d":2},"b":1}"#);
+}

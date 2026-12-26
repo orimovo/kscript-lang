@@ -6,7 +6,6 @@ use crate::{
 };
 use std::{
     cell::RefCell,
-    collections::BTreeMap,
     fs,
     io::{self, Read, Seek, SeekFrom, Write},
     net::{Ipv4Addr, SocketAddrV4, TcpListener, TcpStream, ToSocketAddrs},
@@ -248,7 +247,7 @@ struct Host {
     env: Vec<String>,
     // What a debugger gives a script in place of the process's variables.
     #[cfg(feature = "debug")]
-    given: BTreeMap<String, Option<String>>,
+    given: std::collections::BTreeMap<String, Option<String>>,
     trust: crate::proxy::Trust,
     // A person develops here, and sees why something fails.
     dev: bool,
@@ -781,7 +780,7 @@ pub fn configure_test(flags: &[String]) -> Result<(), String> {
 pub(crate) fn configure_debug(
     flags: &[String],
     serve: bool,
-    given: BTreeMap<String, Option<String>>,
+    given: std::collections::BTreeMap<String, Option<String>>,
 ) -> Result<(), String> {
     let own: Vec<String> = flags
         .iter()

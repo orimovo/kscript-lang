@@ -4,14 +4,8 @@
 //! writes the program's name. `own/none.rs` stands in for it in a program that
 //! has no such call.
 use crate::{
-    gc::Shared,
-    problems::Listed,
-    process,
-    runtime::Place,
-    service::Service,
-    system::Checked,
-    values::{Val, ordered},
-    words,
+    gc::Shared, problems::Listed, process, runtime::Place, service::Service, system::Checked,
+    values::Val, words,
 };
 use std::{
     cell::{Cell, RefCell},

@@ -11,7 +11,6 @@ use crate::{
     values::{MAX_BYTES, MAX_ITEMS, Val},
 };
 use std::{
-    collections::BTreeMap,
     ffi::OsString,
     fs,
     io::{self, Read, Write},

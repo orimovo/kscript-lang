@@ -6,7 +6,6 @@ use crate::{
     room,
     values::{MAX_BYTES, MAX_ITEMS, Val},
 };
-use std::collections::BTreeMap;
 
 const MAX_DEPTH: usize = 64;
 // Below the runtime's depth cap, so a script can still wrap what it parsed.

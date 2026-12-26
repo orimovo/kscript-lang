@@ -10,7 +10,6 @@ use crate::{
     runtime,
     values::{Val, distinct},
 };
-use std::collections::BTreeMap;
 
 type Fields = crate::values::Entries;
 

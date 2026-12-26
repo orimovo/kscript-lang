@@ -7,7 +7,6 @@ use crate::{
     values::{MAX_BYTES, MAX_ITEMS, Val},
 };
 use std::{
-    collections::BTreeMap,
     fs,
     io::{Seek, SeekFrom},
     path::PathBuf,

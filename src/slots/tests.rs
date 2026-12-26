@@ -99,7 +99,7 @@ fn equal_maps_make_one_key_and_a_kept_map_keeps_its_order() {
         (one.clone(), other.clone()),
         // A map inside a list inside a map.
         (
-            Val::Map(map(&[("x", list(&[one.clone()]))])),
+            Val::Map(map(&[("x", list(std::slice::from_ref(&one)))])),
             Val::Map(map(&[("x", list(&[other]))])),
         ),
     ] {
