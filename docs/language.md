@@ -1784,7 +1784,10 @@ export modifier cache<T>(age: duration = 5m) on fn(..): T {
 
 Clear a kept result when what it came from changes (unreleased):
 
-```kscript fragment
+```kscript more
+fn rates(base: string): string->cache(1h) => "rates for {base}"
+
+echo rates("GBP")
 rates->forget("GBP")   // that call only, with defaults filled in
 rates->forget()        // every kept result of rates
 ```
