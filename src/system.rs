@@ -193,6 +193,11 @@ impl Drop for Start {
 
 #[derive(Default)]
 struct Host {
+    /// What `hostRunning` last said.
+    running: String,
+    /// While that task runs: the run's deadlines before it, and when its time
+    /// is over.
+    limited: Option<(Option<Instant>, Option<Instant>, Instant)>,
     connect: Option<std::net::SocketAddr>,
     exec: crate::process::Programs,
     provider: Option<PathBuf>,
@@ -258,6 +263,8 @@ struct Host {
     /// What `--deadline` said, for each job of a worker.
     budget: Option<Duration>,
     steps: Option<usize>,
+    // What `--log-format` and `--log-level` said.
+    log: [bool; 2],
 }
 
 // One rule for manifest delegations and runtime grants. No wildcard matches.
@@ -320,6 +327,44 @@ fn failed(stream: &TcpStream, short: bool, page: &str) {
     {
         let _ = end(stream);
     }
+}
+
+/// What a run that failed tells whoever started it. Nobody reads that of a
+/// service: its log gets the failure.
+pub(crate) fn told(
+    code: &str,
+    said: Option<String>,
+    places: &[crate::runtime::Place],
+) -> Option<String> {
+    // Taken, so that a later failure on this thread names no earlier task.
+    let (task, late) = HOST.with_borrow_mut(|host| {
+        let late = host.limited.is_some_and(|(.., end)| Instant::now() >= end);
+        let task = std::mem::take(&mut host.running);
+        host.run_task("", 0);
+        (task, late)
+    });
+    match code {
+        "KS_STEP_LIMIT" if !task.is_empty() => {
+            crate::log::ran_out("task ran out of steps", &task, "--steps");
+        }
+        "KS_TIMEOUT" if late => crate::log::ran_out("task ran out of time", &task, "lease"),
+        _ => {}
+    }
+    if crate::runtime::logged() {
+        crate::runtime::fatal(code, places);
+        return None;
+    }
+    HOST.with_borrow(|host| {
+        let late = |until| Instant::now() >= until;
+        let flag = match code {
+            "KS_TIMEOUT" if host.until.is_some_and(late) => "--deadline",
+            "KS_STEP_LIMIT" if host.steps.is_some() => "--steps",
+            _ => return said,
+        };
+        Some(format!(
+            "This run reached the limit of its {flag}. Raise it, or leave it out"
+        ))
+    })
 }
 
 thread_local! {
@@ -440,6 +485,7 @@ pub fn run<T, E, F: Fn() -> Result<T, E>>(
 ) -> Result<T, E> {
     let serve = HOST.with_borrow(|host| host.serve);
     if serve {
+        crate::log::ready();
         crate::runtime::serving();
     }
     if !parallel() {
@@ -576,7 +622,16 @@ fn worker<T, E>(
         if let Err(error) = result
             && !told
         {
-            crate::runtime::report(format_args!("Request failed: {}", error_code(&error)));
+            // No request ended, so nothing else tells of it.
+            let failed = crate::runtime::failed();
+            let places = failed.as_ref().map(crate::failures::places);
+            let kind = failed.as_ref().map(|failed| failed.kind.as_str());
+            crate::log::request(&crate::log::Request {
+                failed: true,
+                error: kind.unwrap_or(error_code(&error)),
+                places: &places.unwrap_or_default(),
+                ..Default::default()
+            });
         }
     }
 }
@@ -864,6 +919,11 @@ fn configure_host(flags: &[String], serve_command: bool) -> Result<(), String> {
                         .ok_or(DENIED)?,
                 );
             }
+            "--log-format" | "--log-level"
+                if !std::mem::replace(&mut host.log[usize::from(flag == "--log-level")], true) =>
+            {
+                crate::log::set(flag, value).ok_or("KS_USAGE")?
+            }
             "--memory" if host.memory.is_none() => host.memory = Some(value.clone()),
             "--socket-idle" if host.socket_idle.is_none() => {
                 host.socket_idle = Some(budget(value, 3600)?);
@@ -1031,6 +1091,25 @@ fn process_deadline(limit: i64, outer: Option<Instant>) -> Checked<(Instant, boo
 }
 
 impl Host {
+    /// Holds the run to a task's time, so that whatever honours `--deadline`
+    /// honours it too, and gives the run its own time back after the task.
+    fn run_task(&mut self, task: &str, limit: i64) {
+        if let Some((until, deadline, _)) = self.limited.take() {
+            (self.until, self.deadline) = (until, deadline);
+        }
+        self.running = task.into();
+        let limit = Duration::from_millis(limit.try_into().unwrap_or(0));
+        let Some(end) = Instant::now()
+            .checked_add(limit)
+            .filter(|_| !task.is_empty())
+        else {
+            return;
+        };
+        self.limited = Some((self.until, self.deadline, end));
+        self.until = Some(self.until.map_or(end, |until| until.min(end)));
+        self.deadline = self.deadline.map(|deadline| deadline.min(end));
+    }
+
     /// A variable of the shell, or what a debugger gives in its place, for a
     /// name that is allowed.
     fn shell(&self, name: &str) -> Option<std::ffi::OsString> {
@@ -1241,14 +1320,22 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         "hostSeal" => 3,
         "hostReadLines" | "hostApp" => 4,
         "hostClock" | "hostTerminal" | "hostNear" | "hostInRequest" | "hostCookies" => 0,
-        "hostPeer" => 1,
+        "hostLogs" | "hostPeer" => 1,
+        "hostRunning" => 2,
+        "hostLog" => 4,
         "hostOwn" | "hostOwnWait" if crate::own::HERE => 2,
+        #[cfg(feature = "testing")]
+        "hostLogged" => 0,
         #[cfg(feature = "testing")]
         crate::test_app::CALL => 1,
         _ => return Err(DENIED.into()),
     };
     let start = stack.len().checked_sub(count).ok_or("KS_STACK")?;
     let mut args = stack.drain(start..);
+    // Every program can log, also before a request, and nothing hidden is in it.
+    if name.starts_with("hostLog") {
+        return crate::log::call(name, args.as_slice()).map_err(str::to_owned);
+    }
     // A declared setting is read by every worker alike, may be secret and
     // stays in the program.
     if name.starts_with("hostSetting") {
@@ -1518,6 +1605,15 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         }
         // Whether the few seconds of a request are all there is.
         ("hostInRequest", []) => Ok(Val::Bool(host.deadline.is_some())),
+        // The task of a scheduler that runs from here on, or none, and the time
+        // that it has: see `told`. Says whether this round follows another.
+        ("hostRunning", [Val::Str(task), Val::Duration(limit)]) => {
+            if !task.is_empty() {
+                crate::runtime::tasked(true);
+            }
+            host.run_task(task, *limit);
+            Ok(Val::Bool(crate::runtime::follows()))
+        }
         ("hostByteLength", [Val::Str(text)]) => Ok(Val::Int(text.len() as i64)),
         // The tag of an answer that a browser may keep.
         ("hostDigest", [Val::Str(text)]) => {
@@ -1662,10 +1758,14 @@ fn ask(question: &str, hidden: bool) -> Checked<Val> {
         return Err("KS_ASK");
     }
     check_run()?;
+    // A scheduler's task has its lease, which goes on while a person thinks.
+    let stop = HOST.with_borrow(|host| host.limited.map(|(.., end)| end));
     let asked = Instant::now();
-    let answer = crate::asking::ask(question, hidden);
+    let answer = crate::asking::ask(question, hidden, stop);
     HOST.with_borrow_mut(|host| {
-        if let Some(until) = &mut host.until {
+        if let Some(until) = &mut host.until
+            && stop.is_none()
+        {
             *until += asked.elapsed();
         }
     });

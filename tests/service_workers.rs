@@ -152,7 +152,7 @@ if not http.respond(req, req.status, io.readText("name.txt") + req.path + req.bo
                 address,
                 &format!("GET /{path} HTTP/1.1\r\nHost: local\r\n\r\n"),
             );
-            assert!(line().contains(&format!(" error={code} ")));
+            assert_eq!(crate::support::program::logged(&line()), code);
         }
         check(
             send(address, "GET /second HTTP/1.1\r\nHost: local\r\n\r\n"),

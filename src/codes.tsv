@@ -22,6 +22,7 @@ KS_CATALOG	Library catalogue missing or invalid	The CLI needs an installed, comp
 KS_CATALOG_INCOMPATIBLE	Host adapter needs a matching compiler version	A host adapter library only works with the compiler version it was built for.	Install the kscript version that matches the adapter, or upgrade the adapter with kscript lib add.
 KS_CATALOG_SIGNATURE	Library catalogue signature is invalid	The library catalogue must carry a valid publisher signature that matches the pinned key.	Reinstall a KScript release that ships a correctly signed library catalogue.
 KS_CATCH	Lowercase catch word binds every failure	A lowercase catch name binds all failures; filtering by error type needs the capitalised type name.	Capitalise the catch word to match the error type, or keep it lowercase only to catch everything.
+KS_CATCH_UNUSED	Catch never runs	Index, Key, Math and Null name mistakes in a value, and nothing in this part of the program can make that one.	Name the mistake that can happen here, or remove the catch.
 KS_CHROME_DEPENDENCY	Chrome library is not installed	The chrome command is provided by the kscript/chrome library, which the project must depend on.	Run kscript lib add kscript/chrome, then rerun the command.
 KS_CHROME_DOWNLOAD	Chrome download failed	The Chrome library release must download completely before it can be installed.	Check network access and system curl, then rerun the Chrome install command.
 KS_CHROME_INTEGRITY	Chrome release failed integrity check	The Chrome library release and archive must match the verified developer catalogue.	Reinstall the developer distribution so the catalogue and Chrome archive match.
@@ -39,7 +40,7 @@ KS_COMMAND_OMITTED	Command omitted from this build	A tool command is only availa
 KS_COMMAND_RESULT	Library command returned no valid result	A library command that runs as a program returns its text, and new .kscript files inside the project, as one map.	Update the library that provides the command, or fix the map that its function returns.
 KS_COMMAND_TARGET	Invalid command or run target	Command provider blocks need unique literal names, and deploy needs a named kscript/run environment.	Give each top-level provider block one unique literal name, and select a run environment that uses kscript/run.
 KS_COMMAND_USAGE	Wrong command options	Project commands accept only the documented options and need a target name when several exist.	Run kscript help for the command and fix the options to match its usage.
-KS_COMPARE	Values cannot be compared	The comparison operators require two values of comparable types.	Convert both operands to the same comparable type before using <, >, <= or >=.
+KS_COMPARE	Values cannot be compared	The comparison operators require two values of comparable types.	Convert both operands to the same comparable type before using <, >, <= or >=. For a value that can be null write catch Null.
 KS_COMPILE	Embedded source failed to compile	Embedded KScript source must compile before it can be used.	Fix the syntax or type error in the embedded source and recompile.
 KS_COMPUTED	Computed value has an effect	A computed value is read while a page is drawn, so it depends only on the component's fields, has no effect and never reaches itself.	Read the clock, a file or a store before drawing and pass the result as a field, or use a fn.
 KS_CONST	Not a constant expression	A const declaration or exported constant must be a scalar literal, enum member or other pure constant expression.	Replace the value with a literal or enum member, or use let for a computed value.
@@ -62,7 +63,7 @@ KS_DECIMAL	Invalid decimal number	Decimal text must be digits with an optional f
 KS_DEFAULT	Invalid default	A default reads only the parameters before it, and no file, network or service. It cannot throw. The default of a field is a constant.	Make the parameter nullable and give the value in the body with ??. A Self parameter and a choice have no default, so remove it there.
 KS_DEPRECATED	Use of a deprecated API	Deprecated members still work but are scheduled for removal.	Replace the call with the replacement named in the deprecation note.
 KS_DESTINATION	Destination not allowed	A copy or move destination must be a creatable path whose parent exists and that is not inside the source folder.	Choose a destination outside the source folder in an existing, permitted directory.
-KS_DIV_ZERO	Division by zero	Division and remainder by zero are not defined.	Guard the divisor so it is never zero before dividing.
+KS_DIV_ZERO	Division by zero	Division and remainder by zero are not defined.	Check the divisor first, or name the mistake: total / parts catch Math => 0. A catch without that name does not take it.
 KS_DOC	Invalid documentation comment	Doc comments may only describe parameters and members that exist on the documented declaration.	Remove or rename the doc tag so it matches a real parameter or member.
 KS_DOCS_CONFIG	Invalid docs options or config file	The docs command accepts only valid options and a config file that is small and well formed.	Correct the docs command options or the config file it reads.
 KS_DOCS_EXPORT	Docs export directory not usable	A docs export must write into a new or empty directory so existing files are never overwritten.	Pass a new or empty directory, for example kscript docs --export DIR.
@@ -88,16 +89,16 @@ KS_ENV_CHOICE	Several environments, and none is the default	The project has more
 KS_ENV_CYCLE	Circular environment inheritance	Environments may inherit from a parent only in a chain that has no loop and is at most 16 levels deep.	Remove the loop or shorten the parent chain in the environment definitions.
 KS_ENV_MISSING	Required variable missing or empty	A command that was granted an environment variable needs it to be set to a non-empty value.	Set the variable in the environment, or its env config, before running the command.
 KS_ERROR_NAME	Misspelt error name	Any capitalised word can name an error, so a slip is not refused: no catch takes it, and a visitor gets 500 instead of 404.	Correct the name, or declare it with error Name if you mean a new error.
-KS_EXISTS	Destination file already exists	Writes that must not overwrite refuse to replace an existing file.	Choose a free name, or call replaceText of kscript/io and run with --edit DIR.
+KS_EXISTS	Destination file already exists	Writes that must not overwrite refuse to replace an existing file.	Choose a free name, or call replaceText of kscript/io and run with --edit DIR. catch FileExists takes this failure.
 KS_EXIT	Exit code out of range	The int that a script's main returns is the exit code of the program, from 0 to 255.	Return a number from 0 to 255, or declare another result.
 KS_EXPECTED	Missing expected token	The call or declaration syntax requires a specific token at this position.	Add the missing token that the message names, then reparse.
 KS_EXPECT_BOOL	Boolean expected	Conditions and logical operators require a bool, not another type.	Make the expression a bool, for example with an explicit comparison.
 KS_EXPERIMENTAL	Use of an experimental API	Experimental members may change or be removed without notice.	Avoid the experimental member in production code, or accept the risk and pin your kscript version.
 KS_EXPOSE	Model is not exposed	A route handler returns only an exposed model, or a type whose whole shape is declared.	Mark the model exposed, or declare the result as a struct or list<T> with only the public fields.
 KS_FAST_UNAVAILABLE	Fast build is not available	The --fast build path is included only in the developer CLI.	Install the developer CLI, or build without --fast.
-KS_FIELD	Missing or invalid field	A value of a refined type must provide every required field and no unknown fields.	Add the missing field, or mark it optional in the type declaration.
+KS_FIELD	Missing or invalid field	A value of a refined type must provide every required field and no unknown fields.	Add the missing field, or mark it optional in the type declaration. For a value that can be null write catch Null.
 KS_FILE_CHANGED	File changed while it was used	The name belongs to another file now, or the file became shorter, since the loop over its lines began. Or other programs change it without a pause.	Try again, or use a copy that nobody changes.
-KS_FILE_MISSING	No such file or folder	Nothing in the granted folder has this name.	Check the name. For a file that may be missing use readTextOrNull or exists of kscript/io.
+KS_FILE_MISSING	No such file or folder	Nothing in the granted folder has this name.	Check the name. For a file that may be missing write catch FileNotFound => "", or use readTextOrNull or exists of kscript/io.
 KS_FMT_ENVIRONMENT	Formatter is not available in this environment	The formatter is a developer tool and is disabled in prod.	Run kscript fmt without --env prod.
 KS_FMT_OMITTED	Formatter library is omitted	The fmt command needs the kscript/fmt library, and the current library selection excludes it.	Remove kscript/fmt from the omitted libraries, or add it with kscript lib add kscript/fmt.
 KS_FIX_UNAVAILABLE	This CLI does not change source	kscript check --fix writes to your files, which only the development CLI does.	Run it with the development CLI, or make the changes that the report names.
@@ -119,14 +120,14 @@ KS_IMMUTABLE	Assignment to an immutable binding	Only a var can be reassigned, by
 KS_IMPORT	Unknown or indirect import	A name or command provider must come from an import alias declared directly in the entry file.	Add import 'NAME' as alias at the top of the file, or add the package with kscript lib add NAME. A package's own imports are not visible to your file.
 KS_IMPORT_CYCLE	Cyclic module import	Modules cannot import each other in a cycle.	Move shared code into a third module that both files import.
 KS_IMPORT_PATH	Import path is not a safe local path	Local imports must stay inside the package and cannot go through links.	Use a relative path such as './helpers.kscript' to a regular file inside the project. Symbolic links, '..' escapes and absolute paths are refused.
-KS_INDEX	Index out of range	A list or string index must be a non-negative integer inside the value's bounds.	Check the length first, or use a safe accessor that tolerates missing items.
+KS_INDEX	Index out of range	A list or string index must be a non-negative integer inside the value's bounds.	Check the length first, or name the mistake: xs[3] catch Index => 0. A catch without that name does not take it.
 KS_INPUT	Invalid input	Input must be readable UTF-8 source and meet the command's input requirements.	Save the file as UTF-8, or define the missing target the command asks for.
 KS_INSTRUCTION	Invalid compiled program	The runtime only executes well-formed compiled programs with valid instruction and function references.	Recompile the program with the current kscript version and discard stale compiled output.
-KS_IO	Input or output failed	A host read, write or socket operation failed at the operating system level.	Check that the file or address exists, is reachable and permitted, then retry.
+KS_IO	Input or output failed	A host read, write or socket operation failed at the operating system level.	Check that the file or address exists, is reachable and permitted, then retry. For a file, catch IO takes this failure.
 KS_IP	Invalid IP address	An IP value must be a valid IPv4 or IPv6 address.	Write a valid address such as 192.168.0.1 or ::1.
 KS_IP_VERSION	IP version mismatch	Operations that combine two IP addresses need both to be the same version, v4 or v6.	Convert or select addresses so both are IPv4 or both are IPv6.
 KS_JOBS_NOW	Jobs cannot run at once here	Only kscript run and kscript test in development call the handler of a job where it is dispatched.	Leave out --jobs now, and give the program a service.
-KS_KEY	Missing map key	Reading a map entry requires that the key exists and that map keys are strings.	Check the key exists first, or read it with a default or optional lookup.
+KS_KEY	Missing map key	Reading a map entry requires that the key exists and that map keys are strings.	Read it with ->get(key, default), or name the mistake: row["city"] catch Key => "". A catch without that name does not take it.
 KS_LABEL	Unknown argument label	A call may only use labels declared by the callee's parameters.	Rename the label to a declared parameter, or add that parameter to the function.
 KS_LAUNCH	Environment step or service failed	Launching an environment requires every setup step and service to start successfully.	Run the failing step or service directly, fix its error, then relaunch.
 KS_LIMIT	Size limit exceeded	Compiler and tool inputs have fixed size caps, such as 32 composed interfaces or a 4 MiB guide.	Split the declaration or file into smaller parts.
@@ -151,7 +152,7 @@ KS_MCP_UNAVAILABLE	MCP server not built into this CLI	The MCP server requires a 
 KS_MEMBER_AMBIGUOUS	Two libraries offer this word	A bare block word such as view may stand for the member of one imported library, never of two different ones.	Import the library you mean yourself under that word, such as import "acme/view" as view.
 KS_MEMORY	Memory budget exceeded	Every program runs inside one memory budget, and this one asked for more than its part. It stops there and cannot be caught, so the rest of the process goes on.	Keep less at once: work in smaller parts and let go of values you no longer need. An operator can raise the budget with --memory.
 KS_MEMORY_BUDGET	Memory budget cannot work	A budget is a whole number of MB or GB, from 16MB to 1024GB, and never above what the container or machine has room for.	Use a smaller --memory, or give the container more: 28 MB at least. A container keeps a fifth of its limit, and at least 12 MB, for what is not counted. Without --memory the budget is all the rest.
-KS_METHOD	Unknown method or wrong argument count	A method call must name a method that exists on the value's type, with the right number of arguments.	Check the method name and argument count against the type's documented methods.
+KS_METHOD	Unknown method or wrong argument count	A method call must name a method that exists on the value's type, with the right number of arguments.	Check the method name and argument count against the type's documented methods. For a value that can be null write catch Null.
 KS_METHOD_AMBIGUOUS	Ambiguous method call	More than one imported library or block scope supplies this method for the same value.	Call the function with its module qualifier, such as module.name(value).
 KS_MISSING	Required argument missing	A call must supply every required argument or one member of a required group.	Add the missing argument to the call.
 KS_MODULE_BODY	Statement not allowed in a module body	Modules and command inputs may contain only imports, types, constants and functions.	Move executable statements into a function or the entry script.
@@ -166,9 +167,9 @@ KS_NONDETERMINISTIC	Benchmark output changed between runs	The bench command requ
 KS_NOT_EMPTY	Folder is not empty	Deleting a folder with what is in it must be asked for in the call.	Pass all: true, or delete the files first.
 KS_NULLABLE	Nullable value used before a null check	A value of type T? may be null, so it can only be read with ?., compared, or defaulted with ??.	Check it with != null, give a default with ??, or read it with ?.
 KS_NUMBER	Invalid number literal	Numbers must parse as a valid finite integer or decimal.	Fix the number so it is plain digits with an optional decimal point or exponent.
-KS_OPERATOR	Operator not supported for these types	Each operator is defined only for specific operand types, and these types have no such operation.	Convert the operands to compatible types, or use a different operator.
+KS_OPERATOR	Operator not supported for these types	Each operator is defined only for specific operand types, and these types have no such operation.	Convert the operands to compatible types, or use a different operator. For a value that can be null write catch Null.
 KS_OUTPUT	Command printed output	A command plan or embedded program must return a value instead of printing.	Remove print or output calls and return the result instead.
-KS_OVERFLOW	Number out of range	Integer arithmetic and literals must fit the 64-bit integer range.	Use smaller values, or restructure the calculation to avoid exceeding the range.
+KS_OVERFLOW	Number out of range	Integer arithmetic and literals must fit the 64-bit integer range.	Use smaller values, or name the mistake: a * b catch Math => 0. A catch without that name does not take it.
 KS_PACKAGE_CONFLICT	Conflicting package selection	A package must resolve to a single location and cannot be both selected and omitted.	Remove the conflicting dependency, local copy or omission so one source remains.
 KS_PACKAGE_ID	Invalid package identity	Package names must be qualified as vendor/name and match the declared library identity.	Use a qualified name such as acme/math in the manifest and imports.
 KS_PACKAGE_NOT_FOUND	Package not found among dependencies	A package name must refer to a dependency reachable from this project.	Add it with kscript lib add PACKAGE, or fix the package name.
@@ -177,7 +178,7 @@ KS_PARALLEL	Parallel entry is not independent	Parallel entries must be independe
 KS_POLICY	Strict policy requires an ability guard	A route for a model with a strict policy must be guarded by one of that model's abilities.	Add a guard for one of the model's declared abilities to the route.
 KS_PORT	Invalid port number	A port is a whole number from 0 to 65535 written with digits only.	Use a port made of digits only within the valid range.
 KS_PRIVATE	Item is private to its module	Only exported items, and struct fields not marked private or private set, can be used from another file. Data never sets a private field.	Export the declaration, or set the field in the file that declares its struct.
-KS_PROCESS_TIMEOUT	Program ran longer than its time limit	A program started through hostProcess, such as by p.run, is stopped when its timeout expires.	Pass a longer timeout, for example timeout: 30s. The default is 5s and the longest is 15m.
+KS_PROCESS_TIMEOUT	Program ran longer than its time limit	A program started through hostProcess, such as by p.run, is stopped when its timeout expires.	Pass a longer timeout, for example timeout: 30s. The default is 5s and the longest is 15m. catch Timeout takes this failure.
 KS_PROGRAM	No such program was granted	Several programs were granted and the call names none, or it names one that was not granted.	Pass program: with the name of a program from --exec. That is NAME of --exec NAME=/absolute/file, or the file name.
 KS_PROJECT	Not inside a KScript project	make needs a project directory containing kscript.json.	Run it from a project root, or create one with kscript make app DIR.
 KS_READ_ONLY	Operation is not a read	hostServiceRead sends only operations the host knows are reads: sql.query, and http.request with GET or HEAD. hostRedisRead sends only PING, GET and EXISTS.	Use hostService or hostExchange for any other operation, outside a parallel block.
@@ -226,7 +227,7 @@ KS_TEST_PROCESS	A test run could not start kscript again	--watch and --parallel 
 KS_TEST_REPORT	The test report could not be written	--junit takes a new file or an earlier JUnit report, in a folder that can be written and is reached through no link.	Name a new file, or an earlier report, in a folder that you may write.
 KS_THROW	Uncaught thrown error	A thrown error must be caught, and a bare throw is only valid inside a catch.	Wrap the call in a try and catch, or throw an error value outside of catch.
 KS_THROWS	Thrown type not listed in @throws	A function's documented throws must list every error type it can throw.	Add the missing type to the function's @throws doc tag.
-KS_TIMEOUT	Operation timed out	An operation must complete within its time limit.	Raise the timeout or check that the remote host is reachable.
+KS_TIMEOUT	Operation timed out	A run with --deadline, a request and each wait for another computer or program have a time limit.	If you set --deadline, raise it or leave it out. Otherwise raise the timeout of the call, or check that the other side answers.
 KS_TOOL_ENVIRONMENT	Developer tool used outside a development environment	Developer commands are disabled in production.	Rerun with --env dev, local or ci.
 KS_TRAILING	Unexpected trailing input	A call must end after its closing parenthesis with nothing following it.	Delete the extra text after the call.
 KS_TYPE	Value has the wrong type	A value must match the type its declaration or refinement requires.	Pass a value of the declared type or convert it first. The message names the expected and actual types.
@@ -234,6 +235,7 @@ KS_UNREACHABLE	Match arm can never run	An arm or rule match line whose values ea
 KS_UNSUPPORTED	Unsupported operation	Only operations the runtime implements can be executed.	Use only copy to the destination grant without overwrite.
 KS_UNUSED_RESULT	Result is dropped	This call changes nothing by itself. It gives back a new value, and nothing keeps it.	Assign the result, or call the method on a var in a statement of its own.
 KS_UPDATE	Update failed	The update command works only on a managed installation and must verify and install the release.	Reinstall with the official installer, then rerun kscript update.
+KS_URL	Invalid web address	A url needs http, https, ws, wss or ftp, a host, and no name or password. It has at most 8192 characters. Its host has only ASCII letters, digits, - and dots.	Write the whole address, such as https://example.com/books. Write a host with other letters in its xn-- form.
 KS_USAGE	Invalid command usage	The command was called with arguments it does not accept.	Run kscript help or kscript help COMMAND for usage.
 KS_UTF8	Data is not valid UTF-8	Text reads and process output must be valid UTF-8.	Read binary data as bytes, or fix the source to emit UTF-8.
 KS_UUID	Invalid UUID	A UUID must be 32 hex digits, or the 36-character 8-4-4-4-12 form with dashes.	Pass a valid UUID such as 123e4567-e89b-12d3-a456-426614174000.

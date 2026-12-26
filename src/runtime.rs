@@ -41,11 +41,12 @@ pub fn method(stack: &mut Vec<Val>, name: &str, count: usize) -> Result<Val, Str
 
 /// `xs = xs->push(x)` replaces the variable the receiver came from. Let that
 /// variable go first when it holds the same object, so the method can change
-/// the object in place. Only for a method `updates` names, whose failure ends
-/// the program before anything reads the variable.
-pub fn release(stack: &[Val], count: usize, local: &mut Val) {
-    let receiver = stack.len().checked_sub(count + 1).map(|at| &stack[at]);
-    if receiver.is_some_and(|value| value.same_object(local)) {
+/// the object in place. Only for a method whose failure no program can catch:
+/// a handler would find the variable empty.
+pub fn release(stack: &[Val], count: usize, name: &str, local: &mut Val) {
+    if crate::values::certain(stack, count, name)
+        && stack[stack.len() - count - 1].same_object(local)
+    {
         *local = Val::Null;
     }
 }
@@ -106,6 +107,31 @@ impl Drop for Bounded {
     fn drop(&mut self) {
         BOUNDED.store(self.0, Ordering::Relaxed);
     }
+}
+
+static TASKED: AtomicBool = AtomicBool::new(false);
+static FOLLOWS: AtomicBool = AtomicBool::new(false);
+/// What `kscript schedule` sets for each round that it starts: `again` for one
+/// that follows another of the same `once`.
+pub const ROUND: &str = "KSCRIPT_SCHEDULE_ROUND";
+
+/// Notes that the rounds from here on follow one in this process.
+#[allow(dead_code)]
+pub fn follow() {
+    FOLLOWS.store(true, Ordering::Relaxed);
+}
+
+/// Whether this round follows another of the same `once`.
+#[allow(dead_code)]
+pub fn follows() -> bool {
+    FOLLOWS.load(Ordering::Relaxed) || std::env::var_os(ROUND).is_some_and(|round| round == "again")
+}
+
+/// Notes that a scheduler's library ran a task, or forgets it, and says whether
+/// one had run.
+#[allow(dead_code)]
+pub fn tasked(ran: bool) -> bool {
+    TASKED.swap(ran, Ordering::Relaxed)
 }
 
 /// Gives each execution from here on a step budget: a job, a line of the shell
@@ -319,6 +345,11 @@ impl Logged {
 pub fn serving() {
     LOG.lock().on = true;
     ERRORS.lock().on = true;
+}
+
+/// Whether this process is a service, which nobody reads the output of.
+pub fn logged() -> bool {
+    LOG.lock().on
 }
 
 /// Waits a moment for what a service printed, before the process ends.
@@ -626,6 +657,10 @@ pub fn cast(value: Val, ty: &str, rules: &[crate::refinement::Rule]) -> Result<V
     cast_in(value, ty, rules, false)
 }
 // `decode` reads a tagged enum's wire shape wherever the type nests one.
+/// A limit or a deadline ends the run. It says nothing about the value.
+pub fn stops(code: &str) -> bool {
+    code.ends_with("LIMIT") || code == "KS_TIMEOUT"
+}
 pub fn cast_in(
     value: Val,
     ty: &str,
@@ -751,7 +786,7 @@ pub fn advance(locals: &mut [Val], counter: usize, bound: usize) -> Result<bool,
     Ok(true)
 }
 
-pub fn exception(value: Val) -> Result<Val, String> {
+fn exception(value: Val) -> Result<Val, &'static str> {
     // `throw "text"` is an exception of the plainest kind.
     if matches!(value, Val::Str(_)) {
         return Ok(Val::Map(Shared::new(ordered([
@@ -760,7 +795,7 @@ pub fn exception(value: Val) -> Result<Val, String> {
         ]))));
     }
     if text_of(&value, "type")?.is_none() || text_of(&value, "message")?.is_none() {
-        return Err("KS_THROW".into());
+        return Err("KS_THROW");
     }
     Ok(value)
 }
@@ -771,7 +806,7 @@ fn text_of<'a>(value: &'a Val, key: &str) -> Result<Option<&'a Text>, &'static s
     let Val::Map(fields) = value else {
         return Ok(None);
     };
-    match fields.get(key).ok_or("KS_KEY")? {
+    match fields.get(key).ok_or("KS_THROW")? {
         Val::Str(text) => Ok(Some(text)),
         _ => Ok(None),
     }
@@ -786,10 +821,19 @@ const MESSAGE: usize = 1000;
 /// How many callers an exception remembers, so deep recursion costs no more.
 const CALLERS: usize = 256;
 
+/// A failure on its way out.
+struct Thrown {
+    /// What a handler gets, unless nothing made it yet.
+    value: Option<Val>,
+    /// Where it happened, once it has a value, and each caller, the nearest
+    /// first.
+    places: Vec<Place>,
+    /// No handler has it.
+    live: bool,
+}
+
 thread_local! {
-    /// The exception on its way, where it was thrown, and each caller, the
-    /// nearest first.
-    static THROWN: RefCell<Option<(Val, Vec<Place>)>> = const { RefCell::new(None) };
+    static THROWN: RefCell<Option<Thrown>> = const { RefCell::new(None) };
     /// Whether `THROWN` was used. Asking this costs a run no allocation.
     static RAISED: Cell<bool> = const { Cell::new(false) };
     /// How deep the last caller was that generated Rust noted.
@@ -849,68 +893,77 @@ fn keep(value: &Val, exposed: bool, places: Vec<Place>) {
     }));
 }
 
-/// Keeps a failure that no handler can catch, and where the program stood.
-pub fn fatal(code: &str, here: Place, callers: impl Iterator<Item = Place>) {
-    let known = code == "KS_THROW" && FAILED.with_borrow(Option::is_some);
-    if known || !LOG.lock().on {
+/// Keeps a failure of a request with where it happened and each caller. What
+/// `uncaught` kept of a thrown error stays.
+#[allow(dead_code)]
+pub fn fatal(code: &str, places: &[Place]) {
+    if code == "KS_THROW" && FAILED.with_borrow(Option::is_some) {
         return;
     }
-    let mut places = vec![here];
-    places.extend(callers.take(CALLERS));
     FAILED.set(Some(Failed {
         kind: code.to_owned(),
         message: String::new(),
         exposed: false,
-        places,
+        places: places.to_vec(),
     }));
 }
 
-/// As `called` in a service, which also names the callers of a failure that is
-/// no exception.
-#[allow(dead_code)]
-#[cold]
-pub fn passed(code: String, place: Place, depth: usize, thrown: bool) -> String {
-    THROWN.with_borrow_mut(|held| {
-        if !thrown && !matches!(held, Some((Val::Null, _))) {
-            RAISED.set(true);
-            DEPTH.set(usize::MAX);
-            *held = Some((Val::Null, vec![]));
+fn begin(value: Option<Val>, places: impl Iterator<Item = Place>) {
+    RAISED.set(true);
+    DEPTH.set(usize::MAX);
+    THROWN.set(Some(Thrown {
+        value,
+        places: places.take(CALLERS).collect(),
+        live: true,
+    }));
+}
+
+/// Remembers where a failure happened that the runtime made a value of.
+pub fn first(value: &Val, places: impl Iterator<Item = Place>) {
+    begin(Some(value.clone()), places);
+}
+
+/// What `throw` raises, and the code that ends the run if nothing catches it.
+/// An exception that a handler passes on keeps its place.
+pub fn raise(
+    value: Val,
+    places: impl Iterator<Item = Place>,
+) -> Result<(Val, String), &'static str> {
+    let value = exception(value)?;
+    let again = THROWN.with_borrow_mut(|thrown| match thrown {
+        Some(thrown) if thrown.value.as_ref().is_some_and(|v| v.same_object(&value)) => {
+            thrown.live = true;
+            true
+        }
+        _ => false,
+    });
+    if !again {
+        first(&value, places);
+    }
+    let code = crate::faults::code_of(&value);
+    Ok((value, code.unwrap_or_else(|| "KS_THROW".into())))
+}
+
+/// A handler has the failure now. What fails next is another one.
+pub fn handled() {
+    THROWN.with_borrow_mut(|thrown| {
+        if let Some(thrown) = thrown {
+            thrown.live = false;
         }
     });
-    called(code, place, depth)
 }
 
-/// `fatal` for generated Rust, with the callers that `passed` noted.
-#[allow(dead_code)]
-pub fn ended(code: &str, here: Place) {
-    let noted = THROWN.with_borrow_mut(|held| held.take_if(|(value, _)| *value == Val::Null));
-    let callers = noted.map(|(_, places)| places).unwrap_or_default();
-    fatal(code, here, callers.into_iter());
-}
-
-/// What `throw` raises. An exception that a handler passes on keeps its place.
-pub fn raise(value: Val, places: impl Iterator<Item = Place>) -> Result<Val, String> {
-    RAISED.set(true);
-    THROWN.with_borrow_mut(|thrown| {
-        let value = exception(value).inspect_err(|_| *thrown = None)?;
-        if !thrown
-            .as_ref()
-            .is_some_and(|(last, _)| last.same_object(&value))
-        {
-            *thrown = Some((value.clone(), places.take(CALLERS).collect()));
-            DEPTH.set(usize::MAX);
-        }
-        Ok(value)
-    })
-}
-
-/// Notes a caller that an exception leaves. The VM knows them all at once.
+/// Notes a caller that a failure leaves. The VM knows them all at once.
 /// One that a handler passes on from another function has left some already.
 #[allow(dead_code)]
 #[cold]
 pub fn called(code: String, place: Place, depth: usize) -> String {
+    let new = THROWN.with_borrow(|thrown| !thrown.as_ref().is_some_and(|t| t.live));
+    if new {
+        begin(None, std::iter::empty());
+    }
     THROWN.with_borrow_mut(|thrown| {
-        if let Some((_, places)) = thrown
+        if let Some(Thrown { places, .. }) = thrown
             && depth < DEPTH.get()
             && places.len() < CALLERS
         {
@@ -921,23 +974,45 @@ pub fn called(code: String, place: Place, depth: usize) -> String {
     code
 }
 
-/// The message and places of the exception that ended a run. Nobody is told
-/// what a service threw: its visitors must not see it.
-pub fn uncaught(code: &str) -> Option<(String, Vec<Place>)> {
-    if !RAISED.replace(false) {
-        return None;
-    }
-    let (value, places) = THROWN.take()?;
-    match text_of(&value, "message") {
-        Ok(Some(text)) if code == "KS_THROW" => {
-            if LOG.lock().on {
-                keep(&value, false, places);
-                return None;
-            }
-            Some((shown(text, MESSAGE), places))
+/// What the failure that ended a run with `code` says, and where it happened
+/// and each caller. Without a value the VM alone knows this, and generated Rust
+/// noted the callers of `at`. A service says nothing: what it threw is kept for
+/// its log, since a visitor may have written the message.
+pub fn uncaught(code: &str, at: Option<Place>) -> (Option<String>, Vec<Place>) {
+    let thrown = match RAISED.replace(false) {
+        true => THROWN.take().filter(|thrown| thrown.live),
+        false => None,
+    };
+    let Some(Thrown { value, places, .. }) = thrown else {
+        return (None, at.into_iter().collect());
+    };
+    let Some(value) = value else {
+        return (None, at.into_iter().chain(places).collect());
+    };
+    if logged() {
+        if code == "KS_THROW" {
+            keep(&value, false, places.clone());
         }
-        _ => None,
+        return (None, places);
     }
+    let message = match text_of(&value, "message") {
+        Ok(Some(text)) if code == "KS_THROW" => Some(shown(text, MESSAGE)),
+        _ => None,
+    };
+    (message, places)
+}
+
+/// The places alone, for a program that makes no value of a failure.
+#[allow(dead_code)]
+pub fn stood(at: Place) -> Vec<Place> {
+    let mut places = vec![at];
+    if RAISED.replace(false)
+        && let Some(thrown) = THROWN.take()
+        && thrown.live
+    {
+        places.extend(thrown.places);
+    }
+    places
 }
 
 /// Runs what a debugger asks while an exception of the program is on its way.
@@ -1069,7 +1144,7 @@ pub fn boundary(
     };
     match checked {
         Ok(v) => Ok(Ok(v)),
-        Err(code) if code.ends_with("LIMIT") => Err(code),
+        Err(code) if stops(&code) => Err(code),
         Err(code) => {
             let failures = crate::refinement::locate(value, ty, rules, decode);
             Ok(Err(type_failure(&code, &failures)))
@@ -1083,8 +1158,11 @@ pub fn boundary(
 fn answer(value: Val, ty: &str, rules: &[crate::refinement::Rule]) -> Val {
     if ty.is_empty() && LOG.lock().on {
         let places = THROWN.with_borrow(|thrown| {
-            let same = thrown.as_ref().filter(|(last, _)| last.same_object(&value));
-            same.map(|(_, places)| places.clone())
+            let same = thrown.as_ref().filter(|thrown| {
+                let last = thrown.value.as_ref();
+                last.is_some_and(|last| last.same_object(&value))
+            });
+            same.map(|thrown| thrown.places.clone())
         });
         let exposed = matches!(&value, Val::Map(failure) if failure.mark() > 1
             && rules.get(failure.mark() as usize - 2).is_some_and(|rule| rule.one_of));
@@ -1165,7 +1243,7 @@ fn filled(
     let read = crate::form::read(value, ty, rules);
     let code = match cast_in(read.clone(), ty, rules, true) {
         Ok(value) => return Ok(Ok(value)),
-        Err(code) if code.ends_with("LIMIT") => return Err(code),
+        Err(code) if stops(&code) => return Err(code),
         Err(code) => code,
     };
     let mut failures = crate::refinement::locate(read.clone(), ty, rules, true);

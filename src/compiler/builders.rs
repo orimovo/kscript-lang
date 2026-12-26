@@ -88,7 +88,7 @@ pub(crate) fn compile_builder(
             }
             let selector = c.slot()?;
             let parent = c.slot()?;
-            let guard = c.emit(Op::Guard(0));
+            let guard = c.emit(Op::Guard(0, false));
             if handler.is_some() {
                 c.emit(Op::Load(selector));
                 c.cast("any", "string", None)?;

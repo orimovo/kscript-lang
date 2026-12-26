@@ -357,7 +357,7 @@ fn random_bytes_cost_a_step_each() {
         "kscript.json",
         r#"{"schemaVersion":1,"dependencies":{"acme/config":{"path":"config"}}}"#,
     );
-    // 100 calls fit in the 50 million steps of a run, and 1,000 do not. One
+    // 100 calls fit in the 50 million steps that are given, and 1,000 do not. One
     // step for each call would let both of them pass.
     for (calls, ok) in [(100, true), (1_000, false)] {
         project.write(
@@ -382,9 +382,16 @@ while left > 0 {{
         project.ok(&["build", "main.kscript", "--out", app]);
         for vm in [true, false] {
             let output = if vm {
-                project.cli(&["run", "main.kscript"]).output().unwrap()
+                project
+                    .cli(&["run", "main.kscript", "--steps", "50000000"])
+                    .output()
+                    .unwrap()
             } else {
-                project.command(app).output().unwrap()
+                project
+                    .command(app)
+                    .args(["--steps", "50000000"])
+                    .output()
+                    .unwrap()
             };
             if ok {
                 assert!(output.status.success(), "{output:?}");

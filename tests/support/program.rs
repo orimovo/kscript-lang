@@ -83,12 +83,23 @@ impl Program {
     }
 }
 
+/// How a built program begins to say what the VM said as `error`.
+#[allow(dead_code)]
+pub fn stood(error: &Value) -> String {
+    let file = error["file"].as_str().unwrap().rsplit(['/', '\\']).next();
+    let (code, at) = (error["code"].as_str().unwrap(), &error["span"]);
+    format!("{code} {}:{}:{}", file.unwrap(), at["line"], at["column"])
+}
+
 /// The code in the line that a service writes for a request that failed.
 #[allow(dead_code)]
 pub fn logged(line: &str) -> String {
-    let mut words = line.split(|c: char| !c.is_ascii_uppercase() && c != '_');
-    let code = words.find(|word| word.starts_with("KS_"));
-    code.unwrap_or_else(|| panic!("{line}")).to_owned()
+    let read: Value = serde_json::from_str(line).unwrap_or_else(|_| panic!("{line}"));
+    assert_eq!(
+        (&read["level"], &read["logger"]),
+        (&"error".into(), &"http".into())
+    );
+    read["error"].as_str().unwrap().to_owned()
 }
 
 /// `check` reports `code` at the last `offending` text of `source`.

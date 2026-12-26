@@ -7,7 +7,8 @@ use crate::problems::{Listed, lines};
 use crate::refinement::{Rule, owned, rule_id};
 use crate::runtime::{self, Place, shown};
 use crate::values::{MAX_BYTES, Val};
-use std::io::Write;
+use std::io::{IsTerminal, Write};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 /// The rule that carries the parameters of `main`: names in `text`, types in
@@ -18,11 +19,16 @@ pub const DEFAULT: i64 = 1;
 pub const OPTIONAL: i64 = 2;
 /// A named alternative has the number of its group, from one, times this.
 pub const GROUP: i64 = 4;
-/// The rule whose name lists where each `throw` and call was written.
-pub const TRACE: &str = "trace";
 
 /// The name of the main rule in a program that does one job in each run.
 pub const TURNS: &str = "turns";
+/// The mark of a service that writes a line for every request.
+#[allow(dead_code)] // Only a build with a host serves.
+pub const LOGGED: &str = "logged";
+/// The mark of a built `schedule.kscript`: nobody watches it, so its run has a
+/// step budget.
+#[allow(dead_code)]
+pub const ROUNDS: &str = "rounds";
 /// What such a program answers after a job, or after none came: run it again.
 #[allow(dead_code)]
 pub const AGAIN: u8 = 75;
@@ -35,29 +41,38 @@ pub const FAILED: u8 = 76;
 #[allow(dead_code)]
 pub fn turns<T, E>(rules: &[Rule], run: impl Fn() -> Result<T, E>) -> Result<T, E> {
     let jobs = rules.iter().any(|r| r.base == MAIN && *r.name == *TURNS);
-    let _each = jobs.then(crate::runtime::bounded);
+    let rounds = rules.iter().any(|r| r.base == ROUNDS);
+    let _each = (jobs || rounds).then(crate::runtime::bounded);
     let mut failed = false;
     loop {
         let result = run()?;
         let code = crate::runtime::exit_code();
-        if !matches!(code, AGAIN | FAILED) || !jobs {
+        // A round goes on in this process only after a library that names its
+        // tasks ran one. An older one is started again from outside, as before.
+        let tasked = rounds && crate::runtime::tasked(false);
+        if !matches!(code, AGAIN | FAILED) || !(jobs || tasked) {
             if failed && code == 0 {
                 let _ = crate::runtime::exit(Some(Val::Int(1)));
             }
             return Ok(result);
         }
         failed |= code == FAILED;
+        if tasked {
+            crate::runtime::follow();
+        }
     }
 }
 
 /// Options of KScript itself, the first with a value. They mean the same in
 /// every profile and wherever they stand, so no parameter can have their name.
-const TAKES: &str = "read write edit exec read-env service connect listen listen-public workers deadline steps memory env port public socket-idle socket-head socket-per-ip trust-proxy pass-env step-exec docker timeout-ms jobs";
+const TAKES: &str = "read write edit exec read-env service connect listen listen-public workers deadline steps memory log-level log-format env port public socket-idle socket-head socket-per-ip trust-proxy pass-env step-exec docker timeout-ms jobs";
 const PLAIN: &str =
-    "serve app-data dev no-reload gc-stats audit locked json list plan help version";
+    "serve app-data dev no-reload gc-stats audit locked json list plan help version stack-trace";
 
 const MOST: usize = 10_000;
 const CALLS: usize = 16;
+/// Stands for the calls that a terminal does not show.
+pub const MORE: &str = "\n  ... add --stack-trace to see every call";
 
 /// What a program takes, known when it is built. Its executable then has only
 /// the code for that, and the refusal of every other word.
@@ -164,7 +179,7 @@ pub fn typed() -> Result<Vec<String>, Problem> {
 }
 
 /// Puts the script's own words aside. What is left are options of KScript.
-/// Everything after `--` is for the script.
+/// Everything after `--` is for the script. `--stack-trace` holds from here.
 pub fn split(args: Vec<String>) -> Result<(Vec<String>, Vec<String>), Problem> {
     let (mut options, mut words) = (Vec::new(), Vec::new());
     let mut args = args.into_iter().peekable();
@@ -174,6 +189,8 @@ pub fn split(args: Vec<String>) -> Result<(Vec<String>, Vec<String>), Problem> {
             words.push(arg);
             words.extend(args);
             break;
+        } else if arg == "--stack-trace" {
+            STACK_TRACE.store(true, Ordering::Relaxed);
         } else if arg == "-h" || among(PLAIN, name) {
             options.push(arg);
         } else if among(TAKES, name) {
@@ -564,74 +581,181 @@ pub fn begin<const WANTS: u8>(rules: &[Rule], serves: bool) -> Vec<String> {
     )
 }
 
-/// What a standalone program says when it stops.
+/// What a standalone program says when it stops: its code and place, and then
+/// each call that led there. A program without `CALLS` makes none, and without
+/// `LISTS` none of its failures has a list.
 #[allow(dead_code)]
-pub fn stopped(code: &str, (function, pc): Place, problems: &Listed) -> String {
-    let mut text = format!("{code} (function {function}, instruction {pc})");
-    if let Some(room) = crate::memory::said(code) {
-        text = text + "  " + &room;
+#[cold]
+#[inline(never)]
+pub fn stopped<const CALLS: bool, const LISTS: bool>(
+    code: &str,
+    message: Option<&str>,
+    places: &[Place],
+    table: &str,
+    problems: &Listed,
+) -> String {
+    let first = places.first().copied().unwrap_or_default();
+    let mut text = String::from(code);
+    match written(table, first) {
+        Some(at) => add(&mut text, &[" ", at.file, ":", at.at]),
+        None => text += &format!(" (function {}, instruction {})", first.0, first.1),
     }
-    for problem in lines(problems) {
-        text = text + "\n  = " + &problem;
+    let room = crate::memory::said(code);
+    let message = message.or(room.as_deref());
+    let message = message.unwrap_or_else(|| crate::faults::said(code));
+    if !message.is_empty() {
+        add(&mut text, &["  ", message]);
+    }
+    if LISTS {
+        for problem in lines(problems) {
+            add(&mut text, &["\n  = ", &problem]);
+        }
+    }
+    if CALLS {
+        callers(&mut text, places, table);
     }
     text
 }
 
-/// The same for an exception nothing caught: also its message and places.
-#[allow(dead_code)]
-pub fn uncaught(rules: &[Rule], message: &str, places: &[Place], problems: &Listed) -> String {
-    let code = "KS_THROW";
-    let table = rules.iter().find(|rule| rule.base == TRACE);
-    let written: Vec<_> = places
-        .iter()
-        .filter_map(|place| {
-            Some(match written(&table?.name, *place)? {
-                (at, "") => at,
-                (at, name) => format!("{at} in {name}"),
-            })
-        })
-        .take(CALLS + 1)
-        .collect();
-    match written.as_slice() {
-        [] => {
-            let place = places.first().copied().unwrap_or_default();
-            stopped(&format!("{code} {message}"), place, problems)
+/// Smaller than `write!` and `concat`.
+#[inline(never)]
+fn add(text: &mut String, parts: &[&str]) {
+    for part in parts {
+        *text += part;
+    }
+}
+
+fn callers(text: &mut String, places: &[Place], table: &str) {
+    let most = self::calls(std::io::stderr().is_terminal());
+    let (mut next, mut shown) = (1, 0);
+    while let Some(&caller) = places.get(next) {
+        let called = places[next - 1];
+        let name = written(table, called).map_or("", |at| at.name);
+        next += 1;
+        let Some(at) = written(table, caller) else {
+            continue;
+        };
+        if shown == most {
+            text.push_str(MORE);
+            break;
         }
-        [at, calls @ ..] => {
-            let mut text = format!("{code} {message}\n  --> {at}");
-            for problem in lines(problems) {
-                text = text + "\n  = " + &problem;
-            }
-            for call in calls {
-                text += "\n  = called at: ";
-                text += call;
-            }
-            text
+        shown += 1;
+        let name = if name.is_empty() { "a function" } else { name };
+        add(
+            text,
+            &["\n  in ", name, ", called at ", at.file, ":", at.at],
+        );
+        // A function that calls itself from one place is one line.
+        let from = next;
+        while places.get(next) == Some(&caller) && caller.0 == called.0 {
+            next += 1;
+        }
+        if next > from {
+            *text += &format!(" ({} times)", next - from + 1);
         }
     }
 }
 
-/// `file:line` of one instruction and the name of its function. The table has
-/// the files on its first line, then for each function its number, its file's
-/// place among them, its name and `instruction line` pairs. A pair holds until
-/// the next one.
-pub fn written(table: &str, (function, pc): Place) -> Option<(String, &str)> {
-    let (files, functions) = table.split_once('\n')?;
-    let number = function.to_string();
-    let mut parts = functions
-        .lines()
-        .map(|line| line.split('\t'))
-        .find_map(|mut parts| (parts.next()? == number).then_some(parts))?;
-    let file = files.split('\t').nth(parts.next()?.parse().ok()?)?;
-    let name = parts.next()?;
-    let mut pairs = parts.next()?.split(' ');
-    let mut found = None;
-    while let Some(at) = pairs.next() {
-        let line = pairs.next()?;
-        if at.parse::<usize>().ok()? > pc {
-            break;
-        }
-        found = Some(line);
+/// `--stack-trace`: a terminal then shows every call.
+static STACK_TRACE: AtomicBool = AtomicBool::new(false);
+
+/// How many calls to show where a person reads them.
+pub fn calls(terminal: bool) -> usize {
+    match terminal && !STACK_TRACE.load(Ordering::Relaxed) {
+        true => CALLS,
+        false => usize::MAX,
     }
-    Some((format!("{file}:{}", found?), name))
+}
+
+/// Where one instruction was written, and the function it is in.
+pub struct At<'a> {
+    pub file: &'a str,
+    /// The line and the column, as `7:1`.
+    pub at: &'a str,
+    pub name: &'a str,
+}
+
+impl At<'_> {
+    pub fn line(&self) -> i64 {
+        number(self.at.split(':').next().unwrap_or_default()) as i64
+    }
+}
+
+/// Finds an instruction in a table with the files on its first line. Then each
+/// function has a line with its number, its file's place among them, its name
+/// and `instruction line:column` pairs. One that the table leaves out cannot
+/// fail or stands with the one before it.
+#[cold]
+#[inline(never)]
+pub fn written(table: &str, (function, pc): Place) -> Option<At<'_>> {
+    let mut rows = table;
+    let mut files = part(&mut rows, '\n')?;
+    let mut row = loop {
+        let mut row = part(&mut rows, '\n')?;
+        if number(part(&mut row, '\t')?) == function {
+            break row;
+        }
+    };
+    for _ in 0..number(part(&mut row, '\t')?) {
+        part(&mut files, '\t')?;
+    }
+    let file = part(&mut files, '\t')?;
+    let name = part(&mut row, '\t')?;
+    let mut found = None;
+    while part(&mut row, ' ').is_some_and(|at| number(at) <= pc) {
+        found = part(&mut row, ' ');
+    }
+    // The compiler marks a call of its own with a dash.
+    let at = found.filter(|at| *at != "-")?;
+    Some(At { file, at, name })
+}
+
+/// Takes what stands before `end`, or all that is left.
+#[inline(never)]
+fn part<'a>(text: &mut &'a str, end: char) -> Option<&'a str> {
+    if text.is_empty() {
+        return None;
+    }
+    let at = text.bytes().position(|b| b == end as u8);
+    let (found, rest) = text.split_at(at.unwrap_or(text.len()));
+    *text = rest.get(1..).unwrap_or_default();
+    Some(found)
+}
+
+/// The compiler wrote the table, so a number is only digits.
+#[inline(never)]
+fn number(text: &str) -> usize {
+    let digit = |n: usize, b: u8| n.wrapping_mul(10).wrapping_add(usize::from(b & 15));
+    text.bytes().fold(0, digit)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_terminal_shows_sixteen_calls_unless_it_is_asked_for_all() {
+        // Three functions of two files. The compiler made the call at 9 itself.
+        let table =
+            "a.kscript\tb.kscript\n0\t0\t\t2 7:1 9 -\n1\t0\tone\t0 2:5 4 3:9\n2\t1\ttwo\t3 1:4";
+        let places: Vec<Place> = (0..60).map(|n| (1 + n % 2, 5)).collect();
+        let told = |table: &str| {
+            stopped::<true, true>("KS_INDEX", None, &places, table, &Default::default())
+        };
+        assert!(told(table).contains("a.kscript:3:9") && !told("").contains("kscript:"));
+        let words = ["--stack-trace", "--steps", "9"].map(str::to_owned);
+        assert_eq!((calls(true), calls(false)), (CALLS, usize::MAX));
+        let (options, _) = split(words.into()).unwrap();
+        assert_eq!((options.len(), calls(true)), (2, usize::MAX));
+        STACK_TRACE.store(false, Ordering::Relaxed);
+        // After the end of the options it is a word of the script.
+        let (options, words) = split(["--", "--stack-trace"].map(str::to_owned).into()).unwrap();
+        assert_eq!((options.len(), words.len(), calls(true)), (0, 2, CALLS));
+        let at = |place| written(table, place).map(|at| (at.file, at.line(), at.at, at.name));
+        assert_eq!(at((1, 3)), Some(("a.kscript", 2, "2:5", "one")));
+        assert_eq!(at((1, 400)), Some(("a.kscript", 3, "3:9", "one")));
+        assert_eq!(at((2, 3)), Some(("b.kscript", 1, "1:4", "two")));
+        assert_eq!(at((0, 2)), Some(("a.kscript", 7, "7:1", "")));
+        assert_eq!([at((0, 1)), at((0, 9)), at((2, 2)), at((3, 0))], [None; 4]);
+    }
 }

@@ -352,9 +352,10 @@ if not http.respond(request, request.status, request.body) => throw Response "Se
             assert_eq!(reply.is_empty(), status.is_empty(), "{reply}");
             assert!(!reply.contains("Deliberate"), "{reply}");
         }
-        // The person who runs a script sees its message. A visitor and the log do not.
+        // The person who runs a script sees its message. A visitor does not, and
+        // the log has only its type.
         let failure = server.log_line("failure");
-        assert!(failure.contains(" error=Request "), "{failure}");
+        assert_eq!(support::program::logged(&failure), "Request");
         assert!(!failure.contains("Deliberate"), "{failure}");
         server.assert_response("bad\r\n\r\n", 400, "400 Bad Request");
         let mut socket = server.connect();
@@ -381,10 +382,8 @@ if not http.respond(request, request.status, request.body) => throw Response "Se
         let failure = server.log_line("endless loop");
         assert!(
             matches!(
-                failure
-                    .split(' ')
-                    .find_map(|part| part.strip_prefix("error=")),
-                Some("KS_STEP_LIMIT" | "KS_TIMEOUT")
+                support::program::logged(&failure).as_str(),
+                "KS_STEP_LIMIT" | "KS_TIMEOUT"
             ),
             "{failure}"
         );

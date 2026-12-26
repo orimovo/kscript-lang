@@ -2,6 +2,7 @@
 //! compiling, and the places a built program names when it stops.
 use super::*;
 use crate::words;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 /// A rule that only carries data, so images and native builds need no other
 /// form for it.
@@ -169,12 +170,19 @@ impl Compiled {
         let message = message.or_else(|| crate::memory::said(&fault.code));
         let (found, all) = std::mem::take(&mut fault.problems);
         let calls = fault.callers.iter().rev().copied();
-        let calls: Vec<_> = calls.filter(|&at| !self.implicit(at)).take(16).collect();
+        let calls: Vec<_> = calls.filter(|&at| !self.implicit(at)).collect();
         let mut error = self.diagnostic(fault);
         if message.is_some() || !calls.is_empty() {
-            let calls = calls.into_iter().map(|(body, pc)| {
+            // A function that calls itself again and again is one entry.
+            let same = calls.chunk_by(|a, b| a == b);
+            let calls = same.map(|run| {
+                let (body, pc) = run[0];
                 let (file, spans) = &self.sources[body];
-                json!({"function":self.called(body),"file":file,"start":spans[pc].0,"end":spans[pc].1})
+                let mut call = json!({"function":self.called(body),"file":file,"start":spans[pc].0,"end":spans[pc].1});
+                if run.len() > 1 {
+                    call["times"] = json!(run.len());
+                }
+                call
             });
             error["calls"] = calls.collect();
         }
@@ -190,31 +198,22 @@ impl Compiled {
         error
     }
 
-    /// Gives a program that can throw the lines to name when it stops.
-    /// Without a function that `prune` drops the rest have other numbers. A
-    /// service has the line of every instruction, for its log.
-    pub fn trace(&mut self, entry: &crate::modules::Module, pruned: bool) {
-        let root = entry.path.as_path();
-        let kept = self.program.reachable();
-        let ops = || {
-            let bodies = self.program.bodies.iter().zip(&kept);
-            bodies.filter(|(_, kept)| **kept).flat_map(|(b, _)| &b.ops)
-        };
-        #[cfg(feature = "host")]
-        let service = crate::receives(&self.program);
-        #[cfg(not(feature = "host"))]
-        let service = false;
-        if !service && !ops().any(|op| matches!(op, Op::Raise)) {
+    /// Gives a program the lines and columns to name when it stops, unless
+    /// `hide_places` was called. Without a
+    /// function that `prune` drops the rest have other numbers.
+    pub fn trace(&mut self, root: &std::path::Path, pruned: bool) {
+        if HIDDEN.load(Relaxed) {
             return;
         }
+        let kept = self.program.reachable();
         let root = root.canonicalize().unwrap_or_else(|_| root.to_owned());
         let root = root.parent().unwrap_or(&root);
-        let mut files: Vec<(&str, String, Vec<usize>)> = vec![];
+        let mut files: Vec<(&str, String, Vec<usize>, String)> = vec![];
         let mut table = String::new();
         let all = self.program.bodies.iter().enumerate();
         for (new, (id, body)) in all.filter(|(id, _)| kept[*id]).enumerate() {
             let (path, spans) = &self.sources[id];
-            let file = files.iter().position(|(p, _, _)| p == path);
+            let file = files.iter().position(|(p, ..)| p == path);
             let file = file.unwrap_or_else(|| {
                 let full = std::path::Path::new(path);
                 let short = full.canonicalize().ok();
@@ -223,45 +222,93 @@ impl Compiled {
                 let short = short.map(|p| p.to_string_lossy().into_owned());
                 let short = short.or_else(|| Some(full.file_name()?.to_str()?.to_owned()));
                 let text = crate::codes::read(path).unwrap_or_default();
-                let breaks = text.bytes().enumerate().filter(|(_, b)| *b == b'\n');
+                let starts = text.bytes().enumerate().filter(|(_, b)| *b == b'\n');
+                let starts = std::iter::once(0).chain(starts.map(|(at, _)| at + 1));
                 files.push((
                     path,
                     crate::runtime::shown(&short.unwrap_or_default(), 200),
-                    breaks.map(|(at, _)| at).collect(),
+                    starts.collect(),
+                    text,
                 ));
                 files.len() - 1
             });
-            let mut last = 0;
-            let places: Vec<_> = body
-                .ops
-                .iter()
-                .zip(spans)
-                .enumerate()
-                .filter(|(pc, (op, _))| {
-                    service
-                        || matches!(op, Op::Raise | Op::Call(..) | Op::Apply(_) | Op::Invoke(..))
-                            && !self.implicit((id, *pc))
-                })
-                .filter_map(|(pc, (_, &(start, _)))| {
-                    let line = files[file].2.partition_point(|&at| at < start) + 1;
-                    let same = service && line == std::mem::replace(&mut last, line);
-                    (!same).then(|| format!("{pc} {line}"))
-                })
-                .collect();
+            let (_, _, starts, text) = &files[file];
+            let mut places = String::new();
+            let mut last = String::new();
+            for (pc, (op, &(start, _))) in body.ops.iter().zip(spans).enumerate() {
+                let at = if self.implicit((id, pc)) {
+                    "-".to_owned()
+                } else if fails(op) {
+                    let line = starts.partition_point(|&at| at <= start);
+                    let before = text.get(starts[line - 1]..start).unwrap_or_default();
+                    format!("{line}:{}", before.chars().count() + 1)
+                } else {
+                    continue;
+                };
+                if at != last {
+                    let space = if places.is_empty() { "" } else { " " };
+                    places += &format!("{space}{pc} {at}");
+                    last = at;
+                }
+            }
             if !places.is_empty() {
                 let name = self.called(id);
                 let id = if pruned { new } else { id };
-                table += &format!("\n{id}\t{file}\t{name}\t{}", places.join(" "));
+                table += &format!("\n{id}\t{file}\t{name}\t{places}");
             }
         }
-        let names: Vec<_> = files.into_iter().map(|(_, name, _)| name).collect();
-        let table = names.join("\t") + &table;
-        #[cfg_attr(not(feature = "host"), allow(unused_mut))]
-        let mut rule = note(words::TRACE, table);
-        #[cfg(feature = "host")]
-        {
-            rule.one_of = service && entry.logs_requests();
-        }
-        self.program.rules.push(rule);
+        let names: Vec<_> = files.into_iter().map(|(_, name, ..)| name).collect();
+        self.program.places = match table.is_empty() {
+            true => Default::default(),
+            false => (names.join("\t") + &table).into(),
+        };
     }
+
+    /// A handler can read where a mistake was made, also without a build.
+    pub(super) fn traced(mut self, entry: &crate::modules::Module) -> Self {
+        let mut ops = self.program.bodies.iter().flat_map(|body| &body.ops);
+        if ops.any(|op| matches!(op, Op::Guard(_, true))) {
+            self.trace(&entry.path, false);
+        }
+        if entry.path.ends_with("schedule.kscript") {
+            let mark = note(words::ROUNDS, String::new());
+            self.program.rules.push(mark);
+        }
+        #[cfg(feature = "host")]
+        if entry.logs_requests() && crate::receives(&self.program) {
+            let mark = note(words::LOGGED, String::new());
+            self.program.rules.push(mark);
+        }
+        self
+    }
+}
+
+static HIDDEN: AtomicBool = AtomicBool::new(false);
+
+/// `kscript build --no-places`: the program names no file, line or function.
+pub fn hide_places() {
+    HIDDEN.store(true, Relaxed);
+}
+
+/// Whether an instruction can stop a program at its own place. The others end
+/// one only when a limit is reached.
+fn fails(op: &Op) -> bool {
+    !matches!(
+        op,
+        Op::Int(_)
+            | Op::Float(_)
+            | Op::Bool(_)
+            | Op::Null
+            | Op::String(_)
+            | Op::Handle(_)
+            | Op::Load(_)
+            | Op::Store(_)
+            | Op::Clear(..)
+            | Op::Pop
+            | Op::Jump(_)
+            | Op::Guard(..)
+            | Op::Unguard
+            | Op::Return
+            | Op::Halt
+    )
 }

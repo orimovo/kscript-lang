@@ -1,3 +1,4 @@
+use crate::support::program::stood;
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -235,20 +236,11 @@ fn invalid_bounds_and_conversions_report_the_call() {
             expr,
             "['a']->replaceAt(3, 'b')" | "'maybe'->toBool()" | "'xy'->repeat(1500000000)"
         ) {
-            let bytecode = script.invoke("bytecode", &[], 0);
-            let pc = bytecode["bodies"][0]["instructions"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|op| op["op"].as_str().unwrap().starts_with("Method("))
-                .unwrap();
             let native = script.native();
             assert_eq!(native.status.code(), Some(3));
             assert!(native.stdout.is_empty());
-            assert_eq!(
-                String::from_utf8(native.stderr).unwrap(),
-                format!("{code} (function 0, instruction {})\n", pc["pc"])
-            );
+            let stderr = String::from_utf8(native.stderr).unwrap();
+            assert!(stderr.starts_with(&stood(&error)), "{stderr}");
         }
     }
 }

@@ -170,6 +170,7 @@ impl Encoder {
                 self.usize(hook.body)?;
             }
         }
+        self.text(&program.places)?;
         self.image()
     }
     fn image(self) -> Option<Vec<u8>> {

@@ -7,7 +7,7 @@ use std::{
     io::{self, BufRead, IsTerminal, Read, Write},
     sync::{OnceLock, mpsc},
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 /// The longest answer. A terminal itself passes on about 1000 characters.
@@ -52,15 +52,19 @@ fn read() -> Checked<Vec<u8>> {
 
 /// A signal that is handled does not end a read. So the read then has a thread
 /// of its own, and nobody waits for that one when the run ends.
-fn line() -> Checked<Vec<u8>> {
-    let Some(ended) = ENDED.get() else {
+fn line(stop: Option<Instant>) -> Checked<Vec<u8>> {
+    let ended = ENDED.get();
+    if ended.is_none() && stop.is_none() {
         return read();
-    };
+    }
     let (sender, answer) = mpsc::channel();
     thread::Builder::new()
         .spawn(move || sender.send(read()))
         .map_err(|_| "KS_RESOURCE_LIMIT")?;
-    while !ended() {
+    while !ended.is_some_and(|ended| ended()) {
+        if stop.is_some_and(|stop| Instant::now() >= stop) {
+            return Err("KS_TIMEOUT");
+        }
         match answer.recv_timeout(Duration::from_millis(50)) {
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             answer => return answer.unwrap_or(Err("KS_IO")),
@@ -69,8 +73,8 @@ fn line() -> Checked<Vec<u8>> {
     Err("KS_CANCELLED")
 }
 
-/// One line of standard input, or nothing at its end.
-pub fn ask(question: &str, hidden: bool) -> Checked<Val> {
+/// One line of standard input, or nothing at its end. Nobody waits past `stop`.
+pub fn ask(question: &str, hidden: bool, stop: Option<Instant>) -> Checked<Val> {
     let typed = io::stdin().is_terminal();
     // Before the question: whoever answers at once is not shown either.
     let quiet = match hidden && typed {
@@ -78,7 +82,7 @@ pub fn ask(question: &str, hidden: bool) -> Checked<Val> {
         false => None,
     };
     show(question)?;
-    let line = line();
+    let line = line(stop);
     drop(quiet);
     // Nobody saw the line end, so what follows would stand beside the question.
     if hidden || !typed || !line.as_ref().is_ok_and(|line| line.ends_with(b"\n")) {

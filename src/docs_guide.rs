@@ -240,6 +240,10 @@ pub(crate) const ENVIRONMENT: &[(&str, &str)] = &[
         "Directory that holds the installed tools and selected libraries.",
     ),
     (
+        "KSCRIPT_SCHEDULE_ROUND",
+        "Set by `kscript schedule` for each round it starts. Leave it alone.",
+    ),
+    (
         "KSCRIPT_SECRET",
         "At least 32 bytes that sign what a live page carries. Set it for several processes, or to keep pages open over a restart.",
     ),

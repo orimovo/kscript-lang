@@ -1591,7 +1591,14 @@ The output is `1`. The function-level handler returns its value.
 
 ### Fatal failures
 
-Only four failures are catchable: a `throw` of text or of a value with text `type` and `message`, `KS_TYPE` from a method call such as `"x"->toInt()`, a value checked in front of a `catch`: [a typed binding or a record for a model library](#catchable-typed-boundary), and [the result of a `fn` with a written result type](#a-result-that-its-caller-can-catch). All but the first are caught as type `Type`. Every other runtime diagnostic is fatal. No `catch` or `finally` runs, and the program stops with that code. For example `echo (1 / 0) catch => 5` fails with `KS_DIV_ZERO`. The [language tests](../tests/language.rs) check that this list covers every code the VM and host services return.
+| Failure | Which `catch` takes it |
+| --- | --- |
+| A `throw` of text, or of a value with text `type` and `message` | Any |
+| `KS_TYPE` from a method call such as `"x"->toInt()`, a value checked in front of a `catch`: [a typed binding or a record for a model library](#catchable-typed-boundary), and [the result of a `fn` with a written result type](#a-result-that-its-caller-can-catch) | Any, as `Type` |
+| [A file that is missing, taken or refused, and a program that ran too long](errors.md#catch-what-goes-wrong-outside): `KS_FILE_MISSING`, `KS_EXISTS`, `KS_NOT_EMPTY`, `KS_IO`, `KS_PROCESS_TIMEOUT` | Any, as `FileNotFound`, `FileExists`, `IO` or `Timeout` |
+| [A mistake in a value](errors.md#catch-a-mistake-in-a-value): `KS_INDEX`, `KS_KEY`, `KS_DIV_ZERO`, `KS_OVERFLOW`, and a field, method or operator on null | Only one that names `Index`, `Key`, `Math` or `Null` |
+
+Every other runtime diagnostic is fatal. No `catch` or `finally` runs, and the program stops with that code. When nothing takes one of the failures above, the program stops with the code in the table. For example `echo (1 / 0) catch => 5` fails with `KS_DIV_ZERO`, and `echo (1 / 0) catch Math => 5` prints 5. The [language tests](../tests/language.rs) check that this list covers every code the VM and host services return.
 
 | Area | Fatal codes |
 | --- | --- |
@@ -1603,8 +1610,6 @@ Only four failures are catchable: a `throw` of text or of a value with text `typ
 | Host services | `KS_GRANT`, `KS_USAGE` for a flag that a service cannot have, `KS_PROGRAM`, `KS_IO`, `KS_UTF8`, `KS_EXISTS`, `KS_FILE_MISSING`, `KS_FILE_CHANGED`, `KS_EDIT`, `KS_NOT_EMPTY`, `KS_ASK`, `KS_STREAM`, `KS_SERVE`, `KS_SERVICE`, `KS_SQL` for built SQL sent to `kscript/service`, `KS_READ_ONLY`, `KS_CLEANUP`, `KS_COPY`, `KS_SOURCE`, `KS_DESTINATION`, `KS_ENTROPY`, `KS_TEST_ONLY` |
 | Entry | `KS_EXIT` for an [exit code](#exit-code) that is not from 0 to 255 |
 | Internal | `KS_STACK`, `KS_INSTRUCTION`, and `KS_OUTPUT` or `KS_RETURN` from a tool handler |
-
-**Open question.** Should arithmetic and access faults such as `KS_DIV_ZERO`, `KS_OVERFLOW` and `KS_INDEX` become catchable types? Today a guard such as `if divisor == 0` or `list->first()` avoids them. Decide before relying on either behaviour.
 
 ### Catchable typed boundary
 

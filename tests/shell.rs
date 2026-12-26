@@ -725,3 +725,18 @@ fn the_shell_has_the_environment_of_the_project_and_never_production() {
         assert!(!run.lines.iter().any(ran), "{flags:?}");
     }
 }
+
+#[test]
+fn a_line_runs_the_functions_of_a_type() {
+    let project = locked("shell-vets");
+    let run = typed(
+        &project,
+        &[],
+        r#"fn free(value: string): bool => value != "admin"
+type Name with [string] { check: free }
+let name: Name = "ada"
+name
+"#,
+    );
+    assert_eq!(run.ok().len(), 1);
+}

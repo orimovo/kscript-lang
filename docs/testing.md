@@ -244,6 +244,22 @@ fn testNewYearsEve() {
 
 Providers keep their own clocks: a lock, a queue or a database query still sees the real time.
 
+## Test what is logged
+
+A test prints no line of [kscript/log](debugging.md#write-a-log). It reads them:
+
+```kscript test
+import "kscript/log" as log
+
+fn testSaleIsLogged() {
+    log.info("sold", {count: 3})
+    let line = log.entries()[0]
+    assert(line.message == "sold" and line.fields == {count: 3})
+}
+```
+
+`entries()` has every level, starts empty for each case, and holds what the program that a request of the test asks logged too. It keeps 10,000 of them, and fails with `KS_RESOURCE_LIMIT` when there were more. An entry over 1 MiB has only `cut: true` as its fields.
+
 ## Give a setting another value
 
 `settings.override(App, {port: 9000})` holds for one case, also for a `hidden` setting. Tests see the defaults, `kscript.json` and `.env.test`, and never `.env`. See [settings](settings.md#test-with-settings).

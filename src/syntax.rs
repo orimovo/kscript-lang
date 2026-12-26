@@ -39,6 +39,9 @@ pub struct Catch {
     pub body: Vec<Stmt>,
 }
 
+// A declaration of a type is the largest. A file has few, and a box would be in
+// the way of everything that reads one.
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, PartialEq)]
 pub enum S {
     Lambda(String, Box<Function>),
@@ -4849,6 +4852,14 @@ impl<'a> Parser<'a> {
         self.depth -= 1;
         Ok(E::Ternary(Box::new(test), Box::new(yes), Box::new(no)))
     }
+    /// `catch =>`, `catch Name =>`, `catch errors.Name | Other =>`.
+    fn recovers(&self) -> bool {
+        let mut at = 1;
+        while matches!(self.ahead(at + 1), "." | "|") {
+            at += 2;
+        }
+        self.ahead(1) == "=>" || self.ahead(at + 1) == "=>"
+    }
     // The last arm of a `match`: `any =>`, or `_ =>` until libraries move.
     // `any` is a type name elsewhere and an ordinary word in a longer pattern.
     fn catch_all(&self) -> bool {
@@ -5561,15 +5572,7 @@ impl<'a> Parser<'a> {
         loop {
             let op = self.text();
             let prec = match op {
-                "catch"
-                    if !self.clause
-                        && !self.peek().newline
-                        && (self.ahead(1) == "=>"
-                            || self.ahead(2) == "=>"
-                            || self.ahead(2) == "." && self.ahead(4) == "=>") =>
-                {
-                    0
-                }
+                "catch" if !self.clause && !self.peek().newline && self.recovers() => 0,
                 "?" if self.safe_arrow() => 13,
                 "?" => 1,
                 "??" => 2,
@@ -5627,10 +5630,17 @@ impl<'a> Parser<'a> {
                         None
                     } else {
                         let mut word = self.name()?;
-                        // `alias.Name` selects an error another module declared.
-                        if self.take(".") {
-                            word.push('.');
-                            word.push_str(&self.type_name()?);
+                        loop {
+                            // `alias.Name` selects an error another module declared.
+                            if self.take(".") {
+                                word.push('.');
+                                word.push_str(&self.type_name()?);
+                            }
+                            if !self.take("|") {
+                                break;
+                            }
+                            word.push('|');
+                            word.push_str(&self.name()?);
                         }
                         Some(word)
                     };
@@ -6844,7 +6854,7 @@ mod tests {
                 tidy: None,
                 check: None,
                 error: false,
-                defaults: vec![],
+                defaults: Vec::new(),
                 spans: vec![],
             })
         );

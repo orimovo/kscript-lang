@@ -153,7 +153,9 @@ impl Grants {
                 self.has("settings")
             }
             "hostByteLength" | "hostDigest" | "hostInRequest" | "hostTerminal"
-            | "hostPrintError" => self.any(),
+            | "hostPrintError" | "hostRunning" | "hostLog" | "hostLogs" | "hostLogged" => {
+                self.any()
+            }
             _ => !Self::rights(primitive).is_empty() && self.short(primitive).is_empty(),
         }
     }

@@ -259,16 +259,25 @@ pub fn render(error: &Value) -> String {
     for problem in problems(error) {
         out.push_str(&format!("  = {}\n", super::terminal::clean(&problem)));
     }
-    for call in error["calls"].as_array().into_iter().flatten() {
+    let calls = error["calls"].as_array().map_or(&[][..], Vec::as_slice);
+    let most = crate::words::calls(true);
+    for call in calls.iter().take(most) {
         if let Some((_, at)) = place(call)
             && place(primary).is_none_or(|(_, shown)| shown != at)
         {
             out.push_str(&format!("  = called at: {at}"));
-            match call["function"].as_str().unwrap_or_default() {
-                "" => out.push('\n'),
-                name => out.push_str(&format!(" in {}\n", super::terminal::clean(name))),
+            if let Some(name) = call["function"].as_str().filter(|name| !name.is_empty()) {
+                out.push_str(&format!(" in {}", super::terminal::clean(name)));
             }
+            if let Some(times) = call["times"].as_u64() {
+                out.push_str(&format!(" ({times} times)"));
+            }
+            out.push('\n');
         }
+    }
+    if calls.len() > most {
+        out.push_str(crate::words::MORE.trim_start_matches('\n'));
+        out.push('\n');
     }
     for (label, key) in [("note", "message"), ("why", "why"), ("help", "help")] {
         // A start names every wrong setting, one on each line.

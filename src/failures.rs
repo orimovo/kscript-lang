@@ -4,42 +4,34 @@
 use crate::{
     refinement::Rule,
     runtime::{Failed, report, shown},
-    words::{TRACE, written},
+    words::LOGGED,
 };
 use std::{
-    fmt::Write as _,
+    borrow::Cow,
     sync::{Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
 
-/// How many callers a line names.
-const CALLS: usize = 8;
+/// The methods that HTTP names. A visitor can send any word.
+const METHODS: [&str; 7] = ["GET", "POST", "HEAD", "PUT", "PATCH", "DELETE", "OPTIONS"];
 
-/// The lines of the program that answers now, and whether it has a line for
-/// every request.
-static LINES: Mutex<(String, bool)> = Mutex::new((String::new(), false));
+/// Where the instructions of the program that answers now were written, and
+/// whether it has a line for every request.
+static LINES: Mutex<(Cow<'static, str>, bool)> = Mutex::new((Cow::Borrowed(""), false));
 
-fn lines() -> MutexGuard<'static, (String, bool)> {
+fn lines() -> MutexGuard<'static, (Cow<'static, str>, bool)> {
     LINES.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-pub fn watch(rules: &[Rule]) {
-    if let Some(rule) = rules.iter().find(|rule| rule.base == TRACE) {
-        *lines() = (rule.name.to_string(), rule.one_of);
-    }
+/// A built program lends its table, which would else be in memory twice.
+pub fn watch(places: impl Into<Cow<'static, str>>, rules: &[Rule]) {
+    let every = rules.iter().any(|rule| rule.base == LOGGED);
+    *lines() = (places.into(), every);
 }
 
 /// `file:line` where it failed, and then of each caller.
 pub fn places(failed: &Failed) -> Vec<String> {
-    let lines = lines();
-    let all = failed.places.iter().take(4 * CALLS);
-    let mut found: Vec<_> = all
-        // A log reads the same on every system.
-        .filter_map(|place| Some(written(&lines.0, *place)?.0.replace('\\', "/")))
-        .collect();
-    found.dedup();
-    found.truncate(CALLS + 1);
-    found
+    crate::log::places(&failed.places, &lines().0)
 }
 
 /// One request and its answer. Without a status nobody got one.
@@ -65,36 +57,26 @@ impl Told<'_> {
         if !bad && !lines().1 {
             return;
         }
-        let mut line = String::from(if bad {
-            "Request failed"
-        } else {
-            "Request answered"
-        });
         let (method, path) = self.asked.split_once(' ').unwrap_or_default();
-        let mut add = |name: &str, value: &str| {
-            if !value.is_empty() {
-                let _ = write!(line, " {name}={value}");
-            }
+        let found = failed.map(places).unwrap_or_default();
+        let shortened = |text: &str, most| match self.near {
+            true => shown(text, most),
+            false => String::new(),
         };
-        add("method", &shown(method, 16));
-        add("route", &shown(self.route, 200));
-        add(
-            "status",
-            &self.status.map_or(String::new(), |s| s.to_string()),
-        );
-        if let Some(failed) = failed {
-            add("error", &failed.kind);
-            if let Some((at, calls)) = places(failed).split_first() {
-                add("at", at);
-                add("calls", &calls.join(","));
-            }
-        }
-        add("ms", &ms.to_string());
-        if self.near {
-            add("path", &shown(path, 300));
-            add("message", failed.map_or("", |failed| &failed.message));
-        }
-        report(format_args!("{line}"));
+        crate::log::request(&crate::log::Request {
+            failed: bad,
+            method: METHODS
+                .into_iter()
+                .find(|m| *m == method)
+                .unwrap_or_default(),
+            route: &shown(self.route, 200),
+            status: self.status,
+            error: failed.map_or("", |failed| &failed.kind),
+            places: &found,
+            ms: Some(ms as u64),
+            path: &shortened(path, 300),
+            said: &shortened(failed.map_or("", |failed| &failed.message), 1000),
+        });
     }
 }
 

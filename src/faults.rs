@@ -1,0 +1,171 @@
+//! Failures that a program can catch by their name. A mistake in a value is
+//! caught only where a `catch` names it. What goes wrong outside the program,
+//! such as a missing file, is caught like any exception.
+use crate::{
+    gc::Shared,
+    runtime::{self, Place},
+    values::{Val, ordered},
+};
+
+/// The mistakes in a value. No `error` of a program can have such a name.
+pub const NAMES: [&str; 4] = ["Index", "Key", "Math", "Null"];
+
+/// Marks a value that the runtime made for a mistake or for a failure outside.
+/// A write clears it, and no program can set it.
+const MISTAKE: u32 = 1 << 29;
+const OUTSIDE: u32 = 1 << 28;
+
+/// What a program calls a failure, and what it says.
+fn mistake(code: &str, null: bool) -> Option<(&'static str, &'static str)> {
+    Some(match code {
+        "KS_FIELD" | "KS_METHOD" | "KS_OPERATOR" | "KS_COMPARE" | "KS_INDEX" if null => {
+            ("Null", "The value is null")
+        }
+        "KS_INDEX" => ("Index", "Index out of range"),
+        "KS_KEY" => ("Key", "Missing map key"),
+        "KS_DIV_ZERO" => ("Math", "Division by zero"),
+        "KS_OVERFLOW" => ("Math", "Number out of range"),
+        _ => return None,
+    })
+}
+
+/// What stopped a program, for one that has no list of all codes.
+#[allow(dead_code)]
+pub fn said(code: &str) -> &'static str {
+    mistake(code, false).map_or("", |(_, said)| said)
+}
+
+/// Whether `caught` makes a value of this failure.
+#[allow(dead_code)]
+pub fn known(code: &str, null: bool) -> bool {
+    mistake(code, null).is_some()
+}
+
+fn text(value: &str) -> Val {
+    Val::Str(value.into())
+}
+
+fn made(fields: Vec<(&str, Val)>, mark: u32) -> Val {
+    let fields = fields
+        .into_iter()
+        .map(|(key, value)| (key.to_owned(), value));
+    Val::Map(Shared::new(ordered(fields)).with_mark(mark))
+}
+
+/// The mistake `code` as a value. `places` has where it happened and then each
+/// caller, and `table` says where those were written.
+#[cold]
+#[inline(never)]
+pub fn caught(code: &str, null: bool, places: Vec<Place>, table: &str) -> Option<Val> {
+    let (kind, said) = mistake(code, null)?;
+    let mut found = places.iter().map(|&place| {
+        let at = crate::words::written(table, place);
+        let file = at.as_ref().map_or(Val::Null, |at| text(at.file));
+        let line = at.as_ref().map_or(Val::Null, |at| Val::Int(at.line()));
+        (at.map_or("", |at| at.name), file, line)
+    });
+    let (_, file, line) = found.next()?;
+    let calls = found.filter(|(_, _, line)| *line != Val::Null);
+    let calls = calls.map(|(name, file, line)| {
+        made(
+            vec![("function", text(name)), ("file", file), ("line", line)],
+            0,
+        )
+    });
+    let calls = Val::List(Shared::new(calls.collect()));
+    let value = made(
+        vec![
+            ("type", text(kind)),
+            ("message", text(said)),
+            ("code", text(code)),
+            ("file", file),
+            ("line", line),
+            ("calls", calls),
+        ],
+        MISTAKE,
+    );
+    runtime::first(&value, places.into_iter());
+    Some(value)
+}
+
+/// Whether only a `catch` that names it takes this value.
+pub fn named_only(value: &Val) -> bool {
+    matches!(value, Val::Map(fields) if fields.mark() == MISTAKE)
+}
+
+/// The code of a value that the runtime made. It ends a run that nobody saves.
+pub fn code_of(value: &Val) -> Option<String> {
+    match value {
+        Val::Map(fields) if matches!(fields.mark(), MISTAKE | OUTSIDE) => {
+            match fields.get("code") {
+                Some(Val::Str(code)) => Some(code.to_string()),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+/// The handler that takes a failure: the innermost, or for a mistake the
+/// innermost that asked for those.
+pub fn landing<T>(guards: &mut Vec<(T, bool)>, value: &Val) -> Option<T> {
+    let mistake = named_only(value);
+    while let Some((guard, all)) = guards.pop() {
+        if all || !mistake {
+            return Some(guard);
+        }
+    }
+    None
+}
+
+/// How many operands a call of the host has, and how many of the first of them
+/// name a file. The second of two is the new one.
+fn files(call: &str) -> (usize, usize) {
+    match call {
+        "hostRead" | "hostFileInfo" | "hostStat" | "hostCreateFolder" => (1, 1),
+        "hostWrite" | "hostList" | "hostReplace" | "hostAppend" | "hostDelete" => (2, 1),
+        "hostReadBytes" => (3, 1),
+        "hostReadLines" => (4, 1),
+        "hostCopy" | "hostMove" => (2, 2),
+        _ => (0, 0),
+    }
+}
+
+/// Runs a call of the host. A failure of the outside is also given as a value,
+/// with the path as the program wrote it and never where that leads.
+#[allow(dead_code)]
+#[inline(never)]
+pub fn outside(
+    call: &str,
+    stack: &mut Vec<Val>,
+    run: impl FnOnce(&mut Vec<Val>) -> Result<Val, String>,
+) -> Result<Val, (String, Option<Val>)> {
+    let (operands, names) = files(call);
+    let from = stack.len().saturating_sub(operands);
+    let written: Vec<Val> = stack[from..].iter().take(names).cloned().collect();
+    run(stack).map_err(|code| {
+        let (kind, said) = match &*code {
+            "KS_FILE_MISSING" => ("FileNotFound", "No such file or folder"),
+            "KS_EXISTS" => ("FileExists", "Destination file already exists"),
+            "KS_NOT_EMPTY" => ("FileExists", "Folder is not empty"),
+            "KS_IO" => ("IO", "Input or output failed"),
+            "KS_PROCESS_TIMEOUT" => ("Timeout", "Program ran longer than its time limit"),
+            _ => return (code, None),
+        };
+        if names == 0 && kind != "Timeout" {
+            return (code, None);
+        }
+        let path = match written.as_slice() {
+            [_, to] if kind == "FileExists" => to.clone(),
+            [path, ..] => path.clone(),
+            [] => Val::Null,
+        };
+        let fields = vec![
+            ("type", text(kind)),
+            ("message", text(said)),
+            ("code", text(&code)),
+            ("path", path),
+        ];
+        (code, Some(made(fields, OUTSIDE)))
+    })
+}

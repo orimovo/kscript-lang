@@ -2,7 +2,7 @@
 // transmute, enum layout assumptions, public bytecode input.
 pub const LIMIT: usize = 16 * 1024 * 1024;
 #[allow(dead_code)]
-pub const MARKER: &[u8; 32] = b"KScript-application-slot-v2-7Lc!";
+pub const MARKER: &[u8; 32] = b"KScript-application-slot-v3-7Lc!";
 pub const INLINE: usize = 4096;
 
 /// Whether a decoded struct rule list is one the evaluator can read: every
@@ -36,7 +36,7 @@ macro_rules! instructions {
             29 AssertBool, 30 Advance(a:at,b:usize,end:usize), 31 Jump(d:at),
             32 BranchFalse(d:at), 33 KeepTrue(d:at), 34 KeepFalse(d:at),
             35 KeepValue(d:at), 36 Call(id:at,layout:usize),
-            37 Group(layout:at,required:bool), 38 Return, 39 Halt, 41 Guard(dest:at), 42 Unguard, 43 Raise,
+            37 Group(layout:at,required:bool), 38 Return, 39 Halt, 41 Guard(dest:at,all:bool), 42 Unguard, 43 Raise,
             44 Attach(id:at,body:usize,layout:usize), 45 Invoke(id:at,layout:usize,required:bool),
             46 Closure(body:at,layout:usize,arity:usize), 47 Apply(n:at), 48 Boundary(k:at), 49 Parse(k:at),
             50 OptionalField(k:at), 51 SetPath(i:at,n:usize), 52 NotSql,

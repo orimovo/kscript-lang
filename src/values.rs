@@ -1819,8 +1819,7 @@ impl Val {
     }
 }
 
-/// Methods that give a changed list or map. Their failures always end the
-/// program, so what they replace can be let go before they run.
+/// Methods that give a changed list or map.
 pub(crate) fn updates(name: &str, count: usize) -> bool {
     matches!(
         (name, count),
@@ -1828,6 +1827,24 @@ pub(crate) fn updates(name: &str, count: usize) -> bool {
             | ("insert" | "replaceAt" | "set", 2)
             | ("removeAt" | "take" | "merge" | "remove", 1)
     )
+}
+
+/// Whether the call on the stack is one of those with operands that it takes,
+/// so that nothing it can fail with is caught.
+pub(crate) fn certain(stack: &[Val], count: usize, name: &str) -> bool {
+    let Some(at) = stack.len().checked_sub(count + 1) else {
+        return false;
+    };
+    match (&stack[at], name, &stack[at + 1..]) {
+        (List(_), "push" | "prepend", [] | [_] | [_, _]) => true,
+        (List(_), "insert" | "replaceAt", [Int(_), _]) => true,
+        (List(_), "removeAt", [Int(_)]) => true,
+        (List(_), "take", [Int(n)]) => *n >= 0,
+        (Map(_), "set", [Str(_), _]) => true,
+        (Map(_), "remove", [Str(_)]) => true,
+        (Map(_), "merge", [Map(_)]) => true,
+        _ => false,
+    }
 }
 
 impl Val {

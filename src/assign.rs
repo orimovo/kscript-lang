@@ -24,7 +24,10 @@ impl Val {
     /// `r.xs = r.xs->push(x)` replaces what `keys` lead to. Put null there
     /// first when it is the method's receiver and nothing else holds any
     /// container on the way, so the method can change it in place.
-    pub(crate) fn release_path(&mut self, stack: &[Val], count: usize, keys: usize) {
+    pub(crate) fn release_path(&mut self, stack: &[Val], count: usize, name: &str, keys: usize) {
+        if !crate::values::certain(stack, count, name) {
+            return;
+        }
         let Some(at) = stack.len().checked_sub(count + 1) else {
             return;
         };
@@ -74,6 +77,22 @@ impl Val {
             };
         }
         *at = Null;
+    }
+
+    /// Whether `keys` lead over a null.
+    pub(crate) fn null_on(&self, keys: &[Val]) -> bool {
+        let mut at = self;
+        for key in keys {
+            let next = match (at, key) {
+                (List(xs), Int(n)) => usize::try_from(*n).ok().and_then(|n| xs.get(n)),
+                (Map(xs), Str(k)) => xs.get(&**k),
+                (Null, _) => return true,
+                _ => None,
+            };
+            let Some(next) = next else { return false };
+            at = next;
+        }
+        false
     }
 
     /// `root[k1][k2] = value`, in place wherever nothing else holds the

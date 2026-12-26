@@ -43,6 +43,7 @@ struct Plain {
     strings: Vec<String>,
     slots: Vec<Vec<usize>>,
     rules: Vec<crate::refinement::Rule>,
+    places: std::borrow::Cow<'static, str>,
     ahead: vm::Ahead,
 }
 
@@ -52,6 +53,7 @@ struct Side {
     program: Option<Arc<Plain>>,
     settings: settings::Held,
     rules: Vec<crate::refinement::Rule>,
+    places: std::borrow::Cow<'static, str>,
 }
 
 #[derive(Default)]
@@ -119,6 +121,7 @@ pub fn run() -> Option<std::result::Result<String, vm::Fault>> {
             strings: plain.strings.iter().map(|s| s.as_str().into()).collect(),
             slots: plain.slots.clone(),
             rules: plain.rules.clone(),
+            places: plain.places.clone(),
             ahead: plain.ahead.clone(),
         };
         (turn, Rc::new(program))
@@ -186,6 +189,7 @@ pub struct Site<'a> {
     pub reload: bool,
     pub modules: &'a [Module],
     pub rules: &'a [crate::refinement::Rule],
+    pub places: &'a str,
     /// Whether a person asked the site to stop.
     pub stopped: Option<fn() -> bool>,
 }
@@ -215,6 +219,7 @@ pub fn watch(site: Site) -> Result<()> {
             program: None,
             settings: settings::hold(),
             rules: site.rules.to_vec(),
+            places: site.places.to_owned().into(),
         },
         ..State::default()
     });
@@ -433,7 +438,7 @@ impl Watch {
         }
         next.program.arm_reads();
         next.program.lend();
-        next.trace(&graph[0], false);
+        next.trace(&graph[0].path, false);
         next.check_settings()?;
         self.source = source;
         self.fixed.1.extend(packages);
@@ -441,11 +446,13 @@ impl Watch {
         Ok(Some(Side {
             settings: settings::hold(),
             rules: program.rules.clone(),
+            places: program.places.clone(),
             program: Some(Arc::new(Plain {
                 bodies: program.bodies,
                 strings: program.strings.iter().map(|s| s.to_string()).collect(),
                 slots: program.slots,
                 rules: program.rules,
+                places: program.places,
                 ahead: program.ahead,
             })),
         }))
@@ -455,7 +462,7 @@ impl Watch {
     fn swap(&self, turn: u64, side: Option<Side>) {
         self.sockets.between(|| {
             if let (Some(mut side), Some(state)) = (side, state().as_mut()) {
-                failures::watch(&side.rules);
+                failures::watch(side.places.clone(), &side.rules);
                 // It may hold values of types that changed.
                 slots::clear();
                 let settings = settings::restore(std::mem::take(&mut side.settings));

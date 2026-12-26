@@ -7,7 +7,6 @@ use crate::{
     gc::Shared,
     problems::Listed,
     process,
-    refinement::Rule,
     runtime::Place,
     service::Service,
     system::Checked,
@@ -230,7 +229,7 @@ pub fn failed(
     message: Option<String>,
     places: &[Place],
     problems: Listed,
-    rules: &[Rule],
+    table: &str,
 ) -> Val {
     let told = EXPLAIN.with_borrow(|explain| {
         explain
@@ -238,12 +237,9 @@ pub fn failed(
             .map(|explain| explain(code, message.clone(), places, &problems))
     });
     let (short, text) = told.unwrap_or_else(|| {
-        let place = places.first().copied().unwrap_or_default();
-        let text = match &message {
-            Some(message) => words::uncaught(rules, message, places, &problems),
-            None => words::stopped(code, place, &problems),
-        };
-        (message.unwrap_or_else(|| code.to_owned()), text)
+        let message = message.as_deref();
+        let text = words::stopped::<true, true>(code, message, places, table, &problems);
+        (message.unwrap_or(code).to_owned(), text)
     });
     crate::runtime::report(format_args!("{text}"));
     let text = |text: &str| Val::Str(text.into());

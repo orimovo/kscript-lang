@@ -10,11 +10,16 @@
 const MIN_MATCH: usize = 4;
 const HEADER: usize = 3 + 256 + 128;
 
-/// Remove whole-line comments, blank lines and the blanks around each line. No
-/// source that is packed has a text that goes over a line without a backslash.
+/// Remove whole-line comments, blank lines, the blanks around each line and the
+/// tests at the end. No source that is packed has a text that goes over a line
+/// without a backslash.
 pub fn strip(source: &str) -> String {
-    let mut out = String::with_capacity(source.len());
-    for line in source.lines() {
+    let code = match source.rsplit_once("\n#[cfg(test)]\nmod tests {") {
+        Some((code, _)) => code,
+        None => source,
+    };
+    let mut out = String::with_capacity(code.len());
+    for line in code.lines() {
         let line = line.trim();
         if !line.is_empty() && !line.starts_with("//") {
             out.push_str(line);
@@ -432,9 +437,9 @@ mod tests {
     }
 
     #[test]
-    fn strip_keeps_code_and_drops_comments_and_blank_lines() {
+    fn strip_keeps_code_and_drops_comments_and_tests() {
         assert_eq!(
-            strip("// a\nfn f() {  \n\n    // b\n    x // c\n}\n"),
+            strip("// a\nfn f() {  \n\n    // b\n    x // c\n}\n\n#[cfg(test)]\nmod tests {\n}\n"),
             "fn f() {\nx // c\n}\n"
         );
     }

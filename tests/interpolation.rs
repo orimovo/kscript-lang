@@ -1,3 +1,4 @@
+use crate::support::program::stood;
 use serde_json::Value;
 use std::{
     fs,
@@ -58,17 +59,8 @@ fn parity(source: &str, expected: Result<&str, (&str, &str)>) {
             assert_eq!(error["code"], code, "{error}");
             assert_eq!(error["start"], start);
             assert_eq!(error["end"], start + span.len());
-            let bytecode = cli("bytecode", 0);
-            let pc = bytecode["result"]["bodies"][0]["instructions"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .position(|op| op["start"] == start && op["end"] == start + span.len())
-                .unwrap();
-            assert_eq!(
-                String::from_utf8(native.stderr).unwrap(),
-                format!("{code} (function 0, instruction {pc})\n")
-            );
+            let stderr = String::from_utf8(native.stderr).unwrap();
+            assert!(stderr.starts_with(&stood(error)), "{stderr}");
             assert!(native.stdout.is_empty());
         }
     }

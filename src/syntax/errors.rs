@@ -3,9 +3,12 @@
 //! are what a `throw` of the name may leave out.
 use super::{E, Expr, Parser, Result, diagnostic_at};
 
-/// The brackets after the name: the status as the one entry of `choices`,
-/// whether the message and fields may be sent, and the message.
-pub(super) fn answer(p: &mut Parser<'_>) -> Result<(Vec<Expr>, bool, Vec<(String, Expr)>)> {
+/// The status as the one entry of `choices`, whether the message and fields may
+/// be sent, and the message.
+type Answer = (Vec<Expr>, bool, Vec<(String, Expr)>);
+
+/// The brackets after the name.
+pub(super) fn answer(p: &mut Parser<'_>) -> Result<Answer> {
     let open = p.peek();
     let (mut status, mut exposed, mut defaults) = (vec![], false, vec![]);
     if p.text() != "(" {

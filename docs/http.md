@@ -380,19 +380,21 @@ While you develop, the page of an unexpected error shows the error, its message,
 
 A site in use writes one line for each request that fails with 500 or more:
 
-```text
-Request failed method=GET route=/books/:id status=500 error=KS_INDEX at=books.kscript:7 calls=main.kscript:4 ms=3
+```json
+{"time":"2026-12-24T09:12:03.120Z","level":"error","message":"request failed","logger":"http","method":"GET","route":"/books/:id","status":500,"error":"KS_INDEX","at":"books.kscript:7","calls":["main.kscript:4"],"ms":3}
 ```
+
+At a terminal it is one line of text. [Read the log of a server](debugging.md#read-the-log-of-a-server).
 
 | Field | Is |
 | --- | --- |
 | `route` | The pattern and not the address, which may hold a name or a token |
-| `error`, `at`, `calls` | The type, the place and up to 16 callers |
-| Never there | The message, the address, headers and the body. While you develop, `path` and `message` are there too |
+| `error`, `at`, `calls` | The type, the place and up to 8 callers |
+| Never there | The message, the address, headers and the body. While you develop, `path` and `message_` are there too |
 
 A visitor who leaves before the answer is not a failed request. Only a failure of your own program still gets its line.
 
-`"http": {"log": "requests"}` in `kscript.json` adds a `Request answered` line for every other request.
+`"http": {"log": "requests"}` in `kscript.json` adds a `request answered` line at level `info` for every other request.
 
 `web.refuse("title", "That title is taken")` ends a handler with 422 and names the field. The client gets your words in the JSON, or the person gets [the form back](web.md#show-a-refused-form-again).
 

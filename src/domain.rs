@@ -489,6 +489,8 @@ pub fn call(receiver: Val, name: &str, args: &[Val]) -> ValueResult {
             "reveal" if receiver.is_private() => return Err("KS_PRIVATE".into()),
             "reveal" => return Ok(receiver.reveal()),
             "hide" => return Ok(receiver.hide()),
+            // Whether a `catch` without a name takes this failure.
+            "#ordinary" => return Ok(Val::Bool(!crate::faults::named_only(&receiver))),
             "isHidden" => return Ok(Val::Bool(matches!(receiver, Val::Hidden(_)))),
             _ => {}
         }

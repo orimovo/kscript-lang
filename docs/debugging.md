@@ -29,6 +29,71 @@ echo "order {order.id} has {order.lines.length} lines"
 
 Hidden values print as `<hidden>`, so secrets do not reach your terminal. To try a line without a file, use [the shell](shell.md).
 
+## Write a log
+
+[kscript/log](https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-log) writes one line to standard error for each thing worth knowing. It needs no right.
+
+```kscript
+import "kscript/log" as log
+
+log.info("book saved", {id: 4, took: 12ms})
+
+let db = log.named("db")->with({table: "books"})
+db->warn("slow query", {took: 2s})
+
+try {
+    throw Conflict "row 7"
+} catch err {
+    log.error("not saved", {type: err.type, message: err.message})
+}
+```
+
+At a terminal it is text, with the time in UTC. Everywhere else each line is one JSON object:
+
+```text
+09:12:03Z INFO  book saved id=4 took=12ms
+09:12:03Z WARN  [db] slow query table=books took=2s
+09:12:03Z ERROR not saved message_="row 7" type=Conflict
+```
+
+```json
+{"time":"2026-12-24T09:12:03.121Z","level":"warn","message":"slow query","logger":"db","table":"books","took":"2s"}
+```
+
+| Option of `kscript run`, `kscript serve` and a built program | Values |
+| --- | --- |
+| `--log-level` | `debug`, `info`, `warn`, `error`. `info` when left out |
+| `--log-format` | `text`, `json` |
+
+| About | Rule |
+| --- | --- |
+| Hidden values | Written as `<hidden>` |
+| Line ends and control characters | Escaped, so no value can start a line of its own or move the cursor |
+| Length | 16 KiB. A longer line ends early with `"cut":true` |
+| Fields `time`, `level`, `message`, `logger`, `cut` | They are the logger's own. Yours gets an underscore after its name, as `message_` above. A log line never stops the program |
+| A test | Prints none of them. `log.entries()` gives them as values |
+
+## Read the log of a server
+
+A request that fails is one line of the same kind: one that no answer came out of, or one answered with 500 or more.
+
+```json
+{"time":"2026-12-24T09:12:03.120Z","level":"error","message":"request failed","logger":"http","method":"GET","status":500,"error":"KS_INDEX","at":"src/books.kscript:14","calls":["src/main.kscript:4"],"ms":3}
+```
+
+| Field | Is |
+| --- | --- |
+| `route` | The pattern of the route and not the address, when the program has routes |
+| `error` | The type of a thrown error, such as `OutOfStock`, or the code of any other failure. `kscript explain KS_INDEX` says more |
+| `at`, `calls` | Where it failed, then up to 8 calls that led there. A program built with `--no-places` has neither |
+| `method` | Left out for a word that HTTP does not name |
+| `status` | Left out when the visitor already had an answer |
+| `ms` | How long the request took |
+
+`"http": {"log": "requests"}` in `kscript.json` adds a `request answered` line at level `info` for every other request.
+
+It never holds the address, a header, the body or the message of an error, because a visitor can put a secret there. One exception: while you develop, a request of your own computer also has `path` and `message_`.
+
 ## Step through in the terminal
 
 ```sh
@@ -200,6 +265,23 @@ It speaks the Debug Adapter Protocol over standard input and output. Send `initi
 | Production and CI are refused (`KS_DEBUG_ENVIRONMENT`) | Use `--env dev`, which is what it takes by itself, or `--env local` |
 | No debugger in a CLI built without it (`KS_DEBUG_UNAVAILABLE`) | Install the developer profile |
 | Log messages end after 1 MiB in a session | Add a condition to the breakpoint |
+
+## Where a program stopped
+
+A program names the line and every call that led to it, also after `kscript build`:
+
+```text
+KS_INDEX prices.kscript:2:12  Index out of range
+  in price, called at prices.kscript:6:12
+  in total, called at main.kscript:3:6
+```
+
+| Want | Use |
+| --- | --- |
+| More than the nearest 16 calls at a terminal | `--stack-trace`, for `kscript run` and for the built program |
+| A built program without names of files and functions | `kscript build main.kscript --out app --no-places` |
+
+A file is named from the folder of the main file, never with the path on the machine that built it. A visitor of a website sees none of this.
 
 ## Narrow a problem down
 

@@ -1659,7 +1659,7 @@ impl Compiler<'_, '_> {
             .cx
             .resolve(c.owner, &self.cx.functions[s.hit - 1].1.params[1].ty);
         let first = self.live;
-        let guard = s.fail.map(|_| self.emit(Op::Guard(0)));
+        let guard = s.fail.map(|_| self.emit(Op::Guard(0, false)));
         let open = s.text.is_some();
         #[cfg(feature = "host")]
         let begin = self.body.ops.len();
@@ -2313,7 +2313,7 @@ impl Compiler<'_, '_> {
             two: self.layout(vec![0, 1]),
             hit: self.fixed_hook(c, "handle", 2)?,
         };
-        let guard = fail.map(|_| self.emit(Op::Guard(0)));
+        let guard = fail.map(|_| self.emit(Op::Guard(0, false)));
         self.decision(c, check, site, first)?;
         if let (Some(guard), Some(fail)) = (guard, fail) {
             self.emit(Op::Unguard);
@@ -3569,8 +3569,7 @@ impl Compiler<'_, '_> {
                 self.cast(&actual, &expected, Some(value))?;
                 if raises && self.body.ops.len() == before + 1 {
                     self.catchable(before, &expected);
-                    if !self.regions.is_empty() && matches!(self.body.ops[before], Op::Boundary(_))
-                    {
+                    if self.in_try() && matches!(self.body.ops[before], Op::Boundary(_)) {
                         let check = self.body.ops.pop().zip(self.spans.pop());
                         self.handler.as_mut().unwrap().late = check;
                     }
@@ -3866,6 +3865,7 @@ impl Context<'_> {
         let mut needed = Needed::default();
         let bodies = self.bodies(sources);
         let mut live = None;
+        self.check_test_values(&bodies)?;
         for (right, needing) in RIGHTS.iter().zip(&mut needed) {
             let calls = |name: &str| right.calls.contains(&name);
             if !self.program.strings.iter().any(|name| calls(name)) {
@@ -3903,6 +3903,29 @@ impl Context<'_> {
             }
         }
         Ok(needed)
+    }
+
+    /// Refuses `log.entries()` outside a test, whatever
+    /// leads to them.
+    fn check_test_values(&self, bodies: &[(usize, &Body, &Vec<Span>)]) -> Result<()> {
+        let fixes =
+            |op: &Op| matches!(*op, Op::Host(k) if &*self.program.strings[k] == "hostLogged");
+        let fixing: HashSet<usize> = (0..bodies.len())
+            .filter(|&id| bodies[id].1.ops.iter().any(fixes))
+            .collect();
+        for &(module, body, spans) in bodies {
+            let caller = &self.modules[module];
+            if fixing.is_empty() || crate::modules::is_test_source(&caller.path) {
+                continue;
+            }
+            for (op, &at) in body.ops.iter().zip(spans) {
+                if reached(op).is_some_and(|id| fixing.contains(&id)) {
+                    let message = "Only a test may read the log";
+                    return Err(in_module(caller, err("KS_TEST_ONLY", at, message)));
+                }
+            }
+        }
+        Ok(())
     }
 
     /// The body of `autoFiles` in `kscript/routes`, when a path that no route

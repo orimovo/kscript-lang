@@ -36,6 +36,7 @@ mod entry;
 mod every;
 #[cfg(feature = "ide")]
 pub(crate) use builders::compile_builder;
+pub use entry::hide_places;
 mod error_names;
 mod exceptions;
 mod families;
@@ -693,7 +694,7 @@ static SIGNATURE: Refinement = Refinement {
     messages: vec![],
     tidy: None,
     check: None,
-    requires: Vec::new(),
+    requires: vec![],
     params: Vec::new(),
     contract: Vec::new(),
     defaults: Vec::new(),
@@ -2222,7 +2223,7 @@ pub(crate) fn compile_command(
             let (command, g) = c.command_export(owner, handler, 2)?;
             let expected = c.cx.resolve(owner, &g.params[1].ty);
             let slot = c.slot()?;
-            let guard = c.emit(Op::Guard(0));
+            let guard = c.emit(Op::Guard(0, false));
             c.emit(Op::Load(slot));
             let actual = if let Some(expr) = block {
                 c.expr(expr)?
@@ -2794,7 +2795,7 @@ fn compile_with_root(
         cx.program.bodies.push(deferred.body);
     }
     cx.program.link_checks();
-    Ok(Compiled {
+    let compiled = Compiled {
         entry: cx.entry,
         program: cx.program,
         notes: cx.notes,
@@ -2808,7 +2809,8 @@ fn compile_with_root(
                 .filter(|t| !t.is_null())
                 .collect::<Vec<_>>()
         ),
-    })
+    };
+    Ok(compiled.traced(&modules[0]))
 }
 struct Compiler<'a, 'b> {
     #[cfg(feature = "lsp")]
@@ -3064,7 +3066,7 @@ impl Compiler<'_, '_> {
     fn patch(&mut self, i: usize) {
         let dest = self.body.ops.len();
         match &mut self.body.ops[i] {
-            Op::Guard(d)
+            Op::Guard(d, _)
             | Op::Jump(d)
             | Op::BranchFalse(d)
             | Op::KeepTrue(d)
@@ -5802,6 +5804,7 @@ impl Compiler<'_, '_> {
                     "hostByteLength" => (1, "int"),
                     "hostInRequest" => (0, "bool"),
                     "hostClock" => (0, "int"),
+                    "hostRunning" => (2, "bool"),
                     "hostRandom" => (1, "string"),
                     "hostSetClock" if self.cx.modules[self.module].sets_clock() => (1, "bool"),
                     "hostEnv" => (1, "string?"),
@@ -5824,6 +5827,10 @@ impl Compiler<'_, '_> {
                     "hostAskHidden" => (1, "hidden string?"),
                     "hostTerminal" => (0, "map"),
                     "hostPrintError" => (1, "bool"),
+                    "hostLog" => (4, "null"),
+                    "hostLogs" => (1, "bool"),
+                    // Only a test may call what calls it: see `check_test_values`.
+                    "hostLogged" => (0, "list"),
                     "hostSend" => (2, "bool"),
                     "hostSocket" => (1, "map"),
                     _ => return Err(err("KS_CALL", span(target), "Unknown host interface")),
@@ -6574,7 +6581,7 @@ impl Compiler<'_, '_> {
         };
         let given = self.slot()?;
         self.emit(Op::Store(given));
-        let guard = self.emit(Op::Guard(0));
+        let guard = self.emit(Op::Guard(0, false));
         self.emit(Op::Load(given));
         let key = self.key(&checked);
         self.emit(Op::Boundary(key));

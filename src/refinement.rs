@@ -103,6 +103,8 @@ impl Hook {
         if checking() {
             return Err("KS_CHECK".into());
         }
+        // A list of values has no other place that sees the deadline.
+        crate::room::look()?;
         // Nothing noted means that all of it is paid.
         left(0);
         let result = crate::runtime::aside(|| run(value.clone()));

@@ -206,7 +206,7 @@ impl Compiler<'_, '_> {
         self.emit(Op::Store(form));
         let shown = self.slot()?;
         let first = self.live;
-        let guard = s.fail.map(|_| self.emit(Op::Guard(0)));
+        let guard = s.fail.map(|_| self.emit(Op::Guard(0, false)));
         let result = self.refused_call(c, &page, s, first)?;
         self.at = at;
         self.emit(Op::Store(shown));

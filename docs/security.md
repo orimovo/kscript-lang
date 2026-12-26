@@ -194,7 +194,8 @@ Tests: [files](../tests/edit_files.rs), [host rules](../src/disk/tests.rs).
 | Checks | Each call checks the name and opens the file again, as every read does |
 | One call | Reads 64 KiB and ends at a line end, `\n` or `\r\n`. A longer line needs a longer read. A line over 1 MiB is `KS_VALUE_LIMIT`, text that is not UTF-8 `KS_UTF8`. `io.lines` keeps the name and place of the file beside the lines, so its longest line is about 200 bytes shorter |
 | A file that grows | Ends where it ended at the first call |
-| Another file under the name | `KS_FILE_CHANGED`: another file number or time of making, a file shorter than at the first call, no file, or other bytes in the 64 before the next line |
+| Another file under the name | `KS_FILE_CHANGED`: another file number or time of making, a file shorter than at the first call, no file, or other bytes in the 64 before the next line. No `catch` takes it |
+| No file at the first call | [`FileNotFound`](errors.md#catch-what-goes-wrong-outside), as for every other read |
 
 ⚠️ A change of the same file in its middle, more than 64 bytes before or anywhere behind the next line, is not noticed when the file is not shorter. The loop then reads what is there now.
 
@@ -373,7 +374,22 @@ For a new non-`kscript/` package, the application can [delegate specific operati
 | `env:NAME` | `hostEnv("NAME")` | `--read-env NAME` for each variable of the shell |
 | `settings` | `hostSettings` and the calls of [`kscript/settings`](#settings-of-the-application) | None for the project's own files. `--read-env NAME` for each variable of the shell |
 
-Each entry with delegated operations can also measure UTF-8 length through `hostByteLength`, look at the terminal through `hostTerminal` and print a line on standard error through `hostPrintError`. Treat delegated packages as trusted with their entire runtime resource. Different packages granted the same operation share the same resource. Avoid granting an interpreter or general command runner. Isolate providers with different privileges. The separate `"service": true` wrapper grant continues to authorise calls through the reviewed service library only. `"write": true` and `"edit": true` are the same for [keeping files](#files-from-outside): they open what a reviewed adapter does and no raw operation.
+Each entry with delegated operations can also measure UTF-8 length through `hostByteLength`, look at the terminal through `hostTerminal` and print a line on standard error through `hostPrintError`. [Every package may log](#what-a-log-line-holds). A delegated entry, a reviewed adapter and the `kscript/schedule` that the application declares can also call `hostRunning(name, limit)`, which says which task of a scheduler runs from here on and how long it has. The run is held to that time, never past its own, and a run that ends for lack of time or steps writes a log line with that `task` and the `setting` that gives it more. An empty name ends the task. It reads and writes nothing else. Treat delegated packages as trusted with their entire runtime resource. Different packages granted the same operation share the same resource. Avoid granting an interpreter or general command runner. Isolate providers with different privileges. The separate `"service": true` wrapper grant continues to authorise calls through the reviewed service library only. `"write": true` and `"edit": true` are the same for [keeping files](#files-from-outside): they open what a reviewed adapter does and no raw operation.
+
+#### What a log line holds
+
+[kscript/log](debugging.md#write-a-log) needs no right, so every package may log.
+
+| About | Rule |
+| --- | --- |
+| Hidden value | `<hidden>`, also inside a list, a map or a struct. A private field is left out |
+| Text of a visitor | Every line end, control character and mark that turns text around is escaped, in text and in JSON. So it can neither forge a line nor steer a terminal |
+| Names of the logger | A field called `time`, `level`, `message`, `logger` or `cut` is written with an underscore after it, so it cannot stand in for them |
+| Size | 16 KiB a line. A service that nobody reads keeps 256 KiB and drops the rest |
+| Time | The clock of the machine. A package learns nothing from it: the calls give nothing back, and `log.entries()` is `KS_TEST_ONLY` outside a test |
+| Failed request | The type of the error when it is a name of at most 64 letters, digits, `_` and `.`, else `Error`. The method when it is a usual one. The status, the time it took and places of the program. Never the address, a header, the body or the text of the error |
+
+Decided on 24 December: no right, because a line reaches only whoever runs the program and `echo` already does that. ⚠️ A text that holds a secret and is not `hidden` is written as it is. Give keys and passwords the type `hidden string`.
 
 #### Clock and environment
 
@@ -443,12 +459,14 @@ kscript run worker.kscript --steps 200000000 --deadline 900
 | What runs | Steps | Time |
 | --- | --- | --- |
 | Your own run, a built program | No limit, or `--steps N` | No limit, or `--deadline SECONDS` |
-| Each job of `kscript worker` or a built worker, each line of `kscript shell`, each click, tick or drawing of a window | 50,000,000, or `--steps N` | No limit, or `--deadline SECONDS` |
+| Each job of `kscript worker` or a built worker, each round of `kscript schedule` or of a built `schedule.kscript`, each line of `kscript shell`, each click, tick or drawing of a window | 50,000,000, or `--steps N` | No limit, or `--deadline SECONDS` |
+| A function that a schedule calls | Those of its round | Its task's `lease`, 60 seconds unless the task gives more, or `--deadline` if that is sooner |
 | A request | 50,000,000 | 5 seconds, whichever comes first |
 | A test, a benchmark, a command plan | 50,000,000 | None, or `--deadline SECONDS` for a test |
 | A `check:` of a type | 1,000,000, which also count for the run | That of the run |
 
 - The run fails with `KS_STEP_LIMIT` or `KS_TIMEOUT`. A run that finishes late still fails.
+- A long task needs a longer `lease`. One that is not done by then is stopped with `KS_TIMEOUT`, also while it waits or asks a question, and a log line `task ran out of time` names it.
 - `--serve`, `--workers` and listeners refuse both flags with `KS_USAGE`, so each request keeps its own limits.
 - Only the command line sets a limit or leaves it out. Source, packages, libraries, `kscript.json` and the build cannot. A deployment command that you review is your command line: check it for these flags.
 - Each host call still gets at most five seconds, except a [process with a longer `timeout:`](#process-time-limit), which the deadline still ends, and a call of a [command that a person started](packages.md#a-command-that-works-in-the-project), such as `kscript db migrate`.
@@ -1173,7 +1191,7 @@ A library of yours can get the same with `"handlers": true` in the application's
 
 Checks: `an_app_speaks_to_the_program_that_opened_it` in the same tests, and `tests/app_program.py` in kscript-libraries, which builds an app, looks into it with the tools of the system, opens it and breaks it.
 
-**Time.** A wait for a person has no limit, and each one gives the 50,000,000 steps of the run back. `--deadline` still ends the run. After each wait, every call first makes sure that the program still runs, else `KS_SERVICE`, so a script whose window is gone does not go on working. This holds in a packaged app too, where the window program is the parent. A script that calls nothing is stopped by the window program when the person closes the window.
+**Time.** A wait for a person has no limit, and each one gives the run its steps back, where it has a limit. `--deadline` still ends the run. After each wait, every call first makes sure that the program still runs, else `KS_SERVICE`, so a script whose window is gone does not go on working. This holds in a packaged app too, where the window program is the parent. A script that calls nothing is stopped by the window program when the person closes the window.
 
 **Failures.** `hostGuard` gives the package the failure of a handler instead of ending the run. A step limit is such a failure. These still end the run: no memory left, `KS_TIMEOUT` and the loss of the window program.
 

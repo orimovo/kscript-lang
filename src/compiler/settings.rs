@@ -871,6 +871,7 @@ impl super::Compiled {
             strings: self.program.strings.clone(),
             slots: self.program.slots.clone(),
             rules: self.program.rules.clone(),
+            places: Default::default(),
             ahead: Default::default(),
         };
         let ran = program.run();
@@ -961,7 +962,7 @@ impl Compiler<'_, '_> {
         host(self, "hostSettingKept");
         let kept = self.emit(Op::KeepValue(0));
         let found = self.slot()?;
-        let guard = self.emit(Op::Guard(0));
+        let guard = self.emit(Op::Guard(0, false));
         self.emit(Op::String(id));
         self.settings_call(owner, "texts", 1)?;
         self.emit(Op::Store(found));
@@ -1011,7 +1012,7 @@ impl Compiler<'_, '_> {
                 _ => (0, 0),
             };
             // The next block may have something to say too.
-            let guard = self.emit(Op::Guard(0));
+            let guard = self.emit(Op::Guard(0, false));
             self.settings_values(at);
             self.emit(Op::Unguard);
             self.patch(guard);

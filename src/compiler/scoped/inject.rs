@@ -579,7 +579,7 @@ impl Compiler<'_, '_> {
             }),
         };
         self.take_form(c, s, first)?;
-        let guard = self.emit(Op::Guard(0));
+        let guard = self.emit(Op::Guard(0, false));
         let filled = form.map(|form| {
             self.emit(Op::Load(s.slot));
             self.emit(Op::Call(form, s.one));

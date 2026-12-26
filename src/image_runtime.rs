@@ -28,6 +28,7 @@ mod domain;
 mod email;
 #[cfg(feature = "host")]
 mod failures;
+mod faults;
 #[cfg(feature = "host")]
 mod files;
 mod form;
@@ -35,6 +36,8 @@ mod gc;
 mod host;
 #[cfg(feature = "host")]
 mod lines;
+#[cfg(feature = "host")]
+mod log;
 mod mapped;
 mod memory;
 mod name;
@@ -257,8 +260,9 @@ impl Input {
         #[cfg(not(feature = "host"))]
         let _ = seen;
         let rules = self.list(|r| {
+            let base = r.text()?;
             Some(Rule {
-                base: r.text()?,
+                base,
                 min: r.bound()?,
                 max: r.bound()?,
                 one_of: r.bool()?,
@@ -289,6 +293,7 @@ impl Input {
                 })?,
             })
         })?;
+        let places = self.text()?;
         // A mapping flag needs a string base and normalised rule values.
         let mapped = rules.iter().all(|r: &Rule| {
             r.fold == 0 && r.pattern.is_none()
@@ -300,6 +305,7 @@ impl Input {
                 strings,
                 slots,
                 rules,
+                places: places.into(),
                 #[cfg(feature = "host")]
                 ahead: crate::vm::Ahead(None, seen),
             };
@@ -316,13 +322,10 @@ fn check_deadline() -> Result<(), &'static str> {
 }
 
 pub fn start(bytes: &'static [u8]) {
-    #[cfg(not(feature = "host"))]
-    let program = decoded(bytes);
-    #[cfg(feature = "host")]
     let program = shared(bytes);
     let options = words::begin::<{ words::ANYTHING }>(&program.rules, cfg!(feature = "host"));
     #[cfg(not(feature = "host"))]
-    launch(&options, &program.rules, || {
+    launch(&options, &program.places, || {
         memory::arguments(&options).map_err(|code| fault(code.into(), 0))?;
         program.run()
     });
@@ -331,9 +334,9 @@ pub fn start(bytes: &'static [u8]) {
         if let Err(code) = system::configure(&options) {
             runtime::refuse(true, 3, format_args!("{code}"))
         }
-        failures::watch(&program.rules);
+        failures::watch(&*program.places, &program.rules);
         system::at_start(program.ahead.1);
-        launch(&options, &program.rules, || {
+        launch(&options, &program.places, || {
             words::turns(&program.rules, || {
                 system::renew();
                 system::run(|| program.run(), || || program.run(), |fault| &fault.code)
@@ -359,21 +362,32 @@ fn decoded(bytes: &'static [u8]) -> Program {
         .unwrap_or_else(|| invalid())
 }
 
-// The one copy that every worker runs, and the helper threads that read ahead
-// for their blocks. It is complete and checked before any of them starts.
-#[cfg(feature = "host")]
+// The one copy that every worker runs, the helper threads that read ahead for
+// their blocks, and the functions of its types. It is complete and checked
+// before any of them starts.
+static PROGRAM: std::sync::OnceLock<Program> = std::sync::OnceLock::new();
+
 fn shared(bytes: &'static [u8]) -> &'static Program {
-    use std::sync::{Arc, OnceLock};
-    static PROGRAM: OnceLock<Program> = OnceLock::new();
     PROGRAM.get_or_init(|| {
+        #[allow(unused_mut)]
         let mut program = decoded(bytes);
-        program.ahead.0 = Some(Arc::new(|body, pc, locals| {
-            if let Some(program) = PROGRAM.get() {
-                program.run_entry(body, pc, locals);
-            }
-        }));
+        #[cfg(feature = "host")]
+        {
+            program.ahead.0 = Some(std::sync::Arc::new(|body, pc, locals| {
+                if let Some(program) = PROGRAM.get() {
+                    program.run_entry(body, pc, locals);
+                }
+            }));
+        }
         program
     })
+}
+
+/// The program that a type runs its functions in.
+type Held = &'static Program;
+type Vetted = ();
+fn held(_: &Program) -> Option<Held> {
+    PROGRAM.get()
 }
 
 pub fn copy(bytes: &[u8]) {
@@ -418,7 +432,7 @@ pub fn print_scalars(bytes: &'static [u8]) {
         values.push(next(&mut input).unwrap_or_else(|| invalid()));
     }
     let options = words::begin::<{ words::NOTHING }>(&[], false);
-    launch(&options, &[], || {
+    launch(&options, "", || {
         let mut output = runtime::Output::new();
         let end = 2 * values.len();
         for (i, value) in values.into_iter().enumerate() {
@@ -429,7 +443,7 @@ pub fn print_scalars(bytes: &'static [u8]) {
     })
 }
 
-fn launch(options: &[String], rules: &[Rule], run: impl FnOnce() -> Result<String, vm::Fault>) {
+fn launch(options: &[String], table: &str, run: impl FnOnce() -> Result<String, vm::Fault>) {
     runtime::printing(runtime::Printing::Live);
     // Match standalone.in, including collection telemetry on failed runs.
     let result = if options.first().is_some_and(|flag| flag == "--gc-stats") {
@@ -450,10 +464,13 @@ fn launch(options: &[String], rules: &[Rule], run: impl FnOnce() -> Result<Strin
         Err(e) => {
             let mut places = vec![(e.body, e.pc)];
             places.extend(e.callers.iter().rev());
-            let text = match &e.message {
-                Some(message) => words::uncaught(rules, message, &places, &e.problems),
-                None => words::stopped(&e.code, places[0], &e.problems),
-            };
+            let text = words::stopped::<true, true>(
+                &e.code,
+                e.message.as_deref(),
+                &places,
+                table,
+                &e.problems,
+            );
             runtime::last(format_args!("{text}"));
             3
         }

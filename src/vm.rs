@@ -90,7 +90,9 @@ pub enum Op {
     /// Call the function value below the given number of arguments.
     Apply(usize),
     Group(usize, bool),
-    Guard(usize),
+    /// Where a failure goes on, and whether that handler takes the mistakes
+    /// that only their name catches.
+    Guard(usize, bool),
     Unguard,
     Raise,
     /// Refuse an SQL operation in the frame on the stack: see
@@ -124,12 +126,14 @@ pub struct Join {
     /// The instruction that builds the record.
     pub end: usize,
 }
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Program {
     pub bodies: Vec<Body>,
     pub strings: Vec<crate::Constant>,
     pub slots: crate::Layouts,
     pub rules: Vec<crate::refinement::Rule>,
+    /// Where its instructions were written: see `words::written`.
+    pub places: std::borrow::Cow<'static, str>,
     #[cfg(feature = "host")]
     pub ahead: Ahead,
 }
@@ -180,9 +184,10 @@ pub(crate) enum Moment<'a> {
     /// Before this instruction, the one at `pc`.
     Step(Op),
     /// An exception and the handlers around it, the nearest last: how many
-    /// callers each has, the height of its stack and where it starts. As in
+    /// callers each has, the height of its stack and where it starts, and
+    /// whether it takes the mistakes that only their name catches. As in
     /// `Failed`, `pc` is the instruction after the one that did it.
-    Thrown(&'a Val, &'a [(usize, usize, usize)]),
+    Thrown(&'a Val, &'a [((usize, usize, usize), bool)]),
     /// A failure that nothing can catch.
     Failed(&'a str),
 }
@@ -319,10 +324,20 @@ impl Parts {
     }
 }
 
+/// Where a frame stands, and then each caller of it, the nearest first.
+fn places<'a>(here: &'a Frame, frames: &'a [Frame]) -> impl Iterator<Item = (usize, usize)> + 'a {
+    // The frame that a helper thread starts in has run nothing.
+    let callers = frames.iter().rev();
+    std::iter::once(here)
+        .chain(callers)
+        .map(|f| (f.body, f.pc.saturating_sub(1)))
+}
+
+/// The failure `code` that ended a run: where it happened and what whoever
+/// started it is told.
 fn fault(code: String, here: &Frame, frames: &[Frame]) -> Fault {
-    let (thrown, problems) = (runtime::uncaught(&code), runtime::problems(&code));
-    let place = |f: &Frame| (f.body, f.pc.saturating_sub(1));
-    runtime::fatal(&code, place(here), frames.iter().rev().map(place));
+    let (message, places) = runtime::uncaught(&code, None);
+    let problems = runtime::problems(&code);
     let mut fault = Fault {
         code,
         body: here.body,
@@ -331,15 +346,20 @@ fn fault(code: String, here: &Frame, frames: &[Frame]) -> Fault {
             .iter()
             .map(|f| (f.body, f.pc.saturating_sub(1)))
             .collect(),
-        message: None,
+        message,
         problems,
     };
-    if let Some((message, places)) = thrown
-        && let [(body, pc), callers @ ..] = places.as_slice()
-    {
+    if let [(body, pc), callers @ ..] = places.as_slice() {
         (fault.body, fault.pc) = (*body, *pc);
         fault.callers = callers.iter().rev().copied().collect();
-        fault.message = Some(message);
+    }
+    #[cfg(feature = "host")]
+    {
+        let places: Vec<_> = std::iter::once((fault.body, fault.pc))
+            .chain(fault.callers.iter().rev().copied())
+            .collect();
+        let said = fault.message.take();
+        fault.message = crate::system::told(&fault.code, said, &places);
     }
     fault
 }
@@ -359,9 +379,10 @@ fn leave(locals: &mut Vec<Val>) {
 }
 
 /// Where the value just made goes, when the next instructions only check it
-/// and store it: a local and the number of keys under it. A failed check or
-/// store ends the program, even inside `try`, so nothing reads the local in
-/// between. `Boundary` is not listed because its failure can be caught.
+/// and store it: a local and the number of keys under it. A failed check ends
+/// the program, even inside `try`, and `release_path` proved that the store
+/// finds its place, so nothing reads the local in between. `Boundary` is not
+/// listed because its failure can be caught.
 pub(crate) fn destination(next: &[Op]) -> Option<(usize, usize)> {
     let next = match next {
         [Op::Cast(_) | Op::Refine(..), rest @ ..] => rest,
@@ -444,7 +465,7 @@ impl Program {
         // Also when it ends well: a caught exception does not outlive its run.
         match result {
             Ok(done) => {
-                runtime::uncaught("");
+                runtime::uncaught("", None);
                 runtime::problems("");
                 Ok(done)
             }
@@ -482,7 +503,7 @@ impl Program {
         let result = result.map_err(crate::memory::cause);
         match result {
             Ok(done) => {
-                runtime::uncaught("");
+                runtime::uncaught("", None);
                 runtime::problems("");
                 Ok(done)
             }
@@ -576,6 +597,7 @@ impl Program {
             ..Frame::default()
         };
         let mut calls = Vec::new();
+        let _event = runtime::bounded();
         let result = self.execute_in(
             methods,
             &mut here,
@@ -600,21 +622,17 @@ impl Program {
             frames.extend(calls);
             return Err(code);
         }
-        let place = |f: &Frame| (f.body, f.pc.saturating_sub(1));
-        let (message, places) = match runtime::uncaught(&code) {
-            Some((message, places)) => (Some(message), places),
-            None => {
-                let callers = calls.iter().rev().map(place);
-                (None, std::iter::once(place(&here)).chain(callers).collect())
-            }
-        };
+        let (message, mut stood) = runtime::uncaught(&code, None);
+        if stood.is_empty() {
+            stood = places(&here, &calls).collect();
+        }
         let problems = runtime::problems(&code);
         Ok(crate::own::failed(
             &code,
             message,
-            &places,
+            &stood,
             problems,
-            &self.rules,
+            &self.places,
         ))
     }
 
@@ -634,7 +652,7 @@ impl Program {
             #[cfg(feature = "debug")]
             None,
         );
-        runtime::uncaught("");
+        runtime::uncaught("", None);
     }
 
     /// Runs the one body of an expression on copies of a paused frame's values.
@@ -675,7 +693,7 @@ impl Program {
             #[cfg(feature = "debug")]
             None,
         );
-        runtime::uncaught("");
+        runtime::uncaught("", None);
         let value = value.map_err(crate::memory::cause)?;
         if !output.text.is_empty() {
             return Err("KS_OUTPUT".into());
@@ -683,7 +701,6 @@ impl Program {
         value.ok_or_else(|| "KS_RETURN".into())
     }
 
-    #[cfg(any(feature = "mcp", feature = "lsp"))]
     fn execute(
         &self,
         f: &mut Frame,
@@ -753,7 +770,7 @@ impl Program {
         #[cfg(feature = "debug")] mut observer: Option<&mut Observer<'_>>,
     ) -> Result<Option<Val>, String> {
         use Op::*;
-        let mut guards: Vec<(usize, usize, usize)> = Vec::new();
+        let mut guards: Vec<((usize, usize, usize), bool)> = Vec::new();
         #[cfg(feature = "debug")]
         let mut locals = Kept {
             locals,
@@ -817,15 +834,6 @@ impl Program {
                 }
             };
         }
-        // Where the program stands and each caller, the nearest first.
-        macro_rules! places {
-            () => {{
-                // The frame that a helper thread starts in has run nothing.
-                let callers = frames.iter().rev();
-                let callers = callers.map(|f| (f.body, f.pc.saturating_sub(1)));
-                std::iter::once((f.body, f.pc - 1)).chain(callers)
-            }};
-        }
         macro_rules! raise {
             ($value:expr,$code:expr) => {{
                 let exception = $value;
@@ -847,7 +855,8 @@ impl Program {
                 {
                     return Ok(None);
                 }
-                let Some((depth, height, dest)) = guards.pop() else {
+                let Some((depth, height, dest)) = crate::faults::landing(&mut guards, &exception)
+                else {
                     #[cfg(feature = "testing")]
                     crate::checked::threw(&exception);
                     let code: std::string::String = $code.into();
@@ -855,6 +864,7 @@ impl Program {
                     return Err(code);
                 };
                 crate::problems::forget();
+                runtime::handled();
                 // The handler may re-enter a loop this exception interrupted.
                 ranges.cycle = Default::default();
                 while frames.len() > depth {
@@ -867,6 +877,20 @@ impl Program {
                 crate::ahead::caught(frames.len(), dest);
                 stack.truncate(height);
                 exception
+            }};
+        }
+        // A mistake in a value reaches only a handler that names it.
+        macro_rules! failed {
+            ($code:expr, $null:expr) => {{
+                let code: std::string::String = $code.into();
+                if !guards.iter().any(|(_, all)| *all) {
+                    return Err(code);
+                }
+                let places = places(f, frames).collect();
+                match crate::faults::caught(&code, $null, places, &self.places) {
+                    Some(value) => raise!(value, code),
+                    None => return Err(code),
+                }
             }};
         }
         // Copying captures checks every captured value. Charge that work
@@ -1008,10 +1032,13 @@ impl Program {
                     let at = stack.len().checked_sub(n).ok_or("KS_STACK")?;
                     let mut cost = 0;
                     let done = locals[f.base + i].set_path(&stack[at..], value, &mut cost);
+                    let null = done.is_err() && locals[f.base + i].null_on(&stack[at..]);
                     stack.truncate(at);
                     charge!(cost);
-                    done?;
-                    continue;
+                    match done {
+                        Ok(()) => continue,
+                        Err(code) => failed!(code, null),
+                    }
                 }
                 Clear(start, end) => {
                     locals[f.base + start..f.base + end].fill(Val::Null);
@@ -1026,30 +1053,45 @@ impl Program {
                     continue;
                 }
                 List(n) => runtime::list(&mut stack, n)?,
-                Map(n) => runtime::map(&mut stack, n)?,
-                MapAs(n, k) => runtime::map_as(&mut stack, n, self.rules[k].shape)?,
+                Map(n) => match runtime::map(&mut stack, n) {
+                    Ok(value) => value,
+                    Err(code) => failed!(code, false),
+                },
+                MapAs(n, k) => match runtime::map_as(&mut stack, n, self.rules[k].shape) {
+                    Ok(value) => value,
+                    Err(code) => failed!(code, false),
+                },
                 Mark => Val::Int(pop!().mark()),
                 Join(n) => runtime::join(&mut stack, n)?,
                 Index => {
                     let idx = pop!();
-                    pop!().index(&idx)?
+                    let base = pop!();
+                    match base.index(&idx) {
+                        Ok(value) => value,
+                        Err(code) => failed!(code, base == Val::Null),
+                    }
                 }
                 LocalField(slot, key, optional) => {
                     // This fuses a Load with a Field. Charge both steps.
                     remaining = remaining.checked_sub(1).ok_or("KS_STEP_LIMIT")?;
-                    runtime::local_field(
-                        &locals[f.base + slot],
-                        &strings[key],
-                        optional,
-                        stack.len(),
-                    )?
+                    let base = &locals[f.base + slot];
+                    match runtime::local_field(base, &strings[key], optional, stack.len()) {
+                        Ok(value) => value,
+                        Err(code) => {
+                            let null = *base == Val::Null;
+                            failed!(code, null)
+                        }
+                    }
                 }
                 Field(k, optional) => {
                     let v = pop!();
                     if optional && v == Val::Null {
                         v
                     } else {
-                        v.field(&strings[k])?
+                        match v.field(&strings[k]) {
+                            Ok(value) => value,
+                            Err(code) => failed!(code, v == Val::Null),
+                        }
                     }
                 }
                 #[cfg(feature = "host")]
@@ -1078,27 +1120,39 @@ impl Program {
                     if &*strings[k] == "hostRandom" {
                         charge!(crate::system::random_steps(&stack));
                     }
-                    let value = crate::system::call(&strings[k], &mut stack)?;
-                    // What came before the wait is over: a window may stay open.
-                    if crate::own::HERE && &*strings[k] == "hostOwnWait" {
-                        remaining = crate::system::steps();
-                        next_check = remaining.saturating_sub(1) / 1024 * 1024;
-                        crate::room::renew(remaining);
+                    let call = |stack: &mut _| crate::system::call(&strings[k], stack);
+                    match crate::faults::outside(&strings[k], &mut stack, call) {
+                        Ok(value) => {
+                            // What came before the wait is over: a window may stay open.
+                            if crate::own::HERE && &*strings[k] == "hostOwnWait" {
+                                remaining = crate::system::steps();
+                                next_check = remaining.saturating_sub(1) / 1024 * 1024;
+                                crate::room::renew(remaining);
+                            }
+                            value
+                        }
+                        Err((code, None)) => failed!(code, false),
+                        Err((code, Some(failure))) => {
+                            runtime::first(&failure, places(f, frames));
+                            raise!(failure, code)
+                        }
                     }
-                    value
                 }
-                Guard(dest) => {
-                    guards.push((frames.len(), stack.len(), dest));
+                Guard(dest, all) => {
+                    guards.push(((frames.len(), stack.len(), dest), all));
                     continue;
                 }
                 Unguard => {
                     guards.pop().ok_or("KS_STACK")?;
                     continue;
                 }
-                Raise => raise!(runtime::raise(pop!(), places!())?, "KS_THROW"),
                 NotSql => {
                     stack.last().ok_or("KS_STACK")?.not_sql()?;
                     continue;
+                }
+                Raise => {
+                    let (value, code) = runtime::raise(pop!(), places(f, frames))?;
+                    raise!(value, code)
                 }
                 Method(k, n) => {
                     // A debugger may show the variable before it is stored.
@@ -1108,19 +1162,30 @@ impl Program {
                     {
                         let local = &mut locals[f.base + slot];
                         match keys {
-                            0 => runtime::release(&stack, n, local),
-                            _ => local.release_path(&stack, n, keys),
+                            0 => runtime::release(&stack, n, &strings[k], local),
+                            _ => local.release_path(&stack, n, &strings[k], keys),
                         }
                     }
+                    let receiver = stack.len().checked_sub(n + 1).map(|at| &stack[at]);
+                    let null = matches!(receiver, Some(Val::Null));
                     match runtime::method(&mut stack, &strings[k], n) {
+                        Ok(value) => matched!(value),
                         Err(code) if code == "KS_TYPE" => {
                             let failure = runtime::type_error();
-                            raise!(runtime::raise(failure, places!())?, "KS_TYPE")
+                            runtime::first(&failure, places(f, frames));
+                            raise!(failure, code)
                         }
-                        other => matched!(other?),
+                        Err(code) => failed!(code, null),
                     }
                 }
-                Unary(k) => pop!().unary(&strings[k])?,
+                Unary(k) => {
+                    let value = pop!();
+                    let null = matches!(value, Val::Null);
+                    match value.unary(&strings[k]) {
+                        Ok(value) => value,
+                        Err(code) => failed!(code, null),
+                    }
+                }
                 AddInt | SubInt | MulInt => {
                     let (Val::Int(rhs), Val::Int(lhs)) = (pop!(), pop!()) else {
                         return Err("KS_TYPE".into());
@@ -1130,7 +1195,10 @@ impl Program {
                         SubInt => lhs.checked_sub(rhs),
                         _ => lhs.checked_mul(rhs),
                     };
-                    Val::Int(n.ok_or("KS_OVERFLOW")?)
+                    match n {
+                        Some(n) => Val::Int(n),
+                        None => failed!("KS_OVERFLOW", false),
+                    }
                 }
                 RangeEnd(counter, bound, end) => {
                     // The header has already consumed one step. Charging full
@@ -1141,13 +1209,17 @@ impl Program {
                     }
                     continue;
                 }
-                Binary(k) => {
-                    let right = pop!();
-                    pop!().binary(&strings[k], right)?
-                }
-                Compare(k) => {
-                    let right = pop!();
-                    crate::checked::compare(pop!(), &strings[k], right)?
+                Binary(k) | Compare(k) => {
+                    let (right, left) = (pop!(), pop!());
+                    let null = matches!(left, Val::Null) || matches!(right, Val::Null);
+                    let result = match op {
+                        Compare(_) => crate::checked::compare(left, &strings[k], right),
+                        _ => left.binary(&strings[k], right),
+                    };
+                    match result {
+                        Ok(value) => value,
+                        Err(code) => failed!(code, null),
+                    }
                 }
                 Handle(k) => Val::Handle((&strings[k]).into()),
                 Refine(k, nullable, choice) => {
@@ -1163,7 +1235,8 @@ impl Program {
                     Ok(value) => matched!(value),
                     Err(failure) => {
                         let code = runtime::failure_code(&failure);
-                        raise!(runtime::raise(failure, places!())?, code)
+                        runtime::first(&failure, places(f, frames));
+                        raise!(failure, code)
                     }
                 },
                 CastChoice(k) => runtime::choice(pop!(), &strings[k])?,
@@ -1302,6 +1375,9 @@ impl Program {
                     continue;
                 }
                 Return => {
+                    locals.truncate(f.base);
+                    // Only a function that a type runs, or a guarded one, has
+                    // no caller.
                     let Some(caller) = frames.pop() else {
                         if checking {
                             crate::refinement::left(remaining);
@@ -1309,7 +1385,6 @@ impl Program {
                         // The end of a guarded call or of a check.
                         return stack.pop().map(Some).ok_or_else(|| "KS_RETURN".into());
                     };
-                    locals.truncate(f.base);
                     *f = caller;
                     ops = &self.bodies[f.body].ops;
                     continue;

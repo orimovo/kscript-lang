@@ -67,6 +67,11 @@ pub fn left() -> usize {
     }
 }
 
+/// Looks at the deadline of the run.
+pub fn look() -> Result<(), &'static str> {
+    (WORK.get().look)()
+}
+
 /// Whether the program answers a request. What a visitor sends keeps to
 /// smaller limits then.
 pub fn request() -> bool {

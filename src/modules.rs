@@ -505,12 +505,24 @@ impl Module {
         self.declared_as(crate::test_app::PACKAGE)
     }
 
-    /// Every library may read the clock and draw random bytes, with no right
-    /// (docs/security.md#clock-and-environment). The files of the application
-    /// use a library for both, as for any host operation.
+    /// Every library may read the clock, draw random bytes and log, with no
+    /// right (docs/security.md#clock-and-environment, #what-a-log-line-holds).
+    /// The files of the application use a library for each of them, as for any
+    /// host operation.
     #[cfg(feature = "host")]
     pub(crate) fn free_host(&self, name: &str) -> bool {
-        !self.local && matches!(name, "hostClock" | "hostRandom" | "hostSetClock")
+        !self.local
+            && matches!(
+                name,
+                "hostClock"
+                    | "hostRandom"
+                    | "hostSetClock"
+                    | "hostLog"
+                    | "hostLogs"
+                    | "hostLogged"
+            )
+            // It gives a task its time, which no other package may take away.
+            || name == "hostRunning" && self.declared_as("kscript/schedule")
     }
 
     /// A file of the one package that may hold the clock of a test.

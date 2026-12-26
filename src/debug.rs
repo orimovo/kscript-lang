@@ -641,7 +641,7 @@ impl Session {
         &mut self,
         live: &Live<'_>,
         value: &Val,
-        guards: &[(usize, usize, usize)],
+        guards: &[((usize, usize, usize), bool)],
     ) -> Option<Stop> {
         self.told = guards.is_empty();
         let field = |name: &str| match value {
@@ -649,7 +649,11 @@ impl Session {
             _ => None,
         };
         let kind = field("type").unwrap_or_default();
-        let caught = guards.iter().any(|&(depth, _, at)| {
+        let named = crate::faults::named_only(value);
+        let caught = guards.iter().any(|&((depth, _, at), all)| {
+            if named && !all {
+                return false;
+            }
             let frame = live.callers.get(depth).unwrap_or(live.frame);
             let handlers = &self.code.bodies[frame.body].handlers;
             // The compiler's own take everything.

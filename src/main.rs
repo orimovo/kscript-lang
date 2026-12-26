@@ -50,6 +50,7 @@ mod embedded;
 mod entry;
 #[cfg(feature = "host")]
 mod failures;
+mod faults;
 #[cfg(feature = "host")]
 mod files;
 mod fixes;
@@ -77,6 +78,8 @@ mod json;
 mod lines;
 #[cfg(all(feature = "host", feature = "ide"))]
 mod local_service;
+#[cfg(feature = "host")]
+mod log;
 #[cfg(feature = "lsp")]
 mod lsp;
 #[cfg(feature = "host")]
@@ -481,11 +484,12 @@ fn command(
     let service = matches!(action, "run" | "serve") && receives(&compiled.program);
     #[cfg(not(feature = "host"))]
     let service = false;
+    // The log of a service names where a request failed.
     if action == "emit-rust" || service {
-        compiled.trace(&modules[0], false);
+        compiled.trace(&modules[0].path, false);
     }
     #[cfg(feature = "host")]
-    failures::watch(&compiled.program.rules);
+    failures::watch(compiled.program.places.clone(), &compiled.program.rules);
     if matches!(action, "check" | "explain" | "describe")
         && let Some(error) = modules::mistakes::joined(doc::errors(&modules[0], &modules))
     {
@@ -629,7 +633,9 @@ fn command(
                 strings,
                 slots,
                 rules,
+                places,
                 ahead,
+                ..
             } = &compiled.program;
             // Rc literals belong to one thread. Borrow their immutable text
             // across the scope and materialize a local pool once per worker.
@@ -645,6 +651,7 @@ fn command(
                         bodies: bodies.clone(),
                         slots: slots.clone(),
                         rules: rules.clone(),
+                        places: places.clone(),
                         strings: literals.iter().map(|s| (*s).into()).collect(),
                         ahead: ahead.clone(),
                     };
@@ -726,6 +733,7 @@ fn command(
                         reload: ours && saves && !still,
                         modules: &modules,
                         rules: &compiled.program.rules,
+                        places: &compiled.program.places,
                         stopped: plan.map(|_| modules::commands::Lifecycle::stopped as fn() -> bool),
                     };
                     if site.reload || plan.is_some() {
@@ -894,7 +902,7 @@ fn build_session(
             let mut compiled = compiler::compile(&modules).map_err(all)?;
             #[cfg(feature = "host")]
             compiled.program.arm_reads();
-            compiled.trace(&modules[0], false);
+            compiled.trace(&modules[0].path, false);
             let (image, entry) = native::split(&compiled.program)?;
             session.build(&image, &entry, target).map_err(error)?
         };
@@ -945,7 +953,7 @@ fn image(
         if worker::made(modules) {
             repeat(&mut compiled.program.rules);
         }
-        compiled.trace(&modules[0], true);
+        compiled.trace(&modules[0].path, true);
         let mut program = compiled.program;
         program.prune();
         #[cfg(feature = "host")]
@@ -1330,11 +1338,19 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
     if let [action, file, options @ ..] = args.as_slice()
         && action == "build"
     {
+        let mut options = options.to_vec();
+        options.retain(|flag| {
+            let hide = flag == "--no-places";
+            if hide {
+                compiler::hide_places();
+            }
+            !hide
+        });
         #[cfg(feature = "host")]
         modules::environment::mode(modules::environment::Mode::Build);
         #[cfg(all(feature = "host", feature = "fast-build"))]
         if options.iter().any(|option| option == "--app") {
-            app_build::run(file, options, environment != "prod", human)?;
+            app_build::run(file, &options, environment != "prod", human)?;
             return Ok(ExitCode::SUCCESS);
         }
         let locked = options.last().is_some_and(|s| s == "--locked");
@@ -1411,7 +1427,7 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
                     }
                     #[cfg(feature = "host")]
                     compiled.program.arm_reads();
-                    compiled.trace(&loaded[0], false);
+                    compiled.trace(&loaded[0].path, false);
                     native::emit(&compiled.program)?
                 }
             };
@@ -1957,6 +1973,10 @@ fn main() -> ExitCode {
         args
     });
     let args = args.and_then(script_words).map_err(misfit);
+    #[cfg(all(feature = "host", feature = "ide"))]
+    let _round = env::var_os(schedule::ROUND)
+        .is_some()
+        .then(runtime::bounded);
     let result = args.and_then(|args| {
         human = terminal::interactive(&args);
         dispatch(args)
@@ -1964,10 +1984,20 @@ fn main() -> ExitCode {
     match result {
         Ok(status) => status,
         Err(error) => {
-            let status = if matches!(error["code"].as_str(), Some("KS_INPUT" | "KS_USAGE")) {
-                2
-            } else {
-                3
+            let status = match error["code"].as_str() {
+                Some("KS_INPUT" | "KS_USAGE") => 2,
+                #[cfg(all(feature = "host", feature = "ide"))]
+                Some("KS_STEP_LIMIT") if env::var_os(schedule::ROUND).is_some() => {
+                    schedule::RAN_OUT
+                }
+                // The same for a task that had no time left.
+                #[cfg(all(feature = "host", feature = "ide"))]
+                Some("KS_TIMEOUT")
+                    if env::var_os(schedule::ROUND).is_some() && runtime::tasked(false) =>
+                {
+                    schedule::RAN_OUT
+                }
+                _ => 3,
             };
             let report = report(error);
             if human {
