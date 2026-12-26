@@ -74,6 +74,33 @@ try {
 
 Use `export error Name { ... }` to share it, and `catch lib.Name` in the importing file. The full rules are in [typed payloads](language.md#typed-payloads).
 
+Two declarations of one name are two errors (unreleased). Your `catch GiveUp` takes your `GiveUp`. It does not take the `GiveUp` of a package, which is `catch jobs.GiveUp`.
+
+A declaration can hold the message and the values a `throw` leaves out (unreleased).
+
+```text
+error OutOfStock(message: "Out of stock") { left: int = 0 }
+throw OutOfStock
+```
+
+## Group errors into a family
+
+`extends` makes one error a kind of another (unreleased). A `catch` of the parent takes the child too.
+
+```text
+error Storage { path: string }
+error FileGone extends Storage
+error UserGone extends NotFound
+
+try {
+    throw FileGone "No file" { path: "a.txt" }
+} catch Storage as e {
+    echo "{e.type}: {e.path}"
+}
+```
+
+The output is `FileGone: a.txt`. A site answers 404 for `UserGone`, the status of `NotFound`. The full rules are in [typed payloads](language.md#typed-payloads).
+
 ## Tell a visitor of a site
 
 Name the HTTP status in the declaration. Without it an error of your own answers 500 with no detail.

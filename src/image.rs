@@ -159,6 +159,7 @@ impl Encoder {
             }
             self.text(&rule.name)?;
             self.bool(rule.hidden)?;
+            self.usize(rule.shape as usize)?;
             self.usize(rule.checks.len())?;
             for term in &rule.checks {
                 self.text(term)?;

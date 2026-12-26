@@ -48,6 +48,9 @@ pub struct Rule {
     pub checks: Vec<Name>,
     /// `tidy:` and `check:`, the functions of the type.
     pub hooks: Vec<Hook>,
+    /// The type ID plus one that a checked value carries, so that a `catch`
+    /// can tell two errors of one name apart. Zero for the rest.
+    pub shape: u32,
 }
 
 /// The `tidy:` or `check:` of a type. Its function needs no right and calls no
@@ -270,9 +273,18 @@ impl Rule {
         if self.hidden {
             return self
                 .shape(input.reveal(), rules, depth, decode)
-                .map(Val::hide);
+                .map(|value| self.typed(value).hide());
         }
-        self.shape(input, rules, depth, decode)
+        let value = self.shape(input, rules, depth, decode)?;
+        Ok(self.typed(value))
+    }
+
+    /// `value`, which this rule accepted, as a struct of its type.
+    fn typed(&self, value: Val) -> Val {
+        match value {
+            Val::Map(items) if self.shape != 0 => Val::Map(items.with_shape(self.shape)),
+            other => other,
+        }
     }
 
     // A struct with private fields keeps them in the lists a struct rule

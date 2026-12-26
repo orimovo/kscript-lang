@@ -277,6 +277,7 @@ impl Input {
                 optional: r.list(Self::name)?.into_iter().collect(),
                 name: r.name()?,
                 hidden: r.bool()?,
+                shape: u32::try_from(r.usize()?).ok()?,
                 checks: Some(r.list(Self::name)?).filter(|terms| image_codec::checks(terms))?,
                 hooks: r.list(|r| {
                     let (tidy, body) = (r.bool()?, r.usize()?);

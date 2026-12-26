@@ -5088,6 +5088,7 @@ fn lower_component(
             tidy: None,
             check: None,
             error: false,
+            defaults: Vec::new(),
         })
     };
     let mut declared = vec![];
@@ -5739,6 +5740,7 @@ pub(crate) fn block_type(
         messages: vec![],
         tidy: None,
         check: None,
+        defaults: Vec::new(),
     };
     for child in children {
         if let Some((start, ty)) = &child.property
@@ -5933,6 +5935,7 @@ fn header_list(name: &str, export: bool, arg: &syntax::Arg) -> Option<syntax::Re
         messages: vec![],
         tidy: None,
         check: None,
+        defaults: Vec::new(),
     })
 }
 

@@ -38,6 +38,7 @@ mod every;
 pub(crate) use builders::compile_builder;
 mod error_names;
 mod exceptions;
+mod families;
 #[cfg(feature = "host")]
 mod settings;
 #[cfg(all(feature = "host", feature = "ide"))]
@@ -695,6 +696,7 @@ static SIGNATURE: Refinement = Refinement {
     requires: Vec::new(),
     params: Vec::new(),
     contract: Vec::new(),
+    defaults: Vec::new(),
 };
 
 /// A match arm's variant, its payload record and the names it binds.
@@ -809,6 +811,7 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
             false => decl.name.clone(),
         },
         hidden: decl.hidden,
+        shape: 0,
     };
     for (i, (key, kind)) in decl.members.iter().enumerate() {
         if tagged {
@@ -930,6 +933,7 @@ impl<'a> Context<'a> {
                         name => format!("{name}[]"),
                     },
                     hidden: false,
+                    shape: 0,
                 });
                 rules.len() - 1
             }
@@ -1055,6 +1059,12 @@ impl<'a> Context<'a> {
             }
             .map_err(|e| in_declaration(&modules[owner], index, e))
             .or_else(|e| cx.keep(Err(e)).map(|()| Rule::default()))?;
+            // Each declared error is one of its own, whatever another is
+            // called, so what a check makes of it says which.
+            let mut rule = rule;
+            if decl.error {
+                rule.shape = id as u32 + 1;
+            }
             cx.program.rules.push(rule);
         }
         cx.kept()?;
@@ -1451,12 +1461,30 @@ impl<'a> Context<'a> {
             next += 1;
             let owner = self.owner_of(current);
             for name in &self.declarations[current].with {
+                let error = self.declarations[current].error;
                 let trait_id = self
                     .lookup(owner, name)
                     .filter(|&t| self.declarations[t].base == "interface")
+                    .filter(|&t| !error || self.declarations[t].error);
+                // An error may extend a name that nothing declares.
+                if error && trait_id.is_none() {
+                    let short = name.rsplit('.').next();
+                    let known = families::PARENTS.iter().any(|p| short == Some(p.0));
+                    if known && !name.contains('.') {
+                        continue;
+                    }
+                    let text = "An error extends a declared error or a known name";
+                    return Err(err("KS_TYPE", at, text));
+                }
+                let trait_id = trait_id
                     .ok_or_else(|| err("KS_TYPE", at, "Expected a visible interface to compose"))?;
                 if trait_id == id {
-                    return Err(err("KS_TYPE", at, "An interface cannot compose itself"));
+                    let text = if error {
+                        "An error cannot extend itself"
+                    } else {
+                        "An interface cannot compose itself"
+                    };
+                    return Err(err("KS_TYPE", at, text));
                 }
                 if !found.contains(&trait_id) {
                     found.push(trait_id);
@@ -4240,7 +4268,13 @@ impl Compiler<'_, '_> {
                 ));
             }
         }
-        self.emit(Op::Map(kept));
+        // An error written out is checked here, so it is marked here.
+        self.emit(
+            match interface.filter(|&id| self.cx.program.rules[id].shape != 0) {
+                Some(id) => Op::MapAs(kept, id),
+                None => Op::Map(kept),
+            },
+        );
         self.cx.nesting -= 1;
         Ok(())
     }
