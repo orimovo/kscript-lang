@@ -186,6 +186,9 @@ CASES = {
     "string.toBool/0": once('let s = " "->repeat(n * 10) + "yes"', "s->toBool()"),
     "string.toInt/0": once('let s = " "->repeat(n * 10) + "7"', "s->toInt()"),
     "string.toInt/1": once(TEXT, "s->toInt(1)"),
+    # The text around the date is trimmed, so the length of the input counts.
+    "string.toDate/0": once('let s = " "->repeat(n * 10) + "2026-12-25"', "s->toDate()"),
+    "string.toDateTime/0": once('let s = " "->repeat(n * 10) + "2026-12-25T10:00:00Z"', "s->toDateTime()"),
     "string.toNumber/0": once('let s = " "->repeat(n * 10) + "7.5"', "s->toNumber()"),
     "string.toNumber/1": once(TEXT, "s->toNumber(1)"),
     "string.iterate": 'let s = "a"->repeat(n)\nvar t = 0\nfor c in s { if c == "a" => t += 1 }\nreturn t',
@@ -257,7 +260,7 @@ BOUNDED = {"int", "float", "bool", "null", "duration", "handle", "email", "uuid"
 # The receiver is a generator state of fixed length, or a pattern of limited length.
 FIXED = {"string.toRegex/0", "string.toRegex/1",
          "string.randomGenerator/0", "string.randomNext/0", "string.randomFloat/0",
-         "string.randomInt/2", "regex.toJson/0"}
+         "string.randomInt/2", "regex.toJson/0", "date.toJson/0", "datetime.toJson/0"}
 # Measured under other names.
 ALIASES = {"string.parseJson/0": "json.parse rows"}
 

@@ -13,7 +13,7 @@ use std::{
 };
 
 pub const TYPES: &[&str] = &[
-    "ip", "cidr", "mac", "port", "semver", "hex", "slug", "regex",
+    "ip", "cidr", "mac", "port", "semver", "hex", "slug", "regex", "date", "datetime",
 ];
 pub const METHODS: &[(&str, &str, usize, &str)] = &[
     ("ip", "in", 1, "bool"),
@@ -34,6 +34,10 @@ pub enum Domain {
     Hex(Rc<str>),
     Slug(Rc<str>),
     Regex(Rc<Regex>),
+    /// A day of the calendar, `2026-12-25`.
+    Date(Rc<str>),
+    /// A moment in UTC, `2026-12-25T10:00:00Z`. Both are one width, so text order is time order.
+    DateTime(Rc<str>),
 }
 
 use Domain::*;
@@ -96,6 +100,108 @@ fn private(ip: IpAddr) -> bool {
         }
 }
 
+// The one or two digits at a place of a date or time.
+fn two(s: &str, at: usize) -> Option<u32> {
+    let part = s.get(at..at + 2)?;
+    part.bytes()
+        .all(|b| b.is_ascii_digit())
+        .then(|| part.parse().ok())?
+}
+
+fn month_length(year: u32, month: u32) -> u32 {
+    let leap = year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
+    match month {
+        2 => 28 + u32::from(leap),
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    }
+}
+
+/// `YYYY-MM-DD`, of a day that exists from the year 1.
+fn day(s: &str) -> Option<(u32, u32, u32)> {
+    let b = s.as_bytes();
+    if b.len() != 10 || b[4] != b'-' || b[7] != b'-' {
+        return None;
+    }
+    let year = two(s, 0)? * 100 + two(s, 2)?;
+    let (month, day) = (two(s, 5)?, two(s, 8)?);
+    (year > 0 && (1..=12).contains(&month) && (1..=month_length(year, month)).contains(&day))
+        .then_some((year, month, day))
+}
+
+/// A moment as RFC 3339 writes it, moved to UTC. A fraction of a second is left out.
+fn moment(s: &str) -> Option<String> {
+    let (mut year, mut month, mut date) = day(s.get(..10)?)?;
+    let b = s.as_bytes();
+    if !matches!(b.get(10), Some(b'T' | b't' | b' ')) || b.get(13) != Some(&b':') {
+        return None;
+    }
+    let (hour, minute) = (two(s, 11)?, two(s, 14)?);
+    let mut at = 16;
+    let mut second = 0;
+    if b.get(at) == Some(&b':') {
+        second = two(s, at + 1)?;
+        at += 3;
+        if b.get(at) == Some(&b'.') {
+            let digits = b[at + 1..]
+                .iter()
+                .take_while(|c| c.is_ascii_digit())
+                .count();
+            if digits == 0 {
+                return None;
+            }
+            at += digits + 1;
+        }
+    }
+    if hour > 23 || minute > 59 || second > 59 {
+        return None;
+    }
+    // Minutes to take away to reach UTC.
+    let offset: i32 = match b.get(at..)? {
+        [b'Z' | b'z'] => 0,
+        [sign @ (b'+' | b'-'), _, _, b':', _, _] => {
+            let (hours, minutes) = (two(s, at + 1)?, two(s, at + 4)?);
+            if hours > 23 || minutes > 59 {
+                return None;
+            }
+            let ahead = (hours * 60 + minutes) as i32;
+            if *sign == b'+' { ahead } else { -ahead }
+        }
+        _ => return None,
+    };
+    let mut minutes = (hour * 60 + minute) as i32 - offset;
+    // An offset is under a day, so the date moves by one day at most.
+    if minutes < 0 {
+        minutes += 1440;
+        if date > 1 {
+            date -= 1;
+        } else {
+            if month > 1 {
+                month -= 1;
+            } else {
+                (year, month) = (year - 1, 12);
+            }
+            date = month_length(year, month);
+        }
+    } else if minutes >= 1440 {
+        minutes -= 1440;
+        if date < month_length(year, month) {
+            date += 1;
+        } else {
+            date = 1;
+            if month < 12 {
+                month += 1;
+            } else {
+                (year, month) = (year + 1, 1);
+            }
+        }
+    }
+    (1..=9999).contains(&year).then(|| {
+        let (hour, minute) = (minutes / 60, minutes % 60);
+        format!("{year:04}-{month:02}-{date:02}T{hour:02}:{minute:02}:{second:02}Z")
+    })
+}
+
 impl fmt::Display for Domain {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -105,7 +211,7 @@ impl fmt::Display for Domain {
                 write!(out, "{a:02x}:{b:02x}:{c:02x}:{d:02x}:{e:02x}:{f:02x}")
             }
             Port(port) => write!(out, "{port}"),
-            Hex(text) | Slug(text) => out.write_str(text),
+            Hex(text) | Slug(text) | Date(text) | DateTime(text) => out.write_str(text),
             Semver(version) => out.write_str(&version.text),
             Self::Regex(regex) => out.write_str(&regex.text()),
         }
@@ -169,6 +275,11 @@ impl Domain {
                 }
                 Ok(Slug(s.into()))
             }
+            "date" => {
+                day(s).ok_or("KS_DATE")?;
+                Ok(Date(s.into()))
+            }
+            "datetime" => Ok(DateTime(moment(s).ok_or("KS_DATETIME")?.into())),
             "semver" => Ok(Semver(Rc::new(Version::parse(s)?))),
             "regex" => {
                 let made = crate::regex::parse(s).ok_or("KS_REGEX")?;
@@ -194,6 +305,8 @@ impl Domain {
             Port(_) => "port",
             Hex(_) => "hex",
             Slug(_) => "slug",
+            Date(_) => "date",
+            DateTime(_) => "datetime",
             Semver(_) => "semver",
             Self::Regex(_) => "regex",
         }
@@ -201,7 +314,7 @@ impl Domain {
 
     pub fn text(&self) -> Text {
         match self {
-            Hex(text) | Slug(text) => text.as_ref().into(),
+            Hex(text) | Slug(text) | Date(text) | DateTime(text) => text.as_ref().into(),
             Semver(version) => version.text.as_str().into(),
             _ => self.to_string().into(),
         }
@@ -213,7 +326,10 @@ impl Domain {
             (Cidr(a, x), Cidr(b, y)) => (a, x).cmp(&(b, y)),
             (Port(a), Port(b)) => a.cmp(b),
             (Mac(a), Mac(b)) => a.cmp(b),
-            (Hex(a), Hex(b)) | (Slug(a), Slug(b)) => a.cmp(b),
+            (Hex(a), Hex(b))
+            | (Slug(a), Slug(b))
+            | (Date(a), Date(b))
+            | (DateTime(a), DateTime(b)) => a.cmp(b),
             (Semver(a), Semver(b)) => a.compare(b),
             _ => return None,
         })
@@ -243,6 +359,13 @@ impl Domain {
                 }
                 Val::List(Shared::new(words))
             }
+            (Date(s) | DateTime(s), "year") => Int(s[..4].parse().map_err(|_| "KS_DATE")?),
+            (Date(s) | DateTime(s), "month") => Int(two(s, 5).ok_or("KS_DATE")?.into()),
+            (Date(s) | DateTime(s), "day") => Int(two(s, 8).ok_or("KS_DATE")?.into()),
+            (DateTime(s), "hour") => Int(two(s, 11).ok_or("KS_DATETIME")?.into()),
+            (DateTime(s), "minute") => Int(two(s, 14).ok_or("KS_DATETIME")?.into()),
+            (DateTime(s), "second") => Int(two(s, 17).ok_or("KS_DATETIME")?.into()),
+            (DateTime(s), "date") => Native(Date(s[..10].into())),
             (Semver(v), "major") => Int(v.parts[0]),
             (Semver(v), "minor") => Int(v.parts[1]),
             (Semver(v), "patch") => Int(v.parts[2]),

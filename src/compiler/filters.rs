@@ -296,7 +296,7 @@ impl Compiler<'_, '_> {
         // Any other base has no operator here.
         let known = [
             "int", "float", "bool", "string", "email", "uuid", "slug", "handle", "ip", "money",
-            "duration",
+            "duration", "date", "datetime",
         ];
         known
             .iter()
@@ -337,7 +337,7 @@ impl Compiler<'_, '_> {
             return Ok(());
         }
         let listed = id.is_some_and(|id| !self.cx.program.rules[id].variants.is_empty());
-        if !matches!(base, "int" | "float" | "string") || listed {
+        if !matches!(base, "int" | "float" | "string" | "date" | "datetime") || listed {
             let text = "Only a number or a text has an order. Use == or in";
             return Err(err("KS_TYPE", at, text));
         }
