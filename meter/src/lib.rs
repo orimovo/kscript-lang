@@ -358,4 +358,5 @@ mod tests;
 // only when it needs it.
 #[cfg(windows)]
 pub mod links;
+pub mod stop;
 pub mod terminal;

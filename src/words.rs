@@ -8,8 +8,9 @@ use crate::refinement::{Rule, owned, rule_id};
 use crate::runtime::{self, Place, shown};
 use crate::values::{MAX_BYTES, Val};
 use std::io::{IsTerminal, Write};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 /// The rule that carries the parameters of `main`: names in `text`, types in
 /// `variants` and flags in `numbers`, in order, and each default's text in
@@ -36,16 +37,85 @@ pub const AGAIN: u8 = 75;
 #[allow(dead_code)]
 pub const FAILED: u8 = 76;
 
-/// Runs a program once, or a worker until it has another answer. Every run has
-/// a step budget of its own.
+/// After a turn of a worker that failed outside a job, such as one without
+/// its store.
 #[allow(dead_code)]
-pub fn turns<T, E>(rules: &[Rule], run: impl Fn() -> Result<T, E>) -> Result<T, E> {
+const PAUSE: Duration = Duration::from_secs(10);
+/// The seconds of `--max-time` of a built worker, or zero.
+static MOST_TIME: AtomicU64 = AtomicU64::new(0);
+
+/// What a built worker asks of the program around it.
+#[allow(dead_code)]
+pub struct Around<E> {
+    /// Takes the signals that ask it to end after its job.
+    pub listen: fn(),
+    pub asked: fn() -> bool,
+    pub code: fn(&E) -> &str,
+    /// Tells of a failure that the worker goes on after.
+    pub say: fn(&E),
+}
+
+/// Runs a program once, or a worker until it has another answer. Every run has
+/// a step budget of its own. A worker ends after its job when a signal or
+/// `--max-time` says so, and goes on after a turn that failed.
+#[allow(dead_code)]
+pub fn turns<T: Default, E>(
+    rules: &[Rule],
+    around: Around<E>,
+    run: impl Fn() -> Result<T, E>,
+) -> Result<T, E> {
     let jobs = rules.iter().any(|r| r.base == MAIN && *r.name == *TURNS);
     let rounds = rules.iter().any(|r| r.base == ROUNDS);
     let _each = (jobs || rounds).then(crate::runtime::bounded);
-    let mut failed = false;
+    if jobs {
+        (around.listen)();
+    }
+    let most = MOST_TIME.load(Ordering::Relaxed);
+    let end = (most > 0)
+        .then(|| Instant::now().checked_add(Duration::from_secs(most)))
+        .flatten();
+    let over = || (around.asked)() || end.is_some_and(|end| Instant::now() >= end);
+    let (mut failed, mut first) = (false, true);
+    // The answer of a worker that was told to end.
+    let retire = |failed: bool| {
+        let code = match (around.asked)() {
+            true => 130,
+            false => i64::from(failed),
+        };
+        let _ = crate::runtime::exit(Some(Val::Int(code)));
+    };
     loop {
-        let result = run()?;
+        let result = run();
+        if jobs {
+            // Whether this turn came as far as the handler of a job.
+            let job = crate::runtime::tasked(false);
+            if let Err(error) = &result {
+                // A missing right never comes back, and would use up the
+                // attempts of every job. A first turn that fails without a
+                // job says that nothing works yet.
+                let refused = matches!((around.code)(error), "KS_GRANT" | "KS_EDIT");
+                if refused || first && !job {
+                    return result;
+                }
+                (around.say)(error);
+                (failed, first) = (true, false);
+                let until = Instant::now() + PAUSE;
+                while !job && !over() && Instant::now() < until {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                if over() {
+                    retire(failed);
+                    return Ok(T::default());
+                }
+                continue;
+            }
+            first = false;
+            if over() {
+                retire(failed || crate::runtime::exit_code() == FAILED);
+                return result;
+            }
+        }
+        let result = result?;
         let code = crate::runtime::exit_code();
         // A round goes on in this process only after a library that names its
         // tasks ran one. An older one is started again from outside, as before.
@@ -548,16 +618,42 @@ pub fn help<const WANTS: u8>(rules: &[Rule], command: &str) -> String {
         }
         lines.push('\n');
     }
+    if rules.iter().any(|r| r.base == MAIN && *r.name == *TURNS) {
+        lines += "  --max-time SECONDS  End after the job that runs then\n";
+    }
     format!(
         "{usage}\n\nArguments\n{lines}\nWrite --name VALUE, or only the value where <name> stands. After -- every word is a value.\n"
     )
+}
+
+/// Takes `--max-time SECONDS` out of the words of a built worker.
+#[allow(dead_code)]
+fn most_time(args: &mut Vec<String>) -> Result<(), Problem> {
+    let Some(at) = args.iter().position(|arg| arg == "--max-time") else {
+        return Ok(());
+    };
+    let most = args.get(at + 1).and_then(|n| n.parse().ok());
+    let needs = || "a number of seconds".to_owned();
+    let most: u64 = most
+        .filter(|n| *n > 0)
+        .ok_or_else(|| problem("value", "max-time", needs()))?;
+    MOST_TIME.store(most, Ordering::Relaxed);
+    args.drain(at..at + 2);
+    Ok(())
 }
 
 /// Starts a standalone program: help and wrong words end it here. What is
 /// left are options of KScript.
 #[allow(dead_code)]
 pub fn begin<const WANTS: u8>(rules: &[Rule], serves: bool) -> Vec<String> {
-    let problem = match typed().and_then(split) {
+    let jobs = rules.iter().any(|r| r.base == MAIN && *r.name == *TURNS);
+    let args = typed().and_then(|mut args| {
+        if jobs {
+            most_time(&mut args)?;
+        }
+        split(args)
+    });
+    let problem = match args {
         Ok((options, words)) => {
             if options.iter().any(|flag| flag == "--help" || flag == "-h") {
                 let command = std::env::args_os().next().unwrap_or_default();

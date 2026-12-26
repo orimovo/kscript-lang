@@ -340,13 +340,28 @@ pub fn start(bytes: &'static [u8]) {
         failures::watch(&*program.places, &program.rules);
         system::at_start(program.ahead.1);
         launch(&options, &program.places, || {
-            words::turns(&program.rules, || {
+            WORKER_PLACES.get_or_init(|| &program.places);
+            let around = words::Around {
+                listen: || {
+                    meter::stop::listen();
+                    // A signal of the terminal then leaves the provider alone.
+                    service::APART.store(true, std::sync::atomic::Ordering::Relaxed);
+                },
+                asked: meter::stop::asked,
+                code: |fault: &vm::Fault| &fault.code,
+                say: |fault| say(fault, WORKER_PLACES.get().copied().unwrap_or_default()),
+            };
+            words::turns(&program.rules, around, || {
                 system::renew();
                 system::run(|| program.run(), || || program.run(), |fault| &fault.code)
             })
         });
     }
 }
+
+/// The table of places of a built worker, for what it says between turns.
+#[cfg(feature = "host")]
+static WORKER_PLACES: std::sync::OnceLock<&str> = std::sync::OnceLock::new();
 
 fn fault(code: String, pc: usize) -> vm::Fault {
     vm::Fault {
@@ -465,20 +480,20 @@ fn launch(options: &[String], table: &str, run: impl FnOnce() -> Result<String, 
     let code = match result {
         Ok(_) => runtime::exit_code().into(),
         Err(e) => {
-            let mut places = vec![(e.body, e.pc)];
-            places.extend(e.callers.iter().rev());
-            let text = words::stopped::<true, true>(
-                &e.code,
-                e.message.as_deref(),
-                &places,
-                table,
-                &e.problems,
-            );
-            runtime::last(format_args!("{text}"));
+            say(&e, table);
             3
         }
     };
     if code != 0 {
         std::process::exit(code)
     }
+}
+
+/// What a program says of the failure that stops it.
+fn say(e: &vm::Fault, table: &str) {
+    let mut places = vec![(e.body, e.pc)];
+    places.extend(e.callers.iter().rev());
+    let text =
+        words::stopped::<true, true>(&e.code, e.message.as_deref(), &places, table, &e.problems);
+    runtime::last(format_args!("{text}"));
 }

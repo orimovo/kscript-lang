@@ -96,6 +96,14 @@ fn runtime_source(source: &str) -> &str {
     }
 }
 
+/// Whether the program is run again: a worker, or a scheduler.
+#[cfg(feature = "host")]
+fn repeats(program: &Program) -> bool {
+    let repeats =
+        |name: &str, base: &str| name == crate::words::TURNS || base == crate::words::ROUNDS;
+    program.rules.iter().any(|r| repeats(&r.name, r.base))
+}
+
 // Inverse of `pack` in build.rs: `values`, then the other runtime sources.
 fn packed_sources() -> Vec<String> {
     unpack(include_bytes!(concat!(env!("OUT_DIR"), "/runtime.pack")))
@@ -437,6 +445,14 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
     );
     #[cfg(feature = "host")]
     let meter = if asks { &terminal[..] } else { meter };
+    // A built worker takes the signals that ask it to end.
+    #[cfg(feature = "host")]
+    let stops = format!(
+        "{meter}\npub mod stop {{\n{}\n}}",
+        include_str!("../meter/src/stop.rs")
+    );
+    #[cfg(feature = "host")]
+    let meter = if repeats(program) { &stops[..] } else { meter };
     writeln!(
         source,
         "#[allow(unsafe_code)]\nmod meter {{\n{}\n}}\n#[global_allocator]\nstatic HEAP: meter::Meter = meter::Meter;",
@@ -543,7 +559,8 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         let service = if provider {
             include_str!("service.rs")
         } else {
-            r#"#[derive(Default)] pub struct Service;
+            r#"pub static APART: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+                #[derive(Default)] pub struct Service;
                 impl Service {
                     pub fn help(&mut self,_:usize){}
                     pub fn done(&mut self){}
@@ -753,12 +770,11 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
     } else {
         source.push_str("use system::{answering, check_deadline, check_run, steps as step_budget};\nfn run(slots: usize) -> Execution { execute(slots).map_err(|(code, said, places, found)| { let said = system::told(&code, said, &places); (code, said, places, found) }) }\n");
         let once = "system::run(|| run(slots), || || run(slots), |error| &error.0)";
-        let turns = program
-            .rules
-            .iter()
-            .any(|r| r.name == crate::words::TURNS || r.base == crate::words::ROUNDS);
-        let once = if turns {
-            format!("words::turns(RULES.get_or_init(rules), || {{ system::renew(); {once} }})")
+        let once = if repeats(program) {
+            let around = "words::Around { listen: || { meter::stop::listen(); service::APART.store(true, std::sync::atomic::Ordering::Relaxed); }, asked: meter::stop::asked, code: |stopped: &Stopped| &stopped.0, say }";
+            format!(
+                "words::turns(RULES.get_or_init(rules), {around}, || {{ system::renew(); {once} }})"
+            )
         } else {
             once.to_owned()
         };

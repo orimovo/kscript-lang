@@ -74,6 +74,21 @@ fn processes(options: &mut Vec<String>) -> Result<usize> {
     Ok(count)
 }
 
+/// Takes `--max-time SECONDS` out of the words: when the worker ends by itself.
+fn most_time(args: &mut Vec<String>) -> Result<Option<Instant>> {
+    let Some(at) = args.iter().position(|arg| arg == "--max-time") else {
+        return Ok(None);
+    };
+    let most = args.get(at + 1).and_then(|n| n.parse().ok());
+    let end = most
+        .filter(|seconds| *seconds > 0)
+        .and_then(|seconds| Instant::now().checked_add(Duration::from_secs(seconds)));
+    let end =
+        end.ok_or_else(|| diagnostic("KS_USAGE", "Use --max-time with a number of seconds"))?;
+    args.drain(at..at + 2);
+    Ok(Some(end))
+}
+
 /// The other processes of `--workers`.
 struct Helpers(Vec<Child>);
 
@@ -171,9 +186,7 @@ fn lines(text: &str) {
     let text = text.trim_end_matches('\n');
     let mut rest: Vec<_> = text.split('\n').collect();
     // The last such line: `fn failed` of a job runs after it.
-    let job = rest
-        .iter()
-        .rposition(|line| line.starts_with("{\"at\":"));
+    let job = rest.iter().rposition(|line| line.starts_with("{\"at\":"));
     let line = job.map(|at| rest.remove(at));
     let rest = rest.join("\n");
     if !rest.is_empty() {
@@ -200,6 +213,10 @@ pub(crate) fn run(args: &[String], json: bool, human: bool) -> Result<ExitCode> 
         &mut args,
         "Build the worker with kscript build worker --out FILE, and run that file.",
     )?;
+    // The processes of `--workers` get the same words, and end then too.
+    let started = args.clone();
+    let end = most_time(&mut args)?;
+    let over = || end.is_some_and(|end| Instant::now() >= end);
     // The handlers have the settings that `kscript run` of the main program has.
     modules::environment::mode(modules::environment::Mode::Run);
     let modules::Worker { graph, jobs } = load(dev, false)?;
@@ -231,7 +248,7 @@ pub(crate) fn run(args: &[String], json: bool, human: bool) -> Result<ExitCode> 
     });
     let mut helpers = Helpers(vec![]);
     if !listing && !helper {
-        helpers = Helpers::start(count, &args, &named, json)?;
+        helpers = Helpers::start(count, &started, &named, json)?;
         if human {
             modules::environment::announce();
             println!("Working on {}. Stop with Ctrl-C.", jobs.join(", "));
@@ -240,7 +257,7 @@ pub(crate) fn run(args: &[String], json: bool, human: bool) -> Result<ExitCode> 
     let _each = runtime::bounded();
     let mut first = true;
     let mut status = 0;
-    while !stopped() {
+    while !stopped() && !over() {
         system::renew();
         let turn = system::run(
             || compiled.program.run_all(),
@@ -276,7 +293,7 @@ pub(crate) fn run(args: &[String], json: bool, human: bool) -> Result<ExitCode> 
                 say(error, human);
                 status = 1;
                 let until = Instant::now() + PAUSE;
-                while !job && !stopped() && Instant::now() < until {
+                while !job && !stopped() && !over() && Instant::now() < until {
                     thread::sleep(LOOK);
                 }
             }
@@ -286,6 +303,10 @@ pub(crate) fn run(args: &[String], json: bool, human: bool) -> Result<ExitCode> 
             return Ok(ExitCode::from(code));
         }
     }
-    helpers.end();
-    Ok(ExitCode::from(if helper { 0 } else { INTERRUPTED }))
+    let others = helpers.end();
+    Ok(ExitCode::from(match stopped() {
+        true if helper => 0,
+        true => INTERRUPTED,
+        false => status.max(others),
+    }))
 }

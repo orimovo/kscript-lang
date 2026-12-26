@@ -731,3 +731,61 @@ fn a_command_sees_the_blocks_of_its_own_library() {
     let data: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(data["result"]["output"], "", "{output:?}");
 }
+
+/// A built worker ends as `kscript worker` does, and each of them ends by
+/// itself after `--max-time`.
+#[test]
+fn a_worker_ends_after_its_job_when_it_is_asked_to() {
+    let jobs = Jobs::new("ends");
+    let name = format!("app{}", std::env::consts::EXE_SUFFIX);
+    let built = jobs.0.0.join(name);
+    jobs.0
+        .ok(&["build", "worker", "--out", built.to_str().unwrap()]);
+    for program in [None, Some(built.as_path())] {
+        let started = Instant::now();
+        let child = jobs.command(program, 100_000, &["--max-time", "1"]);
+        let mut child = child;
+        let output = child.output().unwrap();
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        assert!(started.elapsed() >= Duration::from_secs(1));
+        assert!(jobs.turns() > 0);
+        for wrong in ["0", "x"] {
+            assert_eq!(jobs.work(program, 0, &["--max-time", wrong]).0, Some(2));
+        }
+    }
+    #[cfg(unix)]
+    {
+        let signal = |id: u32| {
+            let sent = Command::new("kill")
+                .args(["-TERM", &id.to_string()])
+                .status();
+            assert!(sent.unwrap().success());
+            std::thread::sleep(Duration::from_millis(200));
+        };
+        let child = jobs.command(Some(&built), 100_000, &[]).spawn().unwrap();
+        until(|| jobs.turns() > 2);
+        signal(child.id());
+        let output = child.wait_with_output().unwrap();
+        assert_eq!(output.status.code(), Some(130), "{output:?}");
+        let turns = jobs.turns();
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(jobs.turns(), turns, "a process goes on");
+        // The second one does not wait for the job.
+        let long = [
+            "--queue",
+            "Send:5",
+            "--steps",
+            "4000000000",
+            "--deadline",
+            "60",
+        ];
+        let child = jobs.command(Some(&built), 9, &long).spawn().unwrap();
+        until(|| jobs.turns() > 0);
+        std::thread::sleep(Duration::from_millis(200));
+        signal(child.id());
+        signal(child.id());
+        let output = child.wait_with_output().unwrap();
+        use std::os::unix::process::ExitStatusExt;
+        assert_eq!(output.status.signal(), Some(15), "{output:?}");
+    }
+}

@@ -284,6 +284,7 @@ program imports. Ctrl-C lets the running job finish. Press it again to stop now.
   list           Show the queues and their jobs
   --queue A,B    Only these queues, the first one first
   --workers N    Work on up to N jobs at once (1..16, default 1)
+  --max-time S   End after S seconds, after the job that runs then
   --json         One JSON line for each job
 
 The other options are those of 'kscript help run'. A handler has the rights
