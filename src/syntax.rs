@@ -5047,9 +5047,10 @@ impl<'a> Parser<'a> {
                 // after the minus, so a space must not change the meaning.
                 let onto = t.text == "-"
                     && self.text().starts_with(|c: char| c.is_ascii_digit())
-                    && self.tokens.get(self.at + 1).is_some_and(|next| {
-                        matches!(next.text, "." | "?." | "->")
-                    });
+                    && self
+                        .tokens
+                        .get(self.at + 1)
+                        .is_some_and(|next| matches!(next.text, "." | "?." | "->"));
                 // The magnitude of the minimum integer has no positive
                 // literal. A following postfix still binds first. A bracket
                 // on the next line starts another statement.

@@ -2464,7 +2464,11 @@ fn text_method(s: Text, name: &str, args: &[Val]) -> ValueResult {
                     return to;
                 }
                 let count = text[seen..to].chars().count();
-                own += s[own..].chars().take(count).map(char::len_utf8).sum::<usize>();
+                own += s[own..]
+                    .chars()
+                    .take(count)
+                    .map(char::len_utf8)
+                    .sum::<usize>();
                 seen = to;
                 own
             };
