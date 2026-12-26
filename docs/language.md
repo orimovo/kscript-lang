@@ -1691,10 +1691,19 @@ This prints `{"settings":{},"title":"Home","todos":[]}` and `0`. Each value has 
 | Where | A field of a struct or a component, and a parameter of a function, also an optional or hidden one |
 | `any` | Takes both |
 | `[]` for a map, `{}` for a list or a struct | `KS_TYPE` |
-| A default with content, `[1]` or `{a: 1}` | `KS_DEFAULT`, as before. Give it where the value is made |
+| A default with content, `[1]` or `{a: 1}` | `KS_DEFAULT`, as before. Give it where the value is made. A field of a [live component](components.md) takes one |
 | A column of a model, an argument of an add-on, a query value of a route | Not taken |
 
-Check: `cargo test --locked --test it empty_defaults::`.
+Check: `cargo test --locked --test it empty_defaults::`, and `live_components::a_component_starts_with_the_entries` for a component.
+
+A record in a component's default takes its own [defaults](#literals-take-defaults), in any order of the file.
+
+| Default | Result |
+| --- | --- |
+| Leads back to itself, such as `next: Board? = {title: "a"}` in `Board` with another such field left out | `KS_DEFAULT`, also where nothing uses it. Write the field: `{title: "a", next: null}` |
+| Too deep or too often: 64 defaults inside one another, more than 96 expressions deep through them, or more than 10,000 defaults that fill others in turn | `KS_LIMIT` |
+
+Check: `cargo test --locked --features host --test it -- live_components::a_default live_components::defaults_that`.
 
 ### Declared fields only
 

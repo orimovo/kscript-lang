@@ -518,7 +518,9 @@ impl Compiler<'_, '_> {
                     };
                     let typed = self.cx.functions[id - 1].1.typed_field();
                     let ty = if typed {
-                        self.field_type(owner, kind, *type_start, child, None, record)?
+                        let ty = self.field_type(owner, kind, *type_start, child, None, record)?;
+                        self.check_circle(owner, kind, child)?;
+                        ty
                     } else if let Some(flag) = child.modifiers.first() {
                         return Err(err(
                             "KS_ARGUMENT",
