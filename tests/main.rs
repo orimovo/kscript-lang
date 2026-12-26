@@ -66,6 +66,7 @@ mod enum_values;
 mod environments;
 mod error_names;
 mod error_status;
+mod everyday_values;
 mod example_environment;
 mod extensions;
 mod fast_build;

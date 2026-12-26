@@ -52,6 +52,15 @@ echo fruit->sortBy(.price)->first()->get("name")        // apple
 
 There is no `min`, `max` or `sort` on a list. Use `sortBy` with `first` or `last`. Other useful methods are `contains`, `indexOf` (-1 when absent), `countOf`, `join`, `reverse`, `take`, `skip`, `slice`, `average`, `product` and `flatten`. `first` and `last` return `null` for an empty list.
 
+`countOf`, `indexOf` and `split` take a value, or a check that they run on each item, as `filter` does.
+
+```kscript
+let ages = [15, 34, 8, 61]
+echo ages->countOf(fn(age) => age >= 18)     // 2
+echo ages->indexOf(fn(age) => age < 10)      // 2
+echo [1, 2, 3, 4]->split(fn(n) => n == 2)    // [[1], [3, 4]]
+```
+
 ## Maps
 
 Map keys are text. Reading a missing key with `map.key` or `map["key"]` is `KS_KEY`, so use `get` with a fallback or check with `has`. A map lists its keys in sorted order.

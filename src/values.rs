@@ -1464,7 +1464,16 @@ impl Val {
     pub fn order(self, op: &str, right: Self) -> ValueResult {
         self.open(&right)?;
         room::work(room::heft(&self).min(room::heft(&right)))?;
-        let cmp = self.compare(&right).ok_or("KS_COMPARE")?;
+        // Text beside money or a duration is read as one, as `==` reads it.
+        let cmp = match (&self, &right) {
+            (Money(..) | Duration(_), Str(_)) => {
+                let right = right.clone().coerce(self.ty())?;
+                self.compare(&right)
+            }
+            (Str(_), Money(..) | Duration(_)) => self.coerce(right.ty())?.compare(&right),
+            _ => self.compare(&right),
+        }
+        .ok_or("KS_COMPARE")?;
         Ok(Bool(match op {
             "<" => cmp.is_lt(),
             ">" => cmp.is_gt(),
@@ -1518,6 +1527,28 @@ impl Val {
             ) =>
             {
                 return Err("KS_OPERATOR".into());
+            }
+            // Text added to money or a duration is read as one.
+            "+" if matches!(self, Money(..) | Duration(_)) && matches!(right, Str(_)) => {
+                let right = right.coerce(self.ty())?;
+                return self.arithmetic(op, right);
+            }
+            // Text that starts with a letter or a digit is added under a
+            // path. Other text is a suffix. Neither adds a `..` part.
+            "+" if let (Path(path), Str(name)) = (&self, &right) => {
+                let mut joined = self.checked_text()?;
+                // `C:data` stays in a folder of the drive. `C:/data` would not.
+                let drive =
+                    matches!(path.as_bytes(), [letter, b':'] if letter.is_ascii_alphabetic());
+                if name.starts_with(char::is_alphanumeric) && !drive && !path.ends_with(['/', '\\'])
+                {
+                    joined.push('/');
+                }
+                right.append_text(&mut joined, LIMIT)?;
+                if parents(&joined) > parents(path) {
+                    return Err("KS_ARGUMENT".into());
+                }
+                return Ok(Str(joined.into()));
             }
             "+" if matches!(self, Str(_)) || matches!(right, Str(_)) => {
                 room::work(room::heft(&self) + room::heft(&right))?;
@@ -1743,6 +1774,18 @@ impl Val {
                 )))
             }
             (Str(s), "#round" | "#replaced", _) => crate::regex::method(&s, name, args),
+            // `split` with a check: `found` marks the items that part the list.
+            (List(xs), "#splitBy", [List(found)]) => {
+                let mut rows = vec![vec![]];
+                for (item, found) in xs.iter().zip(found.iter()) {
+                    if *found == Bool(true) {
+                        rows.push(vec![]);
+                    } else if let Some(row) = rows.last_mut() {
+                        row.push(item.clone());
+                    }
+                }
+                made(&mut rows.into_iter().map(|row| List(Shared::new(row))))
+            }
             (_, "#items" | "#pairs", []) => Err("KS_TYPE".into()),
             _ => Err("KS_METHOD".into()),
         }
@@ -2415,21 +2458,21 @@ fn text_method(s: Text, name: &str, args: &[Val]) -> ValueResult {
             "startsWith" | "endsWith" | "contains" | "indexOf",
             [Str(t)] | [Str(t), Bool(_)] | [Str(t), Bool(_), Bool(_)],
         ) => {
-            let folded;
+            let lowered;
             let ignores_case = args.get(1) == Some(&Bool(true));
             // Only the end being compared matters, whatever follows it.
             if ignores_case && name.ends_with("With") {
-                let (text, part) = (s.as_bytes(), t.as_bytes());
-                let end = if name == "startsWith" {
-                    text.get(..part.len())
+                let (text, part) = (s.chars().map(small), t.chars().map(small));
+                let length = t.chars().count();
+                return Ok(Bool(if name == "startsWith" {
+                    text.take(length).eq(part)
                 } else {
-                    text.len().checked_sub(part.len()).map(|at| &text[at..])
-                };
-                return Ok(Bool(end.is_some_and(|end| end.eq_ignore_ascii_case(part))));
+                    text.rev().take(length).eq(part.rev())
+                }));
             }
             let (text, part) = if ignores_case {
-                folded = (s.to_ascii_lowercase(), t.to_ascii_lowercase());
-                (folded.0.as_str(), folded.1.as_str())
+                lowered = (folded(&s), folded(t));
+                (lowered.0.as_str(), lowered.1.as_str())
             } else {
                 (s.as_str(), t.as_str())
             };
@@ -2454,19 +2497,37 @@ fn text_method(s: Text, name: &str, args: &[Val]) -> ValueResult {
             if from.is_empty() {
                 return Ok(Str(s));
             }
-            let folded;
-            let (text, part) = if args.get(2) == Some(&Bool(true)) {
-                folded = (s.to_ascii_lowercase(), from.to_ascii_lowercase());
-                (folded.0.as_str(), folded.1.as_str())
+            let lowered;
+            let ignores_case = args.get(2) == Some(&Bool(true));
+            let (text, part) = if ignores_case {
+                lowered = (folded(&s), folded(from));
+                (lowered.0.as_str(), lowered.1.as_str())
             } else {
                 (s.as_str(), from.as_str())
             };
             let mut out = String::new();
             let mut start = 0;
+            // A small letter can take another number of bytes than its
+            // capital, so places in `text` are counted over to places in `s`.
+            let (mut seen, mut own) = (0, 0);
+            let mut original = |to: usize| {
+                if !ignores_case {
+                    return to;
+                }
+                let count = text[seen..to].chars().count();
+                own += s[own..]
+                    .chars()
+                    .take(count)
+                    .map(char::len_utf8)
+                    .sum::<usize>();
+                seen = to;
+                own
+            };
             for (at, found) in text.match_indices(part) {
-                append(&mut out, &s[start..at])?;
+                let (from, to_end) = (original(at), original(at + found.len()));
+                append(&mut out, &s[start..from])?;
                 append(&mut out, to)?;
-                start = at + found.len();
+                start = to_end;
             }
             append(&mut out, &s[start..])?;
             room::work(out.len())?;
@@ -2647,6 +2708,32 @@ fn copied(xs: &[Val]) -> Result<Vec<Val>, &'static str> {
     Ok(xs.to_vec())
 }
 
+// How many `..` parts a path names. Windows drops spaces after a name.
+fn parents(path: &str) -> usize {
+    path.split(['/', '\\'])
+        .filter(|part| part.trim_end_matches(' ') == "..")
+        .count()
+}
+
+// `ignoreCase` compares the small letters that `lower` gives, one for each
+// letter, so a place in the answer is the same place in the text. A letter
+// whose small form is two characters, such as `İ`, stays as it is.
+fn small(c: char) -> char {
+    let mut lower = c.to_lowercase();
+    match (lower.next(), lower.next()) {
+        (Some('ς'), None) => 'σ',
+        (Some(one), None) => one,
+        _ => c,
+    }
+}
+
+fn folded(text: &str) -> String {
+    if text.is_ascii() {
+        return text.to_ascii_lowercase();
+    }
+    text.chars().map(small).collect()
+}
+
 fn list_method(xs: &[Val], name: &str, args: &[Val]) -> ValueResult {
     match (name, args) {
         ("utf8Text", []) => {
@@ -2664,6 +2751,8 @@ fn list_method(xs: &[Val], name: &str, args: &[Val]) -> ValueResult {
         }
         ("isEmpty", _) => Ok(Bool(xs.is_empty())),
         ("contains", [x]) => Ok(Bool(xs.iter().any(|item| item.equals(x)))),
+        // A check is run where the compiler sees it. It is not a value to find.
+        ("countOf" | "indexOf" | "split", [Function(_), ..]) => Err("KS_ARGUMENT".into()),
         ("countOf", [x]) => Ok(Int(xs.iter().filter(|v| v.equals(x)).count() as i64)),
         ("indexOf", [x] | [x, Bool(_)]) => {
             let at = if args.get(1) == Some(&Bool(true)) {

@@ -84,7 +84,7 @@ export fn page(site: map, path: string, text: string): string => path == "/quick
         assert_eq!(json_out(&output)["result"]["pages"], 5);
         let page = fs::read_to_string(out.join("quickstart/index.html")).unwrap();
         assert!(
-            page.starts_with("/quickstart/|# ") && page.ends_with("|1|0|false"),
+            page.starts_with("/quickstart/|# ") && page.ends_with("|0|0|false"),
             "{page}"
         );
         assert!(out.join("assets/x.css").is_file());
@@ -132,6 +132,37 @@ export fn page(site: map, path: string, text: string): string => site.highlight-
         }
         assert_eq!(page("lib"), "");
         assert!(!page("quickstart").is_empty());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn each_page_gets_the_library_descriptions_it_shows() {
+        let source = r#"
+export fn routes(site: map): list => [{path: "/quickstart/", chapter: "quickstart"}, {path: "/quickstart.md", chapter: "quickstart"}, {path: "/lib/", chapter: ""}, {path: "/lib/one/", chapter: ""}, {path: "/assets/search.json", chapter: ""}, {path: "/reference/", chapter: ""}]
+export fn page(site: map, path: string, text: string): string => site.libraries->map(fn(library) => library.name)->join(",")
+"#;
+        let (dir, path) = stub("descriptions", source);
+        let mut catalogue: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let manifest = json!({"schemaVersion":1,"name":"kscript/one","kind":"library","version":"0.1.0",
+            "exports":{".":"src/index.kscript"},"dependencies":{},"capabilities":[]});
+        catalogue["files"]["kscript-one/kscript.json"] = json!(manifest.to_string());
+        catalogue["files"]["kscript-one/src/index.kscript"] = json!("export fn one(): int => 1\n");
+        fs::write(&path, catalogue.to_string()).unwrap();
+        let out = dir.join("site");
+        let output = docs(&path, &["--export", out.to_str().unwrap()]);
+        assert!(output.status.success(), "{output:?}");
+        let page = |name: &str| fs::read_to_string(out.join(name)).unwrap();
+        // A guide page names no library, and a library page shows its own.
+        assert_eq!(page("quickstart/index.html"), "");
+        assert_eq!(page("lib/one/index.html"), "kscript/one");
+        for all in [
+            "quickstart.md",
+            "lib/index.html",
+            "assets/search.json",
+            "reference/index.html",
+        ] {
+            assert_eq!(page(all), "kscript/docs,kscript/one", "{all}");
+        }
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -227,7 +258,7 @@ export fn page(site: map, path: string, text: string): string => site.highlight-
         assert!(
             fs::read_to_string(out.join("quickstart/index.html"))
                 .unwrap()
-                .ends_with("|1|1|true")
+                .ends_with("|0|1|true")
         );
         // A misspelt key, a bad URL and a linked folder are refused before anything is written.
         #[cfg(unix)]

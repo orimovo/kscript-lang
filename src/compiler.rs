@@ -4055,6 +4055,17 @@ impl Compiler<'_, '_> {
             ("string", "+", other) | (other, "+", "string") if is_bytes(other) => {
                 return Err(bytes_error(self.at));
             }
+            // A union that may hold money or a duration reads the text.
+            (_, "+", "string")
+                if left.contains('|')
+                    && left
+                        .split('|')
+                        .any(|part| matches!(part.trim(), "money" | "duration")) =>
+            {
+                "any"
+            }
+            ("money", "+", "string") => "money",
+            ("duration", "+", "string") => "duration",
             ("string", "+", _) | (_, "+", "string") => "string",
             ("int", "+" | "-" | "*" | "%", "int") => "int",
             ("int", "**", "int") => "any",
@@ -5541,6 +5552,12 @@ impl Compiler<'_, '_> {
                     && matches!(receiver(&base), "list" | "any")
                 {
                     return self.callback_method(&t, name, args);
+                }
+                if matches!(name.as_str(), "countOf" | "indexOf" | "split")
+                    && matches!(receiver(&base), "list" | "any")
+                    && let Some(kind) = self.checked_search(&t, name, args)?
+                {
+                    return Ok(kind);
                 }
                 if let Some(kind) = self.hidden_method(&base, name, args)? {
                     return Ok(kind);

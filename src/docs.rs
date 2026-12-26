@@ -570,6 +570,12 @@ fn title(text: &str) -> String {
         .map_or_else(String::new, |(_, t)| t)
 }
 
+/// The page that lists one library.
+fn library_path(library: &Value) -> String {
+    let name = library["name"].as_str().unwrap_or_default();
+    format!("/lib/{}/", name.rsplit('/').next().unwrap_or_default())
+}
+
 /// Token runs for the `kscript` blocks of the pages, from the grammar the
 /// renderer exports. A library without `grammar` shows plain code.
 struct Colours {
@@ -591,9 +597,7 @@ impl Colours {
             .map(|library| {
                 let mut blocks = Vec::new();
                 crate::highlight::examples_in(library, &mut blocks);
-                let name = library["name"].as_str().unwrap_or_default();
-                let slug = name.rsplit('/').next().unwrap_or_default();
-                (format!("/lib/{slug}/"), blocks)
+                (library_path(library), blocks)
             })
             .collect::<BTreeMap<_, _>>();
         let grammar = Handler::compile_graph(graph, "grammar")
@@ -705,6 +709,7 @@ impl Site {
         site["hidden"] = json!(gone);
         site["options"]["editLinks"] =
             json!(!options.published && !options.hide.iter().any(|h| h == "edit-links"));
+        let libraries = site["libraries"].as_array().cloned().unwrap_or_default();
         let site = value(&site)?;
         let mut pages = BTreeMap::new();
         let mut total = 0;
@@ -716,10 +721,23 @@ impl Site {
                 .iter()
                 .find(|c| c.slug == chapter)
                 .map_or_else(String::new, |c| c.body());
+            // All descriptions together are most of what one value can hold. A
+            // guide page shows none and a library page its own.
+            let shown = if !chapter.is_empty() && path != QUICKSTART {
+                Some(Vec::new())
+            } else {
+                libraries
+                    .iter()
+                    .find(|library| library_path(library) == path)
+                    .map(|own| vec![own.clone()])
+            };
             let mut site = site.clone();
             if let Val::Map(site) = &mut site {
-                site.make_mut()
-                    .insert("highlight".into(), value(&colours.of(&path, chapter))?);
+                let site = site.make_mut();
+                if let Some(shown) = shown {
+                    site.insert("libraries".into(), value(&Value::Array(shown))?);
+                }
+                site.insert("highlight".into(), value(&colours.of(&path, chapter))?);
             }
             let args = vec![
                 site,

@@ -70,7 +70,7 @@
 | 04-064 | Secure random bytes as hex or base64url, any count up to 65,536 | ✅ Works |  | `random.hexToken(bytes:)` and `random.token(bytes:)` in base64url, with no right or provider. Test: testHexToken and testTokenSizes of libraries/kscript-random in kscript-libraries |  |  |
 | 04-065 | Sum and average | ✅ Works |  | list->sum() and list->average() Test: tests/methods.rs:135 |  |  |
 | 04-066 | Median, variance, standard deviation and most common number | ✅ Works |  | One to three lines each with ->sortBy(), ->average(), ->countOf() and \*\* 0.5. No named call for any of them |  |  |
-| 04-067 | Percentile of a list | 🔨 Partly | low | Four lines by hand: sort, rank, and interpolate between neighbours | No call; the interpolation is easy to get wrong | A small statistics package, or methods on lists |
+| 04-067 | Percentile of a list | ✅ Works |  | `values->percentile(90)` of kscript/collections. Test: libraries/kscript-collections/src/collections.test.kscript in kscript-libraries |  |  |
 | 04-068 | Convert a length between units | ✅ Works, written differently |  | `units.convert(12, "in", "cm")` of `kscript/units` gives 30.48. Test: kscript-libraries libraries/kscript-units/src/units.test.kscript |  |  |
 | 04-069 | Join two nodes both ways in a one-way graph | ✅ Works |  | Give fromEdges both rows, ["a", "b"] and ["b", "a"] |  |  |
 | 04-070 | Put values into a LaTeX block, made safe on the way in | ✅ Works |  | Braces in a fence stay as written, so mark the place with a word and use paper->replace("NAME", latex.escape(value)), the call of 04-044 |  |  |
