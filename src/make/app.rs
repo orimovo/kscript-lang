@@ -230,7 +230,7 @@ pub(super) fn run(args: &[String], human: bool) -> Result<Value> {
             "Example: kscript make app shop --api",
         ));
     }
-    let root = Path::new(&dir);
+    let root = &*crate::starters::located(Path::new(&dir));
     let choices = Choices::from(&words, human)?;
     if !choices.serves() {
         return crate::starters::create(&choices.kind, root, words.dry);

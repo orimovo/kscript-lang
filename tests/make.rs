@@ -525,3 +525,34 @@ export fn window(title: string, state: any, view: function, width: int = 0, heig
     let manifest = fs::read_to_string(work.0.join("2024/kscript.json")).unwrap();
     assert!(manifest.contains("app.kscript.counter"));
 }
+
+#[test]
+fn a_new_repository_takes_a_project_in_place() {
+    let work = Work::new();
+    let repo = work.0.join("repo");
+    fs::create_dir_all(repo.join(".git")).unwrap();
+    work.call(&repo, &["make", "app", "."], true);
+    assert!(repo.join("main.kscript").is_file());
+    // Work that is there already stays as it was.
+    let used = work.0.join("used");
+    fs::create_dir_all(used.join(".git")).unwrap();
+    fs::write(used.join("notes.txt"), "mine").unwrap();
+    let refused = work.call(&used, &["make", "app", "."], false);
+    assert_eq!(refused["code"], "KS_CREATE", "{refused}");
+    assert!(!used.join("main.kscript").exists());
+}
+
+#[test]
+fn a_name_without_a_namespace_says_what_a_name_is() {
+    let work = Work::new();
+    fs::write(
+        work.0.join("kscript.json"),
+        r#"{"schemaVersion":1,"name":"shop"}"#,
+    )
+    .unwrap();
+    fs::write(work.0.join("main.kscript"), "echo 1\n").unwrap();
+    let found = work.call(&work.0, &["check", "main.kscript"], false);
+    assert_eq!(found["code"], "KS_MANIFEST", "{found}");
+    assert_eq!(found["key"], "/name", "{found}");
+    assert!(found["help"].as_str().unwrap().contains("acme/shop"));
+}

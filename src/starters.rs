@@ -21,7 +21,16 @@ pub(crate) fn ignored() -> (String, Cow<'static, str>) {
     template!(".gitignore", "gitignore")
 }
 
+/// `.` and `..` have no name of their own, so the project takes that of the folder.
+pub(crate) fn located(root: &Path) -> Cow<'_, Path> {
+    match root.file_name() {
+        Some(_) => root.into(),
+        None => root.canonicalize().map_or(root.into(), Cow::Owned),
+    }
+}
+
 pub(crate) fn create(kind: &str, root: &Path, dry: bool) -> Result<Value> {
+    let root = &*located(root);
     if root.as_os_str().is_empty() || root.as_os_str().as_encoded_bytes().starts_with(b"-") {
         return Err(crate::usage());
     }
@@ -136,15 +145,26 @@ pub(crate) fn assistant<'a>(manifest: &Value) -> Files<'a> {
 }
 
 pub(crate) fn occupied() -> Value {
-    crate::diagnostic("KS_CREATE", "Use a fresh application directory.")
+    let mut error = crate::diagnostic("KS_CREATE", "Use a fresh application directory.");
+    error["help"] = json!(
+        "A folder that is there may hold .git and nothing else. Choose another name, or move its files away."
+    );
+    error
 }
 
-/// Whether a project can go here: nothing is there, or an empty folder.
+/// What a new repository or a folder that was only looked at holds.
+const UNTOUCHED: [&str; 2] = [".git", ".DS_Store"];
+
+/// Whether a project can go here: nothing is there, or a folder without work in it.
 pub(crate) fn free(root: &Path) -> bool {
     match root.symlink_metadata() {
         Ok(_) => {
             modules::regular(root).is_ok_and(|meta| meta.is_dir())
-                && fs::read_dir(root).is_ok_and(|mut files| files.next().is_none())
+                && fs::read_dir(root).is_ok_and(|mut files| {
+                    files.all(|file| {
+                        file.is_ok_and(|file| UNTOUCHED.iter().any(|name| file.file_name() == *name))
+                    })
+                })
         }
         Err(e) => e.kind() == std::io::ErrorKind::NotFound,
     }
