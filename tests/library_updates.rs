@@ -3,6 +3,7 @@
 #![cfg(feature = "ide")]
 use crate::support::{Catalogue, Package};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -638,6 +639,160 @@ fn make_keeps_a_folder_of_your_own_where_a_library_goes() {
         assert_eq!(reply["diagnostics"][0]["file"], "libraries/kscript-docker");
         assert_eq!(app.state(), state);
     }
+}
+
+/// A project as `kscript make app` leaves it: the old wire at `at`, with no
+/// pin, and a catalogue whose list of releases names those bytes.
+fn starter(at: &str) -> App {
+    let mut app = App::behind();
+    let pin = app.dependency(WIRE)["pin"].clone();
+    let part = |key: &str| pin[key].as_str().unwrap().to_owned();
+    let both = part("manifestSha256") + &part("sourceSha256");
+    let released = format!("{WIRE} 0.1.0-rc.1 {:x}\n", Sha256::digest(both));
+    fs::rename(app.root.join("libraries/kscript-wire"), app.root.join(at)).unwrap();
+    let manifest = json!({"schemaVersion": 1, "dependencies": {WIRE: {"path": at}}});
+    app.put("kscript.json", &manifest.to_string());
+    app.ok(&["lib", "get"]);
+    app.catalogue = after().file("released.txt", &released).build();
+    app
+}
+
+/// Where `lib add` puts a copy, and where the web starter does.
+const HOMES: [&str; 2] = ["libraries/kscript-wire", "kscript-wire"];
+
+#[test]
+fn a_copy_without_a_pin_moves_up_while_it_holds_what_a_release_had() {
+    for at in HOMES {
+        let app = starter(at);
+        let reply = app.ok(&["lib", "update"]);
+        assert_eq!(reply["updated"][0]["from"], "0.1.0-rc.1", "{reply}");
+        assert_eq!(reply["compiles"], true);
+        // It stays where it was, and has a pin from now on.
+        assert_eq!(app.dependency(WIRE)["path"], at);
+        assert_eq!(app.dependency(WIRE)["pin"]["version"], "0.1.0-rc.2");
+        assert!(app.text(&format!("{at}/src/index.kscript")).contains("two"));
+        assert_eq!(
+            app.root.join("libraries/kscript-wire").exists(),
+            at == HOMES[0]
+        );
+        assert_eq!(reason(&app.ok(&["lib", "update"]), WIRE), "current");
+        app.prints("11");
+    }
+}
+
+#[test]
+fn a_copy_without_a_pin_that_somebody_changed_stays() {
+    for at in HOMES {
+        let app = starter(at);
+        let file = format!("{at}/src/index.kscript");
+        app.put(&file, &format!("{OLD}\nexport fn mine(): int => 7"));
+        // The program wants what only the new one has.
+        app.put(
+            "main.kscript",
+            "import \"kscript/wire\" as wire\necho wire.two()",
+        );
+        let state = app.state();
+        for args in [
+            &["lib", "update"][..],
+            &["lib", "update", "--dry-run"],
+            &["lib", "update", "--anyway"],
+            &["lib", "update", WIRE],
+        ] {
+            let error = app.fails(args, "KS_PACKAGE_CONFLICT");
+            assert_eq!(error[0]["file"], at, "{args:?}");
+        }
+        assert_eq!(app.state(), state);
+    }
+}
+
+#[test]
+fn a_reply_without_a_main_program_does_not_say_that_it_compiles() {
+    let app = starter(HOMES[0]);
+    fs::remove_file(app.root.join("main.kscript")).unwrap();
+    assert_eq!(app.ok(&["lib", "update"])["compiles"], Value::Null);
+}
+
+/// The old manifest has no pin, so the plan says what it replaced.
+#[test]
+fn a_cut_short_update_of_a_copy_without_a_pin_puts_it_back() {
+    for at in HOMES {
+        let app = starter(at);
+        let before = app.state();
+        let done = starter(at);
+        done.ok(&["lib", "update"]);
+        let pin = done.dependency(WIRE)["pin"].clone();
+        let work = app.root.join("libraries/.change");
+        let plan = json!([{"id": WIRE, "pin": pin, "loose": true}]);
+        fs::create_dir_all(work.join("old")).unwrap();
+        fs::write(work.join("lock"), "").unwrap();
+        fs::write(work.join("plan.json"), plan.to_string()).unwrap();
+        fs::rename(app.root.join(at), work.join("old/kscript-wire")).unwrap();
+        app.ok(&["lib", "get"]);
+        assert_eq!(app.state(), before);
+    }
+}
+
+#[test]
+fn a_fresh_copy_gets_its_libraries_back_with_one_command() {
+    let app = App::new(after());
+    app.ok(&["lib", "add", WIRE]);
+    app.put("main.kscript", USES);
+    let state = app.state();
+    // As after a clone that did not take libraries/.
+    fs::remove_dir_all(app.root.join("libraries")).unwrap();
+    let reply = app.ok(&["lib", "update"]);
+    assert_eq!(reply["updated"], json!([]));
+    assert_eq!(app.state(), state);
+    app.prints("11");
+}
+
+/// A library of your own stays where it is, and gets nothing by being added.
+#[test]
+fn a_folder_of_your_own_is_added_by_its_path() {
+    let app = App::new(before());
+    Package::new("acme/conf", "0.1.0")
+        .file("src/index.kscript", OLD)
+        .write_to(&app.root.join("conf"));
+    let added = app.ok(&["lib", "add", "./conf"]);
+    assert_eq!(added["installed"][0]["status"], "added");
+    assert_eq!(app.dependency("acme/conf"), json!({"path": "conf"}));
+    assert_eq!(
+        app.ok(&["lib", "add", "./conf/"])["installed"][0]["status"],
+        "present"
+    );
+    app.put(
+        "main.kscript",
+        "import \"acme/conf\" as conf\necho conf.one()",
+    );
+    app.prints("1");
+    // Its changes count at once: nothing was copied.
+    app.put("conf/src/index.kscript", "export fn one(): int => 5");
+    app.prints("5");
+}
+
+#[test]
+fn a_folder_that_cannot_be_added_changes_nothing() {
+    let app = App::new(before());
+    let folder = |at: &str, source: &str| {
+        Package::new("acme/conf", "0.1.0")
+            .file("src/index.kscript", source)
+            .write_to(&app.root.join(at));
+    };
+    folder("conf", OLD);
+    folder("other", OLD);
+    folder("broken", "export fn one(): int => \"no\"");
+    app.put("kscript.json", "{\"schemaVersion\": 1}");
+    let manifest = app.text("kscript.json");
+    // It does not compile, it leaves the project, or it is a link.
+    app.fails(&["lib", "add", "./broken"], "KS_TYPE");
+    app.fails(&["lib", "add", "./../conf"], "KS_IMPORT_PATH");
+    let inside = app.root.join("conf").to_str().unwrap().to_owned();
+    app.fails(&["lib", "add", &inside], "KS_USAGE");
+    app.fails(&["lib", "add", "./conf", "--allow", "write"], "KS_USAGE");
+    assert_eq!(app.text("kscript.json"), manifest);
+    app.ok(&["lib", "add", "./conf"]);
+    app.fails(&["lib", "add", "./other"], "KS_PACKAGE_CONFLICT");
+    assert_eq!(app.dependency("acme/conf"), json!({"path": "conf"}));
 }
 
 #[cfg(unix)]

@@ -70,6 +70,9 @@ impl Compiler<'_, '_> {
         true
     }
     pub(super) fn finish_exit(&mut self, exit: Exit) -> Result<()> {
+        if exit != Exit::Return {
+            self.may_leave_loop()?;
+        }
         self.cleanup_exit(exit)?;
         if self.leave_region(exit) {
             return Ok(());
@@ -201,6 +204,7 @@ impl Compiler<'_, '_> {
         Ok(true)
     }
     pub(super) fn return_value(&mut self, v: Option<&Expr>) -> Result<()> {
+        self.may_return()?;
         if self.handler.is_some() {
             return self.handler_return(v);
         }

@@ -58,6 +58,16 @@ fn remove(dir: &Path) {
     eprintln!("{notice}");
 }
 
+/// The folder of the run, for a process that has to end at once.
+static FOLDER: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Deletes the data of a run whose parent is gone.
+pub(crate) fn abandon() {
+    if let Some(root) = FOLDER.get() {
+        remove(root);
+    }
+}
+
 /// Ctrl-C and a request to end leave nothing behind either.
 #[cfg(feature = "ide")]
 fn stopped(root: PathBuf) -> Result<()> {
@@ -80,6 +90,7 @@ impl Data {
         #[cfg(feature = "ide")]
         stopped(root.clone())?;
         private(&root).map_err(failed)?;
+        let _ = FOLDER.set(root.clone());
         let name = |program| root.join(Path::new(program).file_name().unwrap_or_default());
         let data = Self {
             program: program.map(name),

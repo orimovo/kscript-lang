@@ -426,7 +426,7 @@ fn updated(value: &Value) {
     }
     for item in value["kept"].as_array().into_iter().flatten() {
         let why = match item["reason"].as_str() {
-            Some("changed") => "you changed this folder",
+            Some("changed") => "it holds changes of yours",
             Some("elsewhere") => "kscript lib add did not install it",
             Some("newer") => "newer than this KScript release",
             Some("absent") => "not in this KScript release",
@@ -436,15 +436,18 @@ fn updated(value: &Value) {
         println!("  {:<28} kept: {why}", text(item, "package"));
     }
     if value["compiles"] == false {
-        println!("\nThe main program does not compile with these versions yet.");
+        println!("\nThe main program does not compile. To see why: kscript check");
     }
     needed(value);
     let any = |key: &str| value[key].as_array().is_some_and(|items| !items.is_empty());
+    let mut kept = value["kept"].as_array().into_iter().flatten();
+    let stayed = kept.any(|item| item["reason"] != "current");
     println!(
         "\n{}",
         match (value["changed"] == true, any("updated") || any("added")) {
             (true, _) => "Review the change, then run: kscript lock",
             (false, true) => "Nothing was changed.",
+            (false, false) if stayed => "Nothing was changed.",
             (false, false) => "Everything has the version of this KScript release.",
         }
     );

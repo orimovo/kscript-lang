@@ -88,7 +88,7 @@ pub(super) const TEMPLATES: &[(&str, &str, &str, &str)] = &[
     (
         "job",
         "jobs/{{file}}.kscript",
-        "Queue payload handler and retry delays",
+        "Typed job and its queue, for kscript worker",
         include_str!("stubs/job.kscript"),
     ),
     (

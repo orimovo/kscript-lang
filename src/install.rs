@@ -274,14 +274,14 @@ pub(super) fn install(
         if !missing(&place) {
             // A link, or a folder with a file missing, is no copy of it either.
             if !release.holds(&place).unwrap_or_default() {
-                return Err(occupied(&release.id));
+                return Err(occupied(&release.id, &folder(&release.id)));
             }
             continue;
         }
         // The manifest names this copy already, so it is no leftover of an add
         // that fails. A project that lost several gets them back one by one.
         let stays = listed.contains(&release.id);
-        change.stage(release, stays, None)?;
+        change.stage(release, stays, None, None)?;
     }
     let ids: Vec<&str> = items.iter().filter_map(|i| i["package"].as_str()).collect();
     let mut check = Check::new(root, &data, &change, &omit)?;
@@ -314,6 +314,48 @@ pub(super) fn install(
         reply["allowed"] = json!(given);
     }
     Ok(reply)
+}
+
+/// `lib add ./DIR` of a library that adds no command: the project takes it by
+/// its folder, which stays where it is. It gets no right.
+pub(super) fn own(root: &Path, spec: &str, release: &Release) -> Result<Value> {
+    use std::path::Component;
+    // A path in kscript.json never leaves the project.
+    let parts: Option<Vec<&str>> = Path::new(spec)
+        .components()
+        .filter(|part| *part != Component::CurDir)
+        .map(|part| match part {
+            Component::Normal(name) => name.to_str(),
+            _ => None,
+        })
+        .collect();
+    let Some(at) = parts.filter(|parts| !parts.is_empty()) else {
+        let mut e = error("KS_USAGE", "A library of your own is inside the project");
+        e["help"] = json!("Move the folder into the project, then: kscript lib add ./FOLDER");
+        return Err(e);
+    };
+    let at = at.join("/");
+    let id = &release.id;
+    // Holds the lock of the project while it reads and writes kscript.json.
+    let change = Change::begin(root)?;
+    let app = Package::load(root.to_owned(), None, PathBuf::new())?;
+    let omit: Vec<_> = app.selection(false)?.into_iter().collect();
+    let mut data = manifest(root, &app)?;
+    let item = |status: &str| json!([{"package": id, "version": release.version(), "status": status, "path": at}]);
+    if let Some(dep) = app.dependencies.get(id) {
+        if dep.path.as_ref() != Some(&at) {
+            return Err(conflict(id, CHANGED));
+        }
+        lib_get(root, &omit)?;
+        return Ok(json!({"installed": item("present"), "needs": []}));
+    }
+    data["dependencies"][id] = json!({"path": at});
+    let mut check = Check::new(root, &data, &change, &omit)?;
+    if let Some(e) = check.refusal(Some(format!("import {} as it\n", json!(id))))? {
+        return Err(e);
+    }
+    publish(root, &data, &omit)?;
+    Ok(json!({"installed": item("added"), "needs": check.needs}))
 }
 
 /// Why a library cannot work with the copies that the project keeps.
@@ -434,6 +476,11 @@ impl Check {
             omit: omit.iter().cloned().collect(),
             needs: vec![],
         })
+    }
+
+    /// Where a text stands, to come back to it after a program.
+    pub(super) fn entry(&self) -> PathBuf {
+        self.app.entry.clone()
     }
 
     /// The main program instead of a text.

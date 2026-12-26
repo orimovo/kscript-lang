@@ -16,7 +16,7 @@ const BODY: u64 = 896 * KB;
 const UPLOAD: u64 = 1024 * MB;
 
 /// Headers that only the server writes, each with what to use instead.
-const OWN: [(&str, &str); 24] = [
+const OWN: [(&str, &str); 23] = [
     ("access-control-", "Use corsOrigins"),
     ("connection", SERVER),
     ("keep-alive", SERVER),
@@ -27,7 +27,6 @@ const OWN: [(&str, &str); 24] = [
     ("upgrade", SERVER),
     ("content-length", SERVER),
     ("date", SERVER),
-    ("server", SERVER),
     ("allow", SERVER),
     ("x-content-type-options", "It is always nosniff"),
     ("cross-origin-resource-policy", "Use corsOrigins"),
@@ -66,8 +65,10 @@ pub(super) fn policy(policy: &Value) -> Result<Value, Wrong> {
             },
             "log" if value == "requests" => vec!["requests".into()],
             "log" => return Err(wrong("Give \"requests\" for a line for every request")),
-            "bodyLimit" | "uploadLimit" => {
-                let (most, help) = if key == "bodyLimit" {
+            "bodyLimit" | "formLimit" | "uploadLimit" => {
+                let (most, help) = if key == "formLimit" {
+                    (BODY, "Give a size from 1KB to 896KB, such as \"64KB\"")
+                } else if key == "bodyLimit" {
                     (
                         BODY,
                         "Give a size from 1KB to 896KB. More than that comes as a file of a form, up to uploadLimit",

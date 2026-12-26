@@ -236,11 +236,16 @@ fn extension_eligibility_is_local_to_the_calling_module_and_receiver() {
         format!("{IMPORT}echo 'two'->doubled()"),
         format!("{IMPORT}echo 'hello'->hidden()"),
         format!("{IMPORT}echo 'hello'->ordinary()"),
-        "export fn doubled(self: int): int => self * 2\necho 2->doubled()".into(),
     ] {
         p.write("main.kscript", &source);
         p.invoke("check", &[], Some("KS_METHOD"));
     }
+    // A function of the calling file is its own method.
+    p.write(
+        "main.kscript",
+        "fn doubled(self: int): int => self * 2\necho 2->doubled()",
+    );
+    assert_eq!(p.invoke("run", &[], None)["output"], "4");
     for params in [
         "self?: int",
         "self: int = 3",
