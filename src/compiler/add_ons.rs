@@ -31,6 +31,17 @@ pub(super) struct Next {
     /// `slot` this one use of the add-on has. Both are digests.
     function: String,
     slot: String,
+    /// Whether this use reads or writes the slot.
+    keeps: bool,
+}
+
+/// What `f->forget(..)` of a function with kept results drops.
+#[derive(Clone)]
+pub(super) struct Forget {
+    /// The function's identity, as `call.key` has it.
+    function: String,
+    /// The slot of each of its uses of an add-on.
+    slots: Vec<String>,
 }
 
 /// One use of an add-on that reads `call.key` or `slot`.
@@ -656,7 +667,7 @@ impl<'a> Context<'a> {
             let (call, slot) = keyed(body);
             if call || slot {
                 self.check_keyed(module, f, slot.then_some(kind.as_str()), at)?;
-                uses.push((around.len(), at));
+                uses.push((around.len(), at, slot));
             }
             given.extend(body.iter().cloned());
             around.push((owner, add_on, given));
@@ -676,14 +687,20 @@ impl<'a> Context<'a> {
         } else {
             self.identity(module, &f.name)
         };
+        let mut slots = vec![];
         // The last one written is the closest to the body.
         for (place, (owner, add_on, body)) in around.into_iter().enumerate().rev() {
             let id = first + made.len() - 1;
             let mut slot = String::new();
-            if let Some(&(_, at)) = uses.iter().find(|(used, _)| *used == place) {
+            let mut keeps = false;
+            if let Some(&(_, at, kept)) = uses.iter().find(|(used, ..)| *used == place) {
                 // The place tells two uses of one add-on apart.
                 let name = format!("{function} {place} {owner} {}", add_on.name);
                 slot = crate::modules::digest(&name);
+                keeps = kept;
+                if kept {
+                    slots.push(slot.clone());
+                }
                 self.keyed.push(Keyed {
                     module,
                     at,
@@ -697,6 +714,7 @@ impl<'a> Context<'a> {
                 cleanup: None,
                 function: function.clone(),
                 slot,
+                keeps,
             };
             // The arguments only pass through, already checked, under names
             // the add-on cannot spell.
@@ -719,7 +737,18 @@ impl<'a> Context<'a> {
             made.push((owner, plain(&add_on.name, params, kind.clone(), body)));
             self.next.insert(first + made.len() - 1, next);
         }
-        Ok(first + made.len() - 1)
+        let outer = first + made.len() - 1;
+        if !slots.is_empty() {
+            // It takes what the function takes, so that a call of `->forget`
+            // is checked and filled as a call of the function is.
+            let params = f.params.clone();
+            let forget = plain(&f.name, params, "null".into(), vec![]);
+            made.push((module, forget));
+            let id = first + made.len() - 1;
+            self.forgetters.insert(id, Forget { function, slots });
+            self.forgettable.insert(f, id);
+        }
+        Ok(outer)
     }
 
     /// Tells a function of this program from every other one, and from itself
@@ -944,6 +973,7 @@ impl<'a> Context<'a> {
             cleanup: None,
             function: String::new(),
             slot: String::new(),
+            keeps: false,
         });
         let checked = c.build_function(f);
         self.deferred.truncate(deferred);
@@ -1006,6 +1036,86 @@ impl Compiler<'_, '_> {
         Ok(true)
     }
 
+    /// The body of what `f->forget(..)` calls when it names one call: drops
+    /// that call's key from each slot.
+    pub(super) fn forget_body(&mut self, forget: Forget, params: usize) {
+        for slot in forget.slots {
+            let slot = self.key(&slot);
+            self.emit(Op::String(slot));
+            let function = self.key(&forget.function);
+            self.emit(Op::String(function));
+            for slot in 0..params {
+                self.emit(Op::Load(slot));
+            }
+            let name = self.key("#slotKey");
+            self.emit(Op::Method(name as u32, params as u32));
+            let name = self.key("#slotForget");
+            self.emit(Op::Method(name as u32, 1));
+            self.emit(Op::Pop);
+        }
+    }
+
+    /// `rates->forget()` drops every kept result of a function, and with
+    /// arguments the result of that one call. `None` for every other call.
+    pub(super) fn forget_call(&mut self, target: &Expr, args: &[Arg]) -> Result<Option<String>> {
+        let local = |name: &str| self.scopes.iter().any(|s| s.contains_key(name));
+        let (owner, name) = match &target.kind {
+            E::Name(name) if !local(name) => (self.module, name),
+            E::Property(alias, name, false, _) => {
+                let E::Name(alias) = &alias.kind else {
+                    return Ok(None);
+                };
+                let owner = self.cx.modules[self.module].imports.get(alias);
+                match owner.filter(|_| !local(alias)) {
+                    Some(&owner) => (owner, name),
+                    None => return Ok(None),
+                }
+            }
+            _ => return Ok(None),
+        };
+        let Some(&id) = self.cx.names[owner].get(name.as_str()) else {
+            return Ok(None);
+        };
+        let f = self.cx.functions[id - 1].1;
+        let Some(&forgetter) = self.cx.forgettable.get(&std::ptr::from_ref(f)) else {
+            return Ok(None);
+        };
+        self.reachable(owner, id, span(target))?;
+        if args.is_empty() {
+            let Some(forget) = self.cx.forgetters.get(&forgetter).cloned() else {
+                return Ok(None);
+            };
+            for slot in forget.slots {
+                let slot = self.key(&slot);
+                self.emit(Op::String(slot));
+                let name = self.key("#slotForget");
+                self.emit(Op::Method(name as u32, 0));
+                self.emit(Op::Pop);
+            }
+            self.emit(Op::Null);
+            return Ok(Some("null".into()));
+        }
+        #[cfg(feature = "host")]
+        self.check_steering(owner, id, span(target))?;
+        self.bind_call(owner, forgetter, args, None).map(Some)
+    }
+
+    /// Before an add-on that keeps results does anything: what was cleared
+    /// after this point is not kept by it.
+    pub(super) fn take_ticket(&mut self) -> Result<()> {
+        let Some(next) = self.next.as_ref().filter(|n| n.keeps) else {
+            return Ok(());
+        };
+        let slot = self.key(&next.slot.clone());
+        self.emit(Op::String(slot));
+        let name = self.key("#slotTicket");
+        self.emit(Op::Method(name as u32, 0));
+        let kept = self.slot()?;
+        self.emit(Op::Store(kept));
+        self.ticket = Some(kept);
+        Ok(())
+    }
+
     /// `slot.get(call.key)` and `slot.put(call.key, value, age)`.
     fn slot_call(&mut self, method: &str, args: &[Arg], at: Span) -> Result<String> {
         let Some(next) = &self.next else {
@@ -1034,8 +1144,12 @@ impl Compiler<'_, '_> {
             self.cast(&actual, &kind, Some(&value.value))?;
             let actual = self.expr(&age.value)?;
             self.cast(&actual, "duration", Some(&age.value))?;
+            match self.ticket {
+                Some(kept) => self.emit(Op::Load(kept)),
+                None => self.emit(Op::Null),
+            };
             let name = self.key("#slotPut");
-            self.emit(Op::Method(name as u32, 3));
+            self.emit(Op::Method(name as u32, 4));
             return Ok("null".into());
         }
         let name = self.key("#slotGet");

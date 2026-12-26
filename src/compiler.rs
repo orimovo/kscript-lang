@@ -585,6 +585,10 @@ struct Context<'a> {
     wrapped: HashMap<*const Function, Result<usize>>,
     /// What each compiled add-on wraps, by its body.
     next: HashMap<usize, add_ons::Next>,
+    /// The function that `f->forget(..)` calls for one call, by the address of
+    /// `f`, and what each drops, by its body.
+    forgettable: HashMap<*const Function, usize>,
+    forgetters: HashMap<usize, add_ons::Forget>,
     /// Arguments copied for add-ons so far.
     forwarded: usize,
     /// Each use of an add-on that reads `call.key` or `slot`.
@@ -999,6 +1003,8 @@ impl<'a> Context<'a> {
             record_ids: HashMap::new(),
             wrapped: HashMap::new(),
             next: HashMap::new(),
+            forgettable: HashMap::new(),
+            forgetters: HashMap::new(),
             forwarded: 0,
             keyed: vec![],
             guard_hooks: HashSet::new(),
@@ -2699,6 +2705,7 @@ fn compile_with_root(
         let mut c = Compiler::blank(&mut cx, m, function);
         c.copied = copied;
         c.next = c.cx.next.get(&id).cloned();
+        c.forget = c.cx.forgetters.get(&id).cloned();
         #[cfg(feature = "lsp")]
         {
             // Byte offsets are local to a single document.
@@ -2873,6 +2880,10 @@ struct Compiler<'a, 'b> {
     expanding: usize,
     /// The function an add-on's `next()` runs.
     next: Option<add_ons::Next>,
+    /// Where an add-on that keeps results has its ticket.
+    ticket: Option<usize>,
+    /// What the body of a `->forget(..)` function drops.
+    forget: Option<add_ons::Forget>,
     // Slots of each required named alternative. One of them holds a value.
     required: Vec<Vec<usize>>,
     handler: Option<Box<scoped::Handler>>,
@@ -2946,6 +2957,8 @@ impl<'a, 'b> Compiler<'a, 'b> {
             assigned: vec![],
             expanding: 0,
             next: None,
+            ticket: None,
+            forget: None,
             checked: Default::default(),
             required: vec![],
             handler: None,
@@ -3055,6 +3068,10 @@ impl Compiler<'_, '_> {
             let i = self.layout(members);
             self.emit(Op::Group(i, required));
         }
+        if let Some(forget) = self.forget.take() {
+            self.forget_body(forget, f.params.len());
+        }
+        self.take_ticket()?;
         self.whole_body(&f.body)?;
         if let Some(t) = &f.result
             && t != "any"
@@ -5393,6 +5410,11 @@ impl Compiler<'_, '_> {
                     && with == "withHidden"
                 {
                     return self.with_hidden(inner, fields);
+                }
+                if name == "forget"
+                    && let Some(kind) = self.forget_call(v, args)?
+                {
+                    return Ok(kind);
                 }
                 if let Some(kind) = self.held_call(e)? {
                     return Ok(kind);

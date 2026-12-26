@@ -253,3 +253,135 @@ fn packages_never_share_a_slot() {
         "{data}"
     );
 }
+
+const RATES: &str = r#"import 'acme/keep' { cache }
+export fn rates(day: string, unit: string = "GBP"): string->cache() {
+    echo "load {day} {unit}"
+    return day
+}
+// It clears itself while it is being worked out.
+export fn slow(n: int): int->cache() {
+    echo "work {n}"
+    slow->forget(n)
+    return n
+}
+fn hidden(n: int): int->cache() => n
+"#;
+
+const CLEARING: &str = r#"import './rates.kscript' as r { slow }
+fn ask() {
+    let a = r.rates("mon")
+    let b = r.rates("tue")
+    echo "-"
+}
+ask()
+ask()
+r.rates->forget("mon")
+ask()
+r.rates->forget(day: "tue", unit: "GBP")
+r.rates->forget("mon", "EUR")
+ask()
+r.rates->forget()
+ask()
+let x = slow(1)
+let y = slow(1)
+"#;
+
+#[test]
+fn a_kept_result_is_cleared_for_one_call_or_for_all() {
+    let app = App::new();
+    app.put("rates.kscript", RATES);
+    app.put("main.kscript", CLEARING);
+    app.lock();
+    let exe = app.0.join(format!("clear{}", std::env::consts::EXE_SUFFIX));
+    let (ok, data) = app.cli(&[
+        "build",
+        "main.kscript",
+        "--out",
+        exe.to_str().unwrap(),
+        "--locked",
+    ]);
+    assert!(ok, "{data}");
+    let both = "load mon GBP\nload tue GBP\n-\n";
+    let expected = format!(
+        "{both}-\nload mon GBP\n-\nload tue GBP\n-\n{both}work 1\nwork 1\n"
+    );
+    for standalone in [false, true] {
+        let mut command = Command::new(if standalone {
+            exe.to_str().unwrap()
+        } else {
+            env!("CARGO_BIN_EXE_kscript")
+        });
+        command.current_dir(&app.0).env_remove("KSCRIPT_ENV");
+        if !standalone {
+            command.args(["run", "main.kscript", "--locked"]);
+        }
+        let out = command.output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let mut printed = String::from_utf8(out.stdout).unwrap().replace('\r', "");
+        // The command answers a pipe with one document.
+        if !standalone {
+            let data: Value = serde_json::from_str(&printed).unwrap();
+            printed = format!("{}\n", data["result"]["output"].as_str().unwrap());
+        }
+        assert_eq!(printed, expected);
+    }
+    for (line, code) in [
+        ("r.rates->forget(1)", "KS_TYPE"),
+        ("r.rates->forget(wrong: \"a\")", "KS_LABEL"),
+        ("r.hidden->forget()", "KS_PRIVATE"),
+        ("parallel { a: r.rates->forget() }", "KS_PARALLEL"),
+    ] {
+        app.put(
+            "main.kscript",
+            &format!("import './rates.kscript' as r\n{line}\n"),
+        );
+        let (mut ok, mut data) = app.cli(&["lock", "main.kscript"]);
+        if ok {
+            (ok, data) = app.cli(&["check", "main.kscript"]);
+        }
+        assert!(!ok, "{line}");
+        assert_eq!(data["diagnostics"][0]["code"], code, "{line}: {data}");
+    }
+}
+
+// Each worker of one server keeps in the same slot, so each sees a clear.
+#[test]
+fn a_clear_reaches_every_worker_of_a_server() {
+    let app = App::new();
+    app.put(
+        "files/index.kscript",
+        r#"import 'acme/keep' { cache }
+export fn page(): string->cache() => hostRead("page")
+"#,
+    );
+    app.put(
+        "main.kscript",
+        r#"import 'acme/web' as web
+import 'acme/files' as files
+if web.head()->split(" ")[1] == "/clear" {
+    files.page->forget()
+    web.reply("cleared")
+} else {
+    web.reply(files.page())
+}
+"#,
+    );
+    fs::create_dir(app.0.join("data")).unwrap();
+    app.put("data/page", "one");
+    app.lock();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_kscript"));
+    command.current_dir(&app.0).env_remove("KSCRIPT_ENV");
+    command.args(["run", "main.kscript", "--listen", "127.0.0.1:0", "--serve"]);
+    command.args(["--read", "data", "--workers", "4", "--locked"]);
+    let server = Server::start(command);
+    assert_eq!(server.get("/"), "one");
+    app.put("data/page", "two");
+    for _ in 0..8 {
+        assert_eq!(server.get("/"), "one");
+    }
+    assert_eq!(server.get("/clear"), "cleared");
+    for _ in 0..8 {
+        assert_eq!(server.get("/"), "two");
+    }
+}

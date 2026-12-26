@@ -8,7 +8,7 @@ use crate::{
     values::{MAX_BYTES, Val},
 };
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, VecDeque},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
 };
@@ -56,7 +56,49 @@ impl Slot {
     }
 }
 
+/// The most clears that are remembered.
+const MAX_CLEARS: usize = 1024;
+
+struct Clear {
+    number: u64,
+    slot: String,
+    /// One call's, or every one of the slot.
+    key: Option<String>,
+}
+
+/// What was cleared and when, so that a value computed across its clear is not
+/// kept. Outlives an eviction.
+#[derive(Default)]
+struct Clears {
+    last: u64,
+    /// The latest that is no longer on the list.
+    gone: u64,
+    list: VecDeque<Clear>,
+}
+
+impl Clears {
+    fn add(&mut self, slot: &str, key: Option<&str>) {
+        if self.list.len() == MAX_CLEARS {
+            self.gone = self.list.pop_front().map_or(self.gone, |c| c.number);
+        }
+        self.last += 1;
+        self.list.push_back(Clear {
+            number: self.last,
+            slot: slot.to_owned(),
+            key: key.map(str::to_owned),
+        });
+    }
+
+    /// Whether the key was cleared after `ticket`, or might have been.
+    fn since(&self, ticket: u64, slot: &str, key: &str) -> bool {
+        let after = self.list.iter().rev().take_while(|c| c.number > ticket);
+        let cleared = |c: &Clear| c.slot == slot && c.key.as_deref().is_none_or(|k| k == key);
+        ticket < self.gone || after.into_iter().any(cleared)
+    }
+}
+
 struct Store {
+    clears: Clears,
     size: usize,
     /// The most it may keep, `MAX_TOTAL` or less where memory is small.
     most: usize,
@@ -80,13 +122,20 @@ pub fn clear() {
 /// Not while this thread reads one, which then stops instead.
 pub fn evict() {
     if let Ok(mut store) = STORE.try_lock() {
+        let clears = std::mem::take(&mut store.clears);
         *store = Store::new();
+        store.clears = clears;
     }
 }
 
 impl Store {
     const fn new() -> Self {
         Store {
+            clears: Clears {
+                last: 0,
+                gone: 0,
+                list: VecDeque::new(),
+            },
             size: 0,
             most: MAX_TOTAL,
             swept: None,
@@ -101,6 +150,15 @@ impl Store {
         }
         self.remove(slot, key);
         None
+    }
+
+    /// Drops one call's value, or every value of the slot.
+    fn forget(&mut self, slot: &str, key: Option<&str>) {
+        self.clears.add(slot, key);
+        match key {
+            Some(key) => self.remove(slot, key),
+            None => self.size -= self.slots.remove(slot).map_or(0, |s| s.size),
+        }
     }
 
     fn remove(&mut self, slot: &str, key: &str) {
@@ -178,6 +236,18 @@ pub fn call(receiver: &Val, name: &str, args: &[Val]) -> Result<Val, String> {
             }
             Ok(Val::Str(sha256::digest(&out).into()))
         }
+        ("#slotTicket", []) => {
+            let last = store().clears.last;
+            Ok(Val::Int(i64::try_from(last).map_err(|_| LIMIT)?))
+        }
+        ("#slotForget", []) => {
+            store().forget(id, None);
+            Ok(Val::Null)
+        }
+        ("#slotForget", [Val::Str(key)]) => {
+            store().forget(id, Some(key));
+            Ok(Val::Null)
+        }
         ("#slotGet", [Val::Str(key)]) => {
             let Some(bytes) = store().find(id, key, Instant::now()) else {
                 return Ok(Val::Null);
@@ -191,7 +261,8 @@ pub fn call(receiver: &Val, name: &str, args: &[Val]) -> Result<Val, String> {
             }
             Ok(value.unwrap_or(Val::Null))
         }
-        ("#slotPut", [Val::Str(key), value, Val::Duration(age)]) => {
+        ("#slotPut", [Val::Str(key), value, Val::Duration(age), Val::Int(ticket)]) => {
+            let ticket = u64::try_from(*ticket).map_err(|_| "KS_TYPE")?;
             let age = u64::try_from(*age)
                 .ok()
                 .filter(|ms| (1..=MAX_AGE as u64).contains(ms))
@@ -212,7 +283,10 @@ pub fn call(receiver: &Val, name: &str, args: &[Val]) -> Result<Val, String> {
                 let age = Duration::from_millis(age);
                 let mut store = store();
                 store.most = most;
-                crate::memory::aside(|| store.put(id, key, bytes, age, Instant::now()));
+                // The value may be from before the clear.
+                if !store.clears.since(ticket, id, key) {
+                    crate::memory::aside(|| store.put(id, key, bytes, age, Instant::now()));
+                }
             }
             Ok(Val::Null)
         }

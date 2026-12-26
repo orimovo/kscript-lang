@@ -1189,6 +1189,8 @@ impl Compiler<'_, '_> {
             assigned: vec![],
             expanding: 0,
             next: None,
+            ticket: None,
+            forget: None,
             checked: Default::default(),
             required: vec![],
             handler: None,

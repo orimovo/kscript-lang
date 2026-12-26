@@ -221,10 +221,7 @@ impl Context<'_> {
                         Op::Host(_) => HOST,
                         Op::Apply(_) | Op::Invoke(..) => DYNAMIC,
                         Op::Method(k, _)
-                            if matches!(
-                                &*self.program.strings[k as usize],
-                                "#slotGet" | "#slotPut"
-                            ) =>
+                            if self.program.strings[k as usize].starts_with("#slot") =>
                         {
                             SLOT
                         }

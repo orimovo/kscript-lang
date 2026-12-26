@@ -133,7 +133,7 @@ fn what_cannot_be_compared_gets_no_key_and_is_not_kept() {
         let put = call(
             &text("refused"),
             "#slotPut",
-            &[text("k"), value, Val::Duration(1000)],
+            &[text("k"), value, Val::Duration(1000), Val::Int(i64::MAX)],
         );
         assert_eq!(put.is_ok(), code == LIMIT);
         assert_eq!(
@@ -142,12 +142,54 @@ fn what_cannot_be_compared_gets_no_key_and_is_not_kept() {
         );
     }
     for age in [0, -1, MAX_AGE + 1, i64::MAX, i64::MIN] {
-        let args = [text("k"), Val::Int(1), Val::Duration(age)];
+        let args = [text("k"), Val::Int(1), Val::Duration(age), Val::Int(0)];
         assert_eq!(
             call(&text("refused"), "#slotPut", &args),
             Err("KS_ADDON_SLOT".into())
         );
     }
+}
+
+#[test]
+fn a_value_computed_across_its_clear_is_not_kept() {
+    let mut clears = Clears::default();
+    let ticket = clears.last;
+    clears.add("a", Some("k"));
+    assert!(clears.since(ticket, "a", "k"));
+    // Another call of the function, and another function, keep theirs.
+    assert!(!clears.since(ticket, "a", "j"));
+    assert!(!clears.since(ticket, "b", "k"));
+    // What started after the clear is kept.
+    assert!(!clears.since(clears.last, "a", "k"));
+    clears.add("a", None);
+    assert!(clears.since(ticket, "a", "j"));
+    // Past what is remembered, everything that old counts as cleared.
+    for _ in 0..MAX_CLEARS {
+        clears.add("c", None);
+    }
+    assert_eq!(clears.list.len(), MAX_CLEARS);
+    assert!(clears.since(ticket, "b", "k"));
+    assert!(!clears.since(clears.last, "b", "k"));
+}
+
+#[test]
+fn a_clear_drops_one_call_or_the_slot() {
+    let mut store = Store::new();
+    let (now, age) = (Instant::now(), Duration::from_secs(5));
+    for (slot, key) in [("a", "k"), ("a", "j"), ("b", "k")] {
+        store.put(slot, key, bytes(&Val::Int(1)), age, now);
+    }
+    store.forget("a", Some("k"));
+    assert_eq!(store.get("a", "k", now), None);
+    assert_eq!(store.get("a", "j", now), Some(Val::Int(1)));
+    store.forget("a", None);
+    assert_eq!(store.get("a", "j", now), None);
+    assert_eq!(store.get("b", "k", now), Some(Val::Int(1)));
+    // What is not there is no mistake, and the count stays right.
+    store.forget("a", None);
+    store.forget("none", Some("k"));
+    store.forget("b", None);
+    assert_eq!(store.size, 0);
 }
 
 #[test]

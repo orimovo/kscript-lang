@@ -1782,11 +1782,27 @@ export modifier cache<T>(age: duration = 5m) on fn(..): T {
 | Read | `T?`. A value past its age, damaged or no longer of the declared type is `null` |
 | Refused | At the `->` (`KS_ADDON_SLOT`): a hidden or function parameter, a hidden or function result, a result that is sealed or holds a sealed type at any depth, and a function that itself, or through what it calls, reads or answers the current request, or runs a `->can` or `->use` further in, on a function or a route. As it runs: a hidden value (`KS_HIDDEN`) or function (`KS_TYPE`) inside an argument or result |
 
+Clear a kept result when what it came from changes (unreleased):
+
+```kscript fragment
+rates->forget("GBP")   // that call only, with defaults filled in
+rates->forget()        // every kept result of rates
+```
+
+| Rule | Detail |
+| --- | --- |
+| Spelling | On a declared function with an add-on that uses `slot`, also `alias.rates->forget()` and a listed name. It takes what the function takes, so a wrong argument is the same error as in a call. A `forget` of your own with that receiver does not run for such a function |
+| What goes | What this function's add-ons kept. Another function that kept a result made from it keeps it until its own age |
+| While computing | A value that was being computed during a clear is returned but not kept |
+| Reach | This process: every worker of one `kscript serve`. Another server, a `kscript worker` and a `kscript schedule` keep theirs. For several processes, pass a version that you raise in `kscript/shared` as an argument: `rates(version(), "GBP")` |
+| Access | A clear calls no guard and answers `null`. It only drops values, and needs no permission |
+| Not there | Not in a `parallel` entry or a component's computed value |
+
 The function's own guards run on every call, kept or not. Pass whatever decides the answer, such as the person or the tenant, as an argument ([security](security.md#kept-results)).
 
 An add-on's body is checked where it is declared, used or not. It keeps its library's grants and the wrapped body keeps its own ([security](security.md#function-add-ons)).
 
-Not built: clearing a kept value, keys of your own, add-ons on methods, `->alias.name()`, and hover, definition and rename on an add-on's name ([design](../plans/plan-web.md#library-add-ons)). Check: `cargo test --locked --all-features --test it -- add_ons:: add_on_slots::`.
+Not built: keys of your own, add-ons on methods, `->alias.name()`, and hover, definition and rename on an add-on's name ([design](../plans/plan-web.md#library-add-ons)). Check: `cargo test --locked --all-features --test it -- add_ons:: add_on_slots::`.
 
 ## Typed route literals
 

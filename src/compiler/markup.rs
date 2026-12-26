@@ -672,7 +672,7 @@ impl Context<'_> {
             }
             // What an add-on kept depends on earlier calls and the clock.
             Op::Method(k, _)
-                if matches!(&*self.program.strings[k as usize], "#slotGet" | "#slotPut") =>
+                if self.program.strings[k as usize].starts_with("#slot") =>
             {
                 return Some("A computed value cannot use an add-on that keeps results");
             }
