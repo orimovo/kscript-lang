@@ -126,6 +126,7 @@ impl Package {
 #[derive(Default)]
 pub struct Catalogue {
     packages: Vec<Package>,
+    files: Vec<(String, String)>,
 }
 
 impl Catalogue {
@@ -138,11 +139,20 @@ impl Catalogue {
         self
     }
 
+    /// A file of the catalogue that belongs to no package.
+    pub fn file(mut self, key: &str, text: &str) -> Self {
+        self.files.push((key.into(), text.into()));
+        self
+    }
+
     /// The catalogue document, byte-for-byte what `build` writes.
     pub fn document(&self) -> Value {
         let mut files = Map::new();
         for package in &self.packages {
             package.insert(&mut files);
+        }
+        for (key, text) in &self.files {
+            files.insert(key.clone(), text.clone().into());
         }
         json!({"schemaVersion": 1, "fixture": true,
             "ideSha256": format!("{:x}", Sha256::digest(EDITOR)), "files": files})
