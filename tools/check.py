@@ -158,6 +158,10 @@ def check_gate_names(workflows):
         if not re.search(r"(?m)^jobs:[ \t]*(#.*)?\n(\s*(#.*)?\n)*  [^\s#]", text):
             raise ValueError(f"{path.name} must write each job two spaces in, on the lines below `jobs:`")
         # Elsewhere the name may stand in a comment only, however the job is written.
+        # The preliminary verdict uses the same pinned branch-name and time
+        # checks. The action reference is not a job name.
+        if path.name == "quick.yml":
+            text = re.sub(r"(?m)^      - uses: orimovo/mergify-config/ci-ok@[0-9a-f]{40} # v1$", "", text)
         if path.name != "ci.yml" and re.search(r"(?i)ci-ok", re.sub(r"(?m)(^|\s)#.*$", "", text)):
             raise ValueError(f"{path.name} must not name a job ['ci-ok']")
         names = (re.findall(r"(?m)^  ['\"]?([\w-]+)['\"]? *:", text)
