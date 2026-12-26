@@ -721,7 +721,7 @@ A [component](components.md) keeps the values that changed in the page. The page
 
 | Threat | Rule |
 | --- | --- |
-| A changed value is edited | HMAC-SHA-256 over the component, site, page, visitor and time. The compiler carries `hostSeal` for `kscript/component` only |
+| A changed value is edited | HMAC-SHA-256 over the component, site, page, visitor and time. The compiler carries `hostSeal` for the `kscript/component` that the application declares only |
 | Another package signs a state | Only the application, `kscript/routes` and the code that the compiler writes may call the functions of `kscript/component`. For another package it is `KS_GRANT`, also through a function value. It may still declare components |
 | A value of one visitor, page or component is used in another | The signature names all three. The visitor is a cookie whose name ends in `session`, `sessionid`, `sessid`, `sid`, `auth`, `token` or `guest`, that of `kscript/auth`, or the `Authorization` header |
 | ⚠️ A copied page | With such a cookie, a stranger gets 409. With another cookie name, a page is not bound to a person: the stranger can read it, and press it with their own rights |

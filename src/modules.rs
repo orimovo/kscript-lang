@@ -518,12 +518,10 @@ impl Module {
         self.declared_as("kscript/clock")
     }
 
-    /// A file of the package that draws components. Only the application picks
-    /// the one package of a name, so the name is enough here too.
+    /// A file of the one package that draws components.
     #[cfg(feature = "host")]
     pub(crate) fn draws(&self) -> bool {
-        let manifest = self.manifest.as_ref();
-        manifest.is_some_and(|m| m["name"] == "kscript/component")
+        self.declared_as("kscript/component")
     }
 
     /// Whether this file may call the functions of [`Module::draws`] that say

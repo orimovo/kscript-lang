@@ -417,13 +417,14 @@ done
     assert_eq!(result["result"]["passed"], 3, "{result}");
 }
 
-// These two libraries reach the host of a test. Only the package that the
-// application declares under the name has their calls.
+// These libraries have host calls of their own. They belong to the package
+// that the application declares under the name.
 #[test]
-fn only_the_declared_package_has_the_host_calls_of_a_test() {
+fn only_the_declared_package_has_the_host_calls_of_its_name() {
     for (name, call) in [
         ("kscript/test-app", "hostTestRequest(\"\")"),
         ("kscript/clock", "hostSetClock(1)"),
+        ("kscript/component", "hostNote(\"a\", 1)"),
     ] {
         let p = Project::new("", "");
         p.write("main.kscript", "echo 1\n");
@@ -437,19 +438,19 @@ fn only_the_declared_package_has_the_host_calls_of_a_test() {
             (
                 "other",
                 "acme/other",
-                format!("import \"{name}\" as own\nexport fn go(): any => own.go()\n"),
+                format!("import \"{name}\" as own\nexport fn go(): any => own.field()\n"),
                 json!({(name):{"path":"own"}}),
             ),
             (
                 "other/own",
                 name,
-                format!("export fn go(): any => {call}\n"),
+                format!("export fn field(): any => {call}\n"),
                 json!({}),
             ),
             (
                 "declared",
                 name,
-                "export fn go() {}\n".to_owned(),
+                "export fn field() {}\n".to_owned(),
                 json!({}),
             ),
         ] {
