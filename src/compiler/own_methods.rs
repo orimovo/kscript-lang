@@ -461,6 +461,7 @@ impl Compiler<'_, '_> {
         let (owner, method) = self.cx.own_method(of, name).unwrap_or_default();
         self.emit(Op::Load(held));
         let start = self.body.ops.len();
+        let written = self.argument_code.len();
         let own = format!("#{of}");
         let kind = self.bind_call(owner, method, args, Some((&own, v)))?;
         let checked = |op: &Op| {
@@ -469,7 +470,12 @@ impl Compiler<'_, '_> {
                 Op::Cast(_) | Op::CastChoice(_) | Op::Refine(..) | Op::Parse(_) | Op::Boundary(_)
             )
         };
-        match self.body.ops[start..].iter().any(checked) {
+        // What an argument checks for a call of its own is not this one's.
+        let arguments = self.argument_code.split_off(written);
+        let own_check = |(at, op): (usize, &Op)| {
+            checked(op) && !arguments.iter().any(|&(a, b)| (a..b).contains(&at))
+        };
+        match self.body.ops.iter().enumerate().skip(start).any(own_check) {
             true => Err(err("KS_TYPE", self.at, "Arguments do not fit")),
             false => Ok(kind),
         }

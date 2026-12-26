@@ -2674,6 +2674,9 @@ struct Compiler<'a, 'b> {
     /// The call that is compiled as the built-in, one branch of a call that
     /// picks when it runs.
     plain_call: Option<usize>,
+    /// The instructions of each written argument of a call, apart from the
+    /// check of the parameter. See `own_methods.rs`.
+    argument_code: Vec<(usize, usize)>,
     /// Where the last call to a declared function ended, and what it gives.
     returned: (usize, updates::Back),
     /// The other mistakes of this body, when all of them are wanted.
@@ -2723,6 +2726,7 @@ impl<'a, 'b> Compiler<'a, 'b> {
             dropped: Default::default(),
             updating: None,
             plain_call: None,
+            argument_code: vec![],
             returned: (usize::MAX, updates::Back::Other),
             kept: None,
             function,
@@ -6014,7 +6018,16 @@ impl Compiler<'_, '_> {
                 }
                 let mut actual = match word {
                     Some(kind) => kind,
-                    None => self.expr_for(&arg.value, &expected)?,
+                    None => {
+                        let from = self.body.ops.len();
+                        let kind = self.expr_for(&arg.value, &expected)?;
+                        // A literal is checked as the parameter's type while
+                        // it is built.
+                        if !matches!(arg.value.kind, E::Map(..) | E::List(_)) {
+                            self.argument_code.push((from, self.body.ops.len()));
+                        }
+                        kind
+                    }
                 };
                 if let Some(g) = generic
                     && g.fallback.as_ref() == Some(&p.name)

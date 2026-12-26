@@ -231,3 +231,25 @@ export fn open(): Box => Box(inner: Sink(n: 1))
         );
     }
 }
+
+/// What an argument checks for its own call is not the method's to answer for.
+#[test]
+fn a_check_inside_an_argument_does_not_drop_the_method() {
+    let program = project(&main(
+        "import './checked.kscript' as checked\necho checked.run(checked.open(), 5)\n",
+    ))
+    .file(
+        "checked.kscript",
+        "export struct Box {
+    n: int
+    fn get(key: string): string => 'own'
+}
+fn name(i: int): string => 'n'
+export fn open(): Box => Box(n: 1)
+export fn run(x: any, v: any) => x->get(name(v))
+",
+    );
+    program.prints("own");
+    let ran = native(&program);
+    assert_eq!(ran.stdout, b"own\n", "{ran:?}");
+}
