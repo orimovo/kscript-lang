@@ -5803,7 +5803,7 @@ impl Compiler<'_, '_> {
                             .get(alias)
                             .copied()
                             .ok_or_else(|| {
-                                err("KS_IMPORT", span(receiver), "Unknown import alias")
+                                self.unknown_alias(receiver, (alias, n), span(target))
                             })?;
                         (m, n)
                     }

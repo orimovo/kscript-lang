@@ -2979,6 +2979,13 @@ impl<'a> Parser<'a> {
                 )
             }
             "throw" => S::Expr(self.expr(0)?),
+            word @ ("function" | "func" | "def")
+                if self.ahead(2) == "("
+                    && self.ahead(1).starts_with(|c: char| c.is_alphabetic() || c == '_')
+                    && !self.aliased(word) =>
+            {
+                return Err(self.foreign("Write fn to declare a function", "fn"));
+            }
             "if" => {
                 self.bump();
                 let mut branches = vec![];
@@ -2988,6 +2995,9 @@ impl<'a> Parser<'a> {
                     branches.push((test, self.control_body()?));
                     if self.text() == "else" {
                         self.own_line();
+                    }
+                    if matches!(self.text(), "elif" | "elsif" | "elseif") {
+                        return Err(self.foreign("Write else if", "else if"));
                     }
                     if !self.take("else") {
                         break;
@@ -4709,6 +4719,36 @@ impl<'a> Parser<'a> {
         error["replacement"] = json!(word);
         Err(error)
     }
+    /// A word of another language at the cursor, with what KScript writes.
+    #[cold]
+    fn foreign(&self, message: &str, ours: &str) -> Value {
+        let mut error = self.peek().error(message);
+        error["fix"] = json!(ours);
+        error
+    }
+    /// Whether an import of this file gave itself the word as its name.
+    fn aliased(&self, word: &str) -> bool {
+        let named = |pair: &[Token]| pair[0].text == "as" && pair[1].text == word;
+        self.tokens.windows(2).any(named)
+    }
+    /// `x++` and `x--` at the end of a statement.
+    fn counting(&self, op: &str) -> Result<()> {
+        let second = self.tokens.get(self.at + 1);
+        let next = self.tokens.get(self.at + 2);
+        if matches!(op, "+" | "-")
+            && let Some(second) = second
+            && second.text == op
+            && second.start == self.peek().end
+            && next.is_none_or(|t| t.newline || matches!(t.text, "" | ";" | "}" | ")"))
+        {
+            let ours = if op == "+" { " += 1" } else { " -= 1" };
+            let text = format!("Write x{ours} to change x by one");
+            let mut error = diagnostic_at("KS_SYNTAX", &text, self.peek().start, second.end);
+            error["fix"] = json!(ours);
+            return Err(error);
+        }
+        Ok(())
+    }
     // `{ value }` in an `if` expression.
     fn branch_value(&mut self) -> Result<Expr> {
         self.need("{")?;
@@ -5486,6 +5526,7 @@ impl<'a> Parser<'a> {
             if self.height >= LIMIT {
                 return Err(self.peek().error("Expression chain exceeds nesting limit"));
             }
+            self.counting(op)?;
             match op {
                 "&&" => self.retired(self.peek(), "and")?,
                 "||" => self.retired(self.peek(), "or")?,

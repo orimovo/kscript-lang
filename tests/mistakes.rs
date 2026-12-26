@@ -514,6 +514,35 @@ fn a_mistake_carries_the_edit_that_puts_it_right() {
     assert!(!found[0].2 && found[0].1.contains("Off"), "{found:?}");
 }
 
+#[test]
+fn words_from_other_languages_are_answered_with_ours() {
+    for (source, from, to) in [
+        ("print(\"a\")\n", "print", "echo"),
+        ("console.log(\"a\")\n", "console.log", "echo"),
+        ("function f() { return 1 }\n", "function", "fn"),
+        ("func add(a: int) { return a }\n", "func", "fn"),
+        ("def f() {}\n", "def", "fn"),
+        ("var x = 1\nx++\n", "++", " += 1"),
+        ("var x = 1\nx--\necho x\n", "--", " -= 1"),
+        ("let x = nil\n", "nil", "null"),
+        ("let x = None\n", "None", "null"),
+        ("let x = undefined\n", "undefined", "null"),
+        ("if true {} elif false {}\n", "elif", "else if"),
+    ] {
+        // A tool never writes these by itself: the place may want more.
+        let expected = (from.to_owned(), to.to_owned(), false);
+        assert_eq!(edits(source), [expected], "{source}");
+    }
+    // The same words stay names of the project's own.
+    for source in [
+        "fn print(text: string): string => text\necho print(\"a\")\n",
+        "let nil = 1\necho nil\n",
+        "let x = 1\necho x - -1\necho x--1\n",
+    ] {
+        assert_eq!(one(source), [], "{source}");
+    }
+}
+
 #[cfg(feature = "lsp")]
 mod fix {
     use super::*;
