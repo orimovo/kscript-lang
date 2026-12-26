@@ -360,7 +360,7 @@ mod protocol {
         std::fs::write(root.join("main.kscript"), text).unwrap();
         std::fs::write(root.join("other.kscript"), "export fn one(): int => 1\n").unwrap();
         let root = root.canonicalize().unwrap();
-        let uri = &format!("file://{}/main.kscript", root.display());
+        let uri = &format!("{}/main.kscript", address(&root));
         let mut client = Client::launch_with(&mut cli(), Some(&root));
         client.initialize();
         client.send(
