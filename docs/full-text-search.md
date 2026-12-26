@@ -2,8 +2,65 @@
 
 | You want to search | Use |
 | --- | --- |
+| Records in your database | [`Book->search(..)`](#search-your-records), in `kscript/orm` |
 | A few texts that a program holds | [`kscript/search`](#an-index-in-memory), in memory |
 | Very many records, or with typos forgiven | [A search server](#a-search-server), `kscript/search-server` |
+
+## Search your records
+
+The table is the index. There is nothing to build, fill or clear: saving a row is enough.
+
+```kscript next
+import "kscript/orm" as orm
+import "kscript/database" as database
+
+orm Book { id: orm.Id, title: string, body: string, pages: int }
+database.migrate([database.tables([Book])])
+Book->create(title: "Café Cosmos", body: "A diner among the stars", pages: 120)
+Book->create(title: "Dune", body: "Frank Herbert", pages: 412)
+
+echo Book->search("cafe cosm", [.title, .body])->rows(10)->map(fn(book) => book.title)
+
+let page = Book->search("", [.title])->where(.pages > 100)->orderBy(.pages, desc)->paginate(20, page: "1")
+echo page.total
+```
+
+It prints `[Café Cosmos]` and `2`. [Set up a database](database.md#set-up) first.
+
+| Rule | |
+| --- | --- |
+| Words | A row must hold every word, each in any of the fields |
+| Match | Part of a word is enough. Letter case and accents do not count |
+| Order | The best match first: a word in an earlier field counts for more. After `orderBy` your order comes first |
+| No text | `null`, `""` or only spaces keeps every row, so a handler's `q: string?` goes in as it is |
+| Filters | `where`, in either order. Owned and soft-deleted rows stay out as in every read |
+| Fields | 1 to 8 text fields. A `hidden` field is refused |
+| Long input | The first 8 words of the first 512 characters. A word is cut at 64 |
+| Size | The database reads every row that `where` leaves |
+
+### Pages from a folder of Markdown
+
+A table can hold documents that are not records of yours. This script fills one from `pages/`, then searches it. Run it again after a page changed.
+
+```kscript next
+import "kscript/io" as io
+import "kscript/orm" as orm
+import "kscript/database" as database
+
+orm Page { id: orm.Id, path: string(unique), title: string, body: string }
+database.migrate([database.tables([Page])])
+
+for file in io.list("pages", pattern: "*.md", deep: true).items {
+    let text = io.readText(file.name)
+    let title = (text->split("\n")->first() ?? "")->replace("# ", "")
+    let id = Page->findBy(path: file.name)?.id ?? Page->create(path: file.name, title: title, body: text).id
+    Page->update(id, title: title, body: text)
+}
+
+for page in Page->search("boil wat", [.title, .body])->rows(10) => echo "{page.title} ({page.path})"
+```
+
+With `pages/tea.md` starting `# Making tea` and holding "Boil the water", it prints `Making tea (pages/tea.md)`. Give it the folder with `--read .`. A page whose file is gone stays until you delete its row.
 
 ## An index in memory
 
@@ -88,7 +145,6 @@ The index has no filters. Put only searchable text in it, keep a separate index 
 
 Going over a limit fails with `SearchError` or a type error.
 
-To search more records than this, query a [database](database.md) with your own SQL.
 
 Reference: [kscript/search](https://kscript.orimovo.co.uk/docs/lib/search/).
 

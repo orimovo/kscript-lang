@@ -51,6 +51,12 @@ impl<'c, 'a> Reading<'c, 'a> {
                 arms.iter().all(|(_, value)| self.value(value))
                     && any.as_ref().is_none_or(|(_, value)| self.value(value))
             }
+            // An arm that leaves gives the match nothing. What its statements
+            // return is refused by `statement`.
+            E::Block(stmts) => match stmts.last().map(|s| &s.kind) {
+                Some(S::Expr(last)) => self.value(last),
+                _ => super::nullability::exits(stmts),
+            },
             E::Catch(input, _, fallback) => self.value(input) && self.value(fallback),
             E::Name(name) => self
                 .known(name)
@@ -130,6 +136,11 @@ impl<'c, 'a> Reading<'c, 'a> {
     }
 
     fn statement(&mut self, stmt: &'c Stmt) -> bool {
+        // What an arm of a `match` returns is not read, so it is not written.
+        let arms = crate::naming::arm_blocks(stmt);
+        if arms.into_iter().any(super::updates::gives_value) {
+            return false;
+        }
         match &stmt.kind {
             S::Return(value) => value.as_ref().is_none_or(|value| self.value(value)),
             S::Bind {
