@@ -848,7 +848,7 @@ type Adapter = (
 // change validation just as an implementation can.
 #[cfg(feature = "host")]
 #[rustfmt::skip]
-const REVIEWED: [Adapter; 27] = [
+const REVIEWED: [Adapter; 28] = [
     ("kscript/http", "7466ddc79a76831433660b58df0bc5bd6712b7b98f5b53f03dcfd7b3957fe505", &[
         ("status.kscript", "bbb7c91035bce9f97499f597d43d7f065f2e081ff375121b80e80bdf2112aa50"),
         ("types.kscript", "adad1408254bd6bd9f74cfdb959345c57a262e72c9502fe8845bb8527e9f246d"),
@@ -922,6 +922,8 @@ const REVIEWED: [Adapter; 27] = [
     ("kscript/terminal", "09f40e10a387d7dd463f01cb376605c37e03087900b8c36ce104eded51baf8dd", &[]),
     // 0.1.0-rc.3 asks for a type of the script's own.
     ("kscript/terminal", "50f7932911310778dc93c8defff49f3822a41f1517ac6efea3f8eda0ee0843ee", &[]),
+    // 0.1.0-rc.6 says whether a line can be drawn again.
+    ("kscript/terminal", "c49cea9849257e7e4f76a7b5c1fc40aa4eec6fad35fd74f28d6560df6c62eba6", &[]),
     ("kscript/settings", "7f29634129d5e2abe2e5de7cad678dc7b3d1f8d5150f5b976a2b382bdaa1cde9", &[]),
     ("kscript/net", "0432916e55530f2d2fcbc4442c4181127078f38b9290ee9f2e4805757afed7af", &[]),
     ("kscript/redis", "e2e5e7ed7ba490f4d2b95e693228fdc33195f29ef5ee02f02c44c0194eb83a60", &[]),
