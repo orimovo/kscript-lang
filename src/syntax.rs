@@ -1667,6 +1667,8 @@ struct Parser<'a> {
     height: usize,
     clause: bool,
     condition: bool,
+    // The next `match` is a line of its own.
+    alone: bool,
     allow_assert: bool,
     // The formatter accepts retired spellings, such as `&&` and a split
     // function arrow, so that it can rewrite them.
@@ -1758,6 +1760,7 @@ impl<'a> Parser<'a> {
             height: 0,
             clause: false,
             condition: false,
+            alone: false,
             allow_assert: true,
             legacy: false,
             anonymous: false,
@@ -3224,7 +3227,10 @@ impl<'a> Parser<'a> {
                 }
             }
             _ => {
-                let target = self.expr(0)?;
+                self.alone = self.text() == "match";
+                let target = self.expr(0);
+                self.alone = false;
+                let target = target?;
                 if matches!(self.text(), "=" | "+=" | "-=" | "*=" | "/=" | "%=") {
                     let (name, path) = self.path(target)?;
                     S::Assign {
@@ -4749,6 +4755,7 @@ impl<'a> Parser<'a> {
     // Kept out of `atom` and `expr`: those recurse once per nesting level, so
     // their stack frames stay small.
     fn match_expression(&mut self) -> Result<E> {
+        let alone = std::mem::take(&mut self.alone);
         self.bump();
         let input = self.condition()?;
         self.tokens[self.at].block = true;
@@ -4763,7 +4770,7 @@ impl<'a> Parser<'a> {
             self.tokens[self.at].statement = true;
             let pattern = self.arm_patterns()?;
             self.need("=>")?;
-            cases.push((pattern, self.arm_body()?));
+            cases.push((pattern, self.arm_body(alone)?));
             self.take(",");
         }
         let mut fallback = None;
@@ -4771,7 +4778,7 @@ impl<'a> Parser<'a> {
             self.tokens[self.at].statement = true;
             let word = self.bump();
             self.need("=>")?;
-            fallback = Some(((word.start, word.end), Box::new(self.arm_body()?)));
+            fallback = Some(((word.start, word.end), Box::new(self.arm_body(alone)?)));
             self.take(",");
         } else if cases.is_empty() {
             let mut error = self.peek().error("Add an `any` arm");
@@ -4813,12 +4820,15 @@ impl<'a> Parser<'a> {
         self.text() == "{" && first != "}" && !key
     }
 
-    fn arm_body(&mut self) -> Result<Expr> {
+    /// `alone`: the match is a line of its own, so `if` in an arm is one too.
+    fn arm_body(&mut self, alone: bool) -> Result<Expr> {
         let start = self.peek().start;
         let outer = std::mem::replace(&mut self.condition, false);
         let kind = if self.statements_ahead() {
             E::Block(self.block()?)
-        } else if matches!(self.text(), "echo" | "return" | "break" | "continue") {
+        } else if matches!(self.text(), "echo" | "return" | "break" | "continue")
+            || alone && self.text() == "if"
+        {
             E::Block(vec![self.statement(false)?])
         } else {
             let value = self.expr(0)?;

@@ -20,6 +20,24 @@ fn range(pattern: &Expr) -> Option<(&Expr, &Expr, bool)> {
     }
 }
 
+/// The values that a block can give: its last line, or the last line of each
+/// branch of an `if` with an `else` that ends it.
+pub(super) fn results(stmts: &[Stmt]) -> Vec<&Expr> {
+    let mut found = vec![];
+    let mut pending = vec![stmts];
+    while let Some(stmts) = pending.pop() {
+        match stmts.last().map(|s| &s.kind) {
+            Some(S::Expr(value)) => found.push(value),
+            Some(S::If(branches, no)) if !no.is_empty() => {
+                pending.push(no);
+                pending.extend(branches.iter().rev().map(|(_, yes)| yes.as_slice()));
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
 fn number(kind: &str) -> bool {
     matches!(kind, "int" | "float")
 }
@@ -291,6 +309,14 @@ impl Compiler<'_, '_> {
         let entry = self.facts.clone();
         let (kind, leaves) = match &body.kind {
             E::Block(stmts) => (self.arm_block(stmts, placed)?, nullability::exits(stmts)),
+            // In a match that is a line of its own, a call is a line too, so a
+            // bare update stores what it gives.
+            E::Method(..) | E::Safe(..) if placed == Some(true) => {
+                self.at = (body.start, body.end);
+                self.expression_statement(body)?;
+                self.emit(Op::Null);
+                (None, false)
+            }
             _ => {
                 if let (E::Match(..), Some(statement)) = (&body.kind, placed) {
                     self.place = Some((updates::node(body), statement));
@@ -330,6 +356,18 @@ impl Compiler<'_, '_> {
                 self.at = (*start, *end);
                 Some(self.expr(value)?)
             }
+            Some((
+                Stmt {
+                    kind: S::If(branches, no),
+                    start,
+                    end,
+                },
+                before,
+            )) if !no.is_empty() => {
+                self.statements(before)?;
+                self.at = (*start, *end);
+                self.arm_if(branches, no, placed)?
+            }
             last => {
                 self.statements(stmts)?;
                 let gives = last.is_some_and(|_| !nullability::exits(stmts));
@@ -349,6 +387,52 @@ impl Compiler<'_, '_> {
         self.pop_scope();
         self.stacked = stacked;
         Ok(kind)
+    }
+
+    /// The `if` that ends a block is its value: each branch is a block too.
+    fn arm_if(
+        &mut self,
+        branches: &[(Expr, Vec<Stmt>)],
+        no: &[Stmt],
+        placed: Option<bool>,
+    ) -> Result<Option<String>> {
+        let mut ends = Vec::with_capacity(branches.len());
+        let mut kinds = vec![];
+        let mut after = None;
+        for (test, yes) in branches {
+            let mark = self.assigned.len();
+            self.condition(test)?;
+            let jump = self.emit(Op::BranchFalse(0));
+            let entry = self.facts.clone();
+            let otherwise = self.proves(test, false, mark);
+            self.learn(self.proves(test, true, mark));
+            let dropped = self.never(test).then(|| self.mark());
+            let kind = self.arm_block(yes, placed)?;
+            if !nullability::exits(yes) {
+                nullability::merge(&mut after, &self.facts);
+            }
+            match &dropped {
+                Some(mark) => self.rewind(mark),
+                None => {
+                    kinds.extend(kind);
+                    ends.push(self.emit(Op::Jump(0)));
+                }
+            }
+            self.patch(jump);
+            self.facts = entry;
+            self.learn(otherwise);
+        }
+        kinds.extend(self.arm_block(no, placed)?);
+        if !nullability::exits(no) {
+            nullability::merge(&mut after, &self.facts);
+        }
+        if let Some(after) = after {
+            self.facts = after;
+        }
+        for end in ends {
+            self.patch(end);
+        }
+        Ok((!kinds.is_empty()).then(|| joined(kinds)))
     }
 
     /// Refuses a `return` that would leave values behind.

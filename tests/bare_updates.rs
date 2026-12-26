@@ -272,6 +272,10 @@ page->withHeader('a', 'b')
 page->authorize(false)
 page->withHeader('c', 'd')
 assert(not page.allowed and page.headers == { a: 'b', c: 'd' })
+var armed = pages.page()
+match 1 { 1 => armed->authorize(false), any => armed->withHeader('a', 'b') }
+match 2 { 1 => armed->authorize(true), any => armed->withHeader('e', 'f') }
+assert(not armed.allowed and armed.headers == { e: 'f' })
 assert(before.allowed and before.headers == {})
 // Nothing to store: no result, or another type.
 before->note()
@@ -304,9 +308,6 @@ fn a_dropped_security_verb_never_passes_silently() {
             assert_eq!(error["code"], "KS_IMMUTABLE", "{body}\n{error}");
         }
         for body in [
-            format!(
-                "var page = pages.page()\nmatch 1 {{ 1 => page->{call}, any => page->{call} }}"
-            ),
             format!("var page = pages.page()\ntrue ? page->{call} : page->{call}"),
             format!("var held = {{ page: pages.page() }}\nheld.page->{call}"),
         ] {
@@ -346,7 +347,7 @@ fn a_result_nothing_can_keep_is_refused() {
         "var rows = [[1]]\nrows[0]->push(2)",
         "fn f(x: any) {\n  x->trim()\n}\nf('a')",
         // No place of its own.
-        "var xs = [1]\nmatch 1 { 1 => xs->push(2), any => xs->push(3) }",
+        "var xs = [1]\nmatch 1 { 1 => true ? xs->push(2) : xs, any => xs }",
         // A function changes nothing by itself.
         "fn twice(n: int): int => n * 2\ntwice(2)",
         "fn more(xs: list<int>): list<int> => xs->push(1)\nvar xs = [1]\nmore(xs)",

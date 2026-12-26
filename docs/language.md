@@ -877,7 +877,7 @@ echo page.open  // false
 | Gives back the receiver's type, on a `var` | Updates it, with the checks of the written assignment: declared types, hidden values, field rules and size limits. A failed update changes nothing |
 | The same, on a `let`, parameter, loop variable, captured binding, type name or the result of a call, as in `xs->push(1)->push(2)` | `KS_IMMUTABLE` |
 | The same, on an item of a declared list, as in `rows[0]->push(1)` for `list<list<int>>` | Updates it. Each key runs once, then the receiver is read, then the arguments run. This works for built-in methods. Assign the result of your own method |
-| The same, in a `match` arm or ternary | `KS_UNUSED_RESULT`. Give the call its own line |
+| The same, in a ternary or in an arm of a `match` whose value is used | `KS_UNUSED_RESULT`. Give the call its own line. In a `match` that is a line of its own, an arm is a line too and updates |
 | Gives a list of other items: `map`, `pluck`, `chunk`, `window`, `zip`, `split`, `flatten` | `KS_UNUSED_RESULT` |
 | On an untyped value, such as parsed JSON or a field of a map literal | `KS_UNUSED_RESULT`. Assign the result, or declare the type |
 | Calls your own method that returns a value and declares no result type | `KS_UNUSED_RESULT` |
@@ -1087,8 +1087,9 @@ echo seen
 | `1, 2 =>` | Any of the values or members. With several members, a tagged enum or union arm binds nothing |
 | `3..7`, `7..=10` | `..` stops before the end and `..=` takes it, as everywhere. For `int`, `float`, `money`, `duration` and text |
 | Ranges and values that overlap, or a range that holds no value | `KS_UNREACHABLE` |
-| `=> { .. }` | Statements. Where the `match` gives a value, the last line is that value. A block with no value there is `KS_TYPE` |
+| `=> { .. }` | Statements. Where the `match` gives a value, the last line is that value, also when that line is an `if` with an `else`. A block with no value there is `KS_TYPE` |
 | `=> echo`, `return`, `break`, `continue`, `total += n` | One statement, on the line of the arm |
+| `=> if ..`, `=> items->push(n)` | In a `match` that is a line of its own, an arm needs no braces for these (unreleased) |
 | A map as an arm's value | `{key: value}` and `{}` stay maps |
 
 See the [match tests](../tests/match_arms.rs).

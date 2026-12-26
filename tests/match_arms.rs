@@ -270,3 +270,111 @@ echo [same(null, null), same(1, null), same(1, \"1\"), differ(null, null)]",
     )
     .prints("[true, false, false, false]");
 }
+
+#[test]
+fn a_block_that_ends_in_if_else_gives_its_value() {
+    Program::new(
+        r#"fn name(n: int, x: int?): string => match n {
+    1 => {
+        let big = n > 0
+        if big { "one" } else { "none" }
+    }
+    2 => {
+        if x == null {
+            "no x"
+        } else if x > 1 {
+            "x is {x + 1}"
+        } else {
+            return "left early"
+        }
+    }
+    any => if n > 2 { "more" } else { "less" }
+}
+struct Page { title: string, body: string = "" }
+fn page(n: int): Page {
+    let p: Page = match n {
+        1 => { if n > 0 { {title: "a"} } else { {title: "b"} } }
+        any => { {title: "c"} }
+    }
+    return p
+}
+echo [name(1, null), name(2, null), name(2, 4), name(2, 0), name(3, null), name(0, null)]
+echo page(1).title"#,
+    )
+    .prints("[one, no x, x is 5, left early, more, less]\na");
+    for (source, code) in [
+        (
+            "let s = match 1 { 1 => { if true { 2 } }, any => 0 }",
+            "KS_NO_EFFECT",
+        ),
+        (
+            "let s = match 1 { 1 => { if true { 2 } else { echo 3 } }, any => 0 }",
+            "KS_TYPE",
+        ),
+    ] {
+        refuses(source, code);
+    }
+}
+
+#[test]
+fn an_arm_of_a_match_that_is_a_line_takes_if_without_braces() {
+    Program::new(
+        r#"var seen: list<int> = []
+for n in [1, 2, 3, 4] {
+    match n {
+        1 => if n > 0 { seen->push(10) } else { echo "never" }
+        2 => if n > 5 { echo "never" }
+        3 => if n > 2 {
+            echo "three"
+            seen->push(30)
+        } else {
+            echo "never"
+        }
+        any => if n > 3 { "a value" } else { "another" },
+    }
+}
+echo seen"#,
+    )
+    .prints("three\n[10, 30]");
+}
+
+#[test]
+fn an_arm_of_a_match_that_is_a_line_updates_a_var() {
+    Program::new(
+        r#"var xs = [1]
+var word = "a"
+var rows: list<list<int>> = [[1]]
+var none: list<int>? = null
+for n in [1, 2, 3, 4] {
+    match n {
+        1 => xs->push(2),
+        2 => word->upper()
+        3 => rows[0]->push(3)
+        any => none?->push(4)
+    }
+}
+echo xs
+echo word
+echo rows"#,
+    )
+    .prints("[1, 2]\nA\n[[1, 3]]");
+    for (source, code) in [
+        (
+            "let xs = [1]\nmatch 1 { 1 => xs->push(2), any => {} }",
+            "KS_IMMUTABLE",
+        ),
+        (
+            "var xs = [1]\nlet n = match 1 { 1 => xs->push(2), any => [0] }\necho n\necho xs",
+            "",
+        ),
+        (
+            "var xs = [1]\nmatch 1 { 1 => true ? xs->push(2) : xs, any => {} }",
+            "KS_UNUSED_RESULT",
+        ),
+    ] {
+        match code {
+            "" => Program::new(source).prints("[1, 2]\n[1]"),
+            code => refuses(source, code),
+        }
+    }
+}

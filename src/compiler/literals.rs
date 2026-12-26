@@ -109,10 +109,12 @@ impl<'a> Compiler<'a, '_> {
                     None => Ok(()),
                 }
             }
-            E::Block(stmts) => match stmts.last().map(|s| &s.kind) {
-                Some(S::Expr(last)) => self.literal(last, expected, false),
-                _ => Ok(()),
-            },
+            E::Block(stmts) => {
+                for last in arms::results(stmts) {
+                    self.literal(last, expected, false)?;
+                }
+                Ok(())
+            }
             E::Binary(a, op, b) if op == "??" => {
                 self.literal(a, expected, false)?;
                 self.literal(b, expected, false)
