@@ -8,6 +8,7 @@ Rows 06-069 and 15-094. `post("/report", make)->timeout(30s)`, at most 15m, 5 s 
 | Only the application's own `->timeout` on `kscript/routes` counts; in a package it is a build error | `compiler/scoped.rs` | two package tests |
 | Such a program serves with 2 workers; a written `--workers 1` is refused | `system.rs` | refused at start, built program |
 | Long requests never take the last worker: 503 with `Retry-After` | `sockets.rs`, `system.rs` | two long and one short |
+| The longer time only for a request that is all in; what comes behind it is read and dropped | `system.rs` | sent more and left, all in only |
 | A visitor who left ends the request: waits look every 100 ms | `system.rs`, `process.rs`, `service.rs` | frees the worker |
 | Once the answer is out, a closing client stops nothing | `system.rs` | work after the answer |
 | The limit per address counts a long request | unchanged | limit for each visitor |

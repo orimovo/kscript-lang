@@ -288,6 +288,8 @@ struct Connection {
     claim: Option<crate::sockets::Claim>,
     // The client sends a body that nobody has read.
     unread: bool,
+    // All of the request is in, so what the socket still holds is no part of it.
+    whole: bool,
     // Who asks, as far as the host believes it.
     seen: Option<crate::proxy::Seen>,
     // Reads and writes wait, unlike those of a connection as the host has it.
@@ -781,6 +783,56 @@ thread_local! {
 // How often a long request looks, and the longest it waits without looking.
 const LOOK: Duration = Duration::from_millis(100);
 
+/// How long the body of this request is, `None` where the head leaves that to
+/// the program to judge. `Expect: 100-continue` asks for a word first, which
+/// the host says.
+pub(crate) fn framed(head: &str) -> Option<u64> {
+    let mut found = None;
+    for line in head.lines().skip(1) {
+        let Some((name, value)) = line.split_once(':') else {
+            continue;
+        };
+        if ["transfer-encoding", "upgrade"]
+            .iter()
+            .any(|other| name.eq_ignore_ascii_case(other))
+            || (name.eq_ignore_ascii_case("expect")
+                && !value.trim().eq_ignore_ascii_case("100-continue"))
+        {
+            return None;
+        }
+        if name.eq_ignore_ascii_case("content-length") {
+            if found.is_some() {
+                return None;
+            }
+            found = Some(value.trim());
+        }
+    }
+    let Some(size) = found else {
+        return Some(0);
+    };
+    let digits = size.bytes().all(|b| b.is_ascii_digit());
+    size.parse().ok().filter(|_| digits)
+}
+
+/// Whether `have` bytes after this head are all that the request has.
+fn all_in(head: &str, have: usize) -> bool {
+    framed(head).is_some_and(|size| size <= have as u64)
+}
+
+/// Reads and drops what a client sent behind its request. True once it has
+/// closed. Bounded, so one that keeps sending does not hold the program.
+fn hung_up(mut client: &TcpStream) -> bool {
+    let mut rest = [0; 4096];
+    for _ in 0..16 {
+        match client.read(&mut rest) {
+            Ok(0) => return true,
+            Ok(_) => {}
+            Err(error) => return left(&error),
+        }
+    }
+    false
+}
+
 /// The client of the long request on this thread closed its connection.
 fn departed() -> bool {
     VISITOR.with_borrow_mut(|visitor| {
@@ -794,10 +846,9 @@ fn departed() -> bool {
             let _ = visitor
                 .client
                 .set_read_timeout(Some(Duration::from_millis(1)));
-            visitor.left = match visitor.client.peek(&mut [0]) {
-                Ok(count) => count == 0,
-                Err(error) => left(&error),
-            };
+            // The request is all in, so what comes now is no part of it, and
+            // the end of the stream shows only behind it.
+            visitor.left = hung_up(&visitor.client);
         }
         visitor.left
     })
@@ -2905,13 +2956,16 @@ impl Host {
         let time = u64::try_from(time.min(LONGEST)).map_err(|_| "KS_TYPE")?;
         let time = Duration::from_millis(time);
         if time > TIMEOUT && self.long.is_none() {
+            let connection = self.stream.as_ref().ok_or("KS_STREAM")?;
+            // What is still to come hides a client that left, so such a
+            // request has no more than the usual time.
+            if !connection.whole {
+                return Ok(Val::Bool(true));
+            }
+            let client = connection.socket.try_clone().map_err(|_| "KS_IO")?;
             let Some(place) = self.sockets.long() else {
                 self.full();
                 return Err(STOPPED);
-            };
-            let client = match &self.stream {
-                Some(connection) => connection.socket.try_clone().map_err(|_| "KS_IO")?,
-                None => return Err("KS_STREAM"),
             };
             self.long = Some(place);
             VISITOR.set(Some(Visitor {
@@ -2979,6 +3033,7 @@ impl Host {
             (Val::Str(head), true) => Some(head.to_string()),
             _ => None,
         };
+        let whole = matches!(&value, Val::Str(head) if all_in(head, remainder.len()));
         self.stream = Some(Connection {
             socket: stream,
             remainder: Some(remainder),
@@ -2987,6 +3042,7 @@ impl Host {
             head: head.clone(),
             replay: head,
             unread: false,
+            whole,
             seen,
             waits: true,
         });
@@ -3109,6 +3165,8 @@ impl Host {
         } = ready;
         self.meet(seen, &head);
         self.begin();
+        // A body in a file is one that the host waited for to its end.
+        let whole = body.is_some() || !unread && all_in(&head, remainder.len());
         BODY.set(body.map(Into::into));
         let again = next.then(|| head.clone());
         self.stream = Some(Connection {
@@ -3120,6 +3178,7 @@ impl Host {
             replay: again,
             claim,
             unread,
+            whole,
             seen,
             waits: false,
         });
@@ -3366,6 +3425,7 @@ impl Host {
             http: true,
             claim: back.claim,
             unread: true,
+            whole: false,
             seen: back.seen,
             waits: true,
         });

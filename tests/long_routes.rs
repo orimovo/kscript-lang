@@ -316,6 +316,11 @@ fn a_visitor_who_left_frees_the_worker() {
     settle();
     assert!(busy(&server.get("/probe")));
     drop(gone);
+    freed(&server);
+}
+
+// The place of a long request is free again.
+fn freed(server: &Server) {
     let left = Instant::now();
     loop {
         let next = server.get("/probe");
@@ -325,6 +330,46 @@ fn a_visitor_who_left_frees_the_worker() {
         assert!(busy(&next), "{next}");
         assert!(left.elapsed() < Duration::from_secs(5), "{next}");
         thread::sleep(Duration::from_millis(100));
+    }
+}
+
+#[test]
+fn a_visitor_who_sent_more_and_left_frees_the_worker() {
+    let project = Project::new("more");
+    let server = project.run(&[]);
+    let mut gone = server.ask("/endless");
+    settle();
+    gone.write_all(b"x").unwrap();
+    settle();
+    drop(gone);
+    freed(&server);
+}
+
+#[test]
+fn a_request_has_more_time_only_once_it_is_all_in() {
+    let project = Project::new("whole");
+    let server = project.run(&[]);
+    let send = |rest: &str| {
+        let mut stream = TcpStream::connect(server.address).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(40)))
+            .unwrap();
+        write!(stream, "POST /long HTTP/1.1\r\nHost: localhost\r\n{rest}").unwrap();
+        stream
+    };
+    // A body that the host does not read on its own, of which a part came.
+    let part = send("Content-Length: 2000000\r\n\r\nx");
+    settle();
+    let next = server.get("/probe");
+    assert!(next.ends_with("probe"), "{next}");
+    let text = answer(part);
+    assert!(text.starts_with("HTTP/1.1 500 "), "{text}");
+    for whole in [
+        "Content-Length: 1\r\n\r\nx",
+        "Transfer-Encoding: chunked\r\n\r\n1\r\nx\r\n0\r\n\r\n",
+    ] {
+        let text = answer(send(whole));
+        assert!(text.ends_with("slept 8000"), "{text}");
     }
 }
 
