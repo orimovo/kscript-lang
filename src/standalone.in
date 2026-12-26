@@ -59,7 +59,9 @@ impl State {
         self.remaining.saturating_sub(self.next_check).saturating_sub(1)
     }
 
-    #[inline(always)]
+    // One copy for the program. A copy at each of its thousands of calls took
+    // a tenth of the file.
+    #[inline(never)]
     fn push(&mut self, value: Val) {
         self.stack.push(value)
     }

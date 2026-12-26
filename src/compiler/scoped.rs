@@ -1123,6 +1123,7 @@ impl Compiler<'_, '_> {
             checked: Default::default(),
             required: vec![],
             handler: None,
+            no_address: None,
             at: self.at,
             spans: vec![],
             wanted: None,
