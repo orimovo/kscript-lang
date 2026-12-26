@@ -1,5 +1,5 @@
 //! A `self:` function is a method in the file that declares it.
-use crate::support::program::{Program, rejects};
+use crate::support::program::Program;
 
 #[test]
 fn a_function_of_the_file_is_a_method() {
