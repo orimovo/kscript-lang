@@ -292,6 +292,8 @@ pub(super) struct Handler {
     raises: bool,
     // The check of a result that a `try` of the body itself must not catch.
     late: Option<(Op, Span)>,
+    // A function value with no written result may end without one.
+    open: bool,
 }
 
 /// What a refusal says. Also how a compiled guard is told from other code.
@@ -1126,6 +1128,8 @@ impl Compiler<'_, '_> {
             reads: None,
             placed: None,
             dropped: Default::default(),
+            place: None,
+            stacked: None,
             updating: None,
             returned: (usize::MAX, updates::Back::Other),
             kept: None,
@@ -1666,7 +1670,7 @@ impl Compiler<'_, '_> {
             #[cfg(not(feature = "host"))]
             let named = vec![];
             let body = child.body.as_ref().unwrap();
-            self.handler_hook(body, value, open, Some(named), false)?
+            self.handler_hook(body, value, open, Some(named), false, false)?
         };
         self.at = member;
         // A page that changed something while it was drawn is drawn once more,
@@ -3389,16 +3393,23 @@ impl Compiler<'_, '_> {
         Ok(())
     }
 
+    /// As `handler_body`, for a function with no written result: it may end,
+    /// or `return` alone, and then gives `null`.
+    pub(super) fn open_body(&mut self, stmts: &[Stmt], result: String) -> Result<()> {
+        self.handler_hook(stmts, result, false, None, false, true)
+            .map(|_| ())
+    }
+
     pub(super) fn handler_body(&mut self, stmts: &[Stmt], result: String) -> Result<()> {
         // A block method answers its library, not a client.
-        self.handler_hook(stmts, result, false, None, false)
+        self.handler_hook(stmts, result, false, None, false, false)
             .map(|_| ())
     }
 
     /// As `handler_body`, for a function value: whoever calls it can catch a
     /// result that is not of its type.
     pub(super) fn raising_body(&mut self, stmts: &[Stmt], result: String) -> Result<()> {
-        self.handler_hook(stmts, result, false, None, true)
+        self.handler_hook(stmts, result, false, None, true, false)
             .map(|_| ())
     }
 
@@ -3411,8 +3422,10 @@ impl Compiler<'_, '_> {
         text: bool,
         named: Option<Vec<(String, usize)>>,
         raises: bool,
+        open: bool,
     ) -> Result<Hook> {
-        if !result.is_empty() && !returns(stmts) {
+        let ends = !result.is_empty() && !returns(stmts);
+        if ends && !open {
             return Err(err(
                 "KS_RETURN",
                 self.at,
@@ -3433,6 +3446,7 @@ impl Compiler<'_, '_> {
             named: named.unwrap_or_default(),
             raises,
             late: None,
+            open,
         }));
         let loops = std::mem::take(&mut self.loops);
         let regions = std::mem::take(&mut self.regions);
@@ -3440,7 +3454,7 @@ impl Compiler<'_, '_> {
         self.regions = regions;
         self.loops = loops;
         let handler = std::mem::replace(&mut self.handler, outer).unwrap();
-        if handler.result.is_empty() {
+        if handler.result.is_empty() || ends {
             self.emit(Op::Null);
         }
         for i in handler.exits {
@@ -3461,6 +3475,10 @@ impl Compiler<'_, '_> {
             if value.is_some() {
                 return Err(err("KS_RETURN", self.at, "Unexpected method result"));
             }
+            self.emit(Op::Null);
+            return self.finish_exit(Exit::Return);
+        }
+        if value.is_none() && self.handler.as_ref().unwrap().open {
             self.emit(Op::Null);
             return self.finish_exit(Exit::Return);
         }
@@ -3702,7 +3720,10 @@ impl Compiler<'_, '_> {
         let caught = std::mem::take(&mut self.caught);
         // Another call may give the same literals other types.
         let checked = std::mem::take(&mut self.checked);
-        self.handler_body(&f.body, ty.clone())?;
+        match f.result {
+            Some(_) => self.handler_body(&f.body, ty.clone())?,
+            None => self.open_body(&f.body, ty.clone())?,
+        }
         self.checked = checked;
         self.expanding -= 1;
         self.caught = caught;

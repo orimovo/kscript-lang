@@ -189,3 +189,16 @@ fn a_generic_instance_offers_its_fields_and_the_types_inside_its_brackets() {
         );
     }
 }
+
+#[test]
+fn own_methods_and_both_arrows_are_completed() {
+    for (source, items) in [
+        (
+            "fn shout(self: string): string => self\nfn f(name: string) => name->sho▏",
+            json!(["shout()"]),
+        ),
+        ("fn f(name: string?) => name?->upp▏", json!(["upper()"])),
+    ] {
+        assert_eq!(complete(source)["items"], items, "{source}");
+    }
+}

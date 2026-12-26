@@ -366,6 +366,43 @@ fn generated_blocks_serve_and_register_without_implicit_permissions() {
     exercise_server(&root, "route", Command::new(CLI).args(["run", entry]), true);
 }
 
+#[test]
+fn a_made_job_names_its_packages_and_checks_as_its_comment_says() {
+    support::needs_released_catalogue!();
+    let temp = Directory::new("job");
+    let root = &temp.0;
+    fs::write(
+        root.join("kscript.json"),
+        r#"{"schemaVersion":1,"dependencies":{}}"#,
+    )
+    .unwrap();
+    let run = |args: &[&str]| invoke(Command::new(CLI).current_dir(root).args(args), None);
+    let made = run(&["make", "job", "SendEmail"]);
+    assert_eq!(made["missing"], json!(["kscript/job", "kscript/queue"]));
+    for package in ["kscript/job", "kscript/queue"] {
+        run(&["lib", "add", package]);
+    }
+    let mut manifest: Value =
+        serde_json::from_slice(&fs::read(root.join("kscript.json")).unwrap()).unwrap();
+    for package in ["kscript/job", "kscript/queue"] {
+        manifest["dependencies"][package]["service"] = json!(true);
+    }
+    fs::write(root.join("kscript.json"), manifest.to_string()).unwrap();
+    run(&["lib", "get"]);
+    // The lines of the comment in the made file, then the call that it names.
+    let source = fs::read_to_string(root.join("jobs/send-email.kscript")).unwrap();
+    let mut main: String = source
+        .lines()
+        .filter_map(|line| line.strip_prefix("//     "))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    assert_eq!(main.lines().count(), 2);
+    main.push_str("SendEmail->dispatch(id: 1)\n");
+    fs::write(root.join("main.kscript"), main).unwrap();
+    run(&["lock", "main.kscript"]);
+    run(&["check", "main.kscript", "--locked"]);
+}
+
 #[cfg(feature = "ide")]
 #[test]
 fn named_environment_preserves_the_docker_plan_and_requires_a_grant() {
