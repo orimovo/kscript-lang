@@ -222,7 +222,6 @@ $ kscript lib update --dry-run
 Nothing was changed.
 
 $ kscript lib update
-$ kscript lock
 ```
 
 | Rule | Detail |
@@ -240,7 +239,7 @@ $ kscript lock
 | A package of your own | Stays |
 | Your program | The main program is compiled with the new versions first. If that fails, nothing changes and you see the errors. `--anyway` takes the versions, so that you can change your code after it |
 | `compiles` in the reply | Also said when nothing moved. `false` when the main program does not compile, or lacks a right. `null` without a main program |
-| `kscript.lock` | Is not written. Review the change, then run `kscript lock` |
+| `kscript.lock` and `kscript.dev.lock` | Both are renewed for the libraries that moved, or neither is. A lock that the project does not have is not made. `locks` in the reply says which happened |
 | All or nothing | A failure puts everything back. If the command is killed, the next `kscript lib get`, `add`, `why` or `update` repairs the folders |
 
 A project of the last KScript release, for example from `kscript make app shop --fullstack`:
@@ -248,10 +247,16 @@ A project of the last KScript release, for example from `kscript make app shop -
 ```
 $ kscript update          # the new release, with its libraries
 $ cd shop
-$ kscript lib update      # moves the copies up
-$ kscript lock
+$ kscript lib update      # moves the copies up, renews the locks
 $ kscript test
 ```
+
+| The locks stay as they were when | `locks.why` | Then |
+| --- | --- | --- |
+| A program or the tests would get a new right, or a moved library lacks one | `right`, with `package` and `rights` | Give the right in `kscript.json` if you want it, then run the commands in `locks.run` |
+| Something differs that the update did not move: `kscript.json` or a package of your own changed since the lock, or a lock cannot be read | `different` | Review it, then run the commands in `locks.run` |
+| A program or test does not compile, as after `--anyway` | `compile` | Change your code, then run the commands in `locks.run` |
+| A lock cannot be written | `write` | Make it writable, then run the commands in `locks.run` |
 
 Tests: [library_updates.rs](../tests/library_updates.rs). Every pull request also moves the starters of the last release to the new build ([starter_upgrade.py](../tools/starter_upgrade.py)).
 

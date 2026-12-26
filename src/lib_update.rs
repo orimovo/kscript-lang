@@ -1,9 +1,11 @@
 //! `lib update`: the installed libraries at the versions of this release. It
 //! compiles the main program with them before anything changes, never replaces
-//! a folder that somebody changed, and gives no right.
+//! a folder that somebody changed, and gives no right. Then it renews every
+//! lock, or none: see `Renewal`.
 //!
 //! `kscript make app` copies libraries without a pin. Such a copy counts as
 //! installed only while its bytes are exactly those of a release.
+use super::super::locks::Renewal;
 use super::change::{Change, exact, folder, missing, occupied, slug};
 use super::install::{Check, Release, conflict, declared, manifest, shares};
 use super::*;
@@ -116,6 +118,8 @@ pub(crate) fn update(names: &[String], dry: bool, anyway: bool) -> Result<Value>
     }
     let mut change = Change::begin(root)?;
     let app = Package::load(root.to_owned(), None, PathBuf::new())?;
+    let whole = root.canonicalize().map_err(|_| denied())?;
+    let renewal = Renewal::of(&Package::load(whole, None, PathBuf::new())?);
     let omit: Vec<_> = app.selection(true)?.into_iter().collect();
     let mut data = manifest(root, &app)?;
     // Commands that a package keeps beside the project, not in its manifest.
@@ -332,16 +336,36 @@ pub(crate) fn update(names: &[String], dry: bool, anyway: bool) -> Result<Value>
         e["also"] = Value::Array(also);
         return Err(e);
     }
+    let mut locks = Value::Null;
     if !dry && changed {
+        let named = |item: &Value| item["package"].as_str().map(str::to_owned);
+        let moved: BTreeSet<String> = updated.iter().chain(&added).filter_map(named).collect();
+        let clean = pins.iter().filter(|(id, pin)| {
+            let at = app.dependencies.get(**id).and_then(|dep| dep.path.as_ref());
+            at.is_some_and(|at| exact(&root.join(at), pin))
+        });
+        let clean: BTreeSet<String> = clean.map(|(id, _)| (*id).to_owned()).collect();
+        let blocked = if !problems.is_null() {
+            Some(json!({"why": "compile"}))
+        } else {
+            needs.first().map(
+                |item| json!({"why": "right", "package": item["package"], "rights": item["needs"]}),
+            )
+        };
         for id in again {
             super::add(id, false, &[])?;
         }
         change.commit(&data, &omit)?;
+        locks = renewal.renew(&moved, &clean, blocked);
     }
     // Unknown without a main program, unless a library already failed.
     let compiles = (there || !problems.is_null()).then(|| problems.is_null() && !lacks);
-    Ok(json!({
+    let mut reply = json!({
         "updated": updated, "added": added, "kept": kept, "needs": needs,
         "changed": changed && !dry, "compiles": compiles
-    }))
+    });
+    if !locks.is_null() {
+        reply["locks"] = locks;
+    }
+    Ok(reply)
 }
