@@ -82,6 +82,44 @@ Run `kscript update` for either managed profile. The updater detects a developer
 
 On Linux the updater uses curl and sha256sum. On macOS it uses curl and shasum. Windows uses Windows PowerShell. The updater reads the release version selected by the online installer and checks the downloaded native setup against that release’s SHA-256 manifest. It keeps the install location and profile. It skips downgrades and leaves project dependencies and locks alone. Updating a CLI does not update extensions already installed in an editor. To change profiles or select another library catalogue, rerun the installer with the desired options.
 
+## Switching versions
+
+`kscript version` keeps releases side by side. The installed `kscript` runs the right one for each command. The developer CLI has it.
+
+```sh
+kscript version                  # which version runs here, what chose it, where it is
+kscript version list             # the versions on this computer
+kscript version install 0.18     # keep a version: a release, a series or latest
+kscript version use 0.18.0       # this computer's version. use latest goes back
+kscript version pin 0.18         # write "kscript": "0.18" into kscript.json
+kscript version unpin
+kscript version remove 0.18.0
+```
+
+| Asked for by, first wins | Set with |
+| --- | --- |
+| `KSCRIPT_USE=0.18.0`, for one command | your shell or CI |
+| `"kscript"` in the nearest `kscript.json` of the folder you are in | `kscript version pin` |
+| This computer's version | `kscript version use` |
+| Otherwise the installed `kscript` | the installer or `kscript update` |
+
+A release is `0.18.0` or a candidate such as `0.19.0-rc.1`. A series such as `0.18` means its newest release. A series and `latest` never pick a candidate.
+
+`kscript.json` is data from the project: it names a release or a series, never a path or an address. Opening a project downloads nothing. A version that is not here stops the command with `KS_VERSION_MISSING`, which names the command to run. `kscript version install` without a version gets the one asked for here. In CI, `--install-version` in front of a command does both:
+
+```sh
+kscript --install-version test
+```
+
+`install`, `use` and `pin` download. They check a release as [`kscript update`](#update-kscript) does: the platform's installer for the same profile against `SHA256SUMS`, then what the installer verifies. Each version has its own folder, `versions/VERSION` below the installation, with its own [global libraries](packages.md). A step that fails changes nothing.
+
+| Limit | What happens |
+| --- | --- |
+| Releases up to 0.17.1 cannot read `"kscript"` in a project | `pin` refuses them (`KS_VERSION_PIN`). Use `version use` for them, outside pinned projects |
+| The production CLI and built programs | Accept the setting and switch nothing |
+| A build from source | Switches nothing |
+| `kscript update` | Updates the installed `kscript` only. A chosen or pinned version stays |
+
 ## Uninstall KScript
 
 Close running KScript processes and editors first. Review the [shell script](../uninstall.sh) or [PowerShell script](../uninstall.ps1) before running it.
@@ -100,7 +138,7 @@ curl -fsSL https://raw.githubusercontent.com/orimovo/kscript-lang/main/uninstall
 
 For a custom installation run the downloaded script with `sh uninstall.sh --root /absolute/path` or `.\uninstall.ps1 -Root 'D:\Tools\KScript'`. Supply the installation root containing `bin`. Custom roots skip PATH changes. With the default root, use `--no-modify-path` or `-NoModifyPath` to keep PATH settings.
 
-The scripts remove managed binaries and bundled assets and clean the default installer’s persistent PATH entries. They preserve projects, user files and extensions installed in editors. Remove those extensions from the editor if desired. Open a new terminal to pick up PATH changes.
+The scripts remove managed binaries and bundled assets, also of [kept versions](#switching-versions), and clean the default installer’s persistent PATH entries. They preserve projects, user files and extensions installed in editors. Remove those extensions from the editor if desired. Open a new terminal to pick up PATH changes.
 
 ## Try the calendar, CSV and query libraries
 

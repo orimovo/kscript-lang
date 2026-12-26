@@ -106,6 +106,25 @@ class Uninstall(unittest.TestCase):
                 self.assertEqual((self.home / ".profile").read_bytes(), b"")
             self.remove()
 
+    def test_kept_versions_go_with_it(self):
+        self.install()
+        versions = self.root / "versions"
+        kept = versions / "0.2.0" / "bin"
+        kept.mkdir(parents=True)
+        (kept / ".kscript-install").write_bytes(b"0.2.0\n")
+        (kept / self.cli.name).write_bytes(b"managed CLI")
+        (versions / "default").write_bytes(b"0.2.0\n")
+        other = versions / "mine" / "bin"
+        other.mkdir(parents=True)
+        (other / self.cli.name).write_bytes(b"not ours")
+        tools = versions / "0.2.0" / "kscript.json"
+        tools.write_bytes(b"user data")
+        self.remove()
+        self.assertFalse(kept.exists())
+        self.assertFalse((versions / "default").exists())
+        self.assertEqual(tools.read_bytes(), b"user data")
+        self.assertEqual((other / self.cli.name).read_bytes(), b"not ours")
+
     def test_preserve_user_files_and_settings(self):
         self.install()
         keep = [self.root / "kscript.json", self.bin / "extra" / "kscript", self.bin / ".other"]

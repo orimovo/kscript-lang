@@ -865,6 +865,20 @@ The words for a [script's `main`](language.md#script-arguments) are untrusted te
 
 ⚠️ **A hidden parameter is not secret from the computer.** Whatever is typed after a command stands in the process list, which other users and programs can read, and often in the shell's history. KScript allows such a parameter, never prints its value, and says so in the generated help. For a password or key prefer an [environment variable](#clock-and-environment) with `--read-env NAME`.
 
+## Kept versions
+
+[`kscript version`](install.md#switching-versions) runs another release of KScript than the installed one. The `kscript.json` that asks for it is part of the project, so it is untrusted text.
+
+| Guard | Effect |
+| --- | --- |
+| Only a release or a series | No path, address or range chooses anything (`KS_MANIFEST`). The program that runs is always one in the installation's own `versions/` folder |
+| Opening a project downloads nothing | A version that is not here is `KS_VERSION_MISSING`. A person runs `kscript version install`, `use` or `pin`, or writes `--install-version` |
+| Downloads | From the KScript releases over HTTPS only, the installer for this platform and profile against `SHA256SUMS`, then the checks of setup. A failed step leaves nothing |
+| A kept release never switches again | So there is no loop, and it runs when started by its path |
+| `KSCRIPT_USE` | A script cannot give it to a program that it starts, as for every `KSCRIPT_` name |
+
+⚠️ A project can choose any version that is already kept, also an older one with a fault that was fixed since. Remove a version that you no longer trust. ⚠️ `SHA256SUMS` detects corruption, not a publisher: the same limit as [`kscript update`](install.md#update-kscript).
+
 ## The message of an uncaught throw
 
 A `throw` that nothing catches shows its `message` to the person who started the program: in the terminal, in the JSON of `kscript FILE` and `kscript run`, in the debugger, and on standard error of a built program. [What it looks like](errors.md#uncaught-errors).

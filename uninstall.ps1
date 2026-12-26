@@ -92,6 +92,23 @@ try {
         [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($marker)) -cnotmatch '\A[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?\n\z') {
         throw "Invalid install marker $marker"
     }
+    # Releases kept by `kscript version`: the same files, a folder for each.
+    $versions = [IO.Path]::Combine($Root, 'versions')
+    if (Test-KScriptDirectory $versions) {
+        foreach ($kept in [IO.Directory]::GetDirectories($versions)) {
+            $keptBin = [IO.Path]::Combine($kept, 'bin')
+            if (!(Test-KScriptDirectory $keptBin)) { continue }
+            if (![IO.File]::Exists([IO.Path]::Combine($keptBin, '.kscript-install'))) { continue }
+            foreach ($file in @($files) + $marker) {
+                [IO.File]::Delete([IO.Path]::Combine($keptBin, [IO.Path]::GetFileName($file)))
+            }
+            foreach ($folder in $keptBin, $kept) {
+                if (![IO.Directory]::GetFileSystemEntries($folder).Length) { [IO.Directory]::Delete($folder) }
+            }
+        }
+        [IO.File]::Delete([IO.Path]::Combine($versions, 'default'))
+        if (![IO.Directory]::GetFileSystemEntries($versions).Length) { [IO.Directory]::Delete($versions) }
+    }
     # Leave the marker available for a retry if Windows has a busy executable.
     foreach ($file in $files) { [IO.File]::Delete($file) }
     if (!$custom -and !$NoModifyPath -and !$bin.Contains(';')) {

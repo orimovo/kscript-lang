@@ -300,6 +300,14 @@ impl Home {
         if !folder.symlink_metadata().is_ok_and(|meta| meta.is_dir()) {
             return Err(failed("write"));
         }
+        // What is there already and is no whole release stays as it is.
+        let target = folder.join(version);
+        if target.symlink_metadata().is_ok() {
+            let mut e = failed("occupied");
+            e["file"] = json!(target);
+            e["help"] = json!("Move that folder away, then run the command again.");
+            return Err(e);
+        }
         let stage = folder.join(format!(".{version}.{}.tmp", std::process::id()));
         let builder = fs::DirBuilder::new();
         #[cfg(unix)]
@@ -309,9 +317,8 @@ impl Home {
             builder
         };
         builder.create(&stage).map_err(|_| failed("write"))?;
-        let done = fill(&stage, version, fetch).and_then(|()| {
-            fs::rename(&stage, folder.join(version)).map_err(|_| failed("write"))
-        });
+        let done = fill(&stage, version, fetch)
+            .and_then(|()| fs::rename(&stage, &target).map_err(|_| failed("write")));
         if done.is_err() {
             let _ = fs::remove_dir_all(&stage);
         }
@@ -422,7 +429,7 @@ pub(crate) fn switch() -> Result<Option<ExitCode>> {
         word(0),
         "version" | "update" | "--verify-libraries" | "--install-default-tools"
     ) || word(0) == "help" && matches!(word(1), "version" | "update")
-        || word(0) == "explain" && word(1).starts_with("KS_")
+        || word(0) == "explain" && word(1).starts_with("KS")
     {
         return Ok(None);
     }
@@ -635,6 +642,15 @@ fn application() -> Result<(PathBuf, String)> {
     Ok((file, text))
 }
 
+/// Writes a kscript.json that every command can still read.
+fn save(file: &Path, text: &str) -> Result<()> {
+    let written = text.len() <= 65536 && replace(file, text).is_ok();
+    match written {
+        true => Ok(()),
+        false => Err(diagnostic("KS_MANIFEST", "Cannot write kscript.json")),
+    }
+}
+
 /// Whether a release reads the pin. One that does not refuses the whole file.
 fn reads_pins(home: &Home, version: &str) -> bool {
     if version == home.installed {
@@ -668,7 +684,7 @@ fn pin(home: &Home, spec: &str) -> Result<Value> {
     }
     let written = if series(spec) { spec } else { &version };
     let next = crate::modules::set_version_pin(&text, Some(written));
-    replace(&file, &next).map_err(|_| diagnostic("KS_MANIFEST", "Cannot write kscript.json"))?;
+    save(&file, &next)?;
     let reply = json!({"pinned": written, "version": version, "file": file});
     Ok(overridden(home, &version, reply))
 }
@@ -678,8 +694,7 @@ fn unpin() -> Result<Value> {
     let next = crate::modules::set_version_pin(&text, None);
     let unpinned = next != text;
     if unpinned {
-        replace(&file, &next)
-            .map_err(|_| diagnostic("KS_MANIFEST", "Cannot write kscript.json"))?;
+        save(&file, &next)?;
     }
     Ok(json!({"unpinned": unpinned, "file": file}))
 }
@@ -904,6 +919,20 @@ mod tests {
             assert_eq!(error["reason"], reason, "{version}");
             assert_eq!(scratch.left(), Vec::<String>::new(), "{version}");
         }
+    }
+
+    #[test]
+    fn a_folder_that_was_there_before_stays() {
+        let scratch = Scratch::new("occupied");
+        let releases = Releases::new();
+        releases.add("1.0.0", setup("1.0.0"), None);
+        let folder = scratch.0.folder().join("1.0.0");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("mine"), "keep").unwrap();
+        let error = scratch.0.install("1.0.0", &releases.fetch()).unwrap_err();
+        assert_eq!(error["reason"], "occupied");
+        assert_eq!(fs::read_to_string(folder.join("mine")).unwrap(), "keep");
+        assert_eq!(scratch.left(), ["1.0.0"]);
     }
 
     #[test]

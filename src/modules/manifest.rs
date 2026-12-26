@@ -188,7 +188,8 @@ pub(crate) fn series(text: &str) -> bool {
 #[cfg(feature = "ide")]
 pub(crate) fn set_version_pin(text: &str, pin: Option<&str>) -> String {
     let all = places(text);
-    let found = all.iter().find(|p| p.pointer == "/kscript");
+    // A repeated key is the later one.
+    let found = all.iter().rev().find(|p| p.pointer == "/kscript");
     let Some(pin) = pin else {
         return found.map_or_else(|| text.to_owned(), |place| without(text, place));
     };
@@ -431,6 +432,30 @@ fn a_lock_pins_a_manifest_without_its_settings() {
     same(last(&format!("{settings},\n  \"environments\": {{}}")));
     same(last("\"http\": {\"port\": 1}"));
     same(plain.replace("  \"dep", &format!("  {settings},\n  \"dep")));
+}
+
+#[cfg(feature = "ide")]
+#[test]
+fn a_version_pin_leaves_the_rest_as_written() {
+    for (before, after) in [
+        ("{}", r#"{"kscript": "1.2"}"#),
+        (r#"{"schemaVersion":1}"#, r#"{"schemaVersion":1, "kscript": "1.2"}"#),
+        (
+            "{\n\t\"a\": {\"kscript\": 1},\n\t\"b\": []\n}\n",
+            "{\n\t\"a\": {\"kscript\": 1},\n\t\"b\": [],\n\t\"kscript\": \"1.2\"\n}\n",
+        ),
+        (r#"{ "kscript" : "9", "a": 1 }"#, r#"{ "kscript" : "1.2", "a": 1 }"#),
+    ] {
+        assert_eq!(set_version_pin(before, Some("1.2")), after, "{before}");
+    }
+    for (before, after) in [
+        (r#"{"kscript": "1.2"}"#, "{}"),
+        (r#"{"kscript": "1.2", "a": 1}"#, r#"{"a": 1}"#),
+        (r#"{"a": 1, "kscript": "1.2"}"#, r#"{"a": 1}"#),
+        (r#"{"a": 1}"#, r#"{"a": 1}"#),
+    ] {
+        assert_eq!(set_version_pin(before, None), after, "{before}");
+    }
 }
 
 #[test]
