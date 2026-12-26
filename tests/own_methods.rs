@@ -98,13 +98,14 @@ fn every_built_in_name_runs_the_method_of_a_type_of_a_package() {
 }
 
 /// A value of a type that is not written picks the method when it runs: the
-/// file that calls need not import the type. JSON alone is written by the static
-/// type.
+/// file that calls need not import the type. JSON is written by the static type,
+/// and `type` is what a value is asked for.
 #[test]
 fn every_built_in_name_runs_the_method_on_a_value_of_no_written_type() {
     let (library, _, _) = everything();
     let (mut calls, mut expected) = (String::new(), vec![]);
-    for name in built_ins().into_iter().filter(|name| name != "toJson") {
+    let picked = |name: &String| name != "toJson" && name != "type";
+    for name in built_ins().into_iter().filter(picked) {
         let given = vec!["'k'"; fewest(&name)].join(", ");
         calls.push_str(&format!("echo b->{name}({given})\n"));
         expected.push(format!("own {name}"));
@@ -247,33 +248,27 @@ echo seen.length
     );
 }
 
-/// A field that no longer holds its type stops the call: the method is checked
-/// for the value as it is now.
+/// A value that no longer passes its type is a plain map to the call, so
+/// nothing fails that did not before.
 #[test]
-fn a_struct_with_a_broken_field_is_not_given_to_its_method() {
-    for change in [
-        "held.size = 'x'",
-        "held = held->remove('size')",
-        "held = held->remove('note')",
-    ] {
-        let main = format!(
-            "import './box.kscript' as box\nimport './help.kscript' as help\nvar held: any = box.open()\n{change}\necho help.read(held)\n"
-        );
-        let program = Program::new(&main)
-            .file("box.kscript", SHAPES)
-            .file("help.kscript", HELP);
-        program.invoke("check", &[], 0);
-        let failed = program.invoke("run", &[], 3);
-        assert!(
-            failed["code"] == "KS_TYPE" || failed["code"] == "KS_FIELD",
-            "{change}: {failed}"
-        );
-        assert!(!program.native().status.success(), "{change}");
-    }
+fn a_struct_with_a_broken_field_gets_the_built_in() {
+    let main = "import './box.kscript' as box
+import './help.kscript' as help
+var held: any = box.open()
+held.size = 'x'
+echo help.read(held)
+echo help.read(box.open()->remove('size'))
+echo help.read(box.open()->remove('note'))
+";
+    everywhere(
+        &[("box.kscript", SHAPES), ("help.kscript", HELP)],
+        main,
+        &["x", "null", "1"],
+    );
 }
 
-/// A type that its file keeps to itself keeps its methods there too. It does not
-/// block the built-in for other values.
+/// A type that its file keeps to itself runs its methods there only. Elsewhere
+/// the built-in does what it did.
 #[test]
 fn a_method_of_a_type_that_is_not_exported_runs_only_in_its_file() {
     let hidden = "struct Secret {
@@ -283,17 +278,11 @@ fn a_method_of_a_type_that_is_not_exported_runs_only_in_its_file() {
 export fn hidden(): any => Secret(n: 1)
 export fn own(x: any) => x->keys()
 ";
-    let files = [("box.kscript", hidden)];
     everywhere(
-        &files,
-        "import './box.kscript' as box\necho box.own(box.hidden())\nlet other: any = {a: 1}\necho other->keys()\n",
-        &["secret", "[a]"],
+        &[("box.kscript", hidden)],
+        "import './box.kscript' as box\necho box.own(box.hidden())\nlet seen: any = box.hidden()\necho seen->keys()\n",
+        &["secret", "[n]"],
     );
-    let program = Program::new(
-        "import './box.kscript' as box\nlet seen: any = box.hidden()\necho seen->keys()\n",
-    )
-    .file("box.kscript", hidden);
-    program.stops("KS_PRIVATE");
 }
 
 /// Two files may each declare a `Box`. Each value runs the method of its own.
@@ -309,23 +298,21 @@ fn types_of_the_same_name_in_two_files_are_two_types() {
 }
 
 #[test]
-fn a_type_that_this_file_does_not_import_is_not_given_the_built_in() {
-    let main = "import './mid.kscript' as mid\necho mid.open()->get('k')\n";
-    let program = Program::new(main)
-        .file(
-            "box.kscript",
-            "export struct Box {\n    size: int\n    fn get(key: string): string => key\n}\n",
-        )
-        .file(
-            "mid.kscript",
-            "import './box.kscript' as box\nexport fn open(): box.Box => box.Box(size: 1)\n",
-        );
-    let found = program.invoke("check", &[], 3);
-    assert_eq!(found["code"], "KS_METHOD", "{found}");
-    assert_eq!(found["method"], "get", "{found}");
-    // With the import, the method runs.
-    let imported = format!("import './box.kscript' as box\n{main}");
-    program.file("main.kscript", &imported).prints("k");
+fn a_written_type_that_is_not_imported_runs_its_method() {
+    everywhere(
+        &[
+            (
+                "box.kscript",
+                "export struct Box {\n    size: int\n    fn get(key: string): string => key\n}\n",
+            ),
+            (
+                "mid.kscript",
+                "import './box.kscript' as box\nexport fn open(): box.Box => box.Box(size: 1)\n",
+            ),
+        ],
+        "import './mid.kscript' as mid\necho mid.open()->get('k')\n",
+        &["k"],
+    );
 }
 
 #[test]

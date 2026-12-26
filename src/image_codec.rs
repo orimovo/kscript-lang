@@ -41,7 +41,7 @@ macro_rules! instructions {
             46 Closure(body:at,layout:usize,arity:usize), 47 Apply(n:at), 48 Boundary(k:at), 49 Parse(k:at),
             50 OptionalField(k:at), 51 SetPath(i:at,n:usize), 52 NotSql,
             53 IsStruct(k:at), 54 Fail(k:at),
-            55 MapAs(n:at,k:usize)
+            55 MapAs(n:at,k:usize), 56 Unwritten(body:at,name:at)
         }
     };
 }

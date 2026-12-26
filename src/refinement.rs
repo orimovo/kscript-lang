@@ -65,16 +65,18 @@ pub fn fold(flags: u8, text: &str) -> String {
 }
 
 impl Rule {
-    /// Whether `value` is still a struct of this type: a check made it one and
-    /// no field has joined it since.
-    pub fn holds(&self, value: &Val) -> bool {
+    /// Whether `value` is still a struct of this type: a check made it one, no
+    /// field has joined it since, and it passes the check still.
+    pub fn holds(&self, value: &Val, rules: &[Rule]) -> bool {
         let Val::Map(items) = value else {
             return false;
         };
-        items.shape() == self.shape
+        self.shape != 0
+            && items.shape() == self.shape
             && items
                 .keys()
                 .all(|key| self.fields.contains_key(key.as_str()))
+            && self.check(value.clone(), false, false, rules).is_ok()
     }
 
     pub fn check(

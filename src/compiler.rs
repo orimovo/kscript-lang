@@ -2536,6 +2536,7 @@ fn compile_with_root(
     cx.kept()?;
     cx.check_parallel()?;
     cx.check_keyed_calls()?;
+    cx.resolve_picks(&sources);
     #[cfg(feature = "host")]
     let needed = cx.check_rights(&sources)?;
     #[cfg(feature = "host")]
@@ -5132,7 +5133,6 @@ impl Compiler<'_, '_> {
                         return self.pick(e, &t, &types);
                     }
                 }
-                self.unsure_method(&t, name)?;
                 let module = &self.cx.modules[self.module];
                 let candidates = module.imports.iter().filter_map(|(alias, &owner)| {
                     if !module.exposes(alias, name) {

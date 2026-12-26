@@ -4,19 +4,12 @@ Bug, also in 0.16.0 and 0.17.0: a method of a struct from another file or a pack
 
 | Case | Now |
 | --- | --- |
-| Written type | Own method, over a built-in and over an imported function of the same name |
-| Item of a written `list` or union | Own method |
-| Written type from a file that is not imported | `KS_METHOD`, not the built-in |
-| No written type | Picked when it runs: the struct's method, else the built-in |
-| Struct that is not exported, called from another file | `KS_PRIVATE` when it runs |
-| `any->toJson()` | Unchanged: built-in |
-| Bare call, such as `kept->remove('name')` | Calls the own method, as in one file |
+| Written type, imported here | Own method, over a built-in and over an imported function of the same name |
+| No written type, or a type that this file does not import | The struct's method, when this file could write the type, else the built-in |
+| The method needs a right and this file could write the type | `KS_UNTYPED_CALL`: give the variable its type |
+| A package and a type of the application | Built-in, as before |
+| `->type()` and `any->toJson()` | Unchanged: built-in |
 
-A struct value now carries its type when some call picks by it, in a field that fits in the value's existing padding. Rules are in [language.md](../docs/language.md#a-types-own-method-wins).
+A pick never uses a right, so holding a value gives a caller nothing. `check` warns with `KS_BUILT_IN_NAME` at a method that needs a right and has the name of a built-in of a map. A struct value carries its type when some call picks by it, in a field that fits in the value's existing padding. Rules are in [language.md](../docs/language.md#a-types-own-method-wins).
 
-| Limit | Detail |
-| --- | --- |
-| Access | A method that a call may pick counts as called: its package needs the access it uses |
-| Cost | Only calls with no written type, on a name that some struct declares |
-
-Check: `cargo test --locked --all-features --test it -- own_methods:: records:: bare_updates::`. The names come from `kscript describe`, so a new built-in is covered without a change.
+Check: `cargo test --locked --all-features --test it -- own_methods:: pick_rights::`. The names come from `kscript describe`, so a new built-in is covered without a change.

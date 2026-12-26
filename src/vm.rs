@@ -80,6 +80,9 @@ pub enum Op {
     NotSql,
     /// Whether the value on top is a struct of the type of this rule.
     IsStruct(usize),
+    /// A call where no type is written, of a method that needs a right: the
+    /// function and its name. See `compiler/own_methods.rs`.
+    Unwritten(usize, usize),
     /// Fail with the code in the string table.
     Fail(usize),
     /// `Map` for a struct of the type of this rule, which a call may pick by.
@@ -944,7 +947,8 @@ impl Program {
                     stack.last().ok_or("KS_STACK")?.not_sql()?;
                     continue;
                 }
-                IsStruct(k) => Val::Bool(self.rules[k].holds(&pop!())),
+                IsStruct(k) => Val::Bool(self.rules[k].holds(&pop!(), &self.rules)),
+                Unwritten(_, name) => return Err(crate::problems::untyped(&strings[name])),
                 Fail(k) => return Err(strings[k].to_string()),
                 Method(k, n) => {
                     // A debugger may show the variable before it is stored.

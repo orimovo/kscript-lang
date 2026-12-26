@@ -730,8 +730,11 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
     }
     let throws = serves || reached().any(|(_, b)| b.ops.iter().any(|op| matches!(op, Op::Raise)));
     // Only these fail with a list of what is wrong.
-    let lists =
-        throws || reached().any(|(_, b)| b.ops.iter().any(|op| matches!(op, Op::Boundary(_))));
+    let lists = throws
+        || reached().any(|(_, b)| {
+            let listed = |op: &Op| matches!(op, Op::Boundary(_) | Op::Unwritten(..));
+            b.ops.iter().any(listed)
+        });
     // What the program does not use is then not in its executable.
     let wants = crate::words::wants(&program.rules);
     writeln!(
@@ -1498,7 +1501,7 @@ fn instruction(
             }
         ),
         Handle(k) => format!("Val::Handle({}.into())", string(k)),
-        IsStruct(k) => format!("{{let v=s.pop()?;Val::Bool(s.rules[{k}].holds(&v))}}"),
+        IsStruct(k) => format!("{{let v=s.pop()?;Val::Bool(s.rules[{k}].holds(&v,&s.rules))}}"),
         Refine(k, nullable, choice) => {
             format!(
                 "{{let input=s.pop()?;refinement::refine(&s.rules,{k},input,{nullable},{choice})?}}"
@@ -1582,7 +1585,8 @@ fn instruction(
                 Guard(d) => format!("guards.push((s.stack.len(),{d}));"),
                 Unguard => "guards.pop().ok_or(\"KS_STACK\")?;".into(),
                 NotSql => "s.stack.last().ok_or(\"KS_STACK\")?.not_sql()?;".into(),
-                Fail(k) => format!("return Err({}.to_string().into());", string(k)),
+                Unwritten(_, name) => format!("return Err(problems::untyped({}).into());", string(name)),
+        Fail(k) => format!("return Err({}.to_string().into());", string(k)),
                 Raise => {
                     "s.thrown=Some(runtime::raise(s.pop()?,std::iter::once(s.location))?);return Err(\"KS_THROW\".into());"
                         .into()

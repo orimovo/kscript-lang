@@ -1,0 +1,192 @@
+//! A call where no type is written never runs a method that needs a right, and
+//! picks only a type that the calling file could write. See `docs/language.md`,
+//! "A type's own method wins".
+use crate::support::program::Program;
+use serde_json::Value;
+use std::{fs, process::Command};
+
+/// `acme/net` needs a right, `acme/help` has none and `acme/deep` is known to
+/// `acme/help` alone.
+fn project(main: &str) -> Program {
+    // Locked before the calls are written, so that a test may expect a refusal.
+    let program = Program::new(IMPORTS);
+    for name in ["net", "help/deep"] {
+        fs::create_dir_all(program.0.join(name)).unwrap();
+    }
+    let library = |name: &str, more: &str| {
+        format!(
+            r#"{{"schemaVersion":1,"name":"acme/{name}","kind":"library","version":"1.0.0","exports":{{".":"index.kscript"}}{more}}}"#
+        )
+    };
+    let program = program
+        .file(
+            "kscript.json",
+            r#"{"schemaVersion":1,"dependencies":{"acme/net":{"path":"net","service":true},"acme/help":{"path":"help"}}}"#,
+        )
+        .file("net/kscript.json", &library("net", ""))
+        .file(
+            "net/index.kscript",
+            "export fn ping(key: string): string => \"sent {key}\"\n",
+        )
+        .file("help/deep/kscript.json", &library("deep", ""))
+        .file(
+            "help/deep/index.kscript",
+            "export struct Far {\n    k: string\n    fn get(key: string): string => 'far'\n}\n",
+        )
+        .file(
+            "help/kscript.json",
+            &library("help", r#","dependencies":{"acme/deep":{"path":"deep"}}"#),
+        )
+        .file(
+            "help/index.kscript",
+            "import 'acme/deep' as deep
+export fn read(x: any) => x->get('k')
+export fn peek(x: any) => x->get('pin')
+export fn save(x: any) => x->save()
+export fn run(f: any) => f('k')
+export fn far(): any => deep.Far(k: 'field')
+",
+        )
+        .file(
+            "vault.kscript",
+            "import 'acme/net' as net
+export struct Vault {
+    k: string
+    pin: private string = '1234'
+    fn get(key: string): string => net.ping(key)
+    fn save(): string => net.ping('saved')
+}
+",
+        )
+        .file("own.kscript", "export fn read(x: any) => x->get('k')\n");
+    program.invoke("lock", &[], 0);
+    program.file("main.kscript", main)
+}
+
+const IMPORTS: &str = "import 'acme/help' as help
+import 'acme/net' as net
+import './vault.kscript' as vault
+import './own.kscript' as own
+let v: vault.Vault = vault.Vault(k: 'field')
+let loose: any = v
+";
+
+fn main(calls: &str) -> String {
+    format!("{IMPORTS}{calls}")
+}
+
+/// The VM, a built program and native code print the same.
+fn prints(calls: &str, expected: &[&str]) {
+    let program = project(&main(calls));
+    let expected = expected.join("\n");
+    program.prints(&expected);
+    let ran = native(&program);
+    assert!(ran.status.success(), "{ran:?}");
+    assert_eq!(ran.stdout, format!("{expected}\n").as_bytes());
+}
+
+fn native(program: &Program) -> std::process::Output {
+    let binary = program
+        .0
+        .join(format!("native{}", std::env::consts::EXE_SUFFIX));
+    program.invoke("build", &["--out", binary.to_str().unwrap(), "--native"], 0);
+    Command::new(binary).output().unwrap()
+}
+
+/// All three stop with `code`, and say nothing that the value holds.
+fn stops(calls: &str, code: &str) -> Value {
+    let program = project(&main(calls));
+    let (failed, built) = program.stops(code);
+    let native = native(&program);
+    let told = String::from_utf8(native.stderr).unwrap();
+    assert_eq!(told.split_whitespace().next(), Some(code), "{told}");
+    for text in [
+        failed.to_string(),
+        told,
+        String::from_utf8(built.stderr).unwrap(),
+    ] {
+        assert!(!text.contains("field") && !text.contains("1234"), "{text}");
+    }
+    failed
+}
+
+#[test]
+fn a_package_that_cannot_write_the_type_keeps_the_built_in() {
+    // It reads the field, and a private field stays hidden.
+    prints(
+        "echo help.read(loose)\necho help.peek(loose)\necho help.read(v)\n",
+        &["field", "<hidden>", "field"],
+    );
+}
+
+#[test]
+fn a_package_gets_no_method_of_the_application_by_another_name() {
+    stops("echo help.save(loose)\n", "KS_METHOD");
+}
+
+#[test]
+fn a_written_type_runs_the_method_and_its_right() {
+    prints(
+        "echo v->get('k')\necho v->save()\n",
+        &["sent k", "sent saved"],
+    );
+}
+
+#[test]
+fn a_call_that_could_write_the_type_stops_and_says_so() {
+    stops("echo own.read(loose)\n", "KS_UNTYPED_CALL");
+    stops("echo loose->save()\n", "KS_UNTYPED_CALL");
+    // A function of the application is its code, whoever runs it.
+    stops(
+        "echo help.run(fn(k: string) => loose->get(k))\n",
+        "KS_UNTYPED_CALL",
+    );
+}
+
+#[test]
+fn a_plain_map_is_not_taken_for_a_struct() {
+    prints(
+        "let plain: any = {k: 'map'}\necho own.read(plain)\necho help.run(fn(k: string) => plain->get(k))\n",
+        &["map", "map"],
+    );
+}
+
+#[test]
+fn arguments_that_do_not_fit_the_method_get_the_built_in() {
+    prints("echo loose->get('none', 'other')\n", &["other"]);
+}
+
+#[test]
+fn a_function_that_uses_a_right_is_still_refused() {
+    let program = project(&main("echo help.run(fn(k: string) => net.ping(k))\n"));
+    let found = program.invoke("check", &[], 3);
+    assert_eq!(found["code"], "KS_GRANT", "{found}");
+}
+
+#[test]
+fn a_type_of_a_package_that_is_not_imported_gets_the_built_in() {
+    prints("let far = help.far()\necho far->get('k')\n", &["field"]);
+}
+
+/// `check` says at the method that a caller without the type gets the built-in.
+#[test]
+fn a_method_with_the_name_of_a_built_in_and_a_right_is_noted() {
+    let program = project(&main("echo v->get('k')\n"));
+    let output = Command::new(env!("CARGO_BIN_EXE_kscript"))
+        .arg("check")
+        .arg(program.0.join("main.kscript"))
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let found: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let notes: Vec<_> = found["result"]["diagnostics"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|d| d["code"] == "KS_BUILT_IN_NAME")
+        .collect();
+    // `get` has the name of a built-in, `save` has not.
+    assert_eq!(notes.len(), 1, "{found}");
+    assert_eq!(notes[0]["severity"], "warning", "{found}");
+    assert_eq!(notes[0]["span"]["line"], 5, "{found}");
+}

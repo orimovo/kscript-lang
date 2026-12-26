@@ -32,6 +32,22 @@ pub fn note(failure: &Val, code: &str) {
     LAST.set(listed(failure).map(|found| (code.to_owned(), found)));
 }
 
+/// The failure of a call where no type is written, of a method that needs a
+/// right. It names the method as the call wrote it, and nothing of the value.
+#[cold]
+pub fn untyped(method: &str) -> String {
+    let code = "KS_UNTYPED_CALL";
+    let problem = Problem {
+        path: shown(method, LENGTH),
+        code: String::new(),
+        expected: String::new(),
+        message: "needs a right, so give the variable its type".into(),
+        fields: vec![],
+    };
+    LAST.set(Some((code.to_owned(), (vec![problem], 1))));
+    code.to_owned()
+}
+
 /// A handler took the failure after all, such as one of a `parallel` branch
 /// that found none of its own.
 pub fn forget() {

@@ -4,6 +4,22 @@
 //! method cannot be called from here, `check` says so.
 use super::*;
 
+/// The methods of a map that a struct takes too, so that one of the same name
+/// is easy to mean and get.
+const NAMED_ALIKE: [&str; 12] = [
+    "contains", "entries", "get", "has", "isEmpty", "keys", "merge", "remove", "set", "toString",
+    "type", "values",
+];
+
+/// A pick as emitted: its body, the ops it covers, the method and its name.
+struct Pick {
+    body: usize,
+    start: usize,
+    end: usize,
+    method: usize,
+    name: usize,
+}
+
 /// What a call may change before it fails.
 struct Before {
     mark: updates::Mark,
@@ -52,6 +68,181 @@ impl Context<'_> {
             .collect()
     }
 
+    /// A call where no type is written runs no method that needs a right. It
+    /// fails instead of running the built-in, which the writer did not mean.
+    /// Before the checks of rights, which then see no call of such a method.
+    pub(super) fn resolve_picks(&mut self, sources: &[(String, Vec<Span>)]) {
+        let picks = self.emitted_picks();
+        #[cfg(feature = "host")]
+        let needing = self.needing_a_right(sources, &picks);
+        #[cfg(not(feature = "host"))]
+        let (needing, _) = (HashSet::<usize>::new(), sources);
+        self.note_names(&needing);
+        let named = self.program.bodies.len();
+        for pick in picks {
+            let body = match pick.body.checked_sub(named) {
+                Some(i) => &mut self.deferred[i].body,
+                None => &mut self.program.bodies[pick.body],
+            };
+            if needing.contains(&pick.method) {
+                let refused = Op::Unwritten(pick.method, pick.name);
+                body.ops[pick.start..=pick.end].fill(refused);
+            } else {
+                for at in [pick.start, pick.end] {
+                    body.ops[at] = Op::Jump(at + 1);
+                }
+            }
+        }
+    }
+
+    /// Every pick in every body. One may stand among the arguments of another.
+    fn emitted_picks(&self) -> Vec<Pick> {
+        let named = self.program.bodies.iter();
+        let bodies = named.chain(self.deferred.iter().map(|d| &d.body));
+        let mut found = vec![];
+        for (body, ops) in bodies.map(|body| &body.ops).enumerate() {
+            let mut open = vec![];
+            for (at, op) in ops.iter().enumerate() {
+                match *op {
+                    Op::Unwritten(_, usize::MAX) => {
+                        if let Some((start, method, name)) = open.pop() {
+                            found.push(Pick {
+                                body,
+                                start,
+                                end: at,
+                                method,
+                                name,
+                            });
+                        }
+                    }
+                    Op::Unwritten(method, name) => open.push((at, method, name)),
+                    _ => {}
+                }
+            }
+        }
+        found
+    }
+
+    /// The bodies that use a right, or lead to one that does. What a pick
+    /// calls is left out: it runs only where it needs none.
+    #[cfg(feature = "host")]
+    fn needing_a_right(&self, sources: &[(String, Vec<Span>)], picks: &[Pick]) -> HashSet<usize> {
+        use super::scoped::{FUNCTIONS, RIGHTS, reached};
+        if picks.is_empty() {
+            return HashSet::new();
+        }
+        let bodies = self.bodies(sources);
+        let mut within: HashMap<usize, Vec<(usize, usize)>> = HashMap::new();
+        for pick in picks {
+            within
+                .entry(pick.body)
+                .or_default()
+                .push((pick.start, pick.end));
+        }
+        let outside = |body: usize| {
+            let skipped = within.get(&body);
+            let ops = bodies[body].1.ops.iter().enumerate();
+            ops.filter(move |(at, _)| {
+                !skipped.is_some_and(|s| s.iter().any(|&(a, b)| (a..=b).contains(at)))
+            })
+            .map(|(_, &op)| op)
+        };
+        // What a package with no rights could not call.
+        let guarded = |module: usize| {
+            let m = &self.modules[module];
+            !self.application(module)
+                && (!crate::modules::Grants::default().covers(&m.grants)
+                    || m.service_access
+                    || m.listen_access
+                    || m.host_adapter() && m.package() != Some("kscript/terminal"))
+        };
+        let mut implementations: HashMap<usize, Vec<usize>> = HashMap::new();
+        for id in 0..bodies.len() {
+            for op in outside(id) {
+                match op {
+                    Op::Attach(signature, body, _) => {
+                        implementations.entry(signature).or_default().push(body)
+                    }
+                    Op::Closure(body, _, _) => {
+                        implementations.entry(FUNCTIONS).or_default().push(body)
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let mut needing = HashSet::new();
+        loop {
+            let known = needing.len();
+            for (id, &(module, _, _)) in bodies.iter().enumerate() {
+                let any = |signature| {
+                    let ids = implementations.get(&signature).into_iter().flatten();
+                    ids.into_iter().any(|id| needing.contains(id))
+                };
+                let uses = |op: Op| match op {
+                    // The compiler's own notes of a drawn page are no right.
+                    Op::Host(k) => {
+                        let name = &*self.program.strings[k];
+                        self.application(module) && !matches!(name, "hostNote" | "hostSeal")
+                            || RIGHTS.iter().any(|right| right.calls.contains(&name))
+                    }
+                    Op::Apply(_) => any(FUNCTIONS),
+                    Op::Invoke(signature, _, _) => any(signature),
+                    op => reached(&op).is_some_and(|id| needing.contains(&id)),
+                };
+                if guarded(module)
+                    || outside(id).any(uses)
+                    || self.next.get(&id).is_some_and(|n| needing.contains(&n.id))
+                {
+                    needing.insert(id);
+                }
+            }
+            if needing.len() == known {
+                return needing;
+            }
+        }
+    }
+
+    /// Say at a method that has a built-in's name what a caller without its
+    /// type gets.
+    fn note_names(&mut self, needing: &HashSet<usize>) {
+        for (module, names) in self.names.iter().enumerate() {
+            let source = &self.modules[module];
+            if !source.is_local() && module != 0 {
+                continue;
+            }
+            for stmt in &source.stmts {
+                let S::Fn(function) = &stmt.kind else {
+                    continue;
+                };
+                let Some((_, name)) = function
+                    .name
+                    .strip_prefix('#')
+                    .and_then(|n| n.split_once('.'))
+                else {
+                    continue;
+                };
+                let meant = NAMED_ALIKE.contains(&name)
+                    && names
+                        .get(function.name.as_str())
+                        .is_some_and(|id| needing.contains(id));
+                if !meant {
+                    continue;
+                }
+                let text = source.source.get(stmt.start..stmt.end).unwrap_or_default();
+                let start = stmt.start + text.find(name).unwrap_or_default();
+                let message = format!(
+                    "{name} has the name of a built-in and needs a right: callers without the type get the built-in"
+                );
+                let mut note = err("KS_BUILT_IN_NAME", (start, start + name.len()), &message);
+                note["severity"] = "warning".into();
+                note["file"] = json!(source.path.to_string_lossy());
+                if !self.notes.contains(&note) {
+                    self.notes.push(note);
+                }
+            }
+        }
+    }
+
     /// Give each checked value of a type that a call picks between its type.
     pub(super) fn mark_shapes(&mut self) {
         for id in 0..self.program.rules.len() {
@@ -80,32 +271,59 @@ impl Context<'_> {
 }
 
 impl Compiler<'_, '_> {
-    /// The types whose own `name` a call on `t` may mean, when `t` does not say
-    /// which type the value is.
+    /// The types whose own `name` a call on `t` may run, when `t` does not
+    /// give the method. Only a type that this file could write: any other
+    /// value gets the built-in. `toJson` is written by the static type, as
+    /// docs/language.md says, and `type` is what a value is asked for.
     pub(super) fn picks(&mut self, v: &Expr, t: &str, base: &str, name: &str) -> Vec<usize> {
-        // JSON is written by the static type, as docs/language.md says.
-        if name == "toJson" {
+        if matches!(name, "toJson" | "type") {
             return vec![];
         }
-        if let Some(id) = rule_id(t)
-            && self.cx.program.rules[id].base == UNION
-        {
-            let mut types: Vec<usize> = self
-                .cx
-                .union_members(id)
-                .map(|of| self.cx.base_of(of))
-                .filter(|&of| self.cx.declares(of, name))
-                .collect();
-            types.sort_unstable();
-            types.dedup();
-            return types;
+        let mut types: Vec<usize> = if let Some(id) = rule_id(t) {
+            match self.cx.program.rules[id].base == UNION {
+                true => self
+                    .cx
+                    .union_members(id)
+                    .map(|of| self.cx.base_of(of))
+                    .filter(|&of| self.cx.declares(of, name))
+                    .collect(),
+                // A written type whose file is not imported here.
+                false => {
+                    let of = self.cx.base_of(id);
+                    let own = self.cx.declares(of, name);
+                    own.then_some(of).into_iter().collect()
+                }
+            }
+        } else if receiver(base) != "any" || self.path_type(v).is_some() {
+            // Under a declared list or map the item has a written type,
+            // though it reads as `any`.
+            vec![]
+        } else {
+            self.cx.types_with(name)
+        };
+        types.retain(|&of| self.could_write(of));
+        types.sort_unstable();
+        types.dedup();
+        types
+    }
+
+    /// Whether this file could write the type `of`: its own, one that another
+    /// file of its package exports, or one that a package it imports exports.
+    fn could_write(&self, of: usize) -> bool {
+        let owner = self.cx.owner_of(of);
+        if owner == self.module {
+            return true;
         }
-        // Under a declared list or map the item has a written type, though it
-        // reads as `any`.
-        if rule_id(t).is_some() || receiver(base) != "any" || self.path_type(v).is_some() {
-            return vec![];
-        }
-        self.cx.types_with(name)
+        let modules = self.cx.modules;
+        let together = |a: usize, b: usize| {
+            self.cx.application(a) && self.cx.application(b) || modules[a].same_package(&modules[b])
+        };
+        self.cx.declarations[of].export
+            && (together(owner, self.module)
+                || (0..modules.len()).any(|file| {
+                    together(file, self.module)
+                        && modules[file].imports.values().any(|&to| to == owner)
+                }))
     }
 
     /// The written type of the item at `v`, where its method `name` is called
@@ -146,14 +364,24 @@ impl Compiler<'_, '_> {
         self.emit(Op::Store(held));
         let (mut done, mut fits, mut hidden) = (vec![], false, false);
         for &of in types {
-            self.cx.picked.insert(of);
+            let (_, method_id) = self.cx.own_method(of, method).unwrap_or_default();
+            let before = self.mark();
             self.emit(Op::Load(held));
             self.emit(Op::IsStruct(of));
             let next = self.emit(Op::BranchFalse(0));
+            // Which right the method needs is known once every body is.
+            let word = self.key(method);
+            self.emit(Op::Unwritten(method_id, word));
             match self.attempt(|c| c.call_own(of, method, args, held, v)) {
                 Ok(kind) => (fits, hidden) = (true, hidden || is_hidden(&kind)),
-                Err(mistake) => self.refuse(mistake)?,
+                Err(mistake) if mistake["code"] == "KS_LIMIT" => return Err(mistake),
+                Err(_) => {
+                    self.rewind(&before);
+                    continue;
+                }
             }
+            self.cx.picked.insert(of);
+            self.emit(Op::Unwritten(method_id, usize::MAX));
             self.emit(Op::Clear(held, held + 1));
             done.push(self.emit(Op::Jump(0)));
             self.patch(next);
@@ -228,17 +456,20 @@ impl Compiler<'_, '_> {
         v: &Expr,
     ) -> Result<String> {
         let (owner, method) = self.cx.own_method(of, name).unwrap_or_default();
-        // A type that its file keeps to itself keeps its methods there too.
-        let declared = self.cx.owner_of(of);
-        if declared != self.module && !self.cx.declarations[of].export {
-            return Err(private_error(self.at));
-        }
-        #[cfg(feature = "host")]
-        if owner != self.module {
-            self.cx.check_grants(self.module, owner, self.at)?;
-        }
         self.emit(Op::Load(held));
-        self.bind_call(owner, method, args, Some(("any", v)))
+        let start = self.body.ops.len();
+        let own = format!("#{of}");
+        let kind = self.bind_call(owner, method, args, Some((&own, v)))?;
+        let checked = |op: &Op| {
+            matches!(
+                op,
+                Op::Cast(_) | Op::CastChoice(_) | Op::Refine(..) | Op::Parse(_) | Op::Boundary(_)
+            )
+        };
+        match self.body.ops[start..].iter().any(checked) {
+            true => Err(err("KS_TYPE", self.at, "Arguments do not fit")),
+            false => Ok(kind),
+        }
     }
 
     /// Fail when the branch is taken: the call cannot be made from here.
@@ -292,29 +523,5 @@ impl Compiler<'_, '_> {
             }
         }
         result
-    }
-
-    /// For a call on a written type that no own method takes: a built-in must
-    /// not run where the value has its own method of that name.
-    pub(super) fn unsure_method(&self, t: &str, name: &str) -> Result<()> {
-        let Some(id) = rule_id(t) else {
-            return Ok(());
-        };
-        if self.cx.program.rules[id].base == UNION || !self.cx.declares(id, name) {
-            return Ok(());
-        }
-        let owner = self.cx.owner_of(id);
-        let file = self.cx.modules[owner].path.file_name();
-        let from = self.cx.modules[owner]
-            .package()
-            .or_else(|| file.and_then(|name| name.to_str()))
-            .unwrap_or_default();
-        let of = &self.cx.declarations[id].name;
-        let text = format!(
-            "{of} has its own {name}, which this value cannot call here. Import {from} in this file"
-        );
-        let mut error = err("KS_METHOD", self.at, &text);
-        error["method"] = json!(name);
-        Err(error)
     }
 }
