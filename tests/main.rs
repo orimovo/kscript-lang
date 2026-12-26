@@ -152,6 +152,7 @@ mod request_log;
 mod resource_routes;
 mod route_literals;
 mod rule_match;
+mod rule_messages;
 mod schedule;
 mod scope;
 mod script_arguments;

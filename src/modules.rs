@@ -5055,6 +5055,7 @@ fn lower_component(
             mapping: None,
             rules: vec![],
             asked: None,
+            messages: vec![],
             error: false,
         })
     };
@@ -5704,6 +5705,7 @@ pub(crate) fn block_type(
         mapping: None,
         rules: vec![],
         asked: None,
+        messages: vec![],
     };
     for child in children {
         if let Some((start, ty)) = &child.property
@@ -5895,6 +5897,7 @@ fn header_list(name: &str, export: bool, arg: &syntax::Arg) -> Option<syntax::Re
         mapping: None,
         rules: vec![],
         asked: None,
+        messages: vec![],
     })
 }
 

@@ -23,7 +23,9 @@ impl Context<'_> {
         }
         let checks = &self.program.rules[id].checks;
         let lines = checks.split(|term| term == ";").filter_map(|line| {
-            let [field, most, op] = line else {
+            // A message of its own is no term of the test.
+            let own = usize::from(line.first().is_some_and(|term| term.starts_with('$')));
+            let [field, most, op] = &line[own..] else {
                 return None;
             };
             let most: i64 = most.strip_prefix('#')?.parse().ok()?;

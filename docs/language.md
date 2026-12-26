@@ -288,6 +288,43 @@ This prints `age: KS_REFINEMENT`, `name: KS_REFINEMENT` and `password: KS_REFINE
 
 A rule is checked when a value enters the struct type; it is not access control. For that, mark the field [private](#private-fields).
 
+### Your own message for a rule
+
+Write `else "..."` after `min`, `max`, `oneOf`, `not`, `pattern` or a [cross-field rule](#cross-field-rules). The entry in [`errors`](#catchable-typed-boundary) then carries it.
+
+```kscript
+type Code with [string] {
+    min: 3 else "Use 3 letters or more"
+    pattern: /[a-z]+/ else "Use small letters only"
+}
+struct Voucher {
+    code: Code
+    uses: int with { min: 1 }
+    starts: int
+    ends: int
+    rule starts < ends else "The end comes after the start"
+}
+
+let input = '{"code": "AB", "uses": 0, "starts": 2, "ends": 1}'->parseJson()
+fn report(error: map) {
+    for field in error.errors {
+        echo "{field.path}|{field->get("rule") ?? ""}|{field->get("message") ?? ""}"
+    }
+    return null
+}
+let voucher: Voucher? = input catch Type => report(err)
+```
+
+This prints `code|min|Use 3 letters or more`, `uses|min|` and `||The end comes after the start`.
+
+| Part | Behaviour |
+| --- | --- |
+| `rule` | The broken rule of a type or a field: `min`, `max`, `pattern`, `oneOf` or `not`. When a value breaks more than one, the first in that order. A rule between fields has no name: its entry has [`fields`](#cross-field-rules) |
+| `message` | Present only when the rule has one. Also shown by `check` for a literal that breaks the rule, and by the terminal for a failure that nothing catches |
+| Text | Quoted text without `{}`, of 1 to 256 characters. It is plain text: print or render it as text, not as HTML |
+| Not on | `trim`, `lower`, `upper`, `hidden`, sealed types and `rule match` |
+| `describe` | `messages` beside the rules, and `message` on a `crossFieldRules` entry |
+
 ## Cross-field rules
 
 A rule that needs two fields is a `rule` line on the `struct`, or in the block of a model: `orm Stay { id: orm.Id, starts: int, ends: int; rule starts < ends }`. Another block refuses it (`KS_SYNTAX`). In a block it does not start with a bracket.
@@ -317,6 +354,7 @@ This prints `Unit: KS_REFINEMENT health, sitePort`.
 | Order | After the field rules of the fields it reads. A rule reading a failed field is skipped, the others still run |
 | `null` | `== null` and `!= null` work. Ordering a `null` is unknown, and an unknown rule fails |
 | Failure | `KS_REFINEMENT`. In `errors`, one entry per failing rule: `path` is the struct's (empty at the top), `expected` its name and `fields` the fields the rule reads, once each, in the order first read. A `json` mapping renames `fields` as it does `path`. No value is reported |
+| Message | [`rule a < b else "..."`](#your-own-message-for-a-rule). A library that changes some columns of a stored record does not get it yet |
 | Constants | A literal that breaks a rule fails when it runs, not at `check` |
 | Impossible tests | `==`, `!=`, `in` or `not in` with a literal the field never holds is refused at that literal: `KS_REFINEMENT` (`"Root"` on a `lower` field, a value outside its `min` or `pattern`, a handle without `@`), `KS_ENUM` for an unknown enum member, `KS_TYPE` for a decimal on an `int` |
 | Composition | `with [A]` keeps `A`'s rules |
@@ -1461,7 +1499,7 @@ fn parse(input: map): string {
 echo parse({title: "Dune", pages: 0})
 ```
 
-The output is `pages must be Pages`. `err` has `type` (`Type`), a fixed `message`, `code` (such as `KS_FIELD`, `KS_TYPE` or `KS_REFINEMENT`), `path` and `expected`. `path` names the first failing declared field, dotted for nested interfaces, and is empty when the whole value is wrong. `expected` is that field's declared type, such as `Title` or `list<int>`. Both come from declarations, never from the input. `errors` lists every failing field as `{code, path, expected}`, at most 64, so one reply can report them all. Its first entry is the field `path` names. A fallback value is checked outside the handler, so a fallback of the wrong type stays fatal. Without such a `catch`, with a handler such as `catch Validation`, or for a limit such as `KS_RESOURCE_LIMIT` past depth 48, the boundary stays fatal. `return` in a recovery is accepted only as the handler of a whole binding and reports `KS_RETURN` elsewhere. A conversion overflow such as an oversized money amount is caught here too, as `KS_OVERFLOW`. A map or list literal is checked as one value, so a failing field is caught. Text is not parsed into numbers here: `"12"` for an `int` field is `KS_TYPE`. [`T.fromForm`](#read-a-form) reads the text of a form. Inside a block handler the binding's `catch` answers first, so an F9 `fail` hook sees the failure only if the handler rethrows it. The [boundary tests](../tests/boundary.rs) run every case on the VM and standalone.
+The output is `pages must be Pages`. `err` has `type` (`Type`), a fixed `message`, `code` (such as `KS_FIELD`, `KS_TYPE` or `KS_REFINEMENT`), `path` and `expected`. `path` names the first failing declared field, dotted for nested interfaces, and is empty when the whole value is wrong. `expected` is that field's declared type, such as `Title` or `list<int>`. Both come from declarations, never from the input. `errors` lists every failing field as `{code, path, expected}`, at most 64, so one reply can report them all. An entry for a broken rule adds [`rule` and `message`](#your-own-message-for-a-rule). Its first entry is the field `path` names. A fallback value is checked outside the handler, so a fallback of the wrong type stays fatal. Without such a `catch`, with a handler such as `catch Validation`, or for a limit such as `KS_RESOURCE_LIMIT` past depth 48, the boundary stays fatal. `return` in a recovery is accepted only as the handler of a whole binding and reports `KS_RETURN` elsewhere. A conversion overflow such as an oversized money amount is caught here too, as `KS_OVERFLOW`. A map or list literal is checked as one value, so a failing field is caught. Text is not parsed into numbers here: `"12"` for an `int` field is `KS_TYPE`. [`T.fromForm`](#read-a-form) reads the text of a form. Inside a block handler the binding's `catch` answers first, so an F9 `fail` hook sees the failure only if the handler rethrows it. The [boundary tests](../tests/boundary.rs) run every case on the VM and standalone.
 
 A record [given to a model library](#query-fields), and a `Self` or `Paged<Self>` that comes back, is checked by the same handler. The binding needs no type: `let saved = Note->add(id: next, title: form.title) catch Type => return invalid(err.errors)`.
 

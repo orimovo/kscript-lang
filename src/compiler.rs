@@ -75,6 +75,27 @@ pub(crate) use scoped::{
 fn err(code: &str, span: Span, message: &str) -> Value {
     crate::syntax::diagnostic_at(code, message, span.0, span.1)
 }
+fn describe_messages(rule: &mut Value, written: &[(String, String)]) {
+    for (name, message) in written {
+        rule["messages"][name] = json!(message);
+    }
+}
+// How `Rule::checks` of a type with no fields holds its own messages.
+fn messages(written: &[(String, String)]) -> Vec<crate::Name> {
+    let term = |(rule, message): &(String, String)| format!("${rule}:{message}");
+    let mut terms: Vec<crate::Name> = written.iter().map(term).collect();
+    if !terms.is_empty() {
+        terms.push(";".into());
+    }
+    terms
+}
+// A written value that breaks a rule is told the rule's own message.
+#[cold]
+fn refused(rule: &Rule, value: &Val, code: &str, span: Span, text: &str) -> Value {
+    let own = rule.broke(value).filter(|_| code == "KS_REFINEMENT");
+    let own = own.map(|(_, message)| message).filter(|m| !m.is_empty());
+    err(code, span, own.unwrap_or(text))
+}
 fn dotted(e: &Expr) -> Option<String> {
     match &e.kind {
         E::Name(name) => Some(name.clone()),
@@ -640,6 +661,7 @@ static SIGNATURE: Refinement = Refinement {
     mapping: None,
     rules: vec![],
     asked: None,
+    messages: vec![],
     requires: Vec::new(),
     params: Vec::new(),
     contract: Vec::new(),
@@ -734,7 +756,8 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
         text: vec![],
         numbers: vec![],
         variants: vec![],
-        checks: vec![],
+        // A type with fields replaces these with the rules between them.
+        checks: messages(&decl.messages),
         fields: BTreeMap::new(),
         optional: distinct(decl.optional.iter().cloned()),
         // An inline field rule is reported as its base type, never its
@@ -1113,9 +1136,12 @@ impl<'a> Context<'a> {
             ));
         }
         if let Some(id) = rule_id(&kind) {
-            self.program.rules[id]
-                .check(value.clone(), false, false, &self.program.rules)
-                .map_err(|code| err(&code, at, "Invalid constant for the declared type"))?;
+            let rule = &self.program.rules[id];
+            rule.check(value.clone(), false, false, &self.program.rules)
+                .map_err(|code| {
+                    let text = "Invalid constant for the declared type";
+                    refused(rule, &value, &code, at, text)
+                })?;
         }
         Ok(Constant {
             value,
@@ -1174,17 +1200,20 @@ impl<'a> Context<'a> {
         })
     }
     fn check_default(&self, owner: usize, default: &Expr, expected: &str) -> Result<()> {
-        self.default_value(owner, default, expected)?
-            .and_then(|v| match rule_id(expected) {
-                Some(id) => self.program.rules[id].check(
-                    v,
-                    expected.ends_with('?'),
-                    false,
-                    &self.program.rules,
-                ),
-                None => v.coerce(expected),
-            })
-            .map_err(|code| err(&code, span(default), "Invalid default"))?;
+        let at = span(default);
+        let failed = |code: String| err(&code, at, "Invalid default");
+        let value = self
+            .default_value(owner, default, expected)?
+            .map_err(failed)?;
+        match rule_id(expected) {
+            Some(id) => {
+                let rule = &self.program.rules[id];
+                let nullable = expected.ends_with('?');
+                rule.check(value.clone(), nullable, false, &self.program.rules)
+                    .map_err(|code| refused(rule, &value, &code, at, "Invalid default"))?;
+            }
+            None => drop(value.coerce(expected).map_err(failed)?),
+        }
         Ok(())
     }
     // Composed interfaces may give one field several defaults. One that
@@ -2341,6 +2370,7 @@ fn compile_with_root(
                             let kind = if rule.one_of { "oneOf" } else { "not" };
                             descriptor["rules"][key][kind] = list;
                         }
+                        describe_messages(&mut descriptor["rules"][key], &inline.messages);
                     }
                     let cross = cx.cross_field_rules(id);
                     if !cross.is_empty() {
@@ -2373,6 +2403,7 @@ fn compile_with_root(
                     }
                     descriptor["min"] = json!(rule.min);
                     descriptor["max"] = json!(rule.max);
+                    describe_messages(&mut descriptor, &decl.messages);
                     if decl.sealed {
                         descriptor["sealed"] = json!(true);
                     }
@@ -3136,11 +3167,11 @@ impl Compiler<'_, '_> {
                 value.and_then(|e| rule_literal(e, self.blocks()))
             };
             if let Some(lit) = literal {
-                let checked = lit
-                    .and_then(|v| rule.check(v, nullable, choice, &self.cx.program.rules))
-                    .map_err(|code| {
-                        err(&code, where_, "Value does not satisfy the declared type")
-                    })?;
+                let text = "Value does not satisfy the declared type";
+                let lit = lit.map_err(|code| err(&code, where_, text))?;
+                let checked = rule
+                    .check(lit.clone(), nullable, choice, &self.cx.program.rules)
+                    .map_err(|code| refused(rule, &lit, &code, where_, text))?;
                 // Store the validated representation, including conversions
                 // where the source literal has a different base type.
                 let op = match checked {

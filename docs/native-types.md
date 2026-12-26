@@ -94,6 +94,8 @@ flowchart LR
 | `string` | Unicode scalar count | Exact text after conversion to string |
 | `handle` | ASCII name length excluding `@` | Canonical handles, so `@ADMIN` matches `@admin` |
 
+**Own messages.** `min: 3 else "Use 3 letters or more"` gives a rule your own words. A caught failure then carries `rule: "min"` and the message, see [your own message for a rule](language.md#your-own-message-for-a-rule). It runs no code.
+
 Use `oneOf` to allow a nonempty set of literals or `not` to exclude literals. Pick one list per refinement. Bounds apply in both cases. Values are checked after conversion to the base type, so `@ADMIN` and `@admin` match the same handle. For example, the [schema builder](../examples/blocks/model.kscript) restricts a block argument with this rule.
 
 ```kscript

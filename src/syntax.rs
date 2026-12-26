@@ -179,6 +179,8 @@ pub struct Refinement {
     /// `pattern: /…/i`, its flags and the literal's span.
     pub pattern: Option<Box<(String, String, usize, usize)>>,
     pub choices: Vec<Expr>,
+    /// `min: 3 else "..."`: the rule's name and its own message.
+    pub messages: Vec<(String, String)>,
     /// Member spans for a declaration a block lowered. Empty when parsed.
     pub spans: Vec<(usize, usize)>,
     /// `error Name { … }`: a failure type whose payload a `catch` can read.
@@ -2556,6 +2558,7 @@ impl<'a> Parser<'a> {
                 mapping: None,
                 rules,
                 asked: (!asks.is_empty()).then(|| Box::new(Asks(asks))),
+                messages: vec![],
                 spans: vec![],
             }),
         });
@@ -3445,6 +3448,7 @@ impl<'a> Parser<'a> {
                             mapping: None,
                             rules: vec![],
                             asked: None,
+                            messages: vec![],
                             spans: vec![],
                         }),
                     });
@@ -3474,6 +3478,7 @@ impl<'a> Parser<'a> {
                 mapping: None,
                 rules: vec![],
                 asked: None,
+                messages: vec![],
                 spans: vec![],
             });
         }
@@ -3503,6 +3508,21 @@ impl<'a> Parser<'a> {
             ..rules
         })
     }
+    /// `else "..."` after a rule: plain text, shown where the rule fails.
+    pub(super) fn rule_message(&mut self) -> Result<Option<String>> {
+        if self.peek().newline || !self.take("else") {
+            return Ok(None);
+        }
+        let t = self.bump();
+        if t.text.starts_with(['\'', '"'])
+            && let E::Str(text) = self.string(t)?
+            && !text.is_empty()
+            && text.chars().count() <= 256
+        {
+            return Ok(Some(text));
+        }
+        Err(t.error("Write a message in quotes, of at most 256 characters"))
+    }
     // The `{ min: 1 }` block of a `type` or of a struct field (`inline`).
     fn type_rules(&mut self, name: String, base: String, inline: bool) -> Result<Refinement> {
         self.tokens[self.at].block = !inline;
@@ -3512,6 +3532,7 @@ impl<'a> Parser<'a> {
         let mut fold = 0u8;
         let mut pattern = None;
         let mut hidden = false;
+        let mut messages = vec![];
         while !matches!(self.text(), "}" | "") {
             // A field's inline rules stay on their line when formatted.
             self.tokens[self.at].statement = !inline;
@@ -3587,6 +3608,11 @@ impl<'a> Parser<'a> {
                 }
                 _ => return Err(rule.error("Expected a type rule")),
             }
+            if matches!(rule.text, "min" | "max" | "pattern" | "not" | "oneOf")
+                && let Some(message) = self.rule_message()?
+            {
+                messages.push((rule.text.to_owned(), message));
+            }
             if !self.take(",")
                 && !self.take(";")
                 && !self.peek().newline
@@ -3615,6 +3641,7 @@ impl<'a> Parser<'a> {
             error: false,
             pattern,
             choices: choices.unwrap_or_default(),
+            messages,
             hidden,
             private: vec![],
             mapping: None,
@@ -6581,6 +6608,7 @@ mod tests {
                 mapping: None,
                 rules: vec![],
                 asked: None,
+                messages: vec![],
                 error: false,
                 spans: vec![],
             })
