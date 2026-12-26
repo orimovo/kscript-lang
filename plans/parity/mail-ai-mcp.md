@@ -1,6 +1,6 @@
 # Mail, AI and MCP: old KScript against native
 
-[All areas](README.md). 49 of 56 work.
+[All areas](README.md). 50 of 56 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -59,4 +59,4 @@
 | 11-053 | The VS Code extension gives the server to agents when a project opens | ✅ Works |  | registerMcpServerDefinitionProvider, one server per folder, only in a trusted workspace (kscript-ide/vscode/docs.js:796) Test: kscript-libraries/tests/ide/check.js:376 |  |  |
 | 11-054 | The extension also adds the server in Cursor | ✅ Works |  | vscode.cursor.mcp.registerServer, one server per trusted folder. Tried with a made-up editor, not in Cursor itself Test: kscript-libraries/tests/ide/check.js |  |  |
 | 11-055 | Works with older and newer assistants: the server agrees on the protocol version they ask for | ✅ Works |  | 2025-11-25, 2025-06-18, 2025-03-26 and 2024-11-05, with batches Test: tests/mcp/server.rs |  |  |
-| 11-056 | Mail bodies of any length, such as a long newsletter | 🔨 Partly | low | kscript/mail takes 65,536 characters for both bodies together (kscript-mail/src/index.kscript:25). Longer ones need the SendGrid request written by hand, up to 512 KiB | A long HTML mail is refused by kscript/mail |  |
+| 11-056 | Mail bodies of any length, such as a long newsletter | ✅ Works | low | kscript/mail takes a mail of up to 1,000,000 bytes; a long HTML newsletter goes whole. Test: tests/mail-plain.test.kscript in kscript-libraries |  |  |

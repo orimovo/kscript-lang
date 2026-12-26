@@ -45,7 +45,7 @@ impl Entry {
 fn allowed(attr: &str, entry: &Entry, member: bool) -> bool {
     match attr {
         "example" | "category" => !member,
-        "throws" => entry.kind == "fn",
+        "throws" | "only" | "cases" => entry.kind == "fn",
         _ => true,
     }
 }
@@ -687,7 +687,10 @@ fn check_entry(
             {
                 bad!("Expected one or more error type names")
             }
-            "experimental" | "internal" if !a.args.is_empty() || a.body.is_some() => {
+            "cases" if a.args.len() != 1 || a.args[0].0.is_some() => {
+                bad!("Expected the name of the function that gives the rows")
+            }
+            "experimental" | "internal" | "only" if !a.args.is_empty() || a.body.is_some() => {
                 bad!("Takes no arguments")
             }
             _ => {}

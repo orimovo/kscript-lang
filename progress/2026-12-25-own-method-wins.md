@@ -24,4 +24,4 @@ An argument or function that holds a pick is compiled once and read from a slot,
 
 A pick never uses a right, so holding a value gives a caller nothing. `check` warns with `KS_BUILT_IN_NAME` at a method that needs a right and has the name of a built-in of a map. A struct value carries its type when some call picks by it, in a field that fits in the value's existing padding. Rules are in [language.md](../docs/language.md#a-types-own-method-wins).
 
-Check: `cargo test --locked --features host --test it -- own_methods:: pick_rights::`. The names come from `kscript describe`, so a new built-in is covered without a change.
+Check: `cargo test --locked --features host --test it -- method_wins:: pick_rights::`. The names come from `kscript describe`, so a new built-in is covered without a change.

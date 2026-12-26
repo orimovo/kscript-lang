@@ -158,6 +158,7 @@ KS_MONEY_PRECISION	Money value has too many decimal places	A money value cannot 
 KS_NAME	Unknown name	Every identifier or method must be declared or imported before it is used.	Check the spelling against the declaration, or import the module that exports it: import 'NAME' as alias.
 KS_NAMING	Name breaks naming convention	Types are PascalCase and other names are lower camelCase.	Rename the identifier to match the convention.
 KS_NATIVE_LIMIT	Generated program is too large	The native builder has a fixed maximum size for the embedded program.	Split or trim the program, or reduce embedded assets, then rebuild.
+KS_NO_EFFECT	Line does nothing	This line is only a value. Nothing keeps it or shows it.	Use the value or remove the line. A line goes on from the one before when its + or - has a space after it.
 KS_NONDETERMINISTIC	Benchmark output changed between runs	The bench command requires every timed run of a program to print the same output.	Remove time, randomness or other varying state from the program being benchmarked.
 KS_NOT_EMPTY	Folder is not empty	Deleting a folder with what is in it must be asked for in the call.	Pass all: true, or delete the files first.
 KS_NULLABLE	Nullable value used before a null check	A value of type T? may be null, so it can only be read with ?., compared, or defaulted with ??.	Check it with != null, give a default with ??, or read it with ?.
@@ -207,14 +208,19 @@ KS_STRING	Unclosed string	A string literal must be closed before the end of the 
 KS_SYNTAX	Invalid syntax	Source must follow the KScript grammar and stay within nesting limits.	Fix the code at the reported line and column. Check for a missing closing bracket or quote just before it, and run kscript check FILE.
 KS_TEST	Test-only failure	This is a placeholder code used by internal tests, not raised by normal programs.	No action is needed; report it if it appears outside the test suite.
 KS_TEST_APP	No program to ask	A test can ask the main program of its project when that program waits for a request.	Name the program that serves requests as main in kscript.json, and check that it starts with kscript serve.
-KS_TEST_ARGUMENT	Test function takes arguments	Test functions are run directly and cannot take parameters.	Remove the parameters from the test function.
+KS_TEST_ARGUMENT	Test function takes arguments	A test takes one parameter at most: what beforeEach gives, or the row of its @cases table. beforeEach takes none.	Remove the parameters, or add fn beforeEach or @cases.
+KS_TEST_CASES	No rows to test	A test with @cases(table) runs once for each row, so the table must give a list with at least one row.	Give the named function a list of rows.
 KS_TEST_CLEANUP	Data of a test is still there	The temporary folder of a test run is deleted at its end. This is a notice, not a failure.	Delete the named folder. Another program may have kept a file in it open.
 KS_TEST_EMPTY	No tests found	kscript test needs at least one test case in the selected file or directory.	Add a test function or a .test.kscript file, or point kscript test at a path that has tests.
 KS_TEST_ENVIRONMENT	Tests cannot run in production	The test command refuses an explicit prod environment.	Run kscript test with --env dev, local or ci.
+KS_TEST_FOCUS	A test is marked @only	@only runs one test while you work on it. With --env ci or --locked it is refused, so that no other test is left out unseen.	Remove the @only line from the named file.
+KS_TEST_HISTORY	No project to remember	--failed and --changed compare with the last run, which is remembered for a project with a kscript.json.	Start the tests in a project, or leave the flag out.
 KS_TEST_LIMIT	Test discovery limit exceeded	Test discovery is capped on directory depth and file count.	Run kscript test on a narrower directory or file.
 KS_TEST_OMITTED	Test library is excluded by library selection	The project's selected library labels exclude the kscript/test developer tool.	Remove the omitting label from your library selection, for example rerun kscript lib get without --omit=dev.
 KS_TEST_ONLY	Test feature used outside a test	Only .test.kscript files may import test modules or give a setting another value for a test.	Move the code into a .test.kscript file.
 KS_TEST_PATH	Invalid test path	The test path must exist and be a readable file or directory.	Pass an existing file or directory to kscript test.
+KS_TEST_PROCESS	A test run could not start kscript again	--watch and --parallel run test files in processes of their own, and read the report that each one gives.	Run the tests without --parallel or --watch, which shows the failure where it happens.
+KS_TEST_REPORT	The test report could not be written	--junit takes a new file or an earlier JUnit report, in a folder that can be written and is reached through no link.	Name a new file, or an earlier report, in a folder that you may write.
 KS_THROW	Uncaught thrown error	A thrown error must be caught, and a bare throw is only valid inside a catch.	Wrap the call in a try and catch, or throw an error value outside of catch.
 KS_THROWS	Thrown type not listed in @throws	A function's documented throws must list every error type it can throw.	Add the missing type to the function's @throws doc tag.
 KS_TIMEOUT	Operation timed out	An operation must complete within its time limit.	Raise the timeout or check that the remote host is reachable.

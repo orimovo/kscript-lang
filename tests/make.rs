@@ -72,7 +72,7 @@ fn every_template_can_be_generated_and_checked() {
         // runnable forms in tests/projects.rs with the installed catalogue.
         if matches!(
             kind,
-            "route" | "env" | "migration" | "schedule" | "seeder" | "window"
+            "route" | "env" | "job" | "migration" | "schedule" | "seeder" | "window"
         ) {
             let source = fs::read_to_string(project.0.join(file)).unwrap();
             assert!(source.contains(match kind {
@@ -80,6 +80,7 @@ fn every_template_can_be_generated_and_checked() {
                 "schedule" => r#"schedule.run(words, ["#,
                 "migration" => r#"export migration blogPost {"#,
                 "seeder" => r#"export seeder blogPost {"#,
+                "job" => "export job BlogPost(queues: [BlogPostJobs]) {",
                 "window" => r#"ui.window("BlogPost", 0, view"#,
                 _ => r#"name: "blog-post""#,
             }));
