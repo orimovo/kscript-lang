@@ -1754,10 +1754,9 @@ struct Box {
     size: int
     fn get(key: string): string => 'own'
 }
-fn read(x: any) => x->get('size')
-
-echo read(Box(size: 1))
-echo read({size: 2})
+for value in [Box(size: 1), {size: 2}] {
+    echo value->get('size')
+}
 ```
 
 This prints `own` and `2`.
