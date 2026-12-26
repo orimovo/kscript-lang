@@ -15,7 +15,8 @@
 
 | Fault or change | Now |
 | --- | --- |
-| The search for the function of a binding took the functions as sorted. The function that makes a found block again stands last with the block's span, so `KS_UNUSED` of a later function's local was lost | Sorted, and only the outermost ranges are searched. `lint::a_function_after_a_found_block_keeps_its_own_scope` |
+| The search for the function of a binding took the functions as sorted. The function that makes a found block again stands last with the block's span, so `KS_UNUSED` of a later function's local was lost | The file is cut into pieces that do not overlap, each with the first function of the list that holds it, as before the change. `lint::a_function_after_a_found_block_keeps_its_own_scope` |
+| Keeping only the outermost ranges, the first repair, lost it in a `look`: each look is listed before the function that makes the whole component | The same pieces. `component_looks::a_name_that_one_look_reads_is_still_unused_in_another` |
 | Words of `///` comments are in file order, so `KS_ELSE_RETURN` is at the real `else` when a comment before it says `else` | Kept. `lint::an_else_that_a_doc_comment_mentions_is_not_the_one_warned_about` |
 | A diagnostic with `"file": ""` was taken as already read | `Option<String>` |
 

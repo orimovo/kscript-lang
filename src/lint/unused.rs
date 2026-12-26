@@ -536,14 +536,25 @@ fn parameters(
 /// Bindings that nothing reads.
 fn locals(tree: &Tree<'_>, code: &Code<'_>, found: &mut Vec<Value>) {
     let length = code.source.len();
-    // In the order of the file and none inside another, for the search below.
-    // The function that makes a found block again stands at the end, with the
-    // span of the block.
-    let mut functions: Vec<_> = tree.functions().map(|(s, _)| s.start..s.end).collect();
-    crate::maps::arrange(&mut functions, &mut |a, b| {
-        (a.start, b.end).cmp(&(b.start, a.end))
-    });
-    functions.dedup_by(|later, first| later.end <= first.end);
+    // The file in pieces that do not overlap, each with the first function of
+    // the list that holds it. Functions that a block is lowered to share spans,
+    // and they are not listed in the order of the file.
+    let mut pieces: Vec<(Range<usize>, Range<usize>)> = vec![];
+    for (stmt, _) in tree.functions() {
+        let mut from = stmt.start;
+        let mut i = pieces.partition_point(|piece| piece.0.end <= from);
+        while from < stmt.end {
+            match pieces.get(i) {
+                Some((taken, _)) if taken.start <= from => from = taken.end,
+                next => {
+                    let to = next.map_or(stmt.end, |(taken, _)| taken.start.min(stmt.end));
+                    pieces.insert(i, (from..to, stmt.start..stmt.end));
+                    from = to;
+                }
+            }
+            i += 1;
+        }
+    }
     let mut report = |name: &str, stmt: &Stmt, keyword: fn(&Word) -> bool| {
         if !named(name) || stmt.end > length {
             return;
@@ -558,9 +569,9 @@ fn locals(tree: &Tree<'_>, code: &Code<'_>, found: &mut Vec<Value>) {
             return;
         }
         // A function's own names end with it.
-        let ended = functions.partition_point(|range| range.end <= at);
-        let scope = functions.get(ended).filter(|range| range.contains(&at));
-        let scope = scope.cloned().unwrap_or(0..length);
+        let ended = pieces.partition_point(|piece| piece.0.end <= at);
+        let piece = pieces.get(ended).filter(|piece| piece.0.contains(&at));
+        let scope = piece.map_or(0..length, |piece| piece.1.clone());
         let read = code
             .within(name, scope)
             .iter()
