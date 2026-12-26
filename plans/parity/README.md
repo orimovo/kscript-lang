@@ -17,9 +17,9 @@ A way round does not close a row (decided 24 December). When a library cannot do
 | Area | Features | Works | Partly | Missing | Dropped | High priority left |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | [Language](language.md) | 129 | 101 | 18 | 8 | 2 | 3 |
-| [Types and values](types-values.md) | 122 | 102 | 13 | 6 | 1 | 1 |
-| [Text and lists](text-collections.md) | 109 | 86 | 20 | 3 | 0 | 1 |
-| [Graphs and maths](graphs-math.md) | 70 | 64 | 5 | 1 | 0 | 0 |
+| [Types and values](types-values.md) | 122 | 106 | 9 | 6 | 1 | 1 |
+| [Text and lists](text-collections.md) | 109 | 99 | 7 | 3 | 0 | 1 |
+| [Graphs and maths](graphs-math.md) | 70 | 65 | 4 | 1 | 0 | 0 |
 | [Terminal, files and network](terminal-io-net.md) | 76 | 60 | 12 | 4 | 0 | 0 |
 | [Web server and pages](http-web.md) | 134 | 107 | 21 | 6 | 0 | 2 |
 | [Components and styles](components-style.md) | 86 | 76 | 3 | 6 | 1 | 0 |
@@ -32,7 +32,7 @@ A way round does not close a row (decided 24 December). When a library cannot do
 | [Tests, debugging and errors](devtools.md) | 150 | 109 | 26 | 14 | 1 | 1 |
 | [Commands and projects](cli-projects.md) | 198 | 125 | 54 | 18 | 1 | 8 |
 | [Found at the end](critic.md) | 23 | 16 | 3 | 4 | 0 | 2 |
-| **Total** | **1627** | **1304** | **236** | **79** | **8** | **21** |
+| **Total** | **1627** | **1322** | **218** | **79** | **8** | **21** |
 
 Done marks count what is on `main` of kscript-lang (up to pull request 431) and of kscript-libraries (up to 229), plus the LaTeX reader of `kscript/document` 0.2.0. The rows ticked on the evening of 26 December also count kscript-lang up to pull request 465 and kscript-libraries up to 269. The text of an open row can be older. What merged after 0.16.0 needs the next release of the compiler and of the libraries.
 
