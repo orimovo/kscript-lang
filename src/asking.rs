@@ -116,8 +116,16 @@ pub fn key(stop: Option<Instant>) -> Checked<Val> {
     Ok(key?.map_or(Val::Null, |key| Val::Str(key.into())))
 }
 
-/// The next key. What follows it stays to be read.
 fn press() -> Checked<Option<String>> {
+    Ok(match next()? {
+        Some(Pressed::Key(key)) => Some(key),
+        _ => None,
+    })
+}
+
+/// The next key that has a name, or nothing where typing has ended for good.
+/// What follows it stays to be read. The terminal has to hand over each key.
+pub(crate) fn next() -> Checked<Option<Pressed>> {
     let mut input = io::stdin().lock();
     loop {
         let typed = input.fill_buf().map_err(|_| "KS_IO")?;
@@ -126,10 +134,8 @@ fn press() -> Checked<Option<String>> {
         }
         let (length, key) = pressed(typed);
         input.consume(length);
-        match key {
-            Pressed::Key(key) => return Ok(Some(key)),
-            Pressed::End => return Ok(None),
-            Pressed::Other => {}
+        if key != Pressed::Other {
+            return Ok(Some(key));
         }
     }
 }

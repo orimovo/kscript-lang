@@ -740,3 +740,66 @@ name
     );
     assert_eq!(run.ok().len(), 1);
 }
+
+/// At a terminal the arrows move and go back through earlier lines, Tab
+/// completes a name, and lines stay for the next shell, but no secret.
+#[cfg(unix)]
+#[test]
+fn a_person_gets_back_earlier_lines_and_tab_completes_a_name() {
+    use std::os::unix::fs::PermissionsExt;
+    let project = locked("history");
+    let home = project.0.join("home");
+    let at_terminal = |steps: Value| -> String {
+        let plan = serde_json::json!({
+            "command": [env!("CARGO_BIN_EXE_kscript"), "shell"],
+            "steps": steps,
+        });
+        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/person.py");
+        let output = Command::new("python3")
+            .current_dir(&project.0)
+            .env_remove("KSCRIPT_ENV")
+            .env("KSCRIPT_HOME", &home)
+            .env("TERM", "xterm")
+            .arg("-B")
+            .arg(script)
+            .arg(plan.to_string())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let seen: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(seen["code"], 0, "{seen}");
+        assert_eq!(seen["after"], true, "{seen}");
+        seen["shown"].as_str().unwrap().to_owned()
+    };
+    // What is drawn for a new line, once each key arrives as it is pressed.
+    let empty = "\rks> \u{1b}[K";
+    // Tab completes, an arrow and Backspace change what is in the line.
+    let shown = at_terminal(serde_json::json!([
+        [empty, "let counter = 41\r"],
+        [empty, "coun\t + 2\u{1b}[D\u{7f} - \r"],
+        [empty, "let password = \"open sesame\"\r"],
+        [empty, "exit\r"],
+    ]));
+    assert!(shown.contains("39  int"), "{shown}");
+    let file = home.join("shell-history");
+    let kept = fs::read_to_string(&file).unwrap();
+    assert_eq!(kept, "let counter = 41\ncounter + - 2\n");
+    let mode = fs::metadata(&file).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+    // The next shell has them: two lines up is the first one.
+    let up = "\u{1b}[A";
+    let shown = at_terminal(serde_json::json!([
+        [empty, format!("{up}{up}\r")],
+        [empty, "counter * 3\r"],
+        [empty, "exit\r"],
+    ]));
+    assert!(shown.contains("123  int"), "{shown}");
+    // A link there is neither read nor written.
+    fs::remove_file(&file).unwrap();
+    let other = project.0.join("other");
+    fs::write(&other, "1 + 1\n").unwrap();
+    std::os::unix::fs::symlink(&other, &file).unwrap();
+    let shown = at_terminal(serde_json::json!([[empty, "2 + 3\r"], [empty, "exit\r"]]));
+    assert!(shown.contains("5  int"), "{shown}");
+    assert_eq!(fs::read_to_string(&other).unwrap(), "1 + 1\n");
+}

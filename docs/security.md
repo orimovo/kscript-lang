@@ -1473,7 +1473,7 @@ Tests: [worker.rs](../tests/worker.rs), [local_service.rs](../tests/local_servic
 
 ## Lines typed in the shell
 
-[`kscript shell`](shell.md) runs what somebody types, with the checks of a file.
+[`kscript shell`](shell.md) runs what somebody types, with the checks of a file. At a terminal it also keeps the typed lines in a file for its owner alone, without those that [name a secret](shell.md#earlier-lines-and-names).
 
 | About | Rule |
 | --- | --- |

@@ -1,6 +1,9 @@
 //! `kscript shell`: a line is checked, runs and shows its value. It sees the
 //! imports, functions, types and variables of the lines before it, which never
 //! run again. A line that fails changes no variable.
+#[cfg(unix)]
+mod edit;
+
 use crate::json::json;
 use crate::{
     Result, codes,
@@ -363,21 +366,96 @@ fn say(mut error: Value, entry: &Path, human: bool) {
     }
 }
 
+/// The words that Tab completes beside the names of the session.
+#[cfg(unix)]
+const WORDS: [&str; 23] = [
+    "assert", "break", "catch", "const", "continue", "echo", "else", "enum", "exit", "false",
+    "finally", "for", "import", "match", "null", "parallel", "return", "throw", "true", "type",
+    "var", "while", "let",
+];
+
+#[cfg(unix)]
+impl Session {
+    fn names(&self) -> BTreeSet<String> {
+        let mut names: BTreeSet<String> = WORDS.map(str::to_owned).into();
+        names.extend(self.kept.iter().filter_map(declared).map(str::to_owned));
+        for stmt in &self.kept {
+            if let S::Import { names: listed, .. } = &stmt.kind {
+                names.extend(listed.iter().map(|(name, ..)| name.clone()));
+            }
+        }
+        names.extend(self.variables.iter().map(|var| var.name.clone()));
+        names
+    }
+}
+
+/// Where a person types, when the shell draws the line itself.
+#[cfg(unix)]
+struct Line {
+    editor: edit::Editor,
+    names: BTreeSet<String>,
+}
+
+#[cfg(not(unix))]
+struct Line;
+
+impl Line {
+    fn open(asks: bool) -> Option<Self> {
+        let draws = asks
+            && std::io::stdout().is_terminal()
+            && std::env::var_os("TERM").is_none_or(|term| term != "dumb")
+            && crate::meter::terminal::keys().is_some();
+        #[cfg(unix)]
+        return draws.then(|| {
+            let file = crate::global_root().ok();
+            let file = file.map(|home| home.join("shell-history"));
+            Self {
+                editor: edit::Editor::open(file),
+                names: BTreeSet::new(),
+            }
+        });
+        #[cfg(not(unix))]
+        {
+            let _ = draws;
+            None
+        }
+    }
+
+    /// One line with its end, or nothing at the end of typing.
+    fn read(&mut self, prompt: &str) -> std::io::Result<Vec<u8>> {
+        #[cfg(unix)]
+        return Ok(match self.editor.line(prompt, &self.names)? {
+            Some(line) => format!("{line}\n").into_bytes(),
+            None => vec![],
+        });
+        #[cfg(not(unix))]
+        {
+            let _ = prompt;
+            Err(ErrorKind::Unsupported.into())
+        }
+    }
+}
+
 /// Reads what belongs together: a line, or a block up to its closing bracket.
 /// More than `modules::MAX_BYTES` is one that never ends, and is not kept.
-fn read(asks: bool) -> std::io::Result<Option<String>> {
+fn read(asks: bool, mut drawn: Option<&mut Line>) -> std::io::Result<Option<String>> {
     let mut text = String::new();
     let mut typing = syntax::Typing::default();
     loop {
-        if asks {
-            print!("{}", if text.is_empty() { "ks> " } else { "... " });
-            let _ = std::io::stdout().flush();
-        }
+        let prompt = if text.is_empty() { "ks> " } else { "... " };
         let start = text.len();
-        let room = (modules::MAX_BYTES + 1).saturating_sub(start as u64);
         let mut line = vec![];
-        let mut input = std::io::stdin().lock().take(room);
-        input.read_until(b'\n', &mut line)?;
+        if let Some(drawn) = drawn.as_deref_mut() {
+            line = drawn.read(prompt)?;
+        } else {
+            if asks {
+                print!("{prompt}");
+                let _ = std::io::stdout().flush();
+            }
+            let room = (modules::MAX_BYTES + 1).saturating_sub(start as u64);
+            let mut input = std::io::stdin().lock().take(room);
+            input.read_until(b'\n', &mut line)?;
+        }
         if (start + line.len()) as u64 > modules::MAX_BYTES {
             return Err(ErrorKind::FileTooLarge.into());
         }
@@ -419,11 +497,22 @@ pub(crate) fn run(args: &[String], human: bool) -> Result<ExitCode> {
         );
     }
     let mut failed = false;
+    let mut drawn = Line::open(asks);
     loop {
-        let done = match read(asks) {
+        #[cfg(unix)]
+        if let Some(drawn) = &mut drawn {
+            drawn.names = session.names();
+        }
+        let done = match read(asks, drawn.as_mut()) {
             Ok(None) => break,
             Ok(Some(text)) if text.trim() == "exit" => break,
-            Ok(Some(text)) => session.line(&text),
+            Ok(Some(text)) => {
+                #[cfg(unix)]
+                if let Some(drawn) = &mut drawn {
+                    drawn.editor.keep(&text);
+                }
+                session.line(&text)
+            }
             Err(e) if e.kind() == ErrorKind::InvalidData => {
                 Err(diagnostic("KS_INPUT", "The line is not UTF-8 text"))
             }

@@ -65,9 +65,23 @@ This prints `2  int`, without a prompt. A line that fails does not stop the ones
 | Function in a variable | Is refused with `KS_SHELL_FUNCTION`, also inside a list or a map. Write it with `fn`, or import it from a file |
 | `T?` that has a value | Counts as `T` in the lines after it |
 | Budget | Each line has a [step budget](security.md) of its own, 50,000,000 or `--steps N`, and `--deadline` of its own. All variables together stay inside `--memory` |
-| Hidden values | Show as `<hidden>`, also inside a list or a struct. A line that you type with a secret stays in your terminal's own history |
+| Hidden values | Show as `<hidden>`, also inside a list or a struct. A line that you type with a secret may stay in [the history](#earlier-lines-and-names) |
 | Environment | `--env NAME` and [a project's own environments](settings.md) work as for a program |
 | Production | The shell is a developer command. It does not run in `prod` or `production`, however that is chosen, and the production `kscript` does not have it |
 | Size | A line, or a block over more lines, of more than 4 MB ends the shell with `KS_MODULE_LIMIT` |
 
-It writes no history file. For arrow keys and history use a tool of your system, such as `rlwrap kscript shell`. That tool keeps what you type, secrets too.
+## Earlier lines and names
+
+At a terminal of macOS or Linux:
+
+| Key | What happens |
+| --- | --- |
+| Up, Down | Earlier lines, also those of the last shells |
+| Left, Right, Home, End, Backspace, Delete | Change the line |
+| Tab | Completes a name of the session or a keyword, or lists those that fit. With no name before it, it indents. Not after a `.` |
+
+The last 1,000 lines stay in `shell-history` in KScript's own folder (`KSCRIPT_HOME`, else `~/.kscript`), which only you can read.
+
+⚠️ Left out of that file, and gone when the shell ends: a line or block that begins with a space, or that says `password`, `secret`, `hidden`, `reveal`, `token`, `credential`, `apikey`, `api_key`, `env(` or `setting`. That is a guess by words. A secret that you type in another line is kept, so begin such a line with a space. A link or anything but a file in that place is left alone, and nothing is kept.
+
+With `TERM=dumb`, where output goes elsewhere and on Windows the system reads the line. Windows has arrows and history of its own for one shell.
