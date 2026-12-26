@@ -450,7 +450,7 @@ fn suite(
         let project = &graph[0].project;
         let root = project.folder.as_ref().unwrap_or(&project.root);
         let root = root.canonicalize().unwrap_or_else(|_| root.clone());
-        calls::offer(file, &root, &grants, strict);
+        calls::offer(file, &root, &grants, strict, project.library);
     }
     let takes_none = |f: &crate::syntax::Function| f.params.is_empty();
     let setup = graph[0].stmts.iter().find_map(|stmt| match &stmt.kind {
@@ -852,7 +852,8 @@ pub(crate) fn dispatch(
 ) -> Result<std::process::ExitCode> {
     #[cfg(feature = "host")]
     match std::env::var_os(spawn::PARENT) {
-        Some(said) if said == "script" => return calls::script(args),
+        Some(said) if said == "script" => return calls::script(args, false),
+        Some(said) if said == "sample" => return calls::script(args, true),
         Some(said) if said == "check" => return calls::checked(args),
         _ => {}
     }

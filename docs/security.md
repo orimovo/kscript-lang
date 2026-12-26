@@ -285,6 +285,7 @@ The calls `hostTest*` are for `kscript/test` and `kscript/client`. Production bu
 | Outside a test | `KS_TEST_ONLY` |
 | A function given to `within` or `output` | `kscript/test` may call what the application gives it, with the rights of the application. A function of another package keeps to the rights of `kscript/test` |
 | A script that a test runs | A process of its own with the flags of the test run and no other. It needs its own entry in `kscript.dev.lock`, or one that the main program covers, as for `kscript FILE`. Its words and input arrive as input, so none is read as a flag |
+| A script of a library's own test | It gets none of the flags of the test run: a script that needs one stops the case with `KS_TEST_RIGHTS` |
 | Which files | Below the root of the project, ending in `.kscript`. In a test of a library, below the folder of that library. Links are resolved first |
 | What `check` reads | A process of its own reads the file, so the settings of the test stay as they were |
 | A fake client | No web call of the client reaches a provider once replies are given. The fake ends with the case |

@@ -32,6 +32,8 @@ struct File {
     root: PathBuf,
     grants: Vec<String>,
     locked: bool,
+    /// A test of a library. A script that it starts gets none of the grants.
+    library: bool,
 }
 
 struct Stub {
@@ -68,13 +70,14 @@ pub(super) fn environment(name: &str) {
 }
 
 /// The tests of one file may ask for what is here.
-pub(super) fn offer(test: &Path, root: &Path, grants: &[String], locked: bool) {
+pub(super) fn offer(test: &Path, root: &Path, grants: &[String], locked: bool, library: bool) {
     let folder = test.parent().unwrap_or(test).to_owned();
     *lock(&FILE) = Some(File {
         folder,
         root: root.to_owned(),
         grants: grants.to_vec(),
         locked,
+        library,
     });
 }
 
@@ -374,20 +377,43 @@ fn finished(
     Ok((status.code().unwrap_or(3), read(output)?, read(errors)?))
 }
 
-/// Runs a script in a process of its own, with the rights of the test. Its
-/// words and its input go to it as input: no flag is read from them.
+/// The first word of the line with which a script of a library's test stops.
+const UNPASSED: &str = "KS_TEST_RIGHTS:";
+
+/// Stops that script, which asked for what only a flag gives. It is a process
+/// of its own, and going on without would only fail somewhere else.
+fn unpassed(flag: &str) -> ! {
+    eprintln!("{UNPASSED} A script of a library test gets no flags, and it needs {flag}");
+    std::process::exit(3)
+}
+
+/// Runs a script in a process of its own, with the rights of the test, or with
+/// none for a test of a library. Its words and its input go to it as input: no
+/// flag is read from them.
 fn run(file: &str, input: &str, words: Vec<String>) -> std::result::Result<Val, String> {
-    let mut command = again("script", &inside(file)?)?;
-    {
+    let path = inside(file)?;
+    let (command, library) = {
         let test = lock(&FILE);
         let test = test.as_ref().ok_or("KS_TEST_ONLY")?;
+        let said = if test.library { "sample" } else { "script" };
+        let mut command = again(said, &path)?;
         if test.locked {
             command.arg("--locked");
         }
-        command.args(&test.grants);
-    }
+        if test.library {
+            // Only the names that may be read, to say which one it needs.
+            let pairs = test.grants.chunks_exact(2);
+            command.args(pairs.filter(|pair| pair[0] == "--read-env").map(|p| &p[1]));
+        } else {
+            command.args(&test.grants);
+        }
+        (command, test.library)
+    };
     let words = json!(words).to_string();
     let (code, output, errors) = finished(command, format!("{words}\n{input}"))?;
+    if library && code == 3 && errors.lines().any(|line| line.starts_with(UNPASSED)) {
+        return Err("KS_TEST_RIGHTS".into());
+    }
     Ok(record([
         ("code", Val::Int(code.into())),
         ("output", Val::Str(output.into())),
@@ -447,8 +473,10 @@ pub(super) fn checked(args: &[String]) -> Result<ExitCode> {
 }
 
 /// In the process that `test.run` started: the script, with the access that
-/// the test run was given and no other. The first line of the input holds its words.
-pub(super) fn script(args: &[String]) -> Result<ExitCode> {
+/// the test run was given and no other. For a test of a library it has none,
+/// and the arguments after the file are the names that the run may read. The
+/// first line of the input holds its words.
+pub(super) fn script(args: &[String], library: bool) -> Result<ExitCode> {
     let [file, flags @ ..] = args else {
         return Err(crate::usage());
     };
@@ -475,6 +503,12 @@ pub(super) fn script(args: &[String]) -> Result<ExitCode> {
     let words: Vec<String> = serde_json::from_str(&line).map_err(|_| json!({"code":"KS_INPUT"}))?;
     words::give(words);
     let path = Path::new(file);
+    let flags = if library {
+        system::withhold(flags.to_vec(), unpassed);
+        &[]
+    } else {
+        flags
+    };
     let prepared = system::configure_test(flags)
         .map_err(|code| json!({"code":code}))
         .and_then(|()| {
@@ -505,6 +539,12 @@ pub(super) fn script(args: &[String]) -> Result<ExitCode> {
     let _ = output.send();
     match result {
         Ok(_) => Ok(ExitCode::from(runtime::exit_code())),
-        Err(fault) => stopped(code.report(fault), 3),
+        Err(fault) => {
+            let report = code.report(fault);
+            if library && report["code"] == "KS_GRANT" {
+                unpassed("a right of the command line");
+            }
+            stopped(report, 3)
+        }
     }
 }

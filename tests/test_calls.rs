@@ -769,3 +769,93 @@ fn checking_another_project_keeps_the_settings_of_the_test() {
     p.write("app/nest/n.kscript", "import \"acme/own\" as own\necho 1\n");
     p.passes(&[], 1);
 }
+
+// A script that a library's own test starts gets no flag of the run. A sample
+// that needs one stops the case, and says why.
+#[test]
+fn a_script_of_a_library_test_gets_no_flags() {
+    let p = Project::new("");
+    // An application of its own inside the library, with a right of each kind.
+    p.write(
+        "app/libs/other/sample/kscript.json",
+        &json!({"schemaVersion":1,"name":"acme/sample","kind":"application","version":"0.1.0",
+            "dependencies":{"acme/reach":{"path":"reach",
+                "host":["env:SECRET","read","exec","connect"]}}})
+        .to_string(),
+    );
+    p.write(
+        "app/libs/other/sample/reach/kscript.json",
+        &json!({"schemaVersion":1,"name":"acme/reach","kind":"library","version":"1.0.0",
+            "exports":{".":"index.kscript"},"dependencies":{},"capabilities":[]})
+        .to_string(),
+    );
+    p.write(
+        "app/libs/other/sample/reach/index.kscript",
+        "export fn secret(): string? => hostEnv(\"SECRET\")\n\
+         export fn file(): string => hostRead(\"note.txt\")\n\
+         export fn program(): map => hostProcess([\"tool\"])\n\
+         export fn call(): string => hostExchange(\"x\", \"\\n\")\n",
+    );
+    for (script, body) in [
+        ("env", "echo reach.secret()"),
+        ("read", "echo reach.file()"),
+        ("exec", "reach.program()"),
+        ("connect", "echo reach.call()"),
+    ] {
+        p.write(
+            &format!("app/libs/other/sample/{script}.kscript"),
+            &format!("import \"acme/reach\" as reach\n{body}\n"),
+        );
+    }
+    p.write("app/libs/other/sample/plain.kscript", "echo 1\n");
+    p.write(
+        "app/libs/other/own.test.kscript",
+        "import \"kscript/test\" as test\n\
+         fn testEnv() { test.run(\"sample/env.kscript\") }\n\
+         fn testRead() { test.run(\"sample/read.kscript\") }\n\
+         fn testExec() { test.run(\"sample/exec.kscript\") }\n\
+         fn testConnect() { test.run(\"sample/connect.kscript\") }\n\
+         fn testPlain() { assert(test.run(\"sample/plain.kscript\").output == \"1\\n\") }\n",
+    );
+    // The sample is locked, with its rights, as its author would have it.
+    for script in ["env", "read", "exec", "connect", "plain"] {
+        let path = format!("libs/other/sample/{script}.kscript");
+        let out = p.output(&["lock", &path, "--env", "dev"]);
+        assert!(out.status.success(), "{out:?}");
+    }
+    let file = "libs/other/own.test.kscript";
+    let out = p.output(&["test", file, "--read-env", "SECRET", "--read", "."]);
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let cases = report["result"]["cases"].as_array().unwrap();
+    let codes: Vec<_> = cases
+        .iter()
+        .map(|case| &case["diagnostic"]["code"])
+        .collect();
+    let refused = json!("KS_TEST_RIGHTS");
+    assert_eq!(
+        codes,
+        [&refused, &refused, &refused, &refused, &Value::Null],
+        "{report}"
+    );
+    assert!(!report.to_string().contains("not-for-tests"), "{report}");
+    // A test run takes no program and no connection at all.
+    for flag in [["--exec", "tool=/bin/echo"], ["--connect", "127.0.0.1:1"]] {
+        let out = p.output(&["test", file, flag[0], flag[1]]);
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert!(said.contains("KS_USAGE"), "{said}");
+    }
+}
+
+#[test]
+fn a_script_of_a_project_test_keeps_the_flags_of_the_run() {
+    let p = Project::new(
+        r#"fn testEnv() { assert(test.run("env.kscript").output == "not-for-tests\n") }"#,
+    );
+    p.write(
+        "app/env.kscript",
+        "import \"acme/other\" as other\necho other.secret()\n",
+    );
+    let out = p.output(&["lock", "env.kscript", "--env", "dev"]);
+    assert!(out.status.success(), "{out:?}");
+    p.passes(&["--read-env", "SECRET"], 1);
+}

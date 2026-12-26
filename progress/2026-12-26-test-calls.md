@@ -22,6 +22,7 @@
 | A package reaches none of `run`, `check`, `within`, `output`, `fake` and `sent`, also through a function value | They are for the application |
 | A test of a library reaches the files of that library | It has no rights of the project around it |
 | `test.check` reads in a process of its own | The settings of the test stay as they were |
+| A script of a library's own test gets no flags of the test run. One that needs a flag stops with `KS_TEST_RIGHTS` | |
 | Only the application asks the app through `kscript/test-app`, also through a function value | The answer can hold whatever the program reads |
 
 Check: `cargo test --features host,lsp,mcp,fmt,debug,ide,fast-build --test it -- test_calls::`

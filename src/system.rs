@@ -31,6 +31,18 @@ const MAX_PROCESS_MS: u64 = MAX_RUN_SECONDS * 1000;
 // The largest step budget an operator can set.
 const MAX_RUN_STEPS: u64 = 4_000_000_000;
 const DENIED: &str = "KS_GRANT";
+
+/// The variables that a test run may read and a script of a library's test may
+/// not, and what stops that script when it asks for one.
+#[cfg(feature = "testing")]
+type Withheld = (Vec<String>, fn(&str) -> !);
+#[cfg(feature = "testing")]
+static WITHHELD: std::sync::OnceLock<Withheld> = std::sync::OnceLock::new();
+
+#[cfg(feature = "testing")]
+pub(crate) fn withhold(names: Vec<String>, stop: fn(&str) -> !) {
+    let _ = WITHHELD.set((names, stop));
+}
 // A helper thread was told to stop, or this run ends here and another begins
 // once all of its request is in. No program sees this.
 const STOPPED: &str = "KS_CANCELLED";
@@ -1033,6 +1045,12 @@ impl Host {
     /// A variable of the shell, or what a debugger gives in its place, for a
     /// name that is allowed.
     fn shell(&self, name: &str) -> Option<std::ffi::OsString> {
+        #[cfg(feature = "testing")]
+        if let Some((names, stop)) = WITHHELD.get()
+            && names.iter().any(|n| n == name)
+        {
+            stop("--read-env");
+        }
         if !self.env.iter().any(|n| n == name) {
             return None;
         }

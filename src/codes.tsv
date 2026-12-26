@@ -222,6 +222,7 @@ KS_TEST_ONLY	Test feature used outside a test	Only .test.kscript files may impor
 KS_TEST_PATH	Invalid test path	The test path must exist and be a readable file or directory.	Pass an existing file or directory to kscript test.
 KS_TEST_PROCESS	A test run could not start kscript again	--watch and --parallel run test files in processes of their own, and read the report that each one gives.	Run the tests without --parallel or --watch, which shows the failure where it happens.
 KS_TEST_REPORT	The test report could not be written	--junit takes a new file or an earlier JUnit report, in a folder that can be written and is reached through no link.	Name a new file, or an earlier report, in a folder that you may write.
+KS_TEST_RIGHTS	A script of a library test gets no flags	A script that a test of a library starts gets none of the flags of the test run, and it asked for what only a flag gives.	Give the script what it needs in the library itself, such as a file or a fake, or run it from a test of your own project.
 KS_THROW	Uncaught thrown error	A thrown error must be caught, and a bare throw is only valid inside a catch.	Wrap the call in a try and catch, or throw an error value outside of catch.
 KS_THROWS	Thrown type not listed in @throws	A function's documented throws must list every error type it can throw.	Add the missing type to the function's @throws doc tag.
 KS_TIMEOUT	Operation timed out	An operation must complete within its time limit.	Raise the timeout or check that the remote host is reachable.
