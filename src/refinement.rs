@@ -697,7 +697,9 @@ impl Rule {
                 let declared = source
                     .iter()
                     .filter(|(k, _)| self.fields.contains_key(k.as_str()));
-                copy = Some(crate::values::entries(declared.map(|(k, v)| (k.clone(), v.clone()))));
+                copy = Some(crate::values::entries(
+                    declared.map(|(k, v)| (k.clone(), v.clone())),
+                ));
             }
             // A value with no private field to vouch for is this type too,
             // unless another type already vouched for it.

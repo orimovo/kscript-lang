@@ -2950,7 +2950,12 @@ impl Sockets {
         self.act_by(op, options, Instant::now() + Duration::from_secs(60))
     }
 
-    fn act_by(&self, op: &str, options: &crate::values::Entries, deadline: Instant) -> Checked<Val> {
+    fn act_by(
+        &self,
+        op: &str,
+        options: &crate::values::Entries,
+        deadline: Instant,
+    ) -> Checked<Val> {
         if !matches!(
             op,
             "send" | "close" | "closeAll" | "timer" | "cancelTimer" | "idle"

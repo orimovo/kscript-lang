@@ -205,7 +205,9 @@ pub fn enter() -> Checked<Level> {
 
 fn answer(ok: bool, rest: impl IntoIterator<Item = (String, Val)>) -> Val {
     let fields = [("ok".to_owned(), Val::Bool(ok))];
-    Val::Map(Shared::new(crate::values::entries(fields.into_iter().chain(rest))))
+    Val::Map(Shared::new(crate::values::entries(
+        fields.into_iter().chain(rest),
+    )))
 }
 
 /// What `hostGuard` returns for a call that ended well.

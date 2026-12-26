@@ -131,8 +131,13 @@ pub(crate) fn by_absence(kind: &str, rules: &[Rule]) -> bool {
 /// not send. A name it does not declare is dropped, so a spread never carries
 /// `role=admin`.
 fn fields(sent: &crate::values::Entries, rule: &Rule, rules: &[Rule]) -> crate::values::Entries {
-    let given = sent.keys().filter_map(|k| rule.fields.get_key_value(k.as_str()));
-    let unsent = rule.fields.iter().filter(|(k, _)| !sent.contains_key(k.as_str()));
+    let given = sent
+        .keys()
+        .filter_map(|k| rule.fields.get_key_value(k.as_str()));
+    let unsent = rule
+        .fields
+        .iter()
+        .filter(|(k, _)| !sent.contains_key(k.as_str()));
     crate::values::entries(given.chain(unsent).filter_map(|(key, kind)| {
         let value = sent.get(key.as_str());
         // Refused by the check, and never filled in here.
