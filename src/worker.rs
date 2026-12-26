@@ -169,13 +169,17 @@ fn in_job(error: &mut Value) -> bool {
 /// What a handler prints goes to the other stream.
 fn lines(text: &str) {
     let text = text.trim_end_matches('\n');
-    let (rest, line) = text.rsplit_once('\n').unwrap_or(("", text));
-    let job = line.starts_with("{\"at\":");
-    let rest = if job { rest } else { text };
+    let mut rest: Vec<_> = text.split('\n').collect();
+    // The last such line: `fn failed` of a job runs after it.
+    let job = rest
+        .iter()
+        .rposition(|line| line.starts_with("{\"at\":"));
+    let line = job.map(|at| rest.remove(at));
+    let rest = rest.join("\n");
     if !rest.is_empty() {
         eprintln!("{rest}");
     }
-    if job {
+    if let Some(line) = line {
         // Whoever reads this may be gone. Then the next turn ends it.
         let _ = writeln!(std::io::stdout().lock(), "{line}");
     }

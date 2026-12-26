@@ -32,6 +32,18 @@ pub(super) fn block<'a>(
     named.then(|| Some((*imports.get(alias)?, name)))?
 }
 
+/// Whether the block has this function.
+fn hook(stmt: &Stmt, name: &str) -> bool {
+    let Some((.., value)) = named_block(stmt) else {
+        return false;
+    };
+    let E::Scope(_, _, members) = &value.kind else {
+        return false;
+    };
+    let written = |m: &syntax::Child| m.method.is_some() && m.name == name;
+    members.iter().any(written)
+}
+
 fn missing(what: &str, message: &str, help: &str) -> Value {
     let mut error = error(what, message);
     error["help"] = json!(help);
@@ -92,6 +104,9 @@ impl Graph<'_> {
                 }
                 let n = jobs.len();
                 let place = format!("m{id}.{name}");
+                // `fn failed(item)` runs here, so it has the rights of the
+                // application, as the handler has.
+                let told = hook(stmt, "failed");
                 write!(specs, "{place}(), ").unwrap();
                 write!(
                     calls,
@@ -100,11 +115,29 @@ impl Graph<'_> {
                      try {{ return w.answered({place}->handle(item)) }} catch err {{ return w.threw(err) }}\n}}\n"
                 )
                 .unwrap();
-                writeln!(
-                    turns,
-                    "if turn.job == \"{name}\" => return w.settle(turn, call{n}(turn.data), log)"
-                )
-                .unwrap();
+                if told {
+                    write!(
+                        calls,
+                        "fn failed{n}(turn: any, data: any, log: string) {{\n\
+                         let item: {place} = data catch Type => return null\n\
+                         try {{ {place}->failed(item) }} catch err {{ w.hookThrew(turn, err, log) }}\n}}\n"
+                    )
+                    .unwrap();
+                    writeln!(
+                        turns,
+                        "if turn.job == \"{name}\" {{\n\
+                         let end = w.close(turn, call{n}(turn.data), log)\n\
+                         if end.failed {{ failed{n}(turn, turn.data, log) }}\n\
+                         return end.code\n}}"
+                    )
+                    .unwrap();
+                } else {
+                    writeln!(
+                        turns,
+                        "if turn.job == \"{name}\" => return w.settle(turn, call{n}(turn.data), log)"
+                    )
+                    .unwrap();
+                }
                 aliases.insert(format!("m{id}"), id);
                 jobs.push(name.clone());
             }

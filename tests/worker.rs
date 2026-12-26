@@ -37,6 +37,7 @@ export fn dispatch(self: Spec, payload: Self): int {
     return 7
 }
 export fn fieldsOf(self: Spec, payload: string): any => payload->parseJson()
+export fn optionalFailed(self: Spec, item: Self) {}
 export fn ran(ok: bool): int => ok ? 0 : throw Refused "It answered false"
 export fn perform(self: Spec, data: map): bool => self->handle(data)
 "#;
@@ -60,6 +61,12 @@ export fn settle(turn: Turn, answer: store.Answer, log: string): int {
     if answer.code == "refused" => return 1
     return answer.ok ? 75 : 76
 }
+export struct Ended { code: int, failed: bool }
+export fn close(turn: Turn, answer: store.Answer, log: string): Ended {
+    // `Enough` only ends the test's loop.
+    return Ended(code: settle(turn, answer, log), failed: not answer.ok and answer.code != "Enough")
+}
+export fn hookThrew(turn: Turn, err: any, log: string) { echo "hook of {turn.job} threw {err.type}" }
 export fn answered(ok: bool): store.Answer => {ok: ok, code: ""}
 export fn threw(err: any): store.Answer => {ok: false, code: err.type}
 export fn refused(): store.Answer => {ok: false, code: "refused"}
@@ -215,6 +222,43 @@ fn until(check: impl Fn() -> bool) {
         assert!(Instant::now() < end);
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+/// `fn failed` of a job runs in the application, so it has its rights, once
+/// for a job that is given up and not for one that is done.
+#[test]
+fn the_failed_function_of_a_job_runs_with_the_rights_of_the_application() {
+    let jobs = Jobs::new("failed");
+    jobs.0.write(
+        "jobs.kscript",
+        &JOBS.replace(
+            "    fn handle(item: Send): bool {",
+            "    fn failed(item: Send) {\n        if item.n == 1 { throw Hook \"no\" }\n        let kept = files.append(\"lost\", \"{item.n};\")\n        echo \"lost {item.n}\"\n    }\n    fn handle(item: Send): bool {",
+        ),
+    );
+    jobs.0.write("lost", "");
+    let lost = || fs::read_to_string(jobs.0.0.join("lost")).unwrap();
+    let (_, text) = jobs.work(None, 1, &["once", "--queue", "Send:2"]);
+    assert!(text.contains("Send true"), "{text}");
+    assert_eq!(lost(), "");
+    let (_, text) = jobs.work(None, 1, &["once", "--queue", "Send:4"]);
+    assert!(text.contains("lost 4"), "{text}");
+    assert_eq!(lost(), "4;");
+    // A function that throws is told of, and the job stays as it was settled.
+    let (_, text) = jobs.work(None, 1, &["once", "--queue", "Send:1"]);
+    assert!(text.contains("Send false"), "{text}");
+    assert!(text.contains("hook of Send threw Hook"), "{text}");
+    // The line of the job is still the one thing on standard output.
+    let output = jobs
+        .command(None, 1, &["once", "--json", "--queue", "Send:4"])
+        .output()
+        .unwrap();
+    // Every line of standard output is that of a job.
+    for line in String::from_utf8_lossy(&output.stdout).lines() {
+        let line: Value = serde_json::from_str(line).unwrap();
+        assert_eq!(line["job"], "Send", "{output:?}");
+    }
+    assert_eq!(lost(), "4;4;");
 }
 
 /// A listener names its event, so two of one name would run for each other.
