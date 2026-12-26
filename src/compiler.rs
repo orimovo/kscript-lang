@@ -51,6 +51,7 @@ mod iteration;
 mod literals;
 mod mappings;
 mod written;
+use literals::CIRCLE;
 pub(crate) use literals::near_miss;
 mod markup;
 mod nullability;
@@ -479,6 +480,17 @@ struct DeferredBody {
     debug: Option<DebugInfo>,
 }
 
+/// The defaults being filled in, each inside the one before it.
+#[derive(Default)]
+struct Filling {
+    /// Each one's place, and whether it has filled another.
+    within: Vec<((usize, Span), bool)>,
+    /// How many of those under the outermost one have filled another.
+    filled: usize,
+    /// How deep the building was at the outermost one.
+    base: usize,
+}
+
 struct Context<'a> {
     modules: &'a [Module],
     entry: Option<usize>,
@@ -486,6 +498,9 @@ struct Context<'a> {
     functions: Vec<(usize, &'a Function)>,
     // `(constructor, parameter)` to the module that declared its default.
     default_owners: HashMap<(usize, usize), usize>,
+    filling: Filling,
+    /// How many expressions and maps are being built one inside another.
+    nesting: usize,
     /// A model and the rule for one its library gives back.
     returned: Vec<(usize, usize)>,
     /// Copies of a model's rule that check what its library is given.
@@ -909,6 +924,8 @@ impl<'a> Context<'a> {
             functions: vec![],
             stamped: HashMap::new(),
             default_owners: HashMap::new(),
+            filling: Default::default(),
+            nesting: 0,
             returned: vec![],
             views: vec![],
             copies: HashMap::new(),
@@ -3909,7 +3926,7 @@ impl Compiler<'_, '_> {
                 unreachable!()
             };
             let trusted = self.own_literal(id, items, keys)?;
-            self.map(items, keys, Some(id), None)?;
+            self.map(items, keys, Some(id), None, None)?;
             // Each field is checked above. Cross-field rules need the value.
             if trusted || !self.cx.program.rules[id].checks.is_empty() {
                 let checked = if trusted { self.own_rule(id) } else { id };
@@ -4000,6 +4017,7 @@ impl Compiler<'_, '_> {
         items: &[(String, Expr)],
         spans: &[Span],
         ids: Option<usize>,
+        written: Span,
     ) -> Result<()> {
         // `#tag` is the compiler's own key for a tagged enum variant,
         // so source cannot forge one. Other `#` keys are ordinary.
@@ -4010,7 +4028,10 @@ impl Compiler<'_, '_> {
         {
             return Err(err("KS_SYNTAX", at, "Map key #tag is reserved"));
         }
-        self.map(items, spans, None, ids)
+        // Found by its own place: a default is lowered while `self.at` is still
+        // the literal that left the field out, whose record it is not.
+        let held = self.record_at((self.module, written));
+        self.map(items, spans, None, ids, held)
     }
     fn map(
         &mut self,
@@ -4018,7 +4039,10 @@ impl Compiler<'_, '_> {
         spans: &[Span],
         interface: Option<usize>,
         ids: Option<usize>,
+        held: Option<usize>,
     ) -> Result<()> {
+        // A typed literal is built from here, with no `expression` around it.
+        self.cx.nesting += 1;
         let mut keys = HashSet::new();
         if items.len() > 10000 {
             return Err(err("KS_LIMIT", self.at, "Too many keys"));
@@ -4048,7 +4072,7 @@ impl Compiler<'_, '_> {
         }
         // An untyped literal in a typed place is built whole, checked later.
         // One the compiler made has fields and no key spans, and stays as it is.
-        let record = interface.or_else(|| self.record_at((self.module, self.at)));
+        let record = interface.or(held);
         if let Some(id) = record.filter(|_| items.len() == spans.len()) {
             for (key, from, default) in self.left_out(id, &keys, interface.is_some()) {
                 let k = self.key(key);
@@ -4074,6 +4098,7 @@ impl Compiler<'_, '_> {
             }
         }
         self.emit(Op::Map(kept));
+        self.cx.nesting -= 1;
         Ok(())
     }
     // Naming a private field by a literal key is naming it. A `private set`
@@ -4564,6 +4589,12 @@ impl Compiler<'_, '_> {
         Ok(t)
     }
     fn expression(&mut self, e: &Expr) -> Result<String> {
+        self.cx.nesting += 1;
+        let built = self.build(e);
+        self.cx.nesting -= 1;
+        built
+    }
+    fn build(&mut self, e: &Expr) -> Result<String> {
         if let Some(entry) = self.inline_constant(e) {
             return Ok(self.emit_constant(entry));
         }
@@ -4853,7 +4884,7 @@ impl Compiler<'_, '_> {
             }
             E::Parallel(entries) => return self.parallel(entries),
             E::Map(items, spans) => {
-                self.untyped_map(items, spans, None)?;
+                self.untyped_map(items, spans, None, span(e))?;
                 "map"
             }
             E::Unary(op, _) if op == "return" => {
@@ -5771,7 +5802,38 @@ impl Compiler<'_, '_> {
         }
         self.bind_call(owner, id, args, None)
     }
+    /// Every default that is filled in comes through here, whatever it holds:
+    /// a literal anywhere in it can leave out a field, which fills another.
     pub(super) fn default_argument(&mut self, owner: usize, written: &str, d: &Expr) -> Result<()> {
+        let at = (owner, span(d));
+        let nesting = self.cx.nesting;
+        // It may be another file's, whose place the mistake has to name.
+        let wrote = &self.cx.modules[owner];
+        let mistake = |code, text| Err(in_module(wrote, err(code, at.1, text)));
+        let Filling {
+            within,
+            filled,
+            base,
+        } = &mut self.cx.filling;
+        if within.iter().any(|(outer, _)| *outer == at) {
+            return mistake("KS_DEFAULT", CIRCLE);
+        }
+        match within.last_mut() {
+            None => (*filled, *base) = (0, nesting),
+            Some((_, filled_one)) if !*filled_one => (*filled_one, *filled) = (true, *filled + 1),
+            Some(_) => {}
+        }
+        // Each level takes stack, and a few fields each can be very many.
+        let deep = nesting.saturating_sub(*base) > 2 * crate::syntax::LIMIT;
+        if within.len() == 64 || deep || *filled > 10000 {
+            return mistake("KS_LIMIT", "Defaults fill defaults too deeply or too often");
+        }
+        within.push((at, false));
+        let done = self.fill_default(owner, written, d);
+        self.cx.filling.within.pop();
+        done
+    }
+    fn fill_default(&mut self, owner: usize, written: &str, d: &Expr) -> Result<()> {
         if let Some(value) = empties::empty(d) {
             // Its place is in a literal of the caller, so nothing looks it up.
             let (op, kind) = match value {
@@ -5802,13 +5864,16 @@ impl Compiler<'_, '_> {
         };
         // A plain fence in the default cannot bind a caller's import.
         let caller = std::mem::replace(&mut self.module, owner);
-        let t = self.expression(d)?;
         // A header-list default is `null`: the word type is a string inside.
         let ty = if queries::header_form(written) {
             "string?".to_owned()
         } else {
             self.cx.resolve(owner, written)
         };
+        // Which record each literal in it is must be known before it is built,
+        // or only a later use would fill what it leaves out.
+        self.strict_literal(d, &ty)?;
+        let t = self.expression(d)?;
         self.cast(&t, &ty, Some(d))?;
         self.module = caller;
         Ok(())
