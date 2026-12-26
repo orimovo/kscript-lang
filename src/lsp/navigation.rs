@@ -53,6 +53,37 @@ impl Server {
             .map_or(uri, |f| f.owner.as_str())
     }
 
+    /// Completion inside the path of an `import`.
+    pub(super) fn import_complete(&self, uri: &str, a: &Analysis<'_>, at: usize) -> Option<Value> {
+        let line = a.source[..at].rsplit('\n').next()?.trim_start();
+        let line = line.strip_prefix("export ").unwrap_or(line).trim_start();
+        let typed = line.strip_prefix("import ")?.trim_start().strip_prefix('"')?;
+        if typed.contains('"') {
+            return None;
+        }
+        // In a relative path only the last segment is written over.
+        let (folder, part) = if typed.starts_with('.') {
+            typed.split_at(typed.rfind('/').map_or(0, |i| i + 1))
+        } else {
+            ("", typed)
+        };
+        let names = if folder.is_empty() {
+            let files = self.workspace.listing(uri, "./").into_iter();
+            let chosen = self.workspace.chosen(uri).into_iter();
+            chosen.chain(files.map(|name| format!("./{name}"))).collect()
+        } else {
+            self.workspace.listing(uri, folder)
+        };
+        let items: Vec<_> = names
+            .iter()
+            .filter(|name| name.starts_with(part))
+            .take(256)
+            .map(|name| json!({"label": name, "category": "file"}))
+            .collect();
+        let range = a.range(&(at - part.len()..at));
+        Some(json!({"items":items,"range":range,"incomplete":false}))
+    }
+
     /// Signature help for a call of a function that another file declares.
     pub(super) fn imported_signature(
         &self,

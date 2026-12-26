@@ -954,7 +954,7 @@ fn an_adapter_passes_only_with_exactly_the_files_of_its_row() {
 }
 
 type Result<T> = std::result::Result<T, Value>;
-const MANIFEST: &str = "kscript.json";
+pub(crate) const MANIFEST: &str = "kscript.json";
 const TOOL_VERSION: &str = "0.1.0";
 const LSP: &str = "kscript/lsp";
 const LSP_VERSION: &str = "0.3.2";

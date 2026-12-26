@@ -69,6 +69,17 @@ pub(super) struct Snapshot {
     stamp: Option<(u64, SystemTime)>,
 }
 
+/// More entries of one folder than this are not offered.
+const MAX_LISTED: usize = 2048;
+
+/// A file or folder name that an import can spell.
+fn plain(name: &str) -> bool {
+    !name.starts_with('.')
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+}
+
 fn directory(path: &Path) -> Option<()> {
     for dir in path.ancestors().collect::<Vec<_>>().into_iter().rev() {
         if !modules::regular(dir).ok()?.is_dir() {
@@ -342,6 +353,59 @@ impl Workspace {
         places
             .filter_map(|root| Some((root.as_path(), inside(root)?)))
             .max_by_key(|(root, _)| root.as_os_str().len())
+    }
+
+    /// The scripts and the folders, each with a `/`, that an import in `uri`
+    /// can name under `typed`, such as `./lib/`. Only names are read, and
+    /// only inside the granted folder.
+    pub(super) fn listing(&self, uri: &str, typed: &str) -> Vec<String> {
+        let found = || {
+            let (root, path) = self.path(uri)?;
+            let mut folder = path.parent()?.to_owned();
+            for part in typed.split_terminator('/') {
+                match part {
+                    "." => {}
+                    ".." => _ = folder.pop(),
+                    _ if plain(part) => folder.push(part),
+                    _ => return None,
+                }
+                if !folder.starts_with(root) {
+                    return None;
+                }
+            }
+            directory(&folder)?;
+            let mut names: Vec<String> = fs::read_dir(&folder)
+                .ok()?
+                .take(MAX_LISTED)
+                .filter_map(|entry| {
+                    let entry = entry.ok()?;
+                    let name = entry.file_name().into_string().ok()?;
+                    // A link is neither a folder nor a file here.
+                    let kind = entry.file_type().ok()?;
+                    let script = kind.is_file() && name.ends_with(".kscript");
+                    (plain(&name) && (kind.is_dir() || script) && entry.path() != path)
+                        .then(|| name + if kind.is_dir() { "/" } else { "" })
+                })
+                .collect();
+            names.sort_unstable();
+            Some(names)
+        };
+        found().unwrap_or_default()
+    }
+
+    /// The libraries that the manifest of the file's project chose.
+    pub(super) fn chosen(&self, uri: &str) -> Vec<String> {
+        let found = || {
+            let (root, path) = self.path(uri)?;
+            let manifest = self.project(root, &path).join(modules::MANIFEST);
+            let meta = single_file(&manifest)?;
+            (meta.len() <= 64 * 1024).then_some(())?;
+            let data: serde_json::Value =
+                serde_json::from_str(&fs::read_to_string(manifest).ok()?).ok()?;
+            let names = data["dependencies"].as_object()?.keys();
+            Some(names.cloned().collect())
+        };
+        found().unwrap_or_default()
     }
 
     /// The path of a URI that a load may start at.

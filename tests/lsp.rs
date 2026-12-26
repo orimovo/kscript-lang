@@ -1527,6 +1527,49 @@ mod protocol {
     }
 
     #[test]
+    fn an_import_path_completes_files_folders_and_chosen_libraries() {
+        let outer = std::env::temp_dir().join(format!("ks-lsp-paths-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&outer);
+        let root = outer.join("app");
+        std::fs::create_dir_all(root.join("lib/.hidden")).unwrap();
+        std::fs::write(outer.join("beside.kscript"), "").unwrap();
+        for file in ["lib/hello.kscript", "lib/bye.kscript", "lib/notes.txt", "other.kscript"] {
+            std::fs::write(root.join(file), "").unwrap();
+        }
+        let manifest = json!({"schemaVersion": 1, "dependencies": {"acme/slugs": {"path": "slugs"}}});
+        std::fs::write(root.join("kscript.json"), manifest.to_string()).unwrap();
+        std::fs::write(root.join("main.kscript"), "").unwrap();
+        let root = root.canonicalize().unwrap();
+        let uri = format!("file://{}/main.kscript", root.display());
+        let mut c = Client::launch_with(&mut cli(), Some(&root));
+        c.initialize();
+        c.open(&uri, "");
+        let mut version = 1;
+        let mut offered = |c: &mut Client, line: &str| {
+            version += 1;
+            c.send(json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":version},"contentChanges":[{"text":line}]}}));
+            c.problems(&uri);
+            let at = u32::try_from(line.len()).unwrap();
+            let answer = c.request("textDocument/completion", point(&uri, 0, at));
+            let items = answer["items"].as_array().unwrap().iter();
+            items
+                .map(|item| item["label"].as_str().unwrap().to_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(offered(&mut c, "import \"./lib/"), ["bye.kscript", "hello.kscript"]);
+        assert_eq!(offered(&mut c, "import \"./lib/he"), ["hello.kscript"]);
+        assert_eq!(offered(&mut c, "import \"./"), ["lib/", "other.kscript"]);
+        assert_eq!(offered(&mut c, "import \""), ["acme/slugs", "./lib/", "./other.kscript"]);
+        assert_eq!(offered(&mut c, "export import \"acme/"), ["acme/slugs"]);
+        // Nothing outside the folder that the editor was given.
+        for line in ["import \"../", "import \"./lib/../../", "import \"/"] {
+            assert_eq!(offered(&mut c, line), Vec::<String>::new(), "{line}");
+        }
+        c.finish();
+        std::fs::remove_dir_all(outer).unwrap();
+    }
+
+    #[test]
     fn block_handler_references_resolve_without_entering_leaf_bodies() {
         use std::fs;
         let (root, base) = block_workspace("handlers");
