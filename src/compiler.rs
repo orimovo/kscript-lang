@@ -5292,6 +5292,18 @@ impl Compiler<'_, '_> {
         if owner != self.module && !f.export {
             return Err(err("KS_PRIVATE", at, "Function is private to its module"));
         }
+        // A test trusts what it runs and what its client answers. Only the
+        // application says either, and reads what was sent.
+        #[cfg(feature = "host")]
+        if owner != self.module
+            && !self.cx.modules[self.module].is_local()
+            && (self.cx.modules[owner].tests()
+                && matches!(&*f.name, "run" | "check" | "within" | "output")
+                || self.cx.modules[owner].calls_web() && matches!(&*f.name, "fake" | "sent"))
+        {
+            let message = "Only application code may call this";
+            return Err(err("KS_GRANT", at, message));
+        }
         // Unescaped markup is for application code. A package gets `Html`
         // from views and the library's escaping helpers only.
         if owner != self.module
@@ -5479,6 +5491,16 @@ impl Compiler<'_, '_> {
                     "hostClock" => (0, "int"),
                     "hostRandom" => (1, "string"),
                     "hostSetClock" if self.cx.modules[self.module].sets_clock() => (1, "bool"),
+                    "hostTestSteps" | "hostTestMark" if self.cx.modules[self.module].tests() => {
+                        (0, "int")
+                    }
+                    "hostTestPrinted" if self.cx.modules[self.module].tests() => (1, "string"),
+                    "hostTestBudget" if self.cx.modules[self.module].tests() => (1, "int"),
+                    "hostTestRelease" if self.cx.modules[self.module].tests() => (1, "bool"),
+                    "hostTestRun" if self.cx.modules[self.module].tests() => (3, "map"),
+                    "hostTestCheck" if self.cx.modules[self.module].tests() => (1, "any"),
+                    "hostTestFake" if self.cx.modules[self.module].calls_web() => (1, "bool"),
+                    "hostTestSent" if self.cx.modules[self.module].calls_web() => (0, "any"),
                     "hostEnv" => (1, "string?"),
                     "hostExchange" => (2, "string"),
                     "hostRedisRead" => (1, "string"),

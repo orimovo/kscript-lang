@@ -211,6 +211,8 @@ KS_TEST_CASES	No rows to test	A test with @cases(table) runs once for each row, 
 KS_TEST_CLEANUP	Data of a test is still there	The temporary folder of a test run is deleted at its end. This is a notice, not a failure.	Delete the named folder. Another program may have kept a file in it open.
 KS_TEST_EMPTY	No tests found	kscript test needs at least one test case in the selected file or directory.	Add a test function or a .test.kscript file, or point kscript test at a path that has tests.
 KS_TEST_ENVIRONMENT	Tests cannot run in production	The test command refuses an explicit prod environment.	Run kscript test with --env dev, local or ci.
+KS_TEST_FAKE	A fake client has no reply for the call	Once a test gives the client replies, no web call goes out. A call without a reply fails, and so does a download.	Add client.reply for the address and method to the list given to client.fake. The report of the test lists what had no reply.
+KS_TEST_FILE	No script of the project at this path	test.run and test.check take a .kscript file inside the project of the test, and follow no link out of it.	Give a path from the folder of the test file to a .kscript file in the same project.
 KS_TEST_FOCUS	A test is marked @only	@only runs one test while you work on it. With --env ci or --locked it is refused, so that no other test is left out unseen.	Remove the @only line from the named file.
 KS_TEST_HISTORY	No project to remember	--failed and --changed compare with the last run, which is remembered for a project with a kscript.json.	Start the tests in a project, or leave the flag out.
 KS_TEST_LIMIT	Test discovery limit exceeded	Test discovery is capped on directory depth and file count.	Run kscript test on a narrower directory or file.

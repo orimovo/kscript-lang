@@ -325,6 +325,9 @@ struct Own {
     entered: bool,
     guaranteed: bool,
     failed: bool,
+    /// The most that the run may have taken, while a part of it is held to
+    /// less than the budget.
+    cap: isize,
 }
 
 thread_local! {
@@ -338,6 +341,7 @@ thread_local! {
             entered: false,
             guaranteed: false,
             failed: false,
+            cap: isize::MAX,
         })
     };
 }
@@ -351,6 +355,47 @@ impl Own {
         crate::meter::grant(to - self.granted);
         self.granted = to;
     }
+
+    /// Leaves no more to take than the cap allows, so that the next check
+    /// after it asks again.
+    fn trim(&mut self) {
+        let over = unspent() - self.cap.saturating_sub(self.took()).max(0);
+        if over > 0 {
+            self.grant(self.granted - over);
+        }
+    }
+}
+
+/// Holds what follows to `bytes` more than the run has now, for `test.within`.
+/// A looser limit than the one that holds changes nothing. Returns the one to
+/// give back to [`release`].
+#[cfg(feature = "testing")]
+pub fn narrow(bytes: Option<usize>) -> isize {
+    crate::meter::settle();
+    let mut own = OWN.get();
+    let held = own.cap;
+    if let Some(bytes) = bytes {
+        let bytes = isize::try_from(bytes).unwrap_or(isize::MAX);
+        own.cap = held.min(own.took().saturating_add(bytes));
+        own.trim();
+        OWN.set(own);
+    }
+    held
+}
+
+/// Ends the part. What it still holds is looked at once more.
+#[cfg(feature = "testing")]
+pub fn release(held: isize) -> Result<(), &'static str> {
+    crate::meter::settle();
+    let mut own = OWN.get();
+    let over = own.took() > own.cap;
+    own.cap = held;
+    if over {
+        own.failed = true;
+        own.grant(own.granted - SPENT);
+    }
+    OWN.set(own);
+    if over { Err(CODE) } else { Ok(()) }
 }
 
 /// A program runs on this thread until this is dropped.
@@ -420,6 +465,7 @@ impl Drop for Run {
         }
         (own.lent, own.lane, own.turn) = (0, 0, None);
         (own.entered, own.failed) = (false, false);
+        own.cap = isize::MAX;
         OWN.set(own);
     }
 }
@@ -456,7 +502,10 @@ fn more() -> Result<(), &'static str> {
         return Ok(());
     }
     crate::meter::settle();
-    let enough = !own.failed && borrow_or_wait(&mut own);
+    let enough = !own.failed && own.took() <= own.cap && borrow_or_wait(&mut own);
+    if enough {
+        own.trim();
+    }
     if !enough && !own.failed {
         own.failed = true;
         own.grant(own.granted - SPENT);

@@ -274,6 +274,20 @@ Tests: [bodies](../src/bodies.rs), [host rules](../src/system/tests.rs), [provid
 
 Tests: [test_grants.rs](../tests/test_grants.rs).
 
+#### Scripts, budgets and web calls of a test
+
+The calls `hostTest*` are for `kscript/test` and `kscript/client`. Production builds do not contain them.
+
+| Rule | Detail |
+| --- | --- |
+| Who may call them | The package of one of those names that the application declares, or the library itself in its own tests. A package that brings its own under such a name has `KS_CALL`. The same holds for `kscript/test-app` and `kscript/clock` |
+| Who may call `run`, `check`, `within`, `output`, `fake` and `sent` | The application. Another package has `KS_GRANT` |
+| Outside a test | `KS_TEST_ONLY` |
+| A function given to `within` or `output` | `kscript/test` may call what the application gives it, with the rights of the application. A function of another package keeps to the rights of `kscript/test` |
+| A script that a test runs | A process of its own with the flags of the test run and no other. It needs its own entry in `kscript.dev.lock`, or one that the main program covers, as for `kscript FILE`. Its words and input arrive as input, so none is read as a flag |
+| Which files | Below the root of the project, ending in `.kscript`. Links are resolved first |
+| A fake client | No web call of the client reaches a provider once replies are given. The fake ends with the case |
+
 #### Asking the app of a test
 
 `kscript test` can answer a made-up HTTP request with the main program of the project. The call is `hostTestRequest(text)`. It gives a map with `head` (text) and `body` (`bytes`).

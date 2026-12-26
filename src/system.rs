@@ -603,6 +603,12 @@ pub fn configure(flags: &[String]) -> Result<(), String> {
     configure_host(flags, false)
 }
 
+/// A script that a test runs gets its input from the test, so it may ask.
+#[cfg(feature = "testing")]
+pub(crate) fn may_ask() {
+    HOST.with_borrow_mut(|host| host.ask = true);
+}
+
 /// The rights a person gives to the tests of one file. Nobody is there to ask.
 #[cfg(feature = "testing")]
 pub fn configure_test(flags: &[String]) -> Result<(), String> {
@@ -1233,6 +1239,10 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         "hostOwn" | "hostOwnWait" if crate::own::HERE => 2,
         #[cfg(feature = "testing")]
         crate::test_app::CALL => 1,
+        "hostTestSent" | "hostTestSteps" | "hostTestMark" => 0,
+        "hostTestCheck" | "hostTestFake" | "hostTestPrinted" | "hostTestBudget"
+        | "hostTestRelease" => 1,
+        "hostTestRun" => 3,
         _ => return Err(DENIED.into()),
     };
     let start = stack.len().checked_sub(count).ok_or("KS_STACK")?;
@@ -1266,6 +1276,25 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
             _ => Err("KS_TYPE".into()),
         };
     }
+    if name.starts_with("hostTest") {
+        #[cfg(feature = "testing")]
+        return match (name, args.as_slice()) {
+            _ if !crate::test_runner::calls::running() => Err("KS_TEST_ONLY".into()),
+            ("hostTestBudget", [bytes]) => {
+                let bytes = match bytes {
+                    Val::Int(bytes) => Some(usize::try_from(*bytes).unwrap_or(0)),
+                    _ => None,
+                };
+                Ok(Val::Int(crate::memory::narrow(bytes) as i64))
+            }
+            ("hostTestRelease", [Val::Int(held)]) => crate::memory::release(*held as isize)
+                .map(|()| Val::Bool(true))
+                .map_err(str::to_owned),
+            (name, args) => crate::test_runner::calls::call(name, args),
+        };
+        #[cfg(not(feature = "testing"))]
+        return Err("KS_TEST_ONLY".into());
+    }
     // Before the first receive, all workers must follow the same startup path.
     // In particular do not duplicate an effect for every idle worker.
     // Reading the clock, random bytes or a granted variable is not an effect,
@@ -1295,6 +1324,12 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
             host.until.map_or(limit, |until| until.min(limit))
         })
     });
+    // A fake client of a test answers before any provider is looked for.
+    #[cfg(feature = "testing")]
+    if let Some(answer) = crate::test_runner::calls::faked(name, args.as_slice()) {
+        let (values, data) = answer?;
+        return Ok(Reply::Provider(String::new(), values, Some(data)).value());
+    }
     if AHEAD.contains(&name) {
         let ready = || {
             HOST.with_borrow_mut(|host| match (name, &host.provider) {

@@ -255,6 +255,15 @@ fn requires(program: &Program, body: usize) -> Vec<&'static str> {
                             | "hostSetClock"
                             | "hostGuard"
                             | "hostTestRequest"
+                            | "hostTestRun"
+                            | "hostTestCheck"
+                            | "hostTestFake"
+                            | "hostTestSent"
+                            | "hostTestSteps"
+                            | "hostTestMark"
+                            | "hostTestPrinted"
+                            | "hostTestBudget"
+                            | "hostTestRelease"
                             | "hostNote"
                             | "hostSeal"
                     ) => {}
@@ -1025,6 +1034,15 @@ mod tests {
             ("hostTerminal", &[]),
             ("hostPrintError", &[]),
             ("hostTestRequest", &[]),
+            ("hostTestRun", &[]),
+            ("hostTestCheck", &[]),
+            ("hostTestFake", &[]),
+            ("hostTestSent", &[]),
+            ("hostTestSteps", &[]),
+            ("hostTestMark", &[]),
+            ("hostTestPrinted", &[]),
+            ("hostTestBudget", &[]),
+            ("hostTestRelease", &[]),
             ("hostNote", &[]),
             ("hostSeal", &[]),
         ] {

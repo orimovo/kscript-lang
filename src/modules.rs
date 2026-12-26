@@ -75,6 +75,9 @@ pub(crate) struct Project {
     main: Option<String>,
     /// The packages that only development may load.
     dev: Vec<String>,
+    /// The name of the library under test.
+    #[cfg(feature = "host")]
+    tested: Option<String>,
     /// The program is a test of a library, and the project is the one around
     /// that library. Such a test sees nothing else of it.
     pub(crate) library: bool,
@@ -87,6 +90,8 @@ impl Project {
             root: app.root.clone(),
             main: app.main.clone(),
             dev: labelled.map(|(name, _)| name.clone()).collect(),
+            #[cfg(feature = "host")]
+            tested: None,
             library: false,
         }
     }
@@ -491,12 +496,30 @@ impl Module {
         manifest.is_some_and(|m| m["name"] == "kscript/settings")
     }
 
-    /// A file of the one package that may ask the program of a project. A name
-    /// is enough here: the call gives nothing that the test does not have.
-    #[cfg(feature = "testing")]
+    /// A file of the one package that may ask the program of a project.
+    #[cfg(all(feature = "host", feature = "testing"))]
     pub(crate) fn asks_app(&self) -> bool {
-        let manifest = self.manifest.as_ref();
-        manifest.is_some_and(|m| m["name"] == crate::test_app::PACKAGE)
+        self.of_package(crate::test_app::PACKAGE)
+    }
+
+    /// A file of the library whose functions ask the runner of a test.
+    #[cfg(feature = "host")]
+    pub(crate) fn tests(&self) -> bool {
+        self.of_package("kscript/test")
+    }
+
+    /// A file of the client of web services, which can be faked in a test.
+    #[cfg(feature = "host")]
+    pub(crate) fn calls_web(&self) -> bool {
+        self.of_package("kscript/client")
+    }
+
+    /// The package of that name as the application chose it, or a file of
+    /// it in its own test. One that a package brought under the name is not.
+    #[cfg(feature = "host")]
+    fn of_package(&self, name: &str) -> bool {
+        (self.local || self.chosen) && self.package() == Some(name)
+            || !self.local && !self.package && self.project.tested.as_deref() == Some(name)
     }
 
     /// Every library may read the clock and draw random bytes, with no right
@@ -504,15 +527,15 @@ impl Module {
     /// use a library for both, as for any host operation.
     #[cfg(feature = "host")]
     pub(crate) fn free_host(&self, name: &str) -> bool {
-        !self.local && matches!(name, "hostClock" | "hostRandom" | "hostSetClock")
+        !self.local
+            && (matches!(name, "hostClock" | "hostRandom" | "hostSetClock")
+                || name.starts_with("hostTest") && (self.tests() || self.calls_web()))
     }
 
-    /// A file of the one package that may hold the clock of a test. A name is
-    /// enough here too: the host does it in a test only.
+    /// A file of the one package that may hold the clock of a test.
     #[cfg(feature = "host")]
     pub(crate) fn sets_clock(&self) -> bool {
-        let manifest = self.manifest.as_ref();
-        manifest.is_some_and(|m| m["name"] == "kscript/clock")
+        self.of_package("kscript/clock")
     }
 
     /// A file of the package that draws components. Only the application picks
@@ -2265,11 +2288,17 @@ impl<'a> Graph<'a> {
 
     /// Makes the program a test or an example of `library`, if there is one.
     fn within(&mut self, library: Option<PathBuf>) {
-        if library.is_some() {
-            self.project = Rc::new(Project {
-                library: true,
-                ..Project::of(self.app)
-            });
+        if let Some(library) = &library {
+            let mut project = Project::of(self.app);
+            project.library = true;
+            #[cfg(feature = "host")]
+            {
+                let name = library_manifest(library);
+                project.tested = name.and_then(|m| m["name"].as_str().map(str::to_owned));
+            }
+            #[cfg(not(feature = "host"))]
+            let _ = library;
+            self.project = Rc::new(project);
         }
         self.library = library;
     }

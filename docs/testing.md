@@ -204,6 +204,82 @@ fn testMorning() {
 }
 ```
 
+## Answer calls to other services
+
+`client.fake` of `kscript/client` gives the replies. From then on the case opens no connection, so it needs no `--service`.
+
+```kscript next
+import "kscript/client" as client
+
+fn rates(): string => client.get("https://api.example.com/rates").body
+
+fn testRates() {
+    client.fake([client.reply("https://api.example.com/rates", body: "[1]")])
+    assert(rates() == "[1]")
+    assert(client.sent()[0].method == "GET")
+}
+```
+
+| Rule | Detail |
+| --- | --- |
+| A reply | `client.reply(url, body:, status:, headers:, method:)`. The whole address must match, and the method when you name one. The first that fits answers |
+| A call with no reply | Fails the test with `KS_TEST_FAKE`. The report lists it under `requests` |
+| `client.sent()` | Each call with `method`, `url`, `body` and `headers`. 1,000 at most in one case |
+| `client.start` and `client.result` | Work: the answer is there at once. `client.retry` does not wait |
+| `client.download` | Fails with `KS_TEST_FAKE`, since no fake writes a file |
+| `client.jsonString` | Is no web call, so it goes to the service as always |
+| Your app under `kscript/test-app` | Gets the same replies |
+| Other ways out | Mail, sockets and databases are not faked here |
+
+## Run or check a script
+
+```kscript next
+import "kscript/test" as test
+
+fn testReport() {
+    let ran = test.run("report.kscript", input: "Ann\n", args: ["--weekly"])
+    test.equal(ran.code, 0)
+    test.contains(ran.output, "Ann")
+}
+
+fn testSources() {
+    test.equal(test.check("report.kscript"), [])
+}
+```
+
+| Rule | Detail |
+| --- | --- |
+| `test.run(file, input:, args:)` | Gives `code`, `output` and `errors`. A question of the script goes to `errors` |
+| `test.check(file)` | Each mistake with `code`, `message`, `file` and `line`. Nothing runs |
+| Which files | A `.kscript` file of the same project, from the folder of the test file. Anything else is `KS_TEST_FILE` |
+| Access | The flags of the test run and no other. ⚠️ A script is a program: lock it first with `kscript lock report.kscript`, as for `kscript report.kscript` |
+| Limits | 60 s (`KS_TIMEOUT`) and 1 MiB on each stream (`KS_VALUE_LIMIT`) |
+| In the script | `clock.freeze`, `client.fake` and settings of the test do not reach it: it is its own process |
+
+## What a part prints, and its budget
+
+```kscript next
+import "kscript/test" as test
+
+fn banner() { echo "KScript" }
+
+fn total(): int => [1, 2, 3]->sum()
+
+fn testBanner() {
+    test.equal(test.output(banner), "KScript\n")
+}
+
+fn testQuick() {
+    test.within(fn() => total(), steps: 10000, memory: 1000000)
+}
+```
+
+| Choice | Rule |
+| --- | --- |
+| `steps` | The test fails when the part takes more. Steps are the work of the program, so a slow machine counts the same |
+| `memory` | Bytes more than the run holds. Looked at every 1,024 steps and at the end. Above it the test stops with `KS_MEMORY` |
+| Time in seconds | Not offered: it would pass on one machine and fail on another |
+
 ## Fix the date and time
 
 `clock.freeze` of `kscript/clock` holds the clock until the case ends, also for the libraries that read it. `at` is Unix time in milliseconds, and `null` goes back to the real time.
@@ -321,7 +397,7 @@ In CI, run `kscript test --env ci --locked`. `--locked` stops when `kscript.dev.
 
 ## Limits and permissions
 
-- Without a flag a case that reads a file or a variable fails with `KS_GRANT`. A connection, a listener or another program always does. One that asks a question fails with `KS_ASK`. Test the logic around it with fakes.
+- Without a flag a case that reads a file or a variable fails with `KS_GRANT`. A connection, a listener or another program always does. One that asks a question fails with `KS_ASK`. Test the logic around it with [fakes](#answer-calls-to-other-services).
 - `kscript test --env prod` is refused with `KS_TEST_ENVIRONMENT`.
 - A search stops at 32 folder levels or 4,096 test files (`KS_TEST_LIMIT`).
 - There is a setup hook, [`beforeEach`](#set-up-make-a-table-skip), and no teardown hook.

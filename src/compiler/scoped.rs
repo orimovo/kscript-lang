@@ -3752,6 +3752,12 @@ impl Context<'_> {
         Ok(())
     }
 
+    /// Whether this is `kscript/test` as the application chose it, in a test.
+    #[cfg(feature = "host")]
+    fn calls_for_a_test(&self, module: usize) -> bool {
+        self.modules[module].tests() && crate::modules::is_test_source(&self.modules[0].path)
+    }
+
     /// Every body, with its module and spans, in the order of its number.
     fn bodies<'a>(
         &'a self,
@@ -4013,11 +4019,13 @@ impl Context<'_> {
                 let (owner, body, _) = bodies[id];
                 let by = by || self.application(owner);
                 let invoker = &self.modules[caller];
+                // `test.within` and `test.output` call what a test gives them.
+                let handles = invoker.runs_handlers() || self.calls_for_a_test(caller);
                 // Such as a button's handler: the application wrote it and gave
                 // it to the library to call, so it can do what the application
                 // can. A function of another package never can.
                 // Nor is any other function a way to a right it does not use.
-                if invoker.runs_handlers()
+                if handles
                     && (self.application(owner)
                         || !uses
                             .get_or_insert_with(|| self.uses_host(&bodies, &implementations))
