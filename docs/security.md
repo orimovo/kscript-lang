@@ -280,7 +280,7 @@ Tests: [test_grants.rs](../tests/test_grants.rs).
 
 | Rule | Detail |
 | --- | --- |
-| Who may call it | Only a package named `kscript/test-app`, reached from a `.test.kscript` file. From other code it is `KS_TEST_ONLY` when you check, and in another package it is an unknown call. Production builds do not contain it |
+| Who may call it | Only the `kscript/test-app` that the application declares, reached from a `.test.kscript` file. From other code it is `KS_TEST_ONLY` when you check, and in another package it is an unknown call. Production builds do not contain it |
 | Right needed | None. The program gets the folders, variables and service of the test run, never more, and its packages must be in `kscript.dev.lock` |
 | Listener | None. The test and the program hold the two ends of one private connection on the loopback address |
 | Each request | One run in a fresh state, with the budget of a request to `kscript serve`. The program is compiled once for each test file |
@@ -383,7 +383,7 @@ Each entry with delegated operations can also measure UTF-8 length through `host
 | --- | --- | --- |
 | `hostClock()` | Unix time in milliseconds as an `int`, UTC. It reads the system clock, which can jump | Every package |
 | `hostRandom(count)` | 1 to 65,536 bytes from the system's secure source, as twice as many hex digits | Every package |
-| `hostSetClock(at)` | Holds what `hostClock` gives, until the case ends. `null` lets it go | Inside `kscript test` only, else `KS_TEST_ONLY`. Any package, through `clock.freeze` or a bundled folder named `kscript/clock` |
+| `hostSetClock(at)` | Holds what `hostClock` gives, until the case ends. `null` lets it go | Inside `kscript test` only, else `KS_TEST_ONLY`. Any package, through `clock.freeze` of the `kscript/clock` that the application declares |
 | `hostEnv("NAME")` | `string?`, `null` when the variable is unset | A package that the application allows the name |
 
 The files of the application call no host operation. They import `kscript/clock` and `kscript/random`.
@@ -752,7 +752,7 @@ A [component](components.md) keeps the values that changed in the page. The page
 
 | Threat | Rule |
 | --- | --- |
-| A changed value is edited | HMAC-SHA-256 over the component, site, page, visitor and time. The compiler carries `hostSeal` for `kscript/component` only |
+| A changed value is edited | HMAC-SHA-256 over the component, site, page, visitor and time. The compiler carries `hostSeal` for the `kscript/component` that the application declares only |
 | Another package signs a state | Only the application, `kscript/routes` and the code that the compiler writes may call the functions of `kscript/component`. For another package it is `KS_GRANT`, also through a function value. It may still declare components |
 | A value of one visitor, page or component is used in another | The signature names all three. The visitor is a cookie whose name ends in `session`, `sessionid`, `sessid`, `sid`, `auth`, `token` or `guest`, that of `kscript/auth`, or the `Authorization` header |
 | ⚠️ A copied page | With such a cookie, a stranger gets 409. With another cookie name, a page is not bound to a person: the stranger can read it, and press it with their own rights |
