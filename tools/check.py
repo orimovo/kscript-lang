@@ -129,6 +129,10 @@ def check_shared_tests(workflows):
                 raise ValueError(f"{path.name} must list every shard from 1 to `of`")
             if path.name == "ci.yml" and re.search(r"(?m)^ *(only|if):", job):
                 raise ValueError("ci.yml must always run every test")
+            # Only a change to documents, as the first job of ci.yml finds it, runs fewer.
+            for chosen in re.findall(r"(?m)^ *docs: *(.*?) *$", job):
+                if path.name != "ci.yml" or chosen != "${{ needs.platforms.outputs.docs == 'true' }}":
+                    raise ValueError(f"{path.name} must not choose the tests of documents alone")
 
 
 def check_gate_names(workflows):
@@ -190,6 +194,22 @@ def check_test_filters(workflows, tests):
             raise ValueError(f"{path.name} filters for missing test modules: {missing}")
 
 
+# A string that names a document, or a page of the built-in documentation.
+READS_DOCS = re.compile(r'''"(?:\.\./|/)?(?:docs|plans|progress)/[\w./-]*\.\w+"|"guide/|"search_docs"|\["docs", "--(?:print|reference)"''')
+
+
+def check_document_tests(tests, workflow):
+    """A change to documents only runs the tests that read them, so none is left out."""
+    text = workflow.read_text(encoding="utf-8")
+    found = re.search(r"(?ms)^  documents:\n.*?test\(/\^\(([\w|]+)\)::/\)", text)
+    chosen = set(found[1].split("|")) if found else set()
+    reading = {path.relative_to(tests).with_suffix("").parts[0]
+               for path in tests.rglob("*.rs") if READS_DOCS.search(path.read_text(encoding="utf-8"))}
+    if not chosen or reading - chosen:
+        raise ValueError(f"{workflow.name} job `documents` must run the tests that read documents: "
+                         f"{sorted(reading - chosen)}")
+
+
 def check_rust_cache(workflows):
     """rust-cache must leave Cargo's bin directory alone.
 
@@ -237,6 +257,7 @@ def main():
     check_rust_cache(ROOT / ".github/workflows")
     check_test_modules(ROOT / "tests", ROOT / "Cargo.toml")
     check_test_filters(ROOT / ".github/workflows", ROOT / "tests")
+    check_document_tests(ROOT / "tests", ROOT / ".github/workflows/tests.yml")
     check_suggestions((ROOT / "SUGGESTIONS.md").read_text(encoding="utf-8"))
     index = (ROOT / "README.md").read_text(encoding="utf-8")
     chapters = sorted((ROOT / "docs").rglob("*.md"))

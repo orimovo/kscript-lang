@@ -29,6 +29,7 @@ jobs:
       catalogue: ${{ steps.select.outputs.catalogue }}
       libraries: ${{ steps.select.outputs.libraries }}
       base: ${{ steps.select.outputs.base }}
+      docs: ${{ steps.select.outputs.docs }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -66,6 +67,13 @@ jobs:
             fork=$(git merge-base origin/main HEAD)
             [ "$fork" = "$(git rev-parse HEAD)" ] || base=$fork
           fi
+          # A pull request of documents only runs what reads them. A push to
+          # main and a run by hand still run everything.
+          docs=false
+          if [ "$EVENT" = pull_request ] && [ "$BASE_REF" = main ]; then
+            docs=$(python3 -B tools/ci_platforms.py --docs --base HEAD^1 --head HEAD)
+          fi
+          [ "$docs" != true ] || os='["ubuntu-24.04"]'
           if git diff --quiet "$base" HEAD -- catalogue.json; then changed=false; else changed=true; fi
           # compatibility.yml runs the library tests for a push to main. A release
           # candidate is a commit of main with another version number.
@@ -73,7 +81,7 @@ jobs:
           if [ "$EVENT" != push ] && [ -z "$CANDIDATE" ]; then
             libraries=$(python3 -B tools/ci_platforms.py --libraries --base "$base" --head HEAD)
           fi
-          printf '%s\n' "os=$os" "base=$base" "catalogue=$changed" "libraries=$libraries" >> "$GITHUB_OUTPUT"
+          printf '%s\n' "os=$os" "base=$base" "catalogue=$changed" "libraries=$libraries" "docs=$docs" >> "$GITHUB_OUTPUT"
 
   # A new pin can break the site. A push to main builds it in docs.yml.
   site:
@@ -93,12 +101,14 @@ jobs:
       os: ${{ needs.platforms.outputs.os }}
       shards: '[1, 2, 3, 4, 5, 6, 7, 8]'
       of: 8
+      docs: ${{ needs.platforms.outputs.docs == 'true' }}
 
   # Release builds run beside the tests, not after them. The minimal CLI and the
   # developer tools are separate builds, so each has its own runner, and
   # package-install, package-growth and package-attacks take them as artifacts.
   package:
     needs: platforms
+    if: needs.platforms.outputs.docs != 'true'
     env:
       KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
       KSCRIPT_FAST_TARGET: ${{ matrix.os == 'ubuntu-24.04' && 'x86_64-unknown-linux-musl' || '' }}
@@ -188,6 +198,7 @@ jobs:
     with:
       ref: ${{ github.sha }}
       cli: package-ubuntu-24.04-dev
+      base: ${{ needs.platforms.outputs.base }}
 
   # Packaging and installs, from the binaries package built.
   package-install:
@@ -439,6 +450,8 @@ jobs:
         run: python3 -B tests/installer/uninstall.py --dist dist
 
   performance:
+    needs: platforms
+    if: needs.platforms.outputs.docs != 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -468,6 +481,8 @@ jobs:
   # on one runner they would slow the requests that are timed. The list is
   # CHECKS in tools/soak.py, which tools/test_soak.py holds it to.
   soak:
+    needs: platforms
+    if: needs.platforms.outputs.docs != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     strategy:
@@ -492,6 +507,7 @@ jobs:
 
   profile:
     needs: platforms
+    if: needs.platforms.outputs.docs != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     defaults:
@@ -588,9 +604,12 @@ jobs:
                else ["package-linux-arm64", "macos-binaries", "package-macos"] end) as $platforms
             | (if $event == "push" or $chosen.catalogue == "false" then ["site"] else [] end) as $site
             | (if $chosen.libraries == "false" then ["libraries"] else [] end) as $libraries
+            | (if $chosen.docs == "true"
+               then ["package", "package-install", "package-growth", "package-attacks", "performance", "soak", "profile"]
+               else [] end) as $docs
             | to_entries[]
             | select(.value.result != "success" or .key == "libraries" and (.value.outputs.passed // "" | IN("", "0")))
-            | select((.value.result == "skipped" and (.key | IN(($platforms + $site + $libraries)[]))) | not)
+            | select((.value.result == "skipped" and (.key | IN(($platforms + $site + $libraries + $docs)[]))) | not)
             | "::error::\(.key): \(.value.result)\(if .value.result == "success" then ", but no check ran" else "" end)"' <<< "$NEEDS")
           if [ -n "$refused" ]; then echo "$refused"; exit 1; fi
       - uses: orimovo/mergify-config/ci-ok@eed808d357fdbbe002093b094559f65c8a9fa9c0 # v1
