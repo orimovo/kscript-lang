@@ -132,16 +132,27 @@ With `--json`, a mistake with a known correction has `edits` and `certain`, with
 
 ## Lint
 
-There is no separate lint command: `kscript check` warns too. Errors fail the command. Warnings do not: they appear in `diagnostics` and the exit code is 0.
+There is no separate lint command: `kscript check` warns too. Errors fail the command. Warnings do not: they appear in `diagnostics` and the exit code is 0. The editor shows the same ones and fades unused code.
 
 | Warning | Meaning |
 | --- | --- |
+| `KS_UNUSED` | An import, a binding, a function that is not exported, or a parameter of one, that nothing reads |
+| `KS_DEAD_CODE` | A line after one that always returns, throws, breaks or continues |
+| `KS_DROPPED` | A comparison whose answer nothing uses |
+| `KS_NOT_CALLED` | A function printed where a call was meant |
+| `KS_ELSE_RETURN` | An `else` after branches that all leave. Only in the `strict` standard |
 | `KS_NAMING` | A name breaks the convention (some type names are errors) |
+| `KS_CATCH` | A lowercase `catch` word that looks like an error name |
 | `KS_RETURN_TYPE` | A result type that a returned fence does not need, or that changes what it means |
 | `KS_DEPRECATED` | You call something marked `@deprecated` |
 | `KS_THROWS` | A function throws a type its `@throws` does not list |
+| `KS_ERROR_NAME` | A `catch` or `throw` name that looks like a misspelling of another |
+| `KS_SKIPPED` | A field of an exposed model that is never sent |
+| `KS_ALLOW` | A comment that allows a warning that is not there |
 
 `KS_EXPERIMENTAL` is reported the same way, as information.
+
+A name that starts with `_` can stay unused. An unused function is reported once, without its parameters. A function that is passed as a value keeps its parameters. `kscript check FILE --fix` removes unused imports and leaves other unused code alone.
 
 This program checks, with a warning on `My_total`.
 
@@ -150,9 +161,33 @@ let My_total = 1
 echo My_total
 ```
 
-The naming rules are under [naming and bindings](language.md#naming-and-bindings): lower camelCase for values and functions, PascalCase for types.
+The naming rules are under [naming and bindings](language.md#naming-and-bindings): lower camelCase for values and functions, PascalCase for types. Only the file you name gets warnings, not its imports.
 
-Only the file you name gets warnings, not its imports. Rules cannot be configured or silenced.
+## Allow one line
+
+A comment above a line allows the warnings it names there. Write why after the codes.
+
+```kscript
+// kscript: allow KS_NAMING the service spells it this way
+let Total = 1
+echo Total
+```
+
+## Levels for a project
+
+`check` in `kscript.json` sets the level of each warning: `off`, `warning` or `error`. An `error` makes `kscript check` exit with code 3.
+
+```json
+{"schemaVersion": 1, "check": {"standard": "strict", "KS_UNUSED": "error"}}
+```
+
+| Standard | What it warns about |
+| --- | --- |
+| `recommended` | Everything above except `KS_ELSE_RETURN`. The default |
+| `strict` | Everything |
+| `owner/name` | The `check` of a dependency's `kscript.json`. It is data: nothing of the package runs |
+
+A compile error cannot be lowered. `KS_SKIPPED` guards what a response sends, so only a line can allow it, not `kscript.json`. `kscript check FILE --print-config` shows each level and where it comes from. Changing `check` does not change the lock.
 
 ## Fail CI on warnings
 

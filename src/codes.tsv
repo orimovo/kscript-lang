@@ -245,3 +245,9 @@ KS_LOCK_UPDATED	Dependency lock refreshed	Your own manifest or imports changed, 
 KS_SEALED	Sealed type created outside its module	Only the module that declares a sealed type can turn a string into it.	Call a function exported by that module that returns the type.
 KS_SHELL_FUNCTION	A variable of the shell would hold a function	Each line of the shell is compiled anew, so code of one line cannot be a value in the next.	Write the function with fn, or put it in a file and import that. The line changed no variable.
 KS_SHELL_TYPE	A variable still has a value of the type as it was	The shell keeps the values of earlier lines, and each was checked as its type was then.	Set the variable to null first, as in let name = null, or start the shell again.
+KS_ALLOW	An allow comment that nothing needs	A comment that allows a warning stays after the code under it has changed, and hides the next one.	Remove the code from the comment, or remove the comment.
+KS_DEAD_CODE	Code that never runs	The statement before it in the same block always returns, throws, breaks or continues.	Remove the code, or move it before the line that leaves.
+KS_DROPPED	Comparison whose answer is dropped	A comparison alone on a line is worked out and thrown away. An assignment or a return was meant.	Keep the answer, return it, or remove the line.
+KS_ELSE_RETURN	Else after a branch that leaves	Every branch before the else leaves, so what follows runs only when none was taken, with or without the else.	Remove the else and write its lines after the if.
+KS_NOT_CALLED	Function printed instead of called	A function name without () is the function itself, which prints as <function>.	Add () after the name.
+KS_UNUSED	Declared and never used	An import, a binding, a function or a parameter that nothing reads is often a slip or a leftover.	Remove it, use it, or start the name of a binding or parameter with _.

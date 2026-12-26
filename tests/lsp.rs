@@ -116,6 +116,19 @@ mod protocol {
         }
 
         fn read(&self) -> Value {
+            let mut reply = self.every();
+            // The programs of these tests leave names unused, to be looked at.
+            if let Some(found) = reply
+                .pointer_mut("/params/diagnostics")
+                .and_then(Value::as_array_mut)
+            {
+                found.retain(|issue| issue["code"] != "KS_UNUSED");
+            }
+            reply
+        }
+
+        /// `read` with the warnings about unused names.
+        fn every(&self) -> Value {
             let reply = self.replies.recv_timeout(Duration::from_secs(5)).unwrap();
             assert_eq!(reply["jsonrpc"], "2.0");
             reply
@@ -336,6 +349,50 @@ mod protocol {
         client.send(complete(0));
         assert_eq!(client.read()["error"]["code"], -32602);
         client.finish();
+    }
+
+    #[test]
+    fn unused_code_is_faded_and_an_unused_import_has_a_fix() {
+        let root = std::env::temp_dir().join(format!("ks-lsp-unused-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let text = "import \"./other.kscript\" as other\nlet spare = 1\necho 2\n";
+        std::fs::write(root.join("main.kscript"), text).unwrap();
+        std::fs::write(root.join("other.kscript"), "export fn one(): int => 1\n").unwrap();
+        let root = root.canonicalize().unwrap();
+        let uri = &format!("file://{}/main.kscript", root.display());
+        let mut client = Client::launch_with(&mut cli(), Some(&root));
+        client.initialize();
+        client.send(
+            json!({"method":"textDocument/didOpen","params":{"textDocument":{
+                "uri":uri,"version":1,"languageId":"kscript","text":text
+            }}}),
+        );
+        let shown = loop {
+            let reply = client.every();
+            if reply["params"]["uri"] == *uri {
+                break reply["params"]["diagnostics"].clone();
+            }
+        };
+        let found: Vec<_> = shown.as_array().unwrap().iter().collect();
+        assert_eq!(found.len(), 2, "{shown}");
+        for issue in &found {
+            assert_eq!(issue["code"], "KS_UNUSED");
+            assert_eq!(issue["severity"], 2);
+            assert_eq!(issue["tags"], json!([1]));
+        }
+        let actions = client.request(
+            "textDocument/codeAction",
+            json!({"textDocument":{"uri":uri},"range":span(0, 30, 30),"context":{"diagnostics":[]}}),
+        );
+        let edit = &actions[0]["edit"]["changes"][uri][0];
+        assert_eq!(edit["newText"], "", "{actions}");
+        assert_eq!(
+            edit["range"],
+            json!({"start":{"line":0,"character":0},"end":{"line":1,"character":0}})
+        );
+        client.finish();
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

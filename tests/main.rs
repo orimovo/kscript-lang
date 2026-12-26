@@ -90,6 +90,7 @@ mod lazy_guards;
 mod less_ceremony;
 mod library_bundles;
 mod library_updates;
+mod lint;
 mod literal_defaults;
 mod live_components;
 mod local_service;

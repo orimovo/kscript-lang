@@ -2,7 +2,7 @@
 //! worker, so a hang cannot take the server down. A run is the CLI itself
 //! with no grant, in an empty folder.
 use crate::{Result, catalogue::Catalogue, codes, compiler, diagnostic, failure, modules};
-use crate::{doc, naming, syntax, system, values::MAX_BYTES};
+use crate::{doc, syntax, system, values::MAX_BYTES};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeSet,
@@ -464,10 +464,7 @@ fn check(path: &Path, source: &str) -> Result<Vec<Value>> {
     if let Some(error) = doc::errors(&graph[0], &graph).into_iter().next() {
         return Err(error);
     }
-    let mut found = naming::warnings(&graph);
-    found.extend(compiled.notes.iter().cloned());
-    found.extend(doc::warnings(&graph));
-    Ok(found)
+    crate::lint::warnings(&graph, &compiled.notes)
 }
 
 fn shown(mut found: Value, root: &Path, path: &Path, source: &str) -> Value {

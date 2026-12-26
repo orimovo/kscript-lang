@@ -296,6 +296,7 @@ impl Analysis<'_> {
         let edit = crate::fixes::edit(self.source, issue)?;
         let name = match issue["code"].as_str() {
             Some("KS_MATCH") => "Add the missing match arms",
+            Some("KS_UNUSED") => "Remove the unused import",
             _ => &*edit.text,
         };
         let range = self.range(&(edit.start..edit.end));
@@ -342,7 +343,7 @@ impl Analysis<'_> {
             }
         }
         if only.is_none_or(|items| items.iter().any(|v| v.as_str() == Some("quickfix"))) {
-            let issues = self.doc.issues.iter();
+            let issues = self.doc.issues.iter().chain(&self.doc.notes);
             edits.extend(issues.filter_map(|issue| self.fix(issue, &selection)));
         }
         // `@deprecated(use: name)`: replace a flagged use with the named one.

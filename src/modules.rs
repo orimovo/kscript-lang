@@ -222,6 +222,10 @@ impl Module {
             for key in ["settings", "environments", "port"] {
                 fields.remove(key);
             }
+            // How an application is checked changes nothing that it runs.
+            if !self.package {
+                fields.remove("check");
+            }
         }
         Some(manifest)
     }
@@ -288,6 +292,11 @@ impl Module {
         }
         found["file"] = json!(path.to_string_lossy());
         found
+    }
+
+    /// The `check` of the kscript.json of this file.
+    pub(crate) fn check_settings(&self) -> Option<&Value> {
+        self.manifest.as_ref()?.get("check")
     }
 
     /// The port kscript.json gives the chosen environment, or the project.
@@ -1907,7 +1916,14 @@ impl Package {
         }
         self.name = name.map(str::to_owned);
         #[cfg_attr(not(feature = "host"), allow(unused_mut))]
-        let mut info = json!({"name":name,"version":data["version"],"sha256":digest(&manifest::pinned(text, &data))});
+        let pinned = manifest::pinned(text, &data, expected.is_none());
+        let mut info = json!({"name":name,"version":data["version"],"sha256":digest(&pinned)});
+        if let Some(check) = fields.get("check") {
+            if !crate::lint::valid(check, identity) {
+                return Err(manifest_error());
+            }
+            info["check"] = check.clone();
+        }
         // A build without `host` refuses `http` above as an unknown field.
         #[cfg(feature = "host")]
         if fields.contains_key("http") || fields.contains_key("environments") {
@@ -6226,6 +6242,43 @@ fn commit_lock(path: &Path, text: &str) -> Result<()> {
         return Err(error("KS_LOCK", "Cannot commit lockfile"));
     }
     Ok(())
+}
+
+/// The `check` of the package that a project takes its standard from. It is
+/// data: nothing of the package runs.
+pub(crate) fn standard(root: &Path, name: &str) -> Result<Value> {
+    let wrong = |why: &str| error("KS_MANIFEST", &["check.standard: ", name, why].concat());
+    let app = Package::load(root.to_owned(), None, PathBuf::new())?;
+    let dependency = app.dependencies.get(name);
+    let path = dependency.and_then(|dependency| dependency.path.as_ref());
+    let path = path.ok_or_else(|| wrong(" is no dependency of this project"))?;
+    let root = resolve_path(&app, &app.root, path, true)?;
+    let package = Package::load(root, Some(name), PathBuf::new())?;
+    if let Some(pin) = dependency.and_then(|dependency| dependency.pin.as_ref()) {
+        let manifest = package.manifest.as_ref().ok_or_else(manifest_error)?;
+        if manifest["sha256"] != pin["manifestSha256"] || manifest["version"] != pin["version"] {
+            return Err(error(
+                "KS_LOCK_DRIFT",
+                "Installed package manifest differs from the selected version",
+            ));
+        }
+    }
+    if let Some(line) = dependency.and_then(|dependency| dependency.published.as_ref()) {
+        publisher::check(&package, line)?;
+    }
+    let check = package
+        .manifest
+        .as_ref()
+        .map(|manifest| manifest["check"].clone());
+    let check = check.filter(Value::is_object);
+    let check = check.ok_or_else(|| wrong(" offers no standard"))?;
+    if !matches!(
+        check["standard"].as_str(),
+        None | Some("recommended" | "strict")
+    ) {
+        return Err(wrong(" cannot build on another package"));
+    }
+    Ok(check)
 }
 
 // Rebuild each path component before checking it. A trailing slash should

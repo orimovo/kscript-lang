@@ -1,0 +1,319 @@
+//! What `kscript check` warns about and how a project sets it.
+use serde_json::{Value, json};
+use std::{
+    fs,
+    path::PathBuf,
+    process::Command,
+    sync::atomic::{AtomicUsize, Ordering},
+};
+
+struct Project(PathBuf);
+
+impl Drop for Project {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+impl Project {
+    fn new(files: &[(&str, &str)]) -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let number = NEXT.fetch_add(1, Ordering::Relaxed);
+        let name = format!("ks-lint-{}-{number}", std::process::id());
+        let root = std::env::temp_dir().canonicalize().unwrap().join(name);
+        fs::create_dir(&root).unwrap();
+        let project = Self(root);
+        for (name, text) in files {
+            project.write(name, text);
+        }
+        project
+    }
+
+    fn write(&self, name: &str, text: &str) {
+        let path = self.0.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+
+    fn read(&self, name: &str) -> String {
+        fs::read_to_string(self.0.join(name)).unwrap()
+    }
+
+    fn run(&self, args: &[&str]) -> (Option<i32>, Value) {
+        let out = Command::new(env!("CARGO_BIN_EXE_kscript"))
+            .env_remove("KSCRIPT_ENV")
+            .current_dir(&self.0)
+            .args(args)
+            .arg("--json")
+            .output()
+            .unwrap();
+        let report = serde_json::from_slice(&out.stdout).unwrap_or_else(|_| panic!("{out:?}"));
+        (out.status.code(), report)
+    }
+
+    /// The line, the code and the severity of each warning.
+    fn warnings(&self, file: &str) -> Vec<(u64, String, String)> {
+        let (_, report) = self.run(&["check", file]);
+        let found = report["result"]["diagnostics"].as_array();
+        let found = found.unwrap_or_else(|| panic!("{report}"));
+        found
+            .iter()
+            .map(|w| {
+                (
+                    w["span"]["line"].as_u64().unwrap(),
+                    w["code"].as_str().unwrap().to_owned(),
+                    w["severity"].as_str().unwrap().to_owned(),
+                )
+            })
+            .collect()
+    }
+
+    fn codes(&self, file: &str) -> Vec<(u64, String)> {
+        let found = self.warnings(file).into_iter();
+        found.map(|(line, code, _)| (line, code)).collect()
+    }
+}
+
+fn expect(found: &[(u64, String)], wanted: &[(u64, &str)]) {
+    let found: Vec<_> = found.iter().map(|(line, code)| (*line, &**code)).collect();
+    assert_eq!(found, wanted);
+}
+
+const HELPERS: &str = "export fn twice(n: int): int => n * 2\n";
+const OTHERS: &str = "export fn more(n: int): int => n\nexport fn less(n: int): int => n\n";
+
+#[test]
+fn what_nothing_uses_is_warned_about() {
+    let main = r#"import "./helpers.kscript" as helpers
+import "./others.kscript" { more, less }
+
+fn alone(n: int): int => n
+fn half(n: int, extra: int, _later: int): int => n
+fn run(total: int) {
+    let kept = 1
+    let lost = 2
+    var count = 0
+    count += 1
+    for i in 0..total {
+        echo kept
+    }
+}
+run(half(less(1), 2, 3))
+let spare = 3
+"#;
+    let project = Project::new(&[
+        ("main.kscript", main),
+        ("helpers.kscript", HELPERS),
+        ("others.kscript", OTHERS),
+    ]);
+    expect(
+        &project.codes("main.kscript"),
+        &[
+            (1, "KS_UNUSED"),
+            (2, "KS_UNUSED"),
+            (4, "KS_UNUSED"),
+            (5, "KS_UNUSED"),
+            (8, "KS_UNUSED"),
+            (9, "KS_UNUSED"),
+            (11, "KS_UNUSED"),
+            (16, "KS_UNUSED"),
+        ],
+    );
+}
+
+#[test]
+fn a_name_that_something_can_use_stays_quiet() {
+    let main = r#"import "./helpers.kscript" as helpers
+import "./others.kscript" as others
+
+export fn offered(unused: int): int => 1
+fn main(name: string) {
+    echo "hello {name}"
+}
+fn double(n: int, index: int): int => n * 2
+fn pick(rows: list<int>): list<int> {
+    let by = 3
+    let total = rows->map(fn(x) => helpers.twice(x) + by)
+    return total
+}
+let doubled = double
+echo pick([doubled(1, 0)])
+let first = others.more(1)
+echo "{first}"
+let _ignored = 2
+for _ in 0..2 {
+    echo 1
+}
+"#;
+    let tests = "fn testAdds() {\n    assert(1 == 1)\n}\nfn helper() {}\n";
+    let project = Project::new(&[
+        ("main.kscript", main),
+        ("sums.test.kscript", tests),
+        ("helpers.kscript", HELPERS),
+        ("others.kscript", OTHERS),
+    ]);
+    expect(&project.codes("main.kscript"), &[]);
+    // `kscript test` calls a case by its name, and nothing else in the file.
+    expect(&project.codes("sums.test.kscript"), &[(4, "KS_UNUSED")]);
+}
+
+#[test]
+fn code_that_never_runs_and_answers_that_are_dropped_are_warned_about() {
+    let main = r#"fn name(): string => "Ada"
+fn run(total: int): int {
+    for i in 0..total {
+        i < total
+    }
+    echo name
+    echo "hi {name}"
+    return total
+    echo total
+}
+echo run(2)
+"#;
+    let project = Project::new(&[("main.kscript", main)]);
+    expect(
+        &project.codes("main.kscript"),
+        &[
+            (4, "KS_DROPPED"),
+            (6, "KS_NOT_CALLED"),
+            (7, "KS_NOT_CALLED"),
+            (9, "KS_DEAD_CODE"),
+        ],
+    );
+}
+
+#[test]
+fn check_fix_takes_unused_imports_out_and_nothing_else() {
+    let main = "import \"./helpers.kscript\" as helpers\nimport \"./others.kscript\" { more }\nlet spare = 1\necho 2\n";
+    let project = Project::new(&[
+        ("main.kscript", main),
+        ("helpers.kscript", HELPERS),
+        ("others.kscript", OTHERS),
+    ]);
+    let (code, report) = project.run(&["check", "main.kscript", "--fix"]);
+    assert_eq!(code, Some(0), "{report}");
+    assert_eq!(report["result"]["fixed"].as_array().unwrap().len(), 2);
+    assert_eq!(project.read("main.kscript"), "let spare = 1\necho 2\n");
+    expect(&project.codes("main.kscript"), &[(1, "KS_UNUSED")]);
+}
+
+#[test]
+fn a_comment_allows_a_warning_on_the_next_line_only() {
+    let main = "// kscript: allow KS_UNUSED the host reads it\nlet first = 1\nlet second = 2\n// kscript: allow KS_NAMING, KS_UNUSED\nlet Third = 3\n// kscript: allow KS_NAMING\necho 1\n";
+    let project = Project::new(&[("main.kscript", main)]);
+    // The last one allows what nothing says.
+    expect(
+        &project.codes("main.kscript"),
+        &[(3, "KS_UNUSED"), (6, "KS_ALLOW")],
+    );
+}
+
+#[test]
+fn kscript_json_sets_the_level_of_a_warning() {
+    let main = "fn f(a: int): int {\n    if a > 0 {\n        return 1\n    } else {\n        return 2\n    }\n}\nlet spare = f(1)\nlet Total = 2\necho Total\n";
+    let project = Project::new(&[("main.kscript", main)]);
+    expect(
+        &project.codes("main.kscript"),
+        &[(9, "KS_NAMING"), (8, "KS_UNUSED")],
+    );
+    project.write(
+        "kscript.json",
+        r#"{"schemaVersion":1,"check":{"standard":"strict","KS_UNUSED":"error","KS_NAMING":"off"}}"#,
+    );
+    let found = project.warnings("main.kscript");
+    let found: Vec<_> = found
+        .iter()
+        .map(|(line, code, severity)| (*line, &**code, &**severity))
+        .collect();
+    assert_eq!(
+        found,
+        [(4, "KS_ELSE_RETURN", "warning"), (8, "KS_UNUSED", "error")]
+    );
+    // An error of a rule stops a build without the flag.
+    assert_eq!(project.run(&["check", "main.kscript"]).0, Some(3));
+    let (code, report) = project.run(&["check", "main.kscript", "--print-config"]);
+    assert_eq!(code, Some(0), "{report}");
+    let config = &report["result"]["config"];
+    assert_eq!(config["standard"], "strict");
+    assert_eq!(
+        config["rules"]["KS_UNUSED"],
+        json!({"level":"error","from":"kscript.json"})
+    );
+    assert_eq!(
+        config["rules"]["KS_DROPPED"],
+        json!({"level":"warning","from":"strict"})
+    );
+}
+
+#[test]
+fn a_compile_error_and_a_guard_of_secrets_cannot_be_switched_off() {
+    let project = Project::new(&[("main.kscript", "echo 1\n")]);
+    for check in [
+        json!({"KS_TYPE":"off"}),
+        json!({"KS_SKIPPED":"off"}),
+        json!({"KS_UNUSED":"quiet"}),
+        json!({"standard":"loose"}),
+        json!({"standard":1}),
+    ] {
+        let manifest = json!({"schemaVersion":1,"check":check});
+        project.write("kscript.json", &manifest.to_string());
+        let (code, report) = project.run(&["check", "main.kscript"]);
+        assert_ne!(code, Some(0), "{report}");
+        assert_eq!(report["diagnostics"][0]["code"], "KS_MANIFEST", "{report}");
+    }
+}
+
+#[test]
+fn a_package_offers_a_standard_as_data() {
+    let library = json!({
+        "schemaVersion":1,"name":"acme/rules","version":"1.0.0","kind":"library",
+        "exports":{".":"src/index.kscript"},"capabilities":[],"dependencies":{},
+        "check":{"standard":"strict","KS_NAMING":"off"}
+    });
+    let app = json!({
+        "schemaVersion":1,"dependencies":{"acme/rules":{"path":"rules"}},
+        "check":{"standard":"acme/rules"}
+    });
+    let project = Project::new(&[
+        ("main.kscript", "let Total = 1\necho Total\n"),
+        ("kscript.json", &app.to_string()),
+        ("rules/kscript.json", &library.to_string()),
+        ("rules/src/index.kscript", "export fn one(): int => 1\n"),
+    ]);
+    expect(&project.codes("main.kscript"), &[]);
+    let (_, report) = project.run(&["check", "main.kscript", "--print-config"]);
+    assert_eq!(
+        report["result"]["config"]["rules"]["KS_NAMING"],
+        json!({"level":"off","from":"acme/rules"})
+    );
+    // A standard that no dependency gives is a mistake.
+    let manifest = json!({"schemaVersion":1,"check":{"standard":"acme/absent"}});
+    project.write("kscript.json", &manifest.to_string());
+    let (code, report) = project.run(&["check", "main.kscript"]);
+    assert_ne!(code, Some(0));
+    assert_eq!(report["diagnostics"][0]["code"], "KS_MANIFEST", "{report}");
+}
+
+#[test]
+fn a_change_of_the_levels_leaves_the_lock_as_it_is() {
+    let library = json!({
+        "schemaVersion":1,"name":"acme/math","version":"1.0.0","kind":"library",
+        "exports":{".":"src/index.kscript"},"capabilities":[],"dependencies":{}
+    });
+    let mut app = json!({"schemaVersion":1,"dependencies":{"acme/math":{"path":"math"}}});
+    let main = "import \"acme/math\" as math\necho math.one()\n";
+    let project = Project::new(&[
+        ("main.kscript", main),
+        ("kscript.json", &app.to_string()),
+        ("math/kscript.json", &library.to_string()),
+        ("math/src/index.kscript", "export fn one(): int => 1\n"),
+    ]);
+    assert_eq!(project.run(&["lock", "main.kscript"]).0, Some(0));
+    let lock = project.read("kscript.lock");
+    app["check"] = json!({"standard":"strict"});
+    project.write("kscript.json", &app.to_string());
+    let (code, report) = project.run(&["check", "main.kscript", "--locked"]);
+    assert_eq!(code, Some(0), "{report}");
+    assert_eq!(project.read("kscript.lock"), lock);
+}
