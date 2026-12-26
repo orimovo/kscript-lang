@@ -709,17 +709,31 @@ fn main(code: Code = 0): Code { echo 'done'\nreturn code }
     assert_eq!(bench.status, Some(0), "{}", bench.stdout);
 
     // Only an int is a code. Any other result is ignored, as before.
-    for source in [
+    // Each signature needs its own entry point. Build at most two at a
+    // time in separate directories, checking all three invocation forms.
+    let sources = [
         "fn main(): string => 'x'",
         "fn main(): int? => null",
         "fn main() => 5",
         "export fn main(): bool => false",
-    ] {
-        let script = Script::new(source);
-        let binary = script.build(&[]);
-        for ran in script.everywhere(&binary, &[]) {
-            assert_eq!(ran.status, Some(0), "{source} {}", ran.stderr);
+    ];
+    let check = |part: &[&str]| {
+        for &source in part {
+            let script = Script::new(source);
+            let binary = script.build(&[]);
+            for ran in script.everywhere(&binary, &[]) {
+                assert_eq!(ran.status, Some(0), "{source} {}", ran.stderr);
+            }
         }
+    };
+    if crate::support::batch_native() {
+        let (first, second) = sources.split_at(sources.len() / 2);
+        std::thread::scope(|scope| {
+            scope.spawn(|| check(first));
+            check(second);
+        });
+    } else {
+        check(&sources);
     }
 }
 

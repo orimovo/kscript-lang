@@ -199,6 +199,8 @@ jobs:
       # Extract in the checkout to restore the exact binary paths used by
       # the examples, integration tests and starter upgrade check.
       - if: matrix.suite == 'default' && steps.archive.outputs.ready == 'true'
+        env:
+          KSCRIPT_TEST_BATCH_NATIVE: '1'
         run: &run-archive cargo nextest run --archive-file target/archive/tests.tar.zst --extract-to . --extract-overwrite --no-fail-fast --partition count:${{ matrix.shard }}/${{ inputs.of }}
       - if: matrix.suite == 'default' && steps.archive.outputs.ready != 'true'
         run: cargo nextest run --locked --no-fail-fast --partition count:${{ matrix.shard }}/${{ inputs.of }}

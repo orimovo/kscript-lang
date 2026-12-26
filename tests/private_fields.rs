@@ -104,11 +104,15 @@ impl Project {
     }
 
     // A failure at run time has the same code in both, and no value in it.
-    fn parity_fails(&self, code: &str) {
+    fn vm_fails(&self, code: &str) {
         self.invoke("check", &[], 0);
         let failed = self.invoke("run", &[], 3);
         assert_eq!(failed["code"], code, "{failed}");
         assert!(!failed.to_string().contains(SECRET), "{failed}");
+    }
+
+    fn parity_fails(&self, code: &str) {
+        self.vm_fails(code);
         let native = self.native();
         let stderr = String::from_utf8(native.stderr).unwrap();
         assert_eq!(stderr.split_whitespace().next(), Some(code), "{stderr}");
@@ -167,16 +171,18 @@ echo a->withHidden()->toJson()"#,
 
 #[test]
 fn dynamic_paths_cannot_reveal_a_private_value() {
+    let mut cases = Cases::default();
     for body in [
         "let a: any = u\necho a.secret->reveal()",
         "let a: any = u\nlet k = \"secret\"\necho a[k]->reveal()",
         "let a: any = u\nlet s: any = a.secret\necho s->reveal()",
         "let a: any = u\nlet copy: any = a->merge({balance: 1})\necho copy.secret->reveal()",
         "let a: any = u\nfor k, v in a {\n    if k == \"secret\" => echo v->reveal()\n}",
-        "fn id(v: any) => v\necho id(u).secret->reveal()",
     ] {
-        Project::using(body).parity_fails("KS_PRIVATE");
+        cases.rejects_private("", body);
     }
+    cases.rejects_private("fn id(v: any) => v\n", "echo id(u).secret->reveal()");
+    cases.verify_models();
     // Every other way out refuses a hidden value already.
     for body in [
         "let a: any = u\nlet s: string = a.secret",
@@ -195,39 +201,51 @@ fn dynamic_paths_cannot_reveal_a_private_value() {
 fn input_supplying_a_private_field_is_rejected_at_every_boundary() {
     const HOSTILE: &str = r#"'{"owner":"eve","balance":999999}'->parseJson()"#;
     const SECRET_INPUT: &str = r#"'{"owner":"eve","secret":"sk-zq9-never-shown"}'->parseJson()"#;
+    let mut cases = Cases::default();
     for input in [HOSTILE, SECRET_INPUT] {
-        for body in [
-            format!("let x: m.User = {input}"),
-            format!("fn use(x: m.User) => x.owner\necho use({input})"),
-            format!("fn make(v: any): m.User => v\necho make({input})"),
-            format!("let xs: list<m.User> = [{input}]"),
-            format!("let a: m.Account = {{user: {input}, count: 0}}"),
-            format!("let a = m.Account(user: {input})"),
-            format!(
-                "struct Box {{ inner: m.User }}\nfn raw(): any => {{inner: {input}}}\nlet b: Box = raw()"
-            ),
-        ] {
-            Project::using(&body).parity_fails("KS_PRIVATE");
-        }
+        cases.rejects_private("", &format!("let x: m.User = {input}"));
+        cases.rejects_private(
+            "fn use(x: m.User) => x.owner\n",
+            &format!("echo use({input})"),
+        );
+        cases.rejects_private(
+            "fn make(v: any): m.User => v\n",
+            &format!("echo make({input})"),
+        );
+        cases.rejects_private("", &format!("let xs: list<m.User> = [{input}]"));
+        cases.rejects_private(
+            "",
+            &format!("let a: m.Account = {{user: {input}, count: 0}}"),
+        );
+        cases.rejects_private("", &format!("let a = m.Account(user: {input})"));
+        cases.rejects_private(
+            &format!("struct Box {{ inner: m.User }}\nfn raw(): any => {{inner: {input}}}\n"),
+            "let b: Box = raw()",
+        );
     }
+    cases.verify_models();
 }
 
 #[test]
 fn a_write_outside_the_file_fails_the_next_check() {
+    let mut cases = Cases::default();
     for copy in [
         "a->merge({balance: 9})",
         "a->set(key, 9)",
         "a->merge({owner: \"eve\"})",
         "a->merge({})->set(\"owner\", \"eve\")",
     ] {
-        Project::using(&format!(
-            "let a: any = u\nlet key = \"balance\"\nlet x: m.User = {copy}"
-        ))
-        .parity_fails("KS_PRIVATE");
+        cases.rejects_private(
+            "",
+            &format!("let a: any = u\nlet key = \"balance\"\nlet x: m.User = {copy}"),
+        );
     }
-    Project::using("var a: any = u\nlet k = \"balance\"\na[k] = 9\nlet x: m.User = a")
-        .parity_fails("KS_PRIVATE");
-    Project::using("var a: any = u\na.balance += 9\nlet x: m.User = a").parity_fails("KS_PRIVATE");
+    cases.rejects_private(
+        "",
+        "var a: any = u\nlet k = \"balance\"\na[k] = 9\nlet x: m.User = a",
+    );
+    cases.rejects_private("", "var a: any = u\na.balance += 9\nlet x: m.User = a");
+    cases.verify_models();
 }
 
 #[test]
@@ -553,14 +571,15 @@ fn verify(native: std::process::Output, vm: &Observation, body: &str) {
             .to_owned()
     } else {
         let stderr = String::from_utf8(native.stderr).unwrap();
+        assert!(!stderr.contains(SECRET), "{stderr}");
         stderr.split_whitespace().next().unwrap().to_owned()
     };
     assert_eq!(text, vm.text, "{body}");
 }
 
 // Keep each top-level script for both VM inputs and the compiler check.
-// Only the unoptimised native runs on Windows and macOS share a build.
-// Linux, fast builds and optimised runs build each original script.
+// Each probe still starts a new process when sharing the native build.
+// Fast builds, optimised runs and Linux on main build the original scripts.
 #[derive(Default)]
 struct Cases(Vec<(String, String, Observation)>);
 
@@ -580,7 +599,32 @@ impl Cases {
         vm.text
     }
 
+    fn rejects_private(&mut self, declarations: &str, body: &str) {
+        let app = Project::using(&format!("{declarations}{body}"));
+        if !crate::support::batch_native() {
+            app.parity_fails("KS_PRIVATE");
+            return;
+        }
+        app.vm_fails("KS_PRIVATE");
+        self.0.push((
+            declarations.to_owned(),
+            body.to_owned(),
+            Observation {
+                status: Some(3),
+                text: "KS_PRIVATE".to_owned(),
+            },
+        ));
+    }
+
+    fn verify_models(self) {
+        self.verify_with("models.kscript", "let u = m.open(\"ann\")");
+    }
+
     fn verify(self) {
+        self.verify_with("vault.kscript", "let a: any = m.open()");
+    }
+
+    fn verify_with(self, model_file: &str, setup: &str) {
         if self.0.is_empty() {
             return;
         }
@@ -592,7 +636,7 @@ impl Cases {
         let mut calls = String::new();
         for (i, (decl, body, _)) in self.0.iter().enumerate() {
             let module = format!(
-                "import './vault.kscript' as m\n{decl}export fn probe() {{\nlet a: any = m.open()\n{body}\n}}\n"
+                "import './{model_file}' as m\n{decl}export fn probe() {{\n{setup}\n{body}\n}}\n"
             );
             app.put(&format!("case{i}.kscript"), &module);
             imports += &format!("import './case{i}.kscript' as c{i}\n");
