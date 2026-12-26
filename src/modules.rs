@@ -3621,7 +3621,7 @@ fn plain_factory(stmt: &Stmt, targets: &BTreeSet<String>) -> Option<Stmt> {
 /// A script-level expression whose arguments may name imported blocks: a
 /// named block, or an anonymous one such as `worker(queue: q.Reading) { }`,
 /// which parses as a call of the library's `block`.
-fn names_blocks(value: &syntax::Expr, imports: &BTreeMap<String, usize>) -> bool {
+pub(crate) fn names_blocks(value: &syntax::Expr, imports: &BTreeMap<String, usize>) -> bool {
     use syntax::E;
     // A view's header names types, never blocks.
     if views_block(value) {
@@ -4236,7 +4236,7 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
 
 /// Whether `value` is a `view Name(…) { … }` block, which `link_views` turns
 /// into a function or `reject_stray_views` refuses.
-fn views_block(value: &syntax::Expr) -> bool {
+pub(crate) fn views_block(value: &syntax::Expr) -> bool {
     matches!(&value.kind, syntax::E::Scope(target, _, children)
         if matches!(&target.kind, syntax::E::Name(n) if n == "view" || n.ends_with(".view"))
             && children.iter().any(|c| c.name == "#html"))

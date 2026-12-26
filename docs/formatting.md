@@ -152,7 +152,7 @@ There is no separate lint command: `kscript check` warns too. Errors fail the co
 
 `KS_EXPERIMENTAL` is reported the same way, as information.
 
-A name that starts with `_` can stay unused. An unused function is reported once, without its parameters. A function that is passed as a value keeps its parameters. `kscript check FILE --fix` removes unused imports and leaves other unused code alone.
+A name that starts with `_` can stay unused. An import of a file that declares a block, such as a job, a queue or a model, is used, also when the block is further down its imports: the block is found without its name. An unused function is reported once, without its parameters. A function that is passed as a value keeps its parameters. `kscript check FILE --fix` removes unused imports and leaves other unused code alone.
 
 This program checks, with a warning on `My_total`.
 

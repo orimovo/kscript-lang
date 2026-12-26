@@ -183,6 +183,43 @@ echo run(2)
     );
 }
 
+/// A library can find the blocks of a program, such as its models and its
+/// queues, so a file that has one counts by being imported.
+#[test]
+fn an_import_of_a_file_with_blocks_is_not_unused() {
+    let library = json!({
+        "schemaVersion":1,"name":"acme/cards","version":"1.0.0","kind":"library",
+        "exports":{".":"index.kscript"},"capabilities":[],"dependencies":{}
+    });
+    let cards = "export interface Card { name: string }\nexport fn block(name: string): Card => {name: name}\n";
+    let app = json!({"schemaVersion":1,"dependencies":{"acme/cards":{"path":"cards"}}});
+    let main = r#"import "./exported.kscript" as exported
+import "./through.kscript" as through
+import "./named.kscript" { helper }
+import "acme/cards" as card
+card lonely {}
+export card shown {}
+"#;
+    let block = |line: &str| format!("import \"acme/cards\" as card\n{line}\n");
+    let project = Project::new(&[
+        ("main.kscript", main),
+        ("kscript.json", &app.to_string()),
+        ("cards/kscript.json", &library.to_string()),
+        ("cards/index.kscript", cards),
+        ("exported.kscript", &block("export card big {}")),
+        ("through.kscript", "import \"./deep.kscript\" as deep\n"),
+        ("deep.kscript", &block("export card far {}")),
+        (
+            "named.kscript",
+            &block("export card near {}\nexport fn helper(): int => 1"),
+        ),
+    ]);
+    let (code, report) = project.run(&["check", "main.kscript", "--fix"]);
+    assert_eq!(code, Some(0), "{report}");
+    assert_eq!(report["result"]["diagnostics"], json!([]));
+    assert_eq!(project.read("main.kscript"), main);
+}
+
 #[test]
 fn check_fix_takes_unused_imports_out_and_nothing_else() {
     let main = "import \"./helpers.kscript\" as helpers\nimport \"./others.kscript\" { more }\nlet spare = 1\necho 2\n";

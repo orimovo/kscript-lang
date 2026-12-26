@@ -14,6 +14,7 @@ Checks: `tests/lint.rs`, `lsp::unused_code_is_faded_and_an_unused_import_has_a_f
 
 - A dropped `==` or `!=` between plain values stays the compile error `KS_NO_EFFECT`. `KS_DROPPED` covers the other comparisons.
 - Uses are counted from the words of the source, so a name written in text or in a fence counts as used. A file of more than 150,000 tokens gets no unused warnings.
+- An import is used when its file, or one it imports, declares a block: `check --fix` removed the import that brought the jobs to the worker. Tests: `worker::an_import_that_only_brings_jobs_is_not_unused`, `lint::an_import_of_a_file_with_blocks_is_not_unused`.
 - `check` of the application is left out of its lock. A package's stays in.
 - The documentation example check now lets an example leave a name unused.
 - Not run: the libraries' own tests with this compiler.

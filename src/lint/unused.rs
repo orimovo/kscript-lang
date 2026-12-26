@@ -4,7 +4,7 @@
 use crate::{
     json::json,
     maps::{BTreeMap, BTreeSet},
-    modules::Module,
+    modules::{Module, names_blocks, views_block},
     naming::{Item, visit},
     syntax::{self, Child, E, Expr, Function, S, Stmt},
 };
@@ -309,12 +309,45 @@ fn declared(stmt: &Stmt) -> Option<&str> {
     }
 }
 
+/// Whether a statement of a module declares what is found without its name: a
+/// job, a queue, a model or a policy.
+fn collects(stmt: &Stmt, imports: &BTreeMap<String, usize>) -> bool {
+    match &stmt.kind {
+        S::Import { .. } | S::Reexport { .. } | S::Type(_) | S::AddOn(_) => false,
+        S::Constant { value, .. } => names_blocks(value, imports),
+        // An exported block is a function that makes it.
+        S::Fn(f) => matches!(f.body.as_slice(), [Stmt { kind: S::Return(Some(value)), .. }]
+            if names_blocks(value, imports)),
+        S::Bind { value, .. } => !views_block(value),
+        _ => true,
+    }
+}
+
+/// Whether the module, or one of the application that it imports, has such a
+/// statement: the import is then what brings it into the program.
+fn brings(graph: &[Module], id: usize) -> bool {
+    let mut waiting = vec![id];
+    let mut seen = BTreeSet::new();
+    while let Some(id) = waiting.pop() {
+        let module = &graph[id];
+        if !module.is_local() || !seen.insert(id) {
+            continue;
+        }
+        if module.stmts.iter().any(|s| collects(s, &module.imports)) {
+            return true;
+        }
+        waiting.extend(module.imports.values().copied());
+    }
+    false
+}
+
 /// Whether the file uses an import without writing its name: a value given
-/// by type, a view for an html fence, a method or a type of the module.
+/// by type, a view for an html fence, a method or a type of the module, or a
+/// block that is found by itself.
 fn implied(graph: &[Module], id: usize, alias: &str, code: &Code<'_>) -> bool {
     let module = &graph[id];
     let view = |name: &str| name == "view" && code.source.contains("```");
-    if view(alias) || module.members.iter().any(|m| view(&m.name)) {
+    if view(alias) || module.members.iter().any(|m| view(&m.name)) || brings(graph, id) {
         return true;
     }
     if module.members.iter().any(|m| !code.all(&m.name).is_empty()) {
