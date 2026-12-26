@@ -99,8 +99,8 @@ jobs:
     with:
       candidate: ${{ inputs.candidate }}
       os: ${{ needs.platforms.outputs.os }}
-      shards: '[1, 2, 3, 4, 5, 6, 7, 8]'
-      of: 8
+      shards: '[1, 2, 3, 4]'
+      of: 4
       docs: ${{ needs.platforms.outputs.docs == 'true' }}
 
   # Release builds run beside the tests, not after them. The minimal CLI and the
