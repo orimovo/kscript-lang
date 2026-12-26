@@ -2894,6 +2894,15 @@ impl Host {
                 if serve {
                     notices(self.assets.as_deref(), self.read.as_deref());
                 }
+                // Asked beside the first requests, as a provider may start slowly.
+                if serve && let Some(provider) = self.provider.clone() {
+                    let asking = move || {
+                        for line in crate::service::notices(&provider) {
+                            announce(format_args!("Service  {line}"));
+                        }
+                    };
+                    let _ = std::thread::Builder::new().spawn(asking);
+                }
                 if serve && long_routes() {
                     announce(format_args!(
                         "A route sets ->timeout, so more than one worker serves and one stays free for other requests workers={}",

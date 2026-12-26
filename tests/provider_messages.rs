@@ -6,6 +6,7 @@
 use serde_json::json;
 use std::{
     fs,
+    io::{BufRead, BufReader},
     os::unix::fs::PermissionsExt,
     path::PathBuf,
     process::{Command, Stdio},
@@ -247,3 +248,57 @@ fn a_launch_setup_counts_as_what_it_extends() {
         assert_eq!(said.contains("told="), shown, "{parent} {named}: {said}");
     }
 }
+
+// `features`: no error, then one line for the start log.
+const SAYS: &str = r#"#!/bin/sh
+echo PRINTED >&2
+dd bs=1 count=16 >/dev/null 2>&1
+printf '\030\000\000\000\000\000\000\000\020\000\000\000say:minimum is 8'
+cat >/dev/null
+"#;
+
+#[test]
+fn a_site_that_starts_prints_what_its_provider_wants_said() {
+    let project = Project::new("start");
+    project.put("provider", SAYS);
+    project.put("web.kscript", "import \"acme/web\" as web\nweb.receive()\n");
+    fs::create_dir(project.0.join("web")).unwrap();
+    let web = json!({"schemaVersion": 1, "kind": "library", "name": "acme/web",
+        "version": "1.0.0", "exports": {".": "index.kscript"}});
+    project.put("web/kscript.json", &web.to_string());
+    project.put(
+        "web/index.kscript",
+        "export fn receive(): string => hostReceive(\"\\r\\n\\r\\n\")\n",
+    );
+    let manifest = json!({"schemaVersion": 1,
+        "dependencies": {"acme/web": {"path": "web", "host": ["listen"]}}});
+    project.put("kscript.json", &manifest.to_string());
+    let output = project.command(&["lock", "web.kscript"], &[]).output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let service = project.0.join("provider");
+    let words = ["run", "web.kscript", "--serve", "--listen", "127.0.0.1:0", "--service"];
+    let mut command = project.command(&words, &[]);
+    command.arg(service).stdout(Stdio::null()).stderr(Stdio::piped());
+    let mut site = command.spawn().unwrap();
+    let log = BufReader::new(site.stderr.take().unwrap());
+    let (send, receive) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for line in log.lines().map_while(Result::ok) {
+            if send.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    let mut said = Vec::new();
+    while let Ok(line) = receive.recv_timeout(std::time::Duration::from_secs(10)) {
+        said.push(line);
+        if said.last().is_some_and(|line| line.contains("minimum is 8")) {
+            break;
+        }
+    }
+    let _ = site.kill();
+    let _ = site.wait();
+    assert!(said.iter().any(|line| line.contains("minimum is 8")), "{said:?}");
+    assert!(said.iter().all(|line| !line.contains("PRINTED")), "{said:?}");
+}
+

@@ -36,6 +36,9 @@ const WITHIN: &str = "within";
 /// Before `sql.begin`: this host sends `done` when the run or request ends,
 /// however it ends. A provider begins no transaction without it.
 const HELD: &str = "held";
+/// Before a line, among the features, that whoever runs a site should see when
+/// it starts, such as a setting of the provider that lowers a protection.
+const SAY: &str = "say:";
 /// Listed by a provider that takes and returns bytes behind the text fields.
 const BYTES: &str = "bytes";
 /// Listed by one that gives a large answer in parts. An id and the time left
@@ -451,6 +454,29 @@ impl Channel {
             .and_then(|_| self.reply(until))
             .is_ok()
     }
+}
+
+/// What the provider says about itself when a site starts: at most 8 lines of
+/// 200 characters of printable ASCII, so nothing can draw on a terminal. A
+/// provider that does not answer says nothing.
+pub(crate) fn notices(path: &Path) -> Vec<String> {
+    let asked = || -> Checked<Reply> {
+        let channel = Channel::start(path, None, Vec::new(), false)?;
+        channel.send(frame(&["features"], &[], None)?)?;
+        channel.answer(Instant::now() + Duration::from_secs(5))
+    };
+    let Ok(Reply::Provider(_, values, _)) = asked() else {
+        return Vec::new();
+    };
+    let lines = values.iter().filter_map(|value| value.strip_prefix(SAY));
+    let plain = |c: char| match c {
+        ' '..='~' => c,
+        _ => '?',
+    };
+    lines
+        .take(8)
+        .map(|line| line.chars().take(200).map(plain).collect())
+        .collect()
 }
 
 /// The size, the leading fields, then fields already encoded and bytes.
@@ -1275,6 +1301,16 @@ while :; do
     esac
 done
 "#;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_provider_says_its_notices_when_a_site_starts() {
+        // `features` of 42 bytes: no error, "bytes" and "say:minimum\n8".
+        let script = "#!/bin/sh\ndd bs=1 count=16 >/dev/null 2>&1\nprintf '\\037\\000\\000\\000\\000\\000\\000\\000\\005\\000\\000\\000bytes\\016\\000\\000\\000say:minimum\\n8!'\n";
+        let provider = Stoppable::with("say", script);
+        assert_eq!(notices(&provider.0.join("provider")), ["minimum?8!"]);
+        assert!(notices(&provider.0.join("missing")).is_empty());
+    }
 
     #[cfg(unix)]
     #[test]
