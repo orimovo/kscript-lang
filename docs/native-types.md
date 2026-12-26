@@ -72,6 +72,15 @@ echo due < "2027-01-01"           // true
 
 ⚠️ A fraction of a second is left out, so every `datetime` has one width and sorting the text is sorting by time. `year` to `second` of a `datetime` are in UTC.
 
+Text that is only known at run time, such as a database column, is read with `toDate()` and `toDateTime()`. They take what the table takes, and other text throws `Type`, as `toInt()` does. `?->` keeps `null`.
+
+```kscript
+let row = '{"due": "2026-12-25"}'->parseJson()
+echo row.due->toDate().year                 // 2026
+let found = "2026-12-25"->toDateTime() catch Type => null
+echo found                                  // null, a time needs its offset
+```
+
 Values compare with `<` and `==`, also with text of the same form. Arithmetic and patterns stay in [`kscript/calendar`](https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-calendar), which takes the text: `calendar.parseDate(due)`. Time zone names stay in `kscript/timezone`.
 
 ## Declare a native refinement today

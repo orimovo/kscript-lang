@@ -88,6 +88,8 @@ pub const METHODS: &[(&str, &str, usize, &str)] = &[
     ("string", "toBool", 0, "bool"),
     ("string", "toInt", 0, "int"),
     ("string", "toInt", 1, "any"),
+    ("string", "toDate", 0, "date"),
+    ("string", "toDateTime", 0, "datetime"),
     ("string", "toNumber", 0, "any"),
     ("string", "toNumber", 1, "any"),
     ("string", "startsWith", 2, "bool"),
@@ -2309,6 +2311,16 @@ fn text_method(s: Text, name: &str, args: &[Val]) -> ValueResult {
         ("isBlank", _) => Ok(Bool(s.trim().is_empty())),
         ("isNumeric", _) => Ok(Bool(s.trim().parse::<f64>().is_ok_and(f64::is_finite))),
         ("toInt" | "toNumber", _) => number(&s, name == "toInt", args.first()),
+        // The rule of a date or datetime literal, and nothing more lenient.
+        ("toDate" | "toDateTime", []) => {
+            let kind = if name == "toDate" {
+                "date"
+            } else {
+                "datetime"
+            };
+            let found = Domain::parse(kind, &s).map_err(|_| "KS_TYPE")?;
+            Ok(Native(found))
+        }
         ("toBool", _) => match s.trim().to_ascii_lowercase().as_str() {
             "yes" | "y" | "true" | "1" | "on" => Ok(Bool(true)),
             "no" | "n" | "false" | "0" | "off" | "" => Ok(Bool(false)),

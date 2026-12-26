@@ -146,6 +146,45 @@ assert(taken("2028-02-29") and not taken("2027-02-29"))
 }
 
 #[test]
+fn text_reads_as_a_date_or_a_time_by_the_rule_of_the_literal() {
+    let s = Script::new(
+        r#"
+// Text whose type is not known before it runs, as a column or JSON gives it.
+let row = '{"day": " 2028-02-29 ", "at": "2026-12-31t23:30:05.999-01:30"}'->parseJson()
+let day = row.day->toDate()
+let at = row.at->toDateTime()
+assert(day->type() == "date" and day.year == 2028 and day.day == 29 and day == "2028-02-29")
+assert(at->type() == "datetime" and at.year == 2027 and at == "2027-01-01T01:00:05Z")
+let written: string = "2026-03-01"
+let checked: date = written->toDate()
+assert(checked.month == 3 and "2026-03-01T12:00:00+02:00"->toDateTime().hour == 10)
+let none: string? = null
+assert(none?->toDate() == null and none?->toDateTime() == null)
+fn dayRefused(text: string): bool {
+    let _ = text->toDate() catch Type => return true
+    return false
+}
+fn timeRefused(text: string): bool {
+    let _ = text->toDateTime() catch Type => return true
+    return false
+}
+// A date with a time is not a date, and a time without its offset is not one.
+for text in ["", "today", "2026-02-29", "2026-1-02", "26-01-02", "2026-01-02T00:00:00Z", "2026-01-02 10:00"] { assert(dayRefused(text)) }
+for text in ["", "now", "2026-01-02", "2026-01-02T10:00:00", "2026-02-30T10:00:00Z", "2026-01-02T24:00:00Z", "2026-01-02T10:00:00+0100"] { assert(timeRefused(text)) }
+echo "{day} {at}"
+"#,
+    );
+    let expected = "2028-02-29 2027-01-01T01:00:05Z";
+    assert_eq!(s.invoke("run", &[], 0)["output"], expected);
+    let out = s.native();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(out.stdout, format!("{expected}\n").as_bytes());
+    for source in ["echo '2026-02-29'->toDate()", "echo '2026-01-02'->toDateTime()"] {
+        assert_eq!(Script::new(source).invoke("run", &[], 3)["code"], "KS_TYPE");
+    }
+}
+
+#[test]
 fn malformed_literals_and_dynamic_boundaries_have_precise_diagnostics() {
     for (kind, literal, code) in [
         ("ip", "'1.2.3.999'", "KS_IP"),
