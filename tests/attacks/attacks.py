@@ -22,13 +22,14 @@ import select
 import shutil
 import socket
 import sqlite3
+import string
 import struct
 import subprocess
 import sys
 import tempfile
 import threading
 import time
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, unquote, urlencode
 import uuid
 
 APP = Path(__file__).resolve().parent / "app"
@@ -370,15 +371,30 @@ def request_text_cannot_add_a_header(site):
     good = site.get("/cookie?value=dark")
     flags = good.all("set-cookie")[0].split("; ")
     assert {"Secure", "HttpOnly", "SameSite=Strict", "Path=/"} <= set(flags) and flags[0] == "theme=dark"
+
+    # Other text goes out percent-encoded: one value, and the same flags. An older library sends no cookie.
+    def one_value(lines, text):
+        value, *rest = lines[0].split("; ")
+        assert len(lines) == 1 and rest == flags[1:], (text, lines)
+        name, _, sent = value.partition("=")
+        assert name == "theme" and unquote(sent) == text, (text, lines)
+        assert set(sent) <= set(string.ascii_letters + string.digits + "-._~+/=%"), (text, lines)
+
     for route in ["/cookie?value=", "/header?value=", "/go?to=/a"]:
         for text in ["a\r\nX-Added: 1", "a\nX-Added: 1", "a\rX-Added: 1", "a\r\n\r\n<p>", "a\0b", "a\u010aX-Added: 1"]:
             reply = site.get(route + quote(text))
-            assert reply.status in (None, 500) or "\0" in text, (route, text, reply.status)
             assert not reply.all("x-added") and reply.replies <= 1
+            lines = reply.all("set-cookie")
+            if route.startswith("/cookie") and lines and not set(text) & set("\0\r\n"):
+                one_value(lines, text)
+                continue
+            assert reply.status in (None, 500) or "\0" in text, (route, text, reply.status)
             # The form reader drops a NUL, so that cookie is empty.
-            assert all(line.startswith("theme=;") for line in reply.all("set-cookie")), text
+            assert all(line.startswith("theme=;") for line in lines), text
     for text in ["a; Domain=x.test", "a; Path=/x", "a, b=c", 'a"b']:
-        assert not site.get("/cookie?value=" + quote(text)).all("set-cookie"), text
+        lines = site.get("/cookie?value=" + quote(text)).all("set-cookie")
+        if lines:
+            one_value(lines, text)
 
 
 @case()
