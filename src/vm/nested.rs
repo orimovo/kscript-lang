@@ -131,8 +131,13 @@ impl Pass<'_> {
                     let idx = pop!().constant()?;
                     Value::new(pop!().constant()?.index(&idx).ok()?)
                 }
-                LocalField(s, k, false) if matches!(key(k), "name" | "length") => {
-                    Value::new(self.get(s)?.constant()?.field(key(k)).ok()?)
+                LocalField(s, k, false) if matches!(key(k as usize), "name" | "length") => {
+                    Value::new(
+                        self.get(s as usize)?
+                            .constant()?
+                            .field(key(k as usize))
+                            .ok()?,
+                    )
                 }
                 Binary(k) | Compare(k) if matches!(key(k), "==" | "!=" | "===" | "!==") => {
                     let rhs = pop!().constant()?;
@@ -186,7 +191,7 @@ pub(super) fn apply(
     };
     if ops.len() > 96
         || (i, b, end) != (c, d, exit)
-        || end != back + ops.len()
+        || end != (back + ops.len()) as u32
         || b != i + 1
         || first != b + 1
     {
@@ -212,15 +217,18 @@ pub(super) fn apply(
         || l != k + 1
         || start != l + 1
         || stop - i > 32
-        || acc >= i
+        || acc >= i as usize
         || (k, l, out) != (u, v, to)
-        || out != e + inner.len()
+        || out != (e + inner.len()) as u32
         || out != exit - 3
-        || !locals[first..stop].iter().all(|v| matches!(v, Val::Null))
+        || !locals[first as usize..stop as usize]
+            .iter()
+            .all(|v| matches!(v, Val::Null))
     {
         return None;
     }
-    let (Val::Int(lo), Val::Int(hi), Val::Int(total)) = (&locals[i], &locals[b], &locals[acc])
+    let (Val::Int(lo), Val::Int(hi), Val::Int(total)) =
+        (&locals[i as usize], &locals[b as usize], &locals[acc])
     else {
         return None;
     };
@@ -233,7 +241,9 @@ pub(super) fn apply(
     let period = prefix
         .windows(3)
         .find_map(|p| match p {
-            [Load(s), Int(m @ 1..=16), Binary(op)] if *s == i && &*program.strings[*op] == "%" => {
+            [Load(s), Int(m @ 1..=16), Binary(op)]
+                if *s == i as usize && &*program.strings[*op] == "%" =>
+            {
                 Some(*m as usize)
             }
             _ => None,
@@ -257,15 +267,17 @@ pub(super) fn apply(
             program,
             locals,
             slots: std::array::from_fn(|_| None),
-            counter: i,
+            counter: i as usize,
             period: period as i64,
             acc,
         };
-        pass.put(i, Value::Linear(a, z));
-        pass.put(b, Value::Linear(hi, hi));
-        pass.evaluate(prefix, first..start, false)?;
-        let (Val::Int(x), Val::Int(y)) = (pass.get(k)?.constant()?, pass.get(l)?.constant()?)
-        else {
+        pass.put(i as usize, Value::Linear(a, z));
+        pass.put(b as usize, Value::Linear(hi, hi));
+        pass.evaluate(prefix, first as usize..start as usize, false)?;
+        let (Val::Int(x), Val::Int(y)) = (
+            pass.get(k as usize)?.constant()?,
+            pass.get(l as usize)?.constant()?,
+        ) else {
             return None;
         };
         let length = usize::try_from(x.abs_diff(y)).ok()?;
@@ -282,9 +294,9 @@ pub(super) fn apply(
             } else {
                 -(offset as i64)
             };
-            pass.put(k, Value::Linear(cur, cur));
-            pass.slots[start - i..stop - i].fill(None);
-            let (p, q) = pass.evaluate(expr, start..stop, true)?;
+            pass.put(k as usize, Value::Linear(cur, cur));
+            pass.slots[(start - i) as usize..(stop - i) as usize].fill(None);
+            let (p, q) = pass.evaluate(expr, start as usize..stop as usize, true)?;
             let direction = if matches!(sign, AddInt) { 1i128 } else { -1 };
             let (p, q) = (direction * i128::from(p), direction * i128::from(q));
             // Enclose every possible prefix before summing the progression.
@@ -297,9 +309,9 @@ pub(super) fn apply(
     i64::try_from(max).ok()?;
     let endpoint = endpoint?;
     locals[acc] = Val::Int(i64::try_from(sum).ok()?);
-    locals[i] = Val::Int(hi);
-    locals[k] = Val::Int(endpoint);
-    locals[l] = Val::Int(endpoint);
+    locals[i as usize] = Val::Int(hi);
+    locals[k as usize] = Val::Int(endpoint);
+    locals[l as usize] = Val::Int(endpoint);
     *remaining = fuel;
     Some(())
 }

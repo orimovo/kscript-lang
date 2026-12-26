@@ -27,14 +27,16 @@ pub(super) fn apply(
         return None;
     };
     if (c, b, d) != (counter, bound, exit)
-        || exit != back + ops.len()
+        || exit != (back + ops.len()) as u32
         || body.len() > MAX
         || bound != counter + 1
         || start != bound + 1
         || end <= start
-        || end - start > MAX
-        || acc >= counter
-        || !locals[start..end].iter().all(|v| matches!(v, Val::Null))
+        || end - start > MAX as u32
+        || acc >= counter as usize
+        || !locals[start as usize..end as usize]
+            .iter()
+            .all(|v| matches!(v, Val::Null))
     {
         return None;
     }
@@ -42,8 +44,8 @@ pub(super) fn apply(
         Val::Int(n) => Some(n),
         _ => None,
     };
-    let mut i = read(counter)?;
-    let stop = read(bound)?;
+    let mut i = read(counter as usize)?;
+    let stop = read(bound as usize)?;
     let count = usize::try_from(i.abs_diff(stop)).ok()?;
     let steps = ops.len()
         + body
@@ -69,14 +71,14 @@ pub(super) fn apply(
     // A local index is computed from the counter, or from a separate
     // persistent integer updated immediately before computing that index.
     let (input, transform, dest, after) = assignment(program, projection)?;
-    let (step, index, expr) = if dest == start && input == counter {
+    let (step, index, expr) = if dest == start as usize && input == counter as usize {
         (None, transform, after)
     } else {
-        if input != dest || dest >= counter || input == acc {
+        if input != dest || dest >= counter as usize || input == acc {
             return None;
         }
         let (source, index, dest, expr) = assignment(program, after)?;
-        if source != input || dest != start {
+        if source != input || dest != start as usize {
             return None;
         }
         (Some(transform), index, expr)
@@ -95,7 +97,15 @@ pub(super) fn apply(
         let contribution = match *slot {
             Some((cached, n)) if cached == key => n,
             _ => {
-                let n = project(program, expr, locals, acc, input, start..end, key)?;
+                let n = project(
+                    program,
+                    expr,
+                    locals,
+                    acc,
+                    input,
+                    start as usize..end as usize,
+                    key,
+                )?;
                 *slot = Some((key, n));
                 n
             }
@@ -110,7 +120,7 @@ pub(super) fn apply(
     if step.is_some() {
         locals[input] = Val::Int(state);
     }
-    locals[counter] = Val::Int(stop);
+    locals[counter as usize] = Val::Int(stop);
     locals[acc] = Val::Int(total);
     *remaining -= count * steps;
     Some(())
@@ -242,7 +252,7 @@ fn project(
                 let (Item::Text(text), Item::Text(sep)) = (stack[depth], stack[depth + 1]) else {
                     return None;
                 };
-                let before = match &*program.strings[k] {
+                let before = match &*program.strings[k as usize] {
                     "before" => true,
                     "after" => false,
                     _ => return None,
@@ -271,8 +281,8 @@ fn project(
                 depth = depth.checked_sub(1)?;
                 continue;
             }
-            LocalField(slot, k, false) if &*program.strings[k] == "length" => {
-                let Item::Text(text) = load(slot)? else {
+            LocalField(slot, k, false) if &*program.strings[k as usize] == "length" => {
+                let Item::Text(text) = load(slot as usize)? else {
                     return None;
                 };
                 Item::Int(text.chars().count() as i64)

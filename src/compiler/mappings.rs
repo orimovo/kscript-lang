@@ -306,7 +306,7 @@ impl Compiler<'_, '_> {
             }
             self.cx.decodable(&one, span(call))?;
             let k = self.key(name);
-            self.emit(Op::Method(k, 0));
+            self.emit(Op::Method(k as u32, 0));
         } else {
             // Indexing a list reads `any`, and `map` makes an untyped list:
             // check it as the struct first.
@@ -341,7 +341,7 @@ impl Compiler<'_, '_> {
             return Ok(target);
         }
         let k = self.key(name);
-        self.emit(Op::Method(k, 0));
+        self.emit(Op::Method(k as u32, 0));
         Ok("string".into())
     }
 }

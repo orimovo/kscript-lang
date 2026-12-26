@@ -252,7 +252,7 @@ impl Compiler<'_, '_> {
         let fields: Vec<&str> = questions.iter().map(|q| q.field.as_str()).collect();
         self.ask_step(&format!("?{ty} {}", fields.join(" ")));
         self.emit(Op::Store(plan));
-        self.emit(Op::Clear(asked.sent, asked.sent + 1));
+        self.emit(Op::Clear(asked.sent as u32, (asked.sent + 1) as u32));
         self.ask_item(plan, 0);
         self.emit(Op::Store(asked.failure));
         self.ask_item(plan, 1);
@@ -289,7 +289,7 @@ impl Compiler<'_, '_> {
         self.emit(Op::Pop);
         self.emit(Op::Load(s.slot));
         self.emit(Op::Bool(false));
-        self.emit(Op::Call(hook, s.two));
+        self.emit(Op::Call(hook as u32, s.two as u32));
         self.emit(Op::Store(s.slot));
         self.emit(Op::Load(s.slot));
         self.emit(Op::Null);
