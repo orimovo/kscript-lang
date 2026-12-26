@@ -499,6 +499,7 @@ impl<'a> Parser<'a> {
                         return None;
                     }
                     let item = self.value(depth + 1)?;
+                    crate::values::may_grow(&items).ok()?;
                     // Two readers must never disagree about a repeated key.
                     if items.insert(key, item).is_some() {
                         return None;

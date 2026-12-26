@@ -79,3 +79,26 @@ echo "done"
     )
     .prints("done");
 }
+
+#[test]
+fn forms_and_json_mappings_keep_the_order_sent() {
+    Program::new(
+        r#"
+struct Note { title: string, count: int, pinned: bool }
+json NoteApi for Note { title: "name" }
+let note: Note = Note.fromForm({title: "Tea", count: "2"})
+echo note->toJson()
+let read: Note = '{"pinned":true,"name":"Tea","count":2}'->parseJson(NoteApi)
+echo read->toJson()
+echo read->toJson(NoteApi)
+"#,
+    )
+    .prints(concat!(
+        // What the form did not send comes last.
+        r#"{"title":"Tea","count":2,"pinned":false}"#,
+        "\n",
+        r#"{"pinned":true,"title":"Tea","count":2}"#,
+        "\n",
+        r#"{"pinned":true,"name":"Tea","count":2}"#,
+    ));
+}

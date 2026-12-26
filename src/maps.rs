@@ -515,6 +515,10 @@ impl<V> Written<V> {
             slots: Slots(Vec::new()),
         })
     }
+    /// The next new key moves all entries to a larger block.
+    pub fn full(&self) -> bool {
+        self.0.items.len() == self.0.items.capacity()
+    }
     /// The entries behind it move forward and keep their order.
     pub fn remove<Q: Hash + Eq + ?Sized>(&mut self, key: &Q) -> Option<V>
     where

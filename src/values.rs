@@ -2056,6 +2056,7 @@ fn update_map(
             }
             None => {
                 sum += key.len() + 4;
+                may_grow(items)?;
                 items.insert(key.to_string(), value);
             }
         }
@@ -2069,6 +2070,10 @@ fn update_map(
             }
         }
         [Str(key)] => {
+            // Everything behind the entry moves.
+            if let Some(at) = items.position(key.as_str()) {
+                room::work((items.len() - at) * room::ENTRY)?;
+            }
             if let Some(old) = items.remove(key.as_str()) {
                 sum -= key.len() + 4 + old.measure(1)?.0;
             }
@@ -2110,6 +2115,15 @@ pub fn ordered<K: Ord, V>(items: impl IntoIterator<Item = (K, V)>) -> BTreeMap<K
         map.insert(key, value);
     }
     map
+}
+
+/// A map asks before it grows, as a list does: the old block is copied to the
+/// new one, so both are there for a moment.
+pub(crate) fn may_grow(map: &Entries) -> Result<(), &'static str> {
+    match map.full() {
+        true => room::room(map.len().saturating_mul(room::ENTRY)),
+        false => Ok(()),
+    }
 }
 
 /// The entries of a map value, in the order given. Of two with one key, the
@@ -2958,6 +2972,7 @@ fn map_method(xs: &Entries, name: &str, args: &[Val]) -> ValueResult {
                     Some(Hidden(_)) => value.clone().hide(),
                     _ => value.clone(),
                 };
+                may_grow(&copy)?;
                 copy.insert(key.to_string(), value);
                 crate::memory::check()
             };

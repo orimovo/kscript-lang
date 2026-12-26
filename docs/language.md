@@ -801,7 +801,7 @@ echo read({title: "Tea", tags: "hot", ids: ["7", "8"], pinned: "on", remind: "",
 echo read({title: "", ids: ["7", "x"], code: "4711"})
 ```
 
-It prints `{"ids":[7,8],"pinned":true,"tags":["hot"],"title":"Tea"}` and `ids[1]: int, title: Title`.
+It prints `{"title":"Tea","tags":["hot"],"ids":[7,8],"pinned":true}` and `ids[1]: int, title: Title`.
 
 `fields` is what the form library decoded: a name sent once is one text, a name sent more than once is a list of texts. [`kscript/web`](https://github.com/orimovo/kscript-libraries/blob/main/libraries/kscript-web/README.md#show-a-form-again) gives it as `form.values`.
 
