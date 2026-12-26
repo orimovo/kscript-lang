@@ -97,7 +97,6 @@ fn runtime_source(source: &str) -> &str {
 }
 
 /// Whether the program is run again: a worker, or a scheduler.
-#[cfg(feature = "host")]
 fn repeats(program: &Program) -> bool {
     let repeats =
         |name: &str, base: &str| name == crate::words::TURNS || base == crate::words::ROUNDS;
