@@ -5,6 +5,7 @@ const OVERVIEW: &str = r#"
 Usage
   kscript FILE.kscript [WORDS]       Run a script and print its output
   kscript FILE.kscript --help        Show the words a script takes
+  kscript -r 'CODE' [WORDS]          Run code from the command line
   kscript COMMAND [OPTIONS]          Run a command
   kscript help COMMAND               Show options and examples
 
@@ -59,6 +60,7 @@ macro_rules! run_usage {
     () => {
         r#"kscript run FILE [WORDS] [--gc-stats] [--locked]
   kscript FILE.kscript [WORDS]
+  kscript -r 'CODE' [WORDS]     Run code as a file of this folder would
 
 Words for the script's main function
   VALUE, --NAME VALUE  Fill a parameter. 'kscript FILE --help' lists them
@@ -326,7 +328,7 @@ Example
               [--method get] [--name NAME] [--api]
   kscript make templates [TYPE...] [--dry-run]
   kscript make app DIR [--web|--desktop|--issues|--defaults]
-  kscript make component NAME --for window [--dry-run]
+  kscript make component NAME --for window|terminal|document [--dry-run]
   kscript make app DIR --api|--fullstack [--database sqlite|postgres|none]
               [--cache] [--port N] [--docker] [--deploy TARGET] [--dry-run]
   kscript make docker [--dry-run] [--add]

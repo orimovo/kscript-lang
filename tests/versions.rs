@@ -395,6 +395,24 @@ fn the_project_of_the_named_file_chooses_not_the_folder_you_are_in() {
     }
     // Without a file it is the folder, also from below it.
     assert_eq!(from("shop/src", &["check"]), "kept 1.0.0: check");
+    // Code from the command line and a new project name no file of a project.
+    for args in [
+        &["-r", "echo 'typed'"][..],
+        &["run", "-r", "echo 'typed'"],
+        &["make", "app", "new"],
+    ] {
+        let kept = format!("kept 1.0.0: {}", args.join(" "));
+        assert_eq!(from("shop", args), kept, "{args:?}");
+    }
+    let typed = from("tool", &["-r", "echo 'typed'"]);
+    assert!(
+        typed.contains("typed") && !typed.contains("kept"),
+        "{typed}"
+    );
+    // `--locked` before the file does not hide it.
+    let args = ["run", "--locked", "../shop/main.kscript"];
+    let kept = format!("kept 1.0.0: {}", args.join(" "));
+    assert_eq!(from("tool", &args), kept);
 }
 
 #[test]

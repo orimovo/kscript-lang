@@ -291,6 +291,11 @@ fn say(text: &str, all: &[Place], library: bool, wrong: Wrong) -> Value {
             "Write one https address without a path, such as \"origin\": \"https://shop.example\". For http://localhost leave it out and start with --env local."
         );
     }
+    if place.pointer == "/name" && reason == "value" {
+        found["help"] = json!(
+            "A name has a namespace and a package, such as \"name\": \"acme/shop\". An application needs no name."
+        );
+    }
     found["message"] = json!(message);
     found["reason"] = json!(reason);
     found["key"] = json!(place.pointer);

@@ -20,7 +20,8 @@ Parity rows 15-059 and 15-060. Per-project versions are back: the open question 
 | Production command, x64 musl, local build with `rust-lld` | Bytes |
 | --- | ---: |
 | main `16fc5a46` | 2,892,736 |
-| With this | 2,894,464 |
+| With this, on that main | 2,894,464 |
+| With this and main `528f537c` merged | 2,894,752 |
 
 ## Checked
 

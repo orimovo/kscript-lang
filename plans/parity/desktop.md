@@ -1,6 +1,6 @@
 # Desktop: old KScript against native
 
-[All areas](README.md). 67 of 74 work.
+[All areas](README.md). 69 of 74 work.
 
 ⚠️ Released KScript 0.16.0 has no window support, so these rows need the next KScript release. Library releases catalog/629.1 to 684.1 carry the window program ([guide](../../docs/desktop.md)).
 
@@ -53,7 +53,7 @@
 | 13-045 | A field for a number that refuses other text and says so | ✅ Works | medium | kscript/desktop: ui.number(label, value, onChange, min:, max:, step:). The field says what is wrong with other text Test: desktop/tests/view.rs::a_number_field_tells_only_numbers_that_fit in kscript-libraries |  |  |
 | 13-046 | Tick box | ✅ Works | high | kscript/desktop: ui.checkbox(label, on, onChange) Test: desktop/tests/view.rs::a_box_reports_the_state_it_would_have in kscript-libraries |  |  |
 | 13-047 | Drop-down list | ✅ Works | high | kscript/desktop: ui.select(label, options, chosen, onChange) Test: desktop/tests/view.rs::a_list_opens_and_tells_which_line_was_chosen in kscript-libraries |  |  |
-| 13-048 | Drop-down choices with a label and another value | 🔨 Partly | low | kscript/desktop: ui.choice(label, value) as an option of ui.select. onChange gets the value | Two choices cannot share a label: choosing the second gives the first's value |  |
+| 13-048 | Drop-down choices with a label and another value | ✅ Works | low | `ui.choice(label, value)` as an option of `ui.select`; two choices may share a label. Test: tests/window.py and desktop/tests/view.rs in kscript-libraries |  |  |
 | 13-049 | Slider with a smallest and largest value and steps | ✅ Works | medium | kscript/desktop: ui.slider(label, value, onChange, min:, max:, step:), by mouse, keyboard and screen reader Test: desktop/tests/view.rs::a_slider_moves_by_keyboard_and_stays_in_range in kscript-libraries |  |  |
 | 13-050 | Timer that runs while a condition holds, one tick at a time | ✅ Works | high | kscript/desktop: ui.timer(1s, fn() => seconds + 1, running: playing) Test: desktop/tests/view.rs::a_timer_waits_for_the_script_before_it_ticks_again in kscript-libraries |  |  |
 | 13-051 | Timer lengths written as 500ms or 1s | ✅ Works | low | kscript/desktop: ui.timer takes a duration, such as 500ms or 1s Test: tests/window.py in kscript-libraries |  |  |
@@ -75,7 +75,7 @@
 | 13-067 | The desktop samples: a counter, Life Lab and a recipe card | ✅ Works | low | A counter, a recipe card and Life Lab in examples/desktop of kscript-libraries Test: tests/desktop_samples.py in kscript-libraries |  |  |
 | 13-068 | Open a second window from a button, such as "Are you sure?", and use its answer | ✅ Works | high | kscript/desktop: ui.window in a handler opens over the first one, which waits, and returns its last state. Up to 8 stand on each other Test: desktop/tests/view.rs::windows_stand_on_each_other_and_the_top_one_is_asked in kscript-libraries and tests/window.py in kscript-libraries |  |  |
 | 13-069 | Copy and paste between a window and other programs | ✅ Works | high | Fields copy to and paste from the clipboard of the system Test: desktop/tests/view.rs::a_field_gives_its_text_to_the_clipboard_and_takes_the_clipboard in kscript-libraries and tests/window_program.py in kscript-libraries |  |  |
-| 13-070 | Text in any language, and emoji | 🔨 Partly | high | Letters come from the fonts of the system. A test on macOS and Windows covers Greek, Cyrillic, Asian, Hebrew and Arabic letters | No test shows that emoji are drawn |  |
+| 13-070 | Text in any language, and emoji | ✅ Works | high | Letters and emoji come from the fonts of the system. Tests on macOS and Windows cover Greek, Cyrillic, Asian, Hebrew and Arabic letters and colour emoji. Test: desktop/tests/view.rs::emoji_are_drawn in kscript-libraries |  |  |
 | 13-071 | Right-to-left text, such as Arabic and Hebrew | ❌ Missing | low | kscript/desktop: the toolkit does not order right-to-left text yet (epaint 0.38.1 src/text/text_layout.rs:1570) | needs work in the toolkit or a text layout of our own |  |
 | 13-072 | A long list or table | ✅ Works | medium | kscript/desktop: ui.list(count, row) makes only the rows near the screen Test: desktop/tests/view.rs::a_list_asks_for_the_rows_near_the_screen_once in kscript-libraries |  |  |
 | 13-073 | Any colour name, such as lime or gold | ✅ Works | low | kscript/desktop: Colour takes #hex, accent, transparent and every web colour name Test: desktop/src/names.rs::every_name_is_found in kscript-libraries |  |  |

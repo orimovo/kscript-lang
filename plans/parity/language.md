@@ -1,6 +1,6 @@
 # Language: old KScript against native
 
-[All areas](README.md). 96 of 129 work.
+[All areas](README.md). 101 of 129 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -24,7 +24,7 @@
 | 01-018 | A typed variable converts text | ✅ Works, written differently |  | Text is never converted silently; use toInt(), toNumber() or a typed boundary with catch Test: tests/boundary.rs |  |  |
 | 01-019 | Functions see the script's variables | ✅ Works, written differently |  | A function reads top-level const values only; pass the rest in (docs/language.md:1100) Test: tests/scope.rs |  |  |
 | 01-020 | fn: typed, defaults, named arguments, flags, groups, generics | ✅ Works |  | same, camelCase; types are required on declared parameters (docs/language.md:684) Test: tests/choices.rs |  |  |
-| 01-021 | Functions inside functions, sharing a variable | 🔨 Partly | medium | A local fn reads and writes the outer var, also flags[0] = true, when it returns a value (docs/language.md:607). One that only calls another function works without a result: fn hi() => say("hi") | A local fn with a body and no result is KS_RETURN, although the same fn at the top level is fine. A local fn cannot call itself (docs/language.md:1100) |  |
+| 01-021 | Functions inside functions, sharing a variable | 🔨 Partly | medium | A local fn reads and writes the outer var, also `flags[0] = true`, with or without a result (docs/language.md:607) | A local fn cannot call itself (docs/language.md:1100) |  |
 | 01-022 | Callback that returns nothing | ✅ Works | medium | A block or one-line function value may end without a result and gives null: xs->map(fn(x) { echo x }) Test: tests/open_functions.rs |  |  |
 | 01-023 | Pipes \|> and short functions | ✅ Works, written differently |  | Method chains, self: functions as methods, and ->upper() or .field as a short function (docs/language.md:83) Test: tests/methods.rs |  |  |
 | 01-024 | Extra methods on built-in and own types: extend | ✅ Works |  | export fn shout(self: string): string, then "a"->shout() after an import (docs/language.md:2248) Test: tests/extensions.rs |  |  |
@@ -83,7 +83,7 @@
 | 01-077 | Logger: categories, fixed fields, level check | ✅ Works |  | `log.named("db")`, `log.with({..})` and the level check of `kscript/log`. Test: libraries/kscript-log in kscript-libraries |  |  |
 | 01-078 | Where logs go: file, HTTP, Sentry, mail, memory | ❌ Missing | medium | redirect the output of the process | No providers, no daily files, no error reporting service, no memory log for tests | Which targets first: standard error as JSON, file, Sentry? |
 | 01-079 | Print a formatted line as a log | ✅ Works |  | `log.info("...")` prints a formatted line, `--log-format text` or `json`. Test: tests/logging.rs::the_person_who_starts_a_program_chooses_the_level_and_the_format |  |  |
-| 01-080 | Translate a message | 🔨 Partly | medium | kscript/i18n 0.3.0: translate takes count, picks the plural form for the language of the message, and fills {count}. A dotted key such as cart.items reads nested tables. The app still loads the files itself with io.readText and parseJson, and a missing key still returns the key with no warning. | No one call that does this: each app writes the loader and the plural step. Keys are flat, so nested files (cart: { items: ... }) must be rewritten, and a missing key gives the key with no warning | Should kscript/i18n read a locales folder and pick the plural form from count? |
+| 01-080 | Translate a message | ✅ Works, written differently | medium | `i18n.messages(files)` takes one file or map for each language. `->text(key, locale, count:)` reads nested keys and picks the plural form, and `->missing(locale)` lists the keys without a translation. At run time a missing key still gives the key. Test: libraries/kscript-i18n/src/i18n.test.kscript::testMessagesFromFiles in kscript-libraries |  |  |
 | 01-081 | Plural forms and language links | ✅ Works |  | i18n.plural(n, locale) and i18n.localePath(path, code, locales) for nine languages Test: kscript-i18n/src/i18n.test.kscript |  |  |
 | 01-082 | Current locale | ✅ Works, written differently |  | Pass the locale and the list of locales; i18n.pageLanguage and languageRedirect choose it Test: kscript-i18n/src/i18n.test.kscript |  |  |
 | 01-083 | Write numbers, money and percentages for people | ✅ Works |  | kscript/i18n 0.3.0: number(value, locale, decimals), percent(fraction, locale, decimals) and money(amount, locale) for de, en, es, fr, it, ja, pt, ru and zh, plus the regions listed in the README. Test: libraries/kscript-i18n/src/i18n.test.kscript: testNumber, testDecimals, testLargeNumbers, testPercent, testMoney |  |  |
@@ -91,8 +91,8 @@
 | 01-085 | Date and time now | ✅ Works |  | `import "kscript/clock"`: clock.now(), today() and millis(), with no right, lock or provider. UTC, or offsetMinutes:. kscript/calendar formats them Test: tests/clock.py (kscript-libraries), tests/clock_env.rs |  |  |
 | 01-086 | New unique id: uuid | ✅ Works |  | `import "kscript/random"`: random.uuid() (version 4) and random.uuid7() (time-ordered), with no right, lock or provider. Test: libraries/kscript-random/src/random.test.kscript and tests/clock.py (kscript-libraries) |  |  |
 | 01-087 | Compare two secrets safely | ✅ Works |  | A three-line function: sign one with a random key and check the other with crypto.verifyHmacSha256, which compares in constant time. For signatures use verifyHmacSha256 directly Test: kscript-libraries tests/identity.py |  |  |
-| 01-088 | Encrypt and decrypt a value | ❌ Missing | medium | kscript/crypto has hashes, HMAC and signatures only | No way to store a secret, such as an API token of a user, in a readable form later | AES-GCM with a key from the provider? |
-| 01-089 | Make a signing key | 🔨 Partly | low | crypto.ed25519KeyPair(), signEd25519, verifyEd25519 | Ed25519 only: no ES256 key, PEM, JWK or certificate request |  |
+| 01-088 | Encrypt and decrypt a value | ✅ Works | medium | `crypto.encrypt(key, value, context:)` and `crypto.decrypt` with AES-256-GCM. `crypto.encryptionKey()` makes a hidden key, and a list of keys still opens older values. Test: tests/crypto.test.kscript in kscript-libraries |  |  |
+| 01-089 | Make a signing key | ✅ Works | low | `crypto.keyPair()` makes an ES256 pair as PEM, with `crypto.jwk`, `thumbprint` and `certificateRequest`. Ed25519 pairs stay. Test: tests/crypto.test.kscript in kscript-libraries |  |  |
 | 01-090 | Text helpers: slugify, character of a code | ✅ Works |  | ->lower()->words()->join("-") and [75]->utf8Text(), or "\u{4B}" Test: tests/methods.rs |  |  |
 | 01-091 | escape_regex | ✅ Works, written differently |  | No regular expressions at run time: text methods take plain text, pattern: rules take a literal Test: tests/value_rules.rs |  |  |
 | 01-092 | Smallest, largest and number ranges | ✅ Works |  | 4->max(9), sortBy()->last(), 0..5, 0..=5 Test: tests/methods.rs |  |  |
