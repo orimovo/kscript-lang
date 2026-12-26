@@ -280,7 +280,7 @@ Tests: [test_grants.rs](../tests/test_grants.rs).
 
 | Rule | Detail |
 | --- | --- |
-| Who may call it | Only a package named `kscript/test-app`, reached from a `.test.kscript` file. From other code it is `KS_TEST_ONLY` when you check, and in another package it is an unknown call. Production builds do not contain it |
+| Who may call it | Only the `kscript/test-app` that the application declares, reached from a `.test.kscript` file. From other code it is `KS_TEST_ONLY` when you check, and in another package it is an unknown call. Production builds do not contain it |
 | Right needed | None. The program gets the folders, variables and service of the test run, never more, and its packages must be in `kscript.dev.lock` |
 | Listener | None. The test and the program hold the two ends of one private connection on the loopback address |
 | Each request | One run in a fresh state, with the budget of a request to `kscript serve`. The program is compiled once for each test file |
@@ -383,7 +383,7 @@ Each entry with delegated operations can also measure UTF-8 length through `host
 | --- | --- | --- |
 | `hostClock()` | Unix time in milliseconds as an `int`, UTC. It reads the system clock, which can jump | Every package |
 | `hostRandom(count)` | 1 to 65,536 bytes from the system's secure source, as twice as many hex digits | Every package |
-| `hostSetClock(at)` | Holds what `hostClock` gives, until the case ends. `null` lets it go | Inside `kscript test` only, else `KS_TEST_ONLY`. Any package, through `clock.freeze` or a bundled folder named `kscript/clock` |
+| `hostSetClock(at)` | Holds what `hostClock` gives, until the case ends. `null` lets it go | Inside `kscript test` only, else `KS_TEST_ONLY`. Any package, through `clock.freeze` of the `kscript/clock` that the application declares |
 | `hostEnv("NAME")` | `string?`, `null` when the variable is unset | A package that the application allows the name |
 
 The files of the application call no host operation. They import `kscript/clock` and `kscript/random`.
@@ -505,6 +505,7 @@ The HTTP adapter sends strict headers, same-origin redirects and no cross-site c
 | `headers` | On every answer. The names that the server writes, `Access-Control-*`, `Set-Cookie` and `Location` are `KS_MANIFEST`. A 500 keeps the strict policies |
 | `corsOrigins` | Exact origins, `https` or this computer. `"*"` never goes with `corsCredentials`. An origin of this computer counts only while developing |
 | `bodyLimit`, `uploadLimit` | They only lower what a request may bring. Nothing raises the 1 MiB of one value |
+| `formLimit` | How much the texts of one form hold: 8,192 characters without it. It stays within one body of 896 KiB and `bodyLimit`, and only the project can write it |
 
 `headers`, `corsOrigins`, `bodyLimit` and `uploadLimit` need `kscript/http` 0.3.0-rc.7 or later. An older one would ignore them, so the application is refused as `KS_MANIFEST`.
 
@@ -721,7 +722,7 @@ A [component](components.md) keeps the values that changed in the page. The page
 
 | Threat | Rule |
 | --- | --- |
-| A changed value is edited | HMAC-SHA-256 over the component, site, page, visitor and time. The compiler carries `hostSeal` for `kscript/component` only |
+| A changed value is edited | HMAC-SHA-256 over the component, site, page, visitor and time. The compiler carries `hostSeal` for the `kscript/component` that the application declares only |
 | Another package signs a state | Only the application, `kscript/routes` and the code that the compiler writes may call the functions of `kscript/component`. For another package it is `KS_GRANT`, also through a function value. It may still declare components |
 | A value of one visitor, page or component is used in another | The signature names all three. The visitor is a cookie whose name ends in `session`, `sessionid`, `sessid`, `sid`, `auth`, `token` or `guest`, that of `kscript/auth`, or the `Authorization` header |
 | ⚠️ A copied page | With such a cookie, a stranger gets 409. With another cookie name, a page is not bound to a person: the stranger can read it, and press it with their own rights |
@@ -950,7 +951,7 @@ Protect source, credentials, user data, filesystem, build runners, signing keys 
 - Bounds and overflow checks in release builds, definite assignment, explicit nullable access, checked conversions, exhaustive matching and explicit handling of fallible results. Isolate and review unsafe runtime code and foreign interfaces.
 - Enforce task lifetimes, safe sharing and cancellation. Test cleanup after errors and bounded recursion, parsing, decompression and request sizes. A [regular expression](native-types.md#regular-expressions) takes time in proportion to the text for every pattern, also one that a user typed, and counts against the steps and the deadline of the run.
 - Use secret values with redacted output, explicit disclosure and dedicated password hashing APIs. Keep secrets out of generated binaries, fixtures, agent context, crash reports and telemetry.
-- Bind SQL values separately from query text. Allowlist identifiers. Escape HTML by output context. Require explicit reviewable APIs for raw output. The SQL text that a file passes to `kscript/sql`, or to `statement` and `modifyCheck` of a `migration` block, stands written in the program (`KS_SQL`): only `kscript/database`, `kscript/migration`, `kscript/orm`, `kscript/sql` and the entry file of a package that the application pins may build it, so a package from others may build SQL, and the lock names it. The application lists the four itself, or one of them brings another. Its own files get no such right under any name. The rule guards against mistakes and does not reach migration values: a migration, or a list of losses for `sql.change`, put together by hand or parsed from JSON still runs whatever SQL it holds. A [sealed type](native-types.md#sealed-types) lets a library make its trusted-output type unforgeable. Validate request shape and resource ownership independently. Deny unclassified routes until declared public or protected.
+- Bind SQL values separately from query text. Allowlist identifiers. Escape HTML by output context. Require explicit reviewable APIs for raw output. The SQL text that a file passes to `kscript/sql`, or to `statement` and `modifyCheck` of a `migration` block, stands written in the program (`KS_SQL`): only `kscript/database`, `kscript/migration`, `kscript/orm`, `kscript/sql` and the entry file of a package that the application pins may build it, so a package from others may build SQL, and the lock names it. The application lists the four itself, or one of them brings another. Its own files get no such right under any name. A call of theirs to `kscript/service` begins with its operation, `area.name`, outside `sql`, and a route `area.on` has an operation of that area third. The rule guards against mistakes and does not reach migration values: a migration, or a list of losses for `sql.change`, put together by hand or parsed from JSON still runs whatever SQL it holds. A [sealed type](native-types.md#sealed-types) lets a library make its trusted-output type unforgeable. Validate request shape and resource ownership independently. Deny unclassified routes until declared public or protected.
 - Provide secure session defaults, CSRF controls for cookie-authenticated writes, rate limits, restricted cross-origin defaults, request deadlines and generic production errors. Test with two distinct users and synthetic data.
 
 ## Supply chain and response
@@ -1243,7 +1244,7 @@ Built in plan step 22 (unreleased, `host` builds only; the production CLI has no
 | Limits | 256 sockets per host, and per peer address as many as connections (below; 503 past either). App message size up to 1 MiB (default 64 KiB). At most 8 messages for each socket wait for a worker, then the host stops reading it. Unsent bytes: 2 MiB per socket, then `send` fails with `KS_VALUE_LIMIT`. All sockets together stay inside their part of the [memory budget](#memory-budget): `send` waits up to 2 s while clients that take too little are closed with 1013. An idle socket keeps no buffer | `sockets::tests` |
 | Timeouts | A peer that does not read for 10 s loses its socket (1008). A frame that starts and does not finish in 30 s closes 1002. A close not answered in 2 s drops the connection, and a closing socket is dropped after 30 s whatever is still unsent. Each event is one request with the usual 5 s deadline. | `sockets::tests`, `tests/attacks` |
 | Idle | A socket that sends no complete frame (data, ping, pong or close) for 300 s is closed with 1008. Bytes of an unfinished frame do not count. An app may shorten this for its own sockets (`idle` in milliseconds, 100 to the host limit), never lengthen it. The operator sets the host limit with `--socket-idle SECONDS` (1 to 3600) | `sockets::tests::clock`, `tests/sockets.rs` |
-| Requests | The host accepts connections and reads each request before a worker is taken, for plain HTTP programs too: the head within 5 s (`--socket-head` can only shorten this), under 64 KiB and UTF-8, then a body of the declared length within 5 s more. Otherwise 408, 431 or 400, and nothing in the log, since the program has not seen it. A length that is missing, repeated or malformed, a body over 1 MiB, `Transfer-Encoding`, `Expect` and `Upgrade` go to the program with what has arrived, and it judges them. A program that takes a [form with files](#files-from-outside) leaves its worker until the form is there, and then begins again | `sockets::tests::heads`, `tests/attacks` |
+| Requests | The host accepts connections and reads each request before a worker is taken, for plain HTTP programs too: the head within 5 s (`--socket-head` can only shorten this), under 64 KiB and UTF-8, then a body of the declared length within 5 s more. Otherwise 408, 431 or 400, and nothing in the log, since the program has not seen it. A length that is missing, repeated or malformed, a body over 1 MiB, `Upgrade`, any `Expect` but `100-continue` and any `Transfer-Encoding` that the host does not read go to the program with what has arrived, and it judges them. The host alone reads [chunked bodies](#chunked-bodies). To `Expect: 100-continue` the host writes `100 Continue` once the head is in, only for a declared body that it will read, so the same limits and times hold. A program that takes a [form with files](#files-from-outside) leaves its worker until the form is there, and then begins again | `sockets::tests::heads`, `tests/attacks` |
 | Replies | The worker sends what the client takes at once and goes on. The host sends the rest and gives a client 5 s without progress, and in all 5 s and one more for each 128 KiB, at most 30 s | `sockets::tests::heads`, `tests/attacks` |
 | Failure before a reply | 500 without a body, for HTTP requests. The code and the place are in the log only | `tests/attacks`, `tests/memory.rs` |
 | Per address | On `--listen-public` 16 connections per peer address, counted until the reply is out, and 16 sockets beside them. Four times as many wait up to 5 s for one of those to end, then or past that 503 with `Retry-After`. On a loopback listener every client has the address of the proxy and nobody else can connect, so there the limit is the total of 256, unless `--trust-proxy` says who asks. `--socket-per-ip N` (1 to 256) sets it for both. The limit is not a rate limit, and a proxy should set its own for each client | `sockets::tests::heads`, `tests/attacks` |
@@ -1257,6 +1258,19 @@ Built in plan step 22 (unreleased, `host` builds only; the production CLI has no
 **Test client.** `sockets::tests::client` is an in-process peer for the real host: the same handshake, frame rules, limits and timers over an in-memory pipe, with a clock the test advances by hand, so a five minute idle close takes no real time. It is compiled for `cargo test` only. A binding that lets a KScript test drive it (a host call for `kscript test`, with a `kscript/test` wrapper in kscript-libraries) is not built.
 
 Not covered: TLS (use a TLS proxy and list its public origin) and per-message compression (never negotiated). Rust's standard library has no readiness API, so one host thread polls the sockets: every 1 to 5 ms while busy and every 20 ms after 2 s of quiet, and workers wait on a condition, not a timer. Measured on macOS with 256 idle sockets: 13% of one core before step 23 (debug build) and 5.6% after (debug), 2.1% in a release build; one idle socket 0.3 to 0.5%. A message that arrives after a quiet spell can wait up to 20 ms. Executed on macOS only. Independent review of step 22 is in the scratch pad history; step 23 needs its own.
+
+#### Chunked bodies
+
+**Decided 25 December (user).** The host takes a chunked body apart and hands the program the request with `Content-Length` in place of `Transfer-Encoding`. No program or library decodes one.
+
+| Rule | |
+| --- | --- |
+| Read | One `Transfer-Encoding: chunked`, HTTP/1.1, not `GET` or `HEAD`, no bare line break in the head |
+| Refused by the program, 400 | A `Content-Length` beside it, a second or another encoding, `Upgrade`, another `Expect` |
+| Refused by the host, 400 | A size that is not one to eight hex digits, an extension, a trailer, data of another length, bytes after the end, a body that ends early |
+| Limits | 1 MiB of data (413), then `bodyLimit`. The same 5 s as a body with a length |
+
+Tests: `sockets::tests::heads`, `tests/attacks`.
 
 **Repeated headers.** The host accepts a repeated list field (`X-Forwarded-For`, `Cookie`, `Connection`), joined with commas, because a proxy may add one. A repeat of `Host`, `Origin`, `Upgrade`, `Content-Length`, `Transfer-Encoding` or `Sec-WebSocket-*` is still a 400. The library that parses the head for the app is separate and stricter: the pinned `kscript/socket` (`catalog/473.1`) joins a repeated `Connection`, `Cookie` or `X-Forwarded-For` and returns null for any other repeated name.
 

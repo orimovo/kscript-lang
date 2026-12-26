@@ -3,6 +3,7 @@
 //! body come from block hooks and an application call, never from a function
 //! value the library holds. Host builds only.
 use super::{asks::Asked, reads::LIST_INPUT, *};
+use crate::compiler::records::View;
 
 /// How many files a field for several has room for.
 const FILES: i64 = 16;
@@ -609,11 +610,19 @@ impl Compiler<'_, '_> {
         };
         match filled {
             None if listed => read(self, '%'),
-            None => read(self, '~'),
+            None => {
+                self.fill_body(base, false)?;
+                read(self, '~');
+            }
             Some(filled) => {
+                // A mapping names what was sent, which is not the fields.
+                if c.reads.is_none() {
+                    self.fill_body(base, false)?;
+                }
                 read(self, '%');
                 let strict = self.emit(Op::Jump(0));
                 self.patch(filled);
+                self.fill_body(base, true)?;
                 read(self, '&');
                 self.patch(strict);
             }
@@ -658,6 +667,54 @@ impl Compiler<'_, '_> {
             self.emit(Op::Store(slot));
         }
         args.push(self.hidden(p));
+        Ok(())
+    }
+
+    /// A field the client left out takes its default, as in a typed literal.
+    /// A browser sends nothing for a box without a tick or a list without a
+    /// choice, so in a `form` those keep their meaning. The map on the stack
+    /// stays there.
+    fn fill_body(&mut self, base: &str, form: bool) -> Result<()> {
+        let Some(id) = rule_id(base) else {
+            return Ok(());
+        };
+        // A partial record holds what was sent and nothing else.
+        let partial = |&(_, view, copy): &(usize, View, usize)| {
+            copy == id && matches!(view, View::Some | View::Named)
+        };
+        if self.cx.views.iter().any(partial) {
+            return Ok(());
+        }
+        let filled = self.cx.filled(self.cx.base_of(id));
+        let mut defaults = self.left_out(id, &HashSet::new(), false);
+        let rules = &self.cx.program.rules;
+        defaults.retain(|(name, ..)| {
+            !(filled.contains(name)
+                || form && crate::form::by_absence(&rules[id].fields[*name], rules))
+        });
+        if defaults.is_empty() {
+            return Ok(());
+        }
+        let [has, set] = ["has", "set"].map(|name| self.key(name));
+        let sent = self.slot()?;
+        self.emit(Op::Store(sent));
+        for (name, from, default) in defaults {
+            let kind = self.cx.program.rules[id].fields[name].clone();
+            let key = self.key(name);
+            self.emit(Op::Load(sent));
+            self.emit(Op::String(key));
+            self.emit(Op::Method(has, 1));
+            let absent = self.emit(Op::BranchFalse(0));
+            let given = self.emit(Op::Jump(0));
+            self.patch(absent);
+            self.emit(Op::Load(sent));
+            self.emit(Op::String(key));
+            self.default_argument(from, &kind, default)?;
+            self.emit(Op::Method(set, 2));
+            self.emit(Op::Store(sent));
+            self.patch(given);
+        }
+        self.emit(Op::Load(sent));
         Ok(())
     }
 }

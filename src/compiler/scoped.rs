@@ -1133,6 +1133,9 @@ impl Compiler<'_, '_> {
             place: None,
             stacked: None,
             updating: None,
+            plain_call: None,
+            picked_call: false,
+            own_result: None,
             returned: (usize::MAX, updates::Back::Other),
             kept: None,
         };
@@ -1384,6 +1387,12 @@ impl Compiler<'_, '_> {
             Some(target) => self.expected_files(c, target)?,
             None => None,
         };
+        // A path that does not fit its typed segments is not this route's, so
+        // the next one is asked, as if this one were not written.
+        let skips = match selection && !group {
+            true => self.typed_fit(c, args, member)?,
+            false => vec![],
+        };
         #[cfg(feature = "host")]
         if let Some((expect, _, bytes)) = files {
             self.emit(Op::Int(bytes));
@@ -1391,6 +1400,14 @@ impl Compiler<'_, '_> {
             self.emit(Op::Call(expect, layout));
         }
         self.bind_call(c.owner, id, args, Some((&c.state, c.alias)))?;
+        if let Some((scope, skips)) = skips.split_first() {
+            let chosen = self.emit(Op::Jump(0));
+            for &skip in skips {
+                self.patch(skip);
+            }
+            self.emit(Op::Load(*scope));
+            self.patch(chosen);
+        }
         // `:name*` takes the rest of the path, so only a leaf may end in one.
         #[cfg(feature = "host")]
         if let Some(path) = literal_path(args)
@@ -1871,46 +1888,31 @@ impl Compiler<'_, '_> {
             return Ok(None);
         };
         let invalid = |at, message| Err(err("KS_SIGNATURE", at, message));
-        // Every entry is `action verb [/suffix]` in plain ASCII. The table
-        // comes from the block library, but a malformed one never routes.
-        let word = |w: &str| {
-            !w.is_empty() && w.len() <= 64 && w.chars().all(|ch| ch.is_ascii_alphabetic())
+        let Some(table) = crate::modules::index::table(&entries) else {
+            return invalid(member, "Invalid resource table in the library");
         };
-        let segment = |s: &str| {
-            !s.is_empty()
-                && s != "."
-                && s != ".."
-                && s.chars()
-                    .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | ':' | '.'))
-        };
-        if entries.len() > 1024 {
-            return invalid(
-                member,
-                "The library's resource table exceeds 1024 characters",
-            );
-        }
-        let mut table = vec![];
-        for entry in entries.split(',') {
-            let parts: Vec<&str> = entry.trim().split(' ').collect();
-            let (action, verb, suffix) = match parts[..] {
-                [action, verb] => (action, verb, ""),
-                [action, verb, suffix] => (action, verb, suffix),
-                _ => return invalid(member, "Invalid resource table in the library"),
-            };
-            if !word(action)
-                || !word(verb)
-                || !(suffix.is_empty()
-                    || suffix.starts_with('/') && suffix[1..].split('/').all(segment))
-            {
-                return invalid(member, "Invalid resource table in the library");
-            }
-            table.push((action, verb, suffix));
-        }
         if child.body.is_some() || child.children.is_some() {
             return invalid(member, "Expected resource(path, module) without a body");
         }
-        if let Some(m) = child.modifiers.iter().find(|m| m.name == "name") {
-            return invalid((m.start, m.end), "Name each route of a resource separately");
+        let name = child.modifiers.iter().position(|m| m.name == "name");
+        let mut named = None;
+        if let Some(m) = name.map(|i| &child.modifiers[i]) {
+            match &m.args[..] {
+                [
+                    Arg {
+                        label: None,
+                        value:
+                            Expr {
+                                kind: E::Name(word),
+                                ..
+                            },
+                        ..
+                    },
+                ] => {
+                    named = Some(word.clone());
+                }
+                _ => return invalid((m.start, m.end), "Write ->name(books)"),
+            }
         }
         let mut key: Option<String> = None;
         let mut positional = vec![];
@@ -1930,11 +1932,9 @@ impl Compiler<'_, '_> {
                         ));
                     }
                 }
+                (Some("only" | "except"), _) => {}
                 _ => {
-                    return invalid(
-                        (arg.start, arg.end),
-                        "Expected key: a literal parameter name",
-                    );
+                    return invalid((arg.start, arg.end), "Expected key:, only: or except:");
                 }
             }
         }
@@ -1979,10 +1979,11 @@ impl Compiler<'_, '_> {
                 })
                 .unwrap_or_default()
         };
-        let exported: Vec<_> = table
-            .into_iter()
-            .filter(|(a, _, _)| self.exported(target, a))
-            .collect();
+        let exported =
+            match crate::modules::index::chosen(child, table, |a| self.exported(target, a)) {
+                Ok(exported) => exported,
+                Err((start, end, why)) => return invalid((start, end), why),
+            };
         let key = key.unwrap_or_else(|| {
             exported
                 .iter()
@@ -2001,22 +2002,12 @@ impl Compiler<'_, '_> {
         }
         let mut out = vec![];
         for (action, verb, suffix) in exported {
-            let suffix: Vec<String> = suffix
-                .split('/')
-                .map(|s| {
-                    if s == ":key" {
-                        format!(":{key}")
-                    } else {
-                        s.to_string()
-                    }
-                })
-                .collect();
-            let route = format!("{}{}", prefix.trim_end_matches('/'), suffix.join("/"));
-            let route = if route.is_empty() {
-                "/".to_string()
-            } else {
-                route
-            };
+            let route = crate::modules::index::action_path(prefix, suffix, &key);
+            let mut modifiers = child.modifiers.clone();
+            if let (Some(i), Some(word)) = (name, &named) {
+                modifiers[i].args[0].value.kind =
+                    E::Name(crate::modules::index::action_name(word, action));
+            }
             let arg = |value| Arg {
                 label: None,
                 start: path.start,
@@ -2043,7 +2034,7 @@ impl Compiler<'_, '_> {
                         )),
                     },
                 ],
-                modifiers: child.modifiers.clone(),
+                modifiers,
                 ..child.clone()
             });
         }
@@ -2941,6 +2932,61 @@ impl Compiler<'_, '_> {
         Ok(Some(new))
     }
 
+    /// Before a route is chosen: with the scope on the stack, jumps away when
+    /// the path fits the pattern but a typed segment does not fit its type.
+    /// Gives the slot of the scope and then each jump, or nothing when the
+    /// library has no `fits(self, path)` hook or there is nothing to check.
+    fn typed_fit(
+        &mut self,
+        c: &mut Contract,
+        args: &[Arg],
+        member: (usize, usize),
+    ) -> Result<Vec<usize>> {
+        let checked: Vec<(String, String)> = c
+            .typed
+            .iter()
+            .filter(|t| rule_id(&t.ty).is_none_or(|id| self.record_model(id).is_none()))
+            .map(|t| (t.name.clone(), t.ty.clone()))
+            .collect();
+        let Some(path) = literal_path(args).filter(|_| !checked.is_empty()) else {
+            return Ok(vec![]);
+        };
+        if !self.exported(c.owner, "fits") {
+            return Ok(vec![]);
+        }
+        self.at = member;
+        let hook = self.fixed_hook(c, "fits", 2)?;
+        let [scope, found] = [self.slot()?, self.slot()?];
+        let mut jumps = vec![scope];
+        self.emit(Op::Store(scope));
+        self.emit(Op::Load(scope));
+        let key = self.key(&path);
+        self.emit(Op::String(key));
+        let layout = self.layout(vec![0, 1]);
+        self.emit(Op::Call(hook, layout));
+        let fitted = self.emit(Op::KeepValue(0));
+        let other = self.emit(Op::Jump(0));
+        self.patch(fitted);
+        self.emit(Op::Store(found));
+        let get = self.key("get");
+        for (name, ty) in checked {
+            self.emit(Op::Load(found));
+            let key = self.key(&name);
+            self.emit(Op::String(key));
+            self.emit(Op::Null);
+            self.emit(Op::Method(get, 2));
+            let key = self.key(&ty);
+            self.emit(Op::Parse(key));
+            let valid = self.emit(Op::KeepValue(0));
+            jumps.push(self.emit(Op::Jump(0)));
+            self.patch(valid);
+            self.emit(Op::Pop);
+        }
+        self.patch(other);
+        self.emit(Op::Load(scope));
+        Ok(jumps)
+    }
+
     /// A parameter named like a typed segment has the segment's type, and
     /// reading it is that segment's check.
     fn match_segments(
@@ -3742,7 +3788,7 @@ impl Compiler<'_, '_> {
 
 // The signature key shared by every function value. Function IDs start at 1.
 #[cfg(feature = "host")]
-const FUNCTIONS: usize = usize::MAX;
+pub(super) const FUNCTIONS: usize = usize::MAX;
 
 #[cfg(feature = "host")]
 impl Context<'_> {
@@ -3779,7 +3825,7 @@ impl Context<'_> {
     }
 
     /// Every body, with its module and spans, in the order of its number.
-    fn bodies<'a>(
+    pub(super) fn bodies<'a>(
         &'a self,
         sources: &'a [(String, Vec<Span>)],
     ) -> Vec<(usize, &'a Body, &'a Vec<Span>)> {
@@ -4103,15 +4149,15 @@ const APP_DATA: &str = "app-data";
 
 /// Calls of a reviewed adapter that need a right of their own.
 #[cfg(feature = "host")]
-struct Right {
+pub(super) struct Right {
     name: &'static str,
-    calls: &'static [&'static str],
+    pub(super) calls: &'static [&'static str],
     held: fn(&Module) -> bool,
     refused: &'static str,
 }
 
 #[cfg(feature = "host")]
-const RIGHTS: [Right; 5] = [
+pub(super) const RIGHTS: [Right; 5] = [
     // A question in somebody else's name could be for a password.
     Right {
         name: "ask",
@@ -4192,7 +4238,7 @@ fn a_refused_right_says_what_to_add_to_the_manifest() {
 
 /// The function that this operation can run.
 #[cfg(feature = "host")]
-fn reached(op: &Op) -> Option<usize> {
+pub(super) fn reached(op: &Op) -> Option<usize> {
     match *op {
         Op::Call(id, _) | Op::Closure(id, _, _) | Op::Attach(_, id, _) | Op::Invoke(id, _, _) => {
             Some(id)

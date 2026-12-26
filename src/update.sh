@@ -33,6 +33,9 @@ done_update() {
         printf '{"schemaVersion":1,"result":{"version":"%s"}}\n' "$version"
     else
         echo "KScript $version is current"
+        if [ "$version" != "$2" ] && [ "$5" = dev ]; then
+            echo "In a project, move its libraries up: kscript lib update"
+        fi
     fi
     exit 0
 }

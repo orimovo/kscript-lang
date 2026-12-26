@@ -1228,7 +1228,7 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         "hostExchange" | "hostWrite" | "hostSend" | "hostBodyAccept" | "hostBodySave"
         | "hostServiceBytes" => 2,
         "hostEnv" | "hostStat" | "hostCreateFolder" | "hostAsk" | "hostAskHidden"
-        | "hostPrintError" | "hostRoute" | "hostRandom" | "hostSetClock" => 1,
+        | "hostPrintError" | "hostRoute" | "hostDigest" | "hostRandom" | "hostSetClock" => 1,
         "hostList" | "hostCopy" | "hostReplace" | "hostAppend" | "hostMove" | "hostDelete"
         | "hostNote" | "hostTell" | "hostCookie" | "hostReadOrNull" => 2,
         "hostSeal" => 3,
@@ -1512,6 +1512,10 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         // Whether the few seconds of a request are all there is.
         ("hostInRequest", []) => Ok(Val::Bool(host.deadline.is_some())),
         ("hostByteLength", [Val::Str(text)]) => Ok(Val::Int(text.len() as i64)),
+        // The tag of an answer that a browser may keep.
+        ("hostDigest", [Val::Str(text)]) => {
+            Ok(Val::Str(crate::sha256::digest(text.as_bytes()).into()))
+        }
         ("hostFileInfo", [Val::Str(file)]) => {
             // `?` asks for a path that no route answers. Without a folder of
             // files there is just no such file. No visitor can write it here,

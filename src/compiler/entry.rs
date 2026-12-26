@@ -7,6 +7,7 @@ use crate::words;
 /// form for it.
 fn note(base: &'static str, name: String) -> Rule {
     Rule {
+        shape: 0,
         base,
         min: None,
         max: None,
