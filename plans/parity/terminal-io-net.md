@@ -1,6 +1,6 @@
 # Terminal, files and network: old KScript against native
 
-[All areas](README.md). 46 of 76 work.
+[All areas](README.md). 48 of 76 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |

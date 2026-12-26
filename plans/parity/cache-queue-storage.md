@@ -1,6 +1,6 @@
 # Cache, queues and storage: old KScript against native
 
-[All areas](README.md). 70 of 103 work.
+[All areas](README.md). 74 of 103 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |

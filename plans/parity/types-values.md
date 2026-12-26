@@ -1,6 +1,6 @@
 # Types and values: old KScript against native
 
-[All areas](README.md). 81 of 122 work.
+[All areas](README.md). 85 of 122 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |

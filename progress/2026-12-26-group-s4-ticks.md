@@ -9,7 +9,7 @@ A row is ticked only when its feature was on main of kscript-lang (`bd80185f`) o
 | #423 | 09-127, 09-128, 15-122, the search server part of `docs/full-text-search.md` | 09-119, 09-120, 09-121, 09-122, 09-124, 09-125, the `Book->search` text in `docs/full-text-search.md` and `docs/database.md`: libraries#216 |
 | #424 | 01-095, 02-023, 02-025, 02-029, 02-031, 07-080, 15-067 | 02-051, 02-052, 02-058, 02-059, 02-060, 02-065, 02-067, 02-119, 04-068: libraries#221 |
 | #425 | Nothing | 03-084, 10-007, 10-012, 10-028, 10-040, 10-043, 10-045, 10-050, `docs/cache.md`, `docs/queues.md`: libraries#222 |
-| #428 | 11-056 | 01-093, 04-029, 04-031, 04-032, 04-043, 04-045, 12-021, 12-071, 12-074, 12-075: libraries#223. 12-056, 12-069: libraries#224 |
+| #428 | Nothing | 11-056, 01-093, 04-029, 04-031, 04-032, 04-043, 04-045, 12-021, 12-071, 12-074, 12-075: libraries#223. 12-056, 12-069: libraries#224 |
 
 What is left out stays on the branch of its pull request. Those branches were not merged here, so they can still be merged with the library change they wait for.
 

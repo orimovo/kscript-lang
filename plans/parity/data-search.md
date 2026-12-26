@@ -1,6 +1,6 @@
 # Databases and search: old KScript against native
 
-[All areas](README.md). 75 of 131 work.
+[All areas](README.md). 88 of 131 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -64,7 +64,7 @@
 | 09-058 | Continue from a key instead of an offset | ✅ Works, written differently | low | `where(.id > last)->orderBy(.id)->rows(n)`. Test: tests/storage-many.test.kscript in kscript-libraries |  |  |
 | 09-059 | Go through many rows a batch at a time | ✅ Works |  | A loop over `rows(100, offset: n)`, with `break` to stop early |  |  |
 | 09-060 | Change a record by its key | ✅ Works |  | `Book->update(1, title: "New")` writes only the fields named and gives the row back Test: tests/storage.test.kscript in kscript-libraries |  |  |
-| 09-061 | Records that know what changed: save, is_dirty, dirty, fresh, replicate, touch | ✅ Works, written differently |  | `Book->save(record)`, `->dirty(record)` names the changed fields, `->fresh(record)` reads it again, `->create(record)` copies it, `->touch(id)` moves `updated_at`. Test: libs/tests/storage-queries.test.kscript |  |  |
+| 09-061 | Records that know what changed: save, is_dirty, dirty, fresh, replicate, touch | ✅ Works, written differently |  | `Book->save(record)`, `->dirty(record)` names the changed fields, `->fresh(record)` reads it again, `->create(record)` copies it, `->touch(id)` moves `updated_at`. Test: libs/tests/storage-queries.test.kscript, libs/tests/storage-everyday.test.kscript (`save`), libs/tests/storage-stamps.test.kscript (`touch`) |  |  |
 | 09-062 | Change every matching row in one statement | ✅ Works, written differently |  | `Book->where(..)->updateAll(shelf: "old")` gives the number of rows. Without a `where` it is refused unless it says `everyRow: true`. Test: libs/tests/storage-queries.test.kscript |  |  |
 | 09-063 | Delete a record, or every matching row | ✅ Works, written differently |  | `Book->delete(id)`, `->where(..)->deleteAll()` and `->forceDeleteAll()`. Without a `where` they need `everyRow: true`. Test: libs/tests/storage-queries.test.kscript |  |  |
 | 09-064 | Add to or take from a number in the database | ✅ Works, written differently | medium | Read and `update` inside a `fn …->atomic()` from `kscript/sql`, which runs again when somebody else changed the row. Test: tests/storage-atomic.test.kscript (run by tests/storage.py) in kscript-libraries |  |  |

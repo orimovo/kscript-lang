@@ -1,6 +1,6 @@
 # Components and styles: old KScript against native
 
-[All areas](README.md). 38 of 86 work.
+[All areas](README.md). 73 of 86 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
