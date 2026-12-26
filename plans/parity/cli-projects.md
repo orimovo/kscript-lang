@@ -1,6 +1,6 @@
 # Commands and projects: old KScript against native
 
-[All areas](README.md). 111 of 198 work.
+[All areas](README.md). 123 of 198 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -66,7 +66,7 @@
 | 15-060 | Keep several KScript versions and switch between them: version list, install, use, pin, remove | 🔨 Partly | medium | Each release's own install script with --root DIR keeps it in its own folder, and PATH or the full path picks one (docs/install.md). kscript update skips downgrades | No command lists, installs, switches or removes versions, so going back after a bad release means running an installer by hand |  |
 | 15-061 | Settings files for each environment: kscript.NAME.json and config.kscript laid over kscript.json, read as $config | ✅ Works, written differently |  | "settings" and "environments" in the one kscript.json, laid over each other for the chosen environment and read as typed fields. A file for each environment is left out: one file shows the difference Test: tests/settings.rs |  |  |
 | 15-062 | Database connections in settings, and DATABASE_URL | 🔨 Partly | high | Connections are named in the services file given with --service (libs/services/README.md) | No connection in the project and no DATABASE_URL: each machine needs a private file with a checksum of the provider |  |
-| 15-063 | Cache, Redis and session store in settings, and REDIS_URL | 🔨 Partly | medium | In code: a store chosen from a variable by a small library (10-014), a prefix written in each key, and one address with --connect (10-025) | No named Redis, no key prefix, no REDIS_URL, and no switch that moves cache, queue and sessions at once |  |
+| 15-063 | Cache, Redis and session store in settings, and REDIS_URL | 🔨 Partly | medium | Named Redis servers and a key prefix in kscript-services.json (10-025). A store chosen from a variable is a small library (10-014) | No `REDIS_URL`, and no one switch that moves cache, queue and sessions |  |
 | 15-064 | Mail settings: server, port, user, password, sender and queue | ✅ Works, written differently | medium | Mailers in the provider settings: server, port, user, password and default sender, `log` for development, and `->queue` for sending later. Test: tests/mail_smtp.py, tests/mail_modes.py in kscript-libraries |  |  |
 | 15-065 | Log level and providers in settings | ❌ Missing | medium | None: echo is the only output (area 01-076) | No log level to change per environment |  |
 | 15-066 | Translation settings: folder, default language, and KSCRIPT_LOCALE | 🔨 Partly | low | Pass the locale and its fallback to i18n.translate each time (area 01-080); a const keeps the default | No folder or default language for the project, and KSCRIPT_LOCALE is not read, so each app writes its own loader |  |
@@ -124,7 +124,7 @@
 | 15-118 | kscript worker: run queued jobs until stopped | ✅ Works | high | `kscript worker`. Test: tests/worker.rs, tests/worker_command.py in kscript-libraries |  |  |
 | 15-119 | kscript queue: see, retry and delete jobs | ✅ Works | high | `kscript queue` with `list`, `failed`, `show`, `retry`, `delete` and `clear`. Test: tests/worker_command.py in kscript-libraries |  |  |
 | 15-120 | kscript schedule: run, list and try the scheduled tasks | ✅ Works | high | `kscript schedule run`, `once` and `list`. Test: tests/schedule.rs::words_options_and_the_exit_code_are_those_of_a_run, tests/schedule.py in kscript-libraries |  |  |
-| 15-121 | kscript db: diff, migrate, rollback, status, fresh and seed | 🔨 Partly | high | `kscript db make`, `migrate`, `rollback`, `status`, `check`, `fresh` and `adopt` (09-110, 09-112). They ask before data is lost and before another machine | No seed command, so a fresh database is filled by running a script (09-114) |  |
+| 15-121 | kscript db: diff, migrate, rollback, status, fresh and seed | ✅ Works | high | `kscript db make`, `migrate`, `rollback`, `status`, `check`, `fresh`, `adopt` and `seed`. They ask before data is lost and before another machine. Test: tests/database_command.py in kscript-libraries |  |  |
 | 15-122 | kscript search: fill and check search indexes | ✅ Works |  | Written differently: for a search server a script calls `fill`, `clear` and `status`, run by `kscript run`. Test: tests/search_server.py in kscript-libraries |  |  |
 | 15-123 | kscript routes: list a site's routes | 🔨 Partly | medium | routes.index() gives the pattern of each named route in code, and kscript describe lists the names (area 06-011) | No command, and no method, handler, guard or unnamed route, so people and agents read every route file |  |
 | 15-124 | kscript css: compile stylesheets, to a folder, with variables | ✅ Works |  | kscript css [FILE\|DIR] --out DIR --var name=value Test: tests/stylesheets.rs |  |  |

@@ -1,6 +1,6 @@
 # Types and values: old KScript against native
 
-[All areas](README.md). 96 of 122 work.
+[All areas](README.md). 102 of 122 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -87,8 +87,8 @@
 | 02-081 | Bcrypt hashes, and telling when a stored hash should be renewed | 🔨 Partly | medium | A hash made with other settings shows in its first characters, so one startsWith tells when to renew it. verifyPassword answers false for bcrypt (third line of oldhash.kscript) | Users with bcrypt hashes, from the old version or another system, cannot sign in. Argon2id hashes made with other settings are refused too |  |
 | 02-082 | Password strength rules and common passwords | 🔨 Partly | medium | Rules on the hidden field: min, max and a `not` list. kscript/auth asks for 15 characters (plans/plan-application.md:72) | No built-in list of common passwords, no score, and no reasons to show the person |  |
 | 02-083 | Passwords that never print, and showing one on purpose | ✅ Works |  | `hidden string` on a field or a variable (docs/native-types.md:185) Test: tests/hidden.rs |  |  |
-| 02-084 | Signing keys: sign and verify | 🔨 Partly | medium | kscript/crypto has Ed25519 pairs and HMAC, through the provider; a compact EdDSA token is four lines | No ES256 or RS256 keys, so services that ask for them (ACME, DPoP, many app tokens) cannot be called |  |
-| 02-085 | Keys as PEM or JWK, thumbprint, certificate request | ❌ Missing | low | Keys are url-safe text only | Keys cannot be shared with other tools or used for a certificate |  |
+| 02-084 | Signing keys: sign and verify | ✅ Works | medium | `crypto.sign` and `verify` with ES256 keys, and with RSA keys made elsewhere (RS256). Ed25519 and HMAC as before. Test: tests/crypto.test.kscript, and tests/crypto.py against openssl, in kscript-libraries |  |  |
+| 02-085 | Keys as PEM or JWK, thumbprint, certificate request | ✅ Works | low | Keys are PEM text. `crypto.jwk`, `publicKeyFromJwk`, `thumbprint` and `certificateRequest(privateKey, names)`. Test: tests/crypto.test.kscript and tests/crypto.py in kscript-libraries |  |  |
 | 02-086 | Your own checked types on text, whole numbers and handles | ✅ Works |  | type X with [...] (docs/native-types.md:41) Test: tests/refinements.rs |  |  |
 | 02-087 | Checked types on money, fractions, emails, lists, durations and other types | 🔨 Partly | medium | The base must be int, string or handle. A struct rule checks a fraction, and money, lists and the rest go through a function that returns null | A price above zero, a list with 1 to 5 items or a type built on your own type cannot be declared, so typed form and JSON input does not check them |  |
 | 02-088 | Your own check with your own message, and your own tidying step | ✅ Works |  | tidy: and check: on a type run pure functions of your own on typed input, each with a message of its own (docs/language.md#your-own-tidying-and-check) Test: tests/type_checks.rs::a_tidied_value_is_the_value_everywhere |  |  |
@@ -118,7 +118,7 @@
 | 02-112 | A type whose value reads as something else: x11 is the number 11 | ✅ Works |  | A checked text type and a one-line function that returns the number Test: tests/refinements.rs |  |  |
 | 02-113 | Your own methods on your own checked type | ✅ Works |  | A function that takes the type. Called with -> only when another file exports it (02-096); in the same file write wide(s) Test: tests/extensions.rs |  |  |
 | 02-114 | A list of your own checked type, every item checked and tidied | ✅ Works |  | list&lt;Tag>, in a variable or a field (docs/native-types.md:99 still calls it planned) |  |  |
-| 02-115 | Years and months as a length of time: 5y10mo | 🔨 Partly | low | calendar.addMonths(date, 5 \* 12 + 10) moves a date by them; keep the number of months as an int | A duration cannot hold months or years | Belongs with the planned date type? |
+| 02-115 | Years and months as a length of time: 5y10mo | ✅ Works, written differently | low | `calendar.addSpan(date, "5y10mo")` and `calendar.spanBetween(start, end)`, with a checked `calendar.Span`. Test: libraries/kscript-calendar/src/calendar.test.kscript::testAddSpan and testSpanBetween in kscript-libraries |  |  |
 | 02-116 | Loop over dates by day, week or month | ✅ Works |  | A number range with calendar.addDays or addMonths Test: libraries: kscript-calendar/src/calendar.test.kscript |  |  |
 | 02-117 | Loop over network addresses with a step, and count between two | ✅ Works |  | start + i \* 2 in a number range, and stop - start Test: tests/native.rs |  |  |
 | 02-118 | One error lists every field that broke a rule | ✅ Works |  | err.errors after catch Type, with path, code, expected type and the broken rule. Test: tests/boundary.rs, tests/rule_messages.rs |  |  |

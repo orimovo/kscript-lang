@@ -16,23 +16,23 @@ A way round does not close a row (decided 24 December). When a library cannot do
 
 | Area | Features | Works | Partly | Missing | Dropped | High priority left |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| [Language](language.md) | 129 | 98 | 20 | 9 | 2 | 3 |
-| [Types and values](types-values.md) | 122 | 99 | 15 | 7 | 1 | 1 |
-| [Text and lists](text-collections.md) | 109 | 85 | 20 | 4 | 0 | 1 |
-| [Graphs and maths](graphs-math.md) | 70 | 63 | 6 | 1 | 0 | 0 |
-| [Terminal, files and network](terminal-io-net.md) | 76 | 49 | 21 | 6 | 0 | 1 |
-| [Web server and pages](http-web.md) | 134 | 104 | 23 | 7 | 0 | 2 |
+| [Language](language.md) | 129 | 101 | 18 | 8 | 2 | 3 |
+| [Types and values](types-values.md) | 122 | 102 | 13 | 6 | 1 | 1 |
+| [Text and lists](text-collections.md) | 109 | 86 | 20 | 3 | 0 | 1 |
+| [Graphs and maths](graphs-math.md) | 70 | 64 | 5 | 1 | 0 | 0 |
+| [Terminal, files and network](terminal-io-net.md) | 76 | 59 | 13 | 4 | 0 | 1 |
+| [Web server and pages](http-web.md) | 134 | 107 | 21 | 6 | 0 | 2 |
 | [Components and styles](components-style.md) | 86 | 73 | 6 | 6 | 1 | 0 |
 | [Sign-in](auth.md) | 85 | 65 | 15 | 5 | 0 | 0 |
-| [Databases and search](data-search.md) | 131 | 101 | 27 | 3 | 0 | 0 |
+| [Databases and search](data-search.md) | 131 | 113 | 17 | 1 | 0 | 0 |
 | [Cache, queues and storage](cache-queue-storage.md) | 103 | 83 | 18 | 2 | 0 | 2 |
 | [Mail, AI and MCP](mail-ai-mcp.md) | 56 | 50 | 5 | 0 | 1 | 0 |
 | [Documents](documents.md) | 81 | 72 | 7 | 1 | 1 | 0 |
 | [Desktop](desktop.md) | 74 | 67 | 6 | 1 | 0 | 2 |
 | [Tests, debugging and errors](devtools.md) | 150 | 108 | 27 | 14 | 1 | 2 |
-| [Commands and projects](cli-projects.md) | 198 | 122 | 56 | 19 | 1 | 9 |
+| [Commands and projects](cli-projects.md) | 198 | 123 | 55 | 19 | 1 | 8 |
 | [Found at the end](critic.md) | 23 | 16 | 3 | 4 | 0 | 2 |
-| **Total** | **1627** | **1255** | **275** | **89** | **8** | **25** |
+| **Total** | **1627** | **1289** | **249** | **81** | **8** | **24** |
 
 Done marks count what is on `main` of kscript-lang (up to pull request 431) and of kscript-libraries (up to 229), plus the LaTeX reader of `kscript/document` 0.2.0. The text of an open row can be older. What merged after 0.16.0 needs the next release of the compiler and of the libraries.
 

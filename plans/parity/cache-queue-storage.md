@@ -1,6 +1,6 @@
 # Cache, queues and storage: old KScript against native
 
-[All areas](README.md). 82 of 103 work.
+[All areas](README.md). 83 of 103 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -28,7 +28,7 @@
 | 10-022 | Keep text, counters and expiring keys in Redis or Valkey | ✅ Works |  | kscript/redis: ping, get, set with ttlSeconds, exists, delete, expire, increment. Run with --connect IP:PORT Test: kscript-libraries tests/redis_reads.py |  |  |
 | 10-023 | Sign in to Redis with a password or user, choose a database, connect over TLS or by host name | ✅ Works | high | `"redis"` in the provider settings takes `rediss://` with user, password and database, over TLS and by host name. Test: tests/redis.py in kscript-libraries |  |  |
 | 10-024 | Other Redis steps: store if absent, add an amount, time left, lists and scripts | 🔨 Partly | medium | Typed `set(.., ifAbsent: true)`, `increment`, `timeLeft` and lists in `kscript/redis`. Test: tests/redis.py in kscript-libraries | No scripts |  |
-| 10-025 | Several named Redis connections, REDIS_URL and a key prefix in the config | 🔨 Partly | low | A `name` in the provider settings puts a prefix on every key. Test: tests/redis.py in kscript-libraries | One connection for `kscript/redis`: no named ones and no `REDIS_URL` |  |
+| 10-025 | Several named Redis connections, REDIS_URL and a key prefix in the config | 🔨 Partly | low | `redisNamed` in kscript-services.json names further servers, `redis.on(NAME)` reaches one, and `name` puts a prefix on every key. Test: tests/redis.py in kscript-libraries | No `REDIS_URL` |  |
 | 10-026 | Go on, or answer 503 with the server's name, when Redis cannot be reached | ✅ Works, written differently | medium | `redis.get(key) catch redis.RedisError => …` goes on without the server. Test: tests/redis.py in kscript-libraries |  |  |
 | 10-027 | Keep sessions and request throttling in Redis | 🔨 Partly | medium | `shared.take` keeps limits in Redis, for all servers. Test: tests/shared_state.py in kscript-libraries | Sign-in sessions stay in the identity file of one machine |  |
 | 10-028 | Plan a Redis or Valkey server beside the project | ✅ Works, written differently |  | `kscript/redis-provider` and `kscript/valkey` plan the server, its volume and password, and return the lines of `kscript-services.json` for `redis`, `jobs` and `shared`. Test: providers/kscript-redis-provider/tests/settings.test.kscript, providers/kscript-valkey/tests/settings.test.kscript in kscript-libraries |  |  |
