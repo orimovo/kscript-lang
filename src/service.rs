@@ -544,20 +544,35 @@ fn decode(mut bytes: &[u8]) -> Checked<Reply> {
 // The provider operations that only read, by exact name. The host cannot tell
 // whether SQL text writes: the provider must run a marked query read-only.
 fn reads(fields: &[Val]) -> bool {
-    let text = |index: usize| match fields.get(index) {
-        Some(Val::Str(text)) => &**text,
-        _ => "",
-    };
-    match text(0) {
-        "sql.query" | "http.wait" => true,
-        "http.request" | "http.requestBytes" | "http.start" => matches!(text(1), "GET" | "HEAD"),
+    match operation(fields) {
+        "sql.query" => true,
+        "http.wait" => text(fields, 0) == "http.wait",
+        "http.request" | "http.requestBytes" | "http.start" => {
+            text(fields, 0) != "sql.on" && matches!(text(fields, 1), "GET" | "HEAD")
+        }
         _ => false,
+    }
+}
+
+fn text(fields: &[Val], index: usize) -> &str {
+    match fields.get(index) {
+        Some(Val::Str(text)) => text,
+        _ => "",
+    }
+}
+
+/// What a call asks for. `["sql.on", NAME, OP, ..]` asks a further database
+/// for `OP`.
+fn operation(fields: &[Val]) -> &str {
+    match text(fields, 0) {
+        "sql.on" => text(fields, 2),
+        first => first,
     }
 }
 
 /// Whether a call opens a transaction, also when the program writes the mark.
 fn begins(fields: &[Val]) -> bool {
-    matches!(fields.first(), Some(Val::Str(op)) if matches!(&**op, "sql.begin" | HELD))
+    matches!(operation(fields), "sql.begin" | HELD)
 }
 
 /// The text fields of a call, with room for `beside` others in the frame.
@@ -718,15 +733,12 @@ impl Service {
             return Err("KS_READ_ONLY");
         }
         let op = match args {
-            Val::List(fields) => match fields.first() {
-                Some(Val::Str(op)) => Some(&**op),
-                _ => None,
-            },
-            _ => None,
+            Val::List(fields) => operation(fields),
+            _ => "",
         };
-        let changes = op.is_some_and(|op| CHANGES.contains(&op));
+        let changes = CHANGES.contains(&op);
         // Such as the first row that a seeder saves.
-        if !changes && op != Some("sql.status") {
+        if !changes && op != "sql.status" {
             self.mark().store(false, Ordering::Relaxed);
         }
         let begins = matches!(args, Val::List(fields) if begins(fields));
@@ -935,6 +947,7 @@ mod tests {
             &["http.requestBytes", "GET", "https://a.test"],
             &["http.start", "GET", "https://a.test"],
             &["http.wait", "x", "0"],
+            &["sql.on", "reports", "sql.query", "SELECT 1", "0"],
         ] {
             assert!(reads(&fields(read)), "{read:?}");
         }
@@ -962,10 +975,32 @@ mod tests {
             &["stream", "1", "9", "http.download"],
             &["auth.user"],
             &["queue.claim"],
+            &["sql.on"],
+            &["sql.on", "sql.query"],
+            &["sql.on", "reports", "sql.execute"],
+            &["sql.on", "reports", "sql.begin"],
+            &["sql.on", "reports", "http.wait"],
+            &["sql.on", "GET", "http.request", "GET"],
         ] {
             assert!(!reads(&fields(other)), "{other:?}");
         }
         assert!(!reads(&[Val::Null, Val::Str("sql.query".into())]));
+        // A further database begins a transaction like the first one.
+        for begun in [
+            &["sql.begin", "5000"][..],
+            &["held", "sql.begin"],
+            &["sql.on", "reports", "sql.begin", "5000"],
+            &["sql.on", "reports", "held"],
+        ] {
+            assert!(begins(&fields(begun)), "{begun:?}");
+        }
+        for other in [
+            &["sql.on", "sql.begin"][..],
+            &["sql.on", "reports", "sql.query"],
+            &["sql.query", "x", "sql.begin"],
+        ] {
+            assert!(!begins(&fields(other)), "{other:?}");
+        }
     }
 
     #[cfg(unix)]
