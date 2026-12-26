@@ -28,13 +28,19 @@ done
 
 const WORKS: &str = "export fn command(words: list<string>): map {\n    hostService([\"sql.query\"])\n    \
                      return {text: \"Ran {words[0]}\"}\n}\n";
-const FAILS: &str = "export fn command(words: list<string>): map {\n    throw Broken \"no {words[0]}\"\n}\n";
+const FAILS: &str =
+    "export fn command(words: list<string>): map {\n    throw Broken \"no {words[0]}\"\n}\n";
 
 struct Project(PathBuf);
 
 impl Project {
     fn new(name: &str, command: &str) -> Self {
-        let root = std::env::temp_dir().join(format!("kscript-serve-{}-{name}", std::process::id()));
+        Self::locked(name, command, &[&[], &["--env", "dev"], &["--env", "prod"]])
+    }
+
+    fn locked(name: &str, command: &str, environments: &[&[&str]]) -> Self {
+        let root =
+            std::env::temp_dir().join(format!("kscript-serve-{}-{name}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join("tool")).unwrap();
         fs::create_dir_all(root.join("database/library")).unwrap();
@@ -50,7 +56,10 @@ impl Project {
         let empty = json!({"schemaVersion": 1, "kind": "library", "name": "kscript/database",
             "version": "1.0.0", "exports": {".": "index.kscript"}});
         project.put("database/library/kscript.json", &empty.to_string());
-        project.put("database/library/index.kscript", "export fn used(): bool => true\n");
+        project.put(
+            "database/library/index.kscript",
+            "export fn used(): bool => true\n",
+        );
         let tool = json!({"schemaVersion": 1, "kind": "library", "name": "acme/tool",
             "version": "1.0.0", "exports": {".": "index.kscript"},
             "commands": {"db": {"program": "command"}}});
@@ -70,7 +79,6 @@ impl Project {
             "main.kscript",
             "import \"acme/web\" as web\nlet line = web.next()\nweb.reply(line)\n",
         );
-        project.put(".env.prod", "PROBE_URL=of-production\n");
         project.put("provider", PROVIDER);
         project.put("kscript-services.json", r#"{"databaseEnv": "PROBE_URL"}"#);
         fs::set_permissions(
@@ -87,9 +95,9 @@ impl Project {
             .unwrap();
         assert!(warm.status.success(), "{warm:?}");
         let _ = fs::remove_file(project.0.join("provider.seen"));
-        for flags in [&[][..], &["--env", "dev"], &["--env", "prod"]] {
+        for flags in environments {
             let locked = project
-                .command(&[&["lock", "main.kscript"], flags].concat())
+                .command(&[&["lock", "main.kscript"][..], flags].concat())
                 .output()
                 .unwrap();
             assert!(locked.status.success(), "{locked:?}");
@@ -108,13 +116,17 @@ impl Project {
             .current_dir(&self.0)
             .env_remove("CI")
             .env_remove("KSCRIPT_ENV")
-            .env_remove("PROBE_URL")
+            .env("PROBE_URL", "of-the-shell")
             .stdin(Stdio::null());
         command
     }
 
     /// Serves until it listens, then gives what the provider saw.
     fn served(&self, flags: &[&str]) -> String {
+        self.served_in(flags, &[])
+    }
+
+    fn served_in(&self, flags: &[&str], shell: &[(&str, &str)]) -> String {
         let free = TcpListener::bind("127.0.0.1:0").unwrap();
         let listen = free.local_addr().unwrap().to_string();
         drop(free);
@@ -123,6 +135,7 @@ impl Project {
             .command(&["serve", "main.kscript", "--listen", &listen])
             .args(["--service", provider.to_str().unwrap()])
             .args(flags)
+            .envs(shell.iter().copied())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
@@ -155,11 +168,35 @@ fn only_the_word_applies_migrations_before_the_server_listens() {
     assert_ne!(project.served(&["--migrate"]), "");
 }
 
+// Fails unless the person said that the database may be on another machine.
+const ASKS: &str = "export fn command(words: list<string>): map {\n    var said = false\n    \
+                    for word in words { if word == \"--production\" { said = true } }\n    \
+                    if not said { throw Remote \"say it\" }\n    hostService([\"sql.query\"])\n    \
+                    return {text: \"Ran\"}\n}\n";
+
 #[test]
-fn the_migration_is_in_the_environment_of_the_server() {
-    let project = Project::new("environment", WORKS);
-    let seen = project.served(&["--migrate", "--read-env", "PROBE_URL", "--env", "prod"]);
-    assert!(seen.contains("PROBE_URL=of-production\n"), "{seen}");
+fn a_production_server_migrates_with_what_the_person_says() {
+    for environment in [&[][..], &["--env", "prod"], &["--env", "dev"]] {
+        let project = Project::new("production", ASKS);
+        let flags = [&["--migrate", "--production"][..], environment].concat();
+        assert_ne!(project.served(&flags), "", "{flags:?}");
+    }
+    // What a container sets. `db` commands refuse it, so the migration gets
+    // none of it, as with the local service.
+    let project = Project::new("container", ASKS);
+    let flags = ["--migrate", "--production"];
+    assert_ne!(project.served_in(&flags, &[("KSCRIPT_ENV", "prod")]), "");
+}
+
+#[test]
+fn the_provider_of_the_migration_gets_the_named_variables_only_with_the_flag() {
+    let project = Project::new("variables", WORKS);
+    let seen = |flags: &[&str]| {
+        let _ = fs::remove_file(project.0.join("provider.seen"));
+        project.served(flags).contains("PROBE_URL=of-the-shell\n")
+    };
+    assert!(!seen(&["--migrate"]));
+    assert!(seen(&["--migrate", "--read-env", "PROBE_URL"]));
 }
 
 #[test]
@@ -168,7 +205,11 @@ fn a_migration_that_fails_leaves_no_server() {
     let provider = project.0.join("provider");
     let mut server = project.command(&["serve", "main.kscript", "--port", "0", "--migrate"]);
     server.args(["--service", provider.to_str().unwrap(), "--json"]);
-    let mut server = server.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    let mut server = server
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
     let ended = (0..3000).any(|_| {
         thread::sleep(Duration::from_millis(10));
         server.try_wait().unwrap().is_some()

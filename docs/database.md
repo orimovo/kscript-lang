@@ -192,6 +192,23 @@ A developer command such as `kscript db migrate` can also print the database's o
 
 Whatever a provider prints is never shown. A program that runs shows neither.
 
+### Migrate as the server starts
+
+For a container that has one command.
+
+```sh
+kscript serve --migrate --service SERVICES --read-env DATABASE_URL --production
+```
+
+| | |
+| --- | --- |
+| Off | Without `--migrate` nothing is migrated, and no variable turns it on |
+| What it does | Runs `kscript db migrate` with the same `--service` and `--read-env` first, with the same lock in the database |
+| A failure | No server starts |
+| `--production` | Needed for a database on another machine, as with `db migrate` |
+| Needs | The package `kscript/database` |
+| ⚠️ `KSCRIPT_ENV` | The migration runs without it, as `db` commands refuse production. A `.env` file that names production still stops it |
+
 ### When a statement fails
 
 Every file of the run is undone. The message names the file, the statement and a code.

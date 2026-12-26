@@ -115,10 +115,7 @@ pub(crate) fn expand(args: &mut Vec<String>) -> Result<Option<Migration>> {
         .windows(2)
         .position(|pair| pair == ["--service", LOCAL])
     else {
-        return match asked {
-            true => named_migration(args).map(Some),
-            false => Ok(None),
-        };
+        return asked.map(|said| named_migration(args, said)).transpose();
     };
     if args[0] == "build" {
         return Err(refused(
@@ -162,22 +159,24 @@ pub(crate) fn expand(args: &mut Vec<String>) -> Result<Option<Migration>> {
     }))
 }
 
-/// Takes `--migrate` out of the words of `kscript serve`. It is off without
-/// the word, and no variable turns it on.
-fn serve_migrates(args: &mut Vec<String>) -> bool {
+/// Takes `--migrate` out of the words of `kscript serve`, and `--production`
+/// with it, which `db migrate` wants for a database on another machine. It is
+/// off without the word, and no variable turns it on. Gives the words that the
+/// migration gets.
+fn serve_migrates(args: &mut Vec<String>) -> Option<Vec<String>> {
     let serves = args.first().is_some_and(|action| action == "serve");
-    let count = args.len();
-    if serves {
-        args.retain(|word| word != "--migrate");
+    if !serves || !args.iter().any(|word| word == "--migrate") {
+        return None;
     }
-    args.len() < count
+    let production = args.iter().any(|word| word == "--production");
+    args.retain(|word| word != "--migrate" && word != "--production");
+    Some(production.then(|| "--production".to_owned()).into_iter().collect())
 }
 
 /// The migration of `serve --migrate` with a service that the person names. It
 /// gets the service and the variables that may be read, and never the
 /// operator's mark: this database is not one that this command made.
-fn named_migration(args: &[String]) -> Result<Migration> {
-    let mut rights = Vec::new();
+fn named_migration(args: &[String], mut rights: Vec<String>) -> Result<Migration> {
     for pair in args.windows(2) {
         let provider = pair[0] == "--service" && !pair[1].contains('=');
         if provider || pair[0] == "--read-env" {

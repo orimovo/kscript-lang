@@ -32,7 +32,7 @@ Open <http://127.0.0.1:8000/>. Guests read the notes, and nobody can add one yet
 | Part | Detail |
 | --- | --- |
 | `--service local` | A [local database](queues.md#the-local-queue) in `.kscript/services`, with the `kscript-services` program beside `kscript` |
-| `kscript serve --service local` | Runs new migrations first and prints their names. If one fails, nothing starts and the message names it. Any other service is never migrated by `serve`: use `kscript db migrate` |
+| `kscript serve --service local` | Runs new migrations first and prints their names. If one fails, nothing starts and the message names it. Any other service is migrated only with [`--migrate`](database.md#migrate-as-the-server-starts) |
 | `README.md` of the project | The commands and what each file is for |
 | ⚠️ `policies/note.kscript` | Nobody can add, change or delete notes until you write there who may. The tests of the project expect that too |
 

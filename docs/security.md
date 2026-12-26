@@ -1445,7 +1445,7 @@ A handler of a job is the application's code. It runs with the application's rig
 | Settings that point elsewhere | They name files of this folder, and at most one PostgreSQL database. With accounts also the outbox there. There is no mail service or key in them |
 | A `.env` of somebody else that names your database | Read only when it is yours, has one link and mode 0600. Git and an archive do not keep that mode. It is opened once, so a file that is exchanged after the check is not read. The address must be `127.0.0.1` or `::1`, and only `sslmode`, `connect_timeout` and `application_name` may stand after `?`. The start names the database when it changes |
 | The password in `.env` | It goes into the settings with mode 0600. No error, log, argument or lock holds it |
-| A migration of a project that you just got | Runs only with `--service local`, so only in the data of this project. Any other service needs `kscript db migrate` |
+| A migration of a project that you just got | Runs only with `--service local`, so only in the data of this project. Any other service needs `kscript db migrate`, or `serve --migrate` |
 | A mailed link in a log | `kscript serve` shows it only when its error output is a terminal, once, without control characters. Otherwise it stays in the outbox (mode 0700) |
 | A link that leads to somebody else | It always starts with `http://localhost` and the port of this server. With accounts, `--listen-public` is refused |
 | A link, a hard link or a folder of somebody else at one of these paths | Refused, also for `.kscript` itself |

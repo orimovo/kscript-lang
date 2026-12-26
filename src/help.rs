@@ -143,6 +143,7 @@ The default URL is http://127.0.0.1:8000/ and no certificate is required.
   --dev                      Reload on a save and say why an answer failed, also without a terminal
   --no-reload                Keep the version that started
   --migrate                  Apply the waiting migrations first. No server starts if one fails
+  --production               With --migrate, for a database on another machine
   --locked                   Require the matching dependency lock (give it last)
 
 Choose at most one listener option. Use a TLS reverse proxy for public HTTPS.
