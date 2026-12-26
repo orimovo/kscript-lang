@@ -1,8 +1,10 @@
 import "kscript/job" as job
 import "kscript/queue" as queue
 
-// Import this file in your main program, queue one with {{Name}}->dispatch(id: 1), and start
-// `kscript worker`.
+// In your main program, add
+//     import "kscript/job" as job
+//     import "./jobs/{{file}}.kscript" { {{Name}} }
+// then queue one with {{Name}}->dispatch(id: 1), and start `kscript worker`.
 export queue {{Name}}Jobs(retries: 3, backoff: 30s) {}
 
 export job {{Name}}(queues: [{{Name}}Jobs]) {
