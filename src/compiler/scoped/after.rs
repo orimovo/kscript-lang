@@ -85,7 +85,7 @@ impl Compiler<'_, '_> {
         let settled = self.fixed_hook(c, SETTLED, 1)?;
         self.emit(Op::Store(s.slot));
         self.emit(Op::Load(s.slot));
-        self.emit(Op::Call(settled, s.one));
+        self.emit(Op::Call(settled as u32, s.one as u32));
         let own = self.emit(Op::BranchFalse(0));
         self.emit(Op::Load(s.slot));
         let past = self.emit(Op::Jump(0));
@@ -107,10 +107,10 @@ impl Compiler<'_, '_> {
         let settled = self.fixed_hook(c, SETTLED, 1)?;
         self.emit(Op::Store(s.slot));
         self.emit(Op::Load(s.slot));
-        self.emit(Op::Call(settled, s.one));
+        self.emit(Op::Call(settled as u32, s.one as u32));
         let open = self.emit(Op::BranchFalse(0));
         self.emit(Op::Load(s.slot));
-        self.emit(Op::Call(s.miss, s.one));
+        self.emit(Op::Call(s.miss as u32, s.one as u32));
         for exit in c.exits.split_off(mark) {
             self.patch(exit);
         }
@@ -142,7 +142,7 @@ impl Compiler<'_, '_> {
                 self.emit(Op::Store(answer));
                 let request = self.declare("#request", asked.clone(), false)?;
                 self.emit(Op::Load(s.slot));
-                self.emit(Op::Call(hook, s.one));
+                self.emit(Op::Call(hook as u32, s.one as u32));
                 self.emit(Op::Store(request));
                 let at = span(function);
                 self.at = at;

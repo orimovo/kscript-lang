@@ -118,7 +118,7 @@ impl Compiler<'_, '_> {
             }
         }
         let layout = self.layout((0..f.params.len()).collect());
-        self.emit(Op::Call(id, layout));
+        self.emit(Op::Call(id as u32, layout as u32));
         // An `int` stays, as the exit code.
         let result = f.result.as_ref().map(|t| self.cx.resolve(self.module, t));
         let result = result.map(|t| self.cx.underlying(&t).into_owned());
@@ -159,7 +159,7 @@ impl Compiled {
 
     /// Whether KScript itself made this call, of `main`.
     fn implicit(&self, (body, pc): (usize, usize)) -> bool {
-        let call = |op: &Op| matches!(op, Op::Call(id, _) if Some(*id) == self.entry);
+        let call = |op: &Op| matches!(op, Op::Call(id, _) if Some(*id as usize) == self.entry);
         body == 0 && self.program.bodies[0].ops.iter().rposition(call) == Some(pc)
     }
 

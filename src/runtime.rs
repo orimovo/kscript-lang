@@ -1143,6 +1143,11 @@ pub fn boundary(
     if let Some(ty) = ty.strip_prefix('^') {
         return Ok(Ok(answer(value, ty, rules)));
     }
+    // `|` asks whether the value is one the type takes. It never fails: a
+    // library asks this of a value that it read from storage.
+    if let Some(ty) = ty.strip_prefix('|') {
+        return Ok(Ok(Val::Bool(boundary(value, ty, rules)?.is_ok())));
+    }
     // A leading `~` marks decoded request text: each field of the interface
     // is converted from text to its declared scalar type first (F22).
     // A leading `%` is an explicit decode (`Enum.decode`). `~` also decodes,

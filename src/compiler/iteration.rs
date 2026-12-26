@@ -78,7 +78,7 @@ impl Compiler<'_, '_> {
         self.emit(Op::Binary(same));
         let end = self.emit(Op::BranchFalse(0));
         let rest = self.key("rest");
-        self.emit(Op::LocalField(held, rest, false));
+        self.emit(Op::LocalField(held as u32, rest as u32, false));
         self.emit(Op::Store(source));
         let items = at(E::Property(named("#part"), "items".into(), false, e.start));
         let mut left = Left::default();
@@ -152,7 +152,7 @@ impl Compiler<'_, '_> {
             let (items, kind) = self.iterable(&t, e, l.value.is_some())?;
             if let Some(method) = items {
                 let k = self.key(method);
-                self.emit(Op::Method(k, 0));
+                self.emit(Op::Method(k as u32, 0));
             }
             self.emit(Op::Store(slot));
             self.emit(Op::Load(slot));
@@ -166,7 +166,7 @@ impl Compiler<'_, '_> {
         // Direct ranges use the iteration variable as the counter and never allocate a list.
         let begin = self.body.ops.len();
         // Inclusive ranges terminate at Advance, including at i64::MAX.
-        let end = (!inclusive).then(|| self.emit(Op::RangeEnd(counter, bound, 0)));
+        let end = (!inclusive).then(|| self.emit(Op::RangeEnd(counter as u32, bound as u32, 0)));
         if let Some((slot, kind)) = &collection {
             let slot = *slot;
             if let Some(value) = &l.value {
@@ -490,7 +490,7 @@ impl Compiler<'_, '_> {
         self.emit(Op::Store(counter));
         let push = self.key("push");
         let begin = self.body.ops.len();
-        let end = self.emit(Op::RangeEnd(counter, bound, 0));
+        let end = self.emit(Op::RangeEnd(counter as u32, bound as u32, 0));
         self.emit(Op::Load(items));
         self.emit(Op::Load(counter));
         self.emit(Op::Index);
@@ -507,12 +507,12 @@ impl Compiler<'_, '_> {
             self.emit(Op::Load(out));
             self.callback(&callback, item, &element)?;
         }
-        self.emit(Op::Method(push, 1));
+        self.emit(Op::Method(push as u32, 1));
         self.emit(Op::Store(out));
         if let Some(skip) = skip {
             self.patch(skip);
         }
-        let advance = self.emit(Op::Advance(counter, bound, 0));
+        let advance = self.emit(Op::Advance(counter as u32, bound as u32, 0));
         self.emit(Op::Jump(begin));
         self.patch(end);
         self.patch(advance);
@@ -521,7 +521,7 @@ impl Compiler<'_, '_> {
             self.emit(Op::Load(out));
             self.descending(args.get(1))?;
             let sort = self.key("#sortBy");
-            self.emit(Op::Method(sort, 2));
+            self.emit(Op::Method(sort as u32, 2));
         } else {
             self.emit(Op::Load(out));
             if name == "count" {
@@ -577,7 +577,7 @@ impl Compiler<'_, '_> {
         self.emit(Op::Load(pattern));
         self.emit(Op::Load(state));
         let find = self.key("#round");
-        self.emit(Op::Method(find, 2));
+        self.emit(Op::Method(find as u32, 2));
         self.emit(Op::Store(items));
         self.emit(Op::List(0));
         self.emit(Op::Store(out));
@@ -590,7 +590,7 @@ impl Compiler<'_, '_> {
         self.emit(Op::Int(1));
         self.emit(Op::Store(counter));
         let begin = self.body.ops.len();
-        let end = self.emit(Op::RangeEnd(counter, bound, 0));
+        let end = self.emit(Op::RangeEnd(counter as u32, bound as u32, 0));
         self.emit(Op::Load(items));
         self.emit(Op::Load(counter));
         self.emit(Op::Index);
@@ -599,9 +599,9 @@ impl Compiler<'_, '_> {
         let kind = self.callback(&callback, item, element)?;
         self.cast(&kind, "string", None)?;
         let push = self.key("push");
-        self.emit(Op::Method(push, 1));
+        self.emit(Op::Method(push as u32, 1));
         self.emit(Op::Store(out));
-        let advance = self.emit(Op::Advance(counter, bound, 0));
+        let advance = self.emit(Op::Advance(counter as u32, bound as u32, 0));
         self.emit(Op::Jump(begin));
         self.patch(end);
         self.patch(advance);
@@ -611,7 +611,7 @@ impl Compiler<'_, '_> {
         self.emit(Op::Load(done));
         self.emit(Op::Load(state));
         let join = self.key("#replaced");
-        self.emit(Op::Method(join, 4));
+        self.emit(Op::Method(join as u32, 4));
         self.emit(Op::Store(done));
         self.emit(Op::Load(items));
         self.emit(Op::Int(0));

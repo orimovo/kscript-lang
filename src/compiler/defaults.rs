@@ -14,7 +14,7 @@ impl Compiler<'_, '_> {
         let id = self.cx.names[owner][name];
         let taken = self.cx.functions[id - 1].1.params.len();
         let layout = self.layout((0..taken).collect());
-        self.emit(Op::Call(id, layout));
+        self.emit(Op::Call(id as u32, layout as u32));
         let result = self.cx.functions[id - 1].1.result.as_deref();
         let kind = self.cx.resolve(owner, result.unwrap_or("any"));
         self.cast(&kind, &self.cx.resolve(owner, written), None)

@@ -923,7 +923,7 @@ impl Compiler<'_, '_> {
             (block.reads, block.record)
         };
         let none = self.layout(vec![]);
-        self.emit(Op::Call(reads, none));
+        self.emit(Op::Call(reads as u32, none as u32));
         format!("#{record}")
     }
 
@@ -935,7 +935,7 @@ impl Compiler<'_, '_> {
             err("KS_SIGNATURE", self.at, &text)
         })?;
         let all = self.layout((0..count).collect());
-        self.emit(Op::Call(id, all));
+        self.emit(Op::Call(id as u32, all as u32));
         Ok(())
     }
 

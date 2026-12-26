@@ -132,7 +132,7 @@ impl Compiler<'_, '_> {
         let passed = self.emit(Op::BranchFalse(0));
         self.emit(Op::Load(payload));
         let ordinary = self.key("#ordinary");
-        self.emit(Op::Method(ordinary, 0));
+        self.emit(Op::Method(ordinary as u32, 0));
         let mistake = self.emit(Op::BranchFalse(0));
         let thrown = self.emit(Op::Jump(0));
         self.patch(mistake);
@@ -181,7 +181,7 @@ impl Compiler<'_, '_> {
             }
             // `alias.Name` is the error's own name at run time.
             let word = self.key(part.rsplit('.').next().unwrap_or(part));
-            self.emit(Op::LocalField(slot, field, false));
+            self.emit(Op::LocalField(slot as u32, field as u32, false));
             self.emit(Op::String(word));
             self.emit(Op::Binary(equal));
         }
@@ -258,7 +258,7 @@ impl Compiler<'_, '_> {
                 self.emit(Op::Binary(equal));
                 let other = self.emit(Op::KeepFalse(0));
                 let word = self.key(name);
-                self.emit(Op::LocalField(slot, type_key, false));
+                self.emit(Op::LocalField(slot as u32, type_key as u32, false));
                 self.emit(Op::String(word));
                 self.emit(Op::Binary(equal));
                 self.patch(other);
@@ -672,7 +672,7 @@ impl Compiler<'_, '_> {
                 None if mistakes => {
                     self.emit(Op::Load(slot));
                     let ordinary = self.key("#ordinary");
-                    self.emit(Op::Method(ordinary, 0));
+                    self.emit(Op::Method(ordinary as u32, 0));
                     Some(self.emit(Op::BranchFalse(0)))
                 }
                 None => None,

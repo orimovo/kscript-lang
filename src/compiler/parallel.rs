@@ -100,12 +100,14 @@ impl Compiler<'_, '_> {
         let reject = |message| Err(err("KS_PARALLEL", at, message));
         for &op in ops {
             match op {
-                Op::Load(slot) | Op::LocalField(slot, _, _) if mutable.contains(&slot) => {
+                Op::Load(slot) if mutable.contains(&slot) => return reject(MUTABLE),
+                Op::LocalField(slot, _, _) if mutable.contains(&(slot as usize)) => {
                     return reject(MUTABLE);
                 }
-                Op::Store(slot) | Op::SetPath(slot, _) if slot < outer => return reject(MUTABLE),
+                Op::Store(slot) if slot < outer => return reject(MUTABLE),
+                Op::SetPath(slot, _) if (slot as usize) < outer => return reject(MUTABLE),
                 Op::Attach(_, _, layout) | Op::Closure(_, layout, _)
-                    if self.cx.program.slots[layout]
+                    if self.cx.program.slots[layout as usize]
                         .iter()
                         .step_by(2)
                         .any(|slot| mutable.contains(slot)) =>
@@ -219,13 +221,16 @@ impl Context<'_> {
                         Op::Host(_) => HOST,
                         Op::Apply(_) | Op::Invoke(..) => DYNAMIC,
                         Op::Method(k, _)
-                            if matches!(&*self.program.strings[k], "#slotGet" | "#slotPut") =>
+                            if matches!(
+                                &*self.program.strings[k as usize],
+                                "#slotGet" | "#slotPut"
+                            ) =>
                         {
                             SLOT
                         }
                         Op::Call(target, _) => {
                             if seen.insert(target) {
-                                pending.push(&bodies[target].ops);
+                                pending.push(&bodies[target as usize].ops);
                             }
                             continue;
                         }

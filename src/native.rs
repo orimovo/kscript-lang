@@ -453,7 +453,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
     // codec.rs ships only with programs that call one of its methods.
     let codec = if reached().flat_map(|(_, b)| &b.ops).any(|op| {
         matches!(*op, Op::Method(k, _) if matches!(
-            program.strings[k].as_ref(),
+            program.strings[k as usize].as_ref(),
             "parseJson"
                 | "toJson"
                 | "jsonAs"
@@ -478,10 +478,9 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
     };
     writeln!(source, "pub mod codec {{\n{codec}\n}}").unwrap();
     // As does slots.rs, only with an add-on that uses `call.key` or `slot`.
-    let slots = if reached()
-        .flat_map(|(_, b)| &b.ops)
-        .any(|op| matches!(*op, Op::Method(k, _) if program.strings[k].starts_with("#slot")))
-    {
+    let slots = if reached().flat_map(|(_, b)| &b.ops).any(
+        |op| matches!(*op, Op::Method(k, _) if program.strings[k as usize].starts_with("#slot")),
+    ) {
         runtime_source(slots)
     } else {
         r#"pub fn call(_: &crate::values::Val, _: &str, _: &[crate::values::Val]) -> Result<crate::values::Val, String> {
@@ -888,7 +887,12 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             let method=s.methods.resolve(&s.stack,args.len(),id,required)?;
             let (slots,run):(usize,fn(&mut State,usize)->Result<(),String>)=match method.as_ref().map_or(id,|m|m.body){");
         for id in targets {
-            writeln!(source, "{id}=>({},f{id}),", program.bodies[id].slots).unwrap();
+            writeln!(
+                source,
+                "{id}=>({},f{id}),",
+                program.bodies[id as usize].slots
+            )
+            .unwrap();
         }
         source.push_str(
             "_=>return Err(\"KS_BLOCK_METHOD\".into())};
@@ -949,7 +953,12 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             let (slots,run):(usize,fn(&mut State,usize)->Result<(),String>)=match callee.body{",
         );
         for id in &closures {
-            writeln!(source, "{id}=>({},f{id}),", program.bodies[*id].slots).unwrap();
+            writeln!(
+                source,
+                "{id}=>({},f{id}),",
+                program.bodies[*id as usize].slots
+            )
+            .unwrap();
         }
         source.push_str(
             "_=>return Err(\"KS_CALL\".into())};
@@ -971,10 +980,11 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
                 | Op::Jump(d)
                 | Op::KeepTrue(d)
                 | Op::KeepFalse(d)
-                | Op::KeepValue(d)
-                | Op::RangeEnd(_, _, d)
-                | Op::Advance(_, _, d) => {
+                | Op::KeepValue(d) => {
                     blocks.insert(d);
+                }
+                Op::RangeEnd(_, _, d) | Op::Advance(_, _, d) => {
+                    blocks.insert(d as usize);
                 }
                 _ => {}
             }
@@ -1079,19 +1089,19 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
                 }
                 if let Op::Method(k, n) = op
                     && let Some((slot, keys)) = crate::vm::destination(&body.ops[pc + 1..])
-                    && crate::values::updates(&program.strings[k], n)
+                    && crate::values::updates(&program.strings[k as usize], n as usize)
                 {
                     // As the VM does before the call.
                     match keys {
                         0 => writeln!(
                             source,
                             "runtime::release(&s.stack,{n},{:?},local_mut(&mut s.locals,base,{slot}));",
-                            program.strings[k]
+                            program.strings[k as usize]
                         ),
                         _ => writeln!(
                             source,
                             "local_mut(&mut s.locals,base,{slot}).release_path(&s.stack,{n},{:?},{keys});",
-                            program.strings[k]
+                            program.strings[k as usize]
                         ),
                     }
                     .unwrap();
@@ -1290,9 +1300,9 @@ fn range_batch(
     let Advance(counter, bound, exit) = ops[advance] else {
         return None;
     };
-    if exit != advance + 2
+    if exit != (advance + 2) as u32
         || !matches!(ops.get(advance + 1), Some(Jump(back)) if *back == pc)
-        || blocks.range(pc + 1..exit).next().is_some()
+        || blocks.range(pc + 1..exit as usize).next().is_some()
     {
         return None;
     }
@@ -1308,7 +1318,7 @@ fn range_batch(
         code: std::string::String::new(),
         depth: 0,
         batch: Some(Batch {
-            slots: BTreeSet::from([counter, bound]),
+            slots: BTreeSet::from([counter as usize, bound as usize]),
             steps: begin - pc + 2, // optional RangeEnd, Advance and Jump
             ..Batch::default()
         }),
@@ -1323,7 +1333,10 @@ fn range_batch(
         begin = end + 1;
     }
     let batch = run.batch?;
-    if batch.writes.is_empty() || batch.writes.contains(&counter) || batch.writes.contains(&bound) {
+    if batch.writes.is_empty()
+        || batch.writes.contains(&(counter as usize))
+        || batch.writes.contains(&(bound as usize))
+    {
         return None;
     }
 
@@ -1346,7 +1359,7 @@ fn range_batch(
     if no_host
         && batch.slots.iter().all(|&i| literal(i).is_some())
         && let Some((acc, value, cost)) =
-            crate::vm::reduction::fold(p, &ops[pc..exit], literal, crate::runtime::STEPS)
+            crate::vm::reduction::fold(p, &ops[pc..exit as usize], literal, crate::runtime::STEPS)
     {
         write!(out, " && s.remaining >= {cost}").unwrap();
         for &slot in &batch.slots {
@@ -1357,7 +1370,7 @@ fn range_batch(
             )
             .unwrap();
         }
-        writeln!(out, " {{s.remaining-={cost}; s.store_int(base+{acc},{value}); s.store_int(base+{counter},{});}}", literal(bound)?).unwrap();
+        writeln!(out, " {{s.remaining-={cost}; s.store_int(base+{acc},{value}); s.store_int(base+{counter},{});}}", literal(bound as usize)?).unwrap();
         return Some(out);
     }
     out.push_str(" && let (");
@@ -1390,7 +1403,7 @@ fn range_batch(
         "r{counter}+=delta; done+=1;\n}}\ns.remaining-=done as usize*{cost};"
     )
     .unwrap();
-    for slot in batch.writes.iter().chain([&counter]) {
+    for slot in batch.writes.iter().chain([&(counter as usize)]) {
         writeln!(out, "s.store_int(base+{slot},r{slot});").unwrap();
     }
     out.push_str("}\n");
@@ -1475,8 +1488,8 @@ impl Scalars<'_> {
                     )
                 }
                 Call(target, layout) if !leaf => {
-                    let callee = &p.bodies[target];
-                    let args = &p.slots[layout];
+                    let callee = &p.bodies[target as usize];
+                    let args = &p.slots[layout as usize];
                     if args.len() != callee.slots || args.len() > LEAF_OPS {
                         return None;
                     }
@@ -1492,7 +1505,7 @@ impl Scalars<'_> {
                     // A leaf cannot enter another frame, mutate locals, or
                     // observe the frame other than by loading its arguments.
                     self.call = (!p.places.is_empty()).then_some((id, pc));
-                    self.expression(p, target, 0..callee.ops.len().min(LEAF_OPS), true)?;
+                    self.expression(p, target as usize, 0..callee.ops.len().min(LEAF_OPS), true)?;
                     self.call = None;
                     continue;
                 }
@@ -1534,7 +1547,7 @@ fn null(op: Op) -> Option<String> {
         Op::Field(..) | Op::Unary(_) => below(0),
         Op::Index => below(1),
         Op::Binary(_) | Op::Compare(_) => format!("{}||{}", below(0), below(1)),
-        Op::Method(_, n) => below(n),
+        Op::Method(_, n) => below(n as usize),
         Op::LocalField(slot, ..) => format!("matches!(local(&s.locals,base,{slot}),Val::Null)"),
         _ => return None,
     })
@@ -1578,7 +1591,7 @@ fn instruction(
         Join(n) => format!("runtime::join(&mut s.stack,{n})?"),
         LocalField(slot, k, optional) => format!(
             "runtime::local_field(local(&s.locals,base,{slot}), {}, {optional}, s.stack.len())?",
-            string(k)
+            string(k as usize)
         ),
         Field(k, optional) => format!(
             "{{let v=s.pop()?; if {optional} && v==Val::Null{{v}}else{{v.field({})?}}}}",
@@ -1621,7 +1634,7 @@ fn instruction(
         }
         Method(k, n) => format!(
             "runtime::method(&mut s.stack,{}, {n}).inspect_err(|code|{{if code==\"KS_TYPE\"{{s.threw(runtime::type_error())}}}})?",
-            string(k)
+            string(k as usize)
         ),
         Handle(k) => format!("Val::Handle({}.into())", string(k)),
         IsStruct(k) => format!("{{let v=s.pop()?;Val::Bool(s.rules[{k}].holds(&v,&s.rules))}}"),
@@ -1640,8 +1653,8 @@ fn instruction(
         Cast(k) => format!("runtime::cast(s.pop()?,{},&s.rules)?", string(k)),
         CastOwn(k, words) => format!(
             "runtime::cast_own(s.pop()?,{},&s.rules,{})?",
-            string(k),
-            string(words)
+            string(k as usize),
+            string(words as usize)
         ),
         Unary(k) => format!("s.pop()?.unary({})?", string(k)),
         Binary(k) | Compare(k) => {
@@ -1664,7 +1677,7 @@ fn instruction(
         Assert => "{if !boolean(&s.pop()?)?{return Err(\"KS_ASSERT\".into())}Val::Null}".into(),
         Closure(body, layout, signature) => format!(
             "{{let (v,cost)=s.methods.closure({body},{signature},s.rules.get({signature}).ok_or(\"KS_INSTRUCTION\")?,&s.locals[base..],&{:?})?;s.charge(cost)?;v}}",
-            p.slots[layout]
+            p.slots[layout as usize]
         ),
         _ => {
             let stmt = match op {
@@ -1700,20 +1713,20 @@ fn instruction(
                 AssertBool => "boolean(s.top()?)?;".into(),
                 Attach(id, body, layout) => format!(
                     "{{let cost=s.methods.attach(s.stack.last_mut().ok_or(\"KS_STACK\")?,{id},{body},&s.locals[base..],&{:?})?;s.charge(cost)?;}}",
-                    p.slots[layout]
+                    p.slots[layout as usize]
                 ),
                 Apply(count) => format!("apply(s,{count}){passed}?;"),
                 Invoke(id, layout, required) => {
-                    format!("invoke(s,{id},&{:?},{required}){passed}?;", p.slots[layout])
+                    format!("invoke(s,{id},&{:?},{required}){passed}?;", p.slots[layout as usize])
                 }
                 Call(id, layout) => format!(
                     "{{let next=s.enter({}, &{:?})?;let result=f{id}(s,next);s.leave(next);result{passed}?;}}",
-                    p.bodies[id].slots, p.slots[layout]
+                    p.bodies[id as usize].slots, p.slots[layout as usize]
                 ),
                 Guard(d, all) => format!("guards.push(((s.stack.len(),{d}),{all}));"),
                 Unguard => "guards.pop().ok_or(\"KS_STACK\")?;".into(),
                 NotSql => "s.stack.last().ok_or(\"KS_STACK\")?.not_sql()?;".into(),
-                Unwritten(_, name) => format!("return Err(problems::untyped({}).into());", string(name)),
+                Unwritten(_, name) => format!("return Err(problems::untyped({}).into());", string(name as usize)),
                 Fail(k) => format!("return Err({}.to_string().into());", string(k)),
                 Raise => {
                     "let (value,code)=runtime::raise(s.pop()?,std::iter::once(s.location))?;s.thrown=Some(value);return Err(code);"

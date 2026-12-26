@@ -70,6 +70,7 @@ mod example_environment;
 mod extensions;
 mod fast_build;
 mod faults;
+mod field_fits;
 mod field_rules;
 mod formatter;
 mod function_guards;

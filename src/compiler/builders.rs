@@ -99,8 +99,8 @@ pub(crate) fn compile_builder(
             c.cast("any", "map", None)?;
             let pair = c.layout(vec![0, 1]);
             let single = c.layout(vec![0]);
-            c.emit(Op::Call(block, pair));
-            c.emit(Op::Call(id, single));
+            c.emit(Op::Call(block as u32, pair as u32));
+            c.emit(Op::Call(id as u32, single as u32));
             if let Some(name) = handler {
                 let (command, g) = c.command_export(owner, name, 2)?;
                 if c.cx.resolve(owner, &g.params[1].ty) != c.cx.resolve(0, &f.params[0].ty) {
@@ -110,7 +110,7 @@ pub(crate) fn compile_builder(
                         "Handler must take the builder interface",
                     ));
                 }
-                c.emit(Op::Call(command, pair));
+                c.emit(Op::Call(command as u32, pair as u32));
             }
             c.end_plan(guard);
             Ok(())

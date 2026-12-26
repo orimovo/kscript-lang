@@ -52,12 +52,12 @@ impl Encoder {
         self.words.extend_from_slice(&n.to_le_bytes());
         (self.words.len() + self.text.len() < LIMIT).then_some(())
     }
-    fn usize(&mut self, n: usize) -> Option<()> {
-        self.word(u32::try_from(n).ok()?)
+    fn usize(&mut self, n: impl TryInto<u32>) -> Option<()> {
+        self.word(n.try_into().ok()?)
     }
     /// In the instruction just written, above its number.
-    fn at(&mut self, n: usize) -> Option<()> {
-        let index = u32::try_from(n).ok().filter(|n| n >> 24 == 0)?;
+    fn at(&mut self, n: impl TryInto<u32>) -> Option<()> {
+        let index: u32 = n.try_into().ok().filter(|n| n >> 24 == 0)?;
         let start = self.words.len() - 3;
         self.words[start..].copy_from_slice(&index.to_le_bytes()[..3]);
         Some(())
@@ -112,7 +112,7 @@ impl Encoder {
             self.text(s)?;
         }
         self.usize(program.slots.len())?;
-        self.usize(program.slots.iter().map(Vec::len).sum())?;
+        self.usize(program.slots.iter().map(Vec::len).sum::<usize>())?;
         for layout in &program.slots {
             self.usize(layout.len())?;
             for &i in layout {
@@ -120,7 +120,7 @@ impl Encoder {
             }
         }
         #[cfg(feature = "host")]
-        self.usize(program.ahead.1.into())?;
+        self.usize(usize::from(program.ahead.1))?;
         #[cfg(not(feature = "host"))]
         self.usize(0)?;
         self.usize(program.rules.len())?;

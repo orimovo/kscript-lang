@@ -30,6 +30,8 @@ pub(crate) mod periodic;
 pub(crate) mod reduction;
 mod text;
 
+/// An instruction is 16 bytes, and a built program holds thousands of them for as
+/// long as it runs: one with two or more numbers holds them as `u32`, as its image does.
 #[derive(Clone, Copy, Debug)]
 pub enum Op {
     Int(i64),
@@ -41,9 +43,9 @@ pub enum Op {
     Load(usize),
     Store(usize),
     /// Assign under a local: the stack holds the keys, then the value.
-    SetPath(usize, usize),
+    SetPath(u32, u32),
     /// Drop roots in the frame-relative, half-open interval [start, end).
-    Clear(usize, usize),
+    Clear(u32, u32),
     Pop,
     Echo,
     List(usize),
@@ -51,10 +53,10 @@ pub enum Op {
     Join(usize),
     Index,
     Field(usize, bool),
-    LocalField(usize, usize, bool),
+    LocalField(u32, u32, bool),
     #[cfg(feature = "host")]
     Host(usize),
-    Method(usize, usize),
+    Method(u32, u32),
     Unary(usize),
     Binary(usize),
     /// The comparison directly inside an `assert`, which reports both sides.
@@ -62,7 +64,7 @@ pub enum Op {
     AddInt,
     SubInt,
     MulInt,
-    RangeEnd(usize, usize, usize),
+    RangeEnd(u32, u32, u32),
     Cast(usize),
     CastChoice(usize),
     /// Convert handler parameter text, yielding null when invalid.
@@ -76,17 +78,17 @@ pub enum Op {
     Boundary(usize),
     Assert,
     AssertBool,
-    Advance(usize, usize, usize),
+    Advance(u32, u32, u32),
     Jump(usize),
     BranchFalse(usize),
     KeepTrue(usize),
     KeepFalse(usize),
     KeepValue(usize),
-    Call(usize, usize),
-    Attach(usize, usize, usize),
-    Invoke(usize, usize, bool),
+    Call(u32, u32),
+    Attach(u32, u32, u32),
+    Invoke(u32, u32, bool),
     /// Create a function value: body, capture layout and parameter count.
-    Closure(usize, usize, usize),
+    Closure(u32, u32, u32),
     /// Call the function value below the given number of arguments.
     Apply(usize),
     Group(usize, bool),
@@ -102,13 +104,13 @@ pub enum Op {
     IsStruct(usize),
     /// A call where no type is written, of a method that needs a right: the
     /// function and its name. See `compiler/own_methods.rs`.
-    Unwritten(usize, usize),
+    Unwritten(u32, u32),
     /// `Cast` of what a picked method gave. A failure says which one ran.
-    CastOwn(usize, usize),
+    CastOwn(u32, u32),
     /// Fail with the code in the string table.
     Fail(usize),
     /// `Map` for a struct of the type of this rule, which a call may pick by.
-    MapAs(usize, usize),
+    MapAs(u32, u32),
     /// The type the value on top carries, as a number: 0 for none.
     Mark,
     /// Where the failure came from that this handler took just now.
@@ -119,6 +121,7 @@ pub enum Op {
     #[cfg(feature = "parallel-exec")]
     Fork(usize),
 }
+const _: () = assert!(size_of::<Op>() <= 16);
 #[derive(Clone, Debug)]
 pub struct Body {
     pub slots: usize,
@@ -290,12 +293,12 @@ impl Ranges {
 /// Each body that an instruction names. One left out here is a miscompile.
 pub(crate) fn named(op: Op, mut found: impl FnMut(usize)) {
     match op {
-        Op::Call(id, _) | Op::Invoke(id, _, _) | Op::Closure(id, _, _) => found(id),
+        Op::Call(id, _) | Op::Invoke(id, _, _) | Op::Closure(id, _, _) => found(id as usize),
         // The first operand is the method's key, which is also its fallback
         // body.
         Op::Attach(key, body, _) => {
-            found(key);
-            found(body);
+            found(key as usize);
+            found(body as usize);
         }
         _ => {}
     }
@@ -401,7 +404,7 @@ pub(crate) fn destination(next: &[Op]) -> Option<(usize, usize)> {
     };
     match *next.first()? {
         Op::Store(slot) => Some((slot, 0)),
-        Op::SetPath(slot, keys) => Some((slot, keys)),
+        Op::SetPath(slot, keys) => Some((slot as usize, keys as usize)),
         _ => None,
     }
 }
@@ -1041,10 +1044,10 @@ impl Program {
                 }
                 SetPath(i, n) => {
                     let value = pop!();
-                    let at = stack.len().checked_sub(n).ok_or("KS_STACK")?;
+                    let at = stack.len().checked_sub(n as usize).ok_or("KS_STACK")?;
                     let mut cost = 0;
-                    let done = locals[f.base + i].set_path(&stack[at..], value, &mut cost);
-                    let null = done.is_err() && locals[f.base + i].null_on(&stack[at..]);
+                    let done = locals[f.base + i as usize].set_path(&stack[at..], value, &mut cost);
+                    let null = done.is_err() && locals[f.base + i as usize].null_on(&stack[at..]);
                     stack.truncate(at);
                     charge!(cost);
                     match done {
@@ -1053,7 +1056,7 @@ impl Program {
                     }
                 }
                 Clear(start, end) => {
-                    locals[f.base + start..f.base + end].fill(Val::Null);
+                    locals[f.base + start as usize..f.base + end as usize].fill(Val::Null);
                     continue;
                 }
                 Pop => {
@@ -1069,10 +1072,12 @@ impl Program {
                     Ok(value) => value,
                     Err(code) => failed!(code, false),
                 },
-                MapAs(n, k) => match runtime::map_as(&mut stack, n, self.rules[k].shape) {
-                    Ok(value) => value,
-                    Err(code) => failed!(code, false),
-                },
+                MapAs(n, k) => {
+                    match runtime::map_as(&mut stack, n as usize, self.rules[k as usize].shape) {
+                        Ok(value) => value,
+                        Err(code) => failed!(code, false),
+                    }
+                }
                 Mark => Val::Int(pop!().mark()),
                 Where => runtime::came(frames.len(), &self.places),
                 Join(n) => runtime::join(&mut stack, n)?,
@@ -1087,8 +1092,9 @@ impl Program {
                 LocalField(slot, key, optional) => {
                     // This fuses a Load with a Field. Charge both steps.
                     remaining = remaining.checked_sub(1).ok_or("KS_STEP_LIMIT")?;
-                    let base = &locals[f.base + slot];
-                    match runtime::local_field(base, &strings[key], optional, stack.len()) {
+                    let base = &locals[f.base + slot as usize];
+                    match runtime::local_field(base, &strings[key as usize], optional, stack.len())
+                    {
                         Ok(value) => value,
                         Err(code) => {
                             let null = *base == Val::Null;
@@ -1185,7 +1191,9 @@ impl Program {
                     continue;
                 }
                 IsStruct(k) => Val::Bool(self.rules[k].holds(&pop!(), &self.rules)),
-                Unwritten(_, name) => return Err(crate::problems::untyped(&strings[name])),
+                Unwritten(_, name) => {
+                    return Err(crate::problems::untyped(&strings[name as usize]));
+                }
                 Fail(k) => return Err(strings[k].to_string()),
                 Raise => {
                     let (value, code) = runtime::raise(pop!(), places(f, frames))?;
@@ -1195,17 +1203,17 @@ impl Program {
                     // A debugger may show the variable before it is stored.
                     if !observed
                         && let Some((slot, keys)) = destination(&ops[f.pc..])
-                        && crate::values::updates(&strings[k], n)
+                        && crate::values::updates(&strings[k as usize], n as usize)
                     {
                         let local = &mut locals[f.base + slot];
                         match keys {
-                            0 => runtime::release(&stack, n, &strings[k], local),
-                            _ => local.release_path(&stack, n, &strings[k], keys),
+                            0 => runtime::release(&stack, n as usize, &strings[k as usize], local),
+                            _ => local.release_path(&stack, n as usize, &strings[k as usize], keys),
                         }
                     }
-                    let receiver = stack.len().checked_sub(n + 1).map(|at| &stack[at]);
+                    let receiver = stack.len().checked_sub(n as usize + 1).map(|at| &stack[at]);
                     let null = matches!(receiver, Some(Val::Null));
-                    match runtime::method(&mut stack, &strings[k], n) {
+                    match runtime::method(&mut stack, &strings[k as usize], n as usize) {
                         Ok(value) => matched!(value),
                         Err(code) if code == "KS_TYPE" => {
                             let failure = runtime::type_error();
@@ -1240,9 +1248,9 @@ impl Program {
                 RangeEnd(counter, bound, end) => {
                     // The header has already consumed one step. Charging full
                     // iterations also accounts for the final exit check.
-                    visit_range!(f.pc - 1, end);
-                    if locals[f.base + counter] == locals[f.base + bound] {
-                        f.pc = end;
+                    visit_range!(f.pc - 1, end as usize);
+                    if locals[f.base + counter as usize] == locals[f.base + bound as usize] {
+                        f.pc = end as usize;
                     }
                     continue;
                 }
@@ -1281,7 +1289,7 @@ impl Program {
                 OptionalField(k) => runtime::optional_field(pop!(), &strings[k])?,
                 Cast(k) => matched!(runtime::cast(pop!(), &strings[k], &self.rules)?),
                 CastOwn(k, words) => {
-                    let (kind, words) = (&strings[k], &strings[words]);
+                    let (kind, words) = (&strings[k as usize], &strings[words as usize]);
                     matched!(runtime::cast_own(pop!(), kind, &self.rules, words)?)
                 }
                 Assert => {
@@ -1295,8 +1303,8 @@ impl Program {
                     continue;
                 }
                 Advance(counter, bound, exit) => {
-                    if !runtime::advance(&mut locals[f.base..], counter, bound)? {
-                        f.pc = exit
+                    if !runtime::advance(&mut locals[f.base..], counter as usize, bound as usize)? {
+                        f.pc = exit as usize
                     }
                     continue;
                 }
@@ -1335,25 +1343,25 @@ impl Program {
                 Attach(id, body, layout) => {
                     let cost = methods.attach(
                         stack.last_mut().ok_or("KS_STACK")?,
-                        id,
-                        body,
+                        id as usize,
+                        body as usize,
                         &locals[f.base..],
-                        self.slots.get(layout).ok_or("KS_STACK")?,
+                        self.slots.get(layout as usize).ok_or("KS_STACK")?,
                     )?;
                     charge!(cost);
                     continue;
                 }
                 Call(id, layout) | Invoke(id, layout, _) => {
-                    let args = self.slots.get(layout).ok_or("KS_STACK")?;
+                    let args = self.slots.get(layout as usize).ok_or("KS_STACK")?;
                     let method = match op {
                         Invoke(_, _, required) => {
-                            methods.resolve(&stack, args.len(), id, required)?
+                            methods.resolve(&stack, args.len(), id as usize, required)?
                         }
                         _ => None,
                     };
-                    let id = method.as_ref().map_or(id, |m| m.body);
+                    let id = method.as_ref().map_or(id, |m| m.body as u32);
                     let base = locals.len();
-                    let count = self.bodies.get(id).ok_or("KS_INSTRUCTION")?.slots;
+                    let count = self.bodies.get(id as usize).ok_or("KS_INSTRUCTION")?.slots;
                     if frames.len() >= 256 || count > 65_536 - base {
                         return Err(LIMIT.into());
                     }
@@ -1367,21 +1375,21 @@ impl Program {
                     frames.push(std::mem::replace(
                         f,
                         Frame {
-                            body: id,
+                            body: id as usize,
                             pc: 0,
                             base,
                         },
                     ));
-                    ops = &self.bodies[id].ops;
+                    ops = &self.bodies[id as usize].ops;
                     continue;
                 }
                 Closure(body, layout, signature) => {
                     let (value, cost) = methods.closure(
-                        body,
-                        signature,
-                        self.rules.get(signature).ok_or("KS_INSTRUCTION")?,
+                        body as usize,
+                        signature as usize,
+                        self.rules.get(signature as usize).ok_or("KS_INSTRUCTION")?,
                         &locals[f.base..],
-                        self.slots.get(layout).ok_or("KS_STACK")?,
+                        self.slots.get(layout as usize).ok_or("KS_STACK")?,
                     )?;
                     charge!(cost);
                     value

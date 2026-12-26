@@ -129,7 +129,7 @@ fn uses_host(ops: &[Op], hosts: &[bool]) -> bool {
         // The compiler refuses a target it cannot follow, so none is here.
         Op::Host(_) | Op::Apply(_) | Op::Invoke(..) => true,
         Op::Call(next, _) | Op::Closure(next, _, _) | Op::Attach(_, next, _) => {
-            hosts.get(next).copied().unwrap_or(true)
+            hosts.get(next as usize).copied().unwrap_or(true)
         }
         _ => false,
     })

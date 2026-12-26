@@ -231,7 +231,7 @@ impl Compiler<'_, '_> {
             self.emit(Op::String(key));
         }
         let layout = self.layout((0..=literals.len()).collect());
-        self.emit(Op::Call(id, layout));
+        self.emit(Op::Call(id as u32, layout as u32));
         Ok("string".into())
     }
 
@@ -310,7 +310,7 @@ impl Compiler<'_, '_> {
             return Err(err("KS_ARGUMENT", self.at, &message));
         }
         let layout = self.layout(vec![]);
-        self.emit(Op::Call(heard, layout));
+        self.emit(Op::Call(heard as u32, layout as u32));
         Ok("string".into())
     }
 
@@ -451,7 +451,7 @@ impl Compiler<'_, '_> {
         let key = self.key(field);
         self.emit(Op::String(key));
         let layout = self.layout(vec![0]);
-        self.emit(Op::Call(id, layout));
+        self.emit(Op::Call(id as u32, layout as u32));
         Ok("string".into())
     }
 
@@ -662,14 +662,18 @@ impl Context<'_> {
     /// Why a computed value cannot reach `op`, or the functions it leads to.
     fn effect(&self, op: &Op, pending: &mut Vec<usize>) -> Option<&'static str> {
         match *op {
-            Op::Call(to, _) | Op::Closure(to, _, _) | Op::Attach(_, to, _) => pending.push(to),
+            Op::Call(to, _) | Op::Closure(to, _, _) | Op::Attach(_, to, _) => {
+                pending.push(to as usize)
+            }
             // Measuring text only reads its argument.
             Op::Host(k) if &*self.program.strings[k] == "hostByteLength" => {}
             Op::Host(_) | Op::Echo => {
                 return Some("A computed value only reads the component's fields");
             }
             // What an add-on kept depends on earlier calls and the clock.
-            Op::Method(k, _) if matches!(&*self.program.strings[k], "#slotGet" | "#slotPut") => {
+            Op::Method(k, _)
+                if matches!(&*self.program.strings[k as usize], "#slotGet" | "#slotPut") =>
+            {
                 return Some("A computed value cannot use an add-on that keeps results");
             }
             // Which function runs is not known here.

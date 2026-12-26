@@ -13,7 +13,7 @@ pub(super) fn apply(
     let &[ref body @ .., Advance(counter, bound, exit), Jump(start)] = ops else {
         return None;
     };
-    if exit != start + ops.len() || bound != counter + 1 {
+    if exit != (start + ops.len()) as u32 || bound != counter + 1 {
         return None;
     }
     let body = match body {
@@ -25,8 +25,8 @@ pub(super) fn apply(
         Val::Int(n) => Some(n),
         _ => None,
     };
-    let stop = read(bound)?;
-    let count = usize::try_from(read(counter)?.abs_diff(stop)).ok()?;
+    let stop = read(bound as usize)?;
+    let count = usize::try_from(read(counter as usize)?.abs_diff(stop)).ok()?;
     if count < 64 || count > *remaining / ops.len() {
         return None;
     }
@@ -34,7 +34,7 @@ pub(super) fn apply(
     let &[Load(state), ref rest @ ..] = body else {
         return None;
     };
-    if state >= counter {
+    if state >= counter as usize {
         return None;
     }
     let (expr, accumulator, subtract) = match rest {
@@ -45,7 +45,7 @@ pub(super) fn apply(
             Load(s),
             sign @ (AddInt | SubInt),
             Store(b),
-        ] if *d == state && *s == state && a == b && *a < counter && *a != state => {
+        ] if *d == state && *s == state && a == b && *a < counter as usize && *a != state => {
             (expr, Some(*a), matches!(sign, SubInt))
         }
         [expr @ .., Store(d)] if *d == state => (expr, None, false),
@@ -53,7 +53,9 @@ pub(super) fn apply(
     };
     let invariant = |op: &Op| match *op {
         Int(n) => Some(n),
-        Load(slot) if slot != counter && slot != state && Some(slot) != accumulator => read(slot),
+        Load(slot) if slot != counter as usize && slot != state && Some(slot) != accumulator => {
+            read(slot)
+        }
         _ => None,
     };
     let (expr, scale) = match expr {
@@ -95,7 +97,7 @@ pub(super) fn apply(
     if let Some(slot) = accumulator {
         locals[slot] = Val::Int(sum);
     }
-    locals[counter] = Val::Int(stop);
+    locals[counter as usize] = Val::Int(stop);
     *remaining -= count * ops.len();
     Some(())
 }

@@ -140,7 +140,7 @@ impl Compiler<'_, '_> {
             };
             let named = self.any_of(&names, |compiler, name| {
                 let word = compiler.key(name);
-                compiler.emit(Op::LocalField(slot, field, false));
+                compiler.emit(Op::LocalField(slot as u32, field as u32, false));
                 compiler.emit(Op::String(word));
                 compiler.emit(Op::Binary(equal));
             });

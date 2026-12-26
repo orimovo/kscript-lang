@@ -3,7 +3,7 @@
 //! fences too: where the two leave a doubt, the name counts as used.
 use crate::{
     json::json,
-    maps::{BTreeMap, BTreeSet},
+    maps::{BTreeMap, BTreeSet, HashMap, HashSet},
     modules::{Module, names_blocks, views_block},
     naming::{Item, visit},
     syntax::{self, Child, E, Expr, Function, S, Stmt},
@@ -41,7 +41,8 @@ impl Word<'_> {
 
 struct Code<'a> {
     source: &'a str,
-    words: BTreeMap<&'a str, Vec<Word<'a>>>,
+    /// Each name with its places, which stand in the order of the file.
+    words: HashMap<&'a str, Vec<Word<'a>>>,
     tokens: Vec<(usize, &'a str)>,
 }
 
@@ -58,8 +59,16 @@ impl<'a> Code<'a> {
         }
         let comment = |text: &str| text.starts_with("//") || text.starts_with("/*");
         let tokens: Vec<_> = all.iter().copied().filter(|t| !comment(t.1)).collect();
-        let mut words: BTreeMap<&str, Vec<Word<'a>>> = BTreeMap::new();
-        for (index, &(at, text)) in tokens.iter().enumerate() {
+        let mut words: HashMap<&str, Vec<Word<'a>>> = HashMap::new();
+        let mut index: usize = 0;
+        for &(at, text) in &all {
+            if comment(text) {
+                // A doc comment can name a type that it takes from an import.
+                if text.starts_with("///") || text.starts_with("/**") {
+                    inside(&mut words, at, text);
+                }
+                continue;
+            }
             let near = |at: Option<usize>| at.and_then(|i| tokens.get(i)).map_or("", |t| t.1);
             if text.chars().all(part) {
                 words.entry(text).or_default().push(Word {
@@ -70,12 +79,7 @@ impl<'a> Code<'a> {
             } else {
                 inside(&mut words, at, text);
             }
-        }
-        // A doc comment can name a type that it takes from an import.
-        for &(at, text) in all.iter().filter(|t| comment(t.1)) {
-            if text.starts_with("///") || text.starts_with("/**") {
-                inside(&mut words, at, text);
-            }
+            index += 1;
         }
         Some(Self {
             source,
@@ -88,17 +92,22 @@ impl<'a> Code<'a> {
         self.words.get(name).map_or(&[], Vec::as_slice)
     }
 
+    /// The places of `name` in `range`, without a look at the others.
+    fn within(&self, name: &str, range: Range<usize>) -> &[Word<'a>] {
+        let all = self.all(name);
+        let all = &all[all.partition_point(|word| word.at < range.start)..];
+        &all[..all.partition_point(|word| word.at < range.end)]
+    }
+
     /// The first place in `range` where `name` is a word of its own.
     fn find(&self, name: &str, range: Range<usize>, wanted: fn(&Word) -> bool) -> Option<usize> {
-        let mut inside = self.all(name).iter();
-        inside
-            .find(|word| range.contains(&word.at) && wanted(word))
-            .map(|word| word.at)
+        let mut inside = self.within(name, range).iter();
+        inside.find(|word| wanted(word)).map(|word| word.at)
     }
 }
 
 /// The words in text, in a fence or in a comment.
-fn inside<'a>(words: &mut BTreeMap<&'a str, Vec<Word<'a>>>, at: usize, text: &'a str) {
+fn inside<'a>(words: &mut HashMap<&'a str, Vec<Word<'a>>>, at: usize, text: &'a str) {
     let mut from = 0;
     while let Some(skip) = text[from..].find(part) {
         let start = from + skip;
@@ -286,11 +295,7 @@ fn else_return(tree: &Tree<'_>, code: &Code<'_>, found: &mut Vec<Value>) {
             .iter()
             .all(|(_, yes)| yes.last().is_some_and(leaves))
             && let Some(first) = no.first()
-            && let Some(word) = code
-                .all("else")
-                .iter()
-                .rev()
-                .find(|word| (stmt.start..first.start).contains(&word.at))
+            && let Some(word) = code.within("else", stmt.start..first.start).last()
         {
             let message = "Every branch before this else leaves, so it needs no else".to_owned();
             warn(found, "KS_ELSE_RETURN", (word.at, word.at + 4), message);
@@ -495,11 +500,8 @@ fn parameters(
     // The parentheses after the name hold what is declared.
     let mut signature = from..from;
     let mut depth = 0;
-    for &(at, text) in code
-        .tokens
-        .iter()
-        .filter(|t| (from..stmt.end).contains(&t.0))
-    {
+    let first = code.tokens.partition_point(|t| t.0 < from);
+    for &(at, text) in code.tokens[first..].iter().take_while(|t| t.0 < stmt.end) {
         match text {
             "(" => depth += 1,
             ")" => {
@@ -521,13 +523,9 @@ fn parameters(
         let Some(at) = code.find(name, signature.clone(), declares) else {
             continue;
         };
-        let read = code.all(name).iter().any(|word| {
-            word.at != at
-                && (signature.start..stmt.end).contains(&word.at)
-                && !word.member()
-                && !word.key()
-                && !word.written()
-        });
+        let mut inside = code.within(name, signature.start..stmt.end).iter();
+        let read =
+            inside.any(|word| word.at != at && !word.member() && !word.key() && !word.written());
         if !read {
             let message = ["The parameter ", name, " is never used"].concat();
             warn(found, "KS_UNUSED", (at, at + name.len()), message);
@@ -538,7 +536,25 @@ fn parameters(
 /// Bindings that nothing reads.
 fn locals(tree: &Tree<'_>, code: &Code<'_>, found: &mut Vec<Value>) {
     let length = code.source.len();
-    let functions: Vec<_> = tree.functions().map(|(s, _)| s.start..s.end).collect();
+    // The file in pieces that do not overlap, each with the first function of
+    // the list that holds it. Functions that a block is lowered to share spans,
+    // and they are not listed in the order of the file.
+    let mut pieces: Vec<(Range<usize>, Range<usize>)> = vec![];
+    for (stmt, _) in tree.functions() {
+        let mut from = stmt.start;
+        let mut i = pieces.partition_point(|piece| piece.0.end <= from);
+        while from < stmt.end {
+            match pieces.get(i) {
+                Some((taken, _)) if taken.start <= from => from = taken.end,
+                next => {
+                    let to = next.map_or(stmt.end, |(taken, _)| taken.start.min(stmt.end));
+                    pieces.insert(i, (from..to, stmt.start..stmt.end));
+                    from = to;
+                }
+            }
+            i += 1;
+        }
+    }
     let mut report = |name: &str, stmt: &Stmt, keyword: fn(&Word) -> bool| {
         if !named(name) || stmt.end > length {
             return;
@@ -553,15 +569,13 @@ fn locals(tree: &Tree<'_>, code: &Code<'_>, found: &mut Vec<Value>) {
             return;
         }
         // A function's own names end with it.
-        let scope = functions.iter().find(|range| range.contains(&at));
-        let scope = scope.cloned().unwrap_or(0..length);
-        let read = code.all(name).iter().any(|word| {
-            scope.contains(&word.at)
-                && !word.declares()
-                && !word.member()
-                && !word.key()
-                && !word.written()
-        });
+        let ended = pieces.partition_point(|piece| piece.0.end <= at);
+        let piece = pieces.get(ended).filter(|piece| piece.0.contains(&at));
+        let scope = piece.map_or(0..length, |piece| piece.1.clone());
+        let read = code
+            .within(name, scope)
+            .iter()
+            .any(|word| !word.declares() && !word.member() && !word.key() && !word.written());
         if !read {
             let message = [name, " is never used"].concat();
             warn(found, "KS_UNUSED", (at, at + name.len()), message);
@@ -593,7 +607,8 @@ fn shown(graph: &[Module], tree: &Tree<'_>, found: &mut Vec<Value>) {
         return;
     };
     // A binding of the same name can hold anything.
-    let mut hidden = BTreeSet::new();
+    // `extend` of a sorted set orders all of it again, once per statement.
+    let mut hidden = HashSet::new();
     for stmt in &tree.statements {
         match &stmt.kind {
             S::Fn(f) => hidden.extend(f.params.iter().map(|p| &*p.name)),

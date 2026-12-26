@@ -28,26 +28,27 @@ pub(super) fn emit(
     let RangeEnd(counter, bound, exit) = ops[pc] else {
         return None;
     };
-    if exit <= pc + 3 || exit - pc > 64 {
+    if exit <= (pc + 3) as u32 || exit - pc as u32 > 64 {
         return None;
     }
-    let [body @ .., Clear(start, end), Advance(c, b, d), Jump(back)] = &ops[pc + 1..exit] else {
+    let [body @ .., Clear(start, end), Advance(c, b, d), Jump(back)] = &ops[pc + 1..exit as usize]
+    else {
         return None;
     };
     if (*c, *b, *d, *back) != (counter, bound, exit, pc) || *start != bound + 1 || end - start > 64
     {
         return None;
     }
-    let mut steps = exit - pc;
+    let mut steps = exit - pc as u32;
     let mut expanded = Vec::new();
     let mut extra_guard = std::string::String::new();
     let mut commit = std::string::String::new();
     let mut temp_end = *end;
     let mut charged_fields = 0;
-    let body = if let Some(&inner) = blocks.range(pc + 1..exit).next() {
+    let body = if let Some(&inner) = blocks.range(pc + 1..exit as usize).next() {
         // Only unroll a final, straight-line, constant range. Preserve its
         // header exit, virtual steps, temporaries and post-loop slots.
-        if inner > exit - 3 {
+        if inner > (exit - 3) as usize {
             return None;
         }
         let [prefix @ .., Int(lo), Store(a), Int(hi), Store(b)] = &ops[pc + 1..inner] else {
@@ -59,15 +60,17 @@ pub(super) fn emit(
             Clear(t, u),
             Advance(i, j, f),
             Jump(k),
-        ] = &ops[inner..exit - 3]
+        ] = &ops[inner..(exit - 3) as usize]
         else {
             return None;
         };
-        if (a, b, c, d, e, i, j, f, k) != (end, &(*end + 1), a, b, &(exit - 3), a, b, e, &inner)
-            || *t != *b + 1
+        let (a32, b32) = (*a as u32, *b as u32);
+        if (a32, b32, *c, *d, *e, *i, *j, *f, *k)
+            != (*end, *end + 1, a32, b32, exit - 3, a32, b32, *e, inner)
+            || *t != (*b + 1) as u32
             || *u < *t
             || *u - *t > 64
-            || blocks.range(inner + 1..*e).next().is_some()
+            || blocks.range(inner + 1..*e as usize).next().is_some()
         {
             return None;
         }
@@ -83,7 +86,7 @@ pub(super) fn emit(
         )
         .unwrap();
         temp_end = *u;
-        steps += (count - 1) * (*e - inner) + 1;
+        steps += ((count - 1) * (*e - inner as u32) as usize + 1) as u32;
         expanded.extend_from_slice(prefix);
         // Hoist only complete local bindings whose reads and outputs stay
         // unchanged through the loop. Preserve the original step cost.
@@ -94,21 +97,27 @@ pub(super) fn emit(
         // Prove every inner temporary read is dominated by a store in
         // this iteration. An unrolled copy may never borrow a stale value.
         for &op in inner_ops {
-            if let Load(slot) | LocalField(slot, _, _) = op
-                && slot >= *t
+            let read = match op {
+                Load(slot) => Some(slot),
+                LocalField(slot, _, _) => Some(slot as usize),
+                _ => None,
+            };
+            if let Some(slot) = read
+                && slot >= *t as usize
                 && !assigned.contains(&slot)
             {
                 return None;
             }
             if let Store(slot) = op
-                && (!assigned.insert(slot) || slot < *t)
+                && (!assigned.insert(slot) || slot < *t as usize)
             {
                 changed.insert(slot);
             }
         }
         for (pos, &op) in inner_ops.iter().enumerate() {
             match op {
-                Load(i) | LocalField(i, _, _) if i == *a || changed.contains(&i) => break,
+                Load(i) if i == *a || changed.contains(&i) => break,
+                LocalField(i, _, _) if i as usize == *a || changed.contains(&(i as usize)) => break,
                 LocalField(..) => fields += 1,
                 Refine(..) | Assert | Pop => break,
                 Store(i) if changed.contains(&i) => break,
@@ -126,7 +135,7 @@ pub(super) fn emit(
             for &op in inner_ops {
                 expanded.push(match op {
                     Load(slot) if slot == *a => Int(index),
-                    Store(slot) if (*start..*t).contains(&slot) => return None,
+                    Store(slot) if (*start..*t).contains(&(slot as u32)) => return None,
                     _ => op,
                 });
             }
@@ -135,7 +144,7 @@ pub(super) fn emit(
     } else {
         body
     };
-    steps += charged_fields;
+    steps += charged_fields as u32;
     let mut inputs = BTreeMap::from([(counter, Kind::Int), (bound, Kind::Int)]);
     let mut writes = BTreeSet::new();
     let mut temps = BTreeMap::new();
@@ -153,10 +162,10 @@ pub(super) fn emit(
             continue;
         }
         let mut input = |i: usize, kind: Kind| {
-            if i >= *start {
+            if i >= *start as usize {
                 return (temps.get(&i) == Some(&kind)).then_some(());
             }
-            if *inputs.entry(i).or_insert(kind) != kind {
+            if *inputs.entry(i as u32).or_insert(kind) != kind {
                 return None;
             }
             Some(())
@@ -214,19 +223,21 @@ pub(super) fn emit(
                 // its projections only for literal delimiters. Look up each
                 // index on demand so unvisited elements cannot raise errors.
                 while let [String(delim), Method(method, 1), ..] = &body[pos + 1 + skip..] {
-                    if !matches!(name(*method), "before" | "after") || name(*delim).len() > 256 {
+                    if !matches!(name(*method as usize), "before" | "after")
+                        || name(*delim).len() > 256
+                    {
                         break;
                     }
                     select = format!(
                         "values::Text::segment({select},{:?},{},false)",
                         name(*delim),
-                        name(*method) == "before"
+                        name(*method as usize) == "before"
                     );
                     skip += 2;
                 }
                 if skip > 0
                     && caches < 2
-                    && matches!(pos.checked_sub(2).map(|a|body[a]),Some(Load(i)) if i<counter)
+                    && matches!(pos.checked_sub(2).map(|a|body[a]),Some(Load(i)) if i<counter as usize)
                 {
                     select = format!(
                         "if let Some(Some(value))=cache{caches}.get(idx) {{*value}}else{{let value={select}; if let Some(slot)=cache{caches}.get_mut(idx){{*slot=Some(value);}} value}}"
@@ -243,7 +254,7 @@ pub(super) fn emit(
             }
             Method(k, 1)
                 if stack.ends_with(&[Kind::Text, Kind::Text])
-                    && matches!(name(k), "before" | "after") =>
+                    && matches!(name(k as usize), "before" | "after") =>
             {
                 stack.truncate(d - 2);
                 (
@@ -252,25 +263,25 @@ pub(super) fn emit(
                         "values::Text::segment(t{},t{},{},false)",
                         d - 2,
                         d - 1,
-                        name(k) == "before"
+                        name(k as usize) == "before"
                     ),
                 )
             }
-            LocalField(i, k, false) if name(k) == "length" => {
-                input(i, Kind::Text)?;
+            LocalField(i, k, false) if name(k as usize) == "length" => {
+                input(i as usize, Kind::Text)?;
                 peak = peak.max(d + 1);
                 steps += 1;
                 (
                     Kind::Int,
-                    if ascii.contains(&i) {
+                    if ascii.contains(&(i as usize)) {
                         format!("v{i}.len() as i64")
                     } else {
                         format!("v{i}.chars().count() as i64")
                     },
                 )
             }
-            LocalField(i, k, false) if name(k) == "name" => {
-                input(i, Kind::Handle)?;
+            LocalField(i, k, false) if name(k as usize) == "name" => {
+                input(i as usize, Kind::Handle)?;
                 peak = peak.max(d + 1);
                 steps += 1;
                 text = true;
@@ -330,14 +341,14 @@ pub(super) fn emit(
                 // assignment from arbitrary text must count Unicode scalars.
                 if let Some(LocalField(receiver, field, false)) =
                     pos.checked_sub(1).map(|prev| body[prev])
-                    && name(field) == "name"
-                    && temps.get(&receiver) == Some(&Kind::Handle)
+                    && name(field as usize) == "name"
+                    && temps.get(&(receiver as usize)) == Some(&Kind::Handle)
                 {
                     ascii.insert(i);
                 }
-                if (*start..temp_end).contains(&i) {
+                if (*start..temp_end).contains(&(i as u32)) {
                     temps.insert(i, k);
-                } else if i < counter && k == Kind::Int {
+                } else if i < counter as usize && k == Kind::Int {
                     input(i, Kind::Int)?;
                     writes.insert(i);
                 } else {
@@ -392,7 +403,7 @@ pub(super) fn emit(
     )
     .unwrap();
     out.push_str(&commit);
-    for slot in writes.iter().chain([&counter]) {
+    for slot in writes.iter().chain([&(counter as usize)]) {
         writeln!(out, "s.store_int(base+{slot},r{slot});").unwrap();
     }
     out.push_str("}\n");

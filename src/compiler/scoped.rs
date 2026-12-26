@@ -1,13 +1,16 @@
 //! Scoped calls lower to direct calls and branches. Declared methods
 //! are separate bodies attached to the completed interface value.
 use super::*;
-use crate::syntax::{Child, FIELD_TYPE};
+use crate::syntax::{Child, FIELD_TYPE, FITS_CALL, Param};
 
 /// The `FieldType` members the compiler answers: whether a field has a
 /// default, where the ID it holds is stored and whether the library fills it.
 const HAS_DEFAULT: &str = "hasDefault";
 const REFERENCES: &str = "references";
 const FILLED: &str = "filled";
+/// The member through which a library asks for the check of a stored value.
+const FITS: &str = "fits";
+const FITS_TYPE: &str = "fn(any): bool";
 #[cfg(feature = "host")]
 mod after;
 #[cfg(feature = "host")]
@@ -634,7 +637,7 @@ impl Compiler<'_, '_> {
                 self.emit(Op::Store(s.slot));
                 self.emit(Op::Load(s.slot));
             }
-            self.emit(Op::Call(s.miss, s.one));
+            self.emit(Op::Call(s.miss as u32, s.one as u32));
             for i in std::mem::take(&mut contract.exits) {
                 self.patch(i)
             }
@@ -645,7 +648,7 @@ impl Compiler<'_, '_> {
                 self.emit(Op::Store(answer));
                 self.emit(Op::Load(s.slot));
                 self.emit(Op::Load(answer));
-                self.emit(Op::Call(send, s.two));
+                self.emit(Op::Call(send as u32, s.two as u32));
             }
             self.live = self.live.max(contract.top);
             self.clear_from(s.slot);
@@ -931,6 +934,17 @@ impl Compiler<'_, '_> {
         if covered && asks("hidden") {
             fields.push(("hidden".into(), expr(E::Bool(true))));
         }
+        // Only the compiler knows what a list of records or enums holds, or
+        // what a rule takes, so a library that asks gets the check itself.
+        let takes =
+            declared.is_some_and(|d| d.members.iter().any(|(n, t)| n == FITS && t == FITS_TYPE));
+        if takes
+            && union.is_none()
+            && resolved.contains('#')
+            && let Some(check) = self.fit_check(&resolved, (start, start + kind.len()))
+        {
+            fields.push((FITS.into(), check));
+        }
         // `= null` is a default too, which `default` alone cannot say.
         if declared.is_some_and(|d| d.members.iter().any(|(n, _)| n == HAS_DEFAULT)) {
             fields.push((HAS_DEFAULT.into(), expr(E::Bool(defaulted))));
@@ -990,6 +1004,51 @@ impl Compiler<'_, '_> {
             fields.push((flag.name.clone(), expr(E::Bool(true))));
         }
         Ok(expr(E::Map(fields, vec![])))
+    }
+
+    /// `fn(value) => ..` that says whether `value` is one that a field of the
+    /// type `resolved` takes. None where the type cannot be decoded.
+    fn fit_check(&self, resolved: &str, at: (usize, usize)) -> Option<Expr> {
+        let ty = resolved.trim_end_matches('?').to_owned();
+        self.cx.decodable(&ty, at).ok()?;
+        // Of no width, so that no editor takes this for something written.
+        let expr = |kind| Expr {
+            start: at.0,
+            end: at.0,
+            kind,
+        };
+        let arg = |kind| Arg {
+            label: None,
+            value: expr(kind),
+            start: at.0,
+            end: at.0,
+        };
+        let call = expr(E::Call(
+            Box::new(expr(E::Name(FITS_CALL.into()))),
+            vec![arg(E::Name("value".into())), arg(E::Str(ty))],
+        ));
+        Some(expr(E::Fn(Box::new(Function {
+            builder: None,
+            generic: None,
+            name: String::new(),
+            export: false,
+            params: vec![Param {
+                name: "value".into(),
+                ty: "any".into(),
+                optional: false,
+                default: None,
+                group: None,
+                written: false,
+                start: at.0,
+                end: at.0,
+            }],
+            result: Some("bool".into()),
+            body: vec![Stmt {
+                start: at.0,
+                end: at.0,
+                kind: S::Return(Some(call)),
+            }],
+        }))))
     }
 
     fn fixed_hook(&self, c: &Contract, name: &str, count: usize) -> Result<usize> {
@@ -1219,7 +1278,7 @@ impl Compiler<'_, '_> {
         child.scopes[0].retain(|_, b| used.contains(&b.slot));
         child.pop_scope();
         self.lambda_work = child.lambda_work;
-        Ok(Op::Attach(id, child.defer(), layout))
+        Ok(Op::Attach(id as u32, child.defer() as u32, layout as u32))
     }
 
     fn block_child(&mut self, c: &mut Contract, child: &Child) -> Result<()> {
@@ -1407,7 +1466,7 @@ impl Compiler<'_, '_> {
         if let Some((expect, _, bytes)) = files {
             self.emit(Op::Int(bytes));
             let layout = self.layout(vec![0, 1]);
-            self.emit(Op::Call(expect, layout));
+            self.emit(Op::Call(expect as u32, layout as u32));
         }
         self.bind_call(c.owner, id, args, Some((&c.state, c.alias)))?;
         if let Some((scope, skips)) = skips.split_first() {
@@ -1666,7 +1725,7 @@ impl Compiler<'_, '_> {
         }
         self.emit(Op::Store(s.slot));
         self.emit(Op::Load(s.slot));
-        self.emit(Op::Call(s.test, s.one));
+        self.emit(Op::Call(s.test as u32, s.one as u32));
         let next = self.emit(Op::BranchFalse(0));
         // The route is chosen and its guards have passed.
         #[cfg(feature = "host")]
@@ -1732,7 +1791,7 @@ impl Compiler<'_, '_> {
                 return Err(err("KS_SIGNATURE", member, "Expected redraws(self): bool"));
             }
             self.emit(Op::Load(s.slot));
-            self.emit(Op::Call(again, s.one));
+            self.emit(Op::Call(again as u32, s.one as u32));
             let drawn = self.emit(Op::BranchFalse(0));
             self.emit(Op::Pop);
             self.emit(Op::Jump(begin));
@@ -1746,19 +1805,19 @@ impl Compiler<'_, '_> {
             (Hook::Named(id), _) => id,
             _ => s.hit,
         };
-        self.emit(Op::Call(id, s.two));
+        self.emit(Op::Call(id as u32, s.two as u32));
         c.exits.push(self.emit(Op::Jump(0)));
         // The guard restores the stack to [self] and pushes the failure.
         // Fatal codes never reach it, as for catch.
         if let (Some(guard), Some(fail)) = (guard, s.fail) {
             self.patch(guard);
             if first < self.body.slots {
-                self.emit(Op::Clear(first, self.body.slots));
+                self.emit(Op::Clear(first as u32, self.body.slots as u32));
             }
             #[cfg(feature = "host")]
             self.thrown_validation(c, s);
             self.say_answer();
-            self.emit(Op::Call(fail, s.two));
+            self.emit(Op::Call(fail as u32, s.two as u32));
             c.exits.push(self.emit(Op::Jump(0)));
         }
         #[cfg(feature = "host")]
@@ -1779,7 +1838,7 @@ impl Compiler<'_, '_> {
         // What this route takes says nothing about the next one.
         #[cfg(feature = "host")]
         if let Some(take) = c.take.take() {
-            self.emit(Op::Call(take, s.one));
+            self.emit(Op::Call(take as u32, s.one as u32));
         }
         #[cfg(feature = "host")]
         if let Some((mark, past)) = covered {
@@ -2315,7 +2374,7 @@ impl Compiler<'_, '_> {
         let state = self.declare("#scope", c.state.clone(), true)?;
         self.emit(Op::Store(state));
         self.emit(Op::Load(state));
-        self.emit(Op::Call(test, one));
+        self.emit(Op::Call(test as u32, one as u32));
         let skip = self.emit(Op::BranchFalse(0));
         // Whoever sends or changes the answer finds the state here.
         #[cfg(feature = "host")]
@@ -2345,9 +2404,9 @@ impl Compiler<'_, '_> {
             self.emit(Op::Store(failure));
             self.emit(Op::Load(state));
             self.emit(Op::Load(failure));
-            self.emit(Op::Clear(first, self.body.slots));
+            self.emit(Op::Clear(first as u32, self.body.slots as u32));
             self.say_answer();
-            self.emit(Op::Call(fail, site.two));
+            self.emit(Op::Call(fail as u32, site.two as u32));
             c.exits.push(self.emit(Op::Jump(0)));
             self.patch(decided);
         }
@@ -2397,7 +2456,7 @@ impl Compiler<'_, '_> {
         let mut args = vec![];
         if let Some(context) = context {
             self.emit(Op::Load(s.slot));
-            self.emit(Op::Call(context, s.one));
+            self.emit(Op::Call(context as u32, s.one as u32));
             let ty = self.cx.resolve(
                 c.owner,
                 self.cx.functions[context - 1].1.result.as_deref().unwrap(),
@@ -2609,7 +2668,7 @@ impl Compiler<'_, '_> {
         if !parameterless && self.exported(c.owner, "context") {
             let id = self.fixed_hook(c, "context", 1)?;
             self.emit(Op::Load(s.slot));
-            self.emit(Op::Call(id, s.one));
+            self.emit(Op::Call(id as u32, s.one as u32));
             let ty = self.cx.resolve(
                 c.owner,
                 self.cx.functions[id - 1].1.result.as_deref().unwrap(),
@@ -2806,7 +2865,7 @@ impl Compiler<'_, '_> {
                 ));
             }
             if let Some(render) = render {
-                self.emit(Op::Call(render, s.one));
+                self.emit(Op::Call(render as u32, s.one as u32));
             }
             Some(hook)
         } else {
@@ -2987,7 +3046,7 @@ impl Compiler<'_, '_> {
         let key = self.key(&path);
         self.emit(Op::String(key));
         let layout = self.layout(vec![0, 1]);
-        self.emit(Op::Call(hook, layout));
+        self.emit(Op::Call(hook as u32, layout as u32));
         let fitted = self.emit(Op::KeepValue(0));
         let other = self.emit(Op::Jump(0));
         self.patch(fitted);
@@ -2998,7 +3057,7 @@ impl Compiler<'_, '_> {
             let key = self.key(&name);
             self.emit(Op::String(key));
             self.emit(Op::Null);
-            self.emit(Op::Method(get, 2));
+            self.emit(Op::Method(get as u32, 2));
             let key = self.key(&ty);
             self.emit(Op::Parse(key));
             let valid = self.emit(Op::KeepValue(0));
@@ -3336,7 +3395,7 @@ impl Compiler<'_, '_> {
             self.emit(Op::Load(s.slot));
             let key = self.key(&p.name);
             self.emit(Op::String(key));
-            self.emit(Op::Call(hook, s.two));
+            self.emit(Op::Call(hook as u32, s.two as u32));
             let present = self.emit(Op::KeepValue(0));
             let mut absent = None;
             if let Some(d) = &p.default {
@@ -3371,7 +3430,7 @@ impl Compiler<'_, '_> {
             self.clear_from(first);
             let key = self.key(&p.name);
             self.emit(Op::String(key));
-            self.emit(Op::Call(reject, s.two));
+            self.emit(Op::Call(reject as u32, s.two as u32));
             c.exits.push(self.emit(Op::Jump(0)));
             self.patch(valid);
             self.patch(stored);
@@ -3803,7 +3862,7 @@ impl Compiler<'_, '_> {
             let expected = self.cx.resolve(owner, &param.ty);
             self.cast(kind, &expected, None)?;
             let layout = self.layout(vec![0]);
-            self.emit(Op::Call(id, layout));
+            self.emit(Op::Call(id as u32, layout as u32));
             return Ok(self.cx.resolve(owner, f.result.as_deref().unwrap_or("any")));
         }
         let [param] = lambda.function.params.as_slice() else {
@@ -4107,7 +4166,7 @@ impl Context<'_> {
                 let uses = |op: &Op| match *op {
                     Op::Host(_) => true,
                     Op::Apply(_) => any(FUNCTIONS),
-                    Op::Invoke(signature, _, _) => any(signature),
+                    Op::Invoke(signature, _, _) => any(signature as usize),
                     _ => false,
                 };
                 let calls = body.ops.iter().filter_map(reached);
@@ -4135,7 +4194,7 @@ impl Context<'_> {
             for (id, (module, body, _)) in bodies.iter().enumerate() {
                 let calls = |op: &Op| match op {
                     Op::Apply(_) => true,
-                    Op::Call(id, _) => passed.contains(id),
+                    Op::Call(id, _) => passed.contains(&(*id as usize)),
                     _ => false,
                 };
                 if reviewed[*module] && body.ops.iter().any(calls) {
@@ -4166,7 +4225,7 @@ impl Context<'_> {
         let passed = self.passed_functions(&bodies);
         let applies = |op: &Op| match op {
             Op::Apply(_) => true,
-            Op::Call(id, _) => passed.contains(id),
+            Op::Call(id, _) => passed.contains(&(*id as usize)),
             _ => false,
         };
         let mut implementations: HashMap<usize, Vec<usize>> = HashMap::new();
@@ -4179,13 +4238,19 @@ impl Context<'_> {
                     invocations.entry((module, FUNCTIONS)).or_insert(at);
                 }
                 match op {
-                    Op::Attach(signature, id, _) => {
-                        implementations.entry(signature).or_default().push(id)
-                    }
+                    Op::Attach(signature, id, _) => implementations
+                        .entry(signature as usize)
+                        .or_default()
+                        .push(id as usize),
                     // Any function value can reach any `Apply`.
-                    Op::Closure(id, _, _) => implementations.entry(FUNCTIONS).or_default().push(id),
+                    Op::Closure(id, _, _) => implementations
+                        .entry(FUNCTIONS)
+                        .or_default()
+                        .push(id as usize),
                     Op::Invoke(signature, _, _) if live && !self.application(module) => {
-                        invocations.entry((module, signature)).or_insert(at);
+                        invocations
+                            .entry((module, signature as usize))
+                            .or_insert(at);
                     }
                     // `hostGuard` calls the function that it is given.
                     Op::Host(k)
@@ -4282,11 +4347,12 @@ impl Context<'_> {
                             pending.extend(given(implementations.get(&FUNCTIONS), by));
                         }
                         match *op {
-                            Op::Call(target, _) => pending.push((target, by)),
+                            Op::Call(target, _) => pending.push((target as usize, by)),
                             Op::Invoke(target, _, _) => {
-                                pending.push((target, by));
-                                if expanded.insert((caller, target)) {
-                                    pending.extend(given(implementations.get(&target), by));
+                                pending.push((target as usize, by));
+                                if expanded.insert((caller, target as usize)) {
+                                    pending
+                                        .extend(given(implementations.get(&(target as usize)), by));
                                 }
                             }
                             _ => {}
@@ -4406,7 +4472,7 @@ fn a_refused_right_says_what_to_add_to_the_manifest() {
 pub(super) fn reached(op: &Op) -> Option<usize> {
     match *op {
         Op::Call(id, _) | Op::Closure(id, _, _) | Op::Attach(_, id, _) | Op::Invoke(id, _, _) => {
-            Some(id)
+            Some(id as usize)
         }
         _ => None,
     }

@@ -35,7 +35,7 @@ impl Compiler<'_, '_> {
         }
         self.clock()?;
         let made = self.key(&format!("#{kind}"));
-        self.emit(Op::Method(made, 0));
+        self.emit(Op::Method(made as u32, 0));
         Ok(Some(kind.clone()))
     }
 
@@ -50,7 +50,7 @@ impl Compiler<'_, '_> {
         }
         self.clock()?;
         let key = self.key(&format!("#{name}"));
-        self.emit(Op::Method(key, 1));
+        self.emit(Op::Method(key as u32, 1));
         Ok(true)
     }
 
