@@ -38,6 +38,14 @@ pub fn forget() {
     LAST.take();
 }
 
+/// Runs `f` without losing the problems that were noted before.
+pub(crate) fn aside<T>(f: impl FnOnce() -> T) -> T {
+    let last = LAST.take();
+    let out = f();
+    LAST.set(last);
+    out
+}
+
 /// The problems of the failure that ended a run with `code`.
 pub fn take(code: &str) -> Listed {
     let last = LAST.take().filter(|(of, _)| of == code);

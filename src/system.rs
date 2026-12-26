@@ -1210,6 +1210,11 @@ pub(crate) fn own_gone() -> bool {
 }
 
 pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
+    // The compiler proves that a `check:` of a type reaches no host call. This
+    // holds if that proof is ever wrong.
+    if crate::refinement::checking() {
+        return Err("KS_CHECK".into());
+    }
     let count = match name {
         "hostSettingReady" => 0,
         "hostSettingKept" | "hostSettingFailed" => 1,

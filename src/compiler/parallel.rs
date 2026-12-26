@@ -165,6 +165,7 @@ impl Context<'_> {
             text: vec![],
             variants: vec![],
             checks: vec![],
+            hooks: vec![],
             fields,
             optional: Default::default(),
             name,

@@ -28,6 +28,7 @@ KS_CHROME_INTEGRITY	Chrome release failed integrity check	The Chrome library rel
 KS_CHROME_OMITTED	Chrome library is excluded by library selection	The project's selected library labels exclude the chrome developer tool.	Remove the omitting label from your library selection, for example rerun kscript lib get without --omit=dev.
 KS_CHROME_PATH	Cannot install Chrome files into the KScript home	Chrome files are installed only into the KScript home without overwriting unexpected existing files.	Fix permissions on the KScript home and remove stale extension files, then retry.
 KS_CIDR	Invalid CIDR range	A CIDR value must be an IP address, a slash and a numeric prefix no wider than the address family allows.	Write the range as address/prefix, for example 10.0.0.0/8 or fd00::/8.
+KS_CHECK	A tidy or check cannot run	They run on values from outside, so they may use no host, write no output, use no type that has one and be part of no constant.	Make the function that tidy: or check: names depend on its argument alone. Do file, network and database work after the value is read.
 KS_CLEANUP	Partial output could not be removed	After a failed copy or write, the partial output must be deleted so no half-written file remains.	Check permissions on the destination path and delete the leftover file or directory manually.
 KS_CODE_UNKNOWN	Unknown diagnostic code	The registry has no entry for the code you asked about.	Copy the KS_ code from an error message, or run `kscript help`.
 KS_COMMAND_AMBIGUOUS	Command target is ambiguous	When a project registers several targets, the command must say which one to use.	Pass the target with the command's NAME option, or inspect the choices with --list.
@@ -48,6 +49,8 @@ KS_CREATE	Target directory is not fresh	New applications and libraries are only 
 KS_CSS	Stylesheet was not compiled	A .ks.css or .ks.scss file must be well formed, and every {$name} slot needs a value that is safe for its place in the CSS.	Fix the line named in the message, or pass a safe value with --var name=value.
 KS_CSS_UNAVAILABLE	Stylesheet compiler not installed	kscript css needs the separate kscript-css executable built with the css feature.	Install the CLI together with kscript-css and the css feature.
 KS_CURRENCY	Invalid or mismatched currency	Money values must use a known currency code and can be combined only with the same currency.	Use a supported currency code and convert both operands to the same currency first.
+KS_DATE	Invalid date	A date is a day that exists, written as YYYY-MM-DD.	Write the date as YYYY-MM-DD, such as 2026-12-25.
+KS_DATETIME	Invalid date and time	A datetime is one moment, so it needs a date, a time and an offset.	Write it as 2026-12-25T10:00:00Z, or with an offset such as +01:00.
 KS_DEBUG_EFFECT	Only reading is allowed while paused	A debugger question changes nothing and asks no host. It calls a function only when that just reads.	Step into the function, or look at the values it would get.
 KS_DEBUG_ENVIRONMENT	Debugging requires a dev or local environment	The debug adapter is only served in the dev or local environment, never in production.	Run kscript debug --env dev.
 KS_DEBUG_HIDDEN	Hidden value in a debugger question	Nothing may compare, measure or reveal it.	Compare it in the script.

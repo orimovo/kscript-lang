@@ -17,6 +17,7 @@ fn note(base: &'static str, name: String) -> Rule {
         text: vec![],
         variants: vec![],
         checks: vec![],
+        hooks: vec![],
         fields: BTreeMap::new(),
         optional: Default::default(),
         name,
