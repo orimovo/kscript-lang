@@ -224,6 +224,66 @@ export card shown {}
     }
 }
 
+/// A block that a library finds is made again by a function at the end of the
+/// file, which has the span of the block. Each binding keeps its own scope.
+#[cfg(all(feature = "host", feature = "ide"))]
+#[test]
+fn a_function_after_a_found_block_keeps_its_own_scope() {
+    let library = |name: &str, dependencies: Value| {
+        json!({
+            "schemaVersion":1,"name":name,"version":"1.0.0","kind":"library",
+            "exports":{".":"index.kscript"},"capabilities":[],"dependencies":dependencies
+        })
+        .to_string()
+    };
+    let app = json!({"schemaVersion":1,"dependencies":{
+        "acme/cards":{"path":"cards"},"acme/deck":{"path":"deck"}
+    }});
+    let main = r#"import "acme/cards" as card
+import "acme/deck" as deck
+card small {}
+
+fn first(): int {
+    let total = 1
+    return 2
+}
+let total = 3
+echo total
+echo first()
+echo deck.found()
+"#;
+    let project = Project::new(&[
+        ("main.kscript", main),
+        ("kscript.json", &app.to_string()),
+        ("cards/kscript.json", &library("acme/cards", json!({}))),
+        (
+            "cards/index.kscript",
+            "export interface Card { name: string }\nexport fn block(name: string): Card => {name: name}\n",
+        ),
+        (
+            "deck/kscript.json",
+            &library("acme/deck", json!({"acme/cards":{"shared":true}})),
+        ),
+        (
+            "deck/index.kscript",
+            "import \"acme/cards\" as cards\nfn models(): list<map> => projectBlocks(\"acme/cards\")\nexport fn found(): int => models().length\n",
+        ),
+    ]);
+    expect(&project.codes("main.kscript"), &[(6, "KS_UNUSED")]);
+}
+
+/// The warning is at the `else` of the code, not at the word in a comment.
+#[test]
+fn an_else_that_a_doc_comment_mentions_is_not_the_one_warned_about() {
+    let main = "fn sign(x: int): int {\n    if x > 0 {\n        /// or else nothing\n        return 1\n    } else {\n        return 2\n    }\n}\necho sign(1)\n";
+    let manifest = json!({"schemaVersion":1,"check":{"standard":"strict"}});
+    let project = Project::new(&[
+        ("main.kscript", main),
+        ("kscript.json", &manifest.to_string()),
+    ]);
+    expect(&project.codes("main.kscript"), &[(5, "KS_ELSE_RETURN")]);
+}
+
 #[cfg(feature = "lsp")]
 #[test]
 fn check_fix_takes_unused_imports_out_and_nothing_else() {

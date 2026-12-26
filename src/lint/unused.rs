@@ -536,7 +536,14 @@ fn parameters(
 /// Bindings that nothing reads.
 fn locals(tree: &Tree<'_>, code: &Code<'_>, found: &mut Vec<Value>) {
     let length = code.source.len();
-    let functions: Vec<_> = tree.functions().map(|(s, _)| s.start..s.end).collect();
+    // In the order of the file and none inside another, for the search below.
+    // The function that makes a found block again stands at the end, with the
+    // span of the block.
+    let mut functions: Vec<_> = tree.functions().map(|(s, _)| s.start..s.end).collect();
+    crate::maps::arrange(&mut functions, &mut |a, b| {
+        (a.start, b.end).cmp(&(b.start, a.end))
+    });
+    functions.dedup_by(|later, first| later.end <= first.end);
     let mut report = |name: &str, stmt: &Stmt, keyword: fn(&Word) -> bool| {
         if !named(name) || stmt.end > length {
             return;

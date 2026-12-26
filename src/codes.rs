@@ -100,7 +100,7 @@ fn span(text: &str, lines: &[usize], start: usize, end: usize) -> Value {
 /// and searches each once: `check` can warn about every line of a file.
 #[derive(Default)]
 struct Last {
-    file: String,
+    file: Option<String>,
     text: String,
     lines: Vec<usize>,
     code: String,
@@ -153,11 +153,11 @@ fn add(error: &mut Value, last: &mut Last) {
 
 fn locate(target: &mut Value, last: &mut Last) {
     if let (Some(file), Some(start)) = (target["file"].as_str(), target["start"].as_u64()) {
-        if last.file != file {
+        if last.file.as_deref() != Some(file) {
             let Some(text) = read(file) else { return };
             last.lines = lines(&text);
             last.text = text;
-            file.clone_into(&mut last.file);
+            last.file = Some(file.to_owned());
         }
         let end = target["end"].as_u64().unwrap_or(start) as usize;
         let edit = crate::fixes::edit(&last.text, target);
