@@ -112,7 +112,7 @@ pub fn unpack(value: &Packed) -> Val {
         Packed::Bytes(v) => Val::Bytes(v.as_slice().into()),
         Packed::List(items) => Val::List(Shared::new(items.iter().map(unpack).collect())),
         Packed::Map(items, (mark, shape), written) => {
-            let map: std::collections::BTreeMap<_, _> =
+            let map: crate::values::Entries =
                 items.iter().map(|(k, v)| (k.clone(), unpack(v))).collect();
             let written = written.as_deref().map(Into::into);
             let map = Shared::new(map).with_mark(*mark).with_shape(*shape);

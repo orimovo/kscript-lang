@@ -2373,7 +2373,7 @@ fn message(field: &'static str, socket: Val, payload: Val) -> Val {
     ])
 }
 
-fn text<'a>(options: &'a BTreeMap<String, Val>, name: &str) -> Checked<Option<&'a str>> {
+fn text<'a>(options: &'a crate::values::Entries, name: &str) -> Checked<Option<&'a str>> {
     match options.get(name) {
         None | Some(Val::Null) => Ok(None),
         Some(Val::Str(s)) => Ok(Some(s)),
@@ -2381,7 +2381,7 @@ fn text<'a>(options: &'a BTreeMap<String, Val>, name: &str) -> Checked<Option<&'
     }
 }
 
-fn number(options: &BTreeMap<String, Val>, name: &str) -> Checked<Option<i64>> {
+fn number(options: &crate::values::Entries, name: &str) -> Checked<Option<i64>> {
     match options.get(name) {
         None | Some(Val::Null) => Ok(None),
         Some(Val::Int(n)) => Ok(Some(*n)),
@@ -2389,7 +2389,7 @@ fn number(options: &BTreeMap<String, Val>, name: &str) -> Checked<Option<i64>> {
     }
 }
 
-fn strings(options: &BTreeMap<String, Val>, name: &str, limit: usize) -> Checked<Vec<String>> {
+fn strings(options: &crate::values::Entries, name: &str, limit: usize) -> Checked<Vec<String>> {
     match options.get(name) {
         None | Some(Val::Null) => Ok(Vec::new()),
         Some(Val::List(items)) => {
@@ -2796,7 +2796,7 @@ impl Sockets {
         seen: Option<crate::proxy::Seen>,
         remainder: Vec<u8>,
         head: &str,
-        options: &BTreeMap<String, Val>,
+        options: &crate::values::Entries,
     ) -> Checked<Val> {
         let ip = match seen {
             Some(seen) if seen.proxied => seen.visitor(),
@@ -2816,7 +2816,7 @@ impl Sockets {
         ip: IpAddr,
         remainder: Vec<u8>,
         head: &str,
-        options: &BTreeMap<String, Val>,
+        options: &crate::values::Entries,
     ) -> Checked<Val> {
         let refuse = |status: i64| Ok(map([("socket", Val::Null), ("status", Val::Int(status))]));
         let max = match number(options, "maxMessage")? {
@@ -2935,7 +2935,7 @@ impl Sockets {
     pub fn command(
         &self,
         op: &str,
-        options: &BTreeMap<String, Val>,
+        options: &crate::values::Entries,
         deadline: Instant,
     ) -> Checked<Val> {
         Ok(match self.act_by(op, options, deadline)? {
@@ -2946,11 +2946,11 @@ impl Sockets {
     }
 
     #[cfg(test)]
-    fn act(&self, op: &str, options: &BTreeMap<String, Val>) -> Checked<Val> {
+    fn act(&self, op: &str, options: &crate::values::Entries) -> Checked<Val> {
         self.act_by(op, options, Instant::now() + Duration::from_secs(60))
     }
 
-    fn act_by(&self, op: &str, options: &BTreeMap<String, Val>, deadline: Instant) -> Checked<Val> {
+    fn act_by(&self, op: &str, options: &crate::values::Entries, deadline: Instant) -> Checked<Val> {
         if !matches!(
             op,
             "send" | "close" | "closeAll" | "timer" | "cancelTimer" | "idle"

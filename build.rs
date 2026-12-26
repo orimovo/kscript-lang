@@ -200,6 +200,7 @@ fn main() {
             "src/room.rs",
             "src/title.rs",
             "src/currencies.rs",
+            "src/maps.rs",
             "src/runtime.rs",
             "src/codec.rs",
             "src/assign.rs",

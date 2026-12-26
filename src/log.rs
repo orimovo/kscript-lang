@@ -479,7 +479,7 @@ fn entry<'a>(
 
 #[cfg(feature = "testing")]
 fn map(entries: impl Iterator<Item = (String, Val)>) -> Val {
-    let entries: std::collections::BTreeMap<_, _> = entries.collect();
+    let entries: crate::values::Entries = entries.collect();
     Map(crate::gc::Shared::new(entries))
 }
 

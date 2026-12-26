@@ -5,7 +5,7 @@
 //! types, about 3 KB of machine code for a `HashMap` and 5 KB for a `BTreeMap`.
 //! Here the entries stand in a list, and one search, compiled once, finds a
 //! place in it (docs/performance.md, "Trimming the CLI without slowing it").
-//! Values of a running program do not use these.
+//! A map of a running program is `Written`, which keeps the order of its keys.
 use std::{
     borrow::Borrow,
     cmp::Ordering,
@@ -94,23 +94,44 @@ impl Slots {
         }
     }
 
+    /// The slot of the entry `at`, whose key has this hash.
+    fn holder(&self, at: usize, hash: u32) -> usize {
+        let mut slot = self.home(hash);
+        while place(self.0[slot]) != at || self.0[slot] == FREE {
+            slot = self.after(slot);
+        }
+        slot
+    }
+
     /// The entry `at` goes, and the last one takes its place.
     #[inline(never)]
     fn remove(&mut self, at: usize, last: usize, hash: &dyn Fn(usize) -> u32) {
         if self.0.is_empty() {
             return;
         }
-        let holder = |slots: &Self, at: usize| {
-            let mut slot = slots.home(hash(at));
-            while place(slots.0[slot]) != at || slots.0[slot] == FREE {
-                slot = slots.after(slot);
-            }
-            slot
-        };
-        let mut gap = holder(self, at);
-        let moved = holder(self, last);
+        let gap = self.holder(at, hash(at));
+        let moved = self.holder(last, hash(last));
         self.0[moved] = self.0[moved] >> 32 << 32 | at as u64;
-        // Whatever the gap would hide from a search moves into it.
+        self.close(gap);
+    }
+
+    /// The entry `at` goes, and those behind it move one place forward.
+    #[inline(never)]
+    fn shift(&mut self, at: usize, hash: u32) {
+        if self.0.is_empty() {
+            return;
+        }
+        let gap = self.holder(at, hash);
+        self.close(gap);
+        for entry in &mut self.0 {
+            if *entry != FREE && place(*entry) > at {
+                *entry -= 1;
+            }
+        }
+    }
+
+    /// Empties a slot. Whatever the gap would hide from a search moves into it.
+    fn close(&mut self, mut gap: usize) {
         self.0[gap] = FREE;
         let mut slot = self.after(gap);
         while self.0[slot] != FREE {
@@ -238,6 +259,13 @@ macro_rules! map {
                         None
                     }
                 }
+            }
+            /// Where the entry stands among the others.
+            pub fn position<Q: $($bound)+ + ?Sized>(&self, key: &Q) -> Option<usize>
+            where
+                K: Borrow<Q>,
+            {
+                self.find(key).ok()
             }
             pub fn entry(&mut self, key: K) -> $Entry<'_, K, V> {
                 let at = self.find(&key);
@@ -458,10 +486,115 @@ impl<K: Hash + Eq, V> HashMap<K, V> {
         Some(self.items.swap_remove(at).1)
     }
 
+    /// Like `remove`, but the entries behind keep their order.
+    pub fn shift_remove<Q: Hash + Eq + ?Sized>(&mut self, key: &Q) -> Option<V>
+    where
+        K: Borrow<Q>,
+    {
+        let at = self.find(key).ok()?;
+        self.slots.shift(at, hash(self.items[at].0.borrow()));
+        Some(self.items.remove(at).1)
+    }
+
     pub fn retain(&mut self, mut keep: impl FnMut(&K, &mut V) -> bool) {
         self.items.retain_mut(|(key, value)| keep(key, value));
         let items = &self.items;
         self.slots.rebuild(items.len(), &|at| hash(&items[at].0));
+    }
+}
+
+/// The map of a running program: a key stands where it was first written.
+/// Two are equal when they hold the same entries, in any order.
+#[derive(Clone)]
+pub struct Written<V>(HashMap<String, V>);
+
+impl<V> Written<V> {
+    pub const fn new() -> Self {
+        Self(HashMap {
+            items: Vec::new(),
+            slots: Slots(Vec::new()),
+        })
+    }
+    /// The entries behind it move forward and keep their order.
+    pub fn remove<Q: Hash + Eq + ?Sized>(&mut self, key: &Q) -> Option<V>
+    where
+        String: Borrow<Q>,
+    {
+        self.0.shift_remove(key)
+    }
+    /// The same entries, in the order of their keys.
+    pub fn sort_keys(&mut self) {
+        arrange(&mut self.0.items, &mut |a, b| a.0.cmp(&b.0));
+        let items = &self.0.items;
+        self.0.slots.rebuild(items.len(), &|at| hash(&items[at].0));
+    }
+}
+
+impl<V> Default for Written<V> {
+    fn default() -> Self {
+        Self(HashMap::default())
+    }
+}
+
+impl<V> std::ops::Deref for Written<V> {
+    type Target = HashMap<String, V>;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl<V> std::ops::DerefMut for Written<V> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl<V: std::fmt::Debug> std::fmt::Debug for Written<V> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_map().entries(self.0.iter()).finish()
+    }
+}
+
+impl<V: PartialEq> PartialEq for Written<V> {
+    fn eq(&self, other: &Self) -> bool {
+        self.len() == other.len()
+            && self
+                .iter()
+                .all(|(key, value)| other.get(key.as_str()) == Some(value))
+    }
+}
+
+impl<V> Extend<(String, V)> for Written<V> {
+    fn extend<I: IntoIterator<Item = (String, V)>>(&mut self, items: I) {
+        self.0.extend(items);
+    }
+}
+
+impl<V> FromIterator<(String, V)> for Written<V> {
+    fn from_iter<I: IntoIterator<Item = (String, V)>>(items: I) -> Self {
+        Self(items.into_iter().collect())
+    }
+}
+
+impl<V, const N: usize> From<[(String, V); N]> for Written<V> {
+    fn from(items: [(String, V); N]) -> Self {
+        items.into_iter().collect()
+    }
+}
+
+impl<V> IntoIterator for Written<V> {
+    type Item = (String, V);
+    type IntoIter = vec::IntoIter<(String, V)>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+impl<'a, V> IntoIterator for &'a Written<V> {
+    type Item = (&'a String, &'a V);
+    type IntoIter = Pairs<'a, String, V>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
     }
 }
 
@@ -628,6 +761,6 @@ fn places(len: usize, order: &mut dyn FnMut(usize, usize) -> Ordering) -> Vec<us
     places
 }
 
-#[cfg(test)]
 #[path = "maps/tests.rs"]
+#[cfg(test)]
 mod tests;

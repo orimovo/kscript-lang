@@ -41,7 +41,7 @@ static FAILED: Sides<Vec<(String, Vec<Lines>)>> = [const { Mutex::new(Vec::new()
 static TOLD: AtomicBool = AtomicBool::new(true);
 
 thread_local! {
-    static KEPT: RefCell<(usize, BTreeMap<String, Val>)> = const { RefCell::new((0, BTreeMap::new())) };
+    static KEPT: RefCell<(usize, crate::values::Entries)> = const { RefCell::new((0, crate::values::Entries::new())) };
     #[cfg(feature = "ide")]
     static SIDE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
@@ -180,7 +180,7 @@ fn find(name: &str, shell: impl Fn(&str) -> Option<OsString>) -> Result<Given, S
     Ok(found)
 }
 
-fn kept<T>(use_it: impl FnOnce(&mut BTreeMap<String, Val>) -> T) -> T {
+fn kept<T>(use_it: impl FnOnce(&mut crate::values::Entries) -> T) -> T {
     KEPT.with_borrow_mut(|(turn, values)| {
         let now = TURN.load(Ordering::Relaxed);
         if *turn != now {
@@ -210,7 +210,7 @@ pub fn call(
             Ok(find(name, shell)?.map_or(Val::Null, |(value, from)| {
                 let value = Val::Str(value.into());
                 let value = if secret { value.hide() } else { value };
-                Val::Map(crate::gc::Shared::new(BTreeMap::from([
+                Val::Map(crate::gc::Shared::new(crate::values::Entries::from([
                     ("value".into(), value),
                     ("from".into(), Val::Str(from.into())),
                 ])))

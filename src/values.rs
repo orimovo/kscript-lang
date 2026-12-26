@@ -204,6 +204,7 @@ pub const METHODS: &[(&str, &str, usize, &str)] = &[
     ("map", "set", 2, "map"),
     ("map", "remove", 1, "map"),
     ("map", "merge", 1, "map"),
+    ("map", "sortKeys", 0, "map"),
     ("money[]", "total", 0, "money?"),
     ("money", "split", 1, "list"),
     ("money", "add", 1, "money"),
@@ -596,6 +597,9 @@ impl std::ops::Deref for Text {
     }
 }
 
+/// The entries of a map value, in the order that they were written.
+pub type Entries = crate::maps::Written<Val>;
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Val {
     Int(i64),
@@ -604,7 +608,7 @@ pub enum Val {
     Null,
     Str(Text),
     List(Shared<Vec<Val>>),
-    Map(Shared<BTreeMap<String, Val>, crate::runtime::Methods>),
+    Map(Shared<Entries, crate::runtime::Methods>),
     Money(Text, i64), // integer minor units
     Duration(i64),    // fixed milliseconds
     Handle(Text),
@@ -1416,13 +1420,13 @@ impl Val {
                     && a.iter().zip(b.iter()).all(|(x, y)| x.equals(y))
             }
             // A constructed variant never equals a map that only looks like one.
+            // The order of the keys is not part of it.
             (Map(a), Map(b)) => {
                 room::walk()
                     && a.proof() == b.proof()
                     && a.len() == b.len()
                     && a.iter()
-                        .zip(b.iter())
-                        .all(|((j, x), (k, y))| j == k && x.equals(y))
+                        .all(|(k, x)| b.get(k.as_str()).is_some_and(|y| x.equals(y)))
             }
             _ => self == r,
         }
@@ -1872,7 +1876,7 @@ impl Val {
             (Bytes(b), _, _) => bytes_method(&b, name, args),
             (List(xs), _, _) => list_method(&xs, name, args),
             // An error stays the one it is, and a struct while no new field joins it.
-            (Map(xs), "set" | "merge" | "remove", _) if xs.shape() != 0 => {
+            (Map(xs), "set" | "merge" | "remove" | "sortKeys", _) if xs.shape() != 0 => {
                 Ok(match map_method(&xs, name, args)? {
                     Map(out) => Map(out.with_shape(xs.shape())),
                     other => other,
@@ -2020,7 +2024,7 @@ fn update_list(
 }
 
 fn update_map(
-    xs: &mut Shared<BTreeMap<String, Val>, crate::runtime::Methods>,
+    xs: &mut Shared<Entries, crate::runtime::Methods>,
     (size, mut height): (usize, usize),
     name: &str,
     args: &[Val],
@@ -2102,6 +2106,16 @@ impl Part {
 /// item type and iterator adds its own copy of the sort: about 4 KB a site.
 pub fn ordered<K: Ord, V>(items: impl IntoIterator<Item = (K, V)>) -> BTreeMap<K, V> {
     let mut map = BTreeMap::new();
+    for (key, value) in items {
+        map.insert(key, value);
+    }
+    map
+}
+
+/// The entries of a map value, in the order given. Of two with one key, the
+/// last value counts and the key stands where it was first.
+pub fn entries(items: impl IntoIterator<Item = (String, Val)>) -> Entries {
+    let mut map = Entries::new();
     for (key, value) in items {
         map.insert(key, value);
     }
@@ -2694,7 +2708,7 @@ fn pluck(xs: &[Val], selector: &Val) -> ValueResult {
                 names.push(key.as_str());
             }
             list(xs.iter().map(|row| {
-                Map(Shared::new(ordered(
+                Map(Shared::new(entries(
                     names.iter().map(|&key| (key.to_string(), field(row, key))),
                 )))
             }))
@@ -2904,17 +2918,23 @@ fn list_method(xs: &[Val], name: &str, args: &[Val]) -> ValueResult {
     }
 }
 
-fn map_method(xs: &BTreeMap<String, Val>, name: &str, args: &[Val]) -> ValueResult {
+fn map_method(xs: &Entries, name: &str, args: &[Val]) -> ValueResult {
     if updates(name, args.len()) {
         // They change a copy.
         room::room(xs.len() * room::ENTRY)?;
     }
     match (name, args) {
         ("isEmpty", _) => Ok(Bool(xs.is_empty())),
+        ("sortKeys", []) => {
+            room::room(xs.len() * room::ENTRY)?;
+            let mut copy = xs.clone();
+            copy.sort_keys();
+            Ok(Map(Shared::new(copy)))
+        }
         ("keys", _) => made(&mut xs.keys().map(|k| Str(k.as_str().into()))),
         ("values", _) => list(xs.values().cloned()),
         ("entries", _) => made(&mut xs.iter().map(|(k, v)| {
-            Map(Shared::new(ordered([
+            Map(Shared::new(entries([
                 ("key".into(), Str(k.as_str().into())),
                 ("value".into(), v.clone()),
             ])))

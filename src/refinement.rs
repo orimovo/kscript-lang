@@ -318,7 +318,7 @@ impl Rule {
 
     /// Whether the file that sets the private fields of this type made the
     /// value: as this type, or as one that this type composes.
-    fn vouched(&self, items: &Shared<BTreeMap<String, Val>, crate::runtime::Methods>) -> bool {
+    fn vouched(&self, items: &Shared<crate::values::Entries, crate::runtime::Methods>) -> bool {
         let (mark, _) = self.mark();
         let proof = items.proof();
         mark != 0 && proof > 1 && (proof == mark || self.numbers[1..].contains(&i64::from(proof)))
@@ -416,7 +416,7 @@ impl Rule {
     /// A chosen `rule match` line that lacks required fields names only them.
     fn broken(
         &self,
-        items: &BTreeMap<String, Val>,
+        items: &crate::values::Entries,
         field: impl Fn(&str) -> Option<Val>,
     ) -> Vec<(Vec<&str>, &str)> {
         let mut broken = vec![];
@@ -554,7 +554,7 @@ impl Rule {
     /// union without one never takes a map of unknown origin.
     pub(crate) fn member(
         &self,
-        items: &BTreeMap<String, Val>,
+        items: &crate::values::Entries,
         mark: u32,
         rules: &[Rule],
     ) -> Result<&str, &'static str> {
@@ -694,11 +694,10 @@ impl Rule {
             // undeclared travels on into JSON, state or a response.
             if items.len() > present {
                 let source = copy.as_ref().unwrap_or(items);
-                let declared = self
-                    .fields
-                    .keys()
-                    .filter_map(|k| source.get_key_value(k.as_str()));
-                copy = Some(ordered(declared.map(|(k, v)| (k.clone(), v.clone()))));
+                let declared = source
+                    .iter()
+                    .filter(|(k, _)| self.fields.contains_key(k.as_str()));
+                copy = Some(crate::values::entries(declared.map(|(k, v)| (k.clone(), v.clone()))));
             }
             // A value with no private field to vouch for is this type too,
             // unless another type already vouched for it.

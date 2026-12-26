@@ -267,7 +267,7 @@ fn draw(generator: &str, name: &str, args: &[Val]) -> Option<Val> {
         }
         _ => return None,
     };
-    let result = BTreeMap::from([
+    let result = crate::values::Entries::from([
         ("next".into(), Val::Str(text(state).into())),
         ("value".into(), value),
     ]);
@@ -486,7 +486,7 @@ impl<'a> Parser<'a> {
             }
             b'{' if depth < PARSE_DEPTH => {
                 self.at += 1;
-                let mut items = BTreeMap::new();
+                let mut items = crate::values::Entries::new();
                 self.space();
                 while !self.eat(b'}') {
                     if !items.is_empty() && !self.eat(b',') || items.len() == self.items {

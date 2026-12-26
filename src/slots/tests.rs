@@ -4,7 +4,7 @@ use crate::domain::Domain;
 fn text(s: &str) -> Val {
     Val::Str(s.into())
 }
-fn map(items: &[(&str, Val)]) -> Shared<BTreeMap<String, Val>, crate::runtime::Methods> {
+fn map(items: &[(&str, Val)]) -> Shared<crate::values::Entries, crate::runtime::Methods> {
     Shared::new(
         items
             .iter()
@@ -17,7 +17,7 @@ fn list(items: &[Val]) -> Val {
 }
 fn bytes(value: &Val) -> Vec<u8> {
     let mut out = vec![];
-    encode(value, &mut out, 0, MAX_BYTES).unwrap();
+    encode(value, &mut out, 0, MAX_BYTES, false).unwrap();
     out
 }
 fn key(id: &str, args: &[Val]) -> Result<Val, String> {

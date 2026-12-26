@@ -642,7 +642,7 @@ mod tests {
             let mut rule = super::super::instances::placeholder();
             rule.fields = BTreeMap::from([("a".into(), "int".into()), ("b".into(), "int?".into())]);
             rule.checks = terms.iter().map(|t| t.to_string()).collect();
-            let items = BTreeMap::from([("a".into(), Val::Int(1)), ("b".into(), Val::Null)]);
+            let items = crate::values::Entries::from([("a".into(), Val::Int(1)), ("b".into(), Val::Null)]);
             let input = Val::Map(crate::gc::Shared::new(items));
             crate::refinement::refine(&[rule], 0, input, false, false).is_ok()
         };

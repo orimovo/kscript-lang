@@ -133,6 +133,7 @@ fn standalone_runtime_sources_match_the_stripped_files() {
         include_str!("room.rs"),
         include_str!("title.rs"),
         include_str!("currencies.rs"),
+        include_str!("maps.rs"),
         include_str!("runtime.rs"),
         include_str!("codec.rs"),
         include_str!("assign.rs"),
@@ -360,6 +361,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         room,
         title,
         currencies,
+        maps,
         runtime,
         codec_source,
         assign,
@@ -371,7 +373,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         meter,
         cycle,
         standalone,
-    ] = <[&str; 25]>::try_from(packed.iter().map(String::as_str).collect::<Vec<_>>())
+    ] = <[&str; 26]>::try_from(packed.iter().map(String::as_str).collect::<Vec<_>>())
         .expect("the packed runtime sources");
     // A function nothing calls is not written out. The others keep their
     // numbers, which a failure prints.
@@ -403,6 +405,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         ("room", runtime_source(room)),
         ("title", title),
         ("currencies", currencies),
+        ("maps", runtime_source(maps)),
         ("values", runtime_source(values)),
         ("runtime", runtime),
         ("words", words),
@@ -709,8 +712,8 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
                 pub fn release(&self, _: u64) {}
                 pub fn fail(&self, _: u64) {}
                 pub fn wait(&self, _: Duration) {}
-                pub fn upgrade(&self,_:&TcpStream,_:Option<crate::proxy::Seen>,_:Vec<u8>,_:&str,_:&BTreeMap<String,Val>)->Result<Val,&'static str>{Err("KS_GRANT")}
-                pub fn command(&self,_:&str,_:&BTreeMap<String,Val>,_:std::time::Instant)->Result<Val,&'static str>{Err("KS_GRANT")}
+                pub fn upgrade(&self,_:&TcpStream,_:Option<crate::proxy::Seen>,_:Vec<u8>,_:&str,_:&crate::values::Entries)->Result<Val,&'static str>{Err("KS_GRANT")}
+                pub fn command(&self,_:&str,_:&crate::values::Entries,_:std::time::Instant)->Result<Val,&'static str>{Err("KS_GRANT")}
             }"#
         };
         writeln!(source, "mod sockets {{\n{sockets}\n}}").unwrap();

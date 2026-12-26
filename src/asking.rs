@@ -126,7 +126,7 @@ pub fn screen(asks: bool) -> Val {
     let output = printing();
     let colour = set("NO_COLOR").is_none() && set("TERM").is_none_or(|term| term != "dumb");
     let width = output.then(terminal::columns).flatten();
-    Val::Map(Shared::new(BTreeMap::from([
+    Val::Map(Shared::new(crate::values::Entries::from([
         ("input".into(), Val::Bool(asks && io::stdin().is_terminal())),
         ("output".into(), Val::Bool(output)),
         ("error".into(), Val::Bool(io::stderr().is_terminal())),

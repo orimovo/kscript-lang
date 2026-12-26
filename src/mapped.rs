@@ -12,7 +12,7 @@ use crate::{
 };
 use std::collections::BTreeMap;
 
-type Fields = BTreeMap<String, Val>;
+type Fields = crate::values::Entries;
 
 /// Between the steps of a path. No key of a mapping holds it, and it sorts
 /// before every character that one may hold.
@@ -172,7 +172,14 @@ fn renamed(
     crate::memory::check()?;
     let map = Mapping::of(id, rules)?;
     let mut fields = Fields::new();
-    for (field, path) in map.fields() {
+    let mut declared: Vec<_> = map.fields().collect();
+    // In the order sent. What was not sent comes last.
+    let sent = |path: &str| {
+        let first = path.split(STEP).next().unwrap_or(path);
+        data.position(first).unwrap_or(usize::MAX)
+    };
+    crate::maps::arrange(&mut declared, &mut |a, b| sent(a.1).cmp(&sent(b.1)));
+    for (field, path) in declared {
         let kind = map.owner.fields.get(field).map_or("", |kind| &**kind);
         // A supplied private field is refused, never dropped.
         let own = map.owner.private(field).and_then(|_| data.get(field));
@@ -380,21 +387,12 @@ fn out(value: &Val, id: &str, rules: &[Rule]) -> Result<Val, String> {
 fn object(data: &Fields, id: &str, rules: &[Rule]) -> Result<Val, String> {
     crate::memory::check()?;
     let map = Mapping::of(id, rules)?;
-    // Kept keys go back beside the declared ones and never replace one,
-    // whatever code put in the map. A hidden map is not opened.
-    let mut all = match map
-        .table
-        .fields
-        .get("#rest")
-        .and_then(|rest| data.get(&**rest))
-    {
-        Some(Val::Map(extra)) => {
-            let keep = &mut |_: &[&str], _: &str| true;
-            beside(extra, &map.paths(), &|key| map.keeps(key), keep)
-        }
-        _ => Fields::new(),
-    };
-    for (field, path) in map.fields() {
+    let mut all = Fields::new();
+    // In the order that the value holds them.
+    let held = |field: &str| data.position(field).unwrap_or(usize::MAX);
+    let mut declared: Vec<_> = map.fields().collect();
+    crate::maps::arrange(&mut declared, &mut |a, b| held(a.0).cmp(&held(b.0)));
+    for (field, path) in declared {
         let value = match data.get(field) {
             Some(value) if !value.is_private() && !map.table.optional.contains(field) => value,
             _ => continue,
@@ -405,7 +403,30 @@ fn object(data: &Fields, id: &str, rules: &[Rule]) -> Result<Val, String> {
         };
         place(&mut all, path, value);
     }
+    // Kept keys go back behind the declared ones and never replace one,
+    // whatever code put in the map. A hidden map is not opened.
+    let rest = map.table.fields.get("#rest");
+    if let Some(Val::Map(extra)) = rest.and_then(|rest| data.get(&**rest)) {
+        let keep = &mut |_: &[&str], _: &str| true;
+        join(
+            &mut all,
+            beside(extra, &map.paths(), &|key| map.keeps(key), keep),
+        );
+    }
     Ok(Val::Map(Shared::new(all)))
+}
+
+/// Puts what `more` holds behind what `out` holds. What is there stays.
+fn join(out: &mut Fields, more: Fields) {
+    for (key, value) in more {
+        match (out.get_mut(key.as_str()), value) {
+            (Some(Val::Map(inner)), Val::Map(more)) => join(inner.make_mut(), (*more).clone()),
+            (Some(_), _) => {}
+            (None, value) => {
+                out.insert(key, value);
+            }
+        }
+    }
 }
 
 fn place(out: &mut Fields, path: &str, value: Val) {

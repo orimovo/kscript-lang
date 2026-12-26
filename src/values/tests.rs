@@ -340,7 +340,7 @@ fn unicode_and_limits() {
 fn attached_methods_are_private_and_execution_local() {
     use crate::runtime::MethodScope;
     let scope = MethodScope::default();
-    let mut receiver = Map(Shared::new(BTreeMap::new()));
+    let mut receiver = Map(Shared::new(crate::values::Entries::new()));
     let before = receiver.clone();
     scope
         .attach(&mut receiver, 2, 7, &[Str("secret".into())], &[0, 1])
@@ -375,11 +375,11 @@ fn hidden_capture_chains_obey_value_depth_limits() {
     let scope = crate::runtime::MethodScope::default();
     let mut value = Null;
     for _ in 0..64 {
-        let mut next = Map(Shared::new(BTreeMap::new()));
+        let mut next = Map(Shared::new(crate::values::Entries::new()));
         scope.attach(&mut next, 1, 2, &[value], &[0, 1]).unwrap();
         value = next;
     }
-    let mut last = Map(Shared::new(BTreeMap::new()));
+    let mut last = Map(Shared::new(crate::values::Entries::new()));
     assert_eq!(
         scope.attach(&mut last, 1, 2, &[value], &[0, 1]),
         Err(crate::runtime::LIMIT.into())
@@ -513,7 +513,7 @@ fn lists_of_new_values_hold_every_item() {
         let pair = |a, b| list(vec![a, b]);
         let entry = |(k, v): (String, Val)| {
             let parts = [("key".into(), Str(k.into())), ("value".into(), v)];
-            Map(Shared::new(ordered(parts)))
+            Map(Shared::new(entries(parts)))
         };
         let texts = || names().map(|name| Str(name.into()));
         let cases: Vec<(ValueResult, Vec<Val>)> = vec![

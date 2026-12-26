@@ -108,7 +108,7 @@ fn text(value: &str) -> Val {
 }
 
 fn record<const N: usize>(fields: [(&str, Val); N]) -> Val {
-    let fields: BTreeMap<String, Val> = fields
+    let fields: crate::values::Entries = fields
         .into_iter()
         .map(|(name, value)| (name.to_owned(), value))
         .collect();

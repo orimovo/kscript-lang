@@ -76,7 +76,7 @@ fn usable(found: &Found) -> bool {
 
 fn entry(name: &str, meta: &fs::Metadata) -> Val {
     let size = if meta.is_dir() { 0 } else { meta.len() };
-    Val::Map(Shared::new(BTreeMap::from([
+    Val::Map(Shared::new(crate::values::Entries::from([
         ("name".into(), Val::Str(name.into())),
         ("folder".into(), Val::Bool(meta.is_dir())),
         (
@@ -123,7 +123,7 @@ fn list(root: &Root, folder: &str, deep: bool, deadline: Instant) -> Checked<Val
         until: Patience::default(),
     };
     found.visit(&path, &prefix, if deep { DEPTH } else { 0 }, deadline)?;
-    Ok(Val::Map(Shared::new(BTreeMap::from([
+    Ok(Val::Map(Shared::new(crate::values::Entries::from([
         ("items".into(), Val::List(Shared::new(found.items))),
         ("more".into(), Val::Bool(found.more)),
         ("skipped".into(), Val::Int(found.skipped)),

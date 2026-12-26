@@ -79,7 +79,7 @@ pub fn call(root: &Option<PathBuf>, args: &[Val], deadline: Instant) -> Checked<
         let mark = mark(&bytes[end - end.min(BEFORE as usize)..end]);
         let count = |value: u64| i64::try_from(value).map(Val::Int);
         let [next, until] = [count(from + taken as u64), count(until)];
-        return Ok(Val::Map(Shared::new(BTreeMap::from([
+        return Ok(Val::Map(Shared::new(crate::values::Entries::from([
             ("items".into(), Val::List(Shared::new(items))),
             ("next".into(), next.map_err(|_| "KS_VALUE_LIMIT")?),
             ("until".into(), until.map_err(|_| "KS_VALUE_LIMIT")?),

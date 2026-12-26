@@ -343,7 +343,7 @@ fn collect(
         )?);
     };
     let [output, errors] = output;
-    Ok(Val::Map(Shared::new(BTreeMap::from([
+    Ok(Val::Map(Shared::new(crate::values::Entries::from([
         ("code".into(), Val::Int(status.code().unwrap_or(-1).into())),
         ("output".into(), output),
         ("errors".into(), errors),

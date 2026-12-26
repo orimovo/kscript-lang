@@ -549,14 +549,17 @@ pub fn list(stack: &mut Vec<Val>, n: usize) -> Result<Val, String> {
     Ok(v)
 }
 pub fn map(stack: &mut Vec<Val>, n: usize) -> Result<Val, String> {
-    let mut items = BTreeMap::new();
-    for _ in 0..n {
-        let value = stack.pop().ok_or("KS_STACK")?;
-        let Some(Val::Str(key)) = stack.pop() else {
+    let mut items = crate::values::Entries::new();
+    let at = stack.len().checked_sub(n * 2).ok_or("KS_STACK")?;
+    // Each key stands before its value, in the order written.
+    let mut written = stack.drain(at..);
+    while let (Some(key), Some(value)) = (written.next(), written.next()) {
+        let Val::Str(key) = key else {
             return Err("KS_KEY".into());
         };
         items.insert(key.to_string(), value);
     }
+    drop(written);
     let v = Val::Map(Shared::new(items));
     v.check_text_limits()?;
     Ok(v)
@@ -798,7 +801,7 @@ pub fn advance(locals: &mut [Val], counter: usize, bound: usize) -> Result<bool,
 fn exception(value: Val) -> Result<Val, &'static str> {
     // `throw "text"` is an exception of the plainest kind.
     if matches!(value, Val::Str(_)) {
-        return Ok(Val::Map(Shared::new(ordered([
+        return Ok(Val::Map(Shared::new(crate::values::entries([
             ("type".into(), Val::Str("Error".into())),
             ("message".into(), value),
         ]))));
@@ -1097,7 +1100,7 @@ pub fn exit_code() -> u8 {
 }
 
 pub fn type_error() -> Val {
-    Val::Map(Shared::new(ordered([
+    Val::Map(Shared::new(crate::values::entries([
         ("type".into(), Val::Str("Type".into())),
         ("message".into(), Val::Str("Invalid value type".into())),
     ])))
@@ -1208,7 +1211,7 @@ fn answer(value: Val, ty: &str, rules: &[crate::refinement::Rule]) -> Val {
             ("status", Val::Int(rule.min?)),
             ("exposed", Val::Bool(rule.one_of)),
         ];
-        Some(Val::Map(Shared::new(ordered(
+        Some(Val::Map(Shared::new(crate::values::entries(
             fields.map(|(key, value)| (key.to_owned(), value)),
         ))))
     });
@@ -1255,7 +1258,7 @@ pub fn texts(value: Val, ty: &str, rules: &[crate::refinement::Rule]) -> Val {
     let declared = fields
         .iter()
         .filter(|(k, _)| rules[id].fields.contains_key(k.as_str()));
-    Val::Map(Shared::new(ordered(declared.map(converted))))
+    Val::Map(Shared::new(crate::values::entries(declared.map(converted))))
 }
 
 /// The fields of a form as `ty`. A failure also names the fields that a page
@@ -1287,8 +1290,8 @@ fn filled(
     Ok(Err(failure))
 }
 
-fn failure_record(failure: &crate::refinement::Failure) -> BTreeMap<String, Val> {
-    let mut record: BTreeMap<String, Val> = [
+fn failure_record(failure: &crate::refinement::Failure) -> crate::values::Entries {
+    let mut record: crate::values::Entries = [
         ("code", &failure.code),
         ("path", &failure.path),
         ("expected", &failure.expected),

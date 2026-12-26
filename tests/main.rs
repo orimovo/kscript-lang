@@ -112,6 +112,7 @@ mod make_auth;
 mod make_fields;
 mod make_sample;
 mod managed_run;
+mod map_order;
 mod mapping_paths;
 mod match_arms;
 mod match_coverage;
