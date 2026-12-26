@@ -200,15 +200,18 @@ class Lists(unittest.TestCase):
         time.sleep(4)
         self.assertFalse(late.exists(), "the test went on after the check was stopped")
 
-    def without(self, changed, unchanged):
-        """Run a list with the changed command, and on a failure with the unchanged one."""
+    def without(self, changed, unchanged, says="pass"):
+        """Run a list with the changed command, and on a failure with the unchanged one.
+
+        `says` is what the check does before it ends; `found` there is `new` or `old`."""
         cli, base = self.root / "libraries/cli", self.root / "base/cli"
         base.parent.mkdir(exist_ok=True)
         base.write_text(CLI, encoding="utf-8")
         base.chmod(0o755)
         # Fails with each command that the two sets name.
-        self.put("tests/web.py", f"import sys\nfound = 'new' if '/libraries/cli' in sys.argv[1] else 'old'\n"
-                                 f"print('KS_TYPE')\nsys.exit(3 if found in {sorted(changed | unchanged)!r} else 0)")
+        self.put("tests/web.py", f"import os, sys, tempfile, time\n"
+                                 f"found = 'new' if '/libraries/cli' in sys.argv[1] else 'old'\n"
+                                 f"print('KS_TYPE')\n{says}\nsys.exit(3 if found in {sorted(changed | unchanged)!r} else 0)")
         self.put(e.SERVICES, 'python3 -B tests/web.py "$1"\n')
         output, built = self.root / "output", []
         argv = ["run", "--libraries", str(self.root / "libraries"), "--kscript", str(cli), "--catalog", str(cli),
@@ -228,6 +231,19 @@ class Lists(unittest.TestCase):
     def test_a_check_that_only_the_change_fails_stops_it(self):
         code, status, excused, _ = self.without({"new"}, set())
         self.assertEqual((code, status, excused), (1, e.FAIL, False))
+
+    def test_a_failure_for_another_reason_is_not_excused(self):
+        # The same code and exit status, but the second run failed for its own reason.
+        code, status, excused, _ = self.without(
+            {"new"}, {"old"}, "print({'new': 'AssertionError: no row', 'old': 'could not resolve host'}[found])")
+        self.assertEqual((code, status, excused), (1, e.FAIL, False))
+
+    def test_what_differs_between_two_runs_does_not_make_the_reason_differ(self):
+        # The command, the folder of the libraries, a temporary folder, a time and a port.
+        code, status, excused, _ = self.without(
+            {"new"}, {"old"}, "print(sys.argv[1], os.getcwd(), tempfile.mkdtemp(), time.time(), 'port', "
+                              "40000 if found == 'new' else 50000, 'in', 1.5 if found == 'new' else 2.25, 's')")
+        self.assertEqual((code, status, excused), (0, e.FAIL, True))
 
     def test_the_run_without_the_change_starts_from_clean_libraries(self):
         # What the first run leaves behind must not make the second one fail too.
@@ -255,7 +271,7 @@ class Lists(unittest.TestCase):
 
 class Excuses(unittest.TestCase):
     def row(self, code="KS_TYPE", detail="exit 1", cases=None, check="tests/web.py"):
-        row = e.result("tests/web", "test", check, e.FAIL, code, detail)
+        row = {**e.result("tests/web", "test", check, e.FAIL, code, detail), "said": "same output"}
         return row if cases is None else {**row, "cases": cases}
 
     def excused(self, now, before):
@@ -265,8 +281,12 @@ class Excuses(unittest.TestCase):
     def test_only_the_same_failure_is_excused(self):
         self.assertTrue(self.excused(self.row(), self.row()))
         for other in (self.row(code="KS_FIELD"), self.row(detail=e.TIMEOUT), self.row(check="tests/io.py"),
-                      {**self.row(), "status": e.PASS}):
+                      {**self.row(), "status": e.PASS}, {**self.row(), "said": "other output"}):
             self.assertFalse(self.excused(self.row(), other), other)
+
+    def test_a_failure_that_said_nothing_is_not_excused(self):
+        silent = {**self.row(), "said": None}
+        self.assertFalse(self.excused(dict(silent), dict(silent)))
 
     def group(self, *cases):
         found = e.library_results(output(*(case("libraries/kscript-a/a.kscript", name, False, code)

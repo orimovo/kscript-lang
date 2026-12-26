@@ -21,6 +21,7 @@ ends early is never excused: the checks after that did not run.
     python3 -B tools/ecosystem.py run --libraries DIR --kscript BIN --output DIR [--part NAME] [--base DIR]
 """
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -125,6 +126,20 @@ def stop(running):
         running.kill()
 
 
+def said(text, paths):
+    """A digest of the last lines that a failed check printed, or None when it printed nothing.
+
+    Masked is what differs between two runs of one failure: the paths given, temporary
+    folders, addresses, long numbers and fractions such as times."""
+    for path in sorted(paths, key=len, reverse=True):
+        text = text.replace(path, "PATH")
+    for folder in {tempfile.gettempdir(), os.path.realpath(tempfile.gettempdir())}:
+        text = re.sub(re.escape(folder) + r"""[\\/][^\\/\s"':]+""", "TEMP", text)
+    text = re.sub(r"0x[0-9a-f]+|\b[0-9a-f]{16,}\b|\d+\.\d+|\d{4,}", "N", text)
+    lines = [line.strip() for line in text.splitlines() if line.strip()][-SHOWN:]
+    return hashlib.sha256("\n".join(lines).encode()).hexdigest() if lines else None
+
+
 def check(args, output, seconds=SECONDS):
     """What `python3 ARGS` does in a list. A failed check is kept and does not end the list."""
     if args[:1] != ["-B"] or not args[1:2] or not args[1].endswith(".py"):
@@ -143,7 +158,12 @@ def check(args, output, seconds=SECONDS):
     started = time.monotonic()
     # A file and not a pipe: a program that a check leaves behind holds a pipe open.
     with open(log, "wb") as file:
+        # Where the output of the last attempt starts.
+        last = 0
+
         def once():
+            nonlocal last
+            last = log.stat().st_size
             # A group of its own: a test is often a program of the one started here.
             with subprocess.Popen([sys.executable, *args], stdout=file, stderr=file, start_new_session=True) as running:
                 try:
@@ -162,9 +182,13 @@ def check(args, output, seconds=SECONDS):
                 say("again", f"{time.monotonic() - started:.0f} s", name)
                 status = FAIL if once() else PASS
     found = first_code(log.read_text(encoding="utf-8", errors="replace")) if detail else None
+    reason = {}
+    if status == FAIL:
+        paths = [os.getcwd(), os.environ.get("ECOSYSTEM_OUTPUT", str(output)), *filter(os.path.isabs, args)]
+        reason = {"said": said(log.read_bytes()[last:].decode("utf-8", errors="replace"), paths)}
     if status == PASS and detail:
         detail = UNSTABLE
-    row = result(*describe(path), name, status, found, detail, time.monotonic() - started)
+    row = {**result(*describe(path), name, status, found, detail, time.monotonic() - started), **reason}
     with open(kept, "a", encoding="utf-8") as file:
         file.write(json.dumps({**row, "log": log.name}) + "\n")
     say(row["status"], f"{row['seconds']:.0f} s", name)
@@ -247,7 +271,9 @@ def same(row, other):
         return False
     if "cases" in row:
         return {*map(tuple, row["cases"])} <= {*map(tuple, other.get("cases", []))}
-    return (row["code"], row["detail"]) == (other["code"], other["detail"])
+    # A code and an exit status alone can be the same for two reasons, such as a
+    # fault of the change and a network that was down for the second run.
+    return bool(row.get("said")) and all(row.get(key) == other.get(key) for key in ("code", "detail", "said"))
 
 
 def excuse(results, before):
