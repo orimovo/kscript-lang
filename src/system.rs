@@ -578,6 +578,8 @@ pub fn run<T, E, F: Fn() -> Result<T, E>>(
         }
         let result = worker(execute, error_code);
         crate::ahead::close();
+        // A stop that the program handles itself ends here.
+        crate::meter::orphan::end();
         crate::runtime::served();
         return result;
     }
@@ -658,6 +660,7 @@ pub fn run<T, E, F: Fn() -> Result<T, E>>(
         result
     });
     crate::ahead::close();
+    crate::meter::orphan::end();
     crate::runtime::served();
     result
 }

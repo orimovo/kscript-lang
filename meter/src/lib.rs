@@ -1,5 +1,5 @@
 //! The system allocator, counting what the process holds and what each run may
-//! still take. With the calls in `terminal` and `links` this is the only unsafe
+//! still take. With the calls in `orphan`, `terminal` and `links` this is the only unsafe
 //! code of KScript (docs/security.md, "Memory budget"): it forwards every call
 //! unchanged, decides nothing and never refuses an allocation. The runtime
 //! asks `left` between operations and stops there. `unwind` below only names
@@ -349,6 +349,102 @@ unsafe impl GlobalAlloc for Meter {
         }
         new
     }
+}
+
+/// Ends one process that the host started when the host stops. The provider that
+/// a site asks at its start may ignore its signals and the end of its input, and
+/// would stay. Only Unix: elsewhere nothing is done.
+pub mod orphan {
+    #[cfg(unix)]
+    mod system {
+        use std::{
+            ffi::c_int,
+            sync::atomic::{AtomicI32, Ordering::SeqCst},
+        };
+
+        /// SIGHUP, SIGINT, SIGQUIT and SIGTERM.
+        const SIGNALS: [c_int; 4] = [1, 2, 3, 15];
+        const KILL: c_int = 9;
+        const DEFAULT: usize = 0;
+        const FAILED: usize = usize::MAX;
+        static CHILD: AtomicI32 = AtomicI32::new(0);
+
+        unsafe extern "C" {
+            fn signal(number: c_int, action: usize) -> usize;
+            fn raise(number: c_int) -> c_int;
+            fn kill(process: c_int, number: c_int) -> c_int;
+        }
+
+        /// Kills the process that is tied, if any, without waiting for it.
+        pub fn end() {
+            let child = CHILD.swap(0, SeqCst);
+            if child > 0 {
+                // SAFETY: the number of a child that was not yet waited for.
+                unsafe { kill(child, KILL) };
+            }
+        }
+
+        /// Ends the child, then lets the signal stop the host as it would have.
+        /// Each call here may be made from a signal handler.
+        extern "C" fn stop(number: c_int) {
+            end();
+            // SAFETY: both may be called from a signal handler.
+            unsafe {
+                signal(number, DEFAULT);
+                raise(number);
+            }
+        }
+
+        fn handler() -> usize {
+            stop as extern "C" fn(c_int) as usize
+        }
+
+        /// Until this is dropped, a stop of the host ends the child first. Drop
+        /// it before the child is waited for, while its number is still its own.
+        pub struct Tied;
+
+        pub fn tie(child: u32) -> Tied {
+            CHILD.store(i32::try_from(child).unwrap_or(0), SeqCst);
+            for number in SIGNALS {
+                // SAFETY: `stop` stays valid, and `old` is what was found.
+                unsafe {
+                    let old = signal(number, handler());
+                    // One that the program ignores or handles does not stop it
+                    // here. Whoever handles it calls `end`.
+                    if old != DEFAULT && old != FAILED {
+                        signal(number, old);
+                    }
+                }
+            }
+            Tied
+        }
+
+        impl Drop for Tied {
+            fn drop(&mut self) {
+                CHILD.store(0, SeqCst);
+                for number in SIGNALS {
+                    // SAFETY: gives back only what `tie` put in place.
+                    unsafe {
+                        let old = signal(number, DEFAULT);
+                        if old != handler() && old != FAILED {
+                            signal(number, old);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[cfg(not(unix))]
+    mod system {
+        pub struct Tied;
+        pub fn tie(_: u32) -> Tied {
+            Tied
+        }
+        pub fn end() {}
+    }
+
+    pub use system::{Tied, end, tie};
 }
 
 #[cfg(test)]
