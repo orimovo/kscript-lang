@@ -1545,6 +1545,16 @@ mod protocol {
             json!({"schemaVersion": 1, "dependencies": {"acme/slugs": {"path": "slugs"}}});
         std::fs::write(root.join("kscript.json"), manifest.to_string()).unwrap();
         std::fs::write(root.join("main.kscript"), "").unwrap();
+        // A folder that is a link out of the granted folder, with a manifest.
+        #[cfg(unix)]
+        {
+            let elsewhere = outer.join("elsewhere");
+            std::fs::create_dir_all(&elsewhere).unwrap();
+            let theirs = json!({"schemaVersion": 1, "dependencies": {"other/secret": {}}});
+            std::fs::write(elsewhere.join("kscript.json"), theirs.to_string()).unwrap();
+            std::fs::write(elsewhere.join("main.kscript"), "").unwrap();
+            std::os::unix::fs::symlink(&elsewhere, root.join("linked")).unwrap();
+        }
         let root = root.canonicalize().unwrap();
         let uri = format!("file://{}/main.kscript", root.display());
         let mut c = Client::launch_with(&mut cli(), Some(&root));
@@ -1576,6 +1586,29 @@ mod protocol {
         // Nothing outside the folder that the editor was given.
         for line in ["import \"../", "import \"./lib/../../", "import \"/"] {
             assert_eq!(offered(&mut c, line), Vec::<String>::new(), "{line}");
+        }
+        // Only a package name is offered: any other key could write code on accept.
+        let odd = json!({"schemaVersion": 1, "dependencies": {
+            "acme/slugs": {"path": "slugs"},
+            "a\"\necho 1\n\"/b": {},
+            "Acme/Slugs": {},
+            "plain": {},
+        }});
+        std::fs::write(root.join("kscript.json"), odd.to_string()).unwrap();
+        assert_eq!(
+            offered(&mut c, "import \""),
+            ["acme/slugs", "./lib/", "./other.kscript"]
+        );
+        #[cfg(unix)]
+        {
+            let linked = format!("file://{}/linked/main.kscript", root.display());
+            let line = "import \"";
+            c.open(&linked, line);
+            let at = u32::try_from(line.len()).unwrap();
+            let answer = c.request("textDocument/completion", point(&linked, 0, at));
+            let items = answer["items"].as_array().unwrap().iter();
+            let labels: Vec<_> = items.filter_map(|item| item["label"].as_str()).collect();
+            assert!(!labels.contains(&"other/secret"), "{labels:?}");
         }
         c.finish();
         std::fs::remove_dir_all(outer).unwrap();
