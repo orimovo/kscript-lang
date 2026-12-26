@@ -317,3 +317,105 @@ export fn run(x: any) => x->take({argument})
         assert_eq!(ran.stdout, b"own\n", "{argument}: {ran:?}");
     }
 }
+
+/// Each nested call is compiled once, so a deep nest costs no more than a long
+/// one. The methods answer as they do when each call stands alone.
+#[test]
+fn calls_nested_in_arguments_compile_once_each() {
+    let mut call = "1".to_owned();
+    for _ in 0..40 {
+        call = format!("x->set('a', {call})");
+    }
+    let program = project(&main(
+        "import './nest.kscript' as nest\necho nest.run({a: 0})->keys()\n",
+    ))
+    .file(
+        "nest.kscript",
+        &format!(
+            "export struct Box {{
+    n: int
+    fn set(key: string, value: any): int => 1
+}}
+export struct Bin {{
+    n: int
+    fn set(key: string, value: any): int => 2
+}}
+export struct Bag {{
+    n: int
+    fn set(key: string, value: any): int => 3
+}}
+export fn run(x: any) => {call}
+"
+        ),
+    );
+    let started = std::time::Instant::now();
+    program.prints("[a]");
+    assert!(started.elapsed().as_secs() < 60, "{:?}", started.elapsed());
+}
+
+/// Arguments that are worked out before the call keep their order.
+#[test]
+fn arguments_of_a_picked_call_run_in_the_order_written() {
+    let program = project(&main(
+        "import './ordered.kscript' as ordered\necho ordered.run(ordered.open())\necho ordered.plain()\n",
+    ))
+    .file(
+        "ordered.kscript",
+        "export struct Box {
+    n: int
+    fn set(key: any, value: any): string => \"${key}/${value}\"
+    fn get(key: any): any => key
+}
+export fn open(): Box => Box(n: 1)
+export fn run(x: any) {
+    var keys = ['a', 'b']
+    return x->set(keys, x->get(keys->pop()))
+}
+export fn plain() {
+    var keys = ['a', 'b']
+    let x: any = {n: 1}
+    var out: any = [0]
+    out = out->push(x->get(keys->pop()))
+    return \"${x->set(keys->join('+'), x->get(keys->pop()))} ${out} ${keys}\"
+}
+",
+    );
+    program.prints("[a, b]/b\n{a: null, n: 1} [0, null] []");
+    let ran = native(&program);
+    assert_eq!(
+        ran.stdout, b"[a, b]/b\n{a: null, n: 1} [0, null] []\n",
+        "{ran:?}"
+    );
+}
+
+/// A function that holds such a call is compiled once too, and a built-in still
+/// takes it.
+#[test]
+fn functions_nested_in_arguments_compile_once_each() {
+    let mut call = "v".to_owned();
+    for _ in 0..12 {
+        call = format!("list->map(fn(v) => {call})");
+    }
+    let program = project(&main(
+        "import './deep.kscript' as deep\necho deep.run([1, 2]).length\necho deep.named([{a: 1}])\n",
+    ))
+    .file(
+        "deep.kscript",
+        &format!(
+            "export struct Box {{
+    n: int
+    fn map(f: any): int => 1
+    fn get(key: string): int => 2
+}}
+export struct Bin {{
+    n: int
+    fn map(f: any): int => 3
+    fn get(key: string): int => 4
+}}
+export fn run(list: any) => {call}
+export fn named(list: any) => list->map(fn(v) => v->get('a'))
+"
+        ),
+    );
+    program.prints("2\n[1]");
+}
