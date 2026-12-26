@@ -3,7 +3,8 @@ from pathlib import Path
 import unittest
 
 from check import (check_catalogue_pins, check_doc, check_feature_tests, check_gate_names, check_rust_cache,
-                   check_shared_tests, check_suggestions, check_test_modules, check_test_filters, check_workspace_tests)
+                   check_shared_tests, check_suggestions, check_test_modules, check_test_filters, check_workspace_tests,
+                   check_document_tests)
 
 
 class MarkdownChecks(unittest.TestCase):
@@ -100,6 +101,7 @@ class SharedTestChecks(unittest.TestCase):
         either = self.CALL.format("${{ inputs.tests && '[1]' || '[1, 2]' }}", "${{ inputs.tests && 1 || 2 }}")
         self.check(full, full)
         self.check(full, either)
+        self.check(full + "      docs: ${{ needs.platforms.outputs.docs == 'true' }}\n", full)
         for name, ci, branch in (
                 ("a shard is missing", self.CALL.format("'[1, 3]'", 3), full),
                 ("the last shard is missing", full, self.CALL.format("'[1, 2]'", 3)),
@@ -107,11 +109,33 @@ class SharedTestChecks(unittest.TestCase):
                 ("no list", self.CALL.format("${{ inputs.shards }}", 3), full),
                 ("ci.yml tests nothing", "jobs:\n", full),
                 ("ci.yml picks tests", full + "      only: word\n", full),
-                ("ci.yml may skip the tests", full + "    if: false\n", full)):
+                ("ci.yml may skip the tests", full + "    if: false\n", full),
+                ("ci.yml always runs documents alone", full + "      docs: true\n", full),
+                ("another run tests documents alone", full, full + "      docs: true\n")):
             with self.subTest(name), self.assertRaises(ValueError):
                 self.check(ci, branch)
         with self.assertRaises(ValueError):
             self.check(full, full, full)
+
+
+class DocumentTestChecks(unittest.TestCase):
+    """A change to documents only runs the tests that read them."""
+
+    def test_every_module_that_reads_documents_is_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tests, workflow = Path(tmp) / "tests", Path(tmp) / "tests.yml"
+            (tests / "mcp").mkdir(parents=True)
+            (tests / "plain.rs").write_text('// see docs/a.md\nlet x = "set it as docs/a.md says";', encoding="utf-8")
+            (tests / "reads.rs").write_text('include_str!("../docs/a.md")', encoding="utf-8")
+            (tests / "mcp/server.rs").write_text('json!({"page": "guide/language"})', encoding="utf-8")
+            step = ("jobs:\n  frontend:\n    steps: []\n  documents:\n    steps:\n"
+                    "      - run: cargo nextest run --test it -E 'test(/^({})::/)'\n")
+            workflow.write_text(step.format("mcp|reads"), encoding="utf-8")
+            check_document_tests(tests, workflow)
+            for broken in (step.format("mcp"), step.format("reads"), "jobs:\n  frontend:\n    steps: []\n"):
+                workflow.write_text(broken, encoding="utf-8")
+                with self.subTest(broken), self.assertRaises(ValueError):
+                    check_document_tests(tests, workflow)
 
 
 class GateNameChecks(unittest.TestCase):
