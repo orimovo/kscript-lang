@@ -129,7 +129,10 @@ fn standalone_runtime_sources_match_the_stripped_files() {
         include_str!("form.rs"),
         include_str!("mapped.rs"),
         include_str!("problems.rs"),
+        include_str!("faults.rs"),
+        include_str!("room.rs"),
         include_str!("title.rs"),
+        include_str!("currencies.rs"),
         include_str!("runtime.rs"),
         include_str!("codec.rs"),
         include_str!("assign.rs"),
@@ -144,9 +147,10 @@ fn standalone_runtime_sources_match_the_stripped_files() {
     ]) {
         assert_eq!(*packed, crate::pack_codec::strip(file));
         // The blanks before a line are gone, so no text may go over one.
-        assert_eq!(text_over_a_line(file), None);
+        // Windows has checked it out with its own line ends.
+        assert_eq!(text_over_a_line(&file.replace('\r', "")), None);
     }
-    assert_eq!(packed.len(), 22);
+    assert_eq!(packed.len(), 25);
     let host = [include_str!("sockets.rs"), include_str!("system.rs")];
     assert_eq!(packed_host(), host.map(crate::pack_codec::strip));
     assert_eq!(host.map(text_over_a_line), [None, None]);
@@ -352,7 +356,10 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         form,
         mapped,
         problems,
+        faults,
+        room,
         title,
+        currencies,
         runtime,
         codec_source,
         assign,
@@ -364,8 +371,8 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         meter,
         cycle,
         standalone,
-    ] = <[&str; 22]>::try_from(packed.iter().map(String::as_str).collect::<Vec<_>>())
-        .expect("twenty-two packed runtime sources");
+    ] = <[&str; 25]>::try_from(packed.iter().map(String::as_str).collect::<Vec<_>>())
+        .expect("the packed runtime sources");
     // A function nothing calls is not written out. The others keep their
     // numbers, which a failure prints.
     let entered = program.reachable();
@@ -392,7 +399,10 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         ("form", form),
         ("mapped", mapped),
         ("problems", problems),
+        ("faults", faults),
+        ("room", runtime_source(room)),
         ("title", title),
+        ("currencies", currencies),
         ("values", runtime_source(values)),
         ("runtime", runtime),
         ("words", words),
@@ -414,13 +424,19 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
     let asks = ["hostAsk", "hostAskHidden", "hostTerminal"]
         .iter()
         .any(|name| calls(program, name));
+    // A service writes a line for a request that fails.
+    #[cfg(feature = "host")]
+    let logs = crate::receives(program)
+        || ["hostLog", "hostLogs", "hostRunning"]
+            .iter()
+            .any(|name| calls(program, name));
     #[cfg(feature = "host")]
     let terminal = format!(
         "{meter}\npub mod terminal {{\n{}\n}}",
         include_str!("../meter/src/terminal.rs")
     );
     #[cfg(feature = "host")]
-    let meter = if asks { &terminal } else { meter };
+    let meter = if asks { &terminal[..] } else { meter };
     writeln!(
         source,
         "#[allow(unsafe_code)]\nmod meter {{\n{}\n}}\n#[global_allocator]\nstatic HEAP: meter::Meter = meter::Meter;",
@@ -640,10 +656,24 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         let asking = if asks {
             include_str!("asking.rs")
         } else {
-            r#"pub fn ask(_:&str,_:bool)->Result<crate::values::Val,&'static str>{Err("KS_ASK")}
+            r#"pub fn ask(_:&str,_:bool,_:Option<std::time::Instant>)->Result<crate::values::Val,&'static str>{Err("KS_ASK")}
             pub fn screen(_:bool)->crate::values::Val{crate::values::Val::Null}"#
         };
         writeln!(source, "mod asking {{\n{asking}\n}}").unwrap();
+        let log = if logs {
+            runtime_source(include_str!("log.rs"))
+        } else {
+            r#"use crate::values::Val;
+            pub fn set(_:&str,_:&str)->Option<()>{None}
+            pub fn call(_:&str,_:&[Val])->Result<Val,&'static str>{Err("KS_TYPE")}
+            #[derive(Default)]
+            pub struct Request<'a>{pub failed:bool,pub error:&'a str,pub places:&'a [String],pub ms:Option<u64>}
+            pub fn ready(){}
+            pub fn ran_out(_:&str,_:&str,_:&str){}
+            pub fn request(_:&Request){}
+            pub fn places(_:&[crate::runtime::Place],_:&str)->Vec<String>{Vec::new()}"#
+        };
+        writeln!(source, "mod log {{\n{log}\n}}").unwrap();
         let settings = if uses("hostSetting") || uses("hostSettingKeep") {
             include_str!("settings.rs")
         } else {
@@ -703,7 +733,8 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             include_str!("failures.rs")
         } else {
             r#"use crate::{refinement::Rule, runtime::Failed};
-            pub fn watch(_: &[Rule]) {}
+            pub fn watch(_: &str, _: &[Rule]) {}
+            pub fn places(_: &Failed) -> Vec<String> { Vec::new() }
             pub struct Told<'a> { pub asked: &'a str, pub route: &'a str, pub status: Option<u16>, pub took: std::time::Duration, pub near: bool }
             impl Told<'_> { pub fn tell(&self, _: Option<&Failed>) {} }
             pub static PAGE: std::sync::OnceLock<fn(&Told, &Failed) -> String> = std::sync::OnceLock::new();"#
@@ -715,27 +746,37 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             runtime_source(&host[1])
         )
         .unwrap();
-        setup = r#"if let Err(code) = system::configure(&options) { runtime::refuse(true, 3, format_args!("{code}")) } failures::watch(RULES.get_or_init(rules));"#;
+        setup = r#"if let Err(code) = system::configure(&options) { runtime::refuse(true, 3, format_args!("{code}")) } failures::watch(PLACES, RULES.get_or_init(rules));"#;
     }
     if setup.is_empty() {
         writeln!(source, "mod cycle {{\n{cycle}\n}}").unwrap();
-        source.push_str("fn dispatch(slots: usize, options: &[String]) -> Execution { memory::arguments(options).map_err(|code| (code.into(), (0, 0), None, Default::default()))?; execute(slots) }\nfn check_deadline() -> Result<(), &'static str> { Ok(()) }\nfn check_run() -> Result<(), &'static str> { Ok(()) }\nfn step_budget() -> usize { runtime::STEPS }\n");
+        source.push_str("fn dispatch(slots: usize, options: &[String]) -> Execution { memory::arguments(options).map_err(|code| (code.into(), None, Vec::new(), Default::default()))?; execute(slots) }\nfn check_deadline() -> Result<(), &'static str> { Ok(()) }\nfn check_run() -> Result<(), &'static str> { Ok(()) }\nfn answering() -> bool { false }\nfn step_budget() -> usize { runtime::steps() }\n");
     } else {
-        source.push_str("use system::{check_deadline, check_run, steps as step_budget};\n");
-        let run = "system::run(|| execute(slots), || || execute(slots), |error| &error.0)";
-        let turns = program.rules.iter().any(|r| r.name == crate::words::TURNS);
-        let run = if turns {
-            format!("words::turns(RULES.get_or_init(rules), || {{ system::renew(); {run} }})")
+        source.push_str("use system::{answering, check_deadline, check_run, steps as step_budget};\nfn run(slots: usize) -> Execution { execute(slots).map_err(|(code, said, places, found)| { let said = system::told(&code, said, &places); (code, said, places, found) }) }\n");
+        let once = "system::run(|| run(slots), || || run(slots), |error| &error.0)";
+        let turns = program
+            .rules
+            .iter()
+            .any(|r| r.name == crate::words::TURNS || r.base == crate::words::ROUNDS);
+        let once = if turns {
+            format!("words::turns(RULES.get_or_init(rules), || {{ system::renew(); {once} }})")
         } else {
-            run.to_owned()
+            once.to_owned()
         };
         writeln!(
             source,
-            "fn dispatch(slots: usize, _: &[String]) -> Execution {{ {run} }}"
+            "fn dispatch(slots: usize, _: &[String]) -> Execution {{ {once} }}"
         )
         .unwrap();
     }
     let throws = serves || reached().any(|(_, b)| b.ops.iter().any(|op| matches!(op, Op::Raise)));
+    // With places every failure names its callers.
+    let traced = !program.places.is_empty();
+    let guards = |all: bool| {
+        let held = move |op: &Op| matches!(op, Op::Guard(_, with) if *with || !all);
+        reached().any(|(_, b)| b.ops.iter().any(held))
+    };
+    let (catches, mistakes) = (guards(false), guards(true));
     // Only these fail with a list of what is wrong.
     let lists = throws
         || reached().any(|(_, b)| {
@@ -747,10 +788,13 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
     let wants = crate::words::wants(&program.rules);
     writeln!(
         source,
-        "const WANTS: u8 = {wants};\nconst THROWS: bool = {throws};\nconst LISTS: bool = {lists};\nconst SERVES: bool = {serves};"
+        "const WANTS: u8 = {wants};\nconst THROWS: bool = {};\nconst LISTS: bool = {lists};\nconst PLACES: &str = {:?};",
+        lists || mistakes,
+        program.places
     )
     .unwrap();
     source.push_str(standalone);
+    let start = source.len();
     source.push_str("fn rules() -> Vec<refinement::Rule> { vec![");
     for rule in &program.rules {
         write!(
@@ -877,7 +921,9 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             let locals=std::mem::take(&mut s.locals);
             let stack=std::mem::replace(&mut s.stack,vec![callee]);
             let (depth,remaining,next)=(s.depth,s.remaining,s.next_check);
+            let _event=runtime::bounded();
             s.depth=0; s.remaining=step_budget(); s.next_check=State::next_check(s.remaining);
+            let _allowed=room::allow(s.remaining,check_deadline,answering);
             let result=apply(s,0).and_then(|()|s.pop());
             s.locals=locals; s.stack=stack;
             s.depth=depth; s.remaining=remaining; s.next_check=next;
@@ -889,10 +935,10 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
                     if LISTS && let Some(failure)=&s.thrown { problems::note(failure,&code) }
                     s.thrown=None;
                     if own::fatal(&code) { return Err(code) }
-                    let thrown=if THROWS { runtime::uncaught(&code) } else { None };
-                    let (message,places)=match thrown { Some((message,places))=>(Some(message),places), None=>(None,vec![s.location]) };
+                    let at=s.location;
+                    let (message,places)=if THROWS { runtime::uncaught(&code,Some(at)) } else { (None,runtime::stood(at)) };
                     let problems=if LISTS { runtime::problems(&code) } else { Default::default() };
-                    own::failed(&code,message,&places,problems,s.rules)
+                    own::failed(&code,message,&places,problems,PLACES)
                 }
             };
             s.stack.push(value); Ok(())
@@ -930,7 +976,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         let mut blocks = BTreeSet::from([0]);
         for (i, op) in body.ops.iter().enumerate() {
             match *op {
-                Op::Guard(d)
+                Op::Guard(d, _)
                 | Op::BranchFalse(d)
                 | Op::Jump(d)
                 | Op::KeepTrue(d)
@@ -981,9 +1027,9 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
                 source.push_str("let mut cycles=cycle::Cycle::default();\n");
             }
         }
-        let guarded = body.ops.iter().any(|op| matches!(op, Op::Guard(_)));
+        let guarded = body.ops.iter().any(|op| matches!(op, Op::Guard(..)));
         if guarded {
-            source.push_str("let mut guards:Vec<(usize,usize)>=Vec::new(); loop { let result=(||->Result<(),String>{");
+            source.push_str("let mut guards:Vec<((usize,usize),bool)>=Vec::new(); loop { let result=(||->Result<(),String>{");
         }
         source.push_str("loop { match block {\n");
         let mut terminates = true;
@@ -1028,6 +1074,13 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
                 writeln!(source, "s.tick({id},{pc})?;").unwrap();
                 writeln!(source, "s.tick_at({id},{},1)?;", pc + 1).unwrap();
                 writeln!(source, "s.tick_at({id},{},2)?;", pc + 2).unwrap();
+                if mistakes {
+                    writeln!(
+                        source,
+                        "s.null(matches!(local(&s.locals,base,{receiver}),Val::Null));"
+                    )
+                    .unwrap();
+                }
                 writeln!(source, "{{let value=local(&s.locals,base,{receiver}).index(local(&s.locals,base,{index}))?; s.push(value);}}").unwrap();
                 pc += 3;
             } else {
@@ -1043,25 +1096,26 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
                     match keys {
                         0 => writeln!(
                             source,
-                            "runtime::release(&s.stack,{n},local_mut(&mut s.locals,base,{slot}));"
+                            "runtime::release(&s.stack,{n},{:?},local_mut(&mut s.locals,base,{slot}));",
+                            program.strings[k as usize]
                         ),
                         _ => writeln!(
                             source,
-                            "local_mut(&mut s.locals,base,{slot}).release_path(&s.stack,{n},{keys});"
+                            "local_mut(&mut s.locals,base,{slot}).release_path(&s.stack,{n},{:?},{keys});",
+                            program.strings[k as usize]
                         ),
                     }
                     .unwrap();
                 }
-                // On its way out an exception notes who called.
-                let passed = match throws {
-                    // The log of a service also names those of a fatal failure.
-                    true if serves => format!(
-                        ".map_err(|e|runtime::passed(e,({id},{pc}),s.depth,s.thrown.is_some()))"
-                    ),
+                if mistakes && let Some(null) = null(op) {
+                    writeln!(source, "s.null({null});").unwrap();
+                }
+                // On its way out a failure notes who called.
+                let passed = match throws || traced {
                     true => format!(".map_err(|e|runtime::called(e,({id},{pc}),s.depth))"),
                     false => String::new(),
                 };
-                instruction(&mut source, program, op, operands, &passed, serves);
+                instruction(&mut source, program, op, operands, &passed, catches);
                 if patterns
                     && matches!(
                         op,
@@ -1109,18 +1163,24 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             } else {
                 ""
             };
-            write!(source, "}})(); if let Some(value)=s.thrown.take(){{if let Some((height,dest))=guards.pop(){{{reset}{caught}{spent}s.stack.truncate(height);s.stack.push(value);block=dest;continue}} s.thrown=Some(value);}}return result;}}").unwrap();
+            // A mistake in a value becomes one only for a handler that names it.
+            let made = if body.ops.iter().any(|op| matches!(op, Op::Guard(_, true))) {
+                "if let Err(code)=&result && s.thrown.is_none() && guards.iter().any(|(_,all)|*all) {s.thrown=s.mistake(code);}"
+            } else {
+                ""
+            };
+            write!(source, "}})(); {made} if let Some(value)=s.thrown.take(){{if let Some((height,dest))=faults::landing(&mut guards,&value){{{reset}{caught}{spent}runtime::handled();s.stack.truncate(height);s.stack.push(value);block=dest;continue}} s.thrown=Some(value);}}return result;}}").unwrap();
         }
         source.push_str("}\n");
     }
     if reads_ahead {
-        source.push_str("fn resume(body:usize,pc:usize,locals:Vec<Val>){ let _memory=memory::enter(true); let mut state=State::new(locals); let s=&mut state; let _=match body {");
+        source.push_str("fn resume(body:usize,pc:usize,locals:Vec<Val>){ let _memory=memory::enter(true); let mut state=State::new(locals); let _allowed=room::allow(state.remaining,check_deadline,answering); let s=&mut state; let _=match body {");
         for (id, _) in reached() {
             if !marked(program, id).is_empty() {
                 write!(source, "{id}=>e{id}(s,0,pc),").unwrap();
             }
         }
-        source.push_str("_=>Ok(())}; if THROWS { runtime::uncaught(\"\"); } }\n");
+        source.push_str("_=>Ok(())}; if THROWS { runtime::uncaught(\"\", None); } else { runtime::stood((0, 0)); } }\n");
     }
     // What a service of this program says when it starts.
     #[cfg(feature = "host")]
@@ -1128,6 +1188,9 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         0 => setup.to_owned(),
         seen => format!("system::at_start({seen}); {setup}"),
     };
+    // Without a call that can fail nothing has a caller to name.
+    let calls = source[start..].contains("runtime::called(");
+    writeln!(source, "const CALLS: bool = {calls};").unwrap();
     writeln!(
         source,
         // The first thread has whatever stack the system gives it.
@@ -1192,6 +1255,7 @@ fn scalar_assignment(
         code: "{\n".into(),
         depth: 0,
         batch: None,
+        call: None,
     };
     run.expression(p, id, pc..end + 1, false)?;
     run.code.push_str("}\n");
@@ -1203,6 +1267,8 @@ struct Scalars<'a> {
     code: String,
     depth: usize,
     batch: Option<Batch>,
+    /// Where the function that is written out here was called.
+    call: Option<(usize, usize)>,
 }
 
 // An effect-free range body can run in unboxed locals between deadline
@@ -1257,6 +1323,7 @@ fn range_batch(
             steps: begin - pc + 2, // optional RangeEnd, Advance and Jump
             ..Batch::default()
         }),
+        call: None,
     };
     while begin < advance {
         let end = begin
@@ -1408,8 +1475,15 @@ impl Scalars<'_> {
                         self.depth += 1;
                         continue;
                     }
+                    // The function that is written out here has a caller.
+                    let failed = match self.call {
+                        Some((id, pc)) => format!(
+                            "ok_or_else(||runtime::called(\"KS_OVERFLOW\".into(),({id},{pc}),s.depth))"
+                        ),
+                        None => "ok_or(\"KS_OVERFLOW\")".into(),
+                    };
                     format!(
-                        "Some(t{}.ok_or(\"KS_TYPE\")?.{method}(t{}.ok_or(\"KS_TYPE\")?).ok_or(\"KS_OVERFLOW\")?)",
+                        "Some(t{}.ok_or(\"KS_TYPE\")?.{method}(t{}.ok_or(\"KS_TYPE\")?).{failed}?)",
                         d - 2,
                         d - 1
                     )
@@ -1431,7 +1505,9 @@ impl Scalars<'_> {
                     }
                     // A leaf cannot enter another frame, mutate locals, or
                     // observe the frame other than by loading its arguments.
+                    self.call = (!p.places.is_empty()).then_some((id, pc));
                     self.expression(p, target as usize, 0..callee.ops.len().min(LEAF_OPS), true)?;
+                    self.call = None;
                     continue;
                 }
                 Return
@@ -1465,6 +1541,19 @@ impl Scalars<'_> {
     }
 }
 
+/// Whether an operand of `op` is null, for the handler of a mistake.
+fn null(op: Op) -> Option<String> {
+    let below = |n: usize| format!("s.holds_null({n})");
+    Some(match op {
+        Op::Field(..) | Op::Unary(_) => below(0),
+        Op::Index => below(1),
+        Op::Binary(_) | Op::Compare(_) => format!("{}||{}", below(0), below(1)),
+        Op::Method(_, n) => below(n as usize),
+        Op::LocalField(slot, ..) => format!("matches!(local(&s.locals,base,{slot}),Val::Null)"),
+        _ => return None,
+    })
+}
+
 fn checked_method(op: Op) -> &'static str {
     match op {
         Op::AddInt => "checked_add",
@@ -1474,20 +1563,17 @@ fn checked_method(op: Op) -> &'static str {
     }
 }
 
+#[cfg_attr(not(feature = "host"), allow(unused_variables))] // Only a host call asks `catches`.
 fn instruction(
     code: &mut String,
     p: &Program,
     op: Op,
     operands: &mut Operands,
     passed: &str,
-    serves: bool,
+    catches: bool,
 ) {
     use Op::*;
     // A service knows where every failure began.
-    let raised = |failure: &str| match serves {
-        true => format!("runtime::raise({failure},std::iter::once(s.location))?"),
-        false => failure.to_owned(),
-    };
     let string = |i: usize| format!("{:?}", p.strings[i]);
     let text = match op {
         Int(n) if operands.separate => format!("Val::Int({})", operands.int(n)),
@@ -1501,6 +1587,8 @@ fn instruction(
         List(n) => format!("runtime::list(&mut s.stack,{n})?"),
         Map(n) => format!("runtime::map(&mut s.stack,{n})?"),
         MapAs(n, k) => format!("runtime::map_as(&mut s.stack,{n},s.rules[{k}].shape)?"),
+        Mark => "{let v=s.pop()?;Val::Int(v.mark())}".into(),
+        Where => "runtime::came(0,PLACES)".into(),
         Join(n) => format!("runtime::join(&mut s.stack,{n})?"),
         LocalField(slot, k, optional) => format!(
             "runtime::local_field(local(&s.locals,base,{slot}), {}, {optional}, s.stack.len())?",
@@ -1532,22 +1620,22 @@ fn instruction(
             // What came before the wait is over: a window may stay open.
             let renew = match &*p.strings[k] {
                 "hostOwnWait" => {
-                    "s.remaining=step_budget();s.next_check=State::next_check(s.remaining);"
+                    "s.remaining=step_budget();s.next_check=State::next_check(s.remaining);room::renew(s.remaining);"
                 }
                 _ => "",
             };
-            format!(
-                "{{s.output.send()?;{pay}let value=system::call({}, &mut s.stack)?;{renew}value}}",
-                string(k)
-            )
+            let call = match catches {
+                true => format!(
+                    "match faults::outside({0},&mut s.stack,|stack|system::call({0},stack)){{Ok(v)=>v,Err((code,failure))=>{{if let Some(value)=&failure{{runtime::first(value,std::iter::once(s.location));}}s.thrown=failure;return Err(code)}}}}",
+                    string(k)
+                ),
+                false => format!("system::call({}, &mut s.stack)?", string(k)),
+            };
+            format!("{{s.output.send()?;{pay}let value={call};{renew}value}}")
         }
         Method(k, n) => format!(
-            "runtime::method(&mut s.stack,{}, {n}).inspect_err(|code|{{if code==\"KS_TYPE\"{{s.thrown={}}}}})?",
-            string(k as usize),
-            match serves {
-                true => "runtime::raise(runtime::type_error(),std::iter::once(s.location)).ok()",
-                false => "Some(runtime::type_error())",
-            }
+            "runtime::method(&mut s.stack,{}, {n}).inspect_err(|code|{{if code==\"KS_TYPE\"{{s.threw(runtime::type_error())}}}})?",
+            string(k as usize)
         ),
         Handle(k) => format!("Val::Handle({}.into())", string(k)),
         IsStruct(k) => format!("{{let v=s.pop()?;Val::Bool(s.rules[{k}].holds(&v,&s.rules))}}"),
@@ -1557,9 +1645,8 @@ fn instruction(
             )
         }
         Boundary(k) => format!(
-            "match runtime::boundary(s.pop()?,{},&s.rules)?{{Ok(v)=>v,Err(e)=>{{let code=runtime::failure_code(&e);s.thrown=Some({});return Err(code)}}}}",
-            string(k),
-            raised("e")
+            "match runtime::boundary(s.pop()?,{},&s.rules)?{{Ok(v)=>v,Err(e)=>{{let code=runtime::failure_code(&e);s.threw(e);return Err(code)}}}}",
+            string(k)
         ),
         CastChoice(k) => format!("runtime::choice(s.pop()?,{})?", string(k)),
         Parse(k) => format!("runtime::parse_op(s.pop()?,{},&s.rules)?", string(k)),
@@ -1597,7 +1684,7 @@ fn instruction(
             let stmt = match op {
                 Store(i) => format!("*local_mut(&mut s.locals,base,{i})=s.pop()?;"),
                 SetPath(i, n) => format!(
-                    "{{let v=s.pop()?;let at=s.stack.len().checked_sub({n}).ok_or(\"KS_STACK\")?;let mut cost=0;let done=local_mut(&mut s.locals,base,{i}).set_path(&s.stack[at..],v,&mut cost);s.stack.truncate(at);s.charge(cost)?;done?;}}"
+                    "{{let v=s.pop()?;let at=s.stack.len().checked_sub({n}).ok_or(\"KS_STACK\")?;let mut cost=0;let done=local_mut(&mut s.locals,base,{i}).set_path(&s.stack[at..],v,&mut cost);if done.is_err(){{let null=local_mut(&mut s.locals,base,{i}).null_on(&s.stack[at..]);s.null(null);}}s.stack.truncate(at);s.charge(cost)?;done?;}}"
                 ),
                 Clear(start, end) => {
                     format!("s.locals[base+{start}..base+{end}].fill(Val::Null);")
@@ -1637,13 +1724,13 @@ fn instruction(
                     "{{let next=s.enter({}, &{:?})?;let result=f{id}(s,next);s.leave(next);result{passed}?;}}",
                     p.bodies[id as usize].slots, p.slots[layout as usize]
                 ),
-                Guard(d) => format!("guards.push((s.stack.len(),{d}));"),
+                Guard(d, all) => format!("guards.push(((s.stack.len(),{d}),{all}));"),
                 Unguard => "guards.pop().ok_or(\"KS_STACK\")?;".into(),
                 NotSql => "s.stack.last().ok_or(\"KS_STACK\")?.not_sql()?;".into(),
                 Unwritten(_, name) => format!("return Err(problems::untyped({}).into());", string(name as usize)),
-        Fail(k) => format!("return Err({}.to_string().into());", string(k)),
+                Fail(k) => format!("return Err({}.to_string().into());", string(k)),
                 Raise => {
-                    "s.thrown=Some(runtime::raise(s.pop()?,std::iter::once(s.location))?);return Err(\"KS_THROW\".into());"
+                    "let (value,code)=runtime::raise(s.pop()?,std::iter::once(s.location))?;s.thrown=Some(value);return Err(code);"
                         .into()
                 }
                 Return | Halt => "return Ok(());".into(),

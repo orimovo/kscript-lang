@@ -256,8 +256,8 @@ fn calls_without_end_are_an_error() {
 /// One function has half of the stack for itself, however it is called.
 #[test]
 fn a_function_too_large_for_its_stack_is_not_built() {
-    let body = "    sum = sum + '{n}7'->replace('a', 'b')->trim().length\n";
-    for (count, fits) in [(1000, true), (8300, false)] {
+    let body = "    sum = sum + '{n}{n}{n}{n}'->trim().length\n";
+    for (count, fits) in [(1000, true), (13000, false)] {
         let lines = body.repeat(count);
         let source = format!(
             "fn big(n: int): int {{\n    var sum = 0\n{lines}    return sum\n}}\necho big(1)\n"

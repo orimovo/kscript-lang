@@ -78,6 +78,8 @@ impl Project {
             "--out",
             app.to_str().unwrap(),
             "--native",
+            // Then a failure names the number of its function.
+            "--no-places",
         ]);
         app
     }
@@ -171,7 +173,7 @@ fn a_program_has_only_the_code_for_what_it_uses() {
         let source = Project::new(label, &[("main.kscript", main)]).rust();
         for constant in [
             format!("const WANTS: u8 = {wants};"),
-            format!("const THROWS: bool = {throws};"),
+            format!("const LISTS: bool = {throws};"),
         ] {
             assert!(source.contains(&constant), "{label} {constant}");
         }
@@ -428,7 +430,7 @@ export fn both(): string {
         }
         for (args, code) in [
             (&["--deadline", "60", "--steps", "100"][..], "KS_STEP_LIMIT"),
-            (&["--steps", "100"], "KS_GRANT"),
+            (&["--steps", "100"], "KS_STEP_LIMIT"),
             (&["--unknown", "1"], "KS_USAGE"),
             (&["--exec", "missing"], "KS_"),
             (&["--service", "missing"], "KS_"),

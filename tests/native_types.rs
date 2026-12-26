@@ -1,3 +1,4 @@
+use crate::support::program::stood;
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -124,10 +125,8 @@ fn invalid_dynamic_uuid_fails_at_the_same_cast_on_both_backends() {
     let native = script.native();
     assert_eq!(native.status.code(), Some(3));
     assert!(native.stdout.is_empty());
-    assert_eq!(
-        String::from_utf8(native.stderr).unwrap(),
-        format!("KS_UUID_VARIANT (function 0, instruction {})\n", cast["pc"])
-    );
+    let stderr = String::from_utf8(native.stderr).unwrap();
+    assert!(stderr.starts_with(&stood(&error)), "{stderr}");
 }
 
 #[test]

@@ -239,11 +239,7 @@ fn stop() { throw \"No scores yet\" }
     assert!(ran.stdout.contains("--wait") && !ran.stdout.contains("began"));
     let ran = run(&["x"]);
     assert_eq!(ran.status, Some(3));
-    assert!(
-        ran.stderr.starts_with("KS_THROW No scores yet\n"),
-        "{}",
-        ran.stderr
-    );
+    assert!(ran.stderr.starts_with("KS_THROW "), "{}", ran.stderr);
     for place in ["tool.kscript:7", "tool.kscript:3"] {
         assert!(ran.stderr.contains(place), "{}", ran.stderr);
     }
@@ -766,7 +762,8 @@ fn best(): int {
     }
     assert_eq!(standalone.status, Some(3));
     let stderr = &standalone.stderr;
-    assert!(stderr.starts_with("KS_THROW No scores yet\n"), "{stderr}");
+    let first = stderr.lines().next().unwrap();
+    assert!(first.starts_with("KS_THROW ") && first.ends_with("No scores yet"));
     let places: Vec<_> = ["lib.kscript:2", "tool.kscript:6", "tool.kscript:3"]
         .iter()
         .map(|place| stderr.find(place).unwrap_or_else(|| panic!("{stderr}")))
@@ -833,13 +830,14 @@ fn a_passed_on_exception_keeps_its_place() {
     assert_eq!(lines(&error), [3]);
 }
 
-/// What a program names when it stops: `file:line in function` of the throw,
-/// then of each call. The diagnostic has the function of a call only.
+/// The function and the line of its call, for each call that a program names
+/// when it stops, and the place of the failure first.
 fn told(ran: &Ran) -> Vec<String> {
-    let places = ran.stderr.lines().skip(1);
-    places
-        .map(|line| line.rsplit_once("  --> ").or(line.rsplit_once(": ")))
-        .map(|place| place.unwrap().1.to_owned())
+    let mut lines = ran.stderr.lines();
+    let first = lines.next().unwrap().split("  ").next().unwrap();
+    let place = |text: &str| text.rsplit_once(':').unwrap().0.to_owned();
+    std::iter::once(place(first))
+        .chain(lines.map(|line| place(line.trim_start().strip_prefix("in ").unwrap())))
         .collect()
 }
 
@@ -868,9 +866,9 @@ fn best(): int {
         "export fn other(): int => 3\nexport fn first(xs: list): any {\n    throw \"No\"\n}\n",
     );
     let expected = [
-        "lib.kscript:3 in first",
-        "tool.kscript:11 in best",
-        "tool.kscript:4 in main",
+        "KS_THROW lib.kscript:3",
+        "first, called at tool.kscript:11",
+        "best, called at tool.kscript:4",
     ];
     let error = script.cli(&["tool.kscript"]).diagnostic();
     assert_eq!(lines(&error), [3, 11, 4]);

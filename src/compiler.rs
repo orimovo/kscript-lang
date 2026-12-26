@@ -12,11 +12,14 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 type Result<T> = std::result::Result<T, Value>;
 type Span = (usize, usize);
+use crate::modules::defaults::computed;
+
 mod add_ons;
 mod answers;
 mod arguments;
 mod arms;
 mod asks;
+mod defaults;
 mod derived;
 mod empties;
 #[cfg(feature = "docs")]
@@ -33,8 +36,11 @@ mod entry;
 mod every;
 #[cfg(feature = "ide")]
 pub(crate) use builders::compile_builder;
+pub use entry::hide_places;
 mod error_names;
 mod exceptions;
+mod families;
+pub(crate) mod moments;
 mod own_methods;
 use own_methods::PICKED_CALL;
 #[cfg(feature = "host")]
@@ -702,6 +708,7 @@ static SIGNATURE: Refinement = Refinement {
     requires: Vec::new(),
     params: Vec::new(),
     contract: Vec::new(),
+    defaults: Vec::new(),
 };
 
 /// A match arm's variant, its payload record and the names it binds.
@@ -1067,6 +1074,12 @@ impl<'a> Context<'a> {
             }
             .map_err(|e| in_declaration(&modules[owner], index, e))
             .or_else(|e| cx.keep(Err(e)).map(|()| Rule::default()))?;
+            // Each declared error is one of its own, whatever another is
+            // called, so what a check makes of it says which.
+            let mut rule = rule;
+            if decl.error {
+                rule.shape = id as u32 + 1;
+            }
             cx.program.rules.push(rule);
         }
         cx.kept()?;
@@ -1233,6 +1246,9 @@ impl<'a> Context<'a> {
     ) -> Result<std::result::Result<Val, String>> {
         Ok(if let Some(value) = empties::empty(default) {
             self.empty_default(value, expected)
+        } else if computed(default).is_some() {
+            // Known only when it runs. Its own function checks its type.
+            Err("KS_DEFAULT".into())
         } else if let Some(index) = self.exported_constant(owner, default) {
             let constant = &self.constant_values[index];
             let value = constant.value.clone();
@@ -1255,11 +1271,24 @@ impl<'a> Context<'a> {
         {
             Ok(Val::Str(member.as_str().into()))
         } else {
-            rule_literal(default, &self.blocks[owner])
-                .ok_or_else(|| err("KS_DEFAULT", span(default), "Expected a literal default"))?
+            rule_literal(default, &self.blocks[owner]).ok_or_else(|| {
+                // Neither a constant nor a member of the enum.
+                let mut root = default;
+                while let E::Property(base, ..) = &root.kind {
+                    root = base;
+                }
+                let text = match &root.kind {
+                    E::Name(name) => crate::modules::defaults::reads(name),
+                    _ => "Expected a value that is known here".into(),
+                };
+                err("KS_DEFAULT", span(default), &text)
+            })?
         })
     }
     fn check_default(&self, owner: usize, default: &Expr, expected: &str) -> Result<()> {
+        if computed(default).is_some() {
+            return Ok(());
+        }
         let at = span(default);
         let failed = |code: String| err(&code, at, "Invalid default");
         let value = self
@@ -1330,6 +1359,11 @@ impl<'a> Context<'a> {
                     continue;
                 }
                 let expected = self.resolve(owner, &p.ty);
+                // Nothing shows that two that have to run agree.
+                if let Some(name) = computed(default) {
+                    found.push((&p.name, t, Val::Str(format!("{owner} {name}").into())));
+                    continue;
+                }
                 // An invalid default already failed its declaration.
                 if let Ok(value) = self.default_value(owner, default, &expected)? {
                     let value = match rule_id(&expected) {
@@ -1442,12 +1476,30 @@ impl<'a> Context<'a> {
             next += 1;
             let owner = self.owner_of(current);
             for name in &self.declarations[current].with {
+                let error = self.declarations[current].error;
                 let trait_id = self
                     .lookup(owner, name)
                     .filter(|&t| self.declarations[t].base == "interface")
+                    .filter(|&t| !error || self.declarations[t].error);
+                // An error may extend a name that nothing declares.
+                if error && trait_id.is_none() {
+                    let short = name.rsplit('.').next();
+                    let known = families::PARENTS.iter().any(|p| short == Some(p.0));
+                    if known && !name.contains('.') {
+                        continue;
+                    }
+                    let text = "An error extends a declared error or a known name";
+                    return Err(err("KS_TYPE", at, text));
+                }
+                let trait_id = trait_id
                     .ok_or_else(|| err("KS_TYPE", at, "Expected a visible interface to compose"))?;
                 if trait_id == id {
-                    return Err(err("KS_TYPE", at, "An interface cannot compose itself"));
+                    let text = if error {
+                        "An error cannot extend itself"
+                    } else {
+                        "An interface cannot compose itself"
+                    };
+                    return Err(err("KS_TYPE", at, text));
                 }
                 if !found.contains(&trait_id) {
                     found.push(trait_id);
@@ -2185,7 +2237,7 @@ pub(crate) fn compile_command(
             let (command, g) = c.command_export(owner, handler, 2)?;
             let expected = c.cx.resolve(owner, &g.params[1].ty);
             let slot = c.slot()?;
-            let guard = c.emit(Op::Guard(0));
+            let guard = c.emit(Op::Guard(0, false));
             c.emit(Op::Load(slot));
             let actual = if let Some(expr) = block {
                 c.expr(expr)?
@@ -2702,6 +2754,7 @@ fn compile_with_root(
     cx.resolve_picks(&sources);
     #[cfg(feature = "host")]
     let needed = cx.check_rights(&sources)?;
+    cx.check_defaults()?;
     #[cfg(feature = "host")]
     cx.check_deferred_grants(&sources, &needed)?;
     #[cfg(feature = "host")]
@@ -2760,7 +2813,7 @@ fn compile_with_root(
         cx.program.bodies.push(deferred.body);
     }
     cx.program.link_checks();
-    Ok(Compiled {
+    let compiled = Compiled {
         entry: cx.entry,
         program: cx.program,
         notes: cx.notes,
@@ -2774,7 +2827,8 @@ fn compile_with_root(
                 .filter(|t| !t.is_null())
                 .collect::<Vec<_>>()
         ),
-    })
+    };
+    Ok(compiled.traced(&modules[0]))
 }
 struct Compiler<'a, 'b> {
     #[cfg(feature = "lsp")]
@@ -3041,7 +3095,7 @@ impl Compiler<'_, '_> {
     fn patch(&mut self, i: usize) {
         let dest = self.body.ops.len();
         match &mut self.body.ops[i] {
-            Op::Guard(d)
+            Op::Guard(d, _)
             | Op::Jump(d)
             | Op::BranchFalse(d)
             | Op::KeepTrue(d)
@@ -4001,6 +4055,17 @@ impl Compiler<'_, '_> {
             ("string", "+", other) | (other, "+", "string") if is_bytes(other) => {
                 return Err(bytes_error(self.at));
             }
+            // A union that may hold money or a duration reads the text.
+            (_, "+", "string")
+                if left.contains('|')
+                    && left
+                        .split('|')
+                        .any(|part| matches!(part.trim(), "money" | "duration")) =>
+            {
+                "any"
+            }
+            ("money", "+", "string") => "money",
+            ("duration", "+", "string") => "duration",
             ("string", "+", _) | (_, "+", "string") => "string",
             ("int", "+" | "-" | "*" | "%", "int") => "int",
             ("int", "**", "int") => "any",
@@ -4009,6 +4074,9 @@ impl Compiler<'_, '_> {
             ("ip", "-", "ip") => "int",
             ("money", "+" | "-", "money") => "money",
             ("duration", "+" | "-" | "%", "duration") => "duration",
+            ("date" | "datetime", "+" | "-", "duration") => left,
+            ("duration", "+", "date" | "datetime") => right,
+            ("date", "-", "date") | ("datetime", "-", "datetime") => "duration",
             ("money", "/", "money") | ("duration", "/", "duration") => "float",
             ("duration" | "money", "*" | "/", "int" | "float") => left,
             ("int" | "float", "*", "duration" | "money") => right,
@@ -4251,7 +4319,7 @@ impl Compiler<'_, '_> {
                 ));
             }
         }
-        // A struct written out is checked here, so it is marked as one too.
+        // A struct or an error written out is checked here, so it is marked as one too.
         self.emit(match interface {
             Some(id) => Op::MapAs(kept, id as u32),
             None => Op::Map(kept as usize),
@@ -5329,6 +5397,11 @@ impl Compiler<'_, '_> {
                 if let Some(kind) = self.held_call(e)? {
                     return Ok(kind);
                 }
+                if name == "where"
+                    && let Some(kind) = self.origin_of(v, args)
+                {
+                    return Ok(kind);
+                }
                 let mark = self.call_mark(e, name);
                 let t = self.expr(v)?;
                 // These three pass null through, and keep `?` in their result.
@@ -5480,6 +5553,12 @@ impl Compiler<'_, '_> {
                 {
                     return self.callback_method(&t, name, args);
                 }
+                if matches!(name.as_str(), "countOf" | "indexOf" | "split")
+                    && matches!(receiver(&base), "list" | "any")
+                    && let Some(kind) = self.checked_search(&t, name, args)?
+                {
+                    return Ok(kind);
+                }
                 if let Some(kind) = self.hidden_method(&base, name, args)? {
                     return Ok(kind);
                 }
@@ -5501,6 +5580,9 @@ impl Compiler<'_, '_> {
                     for a in args {
                         self.literal(&a.value, &format!("#{item}"), false)?;
                     }
+                }
+                if self.beside_now(&base, name, args)? {
+                    return Ok("bool".into());
                 }
                 self.unimported_method(&t, &base, name)?;
                 let given = self.builtin_args(&base, name, args)?;
@@ -5541,6 +5623,9 @@ impl Compiler<'_, '_> {
                     && self.record_model(id).is_none()
                 {
                     return self.form_call(id, args, e);
+                }
+                if let Some(kind) = self.moment_call(target, args)? {
+                    return Ok(kind);
                 }
                 return self.call(target, args);
             }
@@ -5781,6 +5866,7 @@ impl Compiler<'_, '_> {
                     "hostByteLength" => (1, "int"),
                     "hostInRequest" => (0, "bool"),
                     "hostClock" => (0, "int"),
+                    "hostRunning" => (2, "bool"),
                     "hostRandom" => (1, "string"),
                     "hostSetClock" if self.cx.modules[self.module].sets_clock() => (1, "bool"),
                     "hostTestSteps" | "hostTestMark" if self.cx.modules[self.module].tests() => {
@@ -5813,6 +5899,10 @@ impl Compiler<'_, '_> {
                     "hostAskHidden" => (1, "hidden string?"),
                     "hostTerminal" => (0, "map"),
                     "hostPrintError" => (1, "bool"),
+                    "hostLog" => (4, "null"),
+                    "hostLogs" => (1, "bool"),
+                    // Only a test may call what calls it: see `check_test_values`.
+                    "hostLogged" => (0, "list"),
                     "hostSend" => (2, "bool"),
                     "hostSocket" => (1, "map"),
                     _ => return Err(err("KS_CALL", span(target), "Unknown host interface")),
@@ -6054,6 +6144,9 @@ impl Compiler<'_, '_> {
             self.emit(op);
             return self.cast(kind, &self.cx.resolve(owner, written), None);
         }
+        if let Some(name) = computed(d) {
+            return self.computed_default(owner, name, written);
+        }
         // The declaration was checked in its own file. Instructions
         // inserted here belong to the caller's whole call expression.
         // Lower a checked enum member as text so a caller's local
@@ -6121,6 +6214,9 @@ impl Compiler<'_, '_> {
         let placed = self.placed.take().filter(|(at, _)| *at == self.at);
         let generic = f.generic.as_deref();
         let mut inferred: Vec<(String, String)> = vec![];
+        // Where the arguments are kept that a default reads.
+        let read = self.read_by_defaults(owner, f);
+        let mut kept = HashMap::new();
         // Where the argument that `T catch fallback` names is kept.
         let mut fallback = None;
         if let (Some(g), Some(slot)) = (generic, &wanted)
@@ -6430,6 +6526,9 @@ impl Compiler<'_, '_> {
                 }
                 checks |= self.checks_since(from);
             }
+            if read.contains(&p.name) {
+                self.keep(&p.name, &mut kept)?;
+            }
             if generic.is_some_and(|g| g.fallback.as_ref() == Some(&p.name)) {
                 let slot = self.slot()?;
                 self.emit(Op::Store(slot));
@@ -6468,9 +6567,14 @@ impl Compiler<'_, '_> {
                 // A composed default means what it meant in the module that
                 // declared it.
                 let from = self.cx.default_owners.get(&(id, i));
+                let from = from.copied().unwrap_or(owner);
                 let start = self.body.ops.len();
-                self.default_argument(from.copied().unwrap_or(owner), &p.ty, d)?;
+                self.load_kept(from, d, &kept);
+                self.default_argument(from, &p.ty, d)?;
                 checks |= self.checks_since(start);
+                if read.contains(&p.name) {
+                    self.keep(&p.name, &mut kept)?;
+                }
                 layout.push(i);
             } else if !p.optional && p.group.is_none() {
                 return Err(err(
@@ -6597,7 +6701,7 @@ impl Compiler<'_, '_> {
         };
         let given = self.slot()?;
         self.emit(Op::Store(given));
-        let guard = self.emit(Op::Guard(0));
+        let guard = self.emit(Op::Guard(0, false));
         self.emit(Op::Load(given));
         let key = self.key(&checked);
         self.emit(Op::Boundary(key));

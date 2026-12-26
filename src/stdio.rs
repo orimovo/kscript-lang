@@ -10,6 +10,13 @@ use std::io::{self, BufRead, Read, Write};
 pub(crate) const REQUEST_BYTES: usize = 256 * 1024;
 
 pub(crate) fn from_json(value: Value) -> Result<Val, String> {
+    let value = own_json(value)?;
+    crate::room::edge(&value)?;
+    Ok(value)
+}
+
+/// Data that this command made itself, which has the room of any value.
+pub(crate) fn own_json(value: Value) -> Result<Val, String> {
     fn decode(value: Value, depth: usize) -> Result<Val, String> {
         if depth > 64 {
             return Err("KS_VALUE_LIMIT".into());
@@ -94,7 +101,7 @@ pub(crate) fn to_json(value: &Val) -> Result<Value, String> {
         })
     }
     // Validate depth, item count and aggregate size before expanding shared subtrees.
-    value.check_text_limits()?;
+    crate::room::edge(value)?;
     encode(value)
 }
 

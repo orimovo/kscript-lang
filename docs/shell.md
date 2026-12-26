@@ -64,10 +64,19 @@ This prints `2  int`, without a prompt. A line that fails does not stop the ones
 | A changed type | Is refused with `KS_SHELL_TYPE` while a variable has a value of the old type. Set that variable to `null` first |
 | Function in a variable | Is refused with `KS_SHELL_FUNCTION`, also inside a list or a map. Write it with `fn`, or import it from a file |
 | `T?` that has a value | Counts as `T` in the lines after it |
-| Budget | Each line has the [step budget](security.md) and `--deadline` of a run of its own. All variables together stay inside `--memory` |
+| Budget | Each line has a [step budget](security.md) of its own, 50,000,000 or `--steps N`, and `--deadline` of its own. All variables together stay inside `--memory` |
 | Hidden values | Show as `<hidden>`, also inside a list or a struct. A line that you type with a secret stays in your terminal's own history |
 | Environment | `--env NAME` and [a project's own environments](settings.md) work as for a program |
 | Production | The shell is a developer command. It does not run in `prod` or `production`, however that is chosen, and the production `kscript` does not have it |
 | Size | A line, or a block over more lines, of more than 4 MB ends the shell with `KS_MODULE_LIMIT` |
 
 It writes no history file. For arrow keys and history use a tool of your system, such as `rlwrap kscript shell`. That tool keeps what you type, secrets too.
+
+## Code on the command line
+
+```sh
+kscript -r 'echo 1 + 2'
+kscript -r 'fn main(name: string) { echo "Hi {name}" }' Joan
+```
+
+`-r` runs the code as a file of the current folder would run: it takes the imports and rights of the project, the options of `kscript run`, and the words after the code. `kscript run -r` is the same. Nothing is written for it to the folder, except the lock of a project that imports a library.

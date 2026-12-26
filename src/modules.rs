@@ -20,6 +20,7 @@ mod at_once;
 mod blocks;
 #[cfg(feature = "lsp")]
 pub(crate) mod buffers;
+pub(crate) mod defaults;
 #[cfg(feature = "host")]
 pub(crate) mod environment;
 #[cfg(feature = "host")]
@@ -542,14 +543,24 @@ impl Module {
         self.declared_as("kscript/client")
     }
 
-    /// Every library may read the clock and draw random bytes, with no right
-    /// (docs/security.md#clock-and-environment). The files of the application
-    /// use a library for both, as for any host operation.
+    /// Every library may read the clock, draw random bytes and log, with no
+    /// right (docs/security.md#clock-and-environment, #what-a-log-line-holds).
+    /// The files of the application use a library for each of them, as for any
+    /// host operation.
     #[cfg(feature = "host")]
     pub(crate) fn free_host(&self, name: &str) -> bool {
         !self.local
-            && (matches!(name, "hostClock" | "hostRandom" | "hostSetClock")
-                || name.starts_with("hostTest") && (self.tests() || self.calls_web()))
+            && (matches!(
+                name,
+                "hostClock"
+                    | "hostRandom"
+                    | "hostSetClock"
+                    | "hostLog"
+                    | "hostLogs"
+                    | "hostLogged"
+            ) || name.starts_with("hostTest") && (self.tests() || self.calls_web()))
+            // It gives a task its time, which no other package may take away.
+            || name == "hostRunning" && self.declared_as("kscript/schedule")
     }
 
     /// A file of the one package that may hold the clock of a test.
@@ -3463,6 +3474,7 @@ pub(crate) fn link_factories(graph: &mut [Module]) -> Result<()> {
     }
     // Last, so that generated types can be listed and lowered code binds.
     named::bind(graph)?;
+    defaults::hoist(graph)?;
     #[cfg(all(feature = "host", feature = "ide"))]
     at_once::link(graph);
     crate::compiler::link_marks(graph);
@@ -5146,6 +5158,7 @@ fn lower_component(
             tidy: None,
             check: None,
             error: false,
+            defaults: Vec::new(),
         })
     };
     let mut declared = vec![];
@@ -5797,6 +5810,7 @@ pub(crate) fn block_type(
         messages: vec![],
         tidy: None,
         check: None,
+        defaults: Vec::new(),
     };
     for child in children {
         if let Some((start, ty)) = &child.property
@@ -5991,6 +6005,7 @@ fn header_list(name: &str, export: bool, arg: &syntax::Arg) -> Option<syntax::Re
         messages: vec![],
         tidy: None,
         check: None,
+        defaults: Vec::new(),
     })
 }
 

@@ -109,7 +109,7 @@ fn state(remaining: usize) -> State {
     locals[0] = Val::Int(0);
     locals[1] = Val::Int(2000);
     State { methods: Default::default(), thrown: None, rules: RULES.get_or_init(rules), locals, stack: Vec::new(), output: runtime::Output::held(),
-            depth: 1, remaining, next_check: State::next_check(remaining), location: (0,0), floor: 0 }
+            depth: 1, remaining, next_check: State::next_check(remaining), location: (0,0), null: (0,0), floor: 0 }
 }
 
 #[test]

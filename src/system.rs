@@ -24,12 +24,10 @@ const TIMEOUT: Duration = Duration::from_secs(5);
 const COOKIES: usize = 8;
 /// How long a worker keeps what the host has no room to send.
 pub(crate) const ROOM: Duration = Duration::from_secs(2);
-// The longest run deadline an operator can set.
-const MAX_RUN_SECONDS: u64 = 900;
-// A program cannot be given longer than the longest run.
-const MAX_PROCESS_MS: u64 = MAX_RUN_SECONDS * 1000;
+// The longest that one call can wait for another program.
+const MAX_PROCESS_MS: u64 = 900_000;
 // The largest step budget an operator can set.
-const MAX_RUN_STEPS: u64 = 4_000_000_000;
+const MAX_RUN_STEPS: usize = usize::MAX / 2;
 const DENIED: &str = "KS_GRANT";
 
 /// The variables that a test run may read and a script of a library's test may
@@ -207,6 +205,14 @@ impl Drop for Start {
 
 #[derive(Default)]
 struct Host {
+    /// Whether this joined thread helps to answer a request.
+    #[cfg(feature = "parallel-exec")]
+    helps: bool,
+    /// What `hostRunning` last said.
+    running: String,
+    /// While that task runs: the run's deadlines before it, and when its time
+    /// is over.
+    limited: Option<(Option<Instant>, Option<Instant>, Instant)>,
     connect: Option<std::net::SocketAddr>,
     exec: crate::process::Programs,
     provider: Option<PathBuf>,
@@ -276,6 +282,8 @@ struct Host {
     /// What `--deadline` said, for each job of a worker.
     budget: Option<Duration>,
     steps: Option<usize>,
+    // What `--log-format` and `--log-level` said.
+    log: [bool; 2],
 }
 
 // One rule for manifest delegations and runtime grants. No wildcard matches.
@@ -342,6 +350,44 @@ fn failed(stream: &TcpStream, short: bool, page: &str) {
     }
 }
 
+/// What a run that failed tells whoever started it. Nobody reads that of a
+/// service: its log gets the failure.
+pub(crate) fn told(
+    code: &str,
+    said: Option<String>,
+    places: &[crate::runtime::Place],
+) -> Option<String> {
+    // Taken, so that a later failure on this thread names no earlier task.
+    let (task, late) = HOST.with_borrow_mut(|host| {
+        let late = host.limited.is_some_and(|(.., end)| Instant::now() >= end);
+        let task = std::mem::take(&mut host.running);
+        host.run_task("", 0);
+        (task, late)
+    });
+    match code {
+        "KS_STEP_LIMIT" if !task.is_empty() => {
+            crate::log::ran_out("task ran out of steps", &task, "--steps");
+        }
+        "KS_TIMEOUT" if late => crate::log::ran_out("task ran out of time", &task, "lease"),
+        _ => {}
+    }
+    if crate::runtime::logged() {
+        crate::runtime::fatal(code, places);
+        return None;
+    }
+    HOST.with_borrow(|host| {
+        let late = |until| Instant::now() >= until;
+        let flag = match code {
+            "KS_TIMEOUT" if host.until.is_some_and(late) => "--deadline",
+            "KS_STEP_LIMIT" if host.steps.is_some() => "--steps",
+            _ => return said,
+        };
+        Some(format!(
+            "This run reached the limit of its {flag}. Raise it, or leave it out"
+        ))
+    })
+}
+
 thread_local! {
     static HOST: RefCell<Host> = RefCell::default();
     // What the request in hand brought, for as long as it runs.
@@ -362,6 +408,47 @@ pub(crate) fn with_plan_deadline<T>(plan: impl FnOnce() -> T) -> T {
     result
 }
 
+/// What a signal means for the program that runs now: nothing to this file,
+/// the end of the program once one comes, or that one came.
+#[cfg(feature = "ide")]
+static SIGNAL: AtomicU8 = AtomicU8::new(0);
+#[cfg(feature = "ide")]
+const AWAITED: u8 = 1;
+#[cfg(feature = "ide")]
+const CAME: u8 = 2;
+
+/// Until this is dropped, [`interrupt`] ends the program. What tidies up after it
+/// runs to its end.
+#[cfg(feature = "ide")]
+pub(crate) struct Endable;
+
+#[cfg(feature = "ide")]
+pub(crate) fn endable() -> Endable {
+    SIGNAL.store(AWAITED, std::sync::atomic::Ordering::SeqCst);
+    Endable
+}
+
+#[cfg(feature = "ide")]
+impl Drop for Endable {
+    fn drop(&mut self) {
+        SIGNAL.store(0, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// Ends the program that runs, whatever it catches. Safe in a signal handler.
+#[cfg(feature = "ide")]
+pub(crate) fn interrupt() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let _ = SIGNAL.compare_exchange(AWAITED, CAME, SeqCst, SeqCst);
+}
+
+fn ended() -> bool {
+    #[cfg(feature = "ide")]
+    return SIGNAL.load(std::sync::atomic::Ordering::Relaxed) == CAME;
+    #[cfg(not(feature = "ide"))]
+    false
+}
+
 // Both backends poll this between instructions in a request handler or a run
 // with a deadline.
 pub fn check_deadline() -> Checked<()> {
@@ -372,7 +459,7 @@ pub fn check_deadline() -> Checked<()> {
             .min()
             .map_or(Ok(()), check)
     })?;
-    if crate::ahead::stopped() || departed() {
+    if ended() || crate::ahead::stopped() || departed() {
         return Err(STOPPED);
     }
     Ok(())
@@ -381,7 +468,8 @@ pub fn check_deadline() -> Checked<()> {
 /// Gives the next job of a worker the whole time of `--deadline`.
 pub fn renew() {
     HOST.with_borrow_mut(|host| {
-        host.until = host.budget.map(|budget| Instant::now() + budget);
+        let next = (host.budget).and_then(|budget| Instant::now().checked_add(budget));
+        host.until = next.or(host.until);
     });
 }
 
@@ -389,21 +477,35 @@ pub fn renew() {
 /// as the whole run.
 pub(crate) fn attended() {
     HOST.with_borrow_mut(|host| {
-        let longest = Instant::now() + Duration::from_secs(MAX_RUN_SECONDS);
+        let longest = Instant::now() + Duration::from_millis(MAX_PROCESS_MS);
         host.deadline = Some(host.until.unwrap_or(longest));
     });
 }
 
-/// The earliest deadline of this thread, for the threads it joins.
-#[cfg(feature = "parallel-exec")]
-pub(crate) fn deadline() -> Option<Instant> {
-    HOST.with_borrow(|host| host.deadline.into_iter().chain(host.until).min())
+/// Whether this thread answers a request, whose deadline is its own.
+pub fn answering() -> bool {
+    HOST.with_borrow(|host| {
+        #[cfg(feature = "parallel-exec")]
+        if host.helps {
+            return true;
+        }
+        host.deadline.is_some()
+    })
 }
 
-/// A joined thread has no grants, only its caller's deadline.
+/// The earliest deadline of this thread and whether it answers a request, for
+/// the threads it joins.
 #[cfg(feature = "parallel-exec")]
-pub(crate) fn inherit(deadline: Option<Instant>) {
-    HOST.with_borrow_mut(|host| host.until = deadline);
+pub(crate) fn deadline() -> (Option<Instant>, bool) {
+    let earliest = HOST.with_borrow(|host| host.deadline.into_iter().chain(host.until).min());
+    (earliest, answering())
+}
+
+/// A joined thread has no grants, only its caller's deadline and the limits of
+/// the request that it helps to answer.
+#[cfg(feature = "parallel-exec")]
+pub(crate) fn inherit((deadline, helps): (Option<Instant>, bool)) {
+    HOST.with_borrow_mut(|host| (host.until, host.helps) = (deadline, helps));
 }
 
 /// Fails once the operator's run deadline has passed.
@@ -411,9 +513,14 @@ pub(crate) fn check_run() -> Checked<()> {
     HOST.with_borrow(|host| host.until.map_or(Ok(()), check))
 }
 
-/// The step budget for one execution.
+/// The step budget for one execution. A service has a count for each request,
+/// beside its deadline.
 pub(crate) fn steps() -> usize {
-    HOST.with_borrow(|host| host.steps.unwrap_or(crate::runtime::STEPS))
+    HOST.with_borrow(|host| match host.steps {
+        Some(steps) => steps,
+        None if host.serve || host.listen.is_some() => crate::runtime::STEPS,
+        None => crate::runtime::steps(),
+    })
 }
 
 // A request is in flight.
@@ -423,6 +530,10 @@ pub(crate) fn deadline_active() -> bool {
 
 // Execution must keep polling, so work cannot be folded past the clock.
 pub(crate) fn timed() -> bool {
+    #[cfg(feature = "ide")]
+    if SIGNAL.load(std::sync::atomic::Ordering::Relaxed) != 0 {
+        return true;
+    }
     crate::ahead::helping()
         || HOST.with_borrow(|host| host.deadline.is_some() || host.until.is_some())
 }
@@ -449,6 +560,7 @@ pub fn run<T, E, F: Fn() -> Result<T, E>>(
 ) -> Result<T, E> {
     let serve = HOST.with_borrow(|host| host.serve);
     if serve {
+        crate::log::ready();
         crate::runtime::serving();
     }
     if serve && long_routes() && HOST.with_borrow(|host| host.workers == Some(1)) {
@@ -595,7 +707,16 @@ fn worker<T, E>(
         if let Err(error) = result
             && !told
         {
-            crate::runtime::report(format_args!("Request failed: {}", error_code(&error)));
+            // No request ended, so nothing else tells of it.
+            let failed = crate::runtime::failed();
+            let places = failed.as_ref().map(crate::failures::places);
+            let kind = failed.as_ref().map(|failed| failed.kind.as_str());
+            crate::log::request(&crate::log::Request {
+                failed: true,
+                error: kind.unwrap_or(error_code(&error)),
+                places: &places.unwrap_or_default(),
+                ..Default::default()
+            });
         }
     }
 }
@@ -1005,13 +1126,13 @@ fn configure_host(flags: &[String], serve_command: bool) -> Result<(), String> {
             .ok_or(DENIED)?;
         match flag.as_str() {
             "--deadline" if host.until.is_none() => {
-                let seconds = budget(value, MAX_RUN_SECONDS)?;
-                host.budget = Some(Duration::from_secs(seconds));
-                host.until = host.budget.map(|budget| Instant::now() + budget);
+                let seconds = Duration::from_secs(budget(value, u64::MAX)?);
+                host.until = Some(Instant::now().checked_add(seconds).ok_or(DENIED)?);
+                host.budget = Some(seconds);
             }
             "--steps" if host.steps.is_none() => {
-                let steps = budget(value, MAX_RUN_STEPS)?;
-                host.steps = Some(usize::try_from(steps).map_err(|_| DENIED)?);
+                let steps = budget(value, MAX_RUN_STEPS as u64)?;
+                host.steps = Some(steps as usize);
             }
             "--workers" if host.workers.is_none() => {
                 host.workers = Some(
@@ -1021,6 +1142,11 @@ fn configure_host(flags: &[String], serve_command: bool) -> Result<(), String> {
                         .filter(|n| (1..=32).contains(n) && n.to_string() == *value)
                         .ok_or(DENIED)?,
                 );
+            }
+            "--log-format" | "--log-level"
+                if !std::mem::replace(&mut host.log[usize::from(flag == "--log-level")], true) =>
+            {
+                crate::log::set(flag, value).ok_or("KS_USAGE")?
             }
             "--memory" if host.memory.is_none() => host.memory = Some(value.clone()),
             "--socket-idle" if host.socket_idle.is_none() => {
@@ -1121,14 +1247,12 @@ fn configure_host(flags: &[String], serve_command: bool) -> Result<(), String> {
     host.sockets
         .configure(host.socket_idle, host.socket_head, host.socket_per_ip);
     host.sockets.trust(host.trust.clone());
-    // Run budgets are for trusted workers. Request handling keeps its own.
-    if (host.serve && host.listen.is_none())
-        || (host.workers.is_some() && !host.serve)
-        || (host.until.is_some() && (host.serve || host.listen.is_some()))
-        // More work needs a clock that ends it.
-        || (host.steps.is_some() && host.until.is_none())
-    {
+    if (host.serve && host.listen.is_none()) || (host.workers.is_some() && !host.serve) {
         return Err(DENIED.into());
+    }
+    // These bound a whole run. Each request keeps the limits it has.
+    if (host.until.is_some() || host.steps.is_some()) && (host.serve || host.listen.is_some()) {
+        return Err("KS_USAGE".into());
     }
     // A service that cannot fit says so now, not at some request.
     if host.serve || host.memory.is_some() {
@@ -1192,6 +1316,25 @@ fn process_deadline(limit: i64, outer: Option<Instant>) -> Checked<(Instant, boo
 }
 
 impl Host {
+    /// Holds the run to a task's time, so that whatever honours `--deadline`
+    /// honours it too, and gives the run its own time back after the task.
+    fn run_task(&mut self, task: &str, limit: i64) {
+        if let Some((until, deadline, _)) = self.limited.take() {
+            (self.until, self.deadline) = (until, deadline);
+        }
+        self.running = task.into();
+        let limit = Duration::from_millis(limit.try_into().unwrap_or(0));
+        let Some(end) = Instant::now()
+            .checked_add(limit)
+            .filter(|_| !task.is_empty())
+        else {
+            return;
+        };
+        self.limited = Some((self.until, self.deadline, end));
+        self.until = Some(self.until.map_or(end, |until| until.min(end)));
+        self.deadline = self.deadline.map(|deadline| deadline.min(end));
+    }
+
     /// A variable of the shell, or what a debugger gives in its place, for a
     /// name that is allowed.
     fn shell(&self, name: &str) -> Option<std::ffi::OsString> {
@@ -1409,8 +1552,12 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         "hostSeal" => 3,
         "hostReadLines" | "hostApp" => 4,
         "hostClock" | "hostTerminal" | "hostNear" | "hostInRequest" | "hostCookies" => 0,
-        "hostPeer" => 1,
+        "hostLogs" | "hostPeer" => 1,
+        "hostRunning" => 2,
+        "hostLog" => 4,
         "hostOwn" | "hostOwnWait" if crate::own::HERE => 2,
+        #[cfg(feature = "testing")]
+        "hostLogged" => 0,
         #[cfg(feature = "testing")]
         crate::test_app::CALL => 1,
         "hostTestSent" | "hostTestSteps" | "hostTestMark" => 0,
@@ -1421,6 +1568,10 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
     };
     let start = stack.len().checked_sub(count).ok_or("KS_STACK")?;
     let mut args = stack.drain(start..);
+    // Every program can log, also before a request, and nothing hidden is in it.
+    if name.starts_with("hostLog") {
+        return crate::log::call(name, args.as_slice()).map_err(str::to_owned);
+    }
     // A declared setting is read by every worker alike, may be secret and
     // stays in the program.
     if name.starts_with("hostSetting") {
@@ -1716,6 +1867,15 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         }
         // Whether the few seconds of a request are all there is.
         ("hostInRequest", []) => Ok(Val::Bool(host.deadline.is_some())),
+        // The task of a scheduler that runs from here on, or none, and the time
+        // that it has: see `told`. Says whether this round follows another.
+        ("hostRunning", [Val::Str(task), Val::Duration(limit)]) => {
+            if !task.is_empty() {
+                crate::runtime::tasked(true);
+            }
+            host.run_task(task, *limit);
+            Ok(Val::Bool(crate::runtime::follows()))
+        }
         ("hostByteLength", [Val::Str(text)]) => Ok(Val::Int(text.len() as i64)),
         // The tag of an answer that a browser may keep.
         ("hostDigest", [Val::Str(text)]) => {
@@ -1860,10 +2020,14 @@ fn ask(question: &str, hidden: bool) -> Checked<Val> {
         return Err("KS_ASK");
     }
     check_run()?;
+    // A scheduler's task has its lease, which goes on while a person thinks.
+    let stop = HOST.with_borrow(|host| host.limited.map(|(.., end)| end));
     let asked = Instant::now();
-    let answer = crate::asking::ask(question, hidden);
+    let answer = crate::asking::ask(question, hidden, stop);
     HOST.with_borrow_mut(|host| {
-        if let Some(until) = &mut host.until {
+        if let Some(until) = &mut host.until
+            && stop.is_none()
+        {
             *until += asked.elapsed();
         }
     });
@@ -3509,7 +3673,7 @@ pub(crate) fn check(deadline: Instant) -> Checked<()> {
         return Err(STOPPED);
     }
     // Every transfer and wait polls here, so a helper stops as early.
-    if crate::ahead::stopped() || departed() {
+    if ended() || crate::ahead::stopped() || departed() {
         return Err(STOPPED);
     }
     Ok(())

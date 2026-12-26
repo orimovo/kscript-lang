@@ -1,13 +1,16 @@
-export fn render() {
-    return ```html
+import "kscript/html" as html
+import "kscript/view" as view
+
+export view {{Name}}(title: string = "{{Name}}") {
+    ```html
 <!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <title>{{Name}}</title>
+  <title>{title}</title>
 </head>
 <body>
-  <main><h1>{{Name}}</h1></main>
+  <main><h1>{title}</h1></main>
 </body>
 </html>
 ```

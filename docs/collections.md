@@ -52,6 +52,15 @@ echo fruit->sortBy(.price)->first()->get("name")        // apple
 
 There is no `min`, `max` or `sort` on a list. Use `sortBy` with `first` or `last`. Other useful methods are `contains`, `indexOf` (-1 when absent), `countOf`, `join`, `reverse`, `take`, `skip`, `slice`, `average`, `product` and `flatten`. `first` and `last` return `null` for an empty list.
 
+`countOf`, `indexOf` and `split` take a value, or a check that they run on each item, as `filter` does.
+
+```kscript
+let ages = [15, 34, 8, 61]
+echo ages->countOf(fn(age) => age >= 18)     // 2
+echo ages->indexOf(fn(age) => age < 10)      // 2
+echo [1, 2, 3, 4]->split(fn(n) => n == 2)    // [[1], [3, 4]]
+```
+
 ## Maps
 
 Map keys are text. Reading a missing key with `map.key` or `map["key"]` is `KS_KEY`, so use `get` with a fallback or check with `has`. A map lists its keys in sorted order.
@@ -133,6 +142,23 @@ To find, replace or split text by a pattern, see [regular expressions](native-ty
 
 ## Limits
 
-A value holds at most 10,000 items and text is limited to 1 MiB. A run has a [step budget and a memory budget](security.md#memory-budget). Building a long list with `push` inside a loop counts against the steps.
+```kscript
+var squares: list<int> = []
+for i in 0..200000 { squares->push(i * i) }
+echo squares.length // 200000
+
+let lines = squares->map(fn(n) => "{n}")->join("\n")
+echo lines.length // 2253750
+```
+
+| Limit | Rule |
+| --- | --- |
+| A list, map or text that a program makes | As large as the [memory budget](security.md#memory-budget) allows, then `KS_MEMORY`. A single value over 2 GB is `KS_VALUE_LIMIT` |
+| What a [pattern](native-types.md#regular-expressions) makes | `replace` gives at most 1 MiB, `split` and `findAll` at most 10,000 items, then `KS_VALUE_LIMIT` |
+| Nesting | 64 levels |
+| What comes in or goes out at once | 1 MiB for a file, a request body or a reply. [Read a larger file in parts](storage.md) |
+| JSON in a request | 10,000 items in a list or map, 100,000 values in all |
+
+To make a long text, collect its parts in a list and `join` them. `text += part` copies all of the text each time.
 
 Full list of methods: run `kscript describe`, or see the [collections library page](https://kscript.orimovo.co.uk/docs/lib/collections/).

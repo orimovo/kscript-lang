@@ -1,11 +1,11 @@
 # Found at the end: old KScript against native
 
-[All areas](README.md). 15 of 23 work.
+[All areas](README.md). 16 of 23 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
-| 17-001 | Run a long calculation to its end | 🔨 Partly | high | 5 million loop turns finish. kscript run FILE --deadline 60 --steps 4000000000 raises the limit, up to 900 seconds (docs/security.md:195) | A loop of 10 million turns stops after about 3 seconds with KS_STEP_LIMIT, and the message does not name the flags that help. 200 million turns take about 0.3 s in the old version and more than 60 s here. kscript serve and kscript test have no such flags | Should a script you start yourself have a step limit at all, or only the deadline? |
-| 17-002 | A list, map, record, constant or call as a default value | 🔨 Partly | high | `[]` and `{}` work as defaults beside numbers, text, true, false, null, durations, money and enum members. Test: tests/empty_defaults.rs::a_struct_starts_with_an_empty_list_and_map | A list with entries, a constructor, a `const` and `today()` are `KS_DEFAULT` | Allow constant expressions only, or any expression worked out at each call? |
+| 17-001 | Run a long calculation to its end | ✅ Works |  | A script that a person starts has no step limit. `--steps` and `--deadline` stay as a choice, and Ctrl+C ends it. Test: tests/budgets.rs::only_a_flag_limits_the_steps_of_a_run |  |  |
+| 17-002 | A list, map, record, constant or call as a default value | ✅ Works |  | A default is any value the file can build; a parameter's default may call and read the parameters before it, a field's is made of constants. Test: tests/computed_defaults.rs::a_default_is_any_value_the_file_can_build |  |  |
 | 17-003 | A method that changes its record and also gives an answer (stack, queue, parser) | 🔨 Partly | medium | c->next() alone on a line updates the var when the method returns the changed record. To get an answer too, return a small record with both parts | this cannot be changed, so let top = stack->pop() needs an extra type and a second line that puts the changed record back. Forgetting that line gives the same item for ever, with no warning. Built-in lists do both in one call | Let a method on a var change this, as the built-in ->pop() does? |
 | 17-004 | Warn when a thrown or caught error name is misspelt | ✅ Works | high | `check` warns with `KS_ERROR_NAME` when a thrown or caught name looks like a slip. Test: tests/error_names.rs::a_slip_in_an_error_name_is_a_warning |  |  |
 | 17-005 | Warn when an error can escape without a catch | ❌ Missing | medium | @throws is checked against the body (14-105), callers are not told | A call that can throw NotFound at the top level gives no warning, and nothing lists the errors a call can raise |  |

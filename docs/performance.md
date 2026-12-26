@@ -283,6 +283,7 @@ Timing uses the normal release build with counters disabled. Confirm a first mis
 | 24 December | Trim: one copy of the same code | 2,845,088 to 2,565,488 (−279,600 bytes; glibc 2,997,480 to 2,521,368, −476,112) | See [below](#one-copy-of-the-same-code) | Unchanged | None needed |
 | 24 December | [Every mistake in the production command](#what-a-list-of-every-mistake-costs) | 2,624,224 to 2,711,680 (+87,456 bytes), local builds | The search for every mistake 48,384, mistakes in doc comments 27,520, the rest edits and suggestions | Unchanged | None needed |
 | 24 December | [Everyday gaps](../progress/2026-12-24-everyday-gaps.md): JSON mappings with paths, the status of an error, problems of an uncaught failure, `title()`, empty defaults | macOS arm64, local builds: 2,411,216 to 2,444,368 (+33,152 bytes). musl: read it in CI | The mapping parser, checks and reader are the largest part. Spread, with no single hotspot | Unchanged | None needed |
+| 26 December | [Scripts](../progress/2026-12-26-scripts.md): caught mistakes, places of failures, computed defaults, date sums, currencies and the log | 2,799,872 to 2,883,040 (+83,168 bytes), local builds on `6acc4068` | No single part was measured on its own | Unchanged | None needed |
 
 `cli_bytes` is fixed at 3,000,000 (approved by the user, 21 December). Step PRs do not raise it. Step 13 reviews the size before 1.0: duplicate generic code and a `cargo bloat` pass on musl.
 

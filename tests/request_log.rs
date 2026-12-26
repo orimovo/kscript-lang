@@ -134,20 +134,25 @@ fn a_failed_request_has_one_line_with_places_and_no_values() {
         }
         let mut server = Server::start(command);
         for (path, status, error, places) in [
-            ("/fine", "200", "", ""),
+            ("/fine", "200", "", &[][..]),
             (
                 "/fatal",
                 "500",
                 "KS_INDEX",
-                " at=deep.kscript:4 calls=main.kscript:6,main.kscript:10 ",
+                &["deep.kscript:4", "main.kscript:6", "main.kscript:10"][..],
             ),
             (
                 "/thrown",
                 "500",
                 "Broken",
-                " at=deep.kscript:7 calls=deep.kscript:10,main.kscript:7,main.kscript:10 ",
+                &[
+                    "deep.kscript:7",
+                    "deep.kscript:10",
+                    "main.kscript:7",
+                    "main.kscript:10",
+                ][..],
             ),
-            ("/refused", "503", "", ""),
+            ("/refused", "503", "", &[][..]),
         ] {
             assert_eq!(server.status(path), status, "{name} {path}");
             // The next line is of this request, so one that worked had none.
@@ -155,12 +160,18 @@ fn a_failed_request_has_one_line_with_places_and_no_values() {
                 continue;
             }
             let line = server.line();
-            assert!(line.contains(&format!(" status={status}")), "{name} {line}");
-            assert_eq!(line.contains(" error="), !error.is_empty(), "{name} {line}");
-            assert!(
-                line.contains(error) && line.contains(places),
-                "{name} {line}"
-            );
+            // What a collector of logs reads: the server writes to a pipe.
+            let read: serde_json::Value = serde_json::from_str(&line).expect(&line);
+            assert_eq!(read["status"].to_string(), status, "{name} {line}");
+            assert_eq!(read["error"].as_str().unwrap_or_default(), error, "{name}");
+            let at = read["at"].as_str();
+            let calls = read["calls"].as_array().into_iter().flatten();
+            let found: Vec<_> = at
+                .into_iter()
+                .chain(calls.filter_map(|c| c.as_str()))
+                .collect();
+            assert!(found.starts_with(places), "{name} {line}");
+            assert_eq!(found.is_empty(), places.is_empty(), "{name} {line}");
             assert!(
                 !line.contains("secret") && !line.contains(path),
                 "{name} {line}"

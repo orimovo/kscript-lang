@@ -6,11 +6,11 @@
 
 The [helper script](../examples/helpers.kscript) uses text splitting, immutable updates and list chunks. Run `kscript examples/helpers.kscript`. The [tests](../tests/methods.rs) cover bounds, conversions, missing keys and completion for overloaded calls. A `list<money>` value also supports `->total()`. A nonempty list literal of money, such as `[GBP1, GBP2]`, is inferred as `list<money>`. An empty typed list returns null. Use `kscript describe` for the current receiver, name, positional argument count and return type.
 
-Use `text->utf8Bytes()` for a `list<int>` of UTF-8 bytes. The 10,000-item limit counts bytes here, so `'é'->utf8Bytes()` uses two items. Decode with `bytes->utf8Text()`. It returns null for non-integers, values outside 0 through 255 or malformed UTF-8. Empty input round-trips and embedded zero bytes are preserved.
+Use `text->utf8Bytes()` for a `list<int>` of UTF-8 bytes. It has one item for each byte, so `'é'->utf8Bytes()` has two. Decode with `bytes->utf8Text()`. It returns null for non-integers, values outside 0 through 255 or malformed UTF-8. Empty input round-trips and embedded zero bytes are preserved.
 
 ### Bytes
 
-`bytes` is an immutable run of values 0 to 255, at most 1 MiB. `text->toBytes()` takes the UTF-8 bytes and `text->fromBase64()` returns `bytes?`: null unless the text is standard padded base64 in its one canonical spelling. A value of `bytes` has `length`, `==`, `->slice(from)`, `->slice(from, to)` (negative counts from the end), `->join(other)` (past 1 MiB is `KS_VALUE_LIMIT`), `->toBase64()` and `->utf8Text()`, which returns null for malformed UTF-8. It never becomes text on its own: assigning it to `string`, `+` with text, interpolation, `echo`, `->join()` on a `list<bytes>` and `->toJson()` are refused by the checker, or with `KS_TYPE` at run time behind `any`. JSON output takes the converted text only. Bytes get in and out as they are through:
+`bytes` is an immutable run of values 0 to 255. `text->toBytes()` takes the UTF-8 bytes and `text->fromBase64()` returns `bytes?`: null unless the text is standard padded base64 in its one canonical spelling. A value of `bytes` has `length`, `==`, `->slice(from)`, `->slice(from, to)` (negative counts from the end), `->join(other)`, `->toBase64()` and `->utf8Text()`, which returns null for malformed UTF-8. It never becomes text on its own: assigning it to `string`, `+` with text, interpolation, `echo`, `->join()` on a `list<bytes>` and `->toJson()` are refused by the checker, or with `KS_TYPE` at run time behind `any`. JSON output takes the converted text only. Bytes get in and out as they are through:
 
 | Way | Library |
 | --- | --- |
@@ -19,9 +19,9 @@ Use `text->utf8Bytes()` for a `list<int>` of UTF-8 bytes. The 10,000-item limit 
 | Another server: `getBytes`, `requestBytes`, `download` | [kscript/client](http.md#files-of-other-servers) |
 | A [server socket](security.md#server-sockets), once the route asks for binary messages | kscript/socket |
 
-A file larger than 1 MiB is never one value. It is read in parts, or the host moves it ([rules](security.md#files-from-outside)). See the [tests](../tests/bytes.rs).
+A file larger than 1 MiB is never read at once. It is read in parts, or the host moves it ([rules](security.md#files-from-outside)). See the [tests](../tests/bytes.rs).
 
-JSON and base64url are built in. A type that declares its own method with one of these names keeps it. A type's own method is chosen from the static type, so an interface with its own `toJson` writes whatever that method writes. An imported extension function with one of these names on the same receiver is `KS_METHOD_AMBIGUOUS`. `text->parseJson()` reads strict RFC 8259 JSON into `null`, `bool`, `int`, `float`, text, lists and maps. Integers keep every digit or fail. Malformed input, a repeated key, a lone surrogate, more than 48 levels, more than 10,000 items in one container, more than 100,000 values in all, a result over the runtime's aggregate size limit or an integer outside `int` all throw `Type`, so `text->parseJson() catch Type => null` handles a hostile body. `value->toJson()` writes text, numbers, booleans, lists and maps with keys in order; a function throws `Type`, and output past the text limit is `KS_VALUE_LIMIT`. A library decides how one of its maps is written with `map->jsonAs(field)`: it returns the same map, and JSON writes only that entry, or with `null` leaves the value out (an entry disappears, a list item or a lone value is `null`). `hidden` and `private` values stay out as before. A field the map does not hold is `Type`. A type check keeps the choice, unless it drops the named field. Writing to the map drops it. `withHidden([..])` uncovers the fields you name and never an entry below them. `text->toBase64Url()` encodes the UTF-8 bytes without padding. `text->fromBase64Url()` returns `string?`: null for padding, other characters, a non-canonical ending or bytes that are not UTF-8. See the [codec tests](../tests/codec.rs).
+JSON and base64url are built in. A type that declares its own method with one of these names keeps it. A type's own method is chosen from the static type, so an interface with its own `toJson` writes whatever that method writes. An imported extension function with one of these names on the same receiver is `KS_METHOD_AMBIGUOUS`. `text->parseJson()` reads strict RFC 8259 JSON into `null`, `bool`, `int`, `float`, text, lists and maps. Integers keep every digit or fail. Malformed input, a repeated key, a lone surrogate, more than 48 levels or an integer outside `int` all throw `Type`. In a request, so do more than 10,000 items in one container, more than 100,000 values in all and more than 1 MiB of text, so `text->parseJson() catch Type => null` handles a hostile body. `value->toJson()` writes text, numbers, booleans, lists and maps with keys in order; a function throws `Type`. A library decides how one of its maps is written with `map->jsonAs(field)`: it returns the same map, and JSON writes only that entry, or with `null` leaves the value out (an entry disappears, a list item or a lone value is `null`). `hidden` and `private` values stay out as before. A field the map does not hold is `Type`. A type check keeps the choice, unless it drops the named field. Writing to the map drops it. `withHidden([..])` uncovers the fields you name and never an entry below them. `text->toBase64Url()` encodes the UTF-8 bytes without padding. `text->fromBase64Url()` returns `string?`: null for padding, other characters, a non-canonical ending or bytes that are not UTF-8. See the [codec tests](../tests/codec.rs).
 
 Every build also gives a seeded generator that matches C# `KScript.Math` bit for bit. `seed->randomGenerator()` takes at least 32 hex characters and returns the generator as a string. A generator never changes: `randomNext()`, `randomFloat()`, `randomInt(low, high)`, `randomPick(list)` and `randomShuffle(list)` each return `{value, next}`, and `next` is the generator for the following draw. The same hosts add `exp()`, `atan2(x)`, `min(other)` and `max(other)` on numbers. Bad input throws `Type`. These are not cryptographic: never use them for secrets or tokens.
 
@@ -60,7 +60,7 @@ echo "Hello"->startsWith("h", ignoreCase: true)
 echo [1, 2, 1]->indexOf(1, not last) == 0
 ```
 
-Use an explicit label such as `last: true` when a local named `last` is in scope. Text offsets here count Unicode scalar values. Case-insensitive searches use ASCII folding. Map keys are strings and iteration follows sorted key order.
+Use an explicit label such as `last: true` when a local named `last` is in scope. Text offsets here count Unicode scalar values. `ignoreCase` compares the small letters that `lower()` gives, so `É` matches `é`. It goes letter by letter: `ß` does not match `SS`, and `İ` matches only itself. A database query with `ignoreCase` still folds A to Z only, as the database does. Map keys are strings and iteration follows sorted key order.
 
 A built-in parameter can also take one contextual word, as an [enum parameter](#contextual-enum-members) does. `version->bump(part: major | minor | patch)` accepts `v->bump(minor)`, `v->bump(part: minor)` or the string `"minor"`. The compiler rejects any other word or string literal with `KS_ARGUMENT`. A string value is checked when the call runs. An existing binding wins over the word. `kscript describe` lists these words under `methodWords`.
 
@@ -73,6 +73,9 @@ A built-in parameter can also take one contextual word, as an [enum parameter](#
 | `.length` is the size of text, a list or a map, even when the map stores a key named `length`. Read that key with `m["length"]`. A declared record or class field named `length` is still read as the field. There is no `->length()`. `->count(f)` counts the items that match a predicate | `{a: 1}.length` is 1. `{length: "x"}.length` is 1. `[1, 2, 3]->count(fn(x) => x > 1)` is 2 |
 | `in`, `not in` and `contains` test membership. `has` tests a map key | `2 in [1, 2]`, `{a: 1}->has("a")` |
 | `+` joins text with text. It never converts a number. Use interpolation | `"a" + 1` is `KS_OPERATOR`. Write `"a{1}"` |
+| [Text added to a typed value](native-types.md#text-beside-a-typed-value) is read as that type, or joins a path | `GBP9.50 + "GBP 0.50"` is `GBP10.00` |
+| `**` binds tighter than a minus before it, as in maths | `-2 ** 2` is `-4`, `(-2) ** 2` is `4` |
+| A minus before a number belongs to it before `->` or `.` | `-5->abs()` is `5`, `-x->abs()` is `-(x->abs())` |
 | A missing map key fails with `KS_KEY` for `m.b` and `m["b"]`. `m->get("b")` returns null | A list position out of range stays `KS_INDEX` |
 | `take`, `skip` and `repeat` reject a negative count with `KS_ARGUMENT` | `[1, 2]->take(0)` is `[]` |
 | Core type names are those `kscript describe` lists. `text` and `number` are not aliases | Write `string`, and `float` or `int` |
@@ -1452,12 +1455,17 @@ The output is `ab after 3: Issue missing`, then `cd`.
 | Rule | Detail |
 | --- | --- |
 | Declaring | Top level only, `export error Name { ... }` to share. Names start with a capital. `type`, `message` and `cause` are reserved fields (`KS_DUPLICATE`), as are the names `Type` and `Validation`, which the runtime throws itself. At most 16 fields |
+| Message and values | `error OutOfStock(status: 409, message: "Out of stock") { left: int = 0 }`, then `throw OutOfStock` needs neither (unreleased). A value is written out: a number, a text, `true`, `false`, `null`, `[]` or `{}` (`KS_CONST`). Brackets with only `message:` need no status |
 | Status | `error Name(status: 409, exposed) { ... }`, with the braces only if there are fields. A number or a constant such as `http.conflict`, from 400 to 599 except 405 and 500 (`KS_REFINEMENT`, or `KS_CONST` for a computed one). `exposed` without a status is `KS_MISSING`. With `exposed` a field that may hold anything is `KS_EXPOSE`, by the rule of [exposed models](#exposed-models). `retryAfter` is a `duration` or an `int` (`KS_TYPE`). [What a visitor gets](errors.md#tell-a-visitor-of-a-site) |
+| Families | `error FileMissing extends Storage { path: string }` (unreleased). One parent: a declared error, `lib.Name`, or `BadRequest`, `Conflict`, `IO`, `Index`, `Math`, `NotFound`, `TooManyRequests`, `Type`, `Unauthorized`, `Unavailable`, `Validation`. A child has its parent's fields and values. A name that is neither, a circle and `Forbidden` are `KS_TYPE` |
+| Catching a family | `catch Storage as e` also takes every child. `e` has the parent's fields, `e.type` says which it is, and a bare `throw` sends the child on whole. A catch of the child goes first. After its parent's it is `KS_UNREACHABLE` |
+| A child's status | A child without `status:` answers with its parent's, also with `exposed`. A child of `NotFound` answers 404, `BadRequest` 400, `Unauthorized` 401, `Conflict` 409, `Validation` 422, `TooManyRequests` 429 and `Unavailable` 503 |
 | Who has the status | The value that `throw Name` made, also after a `catch` that throws it on, from `parallel` or from an add-on. A copy with a changed entry, a parsed document and a map that only claims the `type` have none |
 | Throwing | A missing field is `KS_FIELD`, an undeclared field is `KS_FIELD` at its name, a wrong type is `KS_TYPE`, a broken refinement is `KS_REFINEMENT`. A literal that fails is reported at the throw. Throws of undeclared names stay as before |
 | Catching | `catch Name as e` and `catch Name =>` check the failure against the declaration, then type `e` and `err`. `catch A \| B` and a lowercase name bind an untyped map as before. `cause` keeps the original failure, a bare `throw` in a typed handler rethrows the checked copy (declared fields only) and `finally` runs once |
 | Other modules | Write `lib.NotFound` in `throw` and `catch` for an exported error. A private or unknown one is `KS_TYPE` (Unknown or private type), as for a type. The failure's `type` stays `NotFound` |
-| Forged failures | A thrown map that only claims the name is checked where it is caught: a mismatch is a fatal `KS_TYPE` or `KS_FIELD` and no handler runs. Two modules that declare the same error name share one `type`, so catch the one you mean by its qualified name |
+| Forged failures | A thrown map that only claims the name is checked where it is caught: a mismatch is a fatal `KS_TYPE` or `KS_FIELD` and no handler runs. Two modules that declare the same error name share one `type` text, but are two errors: see the next row |
+| Same name, two errors | A `catch` goes by the declaration (unreleased). `catch Name` takes the `Name` this file declares and `catch lib.Name` that of the import, each with its children, never another of the same name. A map that no declaration made, such as one from JSON, a queue or another process, has only its `type` text and is taken by that name. A name that this file declares nowhere takes every error of that name |
 | Enums in a payload | A tagged enum field needs a constructed or decoded variant, so a value that crossed JSON must go through `Enum.decode` before it is thrown |
 | Editor | `describe` lists the declaration with `kind: "error"`, and completion after `e.` offers the payload fields. `throw` and `catch` complete declared error names, and `throw Name` completes its unused fields. Hover, definition and rename reach the name after `throw` and `catch` |
 | Not changed | Natives, the host and workers throw `Type`, `Validation` and the library types as before, and fatal codes stay fatal. A payload's fields never appear in a diagnostic. The `message` appears in one place: [what a person sees](errors.md#uncaught-errors) when nothing catches it |
@@ -1587,20 +1595,25 @@ The output is `1`. The function-level handler returns its value.
 
 ### Fatal failures
 
-Only four failures are catchable: a `throw` of text or of a value with text `type` and `message`, `KS_TYPE` from a method call such as `"x"->toInt()`, a value checked in front of a `catch`: [a typed binding or a record for a model library](#catchable-typed-boundary), and [the result of a `fn` with a written result type](#a-result-that-its-caller-can-catch). All but the first are caught as type `Type`. Every other runtime diagnostic is fatal. No `catch` or `finally` runs, and the program stops with that code. For example `echo (1 / 0) catch => 5` fails with `KS_DIV_ZERO`. The [language tests](../tests/language.rs) check that this list covers every code the VM and host services return.
+| Failure | Which `catch` takes it |
+| --- | --- |
+| A `throw` of text, or of a value with text `type` and `message` | Any |
+| `KS_TYPE` from a method call such as `"x"->toInt()`, a value checked in front of a `catch`: [a typed binding or a record for a model library](#catchable-typed-boundary), and [the result of a `fn` with a written result type](#a-result-that-its-caller-can-catch) | Any, as `Type` |
+| [A file that is missing, taken or refused, and a program that ran too long](errors.md#catch-what-goes-wrong-outside): `KS_FILE_MISSING`, `KS_EXISTS`, `KS_NOT_EMPTY`, `KS_IO`, `KS_PROCESS_TIMEOUT` | Any, as `FileNotFound`, `FileExists`, `IO` or `Timeout` |
+| [A mistake in a value](errors.md#catch-a-mistake-in-a-value): `KS_INDEX`, `KS_KEY`, `KS_DIV_ZERO`, `KS_OVERFLOW`, and a field, method or operator on null | Only one that names `Index`, `Key`, `Math` or `Null` |
+
+Every other runtime diagnostic is fatal. No `catch` or `finally` runs, and the program stops with that code. When nothing takes one of the failures above, the program stops with the code in the table. For example `echo (1 / 0) catch => 5` fails with `KS_DIV_ZERO`, and `echo (1 / 0) catch Math => 5` prints 5. The [language tests](../tests/language.rs) check that this list covers every code the VM and host services return.
 
 | Area | Fatal codes |
 | --- | --- |
 | Arithmetic | `KS_DIV_ZERO`, `KS_OVERFLOW`, `KS_OPERATOR`, `KS_COMPARE`, `KS_NUMBER`, `KS_DECIMAL` |
 | Access | `KS_INDEX`, `KS_FIELD`, `KS_KEY`, `KS_METHOD`, `KS_MISSING`, `KS_ARGUMENT`, `KS_CALL` for a function value from another execution, `KS_GROUP_CONFLICT`, `KS_EXPECT_BOOL`, `KS_BLOCK_METHOD` |
-| Values | `KS_TYPE` outside a method call or a catchable typed boundary, `KS_MONEY`, `KS_MONEY_PRECISION`, `KS_CURRENCY`, `KS_DURATION`, `KS_DURATION_PRECISION`, `KS_HANDLE`, `KS_EMAIL`, `KS_UUID`, `KS_UUID_VERSION`, `KS_UUID_VARIANT`, `KS_IP`, `KS_IP_VERSION`, `KS_CIDR`, `KS_MAC`, `KS_PORT`, `KS_HEX`, `KS_SLUG`, `KS_DATE`, `KS_DATETIME`, `KS_SEMVER`, `KS_SEMVER_RANGE`, `KS_REGEX`, `KS_ENUM`, `KS_REFINEMENT`, `KS_CHECK` for a [`tidy:` or `check:`](#your-own-tidying-and-check) that cannot run here, `KS_HIDDEN`, `KS_PRIVATE` (a private field, catchable at a typed boundary) |
+| Values | `KS_TYPE` outside a method call or a catchable typed boundary, `KS_MONEY`, `KS_MONEY_PRECISION`, `KS_CURRENCY`, `KS_DURATION`, `KS_DURATION_PRECISION`, `KS_HANDLE`, `KS_EMAIL`, `KS_UUID`, `KS_UUID_VERSION`, `KS_UUID_VARIANT`, `KS_IP`, `KS_IP_VERSION`, `KS_CIDR`, `KS_MAC`, `KS_PORT`, `KS_HEX`, `KS_SLUG`, `KS_DATE`, `KS_DAYS`, `KS_DATETIME`, `KS_SEMVER`, `KS_SEMVER_RANGE`, `KS_REGEX`, `KS_ENUM`, `KS_REFINEMENT`, `KS_CHECK` for a [`tidy:` or `check:`](#your-own-tidying-and-check) that cannot run here, `KS_HIDDEN`, `KS_PRIVATE` (a private field, catchable at a typed boundary) |
 | Failures | `KS_THROW` for an uncaught failure or a thrown value that is neither text nor has text `type` and `message`, `KS_ASSERT` |
 | Limits | `KS_VALUE_LIMIT`, `KS_RESOURCE_LIMIT`, `KS_MEMORY`, `KS_STEP_LIMIT`, `KS_TIMEOUT`, `KS_PROCESS_TIMEOUT`, `KS_CANCELLED` |
-| Host services | `KS_GRANT`, `KS_PROGRAM`, `KS_IO`, `KS_UTF8`, `KS_EXISTS`, `KS_FILE_MISSING`, `KS_FILE_CHANGED`, `KS_EDIT`, `KS_NOT_EMPTY`, `KS_ASK`, `KS_STREAM`, `KS_SERVE`, `KS_SERVICE`, `KS_SQL` for built SQL sent to `kscript/service`, `KS_READ_ONLY`, `KS_CLEANUP`, `KS_COPY`, `KS_SOURCE`, `KS_DESTINATION`, `KS_ENTROPY`, `KS_TEST_ONLY` |
+| Host services | `KS_GRANT`, `KS_USAGE` for a flag that a service cannot have, `KS_PROGRAM`, `KS_IO`, `KS_UTF8`, `KS_EXISTS`, `KS_FILE_MISSING`, `KS_FILE_CHANGED`, `KS_EDIT`, `KS_NOT_EMPTY`, `KS_ASK`, `KS_STREAM`, `KS_SERVE`, `KS_SERVICE`, `KS_SQL` for built SQL sent to `kscript/service`, `KS_READ_ONLY`, `KS_CLEANUP`, `KS_COPY`, `KS_SOURCE`, `KS_DESTINATION`, `KS_ENTROPY`, `KS_TEST_ONLY` |
 | Entry | `KS_EXIT` for an [exit code](#exit-code) that is not from 0 to 255 |
 | Internal | `KS_STACK`, `KS_INSTRUCTION`, and `KS_OUTPUT` or `KS_RETURN` from a tool handler |
-
-**Open question.** Should arithmetic and access faults such as `KS_DIV_ZERO`, `KS_OVERFLOW` and `KS_INDEX` become catchable types? Today a guard such as `if divisor == 0` or `list->first()` avoids them. Decide before relying on either behaviour.
 
 ### Catchable typed boundary
 
@@ -1899,7 +1912,7 @@ This prints `{"settings":{},"title":"Home","todos":[]}` and `0`. Each value has 
 | Where | A field of a struct or a component, and a parameter of a function, also an optional or hidden one |
 | `any` | Takes both |
 | `[]` for a map, `{}` for a list or a struct | `KS_TYPE` |
-| A default with content, `[1]` or `{a: 1}` | `KS_DEFAULT`, as before. Give it where the value is made. A field of a [live component](components.md) takes one |
+| `[1]` or `{a: 1}` | Built again [each time it is needed](#defaults-that-run) |
 | A column of a model, an argument of an add-on, a query value of a route | Not taken |
 
 Check: `cargo test --locked --test it empty_defaults::`, and `live_components::a_component_starts_with_the_entries` for a component.
@@ -1912,6 +1925,43 @@ A record in a component's default takes its own [defaults](#literals-take-defaul
 | Too deep or too often: 64 defaults inside one another, more than 96 expressions deep through them, or more than 10,000 defaults that fill others in turn | `KS_LIMIT` |
 
 Check: `cargo test --locked --features host --test it -- live_components::a_default live_components::defaults_that`.
+
+#### Defaults that run
+
+A default of a parameter can be any value that the file can build: a list, a map, a constant, a struct, an `if`, a call. A default of a field is made of constants.
+
+```kscript
+const pageSize = 20
+
+struct Point { x: int, y: int }
+struct Search {
+    text: string
+    size: int = pageSize * 2
+    tags: list<string> = ["new"]
+    from: Point = Point(x: 0, y: 1)
+}
+fn shown(search: Search = Search(text: "all")): string => "{search.text} {search.size}"
+
+echo shown()                                   // all 40
+echo Search(text: "x", tags: []).from.y        // 1
+
+fn area(width: int, height: int = width): int => width * height
+echo area(3)                                   // 9
+```
+
+| Rule | Detail |
+| --- | --- |
+| When | Each time the argument or field is left out, so nobody shares its value. A plain literal costs nothing extra |
+| Which names | Those of the file that wrote it, also when another file composes the struct |
+| A parameter before it | May be read. One that comes later, `this`, `throw` and `return` are `KS_DEFAULT` |
+| A field of a struct | Constants only: a value, a list, a map or a struct made of constants. A call or another field is `KS_DEFAULT`, so data from outside never runs code |
+| A file, the network, the terminal or a service, also through a function | `KS_DEFAULT`. The clock and random values are allowed |
+| A default that needs itself, as in `struct Node { next: Node = Node() }` | `KS_CYCLE` |
+| Two composed structs with such a default for one field | `KS_DUPLICATE`. Give the struct its own field |
+| JSON, a form or other data | Never filled, as with every default |
+| A field of a model or a component, an argument of an add-on, a function with type variables | A constant only |
+
+Check: `cargo test --locked --test it computed_defaults::`.
 
 ### Declared fields only
 

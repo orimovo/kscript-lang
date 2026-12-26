@@ -194,7 +194,8 @@ Tests: [files](../tests/edit_files.rs), [host rules](../src/disk/tests.rs).
 | Checks | Each call checks the name and opens the file again, as every read does |
 | One call | Reads 64 KiB and ends at a line end, `\n` or `\r\n`. A longer line needs a longer read. A line over 1 MiB is `KS_VALUE_LIMIT`, text that is not UTF-8 `KS_UTF8`. `io.lines` keeps the name and place of the file beside the lines, so its longest line is about 200 bytes shorter |
 | A file that grows | Ends where it ended at the first call |
-| Another file under the name | `KS_FILE_CHANGED`: another file number or time of making, a file shorter than at the first call, no file, or other bytes in the 64 before the next line |
+| Another file under the name | `KS_FILE_CHANGED`: another file number or time of making, a file shorter than at the first call, no file, or other bytes in the 64 before the next line. No `catch` takes it |
+| No file at the first call | [`FileNotFound`](errors.md#catch-what-goes-wrong-outside), as for every other read |
 
 ⚠️ A change of the same file in its middle, more than 64 bytes before or anywhere behind the next line, is not noticed when the file is not shorter. The loop then reads what is there now.
 
@@ -390,7 +391,22 @@ For a new non-`kscript/` package, the application can [delegate specific operati
 | `env:NAME` | `hostEnv("NAME")` | `--read-env NAME` for each variable of the shell |
 | `settings` | `hostSettings` and the calls of [`kscript/settings`](#settings-of-the-application) | None for the project's own files. `--read-env NAME` for each variable of the shell |
 
-Each entry with delegated operations can also measure UTF-8 length through `hostByteLength`, look at the terminal through `hostTerminal` and print a line on standard error through `hostPrintError`. Treat delegated packages as trusted with their entire runtime resource. Different packages granted the same operation share the same resource. Avoid granting an interpreter or general command runner. Isolate providers with different privileges. The separate `"service": true` wrapper grant continues to authorise calls through the reviewed service library only. `"write": true` and `"edit": true` are the same for [keeping files](#files-from-outside): they open what a reviewed adapter does and no raw operation.
+Each entry with delegated operations can also measure UTF-8 length through `hostByteLength`, look at the terminal through `hostTerminal` and print a line on standard error through `hostPrintError`. [Every package may log](#what-a-log-line-holds). A delegated entry, a reviewed adapter and the `kscript/schedule` that the application declares can also call `hostRunning(name, limit)`, which says which task of a scheduler runs from here on and how long it has. The run is held to that time, never past its own, and a run that ends for lack of time or steps writes a log line with that `task` and the `setting` that gives it more. An empty name ends the task. It reads and writes nothing else. Treat delegated packages as trusted with their entire runtime resource. Different packages granted the same operation share the same resource. Avoid granting an interpreter or general command runner. Isolate providers with different privileges. The separate `"service": true` wrapper grant continues to authorise calls through the reviewed service library only. `"write": true` and `"edit": true` are the same for [keeping files](#files-from-outside): they open what a reviewed adapter does and no raw operation.
+
+#### What a log line holds
+
+[kscript/log](debugging.md#write-a-log) needs no right, so every package may log.
+
+| About | Rule |
+| --- | --- |
+| Hidden value | `<hidden>`, also inside a list, a map or a struct. A private field is left out |
+| Text of a visitor | Every line end, control character, invisible mark and mark that turns text around is escaped, in text and in JSON. So it can neither forge a line nor steer a terminal. At a terminal a message is quoted when it holds `=` or `"` or begins with `[`, so it cannot pass for a field or a logger |
+| Names of the logger | A field called `time`, `level`, `message`, `logger` or `cut` is written with an underscore after it, so it cannot stand in for them. `http` and `schedule` are the loggers of the host, in any case: another logger with such a name is written `http_`. Any other name is what the package says it is |
+| Size | 16 KiB a line. A service that nobody reads keeps 256 KiB and drops the rest |
+| Time | The clock of the machine. A package learns nothing from it: the calls give nothing back, and `log.entries()` is `KS_TEST_ONLY` outside a test |
+| Failed request | The type of the error when it is a name of at most 64 letters, digits, `_` and `.`, else `Error`. The method when it is a usual one. The status, the time it took and places of the program. Never the address, a header, the body or the text of the error |
+
+Decided on 24 December: no right, because a line reaches only whoever runs the program and `echo` already does that. ⚠️ A text that holds a secret and is not `hidden` is written as it is. Give keys and passwords the type `hidden string`.
 
 #### Clock and environment
 
@@ -468,13 +484,50 @@ A library that delegates HTTP calls to the reviewed adapter needs `"listen": tru
 
 Run `kscript serve` in a generated full-stack or API project. It serves plain HTTP on `127.0.0.1:8000`. No certificate, directory, process, provider or outbound connection is required. The file-backed web starter needs `kscript serve --read data`. Supply a file explicitly or use the project entry. To require a current lock append `--locked`. Use `--port 0` for an available port, or explicitly choose one listener. The server prints its URL after binding. The developer command warns when you opt in to public HTTP. Network observers can read or change plaintext traffic. Keep credentials off public HTTP and leave secure cookies and outbound certificate checks enabled.
 
-**Budgets for trusted workers.** The operator can bound a whole run with `kscript run worker.kscript --deadline SECONDS`, or with the same flag on a built program that has host calls. The value is 1 to 900. `--steps N` replaces the 50,000,000-step budget with up to 4,000,000,000. It needs `--deadline`, and each worker process has one budget for all the jobs it runs. The run fails with `KS_TIMEOUT` when it expires, and each host call still gets at most five seconds, except a [process with a longer `timeout:`](#process-time-limit), which the deadline still ends, and a call of a [command that a person started](packages.md#a-command-that-works-in-the-project), such as `kscript db migrate`. Only the command line can set a budget: source, packages, libraries, `kscript.json` and the build cannot. `--serve`, `--workers` and listeners refuse it, so request handling keeps its five-second deadline. The clock is read between instructions, so one long built-in operation can overrun it. A run that finishes late still fails. A deployment command that you review, such as a container command, is your command line: check it for budget flags. A built program without host calls reads only a leading `--memory SIZE` and ignores its other arguments. See the [budget regressions](../tests/budgets.rs).
+**Stop a run that takes too long.** A program that a person starts has no limit on steps or time: the person can stop them. Two flags set one:
+
+```sh
+kscript run worker.kscript --deadline 900
+kscript run worker.kscript --steps 200000000 --deadline 900
+```
+
+| What runs | Steps | Time |
+| --- | --- | --- |
+| Your own run, a built program | No limit, or `--steps N` | No limit, or `--deadline SECONDS` |
+| Each job of `kscript worker` or a built worker, each round of `kscript schedule` or of a built `schedule.kscript`, each line of `kscript shell`, each click, tick or drawing of a window | 50,000,000, or `--steps N` | No limit, or `--deadline SECONDS` |
+| A function that a schedule calls | Those of its round | Its task's `lease`, 60 seconds unless the task gives more, or `--deadline` if that is sooner |
+| A request | 50,000,000 | 5 seconds, whichever comes first |
+| A test, a script that it starts with `test.run`, a benchmark, a command plan | 50,000,000 | None, or `--deadline SECONDS` for a test |
+| A `check:` of a type | 1,000,000, which also count for the run | That of the run |
+
+- The run fails with `KS_STEP_LIMIT` or `KS_TIMEOUT`. A run that finishes late still fails.
+- A long task needs a longer `lease`. One that is not done by then is stopped with `KS_TIMEOUT`, also while it waits or asks a question, and a log line `task ran out of time` names it.
+- `--serve`, `--workers` and listeners refuse both flags with `KS_USAGE`, so each request keeps its own limits.
+- Ctrl+C, SIGTERM and SIGHUP end a program without limits too, also inside a `try`. When its environment has `steps` or `services`, `kscript run` ends it with `KS_CANCELLED`, runs the `after` steps and stops the services. Test: `tests/managed_run.rs`.
+- Only the command line sets a limit or leaves it out. Source, packages, libraries, `kscript.json` and the build cannot. A deployment command that you review is your command line: check it for these flags.
+- Each host call still gets at most five seconds, except a [process with a longer `timeout:`](#process-time-limit), which the deadline still ends, and a call of a [command that a person started](packages.md#a-command-that-works-in-the-project), such as `kscript db migrate`.
+- The clock is read at least every 1,024 steps. One long built-in operation can overrun it.
+- A built program without host calls reads one option, `--memory SIZE`. `--steps` or `--deadline` in its place is `KS_USAGE`, because no limit would hold.
+- A command that was built without host calls has no clock, so it takes `--steps N` and no `--deadline`. Ctrl+C also ends an endless loop there.
+
+See the [regressions](../tests/budgets.rs).
 
 Use `--listen 127.0.0.1:PORT` behind a reverse proxy. The separate `--listen-public IPV4:PORT` grant permits binding one explicit unicast address, or `0.0.0.0` for every IPv4 interface, including any added later. It serves plain HTTP, so use `0.0.0.0` only where the network limits who can connect, such as a container with no published port. It also accepts `NAME:PORT`, such as a Docker network alias: the name is resolved once at startup and must point at exactly one unicast IPv4 address of this machine, otherwise the server does not start. A name that resolves on two local networks is refused, so use an alias that exists on one. A handler receives an HTTP/1.1 request with bounded UTF-8 headers and a length-delimited body. A connection closes after its response. With `--serve`, idle time waiting for clients does not consume the five-second request deadline. A route with `->timeout` has up to 15 minutes instead, under [its own rules](http.md#a-route-that-takes-longer): its guards run inside the five seconds, the program serves with two workers or more, a long request never takes the last one, and it ends when its client closes the connection. Only a `->timeout` that the application's own files write on `kscript/routes` gives a request more time. A package cannot. Each connection gets fresh VM state and limits. One worker is the default. With `--serve --workers N`, 1 to 32 workers share one listener. Each worker has its own state, the same explicit grants and a separate per-request budget. With multiple workers, file, network and process effects require an accepted connection. All workers share one [memory budget](#memory-budget) and can exercise the same grants at once. Limit worker count, terminate TLS and throttle clients at the proxy. Grant only a directory containing intended public data.
 
 ### Memory budget
 
-A process has one memory budget and stays inside it. The limits on single values (1 MiB of text, 10,000 items) stay as they are.
+A process has one memory budget and stays inside it.
+
+**Large values (26 December).** A list, a map or a text that a program makes has the room of the budget. Until then a single value held 10,000 items or 1 MiB of text at most, which stopped scripts that had plenty of memory left. What enters or leaves at once keeps its limit.
+
+| Question | Rule | Checked by |
+| --- | --- | --- |
+| A value the program makes | Before an operation builds a list, a map or a text it asks the budget for the memory. Without room: `KS_MEMORY`, before anything is taken | `tests/large_values.rs` |
+| One value over 2 GB | `KS_VALUE_LIMIT`, whatever the budget | `tests/large_values.rs` |
+| Long work | An operation on more than 1 MiB counts one step for each 16 bytes above it, sorting that many times the depth of the sort, and comparing every item with every other their product. It looks at the deadline before it begins. A list or map can hold another one many times, so it is small and reads as a huge value: every walk through one looks at the deadline again after 1,024 lists and maps. A request has 50,000,000 steps, so no single operation of it can work on more than about 800 MB | `src/room/tests.rs` |
+| Unchanged | A request body, one read or write of a file, a frame, a reply of a provider, the answer of a host call (1 MiB), nesting (64), arguments of a [slot](#memory-budget), what `kscript test` and the debugger keep of the output | their own tests |
+| JSON | In a request 10,000 items in a list or map, 100,000 values and 1 MiB, as before. A script has the room of the budget | `src/room/tests.rs` |
+| Outside a run | What the compiler or the editor works out keeps to a few MiB | `src/room/tests.rs` |
 
 | Question | Rule | Checked by |
 | --- | --- | --- |
@@ -490,7 +543,7 @@ A process has one memory budget and stays inside it. The limits on single values
 | Short of memory | Kept slots go first. A request that still needs more waits for others to end, until 0.5 s before its own 5 s are over. When every request would wait for another, the youngest that has borrowed ends with the 503 below, so the oldest always goes on. One that would not fit alone fails at once | `memory::tests`, `tests/memory.rs` |
 | Wait over | 503 with `Retry-After: 5`, if the program has sent nothing. The log says `KS_MEMORY`. When another request has waited a second for a worker, and all workers but one wait for memory, the youngest of them ends this way at once: one, and the next no sooner than a second later. Workers that compute are left alone | `tests/memory.rs` |
 | New requests | A free worker takes no request while the guaranteed parts are not really there, for example because the program keeps too much. It waits, read but not started, for at most 5 s. Otherwise new requests are taken: a small one fits its own part and need not wait for large ones | `memory::tests` |
-| When | After every operation of a program, and inside those that build many values. One operation between two checks can take up to about 4 MB, which is what the 4 MB are for | measured |
+| When | After every operation of a program, and inside those that build many values. A large value is asked for before it is built. What an operation takes without asking is at most about 4 MB, which is what the 4 MB are for | measured |
 | Failure | `KS_MEMORY` at the operation that asked. No `catch` sees it. That run or request ends, its memory is free again and the others go on. A worker that finds no memory between two requests tries again until there is some | `tests/memory.rs` |
 | Deep calls | What they used of the stack stays with the process, so with `--native` all workers get a sixteenth of the budget for it: 1 to 8 MiB each, 8 MiB from 128 MB for one worker or 512 MB for four. With 1 MiB, 256 nested calls fit when each function takes at most about 4 KB of stack. Larger ones end with `KS_RESOURCE_LIMIT` sooner than with a larger budget. Give a service with such functions more memory or fewer workers | `memory::tests`, `tests/memory.rs` |
 | Output | `echo` has no limit for a run that prints while it runs. Its text is in memory only up to 8 KiB and a line, and at most 256 KiB waits for a slow reader. The lines with the address at the start go the same way, so a service starts when its log is full. A request can fill whatever collects the log until its own five seconds are over. Limit the size of the log where it is kept, such as `max-size` in Docker, and do not print what a client sends | `tests/echo.rs` |
@@ -1178,7 +1231,7 @@ A library of yours can get the same with `"handlers": true` in the application's
 
 Checks: `an_app_speaks_to_the_program_that_opened_it` in the same tests, and `tests/app_program.py` in kscript-libraries, which builds an app, looks into it with the tools of the system, opens it and breaks it.
 
-**Time.** A wait for a person has no limit, and each one gives the 50,000,000 steps of the run back. `--deadline` still ends the run. After each wait, every call first makes sure that the program still runs, else `KS_SERVICE`, so a script whose window is gone does not go on working. This holds in a packaged app too, where the window program is the parent. A script that calls nothing is stopped by the window program when the person closes the window.
+**Time.** A wait for a person has no limit, and each one gives the run its steps back, where it has a limit. `--deadline` still ends the run. After each wait, every call first makes sure that the program still runs, else `KS_SERVICE`, so a script whose window is gone does not go on working. This holds in a packaged app too, where the window program is the parent. A script that calls nothing is stopped by the window program when the person closes the window.
 
 **Failures.** `hostGuard` gives the package the failure of a handler instead of ending the run. A step limit is such a failure. These still end the run: no memory left, `KS_TIMEOUT` and the loss of the window program.
 

@@ -529,6 +529,8 @@ pub(super) fn script(args: &[String], library: bool) -> Result<ExitCode> {
         return stopped(crate::misfit(problem), 2);
     }
     runtime::printing(runtime::Printing::Live);
+    // The test started it, so it has the steps of a test.
+    let _steps = runtime::bounded();
     let mut output = runtime::Output::new();
     let result = code.program.run_to(
         &mut output,
