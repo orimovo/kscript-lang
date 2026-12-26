@@ -211,7 +211,11 @@ impl Compiler<'_, '_> {
         if name != "pop" && !self.dropped.contains_key(&node(call)) {
             return None;
         }
-        Some(Mark {
+        Some(self.mark())
+    }
+
+    pub(super) fn mark(&self) -> Mark {
+        Mark {
             ops: self.body.ops.len(),
             checks: self.self_checks.len(),
             #[cfg(any(feature = "host", feature = "parallel-exec"))]
@@ -220,7 +224,7 @@ impl Compiler<'_, '_> {
             debug: self.debug.as_ref().map_or((0, 0, 0), |d| {
                 (d.statements.len(), d.locals.len(), d.handlers.len())
             }),
-        })
+        }
     }
 
     pub(super) fn call_receiver(&mut self, call: &Expr, kind: &str) {
@@ -229,7 +233,7 @@ impl Compiler<'_, '_> {
         }
     }
 
-    fn rewind(&mut self, mark: &Mark) {
+    pub(super) fn rewind(&mut self, mark: &Mark) {
         self.body.ops.truncate(mark.ops);
         self.spans.truncate(mark.ops);
         self.self_checks.truncate(mark.checks);

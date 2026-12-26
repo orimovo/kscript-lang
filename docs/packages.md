@@ -95,6 +95,8 @@ In the application directory beside `math/`, save this as `kscript.json`.
 {"schemaVersion":1,"dependencies":{"acme/math":{"path":"math"}}}
 ```
 
+`kscript lib add ./math` writes this line for a folder inside the application. It copies nothing and gives the library no right.
+
 Save this as `main.kscript`.
 
 ```kscript fragment
@@ -198,12 +200,15 @@ Neither list command creates a directory, modifies a lock or executes a command.
 | Command | What it does |
 | --- | --- |
 | `kscript lib add PACKAGE` | Installs the package and every shared package it declares, all or nothing. A package you already have is never changed: it is listed as kept. A copy whose folder is gone comes back as `kscript.json` pins it. Prints what still needs your permission and grants nothing |
+| `kscript lib add ./FOLDER` | Takes a library of your own, inside the project, by its path. It stays where it is and gets no right |
 | `kscript lib add PACKAGE --allow service` | Also gives the rights you type (`service`, `listen`, `write`, `edit`, with commas between them) to the packages that ask for them, and prints which. A right that none of them asks for is refused |
 | `kscript lib update [PACKAGE...]` | [Moves libraries up](#move-libraries-up) to the versions of your KScript release |
 | `kscript lib remove PACKAGE...` | Removes the declaration, the pin and the folder. A folder that was changed or is broken is left and named. Refused with `KS_PACKAGE_CONFLICT` while another installed library needs the package. Prints the grants that went with it and the packages nothing needs any more |
 | `kscript lib why PACKAGE` | Version, grants, the libraries that need it and the [bundles](#decision-one-import-for-several-libraries) that offer it |
 
 After a change to a grant in `kscript.json`, run `kscript lib get` and `kscript lock FILE`.
+
+In a fresh copy of a project without `libraries/`, `kscript lib update` puts them all back at once, at the versions that `kscript.json` pins. A newer KScript release moves them up instead.
 
 A copy that your project keeps can be too old for a new library. Then `lib add` changes nothing, shows what does not compile, and names the command that helps: `kscript lib update kscript/sql`.
 
@@ -224,18 +229,31 @@ $ kscript lock
 | --- | --- |
 | Where the versions come from | The installed release. The command uses no network. `kscript update` installs a newer release |
 | What it changes | Folders of `kscript/` libraries that hold exactly what they were installed with, and their pins. A version goes up, never down |
+| Copies that `kscript make app` made | The same, though they have no pin: while a copy holds exactly the bytes of a release. It gets a pin, and stays where it is |
 | Shared packages that are new | Come along, and are listed |
 | One library that needs a newer other one | `KS_PACKAGE_CONFLICT` with the whole command, such as `kscript lib update kscript/orm kscript/sql`. Nothing changes |
 | Labels and rights | Stay. A right that a new version asks for is listed and not given |
 | A folder you changed, with nothing newer | Stays. Name it, and the command is refused and changes nothing |
 | A folder you changed, with a newer release | The whole update stops and names it. Move it elsewhere and update again, or name only other libraries |
+| A copy without a pin that you changed | Its version is not known, so it counts as old: the whole update stops and names it, also when nothing newer goes there |
 | Where a new library goes, something of yours is there | The whole update stops and names it. `lib add` and `make` do the same |
 | A package of your own | Stays |
 | Your program | The main program is compiled with the new versions first. If that fails, nothing changes and you see the errors. `--anyway` takes the versions, so that you can change your code after it |
+| `compiles` in the reply | Also said when nothing moved. `false` when the main program does not compile, or lacks a right. `null` without a main program |
 | `kscript.lock` | Is not written. Review the change, then run `kscript lock` |
 | All or nothing | A failure puts everything back. If the command is killed, the next `kscript lib get`, `add`, `why` or `update` repairs the folders |
 
-Tests: [library_updates.rs](../tests/library_updates.rs).
+A project of the last KScript release, for example from `kscript make app shop --fullstack`:
+
+```
+$ kscript update          # the new release, with its libraries
+$ cd shop
+$ kscript lib update      # moves the copies up
+$ kscript lock
+$ kscript test
+```
+
+Tests: [library_updates.rs](../tests/library_updates.rs). Every pull request also moves the starters of the last release to the new build ([starter_upgrade.py](../tools/starter_upgrade.py)).
 
 ### Select labels
 
