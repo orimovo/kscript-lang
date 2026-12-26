@@ -23,6 +23,10 @@ on:
         description: Run only the tests whose names contain one of these words, and nothing else
         type: string
         default: ''
+      docs:
+        description: A change to documents only. Run the repository checks and the tests that read documents
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -58,6 +62,7 @@ jobs:
       - run: python3 -B -m unittest discover -s benchmarks/evaluation -p "test_*.py"
 
   frontend:
+    if: ${{ !inputs.docs }}
     env:
       # The release named by catalogue.json, verified by tag and SHA-256.
       KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
@@ -133,6 +138,10 @@ jobs:
         env:
           KSCRIPT_REQUIRE_RELEASED_CATALOGUE: "1"
         run: cargo nextest run --locked --no-fail-fast --partition count:${{ matrix.shard }}/${{ inputs.of }} --features host,lsp,mcp,fmt,debug,ide,fast-build --bins --tests
+      # Right after it: target/debug/kscript still has every feature.
+      - name: Move the starters of the last release to this build
+        if: matrix.shard == 1 && inputs.only == '' && runner.os == 'Linux'
+        run: python3 -B tools/starter_upgrade.py --new target/debug/kscript
       - if: matrix.shard == inputs.of && inputs.only == ''
         run: cargo nextest run --locked --features fmt --test it -E 'test(/^formatter::/)'
       - if: matrix.shard == inputs.of && inputs.only == ''
@@ -148,3 +157,38 @@ jobs:
       - name: Name the failed tests
         if: failure()
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/failed_tests.py target/nextest/default/junit.xml
+
+  # What a change to documents only runs beside `checks`: the tests that read
+  # documents, on Linux. tools/check.py holds the list to every such test.
+  documents:
+    if: inputs.docs
+    env:
+      KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
+      KSCRIPT_FAST_TARGET: x86_64-unknown-linux-musl
+      KSCRIPT_TEST_NO_OPT: '1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.WARDEN_LINUX || 'ubuntu-24.04' }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.candidate || github.sha }}
+          persist-credentials: false
+      - run: rustup target add x86_64-unknown-linux-musl
+      # The cache that the frontend job saves on main.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-bin: 'false'
+          shared-key: frontend-frontend
+          save-if: false
+      # After rust-cache: a partial cache restore empties target/.
+      - name: Fetch the catalogue named by catalogue.json
+        run: python3 -B tools/catalogue.py fetch --output target
+      - name: Install cargo-nextest by digest
+        run: python3 -B tools/nextest.py
+      - env:
+          KSCRIPT_REQUIRE_RELEASED_CATALOGUE: "1"
+        run: cargo nextest run --locked --no-fail-fast --features host,lsp,mcp,fmt,debug,ide,fast-build --test it -E 'test(/^(docs|docs_drift|field_rules|language|make_fields|make_sample|mcp|shell)::/)'
+      - name: Name the failed tests
+        if: failure()
+        run: python3 -B tools/failed_tests.py target/nextest/default/junit.xml

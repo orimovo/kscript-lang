@@ -28,6 +28,7 @@ Push the branch and read its run. The full suite is not needed on your own machi
 | Branch tests, some tests | By hand, with names | Only the Linux tests whose name holds one of the words | 2 | 2 | 2 min |
 | CI, PR behind main | Every push to a PR | Linux tests, packages, budgets, soak and the [library tests](#the-library-tests-before-a-merge). Every OS for [sensitive changes](../tools/ci_platforms.py) | 28 | 65 | 6 min |
 | CI, PR that holds main | Every push to a PR | Everything, on Linux, Windows and macOS | 51 | 147 | 7 min |
+| CI, [PR of documents only](#documents-only) | Every push to a PR that changes only `docs/`, `plans/` or `progress/` | Repository checks and the tests that read documents, on Linux | 4 | about 3 | 3 min |
 | CI by hand | By hand, for any branch | Everything a push to main runs, and the library tests | 50 | 155 | 7 min |
 
 ```sh
@@ -54,9 +55,25 @@ gh run view RUN_ID                                                         # nam
 
 `ci.yml` and `branch.yml` run the same steps from [tests.yml](../.github/workflows/tests.yml), so a new check goes there once.
 
+### Documents only
+
+A pull request into main that changes files under `docs/`, `plans/` and `progress/` and nothing else builds no package, on one operating system. `ci-ok` still reports.
+
+| Runs | Left out |
+| --- | --- |
+| The repository checks, as every run | Packages, installs, attacks, budgets, soak and the profile |
+| The `documents` job of [tests.yml](../.github/workflows/tests.yml): `docs_drift` and the other tests that read documents. [tools/check.py](../tools/check.py) refuses a test that reads one and is not in its list | The rest of the Rust tests, the library tests, Windows and macOS |
+
+| Still runs everything | Why |
+| --- | --- |
+| A change to `docs/guide.md` | The installer jobs run its commands with a built `kscript` |
+| A push to main and a run by hand | A test of documents that fails only on Windows or macOS shows on main |
+
+[tools/ci_platforms.py](../tools/ci_platforms.py) decides it. A diff that it cannot read is not documents only.
+
 ### The library tests before a merge
 
-A change to the language can break every library while all tests here pass. The `libraries` job of `ci.yml` runs the libraries' own tests against the change, on Linux.
+A change to the language can break every library while all tests here pass. The `libraries` job of `ci.yml` runs the libraries' own tests against the change, on Linux. It fails only for what the change breaks. The libraries themselves are released when they pass with the newest KScript release, so they [do not wait for main](https://github.com/orimovo/kscript-libraries#tested-and-released-on-their-own).
 
 | Question | Answer |
 | --- | --- |
@@ -66,10 +83,10 @@ A change to the language can break every library while all tests here pass. The 
 | A test that fails now and then | It runs once more. If it passes then, the run shows a warning and passes. After three failures nothing is repeated |
 | For which changes | Any that can reach a library: `src/`, the build files and `examples/`. Not documents, tests, tools or the site. The list is in [ci_platforms.py](../tools/ci_platforms.py), and a path it does not know runs them |
 | What it builds | Nothing of the compiler: it takes the CLI of the `package` job. The native service comes from a cache that only main fills, and is built when the libraries have changed it |
-| What it costs | Each job may take 15 minutes. The pull request that changes these jobs has their measured times |
+| What it costs | A passing job takes about 10 minutes and may take 40, for the second run after a failure. The pull request that changes these jobs has their measured times |
 | A branch without a PR | `gh workflow run branch.yml -R orimovo/kscript-libraries -f compiler=BRANCH` |
 | A change that the libraries must follow | Change the libraries first, so that they work with both compilers, then merge here |
-| When the libraries are broken on their own main | The job fails for every language change until they are repaired. The push run of [compatibility.yml](../.github/workflows/compatibility.yml) shows whether main fails too |
+| When the libraries are broken with compiler main | A job with a failure builds the commit without the change and runs its part again with it, on a clean copy of the libraries. What fails there the same way is a warning, not a failure: a script by its first code, its exit status and its last lines of output, without paths, times and long numbers, and a test case by its name and code. A script that says something else the second time, such as for a network fault, is not excused. A list that ends early is never excused. ⚠️ A script that is red on main hides any new fault in it until it is repaired. The push and nightly runs of [compatibility.yml](../.github/workflows/compatibility.yml) stay red, and the nightly one opens an issue for the compiler's owner |
 
 ### Line coverage
 

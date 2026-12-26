@@ -70,6 +70,9 @@ impl Compiler<'_, '_> {
         true
     }
     pub(super) fn finish_exit(&mut self, exit: Exit) -> Result<()> {
+        if exit != Exit::Return {
+            self.may_leave_loop()?;
+        }
         self.cleanup_exit(exit)?;
         if self.leave_region(exit) {
             return Ok(());
@@ -201,6 +204,7 @@ impl Compiler<'_, '_> {
         Ok(true)
     }
     pub(super) fn return_value(&mut self, v: Option<&Expr>) -> Result<()> {
+        self.may_return()?;
         if self.handler.is_some() {
             return self.handler_return(v);
         }
@@ -257,7 +261,7 @@ impl Compiler<'_, '_> {
         self.at = span(e);
         let kind = match (&e.kind, record, item_rule(expected)) {
             (E::Map(items, keys), Some(id), _) => {
-                self.untyped_map(items, keys, Some(id))?;
+                self.untyped_map(items, keys, Some(id), self.at)?;
                 "map".into()
             }
             (E::List(items), _, Some(item)) if items.len() <= 10000 => {

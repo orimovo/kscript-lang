@@ -9,7 +9,7 @@ use crate::syntax::Param;
 /// The rule refuses with one code, while compiling and while running.
 pub(super) const CODE: &str = "KS_SQL";
 const ARGUMENT: &str = "This SQL must be written in the program. Pass what changes as params";
-const SERVICE: &str = "Call the database through kscript/sql, with SQL written in the program";
+const SERVICE: &str = "A frame begins with its operation, such as redis.get. Call the database through kscript/sql, with SQL written in the program";
 
 /// Whether a name outside is written, or None for one that is not there.
 type Outer<'c> = &'c dyn Fn(&str) -> Option<bool>;
@@ -51,6 +51,12 @@ impl<'c, 'a> Reading<'c, 'a> {
                 arms.iter().all(|(_, value)| self.value(value))
                     && any.as_ref().is_none_or(|(_, value)| self.value(value))
             }
+            // An arm that leaves gives the match nothing. What its statements
+            // return is refused by `statement`.
+            E::Block(stmts) => match stmts.last().map(|s| &s.kind) {
+                Some(S::Expr(last)) => self.value(last),
+                _ => super::nullability::exits(stmts),
+            },
             E::Catch(input, _, fallback) => self.value(input) && self.value(fallback),
             E::Name(name) => self
                 .known(name)
@@ -130,6 +136,11 @@ impl<'c, 'a> Reading<'c, 'a> {
     }
 
     fn statement(&mut self, stmt: &'c Stmt) -> bool {
+        // What an arm of a `match` returns is not read, so it is not written.
+        let arms = crate::naming::arm_blocks(stmt);
+        if arms.into_iter().any(super::updates::gives_value) {
+            return false;
+        }
         match &stmt.kind {
             S::Return(value) => value.as_ref().is_none_or(|value| self.value(value)),
             S::Bind {
@@ -198,18 +209,25 @@ impl Compiler<'_, '_> {
             && self.cx.modules[owner].package() == Some("kscript/service")
     }
 
-    /// Refuses an SQL operation that the frame names, and checks one that
-    /// only the run can name. The frame is on the stack.
+    /// Refuses a frame that the source shows to fail `sql_free`, and checks one
+    /// that only the run can tell. The frame is on the stack.
     pub(super) fn guard_frame(&mut self, e: &Expr) -> Result<()> {
-        let first = match &e.kind {
-            E::List(items) => items.first(),
+        let text = |at: usize| match &e.kind {
+            E::List(items) => match &items.get(at)?.kind {
+                E::Str(text) => Some(text.as_str()),
+                _ => None,
+            },
             _ => None,
         };
-        match first.map(|first| &first.kind) {
-            Some(E::Str(operation)) if operation.starts_with("sql.") => {
-                Err(err(CODE, span(e), SERVICE))
+        let third = text(2);
+        match text(0) {
+            // A route says what it asks for in its third field.
+            Some(first) if third.is_some() || !first.ends_with(".on") => {
+                match crate::values::sql_free(Some(first), third) {
+                    true => Ok(()),
+                    false => Err(err(CODE, span(e), SERVICE)),
+                }
             }
-            Some(E::Str(_)) => Ok(()),
             _ => {
                 let pc = self.emit(Op::NotSql);
                 self.spans[pc] = span(e);

@@ -112,13 +112,26 @@ if held != null {
 | `peek(key, limit, per)` | The same without counting |
 | `reset(key)` | Clears the count |
 | `lock(key, ttl, wait)` | A lease, or null while someone else holds it |
+| `timeLeft(key)` | How long the value still lasts, or null |
+| `free(key)` | Ends a lease whose holder died |
 
 A lease offers `save`, `extend` and `unlock`. `save` writes only while you still hold it. A plain `put` ignores locks.
+
+For long work take a longer lease and unlock in `finally`:
+
+```
+let held = shared.lock("report", ttl: 10m, wait: 30s)
+if held != null {
+    try { buildReport() } finally { held->unlock() }
+}
+```
+
+`timeLeft`, `free` and a lease over 60 seconds need `kscript/shared` 0.1.0-rc.2 and `kscript-services` 0.1.0-rc.34.
 
 ## Limits and permissions
 
 - Shared values are a cache and can be dropped at any time. Keep important records in a [database](database.md).
-- A value or limit window lasts at most 7 days. A lock lasts at most 60 seconds, and waiting for one at most 2 seconds.
+- A value or limit window lasts at most 7 days. A lock lasts at most a day, and waiting for one at most an hour.
 - State is shared by processes on one machine that use the same file. It is not shared between machines.
 - Values are stored as plain text. Do not store secrets.
 - Every package with service access can read and change every key. A key prefix is not a boundary.

@@ -461,6 +461,272 @@ fn a_literal_is_a_state_with_its_defaults() {
     assert_eq!(printed, ["Ann 4 0 false"]);
 }
 
+// Filling a `{..}` default took it for the literal that left the field out, and
+// filled it with the same default again until the stack ran out.
+#[test]
+fn a_component_starts_with_the_entries_it_names() {
+    let p = Project::new("entries");
+    let board = "struct Place { row: int }
+export component Board {
+    todos: list<string> = [\"tea\"]
+    settings: map = {sort: \"name\"}
+    place: Place = {row: 2}
+    action add(todo: string) => {todos: todos->push(todo)}
+    ```html
+<button on:click={add(\"bread\")}>Add</button>
+    ```
+}
+";
+    let show = |name: &str| {
+        format!(
+            "let board: {name} = {{}}\necho \"{{board.todos}} {{board.settings}} {{board.place.row}}\"\n"
+        )
+    };
+    let printed = p.both(&(board.to_owned() + &show("Board")));
+    assert_eq!(printed, ["[tea] {sort: name} 2"]);
+    p.put("cards.kscript", &format!("{IMPORTS}{board}"));
+    let printed = p.both(&format!(
+        "import \"./cards.kscript\" as cards\n{}",
+        show("cards.Board")
+    ));
+    assert_eq!(printed, ["[tea] {sort: name} 2"]);
+}
+
+// A default is filled in wherever a field is left out, so what one means cannot
+// depend on which literal the compiler came to first.
+#[test]
+fn a_default_is_the_same_in_any_order() {
+    let p = Project::new("ordered");
+    let declared = "struct Place { row: int, col: int = 7 }
+export component Board {
+    place: Place = {row: 2}
+    places: list<Place> = [{row: 3}]
+    action nop() => {}
+    ```html
+<button on:click={nop()}>{place}</button>
+    ```
+}
+";
+    let parts = [
+        "let a: Board = {}\necho \"{a.place.col} {a.places[0].col}\"\n",
+        "if 1 == 2 {\n    let b: Board = {}\n    echo \"{b.place}\"\n}\n",
+        "fn unused(): Board {\n    let c: Board = {}\n    return c\n}\n",
+        "fn page(): string => Board()\necho page()->contains(\"col: 7\")\n",
+    ];
+    for i in 0..24 {
+        let mut left: Vec<_> = parts.to_vec();
+        let order: String = [(i / 6, 4), (i / 2 % 3, 3), (i % 2, 2), (0, 1)]
+            .iter()
+            .map(|&(at, _)| left.remove(at))
+            .collect();
+        p.put("main.kscript", &format!("{IMPORTS}{declared}{order}"));
+        if i == 0 {
+            let (code, data) = p.run(&["lock", "main.kscript"]);
+            assert_eq!(code, Some(0), "{data}");
+        }
+        let (code, data) = p.run(&["run", "main.kscript"]);
+        assert_eq!(code, Some(0), "{order}\n{data}");
+        let printed = data["result"]["output"].as_str().unwrap();
+        let mut lines: Vec<_> = printed.lines().collect();
+        lines.sort_unstable();
+        assert_eq!(lines, ["7 7", "true"], "{order}");
+    }
+}
+
+fn holds(name: &str, fields: &str) -> String {
+    format!(
+        "export component {name} {{\n    {fields}\n    action nop() => {{}}\n    ```html\n<button on:click={{nop()}}>x</button>\n    ```\n}}\n"
+    )
+}
+
+#[test]
+fn a_default_that_leads_back_to_itself_is_named() {
+    let p = Project::new("circle");
+    let used = "let b: Board = {}\necho \"{b}\"\n";
+    let one = |field: &str| holds("Board", field) + used;
+    let two = holds("Board", "other: Side? = {name: \"a\"}")
+        + &holds(
+            "Side",
+            "name: string = \"s\"\n    back: Board? = {other: null}\n    next: Board? = {}",
+        );
+    for (source, at) in [
+        (
+            one("kid: Board? = {title: \"leaf\"}\n    title: string = \"t\""),
+            "{title: \"leaf\"}",
+        ),
+        (
+            one("kids: list<Board> = [{title: \"leaf\"}]\n    title: string = \"t\""),
+            "[{title: \"leaf\"}]",
+        ),
+        // The literal can be behind a branch.
+        (
+            one(
+                "kids: list<Board> = [true ? {title: \"leaf\"} : {title: \"other\"}]\n    title: string = \"t\"",
+            ),
+            "[true ? {title: \"leaf\"} : {title: \"other\"}]",
+        ),
+        (
+            one("kids: list<Board> = [null ?? {title: \"leaf\"}]\n    title: string = \"t\""),
+            "[null ?? {title: \"leaf\"}]",
+        ),
+        (
+            holds(
+                "Board",
+                "kids: list<Board> = [true ? {title: \"leaf\"} : {title: \"other\"}]\n    title: string = \"t\"",
+            ),
+            "[true ? {title: \"leaf\"} : {title: \"other\"}]",
+        ),
+        // Nothing has to use the component.
+        (
+            holds(
+                "Board",
+                "kid: Board? = {title: \"leaf\"}\n    title: string = \"t\"",
+            ),
+            "{title: \"leaf\"}",
+        ),
+        (
+            holds("Board", "other: Side? = {name: \"a\"}")
+                + &holds(
+                    "Side",
+                    "name: string = \"s\"\n    back: Board? = {}\n    all: list<Board> = [{}]",
+                ),
+            "{name: \"a\"}",
+        ),
+    ] {
+        let (code, text) = p.refused(&source);
+        assert_eq!(
+            (code.as_str(), text.as_str()),
+            ("KS_DEFAULT", at),
+            "{source}"
+        );
+    }
+    // One behind something worked out is met where it is built.
+    for field in [
+        "kids: list<int> = [count({title: \"leaf\"})]",
+        "kids: map = {a: {b: count({title: \"leaf\"})}}",
+        "kids: list<string> = [\"n{count({title: \"leaf\"})}\"]",
+        "kids: list<int> = [1 + [count({title: \"leaf\"})][0]]",
+        "kids: map = {a: Side(kid: {title: \"leaf\"})}",
+    ] {
+        let asked = holds("Board", &format!("{field}\n    title: string = \"t\""))
+            + "struct Side { kid: Board? = null }\nfn count(b: Board): int => 1\n";
+        // Used or not: the component's own function fills it in.
+        for source in [asked.clone() + used, asked.clone() + "echo \"ran\"\n"] {
+            let (code, _) = p.refused(&source);
+            assert_eq!(code, "KS_DEFAULT", "{source}");
+        }
+    }
+    // Naming the field that goes back ends the circle.
+    let printed = p.both(&(two.replace("next: Board? = {}", "next: Board? = null") + used));
+    assert_eq!(printed.len(), 1);
+    p.put(
+        "cards.kscript",
+        &format!(
+            "{IMPORTS}{}",
+            holds(
+                "Board",
+                "kid: Board? = {title: \"leaf\"}\n    title: string = \"t\""
+            )
+        ),
+    );
+    p.put(
+        "main.kscript",
+        &format!("{IMPORTS}import \"./cards.kscript\" as cards\nlet b: cards.Board = {{}}\n"),
+    );
+    let (code, data) = p.run(&["check", "main.kscript"]);
+    assert_eq!(code, Some(3), "{data}");
+    // The file that wrote the default is named, not the one that used it.
+    let told = &data["diagnostics"][0];
+    assert_eq!(told["code"], "KS_DEFAULT", "{data}");
+    assert!(
+        told["file"].as_str().unwrap().ends_with("cards.kscript"),
+        "{data}"
+    );
+}
+
+#[test]
+fn defaults_that_fill_defaults_end() {
+    let p = Project::new("nested");
+    // `C0` holds a `C1`, which holds a `C2`, and so on to a last one.
+    let chain = |levels: usize, fields: usize| {
+        let mut source = holds(&format!("C{levels}"), "n: int = 1");
+        for i in (0..levels).rev() {
+            let held: String = (0..fields)
+                .map(|f| format!("kid{f}: C{}? = {{n: 2}}\n    ", i + 1))
+                .collect();
+            source += &holds(&format!("C{i}"), &(held + "n: int = 1"));
+        }
+        source + "let c: C0 = {}\necho \"{c.n}\"\n"
+    };
+    assert_eq!(p.both(&chain(8, 2)), ["1"]);
+    assert_eq!(p.both(&chain(31, 1)), ["1"]);
+    // A chain near the longest that compiles, which the stack has to hold. A
+    // value this deep is past what a run holds.
+    p.put("main.kscript", &format!("{IMPORTS}{}", chain(47, 1)));
+    let (code, data) = p.run(&["lock", "main.kscript"]);
+    assert_eq!(code, Some(0), "{data}");
+    // Too long a chain, too many fields in one that is short enough, and a
+    // short chain whose literals are deep.
+    let mut deep = holds("C31", "up: C31? = null\n    n: int = 1");
+    for i in (0..31).rev() {
+        let next = i + 1;
+        let lit = "{up: ".repeat(10) + "{n: 2}" + &"}".repeat(10);
+        deep += &holds(
+            &format!("C{i}"),
+            &format!("up: C{i}? = null\n    kid: C{next}? = {lit}\n    n: int = 1"),
+        );
+    }
+    deep += "let c: C0 = {}\n";
+    // Calls take the most stack, and a chain can go through them.
+    let mut calls = String::from("fn id(n: int): int => n\n") + &holds("C8", "n: int = 1");
+    for i in (0..8).rev() {
+        let next = i + 1;
+        let lit = "id(".repeat(20) + &format!("f{next}({{}})") + &")".repeat(20);
+        calls += &format!("fn f{next}(c: C{next}): int => c.n\n");
+        calls += &holds(
+            &format!("C{i}"),
+            &format!("k: list<int> = [{lit}]\n    n: int = 1"),
+        );
+    }
+    calls += "let c: C0 = {}\n";
+    for source in [chain(100, 1), chain(24, 2), deep, calls] {
+        let (code, _) = p.refused(&source);
+        assert_eq!(code, "KS_LIMIT", "{source}");
+    }
+}
+
+// Names in a default are bound where the component is built, so nothing may
+// build it where it is only declared. Every line here ran on 0.17.0.
+#[test]
+fn a_default_with_names_in_it_still_runs() {
+    let p = Project::new("named");
+    let fields = "calls: list<any> = [{a: three()}]
+    ahead: map = {a: after()}
+    named: map = {a: LIMIT, b: Color.red}
+    place: map = {a: Place(row: 1)}
+    places: list<Place> = [Place(row: 1), {row: 2}]
+    held: map = {a: Other()}
+    worked: map = {a: 1 + 2, b: true ? 1 : 2, c: \"x\"->upper(), d: \"n{LIMIT}\"}
+    asked: list<int> = [rowOf({row: 9})]";
+    let shown = "{calls} {ahead} {named} {place} {places} {held.length} {worked} {asked}";
+    let source = format!(
+        "struct Place {{ row: int, col: int = 7 }}
+enum Color {{ red, blue }}
+const LIMIT = 4
+fn three(): int => 3
+{}{}{}fn after(): int => 5
+fn rowOf(p: Place): int => p.row + p.col
+fn page(): string => Board()
+let drawn = page()
+echo drawn->contains(\"a: 5\") and drawn->contains(\"b: red\") and drawn->contains(\"col: 7, row: 1\")
+",
+        holds("Other", "title: string = \"t\""),
+        holds("Board", fields).replace(">x</button>", &format!(">{shown}</button>")),
+        holds("Unused", fields),
+    );
+    assert_eq!(p.both(&source), ["true"]);
+}
+
 #[test]
 fn a_control_and_a_call_are_checked_against_the_action() {
     let p = Project::new("checked");

@@ -247,6 +247,7 @@ fn requires(program: &Program, body: usize) -> Vec<&'static str> {
                     if matches!(
                         &*program.strings[*k],
                         "hostByteLength"
+                            | "hostDigest"
                             | "hostInRequest"
                             | "hostTerminal"
                             | "hostPrintError"
@@ -1014,6 +1015,7 @@ mod tests {
             ("hostProcess", &["exec"]),
             ("hostSend", &["listen"]),
             ("hostByteLength", &[]),
+            ("hostDigest", &[]),
             ("hostInRequest", &[]),
             ("hostStat", &["read"]),
             ("hostList", &["read"]),

@@ -1,6 +1,6 @@
 # Tests, debugging and errors: old KScript against native
 
-[All areas](README.md). 80 of 150 work.
+[All areas](README.md). 93 of 150 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -27,12 +27,12 @@
 | 14-021 | Test code that reads files or uses a service | ✅ Works |  | kscript test takes --read, --write, --edit, --read-env and --service from the person who runs it (docs/testing.md, Use files, variables or a service) Test: tests/test_grants.rs |  |  |
 | 14-022 | Give each test file its own database that is rolled back | ✅ Works |  | kscript test --service FILE --temp-data: a fresh database, account store, queue and shared state for each file, deleted afterwards. The cases of one file share it Test: tests/test_grants.rs |  |  |
 | 14-023 | Test a web page or API route without starting a server | ✅ Works | high | `kscript/test-app` asks the routes of the project with no listener. Test: tests/test_app.rs, tests/test_app.py in kscript-libraries |  |  |
-| 14-024 | Click, fill in and submit a page in a test | 🔨 Partly | medium | A component's actions can be applied and its HTML checked: Counter.apply(card, Counter.Action.rename, {label: "coffee"}), then Counter.view. Bad input is refused as in the page | No page is opened: nothing finds a button or field by its label, follows links and redirects or keeps cookies, and a wrong field name in the form goes unseen (06-124) | Build on the same in-process route client |
+| 14-024 | Click, fill in and submit a page in a test | ✅ Works, written differently | medium | `press` fills and sends a form by the button's text and the input's name or label, keeps cookies and follows redirects. A wrong input name fails and lists the names. Test: tests/test_app.py in kscript-libraries |  |  |
 | 14-025 | Test a socket | ❌ Missing | low | A test client exists for cargo test only (docs/security.md:648) | No test client for sockets in a KScript test | Answered: docs/security.md:648 plans a host call for kscript test with a wrapper in kscript/test. Not built |
 | 14-026 | Answer calls to other services from a test | ✅ Works | medium | `client.fake` answers the calls of `kscript/client` without a change to the code, also those of the app under `kscript/test-app`. Test: `tests/test_calls.rs` | | |
 | 14-027 | Swap a real store or service for a stand-in object | ✅ Works |  | An interface with methods accepts any struct that has them (docs/language.md#behaviour-contracts) Test: kscript-libraries tests/issue-contract.test.kscript |  |  |
-| 14-028 | Stand in for a language model, mail or a queue | 🔨 Partly | medium | `ai.fake` with `ai.asked()`, `mail.fake()` and `job.fake()` stand in without a change to the code. Test: tests/ai-fake.test.kscript, tests/mail-people.test.kscript in kscript-libraries | A real `->dispatch` is not caught by a stand-in (10-073) |  |
-| 14-029 | Test a page as a signed-in user | 🔨 Partly | medium | `kscript/test-app` asks a route with a session cookie. Test: tests/test_app.py in kscript-libraries | No helper to act as a chosen user: the test signs in first |  |
+| 14-028 | Stand in for a language model, mail or a queue | ✅ Works | medium | `ai.fake` with `ai.asked()`, `mail.fake()`, `job.fake()`, and `collect` for a real `->dispatch` in a test. Test: tests/ai-fake.test.kscript, tests/mail-people.test.kscript, tests/test_app.py (check_dispatch) in kscript-libraries |  |  |
+| 14-029 | Test a page as a signed-in user | ✅ Works, written differently | medium | `app.get("/sign-in", headers: {Host: ..})->press("Sign in", {Email: .., Password: ..})`, then `->visit` as that person. Test: tests/test_app.py (testActAsAPerson) in kscript-libraries |  |  |
 | 14-030 | Run every test of a web app in one command | ✅ Works |  | kscript test runs them all. One list in kscript.dev.lock covers every test file, and kscript lock --tests writes it (docs/packages.md, One lock for a project) Test: tests/project_locks.rs |  |  |
 | 14-031 | Run all tests, one folder, one file or one named test | ✅ Works |  | kscript test [FILE\|DIR] [--filter NAME]. Exit code 0 or 1 Test: tests/test_runner.rs::exact_test_filter_does_not_run_siblings_or_pass_an_unknown_name |  |  |
 | 14-032 | Pick tests by part of a name or several paths | ✅ Works | medium | Several paths. `--filter` takes the exact name, else part of a name or sentence. Test: `tests/test_runner.rs`, `files_run_at_the_same_time_give_one_report_in_order` and the table test |  |  |

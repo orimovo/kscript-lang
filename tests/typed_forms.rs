@@ -803,7 +803,10 @@ fn completion_and_describe_know_form_reading_and_the_page() {
         complete(&format!("{head}let b = Book.fro"), "({})"),
         ["fromForm"]
     );
-    assert_eq!(complete(&format!("{head}let b = Color."), ""), ["red"]);
+    assert_eq!(
+        complete(&format!("{head}let b = Color."), ""),
+        ["red", "values"]
+    );
     assert!(complete(&format!("{head}let b = Page."), "").is_empty());
     let open = format!("{APP}echo routes(\"/books\") {{ post(\"/books\", store)->");
     let modifiers = complete(&open, " }");

@@ -72,7 +72,7 @@ fn every_template_can_be_generated_and_checked() {
         // runnable forms in tests/projects.rs with the installed catalogue.
         if matches!(
             kind,
-            "route" | "env" | "migration" | "schedule" | "seeder" | "window"
+            "route" | "env" | "job" | "migration" | "schedule" | "seeder" | "window"
         ) {
             let source = fs::read_to_string(project.0.join(file)).unwrap();
             assert!(source.contains(match kind {
@@ -80,6 +80,7 @@ fn every_template_can_be_generated_and_checked() {
                 "schedule" => r#"schedule.run(words, ["#,
                 "migration" => r#"export migration blogPost {"#,
                 "seeder" => r#"export seeder blogPost {"#,
+                "job" => "export job BlogPost(queues: [BlogPostJobs]) {",
                 "window" => r#"ui.window("BlogPost", 0, view"#,
                 _ => r#"name: "blog-post""#,
             }));
@@ -503,6 +504,15 @@ export fn window(title: string, state: any, view: function, width: int = 0, heig
     );
     let (made, report) = make("my-notes");
     assert!(made, "{report}");
+    // A folder that holds something of your own is left as it is.
+    let notes = work.0.join("mine/libraries/kscript-desktop/notes.txt");
+    fs::create_dir_all(notes.parent().unwrap()).unwrap();
+    fs::write(&notes, "mine").unwrap();
+    let (made, report) = make("mine");
+    assert!(!made && report["diagnostics"][0]["code"] == "KS_CREATE");
+    assert_eq!(fs::read_to_string(&notes).unwrap(), "mine");
+    assert!(!work.0.join("mine/kscript.json").exists());
+    assert_eq!(fs::read_dir(notes.parent().unwrap()).unwrap().count(), 1);
     let manifest = fs::read_to_string(work.0.join("my-notes/kscript.json")).unwrap();
     let manifest: Value = serde_json::from_str(&manifest).unwrap();
     assert_eq!(manifest["app"]["name"], "My notes");

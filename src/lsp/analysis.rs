@@ -2088,11 +2088,12 @@ impl<'a> Analysis<'a> {
                     }
                 }
             }
-            E::List(items) | E::Interpolate(items) => {
+            E::List(items) | E::Interpolate(items) | E::Either(items) => {
                 for item in items {
                     self.expr(item);
                 }
             }
+            E::Block(stmts) => self.block(stmts, e.end),
             E::Map(items, _) => {
                 for (_, item) in items {
                     self.expr(item);
@@ -2122,7 +2123,7 @@ impl<'a> Analysis<'a> {
             E::Unary(_, item) | E::Parallel(item) => {
                 self.expr(item);
             }
-            E::Binary(left, _, right) | E::Index(left, right) => {
+            E::Binary(left, _, right) | E::Index(left, right) | E::Safe(left, right) => {
                 self.expr(left);
                 self.expr(right);
             }
