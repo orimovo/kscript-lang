@@ -34,13 +34,12 @@ fn a_line_that_is_only_a_value_is_refused() {
         ("let a = 1\n+a\necho a", "+a"),
         ("let a = 1\na", "a"),
         ("1 == 2", "1 == 2"),
-        ("let a = [1]\na[0]", "a[0]"),
-        ("let m = {k: 1}\nm.k", "m.k"),
         ("\"text\"", "\"text\""),
+        ("let a = 1\nlet b = 2\na ?? b", "a ?? b"),
+        ("for x in [1] {\n    \"item {x}\"\n}", "\"item {x}\""),
         ("[1, 2]", "[1, 2]"),
         ("fn f() {\n    true\n}\nf()", "true"),
         ("if 1 < 2 {\n    5\n}", "5"),
-        ("for x in [1] {\n    x * 2\n}", "x * 2"),
     ] {
         rejects(source, "KS_NO_EFFECT", at);
     }
@@ -56,4 +55,47 @@ true ? say("yes") : say("no")
 [say("in a list")]"#,
     )
     .prints("yes\nin a list");
+}
+
+// Such a line can stop the run, so it does work: it built before and still does.
+#[test]
+fn a_line_that_can_fail_stays() {
+    Program::new(
+        r#"fn check(m: map, a: list<int>, x: int) {
+    m["a"]
+    a[0]
+    m.a
+    1 / x
+    x + 1
+    "v {m["a"]}"
+    try { echo "ran" } catch => null
+    null
+}
+check({a: 1}, [1], 1)"#,
+    )
+    .prints("ran");
+    Program::new("let a = [1]\na[3]").stops("KS_INDEX");
+}
+
+#[test]
+fn the_value_of_an_arm_block_is_no_line_of_its_own() {
+    Program::new(
+        r#"let n = 1
+match n {
+    1 => {
+        echo "a"
+        1
+    }
+    any => 0
+}
+var seen: list<int> = []
+match n { 1 => { seen->push(n) }, any => {} }
+echo seen"#,
+    )
+    .prints("a\n[1]");
+    rejects(
+        "match 1 { 1 => { 5\n echo 1 }, any => {} }",
+        "KS_NO_EFFECT",
+        "5",
+    );
 }

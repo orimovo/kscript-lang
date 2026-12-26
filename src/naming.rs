@@ -304,6 +304,48 @@ fn children<'a>(items: &'a [Child], f: &mut dyn FnMut(Item<'a>)) {
     }
 }
 
+/// The statements of the arms of the `match` that `stmt` runs or takes its
+/// value from. Only there can `return` leave from inside an expression.
+pub(crate) fn arm_blocks(stmt: &Stmt) -> Vec<&[Stmt]> {
+    let mut pending: Vec<_> = value_of(stmt).into_iter().collect();
+    let mut found = vec![];
+    while let Some(e) = pending.pop() {
+        match &e.kind {
+            E::Match(_, cases, fallback) => {
+                pending.extend(cases.iter().map(|(_, value)| value));
+                pending.extend(fallback.iter().map(|(_, value)| &**value));
+            }
+            E::Block(stmts) => found.push(&stmts[..]),
+            _ => {}
+        }
+    }
+    found
+}
+
+/// Whether `stmt` runs a `match` whose every arm leaves, as `leaves` tells.
+pub(crate) fn every_arm(stmt: &Stmt, leaves: fn(&[Stmt]) -> bool) -> bool {
+    fn arm(e: &Expr, leaves: fn(&[Stmt]) -> bool) -> bool {
+        match &e.kind {
+            E::Match(_, cases, fallback) => {
+                cases.iter().all(|(_, value)| arm(value, leaves))
+                    && fallback.iter().all(|(_, value)| arm(value, leaves))
+            }
+            E::Block(stmts) => leaves(stmts),
+            E::Throw(_) => true,
+            _ => false,
+        }
+    }
+    value_of(stmt).is_some_and(|e| matches!(e.kind, E::Match(..)) && arm(e, leaves))
+}
+
+fn value_of(stmt: &Stmt) -> Option<&Expr> {
+    match &stmt.kind {
+        S::Expr(e) | S::Echo(e) | S::Return(Some(e)) => Some(e),
+        S::Bind { value, .. } | S::Assign { value, .. } => Some(value),
+        _ => None,
+    }
+}
+
 pub(crate) fn expr<'a>(e: &'a Expr, f: &mut dyn FnMut(Item<'a>)) {
     f(Item::Expr(e));
     match &e.kind {
@@ -320,7 +362,7 @@ pub(crate) fn expr<'a>(e: &'a Expr, f: &mut dyn FnMut(Item<'a>)) {
         E::Throw(Some(x)) | E::Unary(_, x) | E::Property(x, ..) => expr(x, f),
         E::Markup(_, _, x) | E::Parallel(x) => expr(x, f),
         E::Fn(function) => function_parts(function, f),
-        E::Catch(x, _, y) | E::Binary(x, _, y) | E::Index(x, y) => {
+        E::Catch(x, _, y) | E::Binary(x, _, y) | E::Index(x, y) | E::Safe(x, y) => {
             expr(x, f);
             expr(y, f);
         }
@@ -329,11 +371,12 @@ pub(crate) fn expr<'a>(e: &'a Expr, f: &mut dyn FnMut(Item<'a>)) {
             expr(y, f);
             expr(z, f);
         }
-        E::Interpolate(items) | E::List(items) => {
+        E::Interpolate(items) | E::List(items) | E::Either(items) => {
             for item in items {
                 expr(item, f)
             }
         }
+        E::Block(stmts) => visit(stmts, f),
         E::Map(fields, _) => {
             for (_, value) in fields {
                 expr(value, f)

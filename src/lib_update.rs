@@ -1,7 +1,7 @@
 //! `lib update`: the installed libraries at the versions of this release. It
 //! compiles the main program with them before anything changes, never replaces
 //! a folder that somebody changed, and gives no right.
-use super::change::{Change, exact, folder, missing};
+use super::change::{Change, exact, folder, missing, occupied};
 use super::install::{Check, Release, conflict, declared, manifest, shares};
 use super::*;
 
@@ -40,6 +40,17 @@ fn refused(id: &str, reason: &str) -> Value {
     };
     let mut e = conflict(id, message);
     e["help"] = json!(format!("Nothing was changed. {help}"));
+    e
+}
+
+/// Why nothing moves while a library that would is not as it was written.
+fn changed(id: &str, all: &[&str]) -> Value {
+    let mut e = occupied(id);
+    let folders: Vec<String> = all.iter().map(|id| folder(id)).collect();
+    e["help"] = json!(format!(
+        "Nothing was changed. Move these elsewhere, then update again: {}",
+        folders.join(", ")
+    ));
     e
 }
 
@@ -88,6 +99,8 @@ pub(crate) fn update(names: &[String], dry: bool, anyway: bool) -> Result<Value>
     let mut kept = vec![];
     let mut queue = VecDeque::new();
     let mut again = vec![];
+    // Libraries with a newer release whose folder is not as it was written.
+    let mut edited: Vec<&str> = vec![];
     for (id, dep) in &app.dependencies {
         if !wanted(id) {
             continue;
@@ -123,6 +136,11 @@ pub(crate) fn update(names: &[String], dry: bool, anyway: bool) -> Result<Value>
         };
         let release = match release {
             Some(release) if reason.is_empty() => release,
+            // It would have to be written over.
+            Some(release) if reason == "changed" && newer(release.version(), had) => {
+                edited.push(id);
+                continue;
+            }
             _ if reason == "current" || names.is_empty() => {
                 let mut item = outcome(id, had, reason);
                 if reason != "current"
@@ -142,6 +160,9 @@ pub(crate) fn update(names: &[String], dry: bool, anyway: bool) -> Result<Value>
             added.push(json!({"package": id, "version": release.version()}));
         }
         queue.push_back(release);
+    }
+    if let Some(id) = edited.first() {
+        return Err(changed(id, &edited));
     }
     for info in &commands {
         let (Some(id), had) = (info["package"].as_str(), info["version"].as_str()) else {
@@ -180,7 +201,8 @@ pub(crate) fn update(names: &[String], dry: bool, anyway: bool) -> Result<Value>
         if let Some(dep) = declared(&mut data, &release.id) {
             dep["pin"] = release.declaration()["pin"].take();
         }
-        change.stage(&release, false)?;
+        let was = app.dependencies.get(&release.id);
+        change.stage(&release, false, was.and_then(|dep| dep.pin.as_ref()))?;
         ids.push(release.id);
     }
     let changed = !updated.is_empty() || !added.is_empty();

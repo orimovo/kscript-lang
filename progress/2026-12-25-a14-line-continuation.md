@@ -5,8 +5,9 @@ Unreleased. Parser changed, so it needs an independent reader of `src/syntax.rs`
 | ⚠️ Change | Before |
 | --- | --- |
 | A next line `+ 2` or `- 2`, with the space, continues the line before | It was a statement of its own that did nothing, and `check` said nothing |
-| A statement that is only a value is `KS_NO_EFFECT` | It passed |
-| `try { f() } catch => 6` is `KS_NO_EFFECT`. Write `catch { }` to ignore a failure | The `6` was dropped |
+| A statement that is only a value, and cannot stop the run, is `KS_NO_EFFECT` | It passed |
+| `try { f() } catch => 6` is `KS_NO_EFFECT`, as are `c ? 1 : 2` and `a ?? ""` alone on a line. `catch => null` stays | The value was dropped |
+| A match arm that starts `- 1 =>`, with the space, is `KS_SYNTAX` on its own line. Write `-1 =>` | It was an arm |
 
 | Check | How |
 | --- | --- |

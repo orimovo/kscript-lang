@@ -132,6 +132,16 @@ impl Drop for Work {
 }
 
 #[test]
+fn a_folder_of_your_own_where_a_library_goes_is_kept() {
+    let work = Work::new("kept");
+    work.put("kscript.json", "{\"schemaVersion\": 1}\n");
+    work.put("libraries/kscript-auth/notes.txt", "mine");
+    let told = work.refused(&["--add"], "KS_CREATE");
+    let file = told["file"].as_str().unwrap();
+    assert!(file.ends_with("kscript-auth"), "{told}");
+}
+
+#[test]
 fn an_empty_project_gets_pages_packages_and_a_program() {
     for (flags, api) in [
         (&["make", "auth", "--passkeys"][..], false),
