@@ -155,6 +155,7 @@ impl Context<'_> {
         self.declarations.push(&SIGNATURE);
         let id = self.program.rules.len();
         self.program.rules.push(crate::refinement::Rule {
+            shape: 0,
             base: "map",
             min: None,
             max: None,
@@ -165,6 +166,7 @@ impl Context<'_> {
             text: vec![],
             variants: vec![],
             checks: vec![],
+            hooks: vec![],
             fields,
             optional: Default::default(),
             name,

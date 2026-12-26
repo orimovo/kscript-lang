@@ -40,6 +40,8 @@ pub const METHODS: &[(&str, &str, usize, &str)] = &[
     ("hex", "toJson", 0, "string"),
     ("slug", "toJson", 0, "string"),
     ("regex", "toJson", 0, "string"),
+    ("date", "toJson", 0, "string"),
+    ("datetime", "toJson", 0, "string"),
     ("string", "randomGenerator", 0, "string"),
     ("string", "randomNext", 0, "map"),
     ("string", "randomFloat", 0, "map"),

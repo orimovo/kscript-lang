@@ -215,6 +215,7 @@ fn tests(op: Op) -> bool {
     matches!(
         op,
         Op::Cast(_)
+            | Op::CastOwn(..)
             | Op::CastChoice(_)
             | Op::Refine(..)
             | Op::Boundary(_)

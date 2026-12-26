@@ -159,9 +159,15 @@ impl Encoder {
             }
             self.text(&rule.name)?;
             self.bool(rule.hidden)?;
+            self.usize(rule.shape as usize)?;
             self.usize(rule.checks.len())?;
             for term in &rule.checks {
                 self.text(term)?;
+            }
+            self.usize(rule.hooks.len())?;
+            for hook in &rule.hooks {
+                self.bool(hook.tidy)?;
+                self.usize(hook.body)?;
             }
         }
         self.image()

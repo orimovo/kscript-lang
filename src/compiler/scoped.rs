@@ -189,6 +189,9 @@ struct Contract<'a> {
     // `->reads(Mapping)` of the current leaf, as the mapping's rule.
     #[cfg(feature = "host")]
     reads: Option<String>,
+    // `->timeout(30s)` of the current leaf, in milliseconds.
+    #[cfg(feature = "host")]
+    timeout: Option<i64>,
     // `asks: check` of the enclosing groups, outermost first.
     #[cfg(feature = "host")]
     budgets: Vec<asks::Budget>,
@@ -451,6 +454,8 @@ impl Compiler<'_, '_> {
             #[cfg(feature = "host")]
             reads: None,
             #[cfg(feature = "host")]
+            timeout: None,
+            #[cfg(feature = "host")]
             budgets: vec![],
             #[cfg(feature = "host")]
             budget: None,
@@ -675,7 +680,9 @@ impl Compiler<'_, '_> {
         }
         let (start, end) = self.at;
         let expr = |kind| Expr { start, end, kind };
-        let terms = terms.iter().map(|term| expr(E::Str(term.clone())));
+        // A library evaluates these, and a message is nothing to evaluate.
+        let terms = terms.iter().filter(|term| !term.starts_with('$'));
+        let terms = terms.map(|term| expr(E::Str(term.clone())));
         let terms = Arg {
             label: None,
             start,
@@ -1131,6 +1138,9 @@ impl Compiler<'_, '_> {
             place: None,
             stacked: None,
             updating: None,
+            plain_call: None,
+            picked_call: false,
+            own_result: None,
             returned: (usize::MAX, updates::Back::Other),
             kept: None,
         };
@@ -1530,6 +1540,7 @@ impl Compiler<'_, '_> {
         #[cfg(feature = "host")]
         {
             c.reads = None;
+            c.timeout = None;
         }
         #[cfg(feature = "host")]
         if selection {
@@ -1587,6 +1598,11 @@ impl Compiler<'_, '_> {
                 || self.is_after(c.owner, &m.name)
                 || c.reads.is_some() && self.is_reads(c, &m.name)
             {
+                continue;
+            }
+            #[cfg(feature = "host")]
+            if selection && self.is_timeout(c, &m.name) {
+                c.timeout = Some(self.timeout(c, m)?);
                 continue;
             }
             let id =
@@ -1647,6 +1663,14 @@ impl Compiler<'_, '_> {
         self.emit(Op::Load(s.slot));
         self.emit(Op::Call(s.test, s.one));
         let next = self.emit(Op::BranchFalse(0));
+        // The route is chosen and its guards have passed.
+        #[cfg(feature = "host")]
+        if let Some(time) = c.timeout.take() {
+            self.emit(Op::Int(time));
+            let key = self.key("hostExtend");
+            self.emit(Op::Host(key));
+            self.emit(Op::Pop);
+        }
         self.emit(Op::Load(s.slot));
         let value = self
             .cx
@@ -2982,6 +3006,61 @@ impl Compiler<'_, '_> {
         Ok(jumps)
     }
 
+    /// `->timeout(30s)` is the compiler's own on the application's
+    /// `kscript/routes`. Another block library's `modifyTimeout` is a modifier
+    /// like any other: it gives no request more time.
+    #[cfg(feature = "host")]
+    fn is_timeout(&self, c: &Contract, name: &str) -> bool {
+        name == "timeout"
+            && self.cx.modules[c.owner].trusted_routes()
+            && self.exported(c.owner, "modifyTimeout")
+    }
+
+    /// The time a route asks for. It is written out, as the service needs to
+    /// know at its start that a route takes longer.
+    #[cfg(feature = "host")]
+    fn timeout(&mut self, c: &Contract, m: &crate::syntax::Modifier) -> Result<i64> {
+        if !self.cx.modules[self.module].is_local() {
+            return Err(err(
+                "KS_SIGNATURE",
+                (m.start, m.end),
+                "Only the application's own files set ->timeout",
+            ));
+        }
+        let id = self.scoped_export(c.owner, "modifyTimeout", self.at)?;
+        let f = self.cx.functions[id - 1].1;
+        let declared = f.params.get(1).map(|p| self.cx.resolve(c.owner, &p.ty));
+        if !scope_hook(c.block, f) || declared.as_deref() != Some("duration") {
+            return Err(err(
+                "KS_SIGNATURE",
+                self.at,
+                "Expected modifyTimeout taking the block type and a duration",
+            ));
+        }
+        let written = match &m.args[..] {
+            [arg] if arg.label.is_none() => match &arg.value.kind {
+                E::Duration(text) => match Val::literal(text) {
+                    Ok(Val::Duration(time)) => Some(time),
+                    _ => None,
+                },
+                _ => None,
+            },
+            _ => None,
+        };
+        let Some(time) = written.filter(|time| (1..=crate::system::LONGEST).contains(time)) else {
+            return Err(err(
+                "KS_SIGNATURE",
+                (m.start, m.end),
+                "Write the time itself, from 1ms to 15m, as in ->timeout(30s)",
+            ));
+        };
+        if c.timeout.is_some() {
+            return Err(err("KS_DUPLICATE", self.at, "Set ->timeout once"));
+        }
+        self.cx.program.ahead.1 |= crate::system::LONG;
+        Ok(time)
+    }
+
     /// A parameter named like a typed segment has the segment's type, and
     /// reading it is that segment's check.
     fn match_segments(
@@ -3783,7 +3862,7 @@ impl Compiler<'_, '_> {
 
 // The signature key shared by every function value. Function IDs start at 1.
 #[cfg(feature = "host")]
-const FUNCTIONS: usize = usize::MAX;
+pub(super) const FUNCTIONS: usize = usize::MAX;
 
 #[cfg(feature = "host")]
 impl Context<'_> {
@@ -3819,8 +3898,45 @@ impl Context<'_> {
         Ok(())
     }
 
+    /// A test trusts what it runs and what its client answers. Only the
+    /// application says either, and reads what was sent.
+    #[cfg(feature = "host")]
+    pub(super) fn application_only(&self, owner: usize, name: &str) -> bool {
+        self.modules[owner].tests() && matches!(name, "run" | "check" | "within" | "output")
+            || self.modules[owner].calls_web() && matches!(name, "fake" | "sent")
+    }
+
+    /// The bodies that are one of those functions, or lead to one.
+    #[cfg(feature = "host")]
+    fn leads_to_application_only(&self, bodies: &[(usize, &Body, &Vec<Span>)]) -> HashSet<usize> {
+        let functions = self.functions.iter().enumerate();
+        let mut found: HashSet<usize> = functions
+            .filter(|(_, (owner, f))| self.application_only(*owner, &f.name))
+            .map(|(i, _)| i + 1)
+            .collect();
+        loop {
+            let known = found.len();
+            for (id, (_, body, _)) in bodies.iter().enumerate() {
+                let next = self.next.get(&id).map(|next| next.id);
+                let mut leads = body.ops.iter().filter_map(reached).chain(next);
+                if leads.any(|id| found.contains(&id)) {
+                    found.insert(id);
+                }
+            }
+            if found.len() == known {
+                return found;
+            }
+        }
+    }
+
+    /// Whether this is `kscript/test` as the application chose it, in a test.
+    #[cfg(feature = "host")]
+    fn calls_for_a_test(&self, module: usize) -> bool {
+        self.modules[module].tests() && crate::modules::is_test_source(&self.modules[0].path)
+    }
+
     /// Every body, with its module and spans, in the order of its number.
-    fn bodies<'a>(
+    pub(super) fn bodies<'a>(
         &'a self,
         sources: &'a [(String, Vec<Span>)],
     ) -> Vec<(usize, &'a Body, &'a Vec<Span>)> {
@@ -4054,6 +4170,12 @@ impl Context<'_> {
                 }
             }
         }
+        let mut kept = self.leads_to_application_only(&bodies);
+        for (right, needing) in RIGHTS.iter().zip(needed) {
+            if right.name == APP_ANSWERS {
+                kept.extend(needing.iter().copied());
+            }
+        }
         // Only a package that runs handlers looks closer than whole packages.
         let mut uses = None;
         let mut visited = HashSet::new();
@@ -4080,11 +4202,22 @@ impl Context<'_> {
                 let (owner, body, _) = bodies[id];
                 let by = by || self.application(owner);
                 let invoker = &self.modules[caller];
+                // `test.within` and `test.output` call what a test gives them.
+                // No other package gets to those functions through a value,
+                // whatever else it may call.
+                let tests = self.calls_for_a_test(caller);
+                let own = tests || invoker.declared_as("kscript/test-app");
+                if !own && kept.contains(&id) {
+                    let message =
+                        "A package cannot call a test function that is for the application";
+                    return Err(in_module(invoker, err("KS_GRANT", at, message)));
+                }
+                let handles = invoker.runs_handlers() || tests;
                 // Such as a button's handler: the application wrote it and gave
                 // it to the library to call, so it can do what the application
                 // can. A function of another package never can.
                 // Nor is any other function a way to a right it does not use.
-                if invoker.runs_handlers()
+                if handles
                     && (self.application(owner)
                         || !uses
                             .get_or_insert_with(|| self.uses_host(&bodies, &implementations))
@@ -4141,18 +4274,21 @@ impl Context<'_> {
 /// No manifest can give this one.
 #[cfg(feature = "host")]
 const APP_DATA: &str = "app-data";
+/// Nor this one: asking the app of a test is for the application alone.
+#[cfg(feature = "host")]
+const APP_ANSWERS: &str = "app-answers";
 
 /// Calls of a reviewed adapter that need a right of their own.
 #[cfg(feature = "host")]
-struct Right {
+pub(super) struct Right {
     name: &'static str,
-    calls: &'static [&'static str],
+    pub(super) calls: &'static [&'static str],
     held: fn(&Module) -> bool,
     refused: &'static str,
 }
 
 #[cfg(feature = "host")]
-const RIGHTS: [Right; 5] = [
+pub(super) const RIGHTS: [Right; 6] = [
     // A question in somebody else's name could be for a password.
     Right {
         name: "ask",
@@ -4190,6 +4326,13 @@ const RIGHTS: [Right; 5] = [
         held: |_| false,
         refused: "Only the application may use its own folders",
     },
+    // The answer can hold whatever the program reads.
+    Right {
+        name: APP_ANSWERS,
+        calls: &["hostTestRequest"],
+        held: |module| module.declared_as("kscript/test-app"),
+        refused: "Only the application may ask the app of a test",
+    },
 ];
 
 /// The bodies that need each of `RIGHTS`.
@@ -4203,7 +4346,7 @@ impl Right {
         match self.name {
             // The declaration has a field for these, which gives nothing else.
             "write" | "edit" => caller.wants(&mut refusal, vec![], &[(self.name, true)]),
-            APP_DATA => {}
+            APP_DATA | APP_ANSWERS => {}
             name => caller.wants(&mut refusal, vec![name.into()], &[]),
         }
         refusal
@@ -4216,7 +4359,7 @@ fn a_refused_right_says_what_to_add_to_the_manifest() {
     let module = crate::modules::memory_source("", false).unwrap();
     for right in &RIGHTS {
         let refusal = right.refused(&module, Span::default());
-        if right.name == APP_DATA {
+        if right.name == APP_DATA || right.name == APP_ANSWERS {
             assert!(refusal["needs"].is_null() && refusal["allow"].is_null());
             continue;
         }
@@ -4233,7 +4376,7 @@ fn a_refused_right_says_what_to_add_to_the_manifest() {
 
 /// The function that this operation can run.
 #[cfg(feature = "host")]
-fn reached(op: &Op) -> Option<usize> {
+pub(super) fn reached(op: &Op) -> Option<usize> {
     match *op {
         Op::Call(id, _) | Op::Closure(id, _, _) | Op::Attach(_, id, _) | Op::Invoke(id, _, _) => {
             Some(id)

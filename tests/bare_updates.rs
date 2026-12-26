@@ -565,16 +565,19 @@ fn nested_updates_compile_once() {
 }
 
 #[test]
-fn a_built_in_never_hides_a_type_s_own_method() {
+fn a_bare_call_of_an_imported_own_method_runs_it_not_the_built_in() {
     let script = Script::new(
-        "import './shelf.kscript' as shelf\nvar kept = shelf.make('a')\nkept->remove('name')",
+        "import './shelf.kscript' as shelf\nvar kept = shelf.make('a')\nkept->remove('b')\necho kept.name",
     );
     script.file(
         "shelf.kscript",
         "export struct Shelf {\n  name: string\n  fn remove(with: string): Shelf => Shelf(name: with)\n}\nexport fn make(name: string): Shelf => Shelf(name: name)\n",
     );
-    let (error, _) = script.fails("check");
-    assert_eq!(error["code"], "KS_METHOD_AMBIGUOUS", "{error}");
+    let out = script.cli(&["run", "main.test.kscript"]);
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains(r#""output":"b""#),
+        "{out:?}"
+    );
 }
 
 #[test]

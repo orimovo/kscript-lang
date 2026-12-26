@@ -17,6 +17,32 @@ pub(super) fn local_file(uri: &str) -> Option<(&str, &str)> {
     uri.rsplit_once('/')
 }
 
+fn folder(uri: &str) -> Option<&str> {
+    local_file(uri).map(|(dir, _)| dir)
+}
+
+/// The import that leads from the file `from` to the script `to`, when every
+/// part of it can be written.
+fn relative(from: &str, to: &str) -> Option<String> {
+    let from: Vec<&str> = folder(from)?.split('/').collect();
+    let (dir, name) = local_file(to)?;
+    let dir: Vec<&str> = dir.split('/').collect();
+    let shared = from.iter().zip(&dir).take_while(|(a, b)| a == b).count();
+    let mut path = "../".repeat(from.len() - shared);
+    for part in &dir[shared..] {
+        path = path + part + "/";
+    }
+    path += name;
+    let written = path.trim_start_matches("../");
+    script_path(written).then(|| {
+        if path.starts_with("../") {
+            path
+        } else {
+            format!("./{path}")
+        }
+    })
+}
+
 pub(super) fn script_path(path: &str) -> bool {
     path.ends_with(".kscript")
         && path.split('/').all(|part| {
@@ -270,6 +296,7 @@ impl Analysis<'_> {
         let edit = crate::fixes::edit(self.source, issue)?;
         let name = match issue["code"].as_str() {
             Some("KS_MATCH") => "Add the missing match arms",
+            Some("KS_UNUSED") => "Remove the unused import",
             _ => &*edit.text,
         };
         let range = self.range(&(edit.start..edit.end));
@@ -316,7 +343,7 @@ impl Analysis<'_> {
             }
         }
         if only.is_none_or(|items| items.iter().any(|v| v.as_str() == Some("quickfix"))) {
-            let issues = self.doc.issues.iter();
+            let issues = self.doc.issues.iter().chain(&self.doc.notes);
             edits.extend(issues.filter_map(|issue| self.fix(issue, &selection)));
         }
         // `@deprecated(use: name)`: replace a flagged use with the named one.
@@ -412,13 +439,18 @@ impl Server {
             return None;
         }
         let mut renames = std::collections::HashMap::new();
+        let mut moves = std::collections::HashMap::new();
         for file in files {
             let old = file["oldUri"].as_str()?;
             let new = file["newUri"].as_str()?;
             if let (Some((dir, old_name)), Some((new_dir, new_name))) =
                 (local_file(old), local_file(new))
-                && dir == new_dir
-                && old_name != new_name
+                // Another folder is followed only where the graph says what
+                // each import leads to, and only inside the granted folder.
+                && (dir == new_dir && old_name != new_name
+                    || dir != new_dir
+                        && self.workspace.selected()
+                        && self.workspace.path(new).is_some())
                 && script_path(old_name)
                 && script_path(new_name)
                 && new_name.len() <= 255
@@ -433,6 +465,7 @@ impl Server {
                 if renames.insert((dir, old_name), new_name).is_some() {
                     return None;
                 }
+                moves.insert(old, new);
             }
         }
         let mut changes = serde_json::Map::new();
@@ -443,7 +476,21 @@ impl Server {
             };
             let analysis = Analysis::new(doc);
             let mut edits = vec![];
+            let from = moves.get(uri.as_str()).copied().unwrap_or(uri);
             for (span, path, alias) in &analysis.imports {
+                if self.workspace.selected()
+                    && (path.starts_with("./") || path.starts_with("../"))
+                    && &analysis.source[span.clone()] == path
+                    && let Some(target) = self.workspace.imported(uri, alias, path)
+                    && let to = moves.get(target).copied().unwrap_or(target)
+                    && (folder(from) != folder(uri) || folder(to) != folder(target))
+                {
+                    if let Some(written) = relative(from, to).filter(|written| written != path) {
+                        budget = budget.checked_sub(256 + written.len())?;
+                        edits.push(json!({"range":analysis.range(span),"newText":written}));
+                    }
+                    continue;
+                }
                 let (directory, name) = if self.workspace.selected() {
                     let Some(target) = self.workspace.imported(uri, alias, path) else {
                         continue;
@@ -574,8 +621,10 @@ impl Server {
         Some(match method {
             "textDocument/completion" => {
                 let caret = offset(a.source, &params["position"])?;
-                if let Some(answer) = a
-                    .fence_complete(caret)
+                if let Some(answer) = self
+                    .import_complete(uri, &a, caret)
+                    .or_else(|| self.doc_complete(&a, caret))
+                    .or_else(|| a.fence_complete(caret))
                     .or_else(|| a.route_complete(self, uri, caret))
                 {
                     return Some(answer);
@@ -589,6 +638,7 @@ impl Server {
             "textDocument/signatureHelp" => {
                 let at = offset(a.source, &params["position"])?;
                 a.block_signature(self, uri, at)
+                    .or_else(|| self.imported_signature(uri, &a, at))
                     .unwrap_or_else(|| a.signature(at, &self.docs))
             }
             "textDocument/foldingRange" => a.folding(),

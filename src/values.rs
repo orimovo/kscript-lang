@@ -7,8 +7,8 @@ use std::rc::Rc;
 
 pub const TYPES: &[&str] = &[
     "int", "float", "bool", "null", "string", "list", "map", "money", "duration", "handle",
-    "email", "uuid", "filePath", "ip", "cidr", "mac", "port", "hex", "slug", "semver", "function",
-    "bytes", "regex",
+    "email", "uuid", "filePath", "ip", "cidr", "mac", "port", "hex", "slug", "semver", "date",
+    "datetime", "function", "bytes", "regex",
 ];
 
 pub const FIELDS: &[(&str, &str, &str)] = &[
@@ -31,6 +31,16 @@ pub const FIELDS: &[(&str, &str, &str)] = &[
     ("semver", "prerelease", "string"),
     ("regex", "pattern", "string"),
     ("regex", "flags", "string"),
+    ("date", "year", "int"),
+    ("date", "month", "int"),
+    ("date", "day", "int"),
+    ("datetime", "year", "int"),
+    ("datetime", "month", "int"),
+    ("datetime", "day", "int"),
+    ("datetime", "hour", "int"),
+    ("datetime", "minute", "int"),
+    ("datetime", "second", "int"),
+    ("datetime", "date", "date"),
     ("money", "currency", "string"),
     ("money", "amount", "float"),
     ("duration", "ms", "int"),
@@ -78,6 +88,8 @@ pub const METHODS: &[(&str, &str, usize, &str)] = &[
     ("string", "toBool", 0, "bool"),
     ("string", "toInt", 0, "int"),
     ("string", "toInt", 1, "any"),
+    ("string", "toDate", 0, "date"),
+    ("string", "toDateTime", 0, "datetime"),
     ("string", "toNumber", 0, "any"),
     ("string", "toNumber", 1, "any"),
     ("string", "startsWith", 2, "bool"),
@@ -1362,6 +1374,7 @@ impl Val {
             (Map(a), Map(b)) => {
                 a.same(b)
                     || a.mark() == b.mark()
+                        && a.shape() == b.shape()
                         && a.len() == b.len()
                         && a.iter()
                             .zip(b.iter())
@@ -1411,6 +1424,7 @@ impl Val {
             Part::Equality => self.equality(op, right),
             Part::Order => self.order(op, right),
             Part::Member => self.member(op, right),
+            Part::Power => self.power(op, right),
             Part::Arithmetic => self.arithmetic(op, right),
         }
     }
@@ -1451,6 +1465,26 @@ impl Val {
     pub fn member(self, _: &str, right: Self) -> ValueResult {
         self.open(&right)?;
         crate::domain::call(right, "contains", &[self])
+    }
+
+    /// Apart from `arithmetic`, so only a program that uses `**` carries `pow`, the
+    /// one thing it loads the system's maths library for.
+    pub fn power(self, op: &str, right: Self) -> ValueResult {
+        let number = |v: &Self| match v {
+            Int(n) => Some(*n as f64),
+            Float(n) => Some(*n),
+            _ => None,
+        };
+        match (&self, &right) {
+            (&Int(a), &Int(b)) if b >= 0 => Ok(Int(a
+                .checked_pow(b.try_into().map_err(|_| OVERFLOW)?)
+                .ok_or(OVERFLOW)?)),
+            _ => match (number(&self), number(&right)) {
+                (Some(a), Some(b)) => finite(a.powf(b)),
+                // Nothing else has a power: the error is that of any operator.
+                _ => self.arithmetic(op, right),
+            },
+        }
     }
 
     pub fn arithmetic(self, op: &str, right: Self) -> ValueResult {
@@ -1511,9 +1545,6 @@ impl Val {
             } else {
                 OVERFLOW
             })?)),
-            (Int(a), "**", Int(b)) if b >= 0 => Ok(Int(a
-                .checked_pow(b.try_into().map_err(|_| OVERFLOW)?)
-                .ok_or(OVERFLOW)?)),
             (a @ (Int(_) | Float(_)), _, b @ (Int(_) | Float(_))) => {
                 let number = |v| match v {
                     Int(n) => n as f64,
@@ -1528,7 +1559,6 @@ impl Val {
                     "*" => a * b,
                     "/" => a / b,
                     "%" => a % b,
-                    "**" => a.powf(b),
                     _ => return Err("KS_OPERATOR".into()),
                 })
             }
@@ -1774,6 +1804,13 @@ impl Val {
             (Str(s), _, _) => text_method(s, name, args),
             (Bytes(b), _, _) => bytes_method(&b, name, args),
             (List(xs), _, _) => list_method(&xs, name, args),
+            // A struct stays one while no new field joins it.
+            (Map(xs), "set" | "merge" | "remove", _) if xs.shape() != 0 => {
+                Ok(match map_method(&xs, name, args)? {
+                    Map(out) => Map(out.with_shape(xs.shape())),
+                    other => other,
+                })
+            }
             (Map(xs), _, _) => map_method(&xs, name, args),
             (Money(c, n), "split", [Int(p)]) if (1..=10000).contains(p) => Ok(List(Shared::new(
                 (0..*p)
@@ -1961,6 +1998,7 @@ pub enum Part {
     Equality,
     Order,
     Member,
+    Power,
     Arithmetic,
 }
 
@@ -1970,6 +2008,7 @@ impl Part {
             "==" | "!=" | "===" | "!==" => Self::Equality,
             "<" | ">" | "<=" | ">=" => Self::Order,
             "in" => Self::Member,
+            "**" => Self::Power,
             _ => Self::Arithmetic,
         }
     }
@@ -2315,6 +2354,12 @@ fn text_method(s: Text, name: &str, args: &[Val]) -> ValueResult {
         ("isBlank", _) => Ok(Bool(s.trim().is_empty())),
         ("isNumeric", _) => Ok(Bool(s.trim().parse::<f64>().is_ok_and(f64::is_finite))),
         ("toInt" | "toNumber", _) => number(&s, name == "toInt", args.first()),
+        // The rule of a date or datetime literal, and nothing more lenient.
+        ("toDate" | "toDateTime", []) => {
+            let kind = if name == "toDate" { "date" } else { "datetime" };
+            let found = Domain::parse(kind, &s).map_err(|_| "KS_TYPE")?;
+            Ok(Native(found))
+        }
         ("toBool", _) => match s.trim().to_ascii_lowercase().as_str() {
             "yes" | "y" | "true" | "1" | "on" => Ok(Bool(true)),
             "no" | "n" | "false" | "0" | "off" | "" => Ok(Bool(false)),

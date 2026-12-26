@@ -494,6 +494,12 @@ pub fn map(stack: &mut Vec<Val>, n: usize) -> Result<Val, String> {
     v.check_text_limits()?;
     Ok(v)
 }
+pub fn map_as(stack: &mut Vec<Val>, n: usize, shape: u32) -> Result<Val, String> {
+    Ok(match map(stack, n)? {
+        Val::Map(items) => Val::Map(items.with_shape(shape)),
+        other => other,
+    })
+}
 // Render short joins into a stack buffer. Spill once on larger output.
 // No fragment is split across buffers or UTF-8 code points.
 struct JoinBuffer {
@@ -582,6 +588,15 @@ pub fn join(stack: &mut Vec<Val>, n: usize) -> Result<Val, String> {
 /// the result, so only this spelling converts a hidden value.
 pub fn cast(value: Val, ty: &str, rules: &[crate::refinement::Rule]) -> Result<Val, String> {
     cast_in(value, ty, rules, false)
+}
+/// `cast` of what a picked method gave. A failure says which method ran.
+pub fn cast_own(
+    value: Val,
+    ty: &str,
+    rules: &[crate::refinement::Rule],
+    words: &str,
+) -> Result<Val, String> {
+    cast(value, ty, rules).inspect_err(|code| crate::problems::picked(code, words))
 }
 // `decode` reads a tagged enum's wire shape wherever the type nests one.
 pub fn cast_in(
@@ -754,6 +769,23 @@ thread_local! {
     static DEPTH: Cell<usize> = const { Cell::new(0) };
     /// The last failure that a service answers for.
     static FAILED: RefCell<Option<Failed>> = const { RefCell::new(None) };
+}
+
+/// Runs `f` and leaves the caller's exception, failure and steps as they were:
+/// what a `check:` of a type throws stays inside it.
+pub(crate) fn aside<T>(f: impl FnOnce() -> T) -> T {
+    let owed = crate::regex::owe(0);
+    let thrown = THROWN.take();
+    let raised = RAISED.replace(false);
+    let depth = DEPTH.replace(0);
+    let failed = FAILED.take();
+    let out = crate::problems::aside(f);
+    crate::regex::owe(owed);
+    THROWN.set(thrown);
+    RAISED.set(raised);
+    DEPTH.set(depth);
+    FAILED.set(failed);
+    out
 }
 
 /// What a service knows of a failure. The message is for its developer alone.
@@ -1134,6 +1166,11 @@ fn failure_record(failure: &crate::refinement::Failure) -> BTreeMap<String, Val>
     .into_iter()
     .map(|(key, value)| (key.into(), Val::Str(value.as_str().into())))
     .collect();
+    for (key, value) in [("rule", failure.rule), ("message", &*failure.message)] {
+        if !value.is_empty() {
+            record.insert(key.into(), Val::Str(value.into()));
+        }
+    }
     if !failure.fields.is_empty() {
         let names = failure.fields.iter().map(|f| Val::Str(f.as_str().into()));
         record.insert("fields".into(), Val::List(Shared::new(names.collect())));

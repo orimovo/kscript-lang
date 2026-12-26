@@ -7,6 +7,7 @@ use crate::words;
 /// form for it.
 fn note(base: &'static str, name: String) -> Rule {
     Rule {
+        shape: 0,
         base,
         min: None,
         max: None,
@@ -17,6 +18,7 @@ fn note(base: &'static str, name: String) -> Rule {
         text: vec![],
         variants: vec![],
         checks: vec![],
+        hooks: vec![],
         fields: BTreeMap::new(),
         optional: Default::default(),
         name,

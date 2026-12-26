@@ -948,6 +948,22 @@ pub fn spent() -> usize {
     SPENT.replace(0) / STEP
 }
 
+/// Adds the steps of a `check:` of a type, which the run pays for as it pays
+/// for matching. One instruction that checks many values stops here.
+pub fn cost(steps: usize) -> Result<(), &'static str> {
+    let spent = SPENT.get().saturating_add(steps.saturating_mul(STEP));
+    SPENT.set(spent);
+    if spent / STEP > crate::runtime::STEPS {
+        return Err("KS_STEP_LIMIT");
+    }
+    Ok(())
+}
+
+/// Sets what is owed, and gives what was.
+pub(crate) fn owe(spent: usize) -> usize {
+    SPENT.replace(spent)
+}
+
 struct Work(usize);
 
 impl Work {

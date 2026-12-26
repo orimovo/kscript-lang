@@ -181,6 +181,58 @@ fn a_program_has_only_the_code_for_what_it_uses() {
     }
 }
 
+/// `**` is the one thing that needs the system's maths library, and loading that
+/// costs a tenth of a program's start.
+#[test]
+fn only_a_program_with_a_power_carries_it() {
+    let plain = "fn main(n: int = 3) { echo n * n\necho 2.5 * 2.0 }\n";
+    let powers = "fn grow(a: int, b: float) => a ** b
+fn main(n: int = 2) {
+    echo 2 ** n
+    echo 2 ** -1
+    echo 2.0 ** 0.5
+    echo grow(n, 2.0)
+    var total = n
+    total = total ** 2
+    echo total
+    echo 2 ** (n * 21)
+}\n";
+    for (label, main, wants) in [("no-power", plain, false), ("power", powers, true)] {
+        let project = Project::new(label, &[("main.kscript", main)]);
+        assert_eq!(project.rust().contains("?.power("), wants, "{label}");
+        let app = project.build();
+        // The system's maths library is a file of its own only on Linux.
+        if cfg!(target_os = "linux") {
+            let loads = fs::read(&app)
+                .unwrap()
+                .windows(7)
+                .any(|bytes| bytes == b"libm.so");
+            assert_eq!(loads, wants, "{label}");
+        }
+        if wants {
+            // A built program and `run` give the same powers.
+            let built = project.start(&[]);
+            let run = project.result(&["run", "main.kscript"]);
+            for lines in [printed(&built), run["output"].as_str().unwrap()] {
+                assert_eq!(
+                    lines.lines().collect::<Vec<_>>(),
+                    [
+                        "4",
+                        "0.5",
+                        "1.4142135623730951",
+                        "4.0",
+                        "4",
+                        "4398046511104"
+                    ],
+                );
+            }
+            // 2 to the power of 63 does not fit a whole number.
+            let stop = stopped(&project.start(&["--n", "3"]));
+            assert!(stop.starts_with("KS_OVERFLOW "), "{stop}");
+        }
+    }
+}
+
 #[test]
 fn functions_reached_without_a_direct_call_stay() {
     let project = Project::new(

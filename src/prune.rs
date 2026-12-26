@@ -2,7 +2,9 @@
 
 #[cfg(any(test, feature = "fast-build"))]
 use crate::vm::Body;
-use crate::vm::{Op, Program};
+#[cfg(any(test, feature = "host", feature = "fast-build"))]
+use crate::vm::Op;
+use crate::vm::Program;
 
 impl Program {
     /// Which bodies the entry can reach. Every operand that names a body must
@@ -10,20 +12,16 @@ impl Program {
     pub(crate) fn reachable(&self) -> Vec<bool> {
         let mut found = vec![false; self.bodies.len()];
         let mut pending = vec![0];
+        // `tidy:` and `check:` are entered by their rule, not by an
+        // instruction.
+        let hooks = self.rules.iter().flat_map(|rule| &rule.hooks);
+        pending.extend(hooks.map(|hook| hook.body));
         while let Some(body) = pending.pop() {
             if std::mem::replace(&mut found[body], true) {
                 continue;
             }
             for op in &self.bodies[body].ops {
-                match *op {
-                    Op::Call(id, _) | Op::Invoke(id, _, _) | Op::Closure(id, _, _) => {
-                        pending.push(id)
-                    }
-                    // The first operand is the method's key, which is also
-                    // its fallback body.
-                    Op::Attach(key, body, _) => pending.extend([key, body]),
-                    _ => {}
-                }
+                crate::vm::named(*op, |next| pending.push(next));
             }
         }
         found
@@ -76,6 +74,9 @@ impl Program {
             }
             *old = layouts[*old];
         };
+        for hook in self.rules.iter_mut().flat_map(|rule| &mut rule.hooks) {
+            hook.body = ids[hook.body];
+        }
         let old = std::mem::take(&mut self.bodies);
         self.bodies = old
             .into_iter()

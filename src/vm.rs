@@ -78,6 +78,17 @@ pub enum Op {
     /// Refuse an SQL operation in the frame on the stack: see
     /// `compiler/written.rs`.
     NotSql,
+    /// Whether the value on top is a struct of the type of this rule.
+    IsStruct(usize),
+    /// A call where no type is written, of a method that needs a right: the
+    /// function and its name. See `compiler/own_methods.rs`.
+    Unwritten(usize, usize),
+    /// `Cast` of what a picked method gave. A failure says which one ran.
+    CastOwn(usize, usize),
+    /// Fail with the code in the string table.
+    Fail(usize),
+    /// `Map` for a struct of the type of this rule, which a call may pick by.
+    MapAs(usize, usize),
     Return,
     Halt,
     /// The first key of a `parallel` block, armed to join its entries.
@@ -246,6 +257,54 @@ impl Ranges {
         } else {
             self.declined = Some(site);
         }
+    }
+}
+
+/// Each body that an instruction names. One left out here is a miscompile.
+pub(crate) fn named(op: Op, mut found: impl FnMut(usize)) {
+    match op {
+        Op::Call(id, _) | Op::Invoke(id, _, _) | Op::Closure(id, _, _) => found(id),
+        // The first operand is the method's key, which is also its fallback
+        // body.
+        Op::Attach(key, body, _) => {
+            found(key);
+            found(body);
+        }
+        _ => {}
+    }
+}
+
+/// The copy of a program that its checks run on, as data that every thread can
+/// read. Each thread keeps the last one that it built.
+struct Parts {
+    bodies: Vec<Body>,
+    slots: crate::Layouts,
+    rules: Vec<crate::refinement::Rule>,
+    strings: Vec<crate::Stored>,
+}
+
+impl Parts {
+    fn program(parts: &std::sync::Arc<Self>) -> std::rc::Rc<Program> {
+        use std::{cell::RefCell, rc::Rc, sync::Arc};
+        thread_local! {
+            static LAST: RefCell<Option<(Arc<Parts>, Rc<Program>)>> = const { RefCell::new(None) };
+        }
+        LAST.with_borrow_mut(|last| match last {
+            Some((held, program)) if Arc::ptr_eq(held, parts) => program.clone(),
+            _ => {
+                // The image runtime has one type for a constant and a stored one.
+                #[allow(clippy::needless_update, clippy::useless_conversion)]
+                let program = Rc::new(Program {
+                    bodies: parts.bodies.clone(),
+                    slots: parts.slots.clone(),
+                    rules: parts.rules.clone(),
+                    strings: parts.strings.iter().map(|s| s.to_owned().into()).collect(),
+                    ..Program::default()
+                });
+                *last = Some((parts.clone(), program.clone()));
+                program
+            }
+        })
     }
 }
 
@@ -418,6 +477,67 @@ impl Program {
             }
             Err(code) => Err(fault(code, &here, &frames)),
         }
+    }
+
+    /// Gives each `check:` of a type its code: a copy of this program with only
+    /// the bodies that the checks can reach. The compiler refused each one that
+    /// could call the host, so the copy holds no instruction that does.
+    pub(crate) fn link_checks(&mut self) {
+        let hooks = self.rules.iter().flat_map(|rule| &rule.hooks);
+        let mut roots: Vec<usize> = hooks.map(|hook| hook.body).collect();
+        if roots.is_empty() {
+            return;
+        }
+        let mut found = vec![false; self.bodies.len()];
+        while let Some(body) = roots.pop() {
+            if found.get(body).copied() != Some(false) {
+                continue;
+            }
+            found[body] = true;
+            for op in &self.bodies[body].ops {
+                named(*op, |next| roots.push(next));
+            }
+        }
+        let only = |(body, found): (&Body, bool)| Body {
+            slots: body.slots,
+            ops: if found { body.ops.clone() } else { Vec::new() },
+            #[cfg(any(feature = "host", feature = "parallel-exec"))]
+            joins: Default::default(),
+        };
+        let parts = std::sync::Arc::new(Parts {
+            bodies: self.bodies.iter().zip(found).map(only).collect(),
+            slots: self.slots.clone(),
+            rules: self.rules.clone(),
+            strings: self.strings.iter().map(crate::stored).collect(),
+        });
+        for hook in self.rules.iter_mut().flat_map(|rule| &mut rule.hooks) {
+            let (parts, body) = (parts.clone(), hook.body);
+            hook.run = Some(std::sync::Arc::new(move |value| {
+                Parts::program(&parts).check(body, value)
+            }));
+        }
+    }
+
+    fn check(&self, body: usize, value: Val) -> Result<Val, String> {
+        let mut locals = vec![Val::Null; self.bodies.get(body).ok_or("KS_INSTRUCTION")?.slots];
+        // The parameter takes the first slot.
+        *locals.first_mut().ok_or("KS_INSTRUCTION")? = value;
+        let value = self.execute_with(
+            &mut Frame {
+                body,
+                pc: 0,
+                base: 0,
+            },
+            locals,
+            &mut Output::held(),
+            &mut Vec::new(),
+            Vec::with_capacity(32),
+            #[cfg(feature = "parallel-exec")]
+            &mut Default::default(),
+            #[cfg(feature = "debug")]
+            None,
+        )?;
+        value.ok_or_else(|| "KS_RETURN".into())
     }
 
     /// `hostGuard`: runs the function on the stack with steps of its own. A
@@ -644,6 +764,11 @@ impl Program {
         if let Some(budget) = state.budget {
             remaining = budget + 1;
         }
+        // A `check:` of a type has a budget of its own.
+        let checking = crate::refinement::checking();
+        if checking {
+            remaining = crate::refinement::CHECK_STEPS;
+        }
         let mut ranges = Ranges::default();
         let mut literals: Vec<Option<Val>> = Vec::new();
         #[cfg(feature = "debug")]
@@ -683,6 +808,9 @@ impl Program {
                 let exception = $value;
                 // A pattern that did not match costs as much as one that did.
                 remaining = remaining.saturating_sub(crate::regex::spent());
+                if checking {
+                    crate::refinement::left(remaining);
+                }
                 #[cfg(feature = "debug")]
                 if let Some(visit) = &mut observer
                     && !visit(Live {
@@ -752,6 +880,9 @@ impl Program {
                     return Err("KS_CANCELLED".into());
                 }
                 next_check = remaining.saturating_sub(1) / 1024 * 1024;
+                if checking {
+                    crate::refinement::left(next_check);
+                }
             }
             if stack.len() > 65_536 {
                 return Err(LIMIT.into());
@@ -782,8 +913,13 @@ impl Program {
                     {
                         state.left = remaining;
                     }
+                    if checking {
+                        crate::refinement::left(remaining);
+                    }
                     #[cfg(all(feature = "host", feature = "ide"))]
-                    leave(&mut locals);
+                    if !checking {
+                        leave(&mut locals);
+                    }
                     return Ok(stack.pop());
                 }
                 #[cfg(feature = "parallel-exec")]
@@ -867,6 +1003,7 @@ impl Program {
                 }
                 List(n) => runtime::list(&mut stack, n)?,
                 Map(n) => runtime::map(&mut stack, n)?,
+                MapAs(n, k) => runtime::map_as(&mut stack, n, self.rules[k].shape)?,
                 Join(n) => runtime::join(&mut stack, n)?,
                 Index => {
                     let idx = pop!();
@@ -910,6 +1047,27 @@ impl Program {
                     output.send()?;
                     self.guard(f, frames, &mut stack, output, methods)?
                 }
+                // The steps and the printed text of this program are here.
+                #[cfg(all(feature = "host", feature = "testing"))]
+                Host(k)
+                    if matches!(
+                        &*strings[k],
+                        "hostTestSteps" | "hostTestMark" | "hostTestPrinted"
+                    ) && crate::test_runner::calls::running() =>
+                {
+                    match &*strings[k] {
+                        "hostTestSteps" => Val::Int(remaining as i64),
+                        "hostTestMark" => Val::Int(output.text.len() as i64),
+                        _ => {
+                            let Val::Int(mark) = pop!() else {
+                                return Err("KS_TYPE".into());
+                            };
+                            let mark = usize::try_from(mark).unwrap_or(0).min(output.text.len());
+                            let mark = output.text.floor_char_boundary(mark);
+                            Val::Str(output.text.split_off(mark).into())
+                        }
+                    }
+                }
                 #[cfg(feature = "host")]
                 Host(k) => {
                     output.send()?;
@@ -937,6 +1095,9 @@ impl Program {
                     stack.last().ok_or("KS_STACK")?.not_sql()?;
                     continue;
                 }
+                IsStruct(k) => Val::Bool(self.rules[k].holds(&pop!(), &self.rules)),
+                Unwritten(_, name) => return Err(crate::problems::untyped(&strings[name])),
+                Fail(k) => return Err(strings[k].to_string()),
                 Method(k, n) => {
                     // A debugger may show the variable before it is stored.
                     if !observed
@@ -1007,6 +1168,10 @@ impl Program {
                 Parse(k) => matched!(runtime::parse_op(pop!(), &strings[k], &self.rules)?),
                 OptionalField(k) => runtime::optional_field(pop!(), &strings[k])?,
                 Cast(k) => matched!(runtime::cast(pop!(), &strings[k], &self.rules)?),
+                CastOwn(k, words) => {
+                    let (kind, words) = (&strings[k], &strings[words]);
+                    matched!(runtime::cast_own(pop!(), kind, &self.rules, words)?)
+                }
                 Assert => {
                     if !boolean(&pop!())? {
                         return Err("KS_ASSERT".into());
@@ -1140,7 +1305,10 @@ impl Program {
                 }
                 Return => {
                     let Some(caller) = frames.pop() else {
-                        // The end of a guarded call.
+                        if checking {
+                            crate::refinement::left(remaining);
+                        }
+                        // The end of a guarded call or of a check.
                         return stack.pop().map(Some).ok_or_else(|| "KS_RETURN".into());
                     };
                     locals.truncate(f.base);

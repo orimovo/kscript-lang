@@ -151,7 +151,7 @@ pub(super) fn may_update(e: &Expr) -> Option<&str> {
 }
 
 /// The binding and the steps under it, outermost first, that `e` reads.
-fn target(e: &Expr) -> (&Expr, Vec<&Expr>) {
+pub(super) fn target(e: &Expr) -> (&Expr, Vec<&Expr>) {
     let (mut root, mut steps) = (e, vec![]);
     while let E::Index(from, _) | E::Property(from, _, false, _) = &root.kind {
         steps.push(root);
@@ -214,6 +214,7 @@ impl Compiler<'_, '_> {
         Some(self.mark())
     }
 
+    /// Where the code stands, to take back what comes after.
     pub(super) fn mark(&self) -> Mark {
         Mark {
             ops: self.body.ops.len(),
@@ -441,7 +442,6 @@ impl Compiler<'_, '_> {
         &mut self,
         call: &Expr,
         t: &str,
-        owned: bool,
         mark: &Mark,
     ) -> Result<Option<String>> {
         let E::Method(value, name, args, at) = &call.kind else {
@@ -480,14 +480,6 @@ impl Compiler<'_, '_> {
         else {
             return Ok(None);
         };
-        // The type declares this name too, but here the built-in runs.
-        if owned {
-            return Err(err(
-                "KS_METHOD_AMBIGUOUS",
-                self.at,
-                &format!("{name} is both a built-in and a method of this type"),
-            ));
-        }
         // The table names no item type, but these keep the receiver's items.
         let result = match super::receiver(&base) == "list" && result == "list" {
             true => &base,
@@ -869,6 +861,10 @@ fn place(e: &Expr) -> bool {
 }
 
 /// A key that costs nothing to compile again and changes nothing.
+pub(super) fn all_simple(steps: &[&Expr]) -> bool {
+    keys(steps).iter().all(simple)
+}
+
 fn simple(key: &Expr) -> bool {
     matches!(key.kind, E::Str(_) | E::Int(_) | E::Name(_))
 }

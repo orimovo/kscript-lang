@@ -309,7 +309,9 @@ fn calls(program: &Program, name: &str) -> bool {
 /// Whether a program has a pattern, or a way to make one.
 fn patterns(program: &Program) -> bool {
     program.rules.iter().any(|rule| {
-        rule.pattern.is_some()
+        // The steps of a `check:` are paid where those of a pattern are.
+        !rule.hooks.is_empty()
+            || rule.pattern.is_some()
             || rule.base == "regex"
             || rule.fields.values().any(|kind| kind.contains("regex"))
     }) || program.strings.iter().any(|text| {
@@ -326,6 +328,8 @@ const NO_REGEX: &str = r#"#[derive(Clone, Debug, PartialEq)]
                 pub fn is_match(&self, _: &str, _: bool) -> Result<bool, &'static str> { Err("KS_METHOD") }
             }
             pub fn spent() -> usize { 0 }
+            pub fn cost(_: usize) -> Result<(), &'static str> { Ok(()) }
+            pub fn owe(_: usize) -> usize { 0 }
             pub fn parse(_: &str) -> Option<Regex> { None }
             pub fn literal(_: &str) -> Option<std::rc::Rc<Regex>> { None }
             pub fn method(_: &str, _: &str, _: &[crate::values::Val]) -> Result<crate::values::Val, String> {
@@ -660,7 +664,10 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             pub struct Upload { pub stream: TcpStream, pub head: String, pub claim: Option<Claim>, pub incoming: crate::bodies::Incoming, pub seen: Option<crate::proxy::Seen> }
             pub enum Next { Socket(u64, Val), Http(Ready) }
             pub fn http(head: Val) -> Val { head }
+            pub struct Long;
             impl Sockets {
+                pub fn room(&self, _: usize) {}
+                pub fn long(&self) -> Option<Long> { None }
                 pub fn event(&self) -> Option<(u64, Val)> { None }
                 pub fn next(&self, _: Duration, _: bool) -> Option<Next> { None }
                 pub fn attach(&self, _: &TcpListener, _: bool, _: &str) -> Result<(), &'static str> { Err("KS_GRANT") }
@@ -730,8 +737,12 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
     }
     let throws = serves || reached().any(|(_, b)| b.ops.iter().any(|op| matches!(op, Op::Raise)));
     // Only these fail with a list of what is wrong.
-    let lists =
-        throws || reached().any(|(_, b)| b.ops.iter().any(|op| matches!(op, Op::Boundary(_))));
+    let lists = throws
+        || reached().any(|(_, b)| {
+            let listed =
+                |op: &Op| matches!(op, Op::Boundary(_) | Op::Unwritten(..) | Op::CastOwn(..));
+            b.ops.iter().any(listed)
+        });
     // What the program does not use is then not in its executable.
     let wants = crate::words::wants(&program.rules);
     writeln!(
@@ -789,14 +800,40 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         for term in &rule.checks {
             write!(source, "Name({term:?}),").unwrap();
         }
+        source.push_str("],hooks:vec![");
+        for hook in &rule.hooks {
+            write!(
+                source,
+                "refinement::Hook{{tidy:{},body:{1},run:Some(std::sync::Arc::new(check{1}))}},",
+                hook.tidy, hook.body
+            )
+            .unwrap();
+        }
         write!(
             source,
-            "],name:Name({:?}),hidden:{}}},",
-            rule.name, rule.hidden
+            "],name:Name({:?}),hidden:{},shape:{}}},",
+            rule.name, rule.hidden, rule.shape
         )
         .unwrap();
     }
     source.push_str("] }\n");
+    // Each check runs on a state of its own, with a budget of its own.
+    let hooks = program.rules.iter().flat_map(|rule| &rule.hooks);
+    for body in distinct(hooks.map(|hook| hook.body)) {
+        writeln!(
+            source,
+            "fn check{body}(value:Val)->Result<Val,String>{{\
+             let mut s=State::new(vec![Val::Null;{}]);\
+             s.locals[0]=value;\
+             s.remaining=refinement::CHECK_STEPS;\
+             s.next_check=State::next_check(s.remaining);\
+             let result=f{body}(&mut s,0).and_then(|()|s.pop());\
+             refinement::left(s.remaining);\
+             result}}",
+            program.bodies[body].slots
+        )
+        .unwrap();
+    }
     let ops = || reached().flat_map(|(_, b)| &b.ops);
     let targets = distinct(ops().filter_map(|op| match op {
         Op::Attach(_, body, _) | Op::Invoke(body, _, _) => Some(*body),
@@ -1022,6 +1059,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
                             | Op::Boundary(_)
                             | Op::Parse(_)
                             | Op::Cast(_)
+                            | Op::CastOwn(..)
                     )
                 {
                     source.push_str("s.charge(regex::spent())?;\n");
@@ -1448,6 +1486,7 @@ fn instruction(
         Load(i) => format!("local(&s.locals,base,{i}).clone()"),
         List(n) => format!("runtime::list(&mut s.stack,{n})?"),
         Map(n) => format!("runtime::map(&mut s.stack,{n})?"),
+        MapAs(n, k) => format!("runtime::map_as(&mut s.stack,{n},s.rules[{k}].shape)?"),
         Join(n) => format!("runtime::join(&mut s.stack,{n})?"),
         LocalField(slot, k, optional) => format!(
             "runtime::local_field(local(&s.locals,base,{slot}), {}, {optional}, s.stack.len())?",
@@ -1497,6 +1536,7 @@ fn instruction(
             }
         ),
         Handle(k) => format!("Val::Handle({}.into())", string(k)),
+        IsStruct(k) => format!("{{let v=s.pop()?;Val::Bool(s.rules[{k}].holds(&v,&s.rules))}}"),
         Refine(k, nullable, choice) => {
             format!(
                 "{{let input=s.pop()?;refinement::refine(&s.rules,{k},input,{nullable},{choice})?}}"
@@ -1511,6 +1551,11 @@ fn instruction(
         Parse(k) => format!("runtime::parse_op(s.pop()?,{},&s.rules)?", string(k)),
         OptionalField(k) => format!("runtime::optional_field(s.pop()?,{})?", string(k)),
         Cast(k) => format!("runtime::cast(s.pop()?,{},&s.rules)?", string(k)),
+        CastOwn(k, words) => format!(
+            "runtime::cast_own(s.pop()?,{},&s.rules,{})?",
+            string(k),
+            string(words)
+        ),
         Unary(k) => format!("s.pop()?.unary({})?", string(k)),
         Binary(k) | Compare(k) => {
             use crate::values::Part;
@@ -1518,6 +1563,7 @@ fn instruction(
                 Part::Equality => "equality",
                 Part::Order => "order",
                 Part::Member => "member",
+                Part::Power => "power",
                 Part::Arithmetic => "arithmetic",
             };
             format!("{{let r=s.pop()?;s.pop()?.{name}({},r)?}}", string(k))
@@ -1580,6 +1626,8 @@ fn instruction(
                 Guard(d) => format!("guards.push((s.stack.len(),{d}));"),
                 Unguard => "guards.pop().ok_or(\"KS_STACK\")?;".into(),
                 NotSql => "s.stack.last().ok_or(\"KS_STACK\")?.not_sql()?;".into(),
+                Unwritten(_, name) => format!("return Err(problems::untyped({}).into());", string(name)),
+        Fail(k) => format!("return Err({}.to_string().into());", string(k)),
                 Raise => {
                     "s.thrown=Some(runtime::raise(s.pop()?,std::iter::once(s.location))?);return Err(\"KS_THROW\".into());"
                         .into()

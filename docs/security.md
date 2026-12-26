@@ -274,13 +274,30 @@ Tests: [bodies](../src/bodies.rs), [host rules](../src/system/tests.rs), [provid
 
 Tests: [test_grants.rs](../tests/test_grants.rs).
 
+#### Scripts, budgets and web calls of a test
+
+The calls `hostTest*` are for `kscript/test` and `kscript/client`. Production builds do not contain them.
+
+| Rule | Detail |
+| --- | --- |
+| Who may call them | The package of one of those names that the application declares, or the library itself in its own tests. A package that brings its own under such a name has `KS_CALL`. The same holds for `kscript/test-app` and `kscript/clock` |
+| Who may call `run`, `check`, `within`, `output`, `fake` and `sent` | The application. Another package has `KS_GRANT`, also when it calls a function value that leads to one of them |
+| Outside a test | `KS_TEST_ONLY` |
+| A function given to `within` or `output` | `kscript/test` may call what the application gives it, with the rights of the application. A function of another package keeps to the rights of `kscript/test` |
+| A script that a test runs | A process of its own with the flags of the test run and no other. It needs its own entry in `kscript.dev.lock`, or one that the main program covers, as for `kscript FILE`. Its words and input arrive as input, so none is read as a flag |
+| A script of a library's own test | It gets none of the flags of the test run: a script that needs one stops the case with `KS_TEST_RIGHTS` |
+| Which files | Below the root of the project, ending in `.kscript`. In a test of a library, below the folder of that library. Links are resolved first |
+| What `check` reads | A process of its own reads the file, so the settings of the test stay as they were |
+| A fake client | No web call of the client reaches a provider once replies are given. The fake ends with the case |
+
 #### Asking the app of a test
 
 `kscript test` can answer a made-up HTTP request with the main program of the project. The call is `hostTestRequest(text)`. It gives a map with `head` (text) and `body` (`bytes`).
 
 | Rule | Detail |
 | --- | --- |
-| Who may call it | Only a package named `kscript/test-app`, reached from a `.test.kscript` file. From other code it is `KS_TEST_ONLY` when you check, and in another package it is an unknown call. Production builds do not contain it |
+| Who may call it | Only the `kscript/test-app` that the application declares, reached from a `.test.kscript` file. From other code it is `KS_TEST_ONLY` when you check, and in another package it is an unknown call. Production builds do not contain it |
+| Who may ask through it | The application. Another package has `KS_GRANT` when it calls `request`, `get`, `post`, `put`, `patch`, `delete` or a call of a reply that asks, also through a function value. `kscript/test` calls what a test gives it |
 | Right needed | None. The program gets the folders, variables and service of the test run, never more, and its packages must be in `kscript.dev.lock` |
 | Listener | None. The test and the program hold the two ends of one private connection on the loopback address |
 | Each request | One run in a fresh state, with the budget of a request to `kscript serve`. The program is compiled once for each test file |
@@ -383,7 +400,7 @@ Each entry with delegated operations can also measure UTF-8 length through `host
 | --- | --- | --- |
 | `hostClock()` | Unix time in milliseconds as an `int`, UTC. It reads the system clock, which can jump | Every package |
 | `hostRandom(count)` | 1 to 65,536 bytes from the system's secure source, as twice as many hex digits | Every package |
-| `hostSetClock(at)` | Holds what `hostClock` gives, until the case ends. `null` lets it go | Inside `kscript test` only, else `KS_TEST_ONLY`. Any package, through `clock.freeze` or a bundled folder named `kscript/clock` |
+| `hostSetClock(at)` | Holds what `hostClock` gives, until the case ends. `null` lets it go | Inside `kscript test` only, else `KS_TEST_ONLY`. Any package, through `clock.freeze` of the `kscript/clock` that the application declares |
 | `hostEnv("NAME")` | `string?`, `null` when the variable is unset | A package that the application allows the name |
 
 The files of the application call no host operation. They import `kscript/clock` and `kscript/random`.
@@ -427,6 +444,24 @@ A [`settings` block](settings.md) names every value a program may get.
 
 The [tests](../tests/settings.rs) cover these cases with a made-up secret that no output may repeat. ⚠️ A setting that is not `hidden` is ordinary data, so the program may print it. Mark a password, key or connection text `hidden`.
 
+### The operator runs a migration
+
+A migration can make what a program may not, such as a view. So the database provider has to know that a person runs it, and only the host can say so.
+
+| Threat | Guard |
+| --- | --- |
+| A program that says it | The host sets `KSCRIPT_OPERATOR_MIGRATION=1` on the provider process. A request cannot carry it |
+| A shell, a CI setting or a list of the host that already has it | A provider starts with an empty environment, and the host removes the name before it decides |
+| Another command | Only `db migrate`, `db rollback` and `db fresh` of the package the application lists as `kscript/database` set it |
+| Seeders and other code in the same command | The mark is for one change of the tables. That provider ends with it, and also before anything that is no question about the migrations, such as the first row a seeder saves. The next one has none |
+| A person who wants no mark | Set `KSCRIPT_NO_OPERATOR_MARK`: no command gives the mark back, `serve` included |
+| `kscript serve` | It runs `db migrate` with the mark only with `--service local`, and only on the data of the local service or on a database that this command started. A server that runs already (`external: true`) gets none, and nor does another `--service` |
+| A program that calls `database.migrate()` | No mark. The same holds for a built program, a worker and `kscript test`, also with a fresh database for each file |
+
+⚠️ The migrations are those of the project's own folder. When nothing waits, a `migrate --seed` whose first database call is a migration of its own still has the mark.
+
+Tests: [operator_mark.rs](../tests/operator_mark.rs), and the unit tests of [program_command.rs](../src/program_command.rs), [local_service.rs](../src/local_service.rs) and [service.rs](../src/service.rs).
+
 ### Serving HTTP
 
 A library that delegates HTTP calls to the reviewed adapter needs `"listen": true` on its direct dependency record in the application manifest. Review the wrapper code and lock the graph. The delegation permits use of the adapter and still requires a runtime listener grant. Removing or changing a delegation requires another lock review.
@@ -435,7 +470,7 @@ Run `kscript serve` in a generated full-stack or API project. It serves plain HT
 
 **Budgets for trusted workers.** The operator can bound a whole run with `kscript run worker.kscript --deadline SECONDS`, or with the same flag on a built program that has host calls. The value is 1 to 900. `--steps N` replaces the 50,000,000-step budget with up to 4,000,000,000. It needs `--deadline`, and each worker process has one budget for all the jobs it runs. The run fails with `KS_TIMEOUT` when it expires, and each host call still gets at most five seconds, except a [process with a longer `timeout:`](#process-time-limit), which the deadline still ends, and a call of a [command that a person started](packages.md#a-command-that-works-in-the-project), such as `kscript db migrate`. Only the command line can set a budget: source, packages, libraries, `kscript.json` and the build cannot. `--serve`, `--workers` and listeners refuse it, so request handling keeps its five-second deadline. The clock is read between instructions, so one long built-in operation can overrun it. A run that finishes late still fails. A deployment command that you review, such as a container command, is your command line: check it for budget flags. A built program without host calls reads only a leading `--memory SIZE` and ignores its other arguments. See the [budget regressions](../tests/budgets.rs).
 
-Use `--listen 127.0.0.1:PORT` behind a reverse proxy. The separate `--listen-public IPV4:PORT` grant permits binding one explicit unicast address, or `0.0.0.0` for every IPv4 interface, including any added later. It serves plain HTTP, so use `0.0.0.0` only where the network limits who can connect, such as a container with no published port. It also accepts `NAME:PORT`, such as a Docker network alias: the name is resolved once at startup and must point at exactly one unicast IPv4 address of this machine, otherwise the server does not start. A name that resolves on two local networks is refused, so use an alias that exists on one. A handler receives an HTTP/1.1 request with bounded UTF-8 headers and a length-delimited body. A connection closes after its response. With `--serve`, idle time waiting for clients does not consume the five-second request deadline. Each connection gets fresh VM state and limits. One worker is the default. With `--serve --workers N`, 1 to 32 workers share one listener. Each worker has its own state, the same explicit grants and a separate per-request budget. With multiple workers, file, network and process effects require an accepted connection. All workers share one [memory budget](#memory-budget) and can exercise the same grants at once. Limit worker count, terminate TLS and throttle clients at the proxy. Grant only a directory containing intended public data.
+Use `--listen 127.0.0.1:PORT` behind a reverse proxy. The separate `--listen-public IPV4:PORT` grant permits binding one explicit unicast address, or `0.0.0.0` for every IPv4 interface, including any added later. It serves plain HTTP, so use `0.0.0.0` only where the network limits who can connect, such as a container with no published port. It also accepts `NAME:PORT`, such as a Docker network alias: the name is resolved once at startup and must point at exactly one unicast IPv4 address of this machine, otherwise the server does not start. A name that resolves on two local networks is refused, so use an alias that exists on one. A handler receives an HTTP/1.1 request with bounded UTF-8 headers and a length-delimited body. A connection closes after its response. With `--serve`, idle time waiting for clients does not consume the five-second request deadline. A route with `->timeout` has up to 15 minutes instead, under [its own rules](http.md#a-route-that-takes-longer): its guards run inside the five seconds, the program serves with two workers or more, a long request never takes the last one, and it ends when its client closes the connection. Only a `->timeout` that the application's own files write on `kscript/routes` gives a request more time. A package cannot. Each connection gets fresh VM state and limits. One worker is the default. With `--serve --workers N`, 1 to 32 workers share one listener. Each worker has its own state, the same explicit grants and a separate per-request budget. With multiple workers, file, network and process effects require an accepted connection. All workers share one [memory budget](#memory-budget) and can exercise the same grants at once. Limit worker count, terminate TLS and throttle clients at the proxy. Grant only a directory containing intended public data.
 
 ### Memory budget
 
@@ -722,7 +757,7 @@ A [component](components.md) keeps the values that changed in the page. The page
 
 | Threat | Rule |
 | --- | --- |
-| A changed value is edited | HMAC-SHA-256 over the component, site, page, visitor and time. The compiler carries `hostSeal` for `kscript/component` only |
+| A changed value is edited | HMAC-SHA-256 over the component, site, page, visitor and time. The compiler carries `hostSeal` for the `kscript/component` that the application declares only |
 | Another package signs a state | Only the application, `kscript/routes` and the code that the compiler writes may call the functions of `kscript/component`. For another package it is `KS_GRANT`, also through a function value. It may still declare components |
 | A value of one visitor, page or component is used in another | The signature names all three. The visitor is a cookie whose name ends in `session`, `sessionid`, `sessid`, `sid`, `auth`, `token` or `guest`, that of `kscript/auth`, or the `Authorization` header |
 | ⚠️ A copied page | With such a cookie, a stranger gets 409. With another cookie name, a page is not bound to a person: the stranger can read it, and press it with their own rights |
