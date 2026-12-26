@@ -288,6 +288,87 @@ This prints `age: KS_REFINEMENT`, `name: KS_REFINEMENT` and `password: KS_REFINE
 
 A rule is checked when a value enters the struct type; it is not access control. For that, mark the field [private](#private-fields).
 
+### Your own message for a rule
+
+Write `else "..."` after `min`, `max`, `oneOf`, `not`, `pattern`, [`tidy` or `check`](#your-own-tidying-and-check), or a [cross-field rule](#cross-field-rules). The entry in [`errors`](#catchable-typed-boundary) then carries it.
+
+```kscript
+type Code with [string] {
+    min: 3 else "Use 3 letters or more"
+    pattern: /[a-z]+/ else "Use small letters only"
+}
+struct Voucher {
+    code: Code
+    uses: int with { min: 1 }
+    starts: int
+    ends: int
+    rule starts < ends else "The end comes after the start"
+}
+
+let input = '{"code": "AB", "uses": 0, "starts": 2, "ends": 1}'->parseJson()
+fn report(error: map) {
+    for field in error.errors {
+        echo "{field.path}|{field->get("rule") ?? ""}|{field->get("message") ?? ""}"
+    }
+    return null
+}
+let voucher: Voucher? = input catch Type => report(err)
+```
+
+This prints `code|min|Use 3 letters or more`, `uses|min|` and `||The end comes after the start`.
+
+| Part | Behaviour |
+| --- | --- |
+| `rule` | The broken rule of a type or a field: `min`, `max`, `pattern`, `oneOf` or `not`. When a value breaks more than one, the first in that order. A rule between fields has no name: its entry has [`fields`](#cross-field-rules) |
+| `message` | Present only when the rule has one. Also shown by `check` for a literal that breaks the rule, and by the terminal for a failure that nothing catches |
+| Text | Quoted text without `{}`, of 1 to 256 characters. It is plain text: print or render it as text, not as HTML |
+| Not on | `trim`, `lower`, `upper`, `hidden`, sealed types and `rule match` |
+| `describe` | `messages` beside the rules, and `message` on a `crossFieldRules` entry |
+
+### Your own tidying and check
+
+`tidy: name` and `check: name` name a function of yours, or of a library. `tidy:` gives the value to keep. `check:` gives a `bool`. A value goes through `trim` and `lower`, then `tidy:`, then `min`, `max`, `pattern`, `oneOf` and `not`, then `check:`.
+
+```kscript
+fn digits(text: string): string => text->replace(" ", "")->replace("-", "")
+
+fn isLuhn(number: string): bool {
+    var sum = 0
+    for i in 0..number.length {
+        let at = number.length - 1 - i
+        var n = number->slice(at, at + 1)->toInt() ?? 0
+        if i % 2 == 1 {
+            n = n * 2
+        }
+        sum = sum + (n > 9 ? n - 9 : n)
+    }
+    return sum % 10 == 0
+}
+
+type Card with [string] {
+    tidy: digits
+    pattern: /[0-9]{12,19}/
+    check: isLuhn else "That card number is not right"
+}
+
+let card: Card = '"4242 4242 4242 4242"'->parseJson()
+echo card->mask("*", 4)
+```
+
+This prints `************4242`.
+
+| Part | Behaviour |
+| --- | --- |
+| Runs | When a value is made: input, a struct field, an argument, `let`. A written literal too, when the program runs, not while it builds. It can run again when the value crosses a typed boundary again, so tidying twice must give the same text |
+| Tidied value | It is the value: stored, shown and seen by the other rules. A `tidy:` may take the base type and give the base type |
+| Refused | `check:` gives `false` or throws: `rule` is `check`. `tidy:` throws: `rule` is `tidy`. Each takes `else "..."`. What was thrown is not shown |
+| Runtime error | An overflow, a bad index or another error of the function keeps its own code, such as `KS_OVERFLOW`, and names no rule |
+| No host | No file, network, database, setting, time or random numbers, and no `echo`. The build refuses it (`KS_CHECK`), in the function and everything it can reach, also a function value it only makes |
+| No nesting | It cannot use a type that has a `tidy:` or `check:` |
+| Step limit | 1,000,000 steps for each call, also counted against the run. Over it, the run ends with `KS_STEP_LIMIT`, which `catch` cannot handle |
+| Not on | An exported `const`, a settings field, a sealed type |
+| Building | A type with a `tidy:` checks a written literal for its base type only, since the rules look at the tidied value |
+
 ## Cross-field rules
 
 A rule that needs two fields is a `rule` line on the `struct`, or in the block of a model: `orm Stay { id: orm.Id, starts: int, ends: int; rule starts < ends }`. Another block refuses it (`KS_SYNTAX`). In a block it does not start with a bracket.
@@ -317,6 +398,7 @@ This prints `Unit: KS_REFINEMENT health, sitePort`.
 | Order | After the field rules of the fields it reads. A rule reading a failed field is skipped, the others still run |
 | `null` | `== null` and `!= null` work. Ordering a `null` is unknown, and an unknown rule fails |
 | Failure | `KS_REFINEMENT`. In `errors`, one entry per failing rule: `path` is the struct's (empty at the top), `expected` its name and `fields` the fields the rule reads, once each, in the order first read. A `json` mapping renames `fields` as it does `path`. No value is reported |
+| Message | [`rule a < b else "..."`](#your-own-message-for-a-rule). A library that changes some columns of a stored record does not get it yet |
 | Constants | A literal that breaks a rule fails when it runs, not at `check` |
 | Impossible tests | `==`, `!=`, `in` or `not in` with a literal the field never holds is refused at that literal: `KS_REFINEMENT` (`"Root"` on a `lower` field, a value outside its `min` or `pattern`, a handle without `@`), `KS_ENUM` for an unknown enum member, `KS_TYPE` for a decimal on an `int` |
 | Composition | `with [A]` keeps `A`'s rules |
@@ -1510,7 +1592,7 @@ Only four failures are catchable: a `throw` of text or of a value with text `typ
 | --- | --- |
 | Arithmetic | `KS_DIV_ZERO`, `KS_OVERFLOW`, `KS_OPERATOR`, `KS_COMPARE`, `KS_NUMBER`, `KS_DECIMAL` |
 | Access | `KS_INDEX`, `KS_FIELD`, `KS_KEY`, `KS_METHOD`, `KS_MISSING`, `KS_ARGUMENT`, `KS_CALL` for a function value from another execution, `KS_GROUP_CONFLICT`, `KS_EXPECT_BOOL`, `KS_BLOCK_METHOD` |
-| Values | `KS_TYPE` outside a method call or a catchable typed boundary, `KS_MONEY`, `KS_MONEY_PRECISION`, `KS_CURRENCY`, `KS_DURATION`, `KS_DURATION_PRECISION`, `KS_HANDLE`, `KS_EMAIL`, `KS_UUID`, `KS_UUID_VERSION`, `KS_UUID_VARIANT`, `KS_IP`, `KS_IP_VERSION`, `KS_CIDR`, `KS_MAC`, `KS_PORT`, `KS_HEX`, `KS_SLUG`, `KS_SEMVER`, `KS_SEMVER_RANGE`, `KS_REGEX`, `KS_ENUM`, `KS_REFINEMENT`, `KS_HIDDEN`, `KS_PRIVATE` (a private field, catchable at a typed boundary) |
+| Values | `KS_TYPE` outside a method call or a catchable typed boundary, `KS_MONEY`, `KS_MONEY_PRECISION`, `KS_CURRENCY`, `KS_DURATION`, `KS_DURATION_PRECISION`, `KS_HANDLE`, `KS_EMAIL`, `KS_UUID`, `KS_UUID_VERSION`, `KS_UUID_VARIANT`, `KS_IP`, `KS_IP_VERSION`, `KS_CIDR`, `KS_MAC`, `KS_PORT`, `KS_HEX`, `KS_SLUG`, `KS_SEMVER`, `KS_SEMVER_RANGE`, `KS_REGEX`, `KS_ENUM`, `KS_REFINEMENT`, `KS_CHECK` for a [`tidy:` or `check:`](#your-own-tidying-and-check) that cannot run here, `KS_HIDDEN`, `KS_PRIVATE` (a private field, catchable at a typed boundary) |
 | Failures | `KS_THROW` for an uncaught failure or a thrown value that is neither text nor has text `type` and `message`, `KS_ASSERT` |
 | Limits | `KS_VALUE_LIMIT`, `KS_RESOURCE_LIMIT`, `KS_MEMORY`, `KS_STEP_LIMIT`, `KS_TIMEOUT`, `KS_PROCESS_TIMEOUT`, `KS_CANCELLED` |
 | Host services | `KS_GRANT`, `KS_PROGRAM`, `KS_IO`, `KS_UTF8`, `KS_EXISTS`, `KS_FILE_MISSING`, `KS_FILE_CHANGED`, `KS_EDIT`, `KS_NOT_EMPTY`, `KS_ASK`, `KS_STREAM`, `KS_SERVE`, `KS_SERVICE`, `KS_SQL` for built SQL sent to `kscript/service`, `KS_READ_ONLY`, `KS_CLEANUP`, `KS_COPY`, `KS_SOURCE`, `KS_DESTINATION`, `KS_ENTROPY`, `KS_TEST_ONLY` |
@@ -1534,7 +1616,7 @@ fn parse(input: map): string {
 echo parse({title: "Dune", pages: 0})
 ```
 
-The output is `pages must be Pages`. `err` has `type` (`Type`), a fixed `message`, `code` (such as `KS_FIELD`, `KS_TYPE` or `KS_REFINEMENT`), `path` and `expected`. `path` names the first failing declared field, dotted for nested interfaces, and is empty when the whole value is wrong. `expected` is that field's declared type, such as `Title` or `list<int>`. Both come from declarations, never from the input. `errors` lists every failing field as `{code, path, expected}`, at most 64, so one reply can report them all. Its first entry is the field `path` names. A fallback value is checked outside the handler, so a fallback of the wrong type stays fatal. Without such a `catch`, with a handler such as `catch Validation`, or for a limit such as `KS_RESOURCE_LIMIT` past depth 48, the boundary stays fatal. `return` in a recovery is accepted only as the handler of a whole binding and reports `KS_RETURN` elsewhere. A conversion overflow such as an oversized money amount is caught here too, as `KS_OVERFLOW`. A map or list literal is checked as one value, so a failing field is caught. Text is not parsed into numbers here: `"12"` for an `int` field is `KS_TYPE`. [`T.fromForm`](#read-a-form) reads the text of a form. Inside a block handler the binding's `catch` answers first, so an F9 `fail` hook sees the failure only if the handler rethrows it. The [boundary tests](../tests/boundary.rs) run every case on the VM and standalone.
+The output is `pages must be Pages`. `err` has `type` (`Type`), a fixed `message`, `code` (such as `KS_FIELD`, `KS_TYPE` or `KS_REFINEMENT`), `path` and `expected`. `path` names the first failing declared field, dotted for nested interfaces, and is empty when the whole value is wrong. `expected` is that field's declared type, such as `Title` or `list<int>`. Both come from declarations, never from the input. `errors` lists every failing field as `{code, path, expected}`, at most 64, so one reply can report them all. An entry for a broken rule adds [`rule` and `message`](#your-own-message-for-a-rule). Its first entry is the field `path` names. A fallback value is checked outside the handler, so a fallback of the wrong type stays fatal. Without such a `catch`, with a handler such as `catch Validation`, or for a limit such as `KS_RESOURCE_LIMIT` past depth 48, the boundary stays fatal. `return` in a recovery is accepted only as the handler of a whole binding and reports `KS_RETURN` elsewhere. A conversion overflow such as an oversized money amount is caught here too, as `KS_OVERFLOW`. A map or list literal is checked as one value, so a failing field is caught. Text is not parsed into numbers here: `"12"` for an `int` field is `KS_TYPE`. [`T.fromForm`](#read-a-form) reads the text of a form. Inside a block handler the binding's `catch` answers first, so an F9 `fail` hook sees the failure only if the handler rethrows it. The [boundary tests](../tests/boundary.rs) run every case on the VM and standalone.
 
 A record [given to a model library](#query-fields), and a `Self` or `Paged<Self>` that comes back, is checked by the same handler. The binding needs no type: `let saved = Note->add(id: next, title: form.title) catch Type => return invalid(err.errors)`.
 

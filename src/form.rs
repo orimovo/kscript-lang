@@ -376,6 +376,8 @@ pub fn planned(input: Val, spec: &str, rules: &[Rule]) -> Result<Val, String> {
                 expected: declared(record, field, rules),
                 code: code.into(),
                 fields: vec![],
+                rule: "",
+                message: String::new(),
             });
         }
         values.push(match value {
@@ -402,6 +404,8 @@ pub fn answered(input: Val, spec: &str, rules: &[Rule]) -> Result<Val, String> {
         expected,
         code: code.into(),
         fields: vec![],
+        rule: "",
+        message: String::new(),
     };
     let Some(record) = lines.next().and_then(|ty| rule(ty, rules)) else {
         return Ok(together(Val::Null, &[fault("", String::new(), LIMIT)]));

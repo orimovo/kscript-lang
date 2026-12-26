@@ -163,6 +163,11 @@ impl Encoder {
             for term in &rule.checks {
                 self.text(term)?;
             }
+            self.usize(rule.hooks.len())?;
+            for hook in &rule.hooks {
+                self.bool(hook.tidy)?;
+                self.usize(hook.body)?;
+            }
         }
         self.image()
     }

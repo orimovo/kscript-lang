@@ -627,6 +627,7 @@ fn signature_rule(params: Vec<String>, result: String, sealed: bool, name: Strin
         text: vec![],
         variants: vec![],
         checks: vec![],
+        hooks: vec![],
         fields,
         optional: Default::default(),
         name,

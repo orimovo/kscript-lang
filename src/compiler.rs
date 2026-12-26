@@ -25,6 +25,7 @@ pub(crate) use add_ons::{Fits, list as list_add_ons};
 pub(crate) use arguments::{method_flags, method_words};
 pub(crate) use derived::link_marks;
 mod builders;
+mod checks;
 mod closures;
 mod contracts;
 mod crossfield;
@@ -82,6 +83,27 @@ fn err(code: &str, span: Span, message: &str) -> Value {
 fn bare_call(e: &Expr, name: &str) -> bool {
     matches!(&e.kind, E::Call(f, args)
         if args.is_empty() && matches!(&f.kind, E::Name(found) if found == name))
+}
+fn describe_messages(rule: &mut Value, written: &[(String, String)]) {
+    for (name, message) in written {
+        rule["messages"][name] = json!(message);
+    }
+}
+// How `Rule::checks` of a type with no fields holds its own messages.
+fn messages(written: &[(String, String)]) -> Vec<crate::Name> {
+    let term = |(rule, message): &(String, String)| format!("${rule}:{message}");
+    let mut terms: Vec<crate::Name> = written.iter().map(term).collect();
+    if !terms.is_empty() {
+        terms.push(";".into());
+    }
+    terms
+}
+// A written value that breaks a rule is told the rule's own message.
+#[cold]
+fn refused(rule: &Rule, value: &Val, code: &str, span: Span, text: &str) -> Value {
+    let own = rule.broke(value).filter(|_| code == "KS_REFINEMENT");
+    let own = own.map(|(_, message)| message).filter(|m| !m.is_empty());
+    err(code, span, own.unwrap_or(text))
 }
 fn dotted(e: &Expr) -> Option<String> {
     match &e.kind {
@@ -664,6 +686,9 @@ static SIGNATURE: Refinement = Refinement {
     mapping: None,
     rules: vec![],
     asked: None,
+    messages: vec![],
+    tidy: None,
+    check: None,
     requires: Vec::new(),
     params: Vec::new(),
     contract: Vec::new(),
@@ -740,6 +765,8 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
             || decl.fold != 0
             || pattern.is_some()
             || decl.one_of
+            || decl.tidy.is_some()
+            || decl.check.is_some()
             || !decl.choices.is_empty())
     {
         return Err(err(
@@ -758,7 +785,18 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
         text: vec![],
         numbers: vec![],
         variants: vec![],
-        checks: vec![],
+        // A type with fields replaces these with the rules between them.
+        checks: messages(&decl.messages),
+        // Their bodies are known once the functions are numbered.
+        hooks: [(&decl.tidy, true), (&decl.check, false)]
+            .into_iter()
+            .filter(|(named, _)| named.is_some())
+            .map(|(_, tidy)| crate::refinement::Hook {
+                tidy,
+                body: usize::MAX,
+                run: None,
+            })
+            .collect(),
         fields: BTreeMap::new(),
         optional: distinct(decl.optional.iter().cloned()),
         // An inline field rule is reported as its base type, never its
@@ -881,6 +919,7 @@ impl<'a> Context<'a> {
                     text: vec![],
                     variants: vec![],
                     checks: vec![],
+                    hooks: vec![],
                     fields: BTreeMap::from([("#item".into(), element)]),
                     optional: Default::default(),
                     name: match self.declarations[item].name.as_str() {
@@ -1139,9 +1178,15 @@ impl<'a> Context<'a> {
             ));
         }
         if let Some(id) = rule_id(&kind) {
-            self.program.rules[id]
-                .check(value.clone(), false, false, &self.program.rules)
-                .map_err(|code| err(&code, at, "Invalid constant for the declared type"))?;
+            if self.runs_code(id) {
+                return Err(err("KS_CHECK", at, checks::CONSTANT));
+            }
+            let rule = &self.program.rules[id];
+            rule.check(value.clone(), false, false, &self.program.rules)
+                .map_err(|code| {
+                    let text = "Invalid constant for the declared type";
+                    refused(rule, &value, &code, at, text)
+                })?;
         }
         Ok(Constant {
             value,
@@ -1200,18 +1245,55 @@ impl<'a> Context<'a> {
         })
     }
     fn check_default(&self, owner: usize, default: &Expr, expected: &str) -> Result<()> {
-        self.default_value(owner, default, expected)?
-            .and_then(|v| match rule_id(expected) {
-                Some(id) => self.program.rules[id].check(
-                    v,
-                    expected.ends_with('?'),
-                    false,
-                    &self.program.rules,
-                ),
-                None => v.coerce(expected),
-            })
-            .map_err(|code| err(&code, span(default), "Invalid default"))?;
+        let at = span(default);
+        let failed = |code: String| err(&code, at, "Invalid default");
+        let value = self
+            .default_value(owner, default, expected)?
+            .map_err(failed)?;
+        match rule_id(expected) {
+            Some(id) => {
+                let nullable = expected.ends_with('?');
+                self.check_written(id, &value, nullable, false)
+                    .map_err(|code| {
+                        let rule = &self.program.rules[id];
+                        refused(rule, &value, &code, at, "Invalid default")
+                    })?;
+            }
+            None => drop(value.coerce(expected).map_err(failed)?),
+        }
         Ok(())
+    }
+    /// Holds a written value to its type while building. `tidy:` and `check:`
+    /// run when the program does: only the other rules of a type with a check
+    /// are tried, none of a type that tidies, and there is then no converted
+    /// value to keep.
+    fn check_written(
+        &self,
+        id: usize,
+        value: &Val,
+        nullable: bool,
+        choice: bool,
+    ) -> std::result::Result<Option<Val>, String> {
+        let rules = &self.program.rules;
+        if !self.runs_code(id) {
+            return rules[id]
+                .check(value.clone(), nullable, choice, rules)
+                .map(Some);
+        }
+        let rule = &rules[id];
+        if rule.hooks.iter().any(|hook| hook.tidy) {
+            // The rules look at what `tidy:` gives, so only the base is known.
+            if !(nullable && *value == Val::Null || choice && *value == Val::Bool(false)) {
+                value.clone().coerce(rule.base)?;
+            }
+        } else if !rule.hooks.is_empty() {
+            let bare = Rule {
+                hooks: vec![],
+                ..rule.clone()
+            };
+            bare.check(value.clone(), nullable, choice, rules)?;
+        }
+        Ok(None)
     }
     // Composed interfaces may give one field several defaults. One that
     // composes another overrides it. The rest must agree.
@@ -2294,6 +2376,7 @@ fn compile_with_root(
 ) -> Result<Compiled> {
     let arena = std::cell::OnceCell::new();
     let (wrapping, declared) = (std::cell::OnceCell::new(), std::cell::OnceCell::new());
+    let checking = std::cell::OnceCell::new();
     #[cfg(feature = "host")]
     let reading = std::cell::OnceCell::new();
     let mut cx = Context::new(modules, 0, every)?;
@@ -2390,6 +2473,13 @@ fn compile_with_root(
                             let kind = if rule.one_of { "oneOf" } else { "not" };
                             descriptor["rules"][key][kind] = list;
                         }
+                        describe_messages(&mut descriptor["rules"][key], &inline.messages);
+                        if let Some(named) = &inline.tidy {
+                            descriptor["rules"][key]["tidy"] = json!(checks::written(named));
+                        }
+                        if let Some(named) = &inline.check {
+                            descriptor["rules"][key]["check"] = json!(checks::written(named));
+                        }
                     }
                     let cross = cx.cross_field_rules(id);
                     if !cross.is_empty() {
@@ -2422,6 +2512,13 @@ fn compile_with_root(
                     }
                     descriptor["min"] = json!(rule.min);
                     descriptor["max"] = json!(rule.max);
+                    describe_messages(&mut descriptor, &decl.messages);
+                    if let Some(named) = &decl.tidy {
+                        descriptor["tidy"] = json!(checks::written(named));
+                    }
+                    if let Some(named) = &decl.check {
+                        descriptor["check"] = json!(checks::written(named));
+                    }
                     if decl.sealed {
                         descriptor["sealed"] = json!(true);
                     }
@@ -2494,6 +2591,16 @@ fn compile_with_root(
         for (at, (m, f)) in reading.get_or_init(|| built).iter().enumerate() {
             cx.functions.push((*m, f));
             cx.settings.blocks[at].reads = cx.functions.len();
+        }
+    }
+    // The function that runs each `tidy:` and `check:` of a type.
+    let built = cx.check_functions();
+    for (id, tidy, m, f) in checking.get_or_init(|| built) {
+        cx.functions.push((*m, f));
+        let body = cx.functions.len();
+        let mut hooks = cx.program.rules[*id].hooks.iter_mut();
+        if let Some(hook) = hooks.find(|hook| hook.tidy == *tidy) {
+            hook.body = body;
         }
     }
     // A composed method that reads a field of a composing type fails on the
@@ -2573,6 +2680,8 @@ fn compile_with_root(
         c.cx.program.bodies.push(c.body);
     }
     cx.kept()?;
+    // Before the rights: no right would allow what a check may not do.
+    cx.check_checks()?;
     cx.check_parallel()?;
     cx.check_keyed_calls()?;
     #[cfg(feature = "host")]
@@ -2631,6 +2740,7 @@ fn compile_with_root(
         own.push(modules[deferred.module].is_local());
         cx.program.bodies.push(deferred.body);
     }
+    cx.program.link_checks();
     Ok(Compiled {
         entry: cx.entry,
         program: cx.program,
@@ -3198,20 +3308,23 @@ impl Compiler<'_, '_> {
                 value.and_then(|e| rule_literal(e, self.blocks()))
             };
             if let Some(lit) = literal {
-                let checked = lit
-                    .and_then(|v| rule.check(v, nullable, choice, &self.cx.program.rules))
-                    .map_err(|code| {
-                        err(&code, where_, "Value does not satisfy the declared type")
-                    })?;
+                let text = "Value does not satisfy the declared type";
+                let lit = lit.map_err(|code| err(&code, where_, text))?;
+                let checked = self
+                    .cx
+                    .check_written(id, &lit, nullable, choice)
+                    .map_err(|code| refused(rule, &lit, &code, where_, text))?;
                 // Store the validated representation, including conversions
                 // where the source literal has a different base type.
-                let op = match checked {
-                    Val::Handle(s) => Op::Handle(self.key(&s)),
-                    Val::Str(s) => Op::String(self.key(&s)),
-                    _ => return Ok(()),
-                };
-                *self.body.ops.last_mut().unwrap() = op;
-                return Ok(());
+                if let Some(checked) = checked {
+                    let op = match checked {
+                        Val::Handle(s) => Op::Handle(self.key(&s)),
+                        Val::Str(s) => Op::String(self.key(&s)),
+                        _ => return Ok(()),
+                    };
+                    *self.body.ops.last_mut().unwrap() = op;
+                    return Ok(());
+                }
             }
             let actual_base = self.cx.underlying(actual);
             let base = actual_base.trim_end_matches('?');

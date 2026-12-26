@@ -554,13 +554,13 @@ fn rule_keys_complete_inside_type_declarations_by_base() {
             "type A with [string] {\n    ZZ",
             "ZZ",
             vec![
-                "min: ", "max: ", "oneOf: ", "not: ", "trim", "lower", "upper",
+                "min: ", "max: ", "oneOf: ", "not: ", "tidy: ", "check: ", "trim", "lower", "upper",
             ],
         ),
         (
             "type A with [int] { ZZ",
             "ZZ",
-            vec!["min: ", "max: ", "oneOf: ", "not: "],
+            vec!["min: ", "max: ", "oneOf: ", "not: ", "tidy: ", "check: "],
         ),
         (
             "type A with [string] { trim, min: 3\n    lZZ",

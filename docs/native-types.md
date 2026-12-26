@@ -94,6 +94,8 @@ flowchart LR
 | `string` | Unicode scalar count | Exact text after conversion to string |
 | `handle` | ASCII name length excluding `@` | Canonical handles, so `@ADMIN` matches `@admin` |
 
+**Own messages.** `min: 3 else "Use 3 letters or more"` gives a rule your own words. A caught failure then carries `rule: "min"` and the message, see [your own message for a rule](language.md#your-own-message-for-a-rule). It runs no code.
+
 Use `oneOf` to allow a nonempty set of literals or `not` to exclude literals. Pick one list per refinement. Bounds apply in both cases. Values are checked after conversion to the base type, so `@ADMIN` and `@admin` match the same handle. For example, the [schema builder](../examples/blocks/model.kscript) restricts a block argument with this rule.
 
 ```kscript
@@ -108,7 +110,7 @@ type Username with [string] { trim, lower, min: 5, max: 200 }
 
 **Pattern (F21b).** `pattern: /[a-z0-9_]+/` on a `string` refinement must match the whole mapped value. It is the literal of a [regular expression](#regular-expressions), with the same flags, engine and errors. `^` and `$` are allowed and change nothing at the ends. Text over 64 KiB fails the rule, whatever `max` says. Quoted text, `pattern: "[a-z]+"`, still works without flags. ⚠️ A pattern is a check only. No `CHECK` constraint is generated from it, because SQL regex dialects differ.
 
-Imported libraries can use their own refinements in function signatures without a core change. Each declaration has a module-specific identity. A caller cannot satisfy another module's rules just by using the same name. The current implementation supports individual and nullable refinements. Lists of refinements, unions containing them, executable validation and custom storage remain planned.
+Imported libraries can use their own refinements in function signatures without a core change. Each declaration has a module-specific identity. A caller cannot satisfy another module's rules just by using the same name. The current implementation supports individual and nullable refinements. Lists of refinements, unions containing them and custom storage remain planned. Your own steps are [`tidy:` and `check:`](language.md#your-own-tidying-and-check).
 
 A type name is local to its file unless it is exported. An importer writes an `export type` as `lib.Type`, or lists it as in `import "lib" { Type }`.
 
@@ -299,7 +301,7 @@ None of these exists yet. A binding such as `let d: date = "2026-01-01"` fails w
 | `date`, `datetime` | Time boundaries and normalisation |
 | `color`, `country` | Normalisation and packed representation |
 
-The following extended validator remains a design example.
+An expression in the type remains a design example. Write a function and name it with [`check:`](language.md#your-own-tidying-and-check).
 
 ```kscript fragment
 type Username with [handle] {
