@@ -494,6 +494,12 @@ pub fn map(stack: &mut Vec<Val>, n: usize) -> Result<Val, String> {
     v.check_text_limits()?;
     Ok(v)
 }
+pub fn map_as(stack: &mut Vec<Val>, n: usize, shape: u32) -> Result<Val, String> {
+    Ok(match map(stack, n)? {
+        Val::Map(items) => Val::Map(items.with_shape(shape)),
+        other => other,
+    })
+}
 // Render short joins into a stack buffer. Spill once on larger output.
 // No fragment is split across buffers or UTF-8 code points.
 struct JoinBuffer {
@@ -582,6 +588,15 @@ pub fn join(stack: &mut Vec<Val>, n: usize) -> Result<Val, String> {
 /// the result, so only this spelling converts a hidden value.
 pub fn cast(value: Val, ty: &str, rules: &[crate::refinement::Rule]) -> Result<Val, String> {
     cast_in(value, ty, rules, false)
+}
+/// `cast` of what a picked method gave. A failure says which method ran.
+pub fn cast_own(
+    value: Val,
+    ty: &str,
+    rules: &[crate::refinement::Rule],
+    words: &str,
+) -> Result<Val, String> {
+    cast(value, ty, rules).inspect_err(|code| crate::problems::picked(code, words))
 }
 // `decode` reads a tagged enum's wire shape wherever the type nests one.
 pub fn cast_in(

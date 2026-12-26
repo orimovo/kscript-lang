@@ -87,6 +87,7 @@ pub(super) fn instance_spellings(t: &str) -> Vec<&str> {
 
 pub(super) fn placeholder() -> Rule {
     Rule {
+        shape: 0,
         base: "map",
         min: None,
         max: None,

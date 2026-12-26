@@ -15,6 +15,7 @@ KS_BLOCK_METHOD	Block method not available here	A method called on a block value
 KS_BOOTSTRAP	Invalid bootstrap block	A bootstrap block may appear once, directly in an app file, and name each target once.	Keep a single well-formed bootstrap block in the app file and remove any extra or repeated ones.
 KS_BUILD	Native build failed	Building a standalone executable requires a valid program, a usable build template and a writable output path.	Fix the reported cause, then rerun the build with a new output path that is not an existing file.
 KS_BUILD_IO	Build session input or output failed	The build session reads JSON requests from stdin and writes results to stdout, and that stream broke.	Restart with kscript build FILE --session and send one JSON request per line.
+KS_BUILT_IN_NAME	Method named like a built-in	This method needs a right, and only a call that writes the type runs it. A caller that cannot name the type gets the built-in of the same name.	Keep the name if that is what you want, else give the method a name that no built-in has.
 KS_BYTECODE	Invalid compiled program	A compiled program must be valid bytecode produced by the KScript compiler.	Rebuild the program from source with the same kscript version; do not edit compiled output.
 KS_CALL	Call to an unknown or out-of-scope function	A call must name a function that exists in scope with the declared name.	Check the function name spelling and import it, or define it at top level before calling it.
 KS_CANCELLED	Operation was cancelled	A long-running host operation such as a folder copy stopped because cancellation was requested.	Run the operation again and let it finish.
@@ -231,6 +232,7 @@ KS_TRAILING	Unexpected trailing input	A call must end after its closing parenthe
 KS_TYPE	Value has the wrong type	A value must match the type its declaration or refinement requires.	Pass a value of the declared type or convert it first. The message names the expected and actual types.
 KS_UNREACHABLE	Match arm can never run	An arm or rule match line whose values earlier ones already take, or an any arm after every variant is named, is never chosen.	Remove the arm. Keep an any arm only for a nullable subject or an open input.
 KS_UNSUPPORTED	Unsupported operation	Only operations the runtime implements can be executed.	Use only copy to the destination grant without overwrite.
+KS_UNTYPED_CALL	Give the variable its type	The value's own method of that name needs a right. A call where no type is written never runs it, and the built-in does not stand in.	Write the type where the value is declared, as in let order: Order = ...
 KS_UNUSED_RESULT	Result is dropped	This call changes nothing by itself. It gives back a new value, and nothing keeps it.	Assign the result, or call the method on a var in a statement of its own.
 KS_UPDATE	Update failed	The update command works only on a managed installation and must verify and install the release.	Reinstall with the official installer, then rerun kscript update.
 KS_USAGE	Invalid command usage	The command was called with arguments it does not accept.	Run kscript help or kscript help COMMAND for usage.

@@ -251,6 +251,9 @@ impl Compiler<'_, '_> {
             place: None,
             stacked: None,
             updating: None,
+            plain_call: None,
+            picked_call: false,
+            own_result: None,
             returned: (usize::MAX, updates::Back::Other),
             kept: None,
         };
@@ -616,6 +619,7 @@ fn signature_rule(params: Vec<String>, result: String, sealed: bool, name: Strin
     let mut fields = crate::values::ordered(params.map(|(i, kind)| (i.to_string(), kind)));
     fields.insert(crate::refinement::RESULT.into(), result);
     Rule {
+        shape: 0,
         base: FUNCTION,
         min: None,
         max: None,

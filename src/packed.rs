@@ -19,7 +19,7 @@ pub enum Packed {
     Money(String, i64),
     Bytes(Vec<u8>),
     List(Vec<Packed>),
-    Map(Vec<(String, Packed)>, u32, Option<String>),
+    Map(Vec<(String, Packed)>, (u32, u32), Option<String>),
     Hidden(Box<Packed>),
 }
 
@@ -83,7 +83,7 @@ impl Room {
                     .iter()
                     .map(|(key, item)| Some((self.text(key)?, self.pack(item, depth + 1)?)))
                     .collect::<Option<_>>()?,
-                items.mark(),
+                (items.mark(), items.shape()),
                 match items.written() {
                     Some(written) => Some(self.text(written)?),
                     None => None,
@@ -111,11 +111,12 @@ pub fn unpack(value: &Packed) -> Val {
         Packed::Money(code, units) => Val::Money(text(code), *units),
         Packed::Bytes(v) => Val::Bytes(v.as_slice().into()),
         Packed::List(items) => Val::List(Shared::new(items.iter().map(unpack).collect())),
-        Packed::Map(items, mark, written) => {
+        Packed::Map(items, (mark, shape), written) => {
             let map: std::collections::BTreeMap<_, _> =
                 items.iter().map(|(k, v)| (k.clone(), unpack(v))).collect();
             let written = written.as_deref().map(Into::into);
-            Val::Map(Shared::new(map).with_mark(*mark).with_written(written))
+            let map = Shared::new(map).with_mark(*mark).with_shape(*shape);
+            Val::Map(map.with_written(written))
         }
         Packed::Hidden(inner) => Val::Hidden(Rc::new(unpack(inner))),
     }
