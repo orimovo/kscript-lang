@@ -28,6 +28,10 @@ on:
         description: The artifact of the calling run with the Linux developer tools. Runs the library tests with them, and nothing else
         type: string
         default: ''
+      base:
+        description: The commit without the change. A library test that fails there the same way does not stop it
+        type: string
+        default: ''
     outputs:
       passed:
         description: How many library checks passed. Empty when none ran
@@ -140,7 +144,9 @@ jobs:
           - {os: windows-2022, part: queues}
           - {os: windows-2022, part: deaths}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: ${{ inputs.cli && 15 || 60 }}
+    # A run that passes takes about 10 minutes. After a failure it also builds the
+    # compiler without the change and runs the part again.
+    timeout-minutes: ${{ inputs.cli && 40 || 60 }}
     outputs:
       passed: ${{ steps.libraries.outputs.passed }}
     defaults:
@@ -189,6 +195,16 @@ jobs:
       # Artifacts drop the executable bit.
       - if: inputs.cli
         run: chmod +x target/release/*
+      # Only built after a failure, to tell this change's doing from a library
+      # that the base breaks already (tools/ecosystem.py).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: inputs.base
+        with:
+          ref: ${{ inputs.base }}
+          path: target/base
+          persist-credentials: false
+      - if: inputs.base
+        run: rustup target add x86_64-unknown-linux-musl
       # Two minutes of work, and always the same for the same sources. Only main
       # saves it, so a pull request never chooses what another one runs.
       - name: Name the native service by its sources
@@ -218,11 +234,13 @@ jobs:
         id: libraries
         env:
           PART: ${{ matrix.part }}
+          BASE: ${{ inputs.base }}
         run: |
           set -euo pipefail
           py=python3; ext=""; if [[ "$RUNNER_OS" == Windows ]]; then py=python; ext=.exe; fi
           args=(--libraries target/libraries-main --kscript "target/release/kscript$ext" --output target/ecosystem --part "$PART")
           if [[ "$RUNNER_OS" == Linux && "$PART" != packages ]]; then args+=(--service target/native/release/kscript-services); fi
+          if [[ -n "$BASE" ]]; then args+=(--base target/base); fi
           $py -B tools/ecosystem.py run "${args[@]}"
       # ci.yml has a job of its own for this, without the database.
       - name: Send hostile traffic to a built application with a database and sign-in

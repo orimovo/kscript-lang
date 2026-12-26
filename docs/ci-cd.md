@@ -56,7 +56,7 @@ gh run view RUN_ID                                                         # nam
 
 ### The library tests before a merge
 
-A change to the language can break every library while all tests here pass. The `libraries` job of `ci.yml` runs the libraries' own tests against the change, on Linux.
+A change to the language can break every library while all tests here pass. The `libraries` job of `ci.yml` runs the libraries' own tests against the change, on Linux. It fails only for what the change breaks. The libraries themselves are released when they pass with the newest KScript release, so they [do not wait for main](https://github.com/orimovo/kscript-libraries#tested-and-released-on-their-own).
 
 | Question | Answer |
 | --- | --- |
@@ -66,10 +66,10 @@ A change to the language can break every library while all tests here pass. The 
 | A test that fails now and then | It runs once more. If it passes then, the run shows a warning and passes. After three failures nothing is repeated |
 | For which changes | Any that can reach a library: `src/`, the build files and `examples/`. Not documents, tests, tools or the site. The list is in [ci_platforms.py](../tools/ci_platforms.py), and a path it does not know runs them |
 | What it builds | Nothing of the compiler: it takes the CLI of the `package` job. The native service comes from a cache that only main fills, and is built when the libraries have changed it |
-| What it costs | Each job may take 15 minutes. The pull request that changes these jobs has their measured times |
+| What it costs | A passing job takes about 10 minutes and may take 40, for the second run after a failure. The pull request that changes these jobs has their measured times |
 | A branch without a PR | `gh workflow run branch.yml -R orimovo/kscript-libraries -f compiler=BRANCH` |
 | A change that the libraries must follow | Change the libraries first, so that they work with both compilers, then merge here |
-| When the libraries are broken on their own main | The job fails for every language change until they are repaired. The push run of [compatibility.yml](../.github/workflows/compatibility.yml) shows whether main fails too |
+| When the libraries are broken with compiler main | A job with a failure builds the commit without the change and runs its part again with it, on a clean copy of the libraries. What fails there the same way is a warning, not a failure: a script by its first code and exit status, a test case by its name and code. A list that ends early is never excused. ⚠️ A script that is red on main hides any new fault in it until it is repaired. The push and nightly runs of [compatibility.yml](../.github/workflows/compatibility.yml) stay red, and the nightly one opens an issue for the compiler's owner |
 
 ### Line coverage
 
