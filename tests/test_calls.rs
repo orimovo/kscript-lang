@@ -322,6 +322,21 @@ fn main(times: int = 1): int {
 }
 
 #[test]
+fn a_script_of_a_test_has_the_steps_of_a_test() {
+    let p = Project::new(
+        r#"fn testEnds() {
+    let ran = test.run("endless.kscript")
+    assert(ran.code == 3 and ran.errors->contains("KS_STEP_LIMIT"))
+}"#,
+    );
+    p.write(
+        "app/endless.kscript",
+        "var n = 0\nwhile true { n = (n + 1) % 1000 }\n",
+    );
+    p.passes(&[], 1);
+}
+
+#[test]
 fn a_script_of_a_test_may_print_one_mebibyte() {
     let p = Project::new(
         r#"fn testAll() { assert(test.run("all.kscript").output.length == 1048576) }

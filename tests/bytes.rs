@@ -121,7 +121,7 @@ fn untyped_values_refuse_bytes_at_run_time() {
         ("join", "let s = [v]->join()"),
         (
             "size",
-            "var b = 'x'->toBytes()\nfor i in 0..21 { b = b->join(b) }",
+            "var b = 'x'->toBytes()\nfor i in 0..32 { b = b->join(b) }",
         ),
     ] {
         let (_dir, path) = script(

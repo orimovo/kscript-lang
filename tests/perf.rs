@@ -1,3 +1,4 @@
+use crate::support::program::stood;
 use serde_json::Value;
 use std::{
     fs,
@@ -104,7 +105,8 @@ fn borrowed_index_preserves_the_failing_instruction() {
     assert!(source.contains("s.tick_at(0,8,2)?;"));
     let out = script.native(3);
     assert!(out.stdout.is_empty());
-    assert_eq!(out.stderr, b"KS_INDEX (function 0, instruction 8)\n");
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(stderr.starts_with(&stood(&error)), "{stderr}");
 }
 
 #[test]
@@ -129,7 +131,7 @@ echo chosen
     let source = generated["source"].as_str().unwrap();
     assert!(source.contains("s.tick_at(1,2,"));
     assert!(source.contains("s.tick_at(2,4,"));
-    assert!(source.contains("let result=f3(s,next);s.leave(next);result?"));
+    assert!(source.contains("let result=f3(s,next);s.leave(next);result.map_err("));
     assert_eq!(script.invoke("run", 0)["output"], "4\n6\n16\n7");
     assert_eq!(script.native(0).stdout, b"4\n6\n16\n7\n");
 }
@@ -152,10 +154,11 @@ fn checked_failures_keep_the_original_operation_and_location() {
         assert_eq!(failure["end"], op["end"]);
         let output = script.native(3);
         assert!(output.stdout.is_empty());
-        assert_eq!(
-            String::from_utf8(output.stderr).unwrap().trim(),
-            format!("{code} (function {body}, instruction {pc})")
-        );
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(stderr.starts_with(&stood(&failure)), "{stderr}");
+        // A call that is written out in its caller is still named.
+        let calls = stderr.lines().filter(|line| line.contains("called at"));
+        assert_eq!(calls.count(), body, "{stderr}");
     }
 }
 
@@ -175,7 +178,7 @@ fn scalar_limits() {
         -> (Result<(), String>, (usize, usize)) {
         let mut state = State {
             methods: Default::default(), thrown: None, rules: RULES.get_or_init(rules), locals: vec![Val::Null; locals], stack: vec![Val::Null; stack],
-            output: runtime::Output::held(), depth, remaining, next_check: State::next_check(remaining), location: (0, 0), floor: 0
+            output: runtime::Output::held(), depth, remaining, next_check: State::next_check(remaining), location: (0, 0), null: (0, 0), floor: 0
         };
         let outcome = f0(&mut state, 0);
         if outcome.is_ok() {

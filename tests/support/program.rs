@@ -27,8 +27,18 @@ impl Program {
     }
 
     pub fn file(self, name: &str, source: &str) -> Self {
-        fs::write(self.0.join(name), source).unwrap();
+        let path = self.0.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, source).unwrap();
         self
+    }
+
+    /// What a command in the folder of the project answers.
+    #[allow(dead_code)]
+    pub fn run(&self, args: &[&str]) -> Value {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_kscript"));
+        let output = command.current_dir(&self.0).args(args).output().unwrap();
+        serde_json::from_slice(&output.stdout).unwrap_or_else(|_| panic!("{output:?}"))
     }
 
     pub fn invoke(&self, command: &str, args: &[&str], status: i32) -> Value {
@@ -73,6 +83,25 @@ impl Program {
     }
 }
 
+/// How a built program begins to say what the VM said as `error`.
+#[allow(dead_code)]
+pub fn stood(error: &Value) -> String {
+    let file = error["file"].as_str().unwrap().rsplit(['/', '\\']).next();
+    let (code, at) = (error["code"].as_str().unwrap(), &error["span"]);
+    format!("{code} {}:{}:{}", file.unwrap(), at["line"], at["column"])
+}
+
+/// The code in the line that a service writes for a request that failed.
+#[allow(dead_code)]
+pub fn logged(line: &str) -> String {
+    let read: Value = serde_json::from_str(line).unwrap_or_else(|_| panic!("{line}"));
+    assert_eq!(
+        (&read["level"], &read["logger"]),
+        (&"error".into(), &"http".into())
+    );
+    read["error"].as_str().unwrap().to_owned()
+}
+
 /// `check` reports `code` at the last `offending` text of `source`.
 pub fn rejects(source: &str, code: &str, offending: &str) {
     let program = Program::new(source);
@@ -81,4 +110,22 @@ pub fn rejects(source: &str, code: &str, offending: &str) {
     let start = source.rfind(offending).unwrap();
     assert_eq!(found["start"], start, "{source}\n{found}");
     assert_eq!(found["end"], start + offending.len(), "{source}\n{found}");
+}
+
+/// Runs the first example below `heading` of a chapter, in the VM and as a
+/// built program. Its comments after an `echo`, or on a line of their own,
+/// say what it prints.
+pub fn documented(chapter: &str, heading: &str) {
+    let text = fs::read_to_string(format!("docs/{chapter}")).unwrap();
+    let text = text.replace("\r\n", "\n");
+    let (_, text) = text.split_once(&format!("\n{heading}\n")).unwrap();
+    let (_, text) = text.split_once("```kscript\n").unwrap();
+    let (source, _) = text.split_once("\n```").unwrap();
+    let printed = |line: &str| {
+        let (code, said) = line.rsplit_once("// ")?;
+        let code = code.trim();
+        (code.is_empty() || code.starts_with("echo ")).then(|| said.to_owned())
+    };
+    let printed: Vec<String> = source.lines().filter_map(printed).collect();
+    Program::new(source).prints(&printed.join("\n"));
 }

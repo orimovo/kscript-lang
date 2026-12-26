@@ -240,6 +240,10 @@ pub(crate) const ENVIRONMENT: &[(&str, &str)] = &[
         "Directory that holds the installed tools and selected libraries.",
     ),
     (
+        "KSCRIPT_SCHEDULE_ROUND",
+        "Set by `kscript schedule` for each round it starts. Leave it alone.",
+    ),
+    (
         "KSCRIPT_NO_OPERATOR_MARK",
         "Set it and `kscript db migrate` gets no operator mark. `kscript serve` sets it for a database that it did not start.",
     ),

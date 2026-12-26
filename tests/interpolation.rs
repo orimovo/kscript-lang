@@ -1,3 +1,4 @@
+use crate::support::program::stood;
 use serde_json::Value;
 use std::{
     fs,
@@ -58,17 +59,8 @@ fn parity(source: &str, expected: Result<&str, (&str, &str)>) {
             assert_eq!(error["code"], code, "{error}");
             assert_eq!(error["start"], start);
             assert_eq!(error["end"], start + span.len());
-            let bytecode = cli("bytecode", 0);
-            let pc = bytecode["result"]["bodies"][0]["instructions"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .position(|op| op["start"] == start && op["end"] == start + span.len())
-                .unwrap();
-            assert_eq!(
-                String::from_utf8(native.stderr).unwrap(),
-                format!("{code} (function 0, instruction {pc})\n")
-            );
+            let stderr = String::from_utf8(native.stderr).unwrap();
+            assert!(stderr.starts_with(&stood(error)), "{stderr}");
             assert!(native.stdout.is_empty());
         }
     }
@@ -151,7 +143,7 @@ echo "{{nested}}"
 }
 
 // After 18 doublings, tile has 2^18 scalars at four bytes each. The
-// accumulated body is one tile character shorter, leaving four bytes free.
+// accumulated body is one tile character shorter.
 const MULTIBYTE: &str = r#"
 var body = ""
 var tile = "🦀"
@@ -164,27 +156,12 @@ let full = "{body}🦀"
 "#;
 
 #[test]
-fn aggregate_byte_limit() {
+fn text_of_many_bytes_joins_past_a_mebibyte() {
     parity(
         &format!(
-            "{MULTIBYTE}\nassert(full == tile)\nassert(below == body + '€')\necho \"{{below.length}} {{full.length}}\""
+            "{MULTIBYTE}\nassert(full == tile)\nassert(below == body + '€')\necho \"{{below.length}} {{full.length}}\"\n\
+             let more = \"{{full}}a{{full}}\"\necho \"{{more.length}} {{more[262144]}}\""
         ),
-        Ok("262144 262144"),
+        Ok("262144 262144\n524289 a"),
     );
-    parity(
-        &format!("{MULTIBYTE}\necho \"{{full}}a\""),
-        Err(("KS_RESOURCE_LIMIT", r#""{full}a""#)),
-    );
-}
-
-#[test]
-fn oversized_operand_and_error_precedence() {
-    let huge = "🦀".repeat(1 << 18) + "x";
-    let prefix = format!("{MULTIBYTE}\nlet huge = '{huge}'\n");
-    for (expr, code) in [
-        (r#""{full}{huge}""#, "KS_VALUE_LIMIT"),
-        (r#""{full}x{huge}""#, "KS_RESOURCE_LIMIT"),
-    ] {
-        parity(&format!("{prefix}echo {expr}"), Err((code, expr)));
-    }
 }

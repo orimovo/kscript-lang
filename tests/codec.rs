@@ -83,11 +83,7 @@ fn json_refuses_malformed_and_over_limit_input() {
         "'// 1'",
         "'/**/1'",
         "'['->repeat(70)",
-        "'[' + '1,'->repeat(10000) + '1]'",
         "'['->repeat(49) + ']'->repeat(49)",
-        // Each parses alone but exceeds the runtime's aggregate size cap.
-        "'[' + '1e308,'->repeat(9999) + '1]'",
-        "'[' + ('[' + '1,'->repeat(9999) + '1],')->repeat(20) + '1]'",
     ]);
     source.push_str("assert(('['->repeat(48) + ']'->repeat(48))->parseJson() != null)\n");
     source.push_str("assert(('[' + '1,'->repeat(9999) + '1]')->parseJson().length == 10000)\n");

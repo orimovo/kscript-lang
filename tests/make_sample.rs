@@ -180,7 +180,6 @@ fn a_sample_that_shows_no_object_writes_nothing() {
         ("{\"\": 1}", None),
         (&deep(32), Some(1)),
         (&format!("{{{}}}", many.join(",")), None),
-        (&items, None),
     ] {
         work.put("sample.json", text);
         let e = work.refuse(&["type", "Repo", "--sample", "sample.json"]);
@@ -189,7 +188,7 @@ fn a_sample_that_shows_no_object_writes_nothing() {
         assert_eq!(e["line"].as_u64(), line, "{short} {e}");
         assert!(!e.to_string().contains("opsecret"), "{e}");
     }
-    for text in [deep(31), format!("{{{}}}", many[1..].join(","))] {
+    for text in [deep(31), format!("{{{}}}", many[1..].join(",")), items] {
         work.put("sample.json", &text);
         work.make(&["type", "Repo", "--sample", "sample.json", "--dry-run"]);
     }
