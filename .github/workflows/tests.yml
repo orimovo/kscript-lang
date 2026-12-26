@@ -149,9 +149,9 @@ jobs:
         run: python3 -B tools/starter_upgrade.py --new target/debug/kscript
       - if: matrix.shard == inputs.of && inputs.only == ''
         run: cargo nextest run --locked --features fmt --test it -E 'test(/^formatter::/)'
-      # The parallel build was the longest unpartitioned step on the last shard.
-      - if: matrix.shard == 2 && inputs.only == ''
-        run: cargo nextest run --locked --features parallel-exec,host --bin kscript --test it -E 'kind(bin) | test(/^(parallel|parallel_reads)::/)'
+      # Windows runs this build in its own job below.
+      - if: matrix.shard == 2 && inputs.only == '' && matrix.os != 'windows-2022'
+        run: &parallel-tests cargo nextest run --locked --features parallel-exec,host --bin kscript --test it -E 'kind(bin) | test(/^(parallel|parallel_reads)::/)'
       # Last: it builds kscript again, with a throwaway publisher key.
       - name: Refuse a catalogue that its publisher did not sign
         if: matrix.shard == inputs.of && inputs.only == '' && runner.os == 'Linux'
@@ -159,6 +159,33 @@ jobs:
       - name: Name the failed tests
         if: failure()
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/failed_tests.py target/nextest/default/junit.xml
+
+  # Only when the caller selected the full Windows suite. Use the same
+  # catalogue, nextest digest and test filter as the other platforms.
+  parallel-windows:
+    if: ${{ !inputs.docs && inputs.only == '' && contains(fromJSON(inputs.os), 'windows-2022') }}
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.WARDEN_WINDOWS || 'windows-2022' }}
+    timeout-minutes: 25
+    env:
+      KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
+      KSCRIPT_TEST_NO_OPT: '1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.candidate || github.sha }}
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-bin: 'false'
+          shared-key: frontend-frontend
+          save-if: false
+      - run: python -B tools/catalogue.py fetch --output target
+      - run: python -B tools/nextest.py
+      - run: *parallel-tests
+      - name: Name the failed tests
+        if: failure()
+        run: python -B tools/failed_tests.py target/nextest/default/junit.xml
 
   # What a change to documents only runs beside `checks`: the tests that read
   # documents, on Linux. tools/check.py holds the list to every such test.
