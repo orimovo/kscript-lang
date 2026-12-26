@@ -36,6 +36,7 @@ mod component_actions;
 mod component_block;
 mod component_dispatch;
 mod component_looks;
+mod computed_defaults;
 mod connect;
 mod contract_completion;
 mod contracts;

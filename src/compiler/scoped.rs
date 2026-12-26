@@ -752,6 +752,7 @@ impl Compiler<'_, '_> {
                 }
                 let default = defaults.iter().find(|(name, ..)| *name == key);
                 let default = default.map(|&(_, from, d)| self.composed_default(from, &kind, d));
+                let default = default.transpose()?;
                 let spelled = Child::new(key.clone(), at.0, at.1);
                 let ty = self.field_type(owner, &kind, at.0, &spelled, default, record)?;
                 let text = Arg {
@@ -781,7 +782,11 @@ impl Compiler<'_, '_> {
 
     /// The value of a default another file may have written, which that file
     /// checked.
-    fn composed_default(&self, from: usize, kind: &str, default: &Expr) -> Expr {
+    fn composed_default(&self, from: usize, kind: &str, default: &Expr) -> Result<Expr> {
+        if computed(default).is_some() {
+            let text = "A field of a model or a component keeps a constant default";
+            return Err(err("KS_DEFAULT", self.at, text));
+        }
         let kind = kind.strip_prefix("hidden ").unwrap_or(kind);
         let mut value = default.clone();
         value.kind = match self.cx.default_value(from, default, kind) {
@@ -791,7 +796,7 @@ impl Compiler<'_, '_> {
             Ok(Ok(Val::Str(text))) => E::Str(text.to_string()),
             _ => value.kind,
         };
-        value
+        Ok(value)
     }
 
     /// Describe a typed block field as data: `{name, nullable, refinement,
@@ -4234,8 +4239,7 @@ fn a_refused_right_says_what_to_add_to_the_manifest() {
 }
 
 /// The function that this operation can run.
-#[cfg(feature = "host")]
-fn reached(op: &Op) -> Option<usize> {
+pub(super) fn reached(op: &Op) -> Option<usize> {
     match *op {
         Op::Call(id, _) | Op::Closure(id, _, _) | Op::Attach(_, id, _) | Op::Invoke(id, _, _) => {
             Some(id)

@@ -12,11 +12,14 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 type Result<T> = std::result::Result<T, Value>;
 type Span = (usize, usize);
+use crate::modules::defaults::computed;
+
 mod add_ons;
 mod answers;
 mod arguments;
 mod arms;
 mod asks;
+mod defaults;
 mod derived;
 mod empties;
 #[cfg(feature = "docs")]
@@ -1218,6 +1221,9 @@ impl<'a> Context<'a> {
     ) -> Result<std::result::Result<Val, String>> {
         Ok(if let Some(value) = empties::empty(default) {
             self.empty_default(value, expected)
+        } else if computed(default).is_some() {
+            // Known only when it runs. Its own function checks its type.
+            Err("KS_DEFAULT".into())
         } else if let Some(index) = self.exported_constant(owner, default) {
             let constant = &self.constant_values[index];
             let value = constant.value.clone();
@@ -1240,11 +1246,24 @@ impl<'a> Context<'a> {
         {
             Ok(Val::Str(member.as_str().into()))
         } else {
-            rule_literal(default, &self.blocks[owner])
-                .ok_or_else(|| err("KS_DEFAULT", span(default), "Expected a literal default"))?
+            rule_literal(default, &self.blocks[owner]).ok_or_else(|| {
+                // Neither a constant nor a member of the enum.
+                let mut root = default;
+                while let E::Property(base, ..) = &root.kind {
+                    root = base;
+                }
+                let text = match &root.kind {
+                    E::Name(name) => crate::modules::defaults::reads(name),
+                    _ => "Expected a value that is known here".into(),
+                };
+                err("KS_DEFAULT", span(default), &text)
+            })?
         })
     }
     fn check_default(&self, owner: usize, default: &Expr, expected: &str) -> Result<()> {
+        if computed(default).is_some() {
+            return Ok(());
+        }
         let at = span(default);
         let failed = |code: String| err(&code, at, "Invalid default");
         let value = self
@@ -1315,6 +1334,11 @@ impl<'a> Context<'a> {
                     continue;
                 }
                 let expected = self.resolve(owner, &p.ty);
+                // Nothing shows that two that have to run agree.
+                if let Some(name) = computed(default) {
+                    found.push((&p.name, t, Val::Str(format!("{owner} {name}").into())));
+                    continue;
+                }
                 // An invalid default already failed its declaration.
                 if let Ok(value) = self.default_value(owner, default, &expected)? {
                     let value = match rule_id(&expected) {
@@ -2686,6 +2710,7 @@ fn compile_with_root(
     cx.check_keyed_calls()?;
     #[cfg(feature = "host")]
     let needed = cx.check_rights(&sources)?;
+    cx.check_defaults()?;
     #[cfg(feature = "host")]
     cx.check_deferred_grants(&sources, &needed)?;
     #[cfg(feature = "host")]
@@ -5987,6 +6012,9 @@ impl Compiler<'_, '_> {
             self.emit(op);
             return self.cast(kind, &self.cx.resolve(owner, written), None);
         }
+        if let Some(name) = computed(d) {
+            return self.computed_default(owner, name, written);
+        }
         // The declaration was checked in its own file. Instructions
         // inserted here belong to the caller's whole call expression.
         // Lower a checked enum member as text so a caller's local
@@ -6051,6 +6079,9 @@ impl Compiler<'_, '_> {
         let placed = self.placed.take().filter(|(at, _)| *at == self.at);
         let generic = f.generic.as_deref();
         let mut inferred: Vec<(String, String)> = vec![];
+        // Where the arguments are kept that a default reads.
+        let read = self.read_by_defaults(owner, f);
+        let mut kept = HashMap::new();
         // Where the argument that `T catch fallback` names is kept.
         let mut fallback = None;
         if let (Some(g), Some(slot)) = (generic, &wanted)
@@ -6346,6 +6377,9 @@ impl Compiler<'_, '_> {
                     self.guard_frame(&arg.value)?;
                 }
             }
+            if read.contains(&p.name) {
+                self.keep(&p.name, &mut kept)?;
+            }
             if generic.is_some_and(|g| g.fallback.as_ref() == Some(&p.name)) {
                 let slot = self.slot()?;
                 self.emit(Op::Store(slot));
@@ -6382,7 +6416,12 @@ impl Compiler<'_, '_> {
                 // A composed default means what it meant in the module that
                 // declared it.
                 let from = self.cx.default_owners.get(&(id, i));
-                self.default_argument(from.copied().unwrap_or(owner), &p.ty, d)?;
+                let from = from.copied().unwrap_or(owner);
+                self.load_kept(from, d, &kept);
+                self.default_argument(from, &p.ty, d)?;
+                if read.contains(&p.name) {
+                    self.keep(&p.name, &mut kept)?;
+                }
                 layout.push(i);
             } else if !p.optional && p.group.is_none() {
                 return Err(err(

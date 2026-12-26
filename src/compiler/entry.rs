@@ -101,12 +101,18 @@ impl Compiler<'_, '_> {
     /// Calls `main` with the words, or a default where none were given.
     pub(super) fn call_main(&mut self, id: usize) -> Result<()> {
         let f = self.cx.functions[id - 1].1;
+        let read = self.read_by_defaults(self.module, f);
+        let mut kept = HashMap::new();
         for (slot, p) in f.params.iter().enumerate() {
             self.emit(Op::Load(slot));
             if let Some(default) = &p.default {
                 let given = self.emit(Op::KeepValue(0));
+                self.load_kept(self.module, default, &kept);
                 self.default_argument(self.module, &p.ty, default)?;
                 self.patch(given);
+            }
+            if read.contains(&p.name) {
+                self.keep(&p.name, &mut kept)?;
             }
         }
         let layout = self.layout((0..f.params.len()).collect());

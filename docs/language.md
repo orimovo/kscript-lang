@@ -1850,7 +1850,7 @@ This prints `{"settings":{},"title":"Home","todos":[]}` and `0`. Each value has 
 | Where | A field of a struct or a component, and a parameter of a function, also an optional or hidden one |
 | `any` | Takes both |
 | `[]` for a map, `{}` for a list or a struct | `KS_TYPE` |
-| A default with content, `[1]` or `{a: 1}` | `KS_DEFAULT`, as before. Give it where the value is made. A field of a [live component](components.md) takes one |
+| `[1]` or `{a: 1}` | Built again [each time it is needed](#defaults-that-run) |
 | A column of a model, an argument of an add-on, a query value of a route | Not taken |
 
 Check: `cargo test --locked --test it empty_defaults::`, and `live_components::a_component_starts_with_the_entries` for a component.
@@ -1863,6 +1863,43 @@ A record in a component's default takes its own [defaults](#literals-take-defaul
 | Too deep or too often: 64 defaults inside one another, more than 96 expressions deep through them, or more than 10,000 defaults that fill others in turn | `KS_LIMIT` |
 
 Check: `cargo test --locked --features host --test it -- live_components::a_default live_components::defaults_that`.
+
+#### Defaults that run
+
+A default of a parameter can be any value that the file can build: a list, a map, a constant, a struct, an `if`, a call. A default of a field is made of constants.
+
+```kscript
+const pageSize = 20
+
+struct Point { x: int, y: int }
+struct Search {
+    text: string
+    size: int = pageSize * 2
+    tags: list<string> = ["new"]
+    from: Point = Point(x: 0, y: 1)
+}
+fn shown(search: Search = Search(text: "all")): string => "{search.text} {search.size}"
+
+echo shown()                                   // all 40
+echo Search(text: "x", tags: []).from.y        // 1
+
+fn area(width: int, height: int = width): int => width * height
+echo area(3)                                   // 9
+```
+
+| Rule | Detail |
+| --- | --- |
+| When | Each time the argument or field is left out, so nobody shares its value. A plain literal costs nothing extra |
+| Which names | Those of the file that wrote it, also when another file composes the struct |
+| A parameter before it | May be read. One that comes later, `this`, `throw` and `return` are `KS_DEFAULT` |
+| A field of a struct | Constants only: a value, a list, a map or a struct made of constants. A call or another field is `KS_DEFAULT`, so data from outside never runs code |
+| A file, the network, the terminal or a service, also through a function | `KS_DEFAULT`. The clock and random values are allowed |
+| A default that needs itself, as in `struct Node { next: Node = Node() }` | `KS_CYCLE` |
+| Two composed structs with such a default for one field | `KS_DUPLICATE`. Give the struct its own field |
+| JSON, a form or other data | Never filled, as with every default |
+| A field of a model or a component, an argument of an add-on, a function with type variables | A constant only |
+
+Check: `cargo test --locked --test it computed_defaults::`.
 
 ### Declared fields only
 

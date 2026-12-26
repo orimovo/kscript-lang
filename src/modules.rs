@@ -22,6 +22,7 @@ mod blocks;
 pub(crate) mod buffers;
 #[cfg(feature = "host")]
 pub(crate) mod environment;
+pub(crate) mod defaults;
 #[cfg(feature = "host")]
 mod grants;
 #[cfg(feature = "host")]
@@ -3402,6 +3403,7 @@ pub(crate) fn link_factories(graph: &mut [Module]) -> Result<()> {
     }
     // Last, so that generated types can be listed and lowered code binds.
     named::bind(graph)?;
+    defaults::hoist(graph)?;
     #[cfg(all(feature = "host", feature = "ide"))]
     at_once::link(graph);
     crate::compiler::link_marks(graph);

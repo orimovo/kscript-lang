@@ -49,6 +49,7 @@ KS_CREATE	Target directory is not fresh	New applications and libraries are only 
 KS_CSS	Stylesheet was not compiled	A .ks.css or .ks.scss file must be well formed, and every {$name} slot needs a value that is safe for its place in the CSS.	Fix the line named in the message, or pass a safe value with --var name=value.
 KS_CSS_UNAVAILABLE	Stylesheet compiler not installed	kscript css needs the separate kscript-css executable built with the css feature.	Install the CLI together with kscript-css and the css feature.
 KS_CURRENCY	Invalid or mismatched currency	Money values must use a known currency code and can be combined only with the same currency.	Use a supported currency code and convert both operands to the same currency first.
+KS_CYCLE	Default needs itself	Making this default runs the function or struct that it is a default of, without a value for it, so it would never end.	Give that call a value, or make the field nullable with null as its default.
 KS_DATE	Invalid date	A date is a day that exists, written as YYYY-MM-DD.	Write the date as YYYY-MM-DD, such as 2026-12-25.
 KS_DATETIME	Invalid date and time	A datetime is one moment, so it needs a date, a time and an offset.	Write it as 2026-12-25T10:00:00Z, or with an offset such as +01:00.
 KS_DEBUG_EFFECT	Only reading is allowed while paused	A debugger question changes nothing and asks no host. It calls a function only when that just reads.	Step into the function, or look at the values it would get.
@@ -58,7 +59,7 @@ KS_DEBUG_IO	Debug server input or output failed	The debug adapter talks to the e
 KS_DEBUG_OMITTED	Debug adapter omitted from this build	The debug adapter is a separately selected tool library that production builds omit.	Use a tool-enabled development build with the kscript/debug library selected.
 KS_DEBUG_UNAVAILABLE	Debugger is not in this build	The debug adapter ships only in the development CLI.	Install the development CLI, then run kscript debug --env dev.
 KS_DECIMAL	Invalid decimal number	Decimal text must be digits with an optional fractional part that has at least one digit.	Write the value as digits with an optional point and digits, such as 12.50.
-KS_DEFAULT	Invalid parameter default	A default is a literal, [] or {}. Self parameters and choice parameters cannot have one.	Remove the default from the Self or choice parameter, or replace it with a literal value.
+KS_DEFAULT	Invalid default	A default is any value that the file can build on its own. It reads no other parameter or field, no file, network or service, and it cannot throw or return. Self parameters and choice parameters have none.	Make the parameter nullable and give the value in the body with ??, or remove the default from the Self or choice parameter.
 KS_DEPRECATED	Use of a deprecated API	Deprecated members still work but are scheduled for removal.	Replace the call with the replacement named in the deprecation note.
 KS_DESTINATION	Destination not allowed	A copy or move destination must be a creatable path whose parent exists and that is not inside the source folder.	Choose a destination outside the source folder in an existing, permitted directory.
 KS_DIV_ZERO	Division by zero	Division and remainder by zero are not defined.	Guard the divisor so it is never zero before dividing.
