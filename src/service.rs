@@ -128,6 +128,17 @@ impl Drop for Channel {
 /// Tells a provider that a person reads the notes it puts beside a reply.
 const DEVELOPING: &str = "KSCRIPT_DEVELOPING";
 static SHOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Tells a provider that the operator runs a migration, so it may make what a
+/// program may not. A frame cannot say it, and no environment of a program or
+/// a shell reaches a provider.
+const OPERATOR: &str = "KSCRIPT_OPERATOR_MIGRATION";
+static MIGRATES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Providers are started with `OPERATOR` from now on. Only the developer
+/// command that runs migrations says this.
+#[cfg(all(feature = "host", feature = "ide"))]
+pub(crate) fn operator_migrates() {
+    MIGRATES.store(true, Ordering::Relaxed);
+}
 /// The mark of a note: a field of a reply that is for that person and is no
 /// value of it.
 const NOTE: u32 = 1 << 30;
@@ -198,11 +209,15 @@ impl Channel {
             .envs(environment)
             .envs([crate::system::FRAMES])
             .env_remove(DEVELOPING)
+            .env_remove(OPERATOR)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
         if SHOWN.load(Ordering::Relaxed) {
             command.env(DEVELOPING, "1");
+        }
+        if MIGRATES.load(Ordering::Relaxed) {
+            command.env(OPERATOR, "1");
         }
         #[cfg(feature = "ide")]
         apart(&mut command);
@@ -866,6 +881,33 @@ mod tests {
             assert!(!reads(&fields(other)), "{other:?}");
         }
         assert!(!reads(&[Val::Null, Val::Str("sql.query".into())]));
+    }
+
+    // The one test that reads or sets the mark: it holds for the whole process.
+    #[cfg(all(unix, feature = "host", feature = "ide"))]
+    #[test]
+    fn a_provider_hears_of_the_operator_only_from_the_host() {
+        const SAYS: &str = r#"#!/bin/sh
+echo "${KSCRIPT_OPERATOR_MIGRATION-unset}" >> starts
+dd bs=1 count=4 2>/dev/null >/dev/null
+printf '\004\000\000\000\000\000\000\000'
+"#;
+        let provider = Stoppable::with("mark", SAYS);
+        let run = |claimed: bool| {
+            let path = provider.0.join("provider");
+            let claim = claimed.then(|| (OPERATOR.into(), "1".into()));
+            let channel = Channel::start(&path, None, claim.into_iter().collect());
+            let request = frame(&["done"], &[], None).unwrap();
+            let deadline = Instant::now() + Duration::from_secs(30);
+            assert!(channel.unwrap().exchange(request, deadline).is_ok());
+            let starts = std::fs::read_to_string(provider.0.join("starts")).unwrap();
+            starts.lines().last().unwrap().to_owned()
+        };
+        // Not even a list of the host's own can carry it.
+        assert_eq!(run(true), "unset");
+        operator_migrates();
+        assert_eq!(run(false), "1");
+        MIGRATES.store(false, Ordering::Relaxed);
     }
 
     // Nothing starts: the path does not exist, so an attempt would be KS_SERVICE.
