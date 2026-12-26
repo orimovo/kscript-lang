@@ -1400,6 +1400,24 @@ Double-quoted strings interpolate `{expression}`. Their escapes are `\"`, `\\`, 
 
 A text block ends at the same number of backticks that opened it. Open it with four to hold a block of three, such as a Markdown file with code in it. A source file may start with a byte order mark and may have Windows line ends.
 
+`->extension()` of a text block gives the file extension of its label, so a saved file has the right name.
+
+```kscript
+let notes = ```markdown
+# Notes
+```
+echo "notes.{notes->extension()}"
+```
+
+| Case | What happens |
+| --- | --- |
+| Labels `markdown`, `python`, `javascript`, `typescript`, `bash` or `shell`, `powershell`, `csharp`, `rust`, `ruby`, `kotlin`, `text` | `md`, `py`, `js`, `ts`, `sh`, `ps1`, `cs`, `rs`, `rb`, `kt`, `txt` |
+| Any other label, such as `json` or `yaml` | The label |
+| Where it works | On the block itself, and on a `let` or `const` name of the same function that holds it. The text does not carry its label, so a `var`, a parameter, a field, an unlabelled block and a block that a library reads have no `extension`: `KS_METHOD` |
+| A function `extension(self: string)` of the file | Keeps the name |
+
+Tests: [`tests/fence_extension.rs`](../tests/fence_extension.rs).
+
 ### A slash
 
 | Where | A `/` is |

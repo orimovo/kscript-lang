@@ -176,6 +176,7 @@ impl Compiler<'_, '_> {
             crate::syntax::IMPLICIT.into(),
             Binding {
                 written: false,
+                extension: None,
                 slot,
                 kind,
                 mutable: false,

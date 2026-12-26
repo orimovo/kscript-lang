@@ -206,6 +206,7 @@ impl Question<'_> {
                 local.name.clone(),
                 Binding {
                     written: false,
+                    extension: None,
                     slot: slots.len(),
                     kind,
                     mutable: false,

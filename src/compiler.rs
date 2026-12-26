@@ -433,6 +433,8 @@ struct Binding {
     model: Option<queries::Model>,
     // A `let` or `const` of texts that are written in the program.
     written: bool,
+    // The file extension of the text block that a `let` or `const` holds.
+    extension: Option<Box<str>>,
     #[cfg(feature = "debug")]
     start_pc: usize,
 }
@@ -3139,6 +3141,7 @@ impl Compiler<'_, '_> {
                     name.into(),
                     Binding {
                         written: false,
+                        extension: None,
                         slot,
                         kind,
                         mutable,
@@ -3193,6 +3196,7 @@ impl Compiler<'_, '_> {
             "any".into(),
             Binding {
                 written: false,
+                extension: None,
                 slot,
                 kind: SKIPPED.into(),
                 mutable: false,
@@ -3207,6 +3211,33 @@ impl Compiler<'_, '_> {
         let found = self.scopes.iter().rev().find_map(|scope| scope.get(name));
         found.is_some_and(|b| b.kind == SKIPPED)
     }
+    /// The file extension of a plain text block with a label, written here or
+    /// held under a name that keeps it.
+    fn extension_of(&self, e: &Expr) -> Option<Box<str>> {
+        match &e.kind {
+            E::Fence { label, .. } if !self.blocks().contains_key(label.as_str()) => {
+                let label = label.split_whitespace().next()?;
+                Some(match label {
+                    "markdown" => "md",
+                    "python" => "py",
+                    "javascript" => "js",
+                    "typescript" => "ts",
+                    "bash" | "shell" => "sh",
+                    "powershell" => "ps1",
+                    "csharp" => "cs",
+                    "rust" => "rs",
+                    "ruby" => "rb",
+                    "kotlin" => "kt",
+                    "text" => "txt",
+                    other => other,
+                })
+                .map(Into::into)
+            }
+            E::Name(name) => self.find(name).ok()?.extension,
+            _ => None,
+        }
+    }
+
     fn find(&self, name: &str) -> Result<Binding> {
         if self.skipped(name) {
             return Err(err(
@@ -3859,10 +3890,12 @@ impl Compiler<'_, '_> {
                     let model = self.declared_model(name, value).or(self.model.take());
                     // Read before the name is declared, which may hide one.
                     let written = mode != "var" && self.holds_sql() && self.is_written(value);
+                    let extension = self.extension_of(value).filter(|_| mode != "var");
                     let slot = self.declare(name, kind, mode == "var")?;
                     if let Some(b) = self.scopes.last_mut().unwrap().get_mut(name.as_str()) {
                         b.model = model;
                         b.written = written;
+                        b.extension = extension;
                     }
                     self.emit(Op::Store(slot));
                     #[cfg(feature = "host")]
@@ -5396,6 +5429,17 @@ impl Compiler<'_, '_> {
                 }
                 if let Some(kind) = self.held_call(e)? {
                     return Ok(kind);
+                }
+                // What a text block is written in is known here, not to the
+                // text. A function of this file keeps the name.
+                if name == "extension"
+                    && args.is_empty()
+                    && !self.cx.names[self.module].contains_key(name.as_str())
+                    && let Some(extension) = self.extension_of(v)
+                {
+                    let key = self.key(&extension);
+                    self.emit(Op::String(key));
+                    return Ok("string".into());
                 }
                 if name == "where"
                     && let Some(kind) = self.origin_of(v, args)

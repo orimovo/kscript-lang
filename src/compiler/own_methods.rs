@@ -461,6 +461,7 @@ impl Compiler<'_, '_> {
         } else {
             let holder = "#receiver";
             let binding = Binding {
+                extension: None,
                 written: false,
                 slot: held,
                 kind: t.to_owned(),

@@ -602,6 +602,7 @@ impl Compiler<'_, '_> {
                     name,
                     Binding {
                         written: false,
+                        extension: None,
                         slot,
                         kind,
                         mutable: false,

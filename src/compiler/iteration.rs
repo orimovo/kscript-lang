@@ -265,6 +265,7 @@ impl Compiler<'_, '_> {
             name.into(),
             Binding {
                 written: false,
+                extension: None,
                 slot: counter,
                 kind: "int".into(),
                 mutable: false,
