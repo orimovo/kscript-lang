@@ -3752,6 +3752,37 @@ impl Context<'_> {
         Ok(())
     }
 
+    /// A test trusts what it runs and what its client answers. Only the
+    /// application says either, and reads what was sent.
+    #[cfg(feature = "host")]
+    pub(super) fn application_only(&self, owner: usize, name: &str) -> bool {
+        self.modules[owner].tests() && matches!(name, "run" | "check" | "within" | "output")
+            || self.modules[owner].calls_web() && matches!(name, "fake" | "sent")
+    }
+
+    /// The bodies that are one of those functions, or lead to one.
+    #[cfg(feature = "host")]
+    fn leads_to_application_only(&self, bodies: &[(usize, &Body, &Vec<Span>)]) -> HashSet<usize> {
+        let functions = self.functions.iter().enumerate();
+        let mut found: HashSet<usize> = functions
+            .filter(|(_, (owner, f))| self.application_only(*owner, &f.name))
+            .map(|(i, _)| i + 1)
+            .collect();
+        loop {
+            let known = found.len();
+            for (id, (_, body, _)) in bodies.iter().enumerate() {
+                let next = self.next.get(&id).map(|next| next.id);
+                let mut leads = body.ops.iter().filter_map(reached).chain(next);
+                if leads.any(|id| found.contains(&id)) {
+                    found.insert(id);
+                }
+            }
+            if found.len() == known {
+                return found;
+            }
+        }
+    }
+
     /// Whether this is `kscript/test` as the application chose it, in a test.
     #[cfg(feature = "host")]
     fn calls_for_a_test(&self, module: usize) -> bool {
@@ -3993,6 +4024,7 @@ impl Context<'_> {
                 }
             }
         }
+        let kept = self.leads_to_application_only(&bodies);
         // Only a package that runs handlers looks closer than whole packages.
         let mut uses = None;
         let mut visited = HashSet::new();
@@ -4020,7 +4052,15 @@ impl Context<'_> {
                 let by = by || self.application(owner);
                 let invoker = &self.modules[caller];
                 // `test.within` and `test.output` call what a test gives them.
-                let handles = invoker.runs_handlers() || self.calls_for_a_test(caller);
+                // No other package gets to those functions through a value,
+                // whatever else it may call.
+                let tests = self.calls_for_a_test(caller);
+                if !tests && kept.contains(&id) {
+                    let message =
+                        "A package cannot call a test function that is for the application";
+                    return Err(in_module(invoker, err("KS_GRANT", at, message)));
+                }
+                let handles = invoker.runs_handlers() || tests;
                 // Such as a button's handler: the application wrote it and gave
                 // it to the library to call, so it can do what the application
                 // can. A function of another package never can.

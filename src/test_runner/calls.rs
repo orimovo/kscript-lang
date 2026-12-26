@@ -27,7 +27,8 @@ const HELD: usize = 64 << 20;
 /// The test file that runs now.
 struct File {
     folder: PathBuf,
-    /// Its project, or without one its folder.
+    /// Its project, or without one its folder. For a test of a library, the
+    /// folder of that library.
     root: PathBuf,
     grants: Vec<String>,
     locked: bool,
@@ -323,34 +324,31 @@ fn kept(mut stream: impl Read + Send + 'static) -> thread::JoinHandle<Option<Str
     })
 }
 
-/// Runs a script in a process of its own, with the rights of the test. Its
-/// words and its input go to it as input: no flag is read from them.
-fn run(file: &str, input: &str, words: Vec<String>) -> std::result::Result<Val, String> {
-    let path = inside(file)?;
-    let failed = |_| "KS_TEST_PROCESS".to_owned();
-    let mut command = Command::new(std::env::current_exe().map_err(failed)?);
-    command.arg("test").arg(&path);
-    {
-        let test = lock(&FILE);
-        let test = test.as_ref().ok_or("KS_TEST_ONLY")?;
-        if test.locked {
-            command.arg("--locked");
-        }
-        command.args(&test.grants);
-    }
+/// This program again, to do for a test what `said` tells it with one file.
+/// A process of its own reads nothing into this one.
+fn again(said: &str, path: &Path) -> std::result::Result<Command, String> {
+    let program = std::env::current_exe().map_err(|_| "KS_TEST_PROCESS")?;
+    let mut command = Command::new(program);
+    command.arg("test").arg(path).env(spawn::PARENT, said);
     let environment = lock(&ENVIRONMENT).clone();
     if !environment.is_empty() && environment != "prod" {
         command.env("KSCRIPT_ENV", environment);
     }
+    Ok(command)
+}
+
+/// The exit code of that process and what it printed, within the limits.
+fn finished(
+    mut command: Command,
+    given: String,
+) -> std::result::Result<(i32, String, String), String> {
+    let failed = |_| "KS_TEST_PROCESS".to_owned();
     let mut child = command
-        .env(spawn::PARENT, "script")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(failed)?;
-    let words = json!(words).to_string();
-    let given = format!("{words}\n{input}");
     if let Some(mut stdin) = child.stdin.take() {
         // A script that reads none of it closes the pipe.
         thread::spawn(move || stdin.write_all(given.as_bytes()));
@@ -371,13 +369,29 @@ fn run(file: &str, input: &str, words: Vec<String>) -> std::result::Result<Val, 
     };
     let read = |stream: Option<thread::JoinHandle<Option<String>>>| {
         let text = stream.and_then(|stream| stream.join().ok()).flatten();
-        text.map(|read| Val::Str(read.into()))
-            .ok_or("KS_VALUE_LIMIT")
+        text.ok_or("KS_VALUE_LIMIT")
     };
+    Ok((status.code().unwrap_or(3), read(output)?, read(errors)?))
+}
+
+/// Runs a script in a process of its own, with the rights of the test. Its
+/// words and its input go to it as input: no flag is read from them.
+fn run(file: &str, input: &str, words: Vec<String>) -> std::result::Result<Val, String> {
+    let mut command = again("script", &inside(file)?)?;
+    {
+        let test = lock(&FILE);
+        let test = test.as_ref().ok_or("KS_TEST_ONLY")?;
+        if test.locked {
+            command.arg("--locked");
+        }
+        command.args(&test.grants);
+    }
+    let words = json!(words).to_string();
+    let (code, output, errors) = finished(command, format!("{words}\n{input}"))?;
     Ok(record([
-        ("code", Val::Int(status.code().unwrap_or(3).into())),
-        ("output", read(output)?),
-        ("errors", read(errors)?),
+        ("code", Val::Int(code.into())),
+        ("output", Val::Str(output.into())),
+        ("errors", Val::Str(errors.into())),
     ]))
 }
 
@@ -396,10 +410,25 @@ fn mistake(mut error: Value) -> Val {
     ])
 }
 
-/// What `kscript check` finds wrong in a file. Nothing of it runs.
+/// What `kscript check` finds wrong in a file. Nothing of it runs. Its project
+/// may be another one, so a process of its own reads it.
 fn check(file: &str) -> std::result::Result<Val, String> {
-    let path = inside(file)?;
-    let found = modules::load(&path, true).and_then(|graph| {
+    let command = again("check", &inside(file)?)?;
+    let (code, found, _) = finished(command, String::new())?;
+    let found: Vec<Value> = serde_json::from_str(&found).map_err(|_| "KS_TEST_PROCESS")?;
+    if code != 0 {
+        return Err("KS_TEST_PROCESS".into());
+    }
+    Ok(list(found.into_iter().map(mistake).collect()))
+}
+
+/// In the process that `test.check` started: the mistakes of the file.
+pub(super) fn checked(args: &[String]) -> Result<ExitCode> {
+    let [file] = args else {
+        return Err(crate::usage());
+    };
+    let path = Path::new(file);
+    let found = modules::load(path, true).and_then(|graph| {
         compiler::compile(&graph)?;
         match modules::mistakes::joined(doc::errors(&graph[0], &graph)) {
             Some(error) => Err(error),
@@ -409,12 +438,12 @@ fn check(file: &str) -> std::result::Result<Val, String> {
     let found = match found {
         Ok(()) => Vec::new(),
         Err(first) => {
-            let all = modules::mistakes::program(first, &path, true);
-            let (all, _) = modules::mistakes::split(all);
-            all.into_iter().map(mistake).collect()
+            let all = modules::mistakes::program(first, path, true);
+            modules::mistakes::split(all).0
         }
     };
-    Ok(list(found))
+    println!("{}", Value::Array(found));
+    Ok(ExitCode::SUCCESS)
 }
 
 /// In the process that `test.run` started: the script, with the access that

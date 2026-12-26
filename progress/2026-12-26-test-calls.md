@@ -15,6 +15,14 @@
 | The `hostTest*` calls need the very package that the application declares | A dependency could bring its own `kscript/test` and run scripts of the project |
 | The same for `kscript/test-app` and `kscript/clock` | They were let through by name alone. Both have a test that failed before |
 
+## Rules added after the second read
+
+| Rule | Why |
+| --- | --- |
+| A package reaches none of `run`, `check`, `within`, `output`, `fake` and `sent`, also through a function value | They are for the application |
+| A test of a library reaches the files of that library | It has no rights of the project around it |
+| `test.check` reads in a process of its own | The settings of the test stay as they were |
+
 Check: `cargo test --features host,lsp,mcp,fmt,debug,ide,fast-build --test it -- test_calls::`
 
 Not covered: the 60 s limit of `test.run` has no test. Windows and Linux are not tried: CI only.

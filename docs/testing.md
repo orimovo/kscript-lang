@@ -251,7 +251,8 @@ fn testSources() {
 | --- | --- |
 | `test.run(file, input:, args:)` | Gives `code`, `output` and `errors`. A question of the script goes to `errors` |
 | `test.check(file)` | Each mistake with `code`, `message`, `file` and `line`. Nothing runs |
-| Which files | A `.kscript` file of the same project, from the folder of the test file. Anything else is `KS_TEST_FILE` |
+| Which files | A `.kscript` file of the same project, from the folder of the test file. A test of a library reaches the files of that library. Anything else is `KS_TEST_FILE` |
+| Packages | Only your own code calls `run` and `check`. ⚠️ A function that leads to one of them, given as a value, is `KS_GRANT` as soon as a package in the test calls functions that it was given |
 | Access | The flags of the test run and no other. ⚠️ A script is a program: lock it first with `kscript lock report.kscript`, as for `kscript report.kscript` |
 | Limits | 60 s (`KS_TIMEOUT`) and 1 MiB on each stream (`KS_VALUE_LIMIT`) |
 | In the script | `clock.freeze`, `client.fake` and settings of the test do not reach it: it is its own process |

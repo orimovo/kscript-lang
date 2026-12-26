@@ -663,3 +663,109 @@ fn testNoFake() {
     assert_eq!(last.0, "testNoFake");
     assert_eq!(last.1, "KS_GRANT", "{codes:?}");
 }
+
+// What runs a script, catches what it prints or answers for a web service is
+// for the application, also through a function that a package is given.
+#[test]
+fn a_package_gets_no_runner_call_through_a_function() {
+    let p = Project::new("");
+    p.write("app/env.kscript", "echo 1\n");
+    p.write(
+        "app/libs/other/index.kscript",
+        "import \"kscript/test\" as test\n\
+         export interface Job { name: string, go: fn(): any }\n\
+         export fn work(job: Job): any => job.go()\n\
+         export fn call(run: fn(): any): any => run()\n",
+    );
+    let file = |source: &str| {
+        p.write(
+            "app/a.test.kscript",
+            &format!("{IMPORTS}import \"acme/other\" as other\nfn say() {{}}\n{source}\n"),
+        );
+    };
+    for source in [
+        "fn testA() { other.call(fn(): any => test.run(\"env.kscript\")) }",
+        "fn testA() { other.work({name: \"a\", go: fn(): any => test.run(\"env.kscript\")}) }",
+        "fn look(): any => test.check(\"env.kscript\")\nfn testA() { other.call(look) }",
+        "fn testA() { other.call(fn(): any => test.output(say)) }",
+        "fn testA() { other.call(fn(): any { test.within(say)\n return 1 }) }",
+        "fn testA() { other.call(fn(): any => client.fake([])) }",
+        "fn testA() { other.call(client.sent) }",
+        "fn testA() { let look = test.check\n other.call(fn(): any => look(\"env.kscript\")) }",
+    ] {
+        file(source);
+        let codes = p.codes();
+        assert_eq!(codes[0].1, "KS_GRANT", "{source}: {codes:?}");
+    }
+    // A package still takes every other function, and a test still gives these
+    // to its own library.
+    file("fn testA() { assert(other.call(fn(): any => 1) == 1) }");
+    p.passes(&[], 1);
+    file(
+        "fn testA() { assert(test.output(runs) == \"\") }\n\
+         fn runs() { test.run(\"env.kscript\") }",
+    );
+    p.passes(&[], 1);
+}
+
+#[test]
+fn a_library_test_reaches_only_files_of_its_library() {
+    let p = Project::new("");
+    p.write("app/env.kscript", "echo 1\n");
+    // An application of its own inside the library, as an example of it is.
+    p.write(
+        "app/libs/other/sample/kscript.json",
+        r#"{"schemaVersion":1,"name":"acme/sample","kind":"application","version":"0.1.0"}"#,
+    );
+    p.write("app/libs/other/sample/own.kscript", "echo 2\n");
+    p.write(
+        "app/libs/other/own.test.kscript",
+        "import \"kscript/test\" as test\n\
+         fn testRun() { test.run(\"../../env.kscript\") }\n\
+         fn testCheck() { test.check(\"../../env.kscript\") }\n\
+         fn testOwn() { assert(test.run(\"sample/own.kscript\").output == \"2\\n\") }\n",
+    );
+    let out = p.output(&["test", "libs/other/own.test.kscript"]);
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let cases = report["result"]["cases"].as_array().unwrap();
+    let codes: Vec<_> = cases
+        .iter()
+        .map(|case| &case["diagnostic"]["code"])
+        .collect();
+    assert_eq!(
+        codes,
+        [&json!("KS_TEST_FILE"), &json!("KS_TEST_FILE"), &Value::Null],
+        "{report}"
+    );
+}
+
+#[test]
+fn checking_another_project_keeps_the_settings_of_the_test() {
+    let p = Project::new("");
+    p.write(
+        "app/a.test.kscript",
+        &format!(
+            "{IMPORTS}import \"acme/other\" as other\nfn testKept() {{\n\
+             assert(other.secret() == \"outer\")\n\
+             assert(test.check(\"nest/n.kscript\") == [])\n\
+             assert(other.secret() == \"outer\")\n}}\n"
+        ),
+    );
+    p.write("app/.env.test", "SECRET=outer\n");
+    // The other project reads settings of its own, so checking it opens its
+    // file.
+    p.write(
+        "app/nest/kscript.json",
+        r#"{"schemaVersion":1,"name":"acme/nest","kind":"application","version":"0.1.0",
+            "dependencies":{"acme/own":{"path":"own","host":["env:SECRET"]}}}"#,
+    );
+    p.write(
+        "app/nest/own/kscript.json",
+        r#"{"schemaVersion":1,"name":"acme/own","kind":"library","version":"1.0.0",
+            "exports":{".":"index.kscript"},"dependencies":{},"capabilities":[]}"#,
+    );
+    p.write("app/nest/own/index.kscript", "export fn nothing() {}\n");
+    p.write("app/nest/.env.test", "SECRET=nested\n");
+    p.write("app/nest/n.kscript", "import \"acme/own\" as own\necho 1\n");
+    p.passes(&[], 1);
+}

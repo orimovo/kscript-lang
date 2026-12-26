@@ -5292,14 +5292,10 @@ impl Compiler<'_, '_> {
         if owner != self.module && !f.export {
             return Err(err("KS_PRIVATE", at, "Function is private to its module"));
         }
-        // A test trusts what it runs and what its client answers. Only the
-        // application says either, and reads what was sent.
         #[cfg(feature = "host")]
         if owner != self.module
             && !self.cx.modules[self.module].is_local()
-            && (self.cx.modules[owner].tests()
-                && matches!(&*f.name, "run" | "check" | "within" | "output")
-                || self.cx.modules[owner].calls_web() && matches!(&*f.name, "fake" | "sent"))
+            && self.cx.application_only(owner, &f.name)
         {
             let message = "Only application code may call this";
             return Err(err("KS_GRANT", at, message));

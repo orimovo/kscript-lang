@@ -446,7 +446,9 @@ fn suite(
     );
     #[cfg(feature = "host")]
     {
-        let root = &graph[0].project.root;
+        // A test of a library reaches the files of that library only.
+        let project = &graph[0].project;
+        let root = project.folder.as_ref().unwrap_or(&project.root);
         let root = root.canonicalize().unwrap_or_else(|_| root.clone());
         calls::offer(file, &root, &grants, strict);
     }
@@ -849,8 +851,10 @@ pub(crate) fn dispatch(
     environment: &str,
 ) -> Result<std::process::ExitCode> {
     #[cfg(feature = "host")]
-    if std::env::var_os(spawn::PARENT).is_some_and(|said| said == "script") {
-        return calls::script(args);
+    match std::env::var_os(spawn::PARENT) {
+        Some(said) if said == "script" => return calls::script(args),
+        Some(said) if said == "check" => return calls::checked(args),
+        _ => {}
     }
     Run::parse(args)?.start(human, environment)
 }

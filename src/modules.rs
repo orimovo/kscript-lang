@@ -78,6 +78,9 @@ pub(crate) struct Project {
     /// The name of the library under test.
     #[cfg(feature = "host")]
     tested: Option<String>,
+    /// Its folder.
+    #[cfg(feature = "host")]
+    pub(crate) folder: Option<PathBuf>,
     /// The program is a test of a library, and the project is the one around
     /// that library. Such a test sees nothing else of it.
     pub(crate) library: bool,
@@ -92,6 +95,8 @@ impl Project {
             dev: labelled.map(|(name, _)| name.clone()).collect(),
             #[cfg(feature = "host")]
             tested: None,
+            #[cfg(feature = "host")]
+            folder: None,
             library: false,
         }
     }
@@ -2295,6 +2300,7 @@ impl<'a> Graph<'a> {
             {
                 let name = library_manifest(library);
                 project.tested = name.and_then(|m| m["name"].as_str().map(str::to_owned));
+                project.folder = Some(library.clone());
             }
             #[cfg(not(feature = "host"))]
             let _ = library;
