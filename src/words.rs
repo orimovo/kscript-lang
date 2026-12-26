@@ -450,8 +450,6 @@ fn needs<const WANTS: u8>(p: &Param, rules: &[Rule]) -> String {
         "email" => "an email address",
         "filePath" => "a file path",
         "semver" => "a version, such as 1.4.0",
-        "date" => "a date, such as 2026-12-25",
-        "datetime" => "a time with its offset, such as 2026-12-25T10:00:00Z",
         "regex" => "a pattern, such as /[a-z]+/",
         other => return format!("a valid {other}"),
     }

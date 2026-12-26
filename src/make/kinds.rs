@@ -788,8 +788,6 @@ impl Build<'_> {
             "bool" => return both("true"),
             "email" => return both("\"ada@example.com\""),
             "slug" => return both("\"example\""),
-            "date" => return both("\"2026-12-25\""),
-            "datetime" => return both("\"2026-12-25T10:00:00Z\""),
             "uuid" => return both("\"0f8fad5b-d9cb-469f-a165-70867728950e\""),
             _ => {}
         }

@@ -7,8 +7,8 @@ use std::rc::Rc;
 
 pub const TYPES: &[&str] = &[
     "int", "float", "bool", "null", "string", "list", "map", "money", "duration", "handle",
-    "email", "uuid", "filePath", "ip", "cidr", "mac", "port", "hex", "slug", "semver", "date",
-    "datetime", "function", "bytes", "regex",
+    "email", "uuid", "filePath", "ip", "cidr", "mac", "port", "hex", "slug", "semver", "function",
+    "bytes", "regex",
 ];
 
 pub const FIELDS: &[(&str, &str, &str)] = &[
@@ -31,16 +31,6 @@ pub const FIELDS: &[(&str, &str, &str)] = &[
     ("semver", "prerelease", "string"),
     ("regex", "pattern", "string"),
     ("regex", "flags", "string"),
-    ("date", "year", "int"),
-    ("date", "month", "int"),
-    ("date", "day", "int"),
-    ("datetime", "year", "int"),
-    ("datetime", "month", "int"),
-    ("datetime", "day", "int"),
-    ("datetime", "hour", "int"),
-    ("datetime", "minute", "int"),
-    ("datetime", "second", "int"),
-    ("datetime", "date", "date"),
     ("money", "currency", "string"),
     ("money", "amount", "float"),
     ("duration", "ms", "int"),

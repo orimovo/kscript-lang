@@ -1,6 +1,6 @@
 # Types and values: old KScript against native
 
-[All areas](README.md). 92 of 122 work.
+[All areas](README.md). 91 of 122 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -38,7 +38,7 @@
 | 02-032 | Durations: parts, adding, subtracting, comparing, scaling | ✅ Works |  | duration (docs/native-types.md:18) Test: tests/methods.rs::durations_need_a_unit |  |  |
 | 02-033 | A number where a duration is asked for means seconds | ✅ Works, written differently |  | A duration needs a unit (docs/native-types.md:18) Test: tests/methods.rs::durations_need_a_unit |  |  |
 | 02-034 | Durations as ISO text (PT1H30M), and reading 1h 30m | ✅ Works |  | "PT{d.seconds}S" writes valid ISO text (PT5400.0S). Drop P and T and lower the rest to read it, and drop spaces to read 1h 30m |  |  |
-| 02-035 | Dates and times as values | ✅ Works |  | `date` and `datetime` are types: checked from code, JSON, forms and command arguments, printed as their text, compared with `<`, with `.year` and the rest. A `datetime` is one moment, written in UTC at one width. Arithmetic stays in kscript/calendar. Test: tests/native.rs |  |  |
+| 02-035 | Dates and times as values | 🔨 Partly | high | kscript/calendar has Date, Time and DateTime maps (library, prerelease only). `date` and `datetime` are planned as core types with the arithmetic in kscript/calendar (docs/native-types.md:196, plans/plan-language.md:69) | No date type: a date prints and saves as a map, is not checked when it comes from data (31 February is taken), and cannot be compared with &lt; or taken from a form or column as a date |  |
 | 02-036 | Parts of a date: year to second, weekday, quarter, day of year, days in month, weekend | ✅ Works |  | Fields of kscript/calendar values, dayOfWeek, daysInMonth and one line for the rest Test: libraries: kscript-calendar/src/calendar.test.kscript::testDate |  |  |
 | 02-037 | ISO week number | ✅ Works |  | kscript/calendar 0.1.0-rc.4: isoWeek(day) gives {year, week}, because 1 January 2027 is in week 53 of 2026. Test: testIsoWeek. 144 dates also matched Python's isocalendar. |  |  |
 | 02-038 | Move a date by days, weeks, months or years | ✅ Works |  | calendar.addDays and addMonths; a month keeps the day where it can Test: libraries: kscript-calendar/src/calendar.test.kscript::testMonthArithmetic |  |  |

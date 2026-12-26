@@ -50,30 +50,6 @@ To refuse internal targets, ask this of the address you connect to. A name can l
 
 Use typed strings for these values. Unquoted forms, all upstream native list operations and CIDR iteration remain open. The [paired examples](../examples/compatibility/cases.json) cover a subset of the upstream APIs.
 
-## Dates and times
-
-`date` is a day of the calendar. `datetime` is one moment. Both are checked wherever they come from: code, JSON, a form, a command argument or a row.
-
-```kscript
-let due: date = "2026-12-25"
-let at: datetime = "2026-12-25T23:30:00-01:00"
-echo "{due} {at}"                 // 2026-12-25 2026-12-26T00:30:00Z
-echo due.year                     // 2026
-echo at.date                      // 2026-12-26
-echo due < "2027-01-01"           // true
-```
-
-| | `date` | `datetime` |
-| --- | --- | --- |
-| Takes | `YYYY-MM-DD`, a day that exists, years 0001 to 9999 | A date, `T` or a space, `HH:MM` with optional seconds, then `Z` or `+01:00` |
-| Writes | `2026-12-25` | UTC, always `2026-12-25T10:00:00Z` |
-| Members | `year`, `month`, `day` | those, `hour`, `minute`, `second`, `date` |
-| Refuses | `2026-02-29` (`KS_DATE`) | A time without an offset (`KS_DATETIME`) |
-
-⚠️ A fraction of a second is left out, so every `datetime` has one width and sorting the text is sorting by time. `year` to `second` of a `datetime` are in UTC.
-
-Values compare with `<` and `==`, also with text of the same form. Arithmetic and patterns stay in [`kscript/calendar`](https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-calendar), which takes the text: `calendar.parseDate(due)`. Time zone names stay in `kscript/timezone`.
-
 ## Declare a native refinement today
 
 A refinement adds checks to an existing representation. This example runs in the VM and as a standalone program. It is a shorter version of the [executable example](../examples/refinements.kscript).
@@ -312,7 +288,7 @@ Every type in this table is implemented. `kscript describe` lists it under `type
 
 [Hidden fields](language.md#hidden-fields) already mask and omit a field such as `password: hidden string`. A built-in `password` type is a follow-up.
 
-None of these exists yet. A binding such as `let u: url = "https://example.com"` fails with `KS_TYPE`. Keep them out of examples until `kscript describe` reports them. The [language tests](../tests/language.rs) check both rules.
+None of these exists yet. A binding such as `let d: date = "2026-01-01"` fails with `KS_TYPE`. Keep them out of examples until `kscript describe` reports them. The [language tests](../tests/language.rs) check both rules.
 
 | Type | Required cases |
 | --- | --- |
@@ -320,6 +296,7 @@ None of these exists yet. A binding such as `let u: url = "https://example.com"`
 | `url`, `domain` | Canonical round trips, equality and hashing |
 | `slashPath`, `mime`, `base64` | Platform separators, encoding failures and representation stability |
 | `decimal` | Rounding and overflow |
+| `date`, `datetime` | Time boundaries and normalisation |
 | `color`, `country` | Normalisation and packed representation |
 
 The following extended validator remains a design example.
