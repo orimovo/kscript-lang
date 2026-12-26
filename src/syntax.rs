@@ -719,7 +719,7 @@ type Result<T> = std::result::Result<T, Value>;
 pub(crate) const LIMIT: usize = 48;
 
 /// The closed F19 attribute set. There are no user-defined attributes.
-pub(crate) const ATTRIBUTES: [&str; 7] = [
+pub(crate) const ATTRIBUTES: [&str; 9] = [
     "example",
     "deprecated",
     "see",
@@ -727,6 +727,8 @@ pub(crate) const ATTRIBUTES: [&str; 7] = [
     "experimental",
     "internal",
     "throws",
+    "only",
+    "cases",
 ];
 
 /// Whether a type is written as the `Html` of a view library: `view.Html`, or
