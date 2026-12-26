@@ -846,8 +846,10 @@ pub(crate) struct Renderer<'a, T> {
 impl<T: TextOutput> Write for Renderer<'_, T> {
     fn write_str(&mut self, s: &str) -> fmt::Result {
         self.remaining = self.remaining.checked_sub(s.len()).ok_or(fmt::Error)?;
-        if !self.overflowed {
-            self.overflowed = self.out.push_checked(s).is_err();
+        if !self.overflowed && self.out.push_checked(s).is_err() {
+            self.overflowed = true;
+            // Enough to find what is wrong with an operand of a usual size.
+            self.remaining = self.remaining.min(MAX_BYTES);
         }
         Ok(())
     }
@@ -861,6 +863,12 @@ impl<T: TextOutput> Renderer<'_, T> {
     fn format(&mut self, args: fmt::Arguments<'_>) -> Result<(), String> {
         self.write_fmt(args).map_err(|_| LIMIT.into())
     }
+}
+
+/// Why a value that [`Val::holds_hidden`] found is refused: it holds one, or
+/// there was no time to look.
+pub(crate) fn covered() -> &'static str {
+    room::late().err().unwrap_or(SECRET)
 }
 
 fn finite(n: f64) -> ValueResult {
@@ -969,8 +977,8 @@ impl Val {
         }
         match self {
             Hidden(_) => true,
-            List(xs) => xs.iter().any(|v| v.hidden_within(depth + 1)),
-            Map(xs) => xs.values().any(|v| v.hidden_within(depth + 1)),
+            List(xs) => !room::walk() || xs.iter().any(|v| v.hidden_within(depth + 1)),
+            Map(xs) => !room::walk() || xs.values().any(|v| v.hidden_within(depth + 1)),
             Function(f) => f.0.holds_hidden(depth + 1),
             _ => false,
         }
@@ -1288,6 +1296,7 @@ impl Val {
                 }
                 Ok(())
             }
+            List(_) | Map(_) if !room::walk() => Err(room::late().err().unwrap_or(LIMIT).into()),
             List(xs) => {
                 out.push("[")?;
                 for (i, v) in xs.iter().enumerate() {
@@ -1369,7 +1378,8 @@ impl Val {
         match (self, r) {
             (Map(a), Map(b)) => {
                 a.same(b)
-                    || a.mark() == b.mark()
+                    || room::walk()
+                        && a.mark() == b.mark()
                         && a.shape() == b.shape()
                         && a.len() == b.len()
                         && a.iter()
@@ -1378,7 +1388,9 @@ impl Val {
             }
             (List(a), List(b)) => {
                 a.same(b)
-                    || a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| x.unchanged(y))
+                    || room::walk()
+                        && a.len() == b.len()
+                        && a.iter().zip(b.iter()).all(|(x, y)| x.unchanged(y))
             }
             (Hidden(a), Hidden(b)) => a.unchanged(b) && self == r,
             _ => self == r,
@@ -1401,11 +1413,14 @@ impl Val {
             (Int(_), Float(_)) | (Float(_), Int(_)) => self.compare(r) == Some(Ordering::Equal),
             // Elements use the scalar rule, so [1] == [1.0] agrees with contains.
             (List(a), List(b)) => {
-                a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| x.equals(y))
+                room::walk()
+                    && a.len() == b.len()
+                    && a.iter().zip(b.iter()).all(|(x, y)| x.equals(y))
             }
             // A constructed variant never equals a map that only looks like one.
             (Map(a), Map(b)) => {
-                a.proof() == b.proof()
+                room::walk()
+                    && a.proof() == b.proof()
                     && a.len() == b.len()
                     && a.iter()
                         .zip(b.iter())
@@ -1438,7 +1453,7 @@ impl Val {
         room::work(room::heft(&self).max(room::heft(&right)))?;
         let null = matches!(self, Null) || matches!(right, Null);
         if !null && (self.holds_hidden() || right.holds_hidden()) {
-            return Err(SECRET.into());
+            return Err(covered().into());
         }
         let eq = if op.len() == 3 {
             self == right
@@ -1532,7 +1547,9 @@ impl Val {
                 } else {
                     a.abs_diff(b).saturating_add(u64::from(op == "..="))
                 };
-                room::items(usize::try_from(count).unwrap_or(usize::MAX))?;
+                let length = usize::try_from(count).unwrap_or(usize::MAX);
+                room::items(length)?;
+                room::work(length.saturating_mul(size_of::<Val>()))?;
                 Ok(List(Shared::new(
                     (0..count as i64).map(|i| Int(a + i)).collect(),
                 )))
@@ -1693,7 +1710,7 @@ impl Val {
         match (self, name, args) {
             (v, "#own", []) => Ok(v.unseal()),
             (Hidden(_), _, _) => Err(SECRET.into()),
-            (_, "#sortBy", [keys, _]) if keys.holds_hidden() => Err(SECRET.into()),
+            (_, "#sortBy", [keys, _]) if keys.holds_hidden() => Err(covered().into()),
             (v @ List(_), "#items", []) => Ok(v),
             (Map(xs), "#items", []) => made(&mut xs.keys().map(|k| Str(k.as_str().into()))),
             (Str(s), "#items", []) => characters(&s),
@@ -1763,7 +1780,7 @@ impl Val {
             _ => args.iter().any(|v| matches!(v, Hidden(_))),
         };
         if exposed {
-            return Err(SECRET.into());
+            return Err(covered().into());
         }
         if !accepts_method(self.ty(), name, args.len()) {
             // These keep their own table, so they pack separately.
@@ -2454,6 +2471,7 @@ fn text_method(s: Text, name: &str, args: &[Val]) -> ValueResult {
                 start = at + found.len();
             }
             append(&mut out, &s[start..])?;
+            room::work(out.len())?;
             Ok(Str(out.into()))
         }
         ("repeat", [Int(n)]) => {
@@ -2463,7 +2481,9 @@ fn text_method(s: Text, name: &str, args: &[Val]) -> ValueResult {
             if s.is_empty() || *n == 0 {
                 return Ok(Str("".into()));
             }
-            room::room(s.len().saturating_mul(*n as usize).saturating_mul(2))?;
+            let size = s.len().saturating_mul(*n as usize);
+            room::room(size.saturating_mul(2))?;
+            room::work(size)?;
             Ok(Str(s.repeat(*n as usize).into()))
         }
         ("reverse", _) => Ok(Str(s.chars().rev().collect::<String>().into())),

@@ -241,7 +241,6 @@ KS_UNSUPPORTED	Unsupported operation	Only operations the runtime implements can 
 KS_UNTYPED_CALL	Give the variable its type	The value's own method of that name needs a right. A call where no type is written never runs it, and the built-in does not stand in.	Write the type where the value is declared, as in let order: Order = ...
 KS_UNUSED_RESULT	Result is dropped	This call changes nothing by itself. It gives back a new value, and nothing keeps it.	Assign the result, or call the method on a var in a statement of its own.
 KS_UPDATE	Update failed	The update command works only on a managed installation and must verify and install the release.	Reinstall with the official installer, then rerun kscript update.
-KS_URL	Invalid web address	A url needs http, https, ws, wss or ftp, a host, and no name or password. It has at most 8192 characters. Its host has only ASCII letters, digits, - and dots.	Write the whole address, such as https://example.com/books. Write a host with other letters in its xn-- form.
 KS_USAGE	Invalid command usage	The command was called with arguments it does not accept.	Run kscript help or kscript help COMMAND for usage.
 KS_UTF8	Data is not valid UTF-8	Text reads and process output must be valid UTF-8.	Read binary data as bytes, or fix the source to emit UTF-8.
 KS_UUID	Invalid UUID	A UUID must be 32 hex digits, or the 36-character 8-4-4-4-12 form with dashes.	Pass a valid UUID such as 123e4567-e89b-12d3-a456-426614174000.

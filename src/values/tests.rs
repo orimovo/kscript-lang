@@ -401,6 +401,20 @@ fn ordered_sorts_keys_and_keeps_the_last_duplicate() {
     assert_eq!(ordered(pairs)["b"], 3);
 }
 
+/// The documentation makes an anchor of each.
+#[test]
+fn a_method_is_listed_once() {
+    use crate::{codec, domain};
+    let mut seen = std::collections::BTreeSet::new();
+    let twice: Vec<_> = METHODS
+        .iter()
+        .chain(domain::METHODS)
+        .chain(codec::METHODS)
+        .filter(|(kind, name, count, _)| !seen.insert((*kind, *name, *count)))
+        .collect();
+    assert!(twice.is_empty(), "{twice:?}");
+}
+
 #[test]
 fn packed_methods_equal_their_plain_tables() {
     use crate::{codec, domain};

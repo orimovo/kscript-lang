@@ -1405,7 +1405,7 @@ fn replaced(text: &str, args: &[Val]) -> Result<Val, String> {
             (item.field("start")?, item.field("text")?, part)
         else {
             return Err(if part.holds_hidden() {
-                SECRET
+                crate::values::covered()
             } else {
                 "KS_TYPE"
             }

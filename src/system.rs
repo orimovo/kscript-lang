@@ -205,6 +205,9 @@ impl Drop for Start {
 
 #[derive(Default)]
 struct Host {
+    /// Whether this joined thread helps to answer a request.
+    #[cfg(feature = "parallel-exec")]
+    helps: bool,
     /// What `hostRunning` last said.
     running: String,
     /// While that task runs: the run's deadlines before it, and when its time
@@ -405,6 +408,47 @@ pub(crate) fn with_plan_deadline<T>(plan: impl FnOnce() -> T) -> T {
     result
 }
 
+/// What a signal means for the program that runs now: nothing to this file,
+/// the end of the program once one comes, or that one came.
+#[cfg(feature = "ide")]
+static SIGNAL: AtomicU8 = AtomicU8::new(0);
+#[cfg(feature = "ide")]
+const AWAITED: u8 = 1;
+#[cfg(feature = "ide")]
+const CAME: u8 = 2;
+
+/// Until this is dropped, [`interrupt`] ends the program. What tidies up after it
+/// runs to its end.
+#[cfg(feature = "ide")]
+pub(crate) struct Endable;
+
+#[cfg(feature = "ide")]
+pub(crate) fn endable() -> Endable {
+    SIGNAL.store(AWAITED, std::sync::atomic::Ordering::SeqCst);
+    Endable
+}
+
+#[cfg(feature = "ide")]
+impl Drop for Endable {
+    fn drop(&mut self) {
+        SIGNAL.store(0, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// Ends the program that runs, whatever it catches. Safe in a signal handler.
+#[cfg(feature = "ide")]
+pub(crate) fn interrupt() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let _ = SIGNAL.compare_exchange(AWAITED, CAME, SeqCst, SeqCst);
+}
+
+fn ended() -> bool {
+    #[cfg(feature = "ide")]
+    return SIGNAL.load(std::sync::atomic::Ordering::Relaxed) == CAME;
+    #[cfg(not(feature = "ide"))]
+    false
+}
+
 // Both backends poll this between instructions in a request handler or a run
 // with a deadline.
 pub fn check_deadline() -> Checked<()> {
@@ -415,7 +459,7 @@ pub fn check_deadline() -> Checked<()> {
             .min()
             .map_or(Ok(()), check)
     })?;
-    if crate::ahead::stopped() || departed() {
+    if ended() || crate::ahead::stopped() || departed() {
         return Err(STOPPED);
     }
     Ok(())
@@ -440,19 +484,28 @@ pub(crate) fn attended() {
 
 /// Whether this thread answers a request, whose deadline is its own.
 pub fn answering() -> bool {
-    HOST.with_borrow(|host| host.deadline.is_some())
+    HOST.with_borrow(|host| {
+        #[cfg(feature = "parallel-exec")]
+        if host.helps {
+            return true;
+        }
+        host.deadline.is_some()
+    })
 }
 
-/// The earliest deadline of this thread, for the threads it joins.
+/// The earliest deadline of this thread and whether it answers a request, for
+/// the threads it joins.
 #[cfg(feature = "parallel-exec")]
-pub(crate) fn deadline() -> Option<Instant> {
-    HOST.with_borrow(|host| host.deadline.into_iter().chain(host.until).min())
+pub(crate) fn deadline() -> (Option<Instant>, bool) {
+    let earliest = HOST.with_borrow(|host| host.deadline.into_iter().chain(host.until).min());
+    (earliest, answering())
 }
 
-/// A joined thread has no grants, only its caller's deadline.
+/// A joined thread has no grants, only its caller's deadline and the limits of
+/// the request that it helps to answer.
 #[cfg(feature = "parallel-exec")]
-pub(crate) fn inherit(deadline: Option<Instant>) {
-    HOST.with_borrow_mut(|host| host.until = deadline);
+pub(crate) fn inherit((deadline, helps): (Option<Instant>, bool)) {
+    HOST.with_borrow_mut(|host| (host.until, host.helps) = (deadline, helps));
 }
 
 /// Fails once the operator's run deadline has passed.
@@ -477,6 +530,10 @@ pub(crate) fn deadline_active() -> bool {
 
 // Execution must keep polling, so work cannot be folded past the clock.
 pub(crate) fn timed() -> bool {
+    #[cfg(feature = "ide")]
+    if SIGNAL.load(std::sync::atomic::Ordering::Relaxed) != 0 {
+        return true;
+    }
     crate::ahead::helping()
         || HOST.with_borrow(|host| host.deadline.is_some() || host.until.is_some())
 }
@@ -3607,7 +3664,7 @@ pub(crate) fn check(deadline: Instant) -> Checked<()> {
         return Err(STOPPED);
     }
     // Every transfer and wait polls here, so a helper stops as early.
-    if crate::ahead::stopped() || departed() {
+    if ended() || crate::ahead::stopped() || departed() {
         return Err(STOPPED);
     }
     Ok(())

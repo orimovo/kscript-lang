@@ -28,6 +28,10 @@ const DEPTH: usize = 32;
 pub const LEVELS: [&str; 4] = ["debug", "info", "warn", "error"];
 /// The logger's own. A field with such a name gets an underscore after it.
 const OWN: [&str; 5] = ["time", "level", "message", "logger", "cut"];
+/// Loggers of the host. Another one with such a name gets an underscore too.
+const HOST: [&str; 2] = [HTTP, SCHEDULE];
+const HTTP: &str = "http";
+const SCHEDULE: &str = "schedule";
 /// How many callers the line of a request names.
 const CALLS: usize = 8;
 
@@ -72,9 +76,10 @@ pub fn call(name: &str, args: &[Val]) -> Checked<Val> {
         ("hostLog", [Str(word), Str(message), from, Map(fields)]) => {
             let level = level(word).ok_or("KS_ARGUMENT")?;
             let from = match from {
-                Str(from) => from,
-                _ => "",
+                Str(from) => logger(from),
+                _ => Cow::Borrowed(""),
             };
+            let from = &*from;
             let named = |key| named(key, |name| fields.contains_key(name));
             let fields = || fields.iter().map(|(key, value)| (named(key), value));
             #[cfg(feature = "testing")]
@@ -94,6 +99,15 @@ pub fn call(name: &str, args: &[Val]) -> Checked<Val> {
 
 fn written(level: usize) -> bool {
     level >= usize::from(LEAST.load(Relaxed))
+}
+
+/// The name of a program's own logger in the line.
+fn logger(name: &str) -> Cow<'_, str> {
+    let same = |own: &&str| name.trim().eq_ignore_ascii_case(own);
+    match HOST.iter().any(same) {
+        true => Cow::Owned(format!("{name}_")),
+        false => Cow::Borrowed(name),
+    }
 }
 
 /// The name of a field in the line.
@@ -133,7 +147,7 @@ pub fn ran_out(message: &str, task: &str, setting: &str) {
         let (task, setting) = (Str(task.into()), Str(setting.into()));
         let fields = [("task", &task), ("setting", &setting)];
         let fields = fields.map(|(name, value)| (Cow::Borrowed(name), value));
-        write(3, "schedule", message, fields.into_iter());
+        write(3, SCHEDULE, message, fields.into_iter());
     }
 }
 
@@ -169,7 +183,7 @@ pub fn request(request: &Request) {
     } else {
         "request answered"
     };
-    write(level, "http", message, known);
+    write(level, HTTP, message, known);
 }
 
 /// `file:line` of each place that the program names, without repeats.
@@ -246,10 +260,10 @@ fn plain<'a>(
     let _ = write!(line.text, "{time}Z {word:<5} ");
     if !from.is_empty() {
         line.text.push('[');
-        line.escape(from, false);
+        line.name(from);
         line.text.push_str("] ");
     }
-    line.escape(message, false);
+    line.message(message);
     for (key, value) in fields {
         if !line.fits(&key) {
             break;
@@ -352,6 +366,22 @@ impl Line {
         match !text.is_empty() && text.chars().all(clear) {
             true => self.escape(text, false),
             false => self.quote(text),
+        }
+    }
+
+    /// A name between brackets, which it cannot close.
+    fn name(&mut self, text: &str) {
+        match text.contains(['[', ']']) {
+            true => self.quote(text),
+            false => self.word(text),
+        }
+    }
+
+    /// A sentence: quoted when it would read as a logger or as a field.
+    fn message(&mut self, text: &str) {
+        match text.contains(['"', '=']) || text.trim_start().starts_with('[') {
+            true => self.quote(text),
+            false => self.escape(text, false),
         }
     }
 

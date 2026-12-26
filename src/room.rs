@@ -48,6 +48,8 @@ pub fn allow(left: usize, look: Look, request: fn() -> bool) -> Allowed {
 impl Drop for Allowed {
     fn drop(&mut self) {
         WORK.set(self.0);
+        LATE.set(None);
+        WALKED.set(0);
     }
 }
 
@@ -139,6 +141,9 @@ pub fn fit(text: &mut String, more: usize) -> Result<(), &'static str> {
 fn widen(text: &mut String, more: usize) -> Result<(), &'static str> {
     let next = more.max(text.len()).max(16);
     room(text.len().saturating_add(next).saturating_mul(2))?;
+    if next > MAX_BYTES {
+        look()?;
+    }
     text.reserve_exact(next);
     Ok(())
 }
@@ -163,6 +168,45 @@ fn count(steps: usize) -> Result<(), &'static str> {
         return Err("KS_STEP_LIMIT");
     }
     (work.look)()
+}
+
+thread_local! {
+    /// The lists and maps that walks went into since the last look.
+    static WALKED: Cell<usize> = const { Cell::new(0) };
+    static LATE: Cell<Option<&'static str>> = const { Cell::new(None) };
+}
+
+/// Whether a walk through a value may go into one more list or map. A value
+/// that holds another one many times takes little memory and no end of walking,
+/// so each walk looks at the deadline now and then. After a `false` its answer
+/// means nothing: [`late`] says why, and no instruction follows.
+#[inline]
+pub fn walk() -> bool {
+    let walked = WALKED.get() + 1;
+    WALKED.set(walked);
+    !walked.is_multiple_of(1024) || look_again()
+}
+
+#[cold]
+#[inline(never)]
+fn look_again() -> bool {
+    if LATE.get().is_none() {
+        LATE.set(look().err());
+        if LATE.get().is_some() {
+            // The check after each operation finds it.
+            memory::halt();
+        }
+    }
+    // Every further step of the same walk asks again.
+    let late = LATE.get().is_some();
+    WALKED.set(if late { 1023 } else { 0 });
+    !late
+}
+
+/// Why a walk stopped before its end.
+#[inline]
+pub fn late() -> Result<(), &'static str> {
+    LATE.get().map_or(Ok(()), Err)
 }
 
 /// The steps to count since the last call.

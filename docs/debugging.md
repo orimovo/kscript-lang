@@ -71,6 +71,8 @@ At a terminal it is text, with the time in UTC. Everywhere else each line is one
 | Line ends and control characters | Escaped, so no value can start a line of its own or move the cursor |
 | Length | 16 KiB. A longer line ends early with `"cut":true` |
 | Fields `time`, `level`, `message`, `logger`, `cut` | They are the logger's own. Yours gets an underscore after its name, as `message_` above. A log line never stops the program |
+| Loggers `http` and `schedule` | They are KScript's own. Yours is written `http_` |
+| A message with `=` or `"`, or that begins with `[` | In quotes at a terminal, so it does not read as a field |
 | A test | Prints none of them. `log.entries()` gives them as values |
 
 ## Read the log of a server

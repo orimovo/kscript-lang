@@ -143,6 +143,9 @@ fn work_on_a_large_value_counts_as_steps() {
         format!("{text}for i in 0..1000 {{ if a->contains('b') => echo 1 }}"),
         format!("{text}var n = 0\nwhile n < 1000 {{ n += 1\n    if a[7000000] == 'b' => echo 1 }}"),
         format!("{list}for i in 0..1000 {{ if a->sortBy(fn(x) => x).length == 0 => echo 1 }}"),
+        "for i in 0..1000 { if (0..1000000).length == 0 => echo 1 }".to_owned(),
+        "for i in 0..1000 { if 'a'->repeat(8000000).length == 0 => echo 1 }".to_owned(),
+        "let a = 'ab'->repeat(400000)\nfor i in 0..1000 { if a->replace('b', 'cccccccccccccccccccc').length == 0 => echo 1 }".to_owned(),
         "let a = (0..60000)->map(fn(n) => n * 1.5)\nif a->unique().length == 0 => echo 1"
             .to_owned(),
         "let a = (0..6000)->map(fn(n) => n * 1.5)\nfor i in 0..10 { if a->unique() == [] => echo 1 }"
@@ -166,4 +169,39 @@ fn work_on_a_large_value_counts_as_steps() {
 #[test]
 fn the_example_of_the_chapter_runs() {
     documented("collections.md", "## Limits");
+}
+
+/// A list that holds itself twice, again and again, is small and reads as a
+/// huge value. No walk through one outlives the deadline.
+#[cfg(feature = "host")]
+#[test]
+fn a_shared_value_does_not_hold_up_the_deadline() {
+    for (depth, work) in [
+        (26, "x == x"),
+        (26, "x === x"),
+        (26, "x == y"),
+        (26, "[x]->contains(y)"),
+        (26, "[x, y]->unique().length == 1"),
+        (26, "x->toJson().length == 0"),
+        (28, "'{x}'.length == 0"),
+    ] {
+        let source = format!(
+            "import './wait.kscript' as wait\nvar x = [1]\nvar y = [1]\n\
+             for i in 0..{depth} {{\n    x = [x, x]\n    y = [y, y]\n}}\n\
+             while true {{ if {work} {{ wait.idle() }} else {{ wait.idle() }} }}"
+        );
+        let program = Program::new(&source).file("wait.kscript", "export fn idle() {}\n");
+        let begun = std::time::Instant::now();
+        let failed = program.invoke("run", &["--deadline", "1"], 3);
+        let code = failed["code"].as_str().unwrap();
+        assert!(
+            ["KS_TIMEOUT", "KS_VALUE_LIMIT", "KS_MEMORY"].contains(&code),
+            "{work} {failed}"
+        );
+        assert!(
+            begun.elapsed().as_secs() < 8,
+            "{work} {:?}",
+            begun.elapsed()
+        );
+    }
 }

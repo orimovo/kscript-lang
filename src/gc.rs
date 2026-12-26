@@ -54,7 +54,9 @@ struct Object<T> {
 
 impl<T: PartialEq> PartialEq for Object<T> {
     fn eq(&self, other: &Self) -> bool {
-        self.value == other.value && proof(self.mark.get()) == proof(other.mark.get())
+        crate::room::walk()
+            && self.value == other.value
+            && proof(self.mark.get()) == proof(other.mark.get())
     }
 }
 

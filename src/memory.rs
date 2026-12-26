@@ -517,9 +517,19 @@ pub fn ask(bytes: usize) -> Result<(), &'static str> {
     found
 }
 
+/// Makes the next check ask [`crate::room::late`].
+pub fn halt() {
+    let mut own = OWN.get();
+    if own.entered {
+        own.grant(own.granted - SPENT);
+        OWN.set(own);
+    }
+}
+
 #[cold]
 #[inline(never)]
 fn more() -> Result<(), &'static str> {
+    crate::room::late()?;
     let mut own = OWN.get();
     // The compiler and the editor use the same functions outside a run.
     if !own.entered {

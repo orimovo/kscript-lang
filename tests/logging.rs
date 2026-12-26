@@ -375,3 +375,50 @@ fn only_a_test_reads_the_entries() {
     // The calls belong to a library, not to a script.
     rejects("hostLog(\"info\", \"m\", null, {})", "KS_CALL", "hostLog");
 }
+
+/// The host names its own lines, and no program or library can write one.
+#[test]
+fn a_line_of_the_host_cannot_be_forged() {
+    let program = program(
+        r#"
+for name in ["http", "HTTP", " http ", "schedule", "db"] { log.write("error", "request failed", name) }
+log.write("info", "slow query", null)
+log.write("info", "request failed status=500", null)
+log.write("info", "[http] request failed", null)
+log.write("info", "a \"quoted\" word", "http] request failed [x")
+"#,
+    );
+    for output in both(&program, &["--log-format", "json"]) {
+        let names: Vec<_> = entries(&output)
+            .into_iter()
+            .map(|mut entry| entry["logger"].take())
+            .take(5)
+            .collect();
+        assert_eq!(names, ["http_", "HTTP_", " http _", "schedule_", "db"]);
+    }
+    for output in both(&program, &["--log-format", "text"]) {
+        // Behind the time and the level.
+        let lines: Vec<_> = lines(&output)
+            .into_iter()
+            .map(|line| {
+                line.split_once(' ').unwrap().1.trim_start()[5..]
+                    .trim()
+                    .to_owned()
+            })
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                "[http_] request failed",
+                "[HTTP_] request failed",
+                "[\" http _\"] request failed",
+                "[schedule_] request failed",
+                "[db] request failed",
+                "slow query",
+                "\"request failed status=500\"",
+                "\"[http] request failed\"",
+                "[\"http] request failed [x\"] \"a \\\"quoted\\\" word\"",
+            ]
+        );
+    }
+}
