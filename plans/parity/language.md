@@ -1,6 +1,6 @@
 # Language: old KScript against native
 
-[All areas](README.md). 86 of 129 work.
+[All areas](README.md). 87 of 129 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -98,7 +98,7 @@
 | 01-092 | Smallest, largest and number ranges | ✅ Works |  | 4->max(9), sortBy()->last(), 0..5, 0..=5 Test: tests/methods.rs |  |  |
 | 01-093 | Graph from text, edges or a grid | 🔨 Partly | low | kscript/graph: a ```graph block or fromEdges(rows) | No picture of a graph and no grid(open:, diagonal:): build the edges in a loop |  |
 | 01-094 | Record from the route: inject | ✅ Works |  | fn show(book: Book) for /books/:book, with ->can(policy) for 403 (docs/language.md:1582) Test: tests/model_binding.rs |  |  |
-| 01-095 | Convert money with an exchange rate | 🔨 Partly | low | One line, which rounds to a penny: GBP1 \* (price.amount \* rate), with the rate in a const or a map | No rate kept for the run or in kscript.json, so EUR5 + GBP2.50 is KS_CURRENCY until each amount is converted by hand. docs/native-types.md:181 plans directed exchange rates |  |
+| 01-095 | Convert money with an exchange rate | ✅ Works, written differently |  | `kscript/money`: `price->convert("GBP", fx)` with rates set once by `money.rates`. Test: kscript-libraries libraries/kscript-money/src/money.test.kscript `testRates` |  |  |
 | 01-096 | Built-in variables e, pi, tau and vars | ✅ Works, written differently |  | No built-in variables. Write const pi = 3.141592653589793 Test: tests/language.rs |  |  |
 | 01-097 | Computer facts: $os | 🔨 Partly | low | System name: process.run(["-s"]).output with kscript/process and --exec /usr/bin/uname. User and home: hostEnv in an own package with --read-env HOME | No system name, home, temp folder, user or machine name without a program or an own package, and no way that works on every system |  |
 | 01-098 | This script's path and folder: $script | ❌ Missing | low | paths are relative to the --read folder | No path of the running script |  |
