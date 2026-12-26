@@ -253,3 +253,67 @@ export fn run(x: any, v: any) => x->get(name(v))
     let ran = native(&program);
     assert_eq!(ran.stdout, b"own\n", "{ran:?}");
 }
+
+/// A parameter's type never reaches the code of an argument, so a picked call
+/// checks nothing that the built-in would not.
+#[test]
+fn a_parameter_type_does_not_add_a_check_to_an_argument() {
+    for argument in ["Page(value: v)", "make(v)", "{value: v}"] {
+        let program = project(&main(
+            "import './paged.kscript' as paged\necho paged.run(paged.open(), 'no')\n",
+        ))
+        .file(
+            "paged.kscript",
+            &format!(
+                "struct Page<T> {{
+    value: T
+}}
+export struct Box {{
+    n: int
+    fn set(k: string, value: Page<int>): string => 'own'
+}}
+fn make<T>(v: any): Page<T> => Page(value: v)
+export fn open(): Box => Box(n: 1)
+export fn run(x: any, v: any) => x->set('z', {argument})
+"
+            ),
+        );
+        program.prints("{n: 1, z: {value: no}}");
+        let ran = native(&program);
+        assert_eq!(
+            ran.stdout, b"{n: 1, z: {value: no}}\n",
+            "{argument}: {ran:?}"
+        );
+    }
+}
+
+/// An argument that calls nothing still takes its form from the parameter.
+#[test]
+fn a_written_out_argument_still_picks_the_method() {
+    for (params, argument) in [
+        ("page: Page", "{title: 'a'}"),
+        ("f: fn(int): int", "fn(v: int): int => v + 1"),
+    ] {
+        let program = project(&main(
+            "import './forms.kscript' as forms\necho forms.run(forms.open())\n",
+        ))
+        .file(
+            "forms.kscript",
+            &format!(
+                "struct Page {{
+    title: string
+}}
+export struct Box {{
+    n: int
+    fn take({params}): string => 'own'
+}}
+export fn open(): Box => Box(n: 1)
+export fn run(x: any) => x->take({argument})
+"
+            ),
+        );
+        program.prints("own");
+        let ran = native(&program);
+        assert_eq!(ran.stdout, b"own\n", "{argument}: {ran:?}");
+    }
+}

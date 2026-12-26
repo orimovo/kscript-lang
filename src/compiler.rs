@@ -34,6 +34,7 @@ pub(crate) use builders::compile_builder;
 mod error_names;
 mod exceptions;
 mod own_methods;
+use own_methods::PICKED_CALL;
 #[cfg(feature = "host")]
 mod settings;
 #[cfg(all(feature = "host", feature = "ide"))]
@@ -2674,9 +2675,9 @@ struct Compiler<'a, 'b> {
     /// The call that is compiled as the built-in, one branch of a call that
     /// picks when it runs.
     plain_call: Option<usize>,
-    /// The instructions of each written argument of a call, apart from the
-    /// check of the parameter. See `own_methods.rs`.
-    argument_code: Vec<(usize, usize)>,
+    /// The next call to bind is the one that a pick makes. See
+    /// `own_methods.rs`.
+    picked_call: bool,
     /// Where the last call to a declared function ended, and what it gives.
     returned: (usize, updates::Back),
     /// The other mistakes of this body, when all of them are wanted.
@@ -2726,7 +2727,7 @@ impl<'a, 'b> Compiler<'a, 'b> {
             dropped: Default::default(),
             updating: None,
             plain_call: None,
-            argument_code: vec![],
+            picked_call: false,
             returned: (usize::MAX, updates::Back::Other),
             kept: None,
             function,
@@ -5759,6 +5760,9 @@ impl Compiler<'_, '_> {
     ) -> Result<String> {
         let f = self.cx.functions[id - 1].1;
         let model = self.receiver_model.take();
+        // A picked call may add no run-time check of its own.
+        let picked = std::mem::take(&mut self.picked_call);
+        let mut checks = false;
         let wanted = self.wanted.take();
         // A receiver or an argument is a call of its own, and leaves it alone.
         let here = (self.module, self.at);
@@ -5790,11 +5794,13 @@ impl Compiler<'_, '_> {
             if f.params[0].written {
                 self.written_argument(value)?;
             }
+            let from = self.body.ops.len();
             self.cast(
                 actual,
                 &self.cx.resolve(owner, &f.params[0].ty),
                 Some(value),
             )?;
+            checks |= self.checks_since(from);
             if let Some(g) = generic
                 && !g
                     .params
@@ -6018,16 +6024,17 @@ impl Compiler<'_, '_> {
                 }
                 let mut actual = match word {
                     Some(kind) => kind,
-                    None => {
-                        let from = self.body.ops.len();
-                        let kind = self.expr_for(&arg.value, &expected)?;
-                        // A literal is checked as the parameter's type while
-                        // it is built.
-                        if !matches!(arg.value.kind, E::Map(..) | E::List(_)) {
-                            self.argument_code.push((from, self.body.ops.len()));
-                        }
+                    // A picked call writes an argument that runs code of its
+                    // own as the built-in does, with no type from here. Any
+                    // other is built as the parameter's type, and what that
+                    // checks is the parameter's.
+                    None if picked => {
+                        let start = self.body.ops.len();
+                        let (kind, built) = self.picked_argument(&arg.value, &expected)?;
+                        checks |= built && self.checks_since(start);
                         kind
                     }
+                    None => self.expr_for(&arg.value, &expected)?,
                 };
                 if let Some(g) = generic
                     && g.fallback.as_ref() == Some(&p.name)
@@ -6055,6 +6062,7 @@ impl Compiler<'_, '_> {
                 let may_be_false = actual
                     .split('|')
                     .any(|part| matches!(part.trim_end_matches('?'), "any" | "bool"));
+                let from = self.body.ops.len();
                 if rule_id(&expected).is_some() {
                     self.cast_argument(&actual, &expected, Some(&arg.value), p.group.is_some())?;
                 } else if p.group.is_some()
@@ -6069,6 +6077,7 @@ impl Compiler<'_, '_> {
                 if self.guards_frame(owner, p) {
                     self.guard_frame(&arg.value)?;
                 }
+                checks |= self.checks_since(from);
             }
             if generic.is_some_and(|g| g.fallback.as_ref() == Some(&p.name)) {
                 let slot = self.slot()?;
@@ -6098,7 +6107,9 @@ impl Compiler<'_, '_> {
                     param: i,
                     last: true,
                 };
+                let start = self.body.ops.len();
                 self.checked_fields(record, view, place, self.at)?;
+                checks |= self.checks_since(start);
                 layout.push(i);
                 continue;
             }
@@ -6106,7 +6117,9 @@ impl Compiler<'_, '_> {
                 // A composed default means what it meant in the module that
                 // declared it.
                 let from = self.cx.default_owners.get(&(id, i));
+                let start = self.body.ops.len();
                 self.default_argument(from.copied().unwrap_or(owner), &p.ty, d)?;
+                checks |= self.checks_since(start);
                 layout.push(i);
             } else if !p.optional && p.group.is_none() {
                 return Err(err(
@@ -6117,11 +6130,17 @@ impl Compiler<'_, '_> {
             }
         }
         if let Some(late) = late {
+            let from = self.body.ops.len();
             self.late_check(&late)?;
+            checks |= self.checks_since(from);
             layout.push(late.param);
         }
         let key = self.layout(layout);
+        if picked {
+            self.emit(Op::Unwritten(id, PICKED_CALL));
+        }
         self.emit(Op::Call(id, key));
+        let called = self.body.ops.len();
         let back = updates::Back::of(f, |f| self.cx.gives_value(owner, f));
         if let Some(g) = generic {
             // A variable no argument fixed is `any`.
@@ -6169,12 +6188,14 @@ impl Compiler<'_, '_> {
                 }
             }
             self.check_self_result(model, f.result.as_deref().unwrap_or("any"), &result)?;
+            self.fits_picked(picked, checks || self.checks_since(called))?;
             self.returned = (self.body.ops.len(), back);
             return Ok(result);
         }
         let declared = f.result.as_deref().unwrap_or("any");
         let result = self.bound_result(owner, model, declared)?;
         self.check_self_result(model, declared, &result)?;
+        self.fits_picked(picked, checks || self.checks_since(called))?;
         self.returned = (self.body.ops.len(), back);
         Ok(result)
     }

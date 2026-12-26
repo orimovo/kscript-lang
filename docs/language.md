@@ -1694,9 +1694,11 @@ A call picks only a method of a type that the calling file could write, and neve
 | Written as the type, imported here | The type's method |
 | Of no written type, or of a type that this file does not import | The method of the struct it is, when this file could write the type, else the built-in |
 | Its type is not exported, seen from another file | The built-in |
-| The arguments do not fit the method, or it no longer passes its type | The built-in |
+| The arguments do not fit the method by their written types, or it no longer passes its type | The built-in |
 | Its own method needs a right (files, network, a service), and this file could write the type | `KS_UNTYPED_CALL` |
 | `->type()` and `any->toJson()` | The built-in |
+
+In such a call, an argument that calls something takes no type from the parameter, so it runs the same whichever method is picked.
 
 `check` warns at a method that needs a right and has the name of a built-in of a map, such as `get` or `set`.
 
@@ -1711,7 +1713,7 @@ A value stays a struct for these calls only where the code made it one:
 
 Nothing else shows the difference: `==`, `.keys()`, `.length`, `echo` and `toJson` see the same fields.
 
-Check: `cargo test --locked --all-features --test it -- own_methods:: pick_rights::`.
+Check: `cargo test --locked --features host --test it -- own_methods:: pick_rights::`.
 
 ### Lists and maps that start empty
 

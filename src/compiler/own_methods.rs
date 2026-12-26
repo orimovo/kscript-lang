@@ -4,12 +4,31 @@
 //! method cannot be called from here, `check` says so.
 use super::*;
 
+/// In the second place of `Op::Unwritten`: the end of a pick.
+const END: usize = usize::MAX;
+/// The same, before the call that a pick makes.
+pub(super) const PICKED_CALL: usize = usize::MAX - 1;
+
 /// The methods of a map that a struct takes too, so that one of the same name
 /// is easy to mean and get.
 const NAMED_ALIKE: [&str; 12] = [
     "contains", "entries", "get", "has", "isEmpty", "keys", "merge", "remove", "set", "toString",
     "type", "values",
 ];
+
+/// Whether `value` is only constants, names, written-out functions and lists
+/// and maps of these, so that building it calls nothing.
+fn runs_nothing(value: &Expr) -> bool {
+    match &value.kind {
+        E::Null | E::Bool(_) | E::Int(_) | E::Float(_) | E::Str(_) | E::Name(_) => true,
+        E::Duration(_) | E::Money(_) => true,
+        E::List(items) => items.iter().all(runs_nothing),
+        E::Map(items, _) => items.iter().all(|(_, value)| runs_nothing(value)),
+        // A type written on each side takes nothing from the parameter.
+        E::Fn(f) => f.result.is_some() && f.params.iter().all(|p| p.ty != "any"),
+        _ => false,
+    }
+}
 
 /// A pick as emitted: its body, the ops it covers, the method and its name.
 struct Pick {
@@ -18,6 +37,8 @@ struct Pick {
     end: usize,
     method: usize,
     name: usize,
+    /// Where the mark of its call stands.
+    call: Option<usize>,
 }
 
 /// What a call may change before it fails.
@@ -88,7 +109,8 @@ impl Context<'_> {
                 let refused = Op::Unwritten(pick.method, pick.name);
                 body.ops[pick.start..=pick.end].fill(refused);
             } else {
-                for at in [pick.start, pick.end] {
+                let marks = [Some(pick.start), pick.call, Some(pick.end)];
+                for at in marks.into_iter().flatten() {
                     body.ops[at] = Op::Jump(at + 1);
                 }
             }
@@ -101,21 +123,28 @@ impl Context<'_> {
         let bodies = named.chain(self.deferred.iter().map(|d| &d.body));
         let mut found = vec![];
         for (body, ops) in bodies.map(|body| &body.ops).enumerate() {
-            let mut open = vec![];
+            let mut open: Vec<Pick> = vec![];
             for (at, op) in ops.iter().enumerate() {
                 match *op {
-                    Op::Unwritten(_, usize::MAX) => {
-                        if let Some((start, method, name)) = open.pop() {
-                            found.push(Pick {
-                                body,
-                                start,
-                                end: at,
-                                method,
-                                name,
-                            });
+                    Op::Unwritten(_, END) => {
+                        if let Some(pick) = open.pop() {
+                            found.push(Pick { end: at, ..pick });
                         }
                     }
-                    Op::Unwritten(method, name) => open.push((at, method, name)),
+                    // Its own arguments hold their picks before it.
+                    Op::Unwritten(_, PICKED_CALL) => {
+                        if let Some(pick) = open.last_mut() {
+                            pick.call = Some(at);
+                        }
+                    }
+                    Op::Unwritten(method, name) => open.push(Pick {
+                        body,
+                        start: at,
+                        end: at,
+                        method,
+                        name,
+                        call: None,
+                    }),
                     _ => {}
                 }
             }
@@ -132,17 +161,11 @@ impl Context<'_> {
             return HashSet::new();
         }
         let bodies = self.bodies(sources);
-        // The picked call is the last of its method between the two marks. The
-        // arguments before it run like any code.
+        // The arguments of a picked call run like any code. The call alone
+        // is left out.
         let called: HashSet<(usize, usize)> = picks
             .iter()
-            .filter_map(|pick| {
-                let ops = &bodies[pick.body].1.ops[pick.start..pick.end];
-                let any = |op: &Op| matches!(op, Op::Call(..) | Op::Invoke(..) | Op::Apply(_));
-                let last = ops.iter().rposition(any)?;
-                let picked = matches!(ops[last], Op::Call(id, _) if id == pick.method);
-                picked.then_some((pick.body, pick.start + last))
-            })
+            .filter_map(|pick| Some((pick.body, pick.call? + 1)))
             .collect();
         let skipped = &called;
         let outside = |body: usize| {
@@ -384,7 +407,7 @@ impl Compiler<'_, '_> {
                 }
             }
             self.cx.picked.insert(of);
-            self.emit(Op::Unwritten(method_id, usize::MAX));
+            self.emit(Op::Unwritten(method_id, END));
             self.emit(Op::Clear(held, held + 1));
             done.push(self.emit(Op::Jump(0)));
             self.patch(next);
@@ -460,24 +483,39 @@ impl Compiler<'_, '_> {
     ) -> Result<String> {
         let (owner, method) = self.cx.own_method(of, name).unwrap_or_default();
         self.emit(Op::Load(held));
-        let start = self.body.ops.len();
-        let written = self.argument_code.len();
         let own = format!("#{of}");
-        let kind = self.bind_call(owner, method, args, Some((&own, v)))?;
-        let checked = |op: &Op| {
+        self.picked_call = true;
+        self.bind_call(owner, method, args, Some((&own, v)))
+    }
+
+    /// An argument of a picked call, and whether it was built as the
+    /// parameter's type.
+    pub(super) fn picked_argument(
+        &mut self,
+        value: &Expr,
+        expected: &str,
+    ) -> Result<(String, bool)> {
+        if runs_nothing(value) {
+            return Ok((self.expr_for(value, expected)?, true));
+        }
+        Ok((self.expr(value)?, false))
+    }
+
+    /// Whether the instructions from `start` check a value when they run.
+    pub(super) fn checks_since(&self, start: usize) -> bool {
+        self.body.ops[start..].iter().any(|op| {
             matches!(
                 op,
                 Op::Cast(_) | Op::CastChoice(_) | Op::Refine(..) | Op::Parse(_) | Op::Boundary(_)
             )
-        };
-        // What an argument checks for a call of its own is not this one's.
-        let arguments = self.argument_code.split_off(written);
-        let own_check = |(at, op): (usize, &Op)| {
-            checked(op) && !arguments.iter().any(|&(a, b)| (a..b).contains(&at))
-        };
-        match self.body.ops.iter().enumerate().skip(start).any(own_check) {
+        })
+    }
+
+    /// A picked call runs only where its arguments fit with no run-time check.
+    pub(super) fn fits_picked(&self, picked: bool, checks: bool) -> Result<()> {
+        match picked && checks {
             true => Err(err("KS_TYPE", self.at, "Arguments do not fit")),
-            false => Ok(kind),
+            false => Ok(()),
         }
     }
 

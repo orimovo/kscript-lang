@@ -1125,7 +1125,7 @@ impl Compiler<'_, '_> {
             dropped: Default::default(),
             updating: None,
             plain_call: None,
-            argument_code: vec![],
+            picked_call: false,
             returned: (usize::MAX, updates::Back::Other),
             kept: None,
         };
