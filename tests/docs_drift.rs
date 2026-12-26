@@ -300,20 +300,37 @@ const KNOWN_PROSE: &[&str] = &[
 const FRAGMENT_CEILING: usize = 31;
 /// Libraries that reach a service program, which a project grants by name.
 const SERVICES: &[&str] = &[
-    "ai", "auth", "cache", "client", "database", "desktop", "job", "mail", "oidc", "orm", "queue",
-    "redis", "session", "shared", "sql", "worker",
+    "ai",
+    "auth",
+    "cache",
+    "client",
+    "database",
+    "desktop",
+    "job",
+    "mail",
+    "oidc",
+    "orm",
+    "queue",
+    "redis",
+    "search-server",
+    "session",
+    "shared",
+    "sql",
+    "worker",
 ];
 
 /// Libraries the pinned catalogue does not hold yet. Their examples are
 /// checked from the first catalogue that does. Then take the name out.
-const NEXT: &[&str] = &[];
+const NEXT: &[&str] = &["search-server"];
 /// Versions that a `kscript next` example needs. It is checked from the first
 /// catalogue that holds them. Then change its tag and take the line out.
 const NEWER: &[(&str, &str)] = &[
     ("client", "0.1.0-rc.8"),
     ("crypto", "0.1.0-rc.8"),
     ("http", "0.3.0-rc.10"),
+    ("orm", "0.1.0-rc.33"),
     ("routes", "0.6.0-rc.18"),
+    ("test-app", "0.1.5"),
 ];
 
 /// `0.6.0-rc.10` in the order of versions. The catalogue has no other form.
@@ -502,7 +519,8 @@ fn kscript_examples_check_and_fragments_do_not_grow() {
             serde_json::json!({"schemaVersion": 1, "dependencies": dependencies}).to_string(),
         )
         .unwrap();
-        let entry = if block.tag == "test" || block.tag == "more" && source.contains("assert(") {
+        let asserts = matches!(block.tag.as_str(), "more" | "next") && source.contains("assert(");
+        let entry = if block.tag == "test" || asserts {
             "main.test.kscript"
         } else {
             "main.kscript"

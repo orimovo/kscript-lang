@@ -50,12 +50,47 @@ error[KS_ASSERT]: Assertion failed
 | Rule | Detail |
 | --- | --- |
 | File | Ends in `.test.kscript` |
-| Case | A top-level function named `test` plus a capital letter or `_`, with no parameters |
-| Parameters on a case | `KS_TEST_ARGUMENT` |
+| Case | A top-level function named `test` plus a capital letter or `_` |
+| Parameters on a case | Only what [`beforeEach` or `@cases`](#set-up-make-a-table-skip) gives. Else `KS_TEST_ARGUMENT` |
 | File with no cases | Its top-level statements run as one case called `script` |
 | Nothing to run | `KS_TEST_EMPTY` |
 
 A case passes when it returns. It fails on a failed assertion or any uncaught failure. The other cases still run.
+
+## Set up, make a table, skip
+
+```kscript test
+struct Shop { name: string }
+struct Trim { name: string, input: string, want: string }
+
+fn beforeEach(): Shop => Shop(name: "Corner")
+
+/// A shop has its name before each test.
+fn testName(shop: Shop) { assert(shop.name == "Corner") }
+
+fn trims(): list<Trim> => [
+    Trim(name: "leading spaces", input: "  a", want: "a"),
+    Trim(name: "trailing spaces", input: "a  ", want: "a"),
+]
+
+@cases(trims)
+fn testTrims(row: Trim) { assert(row.input->trim() == row.want) }
+```
+
+| Write | It does |
+| --- | --- |
+| `fn beforeEach()` | Runs before every test of the file. A test with one parameter gets what it gives |
+| `@cases(trims)` | One test for each row that `trims()` gives, named `testTrims[leading spaces]` from the row's `name`, else `testTrims[0]` |
+| `/// sentence` above a test | The report shows it, and `--filter` finds it |
+| `test.skip("needs mail")` of `kscript/test` | The test counts as skipped, not as passed |
+| `@only` above a test | Only the marked tests run, of all files. `--env ci` and `--locked` refuse it with `KS_TEST_FOCUS` |
+
+| Limit | Detail |
+| --- | --- |
+| A group of tests | Is a file |
+| A test with `@cases` | Takes the row only. Call a helper for what `beforeEach` would give |
+| A table with no rows | `KS_TEST_CASES` |
+| Cleaning up after a test | No hook. Each test starts with fresh VM state |
 
 ## Test code from another file
 
@@ -99,7 +134,7 @@ A failed helper throws `TestFailure`. The report shows your line that called it 
 
 ## Ask your site for a page
 
-`kscript lib add kscript/test-app` lets a test open pages, follow links and stay the same visitor. Nothing listens.
+`kscript lib add kscript/test-app` lets a test open pages, follow links, press buttons and stay the same visitor. Nothing listens.
 
 ```kscript test
 import "kscript/test-app" as app
@@ -128,6 +163,31 @@ fn testGuest() {
 | `reply->follow("Books")`, `reply->follow()` | Click the link with this text, or go where a redirect leads |
 | `reply->visit(path)`, `reply->post(path)` | Ask as the same visitor, with the cookies until here. `app.get` is always somebody new |
 | A link that is not there | The report lists the links of the page |
+
+## Fill in a form and press its button
+
+`press` sends the form as a browser does, with its hidden inputs and what the page had filled in. It works on a live component too. No script runs.
+
+```kscript next
+import "kscript/test-app" as app
+
+fn testRename() {
+    let page = app.get("/books/7/edit")
+    let saved = page->press("Save", {Title: "Dune Messiah", read: true})
+    assert(saved.path == "/books/7")
+    assert(saved->element("p.flash")->hasClass("good"))
+}
+
+fn testSignedIn() {
+    let page = app.get("/sign-in", headers: {Host: "shop.example"})
+    let ann = page->press("Sign in", {Email: "ann@example.com", Password: "a fixture passphrase"})
+    assert(ann->visit("/account/orders")->elements("li").length == 2)
+}
+```
+
+An input is named by its `name` or its label. `reply->element(selector)` gives `.text`, `.classes` and `->attribute(name)`. To test as a chosen person, sign them in through your own page. A guest is `app.get`, and a policy is a function that you call with any user.
+
+A test reads what a real `->dispatch` queued with [`job.fake()->collect`](https://kscript.orimovo.co.uk/docs/lib/job/) and `--temp-data`.
 
 A site that needs `kscript-services` gets it with [`--service FILE --temp-data`](#use-files-variables-or-a-service). All calls: [kscript/test-app](https://kscript.orimovo.co.uk/docs/lib/test-app/).
 
@@ -207,14 +267,30 @@ The case is named `example:double`. See [doc comments and attributes](language.m
 kscript test                         # everything under the current folder
 kscript test tests                   # one folder
 kscript test price.test.kscript      # one file
-kscript test --filter testAnnual     # cases with this exact name
+kscript test tests/cart tests/pay    # several paths
+kscript test --filter testAnnual     # the test of this name
+kscript test --filter Annual         # every test with this text
+kscript test --failed                # what failed the last time it ran
+kscript test --changed               # files whose code changed, or that fail
+kscript test --changed --watch       # again after each saved file
+kscript test --parallel              # one process for each file
+kscript test --junit report.xml      # also a report for a build server
 ```
 
-`--filter` matches the whole name, not part of it. Folder search skips hidden folders, `target`, `node_modules` and the folders of the project's dependencies. To test a library, name its folder: `kscript test libraries/text`.
+| Choice | Rule |
+| --- | --- |
+| `--filter TEXT` | The test with exactly that name. If there is none, every test with the text in its name or `///` line |
+| `--failed`, `--changed` | Need a `kscript.json`. The last run is remembered under `~/.kscript`, never in the project. The first time, all run |
+| `--changed` | Runs a file again while it has a failure, and else when something it runs has changed. It looks at the test file, what it imports, `kscript.json` and the lock, and at your app when the test asks it. ⚠️ Not at data files that a test reads |
+| `--junit FILE` | A new file or an earlier JUnit report, reached through no link below the tested projects or yours, or without a project that folder. Anything else is left as it is, with `KS_TEST_REPORT` |
+| `--watch` | Watches the `.kscript` and `kscript.json` files of the project of each path, or of its folder. Ctrl+C stops |
+| `--parallel` | As many processes as there are cores. The report is in the order of the files. ⚠️ Files that write the same folder can get in each other's way |
+
+Choices go after the paths and before the rights. Folder search skips hidden folders, `target`, `node_modules` and the folders of the project's dependencies. To test a library, name its folder: `kscript test libraries/text`.
 
 ## Use files, variables or a service
 
-A test may touch nothing until the person who runs it says so. The flags are those of `kscript run`, after the path and the filter. They hold for every test of that run.
+A test may touch nothing until the person who runs it says so. The flags are those of `kscript run`, after the paths and the choices. They hold for every test of that run.
 
 ```sh
 kscript test tests --read fixtures --write /tmp/out
@@ -261,7 +337,8 @@ A package that reads files still needs its [`host` right](security.md#lock-depen
 | --- | --- |
 | All pass | Exit code 0 |
 | A case fails or the filter matches nothing | Exit code 1 |
-| Output is piped, or `--json` is last | JSON with `cases`, `passed`, `failed` and, when you gave rights, `grants` with their names |
+| Output is piped, or `--json` is last | JSON with `cases`, `passed`, `failed`, `skipped` when there are any and, when you gave rights, `grants` with their names |
+| A build server that reads JUnit | `--junit FILE` |
 
 A failed case has `output` and a `diagnostic` with `code`, `file`, `start`, `end`, `span`, `callSite`, `why`, `help` and, for a comparison, `left`, `right` and `operator`. After a `throw` its `message` is the reason and `calls` lists [what called it](errors.md#uncaught-errors). A `TestFailure` with `expected` and `actual` has those too. One that [asked the app](security.md#asking-the-app-of-a-test) also has `requests`: the last 100 that printed or failed. They share 64 KiB of output, and one that was cut has `outputTruncated`.
 
@@ -272,4 +349,4 @@ In CI, run `kscript test --env ci --locked`. `--locked` stops when `kscript.dev.
 - Without a flag a case that reads a file or a variable fails with `KS_GRANT`. A connection, a listener or another program always does. One that asks a question fails with `KS_ASK`. Test the logic around it with fakes.
 - `kscript test --env prod` is refused with `KS_TEST_ENVIRONMENT`.
 - A search stops at 32 folder levels or 4,096 test files (`KS_TEST_LIMIT`).
-- There are no setup or teardown hooks. Call a helper function at the start of each case.
+- There is a setup hook, [`beforeEach`](#set-up-make-a-table-skip), and no teardown hook.

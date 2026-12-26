@@ -10,6 +10,8 @@ Mergify queue PRs (`mergify/*` head branches) and pushes always use the full lis
 
 `--libraries` answers another question: can the tests of kscript-libraries feel
 this change? They only run the command that this tree builds.
+
+`--docs` answers whether a change touches documents only.
 """
 import argparse
 import json
@@ -55,6 +57,18 @@ UNFELT = re.compile(
     r"|(src|meter)/(.*/)?tests(\.rs$|/)|[^/]+\.md$|(un)?install\.(sh|ps1)$")
 # These run the library tests, so a change to them tries itself.
 LIBRARY_RUN = {".github/workflows/ci.yml", ".github/workflows/compatibility.yml", "tools/ecosystem.py"}
+
+
+# A change to these alone needs the documentation checks and the tests that read
+# them: no package, budget or other platform. The installer jobs run the commands
+# of the first application guide, so a change to it needs them.
+DOCS = re.compile(r"(docs|plans|progress)/")
+INSTALLED = {"docs/guide.md"}
+
+
+def docs_only(paths):
+    """Whether a change touches documents only. An empty diff cannot tell."""
+    return bool(paths) and all(DOCS.match(path) and path not in INSTALLED for path in paths)
 
 
 def felt(paths):
@@ -123,12 +137,14 @@ def main():
     parser.add_argument("--branch", help="The pull request's own commit. --head is its merge into --base")
     parser.add_argument("--full", action="store_true")
     parser.add_argument("--libraries", action="store_true", help="Print whether the library tests are needed, true or false")
+    parser.add_argument("--docs", action="store_true", help="Print whether the change is documents only, true or false")
     args = parser.parse_args()
-    if args.libraries:
+    if args.libraries or args.docs:
         try:
-            result = felt(changed(args.base, args.head))
+            result = (felt if args.libraries else docs_only)(changed(args.base, args.head))
         except (subprocess.CalledProcessError, OSError, TypeError):
-            result = True
+            # A diff that nobody can read is run in full.
+            result = args.libraries
     elif args.full or not (args.base and args.head and args.branch):
         result = list(FULL)
     else:
