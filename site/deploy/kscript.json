@@ -8,9 +8,9 @@
       ],
       "path": "libraries/kscript-server",
       "pin": {
-        "manifestSha256": "88b26f35220e5e305e83f6923fa475988c41e5c3a6508ede34d98d54bd828e9d",
-        "sourceSha256": "39f15bb722bbe94fe0425fa0f5199303f24721606236147d54937c51ac19f492",
-        "version": "0.6.0"
+        "manifestSha256": "ddf95b6e515d961febf868f131c5e8e3afa04bcd468bbc3351c1aef278c28773",
+        "sourceSha256": "e217ef92cef0f1eacb49dc8d1c2987bd100f74ab5aa5dec6d675f500c4fb98f5",
+        "version": "0.6.1"
       }
     }
   },
