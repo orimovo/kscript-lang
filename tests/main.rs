@@ -92,6 +92,7 @@ mod io;
 mod issues;
 mod issues_starter;
 mod json_mapping;
+mod kept_connection;
 mod labels;
 mod language;
 mod large_requests;

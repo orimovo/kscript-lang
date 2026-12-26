@@ -329,7 +329,9 @@ impl Catalogue {
 /// Whether a source names a host call that needs `connect`.
 #[cfg(all(feature = "ide", feature = "host"))]
 fn connects(source: &str) -> bool {
-    source.contains("hostExchange") || source.contains("hostRedisRead")
+    ["hostExchange", "hostTalk", "hostRedisRead"]
+        .iter()
+        .any(|call| source.contains(call))
 }
 
 #[cfg(test)]

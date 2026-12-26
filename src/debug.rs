@@ -329,7 +329,7 @@ pub(crate) fn right(operation: &str) -> Option<&'static [&'static str]> {
         "hostWrite" | "hostCreateFolder" | "hostCopy" => &["--write", "data"],
         "hostReplace" | "hostAppend" | "hostMove" | "hostDelete" => &["--edit", "data"],
         "hostEnv" => &["--read-env", "NAME"],
-        "hostExchange" | "hostRedisRead" => &["--connect", "127.0.0.1:5432"],
+        "hostExchange" | "hostTalk" | "hostRedisRead" => &["--connect", "127.0.0.1:5432"],
         "hostService" | "hostServiceRead" | "hostServiceBytes" | "hostServiceSave"
         | "hostServiceReplace" => &["--service", "/path/to/program"],
         "hostOwn" | "hostOwnWait" => &["--service", "desktop=/path/to/program"],

@@ -5880,7 +5880,7 @@ impl Compiler<'_, '_> {
                     "hostTestFake" if self.cx.modules[self.module].calls_web() => (1, "bool"),
                     "hostTestSent" if self.cx.modules[self.module].calls_web() => (0, "any"),
                     "hostEnv" => (1, "string?"),
-                    "hostExchange" => (2, "string"),
+                    "hostExchange" | "hostTalk" => (2, "string"),
                     "hostRedisRead" => (1, "string"),
                     "hostService" | "hostServiceRead" => (1, "map"),
                     "hostServiceBytes" => (2, "map"),

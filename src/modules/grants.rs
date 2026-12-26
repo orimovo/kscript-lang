@@ -127,7 +127,7 @@ impl Grants {
             "hostCopy" => &["read", "write"],
             "hostReplace" | "hostAppend" | "hostMove" | "hostDelete" => &["edit"],
             "hostAsk" | "hostAskHidden" => &["ask"],
-            "hostExchange" | "hostRedisRead" => &["connect"],
+            "hostExchange" | "hostTalk" | "hostRedisRead" => &["connect"],
             "hostReceive" | "hostReceiveBytes" | "hostSend" | "hostSocket" => &["listen"],
             "hostProcess" => &["exec"],
             // `RIGHTS` asks more of who calls the last two.

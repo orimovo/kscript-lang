@@ -384,7 +384,7 @@ For a new non-`kscript/` package, the application can [delegate specific operati
 | `edit` | `hostReplace`, `hostAppend`, `hostMove`, `hostDelete` | `--edit DIR` |
 | `ask` | `hostAsk`, `hostAskHidden`, and the questions of `kscript/terminal` | [Who may ask](#asking-a-person) |
 | `listen` | `hostReceive`, `hostReceiveBytes`, `hostSend`, `hostSocket` | Explicit listener or the local default from `serve` |
-| `connect` | `hostExchange`, `hostRedisRead` | One approved network endpoint. `hostRedisRead` sends listed commands only |
+| `connect` | `hostExchange`, [`hostTalk`](#kept-connections), `hostRedisRead` | One approved network endpoint. `hostRedisRead` sends listed commands only |
 | `exec` | `hostProcess` with arguments and a time limit | The programs of `--exec` |
 | `service` | `hostService`, `hostServiceRead`, `hostServiceBytes`, and `hostServiceSave` and `hostServiceReplace` with `write` and `edit` | Every operation enabled on the chosen provider. `hostServiceRead` sends listed reads only |
 | `clock` | Nothing | Accepted in an older manifest. Every package [reads the clock](#clock-and-environment) |
@@ -1146,6 +1146,21 @@ No grant changes: `--exec` still decides what runs, and `timeout:` only how long
 A program with the pipe of another would keep the caller of that one waiting until its deadline. Check: `cargo test --locked --features host --bin kscript process::tests`, on macOS and Linux.
 
 On the first run of a newly built program, Windows can take longer than usual to start it, probably because of an antivirus scan (not measured). Check: `cargo test --locked --all-features --test it -- process_timeout:: process::`.
+
+### Kept connections
+
+`hostExchange` opens a connection for each call and closes it. `hostTalk(data, delimiter)` keeps one connection to the `--connect` endpoint, so the next message can depend on the answer before it. It returns what comes next, up to and including the delimiter.
+
+| Rule | Detail |
+| --- | --- |
+| Right | The delegation and `--connect` of `hostExchange`. No new right, no second endpoint |
+| How long | Until the run or request ends, however it ends. No request reads what another left |
+| Waiting | Each call has the limits of `hostExchange`: 5 s, or less with a deadline |
+| More than one answer at once | The rest waits for the next call. `data` can be empty, to read without sending |
+| A failure | `KS_IO`, `KS_TIMEOUT`, `KS_STREAM` (closed before the delimiter), `KS_UTF8` or `KS_VALUE_LIMIT` (a delimiter of 0 or over 64 bytes, more than one value). The connection is closed and the next call opens another |
+| `parallel` | Refused |
+
+Test: [kept connection](../tests/kept_connection.rs).
 
 `--connect` grants a single numeric loopback or private TCP endpoint. The [network](https://github.com/orimovo/kscript-libraries/blob/main/libraries/kscript-net/src/index.kscript) adapter and `kscript/redis` 0.1 share that grant. It grants access to the endpoint as a whole. Neither implements TLS. Use only trusted isolated endpoints. `kscript/redis` 0.1 requires unauthenticated RESP2, QUIT and the default database. Since 0.2.0 [`kscript/redis`](redis.md) uses `--service` in its place, with a password and TLS. Never assume a timed-out write was rolled back.
 

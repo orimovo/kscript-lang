@@ -511,11 +511,13 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         // Start-up reads the flags these two grant. An unused call still
         // decides whether a program takes them, as it does `setup` itself.
         let holds = |name: &str| calls(program, name);
-        let connect = if holds("hostExchange") || holds("hostRedisRead") {
+        let connect = if holds("hostExchange") || holds("hostTalk") || holds("hostRedisRead") {
             include_str!("connect.rs")
         } else {
             r#"pub fn grant(_: &str) -> Result<std::net::SocketAddr,&'static str> {Err("KS_GRANT")}
             pub fn exchange(_: std::net::SocketAddr,_:&str,_:&str,_:std::time::Instant)->Result<String,&'static str>{Err("KS_GRANT")}
+            pub struct Kept;
+            pub fn talk(_: &mut Option<Kept>,_: std::net::SocketAddr,_:&str,_:&str,_:std::time::Instant)->Result<String,&'static str>{Err("KS_GRANT")}
             pub fn read(_: std::net::SocketAddr,_:&crate::values::Val,_:std::time::Instant)->Result<String,&'static str>{Err("KS_GRANT")}"#
         };
         writeln!(source, "mod connect {{\n{connect}\n}}").unwrap();

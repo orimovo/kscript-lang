@@ -1,10 +1,10 @@
 // One outbound connection to the exact numeric destination granted by the host.
 use crate::{
-    system::{read_string, send},
+    system::{find, read_string, retry, send},
     values::{MAX_BYTES, Val},
 };
 use std::{
-    io::ErrorKind,
+    io::{ErrorKind, Read},
     net::{IpAddr, Shutdown, SocketAddr, TcpStream},
     time::Instant,
 };
@@ -48,15 +48,7 @@ pub fn read(addr: SocketAddr, args: &Val, deadline: Instant) -> Result<String, &
     exchange(addr, &data, "", deadline)
 }
 
-pub fn exchange(
-    addr: SocketAddr,
-    data: &str,
-    delimiter: &str,
-    deadline: Instant,
-) -> Result<String, &'static str> {
-    if data.len() > MAX_BYTES || delimiter.len() > 64 {
-        return Err("KS_VALUE_LIMIT");
-    }
+fn open(addr: SocketAddr, deadline: Instant) -> Result<TcpStream, &'static str> {
     let timeout = deadline.saturating_duration_since(Instant::now());
     if timeout.is_zero() {
         return Err("KS_TIMEOUT");
@@ -68,13 +60,82 @@ pub fn exchange(
             "KS_IO"
         }
     })?;
+    socket.set_nonblocking(true).map_err(|_| "KS_IO")?;
+    Ok(socket)
+}
+
+pub fn exchange(
+    addr: SocketAddr,
+    data: &str,
+    delimiter: &str,
+    deadline: Instant,
+) -> Result<String, &'static str> {
+    if data.len() > MAX_BYTES || delimiter.len() > 64 {
+        return Err("KS_VALUE_LIMIT");
+    }
     // This protocol half-closes our writer before draining the peer to EOF.
     // Avoid changing socket options while a half-closed stream is draining.
-    socket.set_nonblocking(true).map_err(|_| "KS_IO")?;
+    let socket = open(addr, deadline)?;
     send(&socket, data.as_bytes(), deadline)?;
     socket.shutdown(Shutdown::Write).map_err(|_| "KS_IO")?;
     let end = (!delimiter.is_empty()).then_some(delimiter.as_bytes());
     read_string(socket, end, deadline).map(|(text, _)| text)
+}
+
+/// A connection that stays open between calls, until the run or request ends.
+/// It keeps what arrived behind the last answer.
+pub struct Kept {
+    socket: TcpStream,
+    rest: Vec<u8>,
+}
+
+/// Sends `data` on the kept connection, which the first call opens, and returns
+/// what comes next up to and including `delimiter`. After a failure there is no
+/// connection, so that no later call reads an answer to an earlier one.
+pub fn talk(
+    kept: &mut Option<Kept>,
+    addr: SocketAddr,
+    data: &str,
+    delimiter: &str,
+    deadline: Instant,
+) -> Result<String, &'static str> {
+    let end = delimiter.as_bytes();
+    if data.len() > MAX_BYTES || end.is_empty() || end.len() > 64 {
+        return Err("KS_VALUE_LIMIT");
+    }
+    let mut open = match kept.take() {
+        Some(open) => open,
+        None => Kept {
+            socket: open(addr, deadline)?,
+            rest: Vec::new(),
+        },
+    };
+    send(&open.socket, data.as_bytes(), deadline)?;
+    let mut scanned = 0;
+    let length = loop {
+        if let Some(at) = find(&open.rest[scanned..], end) {
+            break scanned + at + end.len();
+        }
+        if open.rest.len() > MAX_BYTES {
+            return Err("KS_VALUE_LIMIT");
+        }
+        // A delimiter split across two reads begins before the new bytes.
+        scanned = open.rest.len().saturating_sub(end.len() - 1);
+        let mut buffer = [0; 8192];
+        let count = retry(deadline, || (&open.socket).read(&mut buffer))?;
+        if count == 0 {
+            return Err("KS_STREAM");
+        }
+        open.rest.extend_from_slice(&buffer[..count]);
+    };
+    if length > MAX_BYTES {
+        return Err("KS_VALUE_LIMIT");
+    }
+    let behind = open.rest.split_off(length);
+    let answer = String::from_utf8(std::mem::replace(&mut open.rest, behind));
+    let answer = answer.map_err(|_| "KS_UTF8")?;
+    *kept = Some(open);
+    Ok(answer)
 }
 
 #[cfg(test)]
@@ -86,6 +147,37 @@ mod tests {
         thread,
         time::Duration,
     };
+
+    #[test]
+    fn a_kept_connection_carries_one_line_after_another() {
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = server.local_addr().unwrap();
+        let other = thread::spawn(move || {
+            let (mut peer, _) = server.accept().unwrap();
+            let mut got = [0; 2];
+            peer.read_exact(&mut got).unwrap();
+            peer.write_all(b"1\n").unwrap();
+            peer.read_exact(&mut got).unwrap();
+            assert_eq!(&got, b"1\n");
+            // Two answers at once: the second waits for its call.
+            peer.write_all(b"2\n3\nhalf").unwrap();
+        });
+        let soon = Instant::now() + Duration::from_secs(5);
+        let mut kept = None;
+        let mut say = |data: &str| talk(&mut kept, addr, data, "\n", soon);
+        let first = say("a\n").unwrap();
+        assert_eq!(first, "1\n");
+        assert_eq!(say(&first).unwrap(), "2\n");
+        assert_eq!(say("").unwrap(), "3\n");
+        other.join().unwrap();
+        // Closed before the delimiter: an error, and no connection is left.
+        assert_eq!(say(""), Err("KS_STREAM"));
+        assert!(kept.is_none());
+        for delimiter in ["", &"x".repeat(65)] {
+            let refused = talk(&mut kept, addr, "a", delimiter, soon);
+            assert_eq!(refused, Err("KS_VALUE_LIMIT"));
+        }
+    }
 
     #[test]
     fn only_concrete_private_or_loopback_addresses_can_be_granted() {

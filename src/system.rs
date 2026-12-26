@@ -217,6 +217,8 @@ struct Host {
     /// is over.
     limited: Option<(Option<Instant>, Option<Instant>, Instant)>,
     connect: Option<std::net::SocketAddr>,
+    // The connection that `hostTalk` keeps open.
+    talk: Option<crate::connect::Kept>,
     exec: crate::process::Programs,
     provider: Option<PathBuf>,
     service: crate::service::Service,
@@ -682,6 +684,7 @@ fn worker<T, E>(
         let code = result.as_ref().err().map(&error_code);
         let handled = HOST.with_borrow_mut(|host| {
             host.service.done();
+            host.talk = None;
             host.ended(code)
         });
 
@@ -1562,8 +1565,8 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         | "hostServiceReplace" => 3,
         "hostSendRange" | "hostSendPublic" => 6,
         "hostReceiveRaw" | "hostBodyParts" => 1,
-        "hostExchange" | "hostWrite" | "hostSend" | "hostBodyAccept" | "hostBodySave"
-        | "hostServiceBytes" => 2,
+        "hostExchange" | "hostTalk" | "hostWrite" | "hostSend" | "hostBodyAccept"
+        | "hostBodySave" | "hostServiceBytes" => 2,
         "hostEnv" | "hostStat" | "hostCreateFolder" | "hostAsk" | "hostAskHidden"
         | "hostPrintError" | "hostRoute" | "hostDigest" | "hostRandom" | "hostSetClock"
         | "hostExtend" => 1,
@@ -1703,6 +1706,11 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         ("hostExtend", [Val::Int(time)]) => host.extend(*time),
         ("hostExchange", [Val::Str(data), Val::Str(delimiter)]) => {
             crate::connect::exchange(host.connect.ok_or(DENIED)?, data, delimiter, deadline)
+                .map(|text| Val::Str(text.into()))
+        }
+        ("hostTalk", [Val::Str(data), Val::Str(delimiter)]) => {
+            let addr = host.connect.ok_or(DENIED)?;
+            crate::connect::talk(&mut host.talk, addr, data, delimiter, deadline)
                 .map(|text| Val::Str(text.into()))
         }
         ("hostService", [args]) => host

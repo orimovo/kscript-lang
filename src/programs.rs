@@ -218,7 +218,7 @@ pub(crate) fn options(call: &str) -> &'static [&'static str] {
         "hostWrite" | "hostCreateFolder" => &["--write FOLDER"],
         "hostCopy" => &["--read FOLDER", "--write FOLDER"],
         "hostReplace" | "hostAppend" | "hostMove" | "hostDelete" => &["--edit FOLDER"],
-        "hostExchange" | "hostRedisRead" => &["--connect ADDRESS"],
+        "hostExchange" | "hostTalk" | "hostRedisRead" => &["--connect ADDRESS"],
         "hostService" | "hostServiceRead" | "hostServiceBytes" => &["--service PROGRAM"],
         "hostServiceSave" => &["--service PROGRAM", "--write FOLDER"],
         "hostServiceReplace" => &["--service PROGRAM", "--edit FOLDER"],
