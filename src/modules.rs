@@ -848,7 +848,7 @@ type Adapter = (
 // change validation just as an implementation can.
 #[cfg(feature = "host")]
 #[rustfmt::skip]
-const REVIEWED: [Adapter; 27] = [
+const REVIEWED: [Adapter; 28] = [
     ("kscript/http", "7466ddc79a76831433660b58df0bc5bd6712b7b98f5b53f03dcfd7b3957fe505", &[
         ("status.kscript", "bbb7c91035bce9f97499f597d43d7f065f2e081ff375121b80e80bdf2112aa50"),
         ("types.kscript", "adad1408254bd6bd9f74cfdb959345c57a262e72c9502fe8845bb8527e9f246d"),
@@ -924,6 +924,8 @@ const REVIEWED: [Adapter; 27] = [
     ("kscript/terminal", "50f7932911310778dc93c8defff49f3822a41f1517ac6efea3f8eda0ee0843ee", &[]),
     ("kscript/settings", "7f29634129d5e2abe2e5de7cad678dc7b3d1f8d5150f5b976a2b382bdaa1cde9", &[]),
     ("kscript/net", "0432916e55530f2d2fcbc4442c4181127078f38b9290ee9f2e4805757afed7af", &[]),
+    // 0.2.0 keeps a connection with `talk`.
+    ("kscript/net", "d433daa6b749a1e5a239667a6ed9a36e3661efad5e8e03675c4b95127306e8f6", &[]),
     ("kscript/redis", "e2e5e7ed7ba490f4d2b95e693228fdc33195f29ef5ee02f02c44c0194eb83a60", &[]),
     ("kscript/socket", "26786860ef6b66c6463d46deebadad5a978ed8c378c073e71bf926ecfe5001ca", &[]),
     ("kscript/process", "df80f6b458eb16cee1dae7370df23c15d037e4f7cd8f0c07aca186e754028f66", &[]),
