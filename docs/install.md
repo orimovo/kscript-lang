@@ -115,7 +115,7 @@ kscript --install-version test
 
 | Limit | What happens |
 | --- | --- |
-| Releases up to 0.17.1 cannot read `"kscript"` in a project | `pin` refuses them (`KS_VERSION_PIN`). Use `version use` for them, outside pinned projects |
+| A release without `kscript version`, 0.17.1 and older among them, cannot read `"kscript"` in a project | `pin` refuses them (`KS_VERSION_PIN`). Use `version use` for them, outside pinned projects |
 | The production CLI and built programs | Accept the setting and switch nothing |
 | A build from source | Switches nothing |
 | `kscript update` | Updates the installed `kscript` only. A chosen or pinned version stays |

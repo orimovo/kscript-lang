@@ -13,13 +13,13 @@ Parity rows 15-059 and 15-060. Per-project versions are back: the open question 
 | Old | Now |
 | --- | --- |
 | A project or `KSCRIPT_USE` downloaded a missing version by itself | It stops with `KS_VERSION_MISSING` |
-| Any release could be pinned | Releases up to 0.17.1 cannot read the setting, `pin` refuses them |
+| Any release could be pinned | A release without `kscript version` cannot read the setting, `pin` refuses it |
 | `pin` kept comments | A native kscript.json has no comments. Everything else stays as written |
 
 | Production command, x64 musl, local build with `rust-lld` | Bytes |
 | --- | ---: |
-| main `1d85e9f5` | 2,809,440 |
-| With this | 2,811,168 |
+| main `16fc5a46` | 2,892,736 |
+| With this | 2,894,464 |
 
 ## Checked
 
