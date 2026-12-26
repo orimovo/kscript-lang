@@ -34,6 +34,8 @@ mod every;
 pub(crate) use builders::compile_builder;
 mod error_names;
 mod exceptions;
+mod own_methods;
+use own_methods::PICKED_CALL;
 #[cfg(feature = "host")]
 mod settings;
 #[cfg(all(feature = "host", feature = "ide"))]
@@ -494,6 +496,14 @@ struct Context<'a> {
     views: Vec<(usize, records::View, usize)>,
     /// The record each such copy checks.
     copies: HashMap<usize, usize>,
+    /// The types whose methods a call picks between when it runs.
+    picked: HashSet<usize>,
+    /// How often the code being compiled now is compiled, for the picks around
+    /// it. See `own_methods.rs`.
+    pick_copies: usize,
+    /// Rules that a declaring file checks its own values with, and the rule
+    /// each was made from.
+    twins: Vec<(usize, usize)>,
     // Trait methods compiled once per composing type, by (type id, method).
     stamped: HashMap<(usize, String), (usize, usize)>,
     // Methods of a composed interface that read fields only a composing type
@@ -749,6 +759,7 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
         ));
     }
     let mut rule = Rule {
+        shape: 0,
         base,
         min: decl.min,
         max: decl.max,
@@ -871,6 +882,7 @@ impl<'a> Context<'a> {
             Some(id) => id,
             None => {
                 rules.push(Rule {
+                    shape: 0,
                     base: "list",
                     min: None,
                     max: None,
@@ -906,6 +918,9 @@ impl<'a> Context<'a> {
             returned: vec![],
             views: vec![],
             copies: HashMap::new(),
+            picked: Default::default(),
+            pick_copies: 0,
+            twins: vec![],
             self_only: vec![],
             blocks: vec![],
             names: vec![],
@@ -2575,6 +2590,7 @@ fn compile_with_root(
     cx.kept()?;
     cx.check_parallel()?;
     cx.check_keyed_calls()?;
+    cx.resolve_picks(&sources);
     #[cfg(feature = "host")]
     let needed = cx.check_rights(&sources)?;
     #[cfg(feature = "host")]
@@ -2589,6 +2605,7 @@ fn compile_with_root(
     }
     #[cfg(feature = "host")]
     cx.check_computed(&sources)?;
+    cx.mark_shapes();
     // Instances may be interned while function bodies compile.
     types.resize(cx.program.rules.len(), Value::Null);
     for (&id, (gid, args)) in &cx.instance_of {
@@ -2717,6 +2734,14 @@ struct Compiler<'a, 'b> {
     stacked: Option<usize>,
     /// The slot a method call is updating.
     updating: Option<usize>,
+    /// The call that is compiled as the built-in, one branch of a call that
+    /// picks when it runs.
+    plain_call: Option<usize>,
+    /// The next call to bind is the one that a pick makes. See
+    /// `own_methods.rs`.
+    picked_call: bool,
+    /// The pick just emitted, for the check of what it gives.
+    own_result: Option<own_methods::OwnResult>,
     /// Where the last call to a declared function ended, and what it gives.
     returned: (usize, updates::Back),
     /// The other mistakes of this body, when all of them are wanted.
@@ -2768,6 +2793,9 @@ impl<'a, 'b> Compiler<'a, 'b> {
             place: None,
             stacked: None,
             updating: None,
+            plain_call: None,
+            picked_call: false,
+            own_result: None,
             returned: (usize::MAX, updates::Back::Other),
             kept: None,
             function,
@@ -3030,7 +3058,12 @@ impl Compiler<'_, '_> {
             .ok_or_else(|| self.unknown_name(name))
     }
     fn cast(&mut self, actual: &str, expected: &str, value: Option<&Expr>) -> Result<()> {
-        self.cast_argument(actual, expected, value, false)
+        let start = self.body.ops.len();
+        self.cast_argument(actual, expected, value, false)?;
+        if let Some(value) = value {
+            self.name_picked(start, value);
+        }
+        Ok(())
     }
     // The only way into a sealed type: the declaring module retyping a string
     // it already holds. Everything dynamic is refused while compiling.
@@ -4012,6 +4045,7 @@ impl Compiler<'_, '_> {
             .position(|r| r.base == "map" && r.numbers == twin.numbers && r.fields == twin.fields);
         found.unwrap_or_else(|| {
             rules.push(twin);
+            self.cx.twins.push((rules.len() - 1, id));
             rules.len() - 1
         })
     }
@@ -4102,7 +4136,11 @@ impl Compiler<'_, '_> {
                 ));
             }
         }
-        self.emit(Op::Map(kept));
+        // A struct written out is checked here, so it is marked as one too.
+        self.emit(match interface {
+            Some(id) => Op::MapAs(kept, id),
+            None => Op::Map(kept),
+        });
         self.cx.nesting -= 1;
         Ok(())
     }
@@ -5187,6 +5225,7 @@ impl Compiler<'_, '_> {
                 if let Some(contract) = self.cx.contract(&t) {
                     return self.contract_call(contract, name, args);
                 }
+                let t = self.written_item(v, &t, name).unwrap_or(t);
                 let mut base = self.cx.underlying(&t);
                 // A tagged value is a map to write out and nothing else.
                 if base == "tagged" && matches!(name.as_str(), "toJson") {
@@ -5200,7 +5239,6 @@ impl Compiler<'_, '_> {
                     self.cx.plain_json(id, self.at)?;
                     base = "map".into();
                 }
-                let mut foreign = None;
                 if let Some(id) = rule_id(&t) {
                     if let Some((owner, signature, required)) = self.deferred_signature(&t, name)? {
                         self.check_access(owner, signature, self.at)?;
@@ -5235,17 +5273,22 @@ impl Compiler<'_, '_> {
                         }
                         return Ok(result);
                     }
+                    // A type's own method wins over a built-in and over an
+                    // imported function of the same name.
                     if let Some((owner, method)) = self.cx.method_of(self.module, id, name) {
-                        if owner == self.module {
-                            return self.bind_call(owner, method, args, Some((&t, v)));
-                        }
-                        // A method of an imported type is the type's own
-                        // behaviour, so it follows the type's visibility, but
-                        // the call still needs the callee's host delegations.
-                        // Imported extensions and built-ins keep priority.
+                        // An imported method follows the visibility of its
+                        // type, and still needs the callee's host delegations.
                         #[cfg(feature = "host")]
-                        self.cx.check_grants(self.module, owner, self.at)?;
-                        foreign = Some((owner, method));
+                        if owner != self.module {
+                            self.cx.check_grants(self.module, owner, self.at)?;
+                        }
+                        return self.bind_call(owner, method, args, Some((&t, v)));
+                    }
+                }
+                if self.plain_call != Some(updates::node(e)) {
+                    let types = self.picks(v, &t, &base, name);
+                    if !types.is_empty() {
+                        return self.pick(e, &t, &types);
                     }
                 }
                 let module = &self.cx.modules[self.module];
@@ -5263,7 +5306,6 @@ impl Compiler<'_, '_> {
                 // A function of this file is a method too, but comes last: a
                 // type's own method, an import or a built-in keeps the name.
                 if !found.contains_key(name.as_str())
-                    && foreign.is_none()
                     && !built_in(&base, name)
                     && let Some(&id) = self.cx.names[self.module].get(name.as_str())
                 {
@@ -5313,9 +5355,8 @@ impl Compiler<'_, '_> {
                     }
                     None => {}
                 }
-                let owned = foreign.is_some() && !crate::domain::CODEC.iter().any(|m| m.1 == name);
                 if let Some(mark) = mark
-                    && let Some(kind) = self.builtin_update(e, &t, owned, &mark)?
+                    && let Some(kind) = self.builtin_update(e, &t, &mark)?
                 {
                     return Ok(kind);
                 }
@@ -5324,18 +5365,7 @@ impl Compiler<'_, '_> {
                 {
                     return self.callback_method(&t, name, args);
                 }
-                // JSON and base64url never replace a type's own method: a
-                // `toJson` that leaves a field out must stay the one called.
-                if let Some((owner, method)) = foreign
-                    && (crate::domain::CODEC.iter().any(|m| m.1 == name)
-                        || !crate::domain::methods()
-                            .any(|(recv, n, ..)| accepts_receiver(recv, &base) && n == name))
-                {
-                    return self.bind_call(owner, method, args, Some((&t, v)));
-                }
-                if foreign.is_none()
-                    && let Some(kind) = self.hidden_method(&base, name, args)?
-                {
+                if let Some(kind) = self.hidden_method(&base, name, args)? {
                     return Ok(kind);
                 }
                 if matches!(name.as_str(), "get" | "set")
@@ -5357,9 +5387,7 @@ impl Compiler<'_, '_> {
                         self.literal(&a.value, &format!("#{item}"), false)?;
                     }
                 }
-                if foreign.is_none() {
-                    self.unimported_method(&t, &base, name)?;
-                }
+                self.unimported_method(&t, &base, name)?;
                 let given = self.builtin_args(&base, name, args)?;
                 let arity = given.count;
                 if let Some(kind) = given.kind {
@@ -5949,6 +5977,9 @@ impl Compiler<'_, '_> {
     ) -> Result<String> {
         let f = self.cx.functions[id - 1].1;
         let model = self.receiver_model.take();
+        // A picked call may add no run-time check of its own.
+        let picked = std::mem::take(&mut self.picked_call);
+        let mut checks = false;
         let wanted = self.wanted.take();
         // A receiver or an argument is a call of its own, and leaves it alone.
         let here = (self.module, self.at);
@@ -5980,11 +6011,13 @@ impl Compiler<'_, '_> {
             if f.params[0].written {
                 self.written_argument(value)?;
             }
+            let from = self.body.ops.len();
             self.cast(
                 actual,
                 &self.cx.resolve(owner, &f.params[0].ty),
                 Some(value),
             )?;
+            checks |= self.checks_since(from);
             if let Some(g) = generic
                 && !g
                     .params
@@ -6208,6 +6241,16 @@ impl Compiler<'_, '_> {
                 }
                 let mut actual = match word {
                     Some(kind) => kind,
+                    // A picked call writes an argument that runs code of its
+                    // own as the built-in does, with no type from here. Any
+                    // other is built as the parameter's type, and what that
+                    // checks is the parameter's.
+                    None if picked => {
+                        let start = self.body.ops.len();
+                        let (kind, built) = self.picked_argument(&arg.value, &expected)?;
+                        checks |= built && self.checks_since(start);
+                        kind
+                    }
                     None => self.expr_for(&arg.value, &expected)?,
                 };
                 if let Some(g) = generic
@@ -6236,6 +6279,7 @@ impl Compiler<'_, '_> {
                 let may_be_false = actual
                     .split('|')
                     .any(|part| matches!(part.trim_end_matches('?'), "any" | "bool"));
+                let from = self.body.ops.len();
                 if rule_id(&expected).is_some() {
                     self.cast_argument(&actual, &expected, Some(&arg.value), p.group.is_some())?;
                 } else if p.group.is_some()
@@ -6250,6 +6294,7 @@ impl Compiler<'_, '_> {
                 if self.guards_frame(owner, p) {
                     self.guard_frame(&arg.value)?;
                 }
+                checks |= self.checks_since(from);
             }
             if generic.is_some_and(|g| g.fallback.as_ref() == Some(&p.name)) {
                 let slot = self.slot()?;
@@ -6279,7 +6324,9 @@ impl Compiler<'_, '_> {
                     param: i,
                     last: true,
                 };
+                let start = self.body.ops.len();
                 self.checked_fields(record, view, place, self.at)?;
+                checks |= self.checks_since(start);
                 layout.push(i);
                 continue;
             }
@@ -6287,7 +6334,9 @@ impl Compiler<'_, '_> {
                 // A composed default means what it meant in the module that
                 // declared it.
                 let from = self.cx.default_owners.get(&(id, i));
+                let start = self.body.ops.len();
                 self.default_argument(from.copied().unwrap_or(owner), &p.ty, d)?;
+                checks |= self.checks_since(start);
                 layout.push(i);
             } else if !p.optional && p.group.is_none() {
                 return Err(err(
@@ -6298,11 +6347,17 @@ impl Compiler<'_, '_> {
             }
         }
         if let Some(late) = late {
+            let from = self.body.ops.len();
             self.late_check(&late)?;
+            checks |= self.checks_since(from);
             layout.push(late.param);
         }
         let key = self.layout(layout);
+        if picked {
+            self.emit(Op::Unwritten(id, PICKED_CALL));
+        }
         self.emit(Op::Call(id, key));
+        let called = self.body.ops.len();
         let back = updates::Back::of(f, |f| self.cx.gives_value(owner, f));
         if let Some(g) = generic {
             // A variable no argument fixed is `any`.
@@ -6350,12 +6405,14 @@ impl Compiler<'_, '_> {
                 }
             }
             self.check_self_result(model, f.result.as_deref().unwrap_or("any"), &result)?;
+            self.fits_picked(picked, checks || self.checks_since(called))?;
             self.returned = (self.body.ops.len(), back);
             return Ok(result);
         }
         let declared = f.result.as_deref().unwrap_or("any");
         let result = self.bound_result(owner, model, declared)?;
         self.check_self_result(model, declared, &result)?;
+        self.fits_picked(picked, checks || self.checks_since(called))?;
         self.returned = (self.body.ops.len(), back);
         Ok(result)
     }

@@ -730,8 +730,12 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
     }
     let throws = serves || reached().any(|(_, b)| b.ops.iter().any(|op| matches!(op, Op::Raise)));
     // Only these fail with a list of what is wrong.
-    let lists =
-        throws || reached().any(|(_, b)| b.ops.iter().any(|op| matches!(op, Op::Boundary(_))));
+    let lists = throws
+        || reached().any(|(_, b)| {
+            let listed =
+                |op: &Op| matches!(op, Op::Boundary(_) | Op::Unwritten(..) | Op::CastOwn(..));
+            b.ops.iter().any(listed)
+        });
     // What the program does not use is then not in its executable.
     let wants = crate::words::wants(&program.rules);
     writeln!(
@@ -791,8 +795,8 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         }
         write!(
             source,
-            "],name:Name({:?}),hidden:{}}},",
-            rule.name, rule.hidden
+            "],name:Name({:?}),hidden:{},shape:{}}},",
+            rule.name, rule.hidden, rule.shape
         )
         .unwrap();
     }
@@ -1022,6 +1026,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
                             | Op::Boundary(_)
                             | Op::Parse(_)
                             | Op::Cast(_)
+                            | Op::CastOwn(..)
                     )
                 {
                     source.push_str("s.charge(regex::spent())?;\n");
@@ -1448,6 +1453,7 @@ fn instruction(
         Load(i) => format!("local(&s.locals,base,{i}).clone()"),
         List(n) => format!("runtime::list(&mut s.stack,{n})?"),
         Map(n) => format!("runtime::map(&mut s.stack,{n})?"),
+        MapAs(n, k) => format!("runtime::map_as(&mut s.stack,{n},s.rules[{k}].shape)?"),
         Join(n) => format!("runtime::join(&mut s.stack,{n})?"),
         LocalField(slot, k, optional) => format!(
             "runtime::local_field(local(&s.locals,base,{slot}), {}, {optional}, s.stack.len())?",
@@ -1497,6 +1503,7 @@ fn instruction(
             }
         ),
         Handle(k) => format!("Val::Handle({}.into())", string(k)),
+        IsStruct(k) => format!("{{let v=s.pop()?;Val::Bool(s.rules[{k}].holds(&v,&s.rules))}}"),
         Refine(k, nullable, choice) => {
             format!(
                 "{{let input=s.pop()?;refinement::refine(&s.rules,{k},input,{nullable},{choice})?}}"
@@ -1511,6 +1518,11 @@ fn instruction(
         Parse(k) => format!("runtime::parse_op(s.pop()?,{},&s.rules)?", string(k)),
         OptionalField(k) => format!("runtime::optional_field(s.pop()?,{})?", string(k)),
         Cast(k) => format!("runtime::cast(s.pop()?,{},&s.rules)?", string(k)),
+        CastOwn(k, words) => format!(
+            "runtime::cast_own(s.pop()?,{},&s.rules,{})?",
+            string(k),
+            string(words)
+        ),
         Unary(k) => format!("s.pop()?.unary({})?", string(k)),
         Binary(k) | Compare(k) => {
             use crate::values::Part;
@@ -1518,6 +1530,7 @@ fn instruction(
                 Part::Equality => "equality",
                 Part::Order => "order",
                 Part::Member => "member",
+                Part::Power => "power",
                 Part::Arithmetic => "arithmetic",
             };
             format!("{{let r=s.pop()?;s.pop()?.{name}({},r)?}}", string(k))
@@ -1580,6 +1593,8 @@ fn instruction(
                 Guard(d) => format!("guards.push((s.stack.len(),{d}));"),
                 Unguard => "guards.pop().ok_or(\"KS_STACK\")?;".into(),
                 NotSql => "s.stack.last().ok_or(\"KS_STACK\")?.not_sql()?;".into(),
+                Unwritten(_, name) => format!("return Err(problems::untyped({}).into());", string(name)),
+        Fail(k) => format!("return Err({}.to_string().into());", string(k)),
                 Raise => {
                     "s.thrown=Some(runtime::raise(s.pop()?,std::iter::once(s.location))?);return Err(\"KS_THROW\".into());"
                         .into()
