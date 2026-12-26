@@ -69,7 +69,7 @@ def check_catalogue_pins(workflows, pin=ROOT / "catalogue.json"):
     """Workflows select the catalogue by catalogue.json's tag and digest only.
 
     No commit pin and no kscript-libraries action. Only the compatibility
-    job checks out the libraries' main branch, never a commit.
+    workflow checks out libraries main and shares that checkout across jobs.
     """
     import catalogue
     catalogue.load_pin(pin)
@@ -77,8 +77,16 @@ def check_catalogue_pins(workflows, pin=ROOT / "catalogue.json"):
         text = path.read_text(encoding="utf-8")
         if "kscript-libraries/.github/actions/" in text:
             raise ValueError(f"{path.name} uses a kscript-libraries action")
-        refs = re.findall(r"repository: *orimovo/kscript-libraries\s+ref: *([^\s]+)", text)
-        if any(ref != "main" for ref in refs) or (refs and path.name != "compatibility.yml"):
+        refs = re.findall(r"repository: *orimovo/kscript-libraries\s+ref: *([^\n]+)", text)
+        allowed = {"main"}
+        # A run can share the revision chosen by its own checkout of main.
+        # A literal SHA or a caller's expression would pin the libraries.
+        build = re.search(r"(?ms)^  library-service:$(.*?)(?=^  [\w-]+:$|\Z)", text)
+        if (build and "      commit: ${{ steps.main.outputs.commit }}\n" in build[1]
+                and re.search(r"(?m)^      - uses: actions/checkout@\S+\s+id: main\s+with:\s+"
+                              r"repository: orimovo/kscript-libraries\s+ref: main$", build[1])):
+            allowed.add("${{ needs.library-service.outputs.commit }}")
+        if any(ref not in allowed for ref in refs) or (refs and path.name != "compatibility.yml"):
             raise ValueError(f"{path.name} checks out kscript-libraries outside the compatibility job")
     for name in ("ci.yml", "release.yml", "docs.yml"):
         if "tools/catalogue.py" not in (workflows / name).read_text(encoding="utf-8"):

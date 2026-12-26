@@ -230,6 +230,16 @@ class RustCacheChecks(unittest.TestCase):
 
 
 class CatalogueChecks(unittest.TestCase):
+    def test_each_service_part_uses_the_build_from_the_same_run(self):
+        workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/compatibility.yml").read_text(encoding="utf-8")
+        build, tests = workflow.split("\n  library-service:\n")[1].split("\n  ecosystem:\n")
+        self.assertIn("github.event_name == 'push' && github.ref == 'refs/heads/main'", build)
+        self.assertIn("name: library-service-${{ github.run_attempt }}", build)
+        self.assertIn("needs: library-service", tests)
+        # A rerun of a failed shard uses the successful attempt's service.
+        self.assertIn("name: library-service-${{ needs.library-service.outputs.attempt }}", tests)
+        self.assertNotIn("services/Cargo.toml", tests)
+
     def test_workflows_select_the_catalogue_by_tag_and_digest(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -242,7 +252,16 @@ class CatalogueChecks(unittest.TestCase):
                 "        with:\n          repository: orimovo/kscript-libraries\n          ref: main\n",
                 encoding="utf-8")
             check_catalogue_pins(root, pin)
+            # Reuse exactly what this run checked out from libraries main.
+            shared = (Path(__file__).resolve().parents[1] / ".github/workflows/compatibility.yml").read_text(encoding="utf-8")
+            (root / "compatibility.yml").write_text(shared, encoding="utf-8")
+            check_catalogue_pins(root, pin)
             for name, broken in (
+                    ("compatibility.yml", shared.replace("steps.main.outputs.commit", "inputs.ref")),
+                    ("compatibility.yml", shared.replace("id: main", "id: other")),
+                    ("compatibility.yml", shared.replace("ref: main", "ref: other")),
+                    ("compatibility.yml", shared.replace("needs.library-service.outputs.commit", "inputs.ref")),
+                    ("ci.yml", fetch + shared),
                     ("ci.yml", fetch + "  - uses: orimovo/kscript-libraries/.github/actions/catalog@" + "a" * 40),
                     ("docs.yml", fetch + "repository: orimovo/kscript-libraries\n  ref: " + "a" * 40),
                     ("compatibility.yml", "repository: orimovo/kscript-libraries\n  ref: " + "a" * 40),
