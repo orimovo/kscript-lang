@@ -147,6 +147,8 @@ mod title;
 mod update;
 mod values;
 mod version;
+#[cfg(all(feature = "host", feature = "ide"))]
+mod versions;
 mod view_html;
 mod views;
 mod vm;
@@ -187,6 +189,8 @@ type Layouts = Vec<Vec<usize>>;
 const COMMANDS: &[&str] = &[
     "help",
     "update",
+    #[cfg(feature = "ide")]
+    "version",
     "context",
     "describe",
     #[cfg(feature = "docs")]
@@ -1271,6 +1275,17 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
             Err(usage())
         };
     }
+    #[cfg(all(feature = "host", feature = "ide"))]
+    if let [name, rest @ ..] = args.as_slice()
+        && name == "version"
+    {
+        let value = versions::command(rest)?;
+        match human {
+            true => versions::display(&value),
+            false => terminal::result(&args, &value, human),
+        }
+        return Ok(ExitCode::SUCCESS);
+    }
     let script = args
         .first()
         .is_some_and(|s| s.ends_with(".kscript") && !s.starts_with('-'));
@@ -1991,6 +2006,18 @@ fn repeat(rules: &mut [refinement::Rule]) {
     }
 }
 
+/// This program again, without the environment if `clear`. A process that
+/// KScript starts of itself runs this release, whatever chose this one.
+#[allow(dead_code)] // Not every build starts one.
+pub(crate) fn this_program(clear: bool) -> std::io::Result<std::process::Command> {
+    let mut command = std::process::Command::new(env::current_exe()?);
+    if clear {
+        command.env_clear();
+    }
+    command.env("KSCRIPT_USE", env!("CARGO_PKG_VERSION"));
+    Ok(command)
+}
+
 fn main() -> ExitCode {
     let mut human = env::args_os()
         .next_back()
@@ -2000,22 +2027,35 @@ fn main() -> ExitCode {
         #[cfg(all(feature = "host", feature = "ide"))]
         let args = {
             let mut args = args;
+            if args.first().is_some_and(|arg| arg == versions::GET) {
+                args.remove(0);
+            }
             modules::take_at_once(&mut args);
             args
         };
         args
     });
+    let run = || {
+        #[cfg(all(feature = "host", feature = "ide"))]
+        let args = args.map(modules::shell::from_command_line);
+        let args = args.and_then(script_words).map_err(misfit);
+        #[cfg(all(feature = "host", feature = "ide"))]
+        let _round = env::var_os(schedule::ROUND)
+            .is_some()
+            .then(runtime::bounded);
+        args.and_then(|args| {
+            human = terminal::interactive(&args);
+            dispatch(args)
+        })
+    };
+    // Another release of KScript takes over before this one reads anything.
     #[cfg(all(feature = "host", feature = "ide"))]
-    let args = args.map(modules::shell::from_command_line);
-    let args = args.and_then(script_words).map_err(misfit);
-    #[cfg(all(feature = "host", feature = "ide"))]
-    let _round = env::var_os(schedule::ROUND)
-        .is_some()
-        .then(runtime::bounded);
-    let result = args.and_then(|args| {
-        human = terminal::interactive(&args);
-        dispatch(args)
-    });
+    let result = versions::switch().and_then(|ran| ran.map_or_else(run, Ok));
+    #[cfg(not(all(feature = "host", feature = "ide")))]
+    let result = {
+        let run = run;
+        run()
+    };
     match result {
         Ok(status) => status,
         Err(error) => {

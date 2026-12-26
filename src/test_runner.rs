@@ -384,6 +384,13 @@ pub(crate) fn reached(root: &Path) -> Result<modules::Reached> {
     Ok(all)
 }
 
+/// The test files of the project.
+pub(crate) fn test_files(root: &Path) -> Result<Vec<PathBuf>> {
+    let mut found = Discovery::of(root)?;
+    found.retain(|file| modules::is_test_source(file));
+    Ok(found)
+}
+
 /// Checks what a test or an example reaches against the project's lock.
 fn locked(graph: &[modules::Module], locked: bool, example: bool) -> Result<()> {
     let mode = if locked {

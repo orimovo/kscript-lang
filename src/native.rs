@@ -544,6 +544,8 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             include_str!("service.rs")
         } else {
             r#"#[derive(Default)] pub struct Service;
+                pub fn notices(_:&std::path::Path)->Option<Vec<String>>{Some(Vec::new())}
+                pub fn printable(_:&str)->String{String::new()}
                 impl Service {
                     pub fn help(&mut self,_:usize){}
                     pub fn done(&mut self){}

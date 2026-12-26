@@ -126,6 +126,29 @@ uninstall_kscript() (
         fi
         clean_profile "${XDG_CONFIG_HOME:-$HOME/.config}/fish/conf.d/kscript.fish" "$fish"
     fi
+    # Releases kept by `kscript version`: the same files, a folder for each.
+    versions=$root/versions
+    if [ -d "$versions" ] && [ ! -L "$versions" ]; then
+        for kept in "$versions"/*; do
+            [ -d "$kept/bin" ] && safe_directory "$kept/bin" && regular "$kept/bin/.kscript-install" ||
+                continue
+            for file in "$@"; do
+                file=$kept/bin/${file##*/}
+                if regular "$file"; then rm -f "$file"; fi
+            done
+            rm -f "$kept/bin/.kscript-install"
+            rmdir "$kept/bin" "$kept" 2>/dev/null || :
+        done
+        # Left by an install or a removal that was stopped: .X.PID.tmp and .gone.
+        for left in "$versions"/.*.tmp "$versions"/.*.gone; do
+            printf '%s\n' "${left##*/}" |
+                grep -Eq '^\.(default|[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?)\.[0-9]+\.(tmp|gone)$' &&
+                [ ! -L "$left" ] || continue
+            rm -rf "$left"
+        done
+        if regular "$versions/default"; then rm -f "$versions/default"; fi
+        rmdir "$versions" 2>/dev/null || :
+    fi
     rm -f "$@"
     rm "$marker"
     rmdir "$bin" 2>/dev/null || :

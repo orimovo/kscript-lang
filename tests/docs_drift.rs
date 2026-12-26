@@ -304,6 +304,7 @@ const SERVICES: &[&str] = &[
     "auth",
     "cache",
     "client",
+    "crypto",
     "database",
     "desktop",
     "job",
@@ -326,7 +327,7 @@ const NEXT: &[&str] = &["log", "search-server"];
 /// catalogue that holds them. Then change its tag and take the line out.
 const NEWER: &[(&str, &str)] = &[
     ("client", "0.1.0-rc.8"),
-    ("client", "0.1.0-rc.10"),
+    ("client", "0.1.0-rc.11"),
     ("crypto", "0.1.0-rc.8"),
     ("test", "0.1.6"),
     ("http", "0.3.0-rc.10"),
