@@ -75,6 +75,8 @@ mod ir;
 mod issues_starter;
 mod json;
 #[cfg(feature = "host")]
+mod known_folders;
+#[cfg(feature = "host")]
 mod lines;
 mod lint;
 #[cfg(all(feature = "host", feature = "ide"))]

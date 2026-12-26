@@ -390,7 +390,7 @@ fn folder(args: &[String]) -> Result<PathBuf> {
     let root = modules::project_root(&dir)?.unwrap_or(&dir).to_owned();
     // Whoever may change every file could change the program too.
     let edit = args.windows(2).find(|pair| pair[0] == "--edit");
-    if let Some(edit) = edit.and_then(|pair| Path::new(&pair[1]).canonicalize().ok())
+    if let Some(edit) = edit.and_then(|pair| crate::system::folder(&pair[1]).ok())
         && root.join(FOLDER[0]).join(FOLDER[1]).starts_with(edit)
     {
         return Err(refused(

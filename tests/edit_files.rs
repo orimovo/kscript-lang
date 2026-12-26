@@ -615,3 +615,43 @@ fn a_link_is_refused_out_of_its_folder_and_over_what_is_there() {
         });
     }
 }
+
+/// `--read known:downloads` grants the folder of that name, wherever it is.
+#[cfg(unix)]
+#[test]
+fn a_folder_that_a_person_knows_by_name_is_granted_by_that_name() {
+    let project = Project::new("known");
+    let home = project.0.join("home");
+    // On Linux the desktop's own settings say where it is.
+    let downloads = if cfg!(target_os = "macos") {
+        "Downloads"
+    } else {
+        "Geladen"
+    };
+    fs::create_dir_all(home.join(downloads)).unwrap();
+    fs::create_dir(home.join(".config")).unwrap();
+    fs::write(
+        home.join(".config/user-dirs.dirs"),
+        "XDG_DOWNLOAD_DIR=\"$HOME/Geladen\"\nXDG_DESKTOP_DIR=\"$HOME/\"\n",
+    )
+    .unwrap();
+    fs::write(home.join(downloads).join("a.txt"), "got").unwrap();
+    project.main(r#"echo files.text("a.txt")"#);
+    let run = |flag: &str, folder: &str| {
+        let output = Command::new(env!("CARGO_BIN_EXE_kscript"))
+            .current_dir(&project.0)
+            .env("HOME", &home)
+            .args(["run", "main.kscript", flag, folder])
+            .output()
+            .unwrap();
+        result(&output, true)
+    };
+    let got = Ok(vec!["got".to_owned()]);
+    assert_eq!(run("--read", "known:downloads"), got);
+    let refused = Err("KS_GRANT".to_owned());
+    // No name, no such folder, and one that is switched off on Linux, which
+    // would grant the whole home folder.
+    for folder in ["known:", "known:secrets", "known:music", "known:desktop"] {
+        assert_eq!(run("--read", folder), refused, "{folder}");
+    }
+}

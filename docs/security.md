@@ -185,6 +185,16 @@ Decided 24 December (user): `--write` never touches a file that is there, and `-
 
 Tests: [files](../tests/edit_files.rs), [host rules](../src/disk/tests.rs).
 
+#### Folders by name
+
+`--read known:downloads` grants the Downloads folder, wherever this person has it. So do `--write` and `--edit`. Only the command line says it: a script cannot name a folder that was not granted.
+
+| Name | The folder |
+| --- | --- |
+| `home`, `desktop`, `documents`, `downloads`, `music`, `pictures`, `videos` | The home folder, and those below it. On macOS `videos` is `Movies`. On Linux `user-dirs.dirs` says where a moved one is, on Windows the registry, as for a [window program](desktop.md) |
+
+Another name, a folder that is not there and one that is switched off, so that it is the home folder itself, are refused: `KS_GRANT`. A folder of your own that begins with `known:` is `./known:...`. Tests: [files](../tests/edit_files.rs).
+
 #### Links below the granted folder
 
 Decided 26 December: `io.link(name, to:)` of `kscript/io` makes `name` a link, such as `current` to `releases/v2`, and turns it in one step. It is for other programs, such as a web server: no call of a script reads through it.

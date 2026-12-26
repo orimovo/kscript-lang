@@ -35,6 +35,8 @@ mod form;
 mod gc;
 mod host;
 #[cfg(feature = "host")]
+mod known_folders;
+#[cfg(feature = "host")]
 mod lines;
 #[cfg(feature = "host")]
 mod log;
