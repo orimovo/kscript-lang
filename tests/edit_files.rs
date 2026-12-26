@@ -333,6 +333,19 @@ echo files.info("a.txt/b") == null"#;
         assert_eq!(lines[0], "a.txt false 3");
         assert!(lines[1..].iter().all(|line| line == "true"), "{lines:?}");
     });
+    // Not every disk keeps when a file was made.
+    let dated = fs::metadata(&project.0).unwrap().created().is_ok();
+    let main = r#"
+let found: map = files.info("a.txt") ?? {}
+let listed: map = files.list("", false)
+let first: map = listed.items[0]
+echo found->has("created")
+echo (found->get("created") ?? found.changed) > 1600000000000
+echo found->get("created") == first->get("created")"#;
+    project.both(main, &READ, before, |result, _| {
+        let lines = result.unwrap();
+        assert_eq!(lines, [dated.to_string(), "true".into(), "true".into()]);
+    });
     for call in [
         r#"files.info("a.txt")"#,
         r#"files.info("gone.txt")"#,

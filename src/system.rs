@@ -2143,12 +2143,20 @@ fn entropy(_into: &mut [u8]) -> Option<()> {
 /// When a file last changed, in milliseconds since 1970 as `hostClock` counts.
 /// Some disks keep none.
 pub(crate) fn changed(meta: &fs::Metadata) -> i64 {
+    meta.modified().map_or(0, millis)
+}
+
+/// When a file was made. `None` where the system or the disk does not keep that.
+pub(crate) fn created(meta: &fs::Metadata) -> Option<i64> {
+    meta.created().ok().map(millis)
+}
+
+fn millis(at: SystemTime) -> i64 {
     let ms = |time: Duration| i64::try_from(time.as_millis());
-    meta.modified()
-        .map_or(0, |at| match at.duration_since(UNIX_EPOCH) {
-            Ok(after) => ms(after).unwrap_or(i64::MAX),
-            Err(before) => ms(before.duration()).map_or(i64::MIN, |ms| -ms),
-        })
+    match at.duration_since(UNIX_EPOCH) {
+        Ok(after) => ms(after).unwrap_or(i64::MAX),
+        Err(before) => ms(before.duration()).map_or(i64::MIN, |ms| -ms),
+    }
 }
 
 /// A file to read, and what is known of the file that was opened. Its size, its

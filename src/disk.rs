@@ -5,7 +5,7 @@ use crate::{
     gc::Shared,
     system::{
         Checked, Folders, Found, MOVED, Patience, Place, beside, changed, check, claim, clear,
-        contents, entered, kept, look, open, opened, patient, place, plain, resolve, retry, send,
+        contents, created, entered, kept, look, open, opened, patient, place, plain, resolve, retry, send,
         settled, since, single, take, temporary, unfinished, whole,
     },
     values::{MAX_BYTES, MAX_ITEMS, Val},
@@ -76,7 +76,7 @@ fn usable(found: &Found) -> bool {
 
 fn entry(name: &str, meta: &fs::Metadata) -> Val {
     let size = if meta.is_dir() { 0 } else { meta.len() };
-    Val::Map(Shared::new(BTreeMap::from([
+    let mut entry = BTreeMap::from([
         ("name".into(), Val::Str(name.into())),
         ("folder".into(), Val::Bool(meta.is_dir())),
         (
@@ -84,7 +84,11 @@ fn entry(name: &str, meta: &fs::Metadata) -> Val {
             Val::Int(i64::try_from(size).unwrap_or(i64::MAX)),
         ),
         ("changed".into(), Val::Int(changed(meta))),
-    ])))
+    ]);
+    if let Some(at) = created(meta) {
+        entry.insert("created".into(), Val::Int(at));
+    }
+    Val::Map(Shared::new(entry))
 }
 
 /// What is there under this name, or null.
