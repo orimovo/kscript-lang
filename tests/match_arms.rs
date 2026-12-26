@@ -378,3 +378,33 @@ echo rows"#,
         }
     }
 }
+
+#[test]
+fn a_bare_update_ends_what_a_null_check_proved() {
+    const USER: &str = r#"struct User {
+    tenant: string?
+    fn leave(): User => User(tenant: null)
+}
+fn scope(tenant: string): string => tenant
+"#;
+    // What can run again, or after a failure, keeps no proof of the field.
+    for body in [
+        "for n in [1, 2] {\n echo scope(user.tenant)\n match n { 1 => user->leave(), any => {} }\n }",
+        "for n in [1, 2] {\n echo scope(user.tenant)\n match n { 2 => {} any => user->leave() }\n }",
+        "for n in [1, 2] {\n echo scope(user.tenant)\n match n { 1 => match n { 1 => user->leave(), any => {} }, any => {} }\n }",
+        "for n in [1, 2] {\n echo scope(user.tenant)\n match n { 1 => user?->leave(), any => {} }\n }",
+        "for n in [1, 2] {\n echo scope(user.tenant)\n user?->leave()\n }",
+        "var n = 0\n while n < 2 {\n echo scope(user.tenant)\n match n { 1 => user->leave(), any => {} }\n n += 1\n }",
+        "try {\n match 1 { 1 => user->leave(), any => {} }\n throw State \"no\"\n } catch State {\n echo scope(user.tenant)\n }",
+    ] {
+        let source = format!(
+            "{USER}var user = User(tenant: \"a\")\nif user.tenant != null {{\n {body}\n}}"
+        );
+        refuses(&source, "KS_NULLABLE");
+    }
+    // A match whose value is used updates nothing, so its proof stays.
+    Program::new(&format!(
+        "{USER}var user = User(tenant: \"a\")\nif user.tenant != null {{\n for n in [1] {{\n  let left = match n {{ 1 => user->leave(), any => user }}\n  echo scope(user.tenant)\n  echo left.tenant\n }}\n}}"
+    ))
+    .prints("a\nnull");
+}
