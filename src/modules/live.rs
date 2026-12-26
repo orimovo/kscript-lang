@@ -162,7 +162,11 @@ fn changes(body: &[Stmt], found: &mut BTreeSet<String>) {
                 }
                 changes(c, found);
             }
-            _ => {}
+            _ => {
+                for body in crate::naming::arm_blocks(s) {
+                    changes(body, found);
+                }
+            }
         }
     }
 }
@@ -262,8 +266,25 @@ pub(super) fn early(body: &mut [Stmt]) {
                 catches.iter_mut().for_each(|k| early(&mut k.body));
                 early(c);
             }
+            S::Expr(e)
+            | S::Echo(e)
+            | S::Return(Some(e))
+            | S::Bind { value: e, .. }
+            | S::Assign { value: e, .. } => early_arms(e),
             _ => {}
         }
+    }
+}
+
+// The same in the arms of a `match`, which hold statements of the action.
+fn early_arms(e: &mut Expr) {
+    match &mut e.kind {
+        E::Match(_, cases, fallback) => {
+            cases.iter_mut().for_each(|(_, value)| early_arms(value));
+            fallback.iter_mut().for_each(|(_, value)| early_arms(value));
+        }
+        E::Block(stmts) => early(stmts),
+        _ => {}
     }
 }
 

@@ -337,7 +337,7 @@ let type = 3
 echo 3 not in xs
 echo 1 not in xs and true
 echo type not in xs
-type not in xs
+type not in xs or report({errors: []}) == null
 if 1 + 1 not in xs { echo "no" } else { echo "yes" }
 echo "z" not in "abc" ? "out" : "in"
 "#,

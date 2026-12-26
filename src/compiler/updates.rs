@@ -79,7 +79,7 @@ pub(super) fn gives_value(body: &[Stmt]) -> bool {
         S::Try(body, catches, last) => {
             gives_value(body) || catches.iter().any(|c| gives_value(&c.body)) || gives_value(last)
         }
-        _ => false,
+        _ => crate::naming::arm_blocks(s).into_iter().any(gives_value),
     })
 }
 
@@ -127,6 +127,7 @@ fn drops(e: &Expr) -> Drops {
                 pending.extend([(&**value, false), (&**fallback, false)]);
             }
             E::Ternary(_, yes, no) => pending.extend([(&**yes, false), (&**no, false)]),
+            E::Safe(_, call) => pending.push((call, false)),
             E::Binary(a, op, b) => match op.as_str() {
                 "??" => pending.extend([(&**a, false), (&**b, false)]),
                 "and" | "or" | "&&" | "||" => pending.push((b, false)),
@@ -783,8 +784,33 @@ impl Compiler<'_, '_> {
     }
 
     pub(super) fn expression_statement(&mut self, e: &Expr) -> Result<()> {
+        // `names?->push(x)` alone on a line updates a var as `->` does.
+        if let E::Safe(receiver, call) = &e.kind
+            && place(receiver)
+            && let E::Method(_, name, args, at) = &call.kind
+        {
+            let node = |kind| Expr {
+                kind,
+                start: e.start,
+                end: e.end,
+            };
+            let null = node(E::Null);
+            let present = E::Binary(receiver.clone(), "!=".into(), Box::new(null));
+            let call = E::Method(receiver.clone(), name.clone(), args.clone(), *at);
+            let call = Stmt {
+                kind: S::Expr(node(call)),
+                start: e.start,
+                end: e.end,
+            };
+            return self.statements(&[Stmt {
+                kind: S::If(vec![(node(present), vec![call])], vec![]),
+                start: e.start,
+                end: e.end,
+            }]);
+        }
         // A local function in the arguments has statements of its own.
         let outer = std::mem::replace(&mut self.dropped, drops(e));
+        self.place = Some((node(e), true));
         self.expr(e)?;
         let inner = std::mem::replace(&mut self.dropped, outer);
         if !inner.get(&node(e)).is_some_and(|d| d.stored) {
@@ -803,6 +829,38 @@ impl Compiler<'_, '_> {
         let inner = std::mem::replace(&mut self.dropped, outer);
         let stored = inner.get(&node(e)).is_some_and(|d| d.stored);
         kind.map(|kind| (!stored).then_some(kind))
+    }
+}
+
+/// Whether `e` only makes a value: nothing in it can fail or be noticed. An
+/// index, a field, a call or arithmetic on names can stop the run, so a line
+/// of one is kept. A bare `null` says "do nothing" on purpose.
+pub(super) fn idle(e: &Expr) -> bool {
+    !matches!(e.kind, E::Null) && quiet(e)
+}
+
+fn quiet(e: &Expr) -> bool {
+    match &e.kind {
+        E::Null | E::Bool(_) | E::Int(_) | E::Float(_) | E::Str(_) | E::Handle(_) => true,
+        E::Duration(_) | E::Money(_) | E::Regex(_) | E::Route(..) | E::Name(_) | E::Fn(_) => true,
+        E::Interpolate(parts) | E::List(parts) => parts.iter().all(quiet),
+        E::Map(entries, _) => entries.iter().all(|(_, value)| quiet(value)),
+        E::Unary(op, x) => matches!(op.as_str(), "-" | "+" | "not") && quiet(x),
+        E::Binary(a, op, b) => {
+            matches!(op.as_str(), "==" | "!=" | "===" | "!==" | "??") && quiet(a) && quiet(b)
+        }
+        E::Ternary(a, b, c) => quiet(a) && quiet(b) && quiet(c),
+        _ => false,
+    }
+}
+
+/// A name or a path of fields and simple keys, which reads the same twice.
+fn place(e: &Expr) -> bool {
+    match &e.kind {
+        E::Name(_) => true,
+        E::Property(of, ..) => place(of),
+        E::Index(of, key) => simple(key) && place(of),
+        _ => false,
     }
 }
 
