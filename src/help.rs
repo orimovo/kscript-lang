@@ -99,19 +99,24 @@ pub(crate) fn topic(name: &str) -> Result<&'static str> {
         #[cfg(not(feature = "host"))]
         "run" => concat!(
             run_usage!(),
-            "  --memory SIZE        Stay inside this much memory, such as 64MB or 2GB\n\n",
+            "  --memory SIZE        Stay inside this much memory, such as 64MB or 2GB\n",
+            "  --steps N            Stop after N steps. Without this there is no limit\n\n",
             "Example\n  kscript run main.kscript --gc-stats"
         ),
         #[cfg(feature = "host")]
         "run" => concat!(
             run_usage!(),
-            r#"Budgets for trusted workers (not with --serve or a listener)
-  --deadline SECONDS   Stop the whole run after 1..900 seconds
-  --steps N            Run up to 4000000000 steps (needs --deadline)
+            r#"Stop a run that takes too long (not with --serve or a listener)
+  --deadline SECONDS   Stop the whole run after this many seconds
+  --steps N            Stop it after N steps. Without this there is no limit
 
 Memory
   --memory SIZE        Stay inside this much, such as 64MB or 2GB. The default
                        is what the container leaves, or 512MB without one
+
+What kscript/log writes, on standard error
+  --log-level LEVEL    debug, info, warn or error. The default is info
+  --log-format FORMAT  text or json. The default is text at a terminal
 
 "#,
             "Example\n  kscript run main.kscript --gc-stats"
@@ -132,6 +137,8 @@ The default URL is http://127.0.0.1:8000/ and no certificate is required.
   --socket-idle SECONDS      Close sockets silent this long (1..3600, default 300)
   --socket-head SECONDS      Time for a request head (1..5, default 5)
   --socket-per-ip N          Connections and sockets per address (1..256, default 16, 256 on loopback)
+  --log-level LEVEL          debug, info, warn or error (default info)
+  --log-format FORMAT        text or json (default text at a terminal)
   --trust-proxy WHO          Believe X-Forwarded-For of your proxy: 127.0.0.1, 10.0.0.0/8 or env:NAME
   --dev                      Reload on a save and say why an answer failed, also without a terminal
   --no-reload                Keep the version that started
@@ -146,7 +153,7 @@ Examples
         }
         "build" if cfg!(feature = "fast-build") => {
             r#"kscript build FILE (--out PATH | --session) [--fast | --native [--release]]
-              [--target x86_64-unknown-linux-musl] [--locked]
+              [--target x86_64-unknown-linux-musl] [--no-places] [--locked]
   kscript build [FILE] --app [--out DIR] [--target NAME,...] [--service PATH]
               [--parts DIR] [--locked]
 
@@ -155,6 +162,7 @@ Examples
   --fast       Use the bundled runtime (default)
   --native     Compile generated Rust with an external compiler and linker
   --release    With --out and --native: a smaller executable, slower to build
+  --no-places  Leave out file and function names: a stop names numbers only
   --locked     Verify the dependency lock before each build
 
 Desktop apps, for a script with windows

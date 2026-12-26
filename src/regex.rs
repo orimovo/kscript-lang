@@ -953,7 +953,7 @@ pub fn spent() -> usize {
 pub fn cost(steps: usize) -> Result<(), &'static str> {
     let spent = SPENT.get().saturating_add(steps.saturating_mul(STEP));
     SPENT.set(spent);
-    if spent / STEP > crate::runtime::STEPS {
+    if spent / STEP > crate::room::left() {
         return Err("KS_STEP_LIMIT");
     }
     Ok(())
@@ -1405,7 +1405,7 @@ fn replaced(text: &str, args: &[Val]) -> Result<Val, String> {
             (item.field("start")?, item.field("text")?, part)
         else {
             return Err(if part.holds_hidden() {
-                SECRET
+                crate::values::covered()
             } else {
                 "KS_TYPE"
             }

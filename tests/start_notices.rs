@@ -153,7 +153,7 @@ fn said(command: &mut Command) -> Vec<String> {
     let _ = stream.read_to_end(&mut Vec::new());
     loop {
         match line() {
-            Ok(next) if next.starts_with("Request failed") => break,
+            Ok(next) if next.contains(r#""logger":"http""#) => break,
             Ok(next) => all.push(next),
             Err(_) => panic!("{all:?}"),
         }

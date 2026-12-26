@@ -148,6 +148,26 @@ impl Context<'_> {
         id
     }
 
+    /// What `err->where()` gives.
+    pub(super) fn origin_rule(&mut self) -> usize {
+        let place = [("file", "string"), ("line", "int"), ("column", "int")];
+        let place = |more: (&str, &str)| -> BTreeMap<String, String> {
+            let all = place.into_iter().chain([more]);
+            all.map(|(k, t)| (k.to_owned(), t.to_owned())).collect()
+        };
+        let call = self.named_record(place(("function", "string")), "Call");
+        self.named_record(place(("calls", &format!("#{call}[]"))), "Where")
+    }
+
+    fn named_record(&mut self, fields: BTreeMap<String, String>, name: &str) -> usize {
+        if let Some(&id) = self.record_ids.get(&fields) {
+            return id;
+        }
+        let id = self.push_record(fields.clone(), name.into());
+        self.record_ids.insert(fields, id);
+        id
+    }
+
     /// A record type that no declaration names.
     pub(super) fn push_record(&mut self, fields: BTreeMap<String, String>, name: String) -> usize {
         // IDs name declarations and rules alike, so pad as signatures do.

@@ -201,6 +201,30 @@ for name in ["direct", "below", "again", "value", "both", "closed", "plain", "co
         );
     }
 
+    #[test]
+    fn a_child_keeps_its_status_through_a_catch_of_its_parent() {
+        let source = format!(
+            r#"{APP}
+error Held extends errors.SeatTaken {{ until: int }}
+error Gone extends NotFound
+fn held(): string => throw Held "Held" {{ seat: "A1", note: null, until: 2 }}
+fn again(): string {{
+    try {{ return held() }} catch errors.SeatTaken as e {{ throw }}
+}}
+fn gone(): string => throw Gone "Gone"
+fn at(url: string): string => routes(url) {{
+    post("/held", held)
+    post("/again", again)
+    post("/gone", gone)
+}}
+for name in ["held", "again", "gone"] {{ echo at("/" + name) }}
+"#
+        );
+        let held = r#"fail Held {"exposed":true,"status":409}"#;
+        let gone = r#"fail Gone {"exposed":false,"status":404}"#;
+        assert_eq!(project().lines(&source), [held, held, gone]);
+    }
+
     /// A null reads as no cover, so its name would say that nothing is there.
     #[test]
     fn a_hidden_field_does_not_reach_the_library() {
