@@ -1548,6 +1548,7 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         | "hostPrintError" | "hostRoute" | "hostDigest" | "hostRandom" | "hostSetClock"
         | "hostExtend" => 1,
         "hostList" | "hostCopy" | "hostReplace" | "hostAppend" | "hostMove" | "hostDelete"
+        | "hostLink"
         | "hostNote" | "hostTell" | "hostCookie" | "hostReadOrNull" => 2,
         "hostSeal" => 3,
         "hostReadLines" | "hostApp" => 4,

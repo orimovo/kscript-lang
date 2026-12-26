@@ -139,7 +139,7 @@ fn files(call: &str) -> (usize, usize) {
         "hostWrite" | "hostList" | "hostReplace" | "hostAppend" | "hostDelete" => (2, 1),
         "hostReadBytes" => (3, 1),
         "hostReadLines" => (4, 1),
-        "hostCopy" | "hostMove" => (2, 2),
+        "hostCopy" | "hostMove" | "hostLink" => (2, 2),
         _ => (0, 0),
     }
 }

@@ -281,7 +281,7 @@ const SERVICE: [&str; 5] = [
 
 /// The operations of disk.rs, and one that writes with it.
 #[cfg(feature = "host")]
-const DISK: [&str; 9] = [
+const DISK: [&str; 10] = [
     "hostStat",
     "hostList",
     "hostCreateFolder",
@@ -290,6 +290,7 @@ const DISK: [&str; 9] = [
     "hostAppend",
     "hostMove",
     "hostDelete",
+    "hostLink",
     "hostServiceReplace",
 ];
 

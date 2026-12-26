@@ -153,12 +153,12 @@ Decided 24 December (user): `--write` never touches a file that is there, and `-
 | --- | --- | --- |
 | `--read DIR` | Text files up to 1 MiB, the [lines of a longer one](#lines-of-a-file), other files in parts of up to 1 MiB, and whether something is there, its size, when it was made and last changed, and what a folder holds. A file of any size [as an answer](#files-from-outside) | `hostRead`, `hostReadBytes`, `hostReadOrNull`, `hostReadLines`, `hostStat`, `hostList`, `hostSendRange` |
 | `--write DIR` | New files and folders. With `--read`, copies of files up to 64 MiB. What a visitor or another server sent, [as a new file](#files-from-outside) | `hostWrite`, `hostCreateFolder`, `hostCopy`, `hostBodyAccept`, `hostBodySave`, `hostServiceSave` |
-| `--edit DIR` | The same as `--write`, and replacing, extending, moving and deleting | `hostReplace`, `hostAppend`, `hostMove`, `hostDelete`, `hostServiceReplace` |
+| `--edit DIR` | The same as `--write`, and replacing, extending, moving, deleting and [linking](#links-below-the-granted-folder) | `hostReplace`, `hostAppend`, `hostMove`, `hostDelete`, `hostLink`, `hostServiceReplace` |
 
 | Rule | Detail |
 | --- | --- |
 | Names | One relative grammar for every operation and for both ends of a move or copy. No `..`, absolute path, drive, stream, device name or trailing dot, and no name of the host's own files (`.kscript-*.tmp` for an unfinished one, `.kscript-app`), in no spelling that a disk of Linux or macOS takes for one of them. A listing leaves them out too. The whole name is checked before the disk, so a name outside the folder gives `KS_GRANT` whether or not something is there |
-| Links | Symbolic links, junctions, special files and, on Unix, files with a second name are never read, followed, changed, moved or deleted: `KS_GRANT`. A listing leaves them out and counts them. Only a second name of the host itself in the same folder is no reason to refuse: a new file has it for a moment, and it says which file it belongs to. It counts when neither name has changed for 50 ms, so nobody can pass off another one as it. An open file is used only when it still has the name of the call, so a second name that goes at that moment does not hide a file from outside |
+| Links | Symbolic links, junctions, special files and, on Unix, files with a second name are never read, followed, changed, moved or deleted: `KS_GRANT`. Only [`hostLink`](#links-below-the-granted-folder) makes one, or turns it. A listing leaves them out and counts them. Only a second name of the host itself in the same folder is no reason to refuse: a new file has it for a moment, and it says which file it belongs to. It counts when neither name has changed for 50 ms, so nobody can pass off another one as it. An open file is used only when it still has the name of the call, so a second name that goes at that moment does not hide a file from outside |
 | Swapped at that moment | On Linux and macOS a file is opened without following a link and without waiting for a pipe. A folder below the granted one is opened too, and what follows starts from the opened folder: a link that takes its place later leads nowhere |
 | Nothing there | `KS_FILE_MISSING`, only for a name inside a granted folder |
 | Granted folders | Neither they nor a folder that holds one can be moved or deleted |
@@ -184,6 +184,20 @@ Decided 24 December (user): `--write` never touches a file that is there, and `-
 - The five seconds of a host call end between calls to the system, not inside one. A deletion that has started runs to its end, and one that fails can leave a part.
 
 Tests: [files](../tests/edit_files.rs), [host rules](../src/disk/tests.rs).
+
+#### Links below the granted folder
+
+Decided 26 December: `io.link(name, to:)` of `kscript/io` makes `name` a link, such as `current` to `releases/v2`, and turns it in one step. It is for other programs, such as a web server: no call of a script reads through it.
+
+| Rule | Detail |
+| --- | --- |
+| Right | `--edit DIR`. Both names are below it, with the checks of every name |
+| Target | A file or a folder that is there, below the folder of `name`. So the link holds the way down only, with no `..` and no absolute path, and it leads nowhere else when it, or a folder around it, is moved. Else `KS_DESTINATION` |
+| A name that is taken | A link that leads down the same way is turned to the new target in one step: whoever looks finds the old or the new. A file or a folder is `KS_EXISTS`, another link `KS_GRANT` |
+| Afterwards | As every link: not read, moved or deleted by a script. `delete` of a folder that holds it is refused. Remove it by hand |
+| Windows | `KS_IO`. Windows lets only some people make a link, and cannot turn one of a folder in one step |
+
+Tests: [files](../tests/edit_files.rs).
 
 #### Lines of a file
 
@@ -381,7 +395,7 @@ For a new non-`kscript/` package, the application can [delegate specific operati
 | --- | --- | --- |
 | `read` | `hostRead`, `hostReadBytes`, `hostReadOrNull`, `hostReadLines`, `hostStat`, `hostList` | `--read DIR` |
 | `write` | `hostWrite`, `hostCreateFolder`, and `hostCopy` together with `read` | `--write DIR` or `--edit DIR` |
-| `edit` | `hostReplace`, `hostAppend`, `hostMove`, `hostDelete` | `--edit DIR` |
+| `edit` | `hostReplace`, `hostAppend`, `hostMove`, `hostDelete`, `hostLink` | `--edit DIR` |
 | `ask` | `hostAsk`, `hostAskHidden`, and the questions of `kscript/terminal` | [Who may ask](#asking-a-person) |
 | `listen` | `hostReceive`, `hostReceiveBytes`, `hostSend`, `hostSocket` | Explicit listener or the local default from `serve` |
 | `connect` | `hostExchange`, `hostRedisRead` | One approved network endpoint. `hostRedisRead` sends listed commands only |

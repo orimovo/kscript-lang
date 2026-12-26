@@ -20,6 +20,7 @@ export fn replace(name: string, text: string): bool => hostReplace(name, text)
 export fn append(name: string, text: string): bool => hostAppend(name, text)
 export fn move(from: string, to: string): bool => hostMove(from, to)
 export fn delete(name: string, all: bool): bool => hostDelete(name, all)
+export fn link(name: string, to: string): bool => hostLink(to, name)
 export fn running(task: string) { hostRunning(task, 1h) }
 "#;
 
@@ -536,4 +537,81 @@ fn a_package_needs_the_delegation_for_each_operation() {
     project.grant(json!(["read", "write", "edit"]));
     let output = project.cli(&["check", "main.kscript"]);
     assert_eq!(result(&output, true), Err("KS_LOCK_DRIFT".into()));
+}
+
+/// `io.link`: one step from the old target to the new, and never a way out.
+#[cfg(unix)]
+#[test]
+fn a_link_leads_down_only_and_turns_in_one_step() {
+    let project = Project::new("link");
+    let before = |data: &Path| {
+        for folder in ["releases/v1", "releases/v2", "site"] {
+            fs::create_dir_all(data.join(folder)).unwrap();
+        }
+        fs::write(data.join("releases/v1/page"), "one").unwrap();
+        fs::write(data.join("releases/v2/page"), "two").unwrap();
+    };
+    let main = r#"
+echo files.link("current", "releases/v1")
+echo files.link("current", "releases/v2")
+echo files.link("releases/last", "releases/v1/page")
+files.move("releases", "old")
+let listed: map = files.list("", false)
+echo listed.skipped"#;
+    let flags = ["--read", "data", "--edit", "data"];
+    project.both(main, &flags, before, |result, data| {
+        assert_eq!(result.unwrap(), ["true", "true", "true", "1"]);
+        let way = |link: &str| fs::read_link(data.join(link)).unwrap();
+        assert_eq!(way("current"), Path::new("releases/v2"));
+        // Moved with its folder, it still leads below it.
+        assert_eq!(way("old/last"), Path::new("v1/page"));
+        assert_eq!(read(data, "old/last"), "one");
+    });
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_is_refused_out_of_its_folder_and_over_what_is_there() {
+    use std::os::unix::fs::symlink;
+    let project = Project::new("link-refused");
+    project.write("secret.txt", "secret");
+    for (main, code) in [
+        // Up and aside, the link itself, and inside itself.
+        (r#"files.link("full/up", "a.txt")"#, "KS_DESTINATION"),
+        (r#"files.link("full", "full")"#, "KS_DESTINATION"),
+        (r#"files.link("full", "full/b.txt")"#, "KS_DESTINATION"),
+        (r#"files.link("out", "../secret.txt")"#, "KS_GRANT"),
+        (r#"files.link("out", "/etc/hosts")"#, "KS_GRANT"),
+        (r#"files.link("../out", "a.txt")"#, "KS_DESTINATION"),
+        (r#"files.link("full/.kscript-app", "full/b.txt")"#, "KS_GRANT"),
+        (r#"files.link("gone", "nothing.txt")"#, "KS_FILE_MISSING"),
+        (r#"files.link("a.txt", "full/b.txt")"#, "KS_EXISTS"),
+        (r#"files.link("full", "a.txt")"#, "KS_EXISTS"),
+    ] {
+        project.refused(main, &EDIT, code);
+    }
+    project.refused(r#"files.link("new", "a.txt")"#, &WRITE, "KS_EDIT");
+    project.refused(r#"files.link("new", "a.txt")"#, &READ, "KS_EDIT");
+    // A link that somebody else made to elsewhere is not turned, and no link
+    // is a way to a target.
+    project.main(r#"files.link("out", "a.txt")"#);
+    for (to, over) in [
+        ("../secret.txt", "out"),
+        ("/etc/hosts", "out"),
+        ("a.txt", "other"),
+    ] {
+        let before = |data: &Path| {
+            fs::write(data.join("a.txt"), "old").unwrap();
+            symlink(to, data.join(over)).unwrap();
+        };
+        let main = match over {
+            "out" => r#"files.link("out", "a.txt")"#,
+            _ => r#"files.link("out", "other")"#,
+        };
+        project.main(main);
+        project.run(None, &EDIT, before, |result, data| {
+            assert_eq!(result, Err("KS_GRANT".to_owned()), "{to} {over}");
+            assert_eq!(fs::read_link(data.join(over)).unwrap(), Path::new(to));
+        });
+    }
 }

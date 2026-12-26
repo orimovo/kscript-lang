@@ -125,7 +125,7 @@ impl Grants {
             "hostWrite" | "hostCreateFolder" => &["write"],
             // What it creates is a copy of what it reads.
             "hostCopy" => &["read", "write"],
-            "hostReplace" | "hostAppend" | "hostMove" | "hostDelete" => &["edit"],
+            "hostReplace" | "hostAppend" | "hostMove" | "hostDelete" | "hostLink" => &["edit"],
             "hostAsk" | "hostAskHidden" => &["ask"],
             "hostExchange" | "hostRedisRead" => &["connect"],
             "hostReceive" | "hostReceiveBytes" | "hostSend" | "hostSocket" => &["listen"],

@@ -62,6 +62,7 @@ pub fn call(name: &str, args: &[Val], folders: &Folders, deadline: Instant) -> C
         ("hostMove", [Val::Str(from), Val::Str(to)]) => {
             rename(edit()?, from, to, &granted, deadline)
         }
+        ("hostLink", [Val::Str(to), Val::Str(name)]) => link(edit()?, to, name, deadline),
         ("hostDelete", [Val::Str(name), Val::Bool(all)]) => {
             delete(edit()?, name, *all, &granted, deadline)
         }
@@ -441,6 +442,58 @@ fn rename(root: &Root, from: &str, to: &str, granted: &[&Root], deadline: Instan
         done.map_err(since)
     })?;
     Ok(Val::Bool(true))
+}
+
+/// Makes `name` a link to a file or a folder below the folder of `name`, or
+/// turns such a link to another one in one step. It holds the way down only,
+/// so wherever it or a folder around it is moved, it never leads outside.
+#[cfg(unix)]
+fn link(root: &Root, to: &str, name: &str, deadline: Instant) -> Checked<Val> {
+    let folder = name.rfind('/').map_or(0, |at| at + 1);
+    let way = to.strip_prefix(&name[..folder]).unwrap_or_default();
+    // Below the folder of the link, and not the link itself or inside it.
+    if way.is_empty() || Path::new(to).starts_with(name) {
+        return Err("KS_DESTINATION");
+    }
+    settled(|| {
+        let path = resolve(root, name, deadline)?;
+        if !usable(&look(&resolve(root, to, deadline)?)?) {
+            return Err(DENIED);
+        }
+        match path.symlink_metadata() {
+            // Never over what comes at this moment.
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                std::os::unix::fs::symlink(way, &*path).map_err(since)
+            }
+            Err(e) => Err(since(e)),
+            Ok(found) if !found.is_symlink() => Err(EXISTS),
+            Ok(_) => {
+                let old = fs::read_link(&*path).map_err(since)?;
+                // The hold of the host on a name that is being moved.
+                if old.to_str().is_some_and(unfinished) {
+                    return Err(MOVED);
+                }
+                // Only a link that leads down, as those of this call do.
+                let down = |part| matches!(part, std::path::Component::Normal(_));
+                if !old.components().all(down) {
+                    return Err(DENIED);
+                }
+                let beside = path.with_file_name(temporary());
+                std::os::unix::fs::symlink(way, &beside).map_err(since)?;
+                fs::rename(&beside, &*path).map_err(|e| {
+                    let _ = fs::remove_file(&beside);
+                    since(e)
+                })
+            }
+        }
+    })?;
+    Ok(Val::Bool(true))
+}
+
+/// Windows lets only some people make a link, and none replaces a folder's.
+#[cfg(not(unix))]
+fn link(_: &Root, _: &str, _: &str, _: Instant) -> Checked<Val> {
+    Err(IO)
 }
 
 /// Deletes a file or an empty folder, or with `all` a folder and what is in
