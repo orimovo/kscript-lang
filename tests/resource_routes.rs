@@ -41,6 +41,8 @@ fn serve(want: string, values: map): string {
             resource("/books", books, key: "book")->tag("r")
         }
         resource("/", books)
+        resource("/o", books, except: [destroy])
+        resource("/p", books, only: [show])
     }
 }
 echo serve("GET /admin/books", {})
@@ -49,12 +51,16 @@ echo serve("DELETE /admin/books/:book", {book: "8"})
 echo serve("POST /admin/books", {})
 echo serve("PUT /admin/books/:book", {book: "7"})
 echo serve("GET /", {})
-echo serve("GET /:book", {book: "3"})"#;
+echo serve("GET /:book", {book: "3"})
+echo serve("GET /o", {})
+echo serve("DELETE /o/:book", {book: "3"})
+echo serve("GET /p", {})
+echo serve("GET /p/:book", {book: "4"})"#;
 
 // `store` is private and `update` is absent, so neither is routed. Without
 // `key:` the key is the keyed handlers' parameter, `book`.
 const EXPECTED: &str = "index GET /admin/books #r\nshow 7 GET /admin/books/:book #r\ndestroy 8\nmiss\nmiss\n\
-index GET /\nshow 3 GET /:book";
+index GET /\nshow 3 GET /:book\nindex GET /o\nmiss\nmiss\nshow 4 GET /p/:book";
 
 struct Project(PathBuf);
 
@@ -171,10 +177,24 @@ fn resources_are_checked_at_compile_time() {
         "key: \"book\"",
     );
     p.reject(
-        &line("resource(\"/b\", books)->name(bookList)"),
+        &line("resource(\"/b\", books)->name(\"b\")"),
         "KS_SIGNATURE",
-        "name(bookList)",
+        "name(\"b\")",
     );
+    // `only:` and `except:` name actions, and `only:` those the module has.
+    for (list, wrong) in [
+        ("only: [fly]", "fly"),
+        ("except: [fly]", "fly"),
+        ("only: [store]", "store"),
+        ("only: \"show\"", "only: \"show\""),
+        ("only: [show], except: [index]", "except: [index]"),
+    ] {
+        p.reject(
+            &line(&format!("resource(\"/b\", books, {list})")),
+            "KS_SIGNATURE",
+            wrong,
+        );
+    }
     // A module without any resource action.
     p.put(
         "empty.kscript",

@@ -1,0 +1,244 @@
+"""The starters of the last KScript release, moved to this build with `lib update`.
+
+  starter_upgrade.py --new KSCRIPT [--old KSCRIPT]
+
+The libraries of this build are those of KSCRIPT_CATALOG. Without --old the
+development archive of the last release is downloaded from GitHub and checked
+against its SHA256SUMS. Its starters are made with the libraries beside it.
+
+Each starter is checked and tested with the released kscript first. After
+`lib update`, what passed there must pass, and a test that failed there, such
+as one that needs a service this computer lacks, may only fail in the same way.
+
+A starter that needs hand changes is named in the change list of the coming
+release, `progress/DATE-release-X-Y-Z.md`, under `# KScript X.Y.Z: changes since
+LAST`, as `Starters to change by hand: web, api.` Its libraries must still move.
+"""
+import argparse
+from hashlib import sha256
+from io import BytesIO
+import json
+import os
+from pathlib import Path
+import platform
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import urllib.request
+from zipfile import ZipFile
+
+from catalogue import checksums
+
+REPOSITORY = "https://github.com/orimovo/kscript-lang"
+CATALOG = "kscript-libraries-v1.json"
+TAG = re.compile(r"refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$")
+BESIDE = ("kscript", CATALOG, "kscript-ide.vsix", "kscript-registry-v1.json",
+          "kscript-registry-v1.sig")
+STARTERS = {"web": ["--web"], "fullstack": ["--fullstack"], "api": ["--api"], "app": [],
+            "issues": ["--issues"], "desktop": ["--desktop"]}
+# A release may come before windows did.
+MAY_BE_MISSING = {"desktop"}
+HAND = re.compile(r"^Starters to change by hand: (.+?)\.?$", re.M)
+ROOT = Path(__file__).resolve().parents[1]
+# The tests that a library carries, where a starter keeps its copy.
+LIBRARY = re.compile(r"(\./)?(libraries/|kscript-)")
+
+
+def last_release(refs):
+    """The highest X.Y.Z among the lines of `git ls-remote --tags`."""
+    found = [tuple(map(int, match.groups())) for line in refs.splitlines()
+             if (match := TAG.search(line))]
+    if not found:
+        raise ValueError("No release tag")
+    return ".".join(map(str, max(found)))
+
+
+def archive_name(system, machine):
+    system = {"Linux": "linux", "Darwin": "macos"}[system]
+    machine = {"x86_64": "x64", "AMD64": "x64", "aarch64": "arm64", "arm64": "arm64"}[machine]
+    return f"kscript-{system}-{machine}-dev.zip"
+
+
+def hand_changes(root, version):
+    """The starters of `version` that the coming change list says to change."""
+    since = re.compile(rf"# KScript \S+: changes since {re.escape(version)}\n")
+    found = set()
+    for path in sorted(root.glob("progress/*-release-*.md")):
+        text = path.read_text(encoding="utf-8")
+        if since.match(text):
+            found.update(name.strip() for line in HAND.findall(text) for name in line.split(","))
+    if found - set(STARTERS):
+        raise ValueError(f"No such starter in the change list: {sorted(found - set(STARTERS))}")
+    return found
+
+
+def outcomes(command, code, reply):
+    """What a command and each of its tests came to: None, or the code of what is wrong."""
+    result = reply.get("result") or {}
+    problems = reply.get("diagnostics") or result.get("diagnostics") or []
+    cases = result.get("cases") or []
+    whole = problems[0]["code"] if problems else None
+    if code and not whole and not any(not case["passed"] for case in cases):
+        whole = f"exit {code}"
+    found = {command: whole}
+    for case in cases:
+        failed = (case.get("diagnostic") or {}).get("code", "failed")
+        found[f"{case['file']} {case['name']}"] = None if case["passed"] else failed
+    return found
+
+
+def worse(before, after):
+    """What passed before and does not now, or fails in another way.
+
+    A new version of a library may bring other tests of its own. One that
+    fails may only fail as something did before.
+    """
+    known = {code for code in before.values() if code}
+    found = []
+    for key in before.keys() | after.keys():
+        if key not in after:
+            if not LIBRARY.match(key):
+                found.append(key)
+        elif after[key] not in (None, *([before[key]] if key in before else known)):
+            found.append(key)
+    return sorted(found)
+
+
+def fetch(url, limit):
+    request = urllib.request.Request(url, headers={"User-Agent": "kscript-starter-upgrade"})
+    with urllib.request.urlopen(request, timeout=120) as response:
+        data = response.read(limit + 1)
+    if not 0 < len(data) <= limit:
+        raise ValueError(f"Missing or oversized {url}")
+    return data
+
+
+def released(folder):
+    """The `kscript` of the last release and its version."""
+    refs = subprocess.check_output(["git", "ls-remote", "--tags", REPOSITORY], text=True, timeout=60)
+    version = last_release(refs)
+    base = f"{REPOSITORY}/releases/download/v{version}"
+    name = archive_name(platform.system(), platform.machine())
+    sums = checksums(fetch(f"{base}/SHA256SUMS", 65536))
+    data = fetch(f"{base}/{name}", 64 * 1024 * 1024)
+    if sha256(data).hexdigest() != sums.get(name):
+        raise ValueError(f"{name} of v{version} does not match SHA256SUMS")
+    return unpack(data, folder), version
+
+
+def unpack(data, folder):
+    """The files that the released kscript reads beside itself, by name."""
+    with ZipFile(BytesIO(data)) as archive:
+        # A signed release has the signature of its catalogue there too.
+        present = [member for member in BESIDE if member in archive.namelist()]
+        if not {"kscript", CATALOG} <= set(present):
+            raise ValueError("The release archive has no kscript with a catalogue")
+        for member in present:
+            (folder / member).write_bytes(archive.read(member))
+    (folder / "kscript").chmod(0o755)
+    return folder / "kscript"
+
+
+class Project:
+    def __init__(self, kscript, folder, home, catalogue):
+        self.kscript, self.folder = kscript, folder
+        self.env = {key: value for key, value in os.environ.items()
+                    if not key.startswith("KSCRIPT_")}
+        self.env["KSCRIPT_HOME"] = str(home)
+        if catalogue:
+            self.env["KSCRIPT_CATALOG"] = str(catalogue)
+
+    def run(self, *args):
+        """The exit code and the JSON reply."""
+        done = subprocess.run([str(self.kscript), *args], cwd=self.folder, env=self.env,
+                              capture_output=True, text=True, timeout=600)
+        try:
+            return done.returncode, json.loads(done.stdout)
+        except ValueError:
+            raise ValueError(f"kscript {' '.join(args)}: {done.stdout[-2000:]}{done.stderr[-2000:]}")
+
+    def result(self, *args):
+        code, reply = self.run(*args)
+        problems = reply.get("diagnostics") or reply.get("result", {}).get("diagnostics")
+        if code or problems:
+            raise ValueError(f"kscript {' '.join(args)}: {json.dumps(problems or reply)[:3000]}")
+        return reply["result"]
+
+    def outcomes(self):
+        found = outcomes("check", *self.run("check", "--locked"))
+        found.update(outcomes("test", *self.run("test")))
+        return found
+
+
+def upgrade(new, before, by_hand):
+    """What `lib update` owes a project of the last release."""
+    code, reply = new.run("lib", "update")
+    says_yes = code == 0 and reply["result"]["compiles"] is True
+    if not says_yes and not by_hand:
+        raise ValueError(f"lib update: expected yes, got {json.dumps(reply)[:3000]}")
+    done = new.result("lib", "update", "--anyway")
+    stayed = [item for item in done["kept"] if item["reason"] != "current"]
+    if stayed:
+        raise ValueError(f"lib update left starter libraries behind: {stayed}")
+    locked, _ = new.run("lock")
+    broken = worse(before, new.outcomes()) if not locked else ["lock"]
+    if by_hand:
+        if says_yes and broken:
+            raise ValueError(f"lib update said yes, and these fail: {broken}")
+        return "libraries updated; the change list says its own code needs changes"
+    if broken:
+        raise ValueError(f"Worse than with the release: {broken} {new.outcomes()}")
+    failing = sorted({code for code in before.values() if code})
+    note = f" (with the release already: {', '.join(failing)})" if failing else ""
+    return f"updated, checks and tests as with the release{note}"
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--new", type=Path, required=True)
+    parser.add_argument("--old", type=Path)
+    args = parser.parse_args(argv)
+    catalogue = os.environ.get("KSCRIPT_CATALOG")
+    if not catalogue:
+        parser.error("set KSCRIPT_CATALOG to the catalogue of this build")
+    with tempfile.TemporaryDirectory() as temporary:
+        work = Path(temporary).resolve()
+        for name in ("release", "projects", "home"):
+            (work / name).mkdir()
+        if args.old:
+            old = args.old.resolve()
+            version = subprocess.check_output([str(old), "--version"], text=True).split()[-1]
+        else:
+            old, version = released(work / "release")
+        by_hand = hand_changes(ROOT, version)
+        failed = 0
+        for name, flags in STARTERS.items():
+            maker = Project(old, work / "projects", work / "home", None)
+            code, reply = maker.run("make", "app", name, *flags)
+            if code:
+                if name in MAY_BE_MISSING:
+                    print(f"{name}: v{version} makes no such starter")
+                    continue
+                raise ValueError(f"v{version} cannot make the {name} starter: {json.dumps(reply)}")
+            folder = work / "projects" / name
+            project = Project(args.new.resolve(), folder, work / "home", Path(catalogue).resolve())
+            try:
+                # On a copy: a test may leave data behind.
+                first = work / "before" / name
+                shutil.copytree(folder, first, symlinks=True)
+                before = Project(old, first, work / "home", None).outcomes()
+                # A released starter that does not check proves nothing.
+                if before["check"] and name not in by_hand:
+                    raise ValueError(f"v{version} does not check its own starter: {before['check']}")
+                print(f"{name} of v{version}: {upgrade(project, before, name in by_hand)}")
+            except ValueError as error:
+                failed += 1
+                print(f"FAIL {name} of v{version}: {error}")
+        return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

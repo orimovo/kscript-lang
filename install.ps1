@@ -109,6 +109,9 @@ function Complete-KScriptUpdate([string] $Installed) {
         '{"schemaVersion":1,"result":{"version":"' + $Installed + '"}}'
     } else {
         "KScript $Installed is current"
+        if ($Installed -ne $env:KSCRIPT_UPDATE_VERSION -and $env:KSCRIPT_UPDATE_PROFILE -eq 'dev') {
+            'In a project, move its libraries up: kscript lib update'
+        }
     }
 }
 
