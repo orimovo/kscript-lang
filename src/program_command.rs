@@ -42,6 +42,10 @@ pub fn run(command: &str, args: &[String], human: bool) -> Result<Option<ExitCod
     compiled.program.lend();
     system::configure(&options).map_err(|code| failure(&code))?;
     system::attended();
+    let refused = env::var_os(crate::local_service::NO_OPERATOR).is_some();
+    if !refused && runs_migrations(&program.library, &words) {
+        crate::service::operator_migrates();
+    }
     runtime::printing(runtime::Printing::Held);
     let text = system::run(
         || compiled.program.run_all().map(|(text, _)| text),
@@ -84,6 +88,13 @@ pub fn run(command: &str, args: &[String], human: bool) -> Result<Option<ExitCod
         println!("{}", json!({"schemaVersion":1,"result":result}));
     }
     Ok(Some(ExitCode::from(status)))
+}
+
+/// Whether the operator asked by name for migrations to run. Their provider
+/// hears of it from the host, never from the program.
+fn runs_migrations(library: &str, words: &[String]) -> bool {
+    let action = words.first().map(String::as_str);
+    library == "kscript/database" && matches!(action, Some("migrate" | "rollback" | "fresh"))
 }
 
 /// The options of KScript, and the words of the command.
@@ -133,4 +144,35 @@ fn files(
         }
     }
     Some(make::write(root, &sources).map(|()| sources.into_keys().collect()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_database_actions_that_run_migrations_mark_the_provider() {
+        let marks = |library: &str, words: &str| {
+            let words: Vec<_> = words.split_whitespace().map(str::to_owned).collect();
+            runs_migrations(library, &words)
+        };
+        for words in ["migrate", "migrate --seed", "rollback --steps 2", "fresh"] {
+            assert!(marks("kscript/database", words), "{words}");
+        }
+        for words in [
+            "",
+            "status",
+            "check",
+            "seed",
+            "adopt",
+            "make",
+            "status migrate",
+            "--plan migrate",
+        ] {
+            assert!(!marks("kscript/database", words), "{words}");
+        }
+        for library in ["kscript/queue", "acme/database", "kscript/database-extra"] {
+            assert!(!marks(library, "migrate"), "{library}");
+        }
+    }
 }

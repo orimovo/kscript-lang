@@ -40,11 +40,80 @@ pub struct Rule {
     /// `rule match` is its lines between `,` terms: a test and `?`, then `+`
     /// and a `*field` for each required field, or `-` to refuse. A rule that
     /// starts with `~field` or `^field` runs only when the record holds that
-    /// field, for `~` also with a value.
+    /// field, for `~` also with a value. A rule with a message of its own
+    /// starts with `$message`.
+    ///
+    /// A type with no fields has no rules between them, so its list holds its
+    /// own messages instead, each `$rule:message`, then `;`.
     pub checks: Vec<Name>,
     /// The type ID plus one that a checked value carries, so that a method is
     /// picked for it where its type is not written. Zero for the rest.
     pub shape: u32,
+    /// `tidy:` and `check:`, the functions of the type.
+    pub hooks: Vec<Hook>,
+}
+
+/// The `tidy:` or `check:` of a type. Its function needs no right and calls no
+/// host: the compiler proves that of every body it can reach.
+#[derive(Clone, Default)]
+pub struct Hook {
+    /// `tidy:` gives the value to keep, before the rules. `check:` decides
+    /// about it after them.
+    pub tidy: bool,
+    /// The body of the program that holds it.
+    pub body: usize,
+    /// Runs it. There is none while the program is built, and a value is then
+    /// refused: no code of a program runs to check or build it.
+    pub run: Option<Run>,
+}
+
+/// The function, ready to call with the value.
+pub type Run = Arc<dyn Fn(Val) -> Result<Val, String> + Send + Sync>;
+
+impl std::fmt::Debug for Hook {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.body.fmt(f)
+    }
+}
+
+/// What one call of a check may take. A run also pays for it from its own
+/// steps.
+pub const CHECK_STEPS: usize = 1_000_000;
+
+thread_local! {
+    /// The steps that the check on this thread has left, while one runs.
+    static CHECKING: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+pub(crate) fn checking() -> bool {
+    CHECKING.get().is_some()
+}
+
+/// Notes what the running check has left, so that only what it took is paid.
+pub(crate) fn left(steps: usize) {
+    CHECKING.set(Some(steps));
+}
+
+impl Hook {
+    /// What the function gives for the value, or none when it throws: nothing
+    /// of what it threw gets out. No such function runs inside another.
+    #[cold]
+    fn call(&self, value: &Val) -> Result<Option<Val>, String> {
+        let run = self.run.as_ref().ok_or("KS_CHECK")?;
+        if checking() {
+            return Err("KS_CHECK".into());
+        }
+        // Nothing noted means that all of it is paid.
+        left(0);
+        let result = crate::runtime::aside(|| run(value.clone()));
+        let spent = CHECK_STEPS - CHECKING.take().unwrap_or(0).min(CHECK_STEPS);
+        crate::regex::cost(spent)?;
+        match result {
+            Ok(value) => Ok(Some(value)),
+            Err(code) if code == "KS_THROW" => Ok(None),
+            Err(code) => Err(code),
+        }
+    }
 }
 
 /// Copies a text of a rule. A `Name` has no `clone` that gives a `String`, and
@@ -261,8 +330,80 @@ impl Rule {
             })
     }
 
+    /// The first declared rule that a refused `input` breaks, with its own
+    /// message or an empty one. A sealed type has no rule to name.
+    #[cold]
+    pub(crate) fn broke(&self, input: &Val) -> Option<(&'static str, &str)> {
+        if !self.fields.is_empty() || !self.variants.is_empty() {
+            return None;
+        }
+        let value = input.clone().reveal().coerce(self.base).ok()?;
+        let mut value = match &value {
+            Val::Str(s) if self.fold != 0 => Val::Str(fold(self.fold, s).into()),
+            _ => value,
+        };
+        if let Some(tidy) = self.hook(true) {
+            value = match tidy.call(&value).ok()? {
+                Some(tidied) => tidied.coerce(self.base).ok()?,
+                None => return Some(("tidy", self.message("tidy"))),
+            };
+        }
+        let (n, listed) = self.sized(&value)?;
+        let sealed = self.one_of && self.text.is_empty() && self.numbers.is_empty();
+        let pattern = || match (&self.pattern, &value) {
+            (Some(pattern), Val::Str(s)) => matches!(pattern.is_match(s, true), Ok(false)),
+            _ => false,
+        };
+        let rule = if self.min.is_some_and(|min| n < min) {
+            "min"
+        } else if self.max.is_some_and(|max| n > max) {
+            "max"
+        } else if pattern() {
+            "pattern"
+        } else if listed == self.one_of || sealed {
+            // Every other rule holds, so it was the check.
+            self.hook(false).map(|_| "check")?
+        } else if self.one_of {
+            "oneOf"
+        } else {
+            "not"
+        };
+        Some((rule, self.message(rule)))
+    }
+
+    /// The rule's own message, or an empty one.
+    fn message(&self, rule: &str) -> &str {
+        let mut own = self
+            .checks
+            .iter()
+            .filter_map(|term| term.strip_prefix('$')?.strip_prefix(rule))
+            .filter_map(|term| term.strip_prefix(':'));
+        own.next().unwrap_or_default()
+    }
+
+    fn hook(&self, tidy: bool) -> Option<&Hook> {
+        self.hooks.iter().find(|hook| hook.tidy == tidy)
+    }
+
+    /// What `min` and `max` measure, and whether the value is in the list.
+    fn sized(&self, value: &Val) -> Option<(i64, bool)> {
+        Some(match value {
+            Val::Int(n) => (*n, self.numbers.binary_search(n).is_ok()),
+            Val::Str(s) => (
+                s.chars().count() as i64,
+                self.text.binary_search_by(|t| t.as_str().cmp(s)).is_ok(),
+            ),
+            // A checked handle includes its leading @ and is ASCII.
+            Val::Handle(s) => (
+                (s.len() - 1) as i64,
+                self.text.binary_search_by(|v| v.as_str().cmp(s)).is_ok(),
+            ),
+            _ => return None,
+        })
+    }
+
     /// The field names each failing cross-field rule reads, once each and in
-    /// first-read order. `field` gives a checked value, or `None` when the
+    /// first-read order, and the rule's own message. `field` gives a checked value, or `None` when the
     /// field failed its own check, which skips each rule that reads it. Each
     /// field is asked for once. Errors name no value, so none can leave.
     /// A chosen `rule match` line that lacks required fields names only them.
@@ -270,7 +411,7 @@ impl Rule {
         &self,
         items: &BTreeMap<String, Val>,
         field: impl Fn(&str) -> Option<Val>,
-    ) -> Vec<Vec<&str>> {
+    ) -> Vec<(Vec<&str>, &str)> {
         let mut broken = vec![];
         let mut read: BTreeMap<&str, Option<Val>> = BTreeMap::new();
         for rule in self.checks.split(|term| term == ";") {
@@ -278,6 +419,7 @@ impl Rule {
             let mut stack: Vec<Val> = vec![];
             let mut skip = false;
             let mut names: Vec<&str> = vec![];
+            let mut message = "";
             let mut terms = rule.iter();
             while let Some(term) = terms.next() {
                 let (head, rest) = term.split_at(1);
@@ -289,6 +431,10 @@ impl Rule {
                             stack.clear();
                             terms.by_ref().find(|term| *term == ",");
                         }
+                        continue;
+                    }
+                    "$" => {
+                        message = rest;
                         continue;
                     }
                     // The end of the line that applied.
@@ -359,14 +505,14 @@ impl Rule {
                 continue;
             }
             if !names.is_empty() {
-                broken.push(names);
+                broken.push((names, message));
             } else if stack.pop() != Some(Val::Bool(true)) {
                 for name in rule.iter().filter_map(|term| term.strip_prefix('.')) {
                     if !names.contains(&name) {
                         names.push(name);
                     }
                 }
-                broken.push(names);
+                broken.push((names, message));
             }
         }
         broken
@@ -379,7 +525,8 @@ impl Rule {
             && !self.hidden
             && self.min.or(self.max).is_none()
             && self.fold == 0
-            && self.pattern.is_none();
+            && self.pattern.is_none()
+            && self.hooks.is_empty();
         match self.text.as_slice() {
             [text] if plain => Some(text),
             _ => None,
@@ -600,31 +747,32 @@ impl Rule {
             }
             _ => value,
         };
+        let value = match self.hook(true) {
+            Some(tidy) => tidy
+                .call(&value)?
+                .ok_or("KS_REFINEMENT")?
+                .coerce(self.base)?,
+            None => value,
+        };
         if let (Some(pat), Val::Str(s)) = (&self.pattern, &value)
             && !pat.is_match(s, true)?
         {
             return Err("KS_REFINEMENT".into());
         }
-        let (n, listed) = match &value {
-            Val::Int(n) => (*n, self.numbers.binary_search(n).is_ok()),
-            Val::Str(s) => (
-                s.chars().count() as i64,
-                self.text.binary_search_by(|t| t.as_str().cmp(s)).is_ok(),
-            ),
-            // A checked handle includes its leading @ and is ASCII.
-            Val::Handle(s) => (
-                (s.len() - 1) as i64,
-                self.text.binary_search_by(|v| v.as_str().cmp(s)).is_ok(),
-            ),
-            _ => return Err("KS_TYPE".into()),
-        };
+        let (n, listed) = self.sized(&value).ok_or("KS_TYPE")?;
         if listed != self.one_of
             || self.min.is_some_and(|min| n < min)
             || self.max.is_some_and(|max| n > max)
         {
-            Err("KS_REFINEMENT".into())
-        } else {
-            Ok(value)
+            return Err("KS_REFINEMENT".into());
+        }
+        let Some(check) = self.hook(false) else {
+            return Ok(value);
+        };
+        match check.call(&value)? {
+            Some(Val::Bool(true)) => Ok(value),
+            Some(Val::Bool(false)) | None => Err("KS_REFINEMENT".into()),
+            Some(_) => Err("KS_TYPE".into()),
         }
     }
 }
@@ -637,6 +785,10 @@ pub struct Failure {
     pub code: String,
     /// The fields a failing cross-field rule reads. Empty otherwise.
     pub fields: Vec<String>,
+    /// The broken rule of a type, such as `min`, or empty.
+    pub rule: &'static str,
+    /// The rule's own message, or empty.
+    pub message: String,
 }
 
 /// A catchable failure lists at most this many fields.
@@ -653,6 +805,8 @@ pub fn locate(input: Val, ty: &str, rules: &[Rule], decode: bool) -> Vec<Failure
             expected: name(ty, rules),
             code: "KS_TYPE".into(),
             fields: vec![],
+            rule: "",
+            message: String::new(),
         });
     }
     found
@@ -696,6 +850,8 @@ fn fault(
             expected: name(ty, rules),
             code: "KS_PRIVATE".into(),
             fields: vec![],
+            rule: "",
+            message: String::new(),
         });
         return;
     }
@@ -709,6 +865,8 @@ fn fault(
             expected,
             code,
             fields: vec![],
+            rule: "",
+            message: String::new(),
         });
     };
     // A list of declared records names each element that fails.
@@ -774,6 +932,8 @@ fn fault(
                     expected,
                     code: code.into(),
                     fields: vec![],
+                    rule: "",
+                    message: String::new(),
                 });
             }
         }
@@ -781,8 +941,13 @@ fn fault(
     }
     // A tagged enum's fields are its variants, so it fails as a whole.
     if rule.fields.is_empty() || matches!(rule.base, "tagged" | "union") || depth >= 48 {
-        if let Err(code) = rule.validate(input, rules, depth, decode) {
+        if let Err(code) = rule.validate(input.clone(), rules, depth, decode) {
+            let broke = rule.broke(&input).filter(|_| code == "KS_REFINEMENT");
             report(found, name(ty, rules), code);
+            if let (Some((broke, message)), Some(last)) = (broke, found.last_mut()) {
+                last.rule = broke;
+                last.message = owned(message);
+            }
         }
         return;
     }
@@ -807,6 +972,8 @@ fn fault(
                 expected: name(kind, rules),
                 code: "KS_PRIVATE".into(),
                 fields: vec![],
+                rule: "",
+                message: String::new(),
             });
             continue;
         }
@@ -826,6 +993,8 @@ fn fault(
                 expected: name(kind, rules),
                 code: "KS_FIELD".into(),
                 fields: vec![],
+                rule: "",
+                message: String::new(),
             }),
             Some(raw) if raw.ty() == kind.trim_end_matches('?') || kind == "any" => {}
             // Report an optional field's declared type, not its nullable read.
@@ -852,7 +1021,7 @@ fn fault(
             }
         }
     });
-    for fields in broken {
+    for (fields, message) in broken {
         if found.len() >= MAX_FAILURES {
             break;
         }
@@ -861,6 +1030,8 @@ fn fault(
             path: path.to_owned(),
             expected: owned(&rule.name),
             code: "KS_REFINEMENT".into(),
+            rule: "",
+            message: owned(message),
         });
     }
 }

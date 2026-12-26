@@ -14,7 +14,7 @@ pub fn checks(terms: &[impl std::ops::Deref<Target = str>]) -> bool {
             term.as_bytes().first(),
             Some(b'.' | b'#' | b'%' | b'\'' | b'+' | b'-' | b'0')
                 | Some(b'!' | b'=' | b'<' | b'>' | b'&' | b'|' | b';')
-                | Some(b'?' | b',' | b'*' | b'~' | b'^')
+                | Some(b'?' | b',' | b'*' | b'~' | b'^' | b'$')
         )
     }) && terms.last().is_none_or(|term| **term == *";")
 }

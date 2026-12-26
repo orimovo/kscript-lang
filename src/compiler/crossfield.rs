@@ -37,7 +37,12 @@ impl Context<'_> {
                     let declared_by = &self.modules[self.owner_of(source)];
                     for rule in &self.declarations[source].rules {
                         match rule {
-                            StructRule::Check(rule, _) => self.rule_test(id, rule, &mut checks),
+                            StructRule::Check(rule, _, message) => {
+                                if let Some(message) = message {
+                                    checks.push(format!("${message}"));
+                                }
+                                self.rule_test(id, rule, &mut checks)
+                            }
                             // The declaring struct reports what a line covers.
                             StructRule::Match(rule) => {
                                 self.rule_match(id, rule, source == id, &mut checks)
@@ -93,8 +98,12 @@ impl Context<'_> {
                     }
                 }
                 let rule = match source {
-                    StructRule::Check(_, text) => {
-                        return Some(json!({"fields": fields, "rule": text}));
+                    StructRule::Check(_, text, message) => {
+                        let mut out = json!({"fields": fields, "rule": text});
+                        if let Some(message) = message {
+                            out["message"] = json!(message);
+                        }
+                        return Some(out);
                     }
                     StructRule::Match(rule) => rule,
                 };
@@ -352,6 +361,10 @@ impl Context<'_> {
             }
             (Kind::Int, Val::Int(_)) | (Kind::Text, Val::Str(_)) => {}
             _ => return Ok(value),
+        }
+        // What a check decides is not known while building.
+        if self.kind_runs_code(ty) {
+            return Ok(value);
         }
         let held = crate::refinement::Rule::kind(ty, value.clone(), &self.program.rules, 0, false);
         match held.map(Val::reveal) {

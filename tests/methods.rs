@@ -270,6 +270,8 @@ fn signatures_and_caret_edits_follow_the_receiver_and_arity() {
         ("list", "utf8Text", 0, "string?"),
         ("string", "isNumeric", 0, "bool"),
         ("string", "toInt", 0, "int"),
+        ("string", "toDate", 0, "date"),
+        ("string", "toDateTime", 0, "datetime"),
         ("list", "replaceAt", 2, "list"),
         ("money[]", "total", 0, "money?"),
         ("list", "window", 1, "list"),

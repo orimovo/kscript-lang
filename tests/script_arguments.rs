@@ -568,6 +568,8 @@ fn main(key: hidden string, pin: hidden Pin = 1234) { echo key }
     );
     let binary = script.build(&[]);
     let secret = "s3cret77";
+    // Its name holds a process id, which may spell the default.
+    let folder = script.0.file_name().unwrap().to_str().unwrap();
     for words in [
         &[secret][..],
         &["--key", secret],
@@ -579,7 +581,7 @@ fn main(key: hidden string, pin: hidden Pin = 1234) { echo key }
         &["ok", "--help"],
     ] {
         for ran in script.everywhere(&binary, words) {
-            let all = format!("{}{}", ran.stdout, ran.stderr);
+            let all = format!("{}{}", ran.stdout, ran.stderr).replace(folder, "");
             assert!(!all.contains(secret), "{words:?} {all}");
             assert!(!all.contains("1234"), "{words:?} {all}");
         }

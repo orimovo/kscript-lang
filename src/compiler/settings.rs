@@ -312,6 +312,11 @@ impl<'a> Context<'a> {
         };
         let mut fields = vec![];
         self.fields(record, "", None, 0, at, &mut fields)?;
+        // Settings are held to their types while building, and no check runs then.
+        if let Some(field) = fields.iter().find(|f| self.kind_runs_code(&f.kind)) {
+            let text = "A setting cannot have a type with a check";
+            return Err(problem(field.at, "type", &field.path, text));
+        }
         for mut field in fields {
             let own = children.iter().find(|c| {
                 c.property.is_some() && c.name == field.path.split('.').next().unwrap_or("")

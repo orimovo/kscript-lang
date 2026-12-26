@@ -472,3 +472,125 @@ fn only_the_declared_package_has_the_host_calls_of_its_name() {
         assert_eq!(case["diagnostic"]["code"], "KS_CALL", "{name}: {case}");
     }
 }
+
+/// The calls of the library that ask the program, as functions and on a reply.
+const ASKING: &str = r#"export struct Reply {
+    path: string
+    fn visit(path: string): Reply => ask("GET", path)
+    fn follow(): Reply => ask("GET", "/next")
+    fn press(path: string): Reply => ask("POST", path)
+    fn post(path: string): Reply => ask("POST", path)
+    fn put(path: string): Reply => ask("PUT", path)
+    fn patch(path: string): Reply => ask("PATCH", path)
+    fn delete(path: string): Reply => ask("DELETE", path)
+}
+fn ask(method: string, path: string): Reply {
+    hostTestRequest("{method} {path} HTTP/1.1\r\nHost: test\r\n\r\n")
+    return Reply(path: path)
+}
+export fn request(method: string, path: string): Reply => ask(method, path)
+export fn get(path: string): Reply => ask("GET", path)
+export fn post(path: string): Reply => ask("POST", path)
+export fn put(path: string): Reply => ask("PUT", path)
+export fn patch(path: string): Reply => ask("PATCH", path)
+export fn delete(path: string): Reply => ask("DELETE", path)
+export fn parts(self: Reply): list<string> => self.path->split("/")->filter(fn(part: string): bool => part != "")
+"#;
+
+const OUTPUT: &str = "export fn output(run: fn()): string {\n\
+    let mark = hostTestMark()\n    run()\n    return hostTestPrinted(mark)\n}\n";
+
+#[test]
+fn only_the_application_asks_the_app() {
+    let p = Project::new(ECHO, "");
+    let manifest: Value =
+        serde_json::from_str(&fs::read_to_string(p.0.join("kscript.json")).unwrap()).unwrap();
+    let mut manifest = manifest;
+    for name in ["test", "other"] {
+        let (id, folder) = match name {
+            "test" => ("kscript/test", "libs/runner"),
+            _ => ("acme/other", "libs/other"),
+        };
+        manifest["dependencies"][id] = json!({"path":folder});
+        let library = json!({"schemaVersion":1,"name":id,"kind":"library","version":"1.0.0",
+            "exports":{".":"index.kscript"},"dependencies":{
+                "kscript/test-app":{"shared":true}}});
+        p.write(&format!("{folder}/kscript.json"), &library.to_string());
+    }
+    p.write("kscript.json", &manifest.to_string());
+    p.write("libs/runner/index.kscript", OUTPUT);
+    p.write("libs/test/index.kscript", ASKING);
+    let case = |other: &str, test: &str| {
+        p.write(
+            "libs/other/index.kscript",
+            &format!("import \"kscript/test-app\" as app\n{other}\n"),
+        );
+        p.write(
+            "tests/a.test.kscript",
+            &format!(
+                "import \"kscript/test-app\" as app\nimport \"kscript/test\" as test\n\
+                 import \"acme/other\" as other\n{test}\n"
+            ),
+        );
+        for args in [&["lock", "--env", "dev"][..], &["lock", "--tests"]] {
+            p.run(args);
+        }
+        p.case(&["test"])["diagnostic"]["code"].clone()
+    };
+    // A package calls none of them itself.
+    for call in [
+        "request(\"GET\", \"/\")",
+        "get(\"/\")",
+        "post(\"/\")",
+        "put(\"/\")",
+        "patch(\"/\")",
+        "delete(\"/\")",
+    ] {
+        let code = case(
+            &format!("export fn go() {{ app.{call} }}"),
+            "fn testA() { other.go() }",
+        );
+        assert_eq!(code, "KS_GRANT", "{call}");
+    }
+    for call in [
+        "visit(\"/\")",
+        "follow()",
+        "press(\"/\")",
+        "post(\"/\")",
+        "put(\"/\")",
+        "patch(\"/\")",
+        "delete(\"/\")",
+    ] {
+        let code = case(
+            &format!("export fn go(reply: app.Reply) {{ let next = reply->{call} }}"),
+            "fn testA() { other.go(app.get(\"/\")) }",
+        );
+        assert_eq!(code, "KS_GRANT", "{call}");
+    }
+    // Nor through a function that it is given.
+    let given = "export interface Job { name: string, go: fn(): any }\n\
+        export fn work(job: Job): any => job.go()\n\
+        export fn call(run: fn(): any): any => run()";
+    for test in [
+        "fn testA() { other.call(fn(): any => app.get(\"/\")) }",
+        "fn testA() { let page = app.get(\"/\")\n other.call(fn(): any => page->visit(\"/\")) }",
+        "fn testA() { other.work({name: \"a\", go: fn(): any => app.post(\"/\")}) }",
+        "fn look(): any => app.delete(\"/\")\nfn testA() { other.call(look) }",
+        "fn testA() { let look = app.get\n other.call(fn(): any => look(\"/\")) }",
+    ] {
+        assert_eq!(case(given, test), "KS_GRANT", "{test}");
+    }
+    // A package reads a reply, and a test gives these calls to its runner. The
+    // closures inside a library are no way for them to reach it.
+    let code = case(
+        "export fn path(reply: app.Reply): string => reply.path\n\
+         export fn some(): int => [1]->filter(fn(n: int): bool => n > 0).length",
+        "fn show() { app.get(\"/a/b\")->parts() }\n\
+         fn testA() {\n\
+             assert(other.path(app.get(\"/\")->visit(\"/x\")) == \"/x\")\n\
+             assert(other.some() == 1)\n\
+             assert(test.output(show) == \"\")\n\
+             assert(test.output(fn() { app.post(\"/\") }) == \"\") }",
+    );
+    assert_eq!(code, Value::Null);
+}

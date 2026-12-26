@@ -318,12 +318,7 @@ fn collect(
     drop(sender);
     let mut output = [Val::Str("".into()), Val::Str("".into())];
     for _ in 0..count {
-        let (index, text) = receiver
-            .recv_timeout(remaining(deadline)?)
-            .map_err(|error| match error {
-                mpsc::RecvTimeoutError::Timeout => "KS_TIMEOUT",
-                mpsc::RecvTimeoutError::Disconnected => "KS_IO",
-            })??;
+        let (index, text) = crate::system::receive(&receiver, deadline)?.ok_or("KS_IO")??;
         // A reading thread made it.
         crate::memory::received(text.capacity());
         if index < 2 {
@@ -333,7 +328,7 @@ fn collect(
     // The child can also close both streams and keep running.
     let waits = Instant::now();
     let status = loop {
-        let budget = remaining(deadline)?;
+        remaining(deadline)?;
         if let Some(status) = child.try_wait().map_err(|_| "KS_IO")? {
             break status;
         }
@@ -342,7 +337,10 @@ fn collect(
         } else {
             20
         };
-        thread::sleep(budget.min(Duration::from_millis(pause)));
+        thread::sleep(crate::system::pause(
+            deadline,
+            Duration::from_millis(pause),
+        )?);
     };
     let [output, errors] = output;
     Ok(Val::Map(Shared::new(BTreeMap::from([

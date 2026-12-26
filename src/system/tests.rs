@@ -979,3 +979,14 @@ fn who_asks_goes_into_the_request_that_is_passed() {
     assert_eq!(field(&held, "ip"), None);
     assert_eq!(field(&found, "ip"), Some(text("203.0.113.9")));
 }
+
+#[test]
+fn a_host_call_while_a_check_runs_is_refused() {
+    // No program can ask for this: the compiler refuses it first. Each test
+    // has its own thread, so the note goes with it.
+    crate::refinement::left(1);
+    assert_eq!(
+        super::call("hostClock", &mut Vec::new()),
+        Err("KS_CHECK".into())
+    );
+}
