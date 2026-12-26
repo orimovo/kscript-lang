@@ -270,7 +270,7 @@ while :; do
     size=$(dd bs=1 count=4 2>/dev/null | od -An -tu4 | tr -d ' ')
     [ -n "$size" ] || exit 0
     case "$(dd bs=1 count="$size" 2>/dev/null | tr -d '\000-\037')" in
-    features) cat >/dev/null; exit 0 ;;
+    features) echo asked >> asked; cat >/dev/null; exit 0 ;;
     esac
     sleep 2
     printf '\011\000\000\000\000\000\000\000\001\000\000\000v'
@@ -373,7 +373,7 @@ fn a_site_serves_and_stops_while_its_provider_is_asked() {
     let answer = "let reply = web.ask()\n    \
         web.reply(\"HTTP/1.1 200 OK\\r\\nContent-Length: {reply.values.length}\\r\\nConnection: close\\r\\n\\r\\n1\")";
     let began = Instant::now();
-    let (_project, mut site) = Site::start("waits", SILENT_ON_FEATURES, answer, "32");
+    let (project, mut site) = Site::start("waits", SILENT_ON_FEATURES, answer, "32");
     let listening = site.until(|line| line.starts_with("LISTENING "));
     let address = listening.last().unwrap()["LISTENING ".len()..].to_owned();
     std::thread::scope(|scope| {
@@ -398,6 +398,9 @@ fn a_site_serves_and_stops_while_its_provider_is_asked() {
             assert!(text.starts_with("HTTP/1.1 200 "), "{text}");
         }
     });
+    // One process beyond the workers' asked, once for the site.
+    let asked = fs::read_to_string(project.0.join("asked")).unwrap();
+    assert_eq!(asked.lines().count(), 1);
     // All of that happened before the host gave up asking.
     assert!(began.elapsed() < Duration::from_secs(30));
     assert_eq!(

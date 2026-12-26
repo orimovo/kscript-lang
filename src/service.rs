@@ -1339,9 +1339,21 @@ done
         assert_eq!(notices(&provider.0.join("missing")), None);
         let ends = Stoppable::with("say-ends", "#!/bin/sh\nexit 1\n");
         assert_eq!(notices(&ends.0.join("provider")), None);
-        let late = Stoppable::with("say-late", "#!/bin/sh\ncat >/dev/null\n");
-        let short = Duration::from_millis(200);
+        // A late one is ended, also if it never looks at its input.
+        let late = Stoppable::with("say-late", "#!/bin/sh\necho $$ > pid\nexec sleep 60\n");
+        let short = Duration::from_secs(2);
         assert_eq!(notices_within(&late.0.join("provider"), short), None);
+        let pid = std::fs::read_to_string(late.0.join("pid")).unwrap();
+        let runs = || {
+            let mut ask = Command::new("kill");
+            ask.args(["-0", pid.trim()]).stderr(Stdio::null());
+            ask.status().unwrap().success()
+        };
+        let until = Instant::now() + PATIENT;
+        while runs() && Instant::now() < until {
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!runs());
     }
 
     #[cfg(unix)]
