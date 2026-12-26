@@ -496,12 +496,17 @@ impl Module {
         manifest.is_some_and(|m| m["name"] == "kscript/settings")
     }
 
-    /// A file of the one package that may ask the program of a project. A name
-    /// is enough here: the call gives nothing that the test does not have.
-    #[cfg(feature = "testing")]
+    /// The package of that name as the application declares it, or a file of
+    /// the project itself under that name, as in a library's own test.
+    #[cfg(feature = "host")]
+    fn declared_as(&self, name: &str) -> bool {
+        (self.chosen || !self.package) && self.package() == Some(name)
+    }
+
+    /// A file of the one package that may ask the program of a project.
+    #[cfg(all(feature = "host", feature = "testing"))]
     pub(crate) fn asks_app(&self) -> bool {
-        let manifest = self.manifest.as_ref();
-        manifest.is_some_and(|m| m["name"] == crate::test_app::PACKAGE)
+        self.declared_as(crate::test_app::PACKAGE)
     }
 
     /// Every library may read the clock and draw random bytes, with no right
@@ -512,20 +517,16 @@ impl Module {
         !self.local && matches!(name, "hostClock" | "hostRandom" | "hostSetClock")
     }
 
-    /// A file of the one package that may hold the clock of a test. A name is
-    /// enough here too: the host does it in a test only.
+    /// A file of the one package that may hold the clock of a test.
     #[cfg(feature = "host")]
     pub(crate) fn sets_clock(&self) -> bool {
-        let manifest = self.manifest.as_ref();
-        manifest.is_some_and(|m| m["name"] == "kscript/clock")
+        self.declared_as("kscript/clock")
     }
 
-    /// A file of the package that draws components. Only the application picks
-    /// the one package of a name, so the name is enough here too.
+    /// A file of the one package that draws components.
     #[cfg(feature = "host")]
     pub(crate) fn draws(&self) -> bool {
-        let manifest = self.manifest.as_ref();
-        manifest.is_some_and(|m| m["name"] == "kscript/component")
+        self.declared_as("kscript/component")
     }
 
     /// Whether this file may call the functions of [`Module::draws`] that say

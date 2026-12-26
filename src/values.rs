@@ -866,6 +866,18 @@ fn finite(n: f64) -> ValueResult {
     }
 }
 
+/// Whether a frame of kscript/service shows that it asks the database nothing.
+/// It begins with an operation, `area.name`, outside `sql`. A field of another
+/// kind in front of an operation is not one. A route by name, `area.on`, has
+/// its operation third, of the same area and not a route itself.
+pub(crate) fn sql_free(first: Option<&str>, third: Option<&str>) -> bool {
+    let Some((area, name)) = first.and_then(|field| field.split_once('.')) else {
+        return false;
+    };
+    let routed = |field: &str| matches!(field.split_once('.'), Some((own, name)) if own == area && name != "on");
+    area != "sql" && (name != "on" || third.is_some_and(routed))
+}
+
 impl Val {
     pub fn ty(&self) -> &'static str {
         match self {
@@ -1091,11 +1103,15 @@ impl Val {
     /// A frame of kscript/service from a file that may not send SQL of its
     /// own: see `compiler/written.rs`.
     pub fn not_sql(&self) -> Result<(), &'static str> {
-        let first = match self {
-            List(items) => items.first(),
+        let List(items) = self else {
+            return Err("KS_SQL");
+        };
+        let text = |at| match items.get(at) {
+            Some(Str(text)) => Some(&**text),
             _ => None,
         };
-        match first.is_none_or(|operation| !operation.text().starts_with("sql.")) {
+        // A frame with no field asks for nothing: the host refuses it.
+        match items.is_empty() || sql_free(text(0), text(2)) {
             true => Ok(()),
             false => Err("KS_SQL"),
         }
@@ -1396,6 +1412,7 @@ impl Val {
             Part::Equality => self.equality(op, right),
             Part::Order => self.order(op, right),
             Part::Member => self.member(op, right),
+            Part::Power => self.power(op, right),
             Part::Arithmetic => self.arithmetic(op, right),
         }
     }
@@ -1436,6 +1453,26 @@ impl Val {
     pub fn member(self, _: &str, right: Self) -> ValueResult {
         self.open(&right)?;
         crate::domain::call(right, "contains", &[self])
+    }
+
+    /// Apart from `arithmetic`, so only a program that uses `**` carries `pow`, the
+    /// one thing it loads the system's maths library for.
+    pub fn power(self, op: &str, right: Self) -> ValueResult {
+        let number = |v: &Self| match v {
+            Int(n) => Some(*n as f64),
+            Float(n) => Some(*n),
+            _ => None,
+        };
+        match (&self, &right) {
+            (&Int(a), &Int(b)) if b >= 0 => Ok(Int(a
+                .checked_pow(b.try_into().map_err(|_| OVERFLOW)?)
+                .ok_or(OVERFLOW)?)),
+            _ => match (number(&self), number(&right)) {
+                (Some(a), Some(b)) => finite(a.powf(b)),
+                // Nothing else has a power: the error is that of any operator.
+                _ => self.arithmetic(op, right),
+            },
+        }
     }
 
     pub fn arithmetic(self, op: &str, right: Self) -> ValueResult {
@@ -1496,9 +1533,6 @@ impl Val {
             } else {
                 OVERFLOW
             })?)),
-            (Int(a), "**", Int(b)) if b >= 0 => Ok(Int(a
-                .checked_pow(b.try_into().map_err(|_| OVERFLOW)?)
-                .ok_or(OVERFLOW)?)),
             (a @ (Int(_) | Float(_)), _, b @ (Int(_) | Float(_))) => {
                 let number = |v| match v {
                     Int(n) => n as f64,
@@ -1513,7 +1547,6 @@ impl Val {
                     "*" => a * b,
                     "/" => a / b,
                     "%" => a % b,
-                    "**" => a.powf(b),
                     _ => return Err("KS_OPERATOR".into()),
                 })
             }
@@ -1953,6 +1986,7 @@ pub enum Part {
     Equality,
     Order,
     Member,
+    Power,
     Arithmetic,
 }
 
@@ -1962,6 +1996,7 @@ impl Part {
             "==" | "!=" | "===" | "!==" => Self::Equality,
             "<" | ">" | "<=" | ">=" => Self::Order,
             "in" => Self::Member,
+            "**" => Self::Power,
             _ => Self::Arithmetic,
         }
     }

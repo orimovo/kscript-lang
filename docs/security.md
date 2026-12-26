@@ -280,7 +280,7 @@ Tests: [test_grants.rs](../tests/test_grants.rs).
 
 | Rule | Detail |
 | --- | --- |
-| Who may call it | Only a package named `kscript/test-app`, reached from a `.test.kscript` file. From other code it is `KS_TEST_ONLY` when you check, and in another package it is an unknown call. Production builds do not contain it |
+| Who may call it | Only the `kscript/test-app` that the application declares, reached from a `.test.kscript` file. From other code it is `KS_TEST_ONLY` when you check, and in another package it is an unknown call. Production builds do not contain it |
 | Right needed | None. The program gets the folders, variables and service of the test run, never more, and its packages must be in `kscript.dev.lock` |
 | Listener | None. The test and the program hold the two ends of one private connection on the loopback address |
 | Each request | One run in a fresh state, with the budget of a request to `kscript serve`. The program is compiled once for each test file |
@@ -383,7 +383,7 @@ Each entry with delegated operations can also measure UTF-8 length through `host
 | --- | --- | --- |
 | `hostClock()` | Unix time in milliseconds as an `int`, UTC. It reads the system clock, which can jump | Every package |
 | `hostRandom(count)` | 1 to 65,536 bytes from the system's secure source, as twice as many hex digits | Every package |
-| `hostSetClock(at)` | Holds what `hostClock` gives, until the case ends. `null` lets it go | Inside `kscript test` only, else `KS_TEST_ONLY`. Any package, through `clock.freeze` or a bundled folder named `kscript/clock` |
+| `hostSetClock(at)` | Holds what `hostClock` gives, until the case ends. `null` lets it go | Inside `kscript test` only, else `KS_TEST_ONLY`. Any package, through `clock.freeze` of the `kscript/clock` that the application declares |
 | `hostEnv("NAME")` | `string?`, `null` when the variable is unset | A package that the application allows the name |
 
 The files of the application call no host operation. They import `kscript/clock` and `kscript/random`.
@@ -722,7 +722,7 @@ A [component](components.md) keeps the values that changed in the page. The page
 
 | Threat | Rule |
 | --- | --- |
-| A changed value is edited | HMAC-SHA-256 over the component, site, page, visitor and time. The compiler carries `hostSeal` for `kscript/component` only |
+| A changed value is edited | HMAC-SHA-256 over the component, site, page, visitor and time. The compiler carries `hostSeal` for the `kscript/component` that the application declares only |
 | Another package signs a state | Only the application, `kscript/routes` and the code that the compiler writes may call the functions of `kscript/component`. For another package it is `KS_GRANT`, also through a function value. It may still declare components |
 | A value of one visitor, page or component is used in another | The signature names all three. The visitor is a cookie whose name ends in `session`, `sessionid`, `sessid`, `sid`, `auth`, `token` or `guest`, that of `kscript/auth`, or the `Authorization` header |
 | ⚠️ A copied page | With such a cookie, a stranger gets 409. With another cookie name, a page is not bound to a person: the stranger can read it, and press it with their own rights |
@@ -951,7 +951,7 @@ Protect source, credentials, user data, filesystem, build runners, signing keys 
 - Bounds and overflow checks in release builds, definite assignment, explicit nullable access, checked conversions, exhaustive matching and explicit handling of fallible results. Isolate and review unsafe runtime code and foreign interfaces.
 - Enforce task lifetimes, safe sharing and cancellation. Test cleanup after errors and bounded recursion, parsing, decompression and request sizes. A [regular expression](native-types.md#regular-expressions) takes time in proportion to the text for every pattern, also one that a user typed, and counts against the steps and the deadline of the run.
 - Use secret values with redacted output, explicit disclosure and dedicated password hashing APIs. Keep secrets out of generated binaries, fixtures, agent context, crash reports and telemetry.
-- Bind SQL values separately from query text. Allowlist identifiers. Escape HTML by output context. Require explicit reviewable APIs for raw output. The SQL text that a file passes to `kscript/sql`, or to `statement` and `modifyCheck` of a `migration` block, stands written in the program (`KS_SQL`): only `kscript/database`, `kscript/migration`, `kscript/orm`, `kscript/sql` and the entry file of a package that the application pins may build it, so a package from others may build SQL, and the lock names it. The application lists the four itself, or one of them brings another. Its own files get no such right under any name. The rule guards against mistakes and does not reach migration values: a migration, or a list of losses for `sql.change`, put together by hand or parsed from JSON still runs whatever SQL it holds. A [sealed type](native-types.md#sealed-types) lets a library make its trusted-output type unforgeable. Validate request shape and resource ownership independently. Deny unclassified routes until declared public or protected.
+- Bind SQL values separately from query text. Allowlist identifiers. Escape HTML by output context. Require explicit reviewable APIs for raw output. The SQL text that a file passes to `kscript/sql`, or to `statement` and `modifyCheck` of a `migration` block, stands written in the program (`KS_SQL`): only `kscript/database`, `kscript/migration`, `kscript/orm`, `kscript/sql` and the entry file of a package that the application pins may build it, so a package from others may build SQL, and the lock names it. The application lists the four itself, or one of them brings another. Its own files get no such right under any name. A call of theirs to `kscript/service` begins with its operation, `area.name`, outside `sql`, and a route `area.on` has an operation of that area third. The rule guards against mistakes and does not reach migration values: a migration, or a list of losses for `sql.change`, put together by hand or parsed from JSON still runs whatever SQL it holds. A [sealed type](native-types.md#sealed-types) lets a library make its trusted-output type unforgeable. Validate request shape and resource ownership independently. Deny unclassified routes until declared public or protected.
 - Provide secure session defaults, CSRF controls for cookie-authenticated writes, rate limits, restricted cross-origin defaults, request deadlines and generic production errors. Test with two distinct users and synthetic data.
 
 ## Supply chain and response

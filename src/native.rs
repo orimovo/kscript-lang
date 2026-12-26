@@ -1530,6 +1530,7 @@ fn instruction(
                 Part::Equality => "equality",
                 Part::Order => "order",
                 Part::Member => "member",
+                Part::Power => "power",
                 Part::Arithmetic => "arithmetic",
             };
             format!("{{let r=s.pop()?;s.pop()?.{name}({},r)?}}", string(k))
