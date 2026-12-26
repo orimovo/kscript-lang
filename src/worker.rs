@@ -19,6 +19,8 @@ use std::{
 /// After a turn that failed outside a job, such as one without its store.
 const PAUSE: Duration = Duration::from_secs(10);
 const LOOK: Duration = Duration::from_millis(50);
+/// How often it looks for a saved change.
+const CHANGES: Duration = Duration::from_millis(500);
 const INTERRUPTED: u8 = 130;
 const MOST: usize = 16;
 static STOP: AtomicBool = AtomicBool::new(false);
@@ -90,7 +92,13 @@ fn most_time(args: &mut Vec<String>) -> Result<Option<Instant>> {
 struct Helpers(Vec<Child>);
 
 impl Helpers {
-    fn start(count: usize, args: &[String], named: &[String], json: bool) -> Result<Self> {
+    fn start(
+        count: usize,
+        args: &[String],
+        named: &[String],
+        json: bool,
+        role: &str,
+    ) -> Result<Self> {
         let mut args = args.to_vec();
         if let Some(at) = args.iter().position(|arg| arg == "--workers") {
             args.drain(at..at + 2);
@@ -104,7 +112,7 @@ impl Helpers {
                 .args(&args)
                 .args(json.then_some("--json"))
                 .args(named);
-            command.env(HELPER, "1").stdin(Stdio::piped());
+            command.env(HELPER, role).stdin(Stdio::piped());
             helpers.0.push(command.spawn().map_err(failed)?);
         }
         Ok(helpers)
@@ -163,6 +171,16 @@ fn listen(helper: bool) -> Result<()> {
     Ok(())
 }
 
+/// The application file of the graph, made ready to run again and again.
+fn ready(graph: &[modules::Module]) -> Result<compiler::Compiled> {
+    let mut compiled = compiler::compile(graph)?;
+    crate::not_in_production()?;
+    crate::repeat(&mut compiled.program.rules);
+    compiled.program.arm_reads();
+    compiled.program.lend();
+    Ok(compiled)
+}
+
 /// Takes the calls of the generated file out of a report, and says whether the
 /// failure was in the handler of a job.
 fn in_job(error: &mut Value) -> bool {
@@ -218,11 +236,7 @@ pub(crate) fn run(args: &[String], json: bool, human: bool) -> Result<ExitCode> 
     modules::environment::mode(modules::environment::Mode::Run);
     let modules::Worker { graph, jobs } = load(dev, false)?;
     graph[0].start_environment()?;
-    let mut compiled = compiler::compile(&graph)?;
-    crate::not_in_production()?;
-    crate::repeat(&mut compiled.program.rules);
-    compiled.program.arm_reads();
-    compiled.program.lend();
+    let mut compiled = ready(&graph)?;
     let (mut options, mut given) = words::split(args.clone()).map_err(misfit)?;
     // Wherever it stands, unlike in a command that ends with one document.
     let json = json || options.iter().any(|flag| flag == "--json");
@@ -235,7 +249,13 @@ pub(crate) fn run(args: &[String], json: bool, human: bool) -> Result<ExitCode> 
     words::give(given);
     words::check::<{ words::ANYTHING }>(&compiled.program.rules).map_err(misfit)?;
     system::configure(&options).map_err(|code| failure(&code))?;
-    let helper = env::var_os(HELPER).is_some();
+    let role = env::var(HELPER).ok();
+    let helper = role.is_some();
+    // While somebody develops, a saved change is taken up between two jobs.
+    let watches = human || role.is_some_and(|role| role == crate::beside::DEVELOPING);
+    let root = env::current_dir().map_err(failed)?;
+    let mut seen = watches.then(|| crate::beside::sources(&root));
+    let mut looked = Instant::now();
     service::APART.store(true, Ordering::Relaxed);
     listen(helper)?;
     runtime::printing(if json {
@@ -245,7 +265,12 @@ pub(crate) fn run(args: &[String], json: bool, human: bool) -> Result<ExitCode> 
     });
     let mut helpers = Helpers(vec![]);
     if !listing && !helper {
-        helpers = Helpers::start(count, &started, &named, json)?;
+        let role = if watches {
+            crate::beside::DEVELOPING
+        } else {
+            "1"
+        };
+        helpers = Helpers::start(count, &started, &named, json, role)?;
         if human {
             modules::environment::announce();
             println!("Working on {}. Stop with Ctrl-C.", jobs.join(", "));
@@ -255,6 +280,20 @@ pub(crate) fn run(args: &[String], json: bool, human: bool) -> Result<ExitCode> 
     let mut first = true;
     let mut status = 0;
     while !stopped() && !over() {
+        if let Some(seen) = &mut seen
+            && looked.elapsed() >= CHANGES
+        {
+            looked = Instant::now();
+            let now = crate::beside::sources(&root);
+            if *seen != now {
+                *seen = now;
+                // What does not compile never replaces the jobs that run.
+                match load(dev, false).and_then(|worker| ready(&worker.graph)) {
+                    Ok(next) => compiled = next,
+                    Err(error) => say(error, human),
+                }
+            }
+        }
         system::renew();
         let turn = system::run(
             || compiled.program.run_all(),

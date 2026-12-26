@@ -98,7 +98,7 @@ The compiler checks each dispatch. A wrong type is `KS_TYPE`, an unknown field i
 | Time of a job | The `lease` of its queue. A handler that is still running then is stopped with `KS_TIMEOUT`, the attempt is used and the worker goes on. Needs `kscript/worker` 0.2.0-rc.10 or newer |
 | What it shows | The job, its number, the attempt and the type of an error. Never a field, and never the message of an error |
 | The service is away | In the first round the command ends. Later it is tried again after 10 seconds |
-| Your code | Is read once, at the start. Start the worker again after a change |
+| Your code | At a terminal, and under `serve --with-worker`, a saved change is taken up between two jobs. Elsewhere it is read once, at the start |
 | Exit code | 0 done, 1 a job failed in `once`, 2 wrong words, 3 a KScript error, 130 stopped from outside |
 
 ### Beside the server, while developing
@@ -111,7 +111,7 @@ kscript serve --with-worker --with-scheduler --service local --read covers
 | --- | --- |
 | What runs | `kscript worker` and [`kscript schedule`](scheduling.md), each in a process of its own. A job that hangs does not stop the server |
 | Rights | The rights, settings and limits that you gave `serve`, and nothing else |
-| A change | A saved `.kscript` or `kscript.*` file starts them again, after the running job |
+| A change | A saved `.kscript` or `kscript.*` file is taken up, by the worker between two jobs |
 | Stopped | They end when the server does, after the job that runs then |
 | A second worker | Is fine. The store gives each job to one of them |
 | Not for a server in use | Refused with `--locked` and in production (`KS_TOOL_ENVIRONMENT`) |

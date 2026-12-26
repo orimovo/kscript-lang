@@ -1,7 +1,7 @@
 //! `kscript serve --with-worker` and `--with-scheduler`: `kscript worker` and
 //! `kscript schedule` of the project, each in a process of its own beside the
-//! server, with the rights that were typed for it. Only while developing. A
-//! saved file starts them again, and they end when the server does.
+//! server, with the rights that were typed for it. Only while developing. They
+//! end when the server does.
 use crate::{Result, diagnostic};
 use std::{
     env,
@@ -9,12 +9,14 @@ use std::{
     process::{Child, Command, Stdio},
     sync::OnceLock,
     thread,
-    time::{Duration, Instant, SystemTime},
+    time::{Duration, SystemTime},
 };
 
 /// Set for a process started here, and for those of `--workers`. It stops when
 /// its input ends, which also happens when the process that started it is gone.
 pub(crate) const HELPER: &str = "KSCRIPT_WORKER_HELPER";
+/// The value of `HELPER` for one that takes up a change of the files.
+pub(crate) const DEVELOPING: &str = "developing";
 /// The options of `serve` that the two take too: rights, settings and limits.
 const SHARED: &str = "read write edit exec read-env pass-env service connect env docker memory steps deadline log-level log-format";
 const LOOK: Duration = Duration::from_millis(500);
@@ -82,7 +84,7 @@ fn shared(args: &[String]) -> Vec<String> {
 }
 
 /// The count and the newest time of the sources and manifests of the project.
-fn sources(root: &Path) -> (usize, Option<SystemTime>) {
+pub(crate) fn sources(root: &Path) -> (usize, Option<SystemTime>) {
     let (mut count, mut newest, mut seen) = (0, None, 0);
     let mut folders = vec![root.to_path_buf()];
     while let Some(folder) = folders.pop() {
@@ -115,7 +117,11 @@ fn spawn(command: &str, options: &[String]) -> Option<Child> {
     let program = env::current_exe().ok()?;
     let mut child = Command::new(program);
     child.arg(command).args(options);
-    child.env(HELPER, "1").stdin(Stdio::piped()).spawn().ok()
+    child
+        .env(HELPER, DEVELOPING)
+        .stdin(Stdio::piped())
+        .spawn()
+        .ok()
 }
 
 fn follow(command: &str, options: &[String], root: &Path) {
@@ -124,22 +130,15 @@ fn follow(command: &str, options: &[String], root: &Path) {
     loop {
         thread::sleep(LOOK);
         let now = sources(root);
-        if now == seen {
-            // One that ended by itself has said why, and waits for a change.
-            continue;
+        // One takes up a change by itself. One that ended has said why, and is
+        // started again at the next change.
+        let ended = child
+            .as_mut()
+            .is_none_or(|child| !matches!(child.try_wait(), Ok(None)));
+        if ended && now != seen {
+            child = spawn(command, options);
         }
         seen = now;
-        if let Some(mut old) = child.take() {
-            old.stdin = None;
-            // It finishes its job first. One that does not is ended.
-            let until = Instant::now() + Duration::from_secs(60);
-            while matches!(old.try_wait(), Ok(None)) && Instant::now() < until {
-                thread::sleep(LOOK);
-            }
-            let _ = old.kill();
-            let _ = old.wait();
-        }
-        child = spawn(command, options);
     }
 }
 
