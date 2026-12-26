@@ -16,6 +16,8 @@ Choose a new directory. The CLI uses the local library catalogue and needs no ne
 | `kscript make app tracker --issues` | An issue tracker with sign-in, SQL, a job and a component that also updates in place |
 | `kscript make lib acme/pricing pricing` | A library with its own manifest and exported function |
 
+Each application also gets a `.gitignore`, a `Makefile` with its check, test and start commands, the editor extension in `.vscode/extensions.json`, and `AGENTS.md` with `CLAUDE.md` for assistants. `kscript make app .` makes it in the current folder, which may hold `.git` and nothing else.
+
 ### A site that saves
 
 Unreleased. It needs the next library catalogue.
@@ -138,7 +140,16 @@ kscript make schedule
 kscript test
 ```
 
-`kscript make window Notes` writes a [window](desktop.md) to run with `kscript windows/notes.kscript`. `kscript make component NoteCard --for window` writes a component that draws itself in one. Both name the packages that the project still needs.
+`kscript make window Notes` writes a [window](desktop.md) to run with `kscript windows/notes.kscript`. A [component](components.md) can be made for each place that shows it:
+
+| Command | The component |
+| --- | --- |
+| `kscript make component NoteCard` | Markup for a page, with state and one action |
+| `kscript make component NoteCard --for window` | Draws itself in a window |
+| `kscript make component NoteCard --for terminal` | Draws itself in a terminal |
+| `kscript make component NoteCard --for document` | Draws itself in a document |
+
+`make page`, `layout`, `view` and `partial` write [typed views](language.md#typed-views), which escape every value. Each command names the packages that the project still needs.
 
 Open `_components/invoice-card.kscript` and import the component in a page as needed. Generators leave permissions and dependencies unchanged, unless you say yes to [libraries that are missing](#missing-libraries). The deployment command discovers generated environment files automatically. Inspect each file before use. The generators produce source code. For example, generating a job creates its data and state transitions. It does not start a background worker. `kscript make schedule` takes no name: it writes the one `schedule.kscript` that [`kscript schedule`](scheduling.md) runs.
 

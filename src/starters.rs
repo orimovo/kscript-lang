@@ -16,12 +16,37 @@ macro_rules! template {
     };
 }
 
-/// The values of one machine stay out of the repository.
-pub(crate) fn ignored() -> (String, Cow<'static, str>) {
-    template!(".gitignore", "gitignore")
+/// What every new project has beside its code: the values of one machine stay
+/// out of the repository, an editor is told its extension, and `make` knows the
+/// commands.
+pub(crate) fn around(targets: &[(&str, &str)]) -> [(String, Cow<'static, str>); 3] {
+    let names: Vec<_> = targets.iter().map(|(name, _)| *name).collect();
+    let mut make = format!(
+        "# The commands of this project. `make` alone runs the first one.\n.PHONY: {}\n",
+        names.join(" ")
+    );
+    for (name, command) in targets {
+        // To `make` a single dollar sign is one of its own names.
+        let command = command.replace('$', "$$");
+        make.push_str(&format!("\n{name}:\n\t{command}\n"));
+    }
+    [
+        template!(".gitignore", "gitignore"),
+        template!(".vscode/extensions.json", "extensions.json"),
+        ("Makefile".into(), make.into()),
+    ]
+}
+
+/// `.` and `..` have no name of their own, so the project takes that of the folder.
+pub(crate) fn located(root: &Path) -> Cow<'_, Path> {
+    match root.file_name() {
+        Some(_) => root.into(),
+        None => root.canonicalize().map_or(root.into(), Cow::Owned),
+    }
 }
 
 pub(crate) fn create(kind: &str, root: &Path, dry: bool) -> Result<Value> {
+    let root = &*located(root);
     if root.as_os_str().is_empty() || root.as_os_str().as_encoded_bytes().starts_with(b"-") {
         return Err(crate::usage());
     }
@@ -38,7 +63,13 @@ pub(crate) fn create(kind: &str, root: &Path, dry: bool) -> Result<Value> {
     let mut manifest: Value =
         serde_json::from_str(include_str!("../examples/starter/kscript.json")).unwrap();
     let entry = "main.kscript";
-    let mut files = Files::from([ignored()]);
+    let tested: &[_] = match kind {
+        "app" => &[("check", "kscript check"), ("test", "kscript test")],
+        _ => &[("check", "kscript check")],
+    };
+    let mut files = Files::from(around(
+        &[tested, &[("start", "kscript main.kscript")]].concat(),
+    ));
     let catalogue;
     match kind {
         "app" => files.extend([
@@ -136,15 +167,28 @@ pub(crate) fn assistant<'a>(manifest: &Value) -> Files<'a> {
 }
 
 pub(crate) fn occupied() -> Value {
-    crate::diagnostic("KS_CREATE", "Use a fresh application directory.")
+    let mut error = crate::diagnostic("KS_CREATE", "Use a fresh application directory.");
+    error["help"] = json!(
+        "A folder that is there may hold .git and nothing else. Choose another name, or move its files away."
+    );
+    error
 }
 
-/// Whether a project can go here: nothing is there, or an empty folder.
+/// What a new repository or a folder that was only looked at holds.
+const UNTOUCHED: [&str; 2] = [".git", ".DS_Store"];
+
+/// Whether a project can go here: nothing is there, or a folder without work in it.
 pub(crate) fn free(root: &Path) -> bool {
     match root.symlink_metadata() {
         Ok(_) => {
             modules::regular(root).is_ok_and(|meta| meta.is_dir())
-                && fs::read_dir(root).is_ok_and(|mut files| files.next().is_none())
+                && fs::read_dir(root).is_ok_and(|mut files| {
+                    files.all(|file| {
+                        file.is_ok_and(|file| {
+                            UNTOUCHED.iter().any(|name| file.file_name() == *name)
+                        })
+                    })
+                })
         }
         Err(e) => e.kind() == std::io::ErrorKind::NotFound,
     }

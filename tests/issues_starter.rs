@@ -96,6 +96,8 @@ fn a_dry_run_lists_what_a_real_run_writes_and_writes_nothing() {
         made["files"],
         json!([
             ".gitignore",
+            ".vscode/extensions.json",
+            "Makefile",
             "kscript-greeting/kscript.json",
             "kscript-greeting/src/index.kscript",
             "kscript.json",

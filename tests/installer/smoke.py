@@ -220,7 +220,17 @@ class InstallSmoke(unittest.TestCase):
             finally:
                 server.kill()
                 server.communicate()
+                self.remove_ended_program(app)
         self.assertLess(*sizes)
+
+    def remove_ended_program(self, program):
+        # Windows can hold a program's file for a moment after the program ends.
+        for _ in range(50):
+            try:
+                return program.unlink()
+            except PermissionError:
+                time.sleep(0.2)
+        program.unlink()
 
     def test_readme_quick_start(self):
         # Run the checked-in snippets with the actual installed developer CLI.

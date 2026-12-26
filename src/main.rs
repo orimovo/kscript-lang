@@ -416,7 +416,12 @@ fn command(
     if !runnable && !print_config && !extra.is_empty() {
         return Err(usage());
     }
-    let modules = modules::mistakes::of(modules::load(path, dev), path, dev)?;
+    #[cfg(all(feature = "host", feature = "ide"))]
+    let loaded =
+        modules::shell::command_line(path, dev).unwrap_or_else(|| modules::load(path, dev));
+    #[cfg(not(all(feature = "host", feature = "ide")))]
+    let loaded = modules::load(path, dev);
+    let modules = modules::mistakes::of(loaded, path, dev)?;
     if print_config {
         return Ok(json!({"config": lint::config(&modules[0])?}));
     }
@@ -1272,6 +1277,17 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
     if script {
         args.insert(0, "run".to_owned());
     }
+    // Each command looks for `--locked` at the end, and it counts wherever it stands.
+    if let Some("run" | "serve" | "build" | "deploy") = args.first().map(String::as_str)
+        && let Some(at) = args
+            .iter()
+            .take_while(|arg| *arg != "--")
+            .position(|arg| arg == "--locked")
+        && !args.iter().any(|arg| arg == "--")
+    {
+        let flag = args.remove(at);
+        args.push(flag);
+    }
     #[cfg(all(feature = "host", feature = "ide"))]
     if let [name, rest @ ..] = args.as_slice()
         && modules::commands::candidate(name)
@@ -1989,6 +2005,8 @@ fn main() -> ExitCode {
         };
         args
     });
+    #[cfg(all(feature = "host", feature = "ide"))]
+    let args = args.map(modules::shell::from_command_line);
     let args = args.and_then(script_words).map_err(misfit);
     #[cfg(all(feature = "host", feature = "ide"))]
     let _round = env::var_os(schedule::ROUND)
