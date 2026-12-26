@@ -13,6 +13,8 @@ let total = price * 3    // GBP59.97
 let timeout = 5m + 30s
 ```
 
+Every currency in use has its own decimals: `ISK500`, `TRY12.50`, `KWD1.250`. More decimals are `KS_MONEY_PRECISION`, and a code that is no currency is `KS_CURRENCY`. Gold `XAU`, silver `XAG` and `XDR` count whole units. ⚠️ A known code with a digit after it is money, so a variable cannot be called `ALL1` or `TOP10`.
+
 Money prints in its literal form, so `echo price` prints `GBP19.99` and a negative amount prints `-GBP19.99`. The printed text is valid source and converts back to the same value. A float prints with a decimal point, so `GBP12.amount` prints `12.0`.
 
 A duration needs a unit. `let d: duration = 5` is a `KS_TYPE` error. Write `5s`. One rule decides which declared types accept text: text converts only to a type whose literal is written as text. That covers `string`, `handle`, `email`, `uuid`, `filePath`, `money`, `duration` and the checked types below. So `let m: money = "GBP1.50"` and `let d: duration = "5m"` work, while `let x: int = "5"` is `KS_TYPE`. Malformed text reports the type's own code, such as `KS_HANDLE`.
@@ -105,7 +107,35 @@ let found = "2026-12-25"->toDateTime() catch Type => null
 echo found                                  // null, a time needs its offset
 ```
 
-Values compare with `<` and `==`, also with text of the same form. Arithmetic and patterns stay in [`kscript/calendar`](https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-calendar), which takes the text: `calendar.parseDate(due)`. Time zone names stay in `kscript/timezone`.
+Values compare with `<` and `==`, also with text of the same form.
+
+### Sums with dates, and now
+
+```kscript
+let due: date = "2024-02-28"
+let start: datetime = "2026-12-25T23:30:00Z"
+echo due + 2d                               // 2024-03-01
+echo start + 1h30m                          // 2026-12-26T01:00:00Z
+echo (due - "2024-02-01"->toDate()).days    // 27.0
+echo due->isPast()                          // true
+echo due < date.today()                     // true
+echo datetime.now() - start < 0s            // false
+```
+
+| Write | Get |
+| --- | --- |
+| `date + duration`, `date - duration` | A `date`. The duration is whole days, else `KS_DAYS` |
+| `datetime + duration`, `datetime - duration` | A `datetime`, in whole seconds |
+| `date - date`, `datetime - datetime` | A `duration`, below zero when the second is later |
+| `date.today()`, `datetime.now()` | Today and this moment. They need no right |
+| `->isPast()`, `->isToday()`, `->isFuture()` | Beside this moment. The value's type is written, or known from `toDate()` |
+
+- ⚠️ A day is a day of UTC. For the day at another place use `today(offsetMinutes:)` of [`kscript/clock`](https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-clock).
+- A result outside the years 1 to 9999 is `KS_DATE` or `KS_DATETIME`.
+- `clock.freeze()` holds them [in a test](testing.md#fix-the-date-and-time).
+- A variable or an import named `date` or `datetime` hides the call.
+
+Months, years and patterns are in [`kscript/calendar`](https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-calendar), which takes the text: `calendar.parseDate(due)`. Time zone names are in `kscript/timezone`.
 
 ## Declare a native refinement today
 

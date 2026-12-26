@@ -211,3 +211,30 @@ fn the_agent_guide_uses_the_declared_syntax() {
         assert!(!index.contains(leaked), "{leaked}\n{index}");
     }
 }
+
+/// `where` is for the name of a `catch`, inside it.
+#[test]
+fn a_caught_error_offers_where_it_came_from() {
+    for (source, offered) in [
+        ("try { echo 1 } catch err {\n    echo err->w▏\n}\n", true),
+        (
+            "try { echo 1 } catch Index as e {\n    if true { echo e->w▏ }\n}\n",
+            true,
+        ),
+        ("echo 1 catch => err->w▏\n", true),
+        ("let err = {a: 1}\necho err->w▏\n", false),
+        (
+            "try { echo 1 } catch err { echo 1 }\nlet row = {a: 1}\necho row->w▏\n",
+            false,
+        ),
+        (
+            "try { echo 1 } catch err {\n    let row = {a: 1}\n    echo row->w▏\n}\n",
+            false,
+        ),
+    ] {
+        let found = complete(source);
+        let named = |item: &Value| item.as_str().unwrap().starts_with("where");
+        let items = found.as_array().unwrap();
+        assert_eq!(items.iter().any(named), offered, "{source}\n{found}");
+    }
+}

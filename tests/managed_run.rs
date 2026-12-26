@@ -3,7 +3,13 @@
 #![cfg(all(unix, feature = "host"))]
 use crate::support;
 use serde_json::Value;
-use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf, process::Command};
+use std::{
+    fs,
+    os::unix::fs::PermissionsExt,
+    path::PathBuf,
+    process::{Command, Stdio},
+    time::{Duration, Instant},
+};
 
 /// Writes down what lies in each mounted file, and who may read it.
 const DOCKER: &str = r#"
@@ -237,5 +243,74 @@ fn a_service_with_a_wrong_secret_user_or_folder_never_starts() {
         let result = project.managed(("--docker", "docker"), &["APP_KEY"]);
         assert!(result.is_err());
         assert!(project.trace().is_empty());
+    }
+}
+
+// Nothing else ends a program without a step limit, and its services and steps
+// must be tidied up.
+#[test]
+fn a_signal_ends_a_program_without_a_limit_and_its_last_steps_run() {
+    support::needs_released_catalogue!();
+    let project = Project::new(
+        "stopped",
+        "setup->steps(before: [[\"record\", \"first\"]], after: [[\"record\", \"last\"]])",
+    );
+    // Each kind of loop, and a handler that takes what it can.
+    for source in [
+        "var n = 0\nwhile true { n = (n + 1) % 1000 }\n",
+        "while true { try { while true { let x = [1, 2] } } catch { echo 'taken' } }\n",
+        "var x = [1]\nfor i in 0..26 { x = [x, x] }\nwhile true { let same = x == x }\n",
+    ] {
+        fs::write(project.0.join("main.kscript"), source).unwrap();
+        for signal in ["INT", "TERM", "HUP"] {
+            let _ = fs::remove_file(project.0.join("trace"));
+            let mut child = Command::new(env!("CARGO_BIN_EXE_kscript"))
+                .current_dir(&project.0)
+                .env_remove("KSCRIPT_ENV")
+                .env("KSCRIPT_HOME", project.0.join("home"))
+                .args(["run", "--step-exec"])
+                .arg(project.0.join("record"))
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap();
+            let begun = Instant::now();
+            while project.trace().is_empty() && begun.elapsed() < Duration::from_secs(20) {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            std::thread::sleep(Duration::from_millis(300));
+            assert!(child.try_wait().unwrap().is_none(), "{signal} {source}");
+            let sent = Command::new("kill")
+                .args(["-s", signal, &child.id().to_string()])
+                .status()
+                .unwrap();
+            assert!(sent.success());
+            let asked = Instant::now();
+            let ended = loop {
+                if let Some(status) = child.try_wait().unwrap() {
+                    break Some(status);
+                }
+                if asked.elapsed() > Duration::from_secs(10) {
+                    child.kill().unwrap();
+                    child.wait().unwrap();
+                    break None;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            };
+            assert!(
+                ended.is_some_and(|status| !status.success()),
+                "{signal} {source}"
+            );
+            let steps: Vec<_> = project
+                .trace()
+                .into_iter()
+                .map(|mut step| step.pop())
+                .collect();
+            assert_eq!(
+                steps,
+                [Some("first".into()), Some("last".into())],
+                "{signal} {source}"
+            );
+        }
     }
 }
