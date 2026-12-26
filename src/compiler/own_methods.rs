@@ -315,9 +315,9 @@ impl Compiler<'_, '_> {
             return true;
         }
         let modules = self.cx.modules;
-        let together = |a: usize, b: usize| {
-            self.cx.application(a) && self.cx.application(b) || modules[a].same_package(&modules[b])
-        };
+        let local = |m: usize| m == 0 || modules[m].is_local();
+        let together =
+            |a: usize, b: usize| local(a) && local(b) || modules[a].same_package(&modules[b]);
         self.cx.declarations[of].export
             && (together(owner, self.module)
                 || (0..modules.len()).any(|file| {
