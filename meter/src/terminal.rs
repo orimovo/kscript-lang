@@ -1,5 +1,5 @@
 //! What the standard library cannot ask of a terminal: to stop showing what is
-//! typed, and how wide it is. The calls are the system's own, from the library
+//! typed, to hand over each key as it comes, and how wide it is. The calls are the system's own, from the library
 //! every Rust program links already. The host decides when to make them
 //! (docs/security.md, "Asking a person").
 #[cfg(all(
@@ -26,6 +26,11 @@ mod system {
     #[cfg(target_os = "macos")]
     const STOP: c_int = 18;
     const ECHO: Flag = 8;
+    /// A line at a time: a read waits for Enter.
+    #[cfg(target_os = "linux")]
+    const LINES: Flag = 2;
+    #[cfg(target_os = "macos")]
+    const LINES: Flag = 0x100;
     const NOW: c_int = 0;
     const FLUSH: c_int = 2;
     const DEFAULT: usize = 0;
@@ -85,6 +90,17 @@ mod system {
     pub struct Quiet([usize; SIGNALS.len()]);
 
     pub fn quiet() -> Option<Quiet> {
+        // Typing from before the question is thrown away: it was shown.
+        without(ECHO, FLUSH)
+    }
+
+    /// As `quiet`, and each key arrives as it is pressed. What was typed before
+    /// is still there. Ctrl-C ends the program as ever.
+    pub fn keys() -> Option<Quiet> {
+        without(ECHO | LINES, NOW)
+    }
+
+    fn without(flags: Flag, when: c_int) -> Option<Quiet> {
         if BUSY.swap(true, SeqCst) {
             return None;
         }
@@ -111,11 +127,10 @@ mod system {
             }
         }));
         let mut silent = state;
-        silent.flags[3] &= !ECHO;
-        // Typing from before the question is thrown away: it was shown.
-        // SAFETY: `silent` is what the system gave, with one flag cleared.
+        silent.flags[3] &= !flags;
+        // SAFETY: `silent` is what the system gave, with flags cleared.
         // Dropping `quiet` undoes the rest when this fails.
-        (unsafe { tcsetattr(0, FLUSH, &silent) } == 0).then_some(quiet)
+        (unsafe { tcsetattr(0, when, &silent) } == 0).then_some(quiet)
     }
 
     impl Drop for Quiet {
@@ -153,6 +168,10 @@ mod system {
     const INPUT: u32 = -10i32 as u32;
     const OUTPUT: u32 = -11i32 as u32;
     const ECHO: u32 = 4;
+    /// A line at a time: a read waits for Enter.
+    const LINES: u32 = 2;
+    /// An arrow arrives as the same characters as on other systems.
+    const SEQUENCES: u32 = 0x200;
     /// No console has this mode.
     const NONE: u32 = u32::MAX;
 
@@ -193,6 +212,15 @@ mod system {
     pub struct Quiet(u32);
 
     pub fn quiet() -> Option<Quiet> {
+        without(ECHO, 0)
+    }
+
+    /// As `quiet`, and each key arrives as it is pressed.
+    pub fn keys() -> Option<Quiet> {
+        without(ECHO | LINES, SEQUENCES)
+    }
+
+    fn without(flags: u32, with: u32) -> Option<Quiet> {
         let mut mode = 0;
         // SAFETY: a handle that is no console fails here.
         if unsafe { GetConsoleMode(GetStdHandle(INPUT), &mut mode) } == 0
@@ -204,7 +232,7 @@ mod system {
         // SAFETY: `restore` stays valid. Dropping `quiet` undoes both.
         let done = unsafe {
             SetConsoleCtrlHandler(Some(restore), 1) != 0
-                && SetConsoleMode(GetStdHandle(INPUT), mode & !ECHO) != 0
+                && SetConsoleMode(GetStdHandle(INPUT), mode & !flags | with) != 0
         };
         done.then_some(quiet)
     }
@@ -243,9 +271,12 @@ mod system {
     pub fn quiet() -> Option<Quiet> {
         None
     }
+    pub fn keys() -> Option<Quiet> {
+        None
+    }
     pub fn columns() -> Option<u16> {
         None
     }
 }
 
-pub use system::{Quiet, columns, quiet};
+pub use system::{Quiet, columns, keys, quiet};

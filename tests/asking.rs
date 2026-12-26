@@ -15,6 +15,7 @@ export fn ask(question: string): string? => hostAsk(question)
 export fn secret(question: string): hidden string? => hostAskHidden(question)
 export fn warn(text: string): bool => hostPrintError(text)
 export fn screen(): map => hostTerminal()
+export fn key(): string? => hostKey()
 "#;
 
 struct Project(PathBuf);
@@ -212,6 +213,23 @@ while true { }"#,
     }
 }
 
+/// What is piped in is not a key, and stays to be read as lines.
+#[test]
+fn a_key_is_only_what_a_person_presses() {
+    let main = "echo form.key() ?? \"none\"\necho form.ask(\"\")";
+    let project = Project::new("piped-key", main);
+    for command in project.both() {
+        let output = project.piped(&command, &[], b"Joan\n");
+        let lines = printed(&output);
+        assert_eq!(lines[0], "none", "{output:?}");
+        assert!(lines.contains(&"Joan".to_owned()), "{output:?}");
+        let listen = ["--listen", "127.0.0.1:0"];
+        let flags = [&["--serve"][..], &listen].concat();
+        let output = project.piped(&command, &flags, b"y");
+        assert_eq!(code(&output), "KS_ASK");
+    }
+}
+
 #[test]
 fn a_service_a_worker_and_a_provider_cannot_ask() {
     let project = Project::new("service", r#"echo form.ask("? ")"#);
@@ -269,7 +287,7 @@ fn a_package_asks_only_with_the_right() {
         assert_eq!(code(&project.cli(&["lock", "main.kscript"])), "KS_GRANT");
     }
     // Neither the application nor a package without the right has the call.
-    for library in ["hostAsk(\"? \")", "hostAskHidden(\"? \")"] {
+    for library in ["hostAsk(\"? \")", "hostAskHidden(\"? \")", "hostKey()"] {
         project.write(
             "form/index.kscript",
             &format!("export fn ask(q: string): any => {library}\n"),
@@ -426,6 +444,27 @@ echo [s.input, s.output, s.error, s.colour, s.width, s.live]->toJson()"#,
                 shown.contains("true\r\n[true,true,true,true,97,true]"),
                 "{seen}"
             );
+        }
+    }
+
+    #[test]
+    fn each_key_arrives_as_it_is_pressed_and_typing_shows_again() {
+        let project = Project::new(
+            "key",
+            "echo \"go\"\nvar keys: list = []\nfor _ in 0..5 { keys->push(form.key()) }\necho keys->toJson()",
+        );
+        for command in project.both() {
+            // No Enter is needed, and an arrow is one key.
+            let plan = json!({"steps": [["go", "y \u{1b}[A\u{e9}\r"]]});
+            let seen = types(&project, &command, plan);
+            let shown = seen["shown"].as_str().unwrap();
+            let keys = r#"["y","space","up","é","enter"]"#;
+            assert!(shown.contains(keys), "{seen}");
+            assert_eq!(seen["after"], json!(true), "{seen}");
+            // Ctrl-C ends the program, and the terminal shows typing after it.
+            let plan = json!({"steps": [["go", ""]], "signal": "SIGINT"});
+            let seen = types(&project, &command, plan);
+            assert_eq!(seen["after"], json!(true), "{seen}");
         }
     }
 

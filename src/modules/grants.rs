@@ -126,7 +126,7 @@ impl Grants {
             // What it creates is a copy of what it reads.
             "hostCopy" => &["read", "write"],
             "hostReplace" | "hostAppend" | "hostMove" | "hostDelete" | "hostLink" => &["edit"],
-            "hostAsk" | "hostAskHidden" => &["ask"],
+            "hostAsk" | "hostAskHidden" | "hostKey" => &["ask"],
             "hostExchange" | "hostRedisRead" => &["connect"],
             "hostReceive" | "hostReceiveBytes" | "hostSend" | "hostSocket" => &["listen"],
             "hostProcess" => &["exec"],

@@ -5897,6 +5897,7 @@ impl Compiler<'_, '_> {
                         (2, "bool")
                     }
                     "hostAsk" => (1, "string?"),
+                    "hostKey" => (0, "string?"),
                     "hostAskHidden" => (1, "hidden string?"),
                     "hostTerminal" => (0, "map"),
                     "hostPrintError" => (1, "bool"),

@@ -298,7 +298,7 @@ fn requires(program: &Program, body: usize) -> Vec<&'static str> {
                         | "hostStat" | "hostList" => "read",
                         "hostWrite" | "hostCreateFolder" => "write",
                         "hostReplace" | "hostAppend" | "hostMove" | "hostDelete" | "hostLink" => "edit",
-                        "hostAsk" | "hostAskHidden" | "hostOwn" | "hostOwnWait" => "ask",
+                        "hostAsk" | "hostAskHidden" | "hostKey" | "hostOwn" | "hostOwnWait" => "ask",
                         "hostExchange" | "hostRedisRead" => "connect",
                         "hostService" | "hostServiceRead" | "hostServiceBytes" => "service",
                         "hostProcess" => "exec",
@@ -1060,6 +1060,7 @@ mod tests {
             ("hostDelete", &["edit"]),
             ("hostLink", &["edit"]),
             ("hostAsk", &["ask"]),
+            ("hostKey", &["ask"]),
             ("hostAskHidden", &["ask"]),
             ("hostOwn", &["ask"]),
             ("hostOwnWait", &["ask"]),
@@ -1093,7 +1094,7 @@ mod tests {
             };
             assert_eq!(super::requires(&program, 0), grant, "{name}");
             #[cfg(feature = "debug")]
-            if !grant.is_empty() && !name.starts_with("hostAsk") {
+            if !grant.is_empty() && !name.starts_with("hostAsk") && name != "hostKey" {
                 assert!(crate::debug::right(name).is_some(), "{name}");
             }
             // A window whose handler lacks one says so, and so does `build --app`.

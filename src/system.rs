@@ -1552,7 +1552,8 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         | "hostNote" | "hostTell" | "hostCookie" | "hostReadOrNull" => 2,
         "hostSeal" => 3,
         "hostReadLines" | "hostApp" => 4,
-        "hostClock" | "hostTerminal" | "hostNear" | "hostInRequest" | "hostCookies" => 0,
+        "hostClock" | "hostTerminal" | "hostKey" | "hostNear" | "hostInRequest"
+        | "hostCookies" => 0,
         "hostLogs" | "hostPeer" => 1,
         "hostRunning" => 2,
         "hostLog" => 4,
@@ -1593,7 +1594,11 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         }
     }
     if let ("hostAsk" | "hostAskHidden", [Val::Str(question)]) = (name, args.as_slice()) {
-        return ask(question, name == "hostAskHidden").map_err(str::to_owned);
+        return ask(|stop| crate::asking::ask(question, name == "hostAskHidden", stop))
+            .map_err(str::to_owned);
+    }
+    if let ("hostKey", []) = (name, args.as_slice()) {
+        return ask(crate::asking::key).map_err(str::to_owned);
     }
     #[cfg(feature = "testing")]
     if name == crate::test_app::CALL {
@@ -2025,7 +2030,8 @@ pub(crate) struct Folders<'a> {
 }
 
 /// The time a person takes to answer is not the script's.
-fn ask(question: &str, hidden: bool) -> Checked<Val> {
+/// Waits for a person, where one may be asked. The wait is not the program's.
+fn ask(answer: impl FnOnce(Option<Instant>) -> Checked<Val>) -> Checked<Val> {
     if !HOST.with_borrow(|host| host.ask) {
         return Err("KS_ASK");
     }
@@ -2033,7 +2039,7 @@ fn ask(question: &str, hidden: bool) -> Checked<Val> {
     // A scheduler's task has its lease, which goes on while a person thinks.
     let stop = HOST.with_borrow(|host| host.limited.map(|(.., end)| end));
     let asked = Instant::now();
-    let answer = crate::asking::ask(question, hidden, stop);
+    let answer = answer(stop);
     HOST.with_borrow_mut(|host| {
         if let Some(until) = &mut host.until
             && stop.is_none()

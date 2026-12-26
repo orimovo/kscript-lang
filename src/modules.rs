@@ -924,8 +924,8 @@ const REVIEWED: [Adapter; 29] = [
     ("kscript/terminal", "09f40e10a387d7dd463f01cb376605c37e03087900b8c36ce104eded51baf8dd", &[]),
     // 0.1.0-rc.3 asks for a type of the script's own.
     ("kscript/terminal", "50f7932911310778dc93c8defff49f3822a41f1517ac6efea3f8eda0ee0843ee", &[]),
-    // 0.1.0-rc.6 says whether a line can be drawn again.
-    ("kscript/terminal", "c49cea9849257e7e4f76a7b5c1fc40aa4eec6fad35fd74f28d6560df6c62eba6", &[]),
+    // 0.1.0-rc.6 says whether a line can be drawn again and waits for a key.
+    ("kscript/terminal", "272769bfd17865903aa4b476fc385489542c1db7695ecf57e5f663ec0f3c3d86", &[]),
     ("kscript/settings", "7f29634129d5e2abe2e5de7cad678dc7b3d1f8d5150f5b976a2b382bdaa1cde9", &[]),
     ("kscript/net", "0432916e55530f2d2fcbc4442c4181127078f38b9290ee9f2e4805757afed7af", &[]),
     ("kscript/redis", "e2e5e7ed7ba490f4d2b95e693228fdc33195f29ef5ee02f02c44c0194eb83a60", &[]),

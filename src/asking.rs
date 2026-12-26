@@ -53,6 +53,10 @@ fn read() -> Checked<Vec<u8>> {
 /// A signal that is handled does not end a read. So the read then has a thread
 /// of its own, and nobody waits for that one when the run ends.
 fn line(stop: Option<Instant>) -> Checked<Vec<u8>> {
+    waited(stop, read)
+}
+
+fn waited<T: Send + 'static>(stop: Option<Instant>, read: fn() -> Checked<T>) -> Checked<T> {
     let ended = ENDED.get();
     if ended.is_none() && stop.is_none() {
         return read();
@@ -98,6 +102,96 @@ pub fn ask(question: &str, hidden: bool, stop: Option<Instant>) -> Checked<Val> 
     let line = String::from_utf8(line).map_err(|_| "KS_UTF8")?;
     let answer = Val::Str(plain(&line).into());
     Ok(if hidden { answer.hide() } else { answer })
+}
+
+/// One key that a person presses, without Enter, and without showing it.
+/// Nothing when nobody types: standard input is no terminal, or ends here.
+pub fn key(stop: Option<Instant>) -> Checked<Val> {
+    if !io::stdin().is_terminal() {
+        return Ok(Val::Null);
+    }
+    let keys = terminal::keys().ok_or("KS_IO")?;
+    let key = waited(stop, press);
+    drop(keys);
+    Ok(key?.map_or(Val::Null, |key| Val::Str(key.into())))
+}
+
+/// The next key. What follows it stays to be read.
+fn press() -> Checked<Option<String>> {
+    let mut input = io::stdin().lock();
+    loop {
+        let typed = input.fill_buf().map_err(|_| "KS_IO")?;
+        if typed.is_empty() {
+            return Ok(None);
+        }
+        let (length, key) = pressed(typed);
+        input.consume(length);
+        match key {
+            Pressed::Key(key) => return Ok(Some(key)),
+            Pressed::End => return Ok(None),
+            Pressed::Other => {}
+        }
+    }
+}
+
+#[derive(Debug, PartialEq)]
+pub(crate) enum Pressed {
+    Key(String),
+    /// Ctrl-D, which ends typing as it does for a line.
+    End,
+    /// A key with no name here.
+    Other,
+}
+
+/// The first key of what a terminal sent, and how many bytes it took.
+pub(crate) fn pressed(typed: &[u8]) -> (usize, Pressed) {
+    let named = |name: &str| Pressed::Key(name.to_owned());
+    match typed {
+        [0x1b, b'[' | b'O', rest @ ..] => {
+            // Up to the letter or `~` that ends what a key sends.
+            let end = rest.iter().position(|c| (0x40..=0x7e).contains(c));
+            let Some(end) = end else {
+                return (typed.len(), Pressed::Other);
+            };
+            let key = match &rest[..=end] {
+                b"A" => named("up"),
+                b"B" => named("down"),
+                b"C" => named("right"),
+                b"D" => named("left"),
+                b"H" | b"1~" => named("home"),
+                b"F" | b"4~" => named("end"),
+                b"3~" => named("delete"),
+                b"5~" => named("pageup"),
+                b"6~" => named("pagedown"),
+                _ => Pressed::Other,
+            };
+            (3 + end, key)
+        }
+        [first, ..] => {
+            let key = match first {
+                b'\r' | b'\n' => named("enter"),
+                b'\t' => named("tab"),
+                b' ' => named("space"),
+                0x1b => named("escape"),
+                0x08 | 0x7f => named("backspace"),
+                4 => Pressed::End,
+                0..0x20 => Pressed::Other,
+                _ => {
+                    let length = match first {
+                        0xf0.. => 4,
+                        0xe0.. => 3,
+                        0xc0.. => 2,
+                        _ => 1,
+                    };
+                    let one = typed.get(..length).unwrap_or(typed);
+                    let key = std::str::from_utf8(one);
+                    return (one.len(), key.map_or(Pressed::Other, named));
+                }
+            };
+            (1, key)
+        }
+        [] => (0, Pressed::Other),
+    }
 }
 
 /// Without control characters, the end of the line among them, and without
