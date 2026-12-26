@@ -141,7 +141,12 @@ pub(super) fn pinned(text: &str, data: &Value, application: bool) -> String {
     let mut cut = vec!["/settings", "/environments"];
     // How an application is checked, and which KScript its project asks for,
     // change nothing in the packages that the lock covers.
-    cut.extend(application.then_some(["/check", "/kscript"]).into_iter().flatten());
+    cut.extend(
+        application
+            .then_some(["/check", "/kscript"])
+            .into_iter()
+            .flatten(),
+    );
     cut.extend(data.pointer("/http/port").map(|_| port));
     omit(text, &cut)
 }
@@ -149,7 +154,11 @@ pub(super) fn pinned(text: &str, data: &Value, application: bool) -> String {
 /// Without a host there are no such values.
 #[cfg(not(feature = "host"))]
 pub(super) fn pinned(text: &str, _: &Value, application: bool) -> String {
-    let cut: &[&str] = if application { &["/check", "/kscript"] } else { &[] };
+    let cut: &[&str] = if application {
+        &["/check", "/kscript"]
+    } else {
+        &[]
+    };
     omit(text, cut)
 }
 
@@ -439,12 +448,18 @@ fn a_lock_pins_a_manifest_without_its_settings() {
 fn a_version_pin_leaves_the_rest_as_written() {
     for (before, after) in [
         ("{}", r#"{"kscript": "1.2"}"#),
-        (r#"{"schemaVersion":1}"#, r#"{"schemaVersion":1, "kscript": "1.2"}"#),
+        (
+            r#"{"schemaVersion":1}"#,
+            r#"{"schemaVersion":1, "kscript": "1.2"}"#,
+        ),
         (
             "{\n\t\"a\": {\"kscript\": 1},\n\t\"b\": []\n}\n",
             "{\n\t\"a\": {\"kscript\": 1},\n\t\"b\": [],\n\t\"kscript\": \"1.2\"\n}\n",
         ),
-        (r#"{ "kscript" : "9", "a": 1 }"#, r#"{ "kscript" : "1.2", "a": 1 }"#),
+        (
+            r#"{ "kscript" : "9", "a": 1 }"#,
+            r#"{ "kscript" : "1.2", "a": 1 }"#,
+        ),
     ] {
         assert_eq!(set_version_pin(before, Some("1.2")), after, "{before}");
     }

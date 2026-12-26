@@ -124,7 +124,10 @@ fn the_variable_wins_over_the_project_and_the_project_over_the_computer() {
     assert_eq!(said(&ran), "kept 1.0.0: main.kscript two words");
     // The status of the kept release is the status of the command.
     assert_eq!(ran.status.code(), Some(7));
-    computer.write("shop/kscript.json", r#"{"schemaVersion":1,"kscript":"2.0"}"#);
+    computer.write(
+        "shop/kscript.json",
+        r#"{"schemaVersion":1,"kscript":"2.0"}"#,
+    );
     let mut below = computer.command(&computer.installed(), "shop/src", &["check"]);
     let ran = below.output().unwrap();
     assert_eq!(said(&ran), "kept 2.0.1: check");
@@ -179,7 +182,10 @@ fn a_version_that_is_not_here_is_named_and_not_downloaded() {
         let ran = computer.asking(asked, &["main.kscript", "--json"]);
         assert_eq!(refusal(&ran), code, "{asked}");
     }
-    computer.write("shop/kscript.json", r#"{"schemaVersion":1,"kscript":"7.1"}"#);
+    computer.write(
+        "shop/kscript.json",
+        r#"{"schemaVersion":1,"kscript":"7.1"}"#,
+    );
     let ran = computer.run(&["check", "main.kscript", "--json"]);
     assert_eq!(refusal(&ran), "KS_VERSION_MISSING");
     let reply: Value = serde_json::from_slice(&ran.stdout).unwrap();
@@ -270,6 +276,25 @@ fn pin_and_unpin_change_one_setting() {
 }
 
 #[test]
+fn a_pin_never_leaves_a_project_file_too_large_to_read() {
+    let computer = Computer::new("full");
+    computer.keep("2.0.3", true);
+    let manifest = |length: usize| {
+        let text = r#"{"schemaVersion":1}"#;
+        format!("{text}{}", " ".repeat(length - text.len()))
+    };
+    // With the setting it has exactly the 65,536 bytes that are read.
+    let added = r#", "kscript": "2.0.3""#.len();
+    computer.write("shop/kscript.json", &manifest(65536 - added));
+    computer.result(&["version", "pin", "2.0.3"]);
+    assert_eq!(computer.read("shop/kscript.json").len(), 65536);
+    computer.write("shop/kscript.json", &manifest(65537 - added));
+    let ran = computer.run(&["version", "pin", "2.0.3", "--json"]);
+    assert_eq!(refusal(&ran), "KS_MANIFEST");
+    assert_eq!(computer.read("shop/kscript.json"), manifest(65537 - added));
+}
+
+#[test]
 fn list_and_remove_keep_what_is_in_use() {
     let computer = Computer::new("remove");
     computer.keep("0.0.1", true);
@@ -280,7 +305,14 @@ fn list_and_remove_keep_what_is_in_use() {
         .as_array()
         .unwrap()
         .iter()
-        .map(|row| json!([row["version"], row["runs"], row["default"], row["installed"]]))
+        .map(|row| {
+            json!([
+                row["version"],
+                row["runs"],
+                row["default"],
+                row["installed"]
+            ])
+        })
         .collect();
     let expected = [
         json!(["999.0.0", false, false, false]),
@@ -308,6 +340,17 @@ fn list_and_remove_keep_what_is_in_use() {
         format!("kscript {OWN}")
     );
     computer.result(&["version", "remove", "0.0.1"]);
+    // The computer's version is gone from the disk: it is named, and another
+    // can be chosen.
+    computer.keep("0.0.2", true);
+    computer.result(&["version", "use", "0.0.2"]);
+    fs::remove_dir_all(computer.0.join("home/versions/0.0.2")).unwrap();
+    let ran = computer.run(&["main.kscript", "--json"]);
+    assert_eq!(refusal(&ran), "KS_VERSION_MISSING");
+    computer.result(&["version", "use", OWN]);
+    assert_eq!(said(&computer.run(&["main.kscript"])), "here");
+    let ran = computer.run(&["--install-version", "main.kscript"]);
+    assert_eq!(said(&ran), "here");
     let ran = computer.run(&["version", "set", "1.2.0", "--json"]);
     assert_eq!(refusal(&ran), "KS_USAGE");
 }
@@ -315,7 +358,10 @@ fn list_and_remove_keep_what_is_in_use() {
 #[test]
 fn a_command_that_setup_did_not_install_switches_nothing() {
     let computer = Computer::new("unmanaged");
-    computer.write("shop/kscript.json", r#"{"schemaVersion":1,"kscript":"7.1"}"#);
+    computer.write(
+        "shop/kscript.json",
+        r#"{"schemaVersion":1,"kscript":"7.1"}"#,
+    );
     let built = Path::new(env!("CARGO_BIN_EXE_kscript"));
     let run = |args: &[&str]| computer.command(built, "shop", args).output().unwrap();
     assert!(run(&["main.kscript"]).status.success());

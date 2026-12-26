@@ -318,12 +318,30 @@ impl Home {
         };
         builder.create(&stage).map_err(|_| failed("write"))?;
         let done = fill(&stage, version, fetch)
-            .and_then(|()| fs::rename(&stage, &target).map_err(|_| failed("write")));
+            .and_then(|()| moved(&stage, &target).map_err(|_| failed("write")));
         if done.is_err() {
             let _ = fs::remove_dir_all(&stage);
         }
         // Another command may have put it there meanwhile.
         if self.has(version) { Ok(()) } else { done }
+    }
+}
+
+/// Windows refuses a move for a moment while a scanner holds a program that
+/// has just run, so it is tried for a while.
+fn moved(from: &Path, to: &Path) -> std::io::Result<()> {
+    let start = std::time::Instant::now();
+    loop {
+        match fs::rename(from, to) {
+            Err(e)
+                if cfg!(windows)
+                    && e.kind() == std::io::ErrorKind::PermissionDenied
+                    && start.elapsed().as_secs() < 10 =>
+            {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            done => return done,
+        }
     }
 }
 
@@ -377,8 +395,7 @@ fn fill(stage: &Path, version: &str, fetch: Fetch) -> Result<()> {
         env::consts::EXE_SUFFIX
     );
     let base = format!("{DOWNLOADS}{version}/");
-    let sums =
-        fetch(&format!("{base}SHA256SUMS"), 64 << 10).ok_or_else(|| failed("download"))?;
+    let sums = fetch(&format!("{base}SHA256SUMS"), 64 << 10).ok_or_else(|| failed("download"))?;
     let sums = String::from_utf8(sums).map_err(|_| failed("sums"))?;
     let hash = listed(&sums, &asset).ok_or_else(|| failed("sums"))?;
     let bytes = fetch(&format!("{base}{asset}"), 32 << 20).ok_or_else(|| failed("download"))?;
@@ -740,7 +757,11 @@ pub(crate) fn display(value: &Value) {
     let text = |value: &Value| crate::terminal::clean(value.as_str().unwrap_or_default());
     let by = |value: &Value| match value["chosenBy"].as_str().unwrap_or_default() {
         "variable" => format!("{ASKED}={}", text(&value["asked"])),
-        "project" => format!("{} asks for {}", text(&value["file"]), text(&value["asked"])),
+        "project" => format!(
+            "{} asks for {}",
+            text(&value["file"]),
+            text(&value["asked"])
+        ),
         "default" => format!("kscript version use {}", text(&value["asked"])),
         _ => "the installed kscript".to_owned(),
     };
@@ -841,7 +862,13 @@ mod tests {
         }
 
         fn fetch(&self) -> impl Fn(&str, usize) -> Option<Vec<u8>> {
-            |url, size| self.0.borrow().get(url).filter(|b| b.len() <= size).cloned()
+            |url, size| {
+                self.0
+                    .borrow()
+                    .get(url)
+                    .filter(|b| b.len() <= size)
+                    .cloned()
+            }
         }
     }
 
@@ -964,8 +991,20 @@ mod tests {
             assert!(spec(text).is_ok(), "{text}");
         }
         for text in [
-            "", "1", "1.2.3.4", "01.2.3", "1.2.3+build", "1.2.3-rc", "1.2.3-x.1", "1.0-rc.1",
-            "../1.2.3", "1.2.3/..", "https://example.com/1.2.3", " 1.2.3", ">=1.2.0", "1.2.x",
+            "",
+            "1",
+            "1.2.3.4",
+            "01.2.3",
+            "1.2.3+build",
+            "1.2.3-rc",
+            "1.2.3-x.1",
+            "1.0-rc.1",
+            "../1.2.3",
+            "1.2.3/..",
+            "https://example.com/1.2.3",
+            " 1.2.3",
+            ">=1.2.0",
+            "1.2.x",
         ] {
             assert_eq!(spec(text).unwrap_err()["code"], "KS_SEMVER", "{text}");
         }
