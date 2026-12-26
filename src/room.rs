@@ -42,14 +42,13 @@ pub fn allow(left: usize, look: Look, request: fn() -> bool) -> Allowed {
         look,
         request,
     };
+    settle();
     Allowed(WORK.replace(work))
 }
 
 impl Drop for Allowed {
     fn drop(&mut self) {
         WORK.set(self.0);
-        LATE.set(None);
-        WALKED.set(0);
     }
 }
 
@@ -141,8 +140,8 @@ pub fn fit(text: &mut String, more: usize) -> Result<(), &'static str> {
 fn widen(text: &mut String, more: usize) -> Result<(), &'static str> {
     let next = more.max(text.len()).max(16);
     room(text.len().saturating_add(next).saturating_mul(2))?;
-    if next > MAX_BYTES {
-        look()?;
+    if next > MAX_BYTES && !look_again() {
+        return late();
     }
     text.reserve_exact(next);
     Ok(())
@@ -201,6 +200,12 @@ fn look_again() -> bool {
     let late = LATE.get().is_some();
     WALKED.set(if late { 1023 } else { 0 });
     !late
+}
+
+/// Forgets why the last run ended. Whoever tidies up after it begins anew.
+pub fn settle() {
+    LATE.set(None);
+    WALKED.set(0);
 }
 
 /// Why a walk stopped before its end.

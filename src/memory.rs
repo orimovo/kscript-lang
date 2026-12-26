@@ -437,6 +437,7 @@ pub fn enter(helper: bool) -> Option<Run> {
 
 impl Drop for Run {
     fn drop(&mut self) {
+        crate::room::settle();
         let mut own = OWN.get();
         crate::meter::settle();
         crate::meter::end(own.took());
@@ -474,7 +475,11 @@ impl Drop for Run {
 /// failure of it, such as text that did not parse.
 #[cold]
 pub fn cause(code: String) -> String {
-    if OWN.get().failed { CODE.into() } else { code }
+    match crate::room::late() {
+        Err(late) => late.into(),
+        Ok(()) if OWN.get().failed => CODE.into(),
+        Ok(()) => code,
+    }
 }
 
 /// Whether what is kept between two runs leaves room for the next.
