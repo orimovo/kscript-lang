@@ -1,6 +1,6 @@
 # Commands and projects: old KScript against native
 
-[All areas](README.md). 106 of 198 work.
+[All areas](README.md). 108 of 198 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -70,7 +70,7 @@
 | 15-064 | Mail settings: server, port, user, password, sender and queue | ✅ Works, written differently | medium | Mailers in the provider settings: server, port, user, password and default sender, `log` for development, and `->queue` for sending later. Test: tests/mail_smtp.py, tests/mail_modes.py in kscript-libraries |  |  |
 | 15-065 | Log level and providers in settings | ❌ Missing | medium | None: echo is the only output (area 01-076) | No log level to change per environment |  |
 | 15-066 | Translation settings: folder, default language, and KSCRIPT_LOCALE | 🔨 Partly | low | Pass the locale and its fallback to i18n.translate each time (area 01-080); a const keeps the default | No folder or default language for the project, and KSCRIPT_LOCALE is not read, so each app writes its own loader |  |
-| 15-067 | Exchange rates in settings | 🔨 Partly | low | Read the rates from a file of your own and multiply: GBP1 \* (price.amount \* rates[price.currency]) (area 01-095) | No rates in the project's settings, and money of two currencies never mixes by itself. docs/native-types.md:181 plans directed rates |  |
+| 15-067 | Exchange rates in settings | ✅ Works, written differently |  | `settings Shop { rates: map = {} }` filled in kscript.json, then `money.rates("GBP", Shop.rates)` of `kscript/money`. Test: kscript-libraries libraries/kscript-money/src/money.test.kscript `testRates`; from kscript.json: kscript-libraries tests/settings.py `exchange_rates` |  |  |
 | 15-068 | People's own settings file laid over the app's | 🔨 Partly | low | Read the person's file from the app folder and merge it over the project's (area 10-095) | No library knows a person's own file; it takes a shell and flags at every start |  |
 | 15-069 | Time zone of the project | 🔨 Partly | medium | `kscript/timezone` works with zones by name. Test: tests/timezone.test.kscript (run by tests/timezone.py) in kscript-libraries | No time zone for the whole project |  |
 | 15-070 | Packages every script gets without an import | ✅ Works, written differently |  | Each file imports what it uses. docs/packages.md: only declared exports are importable; forbid implicit global registration |  |  |
@@ -125,7 +125,7 @@
 | 15-119 | kscript queue: see, retry and delete jobs | ✅ Works | high | `kscript queue` with `list`, `failed`, `show`, `retry`, `delete` and `clear`. Test: tests/worker_command.py in kscript-libraries |  |  |
 | 15-120 | kscript schedule: run, list and try the scheduled tasks | ✅ Works | high | `kscript schedule run`, `once` and `list`. Test: tests/schedule.rs::words_options_and_the_exit_code_are_those_of_a_run, tests/schedule.py in kscript-libraries |  |  |
 | 15-121 | kscript db: diff, migrate, rollback, status, fresh and seed | 🔨 Partly | high | `kscript db make`, `migrate`, `rollback`, `status`, `check`, `fresh` and `adopt` (09-110, 09-112). They ask before data is lost and before another machine | No seed command, so a fresh database is filled by running a script (09-114) |  |
-| 15-122 | kscript search: fill and check search indexes | ❌ Missing | low | None: an index is a value inside one program, which fills it from the rows (areas 09-124, 09-125 and 09-128) | No command, and no stored index to look after yet | Follows the decision on stored indexes (09-128) |
+| 15-122 | kscript search: fill and check search indexes | ✅ Works |  | Written differently: for a search server a script calls `fill`, `clear` and `status`, run by `kscript run`. Test: tests/search_server.py in kscript-libraries |  |  |
 | 15-123 | kscript routes: list a site's routes | 🔨 Partly | medium | routes.index() gives the pattern of each named route in code, and kscript describe lists the names (area 06-011) | No command, and no method, handler, guard or unnamed route, so people and agents read every route file |  |
 | 15-124 | kscript css: compile stylesheets, to a folder, with variables | ✅ Works |  | kscript css [FILE\|DIR] --out DIR --var name=value Test: tests/stylesheets.rs |  |  |
 | 15-125 | Copy a model that a package ships, or the queue and session tables, into the project (kscript publish) | ❌ Missing | low | Providers make their own tables; accounts are not a model (area 08-021) | Nothing to start a changed User model from |  |
