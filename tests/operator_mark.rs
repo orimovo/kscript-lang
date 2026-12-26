@@ -53,6 +53,15 @@ impl Project {
             fs::Permissions::from_mode(0o700),
         )
         .unwrap();
+        // A Mac scans a new script before its first start, for seconds when
+        // busy, and a call of a program waits five. So it starts once here.
+        let warm = Command::new(project.0.join("provider"))
+            .current_dir(&project.0)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert!(warm.status.success(), "{warm:?}");
+        fs::remove_file(project.0.join("marks")).unwrap();
         for flags in [&[][..], &["--env", "dev"]] {
             project.run(&[&["lock", "main.kscript"], flags].concat());
         }
