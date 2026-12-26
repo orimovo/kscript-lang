@@ -295,6 +295,16 @@ Leave the password out of the address when a container gets it as a file. `priva
 {"database": "postgresql://app@database:5432/shop", "databasePasswordFile": "/run/secrets/DATABASE_PASSWORD", "privateNetwork": true}
 ```
 
+A server can take the whole address from a variable, when `kscript-services` is new enough for `databaseEnv`. The settings name it and `--read-env` allows it ([rules](security.md#variables-for-a-provider)).
+
+```json
+{"databaseEnv": "DATABASE_URL"}
+```
+
+```sh
+kscript serve --service /srv/shop/bin/kscript-services --read-env DATABASE_URL
+```
+
 `kscript make app shop --api --database postgres` [starts PostgreSQL](scaffolding.md#postgresql-on-your-machine) for you. Use a dedicated role with the fewest rights it needs.
 
 ## Limits and permissions

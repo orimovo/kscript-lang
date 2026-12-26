@@ -75,7 +75,7 @@ fn chosen<'a>(programs: &'a Programs, name: Option<&str>) -> Checked<&'a Path> {
 }
 
 /// Variables that change which code a program loads, or that are this host's.
-fn reserved(name: &str) -> bool {
+pub(crate) fn reserved(name: &str) -> bool {
     let name = name.to_ascii_uppercase();
     let starts = ["LD_", "DYLD_", "__XPC_", "KSCRIPT_"];
     name == "GCONV_PATH" || starts.iter().any(|start| name.starts_with(start))

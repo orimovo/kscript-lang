@@ -1165,9 +1165,32 @@ flowchart LR
   Config -->|yes| DB[Session database]
 ```
 
-A service grant covers **every enabled operation** in the provider. Enable only the operations the application needs. Every trusted wrapper can use those operations. The provider runs with the OS privileges of the invoking account. Keep its executable, private configuration and data outside application write grants and untrusted directories. Never point the grant at a program supplied by a project you have not reviewed. The process starts with no arguments and none of your variables, only `KSCRIPT_STDIN=frames`. It receives length-prefixed UTF-8 fields on a dedicated pipe, up to 8,192 fields and 1 MiB per frame. The last field may be bytes, marked in its length, and then the frame may have 64 KiB more. The host asks a provider for its `features` first and sends bytes, or asks for an answer in parts, only if it lists `bytes` and `stream`. The host starts at most one provider per active worker, up to 32 per process. A program that a provider leaves behind on its pipe counts until it ends. Size the pool for its database connections and password hashing memory.
+A service grant covers **every enabled operation** in the provider. Enable only the operations the application needs. Every trusted wrapper can use those operations. The provider runs with the OS privileges of the invoking account. Keep its executable, private configuration and data outside application write grants and untrusted directories. Never point the grant at a program supplied by a project you have not reviewed. The process starts with no arguments, `KSCRIPT_STDIN=frames` and only the [variables that it is given](#variables-for-a-provider). It receives length-prefixed UTF-8 fields on a dedicated pipe, up to 8,192 fields and 1 MiB per frame. The last field may be bytes, marked in its length, and then the frame may have 64 KiB more. The host asks a provider for its `features` first and sends bytes, or asks for an answer in parts, only if it lists `bytes` and `stream`. The host starts at most one provider per active worker, up to 32 per process. A program that a provider leaves behind on its pipe counts until it ends. Size the pool for its database connections and password hashing memory.
 
 A protocol failure or timeout discards the channel without replaying a request. A write may already have committed. Check its outcome before retrying. Use a supervisor or container to bound OS resources and to clean up descendants. Service permissions are independent of file, network and process grants. The provider has its own policy for external resources.
+
+### Variables for a provider
+
+A provider gets a variable of the shell only when **both** name it: its settings and `--read-env`. A setting whose name ends in `Env`, such as `keyEnv` or `databaseEnv`, holds the name.
+
+```json
+{"databaseEnv": "DATABASE_URL", "ai": {"default": "main", "models": {"main": {"adapter": "claude", "keyEnv": "ANTHROPIC_API_KEY"}}}}
+```
+
+```sh
+kscript run main.kscript --service /srv/shop/bin/kscript-services --read-env DATABASE_URL --read-env ANTHROPIC_API_KEY
+```
+
+| Rule | Detail |
+| --- | --- |
+| Where the names come from | `kscript-services.json` beside the provider, up to 64 KiB, not a link. A file that cannot be read names nothing |
+| What is given | The exact names that the settings and `--read-env` both have, and that are set. No pattern, no other variable and no value of a `.env` file |
+| Never given | Names that begin with `LD_`, `DYLD_`, `__XPC_` or `KSCRIPT_`, and `GCONV_PATH` |
+| Where a value goes | The environment of the provider process. Not its arguments, so not the process list. No error or log of the host names a value |
+| ⚠️ The program | `--read-env` also lets the application read that variable, as it always has |
+| Who gets them | Each provider of the run: every worker and every helper of a `parallel` block |
+
+Who can change the settings file controls the provider already. It gains no variable beyond the names on the command line. Test: [provider variables](../tests/provider_variables.rs).
 
 **Shared state.** A connection has a fresh VM, so a cache, a lock or a rate limit needs state outside it. The `kscript/shared` package in kscript-libraries keeps it in the provider's `shared` store, under the same `--service` and `"service": true` grants. It adds no runtime primitive. The provider owns the clock. Lock leases expire, because a fatal limit skips `finally`, and a write fenced by a lease is refused once another holder could have it. Waits and database timeouts stay inside the request deadline. Full lock and limit tables refuse new keys. Keys and lease tokens are stored as digests, values as plain text. Every service-enabled library shares the key space. The [provider documentation](https://github.com/orimovo/kscript-libraries/blob/main/services/README.md) owns the limits.
 

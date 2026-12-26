@@ -111,6 +111,7 @@ impl Reply {
 pub(crate) struct Lent {
     connect: Option<std::net::SocketAddr>,
     provider: Option<PathBuf>,
+    gives: Arc<[(std::ffi::OsString, std::ffi::OsString)]>,
     read: Option<PathBuf>,
     deadline: Option<Instant>,
     until: Option<Instant>,
@@ -128,6 +129,7 @@ pub(crate) fn lend(steps: usize) -> Option<Lent> {
         Some(Lent {
             connect: host.connect,
             provider: host.provider.clone(),
+            gives: host.service.gives.clone(),
             read: host.read.clone(),
             deadline: host.deadline,
             until: host.until,
@@ -143,6 +145,7 @@ pub(crate) fn borrow(lent: Lent) {
     HOST.with_borrow_mut(|host| {
         let mut service = std::mem::take(&mut host.service);
         service.help(lent.workers);
+        service.gives = lent.gives;
         *host = Host {
             connect: lent.connect,
             provider: lent.provider,
@@ -618,6 +621,7 @@ pub fn run<T, E, F: Fn() -> Result<T, E>>(
                 workers: host.workers,
                 sockets: host.sockets.clone(),
                 dev: host.dev,
+                service: crate::service::Service::giving(host.service.gives.clone()),
                 ..Host::default()
             });
             // A host with a lower thread quota can still serve requests with
@@ -796,6 +800,7 @@ pub(crate) fn configure_debug(
         }
         host.ask = false;
         host.given = given;
+        host.give();
         Ok(())
     })
 }
@@ -1259,6 +1264,7 @@ fn configure_host(flags: &[String], serve_command: bool) -> Result<(), String> {
         crate::memory::configure(host.memory.as_deref())?;
     }
     host.ask = !host.serve && host.listen.is_none() && std::env::var_os(FRAMES.0).is_none();
+    host.give();
     HOST.set(host);
     two_for_long_routes();
     Ok(())
@@ -1352,6 +1358,20 @@ impl Host {
             return value.clone().map(Into::into);
         }
         std::env::var_os(name)
+    }
+
+    /// Picks what the provider gets of the shell: the names that its settings
+    /// name and that `--read-env` names, and never one that changes which code
+    /// it loads.
+    fn give(&mut self) {
+        let Some(provider) = &self.provider else {
+            return;
+        };
+        self.service.gives = crate::service::named(provider)
+            .into_iter()
+            .filter(|name| self.env.contains(name) && !crate::process::reserved(name))
+            .filter_map(|name| Some((name.clone().into(), self.shell(&name)?)))
+            .collect();
     }
 
     /// Lets the provider fetch an answer of any size and writes it to a file,

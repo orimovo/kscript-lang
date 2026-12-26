@@ -1,5 +1,6 @@
 // One grant, one private child per active server worker. No socket, argv
-// secrets, ambient environment or automatic replay of failed operations.
+// secrets, ambient environment or automatic replay of failed operations. A
+// provider gets the variables that its settings and `--read-env` both name.
 use crate::{
     system::Reply,
     values::{MAX_BYTES, Val},
@@ -588,9 +589,52 @@ fn lacking() -> Reply {
     Reply::Provider(LACKS.into(), vec![], None)
 }
 
+/// The settings that a provider reads, beside its program.
+const SETTINGS: &str = "kscript-services.json";
+const SETTINGS_MOST: u64 = 64 * 1024;
+
+/// The variables that the settings of a provider name: the text of each
+/// setting whose name ends in `Env`, such as `keyEnv`. Nothing else leaves the
+/// file, which can hold secrets.
+pub(crate) fn named(provider: &Path) -> Vec<String> {
+    fn names(value: &Val, found: &mut Vec<String>) {
+        match value {
+            Val::Map(fields) => {
+                for (key, value) in fields.iter() {
+                    match value {
+                        Val::Str(name) if key.ends_with("Env") => found.push(name.to_string()),
+                        _ => names(value, found),
+                    }
+                }
+            }
+            Val::List(items) => items.iter().for_each(|item| names(item, found)),
+            _ => {}
+        }
+    }
+    let path = provider.with_file_name(SETTINGS);
+    let mut found = Vec::new();
+    if path.symlink_metadata().is_ok_and(|meta| meta.is_file()) {
+        let mut bytes = Vec::new();
+        let read = std::fs::File::open(&path)
+            .and_then(|file| file.take(SETTINGS_MOST + 1).read_to_end(&mut bytes));
+        if read.is_ok()
+            && bytes.len() as u64 <= SETTINGS_MOST
+            && let Some(settings) = std::str::from_utf8(&bytes)
+                .ok()
+                .and_then(crate::codec::parse)
+        {
+            names(&settings, &mut found);
+        }
+    }
+    found
+}
+
 #[derive(Default)]
 pub struct Service {
     channel: Option<Channel>,
+    /// What the provider gets of the variables, and every provider of a helper
+    /// or a worker of this run.
+    pub(crate) gives: Arc<[(OsString, OsString)]>,
     /// For a helper thread: the workers of the process, and the provider the
     /// channel leads to.
     helper: Option<(usize, PathBuf)>,
@@ -598,6 +642,14 @@ pub struct Service {
     mark: Option<&'static std::sync::atomic::AtomicBool>,
 }
 impl Service {
+    /// The service of another worker of the same run.
+    pub(crate) fn giving(gives: Arc<[(OsString, OsString)]>) -> Self {
+        Self {
+            gives,
+            ..Self::default()
+        }
+    }
+
     fn mark(&self) -> &'static std::sync::atomic::AtomicBool {
         self.mark.unwrap_or(&MIGRATES)
     }
@@ -640,7 +692,8 @@ impl Service {
             self.channel = None;
         }
         if self.channel.is_none() {
-            self.channel = Channel::start(path, Some(*workers), vec![], false).ok();
+            let gives = self.gives.to_vec();
+            self.channel = Channel::start(path, Some(*workers), gives, false).ok();
         }
         let answers = self
             .channel
@@ -806,7 +859,8 @@ impl Service {
         if self.channel.is_none() {
             let helper = self.helper.as_ref().map(|(workers, _)| *workers);
             let marked = marked && helper.is_none();
-            self.channel = Some(Channel::start(path, helper, vec![], marked)?);
+            let gives = self.gives.to_vec();
+            self.channel = Some(Channel::start(path, helper, gives, marked)?);
         }
         let channel = self.channel.as_mut().unwrap();
         run(channel).map_err(|(code, keep)| {
