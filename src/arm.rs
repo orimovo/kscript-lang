@@ -8,13 +8,16 @@ pub(crate) fn inputs(program: &Program, ops: &[Op]) -> BTreeSet<usize> {
     let mut slots = BTreeSet::new();
     for &op in ops {
         match op {
-            Op::Load(slot) | Op::LocalField(slot, _, _) => {
+            Op::Load(slot) => {
                 slots.insert(slot);
             }
-            Op::RangeEnd(a, b, _) | Op::Advance(a, b, _) => slots.extend([a, b]),
+            Op::LocalField(slot, _, _) => {
+                slots.insert(slot as usize);
+            }
+            Op::RangeEnd(a, b, _) | Op::Advance(a, b, _) => slots.extend([a as usize, b as usize]),
             Op::Group(layout, _) => slots.extend(&program.slots[layout]),
             Op::Attach(_, _, layout) | Op::Closure(_, layout, _) => {
-                slots.extend(program.slots[layout].iter().step_by(2));
+                slots.extend(program.slots[layout as usize].iter().step_by(2));
             }
             _ => {}
         }
@@ -125,7 +128,7 @@ impl Program {
     fn reaches(&self, ops: &[Op], bodies: &[bool]) -> bool {
         ops.iter().any(|op| match *op {
             Op::Host(k) => crate::system::AHEAD.contains(&&*self.strings[k]),
-            Op::Call(next, _) => bodies[next],
+            Op::Call(next, _) => bodies[next as usize],
             _ => false,
         })
     }

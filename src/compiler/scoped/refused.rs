@@ -143,7 +143,7 @@ impl Compiler<'_, '_> {
             self.emit(Op::String(key));
         }
         self.emit(Op::List(names.len()));
-        self.emit(Op::SetPath(slot, 1));
+        self.emit(Op::SetPath(slot as u32, 1));
     }
 
     /// With the block's state and a failure on the stack, ask the library for
@@ -155,7 +155,7 @@ impl Compiler<'_, '_> {
         };
         self.emit(Op::Store(page.failure));
         self.emit(Op::Load(page.failure));
-        self.emit(Op::Call(page.refusal, two));
+        self.emit(Op::Call(page.refusal as u32, two as u32));
         page.shown.push(self.emit(Op::KeepValue(0)));
         self.emit(Op::Load(state));
         self.emit(Op::Load(page.failure));
@@ -172,7 +172,7 @@ impl Compiler<'_, '_> {
         self.emit(Op::Store(slot));
         let [kind, validation, equal, errors, within] =
             ["type", "Validation", "==", "errors", "in"].map(|text| self.key(text));
-        self.emit(Op::LocalField(slot, kind, false));
+        self.emit(Op::LocalField(slot as u32, kind as u32, false));
         self.emit(Op::String(validation));
         self.emit(Op::Binary(equal));
         let other = self.emit(Op::BranchFalse(0));
@@ -218,13 +218,13 @@ impl Compiler<'_, '_> {
         if let Some(hook) = result {
             self.emit(Op::Load(s.slot));
             self.emit(Op::Load(shown));
-            self.emit(Op::Call(hook, s.two));
+            self.emit(Op::Call(hook as u32, s.two as u32));
             self.emit(Op::Store(shown));
         }
         self.emit(Op::Load(form));
         self.emit(Op::Load(shown));
         let three = self.layout(vec![0, 1, 2]);
-        self.emit(Op::Call(page.handled, three));
+        self.emit(Op::Call(page.handled as u32, three as u32));
         self.clear_from(outer);
         c.exits.push(self.emit(Op::Jump(0)));
         // A page that fails answers like a handler that fails. It is never
@@ -234,9 +234,9 @@ impl Compiler<'_, '_> {
             self.emit(Op::Store(shown));
             self.emit(Op::Load(s.slot));
             self.emit(Op::Load(shown));
-            self.emit(Op::Clear(outer, self.body.slots));
+            self.emit(Op::Clear(outer as u32, self.body.slots as u32));
             self.say_answer();
-            self.emit(Op::Call(fail, s.two));
+            self.emit(Op::Call(fail as u32, s.two as u32));
             c.exits.push(self.emit(Op::Jump(0)));
         }
         self.pop_scope();
@@ -339,7 +339,7 @@ impl Compiler<'_, '_> {
             return Err(refused());
         }
         if let Some(render) = render {
-            self.emit(Op::Call(render, s.one));
+            self.emit(Op::Call(render as u32, s.one as u32));
         }
         if wanted == "string" {
             return Ok(None);

@@ -244,9 +244,9 @@ fn requires(program: &Program, body: usize) -> Vec<&'static str> {
         {
             match op {
                 Op::Call(next, _) | Op::Invoke(next, _, _) | Op::Closure(next, _, _) => {
-                    pending.push(*next)
+                    pending.push(*next as usize)
                 }
-                Op::Attach(_, next, _) => pending.push(*next),
+                Op::Attach(_, next, _) => pending.push(*next as usize),
                 // These need no grant when the program runs.
                 #[cfg(feature = "host")]
                 Op::Host(k)

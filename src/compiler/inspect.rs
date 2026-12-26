@@ -284,7 +284,7 @@ fn acts(cx: &Context<'_>, op: Op) -> Option<(&'static str, &'static str, &'stati
             "does things in parallel",
             EFFECT,
         ),
-        Op::Method(name, _) => match &*cx.program.strings[name] {
+        Op::Method(name, _) => match &*cx.program.strings[name as usize] {
             name if name.starts_with("#slot") => (
                 "Kept values are not read while paused.",
                 "keeps values between calls",
@@ -304,8 +304,8 @@ fn acts(cx: &Context<'_>, op: Op) -> Option<(&'static str, &'static str, &'stati
 /// The function that an instruction calls, or makes a value of.
 fn target(op: Op) -> Option<usize> {
     match op {
-        Op::Call(id, _) | Op::Invoke(id, ..) | Op::Closure(id, ..) => Some(id),
-        Op::Attach(_, body, _) => Some(body),
+        Op::Call(id, _) | Op::Invoke(id, ..) | Op::Closure(id, ..) => Some(id as usize),
+        Op::Attach(_, body, _) => Some(body as usize),
         _ => None,
     }
 }

@@ -789,7 +789,7 @@ impl<'a> Context<'a> {
                     Op::Call(to, _)
                     | Op::Closure(to, _, _)
                     | Op::Attach(_, to, _)
-                    | Op::Invoke(to, _, _) => callers[to].push(id),
+                    | Op::Invoke(to, _, _) => callers[to as usize].push(id),
                     Op::String(k) if &*self.program.strings[k] == scoped::REFUSED => {
                         reason[id] = Some(SKIPS);
                     }
@@ -982,7 +982,7 @@ impl Compiler<'_, '_> {
             self.emit(Op::Load(slot));
         }
         let layout = self.layout((0..params).collect());
-        self.emit(Op::Call(id, layout));
+        self.emit(Op::Call(id as u32, layout as u32));
         Ok(())
     }
 
@@ -1002,7 +1002,7 @@ impl Compiler<'_, '_> {
             self.emit(Op::Load(slot));
         }
         let name = self.key("#slotKey");
-        self.emit(Op::Method(name, params));
+        self.emit(Op::Method(name as u32, params as u32));
         Ok(true)
     }
 
@@ -1035,11 +1035,11 @@ impl Compiler<'_, '_> {
             let actual = self.expr(&age.value)?;
             self.cast(&actual, "duration", Some(&age.value))?;
             let name = self.key("#slotPut");
-            self.emit(Op::Method(name, 3));
+            self.emit(Op::Method(name as u32, 3));
             return Ok("null".into());
         }
         let name = self.key("#slotGet");
-        self.emit(Op::Method(name, 1));
+        self.emit(Op::Method(name as u32, 1));
         let found = if kind == "any" || kind.ends_with('?') {
             kind
         } else {

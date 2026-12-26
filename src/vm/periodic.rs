@@ -18,7 +18,7 @@ pub(crate) fn analyze(program: &Program, ops: &[Op]) -> Option<Plan> {
     let &[ref body @ .., Advance(counter, bound, exit), Jump(start)] = ops else {
         return None;
     };
-    if ops.len() > LIMIT || exit != start + ops.len() || bound != counter + 1 {
+    if ops.len() > LIMIT || exit != (start + ops.len()) as u32 || bound != counter + 1 {
         return None;
     }
     let body = match body {
@@ -41,14 +41,16 @@ pub(crate) fn analyze(program: &Program, ops: &[Op]) -> Option<Plan> {
         }
         _ => return None,
     };
-    if acc >= counter {
+    if acc >= counter as usize {
         return None;
     }
     // An invariant value followed by ± counter has a constant first
     // difference. Bound it independently of the accumulator at runtime.
     // Plain scalar expressions are already covered by polynomial lowering.
     let (body, slope) = match body {
-        [rest @ .., Load(c), op @ (AddInt | SubInt)] if *c == counter && temp_count != 0 => {
+        [rest @ .., Load(c), op @ (AddInt | SubInt)]
+            if *c == counter as usize && temp_count != 0 =>
+        {
             (rest, if matches!(op, AddInt) { 1 } else { -1 })
         }
         _ => (body, 0),
@@ -62,12 +64,12 @@ pub(crate) fn analyze(program: &Program, ops: &[Op]) -> Option<Plan> {
     let mut pc = 0;
     while pc < body.len() {
         let load = |slot| {
-            if slot == counter || slot == acc {
+            if slot == counter as usize || slot == acc {
                 None
-            } else if slot <= bound {
+            } else if slot <= bound as usize {
                 Some(Unknown)
             } else {
-                *temps.get(slot - bound - 1)?
+                *temps.get(slot - bound as usize - 1)?
             }
         };
         let op = body[pc];
@@ -79,7 +81,7 @@ pub(crate) fn analyze(program: &Program, ops: &[Op]) -> Option<Plan> {
                 adding = true;
                 continue;
             }
-            Load(slot) if slot == counter => {
+            Load(slot) if slot == counter as usize => {
                 let [Int(divisor @ 1..=64), Binary(k), ..] = &body[pc..] else {
                     return None;
                 };
@@ -94,8 +96,13 @@ pub(crate) fn analyze(program: &Program, ops: &[Op]) -> Option<Plan> {
             Int(_) => Integer,
             String(_) => Text,
             Bool(_) | Null => Unknown,
-            Store(slot) if !adding && depth == 1 && slot > bound && slot <= bound + temp_count => {
-                *temps.get_mut(slot - bound - 1)? = Some(stack[0]);
+            Store(slot)
+                if !adding
+                    && depth == 1
+                    && slot > bound as usize
+                    && slot <= (bound + temp_count) as usize =>
+            {
+                *temps.get_mut(slot - bound as usize - 1)? = Some(stack[0]);
                 depth = 0;
                 continue;
             }
@@ -128,17 +135,17 @@ pub(crate) fn analyze(program: &Program, ops: &[Op]) -> Option<Plan> {
                 depth = depth.checked_sub(1)?;
                 Integer
             }
-            LocalField(slot, k, false) if key(k) == "length" => {
+            LocalField(slot, k, false) if key(k as usize) == "length" => {
                 steps += 1;
-                if load(slot)? == Text {
+                if load(slot as usize)? == Text {
                     Integer
                 } else {
                     Unknown
                 }
             }
-            LocalField(slot, k, false) if key(k) == "name" => {
+            LocalField(slot, k, false) if key(k as usize) == "name" => {
                 steps += 1;
-                load(slot)?;
+                load(slot as usize)?;
                 Unknown
             }
             Field(k, false) if key(k) == "length" => {
@@ -150,8 +157,8 @@ pub(crate) fn analyze(program: &Program, ops: &[Op]) -> Option<Plan> {
                 }
             }
             Method(k, arity) => {
-                depth = depth.checked_sub(arity + 1)?;
-                match key(k) {
+                depth = depth.checked_sub((arity + 1) as usize)?;
+                match key(k as usize) {
                     "before" | "after" | "trim" | "upper" | "lower" | "title" | "toString" => Text,
                     "count" | "countOf" | "indexOf" => Integer,
                     "toInt" if arity == 0 => Integer,
@@ -167,8 +174,8 @@ pub(crate) fn analyze(program: &Program, ops: &[Op]) -> Option<Plan> {
         return None;
     }
     Some(Plan {
-        counter,
-        bound,
+        counter: counter as usize,
+        bound: bound as usize,
         acc,
         steps,
         period: if slope == 0 { period? } else { 1 },
