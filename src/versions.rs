@@ -23,7 +23,7 @@ const ASKED: &str = "KSCRIPT_USE";
 pub(crate) const GET: &str = "--install-version";
 /// The oldest release that a project may choose: the first with `kscript
 /// version`. Raise it with each security fix. A person still chooses any.
-const PROJECT_OLDEST: &str = "0.18.0-rc.2";
+const PROJECT_OLDEST: &str = "0.18.0-rc.1";
 const MARKER: &str = ".kscript-install";
 const MANIFEST: &str = "kscript.json";
 const DOWNLOADS: &str = "https://github.com/orimovo/kscript-lang/releases/download/v";
@@ -1111,25 +1111,25 @@ mod tests {
     }
 
     #[test]
-    fn a_project_chooses_from_the_second_candidate_of_the_first_release() {
+    fn a_project_chooses_from_the_first_candidate_of_the_first_release() {
         let scratch = Scratch::new("floor");
         let releases = Releases::new();
         let home = &scratch.0;
-        for version in ["0.18.0-rc.1", "0.18.0-rc.2", "0.18.0"] {
+        for version in ["0.18.0-beta.1", "0.18.0-rc.1", "0.18.0"] {
             releases.add(version, setup(version), None);
             home.install(version, &releases.fetch()).unwrap();
         }
         let project = |spec| home.pick(spec, "project");
-        assert_eq!(project("0.18.0-rc.1"), None);
-        assert!(too_old("0.18.0-rc.1"));
-        for version in ["0.18.0-rc.2", "0.18.0"] {
+        assert_eq!(project("0.18.0-beta.1"), None);
+        assert!(too_old("0.18.0-beta.1"));
+        for version in ["0.18.0-rc.1", "0.18.0"] {
             assert_eq!(project(version).as_deref(), Some(version));
             assert!(!too_old(version), "{version}");
         }
         assert_eq!(project("0.18").as_deref(), Some("0.18.0"));
         // A person still chooses any.
-        let person = home.pick("0.18.0-rc.1", "variable");
-        assert_eq!(person.as_deref(), Some("0.18.0-rc.1"));
+        let person = home.pick("0.18.0-beta.1", "variable");
+        assert_eq!(person.as_deref(), Some("0.18.0-beta.1"));
     }
 
     #[test]
