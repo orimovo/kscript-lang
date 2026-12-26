@@ -261,6 +261,33 @@ fn the_failed_function_of_a_job_runs_with_the_rights_of_the_application() {
     assert_eq!(lost(), "4;4;");
 }
 
+/// The application file gives the handler its time, so no library gets to
+/// limit a run. A library from before says no time, and none is given.
+#[test]
+fn a_handler_is_stopped_at_the_time_the_worker_library_gives() {
+    let jobs = Jobs::new("time");
+    jobs.0.write(
+        "worker/index.kscript",
+        &format!("{WORKER}export fn timeLimit(turn: Turn): duration => 100ms\n"),
+    );
+    jobs.0.ok(&["lock", "main.kscript"]);
+    let name = format!("app{}", std::env::consts::EXE_SUFFIX);
+    let built = jobs.0.0.join(name);
+    jobs.0
+        .ok(&["build", "worker", "--out", built.to_str().unwrap()]);
+    for program in [None, Some(built.as_path())] {
+        let output = jobs
+            .command(program, 1, &["once", "--queue", "Send:5"])
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&output.stderr);
+        assert!(said.contains("KS_TIMEOUT"), "{output:?}");
+    }
+    // The next turn has its own time.
+    let (_, text) = jobs.work(None, 1, &["once", "--queue", "Send:2"]);
+    assert!(text.contains("Send true"), "{text}");
+}
+
 /// A listener names its event, so two of one name would run for each other.
 #[test]
 fn two_events_of_one_name_are_refused() {

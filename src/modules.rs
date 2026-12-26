@@ -549,6 +549,12 @@ impl Module {
     /// host operation.
     #[cfg(feature = "host")]
     pub(crate) fn free_host(&self, name: &str) -> bool {
+        // The program of `kscript worker` gives its handler a time. No file
+        // and no library writes it.
+        #[cfg(feature = "ide")]
+        if name == "hostRunning" && self.path == Path::new(WORK) {
+            return true;
+        }
         !self.local
             && (matches!(
                 name,

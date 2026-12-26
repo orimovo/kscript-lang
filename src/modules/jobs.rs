@@ -32,6 +32,11 @@ pub(super) fn block<'a>(
     named.then(|| Some((*imports.get(alias)?, name)))?
 }
 
+fn exports(module: &Module, name: &str) -> bool {
+    let named = |s: &Stmt| matches!(&s.kind, S::Fn(f) if f.export && f.name == name);
+    module.stmts.iter().any(named)
+}
+
 /// Whether the block has this function.
 fn hook(stmt: &Stmt, name: &str) -> bool {
     let Some((.., value)) = named_block(stmt) else {
@@ -80,6 +85,10 @@ impl Graph<'_> {
         let mut entry = self.declared();
         self.export_blocks(&mut entry, &[owner, queues]);
         self.modules[0].stmts = entry;
+        // The handler has its time only with a library that says how long.
+        let timed = self
+            .library_module(WORKER)
+            .is_some_and(|id| exports(&self.modules[id], "timeLimit"));
         let mut aliases = BTreeMap::new();
         let mut jobs: Vec<String> = vec![];
         let (mut calls, mut turns, mut specs) = (String::new(), String::new(), String::new());
@@ -115,6 +124,14 @@ impl Graph<'_> {
                      try {{ return w.answered({place}->handle(item)) }} catch err {{ return w.threw(err) }}\n}}\n"
                 )
                 .unwrap();
+                let handled = match timed {
+                    true => format!(
+                        "let began = hostRunning(\"{name}\", w.timeLimit(turn))\n\
+                         let answer = call{n}(turn.data)\n\
+                         let ended = hostRunning(\"\", 0s)\n"
+                    ),
+                    false => format!("let answer = call{n}(turn.data)\n"),
+                };
                 if told {
                     write!(
                         calls,
@@ -126,7 +143,8 @@ impl Graph<'_> {
                     writeln!(
                         turns,
                         "if turn.job == \"{name}\" {{\n\
-                         let end = w.close(turn, call{n}(turn.data), log)\n\
+                         {handled}\
+                         let end = w.close(turn, answer, log)\n\
                          if end.failed {{ failed{n}(turn, turn.data, log) }}\n\
                          return end.code\n}}"
                     )
@@ -134,7 +152,7 @@ impl Graph<'_> {
                 } else {
                     writeln!(
                         turns,
-                        "if turn.job == \"{name}\" => return w.settle(turn, call{n}(turn.data), log)"
+                        "if turn.job == \"{name}\" {{\n{handled}return w.settle(turn, answer, log)\n}}"
                     )
                     .unwrap();
                 }
