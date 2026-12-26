@@ -416,3 +416,40 @@ fn a_site_serves_and_stops_while_its_provider_is_asked() {
     site.child.wait().unwrap();
     assert!(stopping.elapsed() < Duration::from_secs(10));
 }
+
+// Ignores what a stop sends and never looks at its input.
+const STAYS: &str = "#!/bin/sh\ntrap '' HUP INT QUIT TERM\necho $$ > pid\nexec sleep 600\n";
+
+#[test]
+fn a_stopped_site_leaves_no_process_of_the_asked_provider() {
+    let (project, mut site) = Site::start("stays", STAYS, "web.reply(\"\")", "1");
+    let until = Instant::now() + Duration::from_secs(20);
+    let pid = loop {
+        let written = fs::read_to_string(project.0.join("pid")).unwrap_or_default();
+        if written.ends_with('\n') {
+            break written.trim().to_owned();
+        }
+        assert!(Instant::now() < until, "the provider was not asked");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let kill = |signal: &str, id: &str| {
+        let mut command = Command::new("kill");
+        command.args([signal, id]).stderr(Stdio::null());
+        command.status().unwrap().success()
+    };
+    let stopping = Instant::now();
+    assert!(kill("-TERM", &site.child.id().to_string()));
+    site.child.wait().unwrap();
+    // Long before the host would have given up asking.
+    let until = Instant::now() + Duration::from_secs(5);
+    let mut stays = kill("-0", &pid);
+    while stays && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(20));
+        stays = kill("-0", &pid);
+    }
+    if stays {
+        kill("-KILL", &pid);
+    }
+    assert!(!stays);
+    assert!(stopping.elapsed() < Duration::from_secs(20));
+}

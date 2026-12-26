@@ -480,6 +480,9 @@ pub(crate) fn notices(path: &Path) -> Option<Vec<String>> {
 fn notices_within(path: &Path, time: Duration) -> Option<Vec<String>> {
     let asked = || -> Checked<Reply> {
         let channel = Channel::spawn(path, Permit(None), Vec::new(), false)?;
+        // It may ignore the end of its input, so a stop of the site ends it.
+        let child = channel.child.as_ref();
+        let _tied = child.map(|child| crate::meter::orphan::tie(child.id()));
         channel.send(frame(&["features"], &[], None)?)?;
         channel.answer(Instant::now() + time)
     };
