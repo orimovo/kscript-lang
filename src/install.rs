@@ -489,6 +489,12 @@ impl Check {
         Ok(())
     }
 
+    /// What the main program that was entered reaches.
+    pub(super) fn reached(&self) -> Result<super::super::locks::Reached> {
+        let modules = probe(&self.app, self.omit.clone(), None)?;
+        super::super::locks::Reached::of(&modules)
+    }
+
     /// Why this program does not compile, besides the rights it lacks.
     pub(super) fn refusal(&mut self, source: Option<String>) -> Result<Option<Value>> {
         while let Some(e) = self.compile(source.clone()) {

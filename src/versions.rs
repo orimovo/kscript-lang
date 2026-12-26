@@ -65,6 +65,12 @@ fn small(path: &Path, limit: u64) -> Option<String> {
     Some(text)
 }
 
+/// A folder itself, not a link to one. Releases are kept in such folders only.
+fn real(path: &Path) -> bool {
+    path.symlink_metadata()
+        .is_ok_and(|meta| meta.is_dir() && !crate::in_place::is_link(&meta))
+}
+
 /// The version that setup wrote beside the programs of an installation.
 fn marker(root: &Path) -> Option<String> {
     let text = small(&root.join("bin").join(MARKER), 64)?;
@@ -299,12 +305,13 @@ impl Home {
     /// Whether this release is kept whole, in a folder of its own.
     fn has(&self, version: &str) -> bool {
         let root = self.folder().join(version);
-        root.symlink_metadata().is_ok_and(|meta| meta.is_dir())
+        let bin = root.join("bin");
+        let program = bin.join(format!("kscript{}", env::consts::EXE_SUFFIX));
+        real(&self.folder())
+            && real(&root)
+            && real(&bin)
             && marker(&root).as_deref() == Some(version)
-            && root
-                .join("bin")
-                .join(format!("kscript{}", env::consts::EXE_SUFFIX))
-                .is_file()
+            && program.symlink_metadata().is_ok_and(|meta| meta.is_file())
     }
 
     fn kept_versions(&self) -> Vec<String> {
@@ -357,7 +364,8 @@ impl Home {
 
     /// This computer's release, from `kscript version use`.
     fn default_version(&self) -> Option<String> {
-        let text = small(&self.folder().join("default"), 64)?;
+        let folder = self.folder();
+        let text = small(&folder.join("default"), 64).filter(|_| real(&folder))?;
         let version = text.trim_end();
         release(version).is_some().then(|| version.to_owned())
     }
@@ -402,7 +410,7 @@ impl Home {
         }
         let folder = self.folder();
         let _ = fs::create_dir(&folder);
-        if !folder.symlink_metadata().is_ok_and(|meta| meta.is_dir()) {
+        if !real(&folder) {
             return Err(failed("write"));
         }
         tidy(&folder);
@@ -765,13 +773,14 @@ fn choose(home: &Home, spec: &str) -> Result<Value> {
 }
 
 /// The kscript.json of the application here, with its text.
-fn application() -> Result<(PathBuf, String)> {
+fn application() -> Result<(PathBuf, String, fs::Metadata)> {
     let file = project(None).ok_or_else(|| {
         let mut e = diagnostic("KS_PROJECT", "There is no kscript.json here or above");
         e["help"] = json!("kscript version use sets the version of this computer.");
         e
     })?;
     let wrong = || diagnostic("KS_MANIFEST", "Cannot read this kscript.json");
+    let meta = file.symlink_metadata().map_err(|_| wrong())?;
     let text = small(&file, 65536).ok_or_else(wrong)?;
     let data: Value = serde_json::from_str(&text).map_err(|_| wrong())?;
     if !data.is_object() {
@@ -783,16 +792,16 @@ fn application() -> Result<(PathBuf, String)> {
             "A library names the compilers it works with, it pins none",
         ));
     }
-    Ok((file, text))
+    Ok((file, text, meta))
 }
 
-/// Writes a kscript.json that every command can still read.
-fn save(file: &Path, text: &str) -> Result<()> {
-    let written = text.len() <= 65536 && replace(file, text).is_ok();
-    match written {
-        true => Ok(()),
-        false => Err(diagnostic("KS_MANIFEST", "Cannot write kscript.json")),
+/// Writes a kscript.json that every command can still read, with the rights
+/// it had. One that changed since it was read stays as it is.
+fn save(file: &Path, before: &str, meta: &fs::Metadata, text: &str) -> Result<()> {
+    if text.len() > 65536 {
+        return Err(diagnostic("KS_MANIFEST", "Cannot write kscript.json"));
     }
+    crate::in_place::write(file, before, text, meta)
 }
 
 /// Whether a release reads the pin. One that does not refuses the whole file.
@@ -815,7 +824,7 @@ fn reads_pins(home: &Home, version: &str) -> bool {
 
 fn pin(home: &Home, spec: &str) -> Result<Value> {
     // Before anything is downloaded.
-    let (file, text) = application()?;
+    let (file, text, meta) = application()?;
     let version = home.resolve(spec, "project", &download)?;
     home.install(&version, &download)?;
     if !reads_pins(home, &version) {
@@ -829,17 +838,17 @@ fn pin(home: &Home, spec: &str) -> Result<Value> {
     }
     let written = if series(spec) { spec } else { &version };
     let next = crate::modules::set_version_pin(&text, Some(written));
-    save(&file, &next)?;
+    save(&file, &text, &meta, &next)?;
     let reply = json!({"pinned": written, "version": version, "file": file});
     Ok(overridden(home, &version, reply))
 }
 
 fn unpin() -> Result<Value> {
-    let (file, text) = application()?;
+    let (file, text, meta) = application()?;
     let next = crate::modules::set_version_pin(&text, None);
     let unpinned = next != text;
     if unpinned {
-        save(&file, &next)?;
+        save(&file, &text, &meta, &next)?;
     }
     Ok(json!({"unpinned": unpinned, "file": file}))
 }
@@ -1074,6 +1083,29 @@ mod tests {
             assert_eq!(error["code"], "KS_VERSION_INSTALL", "{version}");
             assert_eq!(error["reason"], reason, "{version}");
             assert_eq!(scratch.left(), Vec::<String>::new(), "{version}");
+        }
+    }
+
+    /// A release is kept only in real folders, for every use of it.
+    #[test]
+    fn a_kept_release_is_made_of_real_folders_only() {
+        let releases = Releases::new();
+        releases.add("1.0.0", setup("1.0.0"), None);
+        for (label, part) in [("folder", ""), ("release", "1.0.0"), ("bin", "1.0.0/bin")] {
+            let scratch = Scratch::new(label);
+            let home = &scratch.0;
+            home.install("1.0.0", &releases.fetch()).unwrap();
+            assert!(home.has("1.0.0"), "{label}");
+            let place = home.folder().join(part);
+            let place: PathBuf = place.components().collect();
+            let moved = home.root.join("elsewhere");
+            fs::rename(&place, &moved).unwrap();
+            std::os::unix::fs::symlink(&moved, &place).unwrap();
+            assert!(!home.has("1.0.0"), "{label}");
+            assert_eq!(home.available(), ["9.0.0"], "{label}");
+            let error = home.install("1.0.0", &releases.fetch()).unwrap_err();
+            assert_eq!(error["code"], "KS_VERSION_INSTALL", "{label}");
+            assert!(remove(home, "1.0.0").is_err(), "{label}");
         }
     }
 

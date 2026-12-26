@@ -338,6 +338,23 @@ fn an_update_renews_both_locks_or_neither() {
     assert_eq!(locks(&app), old);
 }
 
+/// Also when no program imports it, so that only the library itself can tell.
+#[test]
+fn an_update_renews_no_lock_for_a_library_that_does_not_compile() {
+    let mut app = locked();
+    app.put("main.kscript", "echo 1");
+    app.ok(&["lock"]);
+    app.ok(&["lock", "--env", "dev"]);
+    let wrong = "export fn one(): int => \"two\"";
+    let wire = library(WIRE, "0.1.0-rc.2", wrong, &[]);
+    app.catalogue = Catalogue::new().add(wire).build();
+    let old = locks(&app);
+    let reply = app.ok(&["lib", "update"]);
+    assert_eq!(reply["compiles"], false, "{reply}");
+    assert_eq!(reply["locks"]["why"], "compile", "{reply}");
+    assert_eq!(locks(&app), old);
+}
+
 #[test]
 fn a_dry_run_says_the_same_and_writes_nothing() {
     let app = App::behind();

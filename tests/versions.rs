@@ -502,3 +502,40 @@ fn a_command_that_setup_did_not_install_switches_nothing() {
         assert_eq!(refusal(&run(args)), "KS_VERSION_UNMANAGED", "{args:?}");
     }
 }
+
+/// The rewrite of a project file keeps its permissions.
+#[test]
+fn a_pin_keeps_the_permissions_of_the_project_file() {
+    let computer = Computer::new("mode");
+    computer.keep("2.0.3", true);
+    computer.write("shop/kscript.json", r#"{"schemaVersion":1}"#);
+    let file = computer.0.join("shop/kscript.json");
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+    for args in [&["version", "pin", "2.0.3"][..], &["version", "unpin"]] {
+        computer.result(args);
+        let mode = fs::metadata(&file).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600, "{args:?}");
+    }
+}
+
+/// The kept release is asked about itself between the read and the write, so
+/// its script stands in for somebody who edits the file meanwhile.
+#[test]
+fn a_pin_leaves_a_project_file_that_changed_meanwhile() {
+    let computer = Computer::new("meanwhile");
+    computer.keep("2.0.3", true);
+    computer.write("shop/kscript.json", r#"{"schemaVersion":1}"#);
+    let newer = r#"{"schemaVersion":1,"name":"acme/shop"}"#;
+    let file = computer.0.join("shop/kscript.json");
+    let script = format!(
+        "#!/bin/sh\necho '{newer}' > '{}'\necho '{{\"result\":{{\"commands\":[\"version\"]}}}}'\n",
+        file.display()
+    );
+    computer.write("home/versions/2.0.3/bin/script", &script);
+    let binary = computer.0.join("home/versions/2.0.3/bin/kscript");
+    fs::remove_file(&binary).unwrap();
+    support::copy_program(computer.0.join("home/versions/2.0.3/bin/script"), binary);
+    let ran = computer.run(&["version", "pin", "2.0.3", "--json"]);
+    assert_eq!(refusal(&ran), "KS_IO");
+    assert_eq!(computer.read("shop/kscript.json"), format!("{newer}\n"));
+}

@@ -278,15 +278,21 @@ pub(crate) fn update(names: &[String], dry: bool, anyway: bool) -> Result<Value>
     // Also when nothing moves: the reply says whether the project compiles.
     let there = main.is_file();
     let mut lacks = false;
+    // A moved library that does not compile, so no lock may vouch for it.
+    let mut unfit = false;
     if !ids.is_empty() || there {
         let mut check = Check::new(root, &data, &change, &omit)?;
         // The main program first: a right that only a library lacks is not its.
         let mut broken = None;
+        let mut reached = None;
         if there {
             let scratch = check.entry();
             check.enter(main.canonicalize().map_err(|_| denied())?)?;
             broken = check.refusal(None)?;
             lacks = !check.needs.is_empty();
+            if broken.is_none() {
+                reached = Some(check.reached()?);
+            }
             check.enter(scratch)?;
         }
         for id in &ids {
@@ -295,7 +301,8 @@ pub(crate) fn update(names: &[String], dry: bool, anyway: bool) -> Result<Value>
                 continue;
             };
             // It may only compile inside a program, unless an older copy that
-            // stays is in the way.
+            // stays is in the way. Without such a program it counts as broken.
+            unfit |= !reached.as_ref().is_some_and(|program| program.holds(id));
             let behind = |other: &String| {
                 let pin = pins.get(other.as_str());
                 let had = pin.and_then(|pin| pin["version"].as_str());
@@ -345,7 +352,7 @@ pub(crate) fn update(names: &[String], dry: bool, anyway: bool) -> Result<Value>
             at.is_some_and(|at| exact(&root.join(at), pin))
         });
         let clean: BTreeSet<String> = clean.map(|(id, _)| (*id).to_owned()).collect();
-        let blocked = if !problems.is_null() {
+        let blocked = if !problems.is_null() || unfit {
             Some(json!({"why": "compile"}))
         } else {
             needs.first().map(
@@ -359,7 +366,8 @@ pub(crate) fn update(names: &[String], dry: bool, anyway: bool) -> Result<Value>
         locks = renewal.renew(&moved, &clean, blocked);
     }
     // Unknown without a main program, unless a library already failed.
-    let compiles = (there || !problems.is_null()).then(|| problems.is_null() && !lacks);
+    let compiles =
+        (there || !problems.is_null() || unfit).then(|| problems.is_null() && !lacks && !unfit);
     let mut reply = json!({
         "updated": updated, "added": added, "kept": kept, "needs": needs,
         "changed": changed && !dry, "compiles": compiles

@@ -51,6 +51,12 @@ pub(crate) struct Reached {
     local: Names,
 }
 
+impl Reached {
+    pub(crate) fn holds(&self, package: &str) -> bool {
+        self.names.contains(package)
+    }
+}
+
 struct Lock {
     /// The program whose own files are listed.
     entry: String,
