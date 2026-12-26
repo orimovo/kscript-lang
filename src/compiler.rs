@@ -5917,6 +5917,25 @@ impl Compiler<'_, '_> {
                 self.emit(Op::Host(key));
                 return Ok(result.into());
             }
+            E::Name(n) if n == crate::syntax::FITS_CALL => {
+                let [
+                    value,
+                    Arg {
+                        value:
+                            Expr {
+                                kind: E::Str(ty), ..
+                            },
+                        ..
+                    },
+                ] = args
+                else {
+                    return Err(err("KS_ARGUMENT", self.at, "Unknown call"));
+                };
+                self.expr(&value.value)?;
+                let key = self.key(&format!("|{ty}"));
+                self.emit(Op::Boundary(key));
+                return Ok("bool".into());
+            }
             E::Name(n) if n == "assert" => {
                 // Synthetic trees and editor overlays can bypass file parsing.
                 if !crate::modules::is_test_source(&self.cx.modules[self.module].path) {

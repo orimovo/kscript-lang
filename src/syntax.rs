@@ -605,6 +605,9 @@ const _: () = assert!(size_of::<Markup>() <= 48);
 
 /// The parameter of a shorthand callback such as `.active` or `->trim()`.
 pub const IMPLICIT: &str = "#it";
+/// The call inside the generated check of a stored value: a value and a type.
+/// No source can write its name.
+pub(crate) const FITS_CALL: &str = "#fits";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Modifier {
