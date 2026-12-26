@@ -28,6 +28,7 @@ Push the branch and read its run. The full suite is not needed on your own machi
 | Branch tests, some tests | By hand, with names | Only the Linux tests whose name holds one of the words | 2 | 2 | 2 min |
 | CI, PR behind main | Every push to a PR | Linux tests, packages, budgets, soak and the [library tests](#the-library-tests-before-a-merge). Every OS for [sensitive changes](../tools/ci_platforms.py) | 28 | 65 | 6 min |
 | CI, PR that holds main | Every push to a PR | Everything, on Linux, Windows and macOS | 51 | 147 | 7 min |
+| CI, [PR of documents only](#documents-only) | Every push to a PR that changes only `docs/`, `plans/` or `progress/` | Repository checks and the tests that read documents, on Linux | 4 | about 3 | 3 min |
 | CI by hand | By hand, for any branch | Everything a push to main runs, and the library tests | 50 | 155 | 7 min |
 
 ```sh
@@ -53,6 +54,22 @@ gh run view RUN_ID                                                         # nam
 | `ci-ok` of a run by hand | It counts for a PR with the same commit until the PR's own run reports. It tests the branch, the PR's run tests the branch merged into main |
 
 `ci.yml` and `branch.yml` run the same steps from [tests.yml](../.github/workflows/tests.yml), so a new check goes there once.
+
+### Documents only
+
+A pull request into main that changes files under `docs/`, `plans/` and `progress/` and nothing else builds no package, on one operating system. `ci-ok` still reports.
+
+| Runs | Left out |
+| --- | --- |
+| The repository checks, as every run | Packages, installs, attacks, budgets, soak and the profile |
+| The `documents` job of [tests.yml](../.github/workflows/tests.yml): `docs_drift` and the other tests that read documents. [tools/check.py](../tools/check.py) refuses a test that reads one and is not in its list | The rest of the Rust tests, the library tests, Windows and macOS |
+
+| Still runs everything | Why |
+| --- | --- |
+| A change to `docs/guide.md` | The installer jobs run its commands with a built `kscript` |
+| A push to main and a run by hand | A test of documents that fails only on Windows or macOS shows on main |
+
+[tools/ci_platforms.py](../tools/ci_platforms.py) decides it. A diff that it cannot read is not documents only.
 
 ### The library tests before a merge
 
