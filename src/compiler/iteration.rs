@@ -450,7 +450,7 @@ impl Compiler<'_, '_> {
                 wanted[0].value.kind = E::Bool(true);
                 let given = self.builtin_args("list", name, &wanted)?;
                 let key = self.key(name);
-                self.emit(Op::Method(key, given.count));
+                self.emit(Op::Method(key as u32, given.count as u32));
                 Ok(Some("int".into()))
             }
         }
@@ -577,7 +577,7 @@ impl Compiler<'_, '_> {
             self.emit(Op::Load(items));
             self.emit(Op::Load(out));
             let split = self.key("#splitBy");
-            self.emit(Op::Method(split, 1));
+            self.emit(Op::Method(split as u32, 1));
         } else {
             self.emit(Op::Load(out));
             if name == "count" {
