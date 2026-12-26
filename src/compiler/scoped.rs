@@ -1131,6 +1131,9 @@ impl Compiler<'_, '_> {
             place: None,
             stacked: None,
             updating: None,
+            plain_call: None,
+            picked_call: false,
+            own_result: None,
             returned: (usize::MAX, updates::Back::Other),
             kept: None,
         };
@@ -3783,7 +3786,7 @@ impl Compiler<'_, '_> {
 
 // The signature key shared by every function value. Function IDs start at 1.
 #[cfg(feature = "host")]
-const FUNCTIONS: usize = usize::MAX;
+pub(super) const FUNCTIONS: usize = usize::MAX;
 
 #[cfg(feature = "host")]
 impl Context<'_> {
@@ -3820,7 +3823,7 @@ impl Context<'_> {
     }
 
     /// Every body, with its module and spans, in the order of its number.
-    fn bodies<'a>(
+    pub(super) fn bodies<'a>(
         &'a self,
         sources: &'a [(String, Vec<Span>)],
     ) -> Vec<(usize, &'a Body, &'a Vec<Span>)> {
@@ -4144,15 +4147,15 @@ const APP_DATA: &str = "app-data";
 
 /// Calls of a reviewed adapter that need a right of their own.
 #[cfg(feature = "host")]
-struct Right {
+pub(super) struct Right {
     name: &'static str,
-    calls: &'static [&'static str],
+    pub(super) calls: &'static [&'static str],
     held: fn(&Module) -> bool,
     refused: &'static str,
 }
 
 #[cfg(feature = "host")]
-const RIGHTS: [Right; 5] = [
+pub(super) const RIGHTS: [Right; 5] = [
     // A question in somebody else's name could be for a password.
     Right {
         name: "ask",
@@ -4233,7 +4236,7 @@ fn a_refused_right_says_what_to_add_to_the_manifest() {
 
 /// The function that this operation can run.
 #[cfg(feature = "host")]
-fn reached(op: &Op) -> Option<usize> {
+pub(super) fn reached(op: &Op) -> Option<usize> {
     match *op {
         Op::Call(id, _) | Op::Closure(id, _, _) | Op::Attach(_, id, _) | Op::Invoke(id, _, _) => {
             Some(id)

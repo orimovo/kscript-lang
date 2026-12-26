@@ -881,6 +881,7 @@ impl<'a> Context<'a> {
         }
         self.declarations.push(&SIGNATURE);
         self.program.rules.push(Rule {
+            shape: 0,
             base: OPAQUE,
             name: OPAQUE.into(),
             ..instances::placeholder()

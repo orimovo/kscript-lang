@@ -1362,6 +1362,7 @@ impl Val {
             (Map(a), Map(b)) => {
                 a.same(b)
                     || a.mark() == b.mark()
+                        && a.shape() == b.shape()
                         && a.len() == b.len()
                         && a.iter()
                             .zip(b.iter())
@@ -1791,6 +1792,13 @@ impl Val {
             (Str(s), _, _) => text_method(s, name, args),
             (Bytes(b), _, _) => bytes_method(&b, name, args),
             (List(xs), _, _) => list_method(&xs, name, args),
+            // A struct stays one while no new field joins it.
+            (Map(xs), "set" | "merge" | "remove", _) if xs.shape() != 0 => {
+                Ok(match map_method(&xs, name, args)? {
+                    Map(out) => Map(out.with_shape(xs.shape())),
+                    other => other,
+                })
+            }
             (Map(xs), _, _) => map_method(&xs, name, args),
             (Money(c, n), "split", [Int(p)]) if (1..=10000).contains(p) => Ok(List(Shared::new(
                 (0..*p)

@@ -1747,6 +1747,54 @@ echo van->describe()
 echo literal->describe()
 ```
 
+### A type's own method wins
+
+A method of a type runs where a built-in or an imported function has the same name, also when the type comes from another file or a package (unreleased; up to 0.17.0 the built-in ran). Where the type of a value is not written, the call picks when it runs.
+
+```kscript
+struct Box {
+    size: int
+    fn get(key: string): string => 'own'
+}
+for value in [Box(size: 1), {size: 2}] {
+    echo value->get('size')
+}
+```
+
+This prints `own` and `2`.
+
+A call picks only a method of a type that the calling file could write, and never one that needs a right: there it stops with `KS_UNTYPED_CALL`, so give the variable its type. A package cannot name a type of your application, so it gets the built-in, and private fields stay hidden from it.
+
+| The value | What runs |
+| --- | --- |
+| Written as the type, imported here | The type's method |
+| Of no written type, or of a type that this file does not import | The method of the struct it is, when this file could write the type, else the built-in |
+| Its type is not exported, seen from another file | The built-in |
+| The arguments do not fit the method by their written types, or it no longer passes its type | The built-in |
+| Its own method needs a right (files, network, a service), and this file could write the type | `KS_UNTYPED_CALL` |
+| `->type()` and `any->toJson()` | The built-in |
+
+In such a call, an argument that calls something takes no type from the parameter, so it runs the same whichever method is picked.
+
+Calls of this kind among each other's arguments multiply what is built, so a deep nest stops with `KS_LIMIT` at the call: past eight nested where one type has the method, four where three do. Give the value a type, or put the inner result in a variable first.
+
+The method gives its own type, which need not be the built-in's. Where the result goes straight into a written type that it does not fit, the `KS_TYPE` failure names the method that ran, such as `Box.get`.
+
+`check` warns at a method that needs a right and has the name of a built-in of a map, such as `get` or `set`.
+
+A value stays a struct for these calls only where the code made it one:
+
+| Change | Still a struct |
+| --- | --- |
+| `box.size = 9`, `->set` of its own field, `->merge` of its own fields, `->remove` | Yes, while every field still passes. Else the built-in runs |
+| `->set` or `->merge` that adds a field | No, a plain map |
+| JSON, a cache, a queue or a session and back | No, until a written type reads it |
+| A plain map with the same fields | No, never |
+
+Nothing else shows the difference: `==`, `.keys()`, `.length`, `echo` and `toJson` see the same fields.
+
+Check: `cargo test --locked --features host --test it -- method_wins:: pick_rights::`.
+
 ### Lists and maps that start empty
 
 ```kscript
