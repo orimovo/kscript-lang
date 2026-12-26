@@ -248,6 +248,8 @@ impl Compiler<'_, '_> {
             reads: None,
             placed: None,
             dropped: Default::default(),
+            place: None,
+            stacked: None,
             updating: None,
             returned: (usize::MAX, updates::Back::Other),
             kept: None,
@@ -281,6 +283,7 @@ impl Compiler<'_, '_> {
             )?;
             match lambda.typed {
                 true => child.raising_body(&f.body, result)?,
+                false if f.result.is_none() => child.open_body(&f.body, result)?,
                 false => child.handler_body(&f.body, result)?,
             }
         }

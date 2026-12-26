@@ -1,6 +1,6 @@
 # Sign-in: old KScript against native
 
-[All areas](README.md). 63 of 85 work.
+[All areas](README.md). 64 of 85 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -74,7 +74,7 @@
 | 08-068 | Print a new signing key for the provider | ❌ Missing | low | None | Part of the provider | Follows the provider decision |
 | 08-069 | Give each browser a lasting guest id | ✅ Works |  | auth.guestId(request) gives an id that lasts a year in the __Host-guest cookie, and auth.forgetGuest ends it. Test: sessions::a_lasting_guest_id_does_not_show_its_secret, tests/sessions.py |  |  |
 | 08-070 | Keep each record to its owner | ✅ Works |  | An owner field and Note->where(owner: user.subject) before find, rows, update or delete Test: kscript-libraries tests/storage-where.test.kscript |  |  |
-| 08-071 | Have the owner filled in and guarded by the model itself | 🔨 Partly | medium | Store user.subject yourself and name it in each query: Note->where(owner: user.subject). 'A model declaration grants no row-level authorization' (libraries/kscript-orm/README.md). Same feature as 09-033 | Forget where(owner:) once and a page shows everybody's rows. Nothing fills in the owner, refuses another one on create, or gives a mine() scope | A model option such as owned: true that needs a user for every query? |
+| 08-071 | Have the owner filled in and guarded by the model itself | ✅ Works, written differently |  | `with [orm.Owned]` on a model: `ownedBy(who)` fills in and guards the owner, and a query without it is refused. Test: libs/tests/storage-fields.test.kscript |  |  |
 | 08-072 | Move a guest's records to their account when they sign in | 🔨 Partly | medium | auth.attempt and auth.attemptCode give the person beside the cookie, so the sign-in handler can move the rows, and session values come along by themselves. Test: tests/sessions.py (the basket moves), tests/sessions.test.kscript | You write one UPDATE for each table, while the old adopt_guest setting moved the rows of Ownable models for you. |  |
 | 08-073 | Add sign-up, sign-in, resets and an account page with one command | ✅ Works, written differently |  | kscript make auth [--api] [--passkeys] writes the pages to sign up, sign in, reset, confirm and look after an account, after a yes or with --add (docs/auth.md#the-pages-of-kscript-make-auth) Test: tests/make_auth.rs, and kscript-libraries tests/make_auth.py |  |  |
 | 08-074 | Try sign-in on http://localhost while building | ✅ Works, written differently |  | http://localhost, 127.0.0.1 and [::1] count in the `local` and `dev` environments, from source and on the same computer only. `--service local` has accounts and shows their mail in the terminal Test: kscript-libraries tests/signed_in.py, tests/local_service.rs |  |  |

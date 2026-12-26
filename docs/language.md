@@ -896,7 +896,20 @@ An unknown method or function names itself and, where there is one, what to writ
 
 `text->split(..)` returns `list<string>`, and an item of a `list<string>` is a `string`, so `parts[0]->length()` fails the check. ⚠️ A `var` that starts as a split result keeps that type: `parts = parts->map(->toInt())` needs a new binding.
 
+### A function of your own as a method
+
+A function whose first parameter is `self` is a method in its own file and in the files that import it. An imported one named like a built-in method for the same type is `KS_METHOD_AMBIGUOUS` at the call.
+
+In its own file it comes last: a method of the type, an import or a built-in with the same name keeps the call. So a function can wrap one, such as `fn upper(self: string) => self->upper() + "!"`, called as `upper(text)`.
+
+```kscript
+fn shout(self: string): string => self->upper() + "!"
+echo "hi"->shout()
+```
+
 ### Null safety
+
+`x?->upper()` calls the method only when `x` holds a value, and otherwise gives `null`. What follows in the chain needs `?->` or `??` too. On its own line it [updates a `var`](#methods-on-their-own-line) as `->` does.
 
 A `T?` value may be compared, read with `?.`, defaulted with `??` or passed where `T?` or `any` is expected. Operators, `->` methods, indexing, `for`, conditions and `T` arguments report `KS_NULLABLE` until a check narrows it. A check works on a binding or a field path such as `book.author`.
 
@@ -960,6 +973,21 @@ schedule(task, after: 30m)
 The desired shorthand `folder->copy(to: /dir, recursive)` is refused: `/dir` in a value is the start of a [pattern](#a-slash), and a path can hold spaces and backslashes. Keep quoted paths portable. Today's file API includes `->copy_to(path)`. The folder example proposes a new API, beyond a case rename.
 
 **Boolean flags and local variables.** If an in-scope variable has the same name as the boolean parameter at its positional slot, the call reads the variable. For example, `authorize(permitted)` passes false when the local value is false. After a named argument, in a choice group or at a different position, spell out a colliding name as `recursive: recursive` or `recursive: true`. Ambiguous shorthand produces `KS_ARGUMENT`. Unshadowed flags retain their usual shorthand.
+
+### Members of an enum
+
+`Size.values` lists the members in the order written, so a select box or a check never repeats the names. No member is called `values`. A value of its own for each member is a function with a `match`.
+
+```kscript
+enum Size { small, large }
+fn price(self: Size): int => match self {
+    Size.small => 200
+    Size.large => 350
+}
+for size in Size.values { echo "{size} {size->price()}" }
+```
+
+A member may have any name, also a reserved word such as `and`. An enum has at most 4096 members, a record at most 256 fields. A longer one is `KS_SYNTAX` with the `limit`.
 
 ### Contextual enum members
 
@@ -1031,6 +1059,39 @@ echo label(Lookup.stale(id: 2))
 `any` replaces `_` as the catch-all and as the skipped payload field. `_` still works in both places until the libraries have moved. `any =>` starts the catch-all only as an arm of a `match`; in a type position `any` is the untyped type.
 
 There are no guards: an arm is a variant or `any`, so one variant cannot be half covered. The last arm of a closed `match` runs without a test, since earlier arms ruled out every other variant. An arm that is not a literal member (a variable holding one) covers nothing. The check is the same on the VM and the standalone executable because it runs in the compiler. ⚠️ A `match` over an enum that has a catch-all after every variant fails to compile with `KS_UNREACHABLE`; delete it.
+
+#### Several values, ranges and blocks in one arm
+
+```kscript
+fn grade(score: int): string => match score {
+    0, 1, 2 => "low"
+    3..7 => "middle"
+    7..=10 => "high"
+    any => "off the scale"
+}
+var seen = 0
+for score in [1, 5, 9] {
+    match grade(score) {
+        "high" => {
+            echo "found one"
+            break
+        }
+        any => seen += 1
+    }
+}
+echo seen
+```
+
+| Arm | Rule |
+| --- | --- |
+| `1, 2 =>` | Any of the values or members. With several members, a tagged enum or union arm binds nothing |
+| `3..7`, `7..=10` | `..` stops before the end and `..=` takes it, as everywhere. For `int`, `float`, `money`, `duration` and text |
+| Ranges and values that overlap, or a range that holds no value | `KS_UNREACHABLE` |
+| `=> { .. }` | Statements. Where the `match` gives a value, the last line is that value. A block with no value there is `KS_TYPE` |
+| `=> echo`, `return`, `break`, `continue`, `total += n` | One statement, on the line of the arm |
+| A map as an arm's value | `{key: value}` and `{}` stay maps |
+
+See the [match tests](../tests/match_arms.rs).
 
 #### Variants come from construction or `decode`
 
@@ -1165,6 +1226,16 @@ KScript itself ends with 2 for wrong usage and 3 for an error, so 1 and 4 upward
 
 ## Expressions and control flow
 
+A statement ends with its line, unless the next line goes on from it.
+
+| The next line starts with | It is |
+| --- | --- |
+| `.`, `?.`, `->`, `*`, `==`, `??`, `and` and other operators | The same statement |
+| `+` or `-` and then a space | The same statement: `total` then `- 2` |
+| `-2` or `-x`, with no space | A value of its own, such as the last line of a block that gives it |
+
+A statement that is only a value does nothing, so it is `KS_NO_EFFECT`: a name, a literal, `-2` or a comparison alone on a line. A line that can stop the run stays: a call, an index, a field, arithmetic on names and `x ?? throw`. So does `null`, which says "do nothing". In the shell, the last value is shown. See the [tests](../tests/no_effect.rs).
+
 `if … else` is an expression when each branch is a single value in braces. It needs an `else`. Keep the ternary for one-line cases. An `else if` chain is a flat list of branches, so its length is limited only by the source size.
 
 ```kscript
@@ -1174,7 +1245,7 @@ echo if n < 0 { "negative" } else if n == 0 { "zero" } else { "positive" }
 echo n > 5 ? "big" : "small"
 ```
 
-Write the logical operators as words: `and`, `or` and `not`. The symbols `&&`, `||` and `!` report `KS_SYNTAX`. The diagnostic's `replacement` field holds the word, and `kscript fmt` rewrites them. A condition must be a `bool`. `if 1 => …` reports `KS_TYPE` with `expected` and `actual` fields. A `match` needs a final `any` arm. Without one it reports `KS_SYNTAX` with `expected: "any"` at the closing brace.
+Write the logical operators as words: `and`, `or` and `not`. The symbols `&&`, `||` and `!` report `KS_SYNTAX`. The diagnostic's `replacement` field holds the word, and `kscript fmt` rewrites them. A condition must be a `bool`. `if 1 => …` reports `KS_TYPE` with `expected` and `actual` fields. `==` and `!=` between types that can never be equal, such as an `int` and text, report `KS_TYPE`. Two optional types may both be `null`, so `int? == string?` is allowed. A `match` needs a final `any` arm. Without one it reports `KS_SYNTAX` with `expected: "any"` at the closing brace.
 
 `catch` and `finally` are reserved words, so a bare `return` can be followed by a handler on the same line: `try => return catch => echo "failed"`. The other reserved words are `true`, `false`, `null`, `not`, `let`, `var`, `const`, `if`, `else`, `while`, `for`, `fn`, `break`, `continue`, `return`, `echo`, `export` and `import`.
 
@@ -1240,6 +1311,8 @@ Tests: `tests/part_loops.rs`.
 ### Strings
 
 Double-quoted strings interpolate `{expression}`. Their escapes are `\"`, `\\`, `\/`, `\b`, `\f`, `\n`, `\r`, `\t`, `\uXXXX` (with surrogate pairs), `\u{X}` with one to six hexadecimal digits, and `\{` and `\}` for literal braces. Any other escape reports `KS_SYNTAX`. An interpolation that never closes, such as `"a {{ b"`, reports `KS_SYNTAX` at its opening brace. Single-quoted strings never interpolate and only escape `\'` and `\\`.
+
+A text block ends at the same number of backticks that opened it. Open it with four to hold a block of three, such as a Markdown file with code in it. A source file may start with a byte order mark and may have Windows line ends.
 
 ### A slash
 
@@ -1515,6 +1588,8 @@ echo reader->read("news")
 The method returns `missing` for the empty key. The type handler returns `cached: offline` for the network failure. With an empty fallback it rethrows the failure to the caller.
 
 A `fn` declaration inside a block is sugar for a local function value. It keeps the declared form's typed parameters and can use enclosing bindings. A local function cannot call itself.
+
+A local function or an `fn` value with no written result may end without one, or `return` alone, and then gives `null`: `xs->map(fn(x) { echo x })`. A written result is given on every path.
 
 ```kscript
 const limit = 5
@@ -2758,7 +2833,7 @@ A top-level named block can list its steps instead of declaring `build`. Each st
 
 ### Doc comments and attributes
 
-`///` lines above a declaration are Markdown documentation. A closed set of attributes can follow them. There are no user-defined attributes and no macros. This is F19, decided by the user on 17 December.
+`///` lines above a declaration are Markdown documentation. A closed set of attributes can follow them. There are no user-defined attributes and no macros. This is F19, decided by the user on 17 December. `@cases` and `@only` for tests were added on 25 December.
 
 ```kscript
 /// Adds one to a number.
@@ -2781,6 +2856,8 @@ export fn plusOne(x: int): int => x + 1
 | `@experimental` | Use sites report `KS_EXPERIMENTAL` as information | No arguments |
 | `@internal` | Exported but left out of docs and completion | Exports only |
 | `@throws(Kind, …)` | Documented failures of a function | A direct `throw` of an unlisted type is `KS_THROWS` (warning). Callees are not traced |
+| `@cases(rows)` | [One test for each row](testing.md#set-up-make-a-table-skip) that `rows()` gives | Functions only, one name |
+| `@only` | Run [only the marked tests](testing.md#set-up-make-a-table-skip) | Functions only, no arguments |
 
 | Rule | Detail |
 | --- | --- |
