@@ -154,12 +154,133 @@ fn a_body_is_read_before_a_worker_is_taken() {
         "Content-Length: 6\r\nContent-Length: 6",
         "Content-Length: +6",
         "Content-Length: 99999999",
-        "Transfer-Encoding: chunked",
-        "Expect: 100-continue\r\nContent-Length: 6",
+        "Transfer-Encoding: identity",
+        "Expect: something\r\nContent-Length: 6",
     ] {
         let mut stream = connect(address);
         write!(stream, "POST / HTTP/1.1\r\n{head}\r\n\r\n").unwrap();
         let got = ready(&sockets, Duration::from_secs(2)).expect(head);
+        assert_eq!(got.remainder, b"");
+    }
+}
+
+#[test]
+fn a_client_that_holds_its_body_back_is_asked_for_it() {
+    let (sockets, address) = serve(16, 5);
+    let word = b"HTTP/1.1 100 Continue\r\n\r\n";
+    let mut polite = connect(address);
+    polite
+        .write_all(b"POST / HTTP/1.1\r\nExpect: 100-Continue\r\nContent-Length: 6\r\n\r\n")
+        .unwrap();
+    // The body is read before a worker is taken, as for any other request.
+    assert!(ready(&sockets, Duration::from_millis(200)).is_none());
+    let mut got = vec![0; word.len()];
+    polite.read_exact(&mut got).unwrap();
+    assert_eq!(got, word);
+    polite.write_all(b"abcdef").unwrap();
+    let got = ready(&sockets, Duration::from_secs(2)).unwrap();
+    assert_eq!(got.remainder, b"abcdef");
+}
+
+const CHUNKED: &str = "POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n";
+
+#[test]
+fn a_body_in_chunks_reaches_the_program_with_its_length() {
+    let (sockets, address) = serve(16, 5);
+    let head = "POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 6\r\n\r\n";
+    let mut whole = connect(address);
+    write!(whole, "{CHUNKED}3\r\nabc\r\n3\r\ndef\r\n0\r\n\r\n").unwrap();
+    let got = ready(&sockets, Duration::from_secs(2)).unwrap();
+    assert_eq!(
+        (got.head.as_str(), got.remainder.as_slice()),
+        (head, &b"abcdef"[..])
+    );
+    // Split anywhere, also in a size and in the last line.
+    let mut slow = connect(address);
+    slow.write_all(CHUNKED.as_bytes()).unwrap();
+    for part in [
+        "0",
+        "3\r",
+        "\nab",
+        "c\r\n",
+        "A\r\n0123456789\r\n0\r\n",
+        "\r",
+    ] {
+        assert!(
+            ready(&sockets, Duration::from_millis(30)).is_none(),
+            "{part:?}"
+        );
+        slow.write_all(part.as_bytes()).unwrap();
+    }
+    slow.write_all(b"\n").unwrap();
+    let got = ready(&sockets, Duration::from_secs(2)).unwrap();
+    assert_eq!(got.remainder, b"abc0123456789");
+}
+
+#[test]
+fn chunks_that_are_not_plain_and_whole_reach_no_program() {
+    let (sockets, address) = serve(64, 5);
+    let large = crate::values::MAX_BYTES;
+    for (sent, status) in [
+        ("3;x=1\r\nabc\r\n0\r\n\r\n".to_owned(), "400"),
+        ("3 \r\nabc\r\n0\r\n\r\n".to_owned(), "400"),
+        ("0x3\r\nabc\r\n0\r\n\r\n".to_owned(), "400"),
+        ("+3\r\nabc\r\n0\r\n\r\n".to_owned(), "400"),
+        ("\r\n".to_owned(), "400"),
+        ("3\nabc\r\n0\r\n\r\n".to_owned(), "400"),
+        ("3\r\nabcd\r\n0\r\n\r\n".to_owned(), "400"),
+        ("000000003\r\nabc\r\n0\r\n\r\n".to_owned(), "400"),
+        ("0\r\nX-Trailer: 1\r\n\r\n".to_owned(), "400"),
+        ("0\r\n\r\nGET / HTTP/1.1\r\n\r\n".to_owned(), "400"),
+        (format!("{:x}\r\n", large + 1), "413"),
+        (
+            format!("{large:x}\r\n{}\r\n1\r\n", "a".repeat(large)),
+            "413",
+        ),
+    ] {
+        let mut stream = connect(address);
+        stream.write_all(CHUNKED.as_bytes()).unwrap();
+        // The answer can come before all of it is sent.
+        let _ = stream.write_all(sent.as_bytes());
+        assert!(
+            ready(&sockets, Duration::from_millis(300)).is_none(),
+            "{status}"
+        );
+        let mut got = [0; 12];
+        stream.read_exact(&mut got).unwrap();
+        assert_eq!(&got[9..], status.as_bytes(), "{:.40}", sent);
+    }
+    // A body that ends early is no body either.
+    let mut short = connect(address);
+    write!(short, "{CHUNKED}3\r\nab").unwrap();
+    short.shutdown(std::net::Shutdown::Write).unwrap();
+    assert!(ready(&sockets, Duration::from_millis(300)).is_none());
+    let mut got = String::new();
+    short.read_to_string(&mut got).unwrap();
+    assert!(got.starts_with("HTTP/1.1 400"), "{got}");
+}
+
+#[test]
+fn only_one_plain_encoding_is_taken_apart() {
+    let (sockets, address) = serve(64, 5);
+    for head in [
+        "POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\nContent-Length: 3\r\n\r\n",
+        "POST / HTTP/1.1\r\nContent-Length: 3\r\nTransfer-Encoding: chunked\r\n\r\n",
+        "POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\nTransfer-Encoding: chunked\r\n\r\n",
+        "POST / HTTP/1.1\r\nTransfer-Encoding: chunked, chunked\r\n\r\n",
+        "POST / HTTP/1.1\r\nTransfer-Encoding: gzip, chunked\r\n\r\n",
+        "POST / HTTP/1.1\r\nTransfer-Encoding: identity\r\n\r\n",
+        "POST / HTTP/1.1\r\nTransfer-Encoding : chunked\r\n\r\n",
+        "POST / HTTP/1.1\r\nX: a\nTransfer-Encoding: chunked\r\n\r\n",
+        "POST / HTTP/1.1\r\n Transfer-Encoding: chunked\r\n\r\n",
+        "POST / HTTP/1.1\r\nUpgrade: x\r\nTransfer-Encoding: chunked\r\n\r\n",
+        "GET / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n",
+    ] {
+        let mut stream = connect(address);
+        stream.write_all(head.as_bytes()).unwrap();
+        // As it came, for the program to refuse.
+        let got = ready(&sockets, Duration::from_secs(2)).unwrap();
+        assert_eq!(got.head, head);
         assert_eq!(got.remainder, b"");
     }
 }
