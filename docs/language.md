@@ -325,6 +325,42 @@ This prints `code|min|Use 3 letters or more`, `uses|min|` and `||The end comes a
 | Not on | `trim`, `lower`, `upper`, `hidden`, sealed types and `rule match` |
 | `describe` | `messages` beside the rules, and `message` on a `crossFieldRules` entry |
 
+### Your own check
+
+`check: name` names a function of yours, or of a library, that takes the base type and gives a `bool`. Typed input runs it after the other rules.
+
+```kscript
+fn isLuhn(digits: string): bool {
+    var sum = 0
+    for i in 0..digits.length {
+        let at = digits.length - 1 - i
+        var n = digits->slice(at, at + 1)->toInt() ?? 0
+        if i % 2 == 1 {
+            n = n * 2
+        }
+        sum = sum + (n > 9 ? n - 9 : n)
+    }
+    return sum % 10 == 0
+}
+
+type Card with [string] {
+    pattern: /[0-9]{12,19}/
+    check: isLuhn else "That card number is not right"
+}
+
+let card: Card = '"4242424242424242"'->parseJson()
+echo card->mask("*", 4)
+```
+
+| Part | Behaviour |
+| --- | --- |
+| Runs | When a value is made: input, a struct field, an argument, `let`. A written literal too, when the program runs, not while it builds |
+| Refused | `false`, or anything thrown inside: the usual failure of a rule, with `rule` `check` and your message. What it threw is not shown |
+| No host | No file, network, database, setting, time or random numbers, and no `echo`. The build refuses it (`KS_CHECK`), in the function and everything it can reach, also a function value it only makes |
+| No nesting | It cannot use a type that has a check |
+| Step limit | 1,000,000 steps a value, also counted against the run. Over it, the run ends with `KS_STEP_LIMIT`, which `catch` cannot handle |
+| Not on | An exported `const`, a settings field, a sealed type |
+
 ## Cross-field rules
 
 A rule that needs two fields is a `rule` line on the `struct`, or in the block of a model: `orm Stay { id: orm.Id, starts: int, ends: int; rule starts < ends }`. Another block refuses it (`KS_SYNTAX`). In a block it does not start with a bracket.

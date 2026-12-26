@@ -2,7 +2,9 @@
 
 #[cfg(any(test, feature = "fast-build"))]
 use crate::vm::Body;
-use crate::vm::{Op, Program};
+#[cfg(any(test, feature = "host", feature = "fast-build"))]
+use crate::vm::Op;
+use crate::vm::Program;
 
 impl Program {
     /// Which bodies the entry can reach. Every operand that names a body must
@@ -11,7 +13,11 @@ impl Program {
         let mut found = vec![false; self.bodies.len()];
         let mut pending = vec![0];
         // A `check:` of a type is entered by its rule, not by an instruction.
-        pending.extend(self.rules.iter().filter_map(|r| Some(r.custom.as_ref()?.body)));
+        pending.extend(
+            self.rules
+                .iter()
+                .filter_map(|r| Some(r.custom.as_ref()?.body)),
+        );
         while let Some(body) = pending.pop() {
             if std::mem::replace(&mut found[body], true) {
                 continue;

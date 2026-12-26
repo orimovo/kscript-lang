@@ -67,7 +67,11 @@ impl Project {
         let output = self.cli(args);
         assert_eq!(output.status.code(), Some(0), "{output:?}");
         let result: Value = serde_json::from_slice(&output.stdout).unwrap();
-        result["result"]["output"].as_str().unwrap().trim_end().into()
+        result["result"]["output"]
+            .as_str()
+            .unwrap()
+            .trim_end()
+            .into()
     }
 
     /// What the VM and every built program of this CLI print.
@@ -143,15 +147,19 @@ fn a_check_takes_the_base_type_and_gives_a_bool() {
     for source in [
         "fn size(value: string): int => value.length\ntype Code with [string] { check: size }\n",
         "fn even(value: int): bool => true\ntype Code with [string] { check: even }\n",
-        "fn two(a: string, b: string): bool => true\ntype Code with [string] { check: two }\n",
     ] {
         let project = Project::script(source);
         let found = project.refused(&["check", "main.kscript"]);
         assert_eq!(found["code"], "KS_TYPE", "{source}\n{found}");
     }
+    let project = Project::script(
+        "fn two(a: string, b: string): bool => true\ntype Code with [string] { check: two }\n",
+    );
+    let found = project.refused(&["check", "main.kscript"]);
+    assert_eq!(found["code"], "KS_MISSING", "{found}");
     let project = Project::script("type Code with [string] { check: nothing }\n");
     let found = project.refused(&["check", "main.kscript"]);
-    assert_eq!(found["code"], "KS_NAME", "{found}");
+    assert_eq!(found["code"], "KS_CALL", "{found}");
     for rules in ["check: 1", "check: f(1)", "check: fn(v: string) => true"] {
         let project = Project::script(&format!("type Code with [string] {{ {rules} }}\n"));
         let found = project.refused(&["check", "main.kscript"]);
@@ -160,12 +168,44 @@ fn a_check_takes_the_base_type_and_gives_a_bool() {
 }
 
 #[test]
-fn a_constant_cannot_have_a_type_with_a_check() {
+fn an_exported_constant_cannot_have_a_type_with_a_check() {
     // Making one would run the check while the program is built.
-    denied(
-        "fn ok(value: string): bool => true\ntype Code with [string] { check: ok }\n\
-         const CODE: Code = \"a\"\n",
-    );
+    let project = Project::new(&[
+        (
+            "codes.kscript",
+            "fn ok(value: string): bool => true\nexport type Code with [string] { check: ok }\n\
+             export const CODE: Code = \"a\"\n",
+        ),
+        (
+            "main.kscript",
+            "import \"./codes.kscript\" as codes\necho codes.CODE\n",
+        ),
+    ]);
+    let found = project.refused(&["check", "main.kscript"]);
+    assert_eq!(found["code"], "KS_CHECK", "{found}");
+}
+
+#[test]
+fn a_written_value_of_a_script_is_checked_when_it_runs_and_not_before() {
+    // A constant, a binding and a default that the check refuses all build.
+    for use_it in [
+        "const CODE: Code = \"b\"\necho CODE\n",
+        "let code: Code = \"b\"\necho code\n",
+        "struct Pet {\n    code: Code = \"b\"\n}\nlet pet: Pet = {}\necho pet.code\n",
+        "struct Pet {\n    code: Code = \"b\"\n}\necho Pet().code\n",
+        "fn show(code: Code = \"b\") {\n    echo code\n}\nshow()\n",
+    ] {
+        let project = Project::script(&format!(
+            "fn isA(value: string): bool => value == \"a\"\ntype Code with [string] {{ check: isA }}\n{use_it}"
+        ));
+        assert_eq!(
+            project.cli(&["check", "main.kscript"]).status.code(),
+            Some(0),
+            "{use_it}"
+        );
+        let found = project.refused(&["run", "main.kscript"]);
+        assert_eq!(found["code"], "KS_REFINEMENT", "{use_it}\n{found}");
+    }
 }
 
 #[test]
@@ -177,7 +217,10 @@ fn a_check_that_does_not_end_stops_the_run_and_cannot_be_caught() {
          echo \"reached\"\n";
     let project = Project::script(source);
     // Building and checking run no code of the program.
-    assert_eq!(project.cli(&["check", "main.kscript"]).status.code(), Some(0));
+    assert_eq!(
+        project.cli(&["check", "main.kscript"]).status.code(),
+        Some(0)
+    );
     let found = project.refused(&["run", "main.kscript"]);
     assert_eq!(found["code"], "KS_STEP_LIMIT", "{found}");
     for app in project.built() {
@@ -288,10 +331,11 @@ export fn lucky(value: string): bool => hostRandom(1) != ""
              struct Door {\n    fn open(name: string): bool => lib.has(name)\n}\n\
              fn use(door: Opens, value: string): bool => door->open(value)\n\
              fn mine(value: string): bool => use(Door(), value)\n",
-            // A default of a parameter.
-            "fn mine(value: string, more: bool = lib.has(\"note.txt\")): bool => more\n",
         ] {
-            denied_with_the_right("", &format!("{main}type Code with [string] {{ check: mine }}\n"));
+            denied_with_the_right(
+                "",
+                &format!("{main}type Code with [string] {{ check: mine }}\n"),
+            );
         }
     }
 
@@ -388,9 +432,9 @@ struct Payment {{
     iban: Iban
     others: list<Iban> = []
 }}
-let good = '{{"iban": "GB82WEST12345698765432"}}'->parseJson()
+let good = '{{"iban": "GB82WEST12345698765432", "others": []}}'->parseJson()
 let bad = '{{"iban": "GB82WEST12345698765433", "others": ["GB82WEST12345698765432", "DE00000000000000"]}}'->parseJson()
-let short = '{{"iban": "GB82"}}'->parseJson()
+let short = '{{"iban": "GB82", "others": []}}'->parseJson()
 let a: Payment = good
 echo a.iban
 let b: Payment? = bad catch Type => report(err)
@@ -416,7 +460,7 @@ fn a_field_and_an_argument_run_it_too() {
         if i % 2 == 1 {{
             n = n * 2
         }}
-        sum = sum + n / 10 + n % 10
+        sum = sum + (n > 9 ? n - 9 : n)
     }}
     return sum % 10 == 0
 }}

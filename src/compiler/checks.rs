@@ -7,7 +7,8 @@ use crate::syntax::Param;
 pub(super) const CONSTANT: &str =
     "A constant cannot have a type with a check: no code runs while building. Use let";
 #[cfg(feature = "host")]
-const HOST: &str = "A check cannot use the host, so no file, network, service, setting, time or random numbers";
+const HOST: &str =
+    "A check cannot use the host, so no file, network, service, setting, time or random numbers";
 const OUTPUT: &str = "A check cannot write output";
 const SLOT: &str = "A check cannot use an add-on's slot";
 const NESTED: &str = "A check cannot use a type that has a check";
@@ -38,12 +39,7 @@ fn caller(base: &str, named: &Expr) -> Function {
         start,
         end,
     }];
-    let call = match &named.kind {
-        E::Property(owner, name, _, offset) => {
-            E::Method(owner.clone(), name.clone(), value, *offset)
-        }
-        _ => E::Call(Box::new(named.clone()), value),
-    };
+    let call = E::Call(Box::new(named.clone()), value);
     Function {
         builder: None,
         generic: None,
@@ -72,7 +68,7 @@ impl Context<'_> {
     /// Each rule with a check, the file that declares it and its caller.
     pub(super) fn check_functions(&self) -> Vec<(usize, usize, Function)> {
         let declared = |id| {
-            let decl: &Refinement = self.declarations.get(id)?;
+            let decl: &&Refinement = self.declarations.get(id)?;
             let named = decl.check.as_deref()?;
             Some((id, self.owner_of(id), caller(&decl.base, named)))
         };

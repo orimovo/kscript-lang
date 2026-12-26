@@ -3632,8 +3632,10 @@ impl<'a> Parser<'a> {
                 }
                 _ => return Err(rule.error("Expected a type rule")),
             }
-            if matches!(rule.text, "min" | "max" | "pattern" | "not" | "oneOf" | "check")
-                && let Some(message) = self.rule_message()?
+            if matches!(
+                rule.text,
+                "min" | "max" | "pattern" | "not" | "oneOf" | "check"
+            ) && let Some(message) = self.rule_message()?
             {
                 messages.push((rule.text.to_owned(), message));
             }
