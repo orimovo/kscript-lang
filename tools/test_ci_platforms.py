@@ -62,6 +62,26 @@ class LibraryTests(unittest.TestCase):
         self.assertIs(json.loads(run.stdout), True)
 
 
+class DocumentTests(unittest.TestCase):
+    def test_documents_alone(self):
+        self.assertTrue(ci_platforms.docs_only(
+            ["docs/ci-cd.md", "docs/assets/logo.png", "plans/x.md", "progress/y.md"]))
+
+    def test_any_other_path_is_more_than_documents(self):
+        for path in ("src/vm.rs", "README.md", "tests/cli.rs", "tools/check.py", "site/web.kscript", "docsite/x.md",
+                     "src/docs/x.md",
+                     # The installer jobs run the commands of this one.
+                     "docs/guide.md"):
+            with self.subTest(path):
+                self.assertFalse(ci_platforms.docs_only(["docs/ci-cd.md", path]))
+
+    def test_an_unknown_diff_is_not_documents(self):
+        self.assertFalse(ci_platforms.docs_only([]))
+        run = subprocess.run([sys.executable, "-B", SCRIPT, "--docs", "--base", "missing", "--head", "HEAD"],
+                             capture_output=True, text=True, check=True)
+        self.assertIs(json.loads(run.stdout), False)
+
+
 class PullRequestTests(unittest.TestCase):
     """A real repository in the state GitHub hands a pull request's run."""
 
@@ -94,6 +114,13 @@ class PullRequestTests(unittest.TestCase):
         self.git("switch", "-q", "work")
         return json.loads(run.stdout)
 
+    def test_a_file_moved_into_the_documents_is_more_than_documents(self):
+        self.git("mv", "src/a.rs", "docs.md")
+        (self.root / "docs").mkdir()
+        self.git("mv", "docs.md", "docs/a.md")
+        self.git("commit", "-qm", "move")
+        self.assertIs(self.chosen("--docs"), False)
+
     def test_the_run_that_can_merge_gets_every_platform(self):
         self.assertEqual(self.chosen(), ci_platforms.FULL)
         # Now main moves, so the queue has to update the branch before a merge.
@@ -122,9 +149,11 @@ class GateTests(unittest.TestCase):
         self.step = textwrap.dedent(gate.split("        run: |\n")[1].split("\n      - ")[0])
         self.jobs = gate.split("needs: [")[1].split("]")[0].split(", ")
 
-    def passes(self, os=ci_platforms.FULL, event="pull_request", catalogue="true", felt="true", passed="90", **results):
+    def passes(self, os=ci_platforms.FULL, event="pull_request", catalogue="true", felt="true", passed="90", docs="false",
+               **results):
         needs = {job: {"result": results.get(job.replace("-", "_"), "success"), "outputs": {}} for job in self.jobs}
-        needs["platforms"]["outputs"] = {"os": json.dumps(os), "catalogue": catalogue, "libraries": felt} if os else {}
+        needs["platforms"]["outputs"] = {
+            "os": json.dumps(os), "catalogue": catalogue, "libraries": felt, "docs": docs} if os else {}
         needs["libraries"]["outputs"] = {} if passed is None else {"passed": passed}
         run = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", self.step],
                              env={"PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin", "EVENT": event,
@@ -155,6 +184,17 @@ class GateTests(unittest.TestCase):
         self.assertTrue(self.passes(felt="false", libraries="skipped", passed=None))
         self.assertFalse(self.passes(event="push", libraries="skipped", passed=None))
         self.assertFalse(self.passes(felt="false", libraries="failure"))
+
+    def test_documents_alone_skip_what_builds_a_release(self):
+        skipped = {name: "skipped" for name in (
+            "package", "package_install", "package_growth", "package_attacks", "package_linux_arm64",
+            "macos_binaries", "package_macos", "performance", "soak", "profile", "site", "libraries")}
+        given = dict(os=ci_platforms.LINUX, catalogue="false", felt="false", passed=None, **skipped)
+        self.assertTrue(self.passes(docs="true", **given))
+        self.assertFalse(self.passes(docs="false", **given))
+        self.assertFalse(self.passes(docs="", **given))
+        self.assertFalse(self.passes(docs="true", **{**given, "tests": "skipped"}))
+        self.assertFalse(self.passes(docs="true", **{**given, "soak": "failure"}))
 
     def test_library_tests_that_ran_nothing_do_not_pass(self):
         for passed in (None, "", "0"):
