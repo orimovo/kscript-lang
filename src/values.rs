@@ -866,6 +866,18 @@ fn finite(n: f64) -> ValueResult {
     }
 }
 
+/// Whether a frame of kscript/service shows that it asks the database nothing.
+/// It begins with an operation, `area.name`, outside `sql`. A field of another
+/// kind in front of an operation is not one. A route by name, `area.on`, has
+/// its operation third, of the same area and not a route itself.
+pub(crate) fn sql_free(first: Option<&str>, third: Option<&str>) -> bool {
+    let Some((area, name)) = first.and_then(|field| field.split_once('.')) else {
+        return false;
+    };
+    let routed = |field: &str| matches!(field.split_once('.'), Some((own, name)) if own == area && name != "on");
+    area != "sql" && (name != "on" || third.is_some_and(routed))
+}
+
 impl Val {
     pub fn ty(&self) -> &'static str {
         match self {
@@ -1091,11 +1103,15 @@ impl Val {
     /// A frame of kscript/service from a file that may not send SQL of its
     /// own: see `compiler/written.rs`.
     pub fn not_sql(&self) -> Result<(), &'static str> {
-        let first = match self {
-            List(items) => items.first(),
+        let List(items) = self else {
+            return Err("KS_SQL");
+        };
+        let text = |at| match items.get(at) {
+            Some(Str(text)) => Some(&**text),
             _ => None,
         };
-        match first.is_none_or(|operation| !operation.text().starts_with("sql.")) {
+        // A frame with no field asks for nothing: the host refuses it.
+        match items.is_empty() || sql_free(text(0), text(2)) {
             true => Ok(()),
             false => Err("KS_SQL"),
         }

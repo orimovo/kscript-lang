@@ -9,7 +9,7 @@ use crate::syntax::Param;
 /// The rule refuses with one code, while compiling and while running.
 pub(super) const CODE: &str = "KS_SQL";
 const ARGUMENT: &str = "This SQL must be written in the program. Pass what changes as params";
-const SERVICE: &str = "Call the database through kscript/sql, with SQL written in the program";
+const SERVICE: &str = "A frame begins with its operation, such as redis.get. Call the database through kscript/sql, with SQL written in the program";
 
 /// Whether a name outside is written, or None for one that is not there.
 type Outer<'c> = &'c dyn Fn(&str) -> Option<bool>;
@@ -209,18 +209,25 @@ impl Compiler<'_, '_> {
             && self.cx.modules[owner].package() == Some("kscript/service")
     }
 
-    /// Refuses an SQL operation that the frame names, and checks one that
-    /// only the run can name. The frame is on the stack.
+    /// Refuses a frame that the source shows to fail `sql_free`, and checks one
+    /// that only the run can tell. The frame is on the stack.
     pub(super) fn guard_frame(&mut self, e: &Expr) -> Result<()> {
-        let first = match &e.kind {
-            E::List(items) => items.first(),
+        let text = |at: usize| match &e.kind {
+            E::List(items) => match &items.get(at)?.kind {
+                E::Str(text) => Some(text.as_str()),
+                _ => None,
+            },
             _ => None,
         };
-        match first.map(|first| &first.kind) {
-            Some(E::Str(operation)) if operation.starts_with("sql.") => {
-                Err(err(CODE, span(e), SERVICE))
+        let third = text(2);
+        match text(0) {
+            // A route says what it asks for in its third field.
+            Some(first) if third.is_some() || !first.ends_with(".on") => {
+                match crate::values::sql_free(Some(first), third) {
+                    true => Ok(()),
+                    false => Err(err(CODE, span(e), SERVICE)),
+                }
             }
-            Some(E::Str(_)) => Ok(()),
             _ => {
                 let pc = self.emit(Op::NotSql);
                 self.spans[pc] = span(e);
