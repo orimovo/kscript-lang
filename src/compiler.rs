@@ -2706,7 +2706,9 @@ fn compile_with_root(
     cx.check_deferred_grants(&sources, &needed)?;
     #[cfg(feature = "host")]
     {
-        cx.program.ahead.1 = crate::modules::live_policy(modules);
+        // Routes noted their own need while they compiled.
+        let long = cx.program.ahead.1 & crate::system::LONG;
+        cx.program.ahead.1 = crate::modules::live_policy(modules) | long;
         if let Some(answer) = cx.auto_files(&sources) {
             cx.program.bodies[answer].ops[0] = Op::Bool(true);
             cx.program.ahead.1 |= crate::system::FILES;

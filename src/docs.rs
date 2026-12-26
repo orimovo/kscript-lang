@@ -258,6 +258,7 @@ fn requires(program: &Program, body: usize) -> Vec<&'static str> {
                             | "hostTerminal"
                             | "hostPrintError"
                             | "hostClock"
+                            | "hostExtend"
                             | "hostRandom"
                             | "hostSetClock"
                             | "hostGuard"

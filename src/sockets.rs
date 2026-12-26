@@ -13,7 +13,7 @@ use std::{
     net::{IpAddr, TcpListener, TcpStream},
     sync::{
         Arc, Condvar, Mutex, MutexGuard, Weak,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicU64, AtomicUsize, Ordering},
         mpsc::{Receiver, Sender},
     },
     thread,
@@ -243,6 +243,36 @@ struct Inner {
     // Workers wait here for an event. The reactor waits on `wake`.
     ready: Condvar,
     wake: Condvar,
+    // Requests with a longer time limit, and how many may run at once.
+    long: AtomicUsize,
+    room: AtomicUsize,
+}
+
+/// One of the places for a request with a longer time limit.
+pub struct Long(Sockets);
+
+impl Drop for Long {
+    fn drop(&mut self) {
+        (self.0).0.long.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+impl Sockets {
+    /// Long requests never take the last worker.
+    pub fn room(&self, workers: usize) {
+        self.0
+            .room
+            .store(workers.saturating_sub(1), Ordering::SeqCst);
+    }
+
+    pub fn long(&self) -> Option<Long> {
+        let room = self.0.room.load(Ordering::SeqCst);
+        let taken = |held: usize| (held < room).then_some(held + 1);
+        let held = &self.0.long;
+        held.fetch_update(Ordering::SeqCst, Ordering::SeqCst, taken)
+            .ok()?;
+        Some(Long(self.clone()))
+    }
 }
 
 impl Inner {
@@ -3234,32 +3264,7 @@ fn sized(head: &str, length: usize) -> String {
 /// The length of the body the host reads ahead, and whether it is too large for
 /// that. Anything it is not sure of is left for the program to judge.
 fn body(head: &str) -> (usize, bool) {
-    let mut found = None;
-    for line in head.lines().skip(1) {
-        let Some((name, value)) = line.split_once(':') else {
-            continue;
-        };
-        // With these the body is framed or wanted in a way the program judges.
-        // `Expect: 100-continue` asks for a word first, which the host says.
-        if ["transfer-encoding", "upgrade"]
-            .iter()
-            .any(|other| name.eq_ignore_ascii_case(other))
-            || (name.eq_ignore_ascii_case("expect")
-                && !value.trim().eq_ignore_ascii_case("100-continue"))
-        {
-            return (0, false);
-        }
-        if name.eq_ignore_ascii_case("content-length") {
-            if found.is_some() {
-                return (0, false);
-            }
-            found = Some(value.trim());
-        }
-    }
-    let size: Option<u64> = found
-        .filter(|size| size.bytes().all(|b| b.is_ascii_digit()))
-        .and_then(|size| size.parse().ok());
-    match size {
+    match crate::system::framed(head) {
         // The program says whether it takes a larger one.
         Some(size) if size > crate::values::MAX_BYTES as u64 => (0, true),
         size => (size.unwrap_or(0) as usize, false),

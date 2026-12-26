@@ -189,6 +189,9 @@ struct Contract<'a> {
     // `->reads(Mapping)` of the current leaf, as the mapping's rule.
     #[cfg(feature = "host")]
     reads: Option<String>,
+    // `->timeout(30s)` of the current leaf, in milliseconds.
+    #[cfg(feature = "host")]
+    timeout: Option<i64>,
     // `asks: check` of the enclosing groups, outermost first.
     #[cfg(feature = "host")]
     budgets: Vec<asks::Budget>,
@@ -450,6 +453,8 @@ impl Compiler<'_, '_> {
             page: None,
             #[cfg(feature = "host")]
             reads: None,
+            #[cfg(feature = "host")]
+            timeout: None,
             #[cfg(feature = "host")]
             budgets: vec![],
             #[cfg(feature = "host")]
@@ -1535,6 +1540,7 @@ impl Compiler<'_, '_> {
         #[cfg(feature = "host")]
         {
             c.reads = None;
+            c.timeout = None;
         }
         #[cfg(feature = "host")]
         if selection {
@@ -1592,6 +1598,11 @@ impl Compiler<'_, '_> {
                 || self.is_after(c.owner, &m.name)
                 || c.reads.is_some() && self.is_reads(c, &m.name)
             {
+                continue;
+            }
+            #[cfg(feature = "host")]
+            if selection && self.is_timeout(c, &m.name) {
+                c.timeout = Some(self.timeout(c, m)?);
                 continue;
             }
             let id =
@@ -1652,6 +1663,14 @@ impl Compiler<'_, '_> {
         self.emit(Op::Load(s.slot));
         self.emit(Op::Call(s.test, s.one));
         let next = self.emit(Op::BranchFalse(0));
+        // The route is chosen and its guards have passed.
+        #[cfg(feature = "host")]
+        if let Some(time) = c.timeout.take() {
+            self.emit(Op::Int(time));
+            let key = self.key("hostExtend");
+            self.emit(Op::Host(key));
+            self.emit(Op::Pop);
+        }
         self.emit(Op::Load(s.slot));
         let value = self
             .cx
@@ -2985,6 +3004,61 @@ impl Compiler<'_, '_> {
         self.patch(other);
         self.emit(Op::Load(scope));
         Ok(jumps)
+    }
+
+    /// `->timeout(30s)` is the compiler's own on the application's
+    /// `kscript/routes`. Another block library's `modifyTimeout` is a modifier
+    /// like any other: it gives no request more time.
+    #[cfg(feature = "host")]
+    fn is_timeout(&self, c: &Contract, name: &str) -> bool {
+        name == "timeout"
+            && self.cx.modules[c.owner].trusted_routes()
+            && self.exported(c.owner, "modifyTimeout")
+    }
+
+    /// The time a route asks for. It is written out, as the service needs to
+    /// know at its start that a route takes longer.
+    #[cfg(feature = "host")]
+    fn timeout(&mut self, c: &Contract, m: &crate::syntax::Modifier) -> Result<i64> {
+        if !self.cx.modules[self.module].is_local() {
+            return Err(err(
+                "KS_SIGNATURE",
+                (m.start, m.end),
+                "Only the application's own files set ->timeout",
+            ));
+        }
+        let id = self.scoped_export(c.owner, "modifyTimeout", self.at)?;
+        let f = self.cx.functions[id - 1].1;
+        let declared = f.params.get(1).map(|p| self.cx.resolve(c.owner, &p.ty));
+        if !scope_hook(c.block, f) || declared.as_deref() != Some("duration") {
+            return Err(err(
+                "KS_SIGNATURE",
+                self.at,
+                "Expected modifyTimeout taking the block type and a duration",
+            ));
+        }
+        let written = match &m.args[..] {
+            [arg] if arg.label.is_none() => match &arg.value.kind {
+                E::Duration(text) => match Val::literal(text) {
+                    Ok(Val::Duration(time)) => Some(time),
+                    _ => None,
+                },
+                _ => None,
+            },
+            _ => None,
+        };
+        let Some(time) = written.filter(|time| (1..=crate::system::LONGEST).contains(time)) else {
+            return Err(err(
+                "KS_SIGNATURE",
+                (m.start, m.end),
+                "Write the time itself, from 1ms to 15m, as in ->timeout(30s)",
+            ));
+        };
+        if c.timeout.is_some() {
+            return Err(err("KS_DUPLICATE", self.at, "Set ->timeout once"));
+        }
+        self.cx.program.ahead.1 |= crate::system::LONG;
+        Ok(time)
     }
 
     /// A parameter named like a typed segment has the segment's type, and

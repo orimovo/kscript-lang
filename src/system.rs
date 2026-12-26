@@ -267,6 +267,10 @@ struct Host {
     // The socket this request upgraded. An error after the upgrade closes it.
     upgraded: Option<u64>,
     deadline: Option<Instant>,
+    // The time the route of this request asked for, and its place among the
+    // long ones.
+    allowed: Option<Duration>,
+    long: Option<crate::sockets::Long>,
     // Operator budget for a whole run. Unlike `deadline` it never marks a request.
     until: Option<Instant>,
     /// What `--deadline` said, for each job of a worker.
@@ -296,6 +300,8 @@ struct Connection {
     claim: Option<crate::sockets::Claim>,
     // The client sends a body that nobody has read.
     unread: bool,
+    // All of the request is in, so what the socket still holds is no part of it.
+    whole: bool,
     // Who asks, as far as the host believes it.
     seen: Option<crate::proxy::Seen>,
     // Reads and writes wait, unlike those of a connection as the host has it.
@@ -366,7 +372,7 @@ pub fn check_deadline() -> Checked<()> {
             .min()
             .map_or(Ok(()), check)
     })?;
-    if crate::ahead::stopped() {
+    if crate::ahead::stopped() || departed() {
         return Err(STOPPED);
     }
     Ok(())
@@ -445,6 +451,15 @@ pub fn run<T, E, F: Fn() -> Result<T, E>>(
     if serve {
         crate::runtime::serving();
     }
+    if serve && long_routes() && HOST.with_borrow(|host| host.workers == Some(1)) {
+        crate::runtime::refuse(
+            true,
+            3,
+            format_args!(
+                "A route sets ->timeout, so one worker is not enough. Give --workers 2 or more, or leave --workers out"
+            ),
+        );
+    }
     if !parallel() {
         if serve {
             crate::memory::workers(1);
@@ -515,6 +530,7 @@ pub fn run<T, E, F: Fn() -> Result<T, E>>(
         }
         crate::memory::started(started);
         HOST.with_borrow_mut(|host| {
+            host.sockets.room(started);
             host.start = Some(Start {
                 ready: None,
                 open: Arc::clone(&open),
@@ -743,11 +759,144 @@ fn turn() -> Checked<Duration> {
 pub(crate) const FILES: u8 = 1;
 pub(crate) const SCRIPT: u8 = 2;
 pub(crate) const CONNECT: u8 = 8;
+/// A route sets `->timeout`, so more than one worker serves.
+pub(crate) const LONG: u8 = 32;
+/// The longest a route may ask for, in milliseconds.
+pub(crate) const LONGEST: i64 = 15 * 60 * 1000;
 static AT_START: AtomicU8 = AtomicU8::new(0);
 
 /// Takes what the compiler saw in the program that is about to run.
 pub fn at_start(notices: u8) {
     AT_START.store(notices, Ordering::Relaxed);
+    two_for_long_routes();
+}
+
+fn long_routes() -> bool {
+    AT_START.load(Ordering::Relaxed) & LONG != 0
+}
+
+/// A route with a longer time limit needs a second worker, so one such request
+/// never holds them all. A number that the person wrote stays.
+fn two_for_long_routes() {
+    if long_routes() {
+        HOST.with_borrow_mut(|host| {
+            if host.serve {
+                host.workers.get_or_insert(2);
+            }
+        });
+    }
+}
+
+/// Whoever waits for the answer of a long request, to see when it has left.
+struct Visitor {
+    client: TcpStream,
+    looked: Instant,
+    left: bool,
+}
+
+thread_local! {
+    static VISITOR: RefCell<Option<Visitor>> = const { RefCell::new(None) };
+}
+
+// How often a long request looks, and the longest it waits without looking.
+const LOOK: Duration = Duration::from_millis(100);
+
+/// How long the body of this request is, `None` where the head leaves that to
+/// the program to judge. `Expect: 100-continue` asks for a word first, which
+/// the host says.
+pub(crate) fn framed(head: &str) -> Option<u64> {
+    let mut found = None;
+    for line in head.lines().skip(1) {
+        let Some((name, value)) = line.split_once(':') else {
+            continue;
+        };
+        if ["transfer-encoding", "upgrade"]
+            .iter()
+            .any(|other| name.eq_ignore_ascii_case(other))
+            || (name.eq_ignore_ascii_case("expect")
+                && !value.trim().eq_ignore_ascii_case("100-continue"))
+        {
+            return None;
+        }
+        if name.eq_ignore_ascii_case("content-length") {
+            if found.is_some() {
+                return None;
+            }
+            found = Some(value.trim());
+        }
+    }
+    let Some(size) = found else {
+        return Some(0);
+    };
+    let digits = size.bytes().all(|b| b.is_ascii_digit());
+    size.parse().ok().filter(|_| digits)
+}
+
+/// Whether `have` bytes after this head are all that the request has.
+fn all_in(head: &str, have: usize) -> bool {
+    framed(head).is_some_and(|size| size <= have as u64)
+}
+
+/// Reads and drops what a client sent behind its request. True once it has
+/// closed. Bounded, so one that keeps sending does not hold the program.
+fn hung_up(mut client: &TcpStream) -> bool {
+    let mut rest = [0; 4096];
+    for _ in 0..16 {
+        match client.read(&mut rest) {
+            Ok(0) => return true,
+            Ok(_) => {}
+            Err(error) => return left(&error),
+        }
+    }
+    false
+}
+
+/// The client of the long request on this thread closed its connection.
+fn departed() -> bool {
+    VISITOR.with_borrow_mut(|visitor| {
+        let Some(visitor) = visitor else {
+            return false;
+        };
+        if !visitor.left && visitor.looked.elapsed() >= LOOK {
+            visitor.looked = Instant::now();
+            // A socket that waits does so for no time here. Whoever reads it
+            // sets its own limit again.
+            let _ = visitor
+                .client
+                .set_read_timeout(Some(Duration::from_millis(1)));
+            // The request is all in, so what comes now is no part of it, and
+            // the end of the stream shows only behind it.
+            visitor.left = hung_up(&visitor.client);
+        }
+        visitor.left
+    })
+}
+
+/// No longer than this thread may wait before it looks again.
+fn until_next_look(budget: Duration) -> Duration {
+    match VISITOR.with_borrow(Option::is_some) {
+        true => budget.min(LOOK),
+        false => budget,
+    }
+}
+
+/// What another thread sends before `deadline`, `None` once it has gone. Gives
+/// up as soon as the client of a long request has left.
+pub(crate) fn receive<T>(from: &mpsc::Receiver<T>, deadline: Instant) -> Checked<Option<T>> {
+    loop {
+        let budget = deadline.saturating_duration_since(Instant::now());
+        match from.recv_timeout(until_next_look(budget)) {
+            Ok(sent) => return Ok(Some(sent)),
+            Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(None),
+            Err(mpsc::RecvTimeoutError::Timeout) => check(deadline)?,
+        }
+    }
+}
+
+/// How long to sleep now, before `deadline` or the next look.
+pub(crate) fn pause(deadline: Instant, most: Duration) -> Checked<Duration> {
+    check(deadline)?;
+    Ok(deadline.saturating_duration_since(Instant::now()).min(most))
 }
 
 /// What would quietly not work in a service that starts now. A line has the
@@ -987,6 +1136,7 @@ fn configure_host(flags: &[String], serve_command: bool) -> Result<(), String> {
     }
     host.ask = !host.serve && host.listen.is_none() && std::env::var_os(FRAMES.0).is_none();
     HOST.set(host);
+    two_for_long_routes();
     Ok(())
 }
 
@@ -1252,7 +1402,8 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         "hostExchange" | "hostWrite" | "hostSend" | "hostBodyAccept" | "hostBodySave"
         | "hostServiceBytes" => 2,
         "hostEnv" | "hostStat" | "hostCreateFolder" | "hostAsk" | "hostAskHidden"
-        | "hostPrintError" | "hostRoute" | "hostDigest" | "hostRandom" | "hostSetClock" => 1,
+        | "hostPrintError" | "hostRoute" | "hostDigest" | "hostRandom" | "hostSetClock"
+        | "hostExtend" => 1,
         "hostList" | "hostCopy" | "hostReplace" | "hostAppend" | "hostMove" | "hostDelete"
         | "hostNote" | "hostTell" | "hostCookie" | "hostReadOrNull" => 2,
         "hostSeal" => 3,
@@ -1378,6 +1529,7 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         return Ok(with_peer(seen, args.next().unwrap_or(Val::Null)));
     }
     HOST.with_borrow_mut(|host| match (name, args.as_slice()) {
+        ("hostExtend", [Val::Int(time)]) => host.extend(*time),
         ("hostExchange", [Val::Str(data), Val::Str(delimiter)]) => {
             crate::connect::exchange(host.connect.ok_or(DENIED)?, data, delimiter, deadline)
                 .map(|text| Val::Str(text.into()))
@@ -2610,6 +2762,9 @@ impl Host {
         rest: Option<crate::files::Rest>,
         deadline: Instant,
     ) -> Checked<()> {
+        // The answer is on its way: a visitor who closes now has not left, and
+        // what the program still does goes on.
+        VISITOR.take();
         match self.reply(connection, parts, rest, deadline) {
             // A visitor who left is no failed request.
             Err(LEFT) => Ok(()),
@@ -2739,6 +2894,12 @@ impl Host {
                 if serve {
                     notices(self.assets.as_deref(), self.read.as_deref());
                 }
+                if serve && long_routes() {
+                    announce(format_args!(
+                        "A route sets ->timeout, so more than one worker serves and one stays free for other requests workers={}",
+                        self.workers.unwrap_or(1)
+                    ));
+                }
                 Ok(listener)
             })
             .as_ref()
@@ -2834,12 +2995,60 @@ impl Host {
     fn begin(&mut self) -> Instant {
         let until = Instant::now() + TIMEOUT;
         self.deadline = Some(until);
+        self.allowed = None;
         // What an earlier request left behind says nothing about this one.
         crate::runtime::failed();
         self.cookies.clear();
         crate::runtime::until(until);
         crate::memory::accepted(until);
         until
+    }
+
+    // `->timeout` of the route that was chosen: the request has this long from
+    // its start. More than the usual time takes one of the places that leave a
+    // worker for everybody else.
+    fn extend(&mut self, time: i64) -> Checked<Val> {
+        let Some(deadline) = self.deadline.filter(|_| self.serve) else {
+            return Ok(Val::Bool(true));
+        };
+        let time = u64::try_from(time.min(LONGEST)).map_err(|_| "KS_TYPE")?;
+        let time = Duration::from_millis(time);
+        if time > TIMEOUT && self.long.is_none() {
+            let connection = self.stream.as_ref().ok_or("KS_STREAM")?;
+            // What is still to come hides a client that left, so such a
+            // request has no more than the usual time.
+            if !connection.whole {
+                return Ok(Val::Bool(true));
+            }
+            let client = connection.socket.try_clone().map_err(|_| "KS_IO")?;
+            let Some(place) = self.sockets.long() else {
+                self.full();
+                return Err(STOPPED);
+            };
+            self.long = Some(place);
+            VISITOR.set(Some(Visitor {
+                client,
+                looked: Instant::now(),
+                left: false,
+            }));
+        }
+        let until = deadline - self.allowed.unwrap_or(TIMEOUT) + time;
+        self.deadline = Some(until);
+        self.allowed = Some(time);
+        crate::runtime::until(until);
+        Ok(Val::Bool(true))
+    }
+
+    /// Every worker that may take a long request has one: another try is worth
+    /// it, and the run ends here.
+    fn full(&mut self) {
+        if let Some(connection) = self.stream.take().filter(|c| c.http) {
+            failed(&connection.socket, true, "");
+            if connection.unread {
+                self.sockets.linger(connection.socket);
+            }
+            self.request(Some(503)).tell(None);
+        }
     }
 
     // A connection is in: apply the request deadline, refuse a remote peer on
@@ -2882,6 +3091,7 @@ impl Host {
             (Val::Str(head), true) => Some(head.to_string()),
             _ => None,
         };
+        let whole = matches!(&value, Val::Str(head) if all_in(head, remainder.len()));
         self.stream = Some(Connection {
             socket: stream,
             remainder: Some(remainder),
@@ -2890,6 +3100,7 @@ impl Host {
             head: head.clone(),
             replay: head,
             unread: false,
+            whole,
             seen,
             waits: true,
         });
@@ -3012,6 +3223,8 @@ impl Host {
         } = ready;
         self.meet(seen, &head);
         self.begin();
+        // A body in a file is one that the host waited for to its end.
+        let whole = body.is_some() || !unread && all_in(&head, remainder.len());
         BODY.set(body.map(Into::into));
         let again = next.then(|| head.clone());
         self.stream = Some(Connection {
@@ -3023,6 +3236,7 @@ impl Host {
             replay: again,
             claim,
             unread,
+            whole,
             seen,
             waits: false,
         });
@@ -3082,7 +3296,10 @@ impl Host {
             asked: &self.asked,
             route: &self.route,
             status,
-            took: TIMEOUT.saturating_sub(left.unwrap_or(TIMEOUT)),
+            took: {
+                let allowed = self.allowed.unwrap_or(TIMEOUT);
+                allowed.saturating_sub(left.unwrap_or(allowed))
+            },
             near: self.near,
         }
     }
@@ -3121,6 +3338,9 @@ impl Host {
         self.asked.clear();
         self.route.clear();
         self.cookies.clear();
+        self.allowed = None;
+        self.long = None;
+        VISITOR.take();
         BODY.take();
         NOTES.take();
         if let Some(id) = self.current.take() {
@@ -3156,6 +3376,8 @@ impl Host {
                     self.stream = None;
                     self.current = Some(*id as u64);
                     self.upgraded = Some(*id as u64);
+                    // The socket has its own way of saying it closed.
+                    VISITOR.take();
                 }
                 Ok(result)
             }
@@ -3261,6 +3483,7 @@ impl Host {
             http: true,
             claim: back.claim,
             unread: true,
+            whole: false,
             seen: back.seen,
             waits: true,
         });
@@ -3277,7 +3500,7 @@ pub(crate) fn check(deadline: Instant) -> Checked<()> {
         return Err(STOPPED);
     }
     // Every transfer and wait polls here, so a helper stops as early.
-    if crate::ahead::stopped() {
+    if crate::ahead::stopped() || departed() {
         return Err(STOPPED);
     }
     Ok(())
@@ -3292,6 +3515,7 @@ impl TimedSocket<'_> {
         self.1
             .checked_duration_since(Instant::now())
             .filter(|t| !t.is_zero())
+            .map(until_next_look)
             .ok_or(io::ErrorKind::TimedOut.into())
     }
 }

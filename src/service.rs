@@ -317,14 +317,7 @@ impl Channel {
     }
 
     fn reply(&self, deadline: Instant) -> Checked<Reply> {
-        let budget = deadline.saturating_duration_since(Instant::now());
-        let reply = self
-            .responses
-            .recv_timeout(budget)
-            .map_err(|err| match err {
-                mpsc::RecvTimeoutError::Timeout => TIMEOUT,
-                mpsc::RecvTimeoutError::Disconnected => IO,
-            })?;
+        let reply = crate::system::receive(&self.responses, deadline)?.ok_or(IO)?;
         // The reading thread made it.
         crate::memory::received(reply.capacity());
         decode(&reply)
