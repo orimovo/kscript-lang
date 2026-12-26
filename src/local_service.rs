@@ -21,8 +21,8 @@ use std::{
 
 /// Takes the ports of the services that this command started.
 pub(crate) type Migration = Box<dyn Fn(&[u16]) -> Result<()>>;
-/// Takes the operator's mark from the `db migrate` that `serve` runs. It can
-/// only take away, so a shell that has it gains nothing.
+/// Takes the operator's mark from `db migrate`. `serve` sets it for a database
+/// that it did not start, and a person may set it too. It can only take away.
 pub(crate) const NO_OPERATOR: &str = "KSCRIPT_NO_OPERATOR_MARK";
 
 /// Whether `serve` runs the migrations as the operator: only on a database that
@@ -171,6 +171,14 @@ fn packages(root: &Path) -> Result<Map<String, Value>> {
     })
 }
 
+/// Takes the operator's mark from `command` unless `operator`. It never gives
+/// one back: what the person's shell takes away stays away.
+fn withhold(command: &mut std::process::Command, operator: bool) {
+    if !operator {
+        command.env(NO_OPERATOR, "1");
+    }
+}
+
 /// Runs the migrations that wait, before the program listens. The command of
 /// the library does it, with the rights and the lock that it always has.
 fn migrate(root: &Path, program: &str, operator: bool) -> Result<()> {
@@ -185,10 +193,7 @@ fn migrate(root: &Path, program: &str, operator: bool) -> Result<()> {
     let output = env::current_exe()
         .and_then(|exe| {
             let mut command = std::process::Command::new(exe);
-            match operator {
-                true => command.env_remove(NO_OPERATOR),
-                false => command.env(NO_OPERATOR, "1"),
-            };
+            withhold(&mut command, operator);
             command
                 .current_dir(root)
                 .args(["db", "migrate", "--service", program, "--json"])
@@ -720,6 +725,20 @@ mod tests {
         assert!(!own_database(at("127.0.0.1:5433"), &[5432]));
         // A port that was published on another address.
         assert!(!own_database(at("[::1]:5432"), &[5432]));
+    }
+
+    #[test]
+    fn serve_takes_the_mark_away_and_never_gives_it_back() {
+        let set = |operator| {
+            let mut command = std::process::Command::new("kscript");
+            withhold(&mut command, operator);
+            let envs = command.get_envs();
+            envs.map(|(name, value)| (name.to_owned(), value.map(|v| v.to_owned())))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(set(false), [(NO_OPERATOR.into(), Some("1".into()))]);
+        // The child inherits what the shell of the person says.
+        assert!(set(true).is_empty());
     }
 
     #[test]

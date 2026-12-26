@@ -241,7 +241,7 @@ pub(crate) const ENVIRONMENT: &[(&str, &str)] = &[
     ),
     (
         "KSCRIPT_NO_OPERATOR_MARK",
-        "Set by `kscript serve` for its own `db migrate` on a database that it did not start: no operator mark.",
+        "Set it and `kscript db migrate` gets no operator mark. `kscript serve` sets it for a database that it did not start.",
     ),
     (
         "KSCRIPT_OPERATOR_MIGRATION",

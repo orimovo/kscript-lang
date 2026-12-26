@@ -437,6 +437,7 @@ A migration can make what a program may not, such as a view. So the database pro
 | A shell, a CI setting or a list of the host that already has it | A provider starts with an empty environment, and the host removes the name before it decides |
 | Another command | Only `db migrate`, `db rollback` and `db fresh` of the package the application lists as `kscript/database` set it |
 | Seeders and other code in the same command | The mark is for one change of the tables. That provider ends with it, and also before anything that is no question about the migrations, such as the first row a seeder saves. The next one has none |
+| A person who wants no mark | Set `KSCRIPT_NO_OPERATOR_MARK`: no command gives the mark back, `serve` included |
 | `kscript serve` | It runs `db migrate` with the mark only with `--service local`, and only on the data of the local service or on a database that this command started. A server that runs already (`external: true`) gets none, and nor does another `--service` |
 | A program that calls `database.migrate()` | No mark. The same holds for a built program, a worker and `kscript test`, also with a fresh database for each file |
 
