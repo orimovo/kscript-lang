@@ -250,8 +250,22 @@ fn the_steps_of_a_check_count_against_the_run() {
          for i in 0..2000 {\n    let code: Code = input\n}\n\
          echo \"reached\"\n";
     let project = Project::script(source);
-    let found = project.refused(&["run", "main.kscript"]);
+    let found = project.refused(&["run", "main.kscript", "--steps", "50000000"]);
     assert_eq!(found["code"], "KS_STEP_LIMIT", "{found}");
+}
+
+/// One instruction checks the whole list, for more steps than a request has.
+#[test]
+fn a_list_of_checks_has_the_steps_of_its_run() {
+    let source = "fn slow(value: string): bool {\n    var n = 0\n    for i in 0..50000 {\n        n = n + 1\n    }\n    return n > 0\n}\n\
+         type Code with [string] { check: slow }\n\
+         let input = (0..600)->map(fn(n: int) => \"{n}\")->toJson()->parseJson()\n\
+         let codes: list<Code> = input\n\
+         echo codes.length\n";
+    let project = Project::script(source);
+    let found = project.refused(&["run", "main.kscript", "--steps", "50000000"]);
+    assert_eq!(found["code"], "KS_STEP_LIMIT", "{found}");
+    assert_eq!(project.printed(&["run", "main.kscript"]), "600");
 }
 
 #[test]

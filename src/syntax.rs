@@ -5783,7 +5783,8 @@ pub(crate) fn editor_tokens(source: &str) -> impl Iterator<Item = (usize, &str)>
 /// MAX1, UTF8 or SHA1 are names.
 pub(crate) fn money_literal(word: &str) -> bool {
     word.as_bytes().get(3).is_some_and(u8::is_ascii_digit)
-        && word.get(..3)
+        && word
+            .get(..3)
             .is_some_and(|code| crate::currencies::decimals(code).is_some())
 }
 

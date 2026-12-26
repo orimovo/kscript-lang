@@ -20,9 +20,9 @@ mod at_once;
 mod blocks;
 #[cfg(feature = "lsp")]
 pub(crate) mod buffers;
+pub(crate) mod defaults;
 #[cfg(feature = "host")]
 pub(crate) mod environment;
-pub(crate) mod defaults;
 #[cfg(feature = "host")]
 mod grants;
 #[cfg(feature = "host")]

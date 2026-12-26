@@ -59,6 +59,14 @@ pub fn renew(left: usize) {
     WORK.set(work);
 }
 
+/// The steps that one operation may cost. Outside a run it is what a test has.
+pub fn left() -> usize {
+    match WORK.get().left {
+        usize::MAX => crate::runtime::STEPS,
+        left => left,
+    }
+}
+
 /// Whether the program answers a request. What a visitor sends keeps to
 /// smaller limits then.
 pub fn request() -> bool {
