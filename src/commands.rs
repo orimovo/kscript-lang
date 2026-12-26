@@ -254,6 +254,14 @@ pub(crate) fn add(spec: &str, global: bool, allow: &[String]) -> Result<Value> {
             &mut installed,
             install::install(Path::new("."), release, libraries.as_ref(), allow)?,
         );
+    } else if local && !global && data.get("commands").is_none() {
+        if !allow.is_empty() {
+            return Err(unasked());
+        }
+        merge(
+            &mut installed,
+            install::own(Path::new("."), spec, &release)?,
+        );
     } else if id == CHROME || local || data["commands"].is_object() {
         if !allow.is_empty() {
             return Err(unasked());
