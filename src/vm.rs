@@ -281,7 +281,8 @@ impl Parts {
         LAST.with_borrow_mut(|last| match last {
             Some((held, program)) if Arc::ptr_eq(held, parts) => program.clone(),
             _ => {
-                #[allow(clippy::needless_update)]
+                // The image runtime has one type for a constant and a stored one.
+                #[allow(clippy::needless_update, clippy::useless_conversion)]
                 let program = Rc::new(Program {
                     bodies: parts.bodies.clone(),
                     slots: parts.slots.clone(),
