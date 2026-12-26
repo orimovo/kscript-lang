@@ -1,6 +1,6 @@
 # Web server and pages: old KScript against native
 
-[All areas](README.md). 65 of 134 work.
+[All areas](README.md). 66 of 134 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |

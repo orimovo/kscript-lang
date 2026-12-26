@@ -186,6 +186,23 @@ PlanReading->dispatch(title: "Emma", pages: 300, key: "plan-emma")
 
 While a job with the same `key` is still outstanding, a repeat dispatch does not add another. If a job lists several queues, `on: Mail` picks one. The first in the list is the default.
 
+### Jobs one after another
+
+```
+job.chain([Resize->prepare(id: 7), Publish->prepare(id: 7)])->send()
+```
+
+Each job is queued when the one before succeeded. One that fails for good stops the rest, and running it again goes on from there. Needs `kscript/job` 0.2.0-rc.10 and `kscript/worker` 0.2.0-rc.8 or newer.
+
+### The running job, and giving up
+
+```
+let last = job.current()?.attempt == job.current()?.attempts
+if card == "" { job.giveUp("no card number") }
+```
+
+`job.current()` has `id`, `attempt`, `attempts` and `queue`, and is null outside a worker. It needs `kscript-services` 0.1.0-rc.33, so a test that calls `->handle` of such a job runs with `--service local`. After `job.giveUp` the job is not tried again: it is in the failed list with your text.
+
 ### Run a job without a queue
 
 `--jobs now` runs each job in the line that dispatches it. There is no service and no worker.
@@ -201,7 +218,7 @@ kscript run main.kscript --jobs now
 | An error of the handler, or `false`, stops the line that dispatched it | The worker shows it, the program goes on |
 | The handler has the rights of this command | It has those of the worker |
 | `dispatch` returns 0 | It returns the number of the job |
-| `->schedule`, `job.batch` and `queue.enqueue` stop with an error that says what to do | They need a store |
+| `->schedule`, a chain, `job.batch` and `queue.enqueue` stop with an error that says what to do | They need a store |
 
 It works with `run` and `test`, never with `serve`, `build` or in production (`KS_JOBS_NOW`). Only a `->dispatch(..)` in your own files runs a job. A library cannot start one, because it would do so with your rights.
 
@@ -241,8 +258,8 @@ The library calls the handler here, so the handler has only the library's rights
 | Outcome | Meaning |
 | --- | --- |
 | `done` | The handler returned `true` |
-| `retried` | It returned `false`, threw, or the payload was invalid. It waits for `backoff` |
-| `deadLettered` | The last attempt failed and the queue has a `deadLetter` queue |
+| `retried` | It returned `false`, threw, or the payload was invalid. It waits for `backoff`, or the next of the queue's `waits` |
+| `deadLettered` | The last attempt failed and the queue has a `deadLetter` queue, or the job gave up or is past `retryFor` |
 | `idle` | Nothing to do |
 
 ```
@@ -250,12 +267,14 @@ queue Dead {}
 queue Reading(retries: 3, backoff: 30s, lease: 60s, deadLetter: Dead, labels: {team: "books"}) {}
 ```
 
-`outcome.code` says why: `rejected`, `failed`, `threw` or `unclaimed`. The dead-letter record holds the payload, the attempt count, and the type and message of the error, so keep that queue as private as the first. Without `deadLetter`, the queue keeps the job as failed.
+`outcome.code` says why: `rejected`, `failed`, `threw`, `gaveUp` or `unclaimed`. The dead-letter record holds the payload, the attempt count, and the type and message of the error, so keep that queue as private as the first. Without `deadLetter`, the queue keeps the job as failed.
 
 | Queue option | Default | Meaning |
 | --- | --- | --- |
 | `retries` | 3 | Attempts, 1 to 100 |
 | `backoff` | 30s | Wait before a retry |
+| `waits` | none | `[10s, 1m, 10m]`: a longer wait from try to try, the last one repeats |
+| `retryFor` | none | `1h`: no try starts later than this after the first failure |
 | `lease` | 60s | How long a taken job is reserved |
 | `deadLetter` | none | Queue that receives failures |
 | `labels` | none | Up to eight entries, copied into the dead letter |

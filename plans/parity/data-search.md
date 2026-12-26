@@ -1,6 +1,6 @@
 # Databases and search: old KScript against native
 
-[All areas](README.md). 75 of 131 work.
+[All areas](README.md). 87 of 131 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -8,7 +8,7 @@
 | 09-002 | Create a record: check the values, save them, get the record back | ✅ Works |  | `Book->create(title: "Dune", author_id: ada.id)` or `Book->create(record)` checks every field and rule, saves, and gives the row back. A failure throws, with the fields in `errors` Test: tests/storage-everyday.test.kscript in kscript-libraries, on SQLite and PostgreSQL |  |  |
 | 09-003 | Record IDs numbered by the database | ✅ Works |  | `id: orm.Id` is numbered by the database. `create` takes no ID, and an ID in data is left out. A PostgreSQL table made by an old `Model->schema` needs one `numberKey` step Test: tests/storage-everyday.test.kscript in kscript-libraries, on SQLite and PostgreSQL, and tests/migration.test.kscript |  |  |
 | 09-004 | Field defaults used when a record is made | ✅ Works |  | A field left out of `create` takes its default, `= null` too, and the table that `database.tables` makes has the same `DEFAULT`. Data from outside must have every field Test: tests/storage-everyday.test.kscript in kscript-libraries, on SQLite and PostgreSQL |  |  |
-| 09-005 | Date and time fields | ✅ Works |  | `published: date` and `sold: datetime?` in a model: checked, typed when read, compared in `where` in the order of time. Zone names are in kscript/timezone. Test: tests/native.rs, and tests/storage-dates.test.kscript in kscript-libraries on SQLite and PostgreSQL |  |  |
+| 09-005 | Date and time fields | 🔨 Partly | high | Keep ISO text in a `string` field, or milliseconds in an `int`, and convert with `kscript/calendar`. ISO text sorts and compares correctly in raw SQL | `published: date` does not exist, so nothing checks that the text is a date, every read converts by hand, and there are no time zone names | docs/native-types.md:196 plans `date` and `datetime`, and plans/plan-language.md:69 keeps zone data in a package. Open: is a stored time a UTC instant or a clock time? |
 | 09-006 | List and map fields stored as JSON | ✅ Works |  | `tags: list<string>`, `meta: map?` or a struct field is kept as JSON text and read back typed. A condition compares it with `null` only. Test: libs/tests/storage-fields.test.kscript |  |  |
 | 09-007 | Money, handle, IP and other native types as fields | 🔨 Partly | medium | `int`, `float`, `bool`, `string`, `email`, `uuid`, `slug`, refinements and enums (libs/libraries/kscript-orm/src/index.kscript:90) | `money`, `handle`, `ip`, `duration` and the other native types throw ModelError |  |
 | 09-008 | Password fields stored only as a hash | 🔨 Partly | low | Hash with `kscript/crypto` and keep it in a `hidden string` field. Accounts themselves live in the identity store | No field type hashes on save, so forgetting one call stores the plain password | Answered: plans/plan-application.md:72 (`kscript/auth` owns passwords). docs/native-types.md:185 lists a built-in `password` type as a follow-up |

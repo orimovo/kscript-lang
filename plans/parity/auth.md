@@ -1,6 +1,6 @@
 # Sign-in: old KScript against native
 
-[All areas](README.md). 62 of 85 work.
+[All areas](README.md). 63 of 85 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |

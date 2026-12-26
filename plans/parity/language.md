@@ -1,6 +1,6 @@
 # Language: old KScript against native
 
-[All areas](README.md). 86 of 129 work.
+[All areas](README.md). 95 of 129 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -96,7 +96,7 @@
 | 01-090 | Text helpers: slugify, character of a code | ✅ Works |  | ->lower()->words()->join("-") and [75]->utf8Text(), or "\u{4B}" Test: tests/methods.rs |  |  |
 | 01-091 | escape_regex | ✅ Works, written differently |  | No regular expressions at run time: text methods take plain text, pattern: rules take a literal Test: tests/value_rules.rs |  |  |
 | 01-092 | Smallest, largest and number ranges | ✅ Works |  | 4->max(9), sortBy()->last(), 0..5, 0..=5 Test: tests/methods.rs |  |  |
-| 01-093 | Graph from text, edges or a grid | 🔨 Partly | low | kscript/graph: a ```graph block or fromEdges(rows) | No picture of a graph and no grid(open:, diagonal:): build the edges in a loop |  |
+| 01-093 | Graph from text, edges or a grid | ✅ Works | low | A ```` ```graph ```` block, `fromEdges`, `fromGrid(grid, open:, diagonal:)`, and `graph.svg(g)` for a picture. Test: libraries/kscript-graph/src/graph.test.kscript in kscript-libraries |  |  |
 | 01-094 | Record from the route: inject | ✅ Works |  | fn show(book: Book) for /books/:book, with ->can(policy) for 403 (docs/language.md:1582) Test: tests/model_binding.rs |  |  |
 | 01-095 | Convert money with an exchange rate | 🔨 Partly | low | One line, which rounds to a penny: GBP1 \* (price.amount \* rate), with the rate in a const or a map | No rate kept for the run or in kscript.json, so EUR5 + GBP2.50 is KS_CURRENCY until each amount is converted by hand. docs/native-types.md:181 plans directed exchange rates |  |
 | 01-096 | Built-in variables e, pi, tau and vars | ✅ Works, written differently |  | No built-in variables. Write const pi = 3.141592653589793 Test: tests/language.rs |  |  |

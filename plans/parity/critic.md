@@ -1,6 +1,6 @@
 # Found at the end: old KScript against native
 
-[All areas](README.md). 10 of 23 work.
+[All areas](README.md). 15 of 23 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |

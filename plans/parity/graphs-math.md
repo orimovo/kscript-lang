@@ -1,6 +1,6 @@
 # Graphs and maths: old KScript against native
 
-[All areas](README.md). 58 of 70 work.
+[All areas](README.md). 64 of 70 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -32,10 +32,10 @@
 | 04-026 | The node in the middle: nearest farthest node, smallest total, or most routes through it, and all ties | ✅ Works |  | kscript/graph 0.2.0: middle(g), middle(g, total) and middle(g, between) always give all ties. On an open grid of 484 cells farthest takes 0.9 million steps and total 26 million. between needs between 80 and 120 million there, so it needs a higher --steps than the default 50 million. Test: kscript-libraries testMiddle |  |  |
 | 04-027 | Draw a graph as Mermaid or Graphviz DOT text | ✅ Works |  | kscript/graph 0.2.0: text(g, mermaid) and text(g, dot). Names and values are escaped in quoted labels and node ids are generated. The tests check the escaping in the text. No Mermaid or Graphviz program rendered the output, because neither is on this Mac. Test: kscript-libraries testDiagramsQuoteNames |  |  |
 | 04-028 | Make a graph from a grid: open cells joined to their neighbours, corners too, a cost per move | ✅ Works |  | kscript/graph 0.2.0: fromGrid(grid, open: ".", diagonal, by: fn(from, to) => ...) takes text lines or lists of values. Nodes are {row, column}, and graph.cell(0, 0) names one. Test: kscript-libraries testGrid, testGuessFindsTheSameRoute |  |  |
-| 04-029 | Make a graph from an ASCII drawing (a mask with link lines) | ❌ Missing | low | kscript/mask matches cells of a grid and has no link symbol; the graph block reads one edge a line | No drawing is read into nodes and links |  |
+| 04-029 | Make a graph from an ASCII drawing (a mask with link lines) | ✅ Works, written differently | low | `graph.fromDrawing(text)` reads names joined by lines of `-`, `\|`, `/` and `\`. Test: libraries/kscript-graph/src/graph.test.kscript in kscript-libraries |  |  |
 | 04-030 | Give nodes a place (x, y) and read it back | ✅ Works |  | Keep a map of places beside the graph: places["York"] = {x: 4, y: 2}. The graph does not carry it |  |  |
-| 04-031 | Work out where the nodes of a grid-shaped graph go, with pins, or place them from a drawing | ❌ Missing | low | Nothing close | No layout |  |
-| 04-032 | Find every group of nodes that fits a drawing or a pattern graph | ❌ Missing | low | Nothing close; mask.find works on cells of a grid, not on edges | No pattern search in a graph |  |
+| 04-031 | Work out where the nodes of a grid-shaped graph go, with pins, or place them from a drawing | ✅ Works | low | `graph.layout(g, pins:)`, or `drawing:` for the places of a drawing. Test: libraries/kscript-graph/src/graph.test.kscript in kscript-libraries |  |  |
+| 04-032 | Find every group of nodes that fits a drawing or a pattern graph | ✅ Works | low | `graph.matches(g, pattern, limit:)`. Test: libraries/kscript-graph/src/graph.test.kscript in kscript-libraries |  |  |
 | 04-033 | Print a graph as the lines of a graph block that can be pasted back | ✅ Works |  | kscript/graph 0.2.0: text(g) writes the lines of a graph block, and docblock reads them back to the same nodes in the same order. echo g still prints the record, because the host ignores a record's own toString. Record nodes, such as grid cells, are refused because a block cannot hold them. Test: kscript-libraries testBlockTextReadsBack |  |  |
 | 04-034 | Save a graph as JSON and read it back | ✅ Works |  | g->toJson() and graph.fromEdges over the parsed nodes and edges (two lines). The JSON also carries the internal adjacency lists |  |  |
 | 04-035 | Methods every value has on graphs, edges, routes and LaTeX: type, null check, fallback, text and JSON | ✅ Works |  | ->type(), == null, ??, ->toString(), ->toJson(). A graph's type() is map and a LaTeX value's is string |  |  |
@@ -46,9 +46,9 @@
 | 04-040 | Render LaTeX to PDF, Word, Markdown or HTML and save it, without a LaTeX engine | ✅ Works, written differently | high | `document.new()->latex(text)` in `kscript/document` 0.2.0, then `->toHtml()`, `->toMarkdown()`, `pdf.bytes` or `word.bytes`, and `io.writeBytes`. A command it does not read is a `DocumentError` with its line, and `\cite` is one. Test: tests/documents-latex.test.kscript (run by tests/documents.py) in kscript-libraries |  |  |
 | 04-041 | How many pages LaTeX fills | ✅ Works, written differently | low | `pdf.pages(document.new()->latex(text))`. Test: tests/documents-latex.test.kscript (run by tests/documents.py) in kscript-libraries |  |  |
 | 04-042 | Count the words of LaTeX without commands, maths or code | ✅ Works, written differently | low | `document.new()->latex(text)->words()`. Test: tests/documents-latex.test.kscript (run by tests/documents.py) in kscript-libraries |  |  |
-| 04-043 | LaTeX longer than 8,192 characters | 🔨 Partly | low | LaTeX is plain text, so a ```text fence or a file holds any length up to 1 MiB. Only the check is capped (libraries/kscript-latex/src/index.kscript:12): docs/documents.md on main says to check each section and join them | A ```latex block over 8,192 characters fails, and a group or environment that crosses two parts cannot be checked |  |
+| 04-043 | LaTeX longer than 8,192 characters | ✅ Works, written differently | low | `latex.check(source, most: 262144)`; a ```` ```latex ```` block stays at 8,192 characters. Test: tests/latex.test.kscript in kscript-libraries |  |  |
 | 04-044 | Make text safe to put into LaTeX | ✅ Works |  | `latex.escape(text)` in `kscript/latex` (same as 12-048) Test: tests/latex.test.kscript (run by tests/latex.py) in kscript-libraries |  |  |
-| 04-045 | Turn Markdown or a document into LaTeX, and show LaTeX maths in a web page or document | 🔨 Partly | medium | `->markdown` and `->toLatex()` of a document turn Markdown into LaTeX, `->latex` reads LaTeX back, and a formula is MathML in its HTML. Test: tests/latex.test.kscript (run by tests/latex.py), tests/documents.test.kscript in kscript-libraries | `md.html` shows no formulas |  |
+| 04-045 | Turn Markdown or a document into LaTeX, and show LaTeX maths in a web page or document | ✅ Works | medium | `markdown.html(text, math: true)` marks formulas up for KaTeX or MathJax; a document turns Markdown into LaTeX and shows MathML. Test: tests/markdown-a25.test.kscript in kscript-libraries |  |  |
 | 04-046 | Square root and length of the hypotenuse | ✅ Works |  | x \*\* 0.5 and (x \* x + y \* y) \*\* 0.5. No ->sqrt(); the root of a negative number is KS_OVERFLOW where C# gave NaN |  |  |
 | 04-047 | Cube root | ✅ Works |  | kscript/math 0.1.0: math.cbrt(x), also for negative numbers: cbrt(64) is 4.0 and cbrt(-27) is -3.0. The largest error found is 0.5000 units. Test: kscript-libraries testRoots; tests/math_functions.py |  |  |
 | 04-048 | Absolute value and sign | ✅ Works |  | ->abs() and n->max(-1)->min(1) Test: tests/seeded_random.rs::extra_maths |  |  |
@@ -71,6 +71,6 @@
 | 04-065 | Sum and average | ✅ Works |  | list->sum() and list->average() Test: tests/methods.rs:135 |  |  |
 | 04-066 | Median, variance, standard deviation and most common number | ✅ Works |  | One to three lines each with ->sortBy(), ->average(), ->countOf() and \*\* 0.5. No named call for any of them |  |  |
 | 04-067 | Percentile of a list | 🔨 Partly | low | Four lines by hand: sort, rank, and interpolate between neighbours | No call; the interpolation is easy to get wrong | A small statistics package, or methods on lists |
-| 04-068 | Convert a length between units | 🔨 Partly | low | A map of factors by hand | No table of units, and 12 in to cm prints 30.479999999999997 because nothing rounds it |  |
+| 04-068 | Convert a length between units | ✅ Works, written differently |  | `units.convert(12, "in", "cm")` of `kscript/units` gives 30.48. Test: kscript-libraries libraries/kscript-units/src/units.test.kscript |  |  |
 | 04-069 | Join two nodes both ways in a one-way graph | ✅ Works |  | Give fromEdges both rows, ["a", "b"] and ["b", "a"] |  |  |
 | 04-070 | Put values into a LaTeX block, made safe on the way in | ✅ Works |  | Braces in a fence stay as written, so mark the place with a word and use paper->replace("NAME", latex.escape(value)), the call of 04-044 |  |  |
