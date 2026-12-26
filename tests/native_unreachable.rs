@@ -390,3 +390,44 @@ export fn both(): string {
         }
     }
 }
+
+/// kscript/http keeps the cookies of a site on http://localhost under names of
+/// their own. Nobody develops a built program, so it must not carry that code.
+/// With an address in kscript.json the program reads them, so there it stays.
+#[cfg(feature = "host")]
+#[test]
+fn a_program_without_an_address_carries_no_code_for_localhost() {
+    let Some((_, catalogue)) = crate::support::catalogue().filter(|_| crate::support::released())
+    else {
+        eprintln!("skipped: needs the released library catalogue");
+        return;
+    };
+    let p = Project::new(
+        "localhost",
+        &[(
+            "main.kscript",
+            "import \"kscript/http\" as http\nif not http.respond(http.receive(), http.ok, \"ok\") => throw HttpWrite \"unsent\"\n",
+        )],
+    );
+    for (path, text) in catalogue["files"].as_object().unwrap() {
+        if let Some(file) = path.strip_prefix("kscript-http/")
+            && (file == "kscript.json" || file.starts_with("src/"))
+        {
+            p.write(&format!("http/{file}"), text.as_str().unwrap());
+        }
+    }
+    // The start of the name under which `localName` keeps such a cookie.
+    let marker = r#"literal("local-")"#;
+    let built = |settings: &str| {
+        p.write(
+            "kscript.json",
+            &format!(
+                r#"{{"schemaVersion":1,{settings}"dependencies":{{"kscript/http":{{"path":"http","listen":true}}}}}}"#
+            ),
+        );
+        p.result(&["lock", "main.kscript"]);
+        p.rust()
+    };
+    assert!(!built("").contains(marker));
+    assert!(built(r#""http":{"origin":"https://shop.example"},"#).contains(marker));
+}
