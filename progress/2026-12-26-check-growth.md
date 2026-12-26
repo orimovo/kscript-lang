@@ -11,6 +11,14 @@
 
 `check.constants` left [known.json](../benchmarks/growth/known.json). `check.allowed` is a new case for the `allow` comments.
 
+## Found in review
+
+| Fault or change | Now |
+| --- | --- |
+| The search for the function of a binding took the functions as sorted. The function that makes a found block again stands last with the block's span, so `KS_UNUSED` of a later function's local was lost | Sorted, and only the outermost ranges are searched. `lint::a_function_after_a_found_block_keeps_its_own_scope` |
+| Words of `///` comments are in file order, so `KS_ELSE_RETURN` is at the real `else` when a comment before it says `else` | Kept. `lint::an_else_that_a_doc_comment_mentions_is_not_the_one_warned_about` |
+| A diagnostic with `"file": ""` was taken as already read | `Option<String>` |
+
 ## Measured
 
 Instructions of `kscript check`, macOS arm64, millions at n = 500, 1000, 2000 and the order of growth.
@@ -31,7 +39,7 @@ Instructions of `kscript check`, macOS arm64, millions at n = 500, 1000, 2000 an
 | What | Result |
 | --- | --- |
 | `check` of 2,332 KScript files of both repositories and a few made to stress the change, old against new | same output and exit codes |
-| `lint::`, `lsp::`, `mistakes::`, `diagnostics::`, `worker::`, `docs_drift` | 151 passed |
+| `lint::`, `lsp::`, `mistakes::`, `diagnostics::`, `worker::`, `docs_drift` | 153 passed |
 | `tools/growth.py --only '^check\.'` | passes |
 
 Not run here: Linux instruction counts (CI), Windows, the library tests.
