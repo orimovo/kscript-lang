@@ -194,6 +194,15 @@ fn a_written_value_of_a_script_is_checked_when_it_runs_and_not_before() {
         "struct Pet {\n    code: Code = \"b\"\n}\nlet pet: Pet = {}\necho pet.code\n",
         "struct Pet {\n    code: Code = \"b\"\n}\necho Pet().code\n",
         "fn show(code: Code = \"b\") {\n    echo code\n}\nshow()\n",
+        "struct Pet {\n    code: Code\n}\nlet pet: Pet = {code: \"b\"}\necho pet.code\n",
+        "struct Pet {\n    code: Code\n}\necho Pet(code: \"b\").code\n",
+        "struct Pet {\n    code: Code\n}\nlet home: list<Pet> = [{code: \"b\"}]\necho home.length\n",
+        "let all: list<Code> = [\"b\"]\necho all.length\n",
+        "let code: Code? = \"b\"\necho code\n",
+        "var code: Code = \"a\"\ncode = \"b\"\necho code\n",
+        "var all: list<Code> = [\"a\"]\nall->push(\"b\")\necho all.length\n",
+        "fn give(): Code => \"b\"\necho give()\n",
+        "fn show(code: Code) {\n    echo code\n}\nshow(\"b\")\n",
     ] {
         let project = Project::script(&format!(
             "fn isA(value: string): bool => value == \"a\"\ntype Code with [string] {{ check: isA }}\n{use_it}"
