@@ -132,13 +132,14 @@ pub(crate) fn by_absence(kind: &str, rules: &[Rule]) -> bool {
 fn fields(sent: &crate::values::Entries, rule: &Rule, rules: &[Rule]) -> crate::values::Entries {
     let given = sent
         .keys()
-        .filter_map(|k| rule.fields.get_key_value(k.as_str()));
+        .filter_map(|k| Some((k.as_str(), rule.fields.get(k.as_str())?.as_str())));
     let unsent = rule
         .fields
         .iter()
-        .filter(|(k, _)| !sent.contains_key(k.as_str()));
+        .filter(|(k, _)| !sent.contains_key(k.as_str()))
+        .map(|(k, kind)| (k.as_str(), kind.as_str()));
     crate::values::entries(given.chain(unsent).filter_map(|(key, kind)| {
-        let value = sent.get(key.as_str());
+        let value = sent.get(key);
         // Refused by the check, and never filled in here.
         if rule.private(key).is_some() {
             return Some((owned(key), value?.clone()));

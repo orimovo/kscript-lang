@@ -91,8 +91,21 @@ pub fn start(numbers: Numbers, strings: Strings) {{
 // Omit only the trailing reference to our separate unit test module.
 fn runtime_source(source: &str) -> &str {
     match source.rsplit_once("#[cfg(test)]") {
-        Some((code, tests)) if tests.trim_start().starts_with("mod tests") => code,
-        _ => source,
+        Some((code, tests)) => {
+            let mut tests = tests.trim_start();
+            // A module in a file of its own may name the file first.
+            if tests.starts_with("#[path") {
+                tests = tests
+                    .split_once('\n')
+                    .map_or("", |(_, rest)| rest.trim_start());
+            }
+            if tests.starts_with("mod tests") {
+                code
+            } else {
+                source
+            }
+        }
+        None => source,
     }
 }
 
