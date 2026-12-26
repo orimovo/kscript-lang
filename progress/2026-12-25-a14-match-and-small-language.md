@@ -6,7 +6,7 @@ Unreleased. Parser and lexer changed, so it needs an independent reader of `src/
 | --- | --- |
 | 01-006 | Arms take `1, 2`, `3..7`, `7..=10`, blocks, `echo`, `return`, `break`, `continue`, `x += 1` |
 | 01-022 | `fn(x) { echo x }`, `fn(x) => echo x` and a local `fn` with no result give `null` |
-| 01-026 | A `self:` function is a method in its own file |
+| 01-026 | A `self:` function is a method in its own file, after type methods, imports and built-ins |
 | 01-035 | `x?->upper()` |
 | 01-064 | `Size.values` |
 | 17-006 | `==` between types that are never equal is `KS_TYPE` |
@@ -17,9 +17,9 @@ Unreleased. Parser and lexer changed, so it needs an independent reader of `src/
 
 | ⚠️ Behaviour change | Before |
 | --- | --- |
-| `1 == "a"` does not compile | It was `false` |
+| `1 == "a"` does not compile, unless both sides are optional | It was `false` |
 | Ranges or values of arms that overlap do not compile | A range arm never matched a number |
-| `x->first()` with a `self:` function `first` for the same type in the file is `KS_METHOD_AMBIGUOUS` | The built-in ran |
+| `1..5 =>` as an arm matches numbers | It never matched |
 | No enum member is called `values` | It was a name like another |
 | Completion after `Size.` also offers `values` | Members only |
 

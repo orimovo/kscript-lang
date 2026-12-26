@@ -898,7 +898,9 @@ An unknown method or function names itself and, where there is one, what to writ
 
 ### A function of your own as a method
 
-A function whose first parameter is `self` is a method in its own file and in the files that import it. One named like a built-in method for the same type is `KS_METHOD_AMBIGUOUS` at the call. Inside its own body the name is the built-in, so it can wrap it.
+A function whose first parameter is `self` is a method in its own file and in the files that import it. An imported one named like a built-in method for the same type is `KS_METHOD_AMBIGUOUS` at the call.
+
+In its own file it comes last: a method of the type, an import or a built-in with the same name keeps the call. So a function can wrap one, such as `fn upper(self: string) => self->upper() + "!"`, called as `upper(text)`.
 
 ```kscript
 fn shout(self: string): string => self->upper() + "!"
@@ -1233,7 +1235,7 @@ echo if n < 0 { "negative" } else if n == 0 { "zero" } else { "positive" }
 echo n > 5 ? "big" : "small"
 ```
 
-Write the logical operators as words: `and`, `or` and `not`. The symbols `&&`, `||` and `!` report `KS_SYNTAX`. The diagnostic's `replacement` field holds the word, and `kscript fmt` rewrites them. A condition must be a `bool`. `if 1 => …` reports `KS_TYPE` with `expected` and `actual` fields. `==` and `!=` between types that can never be equal, such as an `int` and text, report `KS_TYPE`. A `match` needs a final `any` arm. Without one it reports `KS_SYNTAX` with `expected: "any"` at the closing brace.
+Write the logical operators as words: `and`, `or` and `not`. The symbols `&&`, `||` and `!` report `KS_SYNTAX`. The diagnostic's `replacement` field holds the word, and `kscript fmt` rewrites them. A condition must be a `bool`. `if 1 => …` reports `KS_TYPE` with `expected` and `actual` fields. `==` and `!=` between types that can never be equal, such as an `int` and text, report `KS_TYPE`. Two optional types may both be `null`, so `int? == string?` is allowed. A `match` needs a final `any` arm. Without one it reports `KS_SYNTAX` with `expected: "any"` at the closing brace.
 
 `catch` and `finally` are reserved words, so a bare `return` can be followed by a handler on the same line: `try => return catch => echo "failed"`. The other reserved words are `true`, `false`, `null`, `not`, `let`, `var`, `const`, `if`, `else`, `while`, `for`, `fn`, `break`, `continue`, `return`, `echo`, `export` and `import`.
 

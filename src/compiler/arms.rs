@@ -25,7 +25,8 @@ fn number(kind: &str) -> bool {
 }
 
 /// Whether no value of one type is ever equal to a value of the other. A type
-/// that this does not know gives no.
+/// that this does not know gives no, and so do two optional types, as null
+/// equals null.
 pub(super) fn never_equal(left: &str, right: &str) -> bool {
     let family = |kind: &str| match kind.trim_end_matches('?') {
         "int" | "float" => Some(0),
@@ -38,7 +39,8 @@ pub(super) fn never_equal(left: &str, right: &str) -> bool {
         kind if kind.ends_with("[]") && !kind.contains('|') => Some(6),
         _ => None,
     };
-    matches!((family(left), family(right)), (Some(a), Some(b)) if a != b)
+    let both_null = left.ends_with('?') && right.ends_with('?');
+    !both_null && matches!((family(left), family(right)), (Some(a), Some(b)) if a != b)
 }
 
 /// A value of an arm that is known while compiling.

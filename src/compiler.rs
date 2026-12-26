@@ -264,6 +264,14 @@ pub(crate) fn extensions<'a>(
     methods
 }
 
+/// Whether the language itself answers `name` on a value of `base`.
+fn built_in(base: &str, name: &str) -> bool {
+    matches!(name, "reveal" | "hide" | "isHidden")
+        || matches!(name, "map" | "filter" | "count" | "sortBy")
+            && matches!(receiver(base), "list" | "any")
+        || crate::domain::methods().any(|(recv, n, ..)| n == name && accepts_receiver(recv, base))
+}
+
 // Only direct imports can turn labels into calls. The same lookup determines
 // whether a fence can be a literal default, refinement exclusion or constant.
 type Blocks<'a> = HashMap<&'a str, usize>;
@@ -5164,27 +5172,25 @@ impl Compiler<'_, '_> {
                     let id = *self.cx.names[owner].get(name.as_str())?;
                     Some((alias.as_str(), owner, self.cx.functions[id - 1].1))
                 });
-                // A function of this file is a method too. One named like a
-                // built-in method calls the built-in in its own body.
-                let own = self.cx.names[self.module]
-                    .get(name.as_str())
-                    .and_then(|&id| {
-                        let f = self.cx.functions[id - 1].1;
-                        let inside = self.function.is_some_and(|now| std::ptr::eq(now, f))
-                            && crate::domain::methods().any(|(_, n, _, _)| n == name);
-                        (!inside).then_some(("", self.module, f))
-                    });
-                let candidates = own.into_iter().chain(candidates);
                 let rule = rule_id(&t)
                     .map(|id| self.cx.declarations[id])
                     .filter(|decl| !decl.name.is_empty());
-                match extensions(self.cx.modules, &base, rule, candidates).get(name.as_str()) {
+                let mut found = extensions(self.cx.modules, &base, rule, candidates);
+                // A function of this file is a method too, but comes last: a
+                // type's own method, an import or a built-in keeps the name.
+                if !found.contains_key(name.as_str())
+                    && foreign.is_none()
+                    && !built_in(&base, name)
+                    && let Some(&id) = self.cx.names[self.module].get(name.as_str())
+                {
+                    let own = ("", self.module, self.cx.functions[id - 1].1);
+                    found = extensions(self.cx.modules, &base, rule, [own].into_iter());
+                }
+                match found.get(name.as_str()) {
                     Some(Extension::Conflict(first, second)) => {
                         // A list-only import has no alias to show.
                         let shown = |alias: &str| {
-                            if alias.is_empty() {
-                                "this file".into()
-                            } else if crate::syntax::is_hidden_alias(alias) {
+                            if crate::syntax::is_hidden_alias(alias) {
                                 format!("the list that names {name}")
                             } else {
                                 alias.to_owned()

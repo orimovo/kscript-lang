@@ -259,3 +259,14 @@ echo [1 == 1.0, data == \"1\", n == null, n == 1, \"a\" != \"b\"]",
     )
     .prints("[true, false, false, true, true]");
 }
+
+// Both sides may be null, and null equals null.
+#[test]
+fn two_optional_values_of_other_types_are_compared() {
+    Program::new(
+        "fn same(a: int?, b: string?): bool => a == b
+fn differ(a: bool?, b: int?): bool => a != b
+echo [same(null, null), same(1, null), same(1, \"1\"), differ(null, null)]",
+    )
+    .prints("[true, false, false, false]");
+}
