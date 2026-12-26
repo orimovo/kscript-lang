@@ -498,8 +498,9 @@ struct Context<'a> {
     copies: HashMap<usize, usize>,
     /// The types whose methods a call picks between when it runs.
     picked: HashSet<usize>,
-    /// How many picks have been compiled, those taken back too.
-    picks_made: usize,
+    /// How often the code being compiled now is compiled, for the picks around
+    /// it. See `own_methods.rs`.
+    pick_copies: usize,
     /// Rules that a declaring file checks its own values with, and the rule
     /// each was made from.
     twins: Vec<(usize, usize)>,
@@ -918,7 +919,7 @@ impl<'a> Context<'a> {
             views: vec![],
             copies: HashMap::new(),
             picked: Default::default(),
-            picks_made: 0,
+            pick_copies: 0,
             twins: vec![],
             self_only: vec![],
             blocks: vec![],

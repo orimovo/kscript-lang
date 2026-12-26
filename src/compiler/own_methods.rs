@@ -9,6 +9,11 @@ const END: usize = usize::MAX;
 /// The same, before the call that a pick makes.
 pub(super) const PICKED_CALL: usize = usize::MAX - 1;
 
+/// Each branch of a pick compiles its arguments again, so picks among arguments
+/// multiply. This is the most times any one call is compiled for them: eight
+/// nested where one type has the method, four where three do.
+const MOST_COPIES: usize = 256;
+
 /// The methods of a map that a struct takes too, so that one of the same name
 /// is easy to mean and get.
 const NAMED_ALIKE: [&str; 12] = [
@@ -391,6 +396,21 @@ impl Compiler<'_, '_> {
 
     /// Emit a call that picks when it runs. The receiver is on the stack.
     pub(super) fn pick(&mut self, e: &Expr, t: &str, types: &[usize]) -> Result<String> {
+        let outer = self.cx.pick_copies;
+        let copies = outer.max(1).saturating_mul(types.len() + 1);
+        if outer > 0 && copies > MOST_COPIES {
+            let message =
+                "Calls on values with no written type are nested too deep. Give the value a type";
+            return Err(err("KS_LIMIT", self.at, message));
+        }
+        self.cx.pick_copies = copies;
+        let picked = self.branches(e, t, types);
+        self.cx.pick_copies = outer;
+        picked
+    }
+
+    /// The branch of each type, then the built-in.
+    fn branches(&mut self, e: &Expr, t: &str, types: &[usize]) -> Result<String> {
         let E::Method(v, name, args, at) = &e.kind else {
             unreachable!()
         };
@@ -398,12 +418,6 @@ impl Compiler<'_, '_> {
         let first = self.live;
         let held = self.slot()?;
         self.emit(Op::Store(held));
-        self.cx.picks_made += 1;
-        let worked = self.work_out(args)?;
-        let kept = worked.is_some();
-        let args = worked.as_deref().unwrap_or(args);
-        // What each branch drops once its call is made.
-        let after = self.live;
         let (mut done, mut fits, mut hidden) = (vec![], false, false);
         let mut ran = vec![];
         for &of in types {
@@ -428,7 +442,7 @@ impl Compiler<'_, '_> {
             let words = format!("{owner}.{method} {}", self.spelled_member(&gives));
             self.cx.picked.insert(of);
             self.emit(Op::Unwritten(method_id, END));
-            self.emit(Op::Clear(held, after));
+            self.emit(Op::Clear(held, held + 1));
             let out = self.emit(Op::Jump(0));
             done.push(out);
             ran.push((out, self.key(&words)));
@@ -439,18 +453,9 @@ impl Compiler<'_, '_> {
         let (root, steps) = updates::target(v);
         let reads = matches!(root.kind, E::Name(_)) && updates::all_simple(&steps);
         let written;
-        let rebuilt = |receiver: &Expr| Expr {
-            kind: E::Method(Box::new(receiver.clone()), name.clone(), args.to_vec(), *at),
-            start: e.start,
-            end: e.end,
-        };
-        let plain = if reads && !kept {
+        let plain = if reads {
             self.emit(Op::Clear(held, held + 1));
             e
-        } else if reads {
-            self.emit(Op::Clear(held, held + 1));
-            written = rebuilt(v);
-            &written
         } else {
             let holder = "#receiver";
             let binding = Binding {
@@ -469,7 +474,11 @@ impl Compiler<'_, '_> {
                 start: v.start,
                 end: v.end,
             };
-            written = rebuilt(&read);
+            written = Expr {
+                kind: E::Method(Box::new(read), name.clone(), args.clone(), *at),
+                start: e.start,
+                end: e.end,
+            };
             &written
         };
         let outer = self.plain_call.replace(updates::node(plain));
@@ -484,14 +493,8 @@ impl Compiler<'_, '_> {
             Err(mistake) if !fits => return Err(mistake),
             Err(mistake) => self.refuse(mistake)?,
         }
-        // A rewritten receiver has its own slot to drop. So has each argument
-        // that was worked out above.
-        let from = held + usize::from(reads);
-        if from < after {
-            self.emit(Op::Clear(from, after));
-        }
-        if kept {
-            self.scopes.pop();
+        if !reads {
+            self.emit(Op::Clear(held, held + 1));
         }
         for jump in done {
             self.patch(jump);
@@ -533,89 +536,6 @@ impl Compiler<'_, '_> {
         }
         for jump in ends {
             self.patch(jump);
-        }
-    }
-
-    /// Arguments that hold a pick are compiled once, before the branches, so
-    /// that a nest of them is not compiled once for every branch. Where one
-    /// does, every argument that runs something is read from a slot, in the
-    /// order written. Gives `None`, and takes the instructions back, where no
-    /// argument holds a pick.
-    fn work_out(&mut self, args: &[Arg]) -> Result<Option<Vec<Arg>>> {
-        let made = self.cx.picks_made;
-        let mut worked = vec![];
-        let mut failed = None;
-        let outcome = self.attempt(|c| {
-            let mut read = vec![];
-            c.scopes.push(HashMap::new());
-            for (index, arg) in args.iter().enumerate() {
-                let mut arg = arg.clone();
-                if c.holds_work(&arg.value) {
-                    // A function with no pick in it is compiled by the call,
-                    // which knows what it takes.
-                    let function = matches!(arg.value.kind, E::Fn(_));
-                    let so_far = c.cx.picks_made;
-                    let compiled = c.attempt(|c| {
-                        let kind = c.expr(&arg.value)?;
-                        match function && c.cx.picks_made == so_far {
-                            true => Err(Value::Null),
-                            false => Ok(kind),
-                        }
-                    });
-                    match compiled {
-                        Ok(kind) => {
-                            let slot = c.slot()?;
-                            c.emit(Op::Store(slot));
-                            let holder = format!("#argument{index}");
-                            let binding = Binding {
-                                written: c.is_written(&arg.value),
-                                slot,
-                                kind,
-                                mutable: false,
-                                model: None,
-                                #[cfg(feature = "debug")]
-                                start_pc: c.body.ops.len(),
-                            };
-                            read.push((holder.clone(), binding));
-                            arg.value.kind = E::Name(holder);
-                        }
-                        // It fails in every branch too, after the same nest.
-                        Err(mistake) if c.cx.picks_made > so_far => {
-                            failed = Some(mistake);
-                            break;
-                        }
-                        // A word or a condition that only the call can read.
-                        Err(_) => {}
-                    }
-                }
-                worked.push(arg);
-            }
-            if let Some(scope) = c.scopes.last_mut() {
-                scope.extend(read);
-            }
-            match c.cx.picks_made > made && failed.is_none() {
-                true => Ok(String::new()),
-                false => Err(Value::Null),
-            }
-        });
-        match failed {
-            Some(mistake) => Err(mistake),
-            None => Ok(outcome.ok().map(|_| worked)),
-        }
-    }
-
-    /// Whether an argument is more than a constant or a word of the call: its
-    /// place among the others matters, or it may hold a pick.
-    fn holds_work(&self, value: &Expr) -> bool {
-        match &value.kind {
-            E::Name(name) => self.find(name).is_ok(),
-            E::Unary(op, word) if op == "not" => {
-                !matches!(word.kind, E::Name(_)) || self.holds_work(word)
-            }
-            E::Fn(_) => true,
-            E::List(items) => items.iter().any(|item| self.holds_work(item)),
-            E::Map(items, _) => items.iter().any(|(_, value)| self.holds_work(value)),
-            _ => !runs_nothing(value),
         }
     }
 

@@ -319,42 +319,8 @@ export fn run(x: any) => x->take({argument})
     }
 }
 
-/// Each nested call is compiled once, so a deep nest costs no more than a long
-/// one. The methods answer as they do when each call stands alone.
-#[test]
-fn calls_nested_in_arguments_compile_once_each() {
-    let mut call = "1".to_owned();
-    for _ in 0..40 {
-        call = format!("x->set('a', {call})");
-    }
-    let program = project(&main(
-        "import './nest.kscript' as nest\necho nest.run({a: 0})->keys()\n",
-    ))
-    .file(
-        "nest.kscript",
-        &format!(
-            "export struct Box {{
-    n: int
-    fn set(key: string, value: any): int => 1
-}}
-export struct Bin {{
-    n: int
-    fn set(key: string, value: any): int => 2
-}}
-export struct Bag {{
-    n: int
-    fn set(key: string, value: any): int => 3
-}}
-export fn run(x: any) => {call}
-"
-        ),
-    );
-    let started = std::time::Instant::now();
-    program.prints("[a]");
-    assert!(started.elapsed().as_secs() < 60, "{:?}", started.elapsed());
-}
-
-/// Arguments that are worked out before the call keep their order.
+/// The arguments of a picked call, and of the built-in beside it, run in the
+/// order written.
 #[test]
 fn arguments_of_a_picked_call_run_in_the_order_written() {
     let program = project(&main(
@@ -387,38 +353,6 @@ export fn plain() {
         ran.stdout, b"[a, b]/b\n{a: null, n: 1} [0, null] []\n",
         "{ran:?}"
     );
-}
-
-/// A function that holds such a call is compiled once too, and a built-in still
-/// takes it.
-#[test]
-fn functions_nested_in_arguments_compile_once_each() {
-    let mut call = "v".to_owned();
-    for _ in 0..12 {
-        call = format!("list->map(fn(v) => {call})");
-    }
-    let program = project(&main(
-        "import './deep.kscript' as deep\necho deep.run([1, 2]).length\necho deep.named([{a: 1}])\n",
-    ))
-    .file(
-        "deep.kscript",
-        &format!(
-            "export struct Box {{
-    n: int
-    fn map(f: any): int => 1
-    fn get(key: string): int => 2
-}}
-export struct Bin {{
-    n: int
-    fn map(f: any): int => 3
-    fn get(key: string): int => 4
-}}
-export fn run(list: any) => {call}
-export fn named(list: any) => list->map(fn(v) => v->get('a'))
-"
-        ),
-    );
-    program.prints("2\n[1]");
 }
 
 /// Where the result of a picked call goes into a written type, a failure names
@@ -510,4 +444,119 @@ export fn run(x: any) {
         said.lines().any(|line| line.trim().starts_with("= get:")),
         "{said}"
     );
+}
+
+/// The receiver is read before the arguments, also where an argument changes
+/// the variable, or the index, that it was read by.
+#[test]
+fn the_receiver_is_read_before_the_arguments() {
+    let program = project(&main(
+        "import './first.kscript' as first\necho first.named({n: 9})\necho first.placed({n: 9})\n",
+    ))
+    .file(
+        "first.kscript",
+        "export struct Box {
+    n: int
+    fn get(key: string): string => 'own'
+    fn set(key: string, value: any): string => 'own'
+}
+export fn named(y: any) {
+    var x: any = {a: 1}
+    fn bump(v: any): any {
+        x = {a: 2}
+        return v
+    }
+    return x->set('z', bump(y->get('n')))
+}
+export fn placed(y: any) {
+    var xs: any = [{a: 1}, {a: 2}]
+    var i = 0
+    fn bump(v: any): any {
+        i = 1
+        return v
+    }
+    return xs[i]->set('z', bump(y->get('n')))
+}
+",
+    );
+    program.prints("{a: 1, z: 9}\n{a: 1, z: 9}");
+}
+
+/// A literal beside another such call is built as the parameter's type, so the
+/// method that takes it still runs.
+#[test]
+fn a_literal_beside_a_nested_call_keeps_the_parameter_type() {
+    let program = project(&main(
+        "import './typed.kscript' as typed\ntyped.run(typed.open(), {z: 'z'})\n",
+    ))
+    .file(
+        "typed.kscript",
+        "export struct In {
+    a: int
+}
+export struct Page<T> {
+    value: T
+}
+export struct Box {
+    n: int
+    fn get(key: string): string => 'z'
+    fn set(key: any, value: In): string => 'own'
+    fn take(key: any, value: Page<any>): string => 'own'
+}
+export fn open(): Box => Box(n: 1)
+export fn run(x: any, y: any) {
+    let a = 1
+    echo x->set(y->get('z'), {a: a})
+    echo x->set('z', {a: a})
+    echo x->set(value: {a: a}, key: y->get('z'))
+    echo x->take(y->get('z'), {value: a})
+    echo x->take(value: {value: a}, key: y->get('z'))
+}
+",
+    );
+    program.prints("own\nown\nown\nown\nown");
+}
+
+/// Each nested call multiplies what is compiled, so a nest stops while building
+/// and says what to do. Calls in a row and in the receiver nest nothing.
+#[test]
+fn calls_nested_too_deep_on_no_written_type_stop_the_build() {
+    let project_with = |types: usize, body: &str| {
+        let types: String = (0..types)
+            .map(|i| {
+                format!(
+                    "export struct T{i} {{
+    n: int
+    fn put(key: string, value: any): int => {i}
+    fn map(f: any): int => {i}
+}}
+"
+                )
+            })
+            .collect();
+        project(&main("import './nest.kscript' as nest\necho 'built'\n"))
+            .file("nest.kscript", &format!("{types}{body}"))
+    };
+    let nest = |depth: usize, wrap: fn(String) -> String| {
+        let mut call = "1".to_owned();
+        for _ in 0..depth {
+            call = wrap(call);
+        }
+        format!("export fn run(x: any) => {call}\n")
+    };
+    let args: fn(String) -> String = |inner| format!("x->put('a', {inner})");
+    let functions: fn(String) -> String = |inner| format!("x->map(fn(v) => {inner})");
+    for (types, wrap, fits) in [(1, args, 8), (3, args, 4), (1, functions, 8)] {
+        project_with(types, &nest(fits, wrap)).prints("built");
+        for depth in [fits + 1, 20] {
+            let program = project_with(types, &nest(depth, wrap));
+            let started = std::time::Instant::now();
+            let failed = program.invoke("check", &[], 3);
+            assert!(started.elapsed().as_secs() < 60, "{:?}", started.elapsed());
+            assert_eq!(failed["code"], "KS_LIMIT", "{failed}");
+            assert!(failed.to_string().contains("nest.kscript"), "{failed}");
+        }
+    }
+    let chain = format!("export fn run(x: any) => x{}\n", "->put('a', 1)".repeat(40));
+    project_with(3, &chain).prints("built");
 }
