@@ -1754,7 +1754,7 @@ struct Box {
     size: int
     fn get(key: string): string => 'own'
 }
-fn read(x) => x->get('size')
+fn read(x: any) => x->get('size')
 
 echo read(Box(size: 1))
 echo read({size: 2})
