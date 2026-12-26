@@ -6,7 +6,7 @@
 use crate::{
     gc::Shared,
     sha256,
-    system::{Found, changed, opened},
+    system::{Found, Root, changed, opened},
     values::Val,
 };
 use std::{
@@ -86,7 +86,7 @@ pub(crate) fn stamp(meta: &fs::Metadata) -> Stamp {
 // The file and what is known of it from its handle, for the names that a visitor
 // may ask for.
 fn asset(root: &Path, name: &str, deadline: Instant) -> Option<(PathBuf, fs::File, Found)> {
-    let (file, found) = opened(&Some(root.to_path_buf()), name, deadline).ok()?;
+    let (file, found) = opened(&Root::one(root.to_path_buf()), name, deadline).ok()?;
     Some((root.join(name), file, found))
 }
 
@@ -162,9 +162,11 @@ fn steady(size: u64) -> Duration {
 }
 
 /// Whether a name below the --public folder is also below the --read folder.
-pub(crate) fn below(root: &Path, raw: &str, read: &Option<PathBuf>) -> bool {
-    let both = named(raw).zip(read.as_deref());
-    both.is_some_and(|(name, read)| root.join(name).starts_with(read))
+pub(crate) fn below(root: &Path, raw: &str, read: &Root) -> bool {
+    named(raw).is_some_and(|name| {
+        let file = root.join(name);
+        read.all().any(|read| file.starts_with(read))
+    })
 }
 
 /// A file below the --public folder, which `info` has looked at.
@@ -173,7 +175,7 @@ pub(crate) fn public(root: &Path, raw: &str, deadline: Instant) -> Option<fs::Fi
 }
 
 /// A file below the --read folder.
-pub(crate) fn chosen(root: &Option<PathBuf>, name: &str, deadline: Instant) -> Option<fs::File> {
+pub(crate) fn chosen(root: &Root, name: &str, deadline: Instant) -> Option<fs::File> {
     Some(opened(root, name, deadline).ok()?.0)
 }
 

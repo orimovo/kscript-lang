@@ -445,7 +445,7 @@ fn text(root: &Path, name: &str) -> Result<String> {
         return Err(denied());
     }
     let until = Instant::now() + WORK_TIME;
-    let file = system::open_text(&Some(root.to_owned()), name, until).map_err(|_| denied())?;
+    let file = system::open_text(&system::Root::one(root.to_owned()), name, until).map_err(|_| denied())?;
     let mut text = String::new();
     file.take(MAX_BYTES as u64 + 1)
         .read_to_string(&mut text)

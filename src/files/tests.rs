@@ -166,3 +166,20 @@ fn a_file_replaced_while_it_is_sent_arrives_whole() {
     assert!(files.unchanged(&root, "a.txt", hash, deadline).is_none());
     fs::remove_dir_all(&root).unwrap();
 }
+
+/// Every --read folder keeps its files from being sent without a route, not
+/// only the one without a name.
+#[test]
+fn a_public_file_below_any_read_folder_is_below_it() {
+    let public = std::env::temp_dir().canonicalize().unwrap();
+    let inside = public.join(format!("ks-files-below-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&inside);
+    fs::create_dir_all(inside.join("kept")).unwrap();
+    let mut read = Root::default();
+    let value = format!("kept={}", inside.join("kept").display());
+    read.grant(&value).unwrap();
+    let name = |file: &str| format!("ks-files-below-{}/{file}", std::process::id());
+    assert!(below(&public, &name("kept/a.txt"), &read));
+    assert!(!below(&public, &name("a.txt"), &read));
+    fs::remove_dir_all(&inside).unwrap();
+}

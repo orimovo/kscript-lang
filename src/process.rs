@@ -1,7 +1,7 @@
 // Shared by the VM and standalone programs using the reviewed process adapter.
 use crate::{
     gc::Shared,
-    system::{Place, entered, metadata, root},
+    system::{Place, Root, entered, metadata, root},
     values::{MAX_BYTES, Val},
 };
 use std::{
@@ -100,7 +100,7 @@ fn texts(value: &Val) -> Checked<Vec<&str>> {
 /// a variable of this process that the caller may use.
 pub fn run(
     programs: &Programs,
-    root: &Option<PathBuf>,
+    root: &Root,
     kept: impl Fn(&str) -> Checked<Option<OsString>>,
     args: &Val,
     how: &Val,

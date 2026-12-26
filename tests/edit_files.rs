@@ -655,3 +655,97 @@ fn a_folder_that_a_person_knows_by_name_is_granted_by_that_name() {
         assert_eq!(run("--read", folder), refused, "{folder}");
     }
 }
+
+/// `--read logs=DIR` and `logs:name`: more folders than one, each on its own.
+#[test]
+fn more_folders_have_a_name_that_the_script_says() {
+    let project = Project::new("named");
+    let before = |data: &Path| {
+        for folder in ["one", "two", "three/sub"] {
+            fs::create_dir_all(data.join(folder)).unwrap();
+        }
+        fs::write(data.join("one/a.txt"), "first").unwrap();
+        fs::write(data.join("two/a.txt"), "second").unwrap();
+    };
+    let main = r#"
+echo files.text("a.txt")
+echo files.text("b:a.txt")
+echo files.info("b:a.txt")?.name
+let top: map = files.list("b:", false)
+let first: map = top.items[0]
+echo first.name
+files.create("b:made.txt", "x")
+files.folder("c:sub/new")
+files.move("b:made.txt", "c:sub/moved.txt")
+let below: map = files.list("c:sub", false)
+let moved: map = below.items[0]
+let made: map = below.items[1]
+echo moved.name
+echo made.name"#;
+    let flags = [
+        "--read", "data/one", "--read", "b=data/two", "--read", "c=data/three", "--edit",
+        "b=data/two", "--edit", "c=data/three",
+    ];
+    project.both(main, &flags, before, |result, data| {
+        let lines = [
+            "first", "second", "b:a.txt", "b:a.txt", "c:sub/moved.txt", "c:sub/new",
+        ];
+        assert_eq!(result.unwrap(), lines);
+        assert_eq!(read(data, "three/sub/moved.txt"), "x");
+    });
+}
+
+#[test]
+fn a_folder_with_a_name_gives_no_more_than_that_folder() {
+    let project = Project::new("named-refused");
+    project.write("secret.txt", "secret");
+    let named = ["--read", "b=data/full", "--edit", "b=data/full"];
+    // Nothing is granted without a name, under another name or above it.
+    for main in [
+        r#"echo files.text("b.txt")"#,
+        r#"echo files.text("c:b.txt")"#,
+        r#"echo files.text("b:../a.txt")"#,
+        r#"echo files.text("b:/etc/hosts")"#,
+        r#"echo files.text("b::b.txt")"#,
+        r#"files.create("made.txt", "x")"#,
+        r#"files.delete("b:", true)"#,
+        r#"files.move("b:", "b:other")"#,
+        r#"files.move("b:b.txt", "made.txt")"#,
+    ] {
+        project.refused(main, &named, "KS_GRANT");
+    }
+    // A link leads below its own folder, not into another one.
+    let both = ["--edit", "data", "--edit", "b=data/full"];
+    #[cfg(unix)]
+    for main in [
+        r#"files.link("now", "b:b.txt")"#,
+        r#"files.link("b:now", "a.txt")"#,
+    ] {
+        project.refused(main, &both, "KS_DESTINATION");
+    }
+    // A folder that holds a granted one stays where it is.
+    project.refused(r#"files.move("full", "else")"#, &both, "KS_GRANT");
+    project.main(r#"echo "ran""#);
+    let before = |data: &Path| fs::create_dir(data.join("full")).unwrap();
+    // The same name twice, two folders without a name, one name for two
+    // folders that are written, and a public folder that is written.
+    for flags in [
+        ["--read", "b=data", "--read", "b=data/full"],
+        ["--read", "data", "--read", "data/full"],
+        ["--write", "b=data", "--edit", "b=data/full"],
+        ["--edit", "b=data/full", "--public", "data"],
+    ] {
+        project.run(None, &flags, before, |result, _| {
+            assert_eq!(result, Err("KS_GRANT".to_owned()), "{flags:?}");
+        });
+    }
+    // Eight of them, and no ninth.
+    let many: Vec<String> = (0..9).map(|n| format!("f{n}=data")).collect();
+    let flags: Vec<&str> = many.iter().flat_map(|one| ["--read", one]).collect();
+    project.run(None, &flags[..16], before, |result, _| {
+        assert_eq!(result.unwrap(), ["ran"]);
+    });
+    project.run(None, &flags, before, |result, _| {
+        assert_eq!(result, Err("KS_VALUE_LIMIT".to_owned()));
+    });
+}

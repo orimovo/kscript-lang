@@ -3,14 +3,13 @@
 //! whether the name still belongs to the file that the first call saw.
 use crate::{
     gc::Shared,
-    system::{Checked, fill, opened},
+    system::{Checked, Root, fill, opened},
     values::{MAX_BYTES, MAX_ITEMS, Val},
 };
 use std::{
     collections::BTreeMap,
     fs,
     io::{Seek, SeekFrom},
-    path::PathBuf,
     time::{Instant, UNIX_EPOCH},
 };
 
@@ -23,7 +22,7 @@ const BEFORE: u64 = 64;
 /// `{items, next, until, seen}`, or null behind the last line. `until` is the
 /// size at the first call, so a file that grows has an end. `seen` tells the
 /// file from another one that has its name now.
-pub fn call(root: &Option<PathBuf>, args: &[Val], deadline: Instant) -> Checked<Val> {
+pub fn call(root: &Root, args: &[Val], deadline: Instant) -> Checked<Val> {
     let [Val::Str(name), Val::Int(from), until, seen] = args else {
         return Err("KS_TYPE");
     };

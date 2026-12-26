@@ -185,6 +185,21 @@ Decided 24 December (user): `--write` never touches a file that is there, and `-
 
 Tests: [files](../tests/edit_files.rs), [host rules](../src/disk/tests.rs).
 
+#### More than one folder
+
+`--read logs=/var/log --read data` grants two folders. A script says `logs:today.txt` for a file of the first and `notes.txt` for one of the second.
+
+| Rule | Detail |
+| --- | --- |
+| Flags | `--read`, `--write` and `--edit`: one folder without a name each, and up to 8 as `NAME=DIR` (`a` to `z`, then also digits, `-`, `_`). A ninth is `KS_VALUE_LIMIT` |
+| Script names | `NAME:path`, and `NAME:` for the folder itself where a folder is asked, as in a listing. No name of a file holds `:`, so none is read as another |
+| Each on its own | A name of one folder never leads into another. A name that was not granted is `KS_GRANT` |
+| Between flags | `--edit logs=DIR` also writes `logs`, so `--write logs=OTHER` beside it is refused. One name twice in one flag is refused |
+| Checks | Every rule of one folder holds for each: `--public` may overlap no written folder, no program lies in an edited one, a public file below any read folder is sent by a route only, and no granted folder is moved or deleted |
+| Links | [`hostLink`](#links-below-the-granted-folder) makes a link within one folder |
+
+Tests: [files](../tests/edit_files.rs).
+
 #### Folders by name
 
 `--read known:downloads` grants the Downloads folder, wherever this person has it. So do `--write` and `--edit`. Only the command line says it: a script cannot name a folder that was not granted.

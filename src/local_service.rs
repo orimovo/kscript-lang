@@ -389,10 +389,13 @@ fn folder(args: &[String]) -> Result<PathBuf> {
     let dir = dir.canonicalize().map_err(missing)?;
     let root = modules::project_root(&dir)?.unwrap_or(&dir).to_owned();
     // Whoever may change every file could change the program too.
-    let edit = args.windows(2).find(|pair| pair[0] == "--edit");
-    if let Some(edit) = edit.and_then(|pair| crate::system::folder(&pair[1]).ok())
-        && root.join(FOLDER[0]).join(FOLDER[1]).starts_with(edit)
-    {
+    // Read as the run reads them. One that it refuses ends the run anyway.
+    let mut edit = crate::system::Root::default();
+    for pair in args.windows(2).filter(|pair| pair[0] == "--edit") {
+        let _ = edit.grant(&pair[1]);
+    }
+    let program = root.join(FOLDER[0]).join(FOLDER[1]);
+    if edit.all().any(|edit| program.starts_with(edit)) {
         return Err(refused(
             "--edit covers the folder of the local service",
             "Give --edit the folder that the program changes, such as --edit data.".into(),

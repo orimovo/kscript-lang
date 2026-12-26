@@ -301,6 +301,16 @@ fn it_is_for_development_and_out_of_reach_of_an_edit() {
     for folder in ["app", "."] {
         let folder = place.at(folder);
         place.refused(&["run", "main.kscript", "--edit", folder.to_str().unwrap()]);
+        // Under a name, and as the second of two.
+        let named = format!("own={}", folder.to_str().unwrap());
+        place.refused(&[
+            "run",
+            "main.kscript",
+            "--edit",
+            "missing",
+            "--edit",
+            &named,
+        ]);
     }
     assert!(!place.at("app/.kscript").exists());
     // Behind `--` it is a word of the script, which takes none.

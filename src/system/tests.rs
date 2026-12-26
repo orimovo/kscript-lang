@@ -818,7 +818,7 @@ fn a_request_deadline_bounds_a_process_whatever_its_own_limit() {
 #[test]
 fn a_new_file_has_its_name_only_when_it_is_whole() {
     let dir = Temp::new();
-    let root = Some(dir.0.clone());
+    let root = Root::one(dir.0.clone());
     let until = Instant::now() + TIMEOUT;
     let names = || {
         let names = fs::read_dir(&dir.0).unwrap();
@@ -856,7 +856,7 @@ fn a_new_file_has_its_name_only_when_it_is_whole() {
             "{name}"
         );
     }
-    assert_eq!(whole(&None, "new", until, false, |_| Ok(())), Err(DENIED));
+    assert_eq!(whole(&Root::default(), "new", until, false, |_| Ok(())), Err(DENIED));
     assert_eq!(names(), ["late", "new", "sub"]);
 }
 
@@ -865,7 +865,7 @@ fn a_new_file_has_its_name_only_when_it_is_whole() {
 #[test]
 fn a_file_that_gets_its_name_is_not_refused() {
     let dir = Temp::new();
-    let root = Some(dir.0.clone());
+    let root = Root::one(dir.0.clone());
     let until = Instant::now() + Duration::from_secs(60);
     let now = std::sync::atomic::AtomicUsize::new(0);
     const FILES: usize = 200;

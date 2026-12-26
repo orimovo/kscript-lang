@@ -563,7 +563,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             pub const MAX_PROGRAMS: usize = 0;
             pub fn grant(_: &str) -> Result<PathBuf,&'static str> {Err("KS_GRANT")}
             pub fn named(_: &str) -> Result<(String, PathBuf),&'static str> {Err("KS_GRANT")}
-            pub fn run(_: &Programs, _: &Option<PathBuf>, _: impl Fn(&str)->Result<Option<std::ffi::OsString>,&'static str>, _: &crate::values::Val, _: &crate::values::Val, _:std::time::Instant)->Result<crate::values::Val,&'static str>{Err("KS_GRANT")}"#
+            pub fn run(_: &Programs, _: &crate::system::Root, _: impl Fn(&str)->Result<Option<std::ffi::OsString>,&'static str>, _: &crate::values::Val, _: &crate::values::Val, _:std::time::Instant)->Result<crate::values::Val,&'static str>{Err("KS_GRANT")}"#
         };
         writeln!(source, "mod process {{\n{process}\n}}").unwrap();
         let files = if [
@@ -587,9 +587,9 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             pub const MIN_RATE: u64 = 128 * 1024;
             pub fn allowance(bytes: u64) -> Duration { STALL + Duration::from_secs(bytes / MIN_RATE) }
             pub fn public(_:&Path,_:&str,_:Instant)->Option<File>{None}
-            pub fn chosen(_:&Option<std::path::PathBuf>,_:&str,_:Instant)->Option<File>{None}
+            pub fn chosen(_:&crate::system::Root,_:&str,_:Instant)->Option<File>{None}
             pub fn part(_:File,_:(i64,i64),_:(i64,i64))->Option<Rest>{None}
-            pub fn below(_:&std::path::Path,_:&str,_:&Option<std::path::PathBuf>)->bool{false}
+            pub fn below(_:&std::path::Path,_:&str,_:&crate::system::Root)->bool{false}
             pub struct Rest;
             impl Rest {
                 pub fn new(_: File, _: ()) -> Self { Rest }
@@ -629,7 +629,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             runtime_source(include_str!("disk.rs"))
         } else {
             r#"pub fn call(_:&str,_:&[crate::values::Val],_:&crate::system::Folders,_:std::time::Instant)->Result<crate::values::Val,&'static str>{Err("KS_TYPE")}
-            pub fn replace_by(_:&Option<std::path::PathBuf>,_:&str,_:std::time::Instant,_:impl FnOnce(&std::fs::File)->Result<(),&'static str>)->Result<crate::values::Val,&'static str>{Err("KS_GRANT")}"#
+            pub fn replace_by(_:&crate::system::Root,_:&str,_:std::time::Instant,_:impl FnOnce(&std::fs::File)->Result<(),&'static str>)->Result<crate::values::Val,&'static str>{Err("KS_GRANT")}"#
         };
         writeln!(source, "mod disk {{\n{disk}\n}}").unwrap();
         let seal = if uses("hostSeal") {
@@ -650,7 +650,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         let lines = if uses("hostApp") || uses("hostReadLines") {
             runtime_source(include_str!("lines.rs"))
         } else {
-            r#"pub fn call(_:&Option<std::path::PathBuf>,_:&[crate::values::Val],_:std::time::Instant)->Result<crate::values::Val,&'static str>{Err("KS_GRANT")}"#
+            r#"pub fn call(_:&crate::system::Root,_:&[crate::values::Val],_:std::time::Instant)->Result<crate::values::Val,&'static str>{Err("KS_GRANT")}"#
         };
         writeln!(source, "mod lines {{\n{lines}\n}}").unwrap();
         let asking = if asks {
@@ -740,6 +740,8 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             pub static PAGE: std::sync::OnceLock<fn(&Told, &Failed) -> String> = std::sync::OnceLock::new();"#
         };
         writeln!(source, "mod failures {{\n{failures}\n}}").unwrap();
+        let known = runtime_source(include_str!("known_folders.rs"));
+        writeln!(source, "mod known_folders {{\n{known}\n}}").unwrap();
         writeln!(
             source,
             "pub mod system {{\n{}\n}}",

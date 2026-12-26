@@ -4,7 +4,7 @@
 use crate::{
     gc::Shared,
     system::{
-        Checked, Folders, Found, MOVED, Patience, Place, beside, changed, check, claim, clear,
+        Checked, Folders, Found, MOVED, Patience, Place, Root, beside, changed, check, claim, clear,
         contents, created, entered, kept, look, open, opened, patient, place, plain, resolve, retry, send,
         settled, since, single, take, temporary, unfinished, whole,
     },
@@ -21,8 +21,6 @@ use std::{
 
 #[cfg(unix)]
 use crate::system::same;
-
-type Root = Option<PathBuf>;
 
 const DENIED: &str = "KS_GRANT";
 const MISSING: &str = "KS_FILE_MISSING";
@@ -44,12 +42,16 @@ const TEXT: usize = MAX_BYTES / 4 * 3;
 pub fn call(name: &str, args: &[Val], folders: &Folders, deadline: Instant) -> Checked<Val> {
     let Folders { read, write, .. } = folders;
     // Where nothing may change, say so before looking at what is there.
-    let edit = || match folders.edit {
-        Some(_) => Ok(folders.edit),
-        None => Err("KS_EDIT"),
+    let edit = || match folders.edit.is_none() {
+        false => Ok(folders.edit),
+        true => Err("KS_EDIT"),
     };
     // A folder the run was granted stays where it is.
-    let granted = [folders.read, folders.write, folders.edit, folders.public];
+    let granted: Vec<&PathBuf> = (folders.read.all())
+        .chain(folders.write.all())
+        .chain(folders.edit.all())
+        .chain(folders.public)
+        .collect();
     match (name, args) {
         ("hostStat", [Val::Str(name)]) => stat(read, name, deadline),
         ("hostList", [Val::Str(name), Val::Bool(deep)]) => list(read, name, *deep, deadline),
@@ -118,6 +120,7 @@ fn list(root: &Root, folder: &str, deep: bool, deadline: Instant) -> Checked<Val
     let path = entered(root, folder, deadline)?;
     let prefix = match folder {
         "" => String::new(),
+        _ if folder.ends_with(':') => folder.to_owned(),
         _ => format!("{folder}/"),
     };
     let mut found = Listing {
@@ -392,11 +395,11 @@ fn append(root: &Root, name: &str, data: &[u8], deadline: Instant) -> Checked<Va
 
 /// Whether one of the granted folders is this folder or inside it, whatever the
 /// disk makes of capitals in a name.
-fn holds(path: &Path, found: &Found, granted: &[&Root]) -> Checked<bool> {
+fn holds(path: &Path, found: &Found, granted: &[&PathBuf]) -> Checked<bool> {
     if !found.is_dir() {
         return Ok(false);
     }
-    let mut roots = granted.iter().filter_map(|root| root.as_ref());
+    let mut roots = granted.iter();
     #[cfg(unix)]
     {
         let _ = path;
@@ -412,7 +415,7 @@ fn holds(path: &Path, found: &Found, granted: &[&Root]) -> Checked<bool> {
 
 /// Gives a file or a folder another name below the same folder. A name that is
 /// taken is refused, not replaced.
-fn rename(root: &Root, from: &str, to: &str, granted: &[&Root], deadline: Instant) -> Checked<Val> {
+fn rename(root: &Root, from: &str, to: &str, granted: &[&PathBuf], deadline: Instant) -> Checked<Val> {
     settled(|| {
         let source = resolve(root, from, deadline)?;
         let (_turn, found) = claim(&source)?;
@@ -449,10 +452,11 @@ fn rename(root: &Root, from: &str, to: &str, granted: &[&Root], deadline: Instan
 /// so wherever it or a folder around it is moved, it never leads outside.
 #[cfg(unix)]
 fn link(root: &Root, to: &str, name: &str, deadline: Instant) -> Checked<Val> {
-    let folder = name.rfind('/').map_or(0, |at| at + 1);
+    let folder = name.rfind(['/', ':']).map_or(0, |at| at + 1);
     let way = to.strip_prefix(&name[..folder]).unwrap_or_default();
-    // Below the folder of the link, and not the link itself or inside it.
-    if way.is_empty() || Path::new(to).starts_with(name) {
+    // Below the folder of the link, and not the link itself or inside it. A
+    // `:` would name another granted folder, and the link would not lead there.
+    if way.is_empty() || way.contains(':') || Path::new(to).starts_with(name) {
         return Err("KS_DESTINATION");
     }
     settled(|| {
@@ -502,7 +506,7 @@ fn delete(
     root: &Root,
     name: &str,
     all: bool,
-    granted: &[&Root],
+    granted: &[&PathBuf],
     deadline: Instant,
 ) -> Checked<Val> {
     let until = Patience::default();

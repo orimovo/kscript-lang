@@ -111,7 +111,7 @@ impl Reply {
 pub(crate) struct Lent {
     connect: Option<std::net::SocketAddr>,
     provider: Option<PathBuf>,
-    read: Option<PathBuf>,
+    read: Root,
     deadline: Option<Instant>,
     until: Option<Instant>,
     workers: usize,
@@ -218,10 +218,10 @@ struct Host {
     provider: Option<PathBuf>,
     service: crate::service::Service,
     own: crate::own::Own,
-    read: Option<PathBuf>,
-    write: Option<PathBuf>,
+    read: Root,
+    write: Root,
     // What is there may change. `write` is then the same folder.
-    edit: Option<PathBuf>,
+    edit: Root,
     // Standard input belongs to a person or a pipe, not to a service.
     ask: bool,
     // The folders of the application itself, and where a test has them.
@@ -1022,11 +1022,11 @@ pub(crate) fn pause(deadline: Instant, most: Duration) -> Checked<Duration> {
 
 /// What would quietly not work in a service that starts now. A line has the
 /// same words every time, and what differs is in its fields.
-fn notices(public: Option<&Path>, read: Option<&Path>) {
+fn notices(public: Option<&Path>, read: &Root) {
     let seen = AT_START.load(Ordering::Relaxed);
     if seen & FILES != 0
-        && let (Some(public), Some(read)) = (public, read)
-        && public.starts_with(read)
+        && let Some(public) = public
+        && let Some(read) = read.all().find(|read| public.starts_with(read))
     {
         announce(format_args!(
             "Public files are not sent without a route, because --read holds the --public folder. Give --read another folder public=\"{}\" read=\"{}\"",
@@ -1183,9 +1183,9 @@ fn configure_host(flags: &[String], serve_command: bool) -> Result<(), String> {
             {
                 host.env.push(value.clone())
             }
-            "--read" if host.read.is_none() => host.read = Some(folder(value)?),
-            "--write" if host.write.is_none() => host.write = Some(folder(value)?),
-            "--edit" if host.edit.is_none() => host.edit = Some(folder(value)?),
+            "--read" => host.read.grant(value)?,
+            "--write" => host.write.grant(value)?,
+            "--edit" => host.edit.grant(value)?,
             "--public" if host.assets.is_none() => host.assets = Some(root(value)?),
             "--port" if serve_command && host.listen.is_none() => {
                 let port = value
@@ -1214,10 +1214,8 @@ fn configure_host(flags: &[String], serve_command: bool) -> Result<(), String> {
         }
     }
     // A file created in one folder and changed in another would be two files.
-    if let Some(edit) = &host.edit {
-        if host.write.get_or_insert_with(|| edit.clone()) != edit {
-            return Err(DENIED.into());
-        }
+    host.write.include(&host.edit)?;
+    for edit in host.edit.all() {
         // Replacing a granted program would grant every other one.
         let programs = host.exec.iter().map(|(_, path)| path);
         let mut programs = programs.chain(&host.provider);
@@ -1226,8 +1224,8 @@ fn configure_host(flags: &[String], serve_command: bool) -> Result<(), String> {
         }
     }
     // A writable public folder would publish whatever the program stores.
-    if let (Some(public), Some(write)) = (&host.assets, &host.write)
-        && (public.starts_with(write) || write.starts_with(public))
+    if let Some(public) = &host.assets
+        && (host.write.all()).any(|write| public.starts_with(write) || write.starts_with(public))
     {
         return Err(DENIED.into());
     }
@@ -1376,8 +1374,10 @@ impl Host {
             if all { Ok(()) } else { Err(NO_FILE) }
         };
         let done = if replace {
-            let root = Some(&self.edit).filter(|root| root.is_some());
-            crate::disk::replace_by(root.ok_or("KS_EDIT")?, file, deadline, write).map(drop)
+            if self.edit.is_none() {
+                return Err("KS_EDIT");
+            }
+            crate::disk::replace_by(&self.edit, file, deadline, write).map(drop)
         } else {
             whole(&self.write, file, deadline, false, |file| {
                 write(file).and_then(|()| kept(file))
@@ -1432,7 +1432,7 @@ impl Host {
         let shown = folder
             .to_str()
             .map(|path| path.trim_start_matches(r"\\?\").into());
-        let root = Some(folder);
+        let root = Root::one(folder);
         let folders = Folders {
             read: &root,
             write: &root,
@@ -1712,7 +1712,11 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
             // The program's own limit, inside any request or run deadline.
             let outer = host.deadline.into_iter().chain(host.until).min();
             let (deadline, own) = process_deadline(*limit, outer)?;
-            let root = host.read.as_ref().or(host.write.as_ref()).cloned();
+            let root = if host.read.is_none() {
+                host.write.clone()
+            } else {
+                host.read.clone()
+            };
             // As `hostEnv` finds a value, but always with a flag.
             let kept = |name: &str| {
                 if !host.env.iter().any(|granted| granted == name) {
@@ -1940,13 +1944,18 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         ) => {
             host.listen.ok_or(DENIED)?;
             let public = name == "hostSendPublic";
-            let root = if public { &host.assets } else { &host.read };
-            let folder = root.as_deref().ok_or(DENIED)?;
+            if if public {
+                host.assets.is_none()
+            } else {
+                host.read.is_none()
+            } {
+                return Err(DENIED);
+            }
             let head = payload(head)?;
             let part = (*from, *length);
-            let found = match public {
-                true => crate::files::public(folder, file, deadline),
-                false => crate::files::chosen(root, file, deadline),
+            let found = match &host.assets {
+                Some(folder) if public => crate::files::public(folder, file, deadline),
+                _ => crate::files::chosen(&host.read, file, deadline),
             };
             // As above when it is no longer the file that was looked at.
             let Some(rest) =
@@ -2009,9 +2018,9 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
 
 /// The folders this run was granted.
 pub(crate) struct Folders<'a> {
-    pub(crate) read: &'a Option<PathBuf>,
-    pub(crate) write: &'a Option<PathBuf>,
-    pub(crate) edit: &'a Option<PathBuf>,
+    pub(crate) read: &'a Root,
+    pub(crate) write: &'a Root,
+    pub(crate) edit: &'a Root,
     pub(crate) public: &'a Option<PathBuf>,
 }
 
@@ -2035,7 +2044,7 @@ fn ask(question: &str, hidden: bool) -> Checked<Val> {
     answer
 }
 
-fn create(root: &Option<PathBuf>, file: &str, data: &Val, deadline: Instant) -> Checked<Val> {
+fn create(root: &Root, file: &str, data: &Val, deadline: Instant) -> Checked<Val> {
     let bytes = contents(data)?;
     whole(root, file, deadline, false, |file| {
         send(file, bytes, deadline)
@@ -2045,7 +2054,7 @@ fn create(root: &Option<PathBuf>, file: &str, data: &Val, deadline: Instant) -> 
 
 /// The one way a script's file name becomes an open file to read.
 pub(crate) fn open_text(
-    root: &Option<PathBuf>,
+    root: &Root,
     name: &str,
     deadline: Instant,
 ) -> Checked<fs::File> {
@@ -2164,7 +2173,7 @@ fn millis(at: SystemTime) -> i64 {
 /// age and its rights come from here: a look at the name can be one at another
 /// file, which had the name before.
 pub(crate) fn opened(
-    root: &Option<PathBuf>,
+    root: &Root,
     name: &str,
     deadline: Instant,
 ) -> Checked<(fs::File, Found)> {
@@ -2175,7 +2184,7 @@ pub(crate) fn opened(
 }
 
 fn part(
-    root: &Option<PathBuf>,
+    root: &Root,
     name: &str,
     from: i64,
     length: &Val,
@@ -2192,7 +2201,7 @@ fn part(
 /// All of a file as text or bytes, or null when nothing has the name. One look:
 /// a file that was there a moment ago can be gone.
 fn read_or_null(
-    root: &Option<PathBuf>,
+    root: &Root,
     name: &str,
     bytes: bool,
     deadline: Instant,
@@ -2213,7 +2222,7 @@ fn read_or_null(
 /// Part of a file as it is, up to its end. Without a length all that is left,
 /// which must fit one value.
 fn read_part(
-    root: &Option<PathBuf>,
+    root: &Root,
     name: &str,
     from: i64,
     length: Option<i64>,
@@ -2614,12 +2623,103 @@ impl Place {
     }
 }
 
+/// The folders of one right: one for names as they are, and more that a name
+/// says, as `--read logs=/var/log` and `logs:today.txt`.
+#[derive(Clone, Default)]
+pub(crate) struct Root {
+    main: Option<PathBuf>,
+    named: Vec<(Box<str>, PathBuf)>,
+}
+
+/// How many folders with a name one right can have.
+const NAMED: usize = 8;
+
+impl Root {
+    pub(crate) fn one(folder: PathBuf) -> Self {
+        Self {
+            main: Some(folder),
+            named: Vec::new(),
+        }
+    }
+
+    pub(crate) fn is_none(&self) -> bool {
+        self.main.is_none() && self.named.is_empty()
+    }
+
+    pub(crate) fn all(&self) -> impl Iterator<Item = &PathBuf> {
+        self.main
+            .iter()
+            .chain(self.named.iter().map(|(_, path)| path))
+    }
+
+    /// The folder that `name` is in, and the name below it. No name of a file
+    /// holds `:`, so it cannot be taken for anything else.
+    pub(crate) fn of<'a>(&self, name: &'a str) -> Checked<(&PathBuf, &'a str)> {
+        let Some((folder, rest)) = name.split_once(':') else {
+            return Ok((self.main.as_ref().ok_or(DENIED)?, name));
+        };
+        let named = self.named.iter().find(|(taken, _)| **taken == *folder);
+        Ok((&named.ok_or(DENIED)?.1, rest))
+    }
+
+    /// Takes a folder under a name, or as the one without. A second one of
+    /// the same name has to be the same folder where `again` allows it.
+    fn put(&mut self, name: Option<&str>, path: PathBuf, again: bool) -> Checked<()> {
+        let taken = match name {
+            None => self.main.as_ref(),
+            Some(name) => self
+                .named
+                .iter()
+                .find(|(taken, _)| **taken == *name)
+                .map(|(_, path)| path),
+        };
+        match (taken, name) {
+            (Some(taken), _) if again && *taken == path => {}
+            (Some(_), _) => return Err(DENIED),
+            (None, None) => self.main = Some(path),
+            (None, Some(name)) => self.named.push((name.into(), path)),
+        }
+        Ok(())
+    }
+
+    /// One `--read`, `--write` or `--edit`: a folder, or `NAME=` and a folder.
+    pub(crate) fn grant(&mut self, value: &str) -> Checked<()> {
+        let word = |name: &str| {
+            let small = |c: u8| c.is_ascii_lowercase();
+            name.bytes().next().is_some_and(small)
+                && name
+                    .bytes()
+                    .all(|c| small(c) || c.is_ascii_digit() || b"_-".contains(&c))
+        };
+        let (name, path) = match value.split_once('=') {
+            Some((name, path)) if word(name) => (Some(name), path),
+            _ => (None, value),
+        };
+        if name.is_some() && self.named.len() >= NAMED {
+            return Err(LIMIT);
+        }
+        self.put(name, folder(path)?, false)
+    }
+
+    /// Adds what `--edit` names to what may be written.
+    fn include(&mut self, edit: &Root) -> Checked<()> {
+        if let Some(path) = &edit.main {
+            self.put(None, path.clone(), true)?;
+        }
+        for (name, path) in &edit.named {
+            self.put(Some(name), path.clone(), true)?;
+        }
+        Ok(())
+    }
+}
+
 /// For use inside `settled`.
-pub(crate) fn resolve(root: &Option<PathBuf>, name: &str, deadline: Instant) -> Checked<Place> {
-    let mut place = Place::new(root.as_ref().ok_or(DENIED)?.clone());
+pub(crate) fn resolve(root: &Root, name: &str, deadline: Instant) -> Checked<Place> {
     if name.len() > MAX_BYTES {
         return Err(LIMIT);
     }
+    let (folder, name) = root.of(name)?;
+    let mut place = Place::new(folder.clone());
     // The whole name before the disk: what a name outside the folder is
     // refused with must not depend on what is there.
     for part in name.split('/') {
@@ -2644,17 +2744,24 @@ pub(crate) fn resolve(root: &Option<PathBuf>, name: &str, deadline: Instant) -> 
 }
 
 /// A folder to work in: the granted one, or one below it that was entered.
-pub(crate) fn entered(root: &Option<PathBuf>, folder: &str, deadline: Instant) -> Checked<Place> {
+pub(crate) fn entered(root: &Root, folder: &str, deadline: Instant) -> Checked<Place> {
     settled(|| {
-        let mut path = match folder {
-            "" => Place::new(root.clone().ok_or(DENIED)?),
-            _ => resolve(root, folder, deadline)?,
+        // The granted folder itself is "" or a name and `:`.
+        let below = !folder.is_empty() && !folder.ends_with(':');
+        let mut path = if below {
+            resolve(root, folder, deadline)?
+        } else {
+            let (path, rest) = root.of(folder)?;
+            if !rest.is_empty() {
+                return Err(DENIED);
+            }
+            Place::new(path.clone())
         };
         let found = look(&path)?;
         if !found.is_dir() {
             return Err(if found.regular() { MISSING } else { DENIED });
         }
-        if !folder.is_empty() {
+        if below {
             path.enter()?;
         }
         Ok(path)
@@ -2728,7 +2835,7 @@ pub(crate) fn kept(file: &fs::File) -> Checked<()> {
 /// Creates a file that has its name only once all of it is there, and never
 /// takes the name of another.
 pub(crate) fn whole<T>(
-    root: &Option<PathBuf>,
+    root: &Root,
     name: &str,
     deadline: Instant,
     private: bool,
@@ -3077,7 +3184,7 @@ impl Host {
                     }
                 }
                 if serve {
-                    notices(self.assets.as_deref(), self.read.as_deref());
+                    notices(self.assets.as_deref(), &self.read);
                 }
                 if serve && long_routes() {
                     announce(format_args!(
@@ -3624,7 +3731,7 @@ impl Host {
             .ok()
             .filter(|size| *size <= crate::bodies::LARGEST)
             .ok_or(LIMIT)?;
-        let Some(folder) = &self.write else {
+        let Some(folder) = self.write.all().next() else {
             crate::runtime::report(format_args!(
                 "A posted file waits below --write DIR, which this run does not have"
             ));

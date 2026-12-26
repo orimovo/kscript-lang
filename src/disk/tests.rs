@@ -520,7 +520,7 @@ fn many_names_that_never_settle_do_not_stop_a_listing() {
         let name = dir.0.join(format!("sub/{number}"));
         std::os::unix::fs::symlink(".kscript-1.tmp", name).unwrap();
     }
-    let root = Some(dir.0.clone());
+    let root = Root::one(dir.0.clone());
     // What a program has for one call.
     let deadline = Instant::now() + Duration::from_secs(5);
     let found = list(&root, "", true, deadline).unwrap();
@@ -575,7 +575,7 @@ fn a_file_that_is_replaced_at_that_moment_is_looked_at_again() {
 #[test]
 fn long_texts_that_are_added_at_once_stay_whole() {
     let dir = Temp::new(&[]);
-    let root = Some(dir.0.clone());
+    let root = Root::one(dir.0.clone());
     let add = |letter: &str| {
         let line = letter.repeat(300_000) + "\n";
         let deadline = Instant::now() + Duration::from_secs(60);
@@ -603,7 +603,7 @@ fn programs_that_share_a_folder_do_not_stop_each_other() {
     let together = std::sync::Barrier::new(MANY);
     // Nothing panics in here: the others would wait for it without an end.
     let work = || {
-        let (root, none) = (Some(dir.0.clone()), None);
+        let (root, none) = (Root::one(dir.0.clone()), None);
         let folders = Folders {
             read: &root,
             write: &root,
@@ -893,7 +893,7 @@ fn a_folder_that_stays_refused_is_not_called_missing() {
 #[test]
 fn two_that_create_a_file_to_add_to_it_keep_both_lines() {
     let dir = Temp::new(&[]);
-    let root = Some(dir.0.clone());
+    let root = Root::one(dir.0.clone());
     let deadline = Instant::now() + Duration::from_secs(60);
     let mut one = end(&root, "log", deadline).unwrap();
     let mut other = end(&root, "log", deadline).unwrap();
@@ -1017,7 +1017,7 @@ fn two_calls_at_once_end_like_one_after_the_other() {
     // More than one frame.
     const SIZE: usize = 70_000;
     let dir = Temp::new(&[]);
-    let (root, none) = (Some(dir.0.clone()), None);
+    let (root, none) = (Root::one(dir.0.clone()), None);
     let calls = [
         ("hostStat", ["name", ""]),
         ("hostList", ["", ""]),
@@ -1247,7 +1247,7 @@ fn a_call_past_its_deadline_changes_nothing() {
         fs::create_dir(dir.0.join(name)).unwrap();
         fs::write(dir.0.join(name).join("file"), name).unwrap();
     }
-    let root = Some(dir.0.clone());
+    let root = Root::one(dir.0.clone());
     let none = None;
     let folders = Folders {
         read: &root,
