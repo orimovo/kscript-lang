@@ -687,8 +687,8 @@ impl Compiler<'_, '_> {
         let mut defaults = self.left_out(id, &HashSet::new(), false);
         let rules = &self.cx.program.rules;
         defaults.retain(|(name, ..)| {
-            !filled.contains(name)
-                && !(form && crate::form::by_absence(&rules[id].fields[*name], rules))
+            !(filled.contains(name)
+                || form && crate::form::by_absence(&rules[id].fields[*name], rules))
         });
         if defaults.is_empty() {
             return Ok(());
