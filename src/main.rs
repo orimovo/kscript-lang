@@ -73,6 +73,7 @@ mod issues_starter;
 mod json;
 #[cfg(feature = "host")]
 mod lines;
+mod lint;
 #[cfg(all(feature = "host", feature = "ide"))]
 mod local_service;
 #[cfg(feature = "lsp")]
@@ -406,10 +407,14 @@ fn command(
         return modules::why(&modules::load(path, dev)?, package);
     }
     let runnable = action == "run" || cfg!(feature = "host") && matches!(action, "serve" | "env");
-    if !runnable && !extra.is_empty() {
+    let print_config = action == "check" && matches!(extra, [flag] if flag == "--print-config");
+    if !runnable && !print_config && !extra.is_empty() {
         return Err(usage());
     }
     let modules = modules::mistakes::of(modules::load(path, dev), path, dev)?;
+    if print_config {
+        return Ok(json!({"config": lint::config(&modules[0])?}));
+    }
     #[cfg(feature = "host")]
     if runnable {
         use modules::environment;
@@ -759,11 +764,7 @@ fn command(
         "run" if live => Ok(Value::String(run()?)),
         "run" if extra.is_empty() => Ok(printed(run()?)),
         "check" => {
-            #[allow(unused_mut)]
-            let mut found = naming::warnings(&modules);
-            found.extend(compiled.notes.iter().cloned());
-            #[cfg(feature = "lsp")]
-            found.extend(doc::warnings(&modules));
+            let found = lint::warnings(&modules, &compiled.notes)?;
             // F23: the files folders and the bootstrap block loaded.
             let loaded: Vec<_> = modules[0]
                 .imports
@@ -1655,11 +1656,15 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
             runtime::Printing::Live
         });
     }
-    let mut fix = false;
+    let (mut fix, mut strict) = (false, false);
     if args.first().is_some_and(|action| action == "check") {
-        let count = args.len();
-        args.retain(|flag| flag != "--fix");
-        fix = args.len() < count;
+        let mut taken = |wanted: &str| {
+            let count = args.len();
+            args.retain(|flag| flag != wanted);
+            args.len() < count
+        };
+        fix = taken("--fix");
+        strict = taken("--warnings-as-errors");
     }
     if fix && !implicit && environment == "prod" {
         return Err(diagnostic(
@@ -1698,7 +1703,19 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
     } else {
         terminal::result(&args, &data, human);
     }
-    Ok(ExitCode::from(runtime::exit_code()))
+    // The report is the same: only the exit code says that a build should stop.
+    // A rule that kscript.json makes an error stops it without the flag.
+    let has = |severity: &str| {
+        let found = data["diagnostics"].as_array().into_iter().flatten();
+        found.into_iter().any(|one| one["severity"] == severity)
+    };
+    Ok(ExitCode::from(
+        if has("error") || strict && has("warning") {
+            3
+        } else {
+            runtime::exit_code()
+        },
+    ))
 }
 
 /// What follows `lib add`: a package, `--global`, and rights to allow.

@@ -30,20 +30,27 @@ pub(crate) fn run(named: &Path, check: &mut dyn FnMut() -> Result<Value>) -> Res
     let mut texts: BTreeMap<PathBuf, (String, Metadata)> = BTreeMap::new();
     let mut rounds = 0;
     loop {
-        let mut first = match check() {
-            Ok(mut done) => {
-                done["fixed"] = json!(fixed);
-                return Ok(done);
+        // A program without mistakes can have warnings with a certain fix.
+        let (mistakes, result) = match check() {
+            Ok(done) => {
+                let found = done["diagnostics"].as_array().into_iter().flatten();
+                let certain = found.filter(|warning| warning["certain"] == true);
+                (certain.cloned().collect(), Ok(done))
             }
-            Err(first) => first,
+            Err(first) => (mistakes::split(first.clone()).0, Err(first)),
         };
-        if rounds == ROUNDS {
-            first["fixed"] = json!(fixed);
-            return Err(first);
+        let finish = |mut result: Result<Value>, fixed: &[Value]| {
+            match &mut result {
+                Ok(value) | Err(value) => value["fixed"] = json!(fixed),
+            }
+            result
+        };
+        if rounds == ROUNDS || result.is_ok() && mistakes.is_empty() {
+            return finish(result, &fixed);
         }
         rounds += 1;
         let mut files: BTreeMap<PathBuf, Vec<Value>> = BTreeMap::new();
-        for mut mistake in mistakes::split(first.clone()).0 {
+        for mut mistake in mistakes {
             codes::enrich(&mut mistake);
             let path = PathBuf::from(mistake["file"].as_str().unwrap_or_default());
             if mistake["certain"] == true && !left.contains(&path) && own(root, &path) {
@@ -76,8 +83,7 @@ pub(crate) fn run(named: &Path, check: &mut dyn FnMut() -> Result<Value>) -> Res
             }
         }
         if !on {
-            first["fixed"] = json!(fixed);
-            return Err(first);
+            return finish(result, &fixed);
         }
     }
 }

@@ -86,6 +86,10 @@ fn check(path: &Path, entry: &Path, lock: bool, reads: Reads, load: &mut Load<'_
             found.types.fill(types);
         }
         found.notes = checked?;
+        // The warnings of `check` are about the file that it names.
+        if first && path == entry {
+            found.notes = crate::lint::warnings(&graph, &found.notes)?;
+        }
         if first && let Some(own) = graph.iter().find(|m| m.path == path) {
             comments = doc::errors(own, &graph);
         }
@@ -291,9 +295,10 @@ impl Server {
                 }
             }
             let notes = doc.notes.iter().take(64).map(|note| {
-                let mut note = shown(&doc.text, note);
-                note["severity"] = json!("warning");
-                note
+                let mut sent = shown(&doc.text, note);
+                let severity = note["severity"].as_str().unwrap_or("warning");
+                sent["severity"] = json!(severity);
+                sent
             });
             now.entry(uri).or_default().extend(notes);
         }
@@ -334,8 +339,14 @@ impl Server {
         // The library knows mistakes and warnings.
         if let Some(sent) = reply["params"]["diagnostics"].as_array_mut() {
             for (sent, issue) in sent.iter_mut().zip(list) {
-                if issue["severity"] == "information" {
-                    sent["severity"] = json!(3);
+                match issue["severity"].as_str() {
+                    Some("error") => sent["severity"] = json!(1),
+                    Some("information") => sent["severity"] = json!(3),
+                    _ => {}
+                }
+                // An editor fades what is not needed.
+                if matches!(issue["code"].as_str(), Some("KS_UNUSED" | "KS_DEAD_CODE")) {
+                    sent["tags"] = json!([1]);
                 }
             }
         }

@@ -116,6 +116,19 @@ mod protocol {
         }
 
         fn read(&self) -> Value {
+            let mut reply = self.every();
+            // The programs of these tests leave names unused, to be looked at.
+            if let Some(found) = reply
+                .pointer_mut("/params/diagnostics")
+                .and_then(Value::as_array_mut)
+            {
+                found.retain(|issue| issue["code"] != "KS_UNUSED");
+            }
+            reply
+        }
+
+        /// `read` with the warnings about unused names.
+        fn every(&self) -> Value {
             let reply = self.replies.recv_timeout(Duration::from_secs(5)).unwrap();
             assert_eq!(reply["jsonrpc"], "2.0");
             reply
@@ -336,6 +349,50 @@ mod protocol {
         client.send(complete(0));
         assert_eq!(client.read()["error"]["code"], -32602);
         client.finish();
+    }
+
+    #[test]
+    fn unused_code_is_faded_and_an_unused_import_has_a_fix() {
+        let root = std::env::temp_dir().join(format!("ks-lsp-unused-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let text = "import \"./other.kscript\" as other\nlet spare = 1\necho 2\n";
+        std::fs::write(root.join("main.kscript"), text).unwrap();
+        std::fs::write(root.join("other.kscript"), "export fn one(): int => 1\n").unwrap();
+        let root = root.canonicalize().unwrap();
+        let uri = &format!("{}/main.kscript", address(&root));
+        let mut client = Client::launch_with(&mut cli(), Some(&root));
+        client.initialize();
+        client.send(
+            json!({"method":"textDocument/didOpen","params":{"textDocument":{
+                "uri":uri,"version":1,"languageId":"kscript","text":text
+            }}}),
+        );
+        let shown = loop {
+            let reply = client.every();
+            if reply["params"]["uri"] == *uri {
+                break reply["params"]["diagnostics"].clone();
+            }
+        };
+        let found: Vec<_> = shown.as_array().unwrap().iter().collect();
+        assert_eq!(found.len(), 2, "{shown}");
+        for issue in &found {
+            assert_eq!(issue["code"], "KS_UNUSED");
+            assert_eq!(issue["severity"], 2);
+            assert_eq!(issue["tags"], json!([1]));
+        }
+        let actions = client.request(
+            "textDocument/codeAction",
+            json!({"textDocument":{"uri":uri},"range":span(0, 30, 30),"context":{"diagnostics":[]}}),
+        );
+        let edit = &actions[0]["edit"]["changes"][uri][0];
+        assert_eq!(edit["newText"], "", "{actions}");
+        assert_eq!(
+            edit["range"],
+            json!({"start":{"line":0,"character":0},"end":{"line":1,"character":0}})
+        );
+        client.finish();
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -1344,14 +1401,19 @@ mod protocol {
             .unwrap()
             .join(format!("ks-lsp-{label}-{}", std::process::id()));
         fs::create_dir(&root).unwrap();
-        let path = root
+        let base = address(&root);
+        (root, base)
+    }
+
+    /// The address of a folder as a client writes it, on Windows too.
+    fn address(folder: &std::path::Path) -> String {
+        let path = folder
             .to_str()
             .unwrap()
             .trim_start_matches(r"\\?\")
             .replace('\\', "/")
             .replace(' ', "%20");
-        let base = format!("file:///{}", path.trim_start_matches('/'));
-        (root, base)
+        format!("file:///{}", path.trim_start_matches('/'))
     }
 
     /// A page that takes everything from a bundle, in a checked workspace.
@@ -1484,6 +1546,208 @@ mod protocol {
         assert!(refs.as_array().unwrap().contains(&called), "{refs}");
         c.finish();
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn signature_help_names_the_parameters_of_an_imported_function() {
+        let root = std::env::temp_dir().join(format!("ks-lsp-imported-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("lib")).unwrap();
+        let library = "/// Greets one.\nexport fn greet(name: string, loud: bool = false): string => name\nfn hidden(secret: int): int => secret\n";
+        std::fs::write(root.join("lib/hello.kscript"), library).unwrap();
+        let head = "import \"./lib/hello.kscript\" as h { greet }\n";
+        std::fs::write(root.join("main.kscript"), head).unwrap();
+        let root = root.canonicalize().unwrap();
+        let uri = format!("{}/main.kscript", address(&root));
+        let mut c = Client::launch_with(&mut cli(), Some(&root));
+        c.initialize();
+        c.open(&uri, head);
+        // The file is unfinished, as it is while a call is typed.
+        for (version, line, active) in [
+            (2, "echo h.greet(", 0),
+            (3, "echo greet(\"a\", ", 1),
+            (4, "echo h.greet(loud: ", 1),
+        ] {
+            let text = format!("{head}{line}");
+            c.send(json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":version},"contentChanges":[{"text":text}]}}));
+            c.problems(&uri);
+            let at = u32::try_from(line.len()).unwrap();
+            let help = c.request("textDocument/signatureHelp", point(&uri, 1, at));
+            let signature = &help["signatures"][0];
+            assert_eq!(signature["documentation"], "Greets one.", "{line}: {help}");
+            assert_eq!(signature["parameters"].as_array().unwrap().len(), 2);
+            assert_eq!(help["activeParameter"], active, "{line}");
+        }
+        // What the file does not export stays out.
+        let text = format!("{head}echo h.hidden(");
+        c.send(json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":5},"contentChanges":[{"text":text}]}}));
+        c.problems(&uri);
+        let help = c.request("textDocument/signatureHelp", point(&uri, 1, 14));
+        assert_eq!(help, json!(null));
+        c.finish();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn an_import_path_completes_files_folders_and_chosen_libraries() {
+        let outer = std::env::temp_dir().join(format!("ks-lsp-paths-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&outer);
+        let root = outer.join("app");
+        std::fs::create_dir_all(root.join("lib/.hidden")).unwrap();
+        std::fs::write(outer.join("beside.kscript"), "").unwrap();
+        for file in [
+            "lib/hello.kscript",
+            "lib/bye.kscript",
+            "lib/notes.txt",
+            "other.kscript",
+        ] {
+            std::fs::write(root.join(file), "").unwrap();
+        }
+        let manifest =
+            json!({"schemaVersion": 1, "dependencies": {"acme/slugs": {"path": "slugs"}}});
+        std::fs::write(root.join("kscript.json"), manifest.to_string()).unwrap();
+        std::fs::write(root.join("main.kscript"), "").unwrap();
+        // A folder that is a link out of the granted folder, with a manifest.
+        #[cfg(unix)]
+        {
+            let elsewhere = outer.join("elsewhere");
+            std::fs::create_dir_all(&elsewhere).unwrap();
+            let theirs = json!({"schemaVersion": 1, "dependencies": {"other/secret": {}}});
+            std::fs::write(elsewhere.join("kscript.json"), theirs.to_string()).unwrap();
+            std::fs::write(elsewhere.join("main.kscript"), "").unwrap();
+            std::os::unix::fs::symlink(&elsewhere, root.join("linked")).unwrap();
+        }
+        let root = root.canonicalize().unwrap();
+        let uri = format!("{}/main.kscript", address(&root));
+        let mut c = Client::launch_with(&mut cli(), Some(&root));
+        c.initialize();
+        c.open(&uri, "");
+        let mut version = 1;
+        let mut offered = |c: &mut Client, line: &str| {
+            version += 1;
+            c.send(json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":version},"contentChanges":[{"text":line}]}}));
+            c.problems(&uri);
+            let at = u32::try_from(line.len()).unwrap();
+            let answer = c.request("textDocument/completion", point(&uri, 0, at));
+            let items = answer["items"].as_array().unwrap().iter();
+            items
+                .map(|item| item["label"].as_str().unwrap().to_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            offered(&mut c, "import \"./lib/"),
+            ["bye.kscript", "hello.kscript"]
+        );
+        assert_eq!(offered(&mut c, "import \"./lib/he"), ["hello.kscript"]);
+        assert_eq!(offered(&mut c, "import \"./"), ["lib/", "other.kscript"]);
+        assert_eq!(
+            offered(&mut c, "import \""),
+            ["acme/slugs", "./lib/", "./other.kscript"]
+        );
+        assert_eq!(offered(&mut c, "export import \"acme/"), ["acme/slugs"]);
+        // Nothing outside the folder that the editor was given.
+        for line in ["import \"../", "import \"./lib/../../", "import \"/"] {
+            assert_eq!(offered(&mut c, line), Vec::<String>::new(), "{line}");
+        }
+        // Only a package name is offered: any other key could write code on accept.
+        let odd = json!({"schemaVersion": 1, "dependencies": {
+            "acme/slugs": {"path": "slugs"},
+            "a\"\necho 1\n\"/b": {},
+            "Acme/Slugs": {},
+            "plain": {},
+        }});
+        std::fs::write(root.join("kscript.json"), odd.to_string()).unwrap();
+        assert_eq!(
+            offered(&mut c, "import \""),
+            ["acme/slugs", "./lib/", "./other.kscript"]
+        );
+        #[cfg(unix)]
+        {
+            let linked = format!("{}/linked/main.kscript", address(&root));
+            let line = "import \"";
+            c.open(&linked, line);
+            let at = u32::try_from(line.len()).unwrap();
+            let answer = c.request("textDocument/completion", point(&linked, 0, at));
+            let items = answer["items"].as_array().unwrap().iter();
+            let labels: Vec<_> = items.filter_map(|item| item["label"].as_str()).collect();
+            assert!(!labels.contains(&"other/secret"), "{labels:?}");
+        }
+        c.finish();
+        std::fs::remove_dir_all(outer).unwrap();
+    }
+
+    #[test]
+    fn moving_a_file_to_another_folder_updates_its_imports_both_ways() {
+        let root = std::env::temp_dir().join(format!("ks-lsp-move-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("lib/deep")).unwrap();
+        let main = "import \"./lib/prices.kscript\" as prices\necho prices.total()\n";
+        let prices =
+            "import \"./rates.kscript\" as rates\nexport fn total(): int => rates.base()\n";
+        for (file, text) in [
+            ("main.kscript", main),
+            ("lib/prices.kscript", prices),
+            ("lib/rates.kscript", "export fn base(): int => 3\n"),
+        ] {
+            std::fs::write(root.join(file), text).unwrap();
+        }
+        let root = root.canonicalize().unwrap();
+        let base = address(&root);
+        let at = |file: &str| format!("{base}/{file}");
+        let mut c = Client::launch_with(&mut cli(), Some(&root));
+        c.initialize();
+        assert_eq!(c.open(&at("main.kscript"), main), json!([]));
+        let moved = |c: &mut Client, to: &str| {
+            let files = json!({"files":[{"oldUri":at("lib/prices.kscript"),"newUri":to}]});
+            c.request("workspace/willRenameFiles", files)["changes"].clone()
+        };
+        // The importer follows the file, and the file still finds what it imports.
+        let changes = moved(&mut c, &at("lib/deep/prices.kscript"));
+        assert_eq!(
+            changes[at("main.kscript")][0]["newText"],
+            "./lib/deep/prices.kscript"
+        );
+        assert_eq!(
+            changes[at("lib/prices.kscript")][0]["newText"],
+            "../rates.kscript"
+        );
+        let changes = moved(&mut c, &at("costs.kscript"));
+        assert_eq!(changes[at("main.kscript")][0]["newText"], "./costs.kscript");
+        assert_eq!(
+            changes[at("lib/prices.kscript")][0]["newText"],
+            "./lib/rates.kscript"
+        );
+        // A new place outside the folder of the editor changes nothing.
+        let outside = format!("{base}-beside/prices.kscript");
+        assert_eq!(moved(&mut c, &outside), json!({}));
+        c.finish();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn attributes_and_documented_parameters_are_completed() {
+        let mut c = Client::start();
+        c.initialize();
+        let uri = "file:///folder/doc.kscript";
+        let offered = |c: &mut Client, source: &str, line: u32, character: u32| {
+            c.open(uri, source);
+            let answer = c.request("textDocument/completion", point(uri, line, character));
+            c.send(json!({"method":"textDocument/didClose","params":{"textDocument":{"uri":uri}}}));
+            c.problems(uri);
+            let items = answer["items"].as_array().unwrap().iter();
+            items
+                .map(|item| item["label"].as_str().unwrap().to_owned())
+                .collect::<Vec<_>>()
+        };
+        let function = "fn add(first: int, second: int): int => first + second\n";
+        let text = format!("/// Adds.\n/// - \n{function}");
+        assert_eq!(offered(&mut c, &text, 1, 6), ["first", "second"]);
+        let text = format!("/// - first: one\n/// - se\n{function}");
+        assert_eq!(offered(&mut c, &text, 1, 8), ["second"]);
+        assert_eq!(offered(&mut c, "@de", 0, 3), ["deprecated"]);
+        let all = offered(&mut c, &format!("@\n{function}"), 0, 1);
+        assert!(all.contains(&"example".to_owned()) && all.contains(&"cases".to_owned()));
+        c.finish();
     }
 
     #[test]
