@@ -5,6 +5,7 @@ use super::*;
 use syntax::{Arg, E, Expr};
 
 const FIND: &str = "projectBlocks";
+const EVENTS: &str = "kscript/event";
 /// Before the import that lets a library call the application's block. No
 /// source can write it, and it is no part of a lock.
 pub(super) const ALIAS: &str = "#blocks:";
@@ -77,6 +78,7 @@ impl Graph<'_> {
     /// Puts what the program has in place of each question. Runs before the
     /// blocks of the program are linked.
     pub(super) fn find_blocks(&mut self) -> Result<()> {
+        self.twins()?;
         let packages: Vec<_> = self.packages.values().cloned().collect();
         for package in packages {
             let Some(&Some(id)) = self.seen.get(&package.entry) else {
@@ -138,6 +140,51 @@ impl Graph<'_> {
                 }
                 if let S::Fn(f) = &mut self.modules[id].stmts[at].kind {
                     f.body[0].kind = S::Return(Some(expr(E::List(items), span)));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Two `event` blocks of one name would be one event, so a listener of
+    /// one would run for the other. No library can see its own blocks.
+    fn twins(&self) -> Result<()> {
+        let Some(owner) = self
+            .packages
+            .get(EVENTS)
+            .and_then(|library| self.seen.get(&library.entry).copied().flatten())
+        else {
+            return Ok(());
+        };
+        let mut found: BTreeMap<&str, &Module> = BTreeMap::new();
+        for module in self.modules.iter().filter(|m| !m.package && m.local) {
+            for stmt in &module.stmts {
+                let Some((_, name, value)) = scope(stmt) else {
+                    continue;
+                };
+                let E::Scope(target, ..) = &value.kind else {
+                    continue;
+                };
+                let E::Name(alias) = &target.kind else {
+                    continue;
+                };
+                if module.imports.get(alias) != Some(&owner) {
+                    continue;
+                }
+                if let Some(first) = found.insert(name, module) {
+                    let root = &module.project.root;
+                    let shown =
+                        |m: &Module| m.path.strip_prefix(root).unwrap_or(&m.path).display().to_string();
+                    let mut e = error(
+                        "KS_DUPLICATE",
+                        &format!(
+                            "Two events have the name {name}, in {} and {}. Rename one of them",
+                            shown(first),
+                            shown(module)
+                        ),
+                    );
+                    e["help"] = json!("A listener names its event, so each needs its own name.");
+                    return Err(at(e, &module.path, Some(stmt)));
                 }
             }
         }

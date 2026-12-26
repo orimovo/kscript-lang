@@ -217,6 +217,43 @@ fn until(check: impl Fn() -> bool) {
     }
 }
 
+/// A listener names its event, so two of one name would run for each other.
+#[test]
+fn two_events_of_one_name_are_refused() {
+    let jobs = Jobs::new("events");
+    fs::create_dir(jobs.0.0.join("event")).unwrap();
+    jobs.0.write(
+        "event/index.kscript",
+        r#"export struct Event { name: string }
+export struct FieldType { name: string, nullable: bool, refinement: string?, default: any }
+export fn block(name: string): Event => Event(name: name)
+export fn field(self: Event, name: string, type: FieldType): Event => self
+"#,
+    );
+    jobs.0.write(
+        "event/kscript.json",
+        &json!({"schemaVersion":1,"name":"kscript/event","kind":"library","version":"1.0.0",
+            "exports":{".":"index.kscript"},"capabilities":[],"dependencies":{}})
+        .to_string(),
+    );
+    jobs.manifest(&["queue", "job", "worker", "event"]);
+    let event = "import \"kscript/event\" as event\nexport event Deleted { id: int }\n";
+    jobs.0.write("orders.kscript", event);
+    jobs.0.write("people.kscript", event);
+    jobs.0.write(
+        "main.kscript",
+        "import \"./orders.kscript\" as orders\necho 1\n",
+    );
+    jobs.0.ok(&["lock", "main.kscript"]);
+    jobs.0.ok(&["check", "main.kscript"]);
+    jobs.0.write(
+        "main.kscript",
+        "import \"./orders.kscript\" as orders\nimport \"./people.kscript\" as people\necho 1\n",
+    );
+    let found = jobs.0.cli(&["check", "main.kscript", "--json"]);
+    assert_eq!(code(&found), "KS_DUPLICATE");
+}
+
 /// A worker finds the jobs of a file by its import alone, so no warning calls
 /// such an import unused and `check --fix` leaves it.
 #[test]
