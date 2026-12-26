@@ -1404,10 +1404,12 @@ echo "end"
     #[test]
     fn a_running_script_pauses_and_takes_new_breakpoints() {
         let mut client = Client::start(
-            "var n = 0\nvar on = true\nwhile on {\n    n = n + 1\n    if n < 0 { on = false }\n}\necho n\n",
+            "var n = 0\nvar on = true\nwhile on {\n    n = n + 1\n    if n < 0 { on = false } else if n == 1 { echo 'loops' }\n}\necho n\n",
         );
         client.launch(false);
         client.go();
+        // A pause asked for before this could stop on a line before the loop.
+        client.prints("loops\n");
         client.request("threads", json!({}));
         client.send("stackTrace", json!({"threadId":1}), false);
         client.request("pause", json!({"threadId":1}));
