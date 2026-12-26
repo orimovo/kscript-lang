@@ -214,12 +214,17 @@ export card shown {}
             &block("export card near {}\nexport fn helper(): int => 1"),
         ),
     ]);
-    let (code, report) = project.run(&["check", "main.kscript", "--fix"]);
-    assert_eq!(code, Some(0), "{report}");
-    assert_eq!(report["result"]["diagnostics"], json!([]));
-    assert_eq!(project.read("main.kscript"), main);
+    expect(&project.codes("main.kscript"), &[]);
+    // `--fix` is part of a build with the editor's tools.
+    #[cfg(feature = "lsp")]
+    {
+        let (code, report) = project.run(&["check", "main.kscript", "--fix"]);
+        assert_eq!(code, Some(0), "{report}");
+        assert_eq!(project.read("main.kscript"), main);
+    }
 }
 
+#[cfg(feature = "lsp")]
 #[test]
 fn check_fix_takes_unused_imports_out_and_nothing_else() {
     let main = "import \"./helpers.kscript\" as helpers\nimport \"./others.kscript\" { more }\nlet spare = 1\necho 2\n";
