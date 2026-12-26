@@ -106,6 +106,48 @@ class Uninstall(unittest.TestCase):
                 self.assertEqual((self.home / ".profile").read_bytes(), b"")
             self.remove()
 
+    def test_kept_versions_go_with_it(self):
+        self.install()
+        versions = self.root / "versions"
+        kept = versions / "0.2.0" / "bin"
+        kept.mkdir(parents=True)
+        (kept / ".kscript-install").write_bytes(b"0.2.0\n")
+        (kept / self.cli.name).write_bytes(b"managed CLI")
+        (versions / "default").write_bytes(b"0.2.0\n")
+        other = versions / "mine" / "bin"
+        other.mkdir(parents=True)
+        (other / self.cli.name).write_bytes(b"not ours")
+        tools = versions / "0.2.0" / "kscript.json"
+        tools.write_bytes(b"user data")
+        # Left by an install or a removal that was stopped.
+        stopped = [versions / name for name in (".0.3.0.71.tmp", ".0.3.0-rc.1.72.gone")]
+        for folder in stopped:
+            (folder / "bin").mkdir(parents=True)
+            (folder / "bin" / self.cli.name).write_bytes(b"managed CLI")
+        (versions / ".default.73.tmp").write_bytes(b"0.3.0\n")
+        own = versions / ".notes.tmp"
+        own.write_bytes(b"not ours")
+        # A linked folder is left alone, with what it points at.
+        elsewhere = self.home / "elsewhere"
+        (elsewhere / "bin").mkdir(parents=True)
+        (elsewhere / "bin" / ".kscript-install").write_bytes(b"0.4.0\n")
+        (elsewhere / "bin" / self.cli.name).write_bytes(b"linked")
+        linked = versions / "0.4.0"
+        if POWERSHELL and os.name == "nt":
+            subprocess.run(["cmd", "/c", "mklink", "/J", str(linked), str(elsewhere)], check=True)
+        else:
+            linked.symlink_to(elsewhere, target_is_directory=True)
+        self.remove()
+        self.assertFalse(any(folder.exists() for folder in stopped))
+        self.assertFalse((versions / ".default.73.tmp").exists())
+        self.assertEqual(own.read_bytes(), b"not ours")
+        self.assertEqual((elsewhere / "bin" / self.cli.name).read_bytes(), b"linked")
+        self.assertFalse(self.marker.exists())
+        self.assertFalse(kept.exists())
+        self.assertFalse((versions / "default").exists())
+        self.assertEqual(tools.read_bytes(), b"user data")
+        self.assertEqual((other / self.cli.name).read_bytes(), b"not ours")
+
     def test_preserve_user_files_and_settings(self):
         self.install()
         keep = [self.root / "kscript.json", self.bin / "extra" / "kscript", self.bin / ".other"]

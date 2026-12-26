@@ -316,6 +316,8 @@ A program or test belongs to the nearest folder at or above its file that holds 
 
 Tests: [project_root.rs](../tests/project_root.rs).
 
+`"kscript"` names the release or series that runs the project, such as `"0.18.0"` or `"0.18"`. [`kscript version pin`](install.md#switching-versions) writes it. Anything else is `KS_MANIFEST`. A lock does not cover it. A [library](#decision-release-the-catalogue-apart-from-the-compiler) states a range of compilers under the same key instead.
+
 ### One lock for a project
 
 Decided 24 December. The lock lies beside `kscript.json` and has a list of packages for each program. `kscript.dev.lock` also has one list for the tests.

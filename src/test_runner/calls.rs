@@ -330,8 +330,7 @@ fn kept(mut stream: impl Read + Send + 'static) -> thread::JoinHandle<Option<Str
 /// This program again, to do for a test what `said` tells it with one file.
 /// A process of its own reads nothing into this one.
 fn again(said: &str, path: &Path) -> std::result::Result<Command, String> {
-    let program = std::env::current_exe().map_err(|_| "KS_TEST_PROCESS")?;
-    let mut command = Command::new(program);
+    let mut command = crate::this_program(false).map_err(|_| "KS_TEST_PROCESS")?;
     command.arg("test").arg(path).env(spawn::PARENT, said);
     let environment = lock(&ENVIRONMENT).clone();
     if !environment.is_empty() && environment != "prod" {

@@ -292,6 +292,10 @@ pub(crate) const ENVIRONMENT: &[(&str, &str)] = &[
         "Internal: the updater passes the running version to its helper.",
     ),
     (
+        "KSCRIPT_USE",
+        "Runs one command with this KScript release or series, over the project and the computer. It downloads nothing.",
+    ),
+    (
         "KSCRIPT_WORKER_HELPER",
         "Internal: set for the processes that `kscript worker --workers` starts.",
     ),
@@ -342,7 +346,10 @@ pub(crate) const SETTINGS: &[(&str, &str)] = &[
         "commands",
         "Commands the package provides to `kscript run`.",
     ),
-    ("kscript", "The compiler range the package needs."),
+    (
+        "kscript",
+        "In a library, the compiler range it needs. In a project, the release or series that runs it, from kscript version pin.",
+    ),
     (
         "app",
         "The name, version, id, icon, files and rights of a packaged desktop app.",
