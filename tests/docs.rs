@@ -368,6 +368,44 @@ export fn page(site: map, path: string, text: string): string => site.highlight-
         fs::remove_dir_all(dir).unwrap();
     }
 
+    /// The offsets of a declaration in a part point into the part. Read in
+    /// the entry file they give other text, or end inside a letter.
+    #[test]
+    fn describe_reads_a_doc_comment_in_the_part_that_declares_it() {
+        let dir = scratch("parts");
+        let manifest = json!({"schemaVersion":1,"name":"kscript/split","kind":"library","version":"0.1.0",
+            "exports":{".":"src/index.kscript"},"parts":["src/types.kscript"],"dependencies":{},"capabilities":[]});
+        // `Place` starts at byte 25 of its part. In the entry file that byte is
+        // inside a two-byte letter.
+        let part = "/// Where it is..\nexport struct Place { x: int = 0 }\n";
+        let entry = format!(
+            "//{}\n/// How far.\nexport fn far(): int => 1\n",
+            "\u{122}".repeat(200)
+        );
+        let catalogue = json!({"schemaVersion":1,"files":{
+            "kscript-split/kscript.json": manifest.to_string(),
+            "kscript-split/src/index.kscript": entry,
+            "kscript-split/src/types.kscript": part,
+        }});
+        let path = dir.join("kscript-libraries-v1.json");
+        fs::write(&path, catalogue.to_string()).unwrap();
+        let output = cli()
+            .args(["describe", "kscript/split", "--env", "dev", "--json"])
+            .env("KSCRIPT_CATALOG", &path)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let result = json_out(&output)["result"].clone();
+        let docs = |name: &str| {
+            let functions = result["functions"].as_array().unwrap();
+            let found = functions.iter().find(|f| f["name"] == name);
+            found.unwrap_or_else(|| panic!("{result}"))["docs"].clone()
+        };
+        assert!(docs("Place").as_str().unwrap().starts_with("Where it is"));
+        assert!(docs("far").as_str().unwrap().starts_with("How far"));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn quickstart_strips_terminal_control_characters() {
         let (dir, catalogue) = stub("quickstart", GOOD);
