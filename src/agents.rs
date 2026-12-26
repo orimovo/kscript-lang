@@ -47,7 +47,12 @@ pub(crate) fn starter(manifest: &Value) -> Vec<(String, String)> {
         "{BEGIN}\n## KScript {VERSION}\n\n- {line}\n- Run `kscript agents` to write the project guide.\n{END}\n"
     );
     let servers = add_server(None).unwrap_or_default();
-    vec![("AGENTS.md".into(), notes), (SERVERS.into(), servers)]
+    vec![
+        ("AGENTS.md".into(), notes),
+        // Claude Code reads this name, and takes the file it points to.
+        ("CLAUDE.md".into(), "@AGENTS.md\n".into()),
+        (SERVERS.into(), servers),
+    ]
 }
 
 /// The text with our entry, or `None` when the file must stay as it is: it

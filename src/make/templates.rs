@@ -1,10 +1,25 @@
-/// `make component NAME --for window`.
-pub(super) const LOOK: (&str, &str, &str, &str) = (
-    "component-window",
-    "_components/{{file}}.kscript",
-    "Component that draws itself in a window",
-    include_str!("stubs/component-window.kscript"),
-);
+/// `make component NAME --for window`, and for the other places a component
+/// can draw itself. The word after `--for` is the last part of the key.
+pub(super) const LOOKS: [(&str, &str, &str, &str); 3] = [
+    (
+        "component-window",
+        "_components/{{file}}.kscript",
+        "Component that draws itself in a window",
+        include_str!("stubs/component-window.kscript"),
+    ),
+    (
+        "component-terminal",
+        "_components/{{file}}.kscript",
+        "Component that draws itself in a terminal",
+        include_str!("stubs/component-terminal.kscript"),
+    ),
+    (
+        "component-document",
+        "_components/{{file}}.kscript",
+        "Component that draws itself in a document",
+        include_str!("stubs/component-document.kscript"),
+    ),
+];
 
 pub(super) const TEMPLATES: &[(&str, &str, &str, &str)] = &[
     (
@@ -16,7 +31,7 @@ pub(super) const TEMPLATES: &[(&str, &str, &str, &str)] = &[
     (
         "component",
         "_components/{{file}}.kscript",
-        "HTML component with typed props and escaped text",
+        "Component for a page, with state and an action",
         include_str!("stubs/component.kscript"),
     ),
     (
@@ -94,7 +109,7 @@ pub(super) const TEMPLATES: &[(&str, &str, &str, &str)] = &[
     (
         "layout",
         "_layouts/{{file}}.kscript",
-        "HTML document with an escaped text slot",
+        "View of an HTML document that others fill",
         include_str!("stubs/layout.kscript"),
     ),
     (
@@ -160,13 +175,13 @@ pub(super) const TEMPLATES: &[(&str, &str, &str, &str)] = &[
     (
         "page",
         "pages/{{file}}.kscript",
-        "Standalone HTML page",
+        "View of a whole HTML page",
         include_str!("stubs/page.kscript"),
     ),
     (
         "partial",
         "_partials/{{file}}.kscript",
-        "Conditional HTML fragment",
+        "View with a condition",
         include_str!("stubs/partial.kscript"),
     ),
     (
@@ -226,7 +241,7 @@ pub(super) const TEMPLATES: &[(&str, &str, &str, &str)] = &[
     (
         "view",
         "views/{{file}}.kscript",
-        "HTML list view with escaped text",
+        "View of a list",
         include_str!("stubs/view.kscript"),
     ),
     (

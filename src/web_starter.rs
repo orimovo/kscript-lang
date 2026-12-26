@@ -19,7 +19,6 @@ pub(crate) fn create(root: &Path) -> crate::Result<Value> {
         starters::library(&libs, name, &format!("kscript-{name}"), &mut files)?;
     }
     files.extend([
-        starters::ignored(),
         ("data/name.txt".into(), "KScript".into()),
         (
             "home.test.kscript".into(),
@@ -30,6 +29,14 @@ pub(crate) fn create(root: &Path) -> crate::Result<Value> {
             include_str!("starters/web/README.md").into(),
         ),
     ]);
+    files.extend(starters::around(&[
+        ("check", "kscript check web.kscript --locked"),
+        ("test", "kscript test"),
+        (
+            "serve",
+            "kscript run web.kscript --serve --read data --listen 127.0.0.1:8080 --locked",
+        ),
+    ]));
     let manifest = serde_json::from_str(libs.file("kscript.json")?).unwrap_or(Value::Null);
     files.extend(starters::assistant(&manifest));
     starters::write(root, files, "web.kscript")
