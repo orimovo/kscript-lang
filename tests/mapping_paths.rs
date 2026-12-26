@@ -49,9 +49,9 @@ echo repo->toJson(RepoApi)->parseJson(RepoApi) == repo"#
     ))
     .prints(concat!(
         "kyle none\n",
-        r#"{"license":{"spdx_id":null},"name":"kscript","owner":{"id":1,"login":"kyle"},"stargazers_count":12}"#,
+        r#"{"name":"kscript","stargazers_count":12,"owner":{"login":"kyle","id":1},"license":{"spdx_id":null}}"#,
         "\n",
-        r#"{"name":"a","owner":{"id":2,"login":"b"},"stargazers_count":1}"#,
+        r#"{"name":"a","stargazers_count":1,"owner":{"login":"b","id":2}}"#,
         "\ntrue"
     ));
 }
@@ -71,10 +71,19 @@ fn what_is_missing_and_what_is_wrong_on_the_way() {
 }}"#
     ))
     .prints(
-        "owner.login KS_FIELD string\nowner.id KS_FIELD int\nstargazers_count KS_TYPE int\n-\n\
-         owner.login KS_FIELD string\nowner.id KS_FIELD int\n-\n\
-         license KS_TYPE map\nowner KS_TYPE map\n-\n\
-         license.spdx_id KS_TYPE string\nowner.id KS_TYPE int\n-",
+        "owner.login KS_FIELD string\n\
+         owner.id KS_FIELD int\n\
+         stargazers_count KS_TYPE int\n\
+         -\n\
+         owner.login KS_FIELD string\n\
+         owner.id KS_FIELD int\n\
+         -\n\
+         owner KS_TYPE map\n\
+         license KS_TYPE map\n\
+         -\n\
+         license.spdx_id KS_TYPE string\n\
+         owner.id KS_TYPE int\n\
+         -",
     );
 }
 
@@ -95,7 +104,7 @@ echo one.owner.admin
 echo [one]->toJson([IssueApi]) == read("[{{good}}]")"#
     ))
     .prints(concat!(
-        r#"[{"labels":[{"color":"red","label_name":"bug"}],"title":"a","user":{"login":"kyle","site_admin":true}}]"#,
+        r#"[{"title":"a","user":{"login":"kyle","site_admin":true},"labels":[{"label_name":"bug","color":"red"}]}]"#,
         "\n[1].labels[0].label_name KS_FIELD\n[1].user.site_admin KS_TYPE\n KS_TYPE\n[0] KS_TYPE\ntrue\ntrue"
     ));
     // A rule between the fields of a nested struct names the sender's keys.
@@ -123,7 +132,7 @@ echo node->toJson(NodeApi)"#,
     )
     .prints(concat!(
         "4\n",
-        r#"{"kids":{"all":[{"kids":{"all":[]},"n":"b","parent":{"tag_id":4}}]},"n":"a","parent":null}"#
+        r#"{"n":"a","kids":{"all":[{"n":"b","kids":{"all":[]},"parent":{"tag_id":4}}]},"parent":null}"#
     ));
 }
 
@@ -173,9 +182,9 @@ echo odd->toJson(Open)"#
     .prints(concat!(
         r#"{"owner":{"id":1},"private":false}"#,
         "\n",
-        r#"{"owner":{"id":1,"login":"kyle"},"private":false}"#,
+        r#"{"owner":{"login":"kyle","id":1},"private":false}"#,
         "\n",
-        r#"{"owner":{"id":2,"login":"ann"},"owner\u0001login":"eve"}"#,
+        r#"{"owner":{"login":"ann","id":2},"owner\u0001login":"eve"}"#,
         "\n",
         r#"{"owner":{"login":"ann"}}"#
     ));
@@ -187,7 +196,7 @@ json Closed for Short strict { login: "owner.login", by: "made.by" with OwnerApi
 fn told(err: map): string => err.errors->map(fn(e) => "{e.path} {e.code}")->join("\n")
 echo '{"owner":{"id":1,"login":"a"},"private":false,"made":{"by":{"owner_id":1,"x":2},"at":3}}'->parseJson(Closed) catch Type => told(err)"#,
     )
-    .prints("made.by.x KS_FIELD\nmade.at KS_FIELD\nowner.id KS_FIELD\nprivate KS_FIELD");
+    .prints("made.by.x KS_FIELD\nowner.id KS_FIELD\nprivate KS_FIELD\nmade.at KS_FIELD");
 }
 
 #[test]

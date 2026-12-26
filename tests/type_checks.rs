@@ -609,7 +609,7 @@ let b: Pet? = same catch Type => report(err)
     );
     Project::script(&source).everywhere(&[
         "1234 567 999",
-        r#"{"others":["567"],"phone":"1234","spare":"999"}"#,
+        r#"{"phone":"1234","others":["567"],"spare":"999"}"#,
         "555 999",
         "456",
         "789",

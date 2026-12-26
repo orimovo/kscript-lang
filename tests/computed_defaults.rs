@@ -31,7 +31,7 @@ let more = a.tags->push("x")
 echo "{more.length} {a.tags.length} {Box().tags.length}""#,
     )
     .prints(
-        "40 a+b! 20\n1 a+b! 20\n40  20\n0 [new] large p20 2 20!\n{\"from\":{\"x\":0,\"y\":0},\"meta\":{\"a\":[1,2]},\"note\":\"p20\",\"size\":\"large\",\"tags\":[]}\n2 1 1",
+        "40 a+b! 20\n1 a+b! 20\n40  20\n0 [new] large p20 2 20!\n{\"tags\":[],\"from\":{\"x\":0,\"y\":0},\"size\":\"large\",\"note\":\"p20\",\"meta\":{\"a\":[1,2]}}\n2 1 1",
     );
 }
 
@@ -54,7 +54,7 @@ let own: Own = {}
 echo own->toJson()"#,
     )
     .file("library.kscript", library)
-    .prints("42\n{\"id\":8,\"list\":[7],\"name\":\"x\"}\n{\"id\":8,\"list\":[7],\"more\":200}");
+    .prints("42\n{\"name\":\"x\",\"id\":8,\"list\":[7]}\n{\"more\":200,\"id\":8,\"list\":[7]}");
 }
 
 #[test]

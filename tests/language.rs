@@ -793,7 +793,7 @@ var from = 2
 for i in from..0 { echo "never" }
 echo (3..0).length
 "#;
-    let expected = "a\né\na\nb\na=2\nb=1\nz\n3\n4\n3\n2\n1\n0\n3\n6\n0";
+    let expected = "a\né\nb\na\nb=1\na=2\nz\n3\n4\n3\n2\n1\n0\n3\n6\n0";
     let s = Script::new(source);
     assert_eq!(s.run(), expected);
     s.native(&s.0.join("main.test.kscript"), &format!("{expected}\n"), 0);

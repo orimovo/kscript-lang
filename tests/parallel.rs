@@ -369,7 +369,11 @@ echo r.all
 echo r->toJson()
 echo r.login.password->reveal()
 "#,
-        "true\n{name: ann, password: <hidden>}\n<hidden>\n[<hidden>]\n\
-         {\"all\":[null],\"covered\":true,\"login\":{\"name\":\"ann\"}}\ns3cret-pw",
+        "true\n\
+         {name: ann, password: <hidden>}\n\
+         <hidden>\n\
+         [<hidden>]\n\
+         {\"covered\":true,\"login\":{\"name\":\"ann\"},\"all\":[null]}\n\
+         s3cret-pw",
     );
 }

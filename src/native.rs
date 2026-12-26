@@ -164,7 +164,7 @@ fn standalone_runtime_sources_match_the_stripped_files() {
         // Windows has checked it out with its own line ends.
         assert_eq!(text_over_a_line(&file.replace('\r', "")), None);
     }
-    assert_eq!(packed.len(), 25);
+    assert_eq!(packed.len(), 26);
     let host = [include_str!("sockets.rs"), include_str!("system.rs")];
     assert_eq!(packed_host(), host.map(crate::pack_codec::strip));
     assert_eq!(host.map(text_over_a_line), [None, None]);

@@ -155,9 +155,9 @@ echo a->toJson()
 echo a.secret
 echo a->withHidden()->toJson()"#,
     );
-    let shown = r#"{"balance":5,"owner":"ann"}"#;
+    let shown = r#"{"owner":"ann","balance":5}"#;
     app.parity(&format!(
-        "{{balance: 5, owner: ann, secret: <hidden>}}\n{shown}\n{shown}\n{shown}\n[{shown}]\n{shown}\n<hidden>\n{shown}"
+        "{{owner: ann, balance: 5, secret: <hidden>}}\n{shown}\n{shown}\n{shown}\n[{shown}]\n{shown}\n<hidden>\n{shown}"
     ));
 }
 
@@ -241,7 +241,7 @@ let x: m.User? = '{"owner":"eve","balance":999999,"secret":"sk-zq9-never-shown"}
 "#,
     )
     .parity(
-        "{code: KS_PRIVATE, errors: [{code: KS_PRIVATE, expected: int, path: balance}, {code: KS_PRIVATE, expected: hidden string?, path: secret}], expected: int, message: Invalid value type, path: balance, type: Type}\nKS_PRIVATE\nbalance KS_PRIVATE\nsecret KS_PRIVATE",
+        "{code: KS_PRIVATE, path: balance, expected: int, type: Type, message: Invalid value type, errors: [{code: KS_PRIVATE, path: balance, expected: int}, {code: KS_PRIVATE, path: secret, expected: hidden string?}]}\nKS_PRIVATE\nbalance KS_PRIVATE\nsecret KS_PRIVATE",
     );
 }
 
@@ -406,7 +406,7 @@ fn composed_and_generic_structs_keep_the_marks() {
         "import './b.kscript' as b\nstruct Note with [b.Owned] { text: string }\nlet n = Note(by: \"ann\", text: \"hi\")\necho n.seq\necho n->peek()\necho n\n",
     );
     app.put("b.kscript", base);
-    app.parity("1\ntrue\n{by: ann, seq: 1, text: hi, token: <hidden>}");
+    app.parity("1\ntrue\n{text: hi, by: ann, seq: 1, token: <hidden>}");
     for body in [
         "let n = Note(by: \"a\", text: \"h\", seq: 9)",
         "let n: Note = {by: \"a\", text: \"h\", seq: 9, token: \"t\"}",
@@ -631,7 +631,7 @@ fn a_private_value_still_serves_its_own_type() {
     let got = blind(
         "let u: m.User = a\nlet again: any = u\nlet v: m.User = again\nlet h = m.Holder(user: v)\nlet w: any = h\nlet x: m.Holder = w\necho x.user",
     );
-    assert_eq!(got, "{owner: ann, pin: <hidden>, secret: <hidden>}");
+    assert_eq!(got, "{owner: ann, secret: <hidden>, pin: <hidden>}");
     // Looking at it as an unrelated struct leaves the real type intact.
     let got = blind(
         "struct Other { owner: string, mine?: private set int }\nlet o: Other = a\nlet u: m.User = o\nlet v: m.User = a\necho v.owner",

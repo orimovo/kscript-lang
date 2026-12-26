@@ -18,7 +18,7 @@ fn error(status: int): int => status
 echo error(status)"#,
     );
     program.prints(
-        "A1 Taken SeatTaken\nClosed\n{\"message\":\"Taken\",\"seat\":\"A1\",\"type\":\"SeatTaken\"}\n1",
+        "A1 Taken SeatTaken\nClosed\n{\"type\":\"SeatTaken\",\"message\":\"Taken\",\"seat\":\"A1\"}\n1",
     );
     let described = program.invoke("describe", &[], 0);
     let taken = described["types"]

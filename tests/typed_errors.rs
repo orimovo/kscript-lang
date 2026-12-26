@@ -440,5 +440,5 @@ try {{
 }}
 "#
     ));
-    app.parity(r#"{"id":"ab","message":"m","tries":1,"type":"MissingIssue"}"#);
+    app.parity(r#"{"type":"MissingIssue","message":"m","id":"ab","tries":1}"#);
 }

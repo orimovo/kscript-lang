@@ -99,7 +99,7 @@ impl Drop for Project {
 }
 
 const EXPECTED: &str =
-    "book\n/books/7\n/admin/books\n/books/9\n303 /books/5\n302 /admin/books\nadminBooks,bookPage";
+    "book\n/books/7\n/admin/books\n/books/9\n303 /books/5\n302 /admin/books\nbookPage,adminBooks";
 
 #[test]
 fn named_children_build_urls_across_modules_on_both_backends() {

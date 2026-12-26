@@ -220,9 +220,9 @@ echo Taken->add(id: 1, bare: \"b\", code: \"c\")",
             "a=1/true kind=dog/true start=4/true note=null/true bare=null/false code=null/false cover=cc/true id=null/false ",
             "likes=3/true code=zz/true id=null/false ",
             "both=null/false id=null/false ",
-            "age b id title",
-            "code id likes",
-            "a bare code cover id kind note start",
+            "id age title b",
+            "id likes code",
+            "id bare code a kind start note cover",
         ],
     );
     // Two structs that give a field leave it to the caller.

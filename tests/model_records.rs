@@ -162,17 +162,17 @@ echo Settings->add(data: {{theme: \"dark\"}})
 echo Other2->add({{values: 2}})"
         ),
         &[
-            "age:null id:7 title:x x1",
-            "age:null id:7 title:x x1",
+            "id:7 title:x age:null x1",
+            "id:7 title:x age:null x1",
+            "id:7 age:3 title:n x4",
             "age:3 id:7 title:n x4",
-            "age:3 id:7 title:n x4",
-            "age:2 id:8 title:y x1",
-            "age:2 id:8 title:y x2",
-            "age:1 id:3 title:o x1",
-            "age:1 id:3 title:m x1",
-            "age:1 id:3 title:m x1",
-            "age:1 id:4 title:n x1",
-            "code:hidden id:1 kind:cat tags:[a] x1",
+            "id:8 title:y age:2 x1",
+            "id:8 title:y age:2 x2",
+            "id:3 title:o age:1 x1",
+            "id:3 title:m age:1 x1",
+            "id:3 title:m age:1 x1",
+            "id:4 age:1 title:n x1",
+            "id:1 tags:[a] kind:cat code:hidden x1",
             "data:{theme: dark} x1",
             "data:{theme: dark} x1",
             "values:2 x1",
@@ -263,8 +263,8 @@ echo Note->add(note)
 echo Note->add(raw({{id: 1, balance: 3, secret: \"x\"}})) catch Type => \"{{err.code}} {{err.errors->map(fn(e) => e.path)}}\""
         ),
         &[
-            "balance:3 id:1 secret:hidden x1",
-            "balance:0 id:1 secret:hidden x1",
+            "id:1 balance:3 secret:hidden x1",
+            "id:1 secret:hidden balance:0 x1",
             "KS_PRIVATE [balance, secret]",
         ],
     );
@@ -322,7 +322,7 @@ let some: Some = raw({id: 2})
 let note: Note = {id: 1, balance: 3}
 echo Note->update(1, some)
 echo Note->update(1, note)",
-        &["id:2", "balance:3 id:1"],
+        &["id:2", "id:1 balance:3"],
     );
 }
 
@@ -352,12 +352,12 @@ echo Note->search()"
             "title:x",
             "0",
             "age:null",
-            "age:4 id:1 title:n",
+            "id:1 age:4 title:n",
             "title:x",
             "[title:x]",
             "all",
             "[age:null]",
-            "[age:null title:x]",
+            "[title:x age:null]",
             "all",
             "all",
         ],
@@ -431,14 +431,14 @@ echo Trip->update(4, later) catch Type => \"{{err.errors}}\""
         )
         .replace("let later", "var later"),
         &[
-            "ends:4 id:1 starts:1 x1",
-            "ends:4 id:1 starts:1 x1",
+            "id:1 starts:1 ends:4 x1",
+            "id:1 starts:1 ends:4 x1",
             "ends:2",
             "starts:9",
             "[starts:9]",
-            "ends:null starts:5",
-            "ends:8 starts:5",
-            "[{code: KS_REFINEMENT, expected: Trip, fields: [starts, ends], path: }]",
+            "starts:5 ends:null",
+            "starts:5 ends:8",
+            "[{code: KS_REFINEMENT, path: , expected: Trip, fields: [starts, ends]}]",
         ],
     );
 }
@@ -465,7 +465,7 @@ echo Sale->update(1, pay: cash)
 echo Sale->update(1, pay: cash, card: null, till: null) catch Type => seen(err.errors)"
         ),
         &[
-            "card:null id:1 pay:cash till:3 x1",
+            "id:1 pay:cash card:null till:3 x1",
             "[till]",
             "[card]",
             "pay:cash",
@@ -506,10 +506,10 @@ echo Note->update(1, title: raw(4), age: raw(\"x\")) catch Type => seen(err)"
             "Type KS_FIELD home home=KS_FIELD=Address id=KS_REFINEMENT=Note.Id",
             "Type KS_TYPE  =KS_TYPE=Note",
             "library ran",
-            "age:2 home:{city: c, zip: 1} id:1 title:t",
+            "id:1 title:t age:2 home:{zip: 1, city: c}",
             "Type KS_TYPE title title=KS_TYPE=string",
             "library ran",
-            "saved age:2 home:{city: c, zip: 3} id:1 title:t",
+            "saved id:1 title:t age:2 home:{zip: 3, city: c}",
             "Type KS_TYPE age age=KS_TYPE=int title=KS_TYPE=string",
         ],
     );
@@ -534,7 +534,7 @@ echo Note->stored(id: 1, age: raw(\"x\")).title catch Type => err.path"
             "title",
             "title",
             "times",
-            "age:3 id:1 title:t x3",
+            "id:1 title:t age:3 x3",
             "times",
             "id",
             "id",
@@ -651,7 +651,7 @@ echo models.Trip()->say(id: raw(0), starts: raw(\"x\")) catch Type => \"{err.err
     p.put("main.kscript", source);
     let (status, data) = p.invoke(&["lock", "main.kscript"]);
     assert_eq!(status, Some(0), "{data}");
-    let expected = "ends:4 id:1 starts:1 x1\nends:4 id:3 starts:2 x1\nends:2\nKS_REFINEMENT [starts, ends]\n[id, starts]";
+    let expected = "id:1 starts:1 ends:4 x1\nid:3 starts:2 ends:4 x1\nends:2\nKS_REFINEMENT [starts, ends]\n[id, starts]";
     let (status, data) = p.invoke(&["run", "main.kscript"]);
     assert_eq!(status, Some(0), "{data}");
     assert_eq!(data["result"]["output"], expected);

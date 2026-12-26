@@ -83,7 +83,7 @@ echo "{empty}{empty}"
 "#,
         Ok(concat!(
             "Jo@example.com @jo ./🧭/<a&b>\n",
-            "-9223372036854775808 -42 0 {a: [null, true, 1.25, []], z: [GBP19.99, -1m30s, 0.25s]}\n",
+            "-9223372036854775808 -42 0 {z: [GBP19.99, -1m30s, 0.25s], a: [null, true, 1.25, []]}\n",
             "-GBP0.05 5m30s false null\n",
         )),
     );
