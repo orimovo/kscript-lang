@@ -622,6 +622,7 @@ impl Server {
                 let caret = offset(a.source, &params["position"])?;
                 if let Some(answer) = self
                     .import_complete(uri, &a, caret)
+                    .or_else(|| self.doc_complete(&a, caret))
                     .or_else(|| a.fence_complete(caret))
                     .or_else(|| a.route_complete(self, uri, caret))
                 {

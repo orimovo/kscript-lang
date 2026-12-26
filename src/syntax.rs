@@ -2981,7 +2981,9 @@ impl<'a> Parser<'a> {
             "throw" => S::Expr(self.expr(0)?),
             word @ ("function" | "func" | "def")
                 if self.ahead(2) == "("
-                    && self.ahead(1).starts_with(|c: char| c.is_alphabetic() || c == '_')
+                    && self
+                        .ahead(1)
+                        .starts_with(|c: char| c.is_alphabetic() || c == '_')
                     && !self.aliased(word) =>
             {
                 return Err(self.foreign("Write fn to declare a function", "fn"));

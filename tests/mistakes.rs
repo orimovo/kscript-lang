@@ -373,7 +373,10 @@ fn warnings_fail_a_check_only_when_asked() {
     let (code, report) = checked("main.kscript", &["--warnings-as-errors"]);
     assert_eq!(code, Some(3), "{report}");
     assert_eq!(report["result"]["diagnostics"][0]["code"], "KS_NAMING");
-    assert_eq!(checked("clean.kscript", &["--warnings-as-errors"]).0, Some(0));
+    assert_eq!(
+        checked("clean.kscript", &["--warnings-as-errors"]).0,
+        Some(0)
+    );
     // Only `check` has the flag. To a script it is an option that it lacks.
     let ran = project.run(&["run", "clean.kscript", "--warnings-as-errors"]);
     assert_eq!(ran.status.code(), Some(2), "{ran:?}");

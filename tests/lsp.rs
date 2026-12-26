@@ -1533,10 +1533,16 @@ mod protocol {
         let root = outer.join("app");
         std::fs::create_dir_all(root.join("lib/.hidden")).unwrap();
         std::fs::write(outer.join("beside.kscript"), "").unwrap();
-        for file in ["lib/hello.kscript", "lib/bye.kscript", "lib/notes.txt", "other.kscript"] {
+        for file in [
+            "lib/hello.kscript",
+            "lib/bye.kscript",
+            "lib/notes.txt",
+            "other.kscript",
+        ] {
             std::fs::write(root.join(file), "").unwrap();
         }
-        let manifest = json!({"schemaVersion": 1, "dependencies": {"acme/slugs": {"path": "slugs"}}});
+        let manifest =
+            json!({"schemaVersion": 1, "dependencies": {"acme/slugs": {"path": "slugs"}}});
         std::fs::write(root.join("kscript.json"), manifest.to_string()).unwrap();
         std::fs::write(root.join("main.kscript"), "").unwrap();
         let root = root.canonicalize().unwrap();
@@ -1556,10 +1562,16 @@ mod protocol {
                 .map(|item| item["label"].as_str().unwrap().to_owned())
                 .collect::<Vec<_>>()
         };
-        assert_eq!(offered(&mut c, "import \"./lib/"), ["bye.kscript", "hello.kscript"]);
+        assert_eq!(
+            offered(&mut c, "import \"./lib/"),
+            ["bye.kscript", "hello.kscript"]
+        );
         assert_eq!(offered(&mut c, "import \"./lib/he"), ["hello.kscript"]);
         assert_eq!(offered(&mut c, "import \"./"), ["lib/", "other.kscript"]);
-        assert_eq!(offered(&mut c, "import \""), ["acme/slugs", "./lib/", "./other.kscript"]);
+        assert_eq!(
+            offered(&mut c, "import \""),
+            ["acme/slugs", "./lib/", "./other.kscript"]
+        );
         assert_eq!(offered(&mut c, "export import \"acme/"), ["acme/slugs"]);
         // Nothing outside the folder that the editor was given.
         for line in ["import \"../", "import \"./lib/../../", "import \"/"] {
@@ -1575,7 +1587,8 @@ mod protocol {
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("lib/deep")).unwrap();
         let main = "import \"./lib/prices.kscript\" as prices\necho prices.total()\n";
-        let prices = "import \"./rates.kscript\" as rates\nexport fn total(): int => rates.base()\n";
+        let prices =
+            "import \"./rates.kscript\" as rates\nexport fn total(): int => rates.base()\n";
         for (file, text) in [
             ("main.kscript", main),
             ("lib/prices.kscript", prices),
@@ -1614,6 +1627,32 @@ mod protocol {
         assert_eq!(moved(&mut c, &outside), json!({}));
         c.finish();
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn attributes_and_documented_parameters_are_completed() {
+        let mut c = Client::start();
+        c.initialize();
+        let uri = "file:///folder/doc.kscript";
+        let offered = |c: &mut Client, source: &str, line: u32, character: u32| {
+            c.open(uri, source);
+            let answer = c.request("textDocument/completion", point(uri, line, character));
+            c.send(json!({"method":"textDocument/didClose","params":{"textDocument":{"uri":uri}}}));
+            c.problems(uri);
+            let items = answer["items"].as_array().unwrap().iter();
+            items
+                .map(|item| item["label"].as_str().unwrap().to_owned())
+                .collect::<Vec<_>>()
+        };
+        let function = "fn add(first: int, second: int): int => first + second\n";
+        let text = format!("/// Adds.\n/// - \n{function}");
+        assert_eq!(offered(&mut c, &text, 1, 6), ["first", "second"]);
+        let text = format!("/// - first: one\n/// - se\n{function}");
+        assert_eq!(offered(&mut c, &text, 1, 8), ["second"]);
+        assert_eq!(offered(&mut c, "@de", 0, 3), ["deprecated"]);
+        let all = offered(&mut c, &format!("@\n{function}"), 0, 1);
+        assert!(all.contains(&"example".to_owned()) && all.contains(&"cases".to_owned()));
+        c.finish();
     }
 
     #[test]
