@@ -100,6 +100,7 @@ struct NewMember { name: string, role: string = "member", note: string? = "" }
 | `{"name":"Ann","role":null}` | 422 |
 
 - A form sends nothing for a box without a tick or a list without a choice. There they stay `false` and `[]`, whatever the default.
+- A struct with a `private set` field does not take a body this way, default or not: it answers 422.
 - A client still sends the fields of a struct inside another, and of a body read through a [mapping](#json-with-other-names).
 
 ### The address of a request

@@ -1637,6 +1637,7 @@ routes {
 | Provided types | A type with `provide(request)` is `KS_ROUTE_PARAM`: its value would come from the provider, not the path |
 | Parameters | A handler or guard parameter with the segment's name must have its type (`KS_ROUTE_PARAM` at the literal) |
 | Bad input | A path that does not fit a typed segment is not that route: its guards do not run and the next route is asked, so `get(/shop/:code<int>, byCode)` can stand before `get("/shop/:name", byName)`. With no other route the answer is 404. The value is never echoed. A model segment needs a parameter, and an unknown record is that route's 404 |
+| Guards of a skipped route | Skipped with it, a group's `use:` too. `05`, `+5` and `5%20` are no `int`, so a later `/admin/:page` answers `/admin/05` without the guard of `/admin/:code<int>` |
 | Handler types | A handler's parameter type on a string path, such as `show(id: int)`, gives 404 and asks no other route |
 | `[a, b, handler]` | The same as `->use(a)->use(b)`, ahead of the child's own modifiers. A refusal is 403. No block body, no empty list (`KS_SIGNATURE`) |
 | Library | Needs the `param`, `pathParam` and, for a list, `guardUse` hooks. Trying the next route needs `fits`; without it a bad segment is refused by `reject`. `kscript/routes` has them |
