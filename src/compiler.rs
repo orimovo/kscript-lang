@@ -76,6 +76,12 @@ pub(crate) use scoped::{
 fn err(code: &str, span: Span, message: &str) -> Value {
     crate::syntax::diagnostic_at(code, message, span.0, span.1)
 }
+/// Whether `e` is `name()`.
+#[cfg(feature = "host")]
+fn bare_call(e: &Expr, name: &str) -> bool {
+    matches!(&e.kind, E::Call(f, args)
+        if args.is_empty() && matches!(&f.kind, E::Name(found) if found == name))
+}
 fn dotted(e: &Expr) -> Option<String> {
     match &e.kind {
         E::Name(name) => Some(name.clone()),
@@ -2661,6 +2667,9 @@ struct Compiler<'a, 'b> {
     // Slots of each required named alternative. One of them holds a value.
     required: Vec<Vec<usize>>,
     handler: Option<Box<scoped::Handler>>,
+    /// The slot that `let own = hostOrigin()` of kscript/http left null: see
+    /// `never`.
+    no_address: Option<usize>,
     at: Span,
     spans: Vec<Span>,
     /// The slot kind a plain call is compiled for, read once by its binding
@@ -2717,6 +2726,7 @@ impl<'a, 'b> Compiler<'a, 'b> {
             checked: Default::default(),
             required: vec![],
             handler: None,
+            no_address: None,
             at: (0, 0),
             spans: vec![],
             wanted: None,
@@ -2888,6 +2898,7 @@ impl Compiler<'_, '_> {
     fn bind(&mut self, name: &str, kind: String, mutable: bool) -> Result<usize> {
         let slot = self.slot()?;
         self.forget(slot);
+        self.no_address.take_if(|held| *held == slot);
         if self.cx.modules[self.module].imports.contains_key(name)
             || (self.function.is_none()
                 && self.scopes.len() == 1
@@ -3475,6 +3486,28 @@ impl Compiler<'_, '_> {
         self.emit(Op::SetPath(b.slot, path.len()));
         Ok(())
     }
+    /// Whether a test in the reviewed kscript/http can only be false in the
+    /// program that is being compiled: nobody develops a built one, and it may
+    /// have no address. The code behind the test is checked and then dropped,
+    /// so that no program carries what only a developer can run.
+    #[cfg(feature = "host")]
+    fn never(&self, test: &Expr) -> bool {
+        match &test.kind {
+            _ if !self.cx.modules[self.module].http_adapter() => false,
+            E::Binary(a, op, b) if matches!(op.as_str(), "and" | "&&") => {
+                self.never(a) || self.never(b)
+            }
+            E::Binary(a, op, b) if op == "!=" && matches!(b.kind, E::Null) => {
+                matches!(&a.kind, E::Name(name)
+                    if self.find(name).is_ok_and(|b| Some(b.slot) == self.no_address))
+            }
+            _ => bare_call(test, "hostLocal") && !crate::modules::site::local(),
+        }
+    }
+    #[cfg(not(feature = "host"))]
+    fn never(&self, _: &Expr) -> bool {
+        false
+    }
     fn statements(&mut self, body: &[Stmt]) -> Result<()> {
         // A function written inside the expression answers for itself.
         let catching = std::mem::take(&mut self.catching);
@@ -3596,6 +3629,13 @@ impl Compiler<'_, '_> {
                         b.written = written;
                     }
                     self.emit(Op::Store(slot));
+                    #[cfg(feature = "host")]
+                    if mode == "let"
+                        && bare_call(value, "hostOrigin")
+                        && matches!(self.body.ops[..], [.., Op::Null, Op::Store(_)])
+                    {
+                        self.no_address = Some(slot);
+                    }
                 }
                 S::Assign {
                     name,
@@ -3656,11 +3696,15 @@ impl Compiler<'_, '_> {
                         let entry = self.facts.clone();
                         let otherwise = self.proves(test, false, mark);
                         self.learn(self.proves(test, true, mark));
+                        let dropped = self.never(test).then(|| self.mark());
                         self.block(yes)?;
                         if !exits(yes) {
                             merge(&mut after, &self.facts);
                         }
-                        ends.push(self.emit(Op::Jump(0)));
+                        match &dropped {
+                            Some(mark) => self.rewind(mark),
+                            None => ends.push(self.emit(Op::Jump(0))),
+                        }
                         self.patch(jump);
                         self.facts = entry;
                         self.learn(otherwise);
