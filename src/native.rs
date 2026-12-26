@@ -450,28 +450,37 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             pub fn method(_: &crate::values::Val, _: &str, _: &[crate::values::Val]) -> Result<crate::values::Val, String> {
                 Err("KS_METHOD".into())
             }"#;
-    // codec.rs ships only with programs that call one of its methods.
-    let codec = if reached().flat_map(|(_, b)| &b.ops).any(|op| {
-        matches!(*op, Op::Method(k, _) if matches!(
-            program.strings[k as usize].as_ref(),
-            "parseJson"
-                | "toJson"
-                | "jsonAs"
-                | "#toJsonShown"
-                | "toBase64Url"
-                | "fromBase64Url"
-                | "randomGenerator"
-                | "randomNext"
-                | "randomFloat"
-                | "randomInt"
-                | "randomPick"
-                | "randomShuffle"
-                | "exp"
-                | "atan2"
-                | "min"
-                | "max"
-        ))
-    }) {
+    // codec.rs ships only with programs that call one of its methods, or that
+    // ask a provider, whose settings the host reads.
+    #[cfg(feature = "host")]
+    let provides = program.owns()
+        || reached()
+            .flat_map(|(_, b)| &b.ops)
+            .any(|op| matches!(*op, Op::Host(k) if SERVICE.contains(&program.strings[k].as_ref())));
+    #[cfg(not(feature = "host"))]
+    let provides = false;
+    let codec = if provides
+        || reached().flat_map(|(_, b)| &b.ops).any(|op| {
+            matches!(*op, Op::Method(k, _) if matches!(
+                program.strings[k as usize].as_ref(),
+                "parseJson"
+                    | "toJson"
+                    | "jsonAs"
+                    | "#toJsonShown"
+                    | "toBase64Url"
+                    | "fromBase64Url"
+                    | "randomGenerator"
+                    | "randomNext"
+                    | "randomFloat"
+                    | "randomInt"
+                    | "randomPick"
+                    | "randomShuffle"
+                    | "exp"
+                    | "atan2"
+                    | "min"
+                    | "max"
+            ))
+        }) {
         codec_source
     } else {
         stub
@@ -545,8 +554,10 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         let service = if provider {
             include_str!("service.rs")
         } else {
-            r#"#[derive(Default)] pub struct Service;
+            r#"pub fn named(_:&std::path::Path)->Vec<String>{Vec::new()}
+                #[derive(Default)] pub struct Service { pub gives: std::sync::Arc<[(std::ffi::OsString,std::ffi::OsString)]> }
                 impl Service {
+                    pub fn giving(_: std::sync::Arc<[(std::ffi::OsString,std::ffi::OsString)]>)->Self{Self::default()}
                     pub fn help(&mut self,_:usize){}
                     pub fn done(&mut self){}
                     pub fn ready(&mut self,_:&std::path::Path,_:&[crate::values::Val],_:std::time::Instant)->bool{true}
@@ -563,6 +574,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             pub type Programs = Vec<(String, PathBuf)>;
             pub const MAX_PROGRAMS: usize = 0;
             pub fn grant(_: &str) -> Result<PathBuf,&'static str> {Err("KS_GRANT")}
+            pub fn reserved(_: &str) -> bool {true}
             pub fn named(_: &str) -> Result<(String, PathBuf),&'static str> {Err("KS_GRANT")}
             pub fn run(_: &Programs, _: &Option<PathBuf>, _: impl Fn(&str)->Result<Option<std::ffi::OsString>,&'static str>, _: &crate::values::Val, _: &crate::values::Val, _:std::time::Instant)->Result<crate::values::Val,&'static str>{Err("KS_GRANT")}"#
         };
