@@ -712,6 +712,7 @@ impl Program {
         value.ok_or_else(|| "KS_RETURN".into())
     }
 
+    #[cfg(any(feature = "mcp", feature = "lsp"))]
     fn execute(
         &self,
         f: &mut Frame,
