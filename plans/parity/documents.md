@@ -1,6 +1,6 @@
 # Documents: old KScript against native
 
-[All areas](README.md). 72 of 81 work.
+[All areas](README.md). 74 of 81 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -40,12 +40,12 @@
 | 12-034 | Block of code with its language, kept as written | ✅ Works | low | `->code(text, language)`. Test: tests/documents.test.kscript (run by tests/documents.py) in kscript-libraries |  |  |
 | 12-035 | New page, a gap of a given height, and a line across the page | ✅ Works | low | `->pageBreak()`, `->space(height)` and `->rule()`. Test: tests/documents.test.kscript (run by tests/documents.py) in kscript-libraries |  |  |
 | 12-036 | Table from a list of records: chosen columns, headings, number format, right-aligned numbers | ✅ Works, written differently | medium | `->table(head, rows)`, with the rows mapped from records; numbers stand on the right without asking. Test: tests/documents.test.kscript (run by tests/documents.py) in kscript-libraries |  |  |
-| 12-037 | Table written row by row, with column widths, line styles, text size, spanning cells and a repeated heading row | 🔨 Partly | low | `->table` with `widths:`, `caption:`, `align:`, `foot:` and a heading row that the PDF repeats. Test: tests/documents.py in kscript-libraries | Spanning cells, line styles and the text size of one table |  |
+| 12-037 | Table written row by row, with column widths, line styles, text size, spanning cells and a repeated heading row | ✅ Works | low | `->table` with `widths:`, `caption:`, `align:`, `foot:`, `lines:` and `size:`, `document.wideCell(words, across:)`, and a heading row that the PDF repeats. Test: tests/documents-tables.test.kscript and tests/documents.py in kscript-libraries |  |  |
 | 12-038 | Figure: a picture with a caption and width | ✅ Works | medium | `->picture(bytes)` with `caption:`, `width:` and `id:`, numbered by itself. Test: tests/documents.test.kscript (run by tests/documents.py) in kscript-libraries |  |  |
 | 12-039 | A picture inside an HTML page as data | ✅ Works, written differently | medium | A document takes the bytes of a picture, and `->toHtml()` puts it inside the page. A typed view still refuses a data: address. Test: tests/documents.test.kscript (run by tests/documents.py) in kscript-libraries |  |  |
 | 12-040 | Maths: display equations and maths in a line, drawn in every format (MathML, Word equations, PDF) | ✅ Works | high | `->formula`, `document.math` and `$…$`: MathML for a browser, Word formulas, and drawn in a PDF. Test: tests/documents.test.kscript (run by tests/documents.py) in kscript-libraries |  |  |
 | 12-041 | A wrong maths or LaTeX command is an error that names it | ✅ Works | low | A wrong command in a formula is an error that names it. Test: tests/latex.test.kscript (run by tests/latex.py) in kscript-libraries |  |  |
-| 12-042 | Citations [@key] and a reference list, from written sources or a BibTeX file, numbered or by author and year | 🔨 Partly | medium | For HTML, about 15 lines number [@key] in order, link it and list the sources used; an unknown key is an error | Nothing built in: [@key] stays as typed, [@a; @b] and author-year need more code, and BibTeX files cannot be read | In kscript/document only, or also in Markdown? |
+| 12-042 | Citations [@key] and a reference list, from written sources or a BibTeX file, numbered or by author and year | ✅ Works | medium | `document.bibtex`, `cite`, `references` and `markdown(.., sources:)`: `[@key]` and `[@a; @b]`, numbered or by author and year. Test: tests/documents-citations.test.kscript in kscript-libraries |  |  |
 | 12-043 | Cross-references: [#id] becomes the number of a section, table, figure or equation, and a wrong or repeated id is an error | ✅ Works | medium | `document.ref("id")` is the number of a section, table, figure or formula, as a link; an unknown or repeated id is `DocumentError`. Test: tests/documents.test.kscript (run by tests/documents.py) in kscript-libraries |  |  |
 | 12-044 | Footnotes | ✅ Works, written differently | medium | `document.note`, or `^[text]` in `->markdown` and `markdown.blocks(extras: true)`. `md.html` leaves it as typed. Test: tests/documents.test.kscript, tests/markdown-blocks.test.kscript in kscript-libraries |  |  |
 | 12-045 | Put Markdown text or a Markdown file into a document | ✅ Works, written differently | medium | `->markdown(text, values, down: 1)` lowers its headings. Test: tests/documents.test.kscript (run by tests/documents.py) in kscript-libraries |  |  |
