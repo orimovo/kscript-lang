@@ -85,6 +85,13 @@ impl State {
         self.null = if null { self.location } else { (usize::MAX, 0) };
     }
 
+    // A failure that has a value from the start. It happened here.
+    #[inline(never)]
+    fn threw(&mut self, value: Val) {
+        runtime::first(&value, std::iter::once(self.location));
+        self.thrown = Some(value);
+    }
+
     // The failure `code` as a value, when its name can be caught.
     fn mistake(&mut self, code: &str) -> Option<Val> {
         let null = self.null == self.location;
@@ -93,7 +100,7 @@ impl State {
             return None;
         }
         let (_, places) = runtime::uncaught("", Some(self.location));
-        faults::caught(code, null, places, PLACES)
+        faults::caught(code, null, places)
     }
 
     fn tick(&mut self, function: usize, offset: usize) -> Result<(), &'static str> {

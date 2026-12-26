@@ -46,11 +46,12 @@ pub struct Rule {
     /// A type with no fields has no rules between them, so its list holds its
     /// own messages instead, each `$rule:message`, then `;`.
     pub checks: Vec<Name>,
+    /// The type ID plus one that a checked value carries: of an error, so that a
+    /// `catch` can tell two of one name apart, and of a struct whose method is
+    /// picked where its type is not written. Zero for the rest.
+    pub shape: u32,
     /// `tidy:` and `check:`, the functions of the type.
     pub hooks: Vec<Hook>,
-    /// The type ID plus one that a checked value carries, so that a `catch`
-    /// can tell two errors of one name apart. Zero for the rest.
-    pub shape: u32,
 }
 
 /// The `tidy:` or `check:` of a type. Its function needs no right and calls no
@@ -136,6 +137,20 @@ pub fn fold(flags: u8, text: &str) -> String {
 }
 
 impl Rule {
+    /// Whether `value` is still a struct of this type: a check made it one, no
+    /// field has joined it since, and it passes the check still.
+    pub fn holds(&self, value: &Val, rules: &[Rule]) -> bool {
+        let Val::Map(items) = value else {
+            return false;
+        };
+        self.shape != 0
+            && items.shape() == self.shape
+            && items
+                .keys()
+                .all(|key| self.fields.contains_key(key.as_str()))
+            && self.check(value.clone(), false, false, rules).is_ok()
+    }
+
     pub fn check(
         &self,
         input: Val,

@@ -326,7 +326,9 @@ const NEXT: &[&str] = &["log", "search-server"];
 /// catalogue that holds them. Then change its tag and take the line out.
 const NEWER: &[(&str, &str)] = &[
     ("client", "0.1.0-rc.8"),
+    ("client", "0.1.0-rc.10"),
     ("crypto", "0.1.0-rc.8"),
+    ("test", "0.1.6"),
     ("http", "0.3.0-rc.10"),
     ("orm", "0.1.0-rc.33"),
     ("routes", "0.6.0-rc.18"),
@@ -432,10 +434,10 @@ fn kscript_examples_check_and_fragments_do_not_grow() {
             above = (block.chapter.clone(), source.clone());
         }
         let mut imports = import_names(&source);
-        // `service` and `test` examples use libraries with their own imports and
-        // the grants a reader has to give them.
+        // `kscript lib add` brings the libraries that a library imports, and a
+        // reader gives the grants that `service` and `test` examples need.
         let granted = matches!(block.tag.as_str(), "service" | "test" | "more" | "next");
-        if granted && let Some((_, data)) = &catalogue {
+        if let Some((_, data)) = &catalogue {
             let mut waiting: Vec<String> = imports.iter().cloned().collect();
             while let Some(name) = waiting.pop() {
                 let prefix = format!("kscript-{name}/src/");
@@ -539,10 +541,11 @@ fn kscript_examples_check_and_fragments_do_not_grow() {
         }
         let output = run(&["check", entry, "--json"]);
         let value: Value = serde_json::from_slice(&output.stdout).unwrap_or(Value::Null);
+        // An example can declare a name only to show how it is written.
         let clean = output.status.success()
             && value["result"]["diagnostics"]
                 .as_array()
-                .is_some_and(Vec::is_empty);
+                .is_some_and(|found| found.iter().all(|w| w["code"] == "KS_UNUSED"));
         let expected_error = block.tag == "error";
         if clean == expected_error {
             failures.push(format!(

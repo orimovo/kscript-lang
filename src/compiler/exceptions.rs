@@ -41,7 +41,41 @@ impl Handler {
     }
 }
 
+/// The variable behind `err->where()`. No program can write its name.
+fn origin(name: &str) -> String {
+    format!("{name} where")
+}
+
 impl Compiler<'_, '_> {
+    /// Whether the text of a handler may ask `err->where()`.
+    fn asks_origin(&self, (start, end): Span) -> bool {
+        let source = &self.cx.modules[self.module].source;
+        source.get(start..end).is_none_or(|s| s.contains("where"))
+    }
+
+    fn declare_origin(&mut self, name: &str) -> Result<usize> {
+        let kind = format!("#{}?", self.cx.origin_rule());
+        self.declare(&origin(name), kind, false)
+    }
+
+    /// `err->where()` on the name of a `catch`.
+    pub(super) fn origin_of(&mut self, v: &Expr, args: &[Arg]) -> Option<String> {
+        let E::Name(name) = &v.kind else { return None };
+        let scope = self.scopes.iter().rev().find(|s| s.contains_key(name))?;
+        let kept = scope
+            .get(&origin(name))
+            .filter(|_| args.is_empty())?
+            .clone();
+        // A function of this file for the error wins, as over any built-in.
+        let own = self.cx.names[self.module].get("where");
+        let own = own.map(|id| &self.cx.functions[id - 1].1.params);
+        if own.is_some_and(|params| params.first().is_some_and(|p| p.name == "self")) {
+            return None;
+        }
+        self.emit(Op::Load(kept.slot));
+        Some(kept.kind)
+    }
+
     /// The handler that starts here takes one of these.
     #[cfg(feature = "debug")]
     pub(super) fn note_handler<'k>(&mut self, kinds: impl IntoIterator<Item = Option<&'k str>>) {
@@ -483,6 +517,12 @@ impl Compiler<'_, '_> {
         self.scopes.push(HashMap::new());
         let slot = self.declare("err", "map".into(), false)?;
         self.emit(Op::Store(slot));
+        // Read before anything else can fail.
+        if self.asks_origin(span(fallback)) {
+            let came = self.declare_origin("err")?;
+            self.emit(Op::Where);
+            self.emit(Op::Store(came));
+        }
         self.pass_refusal(slot);
         let skip = kind.map(|k| self.filter_kind(slot, k));
         // The type sits between `catch` and the `=>` before the fallback.
@@ -542,6 +582,18 @@ impl Compiler<'_, '_> {
     ) -> Result<()> {
         let mode = self.slot()?;
         let payload = self.slot()?;
+        let asks = |catch: &Catch| {
+            let from = catch.filter.as_ref().map(|test| test.start);
+            let from = from.or(catch.body.first().map(|stmt| stmt.start));
+            let to = catch.body.last().map(|stmt| stmt.end);
+            let to = to.or(catch.filter.as_ref().map(|test| test.end));
+            from.zip(to).is_some_and(|within| self.asks_origin(within))
+        };
+        let asked: Vec<bool> = catches.iter().map(asks).collect();
+        let came = match asked.contains(&true) {
+            true => Some(self.slot()?),
+            false => None,
+        };
         self.regions.push(Region {
             loops: self.loops.len(),
             mode,
@@ -574,6 +626,11 @@ impl Compiler<'_, '_> {
         // A catch may itself throw. Save the original independently of
         // the handler's local binding for a bare rethrow.
         self.emit(Op::Store(payload));
+        // Read before anything else can fail.
+        if let Some(came) = came {
+            self.emit(Op::Where);
+            self.emit(Op::Store(came));
+        }
         // Establish the handler with a clean operand stack.
         let second = self.emit(Op::Guard(0, mistakes));
         // Raised under the second guard, so the cleanup still runs.
@@ -582,7 +639,7 @@ impl Compiler<'_, '_> {
         }
         // The errors that an earlier `catch` of their parent takes.
         let (mut below, mut below_ids) = (vec![], vec![]);
-        for catch in catches {
+        for (catch, asked) in catches.iter().zip(asked) {
             self.refusal_filter(catch.kind.as_deref(), catch.kind_at)?;
             if let Some(kind) = &catch.kind {
                 self.error_names(kind, catch.kind_at);
@@ -592,6 +649,11 @@ impl Compiler<'_, '_> {
             let slot = self.declare(&catch.name, "map".into(), false)?;
             self.emit(Op::Load(payload));
             self.emit(Op::Store(slot));
+            if let Some(came) = came.filter(|_| asked) {
+                let own = self.declare_origin(&catch.name)?;
+                self.emit(Op::Load(came));
+                self.emit(Op::Store(own));
+            }
             if let Some(kind) = &catch.kind {
                 self.not_taken(kind, &below, &below_ids, catch.kind_at)?;
                 if catch.filter.is_none() {

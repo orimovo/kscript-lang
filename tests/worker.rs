@@ -217,6 +217,31 @@ fn until(check: impl Fn() -> bool) {
     }
 }
 
+/// A worker finds the jobs of a file by its import alone, so no warning calls
+/// such an import unused and `check --fix` leaves it.
+#[test]
+fn an_import_that_only_brings_jobs_is_not_unused() {
+    let jobs = Jobs::new("imports");
+    jobs.0
+        .write("all.kscript", "import \"./jobs.kscript\" as jobs\n");
+    for main in [
+        "import \"./jobs.kscript\" as jobs\necho 1\n",
+        "import \"./all.kscript\" as all\necho 1\n",
+        "import \"./jobs.kscript\" { Send }\necho 1\n",
+    ] {
+        jobs.0.write("main.kscript", main);
+        jobs.0.ok(&["lock", "main.kscript"]);
+        let output = jobs.0.cli(&["check", "main.kscript", "--fix", "--json"]);
+        assert!(output.status.success(), "{output:?}");
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report["result"]["diagnostics"], json!([]), "{main}");
+        let kept = fs::read_to_string(jobs.0.0.join("main.kscript")).unwrap();
+        assert_eq!(kept, main);
+        let listed = jobs.work(None, 0, &["list"]);
+        assert_eq!(listed, (Some(0), "Send all text\n".into()), "{main}");
+    }
+}
+
 /// The application calls each handler, which reads a file that no library may
 /// read. The main program itself does not run.
 #[test]

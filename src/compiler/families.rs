@@ -92,6 +92,11 @@ impl<'a> Context<'a> {
                 found.push(decl.name.as_str());
             }
         }
+        // A program's own error of such a name is no part of the built-in family.
+        if names.split('|').any(|name| name == "IO") {
+            let own = |name: &str| self.declarations.iter().any(|d| d.error && d.name == name);
+            found.extend(crate::faults::FILES.into_iter().filter(|name| !own(name)));
+        }
         found.sort_unstable();
         found.dedup();
         found

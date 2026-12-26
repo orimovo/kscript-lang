@@ -679,6 +679,9 @@ impl At<'_> {
     pub fn line(&self) -> i64 {
         number(self.at.split(':').next().unwrap_or_default()) as i64
     }
+    pub fn column(&self) -> i64 {
+        number(self.at.split(':').nth(1).unwrap_or_default()) as i64
+    }
 }
 
 /// Finds an instruction in a table with the files on its first line. Then each

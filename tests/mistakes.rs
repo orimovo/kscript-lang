@@ -357,6 +357,31 @@ fn a_correct_file_is_the_same_program_and_the_exit_code_stays() {
     );
 }
 
+#[test]
+fn warnings_fail_a_check_only_when_asked() {
+    let project = Project::new(&[
+        ("main.kscript", "let Total = 1\necho Total\n"),
+        ("clean.kscript", "echo 1\n"),
+    ]);
+    let checked = |file: &str, more: &[&str]| {
+        let out = project.run(&[&["check", file], more, &["--json"]].concat());
+        let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+        (out.status.code(), report)
+    };
+    assert_eq!(checked("main.kscript", &[]).0, Some(0));
+    // The same report, so that the log of a build names the warning.
+    let (code, report) = checked("main.kscript", &["--warnings-as-errors"]);
+    assert_eq!(code, Some(3), "{report}");
+    assert_eq!(report["result"]["diagnostics"][0]["code"], "KS_NAMING");
+    assert_eq!(
+        checked("clean.kscript", &["--warnings-as-errors"]).0,
+        Some(0)
+    );
+    // Only `check` has the flag. To a script it is an option that it lacks.
+    let ran = project.run(&["run", "clean.kscript", "--warnings-as-errors"]);
+    assert_eq!(ran.status.code(), Some(2), "{ran:?}");
+}
+
 /// 1,000 functions of six lines. Every `step`-th one is wrong.
 fn large(step: usize) -> String {
     let one = |n: usize| {
@@ -512,6 +537,35 @@ fn a_mistake_carries_the_edit_that_puts_it_right() {
     let found = edits(open);
     assert_eq!(found.len(), 1, "{found:?}");
     assert!(!found[0].2 && found[0].1.contains("Off"), "{found:?}");
+}
+
+#[test]
+fn words_from_other_languages_are_answered_with_ours() {
+    for (source, from, to) in [
+        ("print(\"a\")\n", "print", "echo"),
+        ("console.log(\"a\")\n", "console.log", "echo"),
+        ("function f() { return 1 }\n", "function", "fn"),
+        ("func add(a: int) { return a }\n", "func", "fn"),
+        ("def f() {}\n", "def", "fn"),
+        ("var x = 1\nx++\n", "++", " += 1"),
+        ("var x = 1\nx--\necho x\n", "--", " -= 1"),
+        ("let x = nil\n", "nil", "null"),
+        ("let x = None\n", "None", "null"),
+        ("let x = undefined\n", "undefined", "null"),
+        ("if true {} elif false {}\n", "elif", "else if"),
+    ] {
+        // A tool never writes these by itself: the place may want more.
+        let expected = (from.to_owned(), to.to_owned(), false);
+        assert_eq!(edits(source), [expected], "{source}");
+    }
+    // The same words stay names of the project's own.
+    for source in [
+        "fn print(text: string): string => text\necho print(\"a\")\n",
+        "let nil = 1\necho nil\n",
+        "let x = 1\necho x - -1\necho x--1\n",
+    ] {
+        assert_eq!(one(source), [], "{source}");
+    }
 }
 
 #[cfg(feature = "lsp")]

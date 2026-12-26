@@ -5,6 +5,7 @@ use super::{
     features::{local_file, script_path},
 };
 use crate::json::json;
+use crate::syntax;
 use crate::values::MAX_BYTES;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -50,6 +51,102 @@ impl Server {
             .files
             .get(uri)
             .map_or(uri, |f| f.owner.as_str())
+    }
+
+    /// An attribute after the `@` that starts a line, or a parameter of the
+    /// next function after `/// - `.
+    pub(super) fn doc_complete(&self, a: &Analysis<'_>, at: usize) -> Option<Value> {
+        let line = a.source[..at].rsplit('\n').next()?.trim_start();
+        let word = |part: &str| part.chars().all(|c| c.is_alphanumeric() || c == '_');
+        let (part, names): (&str, Vec<&str>) = if let Some(part) = line.strip_prefix('@')
+            && word(part)
+        {
+            (part, syntax::ATTRIBUTES.to_vec())
+        } else {
+            let part = line.strip_prefix("///")?.trim_start().strip_prefix("- ")?;
+            if !word(part) {
+                return None;
+            }
+            let functions = a.symbols.iter().filter(|s| s.kind == "function");
+            let next = functions
+                .filter(|s| s.span.start >= at)
+                .min_by_key(|s| s.span.start)?;
+            // A name that already has its line is not offered again.
+            let described = |name: &str| a.source.contains(&format!("/// - {name}:"));
+            let names = next.parameters.iter().map(|&id| &a.symbols[id].name);
+            (
+                part,
+                names
+                    .map(String::as_str)
+                    .filter(|name| !described(name))
+                    .collect(),
+            )
+        };
+        let items: Vec<_> = names
+            .into_iter()
+            .filter(|name| name.starts_with(part))
+            .map(|name| json!({"label": name, "category": "keyword"}))
+            .collect();
+        let range = a.range(&(at - part.len()..at));
+        Some(json!({"items":items,"range":range,"incomplete":false}))
+    }
+
+    /// Completion inside the path of an `import`.
+    pub(super) fn import_complete(&self, uri: &str, a: &Analysis<'_>, at: usize) -> Option<Value> {
+        let line = a.source[..at].rsplit('\n').next()?.trim_start();
+        let line = line.strip_prefix("export ").unwrap_or(line).trim_start();
+        let typed = line
+            .strip_prefix("import ")?
+            .trim_start()
+            .strip_prefix('"')?;
+        if typed.contains('"') {
+            return None;
+        }
+        // In a relative path only the last segment is written over.
+        let (folder, part) = if typed.starts_with('.') {
+            typed.split_at(typed.rfind('/').map_or(0, |i| i + 1))
+        } else {
+            ("", typed)
+        };
+        let names = if folder.is_empty() {
+            let files = self.workspace.listing(uri, "./").into_iter();
+            let chosen = self.workspace.chosen(uri).into_iter();
+            chosen
+                .chain(files.map(|name| format!("./{name}")))
+                .collect()
+        } else {
+            self.workspace.listing(uri, folder)
+        };
+        let items: Vec<_> = names
+            .iter()
+            .filter(|name| name.starts_with(part))
+            .take(256)
+            .map(|name| json!({"label": name, "category": "file"}))
+            .collect();
+        let range = a.range(&(at - part.len()..at));
+        Some(json!({"items":items,"range":range,"incomplete":false}))
+    }
+
+    /// Signature help for a call of a function that another file declares.
+    pub(super) fn imported_signature(
+        &self,
+        uri: &str,
+        a: &Analysis<'_>,
+        at: usize,
+    ) -> Option<Value> {
+        let (_, tokens) = syntax::cursor(&a.source[..at])?;
+        let call = super::queries::active_call(&tokens)?;
+        let alias = match call.alias {
+            Some(alias) => alias,
+            None if call.receiver.is_none() && !a.functions.contains_key(call.name) => {
+                a.listed.get(call.name)?
+            }
+            None => return None,
+        };
+        let path = a.unique_imports().get(alias).copied().flatten()?;
+        let target = self.imported_uri(uri, path, alias)?;
+        let (_, library, id) = self.declaration(&target, call.name, true, true)?;
+        Some(library.declared_signature(id, &call))
     }
 
     // A module and its contract parts share one namespace. External clients

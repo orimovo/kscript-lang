@@ -1604,7 +1604,7 @@ Every other runtime diagnostic is fatal. No `catch` or `finally` runs, and the p
 | --- | --- |
 | Arithmetic | `KS_DIV_ZERO`, `KS_OVERFLOW`, `KS_OPERATOR`, `KS_COMPARE`, `KS_NUMBER`, `KS_DECIMAL` |
 | Access | `KS_INDEX`, `KS_FIELD`, `KS_KEY`, `KS_METHOD`, `KS_MISSING`, `KS_ARGUMENT`, `KS_CALL` for a function value from another execution, `KS_GROUP_CONFLICT`, `KS_EXPECT_BOOL`, `KS_BLOCK_METHOD` |
-| Values | `KS_TYPE` outside a method call or a catchable typed boundary, `KS_MONEY`, `KS_MONEY_PRECISION`, `KS_CURRENCY`, `KS_DURATION`, `KS_DURATION_PRECISION`, `KS_HANDLE`, `KS_EMAIL`, `KS_UUID`, `KS_UUID_VERSION`, `KS_UUID_VARIANT`, `KS_IP`, `KS_IP_VERSION`, `KS_CIDR`, `KS_MAC`, `KS_PORT`, `KS_HEX`, `KS_SLUG`, `KS_DATE`, `KS_DATETIME`, `KS_SEMVER`, `KS_SEMVER_RANGE`, `KS_REGEX`, `KS_ENUM`, `KS_REFINEMENT`, `KS_CHECK` for a [`tidy:` or `check:`](#your-own-tidying-and-check) that cannot run here, `KS_HIDDEN`, `KS_PRIVATE` (a private field, catchable at a typed boundary) |
+| Values | `KS_TYPE` outside a method call or a catchable typed boundary, `KS_MONEY`, `KS_MONEY_PRECISION`, `KS_CURRENCY`, `KS_DURATION`, `KS_DURATION_PRECISION`, `KS_HANDLE`, `KS_EMAIL`, `KS_UUID`, `KS_UUID_VERSION`, `KS_UUID_VARIANT`, `KS_IP`, `KS_IP_VERSION`, `KS_CIDR`, `KS_MAC`, `KS_PORT`, `KS_HEX`, `KS_SLUG`, `KS_DATE`, `KS_DAYS`, `KS_DATETIME`, `KS_SEMVER`, `KS_SEMVER_RANGE`, `KS_REGEX`, `KS_ENUM`, `KS_REFINEMENT`, `KS_CHECK` for a [`tidy:` or `check:`](#your-own-tidying-and-check) that cannot run here, `KS_HIDDEN`, `KS_PRIVATE` (a private field, catchable at a typed boundary) |
 | Failures | `KS_THROW` for an uncaught failure or a thrown value that is neither text nor has text `type` and `message`, `KS_ASSERT` |
 | Limits | `KS_VALUE_LIMIT`, `KS_RESOURCE_LIMIT`, `KS_MEMORY`, `KS_STEP_LIMIT`, `KS_TIMEOUT`, `KS_PROCESS_TIMEOUT`, `KS_CANCELLED` |
 | Host services | `KS_GRANT`, `KS_USAGE` for a flag that a service cannot have, `KS_PROGRAM`, `KS_IO`, `KS_UTF8`, `KS_EXISTS`, `KS_FILE_MISSING`, `KS_FILE_CHANGED`, `KS_EDIT`, `KS_NOT_EMPTY`, `KS_ASK`, `KS_STREAM`, `KS_SERVE`, `KS_SERVICE`, `KS_SQL` for built SQL sent to `kscript/service`, `KS_READ_ONLY`, `KS_CLEANUP`, `KS_COPY`, `KS_SOURCE`, `KS_DESTINATION`, `KS_ENTROPY`, `KS_TEST_ONLY` |
@@ -1838,6 +1838,54 @@ let literal: Vehicle = {name: "cart", wheels: 1}
 echo van->describe()
 echo literal->describe()
 ```
+
+### A type's own method wins
+
+A method of a type runs where a built-in or an imported function has the same name, also when the type comes from another file or a package (unreleased; up to 0.17.0 the built-in ran). Where the type of a value is not written, the call picks when it runs.
+
+```kscript
+struct Box {
+    size: int
+    fn get(key: string): string => 'own'
+}
+for value in [Box(size: 1), {size: 2}] {
+    echo value->get('size')
+}
+```
+
+This prints `own` and `2`.
+
+A call picks only a method of a type that the calling file could write, and never one that needs a right: there it stops with `KS_UNTYPED_CALL`, so give the variable its type. A package cannot name a type of your application, so it gets the built-in, and private fields stay hidden from it.
+
+| The value | What runs |
+| --- | --- |
+| Written as the type, imported here | The type's method |
+| Of no written type, or of a type that this file does not import | The method of the struct it is, when this file could write the type, else the built-in |
+| Its type is not exported, seen from another file | The built-in |
+| The arguments do not fit the method by their written types, or it no longer passes its type | The built-in |
+| Its own method needs a right (files, network, a service), and this file could write the type | `KS_UNTYPED_CALL` |
+| `->type()` and `any->toJson()` | The built-in |
+
+In such a call, an argument that calls something takes no type from the parameter, so it runs the same whichever method is picked.
+
+Calls of this kind among each other's arguments multiply what is built, so a deep nest stops with `KS_LIMIT` at the call: past eight nested where one type has the method, four where three do. Give the value a type, or put the inner result in a variable first.
+
+The method gives its own type, which need not be the built-in's. Where the result goes straight into a written type that it does not fit, the `KS_TYPE` failure names the method that ran, such as `Box.get`.
+
+`check` warns at a method that needs a right and has the name of a built-in of a map, such as `get` or `set`.
+
+A value stays a struct for these calls only where the code made it one:
+
+| Change | Still a struct |
+| --- | --- |
+| `box.size = 9`, `->set` of its own field, `->merge` of its own fields, `->remove` | Yes, while every field still passes. Else the built-in runs |
+| `->set` or `->merge` that adds a field | No, a plain map |
+| JSON, a cache, a queue or a session and back | No, until a written type reads it |
+| A plain map with the same fields | No, never |
+
+Nothing else shows the difference: `==`, `.keys()`, `.length`, `echo` and `toJson` see the same fields.
+
+Check: `cargo test --locked --features host --test it -- method_wins:: pick_rights::`.
 
 ### Lists and maps that start empty
 

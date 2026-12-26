@@ -1,0 +1,250 @@
+//! What `kscript check` warns about, at the levels that `check` in kscript.json
+//! sets. Only warnings pass here, so no setting lowers a compile error.
+use crate::{
+    Result,
+    json::json,
+    maps::{BTreeMap, BTreeSet},
+    modules::{self, Module},
+    naming,
+};
+use serde_json::Value;
+
+#[path = "lint/unused.rs"]
+mod unused;
+
+/// Every warning, and whether it guards permissions or secrets. A project
+/// cannot switch that one off, only the line that has it can.
+pub(crate) const RULES: [(&str, bool); 14] = [
+    ("KS_ALLOW", false),
+    ("KS_CATCH", false),
+    ("KS_DEAD_CODE", false),
+    ("KS_DEPRECATED", false),
+    ("KS_DROPPED", false),
+    ("KS_ELSE_RETURN", false),
+    ("KS_ERROR_NAME", false),
+    ("KS_EXPERIMENTAL", false),
+    ("KS_NAMING", false),
+    ("KS_NOT_CALLED", false),
+    ("KS_RETURN_TYPE", false),
+    ("KS_SKIPPED", true),
+    ("KS_THROWS", false),
+    ("KS_UNUSED", false),
+];
+
+const RECOMMENDED: &str = "recommended";
+const STRICT: &str = "strict";
+/// What only the strict standard warns about.
+const STRICT_ONLY: &str = "KS_ELSE_RETURN";
+
+/// Whether this is a `check` of kscript.json. `package` tells which names a
+/// standard of a package can have.
+pub(crate) fn valid(check: &Value, package: fn(&str) -> bool) -> bool {
+    let entry = |(key, value): (&String, &Value)| {
+        let Some(value) = value.as_str() else {
+            return false;
+        };
+        if key == "standard" {
+            return matches!(value, RECOMMENDED | STRICT) || package(value);
+        }
+        RULES.iter().any(|&(code, guards)| {
+            code == key && (matches!(value, "warning" | "error") || value == "off" && !guards)
+        })
+    };
+    check.as_object().is_some_and(|all| all.iter().all(entry))
+}
+
+/// The levels that hold for one project.
+struct Levels {
+    /// `recommended`, `strict` or the package that the standard comes from.
+    named: String,
+    strict: bool,
+    package: Value,
+    own: Value,
+}
+
+impl Levels {
+    fn of(entry: &Module) -> Result<Self> {
+        let own = entry.check_settings().cloned().unwrap_or(Value::Null);
+        let named = own["standard"].as_str().unwrap_or(RECOMMENDED).to_owned();
+        let package = match &*named {
+            RECOMMENDED | STRICT => Value::Null,
+            name => modules::standard(&entry.project.root, name)?,
+        };
+        let base = match &*named {
+            RECOMMENDED | STRICT => &named,
+            _ => package["standard"].as_str().unwrap_or(RECOMMENDED),
+        };
+        Ok(Self {
+            strict: base == STRICT,
+            named,
+            package,
+            own,
+        })
+    }
+
+    /// The level of a rule and who says it.
+    fn level<'a>(&'a self, code: &str) -> (&'a str, &'a str) {
+        if let Some(level) = self.own[code].as_str() {
+            return (level, "kscript.json");
+        }
+        let level = self.package[code].as_str().unwrap_or(match code {
+            STRICT_ONLY if !self.strict => "off",
+            "KS_EXPERIMENTAL" => "information",
+            _ => "warning",
+        });
+        (level, &self.named)
+    }
+}
+
+/// `check --print-config`.
+pub(crate) fn config(entry: &Module) -> Result<Value> {
+    let levels = Levels::of(entry)?;
+    let rules: serde_json::Map<String, Value> = RULES
+        .iter()
+        .map(|&(code, _)| {
+            let (level, from) = levels.level(code);
+            (code.to_owned(), json!({"level": level, "from": from}))
+        })
+        .collect();
+    Ok(json!({"standard": levels.named, "rules": rules}))
+}
+
+/// Every warning of the file that was checked. `notes` are the compiler's.
+pub(crate) fn warnings(graph: &[Module], notes: &[Value]) -> Result<Vec<Value>> {
+    let Some(entry) = graph.first() else {
+        return Ok(vec![]);
+    };
+    let levels = Levels::of(entry)?;
+    let mut found = naming::warnings(graph);
+    found.extend(notes.iter().cloned());
+    #[cfg(feature = "lsp")]
+    found.extend(crate::doc::warnings(graph));
+    found.extend(unused::warnings(graph));
+    let file = entry.path.to_string_lossy();
+    for warning in &mut found {
+        if warning.get("file").is_none() {
+            warning["file"] = json!(file);
+        }
+    }
+    let mut found = allowed(graph, &levels, found);
+    found.retain_mut(|warning| {
+        let Some(code) = warning["code"].as_str() else {
+            return true;
+        };
+        match levels.level(code).0 {
+            "off" => return false,
+            "information" => {}
+            level => warning["severity"] = json!(level),
+        }
+        true
+    });
+    Ok(found)
+}
+
+/// One code of a `// kscript: allow` comment.
+struct Allow<'a> {
+    /// The line that it is about, counted from zero.
+    line: usize,
+    code: &'a str,
+    at: usize,
+}
+
+fn line_of(source: &str, at: usize) -> usize {
+    let before = source.as_bytes().iter().take(at);
+    before.filter(|&&byte| byte == b'\n').count()
+}
+
+/// The comments that allow a warning on the next line of code.
+fn allows(source: &str) -> Vec<Allow<'_>> {
+    let mut found = vec![];
+    if !source.contains("kscript: allow") {
+        return found;
+    }
+    for (start, token) in crate::syntax::editor_tokens(source) {
+        let Some(codes) = token
+            .strip_prefix("//")
+            .and_then(|text| text.trim_start().strip_prefix("kscript: allow"))
+        else {
+            continue;
+        };
+        let comment = line_of(source, start);
+        let below = source.lines().enumerate().skip(comment + 1);
+        let Some((line, _)) = below
+            .map(|(line, text)| (line, text.trim()))
+            .find(|(_, text)| !text.is_empty() && !text.starts_with("//"))
+        else {
+            continue;
+        };
+        for word in codes
+            .split([' ', ',', '\t'])
+            .filter(|word| !word.is_empty())
+        {
+            // What follows the codes says why.
+            if !word.starts_with("KS") {
+                break;
+            }
+            let at = start + (word.as_ptr() as usize - token.as_ptr() as usize);
+            found.push(Allow {
+                line,
+                code: word,
+                at,
+            });
+        }
+    }
+    found
+}
+
+/// Takes out what a comment allows, and warns about a comment that nothing
+/// needs.
+fn allowed(graph: &[Module], levels: &Levels, mut found: Vec<Value>) -> Vec<Value> {
+    let mut used = BTreeSet::new();
+    let mut files: BTreeMap<String, Vec<Allow<'_>>> = BTreeMap::new();
+    found.retain(|warning| {
+        let (Some(file), Some(start)) = (warning["file"].as_str(), warning["start"].as_u64())
+        else {
+            return true;
+        };
+        let Some(module) = graph.iter().find(|m| m.path.to_string_lossy() == file) else {
+            return true;
+        };
+        let list = files
+            .entry(file.to_owned())
+            .or_insert_with(|| allows(&module.source));
+        if list.is_empty() {
+            return true;
+        }
+        let line = line_of(&module.source, start as usize);
+        let mut kept = true;
+        for allow in list.iter() {
+            if allow.line == line && warning["code"] == allow.code {
+                used.insert((file.to_owned(), allow.at));
+                kept = false;
+            }
+        }
+        kept
+    });
+    let Some(entry) = graph.first() else {
+        return found;
+    };
+    let file = entry.path.to_string_lossy().into_owned();
+    for allow in allows(&entry.source) {
+        // A build without the editor does not look for these.
+        let unseen = !cfg!(feature = "lsp")
+            && matches!(
+                allow.code,
+                "KS_DEPRECATED" | "KS_EXPERIMENTAL" | "KS_THROWS"
+            );
+        // Another standard can want the comment of a rule that is off here.
+        let off =
+            RULES.iter().any(|rule| rule.0 == allow.code) && levels.level(allow.code).0 == "off";
+        if unseen || off || used.contains(&(file.clone(), allow.at)) {
+            continue;
+        }
+        found.push(json!({
+            "code":"KS_ALLOW","severity":"warning",
+            "message":["Nothing here needs allow ", allow.code].concat(),
+            "start":allow.at,"end":allow.at + allow.code.len(),"file":file
+        }));
+    }
+    found
+}

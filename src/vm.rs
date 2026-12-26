@@ -98,10 +98,21 @@ pub enum Op {
     /// Refuse an SQL operation in the frame on the stack: see
     /// `compiler/written.rs`.
     NotSql,
-    /// `Map` for a declared error, which a `catch` tells by its type.
+    /// Whether the value on top is a struct of the type of this rule.
+    IsStruct(usize),
+    /// A call where no type is written, of a method that needs a right: the
+    /// function and its name. See `compiler/own_methods.rs`.
+    Unwritten(usize, usize),
+    /// `Cast` of what a picked method gave. A failure says which one ran.
+    CastOwn(usize, usize),
+    /// Fail with the code in the string table.
+    Fail(usize),
+    /// `Map` for a struct of the type of this rule, which a call may pick by.
     MapAs(usize, usize),
     /// The type the value on top carries, as a number: 0 for none.
     Mark,
+    /// Where the failure came from that this handler took just now.
+    Where,
     Return,
     Halt,
     /// The first key of a `parallel` block, armed to join its entries.
@@ -887,7 +898,7 @@ impl Program {
                     return Err(code);
                 }
                 let places = places(f, frames).collect();
-                match crate::faults::caught(&code, $null, places, &self.places) {
+                match crate::faults::caught(&code, $null, places) {
                     Some(value) => raise!(value, code),
                     None => return Err(code),
                 }
@@ -1062,6 +1073,7 @@ impl Program {
                     Err(code) => failed!(code, false),
                 },
                 Mark => Val::Int(pop!().mark()),
+                Where => runtime::came(frames.len(), &self.places),
                 Join(n) => runtime::join(&mut stack, n)?,
                 Index => {
                     let idx = pop!();
@@ -1114,6 +1126,27 @@ impl Program {
                     output.send()?;
                     self.guard(f, frames, &mut stack, output, methods)?
                 }
+                // The steps and the printed text of this program are here.
+                #[cfg(all(feature = "host", feature = "testing"))]
+                Host(k)
+                    if matches!(
+                        &*strings[k],
+                        "hostTestSteps" | "hostTestMark" | "hostTestPrinted"
+                    ) && crate::test_runner::calls::running() =>
+                {
+                    match &*strings[k] {
+                        "hostTestSteps" => Val::Int(remaining as i64),
+                        "hostTestMark" => Val::Int(output.text.len() as i64),
+                        _ => {
+                            let Val::Int(mark) = pop!() else {
+                                return Err("KS_TYPE".into());
+                            };
+                            let mark = usize::try_from(mark).unwrap_or(0).min(output.text.len());
+                            let mark = output.text.floor_char_boundary(mark);
+                            Val::Str(output.text.split_off(mark).into())
+                        }
+                    }
+                }
                 #[cfg(feature = "host")]
                 Host(k) => {
                     output.send()?;
@@ -1150,6 +1183,9 @@ impl Program {
                     stack.last().ok_or("KS_STACK")?.not_sql()?;
                     continue;
                 }
+                IsStruct(k) => Val::Bool(self.rules[k].holds(&pop!(), &self.rules)),
+                Unwritten(_, name) => return Err(crate::problems::untyped(&strings[name])),
+                Fail(k) => return Err(strings[k].to_string()),
                 Raise => {
                     let (value, code) = runtime::raise(pop!(), places(f, frames))?;
                     raise!(value, code)
@@ -1243,6 +1279,10 @@ impl Program {
                 Parse(k) => matched!(runtime::parse_op(pop!(), &strings[k], &self.rules)?),
                 OptionalField(k) => runtime::optional_field(pop!(), &strings[k])?,
                 Cast(k) => matched!(runtime::cast(pop!(), &strings[k], &self.rules)?),
+                CastOwn(k, words) => {
+                    let (kind, words) = (&strings[k], &strings[words]);
+                    matched!(runtime::cast_own(pop!(), kind, &self.rules, words)?)
+                }
                 Assert => {
                     if !boolean(&pop!())? {
                         return Err("KS_ASSERT".into());

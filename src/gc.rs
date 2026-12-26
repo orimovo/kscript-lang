@@ -42,8 +42,10 @@ struct Object<T> {
     // explicit decode produced, or the type of a struct with private fields.
     // Any write clears it. An add-on's `slot` keeps `TAGGED` and `MEMBER`.
     mark: Cell<u32>,
-    // The declared error a check made of this map: its rule ID plus one, else
-    // zero. A write keeps it. Never part of equality, never written out.
+    // The declared type a check gave this map: its rule ID plus one, else zero.
+    // Only for an error, and for a struct whose methods are picked when the
+    // call runs. A write keeps it, and such a call checks the value again.
+    // Never part of equality, never written out.
     shape: Cell<u32>,
     // What `jsonAs` asked JSON to write: one entry's key, or "" for nothing.
     // Not part of the value's equality. Any write clears it.

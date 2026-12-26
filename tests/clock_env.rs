@@ -465,9 +465,15 @@ fn testHeld() {
     clock.hold(null)
     assert(clock.now() > 1000)
     clock.hold(2000)
+    // 1970, whatever asks.
+    assert(datetime.now()->toString() == "1970-01-01T00:00:02Z")
+    assert(date.today().year == 1970)
+    let later: date = "1970-01-02"
+    assert(later->isFuture())
 }
 fn testTheNextCaseHasTheRealTime() {
     assert(clock.now() > 2000)
+    assert(date.today().year > 1970)
 }
 "#,
     );

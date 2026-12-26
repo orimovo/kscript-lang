@@ -416,8 +416,13 @@ fn identifier(name: &str) -> bool {
         && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-/// Lower camelCase, with `_` alone allowed as a placeholder.
+/// Lower camelCase. `_` alone is a placeholder, and one before a name says
+/// that nothing reads it.
 fn camel(name: &str) -> bool {
+    let name = name
+        .strip_prefix('_')
+        .filter(|rest| !rest.is_empty())
+        .unwrap_or(name);
     !identifier(name)
         || name == "_"
         || name.starts_with(|c: char| c.is_ascii_lowercase()) && !name.contains('_')

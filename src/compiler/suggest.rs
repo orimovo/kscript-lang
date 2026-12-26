@@ -120,6 +120,22 @@ impl Compiler<'_, '_> {
         Err(error)
     }
 
+    /// `alias.name(..)` in a file without that import.
+    #[cold]
+    pub(super) fn unknown_alias(
+        &self,
+        receiver: &Expr,
+        (alias, name): (&str, &str),
+        call: (usize, usize),
+    ) -> Value {
+        if alias == "console" && matches!(name, "log" | "info" | "warn" | "error" | "debug") {
+            let mut error = err("KS_IMPORT", call, "Write echo to print a value");
+            error["fix"] = json!("echo");
+            return error;
+        }
+        err("KS_IMPORT", span(receiver), "Unknown import alias")
+    }
+
     #[cold]
     pub(super) fn unknown_name(&self, name: &str) -> Value {
         let text = format!("Unknown name {name}");
@@ -129,6 +145,9 @@ impl Compiler<'_, '_> {
         let known = self.scopes.iter().flat_map(|scope| scope.keys());
         let near = known.filter(near).min().filter(|_| name.len() <= LONGEST);
         let Some(near) = near else {
+            if matches!(name, "nil" | "None" | "undefined") {
+                return self.foreign("KS_NAME", &format!("{text}. Write null"), "null", name);
+            }
             return err("KS_NAME", self.at, &text);
         };
         let text = format!("{text}. Did you mean {near}?");
@@ -136,6 +155,16 @@ impl Compiler<'_, '_> {
         // The place can be the statement around the name.
         if self.at.1 - self.at.0 == name.len() {
             error["fix"] = json!(near);
+        }
+        error
+    }
+
+    /// A word of another language, with the edit when its place is known.
+    fn foreign(&self, code: &str, text: &str, ours: &str, written: &str) -> Value {
+        let mut error = err(code, self.at, text);
+        // The place can be the statement around the name.
+        if self.at.1 - self.at.0 == written.len() {
+            error["fix"] = json!(ours);
         }
         error
     }
@@ -274,6 +303,15 @@ impl Compiler<'_, '_> {
             error["suggestion"] = json!(near);
             if plain {
                 error["fix"] = json!(near);
+            }
+            return error;
+        }
+        if plain && matches!(name, "print" | "println" | "printf") {
+            let text = format!("{text}. Write echo value");
+            let mut error = err("KS_CALL", span(target), &text);
+            error["function"] = json!(name);
+            if args.len() == 1 && args[0].label.is_none() {
+                error["fix"] = json!("echo");
             }
             return error;
         }

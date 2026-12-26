@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 /// form for it.
 fn note(base: &'static str, name: String) -> Rule {
     Rule {
+        shape: 0,
         base,
         min: None,
         max: None,
@@ -23,7 +24,6 @@ fn note(base: &'static str, name: String) -> Rule {
         optional: Default::default(),
         name,
         hidden: false,
-        shape: 0,
     }
 }
 
@@ -264,10 +264,10 @@ impl Compiled {
         };
     }
 
-    /// A handler can read where a mistake was made, also without a build.
+    /// A handler can ask where a failure came from, also without a build.
     pub(super) fn traced(mut self, entry: &crate::modules::Module) -> Self {
         let mut ops = self.program.bodies.iter().flat_map(|body| &body.ops);
-        if ops.any(|op| matches!(op, Op::Guard(_, true))) {
+        if ops.any(|op| matches!(op, Op::Where)) {
             self.trace(&entry.path, false);
         }
         if entry.path.ends_with("schedule.kscript") {

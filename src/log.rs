@@ -202,19 +202,6 @@ fn write<'a>(
     report(format_args!("{line}"));
 }
 
-/// Year, month and day of a number of days since 1970. Months count from March.
-fn civil(day: i64) -> (i64, i64, i64) {
-    let day = day + 719_468;
-    let era = day.div_euclid(146_097);
-    let day = day.rem_euclid(146_097);
-    let year = (day - day / 1460 + day / 36_524 - day / 146_096) / 365;
-    let rest = day - (365 * year + year / 4 - year / 100);
-    let month = (5 * rest + 2) / 153;
-    let number = rest - (153 * month + 2) / 5 + 1;
-    let month = if month < 10 { month + 3 } else { month - 9 };
-    (era * 400 + year + i64::from(month <= 2), month, number)
-}
-
 fn json<'a>(
     ms: i64,
     level: usize,
@@ -223,7 +210,7 @@ fn json<'a>(
     fields: impl Iterator<Item = (Cow<'a, str>, &'a Val)>,
 ) -> String {
     let (day, rest) = (ms.div_euclid(86_400_000), ms.rem_euclid(86_400_000));
-    let (year, month, number) = civil(day);
+    let (year, month, number) = crate::domain::civil(day);
     let mut line = Line::default();
     let _ = write!(
         line.text,

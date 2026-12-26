@@ -694,7 +694,10 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             pub struct Upload { pub stream: TcpStream, pub head: String, pub claim: Option<Claim>, pub incoming: crate::bodies::Incoming, pub seen: Option<crate::proxy::Seen> }
             pub enum Next { Socket(u64, Val), Http(Ready) }
             pub fn http(head: Val) -> Val { head }
+            pub struct Long;
             impl Sockets {
+                pub fn room(&self, _: usize) {}
+                pub fn long(&self) -> Option<Long> { None }
                 pub fn event(&self) -> Option<(u64, Val)> { None }
                 pub fn next(&self, _: Duration, _: bool) -> Option<Next> { None }
                 pub fn attach(&self, _: &TcpListener, _: bool, _: &str) -> Result<(), &'static str> { Err("KS_GRANT") }
@@ -775,8 +778,12 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
     };
     let (catches, mistakes) = (guards(false), guards(true));
     // Only these fail with a list of what is wrong.
-    let lists =
-        throws || reached().any(|(_, b)| b.ops.iter().any(|op| matches!(op, Op::Boundary(_))));
+    let lists = throws
+        || reached().any(|(_, b)| {
+            let listed =
+                |op: &Op| matches!(op, Op::Boundary(_) | Op::Unwritten(..) | Op::CastOwn(..));
+            b.ops.iter().any(listed)
+        });
     // What the program does not use is then not in its executable.
     let wants = crate::words::wants(&program.rules);
     writeln!(
@@ -1097,7 +1104,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
                     true => format!(".map_err(|e|runtime::called(e,({id},{pc}),s.depth))"),
                     false => String::new(),
                 };
-                instruction(&mut source, program, op, operands, &passed, catches, serves);
+                instruction(&mut source, program, op, operands, &passed, catches);
                 if patterns
                     && matches!(
                         op,
@@ -1106,6 +1113,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
                             | Op::Boundary(_)
                             | Op::Parse(_)
                             | Op::Cast(_)
+                            | Op::CastOwn(..)
                     )
                 {
                     source.push_str("s.charge(regex::spent())?;\n");
@@ -1549,14 +1557,9 @@ fn instruction(
     operands: &mut Operands,
     passed: &str,
     catches: bool,
-    serves: bool,
 ) {
     use Op::*;
     // A service knows where every failure began.
-    let raised = |failure: &str| match serves {
-        true => format!("{{let v={failure};runtime::first(&v,std::iter::once(s.location));v}}"),
-        false => failure.to_owned(),
-    };
     let string = |i: usize| format!("{:?}", p.strings[i]);
     let text = match op {
         Int(n) if operands.separate => format!("Val::Int({})", operands.int(n)),
@@ -1571,6 +1574,7 @@ fn instruction(
         Map(n) => format!("runtime::map(&mut s.stack,{n})?"),
         MapAs(n, k) => format!("runtime::map_as(&mut s.stack,{n},s.rules[{k}].shape)?"),
         Mark => "{let v=s.pop()?;Val::Int(v.mark())}".into(),
+        Where => "runtime::came(0,PLACES)".into(),
         Join(n) => format!("runtime::join(&mut s.stack,{n})?"),
         LocalField(slot, k, optional) => format!(
             "runtime::local_field(local(&s.locals,base,{slot}), {}, {optional}, s.stack.len())?",
@@ -1616,25 +1620,29 @@ fn instruction(
             format!("{{s.output.send()?;{pay}let value={call};{renew}value}}")
         }
         Method(k, n) => format!(
-            "runtime::method(&mut s.stack,{}, {n}).inspect_err(|code|{{if code==\"KS_TYPE\"{{s.thrown=Some({})}}}})?",
-            string(k),
-            raised("runtime::type_error()")
+            "runtime::method(&mut s.stack,{}, {n}).inspect_err(|code|{{if code==\"KS_TYPE\"{{s.threw(runtime::type_error())}}}})?",
+            string(k)
         ),
         Handle(k) => format!("Val::Handle({}.into())", string(k)),
+        IsStruct(k) => format!("{{let v=s.pop()?;Val::Bool(s.rules[{k}].holds(&v,&s.rules))}}"),
         Refine(k, nullable, choice) => {
             format!(
                 "{{let input=s.pop()?;refinement::refine(&s.rules,{k},input,{nullable},{choice})?}}"
             )
         }
         Boundary(k) => format!(
-            "match runtime::boundary(s.pop()?,{},&s.rules)?{{Ok(v)=>v,Err(e)=>{{let code=runtime::failure_code(&e);s.thrown=Some({});return Err(code)}}}}",
-            string(k),
-            raised("e")
+            "match runtime::boundary(s.pop()?,{},&s.rules)?{{Ok(v)=>v,Err(e)=>{{let code=runtime::failure_code(&e);s.threw(e);return Err(code)}}}}",
+            string(k)
         ),
         CastChoice(k) => format!("runtime::choice(s.pop()?,{})?", string(k)),
         Parse(k) => format!("runtime::parse_op(s.pop()?,{},&s.rules)?", string(k)),
         OptionalField(k) => format!("runtime::optional_field(s.pop()?,{})?", string(k)),
         Cast(k) => format!("runtime::cast(s.pop()?,{},&s.rules)?", string(k)),
+        CastOwn(k, words) => format!(
+            "runtime::cast_own(s.pop()?,{},&s.rules,{})?",
+            string(k),
+            string(words)
+        ),
         Unary(k) => format!("s.pop()?.unary({})?", string(k)),
         Binary(k) | Compare(k) => {
             use crate::values::Part;
@@ -1642,6 +1650,7 @@ fn instruction(
                 Part::Equality => "equality",
                 Part::Order => "order",
                 Part::Member => "member",
+                Part::Power => "power",
                 Part::Arithmetic => "arithmetic",
             };
             format!("{{let r=s.pop()?;s.pop()?.{name}({},r)?}}", string(k))
@@ -1704,6 +1713,8 @@ fn instruction(
                 Guard(d, all) => format!("guards.push(((s.stack.len(),{d}),{all}));"),
                 Unguard => "guards.pop().ok_or(\"KS_STACK\")?;".into(),
                 NotSql => "s.stack.last().ok_or(\"KS_STACK\")?.not_sql()?;".into(),
+                Unwritten(_, name) => format!("return Err(problems::untyped({}).into());", string(name)),
+                Fail(k) => format!("return Err({}.to_string().into());", string(k)),
                 Raise => {
                     "let (value,code)=runtime::raise(s.pop()?,std::iter::once(s.location))?;s.thrown=Some(value);return Err(code);"
                         .into()

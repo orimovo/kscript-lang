@@ -10,6 +10,10 @@ use crate::{
 /// The mistakes in a value. No `error` of a program can have such a name.
 pub const NAMES: [&str; 4] = ["Index", "Key", "Math", "Null"];
 
+/// What `catch IO` takes too.
+#[allow(dead_code)]
+pub const FILES: [&str; 2] = ["FileExists", "FileNotFound"];
+
 /// Marks a value that the runtime made for a mistake or for a failure outside.
 /// A write clears it, and no program can set it.
 const MISTAKE: u32 = 1 << 29;
@@ -53,39 +57,48 @@ fn made(fields: Vec<(&str, Val)>, mark: u32) -> Val {
 }
 
 /// The mistake `code` as a value. `places` has where it happened and then each
-/// caller, and `table` says where those were written.
+/// caller.
 #[cold]
 #[inline(never)]
-pub fn caught(code: &str, null: bool, places: Vec<Place>, table: &str) -> Option<Val> {
+pub fn caught(code: &str, null: bool, places: Vec<Place>) -> Option<Val> {
     let (kind, said) = mistake(code, null)?;
-    let mut found = places.iter().map(|&place| {
-        let at = crate::words::written(table, place);
-        let file = at.as_ref().map_or(Val::Null, |at| text(at.file));
-        let line = at.as_ref().map_or(Val::Null, |at| Val::Int(at.line()));
-        (at.map_or("", |at| at.name), file, line)
-    });
-    let (_, file, line) = found.next()?;
-    let calls = found.filter(|(_, _, line)| *line != Val::Null);
-    let calls = calls.map(|(name, file, line)| {
-        made(
-            vec![("function", text(name)), ("file", file), ("line", line)],
-            0,
-        )
-    });
-    let calls = Val::List(Shared::new(calls.collect()));
     let value = made(
         vec![
             ("type", text(kind)),
             ("message", text(said)),
             ("code", text(code)),
-            ("file", file),
-            ("line", line),
-            ("calls", calls),
         ],
         MISTAKE,
     );
     runtime::first(&value, places.into_iter());
     Some(value)
+}
+
+/// `err->where()`: where a failure happened, and the calls from the handler to
+/// there, the nearest first. `table` says where each was written. Null in a
+/// program that names no places.
+#[allow(dead_code)]
+#[cold]
+#[inline(never)]
+pub fn came(places: &[Place], table: &str) -> Val {
+    let mut found = places.iter().filter_map(|&place| {
+        let at = crate::words::written(table, place)?;
+        let fields = vec![
+            ("file", text(&at.file.replace('\\', "/"))),
+            ("line", Val::Int(at.line())),
+            ("column", Val::Int(at.column())),
+        ];
+        Some((fields, at.name))
+    });
+    let Some((mut first, _)) = found.next() else {
+        return Val::Null;
+    };
+    let calls = found.map(|(mut fields, name)| {
+        fields.push(("function", text(name)));
+        made(fields, 0)
+    });
+    first.push(("calls", Val::List(Shared::new(calls.collect()))));
+    made(first, 0)
 }
 
 /// Whether only a `catch` that names it takes this value.

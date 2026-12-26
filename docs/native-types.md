@@ -83,7 +83,35 @@ let found = "2026-12-25"->toDateTime() catch Type => null
 echo found                                  // null, a time needs its offset
 ```
 
-Values compare with `<` and `==`, also with text of the same form. Arithmetic and patterns stay in [`kscript/calendar`](https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-calendar), which takes the text: `calendar.parseDate(due)`. Time zone names stay in `kscript/timezone`.
+Values compare with `<` and `==`, also with text of the same form.
+
+### Sums with dates, and now
+
+```kscript
+let due: date = "2024-02-28"
+let start: datetime = "2026-12-25T23:30:00Z"
+echo due + 2d                               // 2024-03-01
+echo start + 1h30m                          // 2026-12-26T01:00:00Z
+echo (due - "2024-02-01"->toDate()).days    // 27.0
+echo due->isPast()                          // true
+echo due < date.today()                     // true
+echo datetime.now() - start < 0s            // false
+```
+
+| Write | Get |
+| --- | --- |
+| `date + duration`, `date - duration` | A `date`. The duration is whole days, else `KS_DAYS` |
+| `datetime + duration`, `datetime - duration` | A `datetime`, in whole seconds |
+| `date - date`, `datetime - datetime` | A `duration`, below zero when the second is later |
+| `date.today()`, `datetime.now()` | Today and this moment. They need no right |
+| `->isPast()`, `->isToday()`, `->isFuture()` | Beside this moment. The value's type is written, or known from `toDate()` |
+
+- ⚠️ A day is a day of UTC. For the day at another place use `today(offsetMinutes:)` of [`kscript/clock`](https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-clock).
+- A result outside the years 1 to 9999 is `KS_DATE` or `KS_DATETIME`.
+- `clock.freeze()` holds them [in a test](testing.md#fix-the-date-and-time).
+- A variable or an import named `date` or `datetime` hides the call.
+
+Months, years and patterns are in [`kscript/calendar`](https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-calendar), which takes the text: `calendar.parseDate(due)`. Time zone names are in `kscript/timezone`.
 
 ## Declare a native refinement today
 

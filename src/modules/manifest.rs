@@ -9,7 +9,7 @@ use serde_json::Value;
 // The keys of each object: the type of the value, who may set it (`a` an
 // application, `l` a library, `*` both), then the name. One text each, because
 // a table of texts costs every program that carries it an address per name.
-const KEYS: &str = "n*schemaVersion s*name s*version s*kind samain oapaths llfolders olexports \
+const KEYS: &str = "n*schemaVersion s*name s*version s*kind o*check samain oapaths llfolders olexports \
     llparts o*dependencies oadevDependencies l*capabilities olcommands oahttp oasettings \
     oaenvironments oaapp oabuild slkscript";
 const DEPENDENCY: &str = "s*path s*version l*labels o*pin b*service b*listen \
@@ -134,11 +134,13 @@ fn without(text: &str, place: &Place) -> String {
 /// are no part of what a review of the packages covers. A lock holds neither
 /// a setting nor its digest.
 #[cfg(feature = "host")]
-pub(super) fn pinned(text: &str, data: &Value) -> String {
+pub(super) fn pinned(text: &str, data: &Value, application: bool) -> String {
     let mut kept = text.to_owned();
     let alone = data["http"].as_object().is_some_and(|http| http.len() == 1);
     let port = if alone { "/http" } else { "/http/port" };
     let mut cut = vec!["/settings", "/environments"];
+    // How an application is checked changes nothing that it runs.
+    cut.extend(application.then_some("/check"));
     cut.extend(data.pointer("/http/port").map(|_| port));
     for pointer in cut {
         if let Some(place) = places(&kept).iter().find(|p| p.pointer == pointer) {
@@ -150,8 +152,10 @@ pub(super) fn pinned(text: &str, data: &Value) -> String {
 
 /// Without a host there are no such values.
 #[cfg(not(feature = "host"))]
-pub(super) fn pinned(text: &str, _: &Value) -> String {
-    text.to_owned()
+pub(super) fn pinned(text: &str, _: &Value, application: bool) -> String {
+    let found = application.then(|| places(text)).unwrap_or_default();
+    let check = found.iter().find(|p| p.pointer == "/check");
+    check.map_or_else(|| text.to_owned(), |place| without(text, place))
 }
 
 /// Put the place of `pointer` into a diagnostic about this text.
@@ -362,7 +366,7 @@ fn a_lock_pins_a_manifest_without_its_settings() {
     let plain = "{\n  \"schemaVersion\": 1,\n  \"dependencies\": {}\n}\n";
     let same = |text: String| {
         let data = serde_json::from_str(&text).unwrap();
-        assert_eq!(pinned(&text, &data), plain, "{text}");
+        assert_eq!(pinned(&text, &data, false), plain, "{text}");
     };
     same(plain.into());
     let settings = r#""settings": {"a": "},\"", "b": [1]}"#;

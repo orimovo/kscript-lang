@@ -1420,6 +1420,7 @@ impl Val {
             Part::Equality => self.equality(op, right),
             Part::Order => self.order(op, right),
             Part::Member => self.member(op, right),
+            Part::Power => self.power(op, right),
             Part::Arithmetic => self.arithmetic(op, right),
         }
     }
@@ -1464,6 +1465,26 @@ impl Val {
         crate::domain::call(right, "contains", &[self])
     }
 
+    /// Apart from `arithmetic`, so only a program that uses `**` carries `pow`, the
+    /// one thing it loads the system's maths library for.
+    pub fn power(self, op: &str, right: Self) -> ValueResult {
+        let number = |v: &Self| match v {
+            Int(n) => Some(*n as f64),
+            Float(n) => Some(*n),
+            _ => None,
+        };
+        match (&self, &right) {
+            (&Int(a), &Int(b)) if b >= 0 => Ok(Int(a
+                .checked_pow(b.try_into().map_err(|_| OVERFLOW)?)
+                .ok_or(OVERFLOW)?)),
+            _ => match (number(&self), number(&right)) {
+                (Some(a), Some(b)) => finite(a.powf(b)),
+                // Nothing else has a power: the error is that of any operator.
+                _ => self.arithmetic(op, right),
+            },
+        }
+    }
+
     pub fn arithmetic(self, op: &str, right: Self) -> ValueResult {
         match op {
             "??" => return Ok(if matches!(self, Null) { right } else { self }),
@@ -1499,6 +1520,9 @@ impl Val {
             }
             (Native(Domain::Ip(ip)), "-", Int(n)) => Domain::offset(ip, -i128::from(n)),
             (Native(Domain::Ip(a)), "-", Native(Domain::Ip(b))) => Domain::distance(a, b),
+            (a @ Native(Domain::Date(_) | Domain::DateTime(_)), _, b)
+            | (a @ Duration(_), _, b @ Native(_)) => crate::domain::time_arithmetic(&a, op, &b)
+                .unwrap_or_else(|| Err("KS_OPERATOR".into())),
             (Bool(a), "and" | "&&", Bool(b)) => Ok(Bool(a && b)),
             (Bool(a), "or" | "||", Bool(b)) => Ok(Bool(a || b)),
             // A reversed range is empty, as in a for loop.
@@ -1521,9 +1545,6 @@ impl Val {
             } else {
                 OVERFLOW
             })?)),
-            (Int(a), "**", Int(b)) if b >= 0 => Ok(Int(a
-                .checked_pow(b.try_into().map_err(|_| OVERFLOW)?)
-                .ok_or(OVERFLOW)?)),
             (a @ (Int(_) | Float(_)), _, b @ (Int(_) | Float(_))) => {
                 let number = |v| match v {
                     Int(n) => n as f64,
@@ -1538,7 +1559,6 @@ impl Val {
                     "*" => a * b,
                     "/" => a / b,
                     "%" => a % b,
-                    "**" => a.powf(b),
                     _ => return Err("KS_OPERATOR".into()),
                 })
             }
@@ -1793,7 +1813,7 @@ impl Val {
             (Str(s), _, _) => text_method(s, name, args),
             (Bytes(b), _, _) => bytes_method(&b, name, args),
             (List(xs), _, _) => list_method(&xs, name, args),
-            // An error stays the one it is when it is written to.
+            // An error stays the one it is, and a struct while no new field joins it.
             (Map(xs), "set" | "merge" | "remove", _) if xs.shape() != 0 => {
                 Ok(match map_method(&xs, name, args)? {
                     Map(out) => Map(out.with_shape(xs.shape())),
@@ -2004,6 +2024,7 @@ pub enum Part {
     Equality,
     Order,
     Member,
+    Power,
     Arithmetic,
 }
 
@@ -2013,6 +2034,7 @@ impl Part {
             "==" | "!=" | "===" | "!==" => Self::Equality,
             "<" | ">" | "<=" | ">=" => Self::Order,
             "in" => Self::Member,
+            "**" => Self::Power,
             _ => Self::Arithmetic,
         }
     }

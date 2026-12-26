@@ -1,6 +1,8 @@
 // Every integration test file is a module of this one binary, so a change to
 // the compiler relinks one test program, not one per file. tools/check.py
 // fails when a file in this folder is not declared here.
+mod date_sums;
+mod error_origins;
 mod support;
 
 mod add_on_slots;
@@ -96,10 +98,12 @@ mod lazy_guards;
 mod less_ceremony;
 mod library_bundles;
 mod library_updates;
+mod lint;
 mod literal_defaults;
 mod live_components;
 mod local_service;
 mod logging;
+mod long_routes;
 mod lsp;
 mod make;
 mod make_auth;
@@ -113,6 +117,7 @@ mod mathlib;
 mod mcp;
 mod mcp_http;
 mod memory;
+mod method_wins;
 mod methods;
 mod mistakes;
 mod model_binding;
@@ -133,6 +138,7 @@ mod native_unreachable;
 mod no_effect;
 mod nullability;
 mod open_functions;
+mod operator_mark;
 mod optional_fields;
 mod own_methods;
 mod own_program;
@@ -143,6 +149,7 @@ mod parallel;
 mod parallel_reads;
 mod part_loops;
 mod perf;
+mod pick_rights;
 mod policy_block;
 mod polymorphic_ids;
 mod private_fields;
@@ -182,6 +189,7 @@ mod stylesheets;
 mod tagged_enums;
 mod terminal_output;
 mod test_app;
+mod test_calls;
 mod test_grants;
 mod test_reports;
 mod test_runner;

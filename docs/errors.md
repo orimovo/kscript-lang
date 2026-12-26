@@ -87,7 +87,7 @@ for text in ["4", "0", "x"] {
 
 - ⚠️ Only a `catch` that names the mistake takes it, also in a list such as `Math | Key`. `catch =>`, `catch err` and `catch Error` do not, so a slip in the program is never hidden. The program then stops with its code, such as `KS_INDEX`, and the help shows what to write.
 - `finally` runs for a mistake too. A `return`, `break` or `continue` out of it does not drop the mistake.
-- The value has `type`, `message`, `code`, `file`, `line` and `calls`, a list of `{function, file, line}` with the nearest call first. `throw err` passes it on and keeps the first place.
+- The value has `type`, `message` and `code`. `throw err` passes it on, and [`err->where()`](#where-an-error-came-from) says where it happened.
 - A change that failed leaves the list or map as it was.
 - `kscript check` reports `KS_CATCH_UNUSED` for a name that nothing there can fail with.
 - `error Index {}` is `KS_NAME`. The four names belong to KScript.
@@ -102,7 +102,7 @@ These come from files and programs. A `catch` without a name takes them too.
 | --- | --- | --- |
 | `FileNotFound` | No such file or folder | `KS_FILE_MISSING` |
 | `FileExists` | The file is there already, or the folder is not empty | `KS_EXISTS`, `KS_NOT_EMPTY` |
-| `IO` | The system refused, or the disk is full | `KS_IO` |
+| `IO` | The system refused, or the disk is full. `catch IO` also takes `FileNotFound` and `FileExists` | `KS_IO` |
 | `Timeout` | A program ran longer than its `timeout:` | `KS_PROCESS_TIMEOUT` |
 
 ```kscript
@@ -112,12 +112,40 @@ let notes = io.readText("notes.txt") catch FileNotFound => ""
 
 try {
     io.writeText("report.txt", notes)
-} catch FileExists | IO as err {
+} catch IO as err {
     echo "{err.path}: {err.message}"
 }
 ```
 
 `err.path` is the name that the program wrote, never the full path on the disk. It is null for `Timeout`.
+
+## Where an error came from
+
+`err->where()` says where a caught error happened, so a log line can name the place.
+
+```kscript
+fn price(row: map): int => row["price"]
+
+fn total(rows: list<map>): int => rows->map(price)->sum()
+
+try {
+    echo total([{price: 4}, {cost: 5}])
+} catch Key as err {
+    echo err->where()?.file // main.kscript
+    echo err->where()?.line // 1
+}
+```
+
+| Field | What it holds |
+| --- | --- |
+| `file` | The file, as a path in the project |
+| `line`, `column` | The place in it |
+| `calls` | The calls from the `catch` to that place, the nearest first. Each has `file`, `line`, `column` and `function` |
+
+- Ask on the name that the `catch` gives. A copy of the error or a parameter with the same name does not know.
+- An error that `throw err` passes on keeps its first place.
+- The error itself holds no place, so none reaches its JSON or a visitor.
+- A program that was built with `--no-places` answers `null`.
 
 ## Give an error its own fields
 

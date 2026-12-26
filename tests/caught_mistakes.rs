@@ -109,11 +109,11 @@ fn a_caught_mistake_says_what_and_where() {
         "fn average(xs: list<int>): int {\n    return xs[0]->divFloor(0)\n}\n\
          fn walk(n: int): int => n == 0 ? average([4]) : walk(n - 1)\n\
          try { echo walk(2) } catch Math as e {\n    \
-         echo e.type\n    echo e.code\n    echo e.file\n    echo e.line\n    \
-         echo e.calls->map(fn(c) => \"{c.function}:{c.line}\")\n    \
+         echo e.type\n    echo e.code\n    echo e->where()?.file\n    echo e->where()?.line\n    \
+         echo e->where()?.calls?->map(fn(c) => \"{c.function}:{c.line}\")\n    \
          echo e.message.length > 0\n    echo e->keys()\n}",
         "Math\nKS_DIV_ZERO\nmain.kscript\n2\n[walk:4, walk:4, walk:4, :5]\ntrue\n\
-         [calls, code, file, line, message, type]",
+         [code, message, type]",
     );
 }
 
@@ -278,6 +278,31 @@ try { files.copy("gone.txt", "new.txt") } catch FileNotFound as err { echo err.p
             &["--edit", "data", "--read", "data"],
             "none\nbare\nsub/notes.txt\nKS_FILE_MISSING\n[x]\nsub/lines.txt\ntaken.txt\ntaken.txt\ngone.txt",
         );
+    }
+
+    #[test]
+    fn io_takes_every_failure_of_a_file() {
+        let program = with_files(
+            r#"
+try { echo files.read("gone.txt") } catch IO as err { echo err.type }
+try { files.write("taken.txt", "y") } catch IO as err { echo err.type }
+try { throw {type: "Timeout", message: "late"} } catch IO { echo "no" } catch Timeout { echo "late" }
+"#,
+        );
+        both(
+            &program,
+            &["--edit", "data", "--read", "data"],
+            "FileNotFound\nFileExists\nlate",
+        );
+        rejects(
+            "try { echo 1 } catch IO { echo 2 } catch FileNotFound { echo 3 }",
+            "KS_UNREACHABLE",
+            "FileNotFound",
+        );
+        // An error of the program with such a name is another one.
+        let own = "error FileNotFound { path: string }\n\
+             try { throw FileNotFound {message: \"no\", path: \"a\"} } catch IO { echo 1 } catch FileNotFound { echo 2 }";
+        Program::new(own).prints("2");
     }
 
     #[test]

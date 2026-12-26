@@ -7,14 +7,13 @@ kscript lib add kscript/csv
 kscript lib add kscript/convert
 ```
 
-`convert` uses `csv`, so add both and import both. Neither needs a permission. To read a file first, see the [environment and file grants](security.md).
+`convert` uses `csv`, which `kscript lib add` brings with it. Neither needs a permission. To read a file first, see the [environment and file grants](security.md).
 
 ## Read text
 
 Call `convert` with `from:` set to `json`, `yaml` or `csv`. A fenced block keeps its text exactly as written. Give the import an alias that differs from the block labels.
 
 ````kscript
-import "kscript/csv" as records
 import "kscript/convert" as formats
 
 let settings = ```yaml
@@ -39,7 +38,6 @@ For JSON only, the built-in `->parseJson()` needs no library.
 The first row names the columns. Every cell stays text. Add `not header` to get each row as a list.
 
 ````kscript
-import "kscript/csv" as records
 import "kscript/convert" as formats
 
 let prices = ```csv
@@ -58,7 +56,6 @@ echo prices->convert(from: csv, not header)[0]   // [fruit, price]
 Give the result a type. A wrong or missing field then fails where it was read. See [types and validation](types.md).
 
 ````kscript
-import "kscript/csv" as records
 import "kscript/convert" as formats
 
 struct Settings { theme: string, size: int with { min: 8 } }
@@ -95,7 +92,6 @@ echo written.text
 `convert` throws `Json`, `Yaml`, `Csv` or `Limit`. Catch the one you expect, or all of them with `catch`.
 
 ```kscript
-import "kscript/csv" as records
 import "kscript/convert" as formats
 
 echo "bad input"->convert(from: json) catch Json => err.type     // Json

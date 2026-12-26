@@ -656,6 +656,15 @@ pub fn join(stack: &mut Vec<Val>, n: usize) -> Result<Val, String> {
 pub fn cast(value: Val, ty: &str, rules: &[crate::refinement::Rule]) -> Result<Val, String> {
     cast_in(value, ty, rules, false)
 }
+/// `cast` of what a picked method gave. A failure says which method ran.
+pub fn cast_own(
+    value: Val,
+    ty: &str,
+    rules: &[crate::refinement::Rule],
+    words: &str,
+) -> Result<Val, String> {
+    cast(value, ty, rules).inspect_err(|code| crate::problems::picked(code, words))
+}
 // `decode` reads a tagged enum's wire shape wherever the type nests one.
 /// A limit or a deadline ends the run. It says nothing about the value.
 pub fn stops(code: &str) -> bool {
@@ -942,6 +951,17 @@ pub fn raise(
     }
     let code = crate::faults::code_of(&value);
     Ok((value, code.unwrap_or_else(|| "KS_THROW".into())))
+}
+
+/// Where the failure came from that a handler took just now. The VM noted the
+/// callers of the handler too, `beyond` of them, which generated Rust does not.
+#[allow(dead_code)]
+pub fn came(beyond: usize, table: &str) -> Val {
+    THROWN.with_borrow(|thrown| {
+        let places = thrown.as_ref().map_or(&[][..], |thrown| &thrown.places);
+        let within = places.len().saturating_sub(beyond);
+        crate::faults::came(&places[..within], table)
+    })
 }
 
 /// A handler has the failure now. What fails next is another one.

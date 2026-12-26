@@ -76,6 +76,12 @@ pub(crate) struct Project {
     main: Option<String>,
     /// The packages that only development may load.
     dev: Vec<String>,
+    /// The name of the library under test.
+    #[cfg(feature = "host")]
+    tested: Option<String>,
+    /// Its folder.
+    #[cfg(feature = "host")]
+    pub(crate) folder: Option<PathBuf>,
     /// The program is a test of a library, and the project is the one around
     /// that library. Such a test sees nothing else of it.
     pub(crate) library: bool,
@@ -88,6 +94,10 @@ impl Project {
             root: app.root.clone(),
             main: app.main.clone(),
             dev: labelled.map(|(name, _)| name.clone()).collect(),
+            #[cfg(feature = "host")]
+            tested: None,
+            #[cfg(feature = "host")]
+            folder: None,
             library: false,
         }
     }
@@ -181,6 +191,11 @@ impl Module {
         format!("{}:{file}", self.package().unwrap_or_default())
     }
 
+    /// Whether both files came with one package.
+    pub(crate) fn same_package(&self, other: &Module) -> bool {
+        self.manifest.is_some() && self.package == other.package && self.manifest == other.manifest
+    }
+
     /// The identity of the package the file belongs to.
     pub(crate) fn package(&self) -> Option<&str> {
         self.manifest.as_ref()?["name"].as_str()
@@ -222,6 +237,10 @@ impl Module {
         if let Some(fields) = manifest.as_object_mut() {
             for key in ["settings", "environments", "port"] {
                 fields.remove(key);
+            }
+            // How an application is checked changes nothing that it runs.
+            if !self.package {
+                fields.remove("check");
             }
         }
         Some(manifest)
@@ -289,6 +308,11 @@ impl Module {
         }
         found["file"] = json!(path.to_string_lossy());
         found
+    }
+
+    /// The `check` of the kscript.json of this file.
+    pub(crate) fn check_settings(&self) -> Option<&Value> {
+        self.manifest.as_ref()?.get("check")
     }
 
     /// The port kscript.json gives the chosen environment, or the project.
@@ -448,7 +472,7 @@ impl Module {
 
     /// The same, or a file of `kscript/routes` in a test of that library, which
     /// has no application to name it.
-    fn trusted_routes(&self) -> bool {
+    pub(crate) fn trusted_routes(&self) -> bool {
         let tested = !self.package && !self.local && self.package() == Some(ROUTES);
         self.chosen_routes() || tested
     }
@@ -495,14 +519,28 @@ impl Module {
     /// The package of that name as the application declares it, or a file of
     /// the project itself under that name, as in a library's own test.
     #[cfg(feature = "host")]
-    fn declared_as(&self, name: &str) -> bool {
+    pub(crate) fn declared_as(&self, name: &str) -> bool {
         (self.chosen || !self.package) && self.package() == Some(name)
+            // Its own test may read a file of the library by a path.
+            || !self.local && !self.package && self.project.tested.as_deref() == Some(name)
     }
 
     /// A file of the one package that may ask the program of a project.
     #[cfg(all(feature = "host", feature = "testing"))]
     pub(crate) fn asks_app(&self) -> bool {
         self.declared_as(crate::test_app::PACKAGE)
+    }
+
+    /// A file of the library whose functions ask the runner of a test.
+    #[cfg(feature = "host")]
+    pub(crate) fn tests(&self) -> bool {
+        self.declared_as("kscript/test")
+    }
+
+    /// A file of the client of web services, which can be faked in a test.
+    #[cfg(feature = "host")]
+    pub(crate) fn calls_web(&self) -> bool {
+        self.declared_as("kscript/client")
     }
 
     /// Every library may read the clock, draw random bytes and log, with no
@@ -512,7 +550,7 @@ impl Module {
     #[cfg(feature = "host")]
     pub(crate) fn free_host(&self, name: &str) -> bool {
         !self.local
-            && matches!(
+            && (matches!(
                 name,
                 "hostClock"
                     | "hostRandom"
@@ -520,7 +558,7 @@ impl Module {
                     | "hostLog"
                     | "hostLogs"
                     | "hostLogged"
-            )
+            ) || name.starts_with("hostTest") && (self.tests() || self.calls_web()))
             // It gives a task its time, which no other package may take away.
             || name == "hostRunning" && self.declared_as("kscript/schedule")
     }
@@ -992,7 +1030,7 @@ fn an_adapter_passes_only_with_exactly_the_files_of_its_row() {
 }
 
 type Result<T> = std::result::Result<T, Value>;
-const MANIFEST: &str = "kscript.json";
+pub(crate) const MANIFEST: &str = "kscript.json";
 const TOOL_VERSION: &str = "0.1.0";
 const LSP: &str = "kscript/lsp";
 const LSP_VERSION: &str = "0.3.2";
@@ -1617,6 +1655,12 @@ fn identifier_part(part: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
+/// Whether `name` is one that `dependencies` can name and an import can spell.
+#[cfg(feature = "lsp")]
+pub(crate) fn package_name(name: &str) -> bool {
+    identity(name) || matches!(name, MCP | FMT)
+}
+
 fn identity(name: &str) -> bool {
     let Some((owner, package)) = name.split_once('/') else {
         return false;
@@ -1915,7 +1959,14 @@ impl Package {
         }
         self.name = name.map(str::to_owned);
         #[cfg_attr(not(feature = "host"), allow(unused_mut))]
-        let mut info = json!({"name":name,"version":data["version"],"sha256":digest(&manifest::pinned(text, &data))});
+        let pinned = manifest::pinned(text, &data, expected.is_none());
+        let mut info = json!({"name":name,"version":data["version"],"sha256":digest(&pinned)});
+        if let Some(check) = fields.get("check") {
+            if !crate::lint::valid(check, identity) {
+                return Err(manifest_error());
+            }
+            info["check"] = check.clone();
+        }
         // A build without `host` refuses `http` above as an unknown field.
         #[cfg(feature = "host")]
         if fields.contains_key("http") || fields.contains_key("environments") {
@@ -2303,11 +2354,18 @@ impl<'a> Graph<'a> {
 
     /// Makes the program a test or an example of `library`, if there is one.
     fn within(&mut self, library: Option<PathBuf>) {
-        if library.is_some() {
-            self.project = Rc::new(Project {
-                library: true,
-                ..Project::of(self.app)
-            });
+        if let Some(library) = &library {
+            let mut project = Project::of(self.app);
+            project.library = true;
+            #[cfg(feature = "host")]
+            {
+                let name = library_manifest(library);
+                project.tested = name.and_then(|m| m["name"].as_str().map(str::to_owned));
+                project.folder = Some(library.clone());
+            }
+            #[cfg(not(feature = "host"))]
+            let _ = library;
+            self.project = Rc::new(project);
         }
         self.library = library;
     }
@@ -3613,7 +3671,7 @@ fn plain_factory(stmt: &Stmt, targets: &BTreeSet<String>) -> Option<Stmt> {
 /// A script-level expression whose arguments may name imported blocks: a
 /// named block, or an anonymous one such as `worker(queue: q.Reading) { }`,
 /// which parses as a call of the library's `block`.
-fn names_blocks(value: &syntax::Expr, imports: &BTreeMap<String, usize>) -> bool {
+pub(crate) fn names_blocks(value: &syntax::Expr, imports: &BTreeMap<String, usize>) -> bool {
     use syntax::E;
     // A view's header names types, never blocks.
     if views_block(value) {
@@ -4228,7 +4286,7 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
 
 /// Whether `value` is a `view Name(…) { … }` block, which `link_views` turns
 /// into a function or `reject_stray_views` refuses.
-fn views_block(value: &syntax::Expr) -> bool {
+pub(crate) fn views_block(value: &syntax::Expr) -> bool {
     matches!(&value.kind, syntax::E::Scope(target, _, children)
         if matches!(&target.kind, syntax::E::Name(n) if n == "view" || n.ends_with(".view"))
             && children.iter().any(|c| c.name == "#html"))
@@ -6247,6 +6305,43 @@ fn commit_lock(path: &Path, text: &str) -> Result<()> {
         return Err(error("KS_LOCK", "Cannot commit lockfile"));
     }
     Ok(())
+}
+
+/// The `check` of the package that a project takes its standard from. It is
+/// data: nothing of the package runs.
+pub(crate) fn standard(root: &Path, name: &str) -> Result<Value> {
+    let wrong = |why: &str| error("KS_MANIFEST", &["check.standard: ", name, why].concat());
+    let app = Package::load(root.to_owned(), None, PathBuf::new())?;
+    let dependency = app.dependencies.get(name);
+    let path = dependency.and_then(|dependency| dependency.path.as_ref());
+    let path = path.ok_or_else(|| wrong(" is no dependency of this project"))?;
+    let root = resolve_path(&app, &app.root, path, true)?;
+    let package = Package::load(root, Some(name), PathBuf::new())?;
+    if let Some(pin) = dependency.and_then(|dependency| dependency.pin.as_ref()) {
+        let manifest = package.manifest.as_ref().ok_or_else(manifest_error)?;
+        if manifest["sha256"] != pin["manifestSha256"] || manifest["version"] != pin["version"] {
+            return Err(error(
+                "KS_LOCK_DRIFT",
+                "Installed package manifest differs from the selected version",
+            ));
+        }
+    }
+    if let Some(line) = dependency.and_then(|dependency| dependency.published.as_ref()) {
+        publisher::check(&package, line)?;
+    }
+    let check = package
+        .manifest
+        .as_ref()
+        .map(|manifest| manifest["check"].clone());
+    let check = check.filter(Value::is_object);
+    let check = check.ok_or_else(|| wrong(" offers no standard"))?;
+    if !matches!(
+        check["standard"].as_str(),
+        None | Some("recommended" | "strict")
+    ) {
+        return Err(wrong(" cannot build on another package"));
+    }
+    Ok(check)
 }
 
 // Rebuild each path component before checking it. A trailing slash should
