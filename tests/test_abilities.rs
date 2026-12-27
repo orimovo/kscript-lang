@@ -821,3 +821,139 @@ fn a_child_of_any_kind_downloads_only_with_the_flag() {
     let rights = ["--read-env", "KSCRIPT_NO_DOWNLOADS"];
     assert!(p.failures(&rights).is_empty(), "{}", p.test(&rights));
 }
+
+#[test]
+fn a_command_does_not_write_above_a_library() {
+    let p = Project::new("");
+    p.write(
+        "app/lib/kscript.json",
+        &json!({"schemaVersion":1,"name":"acme/lib","kind":"library","version":"1.0.0",
+            "exports":{".":"index.kscript"}})
+        .to_string(),
+    );
+    p.write("app/lib/index.kscript", "export fn nothing() {}\n");
+    p.write("app/lib/x.test.kscript", "fn testNothing() {}\n");
+    cases(
+        &p,
+        &["test.cli([\"lock\", \"x.test.kscript\"], folder: \"lib\")"],
+    );
+    let lib = p.0.join("app/lib");
+    assert_eq!(p.failures(&["--edit", lib.to_str().unwrap()]), ["KS_GRANT"]);
+    assert!(!p.0.join("app/kscript.lock").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_worker_of_parallel_keeps_the_rule_of_a_library() {
+    let p = Project::new("");
+    p.write(
+        "app/kscript.json",
+        &json!({"schemaVersion":1,"name":"acme/app","kind":"library","version":"1.0.0",
+            "exports":{".":"hello.kscript"}})
+        .to_string(),
+    );
+    p.write(
+        "app/inner/kscript.json",
+        &json!({"schemaVersion":1,"name":"acme/inner","kind":"application","version":"0.1.0",
+            "dependencies":{"kscript/process":{"path":"libs/process"}}})
+        .to_string(),
+    );
+    support::adapter("process", &p.0.join("app/inner/libs/process"));
+    p.write("app/inner/a.test.kscript", ECHO);
+    p.write("app/inner/b.test.kscript", ECHO);
+    fs::remove_file(p.0.join("app/a.test.kscript")).unwrap();
+    // Started below the path that is given.
+    let out = p
+        .command(&["test", "..", "--parallel", "--exec", &echo(), "--json"])
+        .current_dir(p.0.join("app/inner"))
+        .output()
+        .unwrap();
+    let report = document(&out);
+    let cases = report["result"]["cases"].as_array().unwrap();
+    assert_eq!(cases.len(), 2, "{report}");
+    for case in cases {
+        assert_eq!(case["diagnostic"]["code"], "KS_GRANT", "{report}");
+    }
+}
+
+/// The processes whose words name something below this folder.
+#[cfg(unix)]
+fn running_below(folder: &std::path::Path) -> Vec<String> {
+    let listed = Command::new("/bin/ps")
+        .args(["-A", "-ww", "-o", "args="])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&listed.stdout).into_owned();
+    let folder = folder.to_str().unwrap();
+    text.lines()
+        .filter(|line| line.contains(folder))
+        .map(str::to_owned)
+        .collect()
+}
+
+#[cfg(unix)]
+fn until(what: &str, mut done: impl FnMut() -> bool) {
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while !done() {
+        assert!(std::time::Instant::now() < end, "{what}");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+/// A run whose one case waits for a program that it built.
+#[cfg(unix)]
+fn waiting(p: &Project, words: &[&str]) -> (std::process::Child, PathBuf) {
+    p.write(
+        "app/slow.kscript",
+        "import \"kscript/clock\" as clock\nclock.sleep(50s)\n",
+    );
+    locked(p, "slow.kscript");
+    cases(
+        p,
+        &["let built = test.build(\"slow.kscript\")\ntest.exec(built.built)"],
+    );
+    let temp = p.0.join("temp");
+    fs::create_dir(&temp).unwrap();
+    let run = p
+        .command(words)
+        .env("TMPDIR", &temp)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let program = temp.join("kscript-built-");
+    until("the built program never ran", || {
+        running_below(&program)
+            .iter()
+            .any(|line| line.starts_with(program.to_str().unwrap()))
+    });
+    (run, program)
+}
+
+#[cfg(unix)]
+#[test]
+fn what_a_test_started_ends_when_the_run_is_killed() {
+    let p = Project::new("");
+    let (mut run, program) = waiting(&p, &["test", "a.test.kscript"]);
+    run.kill().unwrap();
+    run.wait().unwrap();
+    until("the program outlived its run", || {
+        running_below(&program).is_empty()
+    });
+    until("the built folder stayed", || {
+        fs::read_dir(p.0.join("temp")).unwrap().next().is_none()
+    });
+}
+
+#[cfg(unix)]
+#[test]
+fn what_a_test_started_ends_when_watching_is_stopped() {
+    let p = Project::new("");
+    let (mut run, program) = waiting(&p, &["test", "a.test.kscript", "--watch"]);
+    // The process that runs the round is one that this one started.
+    run.kill().unwrap();
+    run.wait().unwrap();
+    until("the program outlived its round", || {
+        running_below(&program).is_empty()
+    });
+}

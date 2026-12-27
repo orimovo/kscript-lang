@@ -1,7 +1,7 @@
 //! What `kscript/test` and `kscript/client` ask of the runner while a test
 //! runs: a script run or checked, and a client that answers by itself. Nothing
 //! here gives a test a right it does not have.
-use super::spawn;
+use super::{guard, spawn};
 use crate::json::json;
 use crate::{Result, codes, compiler, doc, modules, releases, runtime, system, values::Val, words};
 use serde_json::Value;
@@ -11,7 +11,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, ExitCode, Stdio},
     sync::{
-        Mutex, MutexGuard, PoisonError,
+        Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicBool, Ordering},
     },
     thread,
@@ -376,94 +376,17 @@ fn restrict(command: &mut Command) {
     }
 }
 
-/// Ends a program and what it started. Each is stopped before its own are
-/// looked for, so that none is started in between.
-#[cfg(unix)]
-fn stop(child: &mut std::process::Child) {
-    let signal = |name: &str, id: u32| {
-        let _ = Command::new("/bin/kill")
-            .args([name, &id.to_string()])
-            .stderr(Stdio::null())
-            .status();
-    };
-    let mut found = vec![child.id()];
-    let mut next = 0;
-    while next < found.len() {
-        let id = found[next];
-        signal("-STOP", id);
-        for started in started_by(id) {
-            if !found.contains(&started) {
-                found.push(started);
-            }
-        }
-        next += 1;
-    }
-    for id in found.into_iter().skip(1) {
-        signal("-KILL", id);
-    }
-    let _ = child.kill();
-    let _ = child.wait();
-}
-
-/// The programs that this one started.
-#[cfg(target_os = "linux")]
-fn started_by(parent: u32) -> Vec<u32> {
-    let processes = std::fs::read_dir("/proc").into_iter().flatten().flatten();
-    processes
-        .filter_map(|entry| entry.file_name().to_str()?.parse::<u32>().ok())
-        .filter(|id| {
-            let stat = std::fs::read_to_string(format!("/proc/{id}/stat")).unwrap_or_default();
-            // The name is in brackets and may hold spaces.
-            let after = stat.rsplit_once(')').map_or("", |(_, after)| after);
-            after.split_whitespace().nth(1) == Some(&parent.to_string())
-        })
-        .collect()
-}
-
-#[cfg(all(unix, not(target_os = "linux")))]
-fn started_by(parent: u32) -> Vec<u32> {
-    let listed = Command::new("/bin/ps")
-        .args(["-A", "-o", "pid=,ppid="])
-        .output();
-    let text = listed.map_or_else(|_| Vec::new(), |out| out.stdout);
-    String::from_utf8_lossy(&text)
-        .lines()
-        .filter_map(|line| {
-            let mut words = line.split_whitespace();
-            let id = words.next()?.parse().ok()?;
-            (words.next()?.parse() == Ok(parent)).then_some(id)
-        })
-        .collect()
-}
-
-#[cfg(windows)]
-fn stop(child: &mut std::process::Child) {
-    let root = std::env::var_os("SystemRoot").map(PathBuf::from);
-    if let Some(root) = root.filter(|root| root.is_absolute()) {
-        let _ = Command::new(root.join(r"System32\taskkill.exe"))
-            .args(["/T", "/F", "/PID", &child.id().to_string()])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
-    }
-    let _ = child.kill();
-    let _ = child.wait();
-}
-
-#[cfg(not(any(unix, windows)))]
-fn stop(child: &mut std::process::Child) {
-    let _ = child.kill();
-    let _ = child.wait();
-}
-
 /// The exit code of that process and what it printed, within the limits.
 fn finished(command: Command, given: String) -> std::result::Result<(i32, String, String), String> {
-    finished_within(command, given, LONGEST)
+    let folder = lock(&BUILT).as_ref().map(|built| built.folder.clone());
+    let guard = guard::over(&command, folder).map_err(|_| "KS_TEST_PROCESS")?;
+    finished_within(guard, guard::framed(&given), true, LONGEST)
 }
 
 fn finished_within(
     mut command: Command,
-    given: String,
+    given: Vec<u8>,
+    held: bool,
     longest: Duration,
 ) -> std::result::Result<(i32, String, String), String> {
     let failed = |_| "KS_TEST_PROCESS".to_owned();
@@ -473,10 +396,13 @@ fn finished_within(
         .stderr(Stdio::piped())
         .spawn()
         .map_err(failed)?;
-    if let Some(mut stdin) = child.stdin.take() {
+    // A guard takes the closing of this pipe for the end of the run.
+    let stdin = child.stdin.take().map(|stdin| Arc::new(Mutex::new(stdin)));
+    if let Some(writer) = stdin.clone() {
         // A script that reads none of it closes the pipe.
-        thread::spawn(move || stdin.write_all(given.as_bytes()));
+        thread::spawn(move || lock(&writer).write_all(&given));
     }
+    let _open = if held { stdin } else { None };
     let output = child.stdout.take().map(kept);
     let errors = child.stderr.take().map(kept);
     let until = Instant::now() + longest;
@@ -485,7 +411,7 @@ fn finished_within(
             break status;
         }
         if Instant::now() >= until {
-            stop(&mut child);
+            guard::stop(&mut child);
             return Err("KS_TIMEOUT".into());
         }
         thread::sleep(Duration::from_millis(5));
@@ -849,13 +775,16 @@ fn within(path: &Path, roots: &[PathBuf]) -> bool {
     roots.iter().any(|root| path.starts_with(root))
 }
 
-/// The folder of the project that a command finds from here.
-fn found_project(from: &Path) -> Option<&Path> {
-    from.ancestors().find(|folder| {
-        ["kscript.json", "kscript.lock", "kscript.dev.lock"]
-            .iter()
-            .any(|file| folder.join(file).exists())
-    })
+fn has_project(folder: &Path) -> bool {
+    ["kscript.json", "kscript.lock", "kscript.dev.lock"]
+        .iter()
+        .any(|file| folder.join(file).exists())
+}
+
+/// Whether the manifest of this folder is that of a library.
+pub(super) fn is_library(folder: &Path) -> bool {
+    let manifest = std::fs::read(folder.join("kscript.json")).unwrap_or_default();
+    serde_json::from_slice::<Value>(&manifest).is_ok_and(|m| m["kind"] == "library")
 }
 
 /// Every word that names something that is there stays where the command may
@@ -868,7 +797,16 @@ fn placed(
     root: &Path,
 ) -> std::result::Result<(), String> {
     let changed = editable();
-    let held = |from: &Path| found_project(from).is_none_or(|project| within(project, &changed));
+    let held = |from: &Path| {
+        // For a library's test the compiler goes on to a project above the
+        // library, so then every one above has to be in reach.
+        let library = from.ancestors().any(is_library);
+        let mut found = from.ancestors().filter(|folder| has_project(folder));
+        match library {
+            true => found.all(|project| within(project, &changed)),
+            false => found.next().is_none_or(|project| within(project, &changed)),
+        }
+    };
     if command.writes && !(within(folder, &changed) && held(folder)) {
         return Err("KS_GRANT".into());
     }
@@ -1003,7 +941,7 @@ mod limits {
         assert_eq!(LONGEST, Duration::from_secs(60));
         assert_eq!(MOST, 1 << 20);
         let all = shell("head -c 2000000 /dev/zero");
-        let found = finished_within(all, String::new(), LONGEST);
+        let found = finished_within(all, Vec::new(), false, LONGEST);
         assert_eq!(found, Err("KS_VALUE_LIMIT".to_owned()));
     }
 
@@ -1026,7 +964,7 @@ mod limits {
         let file = std::env::temp_dir().join(name);
         let script = format!("sleep 30 & echo $! > '{}'; wait", file.display());
         let started = Instant::now();
-        let found = finished_within(shell(&script), String::new(), Duration::from_secs(1));
+        let found = finished_within(shell(&script), Vec::new(), false, Duration::from_secs(1));
         assert_eq!(found, Err("KS_TIMEOUT".to_owned()));
         assert!(started.elapsed() < Duration::from_secs(20));
         let id = std::fs::read_to_string(&file).unwrap();

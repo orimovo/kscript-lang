@@ -2047,6 +2047,11 @@ pub(crate) fn this_program(clear: bool) -> std::io::Result<std::process::Command
 }
 
 fn main() -> ExitCode {
+    // Before anything reads the words: they are those of another program.
+    #[cfg(all(feature = "testing", feature = "host"))]
+    if let Some(folder) = env::var_os(test_runner::guard::GUARD) {
+        test_runner::guard::watch_over(folder);
+    }
     let mut human = env::args_os()
         .next_back()
         .is_none_or(|last| last != "--json")

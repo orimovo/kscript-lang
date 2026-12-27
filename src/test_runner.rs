@@ -1,6 +1,7 @@
 //! Test discovery is a developer tool. Discovery and the compiler use the same test suffix.
 #[cfg(feature = "host")]
 pub(crate) mod calls;
+pub(crate) mod guard;
 mod history;
 mod report;
 mod select;
@@ -242,10 +243,7 @@ fn under_library(file: &Path, given: &[&str]) -> bool {
     folder
         .ancestors()
         .take_while(|at| at.components().count() >= top)
-        .any(|at| {
-            let manifest = std::fs::read(at.join("kscript.json")).unwrap_or_default();
-            serde_json::from_slice::<Value>(&manifest).is_ok_and(|m| m["kind"] == "library")
-        })
+        .any(calls::is_library)
 }
 
 /// The rights without these flags and their values.
@@ -494,7 +492,8 @@ fn suite(
     };
     locked(&graph, strict, false)?;
     let mut grants = give()?;
-    let library = graph[0].project.library || under_library(file, &run.paths);
+    let library =
+        graph[0].project.library || under_library(file, &run.paths) || spawn::told_library();
     if library {
         grants = without(&grants, &OUTSIDE);
     }
@@ -959,9 +958,9 @@ fn run(asked: &Run, human: bool, environment: &str) -> Result<std::process::Exit
     if parent.is_some() {
         spawn::end_with_parent();
     }
-    let worker = parent
-        .as_ref()
-        .is_some_and(|said| said == "exact" || said == "part");
+    let told = parent.as_ref().and_then(|said| said.to_str());
+    let told = told.map(|said| said.trim_end_matches(spawn::LIBRARY));
+    let worker = matches!(told, Some("exact" | "part"));
     let mut files = Vec::new();
     for path in &asked.paths {
         let found = Discovery::of(Path::new(path))?;
@@ -986,7 +985,7 @@ fn run(asked: &Run, human: bool, environment: &str) -> Result<std::process::Exit
     }
     let filter = Filter {
         text: asked.filter,
-        exact: scan.exact || parent.is_some_and(|said| said == "exact"),
+        exact: scan.exact || told == Some("exact"),
     };
     let mut history = root.as_deref().and_then(history::History::open);
     if (asked.failed || asked.changed) && history.is_none() {
@@ -1203,9 +1202,13 @@ fn in_parallel(
     exact: bool,
 ) -> Vec<Result<Vec<Value>>> {
     let workers = std::thread::available_parallelism().map_or(1, |n| n.get());
-    let jobs: Vec<Vec<String>> = picked
+    // A worker sees only its file, so the run says what encloses it.
+    let jobs: Vec<(Vec<String>, bool)> = picked
         .iter()
-        .map(|(file, again)| asked.for_file(file, again.is_some()))
+        .map(|(file, again)| {
+            let library = under_library(file, &asked.paths);
+            (asked.for_file(file, again.is_some()), library)
+        })
         .collect();
     let answers: Vec<Mutex<Option<Result<Vec<Value>>>>> =
         jobs.iter().map(|_| Mutex::new(None)).collect();
@@ -1218,7 +1221,7 @@ fn in_parallel(
                     let Some(job) = jobs.get(at) else {
                         break;
                     };
-                    let answer = spawn::one(job, environment, exact);
+                    let answer = spawn::one(&job.0, environment, exact, job.1);
                     if let Ok(mut slot) = answers[at].lock() {
                         *slot = Some(answer);
                     }
