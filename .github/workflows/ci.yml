@@ -171,15 +171,26 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
+  # Build once alongside the CLI, including on a cold runner.
+  library-service:
+    needs: platforms
+    if: needs.platforms.outputs.libraries == 'true'
+    uses: ./.github/workflows/library-service.yml
+
   # The tests of kscript-libraries on this compiler, with the CLI package built. A
   # change to the language can break every library while all other jobs pass.
   libraries:
-    needs: [platforms, package]
-    if: needs.platforms.outputs.libraries == 'true'
+    needs: [platforms, package, library-service]
+    # A failed service build still leaves the package-only checks runnable.
+    if: >-
+      !cancelled() && needs.platforms.outputs.libraries == 'true' &&
+      needs.package.result == 'success' && needs.library-service.outputs.commit != ''
     uses: ./.github/workflows/compatibility.yml
     with:
       ref: ${{ github.sha }}
       cli: package-ubuntu-24.04-dev
+      service-commit: ${{ needs.library-service.outputs.commit }}
+      service-attempt: ${{ needs.library-service.outputs.attempt }}
       base: ${{ needs.platforms.outputs.base }}
 
   # Packaging and installs, from the binaries package built.
@@ -591,7 +602,7 @@ jobs:
   # report this name (tools/check.py).
   ci-ok:
     if: always()
-    needs: [platforms, tests, package, libraries, package-install, package-growth, package-attacks, package-linux-arm64, macos-binaries, package-macos, performance, soak-build, soak, profile, site]
+    needs: [platforms, tests, package, library-service, libraries, package-install, package-growth, package-attacks, package-linux-arm64, macos-binaries, package-macos, performance, soak-build, soak, profile, site]
     permissions:
       actions: read
     runs-on: ubuntu-24.04
@@ -612,7 +623,7 @@ jobs:
             | (if ($chosen.os | fromjson | contains(["windows-2022", "macos-15"])) then []
                else ["package-linux-arm64", "macos-binaries", "package-macos"] end) as $platforms
             | (if $event == "push" or $chosen.catalogue == "false" then ["site"] else [] end) as $site
-            | (if $chosen.libraries == "false" then ["libraries"] else [] end) as $libraries
+            | (if $chosen.libraries == "false" then ["library-service", "libraries"] else [] end) as $libraries
             | (if $chosen.docs == "true"
                then ["package", "package-install", "package-growth", "package-attacks", "performance", "soak-build", "soak", "profile"]
                else [] end) as $docs

@@ -68,7 +68,7 @@ A change to the language can break every library while all tests here pass. The 
 | What a job says | Each test as it starts, and again with its time as it ends, then the ten slowest. A test above 2 minutes is a warning in the run. A job that stops at its limit has the name of the test that ran |
 | A test that fails now and then | It runs once more. If it passes then, the run shows a warning and passes. After three failures nothing is repeated |
 | For which changes | Every queue commit. Outside the queue, any that can reach a library, including `src/`, the build files and `examples/`. Not documents, tests, tools or the site. The list is in [ci_platforms.py](../tools/ci_platforms.py), and a path it does not know runs them |
-| What it builds | All four jobs take the CLI from `package` and use the same revision of libraries main. The three service jobs share one native binary. Only main saves it to the cache. A cache miss costs one build |
+| What it builds | All four jobs take the CLI from `package` and use the same revision of libraries main. The three service jobs share one binary built alongside the compiler in this run. Each job verifies the service revision belongs to libraries main before running code. A partial retry uses the original build attempt |
 | What it costs | A passing job takes about 10 minutes and may take 40, for the second run after a failure. The pull request that changes these jobs has their measured times |
 | A branch without a PR | `gh workflow run branch.yml -R orimovo/kscript-libraries -f compiler=BRANCH` |
 | A change that the libraries must follow | Change the libraries first, so that they work with both compilers, then merge here |

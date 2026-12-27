@@ -1,4 +1,7 @@
+import os
+import subprocess
 import tempfile
+import textwrap
 from pathlib import Path
 import unittest
 
@@ -231,14 +234,54 @@ class RustCacheChecks(unittest.TestCase):
 
 class CatalogueChecks(unittest.TestCase):
     def test_each_service_part_uses_the_build_from_the_same_run(self):
-        workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/compatibility.yml").read_text(encoding="utf-8")
-        build, tests = workflow.split("\n  library-service:\n")[1].split("\n  ecosystem:\n")
-        self.assertIn("github.event_name == 'push' && github.ref == 'refs/heads/main'", build)
+        workflows = Path(__file__).resolve().parents[1] / ".github/workflows"
+        build = (workflows / "library-service.yml").read_text(encoding="utf-8")
+        tests = (workflows / "compatibility.yml").read_text(encoding="utf-8")
+        ci = (workflows / "ci.yml").read_text(encoding="utf-8")
+        self.assertIn("commit: ${{ steps.main.outputs.commit }}", build)
+        self.assertIn("id: main", build)
+        self.assertIn("ref: refs/heads/main", build)
         self.assertIn("name: library-service-${{ github.run_attempt }}", build)
-        self.assertIn("needs: library-service", tests)
-        # A rerun of a failed shard uses the successful attempt's service.
-        self.assertIn("name: library-service-${{ needs.library-service.outputs.attempt }}", tests)
-        self.assertNotIn("services/Cargo.toml", tests)
+        for workflow in (ci, tests):
+            self.assertIn("uses: ./.github/workflows/library-service.yml", workflow)
+            self.assertNotIn("services/Cargo.toml", workflow)
+        for workflow in (tests, build):
+            self.assertNotIn("actions/cache", workflow)
+        self.assertIn("needs: [platforms, package, library-service]", ci)
+        self.assertIn("service-commit: ${{ needs.library-service.outputs.commit }}", ci)
+        self.assertIn("service-attempt: ${{ needs.library-service.outputs.attempt }}", ci)
+        self.assertIn("name: library-service-${{ inputs.service-attempt || needs.library-service.outputs.attempt }}", tests)
+
+    def test_library_revision_must_be_a_commit_from_main(self):
+        workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/compatibility.yml").read_text(encoding="utf-8")
+        consumer = workflow.split("\n  ecosystem:\n")[1].split("\n      - uses: actions/download-artifact@")[0]
+        self.assertIn("ref: refs/heads/main", consumer)
+        self.assertNotIn("ref: ${{ needs.library-service.outputs.commit }}", consumer)
+        self.assertIn("LIBRARIES_COMMIT: ${{ inputs.service-commit || needs.library-service.outputs.commit }}", consumer)
+        script = textwrap.dedent(consumer.split("run: |\n")[-1])
+        with tempfile.TemporaryDirectory() as tmp:
+            def git(*args):
+                return subprocess.check_output(["git", *args], cwd=tmp, text=True, stderr=subprocess.PIPE).strip()
+
+            def commit(name):
+                git("-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                    "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", name)
+                return git("rev-parse", "HEAD")
+
+            git("init", "--template=", "-b", "main")
+            earlier = commit("previous")
+            git("switch", "-c", "other")
+            other = commit("outside main")
+            git("switch", "main")
+            tip = commit("current")
+            for revision in ("", "main", earlier[:12], "f" * 40, other, git("rev-parse", "HEAD^{tree}"), tip, earlier):
+                with self.subTest(revision=revision):
+                    git("switch", "main")
+                    result = subprocess.run(["bash", "-c", script], cwd=tmp, capture_output=True,
+                                            env=dict(os.environ, LIBRARIES_COMMIT=revision))
+                    valid = revision in (earlier, tip)
+                    self.assertEqual(result.returncode == 0, valid, result.stderr)
+                    self.assertEqual(git("rev-parse", "HEAD"), revision if valid else tip)
 
     def test_workflows_select_the_catalogue_by_tag_and_digest(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -249,18 +292,19 @@ class CatalogueChecks(unittest.TestCase):
             for name in ("ci.yml", "release.yml", "docs.yml"):
                 (root / name).write_text(fetch, encoding="utf-8")
             (root / "compatibility.yml").write_text(
-                "        with:\n          repository: orimovo/kscript-libraries\n          ref: main\n",
+                "        with:\n          repository: orimovo/kscript-libraries\n          ref: refs/heads/main\n",
                 encoding="utf-8")
             check_catalogue_pins(root, pin)
             # Reuse exactly what this run checked out from libraries main.
             shared = (Path(__file__).resolve().parents[1] / ".github/workflows/compatibility.yml").read_text(encoding="utf-8")
             (root / "compatibility.yml").write_text(shared, encoding="utf-8")
+            (root / "library-service.yml").write_text("repository: orimovo/kscript-libraries\n  ref: refs/heads/main\n",
+                                                      encoding="utf-8")
             check_catalogue_pins(root, pin)
             for name, broken in (
-                    ("compatibility.yml", shared.replace("steps.main.outputs.commit", "inputs.ref")),
-                    ("compatibility.yml", shared.replace("id: main", "id: other")),
-                    ("compatibility.yml", shared.replace("ref: main", "ref: other")),
-                    ("compatibility.yml", shared.replace("needs.library-service.outputs.commit", "inputs.ref")),
+                    ("compatibility.yml", shared.replace("ref: refs/heads/main", "ref: other")),
+                    ("compatibility.yml", shared.replace("ref: refs/heads/main", "ref: ${{ needs.library-service.outputs.commit }}")),
+                    ("library-service.yml", "repository: orimovo/kscript-libraries\n  ref: ${{ inputs.ref }}"),
                     ("ci.yml", fetch + shared),
                     ("ci.yml", fetch + "  - uses: orimovo/kscript-libraries/.github/actions/catalog@" + "a" * 40),
                     ("docs.yml", fetch + "repository: orimovo/kscript-libraries\n  ref: " + "a" * 40),
