@@ -154,6 +154,7 @@ There is no separate lint command: `kscript check` warns too. Errors fail the co
 | `KS_DROPPED` | A comparison whose answer nothing uses |
 | `KS_NOT_CALLED` | A function printed where a call was meant |
 | `KS_ELSE_RETURN` | An `else` after branches that all leave. Only in the `strict` standard |
+| `KS_MASK` | A drawing of `kscript/mask` is empty, or a rule names a symbol it does not have |
 | `KS_NAMING` | A name breaks the convention (some type names are errors) |
 | `KS_CATCH` | A lowercase `catch` word that looks like an error name |
 | `KS_RETURN_TYPE` | A result type that a returned fence does not need, or that changes what it means |

@@ -524,3 +524,18 @@ fn a_migration_names_its_tables_and_columns() {
     c.finish();
     fs::remove_dir_all(root).unwrap();
 }
+
+/// 03-107: the rules of a drawing take its symbols.
+#[test]
+fn a_drawing_offers_its_symbols() {
+    let Some(mut c) = Client::editor() else {
+        return;
+    };
+    let found = offered(
+        &mut c,
+        "mask",
+        "import \"kscript/mask\" as mask\nlet d = \"x#x\"\nlet m = mask.define(\"a\", d, {▏})\n",
+    );
+    assert_eq!(found, ["\"#\": ", "x: "]);
+    c.finish();
+}
