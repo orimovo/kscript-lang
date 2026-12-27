@@ -1,6 +1,6 @@
 # Tests, debugging and errors: old KScript against native
 
-[All areas](README.md). 115 of 150 work.
+[All areas](README.md). 116 of 150 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -141,7 +141,7 @@
 | 14-136 | Mistakes found while the script runs: unknown names, bad arguments, changing a const, bad imports, bad syntax | ✅ Works, written differently |  | Found before anything runs, each with a KS_ code (docs/compiler.md; kscript explain CODE). There is nothing left to catch Test: tests/diagnostics.rs::every_emitted_code_has_a_complete_registry_entry |  |  |
 | 14-137 | A bad or missing setting | ✅ Works |  | KS_SETTING before anything runs, with every name, variable and reason. catch settings.Invalid in a test. KS_MANIFEST names the key and its line Test: tests/settings.rs |  |  |
 | 14-138 | A stopped script, input that cannot be read, or an unsupported system | 🔨 Partly | low | Fatal codes KS_CANCELLED, KS_INPUT and KS_UNSUPPORTED | None of these can be caught |  |
-| 14-139 | A document that refers to something it does not have | 🔨 Partly | low | Checking the text yourself: about fifteen lines number the sections and throw for an unknown id (12-043). kscript/latex refuses broken commands only | Nothing built in checks that a reference in a document has a target |  |
+| 14-139 | A document that refers to something it does not have | ✅ Works, written differently | low | `kscript/document` refuses a reference with no target: `nothing has the id` (its `aimed` function; read in the source, not run here) | | |
 | 14-140 | A failed check in a test | ✅ Works, written differently |  | KS_ASSERT for assert, TestFailure for kscript/test (docs/language.md#test-assertions). assert is refused outside tests Test: tests/test_runner.rs::discovers_sorted_suites_isolates_cases_and_rejects_empty_discovery |  |  |
 | 14-141 | A clear report when KScript itself fails | 🔨 Partly | low | KS_STACK is the code for a fault in the VM, and its help says to report it | No crash file and no version, script or trace to send in. Any other fault ends the process without a KS_ code (docs/performance.md:312) |  |
 | 14-142 | Try something again a few times | ✅ Works |  | A retry add-on of a few lines, used as fn rates()->retry(times: 3) (docs/language.md#add-ons) Test: tests/add_ons.rs |  |  |
