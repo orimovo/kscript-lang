@@ -1,0 +1,42 @@
+name: Scurry test profile
+description: Save or restore the exact set of binaries before running package checks.
+inputs:
+  profile:
+    description: minimal, dev, static, macos-prod or macos-dev
+    required: true
+  mode:
+    description: save or restore
+    required: true
+outputs:
+  hit:
+    description: All expected executables are installed
+    value: ${{ steps.install.outputs.hit }}
+runs:
+  using: composite
+  steps:
+    - id: identity
+      shell: bash
+      env:
+        PROFILE: ${{ inputs.profile }}
+        MODE: ${{ inputs.mode }}
+      run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -I tools/ci_profile.py "$MODE" "$PROFILE" >> "$GITHUB_OUTPUT"
+    - uses: orimovo/scurry@v0.3.0-beta.5
+      id: transfer
+      with:
+        role: preflight
+        preflight: ${{ inputs.mode }}
+        preflight-early: true
+        preflight-key: ${{ steps.identity.outputs.key }}
+        preflight-path: target/preflight-${{ inputs.profile }}.zip
+        preflight-exclude: site/locales
+    - if: inputs.mode == 'restore' && steps.transfer.outputs.preflight-hit == 'true'
+      id: install
+      shell: bash
+      env:
+        PROFILE: ${{ inputs.profile }}
+      run: |
+        if ${{ runner.os == 'Windows' && 'python' || 'python3' }} -I tools/ci_profile.py install "$PROFILE"; then
+          echo hit=true >> "$GITHUB_OUTPUT"
+        else
+          echo "::warning::Invalid profile bundle. Building locally."
+        fi

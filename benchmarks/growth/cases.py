@@ -138,6 +138,7 @@ CASES = {
     "map.toJson/0": once(MAP, "m->toJson()"),
     "map.equals": once(MAP + "\nlet o = table(n)", "m == o"),
     "map.merge/1": once(MAP, "m->merge({k0: 5})->merge(m)"),
+    "map.sortKeys/0": once(MAP, "m->sortKeys()"),
     "map.iterate": MAP + "\nvar t = 0\nfor k, v in m { t += v }\nreturn t",
     "map.jsonAs/1": loop(MAP, 'if m->jsonAs("k0") != null => t += 1'),
     "map.isEmpty/0": loop(MAP, "if not m->isEmpty() => t += 1"),

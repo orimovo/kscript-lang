@@ -6,7 +6,6 @@ use crate::{
 };
 use std::{
     cell::RefCell,
-    collections::BTreeMap,
     fs,
     io::{self, Read, Seek, SeekFrom, Write},
     net::{Ipv4Addr, SocketAddrV4, TcpListener, TcpStream, ToSocketAddrs},
@@ -92,7 +91,7 @@ impl Reply {
             Reply::Bytes(bytes) => Val::Bytes(bytes.into()),
             Reply::Provider(code, values, data) => {
                 let values = values.into_iter().map(|v| Val::Str(v.into())).collect();
-                let mut fields = BTreeMap::from([
+                let mut fields = crate::values::Entries::from([
                     ("ok".into(), Val::Bool(code.is_empty())),
                     ("code".into(), Val::Str(code.into())),
                     ("values".into(), Val::List(Shared::new(values))),
@@ -248,7 +247,7 @@ struct Host {
     env: Vec<String>,
     // What a debugger gives a script in place of the process's variables.
     #[cfg(feature = "debug")]
-    given: BTreeMap<String, Option<String>>,
+    given: std::collections::BTreeMap<String, Option<String>>,
     trust: crate::proxy::Trust,
     // A person develops here, and sees why something fails.
     dev: bool,
@@ -393,7 +392,7 @@ thread_local! {
     // What the request in hand brought, for as long as it runs.
     static BODY: RefCell<Option<crate::bodies::Body>> = const { RefCell::new(None) };
     // What kscript/component remembers for as long as the request runs.
-    static NOTES: RefCell<BTreeMap<String, Val>> = const { RefCell::new(BTreeMap::new()) };
+    static NOTES: RefCell<crate::values::Entries> = const { RefCell::new(crate::values::Entries::new()) };
 }
 
 #[cfg(feature = "ide")]
@@ -792,7 +791,7 @@ pub fn configure_test(flags: &[String]) -> Result<(), String> {
 pub(crate) fn configure_debug(
     flags: &[String],
     serve: bool,
-    given: BTreeMap<String, Option<String>>,
+    given: std::collections::BTreeMap<String, Option<String>>,
 ) -> Result<(), String> {
     let own: Vec<String> = flags
         .iter()
@@ -1498,7 +1497,7 @@ fn with_peer(seen: Option<crate::proxy::Seen>, into: Val) -> Val {
     let Some(seen) = seen else { return into };
     let mut map = match into {
         Val::Map(map) => map,
-        _ => Shared::new(BTreeMap::new()),
+        _ => Shared::new(crate::values::Entries::new()),
     };
     let ip = Val::Str(seen.ip.to_string().into());
     // An IPv4 address is its own network.
@@ -1847,7 +1846,7 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         }
         ("hostBodyParts", [Val::Str(boundary)]) => {
             let part = |part: &crate::bodies::Part| {
-                Val::Map(Shared::new(BTreeMap::from([
+                Val::Map(Shared::new(crate::values::Entries::from([
                     ("head".into(), Val::Str(part.head.as_str().into())),
                     ("size".into(), Val::Int(part.size as i64)),
                     ("text".into(), Val::Bool(part.text)),
@@ -3578,7 +3577,7 @@ impl Host {
 
     // `hostSocket`: wait for work, upgrade the connection in hand, or act on
     // one socket by handle or exclusive name. Needs the listener grant.
-    fn socket(&mut self, request: &BTreeMap<String, Val>, deadline: Instant) -> Checked<Val> {
+    fn socket(&mut self, request: &crate::values::Entries, deadline: Instant) -> Checked<Val> {
         self.listen.ok_or(DENIED)?;
         let Some(Val::Str(op)) = request.get("op") else {
             return Err("KS_TYPE");

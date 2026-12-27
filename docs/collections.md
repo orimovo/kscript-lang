@@ -63,17 +63,23 @@ echo [1, 2, 3, 4]->split(fn(n) => n == 2)    // [[1], [3, 4]]
 
 ## Maps
 
-Map keys are text. Reading a missing key with `map.key` or `map["key"]` is `KS_KEY`, so use `get` with a fallback or check with `has`. A map lists its keys in sorted order.
+Map keys are text. Reading a missing key with `map.key` or `map["key"]` is `KS_KEY`, so use `get` with a fallback or check with `has`.
+
+A map keeps its keys in the order they were written, in `echo`, `for`, `toJson` and `parseJson`. Writing to a key that is there leaves it in its place, and a new key goes to the end. `==` does not look at the order. `->sortKeys()` gives the map with its keys sorted.
 
 ```kscript
 var stock = {pear: 0, apple: 3}
 echo stock->get("fig", 0)            // 0
 echo stock->has("pear")              // true
-echo stock->keys()                   // [apple, pear]
+echo stock->keys()                   // [pear, apple]
+echo stock->sortKeys()->keys()       // [apple, pear]
+echo stock == {apple: 3, pear: 0}    // true
 echo stock->merge({apple: 5}).apple  // 5
 stock->set("plum", 2)
 stock->remove("pear")
 for name, count in stock { echo "{name}: {count}" }
+// apple: 3
+// plum: 2
 ```
 
 `values` and `entries` return lists. `entries` gives `{key, value}` records. For records with fixed fields, use a [struct](types.md).

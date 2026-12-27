@@ -4,7 +4,7 @@ use crate::domain::Domain;
 fn text(s: &str) -> Val {
     Val::Str(s.into())
 }
-fn map(items: &[(&str, Val)]) -> Shared<BTreeMap<String, Val>, crate::runtime::Methods> {
+fn map(items: &[(&str, Val)]) -> Shared<crate::values::Entries, crate::runtime::Methods> {
     Shared::new(
         items
             .iter()
@@ -17,7 +17,7 @@ fn list(items: &[Val]) -> Val {
 }
 fn bytes(value: &Val) -> Vec<u8> {
     let mut out = vec![];
-    encode(value, &mut out, 0, MAX_BYTES).unwrap();
+    encode(value, &mut out, 0, MAX_BYTES, false).unwrap();
     out
 }
 fn key(id: &str, args: &[Val]) -> Result<Val, String> {
@@ -89,6 +89,26 @@ fn every_value_has_its_own_encoding_and_comes_back_the_same() {
             assert_eq!(i == j, encoded[i] == *other, "{value:?} {:?}", samples[j]);
         }
     }
+}
+
+#[test]
+fn equal_maps_make_one_key_and_a_kept_map_keeps_its_order() {
+    let one = Val::Map(map(&[("b", text("1")), ("a", text("2"))]));
+    let other = Val::Map(map(&[("a", text("2")), ("b", text("1"))]));
+    for (left, right) in [
+        (one.clone(), other.clone()),
+        // A map inside a list inside a map.
+        (
+            Val::Map(map(&[("x", list(std::slice::from_ref(&one)))])),
+            Val::Map(map(&[("x", list(&[other]))])),
+        ),
+    ] {
+        assert_eq!(key("a", &[left]), key("a", &[right]));
+    }
+    let Val::Map(back) = decode(&bytes(&one)).unwrap() else {
+        panic!();
+    };
+    assert_eq!(back.keys().collect::<Vec<_>>(), ["b", "a"]);
 }
 
 #[test]

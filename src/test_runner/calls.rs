@@ -6,7 +6,6 @@ use crate::json::json;
 use crate::{Result, codes, compiler, doc, modules, releases, runtime, system, values::Val, words};
 use serde_json::Value;
 use std::{
-    collections::BTreeMap,
     io::{BufRead, Read, Write},
     path::{Path, PathBuf},
     process::{Command, ExitCode, Stdio},
@@ -132,7 +131,7 @@ fn text(value: &str) -> Val {
 }
 
 fn record<const N: usize>(fields: [(&str, Val); N]) -> Val {
-    let fields: BTreeMap<String, Val> = fields
+    let fields: crate::values::Entries = fields
         .into_iter()
         .map(|(name, value)| (name.to_owned(), value))
         .collect();

@@ -91,8 +91,21 @@ pub fn start(numbers: Numbers, strings: Strings) {{
 // Omit only the trailing reference to our separate unit test module.
 fn runtime_source(source: &str) -> &str {
     match source.rsplit_once("#[cfg(test)]") {
-        Some((code, tests)) if tests.trim_start().starts_with("mod tests") => code,
-        _ => source,
+        Some((code, tests)) => {
+            let mut tests = tests.trim_start();
+            // A module in a file of its own may name the file first.
+            if tests.starts_with("#[path") {
+                tests = tests
+                    .split_once('\n')
+                    .map_or("", |(_, rest)| rest.trim_start());
+            }
+            if tests.starts_with("mod tests") {
+                code
+            } else {
+                source
+            }
+        }
+        None => source,
     }
 }
 
@@ -134,6 +147,7 @@ fn standalone_runtime_sources_match_the_stripped_files() {
         include_str!("room.rs"),
         include_str!("title.rs"),
         include_str!("currencies.rs"),
+        include_str!("maps.rs"),
         include_str!("runtime.rs"),
         include_str!("codec.rs"),
         include_str!("assign.rs"),
@@ -151,7 +165,7 @@ fn standalone_runtime_sources_match_the_stripped_files() {
         // Windows has checked it out with its own line ends.
         assert_eq!(text_over_a_line(&file.replace('\r', "")), None);
     }
-    assert_eq!(packed.len(), 25);
+    assert_eq!(packed.len(), 26);
     let host = [include_str!("sockets.rs"), include_str!("system.rs")];
     assert_eq!(packed_host(), host.map(crate::pack_codec::strip));
     assert_eq!(host.map(text_over_a_line), [None, None]);
@@ -361,6 +375,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         room,
         title,
         currencies,
+        maps,
         runtime,
         codec_source,
         assign,
@@ -372,7 +387,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         meter,
         cycle,
         standalone,
-    ] = <[&str; 25]>::try_from(packed.iter().map(String::as_str).collect::<Vec<_>>())
+    ] = <[&str; 26]>::try_from(packed.iter().map(String::as_str).collect::<Vec<_>>())
         .expect("the packed runtime sources");
     // A function nothing calls is not written out. The others keep their
     // numbers, which a failure prints.
@@ -404,6 +419,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         ("room", runtime_source(room)),
         ("title", title),
         ("currencies", currencies),
+        ("maps", runtime_source(maps)),
         ("values", runtime_source(values)),
         ("runtime", runtime),
         ("words", words),
@@ -713,8 +729,8 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
                 pub fn release(&self, _: u64) {}
                 pub fn fail(&self, _: u64) {}
                 pub fn wait(&self, _: Duration) {}
-                pub fn upgrade(&self,_:&TcpStream,_:Option<crate::proxy::Seen>,_:Vec<u8>,_:&str,_:&BTreeMap<String,Val>)->Result<Val,&'static str>{Err("KS_GRANT")}
-                pub fn command(&self,_:&str,_:&BTreeMap<String,Val>,_:std::time::Instant)->Result<Val,&'static str>{Err("KS_GRANT")}
+                pub fn upgrade(&self,_:&TcpStream,_:Option<crate::proxy::Seen>,_:Vec<u8>,_:&str,_:&crate::values::Entries)->Result<Val,&'static str>{Err("KS_GRANT")}
+                pub fn command(&self,_:&str,_:&crate::values::Entries,_:std::time::Instant)->Result<Val,&'static str>{Err("KS_GRANT")}
             }"#
         };
         writeln!(source, "mod sockets {{\n{sockets}\n}}").unwrap();

@@ -351,10 +351,10 @@ export fn plain() {
 }
 ",
     );
-    program.prints("[a, b]/b\n{a: null, n: 1} [0, null] []");
+    program.prints("[a, b]/b\n{n: 1, a: null} [0, null] []");
     let ran = native(&program);
     assert_eq!(
-        ran.stdout, b"[a, b]/b\n{a: null, n: 1} [0, null] []\n",
+        ran.stdout, b"[a, b]/b\n{n: 1, a: null} [0, null] []\n",
         "{ran:?}"
     );
 }
