@@ -54,7 +54,12 @@ pub(super) fn names(
     if !matches!(op, "." | "?." | "->") {
         return None;
     }
-    let mut at = s.get(..start)?.trim_end().strip_suffix(op)?.trim_end().len();
+    let mut at = s
+        .get(..start)?
+        .trim_end()
+        .strip_suffix(op)?
+        .trim_end()
+        .len();
     let mut op = op;
     if op == "." && before.last() == Some(&"?") && s[..at].ends_with('?') {
         (op, before, at) = ("?.", &before[..before.len() - 1], at - 1);

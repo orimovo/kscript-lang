@@ -44,7 +44,11 @@ fn a_built_in_method_says_what_it_does() {
     let Some(mut c) = Client::editor() else {
         return;
     };
-    let text = hovered(&mut c, "hover", "fn f(names: list) => names->jo▏in(\",\")\n");
+    let text = hovered(
+        &mut c,
+        "hover",
+        "fn f(names: list) => names->jo▏in(\",\")\n",
+    );
     assert!(
         text.starts_with("list->join(separator): string\n\n"),
         "{text}"
@@ -82,10 +86,7 @@ fn a_mistake_links_to_its_explanation() {
     // Away from the mistake there is nothing to explain.
     let text = c.request("textDocument/hover", point(uri, 0, 4));
     assert!(
-        !text["contents"]["value"]
-            .as_str()
-            .unwrap()
-            .contains("KS_"),
+        !text["contents"]["value"].as_str().unwrap().contains("KS_"),
         "{text}"
     );
     c.finish();
@@ -135,7 +136,10 @@ fn an_empty_place_and_a_text_offer_the_names_in_scope() {
     .enumerate()
     {
         let items = offered(&mut c, &format!("empty-{at}"), marked);
-        assert!(items.iter().any(|item| item == wanted), "{marked} {items:?}");
+        assert!(
+            items.iter().any(|item| item == wanted),
+            "{marked} {items:?}"
+        );
     }
     // A plain text has no names.
     let items = offered(&mut c, "plain", "let a = 1\necho \"a ▏\"\n");
@@ -209,8 +213,7 @@ fn a_query_on_a_declared_model_shows_its_sql() {
 fn a_count_above_a_function_includes_the_uses_in_other_files() {
     use std::fs;
     let (root, base) = block_workspace("lens-project");
-    let math =
-        "export fn twice(n: int): int => n * 2\nfn once(n: int): int => n\nexport fn thrice(n: int): int => once(n) * 3\n";
+    let math = "export fn twice(n: int): int => n * 2\nfn once(n: int): int => n\nexport fn thrice(n: int): int => once(n) * 3\n";
     let main = "import \"./math.kscript\" as math\necho math.twice(1)\necho math.twice(2)\n";
     fs::write(root.join("kscript.json"), "{\"schemaVersion\":1}").unwrap();
     fs::write(root.join("math.kscript"), math).unwrap();

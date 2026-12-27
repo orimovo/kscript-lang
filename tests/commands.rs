@@ -66,7 +66,10 @@ fn explicit_add_never_runs_the_editor_or_package_hooks() {
         assert!(content.contains("\"lsp\""), "{content}");
         assert!(!content.contains("KSCRIPT,"), "{content}");
     }
-    assert_eq!(p.invoke(&["ide", "config", "notepad"], false), "KS_IDE_USAGE");
+    assert_eq!(
+        p.invoke(&["ide", "config", "notepad"], false),
+        "KS_IDE_USAGE"
+    );
     // No editor is found where `KSCRIPT_CODE` names none.
     assert_eq!(p.invoke(&["ide", "list"], true)["editors"], json!([]));
     assert_eq!(p.invoke(&["ide", "uninstall"], false), "KS_EDITOR_MISSING");
@@ -1678,8 +1681,8 @@ fn a_plan_with_an_unmet_required_file_never_starts_the_program() {
 #[test]
 fn the_editor_commands_tell_the_editor_what_to_do() {
     use std::os::unix::fs::PermissionsExt;
-    let p = Project::new("editors")
-        .offline(support::Catalogue::new().add(support::stand_in::ide()));
+    let p =
+        Project::new("editors").offline(support::Catalogue::new().add(support::stand_in::ide()));
     p.invoke(&["lib", "add", "kscript/ide"], true);
     let editor = p.0.join("code");
     let log = p.0.join("asked");

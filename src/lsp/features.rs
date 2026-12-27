@@ -723,7 +723,11 @@ impl Server {
         if method != "textDocument/hover" {
             return Some(answer);
         }
-        Some(explained(&a, offset(a.source, &params["position"])?, answer))
+        Some(explained(
+            &a,
+            offset(a.source, &params["position"])?,
+            answer,
+        ))
     }
 }
 

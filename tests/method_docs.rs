@@ -43,7 +43,11 @@ fn every_built_in_method_is_described() {
             let names = cells[2].split(',').filter(|n| !n.is_empty()).count();
             assert_eq!(names as u64, count, "{line}");
             assert!(!cells[3].is_empty(), "{line}");
-            assert_eq!(cells[4].is_empty(), NO_EXAMPLE.contains(&cells[0]), "{line}");
+            assert_eq!(
+                cells[4].is_empty(),
+                NO_EXAMPLE.contains(&cells[0]),
+                "{line}"
+            );
             (cells[0].to_owned(), count)
         })
         .collect();
@@ -66,14 +70,14 @@ fn the_examples_of_built_in_methods_print_what_they_say() {
         if cells[4].is_empty() {
             continue;
         }
-        fs::write(folder.join("a.kscript"), cells[4].replace("; ", "\n") + "\n").unwrap();
+        fs::write(
+            folder.join("a.kscript"),
+            cells[4].replace("; ", "\n") + "\n",
+        )
+        .unwrap();
         let out = run(&["a.kscript"], &folder);
         assert!(out.status.success(), "{line}\n{out:?}");
         let printed = String::from_utf8(out.stdout).unwrap();
-        assert_eq!(
-            printed.trim_end().replace('\n', "\\n"),
-            cells[5],
-            "{line}"
-        );
+        assert_eq!(printed.trim_end().replace('\n', "\\n"), cells[5], "{line}");
     }
 }

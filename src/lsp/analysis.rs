@@ -1940,9 +1940,9 @@ impl<'a> Analysis<'a> {
                     self.scopes.push(Scope::new());
                     // One name takes an item of a list, two take a map's keys
                     // and values.
-                    let item = items.strip_suffix("[]").or_else(|| {
-                        items.strip_prefix("list<")?.strip_suffix('>')
-                    });
+                    let item = items
+                        .strip_suffix("[]")
+                        .or_else(|| items.strip_prefix("list<")?.strip_suffix('>'));
                     let mut after = code;
                     let mut ty = match (item, &loops.value, &loops.items.kind) {
                         (_, None, E::Binary(_, op, _)) if op == ".." || op == "..=" => "int",

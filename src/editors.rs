@@ -66,7 +66,10 @@ fn launcher(editor: &Editor) -> Option<Command> {
     #[cfg(unix)]
     {
         let paths = env::var_os("PATH").unwrap_or_default();
-        let app = format!("/Applications/{}.app/Contents/Resources/app/bin", editor.app);
+        let app = format!(
+            "/Applications/{}.app/Contents/Resources/app/bin",
+            editor.app
+        );
         for bin in env::split_paths(&paths).chain([PathBuf::from(app)]) {
             if bin.is_absolute()
                 && bin.join(editor.launcher).is_file()
@@ -84,7 +87,10 @@ fn named_by_variable() -> Option<Option<Command>> {
     let exe = PathBuf::from(env::var_os("KSCRIPT_CODE")?);
     let usable = exe.is_absolute()
         && exe.is_file()
-        && (!cfg!(windows) || exe.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")));
+        && (!cfg!(windows)
+            || exe
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("exe")));
     Some(usable.then(|| Command::new(exe)))
 }
 

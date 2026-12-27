@@ -13,9 +13,9 @@ use std::path::Path;
 
 mod asks;
 #[cfg(feature = "lsp")]
-mod members;
-#[cfg(feature = "lsp")]
 mod bundles;
+#[cfg(feature = "lsp")]
+mod members;
 #[cfg(feature = "lsp")]
 mod models;
 mod patterns;

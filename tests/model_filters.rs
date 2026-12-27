@@ -547,21 +547,17 @@ fn the_editor_completes_the_fields_a_condition_tests() {
     assert_eq!(
         offered("Author->where(▏)"),
         [
-            ".chief",
-            ".id",
-            ".name",
-            "chief: ",
-            "id: ",
-            "name: ",
-            "test: ",
-            "values: "
+            ".chief", ".id", ".name", "chief: ", "id: ", "name: ", "test: ", "values: "
         ]
     );
     assert_eq!(
         offered("Author->most(▏)"),
         [".chief", ".id", ".name", "column: ", "test: "]
     );
-    assert_eq!(offered("Author->where(.id > 3 and ▏)"), [".chief", ".id", ".name"]);
+    assert_eq!(
+        offered("Author->where(.id > 3 and ▏)"),
+        [".chief", ".id", ".name"]
+    );
     assert_eq!(offered("Author->where(na▏)"), ["name: "]);
     // A loop takes the model from the verb that gives the rows.
     assert_eq!(

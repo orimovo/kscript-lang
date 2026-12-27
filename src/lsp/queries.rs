@@ -569,7 +569,11 @@ impl Analysis<'_> {
         // What stands in `{ }` of a text is read without the text around it.
         let code = match crate::editor::written_in_text(self.source, at) {
             Some((quote, brace)) => {
-                format!("{}{}", &self.source[..quote], &self.source[brace + 1..start])
+                format!(
+                    "{}{}",
+                    &self.source[..quote],
+                    &self.source[brace + 1..start]
+                )
             }
             None => self.source[..start].to_owned(),
         };
@@ -710,31 +714,32 @@ impl Analysis<'_> {
         let line = self.source[..start].trim_end_matches([' ', '\t']);
         let fresh = line.ends_with('\n') && active_call(&tokens).is_none();
         if member.is_none()
-            && (fresh && !prefix.is_empty() || fresh && line.trim_end() != "" || matches!(
-                tokens.last().copied(),
-                None | Some(
-                    "echo"
-                        | "return"
-                        | "="
-                        | "=>"
-                        | "if"
-                        | "while"
-                        | "in"
-                        | "+"
-                        | "-"
-                        | "*"
-                        | "/"
-                        | "=="
-                        | "!="
-                        | "??"
-                        | "{"
-                        | ";"
-                        | "("
-                        | ","
-                        | "["
-                        | "?"
-                )
-            ) && (!prefix.is_empty() || !tokens.is_empty()))
+            && (fresh && (!prefix.is_empty() || !line.trim_end().is_empty())
+                || matches!(
+                    tokens.last().copied(),
+                    None | Some(
+                        "echo"
+                            | "return"
+                            | "="
+                            | "=>"
+                            | "if"
+                            | "while"
+                            | "in"
+                            | "+"
+                            | "-"
+                            | "*"
+                            | "/"
+                            | "=="
+                            | "!="
+                            | "??"
+                            | "{"
+                            | ";"
+                            | "("
+                            | ","
+                            | "["
+                            | "?"
+                    )
+                ) && (!prefix.is_empty() || !tokens.is_empty()))
         {
             let mut seen = HashSet::new();
             for (_, s) in self

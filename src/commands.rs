@@ -491,9 +491,7 @@ fn install_editor(dir: &Path, editor: Option<&str>) -> Result<Value> {
             "The editor did not install the KScript extension",
         ));
     }
-    Ok(
-        json!({"installed":editors::EXTENSION,"editor":name,"server":env::current_exe().ok()}),
-    )
+    Ok(json!({"installed":editors::EXTENSION,"editor":name,"server":env::current_exe().ok()}))
 }
 
 #[cfg(test)]

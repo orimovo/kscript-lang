@@ -20,8 +20,14 @@ const OF_TAG: &[(&str, &str)] = &[
     ("button", "type disabled name value form popovertarget"),
     ("details", "open name"),
     ("dialog", "open"),
-    ("form", "action method enctype autocomplete novalidate target name"),
-    ("iframe", "src srcdoc sandbox allow width height loading name"),
+    (
+        "form",
+        "action method enctype autocomplete novalidate target name",
+    ),
+    (
+        "iframe",
+        "src srcdoc sandbox allow width height loading name",
+    ),
     ("img", "src alt width height loading srcset sizes decoding"),
     (
         "input",
@@ -34,14 +40,23 @@ const OF_TAG: &[(&str, &str)] = &[
     ("ol", "start reversed type"),
     ("option", "value selected disabled label"),
     ("progress", "value max"),
-    ("script", "src type defer async nomodule integrity crossorigin"),
+    (
+        "script",
+        "src type defer async nomodule integrity crossorigin",
+    ),
     ("select", "name required disabled multiple size form"),
     ("source", "src type srcset sizes media"),
     ("table", "summary"),
     ("td", "colspan rowspan headers"),
-    ("textarea", "name rows cols placeholder required disabled readonly maxlength form"),
+    (
+        "textarea",
+        "name rows cols placeholder required disabled readonly maxlength form",
+    ),
     ("th", "colspan rowspan scope headers"),
-    ("video", "src controls autoplay loop muted poster width height preload playsinline"),
+    (
+        "video",
+        "src controls autoplay loop muted poster width height preload playsinline",
+    ),
 ];
 
 pub(super) const PROPERTIES: &str = "align-content align-items align-self animation \
