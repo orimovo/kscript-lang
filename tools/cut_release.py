@@ -144,7 +144,8 @@ def plan(requested):
         names = (("install.sh", "candidate_tag", "candidate_sha256"),
                  ("install.ps1", r"\$candidateTag", r"\$candidateSha256"))
     for path, *keys in names:
-        value = r"=([^\r\n]*)" if path.endswith(".sh") else r" = '([^'\r\n]*)'"
+        # A pin is a literal: --rc copies one into the other with a variable.
+        value = r"=([^$\r\n]*)$" if path.endswith(".sh") else r" = '([^'\r\n]*)'"
         patterns = [rf"^ *{key}{value}" for key in keys]
         for pattern, value in zip(patterns, (tag, digest)):
             matches = list(re.finditer(pattern, files[path], re.MULTILINE))
