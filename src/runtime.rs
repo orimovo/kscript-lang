@@ -970,8 +970,20 @@ pub fn came(beyond: usize, table: &str) -> Val {
     })
 }
 
+/// Whether a limit of one call may be handed to a `catch` now. A stop of the
+/// whole run comes first, and its code ends the run. Gives the steps that are
+/// done and not yet counted.
+#[cold]
+pub fn may_catch() -> Result<usize, &'static str> {
+    crate::memory::check()?;
+    crate::room::late()?;
+    crate::check_deadline()?;
+    Ok(crate::room::worked() + crate::regex::spent())
+}
+
 /// A handler has the failure now. What fails next is another one.
 pub fn handled() {
+    crate::memory::taken();
     THROWN.with_borrow_mut(|thrown| {
         if let Some(thrown) = thrown {
             thrown.live = false;

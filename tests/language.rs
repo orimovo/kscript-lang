@@ -1297,6 +1297,10 @@ fn only_a_catch_that_names_limit_takes_too_much_recursion() {
     ));
     let out = s.call("run", &["--steps", "1000000"], 3);
     assert_eq!(out["code"], "KS_STEP_LIMIT", "{out}");
+    // A build without the host has neither flag.
+    if !cfg!(feature = "host") {
+        return;
+    }
     let out = s.call("run", &["--deadline", "1"], 3);
     assert_eq!(out["code"], "KS_TIMEOUT", "{out}");
     // The memory of the whole run is another limit, which `Limit` never takes.
@@ -1315,4 +1319,23 @@ fn a_struct_gives_its_json_schema() {
     let s = Script::new(source);
     assert_eq!(s.run(), shown);
     s.native(&s.0.join("main.test.kscript"), &format!("{shown}\n"), 0);
+}
+
+/// A limit of the whole run, or another limit with the same code, never passes
+/// for a call too deep, also after one was caught.
+#[test]
+fn a_caught_limit_marks_no_later_failure() {
+    let mut names: Vec<String> = (0..100).map(|i| format!("let a{i} = n + {i}\n")).collect();
+    names.push("return wide(n + 1) + a0 + a99\n".to_owned());
+    let source = format!(
+        "fn down(n: int): int => down(n + 1)\nfn wide(n: int): int {{\n{}}}\nlet first = down(0) catch Limit => -1\necho first\necho wide(0) catch Limit => -2\n",
+        names.concat()
+    );
+    let s = Script::new(&source);
+    let error = s.fails("run", "KS_RESOURCE_LIMIT");
+    assert_ne!(
+        error["message"],
+        "Too much recursion: at most 1000 calls can be inside each other"
+    );
+    s.native(&s.0.join("main.test.kscript"), "KS_RESOURCE_LIMIT", 3);
 }

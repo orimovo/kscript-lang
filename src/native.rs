@@ -1362,7 +1362,7 @@ fn range_batch(
 
     let mut out = format!("if s.stack.len() + {} <= 65536", batch.peak);
     if let Some(slots) = batch.frame {
-        write!(out, " && s.check_frame({slots}).is_ok()").unwrap();
+        write!(out, " && s.frame_fits({slots})").unwrap();
     }
     // Recent literal stores are candidates only. Guard *every* input in
     // case a branch or slot reuse changed it. Host code must keep polling.

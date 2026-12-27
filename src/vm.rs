@@ -908,22 +908,6 @@ impl Program {
                 }
             }};
         }
-        // A call too deep is a limit of that call alone, so `catch Limit` takes
-        // it. A stop of the whole run comes first, and no `catch` sees that one.
-        macro_rules! too_deep {
-            () => {{
-                let code = crate::memory::deep();
-                crate::memory::check()?;
-                output.late()?;
-                if !guards.iter().any(|(_, all)| *all) {
-                    return Err(code);
-                }
-                let places = places(f, frames).collect();
-                let value = raise!(crate::faults::too_deep(places), code);
-                crate::memory::taken();
-                value
-            }};
-        }
         // Copying captures checks every captured value. Charge that work
         // as steps, so creating values in a loop stays within the budget.
         // Charges and fused operations can step over any one value, so poll
@@ -945,6 +929,24 @@ impl Program {
                 let value = $value;
                 charge!(crate::regex::spent());
                 value
+            }};
+        }
+        // A call too deep is a limit of that call alone, so `catch Limit` takes
+        // it. It is made here, where the call is refused, and nowhere else.
+        macro_rules! too_deep {
+            () => {{
+                charge!(crate::runtime::may_catch()? + frames.len());
+                #[cfg(feature = "parallel-exec")]
+                if state.cancelled() {
+                    return Err("KS_CANCELLED".into());
+                }
+                output.late()?;
+                let code = crate::memory::deep();
+                if !guards.iter().any(|(_, all)| *all) {
+                    return Err(code);
+                }
+                let places = places(f, frames).collect();
+                raise!(crate::faults::too_deep(places), code)
             }};
         }
         while remaining > 0 {
