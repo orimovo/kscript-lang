@@ -1290,7 +1290,11 @@ fn a_bundle_lists_plain_package_names_only() {
         let kit = app.root.join("kit");
         fs::create_dir_all(kit.join("src")).unwrap();
         fs::write(kit.join("kscript.json"), manifest.to_string()).unwrap();
-        fs::write(kit.join("src/index.kscript"), "// A bundle holds no code.\n").unwrap();
+        fs::write(
+            kit.join("src/index.kscript"),
+            "// A bundle holds no code.\n",
+        )
+        .unwrap();
         let before = app.state();
         app.fails(&["lib", "add", "./kit"], "KS_MANIFEST");
         assert_eq!(app.state(), before, "{name}");

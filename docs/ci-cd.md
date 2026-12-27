@@ -170,6 +170,8 @@ Keep `main` unchanged during a live cut. If it moves, inspect the two commits in
 | --- | --- | --- | --- |
 | `version=` | The newest final release. The only line that older updaters read, so it never names a candidate | Leaves it | Sets it |
 | `candidate=` (install.sh), `$candidate` (install.ps1, the newest only) | One candidate for each number without a final release | Adds or replaces its number's line | Removes its own and older lines |
+| `pinned_tag=`, `pinned_sha256=` | The library catalogue of the final release | Leaves them | Sets them |
+| `candidate_tag=`, `candidate_sha256=` | The library catalogue that `--rc` installs | Sets them | Leaves them |
 
 Use Python 3.11 or newer for the local release checks. Run `python3 -B tools/cut_release.py --version=patch` to print a proposal, and `python3 -B -m unittest discover -s tools -p 'test_*release.py'` for the planner and Linux publication tests. The tests use temporary repositories and a simulated GitHub CLI.
 

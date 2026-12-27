@@ -136,9 +136,16 @@ def plan(requested):
     tag, digest = pin["tag"], pin["sha256"]
     if not re.fullmatch(r"catalog/[0-9]+[.][0-9]+", tag) or not re.fullmatch(r"[0-9a-f]{64}", digest):
         raise ValueError("catalogue.json needs a catalog/RUN.ATTEMPT tag and a SHA-256")
-    for path, patterns in (
-            ("install.sh", (r"^ *pinned_tag=([^\r\n]*)", r"^ *pinned_sha256=([^\r\n]*)")),
-            ("install.ps1", (r"^ *\$pinnedTag = '([^'\r\n]*)'", r"^ *\$pinnedSha256 = '([^'\r\n]*)'"))):
+    # A final release and the newest candidate each keep their own catalogue.
+    if order(target)[3] == "stable":
+        names = (("install.sh", "pinned_tag", "pinned_sha256"),
+                 ("install.ps1", r"\$pinnedTag", r"\$pinnedSha256"))
+    else:
+        names = (("install.sh", "candidate_tag", "candidate_sha256"),
+                 ("install.ps1", r"\$candidateTag", r"\$candidateSha256"))
+    for path, *keys in names:
+        value = r"=([^\r\n]*)" if path.endswith(".sh") else r" = '([^'\r\n]*)'"
+        patterns = [rf"^ *{key}{value}" for key in keys]
         for pattern, value in zip(patterns, (tag, digest)):
             matches = list(re.finditer(pattern, files[path], re.MULTILINE))
             if len(matches) != 1:

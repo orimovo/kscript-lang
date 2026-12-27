@@ -1,4 +1,5 @@
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -39,9 +40,11 @@ def fixture(version, final=None, candidates=None):
         "image/Cargo.toml": f"[package]\n{image}",
         "Cargo.lock": f"version = 4\n[[package]]\n{cli}[[package]]\n{dependency}[[package]]\n{image}",
         "install.sh": (f"    version={final}\n{cut_release.MARK}\n{lines}"
-                       f"# 1.9.8\n    pinned_tag={TAG}\n    pinned_sha256={SHA}\n"),
+                       f"# 1.9.8\n    pinned_tag={TAG}\n    pinned_sha256={SHA}\n"
+                       f"    candidate_tag={TAG}\n    candidate_sha256={SHA}\n"),
         "install.ps1": (f"$version = '{final}'\r\n$candidate = '{''.join(candidates[-1:])}'\r\n"
-                        f"$pinnedTag = '{TAG}'\r\n$pinnedSha256 = '{SHA}'\r\n"),
+                        f"$pinnedTag = '{TAG}'\r\n$pinnedSha256 = '{SHA}'\r\n"
+                        f"$candidateTag = '{TAG}'\r\n$candidateSha256 = '{SHA}'\r\n"),
     }
 
 
@@ -59,13 +62,26 @@ class CutReleaseTests(unittest.TestCase):
     def pin(self, tag, digest):
         (self.root / "catalogue.json").write_text(f'{{"tag": "{tag}", "sha256": "{digest}"}}')
 
+    def catalogue_pins(self):
+        files = self.snapshot()
+        found = {}
+        for kind in ("pinned", "candidate"):
+            shell = re.search(rf"{kind}_tag=(\S+)\n +{kind}_sha256=(\S+)", files["install.sh"])
+            windows = re.search(rf"\${kind}Tag = '([^']*)'\s+\${kind}Sha256 = '([^']*)'",
+                                files["install.ps1"])
+            self.assertEqual(shell.groups(), windows.groups())
+            found[kind] = shell.groups()
+        return found["pinned"], found["candidate"]
+
     def test_installers_follow_the_catalogue_pin(self):
-        self.pin("catalog/2.1", "b" * 64)
-        self.cli("--version", "patch", "--write")
-        for text in (self.snapshot()[name] for name in ("install.sh", "install.ps1")):
-            self.assertIn("catalog/2.1", text)
-            self.assertIn("b" * 64, text)
-            self.assertNotIn(SHA, text)
+        final, newest = ("catalog/2.1", "b" * 64), ("catalog/3.1", "c" * 64)
+        self.pin(*final)
+        self.cli("--version=patch", "--write")
+        self.assertEqual(self.catalogue_pins(), (final, (TAG, SHA)))
+        # A candidate leaves the catalogue of the final release as it was.
+        self.pin(*newest)
+        self.cli("--version=1.10.0-rc.1", "--write")
+        self.assertEqual(self.catalogue_pins(), (final, newest))
 
     def populate(self, files):
         for path, text in files.items():

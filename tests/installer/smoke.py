@@ -404,8 +404,10 @@ function Get-KScriptAsset($Name, $Limit) {
         catalog = self.home / "libraries" / dist.CATALOG.name
         if not catalog.is_file():
             return text
-        pinned = re.search(r"pinned_?[Ss]ha256 ?= ?'?([0-9a-f]{64})", text)[1]
-        return text.replace(pinned, self.pinned or sha256(catalog.read_bytes()).hexdigest())
+        digest = self.pinned or sha256(catalog.read_bytes()).hexdigest()
+        for pinned in re.findall(r"(?:pinned|candidate)_?[Ss]ha256 ?= ?'?([0-9a-f]{64})", text):
+            text = text.replace(pinned, digest)
+        return text
 
     @staticmethod
     def libraries():
@@ -429,11 +431,19 @@ function Get-KScriptAsset($Name, $Limit) {
         candidate = "99.0.0-rc.2"
 
         def lines(text):
-            # As cut_release.py writes them, oldest first.
+            # As cut_release.py writes them, oldest first. The script's own
+            # candidate is replaced, whether it names one or not.
             if os.name == "nt":
-                return text.replace("$candidate = ''", f"$candidate = '{candidate}'")
-            mark = "oldest first.\n"
-            return text.replace(mark, f"{mark}    candidate=98.0.0-rc.1\n    candidate={candidate}\n")
+                text, found = re.subn(r"(?m)^\$candidate = '[^'\r\n]*'",
+                                      f"$candidate = '{candidate}'", text)
+            else:
+                text = re.sub(r"(?m)^    candidate=.*\n", "", text)
+                mark = "    # Release candidates that no final release has ended, oldest first.\n"
+                found = text.count(mark)
+                text = text.replace(
+                    mark, f"{mark}    candidate=98.0.0-rc.1\n    candidate={candidate}\n")
+            self.assertEqual(found, 1)
+            return text
 
         flag = ["--production"]
         requests = self.bootstrap(*flag, lines=lines)
@@ -441,10 +451,9 @@ function Get-KScriptAsset($Name, $Limit) {
         self.assertNotIn(candidate, requests[0])
         requests = self.bootstrap("--rc", *flag, lines=lines)
         self.assertIn(f"/v{candidate}/SHA256SUMS", requests[0])
-        if os.name != "nt":
-            # A line that names no candidate is refused before anything is fetched.
-            broken = lambda text: lines(text).replace(f"={candidate}", "=99.0.0/../x")
-            self.assertEqual(self.bootstrap("--rc", *flag, lines=broken, ok=False), [])
+        # A line that names no candidate is refused before anything is fetched.
+        broken = lambda text: lines(text).replace(candidate, "99.0.0/../x")
+        self.assertEqual(self.bootstrap("--rc", *flag, lines=broken, ok=False), [])
 
     def test_managed_update(self):
         marker = self.bin / ".kscript-install"
@@ -648,6 +657,12 @@ if ($key.Writes -ne 1) { throw 'Duplicate expanded entry' }
 
         self.assertEqual(self.bootstrap()[2:], expected(default, signed=dist.signed_catalogue()))
         self.verify(False)
+
+        # --rc takes the catalogue that the candidate was tested with.
+        script = (REPO / "install.sh").read_text()
+        key = "candidate_tag" if re.search(r"(?m)^    candidate=", script) else "pinned_tag"
+        newest = "download/" + re.search(rf"{key}=(\S+)", script)[1]
+        self.assertEqual(self.bootstrap("--rc")[2:], expected(newest, signed=dist.signed_catalogue()))
 
         # Publish a newer package and a distinct VSIX in the mock release.
         # Both must replace the offline snapshots on the next installation.

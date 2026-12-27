@@ -86,9 +86,11 @@ fn context_names_mcp_only_with_its_package_and_always_reports_linkage() {
     let context = invoke(project.command(&["context"]), 0);
     let result = &context["result"];
     assert_eq!(result["environment"], "prod");
-    // The project declares nothing and neither does this computer's user.
+    // The project declares nothing and neither does this computer's user. A
+    // build without `ide` has no library commands, so it names every command.
     let named = result["commands"].as_array().unwrap();
-    assert!(!named.iter().any(|cmd| cmd == "mcp"), "{named:?}");
+    let mcp = named.iter().any(|cmd| cmd == "mcp");
+    assert_eq!(mcp, !cfg!(feature = "ide"), "{named:?}");
     assert_eq!(
         result["toolLibraries"]["kscript/mcp"]["linked"],
         cfg!(feature = "mcp")

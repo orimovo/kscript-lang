@@ -326,8 +326,14 @@ pub(crate) const SETTINGS: &[(&str, &str)] = &[
     ("dependencies", "Packages the code imports."),
     ("devDependencies", "Packages only tests and tools import."),
     ("capabilities", "Reserved. A package must list none."),
-    ("bundle", "Makes a library a list of packages that lib add adds together."),
-    ("menu", "How a library lists the commands that are there only with it."),
+    (
+        "bundle",
+        "Makes a library a list of packages that lib add adds together.",
+    ),
+    (
+        "menu",
+        "How a library lists the commands that are there only with it.",
+    ),
     (
         "check",
         "The levels of the warnings of `kscript check`, and the standard they start from.",

@@ -40,7 +40,7 @@ Setup deletes only the files that it installs, never a folder with something els
 
 ## Pin a release and library catalogue
 
-The default commands install the catalogue pinned by the release, the one [catalogue.json](../catalogue.json) named when it was cut. To pin a compiler release with a specific catalogue, use the release tag in the script URL and `--libraries-tag` (`-LibrariesTag` on Windows). The tags are listed on the [compiler](https://github.com/orimovo/kscript-lang/releases) and [libraries](https://github.com/orimovo/kscript-libraries/releases) release pages. A preview catalogue can include prerelease packages. If a newer signed catalogue is already installed, the installer refuses to replace it with an older one, so pass its tag or a later one.
+The default commands install the catalogue pinned by the release, the one [catalogue.json](../catalogue.json) named when it was cut. The installers keep one pin for the newest final release and one for the newest candidate, which `--rc` uses. To pin a compiler release with a specific catalogue, use the release tag in the script URL and `--libraries-tag` (`-LibrariesTag` on Windows). The tags are listed on the [compiler](https://github.com/orimovo/kscript-lang/releases) and [libraries](https://github.com/orimovo/kscript-libraries/releases) release pages. A preview catalogue can include prerelease packages. If a newer signed catalogue is already installed, the installer refuses to replace it with an older one, so pass its tag or a later one.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/orimovo/kscript-lang/vX.Y.Z/install.sh | sh -s -- --developer --libraries-tag catalog/N.M
