@@ -1,6 +1,6 @@
 # Commands and projects: old KScript against native
 
-[All areas](README.md). 125 of 198 work.
+[All areas](README.md). 126 of 198 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -108,7 +108,7 @@
 | 15-102 | Sign in with another provider: issuer, client, secret, addresses, scopes, time | ✅ Works, written differently |  | kscript/oidc with its client in the private services file, so secrets stay out of the project (docs/security.md, areas 08-058 and 08-059) |  |  |
 | 15-103 | Be a sign-in provider for other apps | ❌ Missing | medium | None (areas 08-065 to 08-068) | No OpenID Connect provider |  |
 | 15-104 | Check a script and everything it imports | ✅ Works |  | kscript check, kscript check FILE Test: tests/diagnostics.rs |  |  |
-| 15-105 | Check a whole project, folder or several files | 🔨 Partly | medium | The entry and what it imports, or one named file | A file that nothing imports is never checked, and kscript check still reports no errors |  |
+| 15-105 | Check a whole project, folder or several files | ✅ Works | medium | `kscript check DIR`, or several files, checks every script, also tests and files that nothing imports, and counts them (docs/formatting.md). Test: tests/lint.rs::a_folder_is_checked_with_the_files_that_nothing_imports | | |
 | 15-106 | Several problems at once, with ready-made fixes and --fix | ✅ Works |  | Every mistake at once (14-058). JSON has the text edits of each that has a known correction, and kscript check --fix writes the certain ones (docs/formatting.md, Correct mistakes) Test: tests/mistakes.rs::what_is_certain_is_written_and_the_rest_is_reported |  |  |
 | 15-107 | Choose how serious each rule is, start from a standard, and fail on warnings | ✅ Works | medium | "check" in kscript.json sets each warning to off, warning or error, from the recommended or strict standard or a dependency's; // kscript: allow CODE silences one line; kscript check --print-config and --warnings-as-errors. Test: tests/lint.rs |  |  |
 | 15-108 | Tidy files in place, and fail in CI when one is not tidy | ✅ Works |  | kscript fmt and kscript fmt --check. Same as 14-092 and 14-093. Format on save works in the editor Test: tests/formatter.rs::a_project_is_formatted_in_place_and_checked |  |  |

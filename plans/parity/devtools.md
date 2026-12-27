@@ -1,6 +1,6 @@
 # Tests, debugging and errors: old KScript against native
 
-[All areas](README.md). 109 of 150 work.
+[All areas](README.md). 110 of 150 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -101,9 +101,9 @@
 | 14-096 | Formatting settings and rules for a project | ❌ Missing | low | One fixed style with four spaces | No indent, width, line ending, rule or exclude settings, and no kscript.rules.kscript | Answered for now: docs/formatting.md on main says there are no style options. Open only if you want settings back (15-110) |
 | 14-097 | Format HTML, CSS and SQL inside a script | 🔨 Partly | low | The editor can format a block with another formatter you have. kscript fmt leaves blocks as written (docs/language.md:1952) | Nothing on the command line |  |
 | 14-098 | Check a file and its imports without running it | ✅ Works |  | kscript check FILE, or kscript check in a project Test: tests/diagnostics.rs::errors_carry_registry_text_and_a_resolved_position |  |  |
-| 14-099 | Check every script in a folder or project | 🔨 Partly | medium | kscript check . checks the main file and what it imports | Scripts and test files that nothing imports are not checked, a folder without a main file is refused, and there is no summary for a folder (15-105) |  |
+| 14-099 | Check every script in a folder or project | ✅ Works | medium | `kscript check DIR`, or several files, checks every script, also tests and files that nothing imports, and counts them (docs/formatting.md). Test: tests/lint.rs::a_folder_is_checked_with_the_files_that_nothing_imports | | |
 | 14-100 | Warn about variables, functions and imports nobody uses, and code that never runs | ✅ Works | medium | kscript check and the editor warn about an import, binding, function that is not exported, or parameter of one that nothing reads (KS_UNUSED), code after return or throw (KS_DEAD_CODE), a dropped comparison (KS_DROPPED), a function printed instead of called (KS_NOT_CALLED) and, in the strict standard, an else after return. check --fix removes unused imports. Test: tests/lint.rs |  |  |
-| 14-101 | Fix simple problems from the command line | 🔨 Partly | low | kscript check --fix writes what is certain, in the program and what it imports (15-106). The editor offers the rest one at a time Test: tests/mistakes.rs::what_is_certain_is_written_and_the_rest_is_reported | The replacement of a deprecated function is only suggested, and a file that nothing imports is not reached (15-105) |  |
+| 14-101 | Fix simple problems from the command line | 🔨 Partly | low | `kscript check --fix` writes what is certain, in the program, what it imports, and with `check . --fix` every script. Test: tests/lint.rs, tests/mistakes.rs | The replacement of a deprecated function is only suggested: its arguments can differ |  |
 | 14-102 | Make warnings fail a build | ✅ Works | low | kscript check FILE --warnings-as-errors prints each warning and ends with exit code 3 Test: tests/mistakes.rs::warnings_fail_a_check_only_when_asked |  |  |
 | 14-103 | Choose which warnings apply, and share a set of rules | ✅ Works | medium | "check" in kscript.json sets each warning to off, warning or error, from the recommended or strict standard or a dependency's; // kscript: allow CODE silences one line; kscript check --print-config and --warnings-as-errors. Test: tests/lint.rs |  |  |
 | 14-104 | Warn when a deprecated function is used, and offer the new name | ✅ Works |  | @deprecated(use: name) and KS_DEPRECATED Test: tests/doc_attributes.rs |  |  |

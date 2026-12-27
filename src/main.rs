@@ -20,6 +20,8 @@ mod bodies;
 mod built_files;
 #[cfg(any(feature = "lsp", feature = "mcp", feature = "host"))]
 mod catalogue;
+#[cfg(feature = "host")]
+mod check_many;
 mod checked;
 #[cfg(feature = "ide")]
 mod chrome;
@@ -1224,6 +1226,8 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         return Ok(ExitCode::SUCCESS);
     }
     #[cfg(feature = "host")]
+    let many = check_many::targets(&mut args)?;
+    #[cfg(feature = "host")]
     entry::expand(&mut args)?;
     // The library knows what its command takes.
     #[cfg(all(feature = "host", feature = "ide"))]
@@ -1741,28 +1745,43 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         ));
     }
     #[allow(unused_mut)] // Without tools there is nothing to take.
-    let mut run = || {
+    let mut run = |args: &[String]| {
         command(
-            &args,
+            args,
             environment,
             script && !json_mode || human,
             #[cfg(all(feature = "host", feature = "ide"))]
             lifecycle.take(),
         )
     };
-    #[cfg(feature = "lsp")]
-    let data = match args.get(1) {
-        Some(file) if fix => mend::run(Path::new(file), &mut run),
-        _ => run(),
+    #[allow(unused_mut)] // As for `run`.
+    let mut one = |args: &[String]| -> Result<Value> {
+        #[cfg(feature = "lsp")]
+        let data = match args.get(1) {
+            Some(file) if fix => mend::run(Path::new(file), &mut || run(args)),
+            _ => run(args),
+        };
+        #[cfg(not(feature = "lsp"))]
+        let data = match fix {
+            true => Err(diagnostic(
+                "KS_TOOL_UNAVAILABLE",
+                "Fix mistakes with the developer CLI. This one lists them.",
+            )),
+            false => run(args),
+        };
+        data
+    };
+    #[cfg(feature = "host")]
+    let data = match &many {
+        Some(files) => check_many::run(files, environment != "prod", &mut |file| {
+            let mut words = args.clone();
+            words[1] = file.to_owned();
+            one(&words)
+        }),
+        None => one(&args),
     }?;
-    #[cfg(not(feature = "lsp"))]
-    let data = match fix {
-        true => Err(diagnostic(
-            "KS_FIX_UNAVAILABLE",
-            "Fix mistakes with the developer CLI. This one lists them.",
-        )),
-        false => run(),
-    }?;
+    #[cfg(not(feature = "host"))]
+    let data = one(&args)?;
     if let Value::String(output) = &data {
         // With nothing to add it does not wait for whoever reads the rest.
         if !output.is_empty() && !runtime::stuck() {

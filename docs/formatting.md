@@ -84,6 +84,14 @@ main.kscript:7:6      KS_NAME  Unknown name totl. Did you mean total?
 
 Every command that compiles shows this list: `check`, `run`, `serve`, `build` and `test`. The editor shows the same one.
 
+To check every script, also one that nothing imports, name a folder or several files. `--fix` and `--warnings-as-errors` work the same way.
+
+```sh
+kscript check .
+```
+
+It leaves out hidden folders, `target`, `node_modules` and folders with a `kscript.json` of their own. `kscript check` with no name still checks the main program.
+
 | Rule | Example |
 | --- | --- |
 | What follows from a mistake is not listed | After `let total = totl`, `echo total + 1` is silent |

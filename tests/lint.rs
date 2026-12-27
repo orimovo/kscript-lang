@@ -447,3 +447,55 @@ fn text_and_comments_that_do_not_do_what_they_look_like_are_warned_about() {
         ],
     );
 }
+
+/// Parity rows 14-099, 14-101 and 15-105.
+#[test]
+fn a_folder_is_checked_with_the_files_that_nothing_imports() {
+    let project = Project::new(&[
+        (
+            "main.kscript",
+            "import \"./lib/a.kscript\" { one }\necho one()\n",
+        ),
+        ("lib/a.kscript", "export fn one(): int => 1\n"),
+        ("lib/unused.kscript", "echo nope\n"),
+        ("lib/x.test.kscript", "fn testX() => assert(1 == bad)\n"),
+        // Neither a hidden folder nor another project is part of this one.
+        (".cache/h.kscript", "echo hidden\n"),
+        ("other/kscript.json", "{\"schemaVersion\":1}"),
+        ("other/o.kscript", "echo other\n"),
+    ]);
+    let found = |words: &[&str]| {
+        let (code, report) = project.run(words);
+        let list = report["diagnostics"].as_array();
+        let list = list.or_else(|| report["result"]["diagnostics"].as_array());
+        let found: Vec<String> = list
+            .unwrap_or_else(|| panic!("{report}"))
+            .iter()
+            .map(|one| one["message"].as_str().unwrap().to_owned())
+            .collect();
+        (code, found, report)
+    };
+    let (code, messages, _) = found(&["check", "."]);
+    assert_eq!(code, Some(3));
+    assert_eq!(messages, ["Unknown name nope", "Unknown name bad"]);
+    // Several files can be named, and a program covers what it imports.
+    let (code, messages, _) = found(&["check", "lib/a.kscript", "lib/unused.kscript"]);
+    assert_eq!(
+        (code, messages),
+        (Some(3), vec!["Unknown name nope".to_owned()])
+    );
+    project.write(
+        "lib/unused.kscript",
+        "import \"./a.kscript\" { one }\necho 1\n",
+    );
+    project.write("lib/x.test.kscript", "fn testX() => assert(1 == 1)\n");
+    let (code, _, report) = found(&["check", "."]);
+    assert_eq!(code, Some(0), "{report}");
+    assert_eq!(report["result"]["files"], 4);
+    // A file that nothing imports is warned about, and fixed, like any other.
+    let (code, _, _) = found(&["check", ".", "--warnings-as-errors"]);
+    assert_eq!(code, Some(3));
+    let (code, messages, report) = found(&["check", ".", "--fix"]);
+    assert_eq!((code, messages.len()), (Some(0), 0), "{report}");
+    assert_eq!(project.read("lib/unused.kscript"), "echo 1\n");
+}
