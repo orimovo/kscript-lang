@@ -219,12 +219,18 @@ static ACTIVE: AtomicUsize = AtomicUsize::new(0);
 
 impl Permit {
     fn acquire() -> Checked<Arc<Self>> {
-        ACTIVE
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
-                (n < 8).then_some(n + 1)
-            })
-            .map_err(|_| LIMIT)?;
-        Ok(Arc::new(Self))
+        // Written out, not `fetch_update`: a built program is made with the
+        // rustc its builder has, and a newer one calls that deprecated.
+        let mut n = ACTIVE.load(Ordering::Relaxed);
+        loop {
+            if n >= 8 {
+                Err(LIMIT)?;
+            }
+            match ACTIVE.compare_exchange_weak(n, n + 1, Ordering::Relaxed, Ordering::Relaxed) {
+                Ok(_) => return Ok(Arc::new(Self)),
+                Err(now) => n = now,
+            }
+        }
     }
 }
 
@@ -350,6 +356,7 @@ fn collect(
     ]))))
 }
 
+#[cfg(any(feature = "ide", test))]
 pub(crate) fn invoke(
     path: &Path,
     args: &Val,
@@ -367,6 +374,7 @@ pub(crate) fn invoke(
     )
 }
 
+#[cfg(any(feature = "ide", test))]
 pub(crate) fn invoke_in(
     directory: &Path,
     path: &Path,
