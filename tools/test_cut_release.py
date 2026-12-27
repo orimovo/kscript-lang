@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 
 import cut_release
@@ -82,6 +83,24 @@ class CutReleaseTests(unittest.TestCase):
         self.pin(*newest)
         self.cli("--version=1.10.0-rc.1", "--write")
         self.assertEqual(self.catalogue_pins(), (final, newest))
+
+    def test_cuts_the_installers_of_this_repository(self):
+        repository = Path(cut_release.__file__).resolve().parents[1]
+        files = {name: (repository / name).read_bytes().decode() for name in fixture("")}
+        current = tomllib.loads(files["Cargo.toml"])["package"]["version"]
+        core = current.split("-")[0].split(".")
+        following = f"{core[0]}.{core[1]}.{int(core[2]) + 1}"
+        for target, kind in ((following, "pinned"), (f"{following}-rc.1", "candidate")):
+            with self.subTest(target=target):
+                self.populate(files)
+                before = self.catalogue_pins()
+                self.pin("catalog/9999.1", "e" * 64)
+                self.cli(f"--version={target}", "--write")
+                pinned, candidate = self.catalogue_pins()
+                changed = ("catalog/9999.1", "e" * 64)
+                self.assertEqual(pinned, changed if kind == "pinned" else before[0])
+                self.assertEqual(candidate, changed if kind == "candidate" else before[1])
+                self.cli("--current")
 
     def populate(self, files):
         for path, text in files.items():
