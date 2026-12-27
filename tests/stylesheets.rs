@@ -204,6 +204,66 @@ mod enabled {
     }
 
     #[test]
+    fn indented_sass_fills_the_same_slots() {
+        let project = Project::new();
+        let source = "\
+// Theme
+   more about {not} a slot
+:root
+  {$theme}
+$x: {$gap}
+.p-{$size}
+  margin: {$gap * 2} // twice
+  font:
+    family: {$face}
+@media {$md}
+  .a
+    width: calc(100% - #{$x})
+    color: rgb(1,
+      2, {$blue})
+";
+        let vars = [
+            "theme.a=red",
+            "theme.b=1px",
+            "gap=4px",
+            "size=2",
+            "face=serif",
+            "md=(min-width: 8px)",
+            "blue=3",
+        ];
+        let css = project.sheet("a.ks.sass", source, &vars).unwrap();
+        let expected = source
+            .replace("{$theme}", "--a: red\n  --b: 1px")
+            .replace("{$gap}", "4px")
+            .replace("{$size}", "2")
+            .replace("{$gap * 2}", "8px")
+            .replace("{$face}", "serif")
+            .replace("{$md}", "(min-width: 8px)")
+            .replace("{$blue}", "3");
+        assert_eq!(css, expected);
+    }
+
+    #[test]
+    fn indented_sass_refuses_a_slot_in_the_wrong_place() {
+        let project = Project::new();
+        let vars = ["x=red", "theme.a=red"];
+        for source in [
+            "// {$x}\n",
+            "/* about\n   {$x} */\n",
+            "a\n  color: red // {$x}\n",
+            "{$x}\n  color: red\n",
+            "{$theme}\n",
+            "a\n  {$x}: red\n",
+            "a\n  color: red;\n",
+            "a {\n  color: {$x}\n}\n",
+            "a\n  background: url({$x})\n",
+        ] {
+            let refused = project.sheet("a.ks.sass", source, &vars);
+            assert!(refused.is_none(), "{source} {refused:?}");
+        }
+    }
+
+    #[test]
     fn other_braces_are_left_as_written() {
         let project = Project::new();
         let source = "\
@@ -399,8 +459,10 @@ $x: {$gap};
         project.run(&["one", "two", "--out", "out"], 3);
         assert!(!project.0.join("out").exists());
         project.put("s/a.ks.sass", "a\n  b: c\n");
-        project.run(&["s"], 3);
-        project.run(&["s/a.ks.sass"], 3);
+        project.put("s/a.sass", "a\n  b: c\n");
+        project.put("s/a.sass.ks.css", "a { b: c }");
+        project.run(&["s/a.ks.sass"], 0);
+        assert_eq!(project.read("s/a.sass"), "a\n  b: c\n");
         project.put("k/a.ks.ks.css", "a { b: c }");
         project.put("k/a.ks.css", "source");
         project.run(&["k/a.ks.ks.css"], 3);

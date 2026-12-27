@@ -161,7 +161,10 @@ fn jobs(options: &Options) -> Result<Vec<Job>, Value> {
             if !meta.is_symlink() && extension(input).is_none() {
                 return Err(error(
                     "KS_INPUT",
-                    format!("{} does not end in .ks.css or .ks.scss", shown(input)),
+                    format!(
+                        "{} does not end in .ks.css, .ks.scss or .ks.sass",
+                        shown(input)
+                    ),
                 ));
             }
             files.insert(input.clone());
@@ -169,12 +172,6 @@ fn jobs(options: &Options) -> Result<Vec<Job>, Value> {
         };
         for source in files {
             let end = extension(&source).ok_or_else(|| input_error(&source))?;
-            if end == ".ks.sass" {
-                return Err(error(
-                    "KS_CSS",
-                    format!("{}: indented Sass is not supported", shown(&source)),
-                ));
-            }
             let relative = source.strip_prefix(&base).unwrap_or(&source);
             let name = relative.file_name().and_then(|n| n.to_str());
             let name = name.ok_or_else(|| input_error(&source))?;
@@ -264,7 +261,9 @@ fn compile(job: &Job, vars: &css::Vars) -> Result<String, Value> {
         .take(css::SOURCE_LIMIT as u64 + 1)
         .read_to_string(&mut source)
         .map_err(|_| input_error(path))?;
-    css::compile(&source, extension(path) == Some(".ks.scss"), vars).map_err(|refused| {
+    let end = extension(path);
+    let (scss, indented) = (end == Some(".ks.scss"), end == Some(".ks.sass"));
+    css::compile(&source, scss, indented, vars).map_err(|refused| {
         json!({"code":"KS_CSS","message":refused.message,"file":shown(path),"line":refused.line})
     })
 }
@@ -412,7 +411,7 @@ fn main() -> ExitCode {
             if !human {
                 println!("{}", json!({"schemaVersion":1,"result":{"files":files}}));
             } else if files.is_empty() {
-                println!("No stylesheets found (files ending in .ks.css or .ks.scss).");
+                println!("No stylesheets found (files ending in .ks.css, .ks.scss or .ks.sass).");
             } else {
                 for file in files {
                     println!(

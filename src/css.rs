@@ -1,4 +1,5 @@
-//! `.ks.css` and `.ks.scss` stylesheets: `{$name}` slots filled from `--var`.
+//! `.ks.css`, `.ks.scss` and `.ks.sass` stylesheets: `{$name}` slots filled
+//! from `--var`.
 //! The stylesheet is the author's text. Values are untrusted: each is checked for
 //! the place its slot has in the CSS, and refused rather than repaired.
 use std::{borrow::Cow, collections::BTreeMap};
@@ -178,6 +179,8 @@ fn control_tag(rest: &[u8]) -> bool {
 struct Compiler<'a> {
     source: &'a [u8],
     scss: bool,
+    /// Indented Sass: a line is a statement and the indent gives the blocks.
+    indented: bool,
     vars: &'a Vars,
     /// The source with comments, strings and Sass blanked, to classify slots.
     shape: Vec<u8>,
@@ -208,6 +211,17 @@ impl Compiler<'_> {
         let mut slots: Vec<Slot> = Vec::new();
         let (mut i, mut start, mut braces) = (0, 0, 0usize);
         while i < s.len() {
+            // In indented Sass a comment that starts a line takes the lines
+            // that stand deeper below it.
+            if self.indented
+                && within.is_empty()
+                && parens.is_empty()
+                && (i == 0 || s[i - 1] == b'\n')
+                && let Some(end) = self.comment_block(i)?
+            {
+                (i, start) = (end, end);
+                continue;
+            }
             let c = s[i];
             let pair = [c, s.get(i + 1).copied().unwrap_or(0)];
             match within.last_mut() {
@@ -224,6 +238,10 @@ impl Compiler<'_> {
                 Some(Within::LineComment) => {
                     if c == b'\n' {
                         within.pop();
+                        // The same byte ends the line of indented Sass.
+                        if self.indented {
+                            continue;
+                        }
                     } else {
                         self.not_slot(i, "a comment")?;
                         self.blank(i, i + 1, b' ');
@@ -380,6 +398,18 @@ impl Compiler<'_> {
                     b'{' if braced(s, i).is_some() => {
                         return Err(self.refuse(i, "This slot is not a name or an expression"));
                     }
+                    b'\n' if self.indented && parens.is_empty() => {
+                        let indent = self.indent(start);
+                        let closer = match self.next_indent(i + 1) > indent {
+                            true => b'{',
+                            false => b';',
+                        };
+                        self.statement(start, i, closer, usize::from(indent > 0), &mut slots)?;
+                        start = i + 1;
+                    }
+                    b'{' | b'}' | b';' if self.indented && parens.is_empty() => {
+                        return Err(self.refuse(i, "Indented Sass has no braces or semicolons"));
+                    }
                     b'{' | b'}' | b';' if c != b';' || parens.is_empty() => {
                         if !parens.is_empty() {
                             return Err(self.refuse(i, "Unbalanced brackets"));
@@ -407,7 +437,62 @@ impl Compiler<'_> {
         {
             return Err(self.refuse(s.len(), "The stylesheet ends inside a block"));
         }
+        if self.indented && start < s.len() {
+            braces = usize::from(self.indent(start) > 0);
+        }
         self.statement(start, s.len(), b';', braces, &mut slots)
+    }
+
+    /// The spaces and tabs at the start of the line that holds `at`.
+    fn indent(&self, at: usize) -> usize {
+        self.source[at..]
+            .iter()
+            .take_while(|c| matches!(c, b' ' | b'\t'))
+            .count()
+    }
+
+    /// The indent of the next line that holds anything.
+    fn next_indent(&self, mut at: usize) -> usize {
+        while at < self.source.len() {
+            let indent = self.indent(at);
+            if !matches!(self.source.get(at + indent), None | Some(b'\n')) {
+                return indent;
+            }
+            at += indent + 1;
+        }
+        0
+    }
+
+    /// The end of the comment that starts the line at `from`, if one does.
+    fn comment_block(&mut self, from: usize) -> Result<Option<usize>, Refused> {
+        let s = self.source;
+        let own = self.indent(from);
+        let text = &s[from + own..];
+        if !text.starts_with(b"//") && !text.starts_with(b"/*") {
+            return Ok(None);
+        }
+        let line = |at: usize| {
+            s[at..]
+                .iter()
+                .position(|&c| c == b'\n')
+                .map_or(s.len(), |n| at + n + 1)
+        };
+        let mut end = line(from);
+        while end < s.len() {
+            let indent = self.indent(end);
+            let blank = matches!(s.get(end + indent), None | Some(b'\n'));
+            if !blank && indent <= own {
+                break;
+            }
+            end = line(end);
+        }
+        for at in from..end {
+            self.not_slot(at, "a comment")?;
+            if s[at] != b'\n' {
+                self.blank(at, at + 1, b' ');
+            }
+        }
+        Ok(Some(end))
     }
 
     fn not_slot(&self, i: usize, place: &str) -> Result<(), Refused> {
@@ -660,7 +745,8 @@ impl Compiler<'_> {
                 text.push('\n');
                 text.push_str(&indent);
             }
-            text.push_str(&format!("--{}: {value};", name.replace('.', "-")));
+            let end = if self.indented { "" } else { ";" };
+            text.push_str(&format!("--{}: {value}{end}", name.replace('.', "-")));
             if text.len() > OUTPUT_LIMIT {
                 return Err(self.refuse(slot.start, "The stylesheet grows past its limit"));
             }
@@ -791,7 +877,9 @@ fn component(s: &[u8], i: usize, depth: usize) -> Option<usize> {
 }
 
 /// Fill every slot of a stylesheet, or refuse all of it.
-pub fn compile(source: &str, scss: bool, vars: &Vars) -> Result<String, Refused> {
+/// `scss` reads Sass comments and `#{...}`, and `indented` the syntax without
+/// braces.
+pub fn compile(source: &str, scss: bool, indented: bool, vars: &Vars) -> Result<String, Refused> {
     let refuse = |message: &str| Refused {
         line: 1,
         message: message.into(),
@@ -810,7 +898,8 @@ pub fn compile(source: &str, scss: bool, vars: &Vars) -> Result<String, Refused>
         .replace(['\r', '\x0c'], "\n");
     let mut compiler = Compiler {
         source: source.as_bytes(),
-        scss,
+        scss: scss || indented,
+        indented,
         vars,
         shape: source.as_bytes().to_vec(),
         out: Vec::with_capacity(source.len()),

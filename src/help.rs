@@ -32,7 +32,7 @@ Libraries
 Developer tools
   test        Run .test.kscript files
   fmt         Format files in place
-  css         Compile .ks.css and .ks.scss stylesheets
+  css         Compile .ks.css, .ks.scss and .ks.sass stylesheets
   ide         Install the VS Code extension
   lsp         Start the language server
   debug       Stop, step and look inside a running file
@@ -445,7 +445,7 @@ FILE             This program only
             "kscript env [FILE] [--env NAME] [--read-env NAME]\n\nList the environments of the project, the one that runs and why, and where each\nsetting has its value from. A value from a .env file or the shell is never shown."
         }
         "css" => {
-            "kscript css [FILE|DIR]... [--out DIR] [--var name=value]\n\nFill the {$name} slots of .ks.css and .ks.scss files and write the CSS."
+            "kscript css [FILE|DIR]... [--out DIR] [--var name=value]\n\nFill the {$name} slots of .ks.css, .ks.scss and .ks.sass files and write the CSS."
         }
         "fmt" => {
             r#"kscript fmt [--check | --stdout] [FILE or FOLDER ...]

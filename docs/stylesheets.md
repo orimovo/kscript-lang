@@ -19,7 +19,7 @@ Save this as `styles/theme.ks.css`.
 kscript css styles --out public --var brand=#3355ff --var pad=12px
 ```
 
-This writes `public/theme.css`. A `.ks.scss` file becomes `.scss`; KScript does not compile Sass, so run your Sass tool afterwards.
+This writes `public/theme.css`. A `.ks.scss` file becomes `.scss` and a `.ks.sass` file, in the indented syntax, `.sass`; KScript does not compile Sass, so run your Sass tool afterwards.
 
 ## Common tasks
 
