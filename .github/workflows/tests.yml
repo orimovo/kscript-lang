@@ -89,7 +89,8 @@ jobs:
       PARTITIONS: >-
         ${{ matrix.os == 'ubuntu-24.04' && matrix.suite == 'host' && inputs.only == '' && 8 ||
             inputs.of == 4 && matrix.os == 'windows-2022' && matrix.suite == 'default' && 7 ||
-            inputs.of == 4 && matrix.os == 'macos-15' && matrix.suite == 'host' && 6 || inputs.of }}
+            inputs.of == 4 && matrix.os == 'windows-2022' && matrix.suite == 'host' && inputs.archives && 8 ||
+            inputs.of == 4 && (matrix.os == 'macos-15' || matrix.suite == 'default') && 6 || inputs.of }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps: &archive-steps
@@ -272,8 +273,7 @@ jobs:
           read -ra words <<< "$ONLY"
           cargo nextest run --locked --no-fail-fast --features host,lsp,mcp,fmt,debug,ide,fast-build --bins --tests -- "${words[@]}"
       # Use the pinned compiler directly for the many standalone builds.
-      # Keep the toolchain change local to the Windows default suite.
-      - if: matrix.suite == 'default' && runner.os == 'Windows'
+      - if: runner.os == 'Windows' && inputs.only == ''
         shell: pwsh
         run: |
           $compiler = rustup which rustc
@@ -315,10 +315,12 @@ jobs:
           else
             cargo nextest run --locked --no-fail-fast --partition count:${{ matrix.shard }}/${{ env.PARTITIONS }} --features host,lsp,mcp,fmt,debug,ide,fast-build --test it -E "$filter"
           fi
-      # Linux derives the same weighted partitions from either build.
-      - if: matrix.suite == 'host' && inputs.only == '' && runner.os == 'Linux'
+      # Every worker uses the same planner, including a local fallback.
+      - if: matrix.suite == 'host' && inputs.only == '' && env.PARTITIONS == 8
+        shell: bash
         env:
           KSCRIPT_REQUIRE_RELEASED_CATALOGUE: "1"
+          KSCRIPT_TEST_BATCH_NATIVE: ${{ runner.os == 'Windows' && steps.archive.outputs.ready == 'true' && '1' || '0' }}
           KSCRIPT_TEST_DOCS_DIR: ${{ runner.temp }}/docs-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.shard }}
           ARCHIVED: ${{ steps.archive.outputs.ready }}
         run: |
@@ -326,16 +328,16 @@ jobs:
           if [[ "$ARCHIVED" == true ]]; then
             build=(--archive-file target/archive/tests.tar.zst --extract-to . --extract-overwrite)
           fi
-          python3 -B tools/host_shards.py ${{ matrix.shard }} "$PARTITIONS" "${build[@]}"
+          ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/host_shards.py ${{ matrix.shard }} "$PARTITIONS" "${build[@]}"
       # Every target, with no filter. The archive and local build use the same features.
-      - if: runner.os != 'Linux' && matrix.suite == 'host' && inputs.only == '' && steps.archive.outputs.ready == 'true'
+      - if: matrix.suite == 'host' && inputs.only == '' && env.PARTITIONS != 8 && steps.archive.outputs.ready == 'true'
         env:
           KSCRIPT_REQUIRE_RELEASED_CATALOGUE: "1"
           # Only tests that explicitly build --native may batch this leg.
           KSCRIPT_TEST_BATCH_NATIVE: ${{ (runner.os == 'macOS' || runner.os == 'Windows') && '1' || '0' }}
           KSCRIPT_TEST_DOCS_DIR: ${{ runner.temp }}/docs-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.shard }}
         run: *run-archive
-      - if: runner.os != 'Linux' && matrix.suite == 'host' && inputs.only == '' && steps.archive.outputs.ready != 'true'
+      - if: matrix.suite == 'host' && inputs.only == '' && env.PARTITIONS != 8 && steps.archive.outputs.ready != 'true'
         env:
           KSCRIPT_REQUIRE_RELEASED_CATALOGUE: "1"
         run: cargo nextest run --locked --no-fail-fast --partition count:${{ matrix.shard }}/${{ env.PARTITIONS }} --features host,lsp,mcp,fmt,debug,ide,fast-build --bins --tests
@@ -391,7 +393,8 @@ jobs:
       matrix:
         os: [windows-2022]
         suite: [host]
-        shard: ${{ fromJSON(inputs.shards) }}
+        # Main builds locally on four runners to refresh its cache.
+        shard: ${{ fromJSON(inputs.of == 4 && inputs.archives && '[1, 2, 3, 4, 5, 6, 7, 8]' || inputs.shards) }}
     env: *test-environment
     runs-on: *test-runner
     timeout-minutes: 25
@@ -409,11 +412,7 @@ jobs:
         suite: [default]
         shard: ${{ fromJSON(inputs.of == 4 && '[1, 2, 3, 4, 5, 6, 7]' || inputs.shards) }}
         exclude:
-          - {os: ubuntu-24.04, shard: 5}
-          - {os: ubuntu-24.04, shard: 6}
           - {os: ubuntu-24.04, shard: 7}
-          - {os: macos-15, shard: 5}
-          - {os: macos-15, shard: 6}
           - {os: macos-15, shard: 7}
     runs-on: *test-runner
     timeout-minutes: 25

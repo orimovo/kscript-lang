@@ -178,6 +178,23 @@ python3 -B tests/good.py --entry tests/worker_deaths.py
         self.assertEqual(set(short), {"tests/future.py", "tests/good.py --entry tests/worker_deaths.py"})
         self.assertEqual(short | long, both)
 
+    def test_extra_lane_is_disjoint_and_only_active_in_the_configured_part(self):
+        self.put("tests/new_projects.py", "")
+        self.put("tests/redis_server.py", "")
+        self.put(e.SERVICES, """set -eu
+python3 -B tests/new_projects.py
+python3 -B tests/redis_server.py python3 -B tests/shared_state.py
+python3 -B tests/good.py
+""")
+        service = ["--service", self.root / "service", "--part"]
+        all_checks = self.run_it(*service, "queues")
+        lanes = [self.run_it(*service, "queues", "--lane", lane) for lane in ("default", "long", "extra")]
+        self.assertEqual([list(row) for row in lanes], [
+            ["tests/good.py"], ["tests/redis_server.py python3 -B tests/shared_state.py"], ["tests/new_projects.py"]])
+        self.assertEqual(lanes[0] | lanes[1] | lanes[2], all_checks)
+        self.assertIn("tests/new_projects.py", self.run_it(*service, "deaths", "--lane", "default"))
+        self.assertEqual(e.lane_for(["-B", "tests/storage.py", "--entry", "new.kscript"], "rest"), "extra")
+
     def test_package_lanes_include_new_checks_and_fail_on_empty_selection(self):
         self.put("tests/reload.py", "")
         self.put(e.PACKAGES, "python3 -B tests/reload.py\npython3 -B tests/good.py\n")

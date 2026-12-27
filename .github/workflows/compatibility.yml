@@ -172,6 +172,9 @@ jobs:
         # The others are parts of the list with a database, which only Linux runs.
         part: [packages, rest, queues, deaths]
         lane: [default, long]
+        include:
+          - {os: ubuntu-24.04, part: queues, lane: extra}
+          - {os: ubuntu-24.04, part: rest, lane: extra}
         exclude:
           # Non-Linux jobs run all package tests once with their native host.
           - {os: macos-15, lane: long}
