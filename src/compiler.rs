@@ -5598,7 +5598,11 @@ impl Compiler<'_, '_> {
                     return Ok("bool".into());
                 }
                 self.unimported_method(&t, &base, name)?;
-                self.untyped_library_method(&base, name)?;
+                // A call whose result is dropped is refused for that, which
+                // for a security verb says more.
+                if !self.dropped.contains_key(&updates::node(e)) {
+                    self.untyped_library_method(&base, name)?;
+                }
                 let given = self.builtin_args(&base, name, args)?;
                 let arity = given.count;
                 if let Some(kind) = given.kind {
