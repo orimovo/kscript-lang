@@ -83,6 +83,8 @@ jobs:
       # less to write and link. Debug assertions and overflow checks stay on.
       CARGO_PROFILE_DEV_DEBUG: '0'
       ONLY: ${{ inputs.only }}
+      # The extra Windows shards below apply only to the full default suite.
+      PARTITIONS: ${{ inputs.of == 4 && matrix.os == 'windows-2022' && matrix.suite == 'default' && 7 || inputs.of }}
     # runner-warden (home-ci) when the repo variable for that OS is set, never for
     # fork pull requests: their code always runs on GitHub's runners.
     runs-on: &test-runner ${{ !startsWith(github.ref, 'refs/heads/mergify/merge-queue/') && !startsWith(github.head_ref, 'mergify/') && github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (matrix.os == 'ubuntu-24.04' && vars.WARDEN_LINUX || matrix.os == 'windows-2022' && vars.WARDEN_WINDOWS || matrix.os == 'macos-15' && vars.WARDEN_MACOS) || matrix.os }}
@@ -171,7 +173,7 @@ jobs:
         # suites. A missing or incompatible archive can still build cold.
         if: >-
           !contains(needs.*.result, 'success') || runner.os == 'Linux' ||
-          (matrix.suite == 'default' && (matrix.shard == 2 || matrix.shard == inputs.of))
+          (matrix.suite == 'default' && (matrix.shard == 2 || matrix.shard == env.PARTITIONS))
         with:
           cache-bin: 'false'
           key: frontend
@@ -223,15 +225,23 @@ jobs:
         run: |
           read -ra words <<< "$ONLY"
           cargo nextest run --locked --no-fail-fast --features host,lsp,mcp,fmt,debug,ide,fast-build --bins --tests -- "${words[@]}"
+      # Use the pinned compiler directly for the many standalone builds.
+      # Keep the toolchain change local to the Windows default suite.
+      - if: matrix.suite == 'default' && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $compiler = rustup which rustc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Split-Path -Parent $compiler >> $env:GITHUB_PATH
       # Extract in the checkout to restore the exact binary paths used by
       # the examples, integration tests and starter upgrade check.
       - if: matrix.suite == 'default' && steps.archive.outputs.ready == 'true'
         env:
           KSCRIPT_TEST_BATCH_NATIVE: '1'
-        run: &run-archive cargo nextest run --archive-file target/archive/tests.tar.zst --extract-to . --extract-overwrite --no-fail-fast --partition count:${{ matrix.shard }}/${{ inputs.of }}
+        run: &run-archive cargo nextest run --archive-file target/archive/tests.tar.zst --extract-to . --extract-overwrite --no-fail-fast --partition count:${{ matrix.shard }}/${{ env.PARTITIONS }}
       - if: matrix.suite == 'default' && steps.archive.outputs.ready != 'true'
-        run: cargo nextest run --locked --no-fail-fast --partition count:${{ matrix.shard }}/${{ inputs.of }}
-      - if: matrix.suite == 'default' && matrix.shard == inputs.of
+        run: cargo nextest run --locked --no-fail-fast --partition count:${{ matrix.shard }}/${{ env.PARTITIONS }}
+      - if: matrix.suite == 'default' && matrix.shard == env.PARTITIONS
         shell: bash
         env:
           ARCHIVED: ${{ steps.archive.outputs.ready }}
@@ -253,9 +263,9 @@ jobs:
           unset KSCRIPT_CATALOG
           filter='test(/^(catalogue|projects|update|lsp|mcp|debug|commands)::/)'
           if [[ "$ARCHIVED" == true ]]; then
-            cargo nextest run --archive-file target/archive/tests.tar.zst --extract-to . --extract-overwrite --no-fail-fast --partition count:${{ matrix.shard }}/${{ inputs.of }} -E "binary(=it) & $filter"
+            cargo nextest run --archive-file target/archive/tests.tar.zst --extract-to . --extract-overwrite --no-fail-fast --partition count:${{ matrix.shard }}/${{ env.PARTITIONS }} -E "binary(=it) & $filter"
           else
-            cargo nextest run --locked --no-fail-fast --partition count:${{ matrix.shard }}/${{ inputs.of }} --features host,lsp,mcp,fmt,debug,ide,fast-build --test it -E "$filter"
+            cargo nextest run --locked --no-fail-fast --partition count:${{ matrix.shard }}/${{ env.PARTITIONS }} --features host,lsp,mcp,fmt,debug,ide,fast-build --test it -E "$filter"
           fi
       # Every target, with no filter. The archive and local build use the same features.
       - if: matrix.suite == 'host' && inputs.only == '' && steps.archive.outputs.ready == 'true'
@@ -266,19 +276,19 @@ jobs:
       - if: matrix.suite == 'host' && inputs.only == '' && steps.archive.outputs.ready != 'true'
         env:
           KSCRIPT_REQUIRE_RELEASED_CATALOGUE: "1"
-        run: cargo nextest run --locked --no-fail-fast --partition count:${{ matrix.shard }}/${{ inputs.of }} --features host,lsp,mcp,fmt,debug,ide,fast-build --bins --tests
+        run: cargo nextest run --locked --no-fail-fast --partition count:${{ matrix.shard }}/${{ env.PARTITIONS }} --features host,lsp,mcp,fmt,debug,ide,fast-build --bins --tests
       # Right after it: target/debug/kscript still has every feature.
       - name: Move the starters of the last release to this build
         if: matrix.suite == 'host' && matrix.shard == 1 && inputs.only == '' && runner.os == 'Linux'
         run: python3 -B tools/starter_upgrade.py --new target/debug/kscript
-      - if: matrix.suite == 'default' && matrix.shard == inputs.of
+      - if: matrix.suite == 'default' && matrix.shard == env.PARTITIONS
         run: cargo nextest run --locked --features fmt --test it -E 'test(/^formatter::/)'
       # Windows and macOS run this build in parallel with the archives.
       - if: matrix.suite == 'host' && matrix.shard == 2 && inputs.only == '' && runner.os == 'Linux'
         run: &parallel-tests cargo nextest run --locked --features parallel-exec,host --bin kscript --test it -E 'kind(bin) | test(/^(parallel|parallel_reads)::/)'
       # Last: it builds kscript again, with a throwaway publisher key.
       - name: Refuse a catalogue that its publisher did not sign
-        if: matrix.suite == 'host' && matrix.shard == inputs.of && inputs.only == '' && runner.os == 'Linux'
+        if: matrix.suite == 'host' && matrix.shard == env.PARTITIONS && inputs.only == '' && runner.os == 'Linux'
         run: python3 -B tests/signed_catalogue.py
       - name: Name the failed tests
         if: failure()
@@ -294,7 +304,14 @@ jobs:
       matrix:
         os: ${{ fromJSON(inputs.os) }}
         suite: [default]
-        shard: ${{ fromJSON(inputs.shards) }}
+        shard: ${{ fromJSON(inputs.of == 4 && '[1, 2, 3, 4, 5, 6, 7]' || inputs.shards) }}
+        exclude:
+          - {os: ubuntu-24.04, shard: 5}
+          - {os: ubuntu-24.04, shard: 6}
+          - {os: ubuntu-24.04, shard: 7}
+          - {os: macos-15, shard: 5}
+          - {os: macos-15, shard: 6}
+          - {os: macos-15, shard: 7}
     runs-on: *test-runner
     timeout-minutes: 25
     steps: *frontend-steps
@@ -308,6 +325,7 @@ jobs:
       fail-fast: false
       matrix:
         os: ${{ fromJSON(inputs.os) }}
+        suite: [parallel]
         exclude:
           - os: ubuntu-24.04
     runs-on: *test-runner

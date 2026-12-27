@@ -8,6 +8,24 @@ import macos_cross
 
 
 class MacosCross(unittest.TestCase):
+    def test_both_mac_suites_receive_the_same_two_builds(self):
+        ci = (Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml").read_text()
+        build, tests = ci.split("\n  macos-binaries:\n")[1].split("\n  performance:\n")[0].split("\n  package-macos:\n")
+        self.assertIn("profile: [prod, dev]", build)
+        self.assertIn("name: macos-binaries-${{ matrix.profile }}", build)
+        self.assertIn("needs: macos-binaries", tests)
+        self.assertIn("suite: [install, attacks]", tests)
+        for profile in ("prod", "dev"):
+            self.assertIn(f"name: macos-binaries-{profile}\n          path: macos/{profile}", tests)
+        for job in (build, tests):
+            self.assertIn("fail-fast: false", job)
+        for script in ("preview.py", "dist.py --bin-dir macos/prod", "dist.py --bin-dir macos/dev",
+                       "smoke.py", "guide.py", "uninstall.py", "attacks.py"):
+            step = tests.split(script)[0].rsplit("- name:", 1)[1]
+            suite = "attacks" if script == "attacks.py" else "install"
+            self.assertEqual(tests.count(script), 1)
+            self.assertIn(f"if: matrix.suite == '{suite}'", step)
+
     def test_an_unpinned_archive_is_refused(self):
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaises(ValueError):

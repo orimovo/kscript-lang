@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -16,7 +17,7 @@ WORKFLOW = (Path(__file__).resolve().parents[1] / ".github/workflows/tests.yml")
 class TestArchives(unittest.TestCase):
     def test_archive_has_the_same_targets_and_unfiltered_partitions(self):
         producer, tests = WORKFLOW.split("\n  archives:\n")[1].split("\n  frontend:\n")
-        partition = "--no-fail-fast --partition count:${{ matrix.shard }}/${{ inputs.of }}"
+        partition = "--no-fail-fast --partition count:${{ matrix.shard }}/${{ env.PARTITIONS }}"
         local = "run: cargo nextest run --locked " + partition
         shared = "run: cargo nextest archive --locked --archive-file target/tests.tar.zst"
         targets = [line.strip()[len(local):] for line in tests.splitlines() if line.strip().startswith(local)]
@@ -47,13 +48,27 @@ class TestArchives(unittest.TestCase):
                 self.assertIn(f"suite: [{suite}]", job)
                 self.assertIn("fail-fast: false", job)
             self.assertIn(f"needs: archives{suffix}\n", consumer)
-            self.assertIn("shard: ${{ fromJSON(inputs.shards) }}", consumer)
+            if not suffix:
+                self.assertIn("shard: ${{ fromJSON(inputs.shards) }}", consumer)
             if suffix:
                 self.assertIn("if: *build-archives", producer)
                 self.assertIn("steps: *archive-steps", producer)
                 self.assertIn("!cancelled() && !inputs.docs && inputs.only == ''", consumer)
                 self.assertIn("steps: *frontend-steps", consumer)
         self.assertIn("if: contains(needs.*.result, 'success')", WORKFLOW)
+
+    def test_extra_partitions_cover_the_entire_windows_default_suite_once(self):
+        default = WORKFLOW.split("\n  frontend-default:\n")[1].split("\n\n")[0]
+        self.assertIn("PARTITIONS: ${{ inputs.of == 4 && matrix.os == 'windows-2022' && "
+                      "matrix.suite == 'default' && 7 || inputs.of }}", WORKFLOW)
+        full = re.search(r"shard: .*fromJSON\(inputs.of == 4 && '(.+)' \|\| inputs.shards\)", default)
+        shards = json.loads(full[1])
+        excluded = re.findall(r"- \{os: (.*?), shard: (\d+)\}", default)
+        for system, count in (("ubuntu-24.04", 4), ("macos-15", 4), ("windows-2022", 7)):
+            selected = [i for i in shards if (system, str(i)) not in excluded]
+            self.assertEqual(selected, list(range(1, count + 1)))
+        self.assertEqual(WORKFLOW.count("matrix.suite == 'default' && matrix.shard == env.PARTITIONS"), 2)
+        self.assertIn("matrix.suite == 'default' && matrix.shard == 2", WORKFLOW)
 
     def test_parallel_build_and_lint_run_once_per_selected_platform(self):
         frontend, parallel = WORKFLOW.split("\n  frontend:\n")[1].split("\n  parallel:\n")
@@ -65,7 +80,7 @@ class TestArchives(unittest.TestCase):
         self.assertNotIn("needs:", parallel)
         self.assertIn("!inputs.docs && inputs.only == ''", parallel)
         self.assertIn("contains(fromJSON(inputs.os), 'windows-2022') || contains(fromJSON(inputs.os), 'macos-15')", parallel)
-        self.assertIn("os: ${{ fromJSON(inputs.os) }}\n        exclude:\n          - os: ubuntu-24.04", parallel)
+        self.assertIn("os: ${{ fromJSON(inputs.os) }}\n        suite: [parallel]\n        exclude:\n          - os: ubuntu-24.04", parallel)
         self.assertIn("fail-fast: false", parallel)
 
     def test_compile_time_paths_and_revision_must_match(self):
