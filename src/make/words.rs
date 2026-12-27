@@ -71,7 +71,6 @@ const FLAGS: &[(&str, &[&str])] = &[
     ("markdown", &["--title", "--layout"]),
     ("document", &["--title", "--template"]),
     ("mail", &["--subject", "--vars"]),
-    ("job", &["--add"]),
     ("native", &["--min", "--max"]),
     ("type", &["--sample"]),
     ("view", &["--add"]),
@@ -157,6 +156,7 @@ pub(crate) fn help(kind: &str) -> Option<String> {
     flags.extend(known.map_or(&[][..], |(_, flags)| flags));
     if kind != "app" {
         flags.push("--force");
+        flags.push("--add");
     }
     if listed.is_some() && kind != "route" {
         flags.push("--dir");
@@ -201,7 +201,7 @@ impl Words {
         while let Some(arg) = args.next() {
             if arg == "--dry-run" {
                 words.dry = true;
-            } else if arg == "--force" && kind != "app" {
+            } else if matches!(arg.as_str(), "--force" | "--add") && kind != "app" {
                 words.flags.insert(arg.clone(), String::new());
             } else if arg == "--dir" && !matches!(kind, "app" | "route" | "docker" | "deploy") {
                 let value = args.next().filter(|v| !v.starts_with('-') && !v.is_empty());

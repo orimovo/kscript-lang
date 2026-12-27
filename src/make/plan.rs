@@ -8,7 +8,11 @@ use std::{
 };
 
 /// What the generated code imports. No other package gets a right from here.
-const PACKAGES: [&str; 29] = [
+const PACKAGES: [&str; 33] = [
+    "kscript/desktop",
+    "kscript/document",
+    "kscript/mail",
+    "kscript/terminal",
     "kscript/job",
     "kscript/queue",
     "kscript/auth",
@@ -369,6 +373,14 @@ impl Plan {
                 let list = need["needs"].as_array().into_iter().flatten();
                 let list = list.filter_map(Value::as_str).map(str::to_owned);
                 rights.insert(package.to_owned(), list.collect());
+            }
+        }
+        // A mail is sent by the host, which `lib add` cannot see from a file
+        // that is not there yet.
+        if missing.iter().any(|name| name == "kscript/mail") {
+            let needs = rights.entry("kscript/mail".into()).or_default();
+            if !needs.iter().any(|r| r == "service") {
+                needs.push("service".into());
             }
         }
         let listed: Vec<_> = missing

@@ -479,6 +479,21 @@ fn samples(
     flags: &BTreeMap<String, String>,
 ) -> Result<Value> {
     let files = generate(root, kind, names, force, dir, flags)?;
+    // With `--add` the libraries come first, checked in a copy of the project.
+    if flags.contains_key("--add") {
+        let mut words = words::Words::parse(kind, &["--add".to_owned()])?;
+        words.dry = dry;
+        if force {
+            words.flags.insert("--force".into(), String::new());
+        }
+        let plan = plan::Plan {
+            new: files,
+            alone: true,
+            written: vec![],
+            ..plan::Plan::default()
+        };
+        return plan.finish(root, &words, false);
+    }
     if !dry {
         write_over(root, &files, force)?;
     }
@@ -493,10 +508,12 @@ fn samples(
         "kscript/component",
         "kscript/database",
         "kscript/desktop",
+        "kscript/docker",
         "kscript/document",
         "kscript/html",
         "kscript/job",
         "kscript/mail",
+        "kscript/migration",
         "kscript/orm",
         "kscript/queue",
         "kscript/terminal",
