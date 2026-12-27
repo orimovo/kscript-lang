@@ -28,7 +28,7 @@ class Profiles(unittest.TestCase):
                 self.assertEqual(flags, {"CARGO_PROFILE_RELEASE_LTO": "thin", "CARGO_PROFILE_RELEASE_CODEGEN_UNITS": "16"})
             else:
                 self.assertEqual(flags, {"CARGO_PROFILE_RELEASE_LTO": "off", "CARGO_PROFILE_RELEASE_CODEGEN_UNITS": "64",
-                                         "CARGO_PROFILE_RELEASE_OPT_LEVEL": "0"})
+                                         "CARGO_PROFILE_RELEASE_OPT_LEVEL": "0" if system == "Windows" else "1"})
         self.assertEqual(profile.recipe("dev", "Linux", "ARM64", native_ci=False), (
             profile.recipe("dev", "Linux", "ARM64")[0], {}))
         self.assertEqual(profile.recipe("static", "Linux", "X64")[0][-2:], ["--target", profile.MUSL])
@@ -44,7 +44,7 @@ class Profiles(unittest.TestCase):
             self.assertEqual(full.args, run.call_args.args)
             self.assertIn("--release", full.args[0])
             self.assertNotIn("CARGO_PROFILE_RELEASE_OPT_LEVEL", full.kwargs["env"])
-            self.assertEqual(run.call_args.kwargs["env"]["CARGO_PROFILE_RELEASE_OPT_LEVEL"], "0")
+            self.assertEqual(run.call_args.kwargs["env"]["CARGO_PROFILE_RELEASE_OPT_LEVEL"], "1")
 
     def test_apple_silicon_profiles_match_the_pinned_cross_build(self):
         target = ["--target", "aarch64-apple-darwin"]

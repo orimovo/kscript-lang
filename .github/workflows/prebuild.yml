@@ -84,7 +84,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           cache-bin: 'false'
-          key: ${{ matrix.profile == 'dev' && (matrix.os == 'macos-15-intel' || endsWith(matrix.os, '-arm')) && 'native-dev-o0-v1' || matrix.profile == 'dev' && 'package-debian-12' || format('package-debian-12-{0}', matrix.profile) }}
+          key: ${{ matrix.profile == 'dev' && (matrix.os == 'macos-15-intel' || endsWith(matrix.os, '-arm')) && 'native-dev-v2' || matrix.profile == 'dev' && 'package-debian-12' || format('package-debian-12-{0}', matrix.profile) }}
           # These settings have no main-branch producer. Seed dependencies for
           # subsequent pushes to this PR, isolated from main and releases.
           save-if: ${{ matrix.os == 'macos-15-intel' || (matrix.profile == 'dev' && endsWith(matrix.os, '-arm')) }}

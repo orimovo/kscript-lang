@@ -28,7 +28,7 @@ def recipe(profile, system, arch, *, native_ci=True):
         elif native_ci and (system, arch) in (("Linux", "ARM64"), ("Windows", "ARM64"), ("macOS", "X64")):
             # Package checks exercise all developer tools without size optimisation.
             flags = {"CARGO_PROFILE_RELEASE_LTO": "off", "CARGO_PROFILE_RELEASE_CODEGEN_UNITS": "64",
-                     "CARGO_PROFILE_RELEASE_OPT_LEVEL": "0"}
+                     "CARGO_PROFILE_RELEASE_OPT_LEVEL": "0" if system == "Windows" else "1"}
         elif system == "macOS" and arch == "X64":
             flags = {"CARGO_PROFILE_RELEASE_LTO": "off", "CARGO_PROFILE_RELEASE_CODEGEN_UNITS": "16"}
     elif profile == "minimal":
