@@ -36,6 +36,12 @@ permissions:
   contents: read
   actions: read
 
+# A warning stops the build. Every workflow that shares a cache or a prebuilt
+# archive sets the same, as both are keyed on it.
+env:
+  RUSTFLAGS: -D warnings
+  KSCRIPT_TEST_DENY_WARNINGS: '1'
+
 jobs:
   checks:
     if: inputs.only == ''
@@ -519,6 +525,14 @@ jobs:
         run: cargo fmt --all --check
       - if: matrix.check == 'lint'
         run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+      # What only a build that leaves a feature out warns about.
+      - if: matrix.check == 'lint' && runner.os == 'Linux'
+        name: Clippy without all features
+        shell: bash
+        run: |
+          for features in '' fast-build fmt parallel-exec,host host,fast-build stats_alloc ide host,mcp,lsp,debug; do
+            cargo clippy --locked --workspace --all-targets --features "$features" -- -D warnings
+          done
       # Use the native runner shell. Windows ACL tests must run in the same
       # environment as the other host and installer checks.
       - if: startsWith(matrix.check, 'tests')
