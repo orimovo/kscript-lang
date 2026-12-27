@@ -2238,10 +2238,11 @@ An unknown named field is `KS_LABEL`, beside a record too, an unknown `.word` is
 | --- | --- |
 | Tests | `== != < <= > >=`, `in`, `not in` with the field on the left, `->startsWith(x)`, `->endsWith(x)`, `->contains(x)`. A `bool` field is a test by itself. Join them with `and`, `or`, `not` and brackets |
 | Value | Any expression of the field's type. For an order it may lie outside the field's own rules, as in `.id > 0`. `== null` and `!= null` work on every field |
+| A second field | `.sold > .stock`. Both hold the same kind of value, and IDs the same model. Not money, hidden, a list or a map. Needs a `kscript/orm` that knows `other` |
 | `ignoreCase` | After the text, or `ignoreCase: flag` |
-| The library gets | Plain data, never the text: `{all: [..]}`, `{any: [..]}`, `{not: node}` and `{field, op, value}`. `op` is `eq ne lt le gt ge in startsWith endsWith contains`. `fold: bool` is there when the call names `ignoreCase` |
+| The library gets | Plain data, never the text: `{all: [..]}`, `{any: [..]}`, `{not: node}`, `{field, op, value}` and `{field, op, other}`. `op` is `eq ne lt le gt ge in startsWith endsWith contains`. `fold: bool` is there when the call names `ignoreCase` |
 | With named fields | `where(self, values?: Self.Partial, test?: Self.Filter)` takes one of the two. Both are `KS_ARGUMENT`, neither is `KS_MISSING` |
-| Refused | An unknown field is `KS_ENUM`, a wrong value or an operator the type does not have `KS_TYPE`, a relation `KS_RELATION`, another file's `private` field `KS_PRIVATE`, a second field on the right `KS_ARGUMENT` |
+| Refused | An unknown field is `KS_ENUM`, a wrong value or an operator the type does not have `KS_TYPE`, a relation `KS_RELATION`, another file's `private` field `KS_PRIVATE`, a field compared with itself `KS_ARGUMENT` |
 | `hidden` field | Only `==` and `!=`, with a plain value |
 | Limits | 8 levels and 64 tests (`KS_LIMIT`) |
 | Data from outside | Cannot be a condition. Write the test and put the data in as its value |
