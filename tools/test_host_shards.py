@@ -8,7 +8,7 @@ from host_shards import SITE_TESTS, batches, default_durations, durations, inven
 
 class HostShards(unittest.TestCase):
     def test_default_shards_cover_every_name_and_reserve_formatter_time(self):
-        for platform, count in (("linux", 8), ("darwin", 10), ("win32", 10)):
+        for platform, count in (("linux", 6), ("darwin", 7), ("win32", 7)):
             times = default_durations(platform)
             cases = [("it", name) for name in times] + [("lib", "new"), ("bin", "new")]
             parts = [partition(cases, times, i, count, default=True) for i in range(1, count + 1)]
