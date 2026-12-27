@@ -111,7 +111,7 @@ kscript tree main.kscript --why acme/math
 kscript run main.kscript --locked
 ```
 
-The output field is `42`. Review and commit the lockfile. Editing the library requires a deliberate lock refresh. Editing `main.kscript` or other files of the application itself does not. Keep helpers private by omitting `export`. The compiler loads each reachable module once and binds calls to numeric function IDs before execution. A loop can call an imported function without resolving the package on every iteration. The [performance gate](performance.md) compares imported and local calls.
+The output field is `42`. Review and commit the lockfile. It is a library of your own, so a run takes an edit of it and renews the lock, also when the library holds a right. `--locked` stops on the edit. Editing `main.kscript` or other files of the application needs no new lock at all. Keep helpers private by omitting `export`. The compiler loads each reachable module once and binds calls to numeric function IDs before execution. A loop can call an imported function without resolving the package on every iteration. The [performance gate](performance.md) compares imported and local calls.
 
 Only local source packages and relative source imports work today. See the [shop](../examples/shop/main.kscript) for money, named parameters and flags. Read the [lockfile trust boundary](security.md) before using external code.
 
@@ -155,7 +155,7 @@ kscript tree main.kscript --why acme/config
 kscript run main.kscript --read messages --locked
 ```
 
-Removing the runtime grant produces `KS_GRANT`. Editing the library invalidates the lock. The adapter could read **any permitted file** under the granted root, so keep unrelated files elsewhere. See [operation scope](security.md#third-party-host-operations) and [the regression suite](../tests/package_authority.rs).
+Removing the runtime grant produces `KS_GRANT`. Editing the library makes `--locked` refuse the lock. A run without it takes the edit and keeps the grant, also an edit that `git pull` brought, so run with `--locked` wherever code must be what was reviewed. The adapter could read **any permitted file** under the granted root, so keep unrelated files elsewhere. See [operation scope](security.md#third-party-host-operations) and [the regression suite](../tests/package_authority.rs).
 
 ## A package from GitHub
 
@@ -393,7 +393,7 @@ Decided 24 December. The lock lies beside `kscript.json` and has a list of packa
 
 | Command | Writes |
 | --- | --- |
-| `kscript lock` | The list of the main program, and reads every listed program and the tests again. A `kscript.dev.lock` that lists the main program, or the tests only, is renewed too |
+| `kscript lock` | The list of the main program, and reads every listed program and the tests again. A `kscript.dev.lock` that lists the main program, or the tests only, is renewed too. One that is not renewed is named in `development.kept`, with `why` |
 | `kscript lock scripts/import.kscript` | The list of that program |
 | `kscript lock --tests` | The list of the tests and `@example` blocks, in `kscript.dev.lock` only |
 
@@ -413,7 +413,7 @@ Add `--env dev` for the development lock of a program. The result names what eac
 | --- | --- |
 | Rights | A program holds those of the packages on its own list. A package that only another program or a test uses gives it nothing |
 | Shared packages | One record each. Only `kscript lock` changes the record of a package that the main program uses, except that a run takes an edit of a library of your own |
-| A library of your own | A folder that `dependencies` in `kscript.json` names with `path`, without the `pin` or publisher line that an installed copy has, and no `kscript/` name. A right that it gains still stops with `fix: grant-widened` |
+| A library of your own | A folder that `dependencies` in `kscript.json` names with `path`, without the `pin` or publisher line that an installed copy has, and no `kscript/` name. A library of the same name from another folder is not it. A right that it gains still stops with `fix: grant-widened`. One that already holds a right runs edited code without a stop, also after `git pull`: `--locked` is the guard. `KS_LOCK_UPDATED` names it in `edited`. Taking the `pin` line off an installed copy makes it your own |
 | Production | `kscript.lock` never holds the tests or a package with a `dev`, `local` or `ci` label. One that does is refused |
 | A program that is gone | Leaves the lock at the next `kscript lock`, which reports it. So does one whose folder got its own `kscript.json`, and a path that leaves the project is never read |
 | Spelling | A program is listed as its folder spells it, also where the file system takes `Main.kscript` for `main.kscript` |
@@ -862,7 +862,7 @@ export import "kscript/routes" as routes
 | --- | --- |
 | `kscript.json` | Every library, the bundle included, with its own `path` and `pin`. Permissions stay on the library that uses them |
 | `kscript.lock` | The bundle's file with an `exports` map (member to identity), and for each naming file one edge per member, written as `web.html` |
-| A changed member or bundle | `KS_LOCK_DRIFT`, as for every library |
+| A changed member or bundle | As for every library: `KS_LOCK_DRIFT`, or a run takes it when it is [your own](#one-lock-for-a-project) |
 | A member named for the first time | The lock refreshes by itself. `--locked` refuses |
 | [A second program](#one-lock-for-a-project) | The members it names are on its own list. One with a right needs `kscript lock FILE` |
 | The bundle's own tests | Import it by its name, `import "acme/site" as web`. Its entry file by a relative path is `KS_REEXPORT` |

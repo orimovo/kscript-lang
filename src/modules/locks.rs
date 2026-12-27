@@ -516,15 +516,26 @@ fn changed(old: &Files, new: &Files, name: &str) -> Option<String> {
 
 /// The libraries that the project wrote itself: a folder that its manifest
 /// names, without the pin or the publisher of a copy. An edit of one is an edit
-/// of the project.
-fn authored(project: &Project) -> Names {
-    let app = Package::load(project.root.clone(), None, PathBuf::new());
-    let all = app.iter().flat_map(|app| &app.dependencies);
-    let own = all.filter(|(id, dep)| {
+/// of the project. A name alone does not say which library is meant, so every
+/// file that `records_of` hold under it lies in that folder.
+fn authored(project: &Project, records_of: &[&Files]) -> Names {
+    let Ok(app) = Package::load(project.root.clone(), None, PathBuf::new()) else {
+        return Names::new();
+    };
+    let inside = |name: &str, path: &str| {
+        let folder = resolve_path(&app, &app.root, path, true);
+        let folder = folder.and_then(|folder| lock_path(&project.root, &folder));
+        folder.is_ok_and(|folder| {
+            let held = records_of.iter().flat_map(|files| records(files, name));
+            let mut held = held.map(|(file, _)| file.strip_prefix(folder.as_str()));
+            held.all(|rest| rest.is_some_and(|rest| rest.starts_with('/')))
+        })
+    };
+    let own = app.dependencies.iter().filter(|(id, dep)| {
         !id.starts_with("kscript/")
-            && dep.path.is_some()
             && dep.pin.is_none()
             && dep.published.is_none()
+            && dep.path.as_ref().is_some_and(|path| inside(id, path))
     });
     own.map(|(id, _)| id.clone()).collect()
 }
@@ -623,7 +634,7 @@ pub(crate) fn verify(modules: &[Module], test: bool, mode: Mode, demand: Demand)
     // The developer's own libraries are edited like the rest of the project.
     let authored = match mode {
         Mode::Locked => Names::new(),
-        _ => authored(project),
+        _ => authored(project, &[&found.packages, &lock.files]),
     };
     // Name the first package file that differs, so the fix is clear.
     for name in found.names.iter().filter(|name| !authored.contains(*name)) {
@@ -722,10 +733,18 @@ pub(crate) fn verify(modules: &[Module], test: bool, mode: Mode, demand: Demand)
         .filter(|(name, held)| found.names.contains(*name) && before.get(name) != Some(held))
         .map(|(name, _)| name)
         .collect();
-    let notice = json!({"schemaVersion":1,"notice":"KS_LOCK_UPDATED",
+    let mut notice = json!({"schemaVersion":1,"notice":"KS_LOCK_UPDATED",
         "program":if test { "tests" } else { &program },
         "added":new,"removed":removed,"grants":grants});
-    let said = !grants.is_empty() || !removed.is_empty();
+    // Code that a right is given to is not replaced without a word.
+    let own = stale.iter().filter(|name| {
+        authored.contains(**name) && changed(&lock.files, &found.packages, name).is_some()
+    });
+    let own: Vec<&&String> = own.collect();
+    if !own.is_empty() {
+        notice["edited"] = json!(own);
+    }
+    let said = !grants.is_empty() || !removed.is_empty() || !own.is_empty();
     let leads = leads || main(&lock);
     if test {
         let names = found.names.difference(&base).cloned();
@@ -764,8 +783,9 @@ pub(super) fn verify_open(all: &[Module], plain: &[Module]) -> Result<()> {
     let Some(lock) = Lock::parse(&read(&path, &mut (LIMIT as u64))?, project, dev) else {
         return covered;
     };
-    let authored = authored(project);
-    for (path, file) in &Reached::of(all)?.packages {
+    let opened = Reached::of(all)?.packages;
+    let authored = authored(project, &[&opened, &lock.files]);
+    for (path, file) in &opened {
         let name = file["manifest"]["name"].as_str();
         if name.is_some_and(|name| authored.contains(name)) {
             continue;
@@ -1215,36 +1235,39 @@ pub fn lock_program(modules: &[Module]) -> Result<Value> {
     let lines = relock(project, dev, &program, false, &found)?;
     let mut data = found.data(&program, dev);
     data["programs"] = lines;
-    // One `kscript lock` renews the development lock of the project too.
-    if !dev
-        && project.main() == Some(&program)
-        && let Some(lines) = renew_development(project, &program)?
-    {
-        data["development"] = json!({"programs": lines});
+    // One `kscript lock` renews the development lock of the project too. The
+    // production lock is written by now, so a failure here is reported.
+    if !dev && project.main() == Some(&program) {
+        let kept = |why: Value| Some(json!({"kept": file_name(true), "why": why}));
+        if let Some(done) = renew_development(project, &program).unwrap_or_else(kept) {
+            data["development"] = done;
+        }
     }
     Ok(data)
 }
 
 /// Renews kscript.dev.lock, when the project has one that the main program or
-/// only the tests are on.
+/// only the tests are on. Says why when it is there and stays as it was.
 fn renew_development(project: &Project, main: &str) -> Result<Option<Value>> {
     let path = project.root.join(file_name(true));
     if !lock_exists(&path)? {
         return Ok(None);
     }
+    let kept = |why: &str| Ok(Some(json!({"kept": file_name(true), "why": why})));
+    let renewed = |lines: Value| Ok(Some(json!({"programs": lines})));
     let Some(old) = Lock::parse(&read(&path, &mut (LIMIT as u64))?, project, true) else {
-        return Ok(None);
+        return kept("It cannot be read as a lock of this project");
     };
     if old.programs.contains_key(main) {
         let found = Reached::of(&load(&project.root.join(main), true)?)?;
-        return relock(project, true, main, false, &found).map(Some);
+        return renewed(relock(project, true, main, false, &found)?);
     }
     #[cfg(feature = "testing")]
     if old.programs.is_empty() && old.tests.is_some() {
         let found = crate::test_runner::reached(&project.root)?;
-        return relock(project, true, "", true, &found).map(Some);
+        return renewed(relock(project, true, "", true, &found)?);
     }
-    Ok(None)
+    kept("It does not list the main program")
 }
 
 /// `kscript lock --tests`: what every test file and example of the project

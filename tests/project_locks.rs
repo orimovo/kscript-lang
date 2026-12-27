@@ -936,3 +936,53 @@ fn one_lock_command_renews_the_development_lock_too() {
     p.run(&["run", "main.kscript", "--env", "dev", "--locked"])
         .ok();
 }
+
+#[test]
+fn a_carried_library_is_not_the_own_one_of_the_same_name() {
+    let p = Project::new();
+    p.library("carrier", json!({"acme/other":{"path":"vendor"}}));
+    p.write(
+        "libs/carrier/index.kscript",
+        "import \"acme/other\" as other\nexport fn one(): int => other.one()\n",
+    );
+    let carried = json!({"schemaVersion":1,"name":"acme/other","kind":"library",
+        "version":"1.0.0","exports":{".":"index.kscript"}});
+    p.write("libs/carrier/vendor/kscript.json", &carried.to_string());
+    let vendor = "libs/carrier/vendor/index.kscript";
+    p.write(vendor, "export fn one(): int => 5\n");
+    p.write(
+        "kscript.json",
+        &json!({"schemaVersion":1,"dependencies":{
+            "acme/carrier":{"path":"libs/carrier"},"acme/other":{"path":"libs/other"}}})
+        .to_string(),
+    );
+    p.write(
+        "main.kscript",
+        "import \"acme/carrier\" as carrier\necho carrier.one()\n",
+    );
+    p.run(&["lock"]).ok();
+    let before = p.text(LOCK);
+    p.write(vendor, "export fn one(): int => 6\n");
+    let refused = p.run(&["run", "main.kscript"]);
+    assert_eq!(refused.fault()["fix"], "package-changed");
+    assert_eq!(p.text(LOCK), before);
+}
+
+#[test]
+fn an_edit_is_named_and_a_development_lock_that_stays_is_too() {
+    let p = Project::new();
+    p.write(
+        "kscript.json",
+        &json!({"schemaVersion":1,"main":"main.kscript","dependencies":{
+            "acme/plain":{"path":"libs/plain"}}})
+        .to_string(),
+    );
+    p.run(&["lock"]).ok();
+    p.write("libs/plain/index.kscript", "export fn one(): int => 9\n");
+    let answer = p.run(&["run", "main.kscript"]).ok();
+    assert_eq!(answer.notice()["edited"], json!(["acme/plain"]));
+    p.write(DEV, "{}");
+    let reply = p.run(&["lock"]).ok();
+    assert_eq!(reply.data["result"]["development"]["kept"], DEV);
+    assert_eq!(p.text(DEV), "{}");
+}

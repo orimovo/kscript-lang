@@ -131,7 +131,15 @@ pub fn result(args: &[String], value: &Value, human: bool) {
             #[cfg(all(feature = "host", feature = "fast-build"))]
             crate::built_files::display(value);
         }
-        "lock" => println!("Locked dependencies for {}", file()),
+        "lock" => {
+            println!("Locked dependencies for {}", file());
+            let development = &value["development"];
+            if let Some(kept) = development["kept"].as_str() {
+                let why = &development["why"];
+                let why = why["message"].as_str().or(why.as_str()).unwrap_or_default();
+                println!("{kept} was not renewed: {why}");
+            }
+        }
         "make" if value["name"].is_string() => println!(
             "Created library  {}  in {}",
             field("name"),
