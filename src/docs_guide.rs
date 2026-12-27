@@ -305,6 +305,11 @@ pub(crate) const ENVIRONMENT: &[(&str, &str)] = &[
     ),
     #[cfg(debug_assertions)]
     (
+        "KSCRIPT_TEST_DENY_WARNINGS",
+        "Debug builds only: fails a native build at a warning, for tests.",
+    ),
+    #[cfg(debug_assertions)]
+    (
         "KSCRIPT_TEST_NO_OPT",
         "Debug builds only: 1 builds native programs without rustc optimisation, for tests.",
     ),
