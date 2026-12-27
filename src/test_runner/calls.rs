@@ -515,6 +515,8 @@ fn scratch(built: &mut Option<Built>) -> std::result::Result<&mut Built, String>
         if written().iter().any(|root| folder.starts_with(root)) {
             return Err("KS_GRANT".into());
         }
+        // Only Unix sets a mode. The folder of temporary files of Windows is per user.
+        #[cfg_attr(not(unix), allow(unused_mut))]
         let mut make = std::fs::DirBuilder::new();
         #[cfg(unix)]
         std::os::unix::fs::DirBuilderExt::mode(&mut make, 0o700);
