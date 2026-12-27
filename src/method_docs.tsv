@@ -25,8 +25,8 @@ replace	2	find,with	Each occurrence replaced	echo "a-b-c"->replace("-", "+")	a+b
 replace	3	find,with,ignoreCase	replace with a choice about capitals	echo "Ab ab"->replace("ab", "x", ignoreCase)	x x
 countOf	1	value	How often the value occurs	echo "banana"->countOf("a")	3
 matches	1	pattern	Whether the whole text fits the pattern	echo "a1"->matches(/[a-z][0-9]/)	true
-find	1	pattern	The first match, or null	echo "a12"->find(/[0-9]+/)	{captures: [12], end: 3, groups: {}, start: 1, text: 12}
-findAll	1	pattern	Every match	echo "a1b2"->findAll(/[0-9]/)	[{captures: [1], end: 2, groups: {}, start: 1, text: 1}, {captures: [2], end: 4, groups: {}, start: 3, text: 2}]
+find	1	pattern	The first match, or null	echo "a12"->find(/[0-9]+/)	{text: 12, start: 1, end: 3, groups: {}, captures: [12]}
+findAll	1	pattern	Every match	echo "a1b2"->findAll(/[0-9]/)	[{text: 1, start: 1, end: 2, groups: {}, captures: [1]}, {text: 2, start: 3, end: 4, groups: {}, captures: [2]}]
 toRegex	0		The text read as a pattern	echo "[0-9]+"->toRegex()	/[0-9]+/
 toRegex	1	flags	The text read as a pattern with flags	echo "ab"->toRegex("i")	/ab/i
 escapeRegex	0		The text with pattern characters written literally	echo "a.b"->escapeRegex()	a\.b
@@ -104,8 +104,9 @@ count	1	test	How many items pass the test	echo [1, 2, 3]->count(fn(n) => n > 1)	
 map	1	change	Each item changed	echo [1, 2]->map(fn(n) => n * 2)	[2, 4]
 sortBy	1	key	Ordered by what the key gives	echo [3, 1, 2]->sortBy(fn(n) => n)	[1, 2, 3]
 sortBy	2	key,order	Ordered by the key, descending on request	echo [3, 1, 2]->sortBy(fn(n) => n, descending)	[3, 2, 1]
-keys	0		The keys, sorted	echo {b: 1, a: 2}->keys()	[a, b]
-values	0		The values, by key	echo {b: 1, a: 2}->values()	[2, 1]
+keys	0		The keys, in the order written	echo {b: 1, a: 2}->keys()	[b, a]
+sortKeys	0		The map with its keys sorted	echo {b: 1, a: 2}->sortKeys()	{a: 2, b: 1}
+values	0		The values, in the order of the keys	echo {b: 1, a: 2}->values()	[1, 2]
 entries	0		{key, value} records	echo {a: 1}->entries()	[{key: a, value: 1}]
 has	1	key	Whether there is such a key	echo {a: 1}->has("a")	true
 get	1	key	The value, or null	echo {a: 1}->get("b")	null
