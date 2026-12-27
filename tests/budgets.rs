@@ -440,7 +440,7 @@ fn a_task_of_a_scheduler_has_its_own_time_and_is_named() {
             assert!(built.status.success(), "{name} {backend} {built:?}");
             programs.push(vec![app.to_owned()]);
         }
-        for program in programs {
+        let check = |program: Vec<String>| {
             let mut command = Command::new(&program[0]);
             command.current_dir(&project.0).env_remove("KSCRIPT_ENV");
             command.args(&program[1..]);
@@ -489,6 +489,17 @@ fn a_task_of_a_scheduler_has_its_own_time_and_is_named() {
                 setting.is_none(),
                 "{name} {program:?} {output:?}"
             );
+        };
+        // Keep CPU-bound loops serial. Each waiting process has its own
+        // pipes, and all three must finish before the project is rewritten.
+        if body == endless {
+            programs.into_iter().for_each(check);
+        } else {
+            thread::scope(|scope| {
+                for program in programs {
+                    scope.spawn(|| check(program));
+                }
+            });
         }
     }
 }

@@ -22,6 +22,11 @@ fn main() {
             "-Cdebug-assertions=yes",
             "-Coverflow-checks=yes",
         ]);
+        // Level 1 also enables local ThinLTO. Skip its cross-unit work
+        // for the Windows test CLI, keeping per-unit optimisation.
+        if cfg!(windows) {
+            rustc.arg("-Clto=off");
+        }
     }
     let status = rustc.status().expect("start rustc");
     std::process::exit(status.code().unwrap_or(1));

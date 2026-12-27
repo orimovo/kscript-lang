@@ -92,9 +92,11 @@ The queue builds a nextest archive per platform and feature set. Main builds loc
 
 CI runs tests with [cargo-nextest](https://nexte.st), installed by [tools/nextest.py](../tools/nextest.py) at a pinned version and SHA-256, so test binaries run in parallel. [.config/nextest.toml](../.config/nextest.toml) runs timing-sensitive tests alone.
 
-The shared host test archive builds only the `kscript` CLI at Rust optimisation level 1, with debug assertions and overflow checks enabled. [The compiler wrapper](../tools/host_test_rustc.rs) passes all other targets through unchanged. This does not change release or default builds.
+The shared host test archive builds only the `kscript` CLI at Rust optimisation level 1, with debug assertions and overflow checks enabled. The Windows test CLI skips local ThinLTO to reduce compile time. [The compiler wrapper](../tools/host_test_rustc.rs) passes all other targets through unchanged. This does not change release or default builds.
 
-In the unoptimised Windows default archive, the large-value, field-rule, tagged-enum and struct-union tests link their native probes once per test. Each original script still runs on the VM. Each probe runs as a separate process with the same flags, and a control checks that loading the executable fits the budget. Linux and macOS, local runs without `KSCRIPT_TEST_BATCH_PROBES`, main and optimised runs keep the individual builds for these tests. In the macOS host archive, the in-place update cases group only their explicit `--native` builds and keep each `--fast` build separate.
+In the unoptimised Windows default archive, the large-value, field-rule, tagged-enum and struct-union tests link their native probes once per test. Each original script still runs on the VM. Each probe runs as a separate process with the same flags, and a control checks that loading the executable fits the budget. Linux and macOS, local runs without `KSCRIPT_TEST_BATCH_PROBES`, main and optimised runs keep the individual builds for these tests. In the macOS and Windows host archives, the in-place update cases group only their explicit `--native` builds and keep each `--fast` build separate.
+
+The scheduler budget test runs its three backends concurrently while they wait for input. Each has its own process and pipes. The CPU-bound loops run serially and all backends finish before the next case changes the project.
 
 In each host shard the two documentation checks share one site export. The first process locks the job's temporary directory and publishes the site by renaming it after a successful export. Either test can run alone. The quickstart and library descriptions run alongside the export. Without `KSCRIPT_TEST_DOCS_DIR` each check creates and removes its own site.
 
