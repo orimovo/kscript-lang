@@ -25,7 +25,7 @@ getrandom = { workspace = true, optional = true }
 
 [lints.rust]
 unsafe_code = "forbid"
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("debug", "mcp", "lsp", "ide", "testing", "parallel-exec"))'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kscript_socket_test_clock)', 'cfg(feature, values("debug", "mcp", "lsp", "ide", "testing", "parallel-exec"))'] }
 
 [lints.clippy]
 # With the test in the pattern, what fails it goes on to the next arm.
