@@ -69,7 +69,7 @@ def check_catalogue_pins(workflows, pin=ROOT / "catalogue.json"):
     """Workflows select the catalogue by catalogue.json's tag and digest only.
 
     No commit pin and no kscript-libraries action. Only the compatibility
-    job checks out the libraries' main branch, never a commit.
+    workflow and its service build may check out libraries main.
     """
     import catalogue
     catalogue.load_pin(pin)
@@ -77,8 +77,11 @@ def check_catalogue_pins(workflows, pin=ROOT / "catalogue.json"):
         text = path.read_text(encoding="utf-8")
         if "kscript-libraries/.github/actions/" in text:
             raise ValueError(f"{path.name} uses a kscript-libraries action")
-        refs = re.findall(r"repository: *orimovo/kscript-libraries\s+ref: *([^\s]+)", text)
-        if any(ref != "main" for ref in refs) or (refs and path.name != "compatibility.yml"):
+        refs = re.findall(r"repository: *orimovo/kscript-libraries\s+ref: *([^\n]+)", text)
+        # Scheduled and manual compatibility runs must start from the
+        # fixed branch, even when reusing a previous job's service build.
+        if (any(ref != "refs/heads/main" for ref in refs)
+                or (refs and path.name not in ("compatibility.yml", "library-service.yml"))):
             raise ValueError(f"{path.name} checks out kscript-libraries outside the compatibility job")
     for name in ("ci.yml", "release.yml", "docs.yml"):
         if "tools/catalogue.py" not in (workflows / name).read_text(encoding="utf-8"):
@@ -150,6 +153,10 @@ def check_gate_names(workflows):
         if not re.search(r"(?m)^jobs:[ \t]*(#.*)?\n(\s*(#.*)?\n)*  [^\s#]", text):
             raise ValueError(f"{path.name} must write each job two spaces in, on the lines below `jobs:`")
         # Elsewhere the name may stand in a comment only, however the job is written.
+        # The preliminary verdict uses the same pinned branch-name and time
+        # checks. The action reference is not a job name.
+        if path.name == "quick.yml":
+            text = re.sub(r"(?m)^      - uses: orimovo/mergify-config/ci-ok@[0-9a-f]{40} # v1$", "", text)
         if path.name != "ci.yml" and re.search(r"(?i)ci-ok", re.sub(r"(?m)(^|\s)#.*$", "", text)):
             raise ValueError(f"{path.name} must not name a job ['ci-ok']")
         names = (re.findall(r"(?m)^  ['\"]?([\w-]+)['\"]? *:", text)

@@ -161,6 +161,31 @@ class Lists(unittest.TestCase):
         # The packages list is a part of its own, and runs without the native service.
         self.assertEqual(set(self.run_it("--part", e.LISTED)), {"tests/good.py", "kscript test libraries: unit tests"})
 
+    def test_lanes_partition_new_scripts_and_redis_commands_and_preserve_failures(self):
+        self.put("tests/redis_server.py", "import sys; print('KS_TIME'); sys.exit(2)")
+        self.put("tests/future.py", "")
+        self.put(e.SERVICES, """set -eu
+python3 -c 'print(1)' >/dev/null
+python3 -B tests/redis_server.py python3 -B tests/worker_deaths.py
+python3 -B tests/future.py
+python3 -B tests/good.py --entry tests/worker_deaths.py
+""")
+        service = ["--service", self.root / "service", "--part", "deaths"]
+        both = self.run_it(*service)
+        short = self.run_it(*service, "--lane", "default")
+        long = self.run_it(*service, "--lane", "long")
+        self.assertEqual(long, {"tests/redis_server.py python3 -B tests/worker_deaths.py": (e.FAIL, "KS_TIME")})
+        self.assertEqual(set(short), {"tests/future.py", "tests/good.py --entry tests/worker_deaths.py"})
+        self.assertEqual(short | long, both)
+
+    def test_package_lanes_include_new_checks_and_fail_on_empty_selection(self):
+        self.put("tests/reload.py", "")
+        self.put(e.PACKAGES, "python3 -B tests/reload.py\npython3 -B tests/good.py\n")
+        self.assertEqual(set(self.run_it("--part", "packages", "--lane", "long")), {"tests/reload.py"})
+        self.assertEqual(set(self.run_it("--part", "packages", "--lane", "default")), {"tests/good.py"})
+        self.put(e.PACKAGES, "python3 -B tests/good.py\n")
+        self.assertEqual(self.run_it("--part", "packages", "--lane", "long")[e.PACKAGES][0], e.FAIL)
+
     def test_a_part_that_runs_nothing_is_a_failure(self):
         self.put(e.SERVICES, 'if [[ "$KSCRIPT_TEST_PART" == "" ]]; then python3 -B tests/good.py; fi\n')
         self.assertEqual(self.run_it("--service", self.root / "service", "--part", "queues")[e.SERVICES][0], e.FAIL)

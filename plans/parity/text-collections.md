@@ -1,6 +1,6 @@
 # Text and lists: old KScript against native
 
-[All areas](README.md). 85 of 109 work.
+[All areas](README.md). 99 of 109 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -29,7 +29,7 @@
 | 03-023 | Decode percent-encoded text | ✅ Works |  | library:query, one line: `query.decode("v=" + text).pairs[0][1]` (kscript-query/src/index.kscript:81). No method of its own, and a bad escape gives an error code instead of the text unchanged Test: kscript-query/src/query.test.kscript |  |  |
 | 03-024 | Base64 and URL-safe base64, both ways | ✅ Works |  | toBytes()->toBase64(), fromBase64() gives bytes?, toBase64Url, fromBase64Url (docs/language.md:9-15) Test: tests/bytes.rs::base64_has_one_spelling, tests/codec.rs::base64url_is_strict_and_unpadded |  |  |
 | 03-025 | SHA-256 of a text and an HMAC signature, with a safe compare | ✅ Works, written differently |  | Hashing is a provider, not core: library:crypto sha256, hmacSha256, verifyHmacSha256 (kscript-crypto/src/index.kscript:20-58) with kscript-services. Recorded in plans/plan-application.md:142 ("The compiler gains no crypto") and :155. Two secrets are compared safely by verifying the HMAC of one against the other. A script without `--service` cannot hash |  |  |
-| 03-026 | MD5, SHA-1 and SHA-512, HMAC with SHA-1 or SHA-512, and HMAC as base64 | ❌ Missing | medium | none. kscript/crypto has SHA-256 and Ed25519 | Webhooks signed with SHA-1 or SHA-512 cannot be checked, and ones that send the HMAC as base64 need the hex converted by hand. Gravatar's MD5 links and other systems' MD5 or SHA-1 checksums cannot be made. The provider gives SHA-256 in hex only | Offer MD5 and SHA-1 under names that say they are for old systems? |
+| 03-026 | MD5, SHA-1 and SHA-512, HMAC with SHA-1 or SHA-512, and HMAC as base64 | ✅ Works, written differently | medium | `crypto.sha512`, `crypto.legacyMd5`, `crypto.legacySha1`, and `crypto.hmac(key, message, hash: crypto.Hash.sha1, base64: true)` with `verifyHmac`. Test: tests/crypto.test.kscript in kscript-libraries |  |  |
 | 03-027 | Read a date from text, with the way it is written | ✅ Works |  | kscript/calendar 0.1.0-rc.4: parseDateAs("22 Nov 2026", "d MMM yyyy"). Text that does not match and days that do not exist give null. Test: testReadDateWithPattern |  |  |
 | 03-028 | Turn source code into highlighted HTML | ✅ Works |  | `md.highlight(code, "js")` of kscript/markdown, for kscript, js, json, sql, sh and python. Test: tests/markdown-helpers.test.kscript in kscript-libraries |  |  |
 | 03-029 | Escape text so Markdown shows it as written | ✅ Works |  | `md.escape(text)` of kscript/markdown shows the text as typed. Test: tests/markdown-helpers.test.kscript in kscript-libraries |  |  |

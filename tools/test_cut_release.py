@@ -1,4 +1,5 @@
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -12,7 +13,25 @@ import cut_release
 TAG, SHA = "catalog/1.1", "a" * 64
 
 
-def fixture(version):
+OLD_UPDATER = r"""/^ *version=/ {v=$2; n++; fields=NF} END {
+    if(n!=1 || fields!=2 || v!~/^[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?$/) exit 1
+    split(old,a,/[.-]/)
+    split(v,b,/[.-]/)
+    if(!a[4]) a[4]="stable"
+    if(!b[4]) b[4]="stable"
+    for(i=1; i<=5; i++) if(a[i]!=b[i]) break
+    if (a[i] < b[i]) print v
+    else print old
+}"""
+
+
+def fixture(version, final=None, candidates=None):
+    """The pins of a release. A candidate leaves the final release as it was."""
+    if "-" in version:
+        final, candidates = final or "1.9.8", candidates or [version]
+    else:
+        final, candidates = version, []
+    lines = "".join(f"    candidate={item}\n" for item in candidates)
     cli = f'name = "kscript"\nversion = "{version}"\n'
     image = f'name = "kscript-image"\nversion = "{version}"\n'
     dependency = 'name = "other"\nversion = "1.9.8"\n'
@@ -20,9 +39,12 @@ def fixture(version):
         "Cargo.toml": f'[package]\n{cli}\n[dependencies.other]\nversion = "1.9.8"\n',
         "image/Cargo.toml": f"[package]\n{image}",
         "Cargo.lock": f"version = 4\n[[package]]\n{cli}[[package]]\n{dependency}[[package]]\n{image}",
-        "install.sh": f"    version={version}\n# 1.9.8\n    pinned_tag={TAG}\n    pinned_sha256={SHA}\n",
-        "install.ps1": (f"$version = '{version}'\r\n    $version = $lines[0].Split('=', 2)[1]\r\n"
-                        f"$pinnedTag = '{TAG}'\r\n$pinnedSha256 = '{SHA}'\r\n"),
+        "install.sh": (f"    version={final}\n{cut_release.MARK}\n{lines}"
+                       f"# 1.9.8\n    pinned_tag={TAG}\n    pinned_sha256={SHA}\n"
+                       f"    candidate_tag={TAG}\n    candidate_sha256={SHA}\n"),
+        "install.ps1": (f"$version = '{final}'\r\n$candidate = '{''.join(candidates[-1:])}'\r\n"
+                        f"$pinnedTag = '{TAG}'\r\n$pinnedSha256 = '{SHA}'\r\n"
+                        f"$candidateTag = '{TAG}'\r\n$candidateSha256 = '{SHA}'\r\n"),
     }
 
 
@@ -40,13 +62,26 @@ class CutReleaseTests(unittest.TestCase):
     def pin(self, tag, digest):
         (self.root / "catalogue.json").write_text(f'{{"tag": "{tag}", "sha256": "{digest}"}}')
 
+    def catalogue_pins(self):
+        files = self.snapshot()
+        found = {}
+        for kind in ("pinned", "candidate"):
+            shell = re.search(rf"{kind}_tag=(\S+)\n +{kind}_sha256=(\S+)", files["install.sh"])
+            windows = re.search(rf"\${kind}Tag = '([^']*)'\s+\${kind}Sha256 = '([^']*)'",
+                                files["install.ps1"])
+            self.assertEqual(shell.groups(), windows.groups())
+            found[kind] = shell.groups()
+        return found["pinned"], found["candidate"]
+
     def test_installers_follow_the_catalogue_pin(self):
-        self.pin("catalog/2.1", "b" * 64)
-        self.cli("--version", "patch", "--write")
-        for text in (self.snapshot()[name] for name in ("install.sh", "install.ps1")):
-            self.assertIn("catalog/2.1", text)
-            self.assertIn("b" * 64, text)
-            self.assertNotIn(SHA, text)
+        final, newest = ("catalog/2.1", "b" * 64), ("catalog/3.1", "c" * 64)
+        self.pin(*final)
+        self.cli("--version=patch", "--write")
+        self.assertEqual(self.catalogue_pins(), (final, (TAG, SHA)))
+        # A candidate leaves the catalogue of the final release as it was.
+        self.pin(*newest)
+        self.cli("--version=1.10.0-rc.1", "--write")
+        self.assertEqual(self.catalogue_pins(), (final, newest))
 
     def populate(self, files):
         for path, text in files.items():
@@ -77,6 +112,47 @@ class CutReleaseTests(unittest.TestCase):
             self.assertEqual(self.cli(f"--version={request}", "--write"), target + "\n")
             self.assertEqual(self.snapshot(), fixture(target))
             self.assertEqual(self.cli("--current"), target + "\n")
+
+    def test_a_candidate_never_takes_the_line_that_older_updaters_read(self):
+        steps = (("1.9.9-rc.1", "1.9.8", ["1.9.9-rc.1"]),
+                 ("1.9.9-rc.2", "1.9.8", ["1.9.9-rc.2"]),
+                 # A second number keeps the first one's newest candidate.
+                 ("1.10.0-rc.1", "1.9.8", ["1.9.9-rc.2", "1.10.0-rc.1"]),
+                 ("1.10.0-rc.2", "1.9.8", ["1.9.9-rc.2", "1.10.0-rc.2"]),
+                 # A final release ends its own candidates and the older ones.
+                 ("1.10.0", "1.10.0", []),
+                 ("1.10.1-rc.1", "1.10.0", ["1.10.1-rc.1"]))
+        for target, final, candidates in steps:
+            with self.subTest(target=target):
+                self.cli(f"--version={target}", "--write")
+                self.assertEqual(self.snapshot(), fixture(target, final, candidates))
+                self.cli("--current")
+
+    def test_the_updater_of_0_17_1_never_sees_a_candidate(self):
+        for target, expected in (("1.9.9-rc.1", "1.9.8"), ("1.9.9", "1.9.9"), ("1.10.0-rc.1", "1.9.9")):
+            self.cli(f"--version={target}", "--write")
+            # The awk program of src/update.sh in 0.17.1, updating from 1.0.0.
+            found = subprocess.run(["awk", "-F=", "-v", "old=1.0.0", OLD_UPDATER, "install.sh"],
+                                   cwd=self.root, check=True, capture_output=True, text=True).stdout
+            self.assertEqual(found, expected + "\n", target)
+
+    def test_refuses_candidate_lines_it_did_not_write(self):
+        good = fixture("1.9.9-rc.2")
+        shell = good["install.sh"]
+        line = "    candidate=1.9.9-rc.2\n"
+        for broken in (shell.replace(line, ""), shell.replace(line, line + line),
+                       shell.replace(line, "    candidate=1.9.9-rc.1\n" + line),
+                       shell.replace(line, "    candidate=1.9.9\n"),
+                       shell.replace(line, "    candidate=1.10.0-rc.1\n" + line),
+                       shell + "    candidate=2.0.0-rc.1\n",
+                       shell.replace("version=1.9.8", "version=1.9.9-rc.2")):
+            with self.subTest(broken=broken):
+                self.populate({**good, "install.sh": broken})
+                self.cli("--current", reject=True)
+                self.cli("--version=patch", "--write", reject=True)
+        ps1 = good["install.ps1"].replace("$candidate = '1.9.9-rc.2'", "$candidate = ''")
+        self.populate({**good, "install.ps1": ps1})
+        self.cli("--version=patch", "--write", reject=True)
 
     def test_strict_order(self):
         versions = ["1.9.8", "1.9.9-alpha.0", "1.9.9-beta.11", "1.9.9-rc.2", "1.9.9-rc.10", "1.9.9"]

@@ -40,7 +40,7 @@ Setup deletes only the files that it installs, never a folder with something els
 
 ## Pin a release and library catalogue
 
-The default commands install the catalogue pinned by the release, the one [catalogue.json](../catalogue.json) named when it was cut. To pin a compiler release with a specific catalogue, use the release tag in the script URL and `--libraries-tag` (`-LibrariesTag` on Windows). The tags are listed on the [compiler](https://github.com/orimovo/kscript-lang/releases) and [libraries](https://github.com/orimovo/kscript-libraries/releases) release pages. A preview catalogue can include prerelease packages. If a newer signed catalogue is already installed, the installer refuses to replace it with an older one, so pass its tag or a later one.
+The default commands install the catalogue pinned by the release, the one [catalogue.json](../catalogue.json) named when it was cut. The installers keep one pin for the newest final release and one for the newest candidate, which `--rc` uses. To pin a compiler release with a specific catalogue, use the release tag in the script URL and `--libraries-tag` (`-LibrariesTag` on Windows). The tags are listed on the [compiler](https://github.com/orimovo/kscript-lang/releases) and [libraries](https://github.com/orimovo/kscript-libraries/releases) release pages. A preview catalogue can include prerelease packages. If a newer signed catalogue is already installed, the installer refuses to replace it with an older one, so pass its tag or a later one. The script at a candidate's tag still names the final release before it, so add `--rc` (`-Rc`) there too.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/orimovo/kscript-lang/vX.Y.Z/install.sh | sh -s -- --developer --libraries-tag catalog/N.M
@@ -78,9 +78,81 @@ The extension uses the executable under `~/.kscript/bin` by default. For a custo
 
 ## Update KScript
 
-Run `kscript update` for either managed profile. The updater detects a developer installation automatically. Use `kscript --version` to confirm the installed version. A release without the command needs the online installer rerun once with your original profile and root. Use `kscript ide install` to refresh the VS Code extension separately.
+```sh
+kscript update            # the newest release above the one in use
+kscript update --rc       # join the newest release candidate
+kscript update --stable   # the newest final release, up or down
+kscript update 0.18.0     # exactly this release, up or down
+```
 
-On Linux the updater uses curl and sha256sum. On macOS it uses curl and shasum. Windows uses Windows PowerShell. The updater reads the release version selected by the online installer and checks the downloaded native setup against that release’s SHA-256 manifest. It keeps the install location and profile. It skips downgrades and leaves project dependencies and locks alone. Updating a CLI does not update extensions already installed in an editor. To change profiles or select another library catalogue, rerun the installer with the desired options.
+`update X` replaces the installed one; [`version use X`](#switching-versions) keeps both side by side.
+
+A release candidate, such as `0.19.0-rc.1`, is something you join. The next final release ends it.
+
+| In use | `kscript update` goes to |
+| --- | --- |
+| A final release | The newest final release. Never a candidate |
+| A candidate of X, and no final release of X or later | The newest candidate of the same X |
+| A candidate of X, and a final release of X or later | The newest final release, and final releases from then on |
+
+"In use" is what `kscript version use` chose, else the installed release. A move up ends that choice and says so. Nothing newer keeps it. A project's pin or `KSCRIPT_USE` stays, and `update` says that the folder still runs that release. A project's files never decide what `update` does.
+
+A release above the installed one replaces it, through that release's own installer. `update` never replaces the installed release with an older one.
+
+| Asked for a release below the installed one | |
+| --- | --- |
+| Developer CLI | Keeps it beside the installed one and uses it, as `version use` does. The installed `kscript` and its libraries stay. `update` says how to go back. That release needs no `update` command of its own: the installed one always answers `update` and `version` |
+| Production CLI | Refused. It keeps one release. Uninstall it, then run that release's installer |
+
+After a move down, a project locked with the newer release may need `kscript lock` again. A release that does not exist, or has no installer for your platform, is an error that changes nothing and names the newest releases.
+
+To install a candidate on a new computer, add `--rc` or `-Rc` to the installer. Without a candidate that is newer than the newest final release, it says so and installs the final release.
+
+A release without the command needs the online installer rerun once with your original profile and root. Use `kscript --version` to confirm the release: at a terminal it says when it is a candidate. Use `kscript ide install` to refresh the VS Code extension separately.
+
+On Linux the updater uses curl and sha256sum. On macOS it uses curl and shasum. Windows uses Windows PowerShell. The updater reads the releases that the online installer names on `main`, and checks each downloaded native setup against its release's SHA-256 manifest. It keeps the install location and profile and leaves project dependencies and locks alone. Updating a CLI does not update extensions already installed in an editor. To change profiles or select another library catalogue, rerun the installer with the desired options.
+
+## Switching versions
+
+`kscript version` keeps releases side by side. The installed `kscript` runs the right one for each command. The developer CLI has it.
+
+```sh
+kscript version                  # which version runs here, what chose it, where it is
+kscript version list             # the versions on this computer
+kscript version install 0.18     # keep a version: a release, a series or latest
+kscript version use 0.18.0       # this computer's version. use latest goes back
+kscript version pin 0.18         # write "kscript": "0.18" into kscript.json
+kscript version unpin
+kscript version remove 0.18.0
+```
+
+| Asked for by, first wins | Set with |
+| --- | --- |
+| `KSCRIPT_USE=0.18.0`, for one command | your shell or CI |
+| `"kscript"` in the `kscript.json` of the project: that of the file you name, or of the folder you are in when you name none | `kscript version pin` |
+| This computer's version | `kscript version use` |
+| Otherwise the installed `kscript` | the installer or `kscript update` |
+
+A release is `0.18.0` or a candidate such as `0.19.0-rc.1`. A series such as `0.18` means its newest release. A series and `latest` never pick a candidate.
+
+`kscript.json` is data from the project: it names a release or a series, never a path or an address. Opening a project downloads nothing. A version that is not here stops the command with `KS_VERSION_MISSING`, which names the command to run. `kscript version install` without a version gets the one asked for here. In CI, `--install-version` in front of a command does both:
+
+```sh
+kscript --install-version test
+```
+
+⚠️ Where CI runs changes from outside, such as a pull request from a fork, set `KSCRIPT_USE`. `--install-version` lets the change choose the release.
+
+A project can choose `0.18.0-rc.1` or newer, and the installed `kscript`. This floor is raised with each security fix, so a project never brings back a fault. An older one stops with `KS_VERSION_PIN`. `KSCRIPT_USE` and `kscript version use` choose any release.
+
+`install`, `use` and `pin` download. They check a release as [`kscript update`](#update-kscript) does: the platform's installer for the same profile against `SHA256SUMS`, then what the installer verifies. Each version has its own folder, `versions/VERSION` below the installation, with its own [global libraries](packages.md). A step that fails changes nothing.
+
+| Limit | What happens |
+| --- | --- |
+| A release without `kscript version`, 0.17.1 and older among them, cannot read `"kscript"` in a project | A project cannot choose them and `pin` refuses them (`KS_VERSION_PIN`). Use `version use` for them, outside pinned projects |
+| The production CLI and built programs | Accept the setting and switch nothing |
+| A build from source | Switches nothing |
+| [`kscript update`](#update-kscript) | A move up ends this computer's choice and says so. A project's pin and `KSCRIPT_USE` stay |
 
 ## Uninstall KScript
 
@@ -100,7 +172,7 @@ curl -fsSL https://raw.githubusercontent.com/orimovo/kscript-lang/main/uninstall
 
 For a custom installation run the downloaded script with `sh uninstall.sh --root /absolute/path` or `.\uninstall.ps1 -Root 'D:\Tools\KScript'`. Supply the installation root containing `bin`. Custom roots skip PATH changes. With the default root, use `--no-modify-path` or `-NoModifyPath` to keep PATH settings.
 
-The scripts remove managed binaries and bundled assets and clean the default installer’s persistent PATH entries. They preserve projects, user files and extensions installed in editors. Remove those extensions from the editor if desired. Open a new terminal to pick up PATH changes.
+The scripts remove managed binaries and bundled assets, also of [kept versions](#switching-versions), and clean the default installer’s persistent PATH entries. They preserve projects, user files and extensions installed in editors. Remove those extensions from the editor if desired. Open a new terminal to pick up PATH changes.
 
 ## Try the calendar, CSV and query libraries
 

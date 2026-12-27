@@ -233,6 +233,155 @@ fn an_update_replaces_the_folder_brings_new_packages_and_leaves_the_lock() {
     app.prints("11");
 }
 
+const TESTS: &str =
+    "import \"kscript/wire\" as wire\n\nfn testOne() {\n    assert(wire.one() > 0)\n}";
+
+/// Locked with the old wire, the main program and the tests.
+fn locked() -> App {
+    let mut app = App::new(before());
+    app.ok(&["lib", "add", WIRE]);
+    app.put("main.kscript", USES);
+    app.put("one.test.kscript", TESTS);
+    app.ok(&["lock"]);
+    app.ok(&["lock", "--env", "dev"]);
+    app.ok(&["lock", "--tests"]);
+    app.catalogue = after().build();
+    app
+}
+
+fn locks(app: &App) -> [String; 2] {
+    ["kscript.lock", "kscript.dev.lock"].map(|name| app.text(name))
+}
+
+#[test]
+fn an_update_renews_both_locks_and_the_tests_run() {
+    let app = locked();
+    let old = locks(&app);
+    let reply = app.ok(&["lib", "update"]);
+    let both = json!(["kscript.lock", "kscript.dev.lock"]);
+    assert_eq!(reply["locks"], json!({"renewed": both}));
+    let new = locks(&app);
+    assert!(old[0] != new[0] && old[1] != new[1]);
+    let run = app.ok(&["run", "main.kscript", "--locked"]);
+    assert_eq!(run["output"], "11");
+    app.ok(&["test", "--locked"]);
+    // Both are what kscript lock writes.
+    app.ok(&["lock"]);
+    app.ok(&["lock", "--env", "dev"]);
+    assert_eq!(locks(&app), new);
+}
+
+#[test]
+fn an_update_makes_no_lock() {
+    let app = App::behind();
+    let reply = app.ok(&["lib", "update"]);
+    assert!(reply.get("locks").is_none(), "{reply}");
+    assert!(!app.root.join("kscript.lock").exists());
+    assert!(!app.root.join("kscript.dev.lock").exists());
+}
+
+/// Each of these keeps both locks, also the one that could be renewed alone.
+#[test]
+fn an_update_renews_both_locks_or_neither() {
+    // A package of the project's own that only the tests reach was changed.
+    let app = locked();
+    let own = app.root.join("own");
+    Package::new("acme/own", "1.0.0")
+        .file("src/index.kscript", OLD)
+        .write_to(&own);
+    app.declare("acme/own", "path", json!("own"));
+    app.put(
+        "two.test.kscript",
+        "import \"acme/own\" as own\n\nfn testTwo() {\n    assert(own.one() > 0)\n}",
+    );
+    for args in [
+        &["lock"][..],
+        &["lock", "--env", "dev"],
+        &["lock", "--tests"],
+    ] {
+        app.ok(args);
+    }
+    app.put("own/src/index.kscript", "export fn one(): int => 3");
+    let old = locks(&app);
+    let reply = app.ok(&["lib", "update"]);
+    assert_eq!(reply["changed"], true);
+    assert_eq!(reply["locks"]["why"], "different", "{reply}");
+    let run = json!(["kscript lock", "kscript lock --env dev"]);
+    assert_eq!(reply["locks"]["run"], run);
+    assert_eq!(locks(&app), old);
+    // kscript.json was changed by hand since the lock.
+    let app = locked();
+    app.declare(WIRE, "listen", json!(true));
+    let old = locks(&app);
+    let reply = app.ok(&["lib", "update"]);
+    assert_eq!(reply["locks"]["why"], "different", "{reply}");
+    assert_eq!(locks(&app), old);
+    // A program that does not compile, taken anyway.
+    let app = locked();
+    app.put(
+        "main.kscript",
+        "import \"kscript/wire\" as wire\necho wire.none()",
+    );
+    let old = locks(&app);
+    let state = app.state();
+    app.fails(&["lib", "update"], "KS_PACKAGE_CONFLICT");
+    assert_eq!(app.state(), state);
+    let reply = app.ok(&["lib", "update", "--anyway"]);
+    assert_eq!(reply["locks"]["why"], "compile", "{reply}");
+    assert_eq!(locks(&app), old);
+    // A lock that cannot be read.
+    let app = locked();
+    app.put("kscript.dev.lock", "{}");
+    let old = locks(&app);
+    let reply = app.ok(&["lib", "update"]);
+    assert_eq!(reply["locks"]["why"], "different", "{reply}");
+    assert_eq!(locks(&app), old);
+}
+
+/// Locked with programs that import no library, so that only a library itself
+/// can tell what is wrong with it.
+fn unused(old: &str, new: &str) -> App {
+    let tint = library(TINT, "1.0.0", "export fn mix(): int => 2", &[]);
+    let wire = library(WIRE, "0.1.0-rc.1", old, &[]);
+    let mut app = App::new(Catalogue::new().add(wire).add(tint));
+    app.ok(&["lib", "add", WIRE]);
+    app.put("main.kscript", "echo 1");
+    app.ok(&["lock"]);
+    app.ok(&["lock", "--env", "dev"]);
+    let wire = library(WIRE, "0.1.0-rc.2", new, &[]);
+    app.catalogue = Catalogue::new().add(wire).build();
+    app
+}
+
+const SOUND: &str = "export fn one(): int => 1";
+const WRONG: &str = "export fn one(): int => \"two\"";
+
+#[test]
+fn a_library_that_does_not_compile_stops_the_update_and_is_named() {
+    let app = unused(SOUND, WRONG);
+    let state = app.state();
+    let refused = app.fails(&["lib", "update"], "KS_PACKAGE_CONFLICT");
+    assert_eq!(refused[1]["package"], WIRE, "{refused}");
+    assert_eq!(app.state(), state);
+    // Taken anyway, no lock vouches for it.
+    let old = locks(&app);
+    let reply = app.ok(&["lib", "update", "--anyway"]);
+    assert_eq!(reply["compiles"], false, "{reply}");
+    assert_eq!(reply["problems"]["package"], WIRE, "{reply}");
+    assert_eq!(reply["locks"]["why"], "compile", "{reply}");
+    assert_eq!(locks(&app), old);
+}
+
+/// Some libraries compile only inside a program. One that the project does not
+/// reach and that failed alone before the move holds nothing back.
+#[test]
+fn a_library_that_never_compiled_alone_does_not_stop_the_update() {
+    let app = unused(WRONG, &format!("{WRONG}\nexport fn two(): int => 2"));
+    let reply = app.ok(&["lib", "update"]);
+    assert_eq!(reply["compiles"], true, "{reply}");
+    assert!(reply["locks"]["renewed"].is_array(), "{reply}");
+}
+
 #[test]
 fn a_dry_run_says_the_same_and_writes_nothing() {
     let app = App::behind();
@@ -881,6 +1030,9 @@ mod rights {
             "main.kscript",
             "import \"kscript/page\" as page\necho page.one()",
         );
+        app.ok(&["lock"]);
+        app.ok(&["lock", "--env", "dev"]);
+        let locks = super::locks(&app);
         let source = "import \"kscript/wire\" as wire\nexport fn one(): int => wire.one()";
         app.catalogue = Catalogue::new()
             .add(old_wire())
@@ -890,6 +1042,261 @@ mod rights {
         let needs = json!([{"package": PAGE, "needs": ["listen"], "allow": {"listen": true}}]);
         assert_eq!(reply["needs"], needs);
         assert!(app.dependency(PAGE).get("listen").is_none());
+        let kept = &reply["locks"];
+        assert_eq!(kept["why"], "right", "{reply}");
+        assert_eq!(kept["package"], PAGE);
+        assert_eq!(kept["rights"], json!(["listen"]));
+        let run = json!(["kscript lock", "kscript lock --env dev"]);
+        assert_eq!(kept["run"], run);
+        assert_eq!(super::locks(&app), locks);
         app.fails(&["lock", "main.kscript"], "KS_GRANT");
+    }
+}
+
+/// A library with one command, `name`, whose export returns `body`.
+fn tool(name: &str, version: &str, body: &str) -> Package {
+    let source = format!("export fn run(args: list): map => {body}");
+    Package::new(&format!("kscript/{name}"), version)
+        .file("src/index.kscript", &source)
+        .command(name, "run")
+}
+
+/// Two user-wide tools and one from a folder, then a release where `greet` is
+/// newer.
+fn tooled(greet: &str) -> App {
+    let old = tool("greet", "1.0.0", "{said: 1}");
+    let shout = tool("shout", "1.0.0", "{said: 1}");
+    let mut app = App::new(Catalogue::new().add(old).add(shout));
+    app.ok(&["lib", "add", "kscript/greet", "--global"]);
+    app.ok(&["lib", "add", "kscript/shout", "--global"]);
+    fs::create_dir_all(app.root.join("own/src")).unwrap();
+    let manifest = r#"{"schemaVersion":1,"kind":"library","name":"acme/own","version":"1.0.0","exports":{".":"src/index.kscript"},"commands":{"own":"run"}}"#;
+    app.put("own/kscript.json", manifest);
+    let source = "export fn run(args: list): map => {said: 1}";
+    app.put("own/src/index.kscript", source);
+    app.ok(&["lib", "add", "./own", "--global"]);
+    let new = tool("greet", "1.1.0", greet);
+    let same = tool("shout", "1.0.0", "{said: 1}");
+    app.catalogue = Catalogue::new().add(new).add(same).build();
+    app
+}
+
+fn tools(app: &App) -> [String; 3] {
+    ["greet+kscript+greet", "shout+kscript+shout", "own+acme+own"]
+        .map(|name| app.text(&format!("home/tools/{name}.json")))
+}
+
+#[test]
+fn a_global_update_moves_the_tools_and_leaves_the_project() {
+    let app = tooled("{said: 2}");
+    app.put("main.kscript", "echo 1");
+    let (project, before) = (app.state(), tools(&app));
+    let dry = app.ok(&["lib", "update", "--global", "--dry-run"]);
+    assert_eq!(dry["updated"][0]["to"], "1.1.0", "{dry}");
+    assert_eq!(dry["changed"], false);
+    assert_eq!(tools(&app), before);
+
+    let reply = app.ok(&["lib", "update", "--global"]);
+    assert_eq!(reply["updated"].as_array().unwrap().len(), 1, "{reply}");
+    assert_eq!(reply["changed"], true);
+    assert_eq!(reason(&reply, "kscript/shout"), "current");
+    assert_eq!(reason(&reply, "acme/own"), "local");
+    assert_eq!(app.ok(&["greet"])["said"], 2);
+    assert_eq!(tools(&app)[1..], before[1..]);
+    assert_eq!(app.state(), project);
+
+    let fails = |more: &[&str], code: &str| {
+        let args = [&["lib", "update", "--global"], more].concat();
+        app.fails(&args, code);
+    };
+    fails(&["acme/own"], "KS_PACKAGE_CONFLICT");
+    fails(&["kscript/none"], "KS_PACKAGE_NOT_FOUND");
+    fails(&["--anyway"], "KS_USAGE");
+    fails(&["--env", "prod"], "KS_TOOL_ENVIRONMENT");
+}
+
+#[cfg(feature = "host")]
+#[test]
+fn a_tool_that_needs_a_right_stays() {
+    let mut app = tooled("{said: 2}");
+    // The new one runs inside a project, with the rights of that project.
+    let greet = tool("greet", "1.1.0", "{said: 2}").program("greet", "run");
+    let same = tool("shout", "1.0.0", "{said: 1}");
+    app.catalogue = Catalogue::new().add(greet).add(same).build();
+    let before = tools(&app);
+    let reply = app.ok(&["lib", "update", "--global"]);
+    assert_eq!(reason(&reply, "kscript/greet"), "right", "{reply}");
+    assert_eq!(reply["changed"], false);
+    assert_eq!(tools(&app), before);
+}
+
+#[test]
+fn a_global_update_that_fails_changes_nothing() {
+    let mut app = tooled("{said: 2}");
+    let greet = tool("greet", "1.1.0", "{said: 2}");
+    let broken = tool("shout", "1.1.0", "{said: missing}");
+    app.catalogue = Catalogue::new().add(greet).add(broken).build();
+    let before = tools(&app);
+    let output = app.output(&["lib", "update", "--global"]);
+    assert!(!output.status.success(), "{output:?}");
+    assert_eq!(tools(&app), before);
+}
+
+/// A tool that comes with kscript is declared by its version.
+#[test]
+fn a_global_update_keeps_a_declared_tool_that_is_current() {
+    let app = App::new(Catalogue::new());
+    fs::create_dir_all(app.root.join("home")).unwrap();
+    let declared = r#"{"schemaVersion":1,"dependencies":{"kscript/fmt":{"version":"0.1.0"}}}"#;
+    app.put("home/kscript.json", declared);
+    let reply = app.ok(&["lib", "update", "--global"]);
+    assert_eq!(reason(&reply, "kscript/fmt"), "current");
+    assert_eq!(app.text("home/kscript.json"), declared);
+}
+
+/// The words of the help menu, the commands that it names to a program, and
+/// the help of `command`.
+#[cfg(feature = "host")]
+fn menu(app: &App, command: &str) -> (String, bool, String) {
+    let text = |args: &[&str]| String::from_utf8(app.output(args).stdout).unwrap();
+    let named = app.ok(&["context"])["commands"].as_array().unwrap().clone();
+    let named = named.iter().any(|name| name == command);
+    (text(&["help"]), named, text(&["help", command]))
+}
+
+#[cfg(feature = "host")]
+#[test]
+fn a_command_of_a_package_is_listed_only_with_the_package() {
+    let app = App::new(Catalogue::new());
+    let listed = |menu: &str| menu.lines().any(|line| line.starts_with("  schedule "));
+    let (menu_text, named, help) = menu(&app, "schedule");
+    assert!(!listed(&menu_text) && !named, "{menu_text}");
+    assert!(help.contains("kscript lib add kscript/schedule"), "{help}");
+
+    fs::create_dir_all(app.root.join("own/src")).unwrap();
+    app.put("own/src/index.kscript", "export fn one(): int => 1");
+    let manifest = |menu: &str| {
+        format!(
+            r#"{{"schemaVersion":1,"kind":"library","name":"kscript/schedule","version":"1.0.0","exports":{{".":"src/index.kscript"}}{menu}}}"#
+        )
+    };
+    app.put("own/kscript.json", &manifest(""));
+    app.put(
+        "kscript.json",
+        r#"{"schemaVersion":1,"dependencies":{"kscript/schedule":{"path":"own"}}}"#,
+    );
+    // Without a declared entry it is named with its package.
+    let (menu_text, named, help) = menu(&app, "schedule");
+    assert!(listed(&menu_text) && named, "{menu_text}");
+    assert!(!help.contains("kscript lib add"), "{help}");
+
+    let declared = r#","menu":{"schedule":{"summary":"Marker","group":"Inspect"}}"#;
+    app.put("own/kscript.json", &manifest(declared));
+    app.put(
+        "uses.kscript",
+        "import \"kscript/schedule\" as own\necho own.one()",
+    );
+    app.ok(&["lock", "uses.kscript"]);
+    let (menu_text, ..) = menu(&app, "schedule");
+    let (_, inspect) = menu_text.split_once("\nInspect\n").unwrap();
+    let inspect = inspect.split_once("\n\n").unwrap().0;
+    assert!(listed(inspect) && inspect.contains("Marker"), "{menu_text}");
+    assert!(inspect.contains("(kscript/schedule)"), "{menu_text}");
+}
+
+const BUNDLE: &str = "kscript/kit";
+
+/// A bundle: nothing but the packages it lists.
+fn kit(version: &str, members: &[&str]) -> Package {
+    let listed: serde_json::Map<String, Value> = members
+        .iter()
+        .map(|id| (id.to_string(), json!({"shared": true})))
+        .collect();
+    let labels = ["dev", "local", "ci"];
+    let manifest = json!({"schemaVersion":1,"kind":"library","name":BUNDLE,"version":version,
+        "exports":{".":"src/index.kscript"},"dependencies":listed,"bundle":{"labels":labels}});
+    Package::new(BUNDLE, version)
+        .file("src/index.kscript", "// A bundle holds no code.\n")
+        .file("kscript.json", &manifest.to_string())
+}
+
+fn bundled(version: &str, members: &[&str]) -> Catalogue {
+    let greet = tool("greet", "1.0.0", "{said: 1}");
+    let shout = tool("shout", "1.0.0", "{said: 1}");
+    Catalogue::new()
+        .add(kit(version, members))
+        .add(greet)
+        .add(shout)
+        .add(tint())
+}
+
+#[test]
+fn a_bundle_adds_what_it_lists_and_an_update_follows_it() {
+    let mut app = App::new(bundled("1.0.0", &["kscript/greet", TINT]));
+    app.fails(&["lib", "add", BUNDLE, "--allow", "service"], "KS_USAGE");
+    let reply = app.ok(&["lib", "add", BUNDLE]);
+    assert_eq!(reply["members"].as_array().unwrap().len(), 2, "{reply}");
+    assert_eq!(
+        app.dependency(BUNDLE)["labels"],
+        json!(["dev", "local", "ci"])
+    );
+    assert!(app.dependency(TINT)["pin"].is_object());
+    assert_eq!(app.ok(&["greet"])["said"], 1);
+
+    // The bundle gains one and drops one. Nothing is taken away.
+    app.catalogue = bundled("1.1.0", &["kscript/shout", TINT]).build();
+    let dry = app.ok(&["lib", "update", "--dry-run"]);
+    assert_eq!(dry["added"][0]["package"], "kscript/shout", "{dry}");
+    app.fails(&["shout"], "KS_USAGE");
+    let reply = app.ok(&["lib", "update"]);
+    assert_eq!(reply["added"][0]["package"], "kscript/shout", "{reply}");
+    assert_eq!(reason(&reply, "kscript/greet"), "dropped");
+    assert_eq!(app.ok(&["shout"])["said"], 1);
+    assert_eq!(app.ok(&["greet"])["said"], 1);
+    // What it lists can be removed: the bundle does not hold it.
+    app.ok(&["lib", "remove", TINT]);
+}
+
+#[test]
+fn a_user_wide_bundle_adds_the_tools_and_names_the_rest() {
+    let mut app = App::new(bundled("1.0.0", &["kscript/greet", TINT]));
+    let project = app.state();
+    let reply = app.ok(&["lib", "add", BUNDLE, "--global"]);
+    assert_eq!(reply["members"][0]["package"], "kscript/greet", "{reply}");
+    assert_eq!(reply["skipped"][0]["package"], TINT, "{reply}");
+    app.catalogue = bundled("1.1.0", &["kscript/greet", "kscript/shout"]).build();
+    let reply = app.ok(&["lib", "update", "--global"]);
+    assert_eq!(reply["added"][0]["package"], "kscript/shout", "{reply}");
+    assert_eq!(app.ok(&["shout"])["said"], 1);
+    assert_eq!(app.state(), project);
+}
+
+#[test]
+fn a_bundle_lists_plain_package_names_only() {
+    let app = App::new(bundled("1.0.0", &[TINT]));
+    let outside = app.root.join("elsewhere").display().to_string();
+    let shared = json!({"shared": true});
+    for (name, listed) in [
+        ("../elsewhere", &shared),
+        (outside.as_str(), &shared),
+        ("acme/kit", &shared),
+        (".", &shared),
+        ("kscript/greet@1.0.0", &shared),
+        ("kscript/greet", &json!({"shared": true, "path": "../x"})),
+    ] {
+        let manifest = json!({"schemaVersion":1,"kind":"library","name":"acme/kit",
+            "version":"1.0.0","exports":{".":"src/index.kscript"},
+            "dependencies":{name: listed},"bundle":{}});
+        let kit = app.root.join("kit");
+        fs::create_dir_all(kit.join("src")).unwrap();
+        fs::write(kit.join("kscript.json"), manifest.to_string()).unwrap();
+        fs::write(
+            kit.join("src/index.kscript"),
+            "// A bundle holds no code.\n",
+        )
+        .unwrap();
+        let before = app.state();
+        app.fails(&["lib", "add", "./kit"], "KS_MANIFEST");
+        assert_eq!(app.state(), before, "{name}");
     }
 }

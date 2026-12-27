@@ -3,7 +3,7 @@
 use super::words::{answer, attended, refused};
 use super::*;
 use std::{
-    process::{Command, Stdio},
+    process::Stdio,
     sync::atomic::{AtomicBool, Ordering},
 };
 
@@ -197,8 +197,8 @@ impl Stage {
     /// Runs this command line tool in the copy. A refusal names the files of
     /// the project.
     pub fn call(&self, root: &Path, args: &[&str]) -> Result<Value> {
-        let tool = env::current_exe().map_err(|_| conflict())?;
-        let out = Command::new(tool)
+        let out = crate::this_program(false)
+            .map_err(|_| conflict())?
             .current_dir(&self.0)
             .env_remove("KSCRIPT_ENV")
             .args(args)

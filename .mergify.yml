@@ -1,12 +1,44 @@
 extends: mergify-config
 
+# Override the shared default by name. No in-place or speculative merges.
+# Only the full workflow on the queue commit can supply the merge check.
+queue_rules:
+  - name: default
+    branch_protection_injection_mode: merge
+    queue_conditions:
+      - base~=^(main|master)$
+      - -draft
+      - -conflict
+      - label!=do-not-merge
+      - check-success=@github-actions/ci-quick
+    merge_conditions:
+      - base~=^(main|master)$
+      - -draft
+      - -conflict
+      - label!=do-not-merge
+      - check-success=@github-actions/ci-ok
+    queue_branch_prefix: mergify/merge-queue/
+    merge_method: squash
+    batch_size: 1
+    max_checks_retries: 0
+
+merge_queue:
+  max_parallel_checks: 1
+
 # Stricter than the shared rule: a green pull request does not land by itself.
 # It lands once somebody has read it and set the label, or with `@mergifyio queue`.
+# The one exception is the compatibility job's catalogue raise.
 merge_protections_settings:
   auto_merge_conditions:
-    - label=ready-to-land
     - base~=^(main|master)$
     - -draft
     - -conflict
     - head-repo-full-name~=^orimovo/
-    - -author~=\[bot\]$
+    - or:
+        - and:
+            - label=ready-to-land
+            - -author~=\[bot\]$
+        - and:
+            - author=github-actions[bot]
+            - head~=^fix/raise-catalogue-
+            - -files~=^(?!catalogue\.json$)

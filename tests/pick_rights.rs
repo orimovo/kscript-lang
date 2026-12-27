@@ -53,7 +53,7 @@ export fn far(): any => deep.Far(k: 'field')
             "import 'acme/net' as net
 export struct Vault {
     k: string
-    pin: private string = '1234'
+    pin: private string = 'pin!1234'
     fn get(key: string): string => net.ping(key)
     fn save(): string => net.ping('saved')
 }
@@ -106,7 +106,11 @@ fn stops(calls: &str, code: &str) -> Value {
         told,
         String::from_utf8(built.stderr).unwrap(),
     ] {
-        assert!(!text.contains("field") && !text.contains("1234"), "{text}");
+        // The pin: a temporary path has no `!`, so only the value can match.
+        assert!(
+            !text.contains("field") && !text.contains("pin!1234"),
+            "{text}"
+        );
     }
     failed
 }

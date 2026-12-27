@@ -102,6 +102,8 @@ class ReleaseWorkflowTests(unittest.TestCase):
         workflows = TOOLS.parent / ".github/workflows"
         job = (workflows / "compatibility-publish.yml").read_text().split("\n  raise:\n")[1]
         self.assertIn("      actions: write\n", job)
+        self.assertIn("\n  workflow_dispatch:\n", (workflows / "quick.yml").read_text())
+        self.assertLess(job.index("gh pr create"), job.index('gh workflow run quick.yml --ref "$branch"'))
         self.assertLess(job.index("gh pr create"), job.index('gh workflow run ci.yml --ref "$branch"'))
         ci = (workflows / "ci.yml").read_text()
         self.assertIn("\n  workflow_dispatch:\n", ci)
@@ -113,11 +115,14 @@ class ReleaseWorkflowTests(unittest.TestCase):
         # a name is used once.
         def uploads(name):
             text = (TOOLS.parent / ".github/workflows" / name).read_text()
-            return set(re.findall(r"upload-artifact@.*\n(?:.*\n)??        with:\n          name: (\S+)", text))
+            names = re.findall(r"upload-artifact@.*\n(?:.*\n)??        with:\n          name: ([^\n]+)", text)
+            return {name.split(" #", 1)[0].strip() for name in names}
         tests, ci, release = uploads("tests.yml"), uploads("ci.yml"), uploads("release.yml")
         self.assertIn("example-comparison", tests)
         self.assertFalse(tests & (ci | release))
-        self.assertIn("macos-binaries", ci)
+        self.assertIn("macos-binaries-${{ matrix.profile }}", ci)
+        for profile in ("prod", "dev"):
+            self.assertNotIn(f"macos-binaries-{profile}", tests | release)
         self.assertIn("release-macos-binaries", release)
         self.assertFalse(ci & release)
 

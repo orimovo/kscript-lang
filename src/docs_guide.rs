@@ -276,10 +276,6 @@ pub(crate) const ENVIRONMENT: &[(&str, &str)] = &[
         "Internal: the updater passes the CPU variant to its helper.",
     ),
     (
-        "KSCRIPT_UPDATE_FORMAT",
-        "Internal: the updater passes the output format to its helper.",
-    ),
-    (
         "KSCRIPT_UPDATE_PID",
         "Internal: the updater passes its process id to its helper.",
     ),
@@ -288,8 +284,20 @@ pub(crate) const ENVIRONMENT: &[(&str, &str)] = &[
         "Internal: the updater passes the install profile to its helper.",
     ),
     (
+        "KSCRIPT_UPDATE_TARGET",
+        "Internal: the updater passes the release to install to its helper.",
+    ),
+    (
         "KSCRIPT_UPDATE_VERSION",
         "Internal: the updater passes the running version to its helper.",
+    ),
+    (
+        "KSCRIPT_SERVE_WORKERS",
+        "Internal: how many web workers serve, set for each provider of a site.",
+    ),
+    (
+        "KSCRIPT_USE",
+        "Runs one command with this KScript release or series, over the project and the computer. It downloads nothing.",
     ),
     (
         "KSCRIPT_WORKER_HELPER",
@@ -323,6 +331,14 @@ pub(crate) const SETTINGS: &[(&str, &str)] = &[
     ("devDependencies", "Packages only tests and tools import."),
     ("capabilities", "Reserved. A package must list none."),
     (
+        "bundle",
+        "Makes a library a list of packages that lib add adds together.",
+    ),
+    (
+        "menu",
+        "How a library lists the commands that are there only with it.",
+    ),
+    (
         "check",
         "The levels of the warnings of `kscript check`, and the standard they start from.",
     ),
@@ -342,7 +358,10 @@ pub(crate) const SETTINGS: &[(&str, &str)] = &[
         "commands",
         "Commands the package provides to `kscript run`.",
     ),
-    ("kscript", "The compiler range the package needs."),
+    (
+        "kscript",
+        "In a library, the compiler range it needs. In a project, the release or series that runs it, from kscript version pin.",
+    ),
     (
         "app",
         "The name, version, id, icon, files and rights of a packaged desktop app.",

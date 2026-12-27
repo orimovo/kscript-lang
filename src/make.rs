@@ -18,7 +18,7 @@ use std::{
     io::{ErrorKind, Write},
     path::{Path, PathBuf},
 };
-use templates::{LOOK, TEMPLATES};
+use templates::{LOOKS, TEMPLATES};
 pub(crate) use words::{answer, attended};
 
 fn invalid() -> Value {
@@ -131,7 +131,7 @@ fn custom(root: &Path, kind: &str) -> Result<Option<String>> {
 fn generate(root: &Path, kind: &str, args: &[String]) -> Result<BTreeMap<String, String>> {
     let mut files = BTreeMap::new();
     if kind == "templates" {
-        for &(key, _, _, source) in TEMPLATES.iter().chain([&LOOK]) {
+        for &(key, _, _, source) in TEMPLATES.iter().chain(&LOOKS) {
             if args.is_empty() || args.iter().any(|a| a == key) {
                 files.insert(format!("_templates/{key}.kscript"), source.to_owned());
             }
@@ -142,9 +142,12 @@ fn generate(root: &Path, kind: &str, args: &[String]) -> Result<BTreeMap<String,
     } else {
         let (kind, args) = match args {
             [input, flag, place] if kind == "component" && flag == "--for" => {
-                let kind = match place.as_str() {
-                    "page" => kind,
-                    "window" => LOOK.0,
+                let look = LOOKS
+                    .iter()
+                    .find(|t| t.0.strip_prefix("component-") == Some(place));
+                let kind = match (place.as_str(), look) {
+                    ("page", _) => kind,
+                    (_, Some(look)) => look.0,
                     _ => return Err(invalid()),
                 };
                 (kind, std::slice::from_ref(input))
@@ -153,7 +156,7 @@ fn generate(root: &Path, kind: &str, args: &[String]) -> Result<BTreeMap<String,
         };
         let &(_, pattern, _, source) = TEMPLATES
             .iter()
-            .chain([&LOOK])
+            .chain(&LOOKS)
             .find(|t| t.0 == kind)
             .ok_or_else(invalid)?;
         // One file of its kind needs no name. The editor asks for one anyway.
@@ -307,8 +310,12 @@ fn samples(root: &Path, kind: &str, names: &[String], dry: bool) -> Result<Value
         "kscript/component",
         "kscript/database",
         "kscript/desktop",
+        "kscript/document",
+        "kscript/html",
         "kscript/job",
         "kscript/queue",
+        "kscript/terminal",
+        "kscript/view",
     ] {
         let import = format!("import \"{name}\"");
         let wanted = files.values().any(|source| source.contains(&import));
@@ -325,7 +332,7 @@ fn samples(root: &Path, kind: &str, names: &[String], dry: bool) -> Result<Value
 pub(crate) fn display(result: &Value) {
     if result["templates"].is_array() {
         println!(
-            "KScript Make\n\n  kscript make TYPE NAME [name:type ...] [--dry-run]\n  kscript make model Book title:string pages:int --all\n  kscript make route /about --view About\n  kscript make component NAME --for window\n  kscript make app DIR [--web|--api|--fullstack|--desktop|--issues]\n  kscript make docker\n  kscript make deploy --to server\n  kscript make lib NAME DIR\n"
+            "KScript Make\n\n  kscript make TYPE NAME [name:type ...] [--dry-run]\n  kscript make model Book title:string pages:int --all\n  kscript make route /about --view About\n  kscript make component NAME --for window|terminal|document\n  kscript make app DIR [--web|--api|--fullstack|--desktop|--issues]\n  kscript make docker\n  kscript make deploy --to server\n  kscript make lib NAME DIR\n"
         );
         for &(key, path, description, _) in TEMPLATES {
             println!(

@@ -94,7 +94,7 @@ echo a.name->upper()
 #[test]
 fn every_boundary_runs_the_rules() {
     const BAD: &str = r#"{name: "ann", age: 3, password: "correct horse battery"}"#;
-    for body in [
+    let cases = [
         // A dynamic constructor argument.
         r#"fn run(n: any) => Signup(name: "ann", age: n, password: "correct horse battery")
 echo run(3)"#
@@ -118,10 +118,8 @@ let s: Signup = copy"#
 let raw: any = '{"#tag":"joined","who":{"name":"ann","age":3,"password":"correct horse battery"}}'->parseJson()
 let e = Event.decode(raw)"##
             .to_owned(),
-    ] {
-        let app = Project::new(&format!("{HEADER}{body}\n"));
-        app.parity_fails("KS_REFINEMENT");
-    }
+    ];
+    crate::support::program::failure_probes(HEADER, &cases, &[], "KS_REFINEMENT");
 }
 
 #[test]

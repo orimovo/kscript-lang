@@ -206,6 +206,7 @@ mod uncaught_problems;
 mod update;
 mod value_rules;
 mod value_tables;
+mod versions;
 mod view_handler;
 mod view_html;
 mod vm_loop;

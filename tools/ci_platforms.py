@@ -56,7 +56,8 @@ UNFELT = re.compile(
     r"(docs|progress|evidence|benchmarks|plans|site|tests|tools|\.github|\.config)/"
     r"|(src|meter)/(.*/)?tests(\.rs$|/)|[^/]+\.md$|(un)?install\.(sh|ps1)$")
 # These run the library tests, so a change to them tries itself.
-LIBRARY_RUN = {".github/workflows/ci.yml", ".github/workflows/compatibility.yml", "tools/ecosystem.py"}
+LIBRARY_RUN = {".github/workflows/ci.yml", ".github/workflows/compatibility.yml",
+               ".github/workflows/library-service.yml", "tools/ecosystem.py"}
 
 
 # A change to these alone needs the documentation checks and the tests that read

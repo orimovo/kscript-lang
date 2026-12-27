@@ -153,18 +153,28 @@ fn an_update_downloads_over_https_only() {
     fs::set_permissions(&cli, fs::Permissions::from_mode(0o700)).unwrap();
     fs::write(bin.join(".kscript-install"), "0.0.1\n").unwrap();
     let os = std::env::consts::OS;
-    // As `src/update.rs` starts it.
-    let command = [
-        "/bin/sh",
-        "-ec",
-        include_str!("../src/update.sh"),
-        "kscript",
-        cli.to_str().unwrap(),
-        "0.0.1",
-        os,
-        "x64",
-        "prod",
-        "json",
-    ];
-    release.stays_on_https(&command, None, "install.sh");
+    // As `src/update.rs` starts it: first for the release lines, then with the
+    // release to install.
+    let command = |target| {
+        [
+            "/bin/sh",
+            "-ec",
+            include_str!("../src/update.sh"),
+            "kscript",
+            cli.to_str().unwrap(),
+            "0.0.1",
+            os,
+            "x64",
+            "prod",
+            target,
+        ]
+    };
+    for (downgrade, ends) in [(false, true), (true, false)] {
+        let seen = release.run(&command(""), None, downgrade);
+        assert_eq!(seen["code"] == 0, ends, "{seen}");
+        assert_eq!(seen["https"][0], "install.sh", "{seen}");
+        assert_eq!(seen["http"], json!([]), "{seen}");
+        assert!(!release.mark().exists(), "{seen}");
+    }
+    release.stays_on_https(&command("9.9.9"), None, "SHA256SUMS");
 }

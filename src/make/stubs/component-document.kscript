@@ -1,0 +1,9 @@
+import "kscript/component" as component
+import "kscript/document" as document
+
+export component {{Name}} {
+    title: string
+    count: int = 0
+
+    look document => document.part()->heading(title)->text("{count} items")
+}

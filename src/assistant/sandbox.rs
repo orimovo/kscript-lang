@@ -210,8 +210,8 @@ fn finish(
     })
 }
 
-fn own() -> Result<Command> {
-    Ok(Command::new(env::current_exe().map_err(|_| broken())?))
+fn own(clear: bool) -> Result<Command> {
+    crate::this_program(clear).map_err(|_| broken())
 }
 
 pub(super) fn until() -> Instant {
@@ -247,7 +247,7 @@ fn one(catalogue: &Catalogue, project: bool, ask: &Value) -> Result<Value> {
     if ask["file"].is_string() && !project {
         return Err(denied());
     }
-    let mut command = own()?;
+    let mut command = own(false)?;
     let folder = match ask["code"].as_str() {
         Some(code) if !project && ask["op"] == "check" => Some(Folder::new(catalogue, code, true)?),
         _ => None,
@@ -291,10 +291,9 @@ fn run(catalogue: &Catalogue, code: &str) -> Result<Value> {
     }
     let _running = Running;
     let folder = Folder::new(catalogue, code, false)?;
-    let mut command = own()?;
+    let mut command = own(true)?;
     command
         .current_dir(&folder.0)
-        .env_clear()
         .envs([system::FRAMES])
         // The clock ends a loop, not the smaller step count of a plain run.
         .args([CODE, "--steps", "4000000000", "--memory", "64MB"])

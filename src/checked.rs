@@ -90,7 +90,7 @@ pub fn thrown() -> Option<Thrown> {
 }
 
 /// Whether a character turns the direction of a terminal's text.
-fn turns(c: char) -> bool {
+pub(crate) fn turns(c: char) -> bool {
     matches!(c, '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
 }
 

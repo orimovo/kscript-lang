@@ -99,7 +99,9 @@ impl Release {
                 "manifestSha256": digest(&self.manifest)
             }
         });
-        if self.id == "kscript/providers" {
+        if let Some(labels) = self.info["bundle"]["labels"].as_array() {
+            dep["labels"] = json!(labels);
+        } else if self.id == "kscript/providers" {
             dep["labels"] = json!(["dev", "ci", "providers"]);
         } else if matches!(self.id.as_str(), "kscript/test" | "kscript/test-app") || self.tool() {
             dep["labels"] = json!(["dev", "local", "ci"]);
@@ -170,7 +172,11 @@ fn of(id: &str, mut e: Value) -> Value {
 
 /// The packages a manifest lets the application choose.
 pub(super) fn shares(info: &Value) -> impl Iterator<Item = &String> {
-    let dependencies = info["dependencies"].as_object().into_iter().flatten();
+    // What a bundle lists is added one by one, and needs no bundle afterwards.
+    let listed = info["dependencies"]
+        .as_object()
+        .filter(|_| !super::bundle::is(info));
+    let dependencies = listed.into_iter().flatten();
     dependencies
         .filter(|(_, dep)| dep["shared"] == true)
         .map(|(id, _)| id)
@@ -478,6 +484,17 @@ impl Check {
         })
     }
 
+    /// The project as its files are now.
+    pub(super) fn current(root: &Path, omit: &[String]) -> Result<Self> {
+        let root = root.canonicalize().map_err(|_| denied())?;
+        let entry = root.join(".lib-add.kscript");
+        Ok(Self {
+            app: Rc::new(Package::load(root, None, entry)?),
+            omit: omit.iter().cloned().collect(),
+            needs: vec![],
+        })
+    }
+
     /// Where a text stands, to come back to it after a program.
     pub(super) fn entry(&self) -> PathBuf {
         self.app.entry.clone()
@@ -487,6 +504,12 @@ impl Check {
     pub(super) fn enter(&mut self, main: PathBuf) -> Result<()> {
         Rc::get_mut(&mut self.app).ok_or_else(manifest_error)?.entry = main;
         Ok(())
+    }
+
+    /// What the main program that was entered reaches.
+    pub(super) fn reached(&self) -> Result<super::super::locks::Reached> {
+        let modules = probe(&self.app, self.omit.clone(), None)?;
+        super::super::locks::Reached::of(&modules)
     }
 
     /// Why this program does not compile, besides the rights it lacks.

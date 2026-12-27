@@ -220,7 +220,17 @@ class InstallSmoke(unittest.TestCase):
             finally:
                 server.kill()
                 server.communicate()
+                self.remove_ended_program(app)
         self.assertLess(*sizes)
+
+    def remove_ended_program(self, program):
+        # Windows can hold a program's file for a moment after the program ends.
+        for _ in range(50):
+            try:
+                return program.unlink()
+            except PermissionError:
+                time.sleep(0.2)
+        program.unlink()
 
     def test_readme_quick_start(self):
         # Run the checked-in snippets with the actual installed developer CLI.
@@ -336,7 +346,8 @@ fn main() {
 
     pinned = None
 
-    def bootstrap(self, *args, ok=True, error=None, default_root=False, update=None):
+    def bootstrap(self, *args, ok=True, error=None, default_root=False, update=None, to="",
+                  lines=lambda text: text):
         # Mock only the transfer. Record the release URL and requested bound
         # while exercising the real checksum, option and promotion paths.
         requests = self.home / "requests"
@@ -344,7 +355,7 @@ fn main() {
         if os.name == "nt":
             # Smoke tests must never change the Windows runner's user PATH.
             self.assertFalse(default_root)
-            text = self.repin((REPO / "install.ps1").read_text())
+            text = lines(self.repin((REPO / "install.ps1").read_text()))
             text = text[:text.index("function Get-KScriptAsset")] + """
 function Get-KScriptAsset($Name, $Limit) {
     Add-Content -LiteralPath requests -Value "$base/$Name $Limit" -Encoding Ascii
@@ -358,14 +369,14 @@ function Get-KScriptAsset($Name, $Limit) {
             script.write_text(text)
             flags = {"--production": "-Production", "--developer": "-Developer",
                      "--no-modify-path": "-NoModifyPath",
-                     "--libraries-tag": "-LibrariesTag"}
+                     "--libraries-tag": "-LibrariesTag", "--rc": "-Rc"}
             command = ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",
                        "-File", script, "-Root", self.root, *(flags.get(a, a) for a in args)]
             if update:
                 command = ["powershell.exe", "-NoProfile", "-NonInteractive",
                            "-Command", "& {\n" + text + "\n} -Update"]
                 self.env.update(KSCRIPT_UPDATE_CLI=str(self.cli),
-                                KSCRIPT_UPDATE_VERSION=update[0], KSCRIPT_UPDATE_FORMAT="json",
+                                KSCRIPT_UPDATE_VERSION=update[0], KSCRIPT_UPDATE_TARGET=to,
                                 KSCRIPT_UPDATE_CPU=update[2], KSCRIPT_UPDATE_PROFILE=update[3])
         elif update:
             text = (REPO / "src/update.sh").read_text()
@@ -373,9 +384,9 @@ function Get-KScriptAsset($Name, $Limit) {
     echo "$3 $2" >> "$root/../requests"
     cp "$root/../lang/${3##*/}" "$1"
 """ + text[text.index('    [ "$(wc -c'):]
-            command = ["/bin/sh", "-es", "--", self.cli, *update, "json"]
+            command = ["/bin/sh", "-es", "--", self.cli, *update, to]
         else:
-            text = self.repin((REPO / "install.sh").read_text())
+            text = lines(self.repin((REPO / "install.sh").read_text()))
             text = text[:text.index("        if command -v curl")] + """
         echo "$base/$1 $2" >> requests
         case "$base" in */kscript-lang/*) dir=lang ;; *) dir=libraries ;; esac
@@ -393,8 +404,10 @@ function Get-KScriptAsset($Name, $Limit) {
         catalog = self.home / "libraries" / dist.CATALOG.name
         if not catalog.is_file():
             return text
-        pinned = re.search(r"pinned_?[Ss]ha256 ?= ?'?([0-9a-f]{64})", text)[1]
-        return text.replace(pinned, self.pinned or sha256(catalog.read_bytes()).hexdigest())
+        digest = self.pinned or sha256(catalog.read_bytes()).hexdigest()
+        for pinned in re.findall(r"(?:pinned|candidate)_?[Ss]ha256 ?= ?'?([0-9a-f]{64})", text):
+            text = text.replace(pinned, digest)
+        return text
 
     @staticmethod
     def libraries():
@@ -412,6 +425,36 @@ function Get-KScriptAsset($Name, $Limit) {
         manifest.write_bytes("".join(lines).encode())
         return manifest
 
+    def test_the_installer_takes_a_candidate_only_when_asked(self):
+        asset = self.asset(True)
+        self.release("lang", asset)
+        candidate = "99.0.0-rc.2"
+
+        def lines(text):
+            # As cut_release.py writes them, oldest first. The script's own
+            # candidate is replaced, whether it names one or not.
+            if os.name == "nt":
+                text, found = re.subn(r"(?m)^\$candidate = '[^'\r\n]*'",
+                                      f"$candidate = '{candidate}'", text)
+            else:
+                text = re.sub(r"(?m)^    candidate=.*\n", "", text)
+                mark = "    # Release candidates that no final release has ended, oldest first.\n"
+                found = text.count(mark)
+                text = text.replace(
+                    mark, f"{mark}    candidate=98.0.0-rc.1\n    candidate={candidate}\n")
+            self.assertEqual(found, 1)
+            return text
+
+        flag = ["--production"]
+        requests = self.bootstrap(*flag, lines=lines)
+        self.assertTrue(requests[0].split()[0].endswith("/SHA256SUMS"))
+        self.assertNotIn(candidate, requests[0])
+        requests = self.bootstrap("--rc", *flag, lines=lines)
+        self.assertIn(f"/v{candidate}/SHA256SUMS", requests[0])
+        # A line that names no candidate is refused before anything is fetched.
+        broken = lambda text: lines(text).replace(candidate, "99.0.0/../x")
+        self.assertEqual(self.bootstrap("--rc", *flag, lines=broken, ok=False), [])
+
     def test_managed_update(self):
         marker = self.bin / ".kscript-install"
         for prod in (True, False):
@@ -422,24 +465,27 @@ function Get-KScriptAsset($Name, $Limit) {
             pin.write_text(f"    version={dist.VERSION}\nexit 77\n")
             target = asset.stem.split("-")[2:]
             self.env["KSCRIPT_HOME"] = str(self.home / "elsewhere")
+            # Without a release the file is printed for the command to read, never run.
+            self.assertEqual(len(self.bootstrap(update=(dist.VERSION, *target))), 1)
+            self.assertEqual(self.last.stdout.replace(b"\r\n", b"\n").strip(),
+                             pin.read_bytes().replace(b"\r\n", b"\n").strip())
+            # Setup replaces an installation only with a newer release.
             for current in (dist.VERSION, "2147483647.2147483647.2147483647"):
                 marker.write_bytes(f"{current}\n".encode())
-                self.assertEqual(len(self.bootstrap(update=(current, *target))), 1)
-                self.assertEqual(json.loads(self.last.stdout)["result"]["version"], current)
+                self.bootstrap(update=(current, *target), to=dist.VERSION, ok=False,
+                               error="older managed installation")
 
             old = ("0.0.1", *target)
             marker.write_bytes(b"0.0.1\n")
-            release_pin = pin.read_bytes()
-            pin.write_bytes(release_pin + b"    version=99.0.0\n")
-            self.assertEqual(len(self.bootstrap(update=old, ok=False)), 1)
-            pin.write_bytes(release_pin)
+            self.assertEqual(self.bootstrap(update=old, to="../0.0.2", ok=False), [])
             checksums = manifest.read_bytes()
             manifest.write_bytes(checksums * 2)
-            self.assertEqual(len(self.bootstrap(update=old, ok=False, error="SHA256SUMS")), 2)
+            requests = self.bootstrap(update=old, to=dist.VERSION, ok=False, error="SHA256SUMS")
+            self.assertEqual(len(requests), 1)
             manifest.write_bytes(checksums)
             payload = manifest.parent / asset.name
             payload.write_bytes(b"not an installer")
-            self.bootstrap(update=old, ok=False, error="SHA-256 mismatch")
+            self.bootstrap(update=old, to=dist.VERSION, ok=False, error="SHA-256 mismatch")
             self.assertEqual(marker.read_bytes(), b"0.0.1\n")
             self.verify(prod)
             self.release("lang", asset)
@@ -449,10 +495,9 @@ function Get-KScriptAsset($Name, $Limit) {
                                   cwd=self.home, env=self.env, stdin=subprocess.PIPE) as running:
                 self.env["KSCRIPT_UPDATE_PID"] = str(running.pid)
                 self.assertIsNone(running.poll())
-                requests = self.bootstrap(update=old)
+                requests = self.bootstrap(update=old, to=dist.VERSION)
                 self.assertIsNone(running.poll())
                 self.assertIn(f"/v{dist.VERSION}/{asset.name} ", requests[-1])
-                self.assertEqual(json.loads(self.last.stdout)["result"]["version"], dist.VERSION)
                 self.assertEqual(marker.read_bytes(), f"{dist.VERSION}\n".encode())
             work = self.root / ".kscript-setup"
             for _ in range(100):
@@ -584,10 +629,17 @@ if ($key.Writes -ne 1) { throw 'Duplicate expanded entry' }
     def test_bootstrap_production(self):
         prod = self.asset(True)
         manifest = self.release("lang", prod)
-        base = f"https://github.com/orimovo/kscript-lang/releases/download/v{dist.VERSION}"
-        self.assertEqual(self.bootstrap("--production", "--no-modify-path"),
-                         [f"{base}/SHA256SUMS 65536", f"{base}/{prod.name} 33554432"])
+        script = (REPO / "install.sh").read_text()
+        final = re.search(r"(?m)^    version=(\S+)", script)[1]
+        newest = [final, *re.findall(r"(?m)^    candidate=(\S+)", script)][-1]
+
+        def expected(version):
+            base = f"https://github.com/orimovo/kscript-lang/releases/download/v{version}"
+            return [f"{base}/SHA256SUMS 65536", f"{base}/{prod.name} 33554432"]
+
+        self.assertEqual(self.bootstrap("--production", "--no-modify-path"), expected(final))
         self.verify(True)
+        self.assertEqual(self.bootstrap("--rc", "--production"), expected(newest))
         line = manifest.read_bytes()
         manifest.write_bytes(line * 2)
         self.bootstrap("--production", ok=False, error="SHA256SUMS")
@@ -612,6 +664,12 @@ if ($key.Writes -ne 1) { throw 'Duplicate expanded entry' }
 
         self.assertEqual(self.bootstrap()[2:], expected(default, signed=dist.signed_catalogue()))
         self.verify(False)
+
+        # --rc takes the catalogue that the candidate was tested with.
+        script = (REPO / "install.sh").read_text()
+        key = "candidate_tag" if re.search(r"(?m)^    candidate=", script) else "pinned_tag"
+        newest = "download/" + re.search(rf"{key}=(\S+)", script)[1]
+        self.assertEqual(self.bootstrap("--rc")[2:], expected(newest, signed=dist.signed_catalogue()))
 
         # Publish a newer package and a distinct VSIX in the mock release.
         # Both must replace the offline snapshots on the next installation.

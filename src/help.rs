@@ -5,6 +5,7 @@ const OVERVIEW: &str = r#"
 Usage
   kscript FILE.kscript [WORDS]       Run a script and print its output
   kscript FILE.kscript --help        Show the words a script takes
+  kscript -r 'CODE' [WORDS]          Run code from the command line
   kscript COMMAND [OPTIONS]          Run a command
   kscript help COMMAND               Show options and examples
 
@@ -59,6 +60,7 @@ macro_rules! run_usage {
     () => {
         r#"kscript run FILE [WORDS] [--gc-stats] [--locked]
   kscript FILE.kscript [WORDS]
+  kscript -r 'CODE' [WORDS]     Run code as a file of this folder would
 
 Words for the script's main function
   VALUE, --NAME VALUE  Fill a parameter. 'kscript FILE --help' lists them
@@ -94,7 +96,32 @@ pub(crate) fn topic(name: &str) -> Result<&'static str> {
     Ok(match name {
         "help" => "kscript help [COMMAND]\n  kscript COMMAND --help",
         "update" => {
-            "kscript update\n\nVerify and install the latest prebuilt release in the same directory and profile."
+            r#"kscript update            The newest release above the one in use
+  kscript update --rc       Join the newest release candidate
+  kscript update --stable   The newest final release, up or down
+  kscript update X          Exactly this release, such as 0.18.0
+
+A release is checked and installed in the same directory and profile. An older
+one is kept beside the installed one. A candidate ends with its final release."#
+        }
+        #[cfg(all(feature = "host", feature = "ide"))]
+        "version" => {
+            r#"kscript version                    Which KScript runs here, and what chose it
+  kscript version list               The versions on this computer
+  kscript version install [X]        Keep a version, or the one asked for here
+  kscript version use X|latest       Choose the version of this computer
+  kscript version pin X|0.66|latest  Write the version into kscript.json
+  kscript version unpin              Take it out again
+  kscript version remove X           Delete a kept version
+
+X is a release such as 0.18.0, or a series such as 0.18, its newest release.
+KSCRIPT_USE=X runs one command with a version. A version that a project asks
+for is never downloaded by itself: in CI write --install-version in front.
+For changes from outside, set KSCRIPT_USE: the change could choose otherwise.
+A project cannot choose releases older than this command; you can.
+
+Example
+  kscript --install-version test"#
         }
         #[cfg(not(feature = "host"))]
         "run" => concat!(
@@ -186,6 +213,7 @@ Examples
             r#"kscript lib list [--global]
   kscript lib add PACKAGE[@VERSION] [--allow RIGHT,...] [--global]
   kscript lib update [PACKAGE...] [--dry-run] [--anyway]
+  kscript lib update [PACKAGE...] --global [--dry-run]
   kscript lib remove PACKAGE...
   kscript lib why PACKAGE
   kscript lib get [--global] [--omit=LABEL,...]
@@ -196,7 +224,8 @@ Examples
             none but those after --allow: service, listen, write, edit
   update    Move libraries up to the versions of this KScript release. Changes
             nothing when the main program would not compile, except with
-            --anyway. Needs no network and gives no rights
+            --anyway. Needs no network and gives no rights. With --global it
+            moves your user-wide tools and leaves the project alone
   remove    Take packages out of the project with their permissions
   why       Show which libraries need a package and which offer it as a member
   get       Save the selection for the current manifest
@@ -205,6 +234,7 @@ Examples
   kscript lib add kscript/html
   kscript lib add kscript/worker --allow service
   kscript lib update --dry-run
+  kscript lib update --global
   kscript lib list --global
   kscript lib get --omit=dev,local,ci"#
         }
@@ -307,7 +337,7 @@ Example
               [--method get] [--name NAME] [--api]
   kscript make templates [TYPE...] [--dry-run]
   kscript make app DIR [--web|--desktop|--issues|--defaults]
-  kscript make component NAME --for window [--dry-run]
+  kscript make component NAME --for window|terminal|document [--dry-run]
   kscript make app DIR --api|--fullstack [--database sqlite|postgres|none]
               [--cache] [--port N] [--docker] [--deploy TARGET] [--dry-run]
   kscript make docker [--dry-run] [--add]
@@ -558,19 +588,34 @@ fn print_help(name: Option<&str>, json_mode: bool) -> Result<bool> {
     #[cfg(feature = "ide")]
     if name.is_none() {
         text = text.replace("  fmt         Format files in place\n", "");
+        let update = "  update      Update this managed CLI in place\n";
+        let version = "  version     Keep several versions and switch between them\n";
+        text = text.replace(update, &[update, version].concat());
         #[cfg(feature = "host")]
         {
             let serve = "  serve       Serve an HTTP application on loopback by default\n";
-            let schedule = "  schedule    Run the scheduled tasks of schedule.kscript\n";
-            let worker = "  worker      Run the jobs of the project's queues\n";
             let shell = "  shell       Type lines and see their values\n";
-            text = text.replace(serve, &format!("{serve}{schedule}{worker}{shell}"));
+            text = text.replace(serve, &format!("{serve}{shell}"));
+        }
+        // These are listed as their packages declare them.
+        text = without(&text, "ide");
+        for (command, _, entry) in crate::modules::commands::menu() {
+            text = without(&text, command);
+            if let Some(entry) = entry {
+                // Whose words these are is said, as for library commands.
+                let package = entry.package;
+                let (summary, group) = match entry.listed {
+                    Some((summary, group)) => (format!("{summary} ({package})"), group),
+                    None => (package.to_owned(), "Developer tools"),
+                };
+                let at = text.find(&format!("\n{group}\n")).map(|at| at + 1);
+                let end = at.and_then(|at| Some(at + text[at..].find("\n\n")? + 1));
+                if let Some(end) = end {
+                    text.insert_str(end, &format!("  {:<11} {summary}\n", entry.command));
+                }
+            }
         }
         let commands = crate::modules::commands::discovery();
-        // A library command owns its name, so the core line would list it twice.
-        if commands.iter().any(|c| c["command"] == "ide") {
-            text = text.replace("  ide         Install the VS Code extension\n", "");
-        }
         if !commands.is_empty() {
             text.push_str("\nLibrary commands (use the full name on a clash)\n");
             for item in commands {
@@ -593,6 +638,16 @@ fn print_help(name: Option<&str>, json_mode: bool) -> Result<bool> {
             text.push_str(&format!("  {command:<12} {library}\n"));
         }
     }
+    #[cfg(feature = "ide")]
+    if let Some(name) = name {
+        for (command, package, entry) in crate::modules::commands::menu() {
+            if command == name && entry.is_none() {
+                text.push_str(&format!(
+                    "\nNeeds {package}. Add it: kscript lib add {package}\n"
+                ));
+            }
+        }
+    }
     if name.is_none() && !cfg!(feature = "ide") {
         text.push_str("\nDeveloper tools require the developer installation.\n");
     }
@@ -602,12 +657,33 @@ fn print_help(name: Option<&str>, json_mode: bool) -> Result<bool> {
     if json_mode {
         println!(
             "{}",
-            json!({"schemaVersion":1,"result":{"version":version,"commands":COMMANDS,"topic":name,"help":text}})
+            json!({"schemaVersion":1,"result":{"version":version,"commands":listed(),"topic":name,"help":text}})
         );
     } else {
         print!("{text}");
     }
     Ok(true)
+}
+
+/// The commands that can be used here: without those whose package is not.
+pub(crate) fn listed() -> Vec<&'static str> {
+    #[allow(unused_mut)]
+    let mut commands = COMMANDS.to_vec();
+    #[cfg(feature = "ide")]
+    for (command, _, entry) in crate::modules::commands::menu() {
+        if entry.is_none() {
+            commands.retain(|name| *name != command);
+        }
+    }
+    commands
+}
+
+/// The menu without the line of one command.
+#[cfg(feature = "ide")]
+fn without(text: &str, command: &str) -> String {
+    let start = format!("  {command} ");
+    let kept = text.split_inclusive('\n');
+    kept.filter(|line| !line.starts_with(&start)).collect()
 }
 
 /// Command names with their one-line summaries, read from the overview.

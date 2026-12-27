@@ -147,6 +147,8 @@ mod title;
 mod update;
 mod values;
 mod version;
+#[cfg(all(feature = "host", feature = "ide"))]
+mod versions;
 mod view_html;
 mod views;
 mod vm;
@@ -187,6 +189,8 @@ type Layouts = Vec<Vec<usize>>;
 const COMMANDS: &[&str] = &[
     "help",
     "update",
+    #[cfg(feature = "ide")]
+    "version",
     "context",
     "describe",
     #[cfg(feature = "docs")]
@@ -303,7 +307,7 @@ fn command(
     let [_, file, extra @ ..] = args else {
         return match action {
             "context" => {
-                let result = json!({"version":env!("CARGO_PKG_VERSION"),"schemaVersion":1,"offsets":"zero-based UTF-8 bytes, end exclusive","commands":COMMANDS,"environment":environment,"host":cfg!(feature="host"),"toolLibraries":{"kscript/debug":{"linked":cfg!(feature="debug")},"kscript/ide":{"linked":cfg!(feature="ide")},"kscript/lsp":{"linked":cfg!(feature="lsp")},"kscript/mcp":{"linked":cfg!(feature="mcp")},"kscript/fmt":{"dispatch":cfg!(feature="fmt")}},"catalog":catalog()});
+                let result = json!({"version":env!("CARGO_PKG_VERSION"),"schemaVersion":1,"offsets":"zero-based UTF-8 bytes, end exclusive","commands":help::listed(),"environment":environment,"host":cfg!(feature="host"),"toolLibraries":{"kscript/debug":{"linked":cfg!(feature="debug")},"kscript/ide":{"linked":cfg!(feature="ide")},"kscript/lsp":{"linked":cfg!(feature="lsp")},"kscript/mcp":{"linked":cfg!(feature="mcp")},"kscript/fmt":{"dispatch":cfg!(feature="fmt")}},"catalog":catalog()});
                 #[cfg(feature = "ide")]
                 let result = {
                     let mut value = result;
@@ -416,7 +420,12 @@ fn command(
     if !runnable && !print_config && !extra.is_empty() {
         return Err(usage());
     }
-    let modules = modules::mistakes::of(modules::load(path, dev), path, dev)?;
+    #[cfg(all(feature = "host", feature = "ide"))]
+    let loaded =
+        modules::shell::command_line(path, dev).unwrap_or_else(|| modules::load(path, dev));
+    #[cfg(not(all(feature = "host", feature = "ide")))]
+    let loaded = modules::load(path, dev);
+    let modules = modules::mistakes::of(loaded, path, dev)?;
     if print_config {
         return Ok(json!({"config": lint::config(&modules[0])?}));
     }
@@ -1176,6 +1185,9 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
                 "{}",
                 json!({"schemaVersion":1,"result":{"version":version}})
             );
+        } else if human && version.contains('-') {
+            // Only a person is told: a script reads the line as it is.
+            println!("kscript {version} (release candidate)");
         } else {
             println!("kscript {version}");
         }
@@ -1260,17 +1272,35 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
     if let [name, rest @ ..] = args.as_slice()
         && name == "update"
     {
-        return if rest.is_empty() {
-            update::run(human)
-        } else {
-            Err(usage())
-        };
+        return update::run(rest, human);
+    }
+    #[cfg(all(feature = "host", feature = "ide"))]
+    if let [name, rest @ ..] = args.as_slice()
+        && name == "version"
+    {
+        let value = versions::command(rest)?;
+        match human {
+            true => versions::display(&value),
+            false => terminal::result(&args, &value, human),
+        }
+        return Ok(ExitCode::SUCCESS);
     }
     let script = args
         .first()
         .is_some_and(|s| s.ends_with(".kscript") && !s.starts_with('-'));
     if script {
         args.insert(0, "run".to_owned());
+    }
+    // Each command looks for `--locked` at the end, and it counts wherever it stands.
+    if let Some("run" | "serve" | "build" | "deploy") = args.first().map(String::as_str)
+        && let Some(at) = args
+            .iter()
+            .take_while(|arg| *arg != "--")
+            .position(|arg| arg == "--locked")
+        && !args.iter().any(|arg| arg == "--")
+    {
+        let flag = args.remove(at);
+        args.push(flag);
     }
     #[cfg(all(feature = "host", feature = "ide"))]
     if let [name, rest @ ..] = args.as_slice()
@@ -1658,13 +1688,24 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
                         let has = |flag: &str| more.iter().any(|arg| arg == flag);
                         let names: Vec<_> = more
                             .iter()
-                            .filter(|arg| !matches!(arg.as_str(), "--dry-run" | "--anyway"))
+                            .filter(|arg| {
+                                !matches!(arg.as_str(), "--dry-run" | "--anyway" | "--global")
+                            })
                             .cloned()
                             .collect();
                         if names.iter().any(|name| name.starts_with('-')) {
                             return Err(usage());
                         }
-                        modules::commands::update(&names, has("--dry-run"), has("--anyway"))?
+                        match (has("--global"), has("--anyway")) {
+                            // There is no program to compile.
+                            (true, true) => return Err(usage()),
+                            (true, false) => {
+                                modules::commands::update_global(&names, has("--dry-run"))?
+                            }
+                            (false, anyway) => {
+                                modules::commands::update(&names, has("--dry-run"), anyway)?
+                            }
+                        }
                     }
                     _ => return Err(usage()),
                 }
@@ -1975,6 +2016,18 @@ fn repeat(rules: &mut [refinement::Rule]) {
     }
 }
 
+/// This program again, without the environment if `clear`. A process that
+/// KScript starts of itself runs this release, whatever chose this one.
+#[allow(dead_code)] // Not every build starts one.
+pub(crate) fn this_program(clear: bool) -> std::io::Result<std::process::Command> {
+    let mut command = std::process::Command::new(env::current_exe()?);
+    if clear {
+        command.env_clear();
+    }
+    command.env("KSCRIPT_USE", env!("CARGO_PKG_VERSION"));
+    Ok(command)
+}
+
 fn main() -> ExitCode {
     let mut human = env::args_os()
         .next_back()
@@ -1984,20 +2037,35 @@ fn main() -> ExitCode {
         #[cfg(all(feature = "host", feature = "ide"))]
         let args = {
             let mut args = args;
+            if args.first().is_some_and(|arg| arg == versions::GET) {
+                args.remove(0);
+            }
             modules::take_at_once(&mut args);
             args
         };
         args
     });
-    let args = args.and_then(script_words).map_err(misfit);
+    let run = || {
+        #[cfg(all(feature = "host", feature = "ide"))]
+        let args = args.map(modules::shell::from_command_line);
+        let args = args.and_then(script_words).map_err(misfit);
+        #[cfg(all(feature = "host", feature = "ide"))]
+        let _round = env::var_os(schedule::ROUND)
+            .is_some()
+            .then(runtime::bounded);
+        args.and_then(|args| {
+            human = terminal::interactive(&args);
+            dispatch(args)
+        })
+    };
+    // Another release of KScript takes over before this one reads anything.
     #[cfg(all(feature = "host", feature = "ide"))]
-    let _round = env::var_os(schedule::ROUND)
-        .is_some()
-        .then(runtime::bounded);
-    let result = args.and_then(|args| {
-        human = terminal::interactive(&args);
-        dispatch(args)
-    });
+    let result = versions::switch().and_then(|ran| ran.map_or_else(run, Ok));
+    #[cfg(not(all(feature = "host", feature = "ide")))]
+    let result = {
+        let run = run;
+        run()
+    };
     match result {
         Ok(status) => status,
         Err(error) => {

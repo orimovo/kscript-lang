@@ -122,6 +122,8 @@ fn production_skips_dev_sources_and_explicit_dev_resolves_both_scopes() {
 #[test]
 fn lockfiles_are_independent_and_cannot_substitute_for_each_other() {
     let p = Project::new();
+    p.add_probe();
+    crate::support::installed(&p.0);
     let prod_path = p.0.join("kscript.lock");
     let dev_path = p.0.join("kscript.dev.lock");
     let prod = p.invoke(None, &["lock", MAIN], 0);
@@ -169,6 +171,7 @@ fn lockfiles_are_independent_and_cannot_substitute_for_each_other() {
 fn completion_respects_the_selected_lock_and_import_scope() {
     let p = Project::new();
     p.add_probe();
+    crate::support::installed(&p.0);
     p.write(MAIN, DEV);
     p.invoke(None, &["lock", MAIN, "--env", "dev"], 0);
     let prefix = DEV.strip_suffix("message()").unwrap();

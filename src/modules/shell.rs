@@ -6,6 +6,33 @@ use super::*;
 /// The entry that stands for the typed lines. It is never read or written.
 pub(crate) const FILE: &str = ".shell.kscript";
 
+/// The code of `kscript -r`, which stands for the entry of this run.
+static CODE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// `-r CODE` and `run -r CODE` become a run of the file that nobody wrote. The
+/// words after the code are those of the program.
+pub(crate) fn from_command_line(mut args: Vec<String>) -> Vec<String> {
+    let at = usize::from(args.first().is_some_and(|first| first == "run"));
+    // An option is not code, so that `-r --json` says how to write it.
+    let code = args.get(at + 1).filter(|code| !code.starts_with("--"));
+    if args.get(at).is_none_or(|flag| flag != "-r") || code.is_none() {
+        return args;
+    }
+    let code = args.remove(at + 1);
+    let _ = CODE.set(code);
+    args.splice(..=at, ["run".to_owned(), FILE.to_owned()]);
+    args
+}
+
+/// The modules of the code from the command line, when there is one.
+pub(crate) fn command_line(path: &Path, dev: bool) -> Option<Result<Vec<Module>>> {
+    let code = CODE.get().filter(|_| path == Path::new(FILE))?;
+    if let Ok(mut typed) = crate::codes::TYPED.lock() {
+        typed.clone_from(code);
+    }
+    Some(crate::syntax::parse(code).and_then(|stmts| Typed::open()?.load(code, stmts, dev)))
+}
+
 /// A file is read when a line imports it, and stays as it was then.
 pub(super) type Texts = BTreeMap<PathBuf, Rc<str>>;
 

@@ -30,13 +30,17 @@ fn everywhere(label: &str, source: &str) -> Vec<Output> {
         if kind == "--fast" && !cfg!(feature = "fast-build") {
             continue;
         }
-        let binary = format!("app{kind}{}", std::env::consts::EXE_SUFFIX);
-        let build = kscript(&dir, &["build", "main.kscript", "--out", &binary, kind]);
-        assert!(build.status.success(), "{label} {kind}: {build:?}");
-        found.push(Command::new(dir.join(&binary)).output().unwrap());
+        found.push(built(&dir, label, kind));
     }
     fs::remove_dir_all(&dir).unwrap();
     found
+}
+
+fn built(dir: &Path, label: &str, kind: &str) -> Output {
+    let binary = format!("app{kind}{}", std::env::consts::EXE_SUFFIX);
+    let build = kscript(dir, &["build", "main.kscript", "--out", &binary, kind]);
+    assert!(build.status.success(), "{label} {kind}: {build:?}");
+    Command::new(dir.join(&binary)).output().unwrap()
 }
 
 fn prints(label: &str, source: &str, expected: &[&str]) {
@@ -51,13 +55,53 @@ fn prints(label: &str, source: &str, expected: &[&str]) {
     }
 }
 
-fn fails(label: &str, source: &str, code: &str) {
-    for (at, run) in everywhere(label, source).iter().enumerate() {
-        assert!(!run.status.success(), "{label} {at}: {run:?}");
+// Keep the original top-level VM programs. For batched native tests, build
+// one executable and start a fresh process per case so each failure is observed.
+fn fail_cases(label: &str, declarations: &str, cases: &[String], code: &str) {
+    let check = |at: usize, kind: &str, run: Output| {
+        assert!(!run.status.success(), "{label} {at} {kind}: {run:?}");
         let text = [&run.stdout[..], &run.stderr[..]].concat();
         let text = String::from_utf8(text).unwrap();
-        assert!(text.contains(code), "{label} {at}: {text}");
+        assert!(text.contains(code), "{label} {at} {kind}: {text}");
+    };
+    if !crate::support::batch_explicit_native() {
+        for (at, case) in cases.iter().enumerate() {
+            for (kind, run) in ["vm", "native", "fast"]
+                .into_iter()
+                .zip(everywhere(label, &format!("{declarations}{case}")))
+            {
+                check(at, kind, run);
+            }
+        }
+        return;
     }
+
+    let mut source = format!("{declarations}fn main(which: int) {{\n");
+    for (at, case) in cases.iter().enumerate() {
+        let dir = project(label, &format!("{declarations}{case}"));
+        check(at, "vm", kscript(&dir, &["run", "main.kscript"]));
+        if cfg!(feature = "fast-build") {
+            check(at, "fast", built(&dir, label, "--fast"));
+        }
+        fs::remove_dir_all(&dir).unwrap();
+        source.push_str(&format!("if which == {at} {{\n{case}\n}}\n"));
+    }
+    source.push_str("}\n");
+    let dir = project(label, &source);
+    let binary = format!("app{}", std::env::consts::EXE_SUFFIX);
+    let build = kscript(
+        &dir,
+        &["build", "main.kscript", "--out", &binary, "--native"],
+    );
+    assert!(build.status.success(), "{label}: {build:?}");
+    for at in 0..cases.len() {
+        let run = Command::new(dir.join(&binary))
+            .arg(at.to_string())
+            .output()
+            .unwrap();
+        check(at, "native", run);
+    }
+    fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]
@@ -149,47 +193,47 @@ echo box
 
 #[test]
 fn typed_lists_check_what_is_added_or_changed() {
-    let rows = "struct Row { n: int }\nvar xs: list<Row> = [{n: 1}]\n";
+    let row = "struct Row { n: int }\n";
+    let rows = "var xs: list<Row> = [{n: 1}]\n";
     prints(
         "typed",
         &format!(
-            "{rows}let first = xs\nxs = xs->push({{n: 2}})\nxs = xs->push({{n: 3}})\n\
+            "{row}{rows}let first = xs\nxs = xs->push({{n: 2}})\nxs = xs->push({{n: 3}})\n\
              xs = xs->replaceAt(0, {{n: 9}})\nxs = xs->removeAt(1)\necho first\necho xs\n\
              var ns: list<int> = [1]\nns = ns->push(2)\nns = ns->insert(0, 0)\necho ns\n"
         ),
         &["[{n: 1}]", "[{n: 9}, {n: 3}]", "[0, 1, 2]"],
     );
     // The checked items move or change under a list that was already checked.
-    for (at, change) in [
+    let mut cases = Vec::new();
+    for change in [
         "xs = xs->push(bad)",
         "xs = xs->prepend(bad)",
         "xs = xs->insert(0, bad)",
         "xs = xs->replaceAt(0, bad)",
         "var free: any = xs\nfree = free->replaceAt(0, bad)\nxs = free",
         "var free: any = xs\nfree[0] = bad\nxs = free",
-    ]
-    .iter()
-    .enumerate()
-    {
+    ] {
         let source = format!(
             "{rows}xs = xs->push({{n: 2}})\nlet bad: any = {{n: 'text'}}\n\
              try {{\n{change}\n}} catch Type => echo 'caught'\necho xs\n"
         );
-        fails(&format!("typed{at}"), &source, "KS_TYPE");
-        let source = source
+        let plain = source
             .replace("list<Row>", "list<int>")
             .replace("{n: 1}", "1")
             .replace("{n: 2}", "2")
             .replace("{n: 'text'}", "'text'");
-        fails(&format!("plain{at}"), &source, "KS_TYPE");
+        cases.extend([source, plain]);
     }
+    fail_cases("bad-items", row, &cases, "KS_TYPE");
 }
 
 #[test]
 fn a_size_that_is_kept_still_stops_at_the_limit() {
     // Seven thousand times the same text is more than 2 GB to render.
     let big = "let big = 'x'->repeat(300000)\n";
-    for (at, change) in [
+    let mut cases = Vec::new();
+    for change in [
         "var xs = []\nfor i in 1..7200 { xs = xs->push(big) }",
         "var xs = []\nfor i in 1..7200 { xs = xs->prepend(big) }",
         "var xs = 0..7200\nfor i in 0..7200 { xs = xs->replaceAt(i, big) }",
@@ -201,12 +245,10 @@ fn a_size_that_is_kept_still_stops_at_the_limit() {
         // A hidden entry adds a level to whatever replaces it.
         "var a: any = [1->hide()]\nfor i in 0..40 {\na[0] = a\na = a->push(1)\n}",
         "var m: any = {k: 1->hide()}\nfor i in 0..40 {\nm.k = m\nm = m->set('n', 1)\n}",
-    ]
-    .iter()
-    .enumerate()
-    {
-        fails(&format!("limit{at}"), &format!("{big}{change}\necho 'end'\n"), "KS_VALUE_LIMIT");
+    ] {
+        cases.push(format!("{big}{change}\necho 'end'\n"));
     }
+    fail_cases("limits", "", &cases, "KS_VALUE_LIMIT");
     // Taking items out makes room again.
     prints(
         "room",
