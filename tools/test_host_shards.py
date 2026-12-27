@@ -3,10 +3,27 @@ import io
 import subprocess
 import unittest
 
-from host_shards import SITE_TESTS, batches, durations, partition, verify
+from host_shards import SITE_TESTS, batches, default_durations, durations, inventory, partition, verify
 
 
 class HostShards(unittest.TestCase):
+    def test_default_shards_cover_every_name_and_reserve_formatter_time(self):
+        for platform, count in (("linux", 8), ("darwin", 10), ("win32", 10)):
+            times = default_durations(platform)
+            cases = [("it", name) for name in times] + [("lib", "new"), ("bin", "new")]
+            parts = [partition(cases, times, i, count, default=True) for i in range(1, count + 1)]
+            self.assertCountEqual([case for part in parts for case in part], cases)
+            loads = [sum(times.get(name, 100) for _, name in part) for part in parts]
+            self.assertLess(loads[-1], min(loads[:-1]))
+            self.assertLess(max(loads[:-1]) - min(loads[:-1]), 5000)
+
+    def test_inventory_rejects_unlisted_binaries_and_respects_ignored_cases(self):
+        active = {"ignored": False, "filter-match": {"status": "matches"}}
+        suite = {"status": "listed", "testcases": {"active": active, "ignored": dict(active, ignored=True)}}
+        self.assertEqual(inventory({"it": suite}), [("it", "active")])
+        with self.assertRaises(ValueError):
+            inventory({"it": suite, "bin": {"status": "skipped"}})
+
     def test_namesakes_stay_together_and_new_cases_run_once(self):
         cases = [("lib", "same"), ("bin", "same"), ("it", "new"), ("it", "light")]
         times = {"same": 2000, "light": 50, "removed": 4000}
