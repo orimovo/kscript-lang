@@ -46,7 +46,7 @@ class TestArchives(unittest.TestCase):
         self.assertIn("steps.archive.outputs.ready == 'true'", share)
         self.assertIn("KSCRIPT_REQUIRE_RELEASED_CATALOGUE", share)
 
-    def test_each_suite_waits_only_for_its_own_archives(self):
+    def test_each_suite_starts_alongside_its_own_archive(self):
         for suffix, system in (("", "ubuntu-24.04"), ("-macos", "macos-15"),
                                ("-windows", "windows-2022"), ("-default", "ubuntu-24.04"),
                                ("-default-macos", "macos-15"), ("-default-windows", "windows-2022")):
@@ -57,7 +57,7 @@ class TestArchives(unittest.TestCase):
                 self.assertIn(f"os: [{system}]", job)
                 self.assertIn("suite: [default]" if suffix.startswith("-default") else "suite: [host]", job)
                 self.assertIn("fail-fast: false", job)
-            self.assertIn(f"needs: archives{suffix}\n", consumer)
+            self.assertNotIn("needs:", consumer)
             self.assertIn("if: inputs.archives && !inputs.docs && inputs.only == ''", producer)
             self.assertIn("!cancelled() && !inputs.docs", consumer)
             if suffix:
@@ -74,8 +74,30 @@ class TestArchives(unittest.TestCase):
             else:
                 self.assertIn("inputs.of == 4 && matrix.os == 'ubuntu-24.04' && matrix.suite == 'host' && 2 ||", WORKFLOW)
                 self.assertIn("shard: ${{ fromJSON(inputs.of == 4 && '[1, 2]' || inputs.shards) }}", consumer)
-        self.assertIn("if: contains(needs.*.result, 'success')", WORKFLOW)
+        self.assertNotIn("needs.*.result", WORKFLOW)
         self.assertIn("shared-key: frontend-frontend", WORKFLOW.split("\n  frontend:\n")[1].split("\n\n")[0])
+
+    def test_worker_prepares_before_attempt_scoped_handoff(self):
+        worker = WORKFLOW.split("steps: &frontend-steps")[1].split("\n  frontend-macos:")[0]
+        before, after = worker.split("uses: orimovo/scurry/wait-artifacts@")
+        for preparation in ("*test-checkout", "rust-cache@", "tools/catalogue.py", "*install-nextest",
+                            "run: *test-layout", "cargo nextest run --locked --no-fail-fast -p kscript-meter"):
+            self.assertIn(preparation, before)
+        self.assertIn("if: inputs.archives && inputs.only == '' && github.run_attempt == 1", before)
+        self.assertIn("continue-on-error: true", before)
+        transfer = after.split("- id: archive")[0]
+        self.assertIn("names: &archive-name", transfer)
+        self.assertIn("format('scurry-{0}-host-{1}', runner.os == 'macOS' && 'macos' || 'linux', github.run_attempt)", transfer)
+        self.assertIn("format('nextest-{0}-{1}-{2}', matrix.os, matrix.suite, github.run_attempt)", transfer)
+        self.assertIn("if: inputs.archives && inputs.only == ''", transfer)
+        self.assertIn("continue-on-error: true", transfer)
+        self.assertIn("name: *archive-name", transfer)
+        self.assertIn("if: steps.download.outcome == 'success'", after)
+        self.assertIn("name: nextest-${{ matrix.os }}-${{ matrix.suite }}-${{ github.run_attempt }}", WORKFLOW)
+        cleanup = (Path(__file__).parents[1] / ".github/workflows/artifact-cleanup.yml").read_text()
+        for os_name in ("ubuntu-24.04", "macos-15", "windows-2022"):
+            self.assertIn(f"nextest-{os_name}-default-{{n}}", cleanup)
+        self.assertIn("nextest-windows-2022-host-{n}", cleanup)
 
     def test_weighted_host_workers_use_the_same_planner_on_fallback(self):
         self.assertIn("inputs.of == 4 && matrix.os == 'windows-2022' && matrix.suite == 'host' && 8", WORKFLOW)
