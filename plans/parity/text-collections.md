@@ -1,6 +1,6 @@
 # Text and lists: old KScript against native
 
-[All areas](README.md). 100 of 109 work.
+[All areas](README.md). 101 of 109 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -112,4 +112,4 @@
 | 03-106 | Masks over a large or ragged grid | ✅ Works |  | `mask.find(grid, shape, most: 40000, pad: " ")`. Test: libraries/kscript-mask/src/mask.test.kscript in kscript-libraries |  |  |
 | 03-107 | Mask mistakes and completion in the editor | ❌ Missing | low | A wrong mask is an error only when the script runs | `kscript check` accepts a drawing with a symbol nobody defined or an empty drawing. No completion for symbols |  |
 | 03-108 | Change a mask's symbols where it is used, and take a mask or a list of masks as a typed parameter | ✅ Works |  | library:mask `define(kind, mask, symbols)` changes a mask, and `mask.Mask` and `list<mask.Mask>` are parameter types (kscript-mask/src/index.kscript:2,111) Test: kscript-mask/src/mask.test.kscript |  |  |
-| 03-109 | List and text helpers on a value whose type is not written, such as a field of parsed JSON or a callback's item | 🔨 Partly | medium | Core methods such as `filter` work. Library ones (find, any, all, reduce, flatMap, padStart, urlEncode, convert) need `collections.find(data.items, …)` or a typed `let` first | `data.items->find(…)` passes `kscript check` and then stops with KS_METHOD, as if the method did not exist. In the old one `->filter` and `->find` worked alike | Look up imported library methods at run time when the type is unknown, or report the call in `check` with the spelling to use? |
+| 03-109 | List and text helpers on a value whose type is not written, such as a field of parsed JSON or a callback's item | ✅ Works, written differently | medium | `check` tells an imported library method on a value of no written type, with the spelling to use (tests/regex.rs) | | |

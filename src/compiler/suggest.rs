@@ -120,6 +120,35 @@ impl Compiler<'_, '_> {
         Err(error)
     }
 
+    /// A method of an imported library, on a value of no written type. Nothing
+    /// finds it at run time, so say here what to write.
+    pub(super) fn untyped_library_method(&self, base: &str, name: &str) -> Result<()> {
+        if receiver(base) != "any" || crate::domain::methods().any(|m| m.1 == name) {
+            return Ok(());
+        }
+        let module = &self.cx.modules[self.module];
+        let found = module.imports.iter().find_map(|(alias, &owner)| {
+            if !module.exposes(alias, name) {
+                return None;
+            }
+            let id = *self.cx.names[owner].get(name)?;
+            let f = self.cx.functions[id - 1].1;
+            let first = f.params.first().filter(|p| p.name == "self")?;
+            (f.export && first.ty != "any").then_some((alias, first.ty.clone()))
+        });
+        let Some((alias, takes)) = found else {
+            return Ok(());
+        };
+        let how = match crate::syntax::is_hidden_alias(alias) {
+            true => String::new(),
+            false => format!(", or call {alias}.{name}(value)"),
+        };
+        let text = format!("{name} is a method of {takes}. Give the value that type{how}");
+        let mut error = err("KS_METHOD", self.at, &text);
+        error["method"] = json!(name);
+        Err(error)
+    }
+
     /// `alias.name(..)` in a file without that import.
     #[cold]
     pub(super) fn unknown_alias(

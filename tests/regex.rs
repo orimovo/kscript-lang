@@ -622,3 +622,18 @@ echo "{size.groups.count} {size.groups.unit} {file.size.groups.unit} {path.group
     let s = crate::support::program::Program::new("let size = \"1\"\necho size.groups\n");
     assert_eq!(s.invoke("check", &[], 3)["code"], "KS_FIELD");
 }
+
+/// Parity row 03-109.
+#[test]
+fn a_library_method_on_an_untyped_value_is_told_by_check() {
+    let s = crate::support::program::Program::new(
+        "import \"./lib.kscript\" as lib\nlet data = '{}'->parseJson()\necho data.items->second()\n",
+    )
+    .file("lib.kscript", "export fn second(self: list): any => self[1]\n");
+    let error = s.invoke("check", &[], 3);
+    assert_eq!(error["code"], "KS_METHOD", "{error}");
+    assert_eq!(
+        error["message"],
+        "second is a method of list. Give the value that type, or call lib.second(value)"
+    );
+}

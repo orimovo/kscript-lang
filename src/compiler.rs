@@ -5598,6 +5598,7 @@ impl Compiler<'_, '_> {
                     return Ok("bool".into());
                 }
                 self.unimported_method(&t, &base, name)?;
+                self.untyped_library_method(&base, name)?;
                 let given = self.builtin_args(&base, name, args)?;
                 let arity = given.count;
                 if let Some(kind) = given.kind {
