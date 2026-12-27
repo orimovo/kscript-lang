@@ -1,7 +1,10 @@
 //! `.ks.css` and `.ks.scss` stylesheets: `{$name}` slots filled from `--var`.
 //! The stylesheet is the author's text. Values are untrusted: each is checked for
 //! the place its slot has in the CSS, and refused rather than repaired.
-use std::collections::BTreeMap;
+use std::{borrow::Cow, collections::BTreeMap};
+
+#[path = "css_expr.rs"]
+mod expr;
 
 /// Largest stylesheet, value and number of values accepted.
 pub const SOURCE_LIMIT: usize = 256 * 1024;
@@ -104,29 +107,49 @@ fn ident(c: u8) -> bool {
     c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_')
 }
 
-/// The `{$a.b}` slot starting at `i`, as its name and the byte after it.
-fn slot(s: &[u8], i: usize) -> Option<(String, usize)> {
-    if s.get(i..i + 2)? != b"{$" || (i > 0 && s[i - 1] == b'#') {
+/// What stands between `{` and `}` on one line when it starts with `$`, after
+/// any brackets, and the byte after it. Sass writes its own variables as
+/// `{$name: value}`, which is none.
+fn braced(s: &[u8], i: usize) -> Option<(&[u8], usize)> {
+    let brackets = s.get(i + 1..)?.iter().take_while(|&&c| c == b'(').count();
+    if s[i] != b'{' || s.get(i + 1 + brackets) != Some(&b'$') || (i > 0 && s[i - 1] == b'#') {
         return None;
     }
-    let mut j = i + 2;
-    loop {
-        if !s
-            .get(j)
+    let end = i
+        + 1
+        + s[i + 1..]
+            .iter()
+            .position(|c| matches!(c, b'}' | b';' | b'{' | b'\n'))?;
+    // Without the first `$`, unless brackets stand before it.
+    let inner = &s[i + 1 + usize::from(brackets == 0)..end];
+    let named = inner.iter().take_while(|&&c| ident(c)).count();
+    let declared = named > 0 && inner[named..].trim_ascii_start().starts_with(b":");
+    (s[end] == b'}' && !declared).then_some((inner, end + 1))
+}
+
+/// The `{$...}` slot starting at `i`, as what follows its brace and the byte
+/// after it: a name such as `a.b`, or an expression that starts with `$`.
+fn slot(s: &[u8], i: usize) -> Option<(String, usize)> {
+    let (inner, end) = braced(s, i)?;
+    let word = |part: &[u8]| {
+        part.first()
             .is_some_and(|c| c.is_ascii_alphabetic() || *c == b'_')
-        {
-            return None;
-        }
-        while s.get(j).is_some_and(|&c| ident(c)) {
-            j += 1;
-        }
-        match s.get(j)? {
-            b'.' => j += 1,
-            b'}' => break,
-            _ => return None,
-        }
+    };
+    if inner.starts_with(b"(") {
+        return Some((String::from_utf8_lossy(inner).into_owned(), end));
     }
-    Some((String::from_utf8_lossy(&s[i + 2..j]).into_owned(), j + 1))
+    // An expression starts with a name too.
+    if !word(inner) {
+        return None;
+    }
+    let name = inner
+        .split(|&c| c == b'.')
+        .all(|part| word(part) && part.iter().all(|&c| ident(c)));
+    let text = String::from_utf8_lossy(inner);
+    Some(match name {
+        true => (text.into_owned(), end),
+        false => (format!("${text}"), end),
+    })
 }
 
 fn helper_call(rest: &[u8]) -> bool {
@@ -354,6 +377,9 @@ impl Compiler<'_> {
                             "Helper calls are not supported. Pass the result with --var",
                         ));
                     }
+                    b'{' if braced(s, i).is_some() => {
+                        return Err(self.refuse(i, "This slot is not a name or an expression"));
+                    }
                     b'{' | b'}' | b';' if c != b';' || parens.is_empty() => {
                         if !parens.is_empty() {
                             return Err(self.refuse(i, "Unbalanced brackets"));
@@ -512,7 +538,7 @@ impl Compiler<'_> {
                 } else if slot.var && custom {
                     self.identifier(&slot, false)?
                 } else if slot.values {
-                    self.value(&slot, &slot.name)?.to_owned()
+                    self.value(&slot, &slot.name)?.into_owned()
                 } else {
                     return Err(self.refuse(slot.start, "A slot cannot stand inside this function"));
                 }
@@ -532,28 +558,41 @@ impl Compiler<'_> {
         name.strip_prefix("vars.").unwrap_or(name)
     }
 
-    fn scalar(&self, slot: &Slot) -> Result<&str, Refused> {
-        self.vars
-            .get(Self::name(&slot.name))
-            .map(|v| v.trim_matches(' '))
-            .ok_or_else(|| {
-                self.refuse(
-                    slot.start,
-                    format!("No value for {{${}}}. Pass it with --var", slot.name),
-                )
+    /// The value of a name of `--var`, or of an expression of such names.
+    fn lookup(&self, slot: &Slot, name: &str) -> Result<Cow<'_, str>, Refused> {
+        let get = |name: &str| self.vars.get(Self::name(name)).map(|v| v.trim_matches(' '));
+        let missing = |name: &str| {
+            self.refuse(
+                slot.start,
+                format!("No value for {{${name}}}. Pass it with --var"),
+            )
+        };
+        if !name.starts_with(['$', '(']) {
+            return get(name).map(Cow::Borrowed).ok_or_else(|| missing(name));
+        }
+        // A value may not choose how it is read: only the author's text is parsed.
+        expr::evaluate(name, &|name| get(name).map(str::to_owned))
+            .map(Cow::Owned)
+            .map_err(|fault| match fault {
+                expr::Fault::Missing(name) => missing(&name),
+                expr::Fault::Message(text) => self.refuse(slot.start, text),
+                expr::Fault::Form => {
+                    self.refuse(slot.start, "This slot is not a name or an expression")
+                }
             })
+    }
+
+    fn scalar(&self, slot: &Slot) -> Result<Cow<'_, str>, Refused> {
+        self.lookup(slot, &slot.name)
     }
 
     fn unsafe_value(&self, slot: &Slot, name: &str, position: &str) -> Refused {
         self.refuse(slot.start, format!("The value of {name} is not {position}"))
     }
 
-    fn value(&self, slot: &Slot, name: &str) -> Result<&str, Refused> {
-        let value = match self.vars.get(Self::name(name)) {
-            Some(value) => value.trim_matches(' '),
-            None => return self.scalar(slot),
-        };
-        if !safe_value(value) {
+    fn value(&self, slot: &Slot, name: &str) -> Result<Cow<'_, str>, Refused> {
+        let value = self.lookup(slot, name)?;
+        if !safe_value(&value) {
             return Err(self.unsafe_value(slot, name, "a safe property value"));
         }
         Ok(value)
@@ -561,6 +600,7 @@ impl Compiler<'_> {
 
     fn identifier(&self, slot: &Slot, leading: bool) -> Result<String, Refused> {
         let value = self.scalar(slot)?;
+        let value: &str = &value;
         let bare = value.strip_prefix('-').unwrap_or(value);
         if value.is_empty()
             || value.len() > VALUE_LIMIT
@@ -574,6 +614,7 @@ impl Compiler<'_> {
 
     fn condition(&self, slot: &Slot) -> Result<String, Refused> {
         let value = self.scalar(slot)?;
+        let value: &str = &value;
         let one = |part: &str| {
             let size = part
                 .strip_prefix("(min-width:")

@@ -53,6 +53,25 @@ kscript css styles --out public --var size=4 --var pad=12px --var 'md=(min-width
 
 Give files or folders. With none, the current folder is searched. The search skips `node_modules`, `.git`, linked folders and files starting with `_`. Without `--out`, output goes beside each source.
 
+### Calculate and choose
+
+A slot can hold a small expression. It starts with a value of `--var`, or with brackets around one.
+
+```css
+.card { margin: {$gap * 2}; color: {$dark ? white : #222}; }
+.grid { gap: {$size == large ? 2rem : $gap}; }
+```
+
+| Written | Meaning |
+| --- | --- |
+| `+` `-` `*` `/` | On numbers with a unit. Put spaces around `+` and `-`. `+` and `-` take the same unit on both sides, `*` one unit, `/` a plain number or the same unit |
+| `==` `!=` | The same text or not, as `true` or `false` |
+| `a ? b : c` | `a` is `true` or `false` |
+| `( )` | What comes first |
+| A word, `#222`, `'Open Sans'` | As written |
+
+The result is checked like any value. A value is never read as an expression.
+
 ## Slots and values
 
 `{$name}` and `{$vars.name}` mean the same. Values come only from `--var`.
@@ -67,7 +86,7 @@ Give files or folders. With none, the current folder is searched. The search ski
 
 A missing value, or a slot inside a string, comment or `url()`, is an error. Nothing is written when any file fails. See [what is checked](security.md#stylesheet-values).
 
-There are no expressions, functions, loops or conditions in the stylesheet. Calculate values before you call the command, or use CSS `calc`.
+There are no functions or loops in the stylesheet. Calculate anything else before you call the command, or use CSS `calc`.
 
 ## Serve the result
 

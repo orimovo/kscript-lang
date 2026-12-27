@@ -163,6 +163,47 @@ mod enabled {
     }
 
     #[test]
+    fn a_slot_can_calculate_and_choose() {
+        let project = Project::new();
+        let source = "a {\n  margin: {$gap * 2} {$gap + 3px} {$gap / 2};\n  width: {$count * $gap};\n  color: {$dark ? white : '#000'};\n  z-index: {($count + 1) * 2};\n  order: {$gap == 4px ? 1 : $missing};\n}\n.p-{$count + 1} {}\n";
+        let vars = ["gap=4px", "count=3", "dark=false"];
+        let source = source.replace("'#000'", "#000");
+        let css = project.sheet("a.ks.css", &source, &vars).unwrap();
+        assert_eq!(
+            css,
+            "a {\n  margin: 8px 7px 2px;\n  width: 12px;\n  color: #000;\n  z-index: 8;\n  order: 1;\n}\n.p-4 {}\n"
+        );
+    }
+
+    #[test]
+    fn an_expression_that_cannot_be_read_or_calculated_is_refused() {
+        let project = Project::new();
+        let vars = ["gap=4px", "em=1em", "word=red", "bad=red}a{", "code=$gap"];
+        for source in [
+            "a { margin: {$gap * }; }",
+            "a { margin: {$gap ** 2}; }",
+            "a { margin: {$gap + $em}; }",
+            "a { margin: {$gap * $gap}; }",
+            "a { margin: {$gap / 0}; }",
+            "a { margin: {$word * 2}; }",
+            "a { margin: {$word ? 1 : 2}; }",
+            "a { margin: {$other * 2}; }",
+            "a { margin: { $gap }; margin: {$ gap}; }",
+            "a { color: {$word == red ? $bad : blue}; }",
+            "a { margin: {$gap; }",
+            "a { content: \"{$gap * 2}\"; }",
+            "a { background: url({$gap * 2}); }",
+            ".a-{$gap == 1 ? x : 'two words'} {}",
+        ] {
+            let refused = project.sheet("a.ks.css", source, &vars);
+            assert!(refused.is_none(), "{source} {refused:?}");
+        }
+        // A value is never read as an expression.
+        let css = project.sheet("a.ks.css", "a { margin: {$code}; }", &vars);
+        assert!(css.is_none(), "{css:?}");
+    }
+
+    #[test]
     fn other_braces_are_left_as_written() {
         let project = Project::new();
         let source = "\
