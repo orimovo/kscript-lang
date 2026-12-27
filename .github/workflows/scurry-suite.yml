@@ -4,7 +4,7 @@ on:
     inputs:
       pool: {type: string, required: true}
       workers: {type: number, required: true}
-      mode: {type: string, required: true}
+      trial: {type: string, required: true}
 permissions:
   actions: read
   contents: read
@@ -14,8 +14,8 @@ env:
   KSCRIPT_TEST_NO_OPT: '1'
   CARGO_PROFILE_DEV_DEBUG: '0'
   KSCRIPT_REQUIRE_RELEASED_CATALOGUE: '1'
-  KSCRIPT_TEST_BATCH_NATIVE: '0'
-  GROUP: host-${{ inputs.workers }}-${{ inputs.mode }}
+  KSCRIPT_TEST_BATCH_NATIVE: '1'
+  GROUP: host-${{ inputs.trial }}
 jobs:
   producer:
     runs-on: ubuntu-24.04
@@ -25,14 +25,26 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: orimovo/scurry@4e22e41840e219739df02840a30f751086a9ecf0
+          # Use the exact source tree that seeded these two runnable caches.
+          ref: bf6369330d35249a17aa1f53da7b75ba5d9c5f20
+      - &settings
+        name: Prioritise long tests and charge all four slots for exclusive tests
+        run: |
+          cat >> .scurry/host.yml <<'CONFIG'
+          history-key: kscript-linux-host-195-${{ inputs.workers }}
+          window: 5
+          statistic: median
+          slots: 4
+          exclusive:
+          CONFIG
+      - uses: orimovo/scurry@beta
         with:
           role: producer
           workers: ${{ inputs.workers }}
           group: ${{ env.GROUP }}
           config-file: .scurry/host.yml
-          cache-mode: ${{ inputs.mode }}
-          cache-key: linux-x64-host-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.workers }}
+          cache-mode: require
+          cache-key: linux-x64-host-bf6369330d35249a17aa1f53da7b75ba5d9c5f20-52138849019-1-${{ inputs.workers }}
   worker:
     runs-on: ubuntu-24.04
     timeout-minutes: 18
@@ -42,7 +54,8 @@ jobs:
         index: ${{ fromJSON(inputs.pool) }}
     steps:
       - *checkout
-      - uses: orimovo/scurry@4e22e41840e219739df02840a30f751086a9ecf0
+      - *settings
+      - uses: orimovo/scurry@beta
         env:
           KSCRIPT_TEST_DOCS_DIR: ${{ runner.temp }}/docs-${{ matrix.index }}
         with:
@@ -51,7 +64,7 @@ jobs:
           group: ${{ env.GROUP }}
           config-file: .scurry/host.yml
           index: ${{ matrix.index }}
-          interval: ${{ inputs.mode == 'seed' && 12 || 5 }}
+          interval: 4
       - if: failure()
         run: python3 -B tools/failed_tests.py target/nextest/default/junit.xml
   verify:
@@ -60,7 +73,8 @@ jobs:
     timeout-minutes: 4
     steps:
       - *checkout
-      - uses: orimovo/scurry@4e22e41840e219739df02840a30f751086a9ecf0
+      - *settings
+      - uses: orimovo/scurry@beta
         with:
           role: verify
           workers: ${{ inputs.workers }}
