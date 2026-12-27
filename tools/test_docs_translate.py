@@ -154,6 +154,48 @@ class Plan(Base):
         self.assertEqual(len(json.loads(report.read_text())["fr"]), 1)
 
 
+class Now(Base):
+    class Server(tr.OpenAINow):
+        """Answers /responses without a network. The first answers can fail."""
+
+        waits = (0, 0)
+
+        def __init__(self, fail=()):
+            super().__init__("sk-test-secret")
+            self.fail, self.sent = list(fail), []
+
+        def call(self, method, path, body=None, headers=None):
+            assert (method, path) == ("POST", "/responses"), path
+            if self.fail:
+                raise tr.Stop(self.fail.pop(0))
+            user = json.loads(json.loads(body)["input"][1]["content"])
+            self.sent.append(user)
+            rows = [{"id": i["id"], "text": foreign(i["text"])} for i in user["items"]]
+            text = {"type": "output_text", "text": json.dumps({"translations": rows})}
+            return json.dumps({"output": [{"type": "message", "content": [text]}]}).encode()
+
+    ITEMS = [{"kind": "html", "source": HTML, "groups": ["g"]}, {"kind": "text", "source": TEXT, "groups": ["g"]}]
+
+    def test_now_sends_at_once_and_retries_a_busy_request(self):
+        server = self.Server(fail=["KS_TRANSLATE_HTTP_429"])
+        code, _, err = self.run_tool(self.ITEMS, server, "--now", langs="fr")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(len(server.sent), 1)
+        self.assertEqual(len(self.stored("fr", "g")), 2)
+
+    def test_now_stops_at_once_on_a_refused_key(self):
+        server = self.Server(fail=["KS_TRANSLATE_HTTP_401", "KS_TRANSLATE_HTTP_401"])
+        code, _, err = self.run_tool(self.ITEMS, server, "--now", langs="fr")
+        self.assertEqual(code, 2)
+        self.assertEqual(len(server.fail), 1)
+        self.assertNotIn("sk-test-secret", err)
+
+    def test_now_counts_double_against_the_cap(self):
+        out = [json.loads(self.run_tool(self.ITEMS * 1, self.Server(), "--dry-run", *extra)[1].splitlines()[0])["plan"]
+               for extra in ((), ("--now",))]
+        self.assertGreaterEqual(out[1]["estimatedUsd"], out[0]["estimatedUsd"])
+
+
 class Validation(Base):
     ITEMS = [{"kind": "html", "source": HTML, "groups": ["g"]}, {"kind": "text", "source": TEXT, "groups": ["g"]}]
 

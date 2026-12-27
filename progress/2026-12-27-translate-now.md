@@ -1,0 +1,8 @@
+# `docs_translate.py --now`
+
+`tools/docs_translate.py --now` sends the translation requests to the Responses API in parallel, eight at a
+time, instead of as one Batch job. It takes minutes and costs twice as much. `--max-usd` counts the doubled
+price. Busy or lost requests are retried; a refused key stops the run. Results are saved every 100 requests.
+The `docs.yml` job is unchanged and still uses the Batch job.
+
+Check: `python3 -B tools/test_docs_translate.py`. The real API has not been called.
