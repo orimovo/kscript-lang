@@ -28,6 +28,9 @@ mod codes;
 mod compiler;
 #[cfg(feature = "host")]
 mod connect;
+#[cfg(all(feature = "lsp", feature = "css"))]
+#[allow(dead_code)] // The command that compiles them is `kscript-css`.
+mod css;
 mod currencies;
 #[cfg(feature = "debug")]
 mod debug;

@@ -72,6 +72,10 @@ It never adds a library, never downloads and never writes a lock. After a new li
 
 Inside the quotes of a migration step, completion offers the tables and columns that the project's migrations make. `dropColumn` or `renameColumn` of a column that none of them gives the table is warned as `KS_COLUMN`. The files are only read, and the order of migrations is not considered.
 
+## Stylesheets
+
+A `.ks.css` or `.ks.scss` file is checked while you type: what `kscript css` would refuse is underlined as `KS_CSS`, with 0 in the place of each `{$name}`. Colours, completion and hover are the editor's own for CSS and SCSS.
+
 ## Mistakes
 
 The editor shows what `kscript check` lists, while you type and for every file at once.

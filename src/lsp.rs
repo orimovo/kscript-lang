@@ -22,6 +22,8 @@ mod migrations;
 mod navigation;
 mod queries;
 mod routes;
+#[cfg(feature = "css")]
+mod sheets;
 mod sql;
 mod workspace;
 pub(crate) use analysis::doc_comment;
@@ -301,6 +303,9 @@ struct Server {
     workspace: Workspace,
     /// The names that other scripts and libraries export, as they were read.
     offered: std::cell::RefCell<imports::Exports>,
+    /// The text of each open stylesheet.
+    #[cfg(feature = "css")]
+    sheets: BTreeMap<String, String>,
     /// What the client shows for each file.
     shown: BTreeMap<String, Vec<Value>>,
     watching: bool,
@@ -329,6 +334,8 @@ impl Server {
                 && crate::tool_root().is_ok_and(|root| modules::check_fmt(&root).is_ok()),
             workspace,
             offered: Default::default(),
+            #[cfg(feature = "css")]
+            sheets: BTreeMap::new(),
             shown: BTreeMap::new(),
             watching: false,
             docs: vec![],
@@ -470,6 +477,10 @@ impl Server {
                 }]}
             })]);
         }
+        #[cfg(feature = "css")]
+        if let Some(sent) = self.sheet(method, params) {
+            return sent;
+        }
         if let Some(uris) = Self::events(method, params) {
             self.changed(&uris);
             return self.publish(None);
@@ -520,6 +531,9 @@ impl Server {
                     self.docs = queries::documentation();
                     let capabilities = &mut init["result"]["capabilities"];
                     self.legend = capabilities["semanticTokensProvider"]["legend"].clone();
+                    if cfg!(feature = "css") {
+                        capabilities["experimental"]["kscriptStylesheets"] = json!(true);
+                    }
                     self.follow(capabilities);
                     Ok(init)
                 } else {

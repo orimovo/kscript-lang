@@ -539,3 +539,17 @@ fn a_drawing_offers_its_symbols() {
     assert_eq!(found, ["\"#\": ", "x: "]);
     c.finish();
 }
+
+/// 07-079
+#[test]
+fn a_stylesheet_is_checked_while_it_is_typed() {
+    let Some(mut c) = Client::editor() else {
+        return;
+    };
+    let fine = c.open("untitled:a.ks.css", "a { color: {$brand}; }\n");
+    assert_eq!(fine, json!([]));
+    let wrong = c.open("untitled:b.ks.css", "a {\n    content: \"open;\n}\n");
+    assert_eq!(wrong[0]["code"], "KS_CSS", "{wrong}");
+    assert_eq!(wrong[0]["range"]["start"]["line"], 1, "{wrong}");
+    c.finish();
+}
