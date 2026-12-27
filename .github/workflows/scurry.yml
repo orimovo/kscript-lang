@@ -1,0 +1,22 @@
+name: Scurry benchmark
+on:
+  push:
+    branches: [perf/scurry]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  cold4:
+    uses: ./.github/workflows/scurry-suite.yml
+    with: {pool: '[0,1,2,3]', workers: 4, mode: seed}
+  cold8:
+    uses: ./.github/workflows/scurry-suite.yml
+    with: {pool: '[0,1,2,3,4,5,6,7]', workers: 8, mode: seed}
+  warm4:
+    needs: cold4
+    uses: ./.github/workflows/scurry-suite.yml
+    with: {pool: '[0,1,2,3]', workers: 4, mode: require}
+  warm8:
+    needs: cold8
+    uses: ./.github/workflows/scurry-suite.yml
+    with: {pool: '[0,1,2,3,4,5,6,7]', workers: 8, mode: require}

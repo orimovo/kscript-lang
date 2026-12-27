@@ -1,0 +1,18 @@
+strategy: duration
+history: .scurry/timings.json
+prepare: |
+  rustup target add x86_64-unknown-linux-musl
+  python3 -B tools/nextest.py
+  python3 -B tools/catalogue.py fetch --output target
+  for tool in openssl curl wget ps pgrep script; do command -v "$tool"; done
+  test -f /lib/x86_64-linux-gnu/libmvec.so.1
+  test "$(id -u)" != 0
+  python3 -c 'import pty; pty.openpty()'
+  echo "Ready at $(date -u +%FT%TZ)"
+build: |
+  mkdir -p target
+  rustc --edition=2024 --test tools/host_test_rustc.rs -o target/wrapper-tests.exe
+  target/wrapper-tests.exe
+  rustc --edition=2024 tools/host_test_rustc.rs -o target/host-test-rustc.exe
+  export RUSTC_WORKSPACE_WRAPPER="$PWD/target/host-test-rustc.exe"
+  cargo nextest archive --locked --archive-file "$SCURRY_ARCHIVE" --features host,lsp,mcp,fmt,debug,ide,fast-build --bins --tests

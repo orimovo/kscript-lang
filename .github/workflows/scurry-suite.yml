@@ -1,0 +1,68 @@
+name: Scurry Linux host
+on:
+  workflow_call:
+    inputs:
+      pool: {type: string, required: true}
+      workers: {type: number, required: true}
+      mode: {type: string, required: true}
+permissions:
+  actions: read
+  contents: read
+env:
+  KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
+  KSCRIPT_FAST_TARGET: x86_64-unknown-linux-musl
+  KSCRIPT_TEST_NO_OPT: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  KSCRIPT_REQUIRE_RELEASED_CATALOGUE: '1'
+  KSCRIPT_TEST_BATCH_NATIVE: '0'
+  GROUP: host-${{ inputs.workers }}-${{ inputs.mode }}
+jobs:
+  producer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: orimovo/scurry@4e22e41840e219739df02840a30f751086a9ecf0
+        with:
+          role: producer
+          workers: ${{ inputs.workers }}
+          group: ${{ env.GROUP }}
+          config-file: .scurry/host.yml
+          cache-mode: ${{ inputs.mode }}
+          cache-key: linux-x64-host-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.workers }}
+  worker:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        index: ${{ fromJSON(inputs.pool) }}
+    steps:
+      - *checkout
+      - uses: orimovo/scurry@4e22e41840e219739df02840a30f751086a9ecf0
+        env:
+          KSCRIPT_TEST_DOCS_DIR: ${{ runner.temp }}/docs-${{ matrix.index }}
+        with:
+          role: worker
+          workers: ${{ inputs.workers }}
+          group: ${{ env.GROUP }}
+          config-file: .scurry/host.yml
+          index: ${{ matrix.index }}
+          interval: ${{ inputs.mode == 'seed' && 12 || 5 }}
+      - if: failure()
+        run: python3 -B tools/failed_tests.py target/nextest/default/junit.xml
+  verify:
+    needs: [producer, worker]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - *checkout
+      - uses: orimovo/scurry@4e22e41840e219739df02840a30f751086a9ecf0
+        with:
+          role: verify
+          workers: ${{ inputs.workers }}
+          group: ${{ env.GROUP }}
+          config-file: .scurry/host.yml
