@@ -1,6 +1,6 @@
 # Language: old KScript against native
 
-[All areas](README.md). 104 of 129 work.
+[All areas](README.md). 106 of 129 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -58,13 +58,13 @@
 | 01-052 | An uncaught error says what went wrong | ✅ Works |  | The person who runs the script sees the message, the file, the line and the calls (docs/errors.md#uncaught-errors). The type is not shown Test: tests/script_arguments.rs::an_uncaught_throw_tells_its_message_place_and_callers |  |  |
 | 01-053 | Stack trace switch and crash reports | 🔨 Partly | low | Every failure lists the calls it came up through, with no switch. Test: tests/script_arguments.rs::every_failure_names_what_called_the_function | No crash report file |  |
 | 01-054 | retry: try work again | 🔨 Partly | medium | An add-on of a few lines: modifier retry&lt;T>(times: int) on fn(..): T, used as fn load(): T->retry(3) (docs/language.md:1145) | No library exports one, and a wait between tries needs the sleep program (01-028). Add-ons do not fit methods, closures or nested functions (docs/language.md:1170) | Ship retry in a library? |
-| 01-055 | Error types as values | ❌ Missing | low | kscript describe FILE lists them for tools | An error type has no name, description, fields or parent at run time |  |
+| 01-055 | Error types as values | ✅ Works, written differently | low | An error is told by its name; its fields are listed by `kscript describe` | | |
 | 01-056 | Error codes with help | ✅ Works |  | kscript explain CODE and a why and help line in each report Test: tests/diagnostics.rs |  |  |
 | 01-057 | type with fields, defaults and methods | ✅ Works | low | struct fields with defaults, optional fields and methods, called with an arrow (docs/language.md:1239). Test: tests/own_methods.rs | | |
 | 01-058 | Rules for a value: value, validate, normalize | ✅ Works, written differently |  | type T with [string] { trim, lower, tidy, min, max, oneOf, not, pattern, check } and rule lines on a struct, each with a message of its own (docs/language.md#your-own-tidying-and-check) Test: tests/type_checks.rs, tests/rule_messages.rs |  |  |
 | 01-059 | construct: code that runs when a value is made | ✅ Works |  | A function that returns the struct, with defaults and worked-out fields: fn point(x: int, y: int = 0): Point => Point(x: x, y: y, sum: x + y). Point(...) itself always takes the fields. Choosing a kind from text: see 02-091 Test: tests/records.rs |  |  |
 | 01-060 | Check data against a type | ✅ Works |  | let u: User = data catch Type => return err.errors gives {path, code, expected} for every field (docs/language.md:1043). Is it a User: let u: User? = data catch => null, then u != null. Each type needs its own two-line function, since a type cannot be passed as a value Test: tests/boundary.rs |  |  |
-| 01-061 | Read a type at run time: fields, name, description, JSON Schema | ❌ Missing | medium | kscript describe FILE prints them for tools; a library block such as orm sees its fields | No JSON Schema and no field list in a program. Needed for form builders, AI tool definitions and API docs | A compile-time User.schema? |
+| 01-061 | Read a type at run time: fields, name, description, JSON Schema | ✅ Works, written differently | medium | `User.schema` is the JSON Schema of a struct, with its fields, limits and required names (tests/language.rs) | | |
 | 01-062 | Types from types: some fields of another type | ✅ Works |  | name from A, with [A, B], Book.Id (docs/language.md:344) Test: tests/derived_types.rs |  |  |
 | 01-063 | Text, number and named unions | ✅ Works |  | int \| string parameters with match x->type() { "int" => .., any => .. }; unions of structs with match (docs/language.md:424); a set of words as an enum or type Side with [string] { oneOf: [..] }. "a" \| "b" straight in a parameter is KS_SYNTAX Test: tests/struct_unions.rs |  |  |
 | 01-064 | enum: members, leading dot, use as text | ✅ Works | medium | Size.values lists the members in order. A value per member is a function with a match Test: tests/enum_values.rs |  |  |

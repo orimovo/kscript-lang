@@ -1100,6 +1100,15 @@ struct Point {
 echo (Point(x: 1) + Point(x: 2)).x
 ```
 
+### A struct's schema
+
+`User.schema` is the JSON Schema of the struct, as a map: its `title`, a `type` for each field, limits and listed values of its types, and the `required` fields. A `private` field is left out. It is written when the program is built, so no type is read while it runs.
+
+```kscript
+struct User { name: string, age?: int }
+echo User.schema->toJson(pretty: true)
+```
+
 ### Tagged enums
 
 A variant may carry a checked payload, so one type names the expected alternatives of a call. An enum with no payload stays string-backed and unchanged.

@@ -1306,3 +1306,13 @@ fn only_a_catch_that_names_limit_takes_too_much_recursion() {
     let out = s.call("run", &["--memory", "16MB"], 3);
     assert_eq!(out["code"], "KS_MEMORY", "{out}");
 }
+
+/// Parity rows 01-055 and 01-061.
+#[test]
+fn a_struct_gives_its_json_schema() {
+    let source = "type Age with [int] { min: 0, max: 150 }\nenum Role { admin, member }\nstruct Team { name: string }\nstruct User {\n    name: string\n    age: Age\n    role: Role\n    email?: email\n    teams: list<Team>\n}\necho User.schema->toJson()\n";
+    let shown = r#"{"title":"User","type":"object","properties":{"name":{"type":"string"},"age":{"type":"integer","minimum":0,"maximum":150},"role":{"type":"string","enum":["admin","member"]},"email":{"type":"string","format":"email"},"teams":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string"}},"required":["name"],"additionalProperties":false}}},"required":["name","age","role","teams"],"additionalProperties":false}"#;
+    let s = Script::new(source);
+    assert_eq!(s.run(), shown);
+    s.native(&s.0.join("main.test.kscript"), &format!("{shown}\n"), 0);
+}

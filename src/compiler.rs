@@ -59,6 +59,7 @@ mod instances;
 mod iteration;
 mod literals;
 mod mappings;
+mod schema;
 mod written;
 use literals::CIRCLE;
 pub(crate) use literals::near_miss;
@@ -5290,6 +5291,13 @@ impl Compiler<'_, '_> {
                 let key = self.key(name);
                 if !*optional && let Some((id, record)) = self.tagged_variant(v, name, span(e))? {
                     return self.construct_variant(id, record, name, &[], e);
+                }
+                if name == "schema"
+                    && !*optional
+                    && let Some(written) = self.schema(v, e)
+                {
+                    self.expr(&written)?;
+                    return Ok("map".into());
                 }
                 if name == "groups"
                     && !*optional
