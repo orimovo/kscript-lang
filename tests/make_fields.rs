@@ -869,3 +869,21 @@ fn a_path_alone_says_who_answers_it() {
         );
     }
 }
+
+#[test]
+fn a_project_is_copied_from_a_template_folder_with_its_name_filled_in() {
+    let work = Work::new();
+    work.put("skeleton/kscript.json", r#"{"schemaVersion":1}"#);
+    work.put("skeleton/{{file}}.kscript", "echo \"{{Name}}\"\n");
+    work.put("skeleton/.env", "SECRET=1\n");
+    work.put("skeleton/.gitignore", ".env\n");
+    let made = work.make(&["app", "my-shop", "--template", "skeleton"]);
+    assert_eq!(
+        made["files"],
+        serde_json::json!([".gitignore", "kscript.json", "my-shop.kscript"])
+    );
+    assert_eq!(work.read("my-shop/my-shop.kscript"), "echo \"MyShop\"\n");
+    assert!(!work.0.join("my-shop/.env").exists());
+    work.refuse(&["app", "skeleton/inner", "--template", "skeleton"]);
+    work.refuse(&["app", "other", "--template", "nowhere"]);
+}

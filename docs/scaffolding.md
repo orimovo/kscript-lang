@@ -414,6 +414,14 @@ kscript env main.kscript
 
 Without `kscript/settings` in the project the file holds a plain interface with default values. Each new project has a `.gitignore` that keeps `.env` files out of the repository, except `.env.example`.
 
+## Your own project template
+
+```sh
+kscript make app my-shop --template ../skeleton
+```
+
+The new folder gets the files of yours. `{{Name}}`, `{{name}}` and `{{file}}` in a file or its name become `MyShop`, `myShop` and `my-shop`. Hidden files other than `.gitignore`, `.dockerignore`, `.env.example` and `.vscode` stay behind, so no `.env` is copied, and links and build output do too. A template is a folder on your machine: nothing is downloaded and nothing runs. It holds text files, 2,000 and 16 MiB at most.
+
 ## Your own kinds of file
 
 A file in `_templates/` whose first line says where to write is a kind of its own. `_templates/report.kscript`:

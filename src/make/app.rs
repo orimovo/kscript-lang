@@ -231,6 +231,16 @@ pub(super) fn run(args: &[String], human: bool) -> Result<Value> {
         ));
     }
     let root = &*crate::starters::located(Path::new(&dir));
+    if let Some(from) = words.value("--template") {
+        if words.flags.len() > 1 {
+            return Err(bad_word(
+                "--template",
+                "A template takes no other flag",
+                "Example: kscript make app shop --template ../skeleton",
+            ));
+        }
+        return copy_of(Path::new(from), root, words.dry);
+    }
     let choices = Choices::from(&words, human)?;
     if !choices.serves() {
         return crate::starters::create(&choices.kind, root, words.dry);
@@ -240,6 +250,108 @@ pub(super) fn run(args: &[String], human: bool) -> Result<Value> {
         return Err(crate::starters::occupied());
     }
     make(root, &choices, words.dry)
+}
+
+/// A project made from a folder of the person's own: its files, with the
+/// name of the new folder for `{{Name}}`, `{{name}}` and `{{file}}`. The
+/// files are read and written, and nothing of them runs.
+fn copy_of(from: &Path, root: &Path, dry: bool) -> Result<Value> {
+    let help = "Name a folder of yours that holds a kscript.json";
+    if !from.join("kscript.json").is_file() {
+        return Err(refused("This is no project to copy", help));
+    }
+    let from = from.canonicalize().map_err(|_| conflict())?;
+    modules::directory(root.parent().ok_or_else(crate::usage)?)?;
+    let inside = root
+        .parent()
+        .and_then(|parent| {
+            let parent = if parent.as_os_str().is_empty() {
+                Path::new(".")
+            } else {
+                parent
+            };
+            parent.canonicalize().ok()
+        })
+        .is_some_and(|parent| parent.starts_with(&from));
+    if inside || !crate::starters::free(root) {
+        return Err(crate::starters::occupied());
+    }
+    let file = slug(root);
+    let title: String = file
+        .split('-')
+        .map(|word| {
+            let mut word = word.to_owned();
+            word.get_mut(..1).map(str::make_ascii_uppercase);
+            word
+        })
+        .collect();
+    let mut camel = title.clone();
+    camel.get_mut(..1).map(str::make_ascii_lowercase);
+    let fill = |text: &str| {
+        text.replace("{{Name}}", &title)
+            .replace("{{name}}", &camel)
+            .replace("{{file}}", &file)
+    };
+    let mut files = BTreeMap::new();
+    let mut room = 16 << 20;
+    read_all(&from, &from, &fill, &mut files, &mut room)?;
+    let shown: Vec<_> = files.keys().cloned().collect();
+    if !dry {
+        let files = files.into_iter().map(|(f, text)| (f, Cow::Owned(text)));
+        crate::starters::place(root, files.collect(), |_| Ok(()))?;
+    }
+    Ok(json!({
+        "directory":root,"files":shown,"changed":[],"dryRun":dry,
+        "notes":["Run kscript lock in the new project when its files hold names"],
+        "next":[format!("cd {}", typed(root)), "kscript lock"]
+    }))
+}
+
+/// The text files of a template. Hidden files other than `.gitignore` and
+/// `.env.example`, links and build output are left out, so no secret moves.
+fn read_all(
+    from: &Path,
+    dir: &Path,
+    fill: &dyn Fn(&str) -> String,
+    files: &mut BTreeMap<String, String>,
+    room: &mut u64,
+) -> Result<()> {
+    for entry in fs::read_dir(dir).map_err(|_| conflict())? {
+        let path = entry.map_err(|_| conflict())?.path();
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        let kept = matches!(
+            name,
+            ".gitignore" | ".dockerignore" | ".env.example" | ".vscode"
+        );
+        if name.starts_with('.') && !kept || matches!(name, "target" | "node_modules") {
+            continue;
+        }
+        let Ok(meta) = modules::regular(&path) else {
+            continue;
+        };
+        if meta.is_dir() {
+            read_all(from, &path, fill, files, room)?;
+            continue;
+        }
+        let too_much = || {
+            refused(
+                "The template is too large",
+                "At most 2,000 files and 16 MiB",
+            )
+        };
+        *room = room.checked_sub(meta.len()).ok_or_else(too_much)?;
+        if files.len() >= 2000 {
+            return Err(too_much());
+        }
+        let text = fs::read_to_string(&path)
+            .map_err(|_| refused("A template holds text files only", name))?;
+        let relative = path.strip_prefix(from).map_err(|_| conflict())?;
+        let parts: Vec<_> = relative.iter().filter_map(|p| p.to_str()).collect();
+        files.insert(fill(&parts.join("/")), fill(&text));
+    }
+    Ok(())
 }
 
 /// Adds files as one step of `kscript make`, with the libraries they import.

@@ -177,6 +177,7 @@ const PLANNED: &[&str] = &[
     "--editor",
     "--vsix",
     "--who",
+    "--template",
     "--loud",
     "--name",
     "--seats",
