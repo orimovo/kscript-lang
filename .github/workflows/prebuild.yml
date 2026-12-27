@@ -50,10 +50,48 @@ jobs:
         env:
           RUSTC_WORKSPACE_WRAPPER: ${{ github.workspace }}/target/host-test-rustc.exe
         run: cargo nextest archive --locked --archive-file target/tests.tar.zst --features host,lsp,mcp,fmt,debug,ide,fast-build --bins --tests
-      - uses: orimovo/scurry@v0.3.0-beta.2
+      - uses: orimovo/scurry@v0.3.0-beta.3
         with:
           role: preflight
           preflight: save
           preflight-path: target/tests.tar.zst
           preflight-key: ${{ steps.identity.outputs.key }}
           preflight-exclude: site/locales
+
+  profile:
+    if: github.event.pull_request.head.repo.id == github.event.repository.id
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, windows-2022, windows-11-arm, macos-15-intel]
+        profile: [minimal, dev]
+        include:
+          - {os: ubuntu-24.04, profile: static}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    env:
+      KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
+      KSCRIPT_FAST_TARGET: ${{ matrix.os == 'ubuntu-24.04' && 'x86_64-unknown-linux-musl' || '' }}
+      KSCRIPT_TEST_NO_OPT: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - if: matrix.os == 'ubuntu-24.04'
+        run: rustup target add x86_64-unknown-linux-musl
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          cache-bin: 'false'
+          key: ${{ matrix.profile == 'dev' && 'package-debian-12' || format('package-debian-12-{0}', matrix.profile) }}
+          save-if: false
+      - run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/catalogue.py fetch --output target
+      - name: Compile the CI profile
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -I tools/ci_profile.py build ${{ matrix.profile }}
+      - name: Check native Intel and Windows ARM packages
+        if: matrix.os == 'macos-15-intel' || matrix.os == 'windows-11-arm'
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/dist.py --bin-dir target/release --output dist ${{ matrix.profile == 'minimal' && '--production' || '' }}
+      - uses: ./.github/actions/ci-profile
+        with:
+          mode: save
+          profile: ${{ matrix.profile }}

@@ -118,7 +118,7 @@ jobs:
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -I tools/archive_key.py ${{ matrix.suite }} >> "$GITHUB_OUTPUT"
       - id: preflight
         if: steps.identity.outputs.key && (matrix.suite == 'default' || runner.os == 'Windows')
-        uses: orimovo/scurry@v0.3.0-beta.2
+        uses: orimovo/scurry@v0.3.0-beta.3
         with:
           role: preflight
           preflight: restore
@@ -151,7 +151,7 @@ jobs:
           rustc -vV >> target/layout.txt
           cargo metadata --locked --no-deps --format-version 1 >> target/layout.txt
       - if: matrix.suite == 'host' && runner.os != 'Windows'
-        uses: orimovo/scurry@v0.3.0-beta.2
+        uses: orimovo/scurry@v0.3.0-beta.3
         env:
           SCURRY_BUILD: '1'
         with:
@@ -525,7 +525,7 @@ jobs:
       - if: runner.os == 'Linux'
         run: rustup target add x86_64-unknown-linux-musl
       - run: python3 -B tools/catalogue.py fetch --output target
-      - uses: orimovo/scurry@v0.3.0-beta.2
+      - uses: orimovo/scurry@v0.3.0-beta.3
         env:
           KSCRIPT_TEST_DOCS_DIR: ${{ runner.temp }}/docs-${{ matrix.worker }}
         with:
@@ -542,7 +542,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - *test-checkout
-      - uses: orimovo/scurry@v0.3.0-beta.2
+      - uses: orimovo/scurry@v0.3.0-beta.3
         with:
           role: verify
           group: linux-host
@@ -567,7 +567,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - *test-checkout
-      - uses: orimovo/scurry@v0.3.0-beta.2
+      - uses: orimovo/scurry@v0.3.0-beta.3
         with:
           role: verify
           group: macos-host
