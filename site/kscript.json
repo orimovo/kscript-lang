@@ -1,6 +1,8 @@
 {
   "schemaVersion": 1,
   "dependencies": {
+    "kscript/convert": {"path": "kscript-convert"},
+    "kscript/csv": {"path": "kscript-csv"},
     "kscript/html": {"path": "kscript-html"},
     "kscript/io": {"path": "kscript-io"},
     "kscript/markdown": {"path": "kscript-markdown"},

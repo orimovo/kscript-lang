@@ -10,7 +10,7 @@ use std::{
     env,
     io::{Read, Write},
     path::{Path, PathBuf},
-    process::{Child, Command, ExitCode, Stdio},
+    process::{Child, ExitCode, Stdio},
     sync::atomic::{AtomicBool, Ordering},
     thread,
     time::{Duration, Instant},
@@ -83,10 +83,9 @@ impl Helpers {
         if let Some(at) = args.iter().position(|arg| arg == "--workers") {
             args.drain(at..at + 2);
         }
-        let program = env::current_exe().map_err(failed)?;
         let mut helpers = Self(vec![]);
         for _ in 1..count {
-            let mut command = Command::new(&program);
+            let mut command = crate::this_program(false).map_err(failed)?;
             command
                 .arg("worker")
                 .args(&args)

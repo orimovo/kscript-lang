@@ -36,6 +36,9 @@ const WITHIN: &str = "within";
 /// Before `sql.begin`: this host sends `done` when the run or request ends,
 /// however it ends. A provider begins no transaction without it.
 const HELD: &str = "held";
+/// Before a line, among the features, that whoever runs a site should see when
+/// it starts, such as a setting of the provider that lowers a protection.
+const SAY: &str = "say:";
 /// Listed by a provider that takes and returns bytes behind the text fields.
 const BYTES: &str = "bytes";
 /// Listed by one that gives a large answer in parts. An id and the time left
@@ -61,8 +64,10 @@ const MAX_ACTIVE: usize = 32;
 static ACTIVE: AtomicUsize = AtomicUsize::new(0);
 /// Those of helper threads, counted in `ACTIVE` too.
 static HELPING: AtomicUsize = AtomicUsize::new(0);
-/// Whether it belongs to a helper thread.
-struct Permit(bool);
+/// Whether it belongs to a helper thread. `None` counts nowhere: the one that a
+/// site asks for its start lines, so that it never takes the place a worker
+/// still has to start.
+struct Permit(Option<bool>);
 impl Permit {
     /// A helper leaves a place for every worker, so reading ahead never takes
     /// the process a worker still has to start.
@@ -85,13 +90,14 @@ impl Permit {
             }
             return Err(LIMIT);
         }
-        Ok(Permit(helper.is_some()))
+        Ok(Permit(Some(helper.is_some())))
     }
 }
 impl Drop for Permit {
     fn drop(&mut self) {
+        let Some(helper) = self.0 else { return };
         ACTIVE.fetch_sub(1, Ordering::Relaxed);
-        if self.0 {
+        if helper {
             HELPING.fetch_sub(1, Ordering::Relaxed);
         }
     }
@@ -207,7 +213,17 @@ impl Channel {
         environment: Vec<(OsString, OsString)>,
         marked: bool,
     ) -> Checked<Self> {
-        let permit = Arc::new(Permit::take(helper)?);
+        let permit = Permit::take(helper)?;
+        Self::spawn(path, permit, environment, marked)
+    }
+
+    fn spawn(
+        path: &Path,
+        permit: Permit,
+        environment: Vec<(OsString, OsString)>,
+        marked: bool,
+    ) -> Checked<Self> {
+        let permit = Arc::new(permit);
         let mut command = Command::new(path);
         command
             .current_dir(path.parent().ok_or(IO)?)
@@ -451,6 +467,44 @@ impl Channel {
             .and_then(|_| self.reply(until))
             .is_ok()
     }
+}
+
+/// What the provider says about itself when a site starts: at most 8 lines of
+/// 200 characters of printable ASCII, so nothing can draw on a terminal. `None`
+/// if it gave no answer, which is not the same as nothing to say. A provider
+/// that knows no `features` answers with a code, and has nothing to say.
+pub(crate) fn notices(path: &Path) -> Option<Vec<String>> {
+    notices_within(path, Duration::from_secs(30))
+}
+
+fn notices_within(path: &Path, time: Duration) -> Option<Vec<String>> {
+    let asked = || -> Checked<Reply> {
+        let channel = Channel::spawn(path, Permit(None), Vec::new(), false)?;
+        // It may ignore the end of its input, so a stop of the site ends it.
+        let child = channel.child.as_ref();
+        let _tied = child.map(|child| crate::meter::orphan::tie(child.id()));
+        channel.send(frame(&["features"], &[], None)?)?;
+        channel.answer(Instant::now() + time)
+    };
+    let Ok(Reply::Provider(_, values, _)) = asked() else {
+        return None;
+    };
+    let lines = values.iter().filter_map(|value| value.strip_prefix(SAY));
+    let lines = lines.take(8);
+    Some(
+        lines
+            .map(|line| printable(&line.chars().take(200).collect::<String>()))
+            .collect(),
+    )
+}
+
+/// Text for one line of a log, whatever it came from.
+pub(crate) fn printable(text: &str) -> String {
+    let plain = |c: char| match c {
+        ' '..='~' => c,
+        _ => '?',
+    };
+    text.chars().map(plain).collect()
 }
 
 /// The size, the leading fields, then fields already encoded and bytes.
@@ -1275,6 +1329,35 @@ while :; do
     esac
 done
 "#;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_provider_says_its_notices_when_a_site_starts() {
+        // `features` of 42 bytes: no error, "bytes" and "say:minimum\n8".
+        let script = "#!/bin/sh\ndd bs=1 count=16 >/dev/null 2>&1\nprintf '\\037\\000\\000\\000\\000\\000\\000\\000\\005\\000\\000\\000bytes\\016\\000\\000\\000say:minimum\\n8!'\n";
+        let provider = Stoppable::with("say", script);
+        let said = notices(&provider.0.join("provider"));
+        assert_eq!(said, Some(vec!["minimum?8!".to_owned()]));
+        // No answer at all: no program, one that ends and one that is late.
+        assert_eq!(notices(&provider.0.join("missing")), None);
+        let ends = Stoppable::with("say-ends", "#!/bin/sh\nexit 1\n");
+        assert_eq!(notices(&ends.0.join("provider")), None);
+        // A late one is ended, also if it never looks at its input.
+        let late = Stoppable::with("say-late", "#!/bin/sh\necho $$ > pid\nexec sleep 60\n");
+        let short = Duration::from_secs(2);
+        assert_eq!(notices_within(&late.0.join("provider"), short), None);
+        let pid = std::fs::read_to_string(late.0.join("pid")).unwrap();
+        let runs = || {
+            let mut ask = Command::new("kill");
+            ask.args(["-0", pid.trim()]).stderr(Stdio::null());
+            ask.status().unwrap().success()
+        };
+        let until = Instant::now() + PATIENT;
+        while runs() && Instant::now() < until {
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!runs());
+    }
 
     #[cfg(unix)]
     #[test]

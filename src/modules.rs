@@ -38,6 +38,8 @@ pub use source::Source;
 mod manifest;
 #[cfg(feature = "host")]
 pub(crate) use manifest::{escaped, nearest};
+#[cfg(all(feature = "host", feature = "ide"))]
+pub(crate) use manifest::{release, series, set_version_pin};
 mod members;
 pub(crate) mod mistakes;
 mod named;
@@ -1877,13 +1879,19 @@ impl Package {
             return Err(manifest_error());
         }
         if let Some(range) = fields.get("kscript") {
-            // Only a library states the compilers it needs. Check before any
+            // A library states the compilers it needs. Check before any
             // dependency or source is read so an unmet range changes nothing.
+            // An application asks for a release or a series, which the
+            // installed command reads before it chooses one. Nothing else.
             let range = range
                 .as_str()
-                .filter(|r| expected.is_some() && (1..=256).contains(&r.len()))
+                .filter(|r| (1..=256).contains(&r.len()))
                 .ok_or_else(manifest_error)?;
-            compiler_meets(range)?;
+            if expected.is_some() {
+                compiler_meets(range)?;
+            } else if manifest::release(range).is_none() && !manifest::series(range) {
+                return Err(manifest_error());
+            }
         }
         if let Some(main) = fields.get("main") {
             if expected.is_some() {

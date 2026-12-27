@@ -51,6 +51,12 @@ pub(crate) struct Reached {
     local: Names,
 }
 
+impl Reached {
+    pub(crate) fn holds(&self, package: &str) -> bool {
+        self.names.contains(package)
+    }
+}
+
 struct Lock {
     /// The program whose own files are listed.
     entry: String,
@@ -957,6 +963,208 @@ fn relock(
         lines.extend(report("tests", old.as_ref(), was, Some((&lock, names))));
     }
     Ok(json!(lines))
+}
+
+/// The locks of a project as `lib update` finds them, before it moves a
+/// library. It renews every one of them or none.
+pub(super) struct Renewal {
+    root: PathBuf,
+    /// Each lock that exists: whether it is the development one, and its text.
+    locks: Vec<(bool, String)>,
+    /// The digest of kscript.json as it is now.
+    manifest: Value,
+}
+
+impl Renewal {
+    pub(super) fn of(app: &Package) -> Self {
+        let locks = [false, true].into_iter().filter_map(|dev| {
+            let path = app.root.join(file_name(dev));
+            // One that cannot be read is there too, and holds nothing.
+            let text = match lock_exists(&path) {
+                Ok(false) => return None,
+                Ok(true) => read(&path, &mut (LIMIT as u64)).unwrap_or_default(),
+                Err(_) => String::new(),
+            };
+            Some((dev, text))
+        });
+        let manifest = app.manifest.as_deref();
+        Self {
+            root: app.root.clone(),
+            locks: locks.collect(),
+            manifest: manifest.map_or(Value::Null, |m| m["sha256"].clone()),
+        }
+    }
+
+    /// Each program that a lock lists.
+    pub(super) fn programs(&self) -> Vec<PathBuf> {
+        let mut found = BTreeSet::new();
+        for (_, text) in &self.locks {
+            let lock = serde_json::from_str::<Value>(text).unwrap_or_default();
+            for (program, _) in lock["programs"].as_object().into_iter().flatten() {
+                let mut parts = Path::new(program).components();
+                if parts.all(|part| matches!(part, Component::Normal(_))) {
+                    found.insert(self.root.join(program));
+                }
+            }
+        }
+        found.into_iter().collect()
+    }
+
+    /// What happens to the locks, now that the libraries have moved. `moved`
+    /// are those, and `clean` the ones whose folders hold what their pins name.
+    /// `blocked` is why none can be renewed, when the update knows one already.
+    pub(super) fn renew(self, moved: &Names, clean: &Names, blocked: Option<Value>) -> Value {
+        if self.locks.is_empty() {
+            return Value::Null;
+        }
+        let names: Vec<&str> = self.locks.iter().map(|(dev, _)| file_name(*dev)).collect();
+        let why = match blocked.map_or_else(|| self.read_again(moved, clean), Err) {
+            Ok(new) => match write_all(&new) {
+                Ok(()) => return json!({"renewed": names}),
+                Err(_) => json!({"why": "write"}),
+            },
+            Err(why) => why,
+        };
+        let run = self.locks.iter().map(|(dev, text)| {
+            let tests = serde_json::from_str::<Value>(text)
+                .is_ok_and(|lock| lock["programs"].as_object().is_some_and(Map::is_empty));
+            let list = if tests {
+                List::Tests
+            } else {
+                List::Program("")
+            };
+            command(list, *dev)
+        });
+        let mut kept = why;
+        kept["kept"] = json!(names);
+        kept["run"] = json!(run.collect::<Vec<_>>());
+        kept
+    }
+
+    /// Every lock as it would be now, or why one of them may not be written.
+    fn read_again<'a>(
+        &'a self,
+        moved: &Names,
+        clean: &Names,
+    ) -> Result<Vec<(PathBuf, &'a str, Lock)>> {
+        let different = || json!({"why": "different"});
+        let failed = |_| json!({"why": "compile"});
+        let app = Package::load(self.root.clone(), None, PathBuf::new()).map_err(failed)?;
+        let project = Project::of(&app);
+        let mut all = vec![];
+        for (dev, text) in &self.locks {
+            let old = Lock::parse(text, &project, *dev).ok_or_else(different)?;
+            // It was written for another kscript.json than the update found.
+            let held = old.files.get(&old.entry);
+            if held.is_some_and(|file| file["manifest"]["sha256"] != self.manifest) {
+                return Err(different());
+            }
+            let new = old.reread(&project).map_err(failed)?;
+            let new = new.ok_or_else(different)?;
+            if let Some(why) = old.refusal(&new, moved, clean) {
+                return Err(why);
+            }
+            all.push((project.root.join(file_name(*dev)), text.as_str(), new));
+        }
+        Ok(all)
+    }
+}
+
+/// Writes each lock, or puts back the ones that were written.
+fn write_all(locks: &[(PathBuf, &str, Lock)]) -> Result<()> {
+    for (at, (path, _, lock)) in locks.iter().enumerate() {
+        if let Err(e) = lock.write(path) {
+            for (path, old, _) in &locks[..at] {
+                commit_lock(path, old)?;
+            }
+            return Err(e);
+        }
+    }
+    Ok(())
+}
+
+impl Lock {
+    /// This lock with every program it lists, and the tests, read again as they
+    /// are now. Nothing, when one of them cannot be.
+    fn reread(&self, project: &Project) -> Result<Option<Self>> {
+        let mut new = Self {
+            entry: self.entry.clone(),
+            programs: BTreeMap::new(),
+            tests: None,
+            settings: BTreeMap::new(),
+            files: Files::new(),
+            dev: self.dev,
+        };
+        let (mut leader, mut others) = (None, vec![]);
+        for program in self.programs.keys() {
+            if !holds(project, program)? {
+                return Ok(None);
+            }
+            let reached = Reached::of(&load(&project.root.join(program), self.dev)?)?;
+            new.set(program, &reached.settings);
+            new.programs.insert(program.clone(), reached.names.clone());
+            if *program == new.entry {
+                new.files.extend(reached.own.clone());
+                leader = Some(reached);
+            } else {
+                others.push(reached);
+            }
+        }
+        if self.tests.is_some() {
+            #[cfg(feature = "testing")]
+            {
+                let reached = crate::test_runner::reached(&project.root)?;
+                new.tests = Some(reached.names.clone());
+                others.push(reached);
+            }
+            #[cfg(not(feature = "testing"))]
+            return Ok(None);
+        }
+        // As `kscript lock` does, the leader's records last.
+        for reached in others.iter().chain(&leader) {
+            new.record(reached);
+        }
+        Ok(Some(new))
+    }
+
+    /// Why `new` may not take the place of this lock after `lib update`: a list
+    /// gains a right, or something differs that the update did not move.
+    fn refusal(&self, new: &Self, moved: &Names, clean: &Names) -> Option<Value> {
+        let programs = self.programs.iter();
+        let programs = programs.map(|(program, was)| (was, new.programs.get(program)));
+        let tests = self.tests.iter().map(|was| (was, new.tests.as_ref()));
+        for (was, now) in programs.chain(tests) {
+            let Some(now) = now else { continue };
+            let (had, has) = (rights(&self.view(was)), rights(&new.view(now)));
+            for (name, held) in has.as_object().into_iter().flatten() {
+                let more = wider(&had[name.as_str()], held);
+                if !more.is_empty() {
+                    return Some(json!({"why": "right", "package": name, "rights": more}));
+                }
+            }
+        }
+        // The digest of kscript.json moves with the pins in it.
+        let unpinned = |file: &Value| {
+            let mut file = file.clone();
+            if let Some(manifest) = file.get_mut("manifest").and_then(Value::as_object_mut) {
+                manifest.remove("sha256");
+            }
+            file
+        };
+        let differs = new.files.iter().find(|(path, file)| {
+            let old = self.files.get(*path);
+            !match new.package(file) {
+                Some(name) if moved.contains(name) => true,
+                Some(name) => old.map_or(clean.contains(name), |old| old == *file),
+                None => old.is_some_and(|old| unpinned(old) == unpinned(file)),
+            }
+        });
+        match differs {
+            Some((path, _)) => Some(json!({"why": "different", "file": path})),
+            None if new.settings != self.settings => Some(json!({"why": "different"})),
+            None => None,
+        }
+    }
 }
 
 /// `kscript lock` for the main program and `kscript lock FILE` for another.

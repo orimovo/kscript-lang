@@ -233,6 +233,155 @@ fn an_update_replaces_the_folder_brings_new_packages_and_leaves_the_lock() {
     app.prints("11");
 }
 
+const TESTS: &str =
+    "import \"kscript/wire\" as wire\n\nfn testOne() {\n    assert(wire.one() > 0)\n}";
+
+/// Locked with the old wire, the main program and the tests.
+fn locked() -> App {
+    let mut app = App::new(before());
+    app.ok(&["lib", "add", WIRE]);
+    app.put("main.kscript", USES);
+    app.put("one.test.kscript", TESTS);
+    app.ok(&["lock"]);
+    app.ok(&["lock", "--env", "dev"]);
+    app.ok(&["lock", "--tests"]);
+    app.catalogue = after().build();
+    app
+}
+
+fn locks(app: &App) -> [String; 2] {
+    ["kscript.lock", "kscript.dev.lock"].map(|name| app.text(name))
+}
+
+#[test]
+fn an_update_renews_both_locks_and_the_tests_run() {
+    let app = locked();
+    let old = locks(&app);
+    let reply = app.ok(&["lib", "update"]);
+    let both = json!(["kscript.lock", "kscript.dev.lock"]);
+    assert_eq!(reply["locks"], json!({"renewed": both}));
+    let new = locks(&app);
+    assert!(old[0] != new[0] && old[1] != new[1]);
+    let run = app.ok(&["run", "main.kscript", "--locked"]);
+    assert_eq!(run["output"], "11");
+    app.ok(&["test", "--locked"]);
+    // Both are what kscript lock writes.
+    app.ok(&["lock"]);
+    app.ok(&["lock", "--env", "dev"]);
+    assert_eq!(locks(&app), new);
+}
+
+#[test]
+fn an_update_makes_no_lock() {
+    let app = App::behind();
+    let reply = app.ok(&["lib", "update"]);
+    assert!(reply.get("locks").is_none(), "{reply}");
+    assert!(!app.root.join("kscript.lock").exists());
+    assert!(!app.root.join("kscript.dev.lock").exists());
+}
+
+/// Each of these keeps both locks, also the one that could be renewed alone.
+#[test]
+fn an_update_renews_both_locks_or_neither() {
+    // A package of the project's own that only the tests reach was changed.
+    let app = locked();
+    let own = app.root.join("own");
+    Package::new("acme/own", "1.0.0")
+        .file("src/index.kscript", OLD)
+        .write_to(&own);
+    app.declare("acme/own", "path", json!("own"));
+    app.put(
+        "two.test.kscript",
+        "import \"acme/own\" as own\n\nfn testTwo() {\n    assert(own.one() > 0)\n}",
+    );
+    for args in [
+        &["lock"][..],
+        &["lock", "--env", "dev"],
+        &["lock", "--tests"],
+    ] {
+        app.ok(args);
+    }
+    app.put("own/src/index.kscript", "export fn one(): int => 3");
+    let old = locks(&app);
+    let reply = app.ok(&["lib", "update"]);
+    assert_eq!(reply["changed"], true);
+    assert_eq!(reply["locks"]["why"], "different", "{reply}");
+    let run = json!(["kscript lock", "kscript lock --env dev"]);
+    assert_eq!(reply["locks"]["run"], run);
+    assert_eq!(locks(&app), old);
+    // kscript.json was changed by hand since the lock.
+    let app = locked();
+    app.declare(WIRE, "listen", json!(true));
+    let old = locks(&app);
+    let reply = app.ok(&["lib", "update"]);
+    assert_eq!(reply["locks"]["why"], "different", "{reply}");
+    assert_eq!(locks(&app), old);
+    // A program that does not compile, taken anyway.
+    let app = locked();
+    app.put(
+        "main.kscript",
+        "import \"kscript/wire\" as wire\necho wire.none()",
+    );
+    let old = locks(&app);
+    let state = app.state();
+    app.fails(&["lib", "update"], "KS_PACKAGE_CONFLICT");
+    assert_eq!(app.state(), state);
+    let reply = app.ok(&["lib", "update", "--anyway"]);
+    assert_eq!(reply["locks"]["why"], "compile", "{reply}");
+    assert_eq!(locks(&app), old);
+    // A lock that cannot be read.
+    let app = locked();
+    app.put("kscript.dev.lock", "{}");
+    let old = locks(&app);
+    let reply = app.ok(&["lib", "update"]);
+    assert_eq!(reply["locks"]["why"], "different", "{reply}");
+    assert_eq!(locks(&app), old);
+}
+
+/// Locked with programs that import no library, so that only a library itself
+/// can tell what is wrong with it.
+fn unused(old: &str, new: &str) -> App {
+    let tint = library(TINT, "1.0.0", "export fn mix(): int => 2", &[]);
+    let wire = library(WIRE, "0.1.0-rc.1", old, &[]);
+    let mut app = App::new(Catalogue::new().add(wire).add(tint));
+    app.ok(&["lib", "add", WIRE]);
+    app.put("main.kscript", "echo 1");
+    app.ok(&["lock"]);
+    app.ok(&["lock", "--env", "dev"]);
+    let wire = library(WIRE, "0.1.0-rc.2", new, &[]);
+    app.catalogue = Catalogue::new().add(wire).build();
+    app
+}
+
+const SOUND: &str = "export fn one(): int => 1";
+const WRONG: &str = "export fn one(): int => \"two\"";
+
+#[test]
+fn a_library_that_does_not_compile_stops_the_update_and_is_named() {
+    let app = unused(SOUND, WRONG);
+    let state = app.state();
+    let refused = app.fails(&["lib", "update"], "KS_PACKAGE_CONFLICT");
+    assert_eq!(refused[1]["package"], WIRE, "{refused}");
+    assert_eq!(app.state(), state);
+    // Taken anyway, no lock vouches for it.
+    let old = locks(&app);
+    let reply = app.ok(&["lib", "update", "--anyway"]);
+    assert_eq!(reply["compiles"], false, "{reply}");
+    assert_eq!(reply["problems"]["package"], WIRE, "{reply}");
+    assert_eq!(reply["locks"]["why"], "compile", "{reply}");
+    assert_eq!(locks(&app), old);
+}
+
+/// Some libraries compile only inside a program. One that the project does not
+/// reach and that failed alone before the move holds nothing back.
+#[test]
+fn a_library_that_never_compiled_alone_does_not_stop_the_update() {
+    let app = unused(WRONG, &format!("{WRONG}\nexport fn two(): int => 2"));
+    let reply = app.ok(&["lib", "update"]);
+    assert_eq!(reply["compiles"], true, "{reply}");
+    assert!(reply["locks"]["renewed"].is_array(), "{reply}");
+}
+
 #[test]
 fn a_dry_run_says_the_same_and_writes_nothing() {
     let app = App::behind();
@@ -881,6 +1030,9 @@ mod rights {
             "main.kscript",
             "import \"kscript/page\" as page\necho page.one()",
         );
+        app.ok(&["lock"]);
+        app.ok(&["lock", "--env", "dev"]);
+        let locks = super::locks(&app);
         let source = "import \"kscript/wire\" as wire\nexport fn one(): int => wire.one()";
         app.catalogue = Catalogue::new()
             .add(old_wire())
@@ -890,6 +1042,13 @@ mod rights {
         let needs = json!([{"package": PAGE, "needs": ["listen"], "allow": {"listen": true}}]);
         assert_eq!(reply["needs"], needs);
         assert!(app.dependency(PAGE).get("listen").is_none());
+        let kept = &reply["locks"];
+        assert_eq!(kept["why"], "right", "{reply}");
+        assert_eq!(kept["package"], PAGE);
+        assert_eq!(kept["rights"], json!(["listen"]));
+        let run = json!(["kscript lock", "kscript lock --env dev"]);
+        assert_eq!(kept["run"], run);
+        assert_eq!(super::locks(&app), locks);
         app.fails(&["lock", "main.kscript"], "KS_GRANT");
     }
 }

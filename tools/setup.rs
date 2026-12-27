@@ -469,6 +469,8 @@ fn install_ide(root: &Path) -> Result<()> {
             .current_dir(root)
             .env("KSCRIPT_HOME", root)
             .env("KSCRIPT_ENV", "dev")
+            // Not another release that this computer or the shell chose.
+            .env("KSCRIPT_USE", VERSION)
             .stderr(Stdio::inherit())
             .output();
         let error = match output {

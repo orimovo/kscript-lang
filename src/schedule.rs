@@ -7,7 +7,7 @@ use serde_json::Value;
 use std::{
     env,
     path::PathBuf,
-    process::{Child, Command, ExitCode, ExitStatus},
+    process::{Child, ExitCode, ExitStatus},
     sync::atomic::{AtomicBool, Ordering},
     thread,
     time::{Duration, Instant},
@@ -89,7 +89,6 @@ fn pause() -> bool {
 
 pub(crate) fn run(words: &[String], json: bool) -> Result<ExitCode> {
     let file = file()?;
-    let program = env::current_exe().map_err(failed)?;
     ctrlc::set_handler(|| STOP.store(true, Ordering::Relaxed)).map_err(failed)?;
     let given = |word: &str| words.iter().any(|w| w == word);
     let (by_hand, once) = (given("run"), given("once"));
@@ -97,7 +96,8 @@ pub(crate) fn run(words: &[String], json: bool) -> Result<ExitCode> {
     let mut ran_out = 0;
     let mut failures = false;
     loop {
-        let round = Command::new(&program)
+        let round = crate::this_program(false)
+            .map_err(failed)?
             .arg(&file)
             .args(words)
             .args(json.then_some("--json"))

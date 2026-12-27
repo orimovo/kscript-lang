@@ -190,9 +190,8 @@ fn migrate(root: &Path, program: &str, operator: bool) -> Result<()> {
         return Ok(());
     }
     let failed = |help: String| refused("The program did not start: a migration failed", help);
-    let output = env::current_exe()
-        .and_then(|exe| {
-            let mut command = std::process::Command::new(exe);
+    let output = crate::this_program(false)
+        .and_then(|mut command| {
             withhold(&mut command, operator);
             command
                 .current_dir(root)

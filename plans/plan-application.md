@@ -69,7 +69,7 @@ User->with([.posts])->find(id)
 | Rows | Typed. `where` and `findBy` take a field |
 | Relations | One to one, one to many, many to many and polymorphic |
 | Returning models | A model must be `exposed`. Unexposed nested models are skipped and the editor says so |
-| Passwords | `kscript/auth` owns them, minimum length 15 |
+| Passwords | `kscript/auth` owns them. Minimum length 15. A project may lower it to 8, never below, with `passwordMinimum` of the provider (decided 26 December 2026) |
 | Sign-in cookie | `SameSite=Lax` by default, `Strict` through configuration or parameters |
 
 **Accept** when an unexposed model cannot be returned, a relation loads in a bounded number of queries and the cookie setting changes only through configuration.
@@ -82,7 +82,7 @@ User->with([.posts])->find(id)
 | One to one, one to many | Built in the compiler ([rules](../docs/language.md#model-ids-and-relations)). `with` is a `kscript/orm` change: one query per named relation, however many rows |
 | Two linking fields | Built in the compiler: `orm.HasMany<Post>(by: .author)`, required only when the choice is ambiguous |
 | Many to many | Built in the compiler: `orm.ManyToMany<Tag>` over a hidden table, or `(through: PostTag)`. The hidden table is `post_tag` with columns `post` and `tag`. `kscript/orm` creates it from `linkSchema` in an ordinary migration |
-| Account defaults | Already in `kscript/auth`: 15 characters, checked by the provider, and `SameSite=Lax` with `Strict` by parameter or `http.sessionSameSite` |
+| Account defaults | Already in `kscript/auth`: 15 characters unless `passwordMinimum` lowers it (8 at least), checked by the provider, and `SameSite=Lax` with `Strict` by parameter or `http.sessionSameSite` |
 
 Decided by the user (22 December):
 

@@ -57,6 +57,12 @@ impl<'a> File<'a> {
     }
 }
 
+/// What KScript's own publisher serves over HTTPS, of at most `size` bytes.
+#[cfg(feature = "ide")]
+pub(crate) fn fetch(url: &str, size: usize) -> Option<Vec<u8>> {
+    received(request(url, size, 120)?, size)
+}
+
 /// A file of the release this command came from, of at most `size` bytes.
 #[cfg(feature = "fast-build")]
 pub(crate) fn own(name: &str, size: usize, seconds: u32) -> Option<Vec<u8>> {

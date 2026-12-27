@@ -578,6 +578,8 @@ pub fn run<T, E, F: Fn() -> Result<T, E>>(
         }
         let result = worker(execute, error_code);
         crate::ahead::close();
+        // A stop that the program handles itself ends here.
+        crate::meter::orphan::end();
         crate::runtime::served();
         return result;
     }
@@ -658,6 +660,7 @@ pub fn run<T, E, F: Fn() -> Result<T, E>>(
         result
     });
     crate::ahead::close();
+    crate::meter::orphan::end();
     crate::runtime::served();
     result
 }
@@ -3057,6 +3060,25 @@ impl Host {
                 }
                 if serve {
                     notices(self.assets.as_deref(), self.read.as_deref());
+                }
+                // Asked beside the first requests, as a provider may start slowly.
+                if serve && let Some(provider) = self.provider.clone() {
+                    let asking = move || match crate::service::notices(&provider) {
+                        Some(lines) => {
+                            for line in lines {
+                                announce(format_args!("Service  {line}"));
+                            }
+                        }
+                        // Silence would look like no lowered setting.
+                        None => {
+                            let name = provider.file_name().unwrap_or_default();
+                            announce(format_args!(
+                                "Warning  The provider did not say its start lines, so a setting that lowers a protection is not shown here provider={}",
+                                crate::service::printable(&name.to_string_lossy())
+                            ));
+                        }
+                    };
+                    let _ = std::thread::Builder::new().spawn(asking);
                 }
                 if serve && long_routes() {
                     announce(format_args!(

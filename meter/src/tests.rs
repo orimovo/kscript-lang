@@ -110,3 +110,20 @@ fn a_run_that_frees_much_asks_again() {
     assert_eq!(left(), start);
     end(0);
 }
+
+#[cfg(unix)]
+#[test]
+fn only_a_tied_process_is_ended() {
+    use std::process::Command;
+    let start = || Command::new("sleep").arg("60").spawn().unwrap();
+    let mut freed = start();
+    drop(crate::orphan::tie(freed.id()));
+    crate::orphan::end();
+    assert!(freed.try_wait().unwrap().is_none());
+    let _ = freed.kill();
+    let _ = freed.wait();
+    let mut tied = start();
+    let _tie = crate::orphan::tie(tied.id());
+    crate::orphan::end();
+    assert!(!tied.wait().unwrap().success());
+}
