@@ -1562,6 +1562,7 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         "hostSeal" => 3,
         "hostReadLines" | "hostApp" => 4,
         "hostClock" | "hostTerminal" | "hostNear" | "hostInRequest" | "hostCookies" => 0,
+        "hostSleep" => 1,
         "hostLogs" | "hostPeer" => 1,
         "hostRunning" => 2,
         "hostLog" => 4,
@@ -1573,7 +1574,8 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         "hostTestSent" | "hostTestSteps" | "hostTestMark" => 0,
         "hostTestCheck" | "hostTestFake" | "hostTestPrinted" | "hostTestBudget"
         | "hostTestRelease" => 1,
-        "hostTestRun" => 3,
+        "hostTestBuild" => 1,
+        "hostTestRun" | "hostTestExec" | "hostTestCli" => 3,
         _ => return Err(DENIED.into()),
     };
     let start = stack.len().checked_sub(count).ok_or("KS_STACK")?;
@@ -1752,6 +1754,9 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
             ],
         ) => host.app(app, kind, name, args, deadline),
         ("hostClock", []) => clock(),
+        ("hostSleep", [Val::Duration(time)]) => {
+            sleep(*time, host.deadline.into_iter().chain(host.until).min())
+        }
         ("hostRandom", [Val::Int(count)]) => random(*count),
         ("hostSetClock", [Val::Int(at)]) => set_clock(Some(*at)),
         ("hostSetClock", [Val::Null]) => set_clock(None),
@@ -2090,6 +2095,28 @@ fn set_clock(_at: Option<i64>) -> Result<Val, &'static str> {
     Err("KS_TEST_ONLY")
 }
 
+/// The longest that one `sleep` may ask for, in milliseconds.
+const LONGEST_SLEEP: i64 = 15 * 60 * 1000;
+
+/// Waits. The end of the request or of the run stops the wait there.
+fn sleep(millis: i64, end: Option<Instant>) -> Result<Val, &'static str> {
+    if !(0..=LONGEST_SLEEP).contains(&millis) {
+        return Err(LIMIT);
+    }
+    let time = Duration::from_millis(millis.unsigned_abs());
+    let left = end.map(|end| end.saturating_duration_since(Instant::now()));
+    match left {
+        Some(left) if left < time => {
+            std::thread::sleep(left);
+            Err("KS_TIMEOUT")
+        }
+        _ => {
+            std::thread::sleep(time);
+            Ok(Val::Bool(true))
+        }
+    }
+}
+
 fn clock() -> Result<Val, &'static str> {
     #[cfg(feature = "testing")]
     if let Some(Some(at)) = *test_clock() {
@@ -2133,14 +2160,14 @@ fn random(count: i64) -> Result<Val, &'static str> {
 }
 
 #[cfg(unix)]
-fn entropy(into: &mut [u8]) -> Option<()> {
+pub(crate) fn entropy(into: &mut [u8]) -> Option<()> {
     let mut source = std::fs::File::open("/dev/urandom").ok()?;
     std::io::Read::read_exact(&mut source, into).ok()
 }
 
 // `ProcessPrng`, which needs `unsafe` when called from this crate.
 #[cfg(all(windows, feature = "host"))]
-fn entropy(into: &mut [u8]) -> Option<()> {
+pub(crate) fn entropy(into: &mut [u8]) -> Option<()> {
     getrandom::fill(into).ok()
 }
 

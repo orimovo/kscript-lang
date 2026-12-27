@@ -282,6 +282,28 @@ fn testSources() {
 | Limits | 60 s (`KS_TIMEOUT`) and 1 MiB on each stream (`KS_VALUE_LIMIT`) |
 | In the script | `clock.freeze`, `client.fake` and settings of the test do not reach it: it is its own process |
 
+## Build a script and run it
+
+`test.build(file)` builds a `.kscript` file of the project as `kscript build` does. It gives `code`, `output`, `errors` and `built`, which names the program. `test.exec(built, input:, args:)` runs it with the rights of the test run.
+
+`test.cli(words, folder:, env:)` runs a command of KScript, such as `check`, `make` or `lib add`, under [tighter rules](security.md#programs-that-a-test-starts). It takes no flag that gives a right.
+
+These need a `kscript/test` and a `kscript/clock` that offer them. The libraries repository adds the functions once a release has the host operations.
+
+## Wait
+
+`clock.sleep(time)` of `kscript/clock` waits. It needs no right, and the end of a request or of `--deadline` stops it.
+
+## Planned
+
+Not built. Each gets its own change.
+
+| Ability | Shape |
+| --- | --- |
+| A program in the background | `process.start` with `wait`, `stop` and `kill`, and `terminal: true` for a terminal, under `--exec`. The host ends it with the run |
+| A raw listener | Under `--listen` |
+| A clock a test can move | `test.clock.set` and `advance`, seen by started programs and by a provider built for tests only. Shipped limits keep their values, and each keeps one case in real time |
+
 ## What a part prints, and its budget
 
 ```kscript next
@@ -401,12 +423,17 @@ kscript test --service /absolute/kscript-services --temp-data
 | `--temp-data` | Fresh data for each test file instead, with `--service` |
 | `--app-data` | The [folders of the program](storage.md#folders-of-your-own-program), empty for each test file and deleted afterwards. Never your own |
 | `--service local` | The [service of the installed release](queues.md#the-local-queue), with fresh data for each test file |
+| `--exec NAME=FILE` | One [program](security.md#rights-for-a-test-run). Repeat it for more |
+| `--listen 127.0.0.1:PORT` | A loopback listener |
+| `--connect IP:PORT` | One loopback or private endpoint |
+| `--downloads` | Lets the programs that a test starts download |
 | `--jobs now` | Runs a [job where it is dispatched](queues.md#run-a-job-without-a-queue), without a service. A `job.fake()` in a test still only records |
 
 | Not possible | Result |
 | --- | --- |
 | A right in `kscript.json`, `.env` or a package | No such setting |
-| A listener, a connection or another program (`--listen`, `--connect`, `--exec`) | `KS_USAGE` |
+| A public listener (`--listen-public`) | `KS_USAGE` |
+| A program, listener or connection for a test of a library | `KS_GRANT` |
 | Rights for an `@example` | `KS_GRANT`. It is text in a comment |
 
 ### A database for each test file
