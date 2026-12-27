@@ -233,6 +233,21 @@ class RustCacheChecks(unittest.TestCase):
 
 
 class CatalogueChecks(unittest.TestCase):
+    def test_service_and_soak_preflight_keep_local_builds(self):
+        root = Path(__file__).resolve().parents[1] / ".github/workflows"
+        service = (root / "library-service.yml").read_text()
+        save = (root / "prebuild.yml").read_text()
+        restore = (root / "ci.yml").read_text().split("\n  soak-build:")[1].split("\n  soak:")[0]
+        self.assertIn("service-linux-x64-rust-1.95.0-release-${{ steps.main.outputs.commit }}", service)
+        self.assertIn("preflight-key: *service-key", service)
+        self.assertIn("steps.service.outputs.preflight-hit != 'true'", service)
+        self.assertIn("if: inputs.preflight != 'save'", service)
+        self.assertIn("!inputs.candidate", restore)
+        self.assertEqual(restore.count("steps.soak.outputs.preflight-hit != 'true'"), 3)
+        for workflow in (save, restore):
+            self.assertIn("preflight-key: soak-host-fast-build-musl", workflow)
+            self.assertIn("cargo build --locked --release --features host,fast-build --bin kscript", workflow)
+
     def test_each_service_part_uses_the_build_from_the_same_run(self):
         workflows = Path(__file__).resolve().parents[1] / ".github/workflows"
         build = (workflows / "library-service.yml").read_text(encoding="utf-8")

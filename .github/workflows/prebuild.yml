@@ -95,3 +95,34 @@ jobs:
         with:
           mode: save
           profile: ${{ matrix.profile }}
+
+  library-service:
+    if: github.event.pull_request.head.repo.id == github.event.repository.id
+    uses: ./.github/workflows/library-service.yml
+    with:
+      preflight: save
+
+  soak:
+    if: github.event.pull_request.head.repo.id == github.event.repository.id
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      KSCRIPT_FAST_TARGET: x86_64-unknown-linux-musl
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          cache-bin: 'false'
+          key: soak
+          save-if: false
+      - run: rustup target add x86_64-unknown-linux-musl
+      - run: cargo build --locked --release --features host,fast-build --bin kscript
+      - uses: orimovo/scurry@v0.3.0-beta.3
+        with:
+          role: preflight
+          preflight: save
+          preflight-key: soak-host-fast-build-musl
+          preflight-path: target/release/kscript

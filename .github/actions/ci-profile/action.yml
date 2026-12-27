@@ -34,5 +34,8 @@ runs:
       env:
         PROFILE: ${{ inputs.profile }}
       run: |
-        ${{ runner.os == 'Windows' && 'python' || 'python3' }} -I tools/ci_profile.py install "$PROFILE"
-        echo hit=true >> "$GITHUB_OUTPUT"
+        if ${{ runner.os == 'Windows' && 'python' || 'python3' }} -I tools/ci_profile.py install "$PROFILE"; then
+          echo hit=true >> "$GITHUB_OUTPUT"
+        else
+          echo "::warning::Invalid profile bundle. Building locally."
+        fi

@@ -611,6 +611,9 @@ jobs:
   # The six isolated checks start with the same compiler. Save the attempt
   # with the build so rerunning one failed check can reuse that artifact.
   soak-build:
+    permissions:
+      contents: read
+      actions: read
     outputs:
       attempt: ${{ github.run_attempt }}
     needs: platforms
@@ -623,14 +626,29 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ inputs.candidate || github.sha }}
+          fetch-depth: 2
           persist-credentials: false
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - id: soak
+        if: >-
+          !inputs.candidate &&
+          ((github.event_name == 'push' && startsWith(github.ref, 'refs/heads/mergify/merge-queue/')) ||
+           (github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && github.ref != 'refs/heads/main'))
+        uses: orimovo/scurry@v0.3.0-beta.3
+        with:
+          role: preflight
+          preflight: restore
+          preflight-key: soak-host-fast-build-musl
+          preflight-path: target/release/kscript
+      - if: steps.soak.outputs.preflight-hit != 'true'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           cache-bin: 'false'
           key: soak
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-      - run: rustup target add x86_64-unknown-linux-musl
-      - run: cargo build --locked --release --features host,fast-build --bin kscript
+      - if: steps.soak.outputs.preflight-hit != 'true'
+        run: rustup target add x86_64-unknown-linux-musl
+      - if: steps.soak.outputs.preflight-hit != 'true'
+        run: cargo build --locked --release --features host,fast-build --bin kscript
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
           name: soak-compiler-${{ github.run_attempt }}

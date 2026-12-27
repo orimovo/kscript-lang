@@ -1,7 +1,12 @@
 name: Library test service
-# One fresh executable per workflow run. There is no cross-run binary cache.
+# Standalone compatibility always builds locally. CI can reuse the same locked
+# service build if both the PR inputs and libraries main still match.
 on:
   workflow_call:
+    inputs:
+      preflight:
+        type: string
+        default: 'off'
     outputs:
       commit:
         description: Libraries main revision used for the service
@@ -10,8 +15,7 @@ on:
         description: Run attempt that produced the service
         value: ${{ jobs.build.outputs.attempt }}
 
-permissions:
-  contents: read
+# Inherit the caller's read-only token. Only CI restore requires Actions read.
 
 jobs:
   build:
@@ -21,6 +25,12 @@ jobs:
       commit: ${{ steps.main.outputs.commit }}
       attempt: ${{ github.run_attempt }}
     steps:
+      - if: inputs.preflight != 'off'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.preflight == 'save' && github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         id: main
         with:
@@ -28,15 +38,35 @@ jobs:
           ref: refs/heads/main
           path: target/libraries-main
           persist-credentials: false
+      - id: service
+        if: inputs.preflight == 'restore'
+        uses: orimovo/scurry@v0.3.0-beta.3
+        with:
+          role: preflight
+          preflight: restore
+          preflight-key: &service-key service-linux-x64-rust-1.95.0-release-${{ steps.main.outputs.commit }}
+          preflight-exclude: site/locales
+          preflight-path: target/native/release/kscript-services
       - name: Build the native service the libraries test against
+        if: steps.service.outputs.preflight-hit != 'true'
         env:
           RUSTUP_TOOLCHAIN: 1.95.0
           CARGO_TARGET_DIR: ${{ github.workspace }}/target/native
         run: |
           rustup toolchain install 1.95.0 --profile minimal
           cargo build --locked --release --manifest-path target/libraries-main/services/Cargo.toml
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+      - if: inputs.preflight == 'save'
+        uses: orimovo/scurry@v0.3.0-beta.3
+        with:
+          role: preflight
+          preflight: save
+          preflight-key: *service-key
+          preflight-exclude: site/locales
+          preflight-path: target/native/release/kscript-services
+      - if: inputs.preflight != 'save'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
           name: library-service-${{ github.run_attempt }}
           path: target/native/release/kscript-services
+          retention-days: 2
           if-no-files-found: error
