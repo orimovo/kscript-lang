@@ -91,7 +91,7 @@ jobs:
   package:
     needs: platforms
     if: needs.platforms.outputs.docs != 'true'
-    env:
+    env: &package-env
       KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
       KSCRIPT_FAST_TARGET: ${{ matrix.os == 'ubuntu-24.04' && 'x86_64-unknown-linux-musl' || '' }}
       KSCRIPT_TEST_NO_OPT: '1'
@@ -104,11 +104,12 @@ jobs:
         profile: [minimal, dev]
         exclude:
           - os: macos-15 # package-macos
+          - {os: ubuntu-24.04, profile: dev} # package-linux-dev
     # runner-warden (home-ci) when the repo variable for that OS is set, never for
     # fork pull requests: their code always runs on GitHub's runners.
-    runs-on: ${{ !startsWith(github.ref, 'refs/heads/mergify/merge-queue/') && !startsWith(github.head_ref, 'mergify/') && github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (matrix.os == 'ubuntu-24.04' && vars.WARDEN_LINUX || matrix.os == 'windows-2022' && vars.WARDEN_WINDOWS) || matrix.os }}
+    runs-on: &package-runner ${{ !startsWith(github.ref, 'refs/heads/mergify/merge-queue/') && !startsWith(github.head_ref, 'mergify/') && github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (matrix.os == 'ubuntu-24.04' && vars.WARDEN_LINUX || matrix.os == 'windows-2022' && vars.WARDEN_WINDOWS) || matrix.os }}
     timeout-minutes: 25
-    steps:
+    steps: &package-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ inputs.candidate || github.sha }}
@@ -171,6 +172,20 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
+  # Compatibility and growth only consume this one artifact. Start them
+  # as soon as it is ready, even while Windows and production still build.
+  package-linux-dev:
+    needs: platforms
+    if: needs.platforms.outputs.docs != 'true'
+    strategy:
+      matrix:
+        os: [ubuntu-24.04]
+        profile: [dev]
+    env: *package-env
+    runs-on: *package-runner
+    timeout-minutes: 25
+    steps: *package-steps
+
   # Build once alongside the CLI, including on a cold runner.
   library-service:
     needs: platforms
@@ -180,11 +195,11 @@ jobs:
   # The tests of kscript-libraries on this compiler, with the CLI package built. A
   # change to the language can break every library while all other jobs pass.
   libraries:
-    needs: [platforms, package, library-service]
+    needs: [platforms, package-linux-dev, library-service]
     # A failed service build still leaves the package-only checks runnable.
     if: >-
       !cancelled() && needs.platforms.outputs.libraries == 'true' &&
-      needs.package.result == 'success' && needs.library-service.outputs.commit != ''
+      needs.package-linux-dev.result == 'success' && needs.library-service.outputs.commit != ''
     uses: ./.github/workflows/compatibility.yml
     with:
       ref: ${{ github.sha }}
@@ -195,7 +210,7 @@ jobs:
 
   # Packaging and installs, from the binaries package built.
   package-install:
-    needs: [platforms, package]
+    needs: [platforms, package, package-linux-dev]
     env:
       KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
       KSCRIPT_FAST_TARGET: ${{ matrix.os == 'ubuntu-24.04' && 'x86_64-unknown-linux-musl' || '' }}
@@ -249,7 +264,7 @@ jobs:
 
   # Linux only: the instruction profiler counts what built applications run.
   package-growth:
-    needs: package
+    needs: package-linux-dev
     env:
       KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
       KSCRIPT_FAST_TARGET: x86_64-unknown-linux-musl
@@ -294,7 +309,7 @@ jobs:
           retention-days: 14
 
   package-attacks:
-    needs: [platforms, package]
+    needs: [platforms, package, package-linux-dev]
     env:
       KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
       KSCRIPT_FAST_TARGET: ${{ matrix.os == 'ubuntu-24.04' && 'x86_64-unknown-linux-musl' || '' }}
@@ -602,7 +617,7 @@ jobs:
   # report this name (tools/check.py).
   ci-ok:
     if: always()
-    needs: [platforms, tests, package, library-service, libraries, package-install, package-growth, package-attacks, package-linux-arm64, macos-binaries, package-macos, performance, soak-build, soak, profile, site]
+    needs: [platforms, tests, package, package-linux-dev, library-service, libraries, package-install, package-growth, package-attacks, package-linux-arm64, macos-binaries, package-macos, performance, soak-build, soak, profile, site]
     permissions:
       actions: read
     runs-on: ubuntu-24.04
@@ -625,7 +640,7 @@ jobs:
             | (if $event == "push" or $chosen.catalogue == "false" then ["site"] else [] end) as $site
             | (if $chosen.libraries == "false" then ["library-service", "libraries"] else [] end) as $libraries
             | (if $chosen.docs == "true"
-               then ["package", "package-install", "package-growth", "package-attacks", "performance", "soak-build", "soak", "profile"]
+               then ["package", "package-linux-dev", "package-install", "package-growth", "package-attacks", "performance", "soak-build", "soak", "profile"]
                else [] end) as $docs
             | to_entries[]
             | select(.value.result != "success" or .key == "libraries" and (.value.outputs.passed // "" | IN("", "0")))

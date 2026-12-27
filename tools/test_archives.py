@@ -27,6 +27,36 @@ class TestArchives(unittest.TestCase):
                       "--extract-to . --extract-overwrite " + partition + "\n", tests)
         self.assertIn("run: *run-archive", tests)
 
+    def test_each_suite_waits_only_for_its_own_archives(self):
+        for suffix, suite in (("", "host"), ("-default", "default")):
+            producer = WORKFLOW.split(f"\n  archives{suffix}:\n")[1].split("\n\n")[0]
+            consumer = WORKFLOW.split(f"\n  frontend{suffix}:\n")[1].split("\n\n")[0]
+            for job in (producer, consumer):
+                self.assertIn("os: ${{ fromJSON(inputs.os) }}", job)
+                self.assertIn(f"suite: [{suite}]", job)
+                self.assertIn("fail-fast: false", job)
+            self.assertIn(f"needs: archives{suffix}\n", consumer)
+            self.assertIn("shard: ${{ fromJSON(inputs.shards) }}", consumer)
+            if suffix:
+                self.assertIn("if: *build-archives", producer)
+                self.assertIn("steps: *archive-steps", producer)
+                self.assertIn("!cancelled() && !inputs.docs && inputs.only == ''", consumer)
+                self.assertIn("steps: *frontend-steps", consumer)
+        self.assertIn("if: contains(needs.*.result, 'success')", WORKFLOW)
+
+    def test_parallel_build_and_lint_run_once_per_selected_platform(self):
+        frontend, parallel = WORKFLOW.split("\n  frontend:\n")[1].split("\n  parallel:\n")
+        parallel = parallel.split("\n  documents:\n")[0]
+        for shard, command in ((1, "workspace-lint"), (2, "parallel-tests")):
+            self.assertIn(f"matrix.shard == {shard} && inputs.only == '' && runner.os == 'Linux'\n"
+                          f"        run: &{command} ", frontend)
+            self.assertEqual(parallel.count(f"run: *{command}"), 1)
+        self.assertNotIn("needs:", parallel)
+        self.assertIn("!inputs.docs && inputs.only == ''", parallel)
+        self.assertIn("contains(fromJSON(inputs.os), 'windows-2022') || contains(fromJSON(inputs.os), 'macos-15')", parallel)
+        self.assertIn("os: ${{ fromJSON(inputs.os) }}\n        exclude:\n          - os: ubuntu-24.04", parallel)
+        self.assertIn("fail-fast: false", parallel)
+
     def test_compile_time_paths_and_revision_must_match(self):
         # Exercise the workflow's decision on another runner without downloading an artifact.
         script = textwrap.dedent(WORKFLOW.split("<<'PYTHON'\n")[1].split("\n          PYTHON")[0])
