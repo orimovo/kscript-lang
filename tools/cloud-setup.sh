@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Setup script for Claude Code cloud environments, for kscript-lang and
 # kscript-libraries. Paste this file into the "Setup script" box of the
-# environment at claude.ai/code. See docs/claude-cloud.md.
+# environment at claude.ai/code. See tools/cloud-setup.md.
 set -Eeuo pipefail
 
 # The libraries build services/ and registry/ with this one.

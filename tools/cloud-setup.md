@@ -1,6 +1,6 @@
 # Claude cloud sessions
 
-[`tools/cloud-setup.sh`](../tools/cloud-setup.sh) prepares a Claude Code cloud machine for work on kscript-lang and kscript-libraries. It runs as root on x86_64 Ubuntu, needs no clone and may run again.
+[`tools/cloud-setup.sh`](cloud-setup.sh) prepares a Claude Code cloud machine for work on kscript-lang and kscript-libraries. It runs as root on x86_64 Ubuntu, needs no clone and may run again.
 
 ## Set up an environment
 
@@ -22,4 +22,4 @@ The box holds a copy. Paste the script again after it changes here.
 
 The targets match `rust-toolchain.toml`, so the first Rust command in a checkout does not stop to fetch one.
 
-Tests still run on GitHub. See [quality gates](ci-cd.md).
+Tests still run on GitHub. See [quality gates](../docs/ci-cd.md).
