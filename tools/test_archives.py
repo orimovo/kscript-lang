@@ -111,7 +111,14 @@ class TestArchives(unittest.TestCase):
         self.assertIn("KSCRIPT_REQUIRE_RELEASED_CATALOGUE: '1'", workers)
         self.assertIn("KSCRIPT_TEST_BATCH_NATIVE: '0'", workers)
         self.assertIn("needs: [archives, scurry-host]", WORKFLOW)
-        for role in ("producer", "worker", "verify"):
+        self.assertIn("needs: [archives-macos, scurry-macos]", WORKFLOW)
+        mac = WORKFLOW.split("\n  scurry-macos:\n")[1].split("\n  scurry-macos-coverage:")[0]
+        self.assertIn("strategy: *scurry-pool", mac)
+        self.assertIn("steps: *scurry-steps", mac)
+        self.assertIn("KSCRIPT_REQUIRE_RELEASED_CATALOGUE: '1'", mac)
+        self.assertIn("runner.os == 'Windows' && inputs.only == '' && steps.archive.outputs.ready == 'true'", WORKFLOW)
+        self.assertEqual(WORKFLOW.count("role: verify"), 2)
+        for role in ("producer", "worker"):
             self.assertEqual(WORKFLOW.count("role: " + role), 1)
         self.assertIn("unset KSCRIPT_CATALOG", WORKFLOW)
         self.assertIn("tools/starter_upgrade.py", WORKFLOW)

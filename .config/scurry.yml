@@ -1,6 +1,6 @@
 workers: 8
 slots: 4
-history-key: kscript-linux-host-195
+history-key: kscript-host-195
 window: 5
 statistic: median
 # The same six reservations enforced by nextest.toml.
@@ -15,7 +15,7 @@ prepare: |
   if [[ ${SCURRY_BUILD:-} == 1 ]]; then
     # The offline shards check this before extracting the same archive.
     cp target/layout.txt "$RUNNER_TEMP/scurry/bundle/layout.txt"
-  else
+  elif [[ "$RUNNER_OS" == Linux ]]; then
     for tool in openssl curl wget ps pgrep script; do command -v "$tool"; done
     test -f /lib/x86_64-linux-gnu/libmvec.so.1
     test "$(id -u)" != 0
