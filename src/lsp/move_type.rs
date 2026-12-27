@@ -30,13 +30,18 @@ impl Analysis<'_> {
             .map_or(self.source.len(), |i| end + i + 1);
         let declaration = self.source.get(from..to)?;
         // A name it takes from this file would have to move with it.
-        let borrows = syntax::words(declaration).into_iter().any(|(_, word, kind)| {
-            kind == syntax::Word::Name
-                && word != symbol.name
-                && (self.symbols.iter().any(|s| s.parent.is_none() && s.name == word)
-                    || self.listed.contains_key(word)
-                    || self.imports.iter().any(|(_, _, alias)| alias == word))
-        });
+        let borrows = syntax::words(declaration)
+            .into_iter()
+            .any(|(_, word, kind)| {
+                kind == syntax::Word::Name
+                    && word != symbol.name
+                    && (self
+                        .symbols
+                        .iter()
+                        .any(|s| s.parent.is_none() && s.name == word)
+                        || self.listed.contains_key(word)
+                        || self.imports.iter().any(|(_, _, alias)| alias == word))
+            });
         if borrows || self.source.trim() == declaration.trim() {
             return None;
         }
@@ -56,11 +61,13 @@ impl Analysis<'_> {
                         .iter()
                         .any(|k| declaration[i..].starts_with(k))
             })?;
-        let new = format!("{}export {}", &declaration[..keyword], &declaration[keyword..]);
+        let new = format!(
+            "{}export {}",
+            &declaration[..keyword],
+            &declaration[keyword..]
+        );
         let (at, import) = self.import_edit(&format!("./{file}"), &symbol.name);
-        let edit = |span: std::ops::Range<usize>, text: &str| {
-            json!({"range":self.range(&span),"newText":text})
-        };
+        let edit = |span: std::ops::Range<usize>, text: &str| json!({"range":self.range(&span),"newText":text});
         // The new import can belong where the declaration was.
         let here = if from <= at.start && at.start <= to {
             vec![edit(from..to, &import)]
@@ -101,8 +108,7 @@ mod tests {
             "/// A point.\nexport struct Point { x: int }\n"
         );
         assert_eq!(
-            changes[2]["edits"][0]["newText"],
-            "import \"./point.kscript\" { Point }\n\n",
+            changes[2]["edits"][0]["newText"], "import \"./point.kscript\" { Point }\n\n",
             "{changes}"
         );
     }

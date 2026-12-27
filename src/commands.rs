@@ -427,9 +427,7 @@ pub(crate) fn invoke(command: &str, args: &[String]) -> Result<Value> {
             ["install", options @ ..] => {
                 for option in options.chunks(2) {
                     match option {
-                        ["--editor", name] if editor.is_none() => {
-                            editor = Some((*name).to_owned())
-                        }
+                        ["--editor", name] if editor.is_none() => editor = Some((*name).to_owned()),
                         ["--vsix", file] if vsix.is_none() => vsix = Some(PathBuf::from(file)),
                         _ => return Err(usage()),
                     }
@@ -468,9 +466,7 @@ fn install_editor(dir: &Path, editor: Option<&str>, vsix: Option<&Path>) -> Resu
         Some(file) => Some(
             file.canonicalize()
                 .ok()
-                .filter(|file| {
-                    file.is_file() && file.extension().is_some_and(|e| e == "vsix")
-                })
+                .filter(|file| file.is_file() && file.extension().is_some_and(|e| e == "vsix"))
                 .ok_or_else(usage)?,
         ),
         None => None,

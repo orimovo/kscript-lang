@@ -354,7 +354,12 @@ impl Server {
         Ok(frames)
     }
 
-    pub(super) fn diagnostics(&self, uri: &str, version: Option<i64>, list: &[Value]) -> io::Result<Value> {
+    pub(super) fn diagnostics(
+        &self,
+        uri: &str,
+        version: Option<i64>,
+        list: &[Value],
+    ) -> io::Result<Value> {
         let mistake = |issue: &&Value| issue.get("severity").is_none();
         let rest = list.get(usize::from(list.first().filter(mistake).is_some())..);
         let mut reply = self.reply(

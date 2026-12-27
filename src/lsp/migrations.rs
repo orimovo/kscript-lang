@@ -1,11 +1,6 @@
 //! The tables and columns that the project's migrations make, read from their
 //! text: what a name in a migration step can be. Nothing runs.
-use super::{
-    Document, Server,
-    analysis::Analysis,
-    queries::rich_item,
-    range,
-};
+use super::{Document, Server, analysis::Analysis, queries::rich_item, range};
 use crate::{
     json::json,
     maps::{BTreeMap, BTreeSet},
@@ -36,11 +31,7 @@ fn makes<'a>(verb: &str, tokens: &[&'a str]) -> Vec<&'a str> {
         | "email" | "uuid" | "date" | "datetime" | "json" | "password" | "enum" => {
             named.into_iter().collect()
         }
-        "renameColumn" => tokens
-            .get(2)
-            .and_then(|t| text(t))
-            .into_iter()
-            .collect(),
+        "renameColumn" => tokens.get(2).and_then(|t| text(t)).into_iter().collect(),
         _ => vec![],
     }
 }
@@ -107,7 +98,11 @@ fn read(source: &str, schema: &mut Schema) {
 /// a column of that table.
 fn place<'a>(tokens: &[&'a str]) -> Option<Option<&'a str>> {
     match tokens {
-        [.., "table" | "drop" | "dropIfExists" | "rename" | "numberKey", "("] => Some(None),
+        [
+            ..,
+            "table" | "drop" | "dropIfExists" | "rename" | "numberKey",
+            "(",
+        ] => Some(None),
         [.., "addReference", "(", _, ",", _, ",", "to", ":"] => Some(None),
         [.., "addReference", "(", table, ","] => Some(Some(text(table)?)),
         [.., "renameColumn" | "dropColumn", "("] => Some(Some(inside(tokens)?)),
@@ -142,7 +137,9 @@ impl Server {
             return None;
         }
         let before = source.get(..at)?;
-        let quote = before.rfind(['"', '\n']).filter(|i| before[*i..].starts_with('"'))?;
+        let quote = before
+            .rfind(['"', '\n'])
+            .filter(|i| before[*i..].starts_with('"'))?;
         let wanted = place(&tokens(&before[..quote]))?;
         let typed = &before[quote + 1..];
         // The text is half written, so the file is read up to it.
@@ -157,7 +154,9 @@ impl Server {
             .take(256)
             .map(|name| rich_item(name, kind, name, ""))
             .collect();
-        Some(json!({"items":items,"range":range(source, &json!({"start":quote + 1,"end":at})),"incomplete":false}))
+        Some(
+            json!({"items":items,"range":range(source, &json!({"start":quote + 1,"end":at})),"incomplete":false}),
+        )
     }
 
     /// A step that names a table or a column which no migration makes.

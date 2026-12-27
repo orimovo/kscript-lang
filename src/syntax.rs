@@ -16,14 +16,14 @@ mod union;
 #[cfg(any(test, feature = "fmt", feature = "host"))]
 #[path = "syntax/wrap.rs"]
 mod wrap;
-#[cfg(any(test, feature = "fmt", feature = "host"))]
-#[allow(unused_imports)]
-pub use wrap::{Style, format_with};
 #[allow(unused_imports)] // The standalone formatter has no compiler.
 pub(crate) use mapping::{AT, JsonMapping, STEP};
 pub use rules::{Ask, StructRule};
 #[allow(unused_imports)] // The standalone formatter has no compiler.
 pub(crate) use union::{UNION, union_member};
+#[cfg(any(test, feature = "fmt", feature = "host"))]
+#[allow(unused_imports)]
+pub use wrap::{Style, format_with};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Stmt {

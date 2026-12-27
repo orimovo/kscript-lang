@@ -598,10 +598,7 @@ fn a_project_sets_the_layout_and_leaves_parts_alone() {
         "echo   1\n"
     );
     // A second run changes nothing.
-    invoke(
-        cli().current_dir(&project.0).args(["--check", "--json"]),
-        0,
-    );
+    invoke(cli().current_dir(&project.0).args(["--check", "--json"]), 0);
     write("kscript.json", r#"{"schemaVersion":1,"fmt":{"tabs":true}}"#);
     let response = invoke(
         cli()

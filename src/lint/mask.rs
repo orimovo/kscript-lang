@@ -9,11 +9,7 @@ use crate::{
 };
 use serde_json::Value;
 
-fn drawn<'a>(
-    value: &'a Expr,
-    alias: &str,
-    bound: &BTreeMap<&str, &'a str>,
-) -> Option<&'a str> {
+fn drawn<'a>(value: &'a Expr, alias: &str, bound: &BTreeMap<&str, &'a str>) -> Option<&'a str> {
     match &value.kind {
         E::Str(text) => Some(text),
         E::Fence { label, body, .. } if label == alias => Some(body),
@@ -62,15 +58,22 @@ pub(super) fn warnings(graph: &[Module]) -> Vec<Value> {
             let Some(layout) = layout else {
                 return;
             };
-            let cells: BTreeSet<char> =
-                layout.chars().filter(|c| !matches!(c, '\n' | '\r')).collect();
+            let cells: BTreeSet<char> = layout
+                .chars()
+                .filter(|c| !matches!(c, '\n' | '\r'))
+                .collect();
             let mut warn = |at: &Expr, start: usize, end: usize, message: String| {
                 let _ = at;
                 found.push(json!({"code":"KS_MASK","message":message,"start":start,"end":end}));
             };
             if layout.trim().is_empty() {
                 let arg = &args[1];
-                warn(&arg.value, arg.start, arg.end, "The drawing is empty".into());
+                warn(
+                    &arg.value,
+                    arg.start,
+                    arg.end,
+                    "The drawing is empty".into(),
+                );
                 return;
             }
             for arg in args.iter().skip(2) {

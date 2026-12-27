@@ -52,6 +52,8 @@ impl Server {
                 rich_item(&key, "property", &key, "A symbol of the drawing")
             })
             .collect();
-        Some(json!({"items":items,"range":range(source, &json!({"start":start,"end":at})),"incomplete":false}))
+        Some(
+            json!({"items":items,"range":range(source, &json!({"start":start,"end":at})),"incomplete":false}),
+        )
     }
 }
