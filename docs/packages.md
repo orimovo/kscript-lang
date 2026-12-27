@@ -389,7 +389,7 @@ Tests: [project_root.rs](../tests/project_root.rs).
 
 ### One lock for a project
 
-Decided 24 December. The lock lies beside `kscript.json` and has a list of packages for each program. `kscript.dev.lock` also has one list for the tests.
+Decided 24 December, and loosened 27 December for [a library of your own](#one-lock-for-a-project) by [the owner](security.md). The lock lies beside `kscript.json` and has a list of packages for each program. `kscript.dev.lock` also has one list for the tests.
 
 | Command | Writes |
 | --- | --- |
@@ -413,7 +413,7 @@ Add `--env dev` for the development lock of a program. The result names what eac
 | --- | --- |
 | Rights | A program holds those of the packages on its own list. A package that only another program or a test uses gives it nothing |
 | Shared packages | One record each. Only `kscript lock` changes the record of a package that the main program uses, except that a run takes an edit of a library of your own |
-| A library of your own | A folder that `dependencies` in `kscript.json` names with `path`, without the `pin` or publisher line that an installed copy has, and no `kscript/` name. A library of the same name from another folder is not it. A right that it gains still stops with `fix: grant-widened`. One that already holds a right runs edited code without a stop, also after `git pull`: `--locked` is the guard. `KS_LOCK_UPDATED` names it in `edited`. Taking the `pin` line off an installed copy makes it your own |
+| A library of your own | A folder that `dependencies` in `kscript.json` names with `path`, without the `pin` or publisher line that an installed copy has, and no `kscript/` name. A library of the same name from another folder is not it. A right that it gains still stops with `fix: grant-widened`. One that already holds a right runs edited code without a stop, also after `git pull`: `--locked` is the guard. `KS_LOCK_UPDATED` names it in `edited`. The shell and `-r` write no lock and name it too, with the lock in `kept`. Taking the `pin` line off an installed copy makes it your own |
 | Production | `kscript.lock` never holds the tests or a package with a `dev`, `local` or `ci` label. One that does is refused |
 | A program that is gone | Leaves the lock at the next `kscript lock`, which reports it. So does one whose folder got its own `kscript.json`, and a path that leaves the project is never read |
 | Spelling | A program is listed as its folder spells it, also where the file system takes `Main.kscript` for `main.kscript` |

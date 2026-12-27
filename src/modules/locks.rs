@@ -698,9 +698,27 @@ pub(crate) fn verify(modules: &[Module], test: bool, mode: Mode, demand: Demand)
     if mode == Mode::Check && mine {
         return Ok(data);
     }
+    // Code that a right is given to is not replaced without a word.
+    let own = stale.iter().filter(|name| {
+        authored.contains(**name) && changed(&lock.files, &found.packages, name).is_some()
+    });
+    let own: Vec<&&String> = own.collect();
     // It is no program of the project, so it has no list and writes none.
     #[cfg(all(feature = "host", feature = "ide"))]
     if modules[0].path.ends_with(super::shell::FILE) {
+        if !own.is_empty() {
+            let notice = json!({"schemaVersion":1,"notice":"KS_LOCK_UPDATED",
+                "program":program,"added":[],"removed":[],"grants":[],"edited":own,
+                "kept":file_name(dev)})
+            .to_string();
+            // The shell checks its code more than once, and says it once.
+            static SAID: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+            let mut said = SAID.lock().unwrap_or_else(|held| held.into_inner());
+            if *said != notice {
+                eprintln!("{notice}");
+                *said = notice;
+            }
+        }
         return Ok(data);
     }
     // Less authority waits for the main program or its own command. A test
@@ -736,11 +754,6 @@ pub(crate) fn verify(modules: &[Module], test: bool, mode: Mode, demand: Demand)
     let mut notice = json!({"schemaVersion":1,"notice":"KS_LOCK_UPDATED",
         "program":if test { "tests" } else { &program },
         "added":new,"removed":removed,"grants":grants});
-    // Code that a right is given to is not replaced without a word.
-    let own = stale.iter().filter(|name| {
-        authored.contains(**name) && changed(&lock.files, &found.packages, name).is_some()
-    });
-    let own: Vec<&&String> = own.collect();
     if !own.is_empty() {
         notice["edited"] = json!(own);
     }

@@ -986,3 +986,41 @@ fn an_edit_is_named_and_a_development_lock_that_stays_is_too() {
     assert_eq!(reply.data["result"]["development"]["kept"], DEV);
     assert_eq!(p.text(DEV), "{}");
 }
+
+#[test]
+fn an_edited_own_library_that_holds_a_right_is_named_and_locked_refuses_it() {
+    let p = Project::new();
+    // The shell holds what the main program holds.
+    p.write("main.kscript", DISK);
+    p.run(&["lock"]).ok();
+    p.write(
+        "libs/disk/index.kscript",
+        "export fn load(): string => hostRead('a')\nexport fn one(): int => 30\n",
+    );
+    let before = p.text(LOCK);
+    let refused = p.run(&["run", "main.kscript", "--locked"]);
+    assert_eq!(refused.fault()["fix"], "package-changed");
+    assert_eq!(p.text(LOCK), before);
+
+    // The shell writes no lock, and still says whose code changed.
+    #[cfg(all(feature = "host", feature = "ide"))]
+    {
+        let code = "import \"acme/disk\" as disk; echo disk.one()";
+        let answer = p.run(&["-r", code]).ok();
+        assert_eq!(answer.notice()["edited"], json!(["acme/disk"]));
+        assert_eq!(answer.notice()["kept"], LOCK);
+        assert_eq!(p.text(LOCK), before);
+    }
+
+    let answer = p.run(&["run", "main.kscript"]).ok();
+    assert_eq!(answer.notice()["edited"], json!(["acme/disk"]));
+    p.run(&["run", "main.kscript", "--locked"]).ok();
+
+    // A new right still needs `kscript lock`.
+    p.manifest(json!(["read", "write"]));
+    let before = p.text(LOCK);
+    let refused = p.run(&["run", "main.kscript"]);
+    assert_eq!(refused.code(), "KS_LOCK_DRIFT");
+    assert_eq!(refused.fault()["fix"], "grant-widened");
+    assert_eq!(p.text(LOCK), before);
+}
