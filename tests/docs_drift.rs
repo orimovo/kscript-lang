@@ -582,24 +582,12 @@ fn kscript_blocks_are_coloured_from_the_editor_grammar() {
     let Some((path, _)) = support::catalogue() else {
         return;
     };
-    let dir = std::env::temp_dir().join(format!("kscript-drift-colour-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    let output = cli()
-        .args([
-            "docs",
-            "--export",
-            dir.to_str().unwrap(),
-            "--env",
-            "dev",
-            "--json",
-        ])
-        .env("KSCRIPT_CATALOG", path)
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{output:?}");
+    let local = crate::docs::scratch("drift-colour");
+    let dir = crate::docs::real_site(&path, &local);
     let mut blocks = 0;
     for page in ["language", "quickstart", "guide", "packages", "lib/html"] {
         let text = fs::read_to_string(dir.join(page).join("index.html")).unwrap();
+        assert!(!text.trim().is_empty(), "{page}: empty documentation page");
         for part in text
             .split("<div class=\"code\" data-lang=\"kscript\">")
             .skip(1)
@@ -613,5 +601,5 @@ fn kscript_blocks_are_coloured_from_the_editor_grammar() {
         }
     }
     assert!(blocks > 10, "{blocks}");
-    let _ = fs::remove_dir_all(&dir);
+    fs::remove_dir_all(local).unwrap();
 }

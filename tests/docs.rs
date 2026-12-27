@@ -14,11 +14,38 @@ fn cli() -> Command {
     Command::new(env!("CARGO_BIN_EXE_kscript"))
 }
 
-fn scratch(name: &str) -> PathBuf {
+pub(super) fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("kscript-docs-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     dir
+}
+
+/// Only the full host run supplies a fresh per-job directory. The two
+/// nextest processes can arrive in either order, or run independently.
+#[cfg(feature = "docs")]
+pub(super) fn real_site(catalogue: &Path, local: &Path) -> PathBuf {
+    let root = std::env::var_os("KSCRIPT_TEST_DOCS_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| local.to_owned());
+    fs::create_dir_all(&root).unwrap();
+    let lock = fs::File::create(root.join("export.lock")).unwrap();
+    lock.lock().unwrap();
+    let site = root.join("site");
+    if !site.exists() {
+        let staging = root.join(format!("export-{}", std::process::id()));
+        let output = cli()
+            .arg("docs")
+            .arg("--export")
+            .arg(&staging)
+            .args(["--env", "dev", "--json"])
+            .env("KSCRIPT_CATALOG", catalogue)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        fs::rename(staging, &site).unwrap();
+    }
+    site
 }
 
 fn json_out(output: &Output) -> Value {
@@ -770,10 +797,6 @@ export fn page(site: map, path: string, text: string): string => site.libraries-
             return;
         };
         let dir = scratch("real");
-        let out = dir.join("site");
-        let output = docs(&path, &["--export", out.to_str().unwrap()]);
-        assert!(output.status.success(), "{output:?}");
-        let index = fs::read_to_string(out.join("lib/index.html")).unwrap();
         let mut names = data["files"]
             .as_object()
             .unwrap()
@@ -787,17 +810,38 @@ export fn page(site: map, path: string, text: string): string => site.libraries-
             .collect::<Vec<_>>();
         names.sort();
         assert!(!names.is_empty());
-        for slug in names {
+        // Neither --quickstart nor describe reads the exported files.
+        let (out, descriptions) = std::thread::scope(|scope| {
+            let site = scope.spawn(|| super::real_site(&path, &dir));
+            scope.spawn(|| {
+                let quick = cli()
+                    .args(["docs", "--quickstart", "--env", "dev"])
+                    .env("KSCRIPT_CATALOG", &path)
+                    .output()
+                    .unwrap();
+                assert!(quick.status.success(), "{quick:?}");
+            });
+            let descriptions = names
+                .iter()
+                .map(|slug| {
+                    let output = cli()
+                        .args(["describe", &format!("kscript/{slug}"), "--json"])
+                        .env("KSCRIPT_CATALOG", &path)
+                        .output()
+                        .unwrap();
+                    assert!(output.status.success(), "{slug}: {output:?}");
+                    output
+                })
+                .collect::<Vec<_>>();
+            (site.join().unwrap(), descriptions)
+        });
+        let index = fs::read_to_string(out.join("lib/index.html")).unwrap();
+        for (slug, described) in names.into_iter().zip(descriptions) {
             assert!(
                 index.contains(&format!("href=\"../lib/{slug}/\"")),
                 "{slug}"
             );
             let page = fs::read_to_string(out.join(format!("lib/{slug}/index.html"))).unwrap();
-            let described = cli()
-                .args(["describe", &format!("kscript/{slug}"), "--json"])
-                .env("KSCRIPT_CATALOG", &path)
-                .output()
-                .unwrap();
             let described = json_out(&described)["result"].clone();
             // The page and `describe` share their data, so compare that data
             // with the source: a declaration with parameters must list some.
@@ -827,12 +871,6 @@ export fn page(site: map, path: string, text: string): string => site.libraries-
                 );
             }
         }
-        let quick = cli()
-            .args(["docs", "--quickstart", "--env", "dev"])
-            .env("KSCRIPT_CATALOG", &path)
-            .output()
-            .unwrap();
-        assert!(quick.status.success());
         fs::remove_dir_all(dir).unwrap();
     }
 }

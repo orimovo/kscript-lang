@@ -92,6 +92,10 @@ Full CI builds a nextest archive per platform and feature set. Each of the four 
 
 CI runs tests with [cargo-nextest](https://nexte.st), installed by [tools/nextest.py](../tools/nextest.py) at a pinned version and SHA-256, so test binaries run in parallel. [.config/nextest.toml](../.config/nextest.toml) runs timing-sensitive tests alone.
 
+The shared host test archive builds only the `kscript` CLI at Rust optimisation level 1, with debug assertions and overflow checks enabled. [The compiler wrapper](../tools/host_test_rustc.rs) passes all other targets through unchanged. This does not change release or default builds.
+
+In each host shard the two documentation checks share one site export. The first process locks the job's temporary directory and publishes the site by renaming it after a successful export. Either test can run alone. The quickstart and library descriptions run alongside the export. Without `KSCRIPT_TEST_DOCS_DIR` each check creates and removes its own site.
+
 `KSCRIPT_TEST_NO_OPT=1` makes a debug build of `kscript` compile native programs without `rustc -O`. A release build ignores it. CI sets it for every run, release candidates included. Only the `optimised-native` job in [compatibility](../.github/workflows/compatibility.yml) runs the tests optimised, nightly and on manual dispatch. It runs Windows in twelve `--partition count:N/12` shards and the other OSes in eight, and each OS's shards together run every test once.
 
 ⚠️ A fault that appears only in an optimised native program can reach a release if it lands after the last nightly run. That job does not block a release. Before a cut that changes native code generation, dispatch Catalogue compatibility on `main` and check `optimised-native`.

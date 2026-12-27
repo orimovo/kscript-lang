@@ -106,6 +106,15 @@ jobs:
       - if: matrix.suite == 'default'
         run: cargo nextest archive --locked --archive-file target/tests.tar.zst
       - if: matrix.suite == 'host'
+        shell: bash
+        run: |
+          mkdir -p target
+          rustc --edition=2024 --test tools/host_test_rustc.rs -o target/wrapper-tests.exe
+          target/wrapper-tests.exe
+          rustc --edition=2024 tools/host_test_rustc.rs -o target/host-test-rustc.exe
+      - if: matrix.suite == 'host'
+        env:
+          RUSTC_WORKSPACE_WRAPPER: ${{ github.workspace }}/target/host-test-rustc.exe
         run: cargo nextest archive --locked --archive-file target/tests.tar.zst --features host,lsp,mcp,fmt,debug,ide,fast-build --bins --tests
       - name: Record the checkout, toolchain and paths built into these tests
         shell: bash
@@ -252,6 +261,7 @@ jobs:
       - if: matrix.suite == 'host' && inputs.only == '' && steps.archive.outputs.ready == 'true'
         env:
           KSCRIPT_REQUIRE_RELEASED_CATALOGUE: "1"
+          KSCRIPT_TEST_DOCS_DIR: ${{ runner.temp }}/docs-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.shard }}
         run: *run-archive
       - if: matrix.suite == 'host' && inputs.only == '' && steps.archive.outputs.ready != 'true'
         env:
