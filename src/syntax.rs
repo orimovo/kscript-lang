@@ -3805,7 +3805,55 @@ impl<'a> Parser<'a> {
             defaults: Vec::new(),
         })
     }
+    /// The whole number that a top-level `const` above the current place
+    /// gives `name`, when it is written as one number.
+    fn constant_bound(&self, name: &str) -> Option<i64> {
+        let mut depth = 0usize;
+        let mut found = None;
+        for at in 0..self.at {
+            match self.tokens[at].text {
+                "{" | "(" | "[" => depth += 1,
+                "}" | ")" | "]" => depth = depth.saturating_sub(1),
+                "const" if depth == 0 => {
+                    let rest = &self.tokens[at + 1..self.at];
+                    let [first, rest @ ..] = rest else { continue };
+                    let rest = match rest {
+                        [colon, ty, rest @ ..] if colon.text == ":" && ty.text == "int" => rest,
+                        rest => rest,
+                    };
+                    let [equals, rest @ ..] = rest else { continue };
+                    if first.text != name || equals.text != "=" {
+                        continue;
+                    }
+                    let (sign, rest) = match rest {
+                        [minus, rest @ ..] if minus.text == "-" => ("-", rest),
+                        rest => ("", rest),
+                    };
+                    let [number, rest @ ..] = rest else { continue };
+                    // `5 * 2` is worked out, not written.
+                    let alone = rest.first().is_none_or(|next| {
+                        next.text == ";" || self.source[number.end..next.start].contains('\n')
+                    });
+                    if alone {
+                        found = format!("{sign}{}", number.text).parse().ok();
+                    }
+                }
+                _ => {}
+            }
+        }
+        found
+    }
+
     fn integer_bound(&mut self) -> Result<i64> {
+        if self
+            .text()
+            .starts_with(|c: char| c.is_alphabetic() || c == '_')
+        {
+            let name = self.bump();
+            return self.constant_bound(name.text).ok_or_else(|| {
+                name.error("A named bound is a const above the type, written as one whole number")
+            });
+        }
         let negative = self.take("-");
         if negative {
             self.tokens[self.at - 1].right = true;

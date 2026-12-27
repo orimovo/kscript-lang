@@ -1,6 +1,6 @@
 # Types and values: old KScript against native
 
-[All areas](README.md). 106 of 122 work.
+[All areas](README.md). 107 of 122 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -92,7 +92,7 @@
 | 02-086 | Your own checked types on text, whole numbers and handles | ✅ Works |  | type X with [...] (docs/native-types.md:41) Test: tests/refinements.rs |  |  |
 | 02-087 | Checked types on money, fractions, emails, lists, durations and other types | 🔨 Partly | medium | The base must be int, string or handle. A struct rule checks a fraction, and money, lists and the rest go through a function that returns null | A price above zero, a list with 1 to 5 items or a type built on your own type cannot be declared, so typed form and JSON input does not check them |  |
 | 02-088 | Your own check with your own message, and your own tidying step | ✅ Works |  | tidy: and check: on a type run pure functions of your own on typed input, each with a message of its own (docs/language.md#your-own-tidying-and-check) Test: tests/type_checks.rs::a_tidied_value_is_the_value_everywhere |  |  |
-| 02-089 | Rule limits from a constant | ❌ Missing | low | Limits are written out in the type | A limit shared by a type, a form and a message is written several times |  |
+| 02-089 | Rule limits from a constant | ✅ Works | low | `min:` and `max:` take a top-level `const` of the same file, declared above (docs/native-types.md). A constant of another file is not read. Test: tests/refinements.rs::a_bound_can_be_a_constant_of_the_file | | |
 | 02-090 | Read text into parts: 12x4 as width and height | ✅ Works |  | A function that returns the struct or null |  |  |
 | 02-091 | One type of several kinds chosen by what is given (factories) | ✅ Works, written differently |  | Struct unions and tagged enums with match, which must cover every kind (docs/language.md:424) Test: tests/struct_unions.rs |  |  |
 | 02-092 | Combine types (joined types) | ✅ Works |  | struct X with [A, B] (docs/language.md:1339) Test: tests/records.rs::composed_interfaces_gain_fields_and_methods_across_modules |  |  |

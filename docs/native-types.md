@@ -183,6 +183,13 @@ flowchart LR
 
 **Own messages.** `min: 3 else "Use 3 letters or more"` gives a rule your own words. A caught failure then carries `rule: "min"` and the message, see [your own message for a rule](language.md#your-own-message-for-a-rule). It runs no code.
 
+**A bound from a constant.** `min:` and `max:` also take the name of a top-level `const` of the same file, declared above and written as one whole number, so a type, a form and a message can share a limit.
+
+```kscript
+const NAME_LIMIT = 40
+type Name with [string] { max: NAME_LIMIT }
+```
+
 Use `oneOf` to allow a nonempty set of literals or `not` to exclude literals. Pick one list per refinement. Bounds apply in both cases. Values are checked after conversion to the base type, so `@ADMIN` and `@admin` match the same handle. For example, the [schema builder](../examples/blocks/model.kscript) restricts a block argument with this rule.
 
 ```kscript
