@@ -556,6 +556,7 @@ impl Module {
             && (matches!(
                 name,
                 "hostClock"
+                    | "hostSleep"
                     | "hostRandom"
                     | "hostSetClock"
                     | "hostLog"

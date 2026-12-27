@@ -36,6 +36,13 @@ fn again(args: &[String], environment: &str, human: bool) -> Result<Command> {
 /// Set for a process that a run started. It says what `--filter` means to a
 /// process of `--parallel`.
 pub(super) const PARENT: &str = "KSCRIPT_TEST_WORKER";
+/// Added to what it says when the file is inside a library.
+pub(super) const LIBRARY: &str = " library";
+
+/// Whether the run that started this process found its file inside a library.
+pub(super) fn told_library() -> bool {
+    std::env::var(PARENT).is_ok_and(|said| said.ends_with(LIBRARY))
+}
 
 /// A started process. Its input stays open as long as this one lives.
 struct Started {
@@ -71,10 +78,22 @@ pub(super) fn end_with_parent() {
 }
 
 /// The report of one test file run by another process.
-pub(super) fn one(args: &[String], environment: &str, exact: bool) -> Result<Vec<Value>> {
+pub(super) fn one(
+    args: &[String],
+    environment: &str,
+    exact: bool,
+    library: bool,
+) -> Result<Vec<Value>> {
     let mut command = again(args, environment, false)?;
     command
-        .env(PARENT, if exact { "exact" } else { "part" })
+        .env(
+            PARENT,
+            format!(
+                "{}{}",
+                if exact { "exact" } else { "part" },
+                if library { LIBRARY } else { "" }
+            ),
+        )
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit());
     let mut worker = start(&mut command)?;

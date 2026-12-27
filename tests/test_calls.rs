@@ -863,12 +863,12 @@ fn a_script_of_a_library_test_gets_no_flags() {
         "{report}"
     );
     assert!(!report.to_string().contains("not-for-tests"), "{report}");
-    // A test run takes no program and no connection at all.
-    for flag in [["--exec", "tool=/bin/echo"], ["--connect", "127.0.0.1:1"]] {
-        let out = p.output(&["test", file, flag[0], flag[1]]);
-        let said = String::from_utf8_lossy(&out.stdout);
-        assert!(said.contains("KS_USAGE"), "{said}");
-    }
+    // A program or a connection of the run reaches no test of a library.
+    let out = p.output(&["test", file, "--connect", "127.0.0.1:1", "--read", "."]);
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let cases = report["result"]["cases"].as_array().unwrap();
+    let connect = cases.iter().find(|case| case["name"] == "testConnect");
+    assert_eq!(connect.unwrap()["diagnostic"]["code"], refused, "{report}");
 }
 
 #[test]

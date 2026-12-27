@@ -5872,6 +5872,7 @@ impl Compiler<'_, '_> {
                     "hostByteLength" => (1, "int"),
                     "hostInRequest" => (0, "bool"),
                     "hostClock" => (0, "int"),
+                    "hostSleep" => (1, "bool"),
                     "hostRunning" => (2, "bool"),
                     "hostRandom" => (1, "string"),
                     "hostSetClock" if self.cx.modules[self.module].sets_clock() => (1, "bool"),
@@ -5883,6 +5884,10 @@ impl Compiler<'_, '_> {
                     "hostTestRelease" if self.cx.modules[self.module].tests() => (1, "bool"),
                     "hostTestRun" if self.cx.modules[self.module].tests() => (3, "map"),
                     "hostTestCheck" if self.cx.modules[self.module].tests() => (1, "any"),
+                    "hostTestBuild" if self.cx.modules[self.module].tests() => (1, "map"),
+                    "hostTestExec" | "hostTestCli" if self.cx.modules[self.module].tests() => {
+                        (3, "map")
+                    }
                     "hostTestFake" if self.cx.modules[self.module].calls_web() => (1, "bool"),
                     "hostTestSent" if self.cx.modules[self.module].calls_web() => (0, "any"),
                     "hostEnv" => (1, "string?"),
