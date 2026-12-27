@@ -1,6 +1,6 @@
 # Commands and projects: old KScript against native
 
-[All areas](README.md). 126 of 198 work.
+[All areas](README.md). 128 of 198 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -180,9 +180,9 @@
 | 15-174 | Remove KScript from a computer | ✅ Works |  | uninstall.sh and uninstall.ps1 (new) |  |  |
 | 15-175 | Update to the newest release | ✅ Works |  | kscript update keeps folder and profile Test: tests/update.rs |  |  |
 | 15-176 | Ask whether there is an update, without installing it (update --check, --force) | ❌ Missing | medium | None | No way to look first, for a person or a CI job |  |
-| 15-177 | The editor extension is updated with kscript | 🔨 Partly | medium | kscript ide install by hand (docs/install.md#update-kscript) | After kscript update the editor keeps the old extension and says nothing |  |
-| 15-178 | Install the editor extension | 🔨 Partly | medium | kscript lib add kscript/ide, then kscript ide install, for VS Code. KSCRIPT_CODE may name another editor's launcher, such as Cursor's (src/commands.rs:413) | Cursor, VSCodium and Windsurf are not found by themselves, and there is no list, uninstall, --version or --vsix |  |
-| 15-179 | Settings for Neovim, Helix, Sublime and Emacs (ide config) | 🔨 Partly | low | The language server works with any editor: kscript lsp --env dev | People must work out the settings themselves |  |
+| 15-177 | The editor extension is updated with kscript | ✅ Works, written differently | medium | After an update that changed the release, `kscript update` names `kscript ide install` when an editor that takes the extension is installed. Test: src/update.rs::an_update_names_the_command_that_renews_the_editor_extension | | |
+| 15-178 | Install the editor extension | 🔨 Partly | medium | `kscript ide install` finds VS Code, Cursor, VSCodium and Windsurf, `--editor` picks one, and `ide list` and `ide uninstall` work. Test: tests/commands.rs::the_editor_commands_tell_the_editor_what_to_do | No `--version` or `--vsix`: the catalogue holds one checked extension |  |
+| 15-179 | Settings for Neovim, Helix, Sublime and Emacs (ide config) | ✅ Works | low | `kscript ide config nvim\|helix\|sublime\|emacs`. Test: tests/commands.rs | | |
 | 15-180 | Language server | ✅ Works |  | kscript lsp --workspace DIR --env dev Test: tests/lsp.rs |  |  |
 | 15-181 | Step debugger for editors | ✅ Works |  | kscript debug --env dev Test: tests/debug.rs |  |  |
 | 15-182 | Docs for AI assistants over MCP | ✅ Works | medium | `kscript mcp` has tools to search and read the docs, check, format and run, over stdio or `--http`, with `--dir`. Test: tests/mcp/server.rs, tests/mcp_http.rs::one_message_gets_one_json_answer |  |  |

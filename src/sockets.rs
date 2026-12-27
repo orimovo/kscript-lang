@@ -267,11 +267,17 @@ impl Sockets {
 
     pub fn long(&self) -> Option<Long> {
         let room = self.0.room.load(Ordering::SeqCst);
-        let taken = |held: usize| (held < room).then_some(held + 1);
         let held = &self.0.long;
-        held.fetch_update(Ordering::SeqCst, Ordering::SeqCst, taken)
-            .ok()?;
-        Some(Long(self.clone()))
+        // Written out, not `fetch_update`: a built program is made with the
+        // rustc its builder has, and a newer one calls that deprecated.
+        let mut taken = held.load(Ordering::SeqCst);
+        while taken < room {
+            match held.compare_exchange_weak(taken, taken + 1, Ordering::SeqCst, Ordering::SeqCst) {
+                Ok(_) => return Some(Long(self.clone())),
+                Err(now) => taken = now,
+            }
+        }
+        None
     }
 }
 

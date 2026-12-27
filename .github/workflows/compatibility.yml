@@ -1,4 +1,7 @@
 name: Catalogue compatibility
+# compatibility-publish.yml reads this title: a run with `optimised-native` has
+# its own issue. Keep the condition the same as that job's.
+run-name: ${{ (github.event.schedule == '17 3 * * 0' || github.event_name == 'workflow_dispatch') && 'Catalogue compatibility with optimised-native' || 'Catalogue compatibility' }}
 # Tests this compiler against library catalogues it does not pin:
 # - pinned: the release named by catalogue.json (the release gate)
 # - newest: the newest catalog/* release of kscript-libraries
@@ -8,13 +11,13 @@ name: Catalogue compatibility
 # call it with read-only permissions.
 # The ecosystem job runs every kscript-libraries test and example against this
 # compiler and names each broken package, the failing check and its first
-# diagnostic code. It runs on every push to main and nightly. ci.yml calls it
-# before a merge with the CLI it has built, when the libraries can feel the change.
+# diagnostic code. It runs nightly. ci.yml calls it before a merge with the CLI
+# it has built, when the libraries can feel the change.
 on:
-  push:
-    branches: [main]
   schedule:
-    - cron: "17 3 * * *"
+    # Monday to Saturday, and Sunday: only the Sunday run has `optimised-native`.
+    - cron: "17 3 * * 1-6"
+    - cron: "17 3 * * 0"
   workflow_dispatch:
   workflow_call:
     inputs:
@@ -159,7 +162,7 @@ jobs:
           if-no-files-found: error
 
   # Every libraries test and example against this compiler, run to the end so
-  # the report is complete. Push and ci.yml: ubuntu only. Nightly and manual: all three.
+  # the report is complete. ci.yml: ubuntu only. Nightly and manual: all three.
   ecosystem:
     needs: [library-service, ecosystem-host]
     # Even when the native build fails, give the packages their results.
@@ -188,10 +191,12 @@ jobs:
           - {os: ubuntu-24.04, part: rest, lane: database}
           - {os: ubuntu-24.04, part: rest, lane: storage}
           - {os: ubuntu-24.04, part: rest, lane: mail}
+          - {os: ubuntu-24.04, part: rest, lane: rooms}
           - {os: ubuntu-24.04, part: rest, lane: examples}
           - {os: ubuntu-24.04, part: queues, lane: projects}
           - {os: ubuntu-24.04, part: queues, lane: insight}
           - {os: ubuntu-24.04, part: queues, lane: state}
+          - {os: ubuntu-24.04, part: queues, lane: schedule}
           - {os: ubuntu-24.04, part: deaths, lane: generators}
     runs-on: ${{ matrix.os }}
     # A run that passes takes about 10 minutes. After a failure it also builds the
@@ -275,6 +280,11 @@ jobs:
           ref: ${{ inputs.base }}
           path: target/base
           persist-credentials: false
+      - name: Prepare Redis for service checks
+        if: runner.os == 'Linux' && matrix.part != 'packages'
+        uses: ./.github/actions/apt
+        with:
+          package: redis-server
       - name: Run every library test and example
         id: libraries
         env:
@@ -302,9 +312,9 @@ jobs:
           if-no-files-found: ignore
 
   # CI builds test programs without rustc -O. This is the optimised run of the
-  # same tests. Nightly and manual only.
+  # same tests. Weekly, on Sunday, and by hand only.
   optimised-native:
-    if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && inputs.ref == ''
+    if: (github.event.schedule == '17 3 * * 0' || github.event_name == 'workflow_dispatch') && inputs.ref == ''
     strategy:
       fail-fast: false
       matrix:

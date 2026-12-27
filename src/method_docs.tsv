@@ -1,0 +1,143 @@
+abs	0		The number without its sign	echo (-3)->abs()	3
+divFloor	1	divisor	Divides and rounds down	echo 7->divFloor(2)	3
+modFloor	1	divisor	What is left after dividing and rounding down	echo (-7)->modFloor(3)	2
+round	0		The nearest whole number	echo 2.5->round()	3
+floor	0		The whole number below	echo 2.9->floor()	2
+ceil	0		The whole number above	echo 2.1->ceil()	3
+exp	0		e raised to the number	echo 0.0->exp()	1.0
+atan2	1	x	The angle of the point (x, self) in radians	echo 0.0->atan2(1.0)	0.0
+min	1	other	The smaller of the two numbers	echo 3->min(5)	3
+max	1	other	The larger of the two numbers	echo 3->max(5)	5
+trim	0		Without spaces at both ends	echo "  hi  "->trim()	hi
+upper	0		In capitals	echo "hi"->upper()	HI
+lower	0		In small letters	echo "Hi"->lower()	hi
+title	0		Each word starts with a capital	echo "the old man"->title()	The Old Man
+startsWith	1	prefix	Whether the text begins with it	echo "report"->startsWith("re")	true
+startsWith	2	prefix,ignoreCase	startsWith with a choice about capitals	echo "Report"->startsWith("re", ignoreCase)	true
+endsWith	1	suffix	Whether the text ends with it	echo "report"->endsWith("rt")	true
+endsWith	2	suffix,ignoreCase	endsWith with a choice about capitals	echo "REPORT"->endsWith("rt", ignoreCase)	true
+contains	1	value	Whether it holds the value	echo [1, 2]->contains(2)	true
+contains	2	value,ignoreCase	contains with a choice about capitals	echo "Hello"->contains("hell", ignoreCase)	true
+containsOnly	1	characters	Whether every character is one of these	echo "1221"->containsOnly("12")	true
+split	1	separator	Cuts into parts at the separator	echo "a,b"->split(",")	[a, b]
+split	0		Cuts at spaces	echo "a b"->split()	[a, b]
+replace	2	find,with	Each occurrence replaced	echo "a-b-c"->replace("-", "+")	a+b+c
+replace	3	find,with,ignoreCase	replace with a choice about capitals	echo "Ab ab"->replace("ab", "x", ignoreCase)	x x
+countOf	1	value	How often the value occurs	echo "banana"->countOf("a")	3
+matches	1	pattern	Whether the whole text fits the pattern	echo "a1"->matches(/[a-z][0-9]/)	true
+find	1	pattern	The first match, or null	echo "a12"->find(/[0-9]+/)	{text: 12, start: 1, end: 3, groups: {}, captures: [12]}
+findAll	1	pattern	Every match	echo "a1b2"->findAll(/[0-9]/)	[{text: 1, start: 1, end: 2, groups: {}, captures: [1]}, {text: 2, start: 3, end: 4, groups: {}, captures: [2]}]
+toRegex	0		The text read as a pattern	echo "[0-9]+"->toRegex()	/[0-9]+/
+toRegex	1	flags	The text read as a pattern with flags	echo "ab"->toRegex("i")	/ab/i
+escapeRegex	0		The text with pattern characters written literally	echo "a.b"->escapeRegex()	a\.b
+isEmpty	0		Whether it has nothing in it	echo ""->isEmpty()	true
+isBlank	0		Whether it is empty or only spaces	echo "  "->isBlank()	true
+isNumeric	0		Whether it reads as a number	echo "12"->isNumeric()	true
+toBool	0		true or false read from the text	echo "true"->toBool()	true
+toInt	0		The whole number the text holds	echo "42"->toInt()	42
+toInt	1	fallback	The whole number the text holds, or the fallback	echo "x"->toInt(0)	0
+toDate	0		The date the text holds	echo "2026-12-27"->toDate()	2026-12-27
+toDateTime	0		The moment the text holds	echo "2026-12-27T10:00:00Z"->toDateTime()	2026-12-27T10:00:00Z
+toNumber	0		The number the text or hex value holds	echo "1.5"->toNumber()	1.5
+toNumber	1	fallback	The number the text holds, or the fallback	echo "x"->toNumber(0)	0
+before	1	separator	The text before the first occurrence	echo "a@b"->before("@")	a
+before	2	separator,last	before, at the last occurrence with `last`	echo "a.b.c"->before(".", last)	a.b
+after	1	separator	The text after the first occurrence	echo "a@b"->after("@")	b
+after	2	separator,last	after, at the last occurrence with `last`	echo "a.b.c"->after(".", last)	c
+indexOf	1	value	The position of the first occurrence, or -1	echo "abc"->indexOf("c")	2
+indexOf	2	value,option	indexOf from the end with `last`, or ignoring capitals	echo "abab"->indexOf("a", last)	2
+indexOf	3	value,last,ignoreCase	indexOf from the end, ignoring capitals	echo "xAxA"->indexOf("a", last, ignoreCase)	3
+repeat	1	times	The text written that many times	echo "ab"->repeat(2)	abab
+reverse	0		In the opposite order	echo [1, 2, 3]->reverse()	[3, 2, 1]
+first	0		The first item or character, or null	echo [4, 5]->first()	4
+last	0		The last item or character, or null	echo [4, 5]->last()	5
+slice	1	from	From that position to the end	echo "hello"->slice(2)	llo
+slice	2	from,to	From one position up to another	echo "hello"->slice(1, 3)	el
+chars	0		The characters as a list	echo "ab"->chars()	[a, b]
+utf8Bytes	0		The bytes of the text in UTF-8	echo "hi"->utf8Bytes()	[104, 105]
+utf8Text	0		The bytes read as UTF-8 text, or null	echo [104, 105]->utf8Text()	hi
+toBytes	0		The text as bytes	echo "hi"->toBytes().length	2
+lines	0		The text cut into lines	echo "a\nb"->lines()	[a, b]
+blocks	0		The text cut at empty lines	echo "a\n\nb"->blocks()	[a, b]
+grid	0		Rows of characters of drawn text	echo "ab\ncd"->grid()	[[a, b], [c, d]]
+squish	0		Trimmed, with each run of spaces as one	echo "  a   b "->squish()	a b
+words	0		The words of the text	echo "to be, or"->words()	[to, be, or]
+numbers	0		The numbers written in the text	echo "3 of 14"->numbers()	[3, 14]
+wrap	1	width	Lines no longer than the width	echo "a bb c"->wrap(3)	a\nbb\nc
+mask	0		Every character hidden	echo "secret"->mask()	******
+mask	1	character	Every character replaced by this one	echo "secret"->mask("#")	######
+mask	2	character,keep	Hidden but for the last keep characters	echo "secret"->mask("*", 2)	****et
+includes	1	part	Whether the text of the value holds this	let v: semver = "1.2.3"; echo v->includes("2.")	true
+join	1	separator	The items written as one text	echo [1, 2]->join(", ")	1, 2
+join	0		The items written as one text	echo ["a", "b"]->join()	a, b
+sum	0		The total of the numbers	echo [1, 2, 3]->sum()	6
+push	0		The list unchanged	echo [1]->push()	[1]
+push	1	item	With the item at the end	echo [1]->push(2)	[1, 2]
+push	2	item,item	With both items at the end	echo [1]->push(2, 3)	[1, 2, 3]
+prepend	1	item	With the item at the front	echo [2]->prepend(1)	[1, 2]
+prepend	2	item,item	With both items at the front	echo [3]->prepend(1, 2)	[1, 2, 3]
+prepend	0		The list unchanged	echo [1]->prepend()	[1]
+insert	2	index,item	With the item at that position	echo [1, 3]->insert(1, 2)	[1, 2, 3]
+pop	0		The last item, taken from a var list	var x = [1, 2]; echo x->pop()	2
+remove	1	value	Without the value or the key	echo [1, 2]->remove(1)	[2]
+removeAt	1	index	Without the item at that position	echo [1, 2]->removeAt(0)	[2]
+replaceAt	2	index,item	With the item at that position replaced	echo [1, 2]->replaceAt(0, 9)	[9, 2]
+take	1	count	The first items	echo [1, 2, 3]->take(2)	[1, 2]
+skip	1	count	All but the first items	echo [1, 2, 3]->skip(2)	[3]
+rotate	1	by	Items moved to the front from the back	echo [1, 2, 3]->rotate(1)	[2, 3, 1]
+chunk	1	size	Cut into lists of that size	echo [1, 2, 3]->chunk(2)	[[1, 2], [3]]
+window	1	size	Each run of that many neighbours	echo [1, 2, 3]->window(2)	[[1, 2], [2, 3]]
+window	2	size,step	Runs of that size, starting every step items	echo [1, 2, 3, 4]->window(2, 2)	[[1, 2], [3, 4]]
+flatten	0		Lists inside the list opened	echo [[1], [2]]->flatten()	[1, 2]
+zip	1	other	Pairs of items at the same position	echo [1, 2]->zip(["a", "b"])	[[1, a], [2, b]]
+pluck	1	key	That field of each record	echo [{a: 1}]->pluck("a")	[1]
+unique	0		Without repeats	echo [1, 1, 2]->unique()	[1, 2]
+common	0		Items from most to least frequent	echo [1, 2, 2]->common()	[2, 1]
+common	1	count	The most frequent items	echo [1, 2, 2]->common(1)	[2]
+difference	1	other	Items not in the other list	echo [1, 2]->difference([2])	[1]
+intersect	1	other	Items in both lists	echo [1, 2]->intersect([2, 3])	[2]
+union	1	other	The items of both lists, without repeats	echo [1]->union([1, 2])	[1, 2]
+product	0		The numbers multiplied together	echo [2, 3]->product()	6
+average	0		The mean of the numbers	echo [1, 2, 3]->average()	2.0
+filter	1	test	The items the test keeps	echo [1, 2, 3]->filter(fn(n) => n > 1)	[2, 3]
+count	1	test	How many items pass the test	echo [1, 2, 3]->count(fn(n) => n > 1)	2
+map	1	change	Each item changed	echo [1, 2]->map(fn(n) => n * 2)	[2, 4]
+sortBy	1	key	Ordered by what the key gives	echo [3, 1, 2]->sortBy(fn(n) => n)	[1, 2, 3]
+sortBy	2	key,order	Ordered by the key, descending on request	echo [3, 1, 2]->sortBy(fn(n) => n, descending)	[3, 2, 1]
+keys	0		The keys, in the order written	echo {b: 1, a: 2}->keys()	[b, a]
+sortKeys	0		The map with its keys sorted	echo {b: 1, a: 2}->sortKeys()	{a: 2, b: 1}
+values	0		The values, in the order of the keys	echo {b: 1, a: 2}->values()	[1, 2]
+entries	0		{key, value} records	echo {a: 1}->entries()	[{key: a, value: 1}]
+has	1	key	Whether there is such a key	echo {a: 1}->has("a")	true
+get	1	key	The value, or null	echo {a: 1}->get("b")	null
+get	2	key,fallback	The value, or the fallback	echo {a: 1}->get("b", 0)	0
+set	2	key,value	With the key set	echo {a: 1}->set("b", 2)	{a: 1, b: 2}
+merge	1	other	Both maps, the other one first	echo {a: 1}->merge({a: 2})	{a: 2}
+total	0		The sum of the amounts, or null for an empty list	echo [GBP1.50, GBP2.00]->total()	GBP3.50
+add	1	amount	The two added together	echo GBP1.50->add(GBP2.00)	GBP3.50
+subtract	1	amount	The other one taken away	echo GBP3.00->subtract(GBP1.00)	GBP2.00
+toString	0		Written as text	echo 42->toString()	42
+in	1	network	Whether the address is inside the network	let a: ip = "10.0.0.1"; let n: cidr = "10.0.0.0/8"; echo a->in(n)	true
+bump	1	part	The next version: major, minor or patch	let v: semver = "1.2.3"; echo v->bump(minor)	1.3.0
+compare	1	other	-1, 0 or 1 as this version is older, the same or newer	let v: semver = "1.0.0"; echo v->compare("2.0.0")	-1
+satisfies	1	range	Whether the version fits the range	let v: semver = "1.2.3"; echo v->satisfies("^1.0.0")	true
+isPast	0		Whether it lies before now	echo "2000-01-01"->toDate()->isPast()	true
+isToday	0		Whether it is today	echo "2000-01-01"->toDate()->isToday()	false
+isFuture	0		Whether it lies after now	echo "2999-01-01"->toDate()->isFuture()	true
+parseJson	0		The value the JSON text holds	echo "[1]"->parseJson()	[1]
+toBase64	0		The bytes as base64 text	echo "hi"->toBytes()->toBase64()	aGk=
+fromBase64	0		The bytes that base64 text holds, or null	echo "aGk="->fromBase64()?->utf8Text()	hi
+toBase64Url	0		Base64 text safe in a web address	echo "hi?"->toBase64Url()	aGk_
+fromBase64Url	0		The text a base64url text holds, or null	echo "aGk_"->fromBase64Url()	hi?
+toJson	0		Written as JSON	echo {a: 1}->toJson()	{"a":1}
+jsonAs	1	type	The record written as that type's JSON		
+randomGenerator	0		A repeatable random generator from this text		
+randomNext	0		The next number of a generator		
+randomFloat	0		The next fraction of a generator		
+randomInt	2	from,to	The next whole number in a range		
+randomPick	1	list	One item of the list		
+randomShuffle	1	list	The list in a random order		
+type	0		The name of the value's type	echo 1->type()	int
+bytes.join	1	other	The two byte values joined	echo "a"->toBytes()->join("b"->toBytes()).length	2
+duration.add	1	duration	The two times added together	echo 1h->add(30m)	1h30m
+duration.subtract	1	duration	The other time taken away	echo 1h->subtract(30m)	30m

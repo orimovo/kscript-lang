@@ -1,6 +1,8 @@
 // `check:` on a type: a function that typed input runs. It must never use a
 // right, call the host or run without bound, so the denied cases come first.
-use serde_json::{Value, json};
+use serde_json::Value;
+#[cfg(feature = "host")]
+use serde_json::json;
 use std::{
     fs,
     path::PathBuf,

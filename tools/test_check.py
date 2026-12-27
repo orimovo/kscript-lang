@@ -1,4 +1,5 @@
 import os
+import re
 import subprocess
 import tempfile
 import textwrap
@@ -233,6 +234,21 @@ class RustCacheChecks(unittest.TestCase):
 
 
 class CatalogueChecks(unittest.TestCase):
+    def test_service_and_soak_preflight_keep_local_builds(self):
+        root = Path(__file__).resolve().parents[1] / ".github/workflows"
+        service = (root / "library-service.yml").read_text()
+        save = (root / "prebuild.yml").read_text()
+        restore = (root / "ci.yml").read_text().split("\n  soak-build:")[1].split("\n  soak:")[0]
+        self.assertIn("service-linux-x64-rust-1.95.0-release-v2-${{ steps.inputs.outputs.key || steps.main.outputs.commit }}", service)
+        self.assertIn("preflight-key: *service-key", service)
+        self.assertIn("steps.service.outputs.preflight-hit != 'true'", service)
+        self.assertIn("if: inputs.preflight != 'save'", service)
+        self.assertIn("!inputs.candidate", restore)
+        self.assertEqual(restore.count("steps.soak.outputs.preflight-hit != 'true'"), 3)
+        for workflow in (save, restore):
+            self.assertIn("preflight-key: soak-host-fast-build-musl", workflow)
+            self.assertIn("cargo build --locked --release --features host,fast-build --bin kscript", workflow)
+
     def test_each_service_part_uses_the_build_from_the_same_run(self):
         workflows = Path(__file__).resolve().parents[1] / ".github/workflows"
         build = (workflows / "library-service.yml").read_text(encoding="utf-8")
@@ -255,16 +271,44 @@ class CatalogueChecks(unittest.TestCase):
         producer = linux.split("\n  library-service:\n")[0]
         self.assertIn("os: [ubuntu-24.04]\n        profile: [dev]", producer)
         self.assertIn("steps: *package-steps", producer)
-        self.assertIn("\n  package-install:\n    needs: [platforms, package, package-linux-dev]", ci)
-        self.assertIn("\n  package-growth:\n    needs: package-linux-dev", ci)
         self.assertIn("service-commit: ${{ needs.library-service.outputs.commit }}", ci)
         self.assertIn("service-attempt: ${{ needs.library-service.outputs.attempt }}", ci)
         self.assertIn("name: library-service-${{ inputs.service-attempt || needs.library-service.outputs.attempt }}", tests)
 
+    def test_package_workers_prepare_early_and_require_their_own_producers(self):
+        ci = (Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml").read_text()
+        gate = ci.split("\n  ci-ok:\n")[1].split("permissions:")[0]
+        for name in ("package", "package-linux-dev", "package-linux-minimal", "macos-binaries"):
+            self.assertIn(name + ",", gate)
+        jobs = {}
+        for name in ("package-install", "package-growth", "package-attacks", "package-windows-attacks", "package-macos"):
+            job = jobs[name] = ci.split("\n  " + name + ":\n")[1].split("\n\n")[0]
+            self.assertIn(name + ",", gate)
+            self.assertTrue(job.startswith("    needs: platforms\n"))
+            self.assertIn("actions: read", job)
+            if name == "package-windows-attacks":
+                self.assertIn("'windows-2022'", job)
+                self.assertIn("steps: *attack-steps", job)
+                continue
+            if name != "package-macos":
+                self.assertIn("needs.platforms.outputs.docs != 'true'", job)
+            self.assertLess(job.index("tools/catalogue.py"), job.index("scurry/wait-artifacts@"))
+            self.assertLess(job.index("scurry/wait-artifacts@"), job.index("actions/download-artifact@"))
+            self.assertEqual(job.count("producers:"), job.count("scurry/wait-artifacts@"))
+        install = jobs["package-install"]
+        self.assertLess(install.index("names: package-${{ matrix.os }}-dev"), install.index("Package developer tools"))
+        self.assertLess(install.index("Package developer tools"), install.index("names: package-${{ matrix.os }}-production"))
+        self.assertIn("package (ubuntu-24.04, static)", install)
+        self.assertIn("package-linux-minimal (ubuntu-24.04, minimal)", jobs["package-attacks"])
+        for job in (install, jobs["package-attacks"]):
+            for producer in ("package-linux-dev (ubuntu-24.04, dev)", "package (windows-2022, dev)",
+                             "package (windows-2022, minimal)"):
+                self.assertIn(producer, job)
+        growth = jobs["package-growth"]
+        self.assertLess(growth.index("package: valgrind"), growth.index("names: package-ubuntu-24.04-dev"))
+
     def test_linux_cli_checks_need_the_two_linux_clis_and_install_uses_the_static_archive(self):
         ci = (Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml").read_text(encoding="utf-8")
-        self.assertIn("\n  package-attacks:\n    needs: [package-linux-minimal, package-linux-dev]", ci)
-        self.assertIn("\n  package-windows-attacks:\n    needs: [platforms, package]", ci)
         self.assertIn("profile: [minimal, dev, static]", ci)
         self.assertIn("- {os: ubuntu-24.04, profile: minimal}", ci)
         self.assertIn("- {os: windows-2022, profile: static}", ci)
@@ -278,6 +322,46 @@ class CatalogueChecks(unittest.TestCase):
         gate = ci.split("\n  ci-ok:\n")[1].split("permissions:")[0]
         for job in ("package-linux-minimal", "package-linux-dev", "package-attacks", "package-windows-attacks"):
             self.assertIn(job, gate)
+
+    def test_optimised_native_tests_run_on_one_of_the_weekly_schedules(self):
+        workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/compatibility.yml").read_text(encoding="utf-8")
+        triggers = workflow.split("\non:\n")[1].split("\n  workflow_dispatch:")[0]
+        self.assertNotIn("push:", triggers)
+        # Together the two schedules run every night, and no night twice.
+        self.assertEqual(re.findall(r'- cron: "(.*)"', triggers), ["17 3 * * 1-6", "17 3 * * 0"])
+        job = workflow.split("\n  optimised-native:\n")[1].split("strategy:")[0]
+        self.assertIn("github.event.schedule == '17 3 * * 0' || github.event_name == 'workflow_dispatch'", job)
+
+    def test_only_a_run_with_the_optimised_tests_closes_their_issue(self):
+        workflows = Path(__file__).resolve().parents[1] / ".github/workflows"
+        tested = (workflows / "compatibility.yml").read_text(encoding="utf-8")
+        published = (workflows / "compatibility-publish.yml").read_text(encoding="utf-8")
+        condition = "github.event.schedule == '17 3 * * 0' || github.event_name == 'workflow_dispatch'"
+        marked = "Catalogue compatibility with optimised-native"
+        self.assertIn(f"run-name: ${{{{ ({condition}) && '{marked}' || 'Catalogue compatibility' }}}}\n", tested)
+        self.assertIn("RUN_TITLE: ${{ github.event.workflow_run.display_title }}\n", published)
+        report = published.split("\n  report:\n")[1].split("\n  raise:\n")[0]
+        script = textwrap.dedent(report.split("run: |\n")[1])
+        self.assertNotIn("${{", script)
+        nightly = "Library catalogue compatibility is failing"
+        optimised = nightly + " with optimised native tests"
+        # Issue 1 is the nightly one and issue 2 the optimised one.
+        stub = f'''gh() {{
+          if [[ "$2" == list ]]; then
+            case "$6" in 'in:title "{nightly}"') echo 1 ;; 'in:title "{optimised}"') echo 2 ;; esac
+          else echo "$2 $3 $4" >> calls; fi
+        }}
+        '''
+        for title, result, expected in (
+            ("Catalogue compatibility", "success", ["close 1 --comment"]),
+            ("Catalogue compatibility", "failure", ["comment 1 --body"]),
+            (marked, "success", ["close 1 --comment", "close 2 --comment"]),
+            (marked, "failure", ["comment 2 --body"]),
+        ):
+            with self.subTest(title=title, result=result), tempfile.TemporaryDirectory() as tmp:
+                env = dict(os.environ, RUN_TITLE=title, RESULT=result, RUN="run", NEWEST="catalog/1.1")
+                subprocess.run(["bash", "-c", stub + script], cwd=tmp, env=env, check=True)
+                self.assertEqual((Path(tmp) / "calls").read_text().splitlines(), expected)
 
     def test_library_revision_must_be_a_commit_from_main(self):
         workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/compatibility.yml").read_text(encoding="utf-8")

@@ -150,14 +150,14 @@ class GateTests(unittest.TestCase):
         self.jobs = gate.split("needs: [")[1].split("]")[0].split(", ")
 
     def passes(self, os=ci_platforms.FULL, event="pull_request", catalogue="true", felt="true", passed="90", docs="false",
-               **results):
+               native="true", **results):
         needs = {job: {"result": results.get(job.replace("-", "_"), "success"), "outputs": {}} for job in self.jobs}
         needs["platforms"]["outputs"] = {
             "os": json.dumps(os), "catalogue": catalogue, "libraries": felt, "docs": docs} if os else {}
         needs["libraries"]["outputs"] = {} if passed is None else {"passed": passed}
         run = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", self.step],
                              env={"PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin", "EVENT": event,
-                                  "NEEDS": json.dumps(needs)}, capture_output=True, text=True)
+                                  "NATIVE": native, "NEEDS": json.dumps(needs)}, capture_output=True, text=True)
         return run.returncode == 0
 
     def test_every_other_job_is_needed(self):
@@ -170,6 +170,12 @@ class GateTests(unittest.TestCase):
             for result in ("failure", "cancelled", "skipped"):
                 with self.subTest(job=job, result=result):
                     self.assertFalse(self.passes(**{job.replace("-", "_"): result}))
+
+    def test_native_checks_require_an_explicit_exemption(self):
+        self.assertTrue(self.passes(native="false", package_native="skipped"))
+        self.assertFalse(self.passes(native="false", package_native="failure"))
+        self.assertFalse(self.passes(native="", package_native="skipped"))
+        self.assertFalse(self.passes(event="queue", package_native="skipped"))
 
     def test_a_job_may_be_skipped_only_for_its_reason(self):
         platforms = dict(package_linux_arm64="skipped", macos_binaries="skipped", package_macos="skipped")

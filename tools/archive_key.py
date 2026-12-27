@@ -14,7 +14,7 @@ def key(suite, env, output=subprocess.check_output):
         "CARGO_PROFILE_", "CARGO_TARGET_", "CARGO_BUILD_", "CARGO_ENCODED_RUSTFLAGS",
         "RUSTFLAGS", "RUSTC", "KSCRIPT_FAST_TARGET", "KSCRIPT_TEST_NO_OPT",
         "KSCRIPT_CATALOG", "CC", "CFLAGS", "SDKROOT", "MACOSX_DEPLOYMENT_TARGET"))}
-    if suite not in ("default", "host"):
+    if suite not in ("default", "host", "parallel"):
         raise ValueError("Unknown archive suite")
     inputs = [suite, str(Path.cwd()), settings]
     for command in (["rustc", "-vV"], ["cargo", "-vV"], ["cargo", "nextest", "--version"],
