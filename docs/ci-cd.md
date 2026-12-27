@@ -57,6 +57,8 @@ gh run view RUN_ID                                                         # nam
 
 A documentation or site PR gets an early site build. Every queue candidate gets the full platform checks and the site build, including tests that read documents. Only the existing trusted main or release paths can deploy.
 
+The queue candidate's site is built once, by the `site` job of `ci.yml`, which `ci-ok` requires. [docs.yml](../.github/workflows/docs.yml) skips its own build on the queue's draft PR.
+
 ### The library tests before a merge
 
 A change to the language can break every library while all tests here pass. The `libraries` job of `ci.yml` runs the libraries' own tests against the change, on Linux. It fails only for what the change breaks. The libraries themselves are released when they pass with the newest KScript release, so they [do not wait for main](https://github.com/orimovo/kscript-libraries#tested-and-released-on-their-own).
