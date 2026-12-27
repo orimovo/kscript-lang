@@ -26,8 +26,19 @@ use std::{
 pub(crate) const PRINTED: usize = 64 * 1024;
 
 /// The rights of a run that a test may get, in the words of `kscript run`.
-/// None opens a listener or starts another program.
-const GRANTS: [&str; 5] = ["--read", "--write", "--edit", "--read-env", "--service"];
+const GRANTS: [&str; 8] = [
+    "--read",
+    "--write",
+    "--edit",
+    "--read-env",
+    "--service",
+    "--exec",
+    "--listen",
+    "--connect",
+];
+/// Those that start a program or open a connection. A test of a library gets
+/// none of them.
+const OUTSIDE: [&str; 3] = ["--exec", "--listen", "--connect"];
 
 /// What a person asked of `kscript test`.
 pub(crate) struct Run<'a> {
@@ -39,6 +50,8 @@ pub(crate) struct Run<'a> {
     temp_data: bool,
     /// Each test file gets the folders of the application, fresh.
     app_data: bool,
+    /// A program that a test starts may download.
+    downloads: bool,
     locked: bool,
     /// Only what failed the last time it ran.
     failed: bool,
@@ -195,7 +208,7 @@ fn execute(graph: &[modules::Module], broken: &mut dyn FnMut(Value) -> Value) ->
 fn rights(e: &mut Value) {
     if e["code"] == "KS_GRANT" {
         e["help"] = json!(
-            "Give the right when you start the tests: --read DIR, --write DIR, --edit DIR, --read-env NAME, --app-data or --service FILE. A test gets no listener, connection or other program."
+            "Give the right when you start the tests: --read DIR, --write DIR, --edit DIR, --read-env NAME, --app-data, --service FILE, --exec NAME=FILE, --listen 127.0.0.1:PORT or --connect IP:PORT. A test of a library gets no program, listener or connection."
         );
     }
 }
@@ -210,6 +223,16 @@ fn grant(flags: &[String]) -> Result<()> {
         return Err(crate::usage());
     }
     Ok(())
+}
+
+/// The rights without these flags and their values.
+fn without(grants: &[String], flags: &[&str]) -> Vec<String> {
+    grants
+        .chunks(2)
+        .filter(|pair| !flags.contains(&pair[0].as_str()))
+        .flatten()
+        .cloned()
+        .collect()
 }
 
 /// The end of a long text, which is nearest the failure, from the start of a
@@ -446,7 +469,10 @@ fn suite(
         false => all(first),
     };
     locked(&graph, strict, false)?;
-    let grants = give()?;
+    let mut grants = give()?;
+    if graph[0].project.library {
+        grants = without(&grants, &OUTSIDE);
+    }
     grant(&grants)?;
     #[cfg(feature = "host")]
     crate::test_app::offer(
@@ -460,7 +486,7 @@ fn suite(
         let project = &graph[0].project;
         let root = project.folder.as_ref().unwrap_or(&project.root);
         let root = root.canonicalize().unwrap_or_else(|_| root.clone());
-        calls::offer(file, &root, &grants, strict, project.library);
+        calls::offer(file, &root, &grants, strict, project.library, run.downloads);
     }
     let takes_none = |f: &crate::syntax::Function| f.params.is_empty();
     let setup = graph[0].stmts.iter().find_map(|stmt| match &stmt.kind {
@@ -650,6 +676,7 @@ impl<'a> Run<'a> {
             grants: Vec::new(),
             temp_data: false,
             app_data: false,
+            downloads: false,
             locked,
             failed: false,
             changed: false,
@@ -710,6 +737,10 @@ impl<'a> Run<'a> {
                 run.app_data = true;
                 continue;
             }
+            if flag == "--downloads" && !run.downloads {
+                run.downloads = true;
+                continue;
+            }
             let value = flags.next().filter(|value| {
                 GRANTS.contains(&flag.as_str()) && !value.is_empty() && !value.starts_with('-')
             });
@@ -744,6 +775,11 @@ impl<'a> Run<'a> {
                     given["env"] = json!([]);
                 }
                 given["env"].as_array_mut().unwrap().push(json!(pair[1]));
+            } else if kind == "exec" {
+                if given["exec"].is_null() {
+                    given["exec"] = json!([]);
+                }
+                given["exec"].as_array_mut().unwrap().push(json!(pair[1]));
             } else {
                 given[kind] = json!(pair[1]);
             }
@@ -753,6 +789,9 @@ impl<'a> Run<'a> {
         }
         if self.app_data {
             given["appData"] = json!(true);
+        }
+        if self.downloads {
+            given["downloads"] = json!(true);
         }
         given
     }
@@ -771,6 +810,7 @@ impl<'a> Run<'a> {
         for (given, flag) in [
             (self.temp_data, "--temp-data"),
             (self.app_data, "--app-data"),
+            (self.downloads, "--downloads"),
             (self.locked, "--locked"),
         ] {
             if given {

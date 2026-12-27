@@ -266,14 +266,17 @@ Tests: [bodies](../src/bodies.rs), [host rules](../src/system/tests.rs), [provid
 
 | Rule | Detail |
 | --- | --- |
-| Source | Only the command line of `kscript test`: `--read`, `--write`, `--edit`, `--read-env`, `--app-data` and `--service`, with the checks of `kscript run`. No file of a project or package gives one |
+| Source | Only the command line of `kscript test`: `--read`, `--write`, `--edit`, `--read-env`, `--app-data`, `--service`, `--exec`, `--listen`, `--connect` and `--downloads`. All are off by default, with the checks of `kscript run`. No file of a project or package gives one |
+| Programs | `--exec NAME=FILE` as for a run. A package still needs the delegation in `kscript.json`. ⚠️ Granting `kscript` itself, or a shell or an interpreter, gives a test every right of the person who runs it |
+| Network | `--listen` is loopback only. `--connect` is one numeric loopback or private endpoint. `--listen-public` is refused. A [fake client](testing.md#answer-calls-to-other-services) still answers first |
 | Reach | Every test file and case of that run, and the [app they ask](#asking-the-app-of-a-test). An `@example` gets none |
-| Refused | A listener, `--connect`, `--exec`, `--public` and budgets are `KS_USAGE`. Production stays `KS_TEST_ENVIRONMENT` |
+| A test of a library | Gets no `--exec`, `--listen` or `--connect`, also when the run has them |
+| Refused | `--listen-public`, `--public`, `--workers`, `--serve` and budgets are `KS_USAGE`. Production stays `KS_TEST_ENVIRONMENT` |
 | Report | `grants` in JSON names the rights. The value of a variable never appears |
 | `--temp-data` | The service program runs from a [private copy](testing.md#a-database-for-each-test-file) with a configuration that the host writes. The one beside your program is not read |
 | `--app-data` | Never the folders of the person. A private one in the temporary folder of the system takes their place, new for each test file |
 
-Tests: [test_grants.rs](../tests/test_grants.rs).
+Tests: [test_grants.rs](../tests/test_grants.rs) and [test_abilities.rs](../tests/test_abilities.rs).
 
 #### Scripts, budgets and web calls of a test
 
@@ -282,7 +285,7 @@ The calls `hostTest*` are for `kscript/test` and `kscript/client`. Production bu
 | Rule | Detail |
 | --- | --- |
 | Who may call them | The package of one of those names that the application declares, or the library itself in its own tests. A package that brings its own under such a name has `KS_CALL`. The same holds for `kscript/test-app` and `kscript/clock` |
-| Who may call `run`, `check`, `within`, `output`, `fake` and `sent` | The application. Another package has `KS_GRANT`, also when it calls a function value that leads to one of them |
+| Who may call `run`, `check`, `build`, `exec`, `cli`, `within`, `output`, `fake` and `sent` | The application. Another package has `KS_GRANT`, also when it calls a function value that leads to one of them |
 | Outside a test | `KS_TEST_ONLY` |
 | A function given to `within` or `output` | `kscript/test` may call what the application gives it, with the rights of the application. A function of another package keeps to the rights of `kscript/test` |
 | A script that a test runs | A process of its own with the flags of the test run and no other. It needs its own entry in `kscript.dev.lock`, or one that the main program covers, as for `kscript FILE`. Its words and input arrive as input, so none is read as a flag |
@@ -290,6 +293,23 @@ The calls `hostTest*` are for `kscript/test` and `kscript/client`. Production bu
 | Which files | Below the root of the project, ending in `.kscript`. In a test of a library, below the folder of that library. Links are resolved first |
 | What `check` reads | A process of its own reads the file, so the settings of the test stay as they were |
 | A fake client | No web call of the client reaches a provider once replies are given. The fake ends with the case |
+
+#### Programs that a test starts
+
+`run`, `build`, `exec` and `cli` start processes of this command. What holds for every one:
+
+| Rule | Detail |
+| --- | --- |
+| Downloads | Refused unless the run has `--downloads`. It covers the downloads that KScript itself makes. A program granted with `--exec` is not held by it |
+| Limits | 60 s (`KS_TIMEOUT`) and 1 MiB on each stream (`KS_VALUE_LIMIT`) |
+| Built programs | `build` needs the script's lock as `kscript build` does, and writes none in the project. It puts the program in a folder that only this user can open, named at random, and removes it with the case. `exec` takes the number that `build` gave in this case, never a path (`KS_ARGUMENT`). A run that may write in that folder is refused (`KS_GRANT`): otherwise a test could replace the program and run anything it wrote |
+| What `exec` passes | The rights of the run except `--app-data`, then `--` and the words, so no word is read as a flag. A test of a library passes none |
+| Home | `build`, `exec` and `cli` get a private home, so they find no settings or global libraries of the person |
+| What `cli` may run | `check`, `tree`, `explain`, `describe`, `run`, `lock`, `fmt`, `make` and `lib`. Anything else is `KS_ARGUMENT`: that keeps out the installer, updates and servers |
+| Words of `cli` | A flag that gives a right, `--global`, `--serve`, and a path that is absolute, starts with `~` or has `..` are `KS_ARGUMENT`. `run` gets the rights of the test run and every other command none |
+| Folder of `cli` | A folder of the project. A command that writes (`lock`, `fmt`, `make`, `lib`) needs a folder that the run may write in (`KS_GRANT`) |
+| Variables of `cli` | `KSCRIPT_ENV`, and `KSCRIPT_CATALOG` as a path inside the folder. Any other name is `KS_ARGUMENT` |
+| Production | `build`, `exec` and `cli` are not in a production build or a built program: `KS_TEST_ONLY` |
 
 #### Asking the app of a test
 
@@ -416,6 +436,7 @@ Decided on 24 December: no right, because a line reaches only whoever runs the p
 | --- | --- | --- |
 | `hostClock()` | Unix time in milliseconds as an `int`, UTC. It reads the system clock, which can jump | Every package |
 | `hostRandom(count)` | 1 to 65,536 bytes from the system's secure source, as twice as many hex digits | Every package |
+| `hostSleep(time)` | Waits, for at most 15 minutes (`KS_VALUE_LIMIT`). The end of the request or of `--deadline` stops the wait with `KS_TIMEOUT` | Every package |
 | `hostSetClock(at)` | Holds what `hostClock` gives, until the case ends. `null` lets it go | Inside `kscript test` only, else `KS_TEST_ONLY`. Any package, through `clock.freeze` of the `kscript/clock` that the application declares |
 | `hostEnv("NAME")` | `string?`, `null` when the variable is unset | A package that the application allows the name |
 

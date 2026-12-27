@@ -3965,7 +3965,11 @@ impl Context<'_> {
     /// application says either, and reads what was sent.
     #[cfg(feature = "host")]
     pub(super) fn application_only(&self, owner: usize, name: &str) -> bool {
-        self.modules[owner].tests() && matches!(name, "run" | "check" | "within" | "output")
+        self.modules[owner].tests()
+            && matches!(
+                name,
+                "run" | "check" | "within" | "output" | "build" | "exec" | "cli"
+            )
             || self.modules[owner].calls_web() && matches!(name, "fake" | "sent")
     }
 

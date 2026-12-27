@@ -190,6 +190,7 @@ mod struct_unions;
 mod stylesheets;
 mod tagged_enums;
 mod terminal_output;
+mod test_abilities;
 mod test_app;
 mod test_calls;
 mod test_grants;

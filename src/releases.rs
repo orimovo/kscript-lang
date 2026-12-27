@@ -71,9 +71,16 @@ pub(crate) fn own(name: &str, size: usize, seconds: u32) -> Option<Vec<u8>> {
     received(request(&url, size, seconds)?, size)
 }
 
+/// The test runner sets this for the programs that it starts.
+pub(crate) const NO_DOWNLOADS: &str = "KSCRIPT_NO_DOWNLOADS";
+
 /// The system's own curl with nothing of the caller's environment, held to
 /// HTTPS through every redirect.
 fn request(url: &str, size: usize, seconds: u32) -> Option<Command> {
+    // A program that a test started downloads only when the run allows it.
+    if std::env::var_os(NO_DOWNLOADS).is_some() {
+        return None;
+    }
     #[cfg(unix)]
     let mut curl = Command::new("/usr/bin/curl");
     #[cfg(windows)]
