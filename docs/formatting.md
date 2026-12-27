@@ -140,6 +140,8 @@ There is no separate lint command: `kscript check` warns too. Errors fail the co
 | `KS_DEAD_CODE` | A line after one that always returns, throws, breaks or continues |
 | `KS_DROPPED` | A comparison whose answer nothing uses |
 | `KS_NOT_CALLED` | A function printed where a call was meant |
+| `KS_PLAIN_BRACES` | A name of the file in braces in text with single quotes, which prints the braces |
+| `KS_COMMENT_DIVIDE` | `let h = minutes // 60`: `//` starts a comment, so nothing is divided |
 | `KS_ELSE_RETURN` | An `else` after branches that all leave. Only in the `strict` standard |
 | `KS_NAMING` | A name breaks the convention (some type names are errors) |
 | `KS_CATCH` | A lowercase `catch` word that looks like an error name |

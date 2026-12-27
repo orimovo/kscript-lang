@@ -419,3 +419,31 @@ fn a_change_of_the_levels_leaves_the_lock_as_it_is() {
     assert_eq!(code, Some(0), "{report}");
     assert_eq!(project.read("kscript.lock"), lock);
 }
+
+/// Parity row 17-007.
+#[test]
+fn text_and_comments_that_do_not_do_what_they_look_like_are_warned_about() {
+    let project = Project::new(&[(
+        "main.kscript",
+        "let name = 1\n\
+         let count = 2\n\
+         echo 'Hi {name}'\n\
+         let a = count // 60\n\
+         let b = count // name\n\
+         echo \"Hi {name} {a} {b}\"\n\
+         echo '{id} and { name: 1 }'\n\
+         echo count // 2\n\
+         let c = count // the number of them\n\
+         let d = count    // 2\n\
+         echo c + d\n\
+         // 60\n",
+    )]);
+    expect(
+        &project.codes("main.kscript"),
+        &[
+            (3, "KS_PLAIN_BRACES"),
+            (4, "KS_COMMENT_DIVIDE"),
+            (5, "KS_COMMENT_DIVIDE"),
+        ],
+    );
+}
