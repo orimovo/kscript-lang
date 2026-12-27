@@ -154,6 +154,7 @@ mod parallel_reads;
 mod part_loops;
 mod perf;
 mod pick_rights;
+mod plain_http;
 mod policy_block;
 mod polymorphic_ids;
 mod private_fields;

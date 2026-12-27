@@ -145,6 +145,18 @@ pub(crate) fn serving(workers: usize) {
     SERVING.store(workers, Ordering::Relaxed);
 }
 
+/// What `allowPlainHttp` of the application lists. Only the host says it: no
+/// environment of a program or a shell reaches a provider.
+const PLAIN: &str = "KSCRIPT_ALLOW_PLAIN_HTTP";
+static PLAIN_HTTP: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// Said once when a program starts, before its first provider.
+pub(crate) fn allow_plain(listed: Option<String>) {
+    *PLAIN_HTTP
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = listed;
+}
+
 /// Tells a provider that the operator runs a migration, so it may make what a
 /// program may not. A frame cannot say it, and no environment of a program or
 /// a shell reaches a provider.
@@ -242,11 +254,24 @@ impl Channel {
             .env_remove(DEVELOPING)
             .env_remove(OPERATOR)
             .env_remove(WORKERS)
+            .env_remove(PLAIN)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
         if SHOWN.load(Ordering::Relaxed) {
             command.env(DEVELOPING, "1");
+        }
+        let plain = PLAIN_HTTP
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        if let Some(listed) = plain {
+            for entry in listed.lines() {
+                eprintln!(
+                    "Warning: allowPlainHttp lets {entry} be asked without TLS. Anybody on the way can read and change what is sent."
+                );
+            }
+            command.env(PLAIN, listed);
         }
         if marked {
             command.env(OPERATOR, "1");
