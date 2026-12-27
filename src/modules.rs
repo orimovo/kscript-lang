@@ -244,6 +244,7 @@ impl Module {
             // How an application is checked changes nothing that it runs.
             if !self.package {
                 fields.remove("check");
+                fields.remove("fmt");
             }
         }
         Some(manifest)
@@ -1995,6 +1996,12 @@ impl Package {
                 return Err(manifest_error());
             }
             info["check"] = check.clone();
+        }
+        if fields
+            .get("fmt")
+            .is_some_and(|fmt| crate::fmt_settings::read(fmt).is_none())
+        {
+            return Err(manifest_error());
         }
         // A build without `host` refuses `http` above as an unknown field.
         #[cfg(feature = "host")]

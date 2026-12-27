@@ -175,6 +175,7 @@ const PLANNED: &[&str] = &[
     "--compiler",
     // Of `kscript ide`, a feature-gated tool.
     "--editor",
+    "--vsix",
     "--loud",
     "--name",
     "--seats",

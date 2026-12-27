@@ -1721,4 +1721,14 @@ fn the_editor_commands_tell_the_editor_what_to_do() {
         asked,
         "--list-extensions --show-versions\n--uninstall-extension orimovo.kscript-ide\n"
     );
+    // A file the person names is handed over as it is.
+    fs::write(p.0.join("own.vsix"), "own").unwrap();
+    run(&["ide", "install", "--vsix", "own.vsix"]);
+    let file = p.0.join("own.vsix").canonicalize().unwrap();
+    assert!(
+        fs::read_to_string(&log)
+            .unwrap()
+            .ends_with(&format!("--install-extension {} --force\n", file.display()))
+    );
+    assert!(file.exists());
 }
