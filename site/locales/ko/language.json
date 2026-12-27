@@ -418,6 +418,7 @@
 "X9GqSLDsXqXGA1P58ZIgJx":"<code>kind: &quot;cat&quot;</code> 같은 라벨",
 "XCBjTud7OYZjLEW5ScIuyq":"각 경로의 단계 목록인 <code>{name, relation}</code>예요. <code>relation</code>에는 해당 필드의 자체 모델에 지정된 내용이 들어 있어요. <code>kind</code>, <code>by</code>, <code>model</code> 등과 모델 자체 관계인 <code>model: null</code>가 포함돼요.",
 "XOnXjUWbsFPZt4TUvPt4iL":"어떤 <code>catch</code>가 이를 가져가나요",
+"XVVyZ_lFsypsJIGvmZ30RV":"모델의 라이브러리에서: <code>ask</code> 줄의 단어로, <code>free</code>의 <code>askFree</code>와 같은 항목이에요. <code>column</code>는 키에 대해 null이고, <code>values</code>는 스칼라에 대해 항목 하나를 가지며, <code>except</code>는 수정 중인 레코드의 키이거나 null이에요. <code>true</code>는 통과해요. throw는 서버의 실패예요",
 "XbRJta-NZUanjlQSF5ARoX":"텍스트만 있어요. <code>email</code>, <code>handle</code> 또는 <code>uuid</code>에는 제목 형식이 없어요",
 "XbtQiefqjBBEpUuyjOxRk8":"코드 이름이 없는 멤버는 로드되지 않으며 권한을 부여할 필요도 없어요",
 "XfWrQar8do2vZ7j22f3XJq":"<code>on:</code>와 <code>bind</code>에는 페이지를 실시간으로 그리는 컴포넌트 라이브러리가 필요하고, <code>KS_VIEW</code>에는 필요하지 않아요",

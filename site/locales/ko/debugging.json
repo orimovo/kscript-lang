@@ -111,6 +111,7 @@
 "ZhT-pi41GDUgfYK-zfbyrL":"개발자 프로필을 설치해요",
 "_4M46fSV9DE3C0Q0fv0WqM":"다른 함수 안에 있는 함수와 프로그램의 함수 값(예: 매개변수 <code>f</code>)",
 "aCjw89F3F4_iXBXeGZsaP_":"질문은 읽기만 하고 동작하지 않으므로 두 번 물어도 같은 답을 얻어요.",
+"aF78knUXaZuZ2C1_Xydp6P":"파이프로 출력되는 결과는 <code>file</code>, <code>span</code>를 포함하는 JSON이에요. 일부 실패의 경우에는 <code>callSite</code>도 포함돼요. 이는 라이브러리를 호출한 코드상의 위치예요. <code>calls</code>에는 실패를 유발한 함수가 가장 가까운 것부터 나열돼요. [처리되지 않은 <code>throw</code>](errors.md#uncaught-errors)에는 메시지도 포함돼요. 강제로 사용하려면 <code>--json</code>를 마지막에 넣으세요.",
 "aavLhwCjnd8nHAF_rPBxgn":"유효 기간",
 "b0GE799hwIvRIJIIk1LWjs":"이름, 필드, 인덱스, 연산자",
 "bV--vy9DhdeaHpc0_yL-w4":"<code>kscript serve</code> 또는 <code>kscript run</code>를 사용하세요",

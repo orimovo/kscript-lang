@@ -1,6 +1,7 @@
 {
 "0clcKlFbp9oA71b5RjilgN":"版本 <code>0.1.0-rc.4</code> · 依赖 <a href=\"../../lib/service/\">kscript/service</a>",
 "64D3j_Ci6cPjHgA08tIc0E":"<a href=\"#fn-keys\">keys</a>",
+"8HEr5SJ4HQLgyeZORCLUuC":"获取指定名称的锁，最多等待 <code>wait</code>。如果其他人持有该锁，则返回 null。租约持续 <code>ttl</code>，最长一天；即使持有者退出，租约也会继续有效。因此，对于长度未知的工作，请设置较短的 <code>ttl</code>，并在工作过程中不断续期<code>extend</code>。",
 "8Lhl9csk8Hat1Mdv1bEKHo":"<a href=\"#fn-free\">空闲</a>",
 "TE9Mt7tJ1CUas0UB6FD4UN":"为每个工作线程存储一个值并返回。使用 <code>group</code> 时，键会以可读形式保存在存储中，因此 <code>keys(group)</code> 可以列出它。否则只会保存其摘要。",
 "VHLT_pA0nZReuvVhhNkR1n":"存储值还能保留多久；如果没有存储值，则为 null。",

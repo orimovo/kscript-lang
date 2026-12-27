@@ -434,6 +434,7 @@
 "YzDKTayGBHmtOVMn347GuM":"库会签署和拒绝哪些内容，见 <a href=\"../security/#live-components\">安全</a>。",
 "Z0Nlzejz1SS31PIO82m7Xz":"<a href=\"#exit-code\">退出代码</a>",
 "ZEQht_M7KgOyfM-EHgf1Pr":"没有主机",
+"ZKDUW5lNmdOYo5Y4sHsSEB":"<code>struct</code> 与 <code>interface</code> 当前声明的内容完全一致，具有相同的字段、默认值、方法、<code>with</code> 列表和规则，并且两者可以共存于同一个模块图中。指定其中一个类型的地方也接受另一个类型的值。对于记录，<code>interface</code> 仍然有效，因为库仍在使用它；计划等目录迁移完成后再弃用它。",
 "ZMhqh94dXZfXKp6EyM7SG6":"库会为每个字段接收一个描述符：<code>name</code> 是基本类型（<code>int</code>、<code>string</code>、<code>map</code> 等），<code>nullable</code>、<code>refinement</code> 是声明中写出的类型（例如 <code>Title</code>），对于核心类型则为 <code>null</code>，<code>default</code> 是字面值或 <code>null</code>。声明了 <code>hasDefault?: bool</code> 的 <code>FieldType</code> 也会获知该值是否存在，因此 <code>= null</code> 与没有默认值不同。库永远不会看到源文本。",
 "ZWZB0TQWDS4CR4ErjnwBbW":"拒绝者",
 "ZWa1oymZ8DNYUJ9rTkb1Pt":"接收方",

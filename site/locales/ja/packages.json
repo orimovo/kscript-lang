@@ -300,6 +300,7 @@
 "u_5c3idK0keM6TeJZltVNg":"メインプログラムが書き込みます。それまで、別のプログラムは <code>KS_LOCK_DRIFT</code> で停止します",
 "unerCyKoqPfugaJDGbcQ4Z":"別のパッケージのファイル、バージョン、パス、またはマニフェストが変更されました",
 "v4_4-Zr0D8i8uBBbSi8QDJ":"名前を1つのライブラリにコピーすること",
+"vPOuPAkGrLLXoliyZ56bcP":"同じリストは、<code>&quot;host&quot;:[&quot;env:API_KEY&quot;]</code>のように<a href=\"../security/#clock-and-environment\">名前付き環境変数</a>も委譲します。時計とランダムなバイト列には項目は必要ありません。名前を追加するには、もう一度<code>kscript lock</code>が必要です。値を<code>.env</code>に設定するか、<code>--read-env API_KEY</code>を使ってシェルの環境変数を許可してください。",
 "vPeq0YI5bgoqN0szmVrnx7":"<a class=\"prev\" href=\"../native-types/\"><span>前へ</span>ネイティブ型</a><a class=\"next\" href=\"../web/\"><span>次へ</span>Webページとビュー</a>",
 "vf-7NBtlQJ5EAwEr0gbcGd":"1,589,344 バイト",
 "vuu4nnNrfX-WBmdXAavTGS":"プログラム",

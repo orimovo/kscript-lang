@@ -200,6 +200,7 @@
 "ceCokgVh5z1sNETgfiMV29":"패키지는 애플리케이션이 <code>&quot;host&quot;: [&quot;env:NAME&quot;]</code>으로 이름을 지정해 전달할 때만 변수를 가져요. 그러면 동일한 소스를 읽어요.",
 "crwxSgUn2a0Qjx_U9YP6I_":"번들을 이동하고 현재 목록에 있는 항목을 추가해요. 더 이상 목록에 없는 항목은 <code>reason</code> <code>dropped</code>로 이름을 지정해요. 항목은 삭제하지 않아요",
 "cslyuoD6HhrRk58pm7fsc7":"<code>--edit</code> 아래에 있는 파일에도 똑같이 적용돼요",
+"d9LKfX7fp6bmb-0feHSDpL":"<code>kscript</code>로 시작하거나 그와 비슷하게 읽히는 이름, 그리고 <code>con</code>, <code>nul</code> 및 다른 Windows 장치 이름을 계정 이름으로 사용할 수 있어요",
 "dLzSOXTC3mun7ybYGuasdh":"전체 명령이 포함된 <code>KS_PACKAGE_CONFLICT</code>예요. 예: <code>kscript lib update kscript/orm kscript/sql</code>. 변경 사항이 없어요.",
 "deyaR0JeVEp9YMJ_DSdZ_M":"셸의 변수를 위한 <code>--read-env NAME</code>",
 "dtH-CgDQ33MaOyuiO06W9e":"프로젝트 없이도 사용할 수 있는 항목도 마찬가지예요. 나머지는 <code>skipped</code>에 있어요",

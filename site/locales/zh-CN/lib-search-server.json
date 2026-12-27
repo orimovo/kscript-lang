@@ -3,6 +3,7 @@
 "3bqlkZXH1i6nm8rxs9YR3O":"Meilisearch 服务器中的一个索引。index() 会创建一个索引。打印时不会显示密钥。",
 "3nkzCuD0dg6iUljxaXvYmB":"索引包含的文档数量。",
 "3pGu49GRB0dl7VXuJLO3_c":"服务器的一个索引：<code>let books = searchserver.index(&quot;books&quot;, url: App.searchUrl, key: App.searchKey)</code>。尚未发送任何内容。",
+"6H-hy2Dg0yFJ9EaqKImqFs":"kscript/search-server · KScript 文档",
 "J4FjRdMgSNgcojvNd8b5-I":"<a href=\"#fn-configure\">configure</a>",
 "MhZCzb2IEwoark-8kqe9K8":"服务器未处理的调用。<code>code</code> 是服务器的代码，例如 <code>invalid_api_key</code>，或 kscript/client 的代码，例如 <code>timeout</code>。",
 "MuoT6tkR2Z_JvWagVT81rX":"一页命中结果及其总数。命中是按原样写入的记录，不包含隐藏字段。",

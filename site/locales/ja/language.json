@@ -746,6 +746,7 @@
 "y-R0H3Nye-zrCywha5WWxl":"<code>KS_TYPE</code> パラメーター <code>Paged&lt;Self&gt;</code> に、引数として <code>Self?</code>、<code>Self.Partial</code>、<code>Self.Field</code> または <code>list&lt;Self&gt;</code> に、また <code>list&lt;Paged&lt;Self&gt;&gt;</code> に対して",
 "y1mwh9607DPPBoqWdcabkk":"入れ子にはできません",
 "y4kBTp_Zh0oxad4mxdISMS":"コンパイル時に、任意の<a href=\"#declared-fields-only\">struct value</a>として検証されます。余分なフィールドは破棄されます",
+"yFAMeeICApz22mElumDUvO":"テキスト、またはテキストを<code>type</code>と<code>message</code>に持つ値の<code>throw</code>",
 "yN9jm1MN2zSNaRA9oHMKYH":"<code>catch Validation</code>、または <code>catch</code> なし",
 "yY9x86fIkYafsO4Z8cYA0H":"別のパッケージ",
 "ya--NSZZYGijC6rGhdN9Qt":"フィールドを追加する<code>-&gt;set</code>または<code>-&gt;merge</code>",

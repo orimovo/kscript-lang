@@ -13,6 +13,7 @@
 "JBZBLuhFL62L_Ha5V-U8Dv":"Все варианты порядка элементов, отсортированные по их позициям в списке.",
 "L9G8wgS9f_0ttwWfyv7Fkf":"Слова имени, написанные строчными буквами и разделённые <code>-</code>.",
 "PORgBEwuX7xC5Tz8N9zJCf":"Эта карта с наложенной на неё <code>more</code>. Вложенные карты тоже объединяются; любое другое значение <code>more</code> заменяет прежнее.",
+"SGsSIyWbVl24Vh_LOQYJC_":"Конвейер по целым числам от <code>from</code> до <code>until</code>, не включая верхнюю границу. Список чисел не создаётся.",
 "U5b-qnkm6RYNA3GCqV15-r":"Слова имени строчными буквами, разделённые <code>_</code>: <code>HTMLParser</code> даёт <code>html_parser</code>.",
 "VDhazSZIKctYDf2tzWIYEZ":"<a href=\"#fn-kebabCase\">kebabCase</a>",
 "W-9owBirm5KRUkLoXyOebc":"Слова имени, соединённые вместе, каждое начинается с заглавной буквы.",

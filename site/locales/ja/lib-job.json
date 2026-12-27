@@ -13,6 +13,7 @@
 "JszWHOL_f1wubginhfhpo3":"ハンドラー内の<code>return job.giveUp(&quot;card declined&quot;)</code>はジョブを即座に永久失敗にします。再試行は行われず、このテキストとともに失敗リストに追加されます。",
 "Okm6HbSFET57Ijhu1UDgdC":"<a href=\"#fn-standing\">立っている</a>",
 "P8fW3TvH9Cx3tGH6BOuS43":"<a href=\"#fn-mark\">mark</a>",
+"PfOp70YX8vC3b3MqNP0OSO":"複数のジョブをまとめてキューに追加し、最後のジョブが成功または完全に失敗した後に、もう1つ<code>whenFinished</code>を実行します。IDは任意に指定できます。この呼び出しが途中で失敗した場合は、同じIDとジョブを指定して再度呼び出してください。中断したところから処理が続行されます。完了していないバッチのIDを使った他のジョブも、完了したバッチのIDを使った呼び出しも、<code>forgetBatch</code>までは<code>JobError</code>です。バッチに含められるジョブは最大5,000件で、それぞれに独自の<code>key</code>を指定することはできません。",
 "SA9etDHxEOpYB_G2yNYS_w":"1つのバッチに含めるジョブの最大数です。",
 "SFA74I1gMYIXgBn4ZoGioo":"<a href=\"#fn-collect\">collect</a>",
 "SJu-3lUs3xxRe145TATSVf":"<a href=\"#fn-fieldsOf\">fieldsOf</a>",

@@ -56,6 +56,7 @@
 "XM8z4gjnKuWGBxTggy6kCQ":"看起来像是另一个名称拼写错误的 <code>catch</code> 或 <code>throw</code> 名称",
 "XOAEXFbp07TK4T2wSi17We":"任意两项之间空一行",
 "XzcpBbGjTMOlAOw-ptD4KK":"一条注释，用于允许一个并不存在的警告",
+"YkBwE_2_qHW3K_9OQ-UAWk":"使用 <code>\\n</code> 换行符，或者在整个文件都使用时用 <code>\\r\\n</code>",
 "Yx3lLu5t7XrlxdwtfsXYqF":"保留",
 "_K_Zt01SXJZvHGNnyF2CQC":"<code>KS_EXPERIMENTAL</code> 也会以相同方式报告为信息。",
 "aXdeHXiFzRLUw-bDj5DLdA":"修正它们以查看其余内容",
