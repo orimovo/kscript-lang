@@ -71,23 +71,32 @@ class TestArchives(unittest.TestCase):
                 self.assertIn("!cancelled() && !inputs.docs && inputs.only == ''", consumer)
             elif suffix == "-macos":
                 self.assertIn("shard: ${{ fromJSON(inputs.of == 4 && '[1, 2, 3, 4, 5, 6]' || inputs.shards) }}", consumer)
-                self.assertIn("inputs.of == 4 && matrix.os == 'macos-15' && matrix.suite == 'host' && 6 || inputs.of", WORKFLOW)
+                self.assertIn("inputs.of == 4 && (matrix.os == 'macos-15' || matrix.suite == 'default') && 6 || inputs.of", WORKFLOW)
             elif suffix == "-windows":
-                self.assertIn("shard: ${{ fromJSON(inputs.shards) }}", consumer)
+                self.assertIn("shard: ${{ fromJSON(inputs.of == 4 && inputs.archives && '[1, 2, 3, 4, 5, 6, 7, 8]' || inputs.shards) }}", consumer)
             else:
                 self.assertIn("inputs.only != '' && inputs.shards || '[1, 2, 3, 4, 5, 6, 7, 8]'", consumer)
                 self.assertIn("matrix.os == 'ubuntu-24.04' && matrix.suite == 'host' && inputs.only == '' && 8", WORKFLOW)
-                self.assertIn('python3 -B tools/host_shards.py ${{ matrix.shard }} "$PARTITIONS"', consumer)
+                self.assertIn('-B tools/host_shards.py ${{ matrix.shard }} "$PARTITIONS"', consumer)
         self.assertIn("shared-key: frontend-frontend", WORKFLOW.split("\n  frontend:\n")[1].split("\n\n")[0])
 
-    def test_extra_partitions_cover_the_entire_windows_default_suite_once(self):
+    def test_weighted_host_workers_use_the_same_planner_on_fallback(self):
+        self.assertIn("inputs.of == 4 && matrix.os == 'windows-2022' && matrix.suite == 'host' && inputs.archives && 8", WORKFLOW)
+        planner = WORKFLOW.split(" -B tools/host_shards.py")[0].rsplit("- if:", 1)[1]
+        self.assertIn("matrix.suite == 'host' && inputs.only == '' && env.PARTITIONS == 8", planner)
+        self.assertIn("KSCRIPT_REQUIRE_RELEASED_CATALOGUE", planner)
+        self.assertIn("KSCRIPT_TEST_BATCH_NATIVE", planner)
+        self.assertIn("KSCRIPT_TEST_DOCS_DIR", planner)
+        self.assertEqual(WORKFLOW.count("env.PARTITIONS != 8 && steps.archive.outputs.ready"), 2)
+
+    def test_extra_partitions_cover_each_default_suite_once(self):
         default = WORKFLOW.split("\n  frontend-default:\n")[1].split("\n\n")[0]
         self.assertIn("inputs.of == 4 && matrix.os == 'windows-2022' && "
                       "matrix.suite == 'default' && 7 ||", WORKFLOW)
         full = re.search(r"shard: .*fromJSON\(inputs.of == 4 && '(.+)' \|\| inputs.shards\)", default)
         shards = json.loads(full[1])
         excluded = re.findall(r"- \{os: (.*?), shard: (\d+)\}", default)
-        for system, count in (("ubuntu-24.04", 4), ("macos-15", 4), ("windows-2022", 7)):
+        for system, count in (("ubuntu-24.04", 6), ("macos-15", 6), ("windows-2022", 7)):
             selected = [i for i in shards if (system, str(i)) not in excluded]
             self.assertEqual(selected, list(range(1, count + 1)))
         self.assertEqual(WORKFLOW.count("matrix.suite == 'default' && matrix.shard == env.PARTITIONS"), 2)
