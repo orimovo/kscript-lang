@@ -1,0 +1,16 @@
+{
+"-w4NB6JL-CwWp7KawjxwYr":"<a href=\"#fn-escapeAsset\">escapeAsset</a>",
+"4qdLdYKtK9zOC_E7L93zc-":"<code>styles</code>, <code>scripts</code> e <code>manifest</code> sono file di questo sito, ad esempio <code>/assets/app.css</code>. Inserisci quelli di un altro host nel <code>&lt;head&gt;</code> della pagina stessa. <code>xDefault</code> è l'indirizzo per i lettori che non usano nessuna delle lingue elencate.",
+"7td5552vyGZBjQ4lOySAPJ":"Un nome nel percorso letterale di uno script o di un foglio di stile, come <code>app</code> in <code>/assets/app.js</code>: lettere, cifre, <code>-</code>, <code>_</code> e <code>.</code>. Non può indicare un'altra cartella, nemmeno con codifica percentuale, perché molti server decodificano il percorso prima di controllarlo.",
+"BaZPvzHRGLORDnQERyyBFA":"Versione <code>0.1.0-rc.10</code> · Dipende da <a href=\"../../lib/html/\">kscript/html</a>",
+"DIVo8mfEOlPQimJkMO19cq":"Testo per un valore in <code>style</code> o un attributo di colore: <code>#8A50FF</code>, una parola come <code>red</code>, un numero come <code>1.5em</code> o gradienti di questi. Qualsiasi altra cosa viene rifiutata, mai corretta: nessun testo accettato può terminare una dichiarazione, aprire un’altra funzione, una stringa o un commento, né uscire dall’attributo.",
+"L0x6HC0Plk1Msv5DytfFnY":"<a href=\"#fn-escapeCss\">escapeCss</a>",
+"RvCpHWVU_XH-AgqTDA7u0e":"<a href=\"#fn-Page\">Pagina</a>",
+"_iKJc2tLH1jNvTND1msO6M":"Ciò che una pagina dichiara su se stessa, per <code>&lt;k:page&gt;</code>. Un campo vuoto non scrive nulla.",
+"ccJGnado-C64cGansLHWzy":"<a href=\"#fn-attributes\">attributes</a>",
+"jxuBeWHG_reNceDFkX48BY":"Un'altra lingua per una pagina. <code>og</code> è la sua versione Open Graph, ad esempio <code>en_GB</code>.",
+"kvsL-tzd7mFzl8oioJutTS":"<a href=\"#fn-Alternate\">Alternativo</a>",
+"vfB3D_r_IBgVTZojrL291j":"<a href=\"#type-Alternate\">Alternativo</a>",
+"ydTaIEspBWEMF_y7ex5aSE":"Il documento intorno a un <code>&lt;k:page&gt;</code>, che il compilatore chiama con i tag nel <code>&lt;head&gt;</code> dell'autore e l'intero <code>&lt;body&gt;</code>.",
+"z_KvogyVwt8fq7aczjf0qJ":"Gli attributi richiesti da una libreria di componenti su un singolo tag, ad esempio <code>{name: &quot;_call&quot;, value: &quot;add&quot;, checked: true}</code>. Il valore <code>true</code> scrive solo il nome, mentre <code>false</code> e <code>null</code> non scrivono nulla. Tutti gli altri valori vengono sottoposti a escape. I nomi che potrebbero eseguire o caricare qualcosa vengono rifiutati."
+}

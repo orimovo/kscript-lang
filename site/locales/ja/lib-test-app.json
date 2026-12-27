@@ -1,0 +1,15 @@
+{
+"0CFH8ymk0BMY0iVmYi-zyU":"データとしての本文です。型を指定すると検証されます：<code>let person: Person = reply-&gt;json()</code>。",
+"7SNAyQgZQx7h-1bNSPRHzy":"何かを置き換えます。",
+"8owl28WUQdfqlh2S74U5LB":"バージョン<code>0.1.5</code> · 依存先: <a href=\"../../lib/query/\">kscript/query</a>",
+"9nYYNrXPAIj3kYSCSYl98P":"何かの一部を変更します。",
+"C-sHU1S1TV5ABxbQrpDDq0":"ページを構成する要素の1つです。タグ、表示されるテキスト、クラスを含みます。",
+"LTIo4Xne4pUus4lZdS73xt":"任意のメソッドでプロジェクトのアプリにリクエストします。<code>json</code>または<code>form</code>として渡したマップは、リクエスト本文になります。",
+"MZN9znGggeu6cZpcRVBixG":"一度もアクセスしたことのない訪問者としてページを要求します。",
+"SjUf1CPwX33n-JWSti2Ehh":"本文、または<code>form</code>や<code>json</code>としてマップを送信します。",
+"fYIg8SwH9vTuCscsV1PGAv":"大文字と小文字を区別せず、この名前を持つ最初のヘッダー、または null です。",
+"mXUP82ltbheua5SB7jZLXe":"<a href=\"#fn-Element\">要素</a>",
+"pmvuOaIv7XUdZSZP4SBuqm":"<a href=\"#fn-Reply\">返信</a>",
+"t2J8LmDA3TTsaiRArNLfLY":"アプリが返した内容です。<code>path</code>は要求されたアドレス、<code>location</code>はリダイレクト先として指定されたアドレスです。バイト列がテキストでない場合、<code>body</code>は空になります。",
+"tqmi4baDjI0LFIq7Aw4ExL":"何かを削除します。"
+}

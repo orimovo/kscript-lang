@@ -90,7 +90,7 @@ jobs:
       PARTITIONS: >-
         ${{ inputs.of == 4 && (matrix.os == 'windows-2022' || matrix.os == 'macos-15') && matrix.suite == 'default' && 7 ||
             inputs.of == 4 && matrix.os == 'windows-2022' && matrix.suite == 'host' && 8 ||
-            inputs.of == 4 && matrix.os == 'macos-15' && matrix.suite == 'host' && 6 || inputs.of }}
+            inputs.of == 4 && (matrix.os == 'macos-15' || matrix.suite == 'default') && 6 || inputs.of }}
     # Use the same hosted image and absolute paths as the Scurry workers.
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -306,15 +306,26 @@ jobs:
           else
             cargo nextest run --locked --no-fail-fast --partition count:${{ matrix.shard }}/${{ env.PARTITIONS }} --features host,lsp,mcp,fmt,debug,ide,fast-build --test it -E "$filter"
           fi
+      # Every worker uses the same planner, including a local fallback.
+      - if: matrix.suite == 'host' && runner.os == 'Windows' && inputs.only == '' && env.PARTITIONS == 8
+        env:
+          KSCRIPT_REQUIRE_RELEASED_CATALOGUE: "1"
+          KSCRIPT_TEST_BATCH_NATIVE: ${{ runner.os == 'Windows' && steps.archive.outputs.ready == 'true' && '1' || '0' }}
+          KSCRIPT_TEST_DOCS_DIR: ${{ runner.temp }}/docs-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.shard }}
+        # Keep Windows tests in the same native shell as count partitions.
+        run: >-
+          ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/host_shards.py ${{ matrix.shard }} ${{ env.PARTITIONS }}
+          ${{ steps.archive.outputs.ready == 'true' && '--archive-file target/archive/tests.tar.zst --extract-to . --extract-overwrite' ||
+              '--locked --features "host,lsp,mcp,fmt,debug,ide,fast-build" --bins --tests' }}
       # Every target, with no filter. The archive and local build use the same features.
-      - if: matrix.suite == 'host' && runner.os == 'Windows' && inputs.only == '' && steps.archive.outputs.ready == 'true'
+      - if: matrix.suite == 'host' && runner.os == 'Windows' && env.PARTITIONS != 8 && inputs.only == '' && steps.archive.outputs.ready == 'true'
         env:
           KSCRIPT_REQUIRE_RELEASED_CATALOGUE: "1"
           # Only tests that explicitly build --native may batch this leg.
           KSCRIPT_TEST_BATCH_NATIVE: ${{ (runner.os == 'macOS' || runner.os == 'Windows') && (github.event_name != 'push' || startsWith(github.ref, 'refs/heads/mergify/merge-queue/')) && '1' || '0' }}
           KSCRIPT_TEST_DOCS_DIR: ${{ runner.temp }}/docs-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.shard }}
         run: *run-archive
-      - if: matrix.suite == 'host' && (runner.os == 'Windows' || !inputs.archives) && inputs.only == '' && steps.archive.outputs.ready != 'true'
+      - if: matrix.suite == 'host' && (runner.os == 'Windows' || !inputs.archives) && env.PARTITIONS != 8 && inputs.only == '' && steps.archive.outputs.ready != 'true'
         env:
           KSCRIPT_REQUIRE_RELEASED_CATALOGUE: "1"
         run: cargo nextest run --locked --no-fail-fast --partition count:${{ matrix.shard }}/${{ env.PARTITIONS }} --features host,lsp,mcp,fmt,debug,ide,fast-build --bins --tests
@@ -368,8 +379,6 @@ jobs:
         suite: [default]
         shard: ${{ fromJSON(inputs.of == 4 && '[1, 2, 3, 4, 5, 6, 7]' || inputs.shards) }}
         exclude:
-          - {os: ubuntu-24.04, shard: 5}
-          - {os: ubuntu-24.04, shard: 6}
           - {os: ubuntu-24.04, shard: 7}
     runs-on: *test-runner
     timeout-minutes: 25

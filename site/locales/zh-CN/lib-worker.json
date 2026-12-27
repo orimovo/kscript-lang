@@ -1,0 +1,14 @@
+{
+"1DagWDCnI1M7O6LmPEXr0I":"<code>kscript worker</code>会围绕<code>take</code>和<code>settle</code>编写一个小型应用程序。应用会在中间调用自己的处理程序，因此该处理程序拥有应用的权限，而此库从不持有它。该程序每次运行最多执行一项任务。运行结束后（包括任务失败后），会返回下次需要运行时的内容。",
+"81OCgXYoL1DQczC8WyKTOg":"对 <code>kscript worker</code> 的支持：处理程序的响应、它抛出的异常，或其记录拒绝了负载。",
+"AJF0o212wjHdINUIHzACtd":"<a href=\"#fn-answered\">answered</a>",
+"Da_megh8ZB7uB8kReXqoHS":"---- kscript worker ----",
+"HGw9BPZUjrYwB8vLYN-UP9":"支持 <code>kscript worker</code>。获取下一个任务；如果队列中没有任务，则最多等待一秒。",
+"IhdoIpNyMvQbpMNEfMVJr4":"支持 <code>kscript worker</code>：一轮。<code>job</code> 指定要调用的处理程序，并传入 <code>data</code>。如果它为空，则没有可调用的处理程序，结果为 <code>code</code>。",
+"JsGj_a0xoHOaHauR8ELBRk":"<a href=\"#type-Turn\">转向</a>",
+"JwdWr4nBFpYyQc5IEUV83Z":"支持 <code>kscript worker</code>。确认、重试或放弃本轮作业，用一行说明，并返回程序的答复。",
+"YErTV6Q7Xvbx9-wXXEfmvl":"<a href=\"#fn-threw\">抛出</a>",
+"pJ_xzgG3gYs1WVlVu-Z8Bm":"死信记录。<code>kscript/queue</code> 会写入此记录并描述其字段。",
+"ptImV4lIZmQz2cwgiJe50H":"某次 <code>worker(…)</code> 运行对其预留的作业做了什么。<code>code</code> 表示失败原因：<code>rejected</code>（负载不符合其声明），<code>failed</code>（处理程序返回了 false），<code>threw</code>（处理程序抛出了异常），<code>unclaimed</code>（没有列出的作业拥有该负载），或 <code>lost</code>（批次作业最后一次尝试期间工作进程崩溃）。",
+"weSiwmvG67SH_PF-P7KM0g":"版本 <code>0.2.0-rc.9</code> · 依赖 <a href=\"../../lib/job/\">kscript/job</a>、<a href=\"../../lib/queue/\">kscript/queue</a>"
+}

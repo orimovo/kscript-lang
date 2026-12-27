@@ -1,0 +1,16 @@
+{
+"5eEg4y0T6J93pBB_H-CIxp":"<a href=\"#fn-diamond\">losange</a>",
+"80nqzRGR4ezy7DH8xcJT0s":"<a href=\"#fn-rectangle\">rectangle</a>",
+"Fly7gz11oc3KUEzxDS_CzB":"Le bord d’un rectangle, ou sa totalité avec <code>filled</code>.",
+"GvVKya_lSuJ8ToaB9qJEeL":"Recherche les correspondances d’un ou plusieurs motifs dans une grille ou un texte, avec un maximum de 32 motifs. Une grille contient au maximum 4 096 cellules ; <code>most</code> en accepte une plus grande, jusqu’à 40 000. <code>pad</code> complète les lignes plus courtes que la plus longue.",
+"LIE5a14pBEPCrR21a3fAda":"Une rangée oblique de cellules <code>length</code>, jusqu’à 16. Avec <code>rotated</code>, <code>find</code> lit les deux sens d’inclinaison.",
+"PpExqoxCQmyb9_Uv1dzASI":"<a href=\"#fn-diagonal\">diagonal</a>",
+"Spis04Xf-R92PVl8RPc9LC":"<a href=\"#fn-square\">carré</a>",
+"UxlNlV9cpl_tvr8_XoD_2G":"<a href=\"#fn-plot\">tracer</a>",
+"aTRHTm5vLBEwbklJrl16R_":"Une ligne droite de cellules <code>length</code>. Avec <code>rotated</code>, <code>find</code> la lit aussi de haut en bas.",
+"abU0vYpoa516toZfaG4PvZ":"Le bord d’un carré de <code>side</code> cellules, jusqu’à 16, ou tout le carré avec <code>filled</code>.",
+"bG3X2K5k75ckEjvp_wv6u5":"Un carré posé sur un coin, avec jusqu’à 7 cellules de <code>radius</code> entre son centre et chaque coin.",
+"d8jtiw4bqa4agvTfFvgY0Z":"Un anneau de cellules <code>radius</code> à partir de son centre, jusqu’à 7.",
+"gU64b7WCcfXw8kNIYDzcEl":"<a href=\"#fn-circle\">cercle</a>",
+"jFU2rqbpaLbHNdvtPRpZNc":"La grille d’une liste de points telle que <code>{{column: 2, row: 0}}</code>, avec « # » à chaque point et «  » ailleurs, pour <code>find</code>."
+}

@@ -1,0 +1,15 @@
+{
+"3C-pOkTfwFODvL8jlRnYZG":"발생한 일을 알리세요. 모든 리스너를 대기열에 넣고 대기열에 추가한 작업의 ID를 반환해요. 워커는 각 작업을 따로 실행하므로 하나가 실패하면 그 작업만 다시 시도해요. 리스너가 없으면 대기열에 추가하지 않아요. <code>key</code>를 사용하면 작업이 저장소에 남아 있는 리스너에 대해 반복 호출해도 작업이 추가되지 않아요.",
+"8kcvR1SBpIvz8PcVzeDcZP":"버전 <code>0.1.0-rc.1</code> · <a href=\"../../lib/job/\">kscript/job</a>, <a href=\"../../lib/queue/\">kscript/queue</a>에 의존해요",
+"MXDnwKDhdcGIh2wb1KOBej":"이벤트가 리스너에 전달되지 못한 이유예요. 당시에는 대기열에 추가된 항목이 없었어요.",
+"NEjC28o4XihXVN0yhfhfFQ":"각 필드는 해당 필드를 선언한 리스너에 전달돼요.",
+"OO5Y342cG9k0nEHGB0LKrz":"kscript/event",
+"TenFNDTLbSdW_s6w3ipTaw":"이벤트의 리스너마다 준비된 작업 하나씩을 파일 순서대로 나열해요. 대기열에는 아무것도 추가되지 않아요. <code>job.sendAll</code>로 전송하거나 <code>job.fake()</code>에 기록하세요.",
+"ZfhFWmO_SmDFTPgopmE55E":"<code>event OrderPlaced { id: int }</code>는 발생할 수 있는 일과 그에 대해 알려진 내용을 선언해요.",
+"ahxsmKIGt7ucZtgIYh-wTT":"<a href=\"#fn-listeners\">리스너</a>",
+"ckwZty1eooJRxHCNJ0cTYD":"<a href=\"#type-EventError\">EventError</a>",
+"hGACLKVHMQfoElJ4lCKhpm":"<a href=\"#fn-happened\">발생했어요</a>",
+"ui9GKqt46thDMjIGzqX_j_":"kscript/event · KScript 문서",
+"v6HtfGQQCAO8hkG56YKQ3v":"선언된 이벤트예요. 이름과 선언된 필드 이름으로 구성돼요. 리스너는 <code>on:</code>가 있는 작업이에요. 이외에는 두 이벤트를 구분할 방법이 없어요. 라이브러리는 자신의 블록을 볼 수 없으므로 중복 항목을 거부할 수 없어요.",
+"z2t0GIJhsyO_V_MckyN_sJ":"컴파일러는 <code>event Name { … }</code> 블록의 각 필드를 설명해요."
+}

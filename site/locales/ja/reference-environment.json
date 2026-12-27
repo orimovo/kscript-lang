@@ -1,0 +1,18 @@
+{
+"4xgjAxaeqrT8X3Z5Yg8-SN":"`kscript db migrate`、`rollback`、`fresh`によってプロバイダーに設定されます。オペレーターがマイグレーションを実行します。",
+"5_XS7LTTQeHBkbzLuEfYv8":"内部用：サイトの各プロバイダーに設定する、サービスを提供するWebワーカーの数です。",
+"5u42q8Ln5NKpJNbC8yNTL5":"このKScriptのリリースまたはシリーズで、プロジェクトとコンピューター上に対して1つのコマンドを実行します。ダウンロードは行いません。",
+"7DOP1uv9a1wf1srdm9O9UC":"内部用: `kscript test --parallel` が起動するプロセスに設定します。",
+"BStXC9shekrqoFy_53Zg-_":"各ラウンドの開始時に`kscript schedule`が設定します。変更しないでください。",
+"HQL2btbGuONNdJmLfuQGCv":"ユーザーが開発者コマンドを監視しているときにプロバイダーに設定すると、返信の横にその注記が表示されます。",
+"I06433YquIDjoQXKje5Zu5":"`--app-data` に対して、システムのフォルダーの代わりに使う絶対パスのフォルダーです。",
+"KeCWoMUQzPOt9RjJwe6Bud":"<a href=\"#kscript-secret\">KSCRIPT_SECRET</a>",
+"MsUYHC7_TwMXXOdxlLYuBt":"<a href=\"#kscript-developing\">KSCRIPT_DEVELOPING</a>",
+"XHnsw_3xeLyJlG-8jHZQiv":"内部用: `frames`は、`--service`で起動されたプログラムに、入力にメッセージが含まれていることを伝えます。",
+"aYN03FZdkmTPkAWt8goAzR":"ライブページに含まれるデータに署名するための、32バイト以上の値です。複数のプロセス間で共有する場合や、再起動後もページを開いたままにする場合に設定してください。",
+"bboQY_itzkSBo_Kz_XdqR9":"<a href=\"#kscript-use\">KSCRIPT_USE</a>",
+"bfL-htw7PY90Yc7ozXJCAU":"内部用: アップデーターは、インストールするリリースをヘルパーに渡します。",
+"dAd2o9IM7rKkhhYixoIFw9":"<a href=\"#kscript-stdin\">KSCRIPT_STDIN</a>",
+"dBJ79XaZOFG7GT7HELjG-T":"内部用: `kscript worker --workers`が起動するプロセスに設定します。",
+"u8wJLwnlyq-dkWIwWLC_bu":"これを設定すると、`kscript db migrate` に演算子マークが付きません。`kscript serve` は、自身が起動していないデータベースに対してこれを設定します。"
+}

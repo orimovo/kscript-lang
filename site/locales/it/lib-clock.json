@@ -1,0 +1,21 @@
+{
+"0je_wna4M_ZfLjwVfz9MOa":"La data non esiste oppure lo scostamento non è compreso tra -840 e 840 minuti.",
+"8ncbH0ElZF39E3B5tKQncT":"Vero per un giorno a partire da domani.",
+"9yuhroaSXD41GMxZhveBSU":"<a href=\"#type-ClockError\">ClockError</a>",
+"JHr2OZzbwlcq7ah6oo3g99":"Solo in un test: blocca l'orologio a un orario espresso in millisecondi Unix finché il test non termina. null ripristina l'ora reale. Fuori da <code>kscript test</code> si interrompe con KS_TEST_ONLY.",
+"Q1sWxNb4uQQ5FfDLXfmyFQ":"L'ora attuale in millisecondi Unix, per cache, scadenze e misurazioni temporali.",
+"QU-SIZQeGW_fI7XvQkkFYH":"La data di oggi: in UTC o con uno scostamento in minuti verso est.",
+"QXvc22JshArTto29nDNQLN":"<a href=\"#fn-isPast\">isPast</a>",
+"UG5_vBXAxgBZw76KNOF9u1":"<a href=\"#fn-today\">oggi</a>",
+"X5D_pW3IUVJjY7kpMTezy0":"Versione <code>0.1.0</code> · Dipende da <a href=\"../../lib/calendar/\">kscript/calendar</a>",
+"XbccQQHc0FFpDtR4ea2kFp":"<a href=\"#fn-isToday\">isToday</a>",
+"YGJsv6LxyIWs92fNxgCo9B":"Vero per oggi.",
+"fdnwsQIjfz7KK_Q6Ud351J":"<a href=\"#fn-now\">ora</a>",
+"mpZsKu00HHb6i0YZYbKNBj":"kscript/clock",
+"mtCqQkOSxNcSwpJZ2LRnAP":"<a href=\"#fn-isFuture\">isFuture</a>",
+"q7F0z_OaQKHnmd-vrjmMel":"kscript/clock · Documentazione di KScript",
+"qMgKOx0XoVDoAv85OtdP79":"<a href=\"#fn-freeze\">freeze</a>",
+"rYcTDfldu2AVGbldFgHCPl":"Vero per un giorno precedente a oggi.",
+"tTlac_gejVdiSSImyJ2rOg":"<a href=\"#fn-millis\">millis</a>",
+"wIQR-TZ9HpXOCG4JEDS3Os":"La data e l'ora correnti: UTC oppure con uno scarto in minuti verso est."
+}

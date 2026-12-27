@@ -1,0 +1,18 @@
+{
+"5MHuhhD7bPHJPR_nRyKVgQ":"kscript/country · Документация KScript",
+"5ZqPcaxrBtomgVIOkWMB1H":"Все двухбуквенные коды языков для языкового меню.",
+"6buKIUeWpf8Alt45pDYnYi":"<a href=\"#fn-languages\">языки</a>",
+"9BFMXOPvOsiz0sYuxxW1j1":"<a href=\"#type-Phone\">Телефон</a>",
+"Ds5BVEOtgP-i04nwDLRls4":"kscript/country",
+"JFuvStY-sV5M-_4UqkOvt5":"Номер телефона. <code>number</code> — международный формат, <code>+442079460958</code>, а <code>link</code> — адрес ссылки, которая вызывает его. <code>countries</code> использует этот код.",
+"N3eRo_O8SNFItcq_YmkaxX":"<a href=\"#type-Locale\">Локаль</a>",
+"NFUcfGbbxcNXiZs0xnq2QL":"Читает номер телефона по мере ввода, с пробелами, точками, дефисами и скобками. Номер начинается с <code>+</code> или <code>00</code>, либо <code>country</code> указывает его страну. Возвращает null, если код неизвестен или число цифр меньше 7 либо больше 15. Проверка того, используется ли номер, не выполняется.",
+"RBxrVDr9pSjxWMw5Ec1vFp":"Язык с кодом скрипта или страны, если он указан. <code>name</code> — на английском, <code>ownName</code> — на самом языке, а если в CLDR его нет — null.",
+"XDuQ8oQAxoJWrJ_iqDsw1A":"Страна с кодом из двух или трёх букв, без учёта регистра, или null.",
+"ZYdbBEwrfa4lLkiE_wRHeW":"Все страны с кодами — для списка выбора.",
+"ita2UShk1_SdoxzXwJdMRS":"<a href=\"#fn-locale\">locale</a>",
+"ldENzOnSMvUtIDFEAxLmS7":"<a href=\"#fn-phone\">телефон</a>",
+"n-Xck5QSu-zqbzeuMQ3Jyl":"<a href=\"#type-Country\">Страна</a>",
+"rBwZWGUkErlxCH7Ok87PLH":"Страна или территория по стандарту ISO 3166. <code>currency</code> — её код ISO 4217, которого может не быть в <code>money</code>. <code>callingCode</code> — её телефонный код без <code>+</code>.",
+"rf5UaxGr5kogYAhUe1bzJp":"Принимает <code>fr</code>, <code>fr-CA</code>, <code>fr_ca</code>, <code>zh-Hant-TW</code> или <code>es-419</code> с двухбуквенным кодом языка и возвращает его стандартную форму. Для неизвестного языка, письменности или региона возвращает null."
+}

@@ -1,0 +1,9 @@
+{
+"4VCczI_9xF2nD2RWi2B11B":"<a href=\"#fn-properties\">속성</a>",
+"6q450C6zCxWX_x_R6VBSQq":"스크립트가 자체 반복문과 조건문으로 만드는 스타일시트에 사용할 CSS 규칙 하나예요. 줄 끝도 포함해요. 각 값은 텍스트 또는 숫자이며 <code>compile</code>에서와 같이 검사돼요. <code>$</code> 슬롯은 없어요. 이름은 <code>--gap</code> 같은 사용자 지정 속성일 수 있고, 선택자는 <code>:root</code>일 수 있어요. 선언은 작성한 순서가 아니라 이름순으로 기록돼요. 덮어쓰려면 두 번째 규칙을 추가하세요. <code>minWidth</code>는 규칙을 <code>@media (min-width: …)</code>에 넣어요. 거부되는 부분이 있으면 <code>StyleError</code>를 발생시키므로 스타일시트가 일부만 출력되지는 않아요.",
+"QguE1SrxXail01MKW61Ee_":"<code>rule</code>이 던지는 내용이에요. <code>reason</code>는 거부한 부분을 알려줘요.",
+"dK-eVO8WcG_bI1-z0Lwyjl":"<a href=\"#type-StyleError\">StyleError</a>",
+"mA2t8X6zVrwU5fsaJi3JIn":"<code>minWidth</code>의 화면 너비를 픽셀 단위로 지정해요. <code>rule</code> 값은 1부터 65535까지예요.",
+"nEkhHNEAqA_npdC1hTQzHp":"JSON 파일에서 읽은 테마와 같은 중첩 데이터의 사용자 지정 속성이에요. <code>{color: {primary: &quot;#35f&quot;}}</code>은 <code>{&quot;--color-primary&quot;: &quot;#35f&quot;}</code>을 반환해요. <code>rule(&quot;:root&quot;, …)</code>은 속성을 확인하고 기록해요.",
+"uhY_yp15lsPzrzsGcLCTFG":"<a href=\"#type-Width\">너비</a>"
+}

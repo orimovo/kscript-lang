@@ -1,0 +1,23 @@
+{
+"-jNorGx5PPMEHDzKATUzQh":"将源代码转换为视图接受的标记语言，使用 <code>keyword</code>、<code>string</code>、<code>number</code> 和 <code>comment</code> 跨度。支持 kscript、js、ts、json、sql、sh 和 python；其他语言则不添加跨度。超过 20,000 个字符或 5,000 个标记时会抛出 MarkdownError。",
+"-kosCR0GsJw1_LgEsGouOz":"按照视图所需的标记格式，根据 CommonMark 和 GitHub 的规则渲染 Markdown：标题、段落、嵌套列表和编号列表、任务列表、表格、引用、代码、图片、链接和地址。文本会进行 HTML 转义，包括其中的 HTML。<code>anyLinks</code> 还会链接 <code>http://</code>、<code>tel:</code> 以及页面旁边的文件，例如 <code>page.html</code>，适用于你信任的文本。<code>headingIds</code> 会为每个顶级标题添加锚点，或使用以 <code>## Title \\{#id\\}</code> 形式写出的锚点。<code>ownHosts</code> 会为指向其他主机的链接添加 <code>rel=&quot;noopener&quot;</code>。<code>tableClass</code> 会将每个表格放入带有该类的 <code>div</code> 中。<code>math</code> 会为 <code>$x$</code> 和 <code>$$x$$</code> 添加标记，以供 KaTeX 或 MathJax 等数学脚本处理：<code>&lt;span class=&quot;math inline&quot;&gt;\\(x\\)&lt;/span&gt;</code>。<code>most</code> 可接受较长的自定义文本，最多 262144 个字符。处理陌生人提供的文本时请勿使用它。<code>extras</code> 还支持短横线 <code>--</code> 和 <code>---</code>、实体、<code>==marked==</code>、<code>H~2~O</code>、<code>x^2^</code>、定义列表、<code>[^1]</code> 脚注、缩写、<code>&gt; [!NOTE]</code>、<code>::: name</code> 框、<code>\\{.class\\}</code>、字母列表和图表。超过 <code>most</code> 个字符、10,000 行、块或强调标记，单行超过 9,999 个字符，或出现 NUL 时，会抛出 MarkdownError。",
+"0azvqSyCNIlLPu3O4LYREh":"外观相同的词。<code>style</code> 每种标记对应一个字母：<code>b</code> 表示粗体，<code>i</code> 表示斜体，<code>s</code> 表示删除线，<code>c</code> 表示代码，<code>p</code> 表示图片，描述放在 <code>text</code> 中；<code>$</code> 表示公式，或用 <code>$$</code> 表示夹在两个美元符号之间的公式。<code>url</code> 是链接或图片的地址。换行符的文本是 <code>&quot;\\n&quot;</code>。<code>note</code> 包含脚注的文字，只有 <code>extras</code> 能找到脚注。",
+"2LzYJU4nskGMuFTNhspnmB":"以 Markdown 格式呈现文本，并保持原样：其中的标记不会生效，每一行都保持为一行。",
+"3VdDNTAlBSy6TihA5Gofhl":"<a href=\"#type-MarkdownPage\">MarkdownPage</a>",
+"DOov43475GIs_vOTjontY1":"将 Markdown 文件作为页面。<code>meta</code> 是其 front matter，<code>title</code> 是其中的 <code>title</code>，若没有则取第一个顶层标题；<code>html</code> 是其余部分。",
+"K_lNXewL2bFtEocwFRfrkf":"将 <code>html</code> 的标记作为文本输出，适用于非视图页面。与 <code>html</code> 一样，结果是字符串。<code>keepHtml</code> 会原样保留文本中的 HTML，包括脚本，因此只适用于你自己编写的文本：使用 <code>view.unsafeRaw</code> 将其放到页面上。代码仍会作为文本处理。",
+"O5ZfYZ-nyFKs2OWtOI4-PV":"供程序自行绘制 Markdown 的代码块。<code>depth</code>统计它周围的列表、列表项和引用。<code>level</code>是标题级别，或指定起始编号的列表项的第一个编号。<code>id</code>写作 <code># Title \\{#id\\}</code>。<code>label</code>是代码的语言，<code>$$</code>表示独占一行的公式，<code>done</code> 或 <code>open</code>表示任务；表格的每一列则用一个字母表示：未设置时为 <code>l</code>、<code>c</code>、<code>r</code> 或 <code>-</code>。<code>loose</code>表示列表项之间用空行分隔。<code>text</code>是代码原样写出的内容。",
+"QZ1Ee1jSmONydPd7nxV-0R":"内容列表的标题。<code>text</code> 是纯文本：视图会对其进行转义。",
+"RtxZ6kBeqrmoJ58WJGX9k0":"<a href=\"#fn-highlight\">高亮</a>",
+"Ve-J4eAg6OcQeCft6ikhO6":"<code>blocks</code> 块的类型。列表、项目或引用所包含的块紧随其后，并且缩进一级。",
+"Vz1NC_et8k7ZOxqM39YRa9":"<a href=\"#type-Section\">章节</a>",
+"anlqZ3IzYW02M9KtEJ02v1":"<a href=\"#fn-sections\">章节</a>",
+"e_2sNzqCb7-Ra8V7PSVx2g":"<a href=\"#fn-blocks\">代码块</a>",
+"lgOv_RFJl1vi6ATr2Ge-Rl":"顶级标题及其锚点，格式与 <code>html</code> 使用 <code>headingIds</code> 写入时相同。传给 <code>html</code> 时，也要提供 <code>math</code>、<code>most</code> 和 <code>extras</code>。",
+"nDsQUHS0nLiLwqgwg1FnV4":"<a href=\"#type-Block\">块</a>",
+"oOqoXsjNpmS-5MOV1ZJSkU":"版本 <code>0.1.0-rc.13</code> · 依赖于 <a href=\"../../lib/convert/\">kscript/convert</a>、<a href=\"../../lib/view/\">kscript/view</a>",
+"rNPlOe_-NLbkAusELjvrML":"Markdown 文本的各个块，以值的形式提供给自行绘制这些块的程序，例如 kscript/document。<code>anyAddress</code> 会保留地址被 <code>html</code> 拒绝的链接或图片，例如 <code>http://</code> 或相对路径。因此使用前请检查每个 <code>url</code>。<code>extras</code> 会读取公式、行内的 <code>$x^2$</code>、前后各占一行的 <code>$$</code>，以及脚注：<code>^[its words]</code>。<code>more</code> 会读取 <code>html(extras: true)</code> 的内容。<code>::: name</code> 框是引言，名称作为其 <code>label</code>；字母列表是带有 <code>label</code> <code>a</code> 或 <code>A</code> 的 <code>numbers</code>；<code>x^2^</code> 和 <code>H~2~O</code> 分别采用 <code>^</code> 和 <code>_</code> 样式。与 <code>html</code> 一样会抛出 MarkdownError；块超过 1,040,000 字节时也会抛出。每个块除了文字外大约还占 90 字节，外观或地址的每次更改大约占 30 字节。",
+"vRGsVYKZcpdZkhYUqzqCFO":"读取可能以 front matter 开头的 Markdown 文件：front matter 是两行 <code>---</code> 之间的 YAML。没有 front matter 时，<code>meta</code> 为空。<code>values</code> 会在文本和代码中填入 <code>{{name}}</code>。值始终以文本形式显示：它不是 Markdown，也不会成为地址的一部分。每次使用都会计入值的数量：最多 9,999 次使用，总计 300,000 字节；行数限制也适用于填入值后的文本。其他选项与 <code>html</code> 相同。与 <code>html</code> 一样会抛出 MarkdownError；front matter 不是由 <code>key: value</code> 行组成的列表时也会抛出该错误；无法读取 front matter 时则会抛出 Yaml。",
+"wSghfhrQAcz9SmvnNXA7JA":"表格行中的单元格，每个单元格都包含其文字。",
+"yh41QxqdDTHT7h0NOhvjzt":"<a href=\"#type-Row\">行</a>"
+}

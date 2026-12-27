@@ -1,0 +1,15 @@
+{
+"07xcdW2m4TPhCIOaZF-f5v":"Ein deklariertes Ereignis: sein Name und die deklarierten Feldnamen. Ein Listener ist ein Job mit <code>on:</code>. Nichts anderes unterscheidet zwei Ereignisse: Eine Bibliothek kann ihre eigenen Blöcke nicht sehen und daher keine Duplikate ablehnen.",
+"0xdErx-N8H4JUtBZx1sMZq":"<a href=\"#fn-listeners\">Listener</a>",
+"6NQInZ-LsM46IWfFIxSxjt":"kscript/event",
+"GTJSAdvYGJSZ_vbUNBa7nP":"<code>event OrderPlaced { id: int }</code> deklariert etwas, das passieren kann, und was darüber bekannt ist.",
+"HwYoerECV0U0qNC-4FSNLR":"<a href=\"#type-EventError\">EventError</a>",
+"Imvc-HWrKv2zdnFEUJynfR":"Gib an, dass es passiert ist: Reiht jeden Listener in die Warteschlange ein und gibt die IDs der eingereihten Jobs zurück. Ein Worker führt sie einzeln aus, damit ein fehlgeschlagener Job allein erneut versucht wird. Ohne Listener wird nichts eingereiht. <code>key</code> sorgt dafür, dass eine Wiederholung für einen Listener nichts hinzufügt, solange dessen Job noch im Store liegt.",
+"KxZwA5ZIKLaXOQr3WyJSFZ":"Der Compiler beschreibt jedes Feld eines <code>event Name { … }</code>-Blocks.",
+"ObFdv_3JykdNB1K0h3rAV8":"Warum ein Ereignis seine Listener nicht erreichen konnte. Zu diesem Zeitpunkt wurde nichts in die Warteschlange gestellt.",
+"R2U-9-fUCaUmoutSYRBOvy":"<a href=\"#fn-happened\">passiert</a>",
+"Zq3G_gPJkxzxI1x2X4_mx_":"Version <code>0.1.0-rc.1</code> · Abhängig von <a href=\"../../lib/job/\">kscript/job</a>, <a href=\"../../lib/queue/\">kscript/queue</a>",
+"c-IBbHIpKhwpwnfp0SfAHw":"kscript/event · KScript-Dokumentation",
+"gravMMKPFv14FWrckNAqMy":"Jedes Feld wird an die Listener übergeben, die es deklarieren.",
+"mFsPqQYQHyNSsbhlf2L3iW":"Ein vorbereiteter Job pro Listener des Ereignisses, in der Reihenfolge ihrer Dateien. Es wird nichts in die Warteschlange gestellt: Sende sie mit <code>job.sendAll</code> oder zeichne sie in einem <code>job.fake()</code> auf."
+}

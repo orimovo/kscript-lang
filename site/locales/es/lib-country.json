@@ -1,0 +1,18 @@
+{
+"79uzyewk_ExP_bXgRFKOnA":"<a href=\"#fn-phone\">teléfono</a>",
+"9kx1O-buO2gGPEiITV9u58":"El país correspondiente a este código de dos o tres letras, sin importar el uso de mayúsculas, o null.",
+"A3vn1iPbPyAtjIZZF4DKBm":"<a href=\"#type-Country\">País</a>",
+"Cp5rd64io_QScLFNG0QItJ":"<a href=\"#fn-languages\">idiomas</a>",
+"ESXzmHr7JcfmpjItL8R8po":"<a href=\"#type-Locale\">Configuración regional</a>",
+"NJbRVUldeHGgnakn8NWFqa":"Todos los idiomas de dos letras, identificados por código, para un menú de idiomas.",
+"OPWuXieiiIeZ4gTWJcHrjD":"Lee <code>fr</code>, <code>fr-CA</code>, <code>fr_ca</code>, <code>zh-Hant-TW</code> o <code>es-419</code>, con el idioma de dos letras, y devuelve su forma habitual. Devuelve null si no se conoce el idioma, el script o la región.",
+"OPpKfQtNlAbeGXN3eEDrSk":"Un idioma, con el script o el país que indique el código. <code>name</code> está en inglés, <code>ownName</code> en el propio idioma o es null si CLDR no tiene ninguno.",
+"OoRrwKco2AW5PNQes5vLeU":"kscript/country · Documentación de KScript",
+"Q9l16zE9pEIkb0B35-AJAx":"Un número de teléfono. <code>number</code> es el formato internacional, <code>+442079460958</code>, y <code>link</code> la dirección de un enlace que lo llama. <code>countries</code> usa el código.",
+"UsvyDXGkmxhQdMQzDV0oUl":"Lee un número de teléfono mientras se escribe, con espacios, puntos, guiones y paréntesis. Empieza por <code>+</code> o <code>00</code>, o <code>country</code> indica de dónde es. Devuelve null si no se conoce el código o si hay menos de 7 o más de 15 dígitos. No comprueba si el número está en uso.",
+"aLPt0-0ZKg6PigOKgSOXbE":"<a href=\"#fn-locale\">locale</a>",
+"gI30pPDKqwu-REzZu5WeWl":"<a href=\"#type-Phone\">Teléfono</a>",
+"n6TTlud1gSn0_Ps9mRTkq0":"kscript/country",
+"w-jOmoUgDVeDi1YhRc23ln":"Todos los países, por código, para elegir de una lista.",
+"zymSLAxzzsuEmpv_zk2BOa":"Un país o territorio de la norma ISO 3166. <code>currency</code> es su código ISO 4217, que <code>money</code> puede no tener. <code>callingCode</code> es su prefijo telefónico sin <code>+</code>."
+}

@@ -1,0 +1,15 @@
+{
+"4u6TMbbmiF9nfhzE5DmJmf":"<a href=\"#fn-members\">メンバー</a>",
+"B6gFjaqSe0RvM69sJb2nOo":"⚠️ ルームに参加するプログラムは、<code>rooms.receive()</code> を使って待機する必要があります。<code>socket.receive()</code> ではソケットが更新されず、1 分後にはどのルームにも参加していない状態になります。その時点から参加後 10 秒までの間に <code>send</code> または <code>members</code> が発生すると、ログに記録されます。",
+"EQFGJIbKNuAp85uNpz0t7h":"このソケットに <code>keep</code> が保存した値、または null です。ソケットの <code>close</code> イベント中はまだ読み取れますが、その後10秒で消えます。",
+"FNQOt-01NHquB3qOwSaQD4":"このサーバーのソケットを、指定した名前のルームに参加させます。ソケットが切断されている場合はfalseを返します。訪問者が送信したルーム名だけでは権限を与えません。まず、その訪問者が参加できることを確認してください。",
+"H7HsU0ZLdVrDTnhu1vOf8G":"<a href=\"#fn-leave\">離れる</a>",
+"HZ40W689BGbB-7Lwv0ytPH":"kscript/rooms",
+"PsFbVevqcaeh7sUqGjZGhW":"ソケットをルームから退出させます。ソケットがルームにいなかった場合はfalseを返します。",
+"TROdBh9MGZWrVzw5FGe_1H":"このサーバーのソケットに、最大 1,000,000 バイトのテキストを後続のイベント用に保存します。ソケットがなくなっている場合は false です。",
+"TSCs0qs8FGp49uNi8UrgFw":"⚠️ 共有ストアによってデータが削除されたソケットは、コード 4012 で閉じられます。テキストが失われている可能性があります。ページは再接続して再参加します。",
+"WDfjLgZBEZknr8YVmL33uF":"最大65,536文字のテキストをルーム内の全員に送信し、配信済みまたは配信待ちの人数を返します。このサーバーのメンバーにはすぐに届き、別のサーバーのメンバーには2秒以内に届きます。10秒間に最大4 MiBのテキストを配信待ちにできます。接続が切れたメンバーはルームから退出します。",
+"gwz6p4D6lqIpOPDpLGUOZU":"ルーム内の名前を重複なしで一覧表示します。",
+"q9GV8UmuGRpeLQvfMLaWAo":"バージョン<code>0.1.0-rc.1</code> · 依存関係: <a href=\"../../lib/shared/\">kscript/shared</a>、<a href=\"../../lib/socket/\">kscript/socket</a>",
+"y7JvbjKTHSxl9hmk2W755n":"部屋を管理している<code>socket.receive()</code>を、その代わりに使います。種類が<code>rooms</code>のイベントがそれを行うタイマーで、特別な指定は必要ありません。<code>close</code>イベントでは、すでに部屋を離れています。"
+}

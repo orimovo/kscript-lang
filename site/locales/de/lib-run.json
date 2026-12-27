@@ -1,0 +1,15 @@
+{
+"5e31A9g-YZ9WsK3RiWCzhh":"17.12-alpine, gelesen am 2026-12-25.",
+"7NZCrn08djZwnTBirdJ1qv":"Version <code>0.10.0</code>",
+"7p5UanQl3zcJxsvK604GFb":"8.12.2-alpine, ausgelesen am 2026-12-25.",
+"C3Ex-KZp0MrqAVqIwD_W0B":"8.4.13, gelesen am 2026-12-25.",
+"C5DicmXzMj5g-X-fmKJr_2":"v1.60.2, gelesen am 2026-12-25.",
+"HtmS-p5soU_uhHL1FuQWJ6":"1.1.0, gelesen am 2026-12-25.",
+"IB7FhqISq30odmi3mX2iqS":"v1.35.1, gelesen am 2026-12-25.",
+"JU25P0mYr39SkNjQgKQH1F":"9.2.2-alpine, gelesen am 2026-12-25.",
+"YZFzucFbg2ouNJwvnum6Ul":"Gibt ein Setup mit einem hinzugefügten benutzerdefinierten Sidecar-Container zurück. <code>secretFiles: {DB_PASSWORD_FILE: &quot;DATABASE_PASSWORD&quot;}</code> schreibt den Wert dieser Einstellung in eine Datei für den Container und den Pfad dazu in die Variable. <code>temp</code> benennt Ordner im Arbeitsspeicher.",
+"f6I6mbtdQEwKOFTS7w3dZg":"11.8.10, gelesen am 2026-12-25.",
+"hYyxBgCMBoVtNIOmw3rgdl":"Startet Provider neben der Anwendung, jeweils aus einem Image, das hier geprüft und festgeschrieben wird, zum Beispiel <code>postgresImage</code>. <code>image</code> oder <code>images</code> ersetzt es, und <code>external: true</code> bedeutet, dass der Provider anderswo ausgeführt wird. <code>database</code> benennt die Datenbank anstelle der Umgebung.",
+"lmrLWravg9nj3zvzc8-4Iy":"Von einem Provider erzeugter Deployment-Befehl: Programm, Argumente, Standardeingabe und erforderliche Variablennamen. Wird vor der Verwendung validiert; nur der Host gewährt die Ausführung. Ein Provider, der zuerst etwas erstellt oder hochlädt, gibt stattdessen <code>{steps: [...]}</code> zurück.",
+"su8khrY5VtjE6C6qgmx5jQ":"Gibt ein Setup zurück, dessen Ziel auf einen validierten Provider-Plan gesetzt ist. Der Plan muss zum Namen des Setups und zu einem zulässigen Programm passen. Ein <code>env(set:)</code>-Wert, der nicht im Plan enthalten ist, ginge verloren; das ist ein Fehler, der seinen Namen enthält. Andernfalls wird Validation ausgelöst."
+}

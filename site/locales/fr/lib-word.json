@@ -1,0 +1,12 @@
+{
+"8aWDC9iIS35i0roCawjz_9":"Liens, listes et identifiants dans 100 parties d’un document. Une liste contient 10 000 éléments.",
+"OjkiCG-fuBpc6jDv1xusMy":"Reste autour de ce qui reçoit son numéro à la fin, comme un lien. Un document ne contient aucun caractère de contrôle, donc aucun texte ne peut y ressembler.",
+"PFD2XJ_RfxCigzkX4F2qrj":"kscript/word",
+"SRjQTnCFgl__7vfTmQgCYU":"Trop volumineux pour un seul fichier Word. <code>found</code> et <code>limit</code> comptent le <code>unit</code>, par exemple <code>bytes</code>.",
+"WhwnjYrIhHSZBuYVpM-qi5":"Les espaces de noms qu’une partie peut utiliser.",
+"adS-rsImwvQEEArLqh7qnA":"Ce qui tient dans le travail d’un programme, avec de la place pour ce qui compose le document.",
+"d5ctHZqpZBCR5gfol7WBoW":"kscript/word · Documentation de KScript",
+"kygulGXfAAqSDEA7EXjLwA":"Version <code>0.2.0</code> · Dépend de <a href=\"../../lib/document/\">kscript/document</a>, <a href=\"../../lib/latex/\">kscript/latex</a>, <a href=\"../../lib/zip/\">kscript/zip</a>",
+"ofPS0CCipuUDT9vOYh_6Lr":"La liste à laquelle appartient une entrée, jusqu’à ce que les listes soient dénombrées.",
+"zqdEVkRvSNo5FE3kx-KoI-":"Le document au format Word, pour <code>routes.bytes</code> ou <code>io.replaceBytes</code>. Vous pouvez tout modifier : les titres, les listes, les tableaux, les légendes, les notes de bas de page et les formules sont de vrais éléments Word. <code>font</code> est le nom d’une police de caractères qui doit être installée sur l’ordinateur du lecteur. Un même document produit les mêmes octets. Déclenche TooLarge si le fichier dépasse la taille maximale, et document.DocumentError."
+}

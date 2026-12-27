@@ -1,0 +1,22 @@
+{
+"0dv7TW3CBQXyXLpFanROzb":"In un test: ciò che ha registrato finora, a qualsiasi livello. Qui non viene stampato nulla. Altrove fallisce con KS_TEST_ONLY.",
+"3o7gOcLpTh45aIbiCIY2vB":"kscript/log",
+"3ubxGVzcmHfVeYOtHCQ7Tq":"Un logger con un nome oppure con campi presenti in ciascuna delle sue righe.",
+"5mokvPRTJkK0r0oAsbb8AT":"Se viene scritta una riga di questo livello. Chiedilo prima di eseguire un lavoro che richiede solo quella riga.",
+"7J1JFY-Gf_V5kHlgc0RG68":"Qualcosa che una persona dovrebbe controllare, anche se il programma continua.",
+"B4ozPAPHh8lDx-vGP6bZAA":"kscript/log · Documentazione di KScript",
+"E4gh6DWeE_lAeogBGSUDHB":"Un logger le cui righe indicano da quale parte del programma provengono.",
+"GSrDiMziQqu6ZzBcwHhSBB":"Qualcosa che è successo, come previsto.",
+"JPOEhS6MZatKzMloiVThou":"<a href=\"#fn-warn\">avviso</a>",
+"Ju3P0M3WF7846At4niszeP":"<a href=\"#fn-enabled\">enabled</a>",
+"K-EzAF8ItuoMUagjP3k1tI":"<a href=\"#fn-named\">named</a>",
+"N_e0J1iy9iyFBJHF7-HuQI":"Qualcosa che non è riuscito.",
+"Pmdx2cPDsaQ8oCpCygalc5":"Dal meno al più grave.",
+"YI9PbcYsWYlRBVu6g1Z73d":"Un logger che aggiunge questi campi a ciascuna riga.",
+"_7U9M61Tk3htoyaMWl7bcq":"<a href=\"#fn-debug\">debug</a>",
+"euxIQmFjKe4WmU0qZE7KJ-":"<a href=\"#type-Logger\">Logger</a>",
+"j0GN3zVz6YuZHpsxJazADh":"Per chi cerca un errore. Scritto usando solo <code>--log-level debug</code>.",
+"phWSONeQ_EtTbUjWggJxYE":"<a href=\"#fn-Logger\">Logger</a>",
+"tmO0AicLhd6XFIkRJAxI-d":"<a href=\"#fn-entries\">voci</a>",
+"vyLfSlsxrUmF7VEQ0ntVW-":"Ciò che <code>entries()</code> fornisce a un test: i nomi e i valori della riga, dove un elemento nascosto è <code>&lt;hidden&gt;</code>."
+}

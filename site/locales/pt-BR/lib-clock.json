@@ -1,0 +1,21 @@
+{
+"13FsCkrA4QzoYYGNyC9J-T":"Versão <code>0.1.0</code> · Depende de <a href=\"../../lib/calendar/\">kscript/calendar</a>",
+"1F5C90fczGxriviMehFm2V":"Somente em um teste: mantém o relógio em um horário em milissegundos Unix até o fim do caso. null restaura o horário real. Fora de <code>kscript test</code>, a execução é interrompida com KS_TEST_ONLY.",
+"1mqi-XhH1uHdluTIv53DOj":"<a href=\"#fn-today\">today</a>",
+"1yGADbd5Ct2sDsbOh6tdmO":"Verdadeiro para hoje.",
+"26cMGd1j0P5pm5Oc81I8J-":"<a href=\"#fn-isPast\">jáPassou</a>",
+"2aMmblLNRPjt0U0NvdapjT":"A hora atual em milissegundos Unix, para caches, expiração e medição de tempo.",
+"6gHjhKpfM0mYafqCEoBd8E":"kscript/clock",
+"7_2BBPUIFjSDVMzYV3ToMK":"Verdadeiro por um dia após hoje.",
+"ER6pHXlfGNNIuKKMxVus2-":"Data de hoje: em UTC ou com um deslocamento em minutos a leste de UTC.",
+"ETGpELYsxdL3IPrQGE5riE":"<a href=\"#fn-millis\">millis</a>",
+"JBGZSwfVxsBPZKZwZ7Ki8J":"<a href=\"#fn-now\">agora</a>",
+"JGDNn37GUZIv_v7MHEHID1":"A data e a hora atuais: em UTC ou com um deslocamento, em minutos a leste de UTC.",
+"Lf5N7AvkP5fZDt5cjvCHpV":"<a href=\"#type-ClockError\">ClockError</a>",
+"O7kTiQWDK_zah1ceSyBImN":"kscript/clock · Documentação do KScript",
+"UW1u4dsadqfFpy8y0qr5X3":"Essa data não existe ou o deslocamento não está entre -840 e 840 minutos.",
+"Vr2SIZGNQm8WbB_loeas5N":"<a href=\"#fn-freeze\">freeze</a>",
+"fF95Z_BtZ_W4jg2PubT9Ju":"True durante um dia antes de hoje.",
+"k2r55OdLi_SLIFByisfTDJ":"<a href=\"#fn-isToday\">isToday</a>",
+"yiUVGTLtBny27WDU3ekeiT":"<a href=\"#fn-isFuture\">isFuture</a>"
+}

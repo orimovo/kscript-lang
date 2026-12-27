@@ -1,0 +1,3 @@
+{
+"hgzliVJUWdB6_1ESGIM_vf":"Строки <code>kscript-services.json</code>, использующие этот сервер: <code>redis</code> для <code>kscript/redis</code>, <code>jobs</code> для очередей и <code>shared</code> для <code>kscript/shared</code>. План никогда не хранит пароль: укажите его там, где стоит <code>PASSWORD</code>. При использовании <code>local: false</code> программа работает рядом с сервером в его сети контейнеров, а в строках указывается <code>rediss://</code>. В плане не настроен TLS: в <code>tlsNote</code> указано, что нужно изменить, чтобы обойтись без него."
+}

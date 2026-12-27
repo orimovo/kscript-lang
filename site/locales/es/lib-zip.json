@@ -1,0 +1,12 @@
+{
+"03FJPwMlESPWmRxJypXnqf":"Un archivo comprimido con algunos archivos, en el orden indicado. Se almacenan tal cual, sin compresión. Los mismos archivos generan los mismos bytes: cada uno tiene la fecha 1980-01-01 o la fecha <code>date</code> que pases como <code>2026-05-03</code>. Lanza ZipError si un nombre aparece más de una vez, y TooLarge si supera los 850.000 bytes o los 1.000 archivos. Cada byte que no sea texto cuenta como uno y medio.",
+"2-1BHaLtgsl1xxFOw5T3FG":"CRC-32 de cada byte, como cuatro tablas de bytes: KScript no tiene un operador de «o exclusivo», así que opera con bytes, cuyos resultados caben en una tabla.",
+"5UZIO8sssKl6yTdDP-0ZMz":"Un archivo para <code>zip.bytes</code>: su nombre en el archivo comprimido y su texto o bytes. Las carpetas se deducen del nombre: <code>images/owl.png</code>. Lanza ZipError si el nombre está vacío, tiene más de 255 caracteres, empieza por <code>/</code> o contiene <code>..</code>, <code>\\\\</code>, <code>:</code> o un carácter de control.",
+"OINRWk1YMotvlnShoiFHRe":"Un archivo de un archivo comprimido.",
+"QnRIXz0jTaFN35XDDZXxCf":"Un archivo que no se puede incluir en un archivo comprimido. El mensaje indica qué hay que cambiar.",
+"RYZZQnpesU3GJIbXC4HeNO":"<a href=\"#type-ZipError\">ZipError</a>",
+"TmmK0a2-x6pfo0vTsnC7P4":"kscript/zip",
+"bL_SL7iDMvkTkE-lD2RZzB":"Demasiado para un solo archivo comprimido. <code>found</code> y <code>limit</code> cuentan el <code>unit</code>: <code>bytes</code> o <code>files</code>.",
+"sBppTDuX_QkCw_g5AWTa7e":"kscript/zip · Documentación de KScript",
+"w5fn2CISbnhtSNifJoVX3W":"El entorno de ejecución detiene un programa, incluso si se ha superado cualquier catch, al alcanzar los 50 millones de pasos. La suma de comprobación tarda unos 40 pasos por byte de texto y 61 por byte de cualquier otra cosa."
+}

@@ -1,0 +1,18 @@
+{
+"0fMSUM_zS8-Xzg2kxzK8_l":"<a href=\"#type-Phone\">Telefone</a>",
+"28N0Yze75_OxmQbghPJlT5":"Lê <code>fr</code>, <code>fr-CA</code>, <code>fr_ca</code>, <code>zh-Hant-TW</code> ou <code>es-419</code>, com o idioma em duas letras, e retorna sua forma usual. Um idioma, script ou região desconhecido retorna null.",
+"9bZ6PgrBE0Njpx916yniW7":"<a href=\"#type-Country\">País</a>",
+"A2tYjpJDc1C0pVUJcLf-Tx":"<a href=\"#fn-phone\">telefone</a>",
+"A8Nbz-yCJVjKd4uIF_e_kP":"Lê um número de telefone enquanto as pessoas digitam, com espaços, pontos, traços e parênteses. Ele começa com <code>+</code> ou <code>00</code>, ou <code>country</code> indica de onde é. Retorna nulo quando o código é desconhecido ou há menos de 7 ou mais de 15 dígitos. Não verifica se o número está em uso.",
+"DGSWW3F5VfasbHEdWrz56j":"O país correspondente a este código de duas ou três letras, sem distinção entre maiúsculas e minúsculas, ou null.",
+"DlqPmhnjEt0ef7A_y6J2-M":"Um país ou território da ISO 3166. <code>currency</code> é seu código ISO 4217, que <code>money</code> talvez não contenha. <code>callingCode</code> é seu código telefônico sem <code>+</code>.",
+"FicnNik7nbxSbs0SIdBcNC":"Um número de telefone. <code>number</code> é o formato internacional, <code>+442079460958</code>, e <code>link</code> é o endereço de um link que liga para esse número. <code>countries</code> use o código.",
+"HyGHAVCc2K8bIXoYFGX3jZ":"Um idioma, com um script ou país se o código indicar um. <code>name</code> está em inglês, <code>ownName</code> no próprio idioma ou é null quando o CLDR não tem um.",
+"K3vvGE3GQiGz-BnqCNrvzx":"Todos os idiomas identificados por códigos de duas letras, para um menu de idiomas.",
+"K4BO2aqtXe9grEXG0kmgN2":"<a href=\"#type-Locale\">Localidade</a>",
+"KVdwkScf6hiTBniE0EJvWb":"<a href=\"#fn-locale\">localidade</a>",
+"_o7hNdx0D5WBFhZy0wY5ex":"Todos os países, por código, em uma lista para escolher.",
+"f0GhTwcbRGAU6I7JPbmplY":"<a href=\"#fn-languages\">languages</a>",
+"mYFV_MnNe2qK6Ai_Jzpwbh":"kscript/country · Documentação do KScript",
+"psfhuWM8Beyw8N9TC0mQcg":"kscript/country"
+}

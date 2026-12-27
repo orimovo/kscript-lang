@@ -1,0 +1,12 @@
+{
+"CEbN7pglQEjcf9yrxpVy2h":"一个 Word 文件装不下。<code>found</code> 和 <code>limit</code> 会统计 <code>unit</code>，例如 <code>bytes</code>。",
+"DDVj--FiPgcrQoMwR3wLh7":"作为 Word 文件的文档，可用于 <code>routes.bytes</code> 或 <code>io.replaceBytes</code>。用户可以更改其中的所有内容：标题、列表、表格、题注、脚注和公式都是真正的 Word 元素。<code>font</code> 是文本所用字体的名称，读者的计算机上必须安装该字体。同一文档会生成相同的字节。如果文件超过容量限制，则抛出 TooLarge；此外还会抛出 document.DocumentError。",
+"FFmtxEwtSXBRHWDsVr0j6T":"kscript/word",
+"GlbYhUktSucsHLXzsvNDIX":"版本 <code>0.2.0</code> · 依赖 <a href=\"../../lib/document/\">kscript/document</a>、<a href=\"../../lib/latex/\">kscript/latex</a>、<a href=\"../../lib/zip/\">kscript/zip</a>",
+"OtTRRj7wxaqs5rK025k3GQ":"适合一个程序处理的内容，并为构成文档的内容留出空间。",
+"a7QRCZ8DlC9wwD10LWC0qX":"部件可以使用的命名空间。",
+"eg0IIJ9R4UsryjKi54LvbD":"表示环绕最终获得编号的内容，例如链接。文档不包含控制字符，因此没有文本会被视为控制字符。",
+"kEzus5sPUOSEwrvJTNqX70":"kscript/word · KScript 文档",
+"kWlq_7jcR9ED3gddEiYoaD":"条目所属的列表，直到统计列表为止。",
+"k_h67j0vaDslJ9odudSpVD":"文档中 100 个部分里的链接、列表和 id。一个列表最多包含 10,000 个项目。"
+}

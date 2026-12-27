@@ -1,0 +1,3 @@
+{
+"dTA26tY8d9rNlCCSHv9gqC":"Decodifica una cadena de consulta en pares. Separa por delimitadores antes de desescapar y limita el tamaño a 8192 caracteres, o <code>most</code>, y a 128 pares. El modo de formulario trata los signos más como espacios."
+}

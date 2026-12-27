@@ -1,0 +1,18 @@
+{
+"-e77S49Li6ruD22f21epRI":"ライブラリでは、必要なコンパイラーの範囲を指定します。プロジェクトでは、実行するリリースまたはシリーズをkscriptのバージョンピンで指定します。",
+"4pZreYC3ZY5w73h9zsxFI0":"パッケージ化されたデスクトップアプリの名前、バージョン、ID、アイコン、ファイル、権限です。",
+"5dyDWAFq28dGLDv2zPO50m":"<a href=\"#setting-environments\">環境</a>",
+"AxTfIsQJXdAyke6qf5VH-Z":"<a href=\"#setting-build\">ビルド</a>",
+"HmKiu6WcDy6C2rMN_Xjx9Y":"ライブラリを、lib addでまとめて追加するパッケージの一覧にします。",
+"KWBdc9d8dTM9ZZJAiTQdgu":"ライブラリでのみ使えるコマンドを、ライブラリがどのように一覧表示するかです。",
+"OWo5bKdt9HsgQjOqSGV_Gg":"アプリケーションの設定ブロックに指定する値です。秘密情報は絶対に含めないでください。",
+"P6pZs2hEi4yr6hmNs8S7Wg":"ビルド済みプログラムに含まれるファイルです（build.files）。",
+"PMRb_wZyzR52h6da1vh-xm":"名前付きの環境。それぞれに独自の設定、オリジン、ポート、デフォルトのマークがあります。",
+"UfX_4BkR0tApbx5pQjHmtP":"<a href=\"#setting-check\">確認</a>",
+"XCNN-WBoDpyexqhons76Bt":"`kscript check`の警告レベルと、それらが基準とする標準です。",
+"jREgyCpr6IEiXvmvNy_LP9":"<a href=\"#setting-settings\">設定</a>",
+"o4N21s-1UksiX2UnL764ZP":"<a href=\"#setting-app\">app</a>",
+"qtvvEcmV-JuthUpmTas0NO":"<a href=\"#setting-menu\">メニュー</a>",
+"wZlHv3oA3yXxAIQ2cgocYM":"アプリケーションが許可するHTTPヘッダー、Cookieのドメイン、リダイレクト元の値、公開オリジン、およびリッスンするポートです。",
+"yd-9FBXbz6hJ8WN0VoKNmo":"<a href=\"#setting-bundle\">バンドル</a>"
+}

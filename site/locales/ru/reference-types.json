@@ -1,0 +1,6 @@
+{
+"3Lp1QOAWHP3dlT98Ih_PxG":"<a href=\"#type-datetime\">datetime</a>",
+"4iYZA8QC6pNR3-ujXewkQo":"<a href=\"#type-date\">дата</a>",
+"8PkQxiKGgEkuycTUWc00X5":"мс: int, секунды: float, минуты: float, часы: float, дни: float",
+"QbXfpAFvJ82sjKJySytvga":"<a href=\"#type-regex\">регулярное выражение</a>"
+}

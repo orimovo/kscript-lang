@@ -1,0 +1,22 @@
+{
+"0foyChK87Es4wHlOwXfM1s":"오류를 찾는 사람을 위한 내용이에요. <code>--log-level debug</code>만 사용해 작성돼요.",
+"1AyXpVwH5cCiVq0Z0qyBsq":"kscript/log · KScript 문서",
+"3bopp14a5ezEyem1sRvnMI":"프로그램은 계속 실행되지만 사람이 살펴봐야 하는 내용이에요.",
+"5_S7Sa5S_g2DQz3tuWFwXX":"심각도가 가장 낮은 것부터 가장 높은 것까지예요.",
+"6p-Gjn0aELZOkZnXw3lmys":"테스트에서: 지금까지 기록된 내용이에요. 수준에 관계없이 모두 포함돼요. 여기에는 아무것도 출력되지 않아요. 다른 곳에서 사용하면 KS_TEST_ONLY 오류가 발생해요.",
+"BelhFHb7HebMtfQZFbmqT-":"이 수준의 줄을 기록할지 여부예요. 줄만 필요한 작업을 시작하기 전에 확인해요.",
+"Er6S32rNb2PNcQWOePZZfW":"<a href=\"#fn-named\">이름 지정됨</a>",
+"JMUF-s-oikvM95Wj01yRlh":"실패한 항목이에요.",
+"KE-pKLMv3L7HoXJ6Oc4Cst":"<a href=\"#fn-debug\">debug</a>",
+"KSu8HInQ9-hIolergSBMyd":"<a href=\"#type-Logger\">로거</a>",
+"KceeGm74q4Tb1RTj_ZqiuU":"테스트에서 <code>entries()</code>가 제공하는 값: 행의 이름과 값이며, 숨겨진 항목은 <code>&lt;hidden&gt;</code>예요.",
+"Km3G9OumCVD6nX-afFRcsf":"예상대로 일어난 일이에요.",
+"Xv4-hAqiwgIPoIN0u_fqIT":"<a href=\"#fn-enabled\">사용 설정됨</a>",
+"ZnxmLKOfwktHrCzmv3jkO8":"<a href=\"#fn-Logger\">Logger</a>",
+"_4zXE7ehRkxMSpW_w0K9St":"kscript/log",
+"dD46effOi2SsEPYNXybdyW":"이름이 있거나 모든 로그 행에 필드가 포함되는 로거예요.",
+"djAvgOahkisJIZ_l7Nn8z_":"각 로그 줄에 이 필드들을 추가하는 로거예요.",
+"kYha1DvXBy1O5Mgqe3ddmL":"프로그램의 어느 부분에서 나온 줄인지 표시하는 로거예요.",
+"o2lXgLZlHR5dOqQRrxiWRY":"<a href=\"#fn-warn\">warn</a>",
+"wxzvPanfRxr3Q5uT5U75u_":"<a href=\"#fn-entries\">항목</a>"
+}

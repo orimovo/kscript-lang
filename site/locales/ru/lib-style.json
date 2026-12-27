@@ -1,0 +1,9 @@
+{
+"F6VdtpfVdNdHz6q5FUYkJl":"Что вызывает <code>rule</code>. <code>reason</code> указывает, какую часть он отклонил.",
+"i8QF5fSGugLEk5yy_3Lod0":"Одно правило CSS с переводом строки в конце для таблицы стилей, которую скрипт строит с помощью собственных циклов и условий. Каждое значение — текст или число; оно проверяется так же, как в <code>compile</code>, без слотов <code>$</code>. Именем может быть пользовательское свойство, например <code>--gap</code>, а селектором — <code>:root</code>. Объявления записываются в порядке имён, а не в указанном вами порядке: для переопределения добавьте второе правило. <code>minWidth</code> помещает правило в <code>@media (min-width: …)</code>. Если какая-либо часть не проходит проверку, возникает ошибка <code>StyleError</code>, и таблица стилей не будет отправлена частично.",
+"p4obiXNv8jpcWVC6fIZR_b":"<a href=\"#type-StyleError\">StyleError</a>",
+"pbtWFXAYESYAe6umor2Iv6":"Пользовательские свойства вложенных данных, например темы, прочитанной из файла JSON: <code>{color: {primary: &quot;#35f&quot;}}</code> возвращает <code>{&quot;--color-primary&quot;: &quot;#35f&quot;}</code>. <code>rule(&quot;:root&quot;, …)</code> проверяет и записывает их.",
+"wKOSfKI11wa5p3601xpj_-":"<a href=\"#fn-properties\">свойства</a>",
+"wOmBMlb6NzSXR7ijVa0pjM":"<a href=\"#type-Width\">Ширина</a>",
+"xEjY03OKkRqq5mHTi0jYcs":"Ширина экрана в пикселях для <code>minWidth</code> из <code>rule</code>, от 1 до 65535."
+}

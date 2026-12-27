@@ -1,0 +1,9 @@
+{
+"D7ys5TdX9UEhVHpd34bNQD":"⚠️ KScript 0.16.0より新しいバージョンが必要です。先に <code>kscript lib add kscript/terminal@rc</code> を実行してください。",
+"IHIl2wkBCuMK5eaudLkccq":"<code>kscript make app shop --fullstack</code>は<a href=\"../scaffolding/#a-site-that-saves\">保存するサイト</a>を作成します。<code>kscript make --list</code>はジェネレーターを表示します。",
+"La7mNedhw5RRZmXzRwHCkC":"<a href=\"#ask-and-answer\">質問と回答</a>",
+"XVXwTFWcsCairdW8ok6rwN":"独自のスクリプトからの問い合わせに権限は必要ありません。<code>password</code>、<code>choose</code>、<code>chooseMany</code>もあります。パイプから回答を渡すこともできます。<code>kscript tea.kscript &lt; answers.txt</code>",
+"Z3r7J4ZbS80G-405H31rBK":"<a href=\"../storage/\"><code>--read</code>、<code>--write</code>、<code>--edit</code>で許可したフォルダー内のファイルを読み取り、変更します</a>。",
+"iHeDSj8jp2czDrVOrYYZ0V":"ファイル名の後に入力された語を、型でチェックして受け取ります: <code>kscript hello.kscript Joan --loud</code>。<code>int</code>を返すと終了コードが設定されます",
+"nAOQKNoOPbQsG5rGd9XcmV":"質問と回答"
+}

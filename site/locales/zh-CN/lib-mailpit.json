@@ -1,0 +1,4 @@
+{
+"9KKtBgCKPT7W6RSyU-seH2":"版本 <code>0.2.0</code> · 依赖 <a href=\"../../lib/service-plan/\">kscript/service-plan</a>",
+"Q9Mt3aSCgxhXop4b2c4SXg":"<code>kscript-services.json</code> 的 <code>mail</code> 设置会将所有邮件发送到此收件箱。使用 <code>local: false</code> 时，邮件服务提供商会在旁边的容器中运行；<code>plain</code> 表示接受邮件在此网络中以明文传输。"
+}

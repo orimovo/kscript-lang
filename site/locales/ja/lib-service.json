@@ -1,0 +1,11 @@
+{
+"LO4VB6YSDj83VZRb6L8yhO":"<a href=\"#fn-callBytes\">callBytes</a>",
+"OdtFWUyAh9iFAlsPu-u37z":"<a href=\"#fn-inRequest\">inRequest</a>",
+"PUcsfGZKKaL48PUozUDjTS":"これがウェブリクエストとして実行されるかどうかを示します。ウェブリクエストの制限時間は合計5秒です。",
+"W0WETEb6lFgE7dGE8p-V0K":"フィールドの後にバイト列を送信します。古いサービスは<code>unavailable</code>を返します。",
+"k_Yv65_iTNZR0jBABooidD":"<a href=\"#fn-replace\">置換</a>",
+"tpI3tdLq7W3f8xGUbWbuaT":"サイズ制限なしで応答を要求し、全体が揃った時点でファイルを作成します。--write が必要です。パッケージの場合は、アプリケーションのマニフェストに &quot;write&quot; も必要です。",
+"ym-O3Umkl8KFIPHFlxqZQh":"<code>data</code> には、値を含む応答の本文のバイト列が格納されます。",
+"z5WVZWjgYTWedlnxnBCyR1":"読み取りを要求します。ホストはsql.query、およびGETかHEADを使うhttp.requestまたはhttp.requestBytes以外の操作を拒否するため、並列エントリーから呼び出せます。",
+"zAjZU2XHTL1Wb7ga9LSSB2":"saveと同様ですが、既存のファイルを置き換えます。--editが必要で、パッケージには「edit」も必要です。"
+}

@@ -1,0 +1,13 @@
+{
+"C7hCgMspFyWYujNsD3TaIE":"<a href=\"#fn-free\">libero</a>",
+"HcbIlbUsRYYNDO6HqEyTcU":"Chiavi di un singolo elenco, da 1 a 1000.",
+"LSOIR2DkRdCzJ5BpXaZ0G8":"Termina qualsiasi lease del lock, senza bisogno del lease. Per un titolare che è morto lasciandone uno lungo. ⚠️ Un titolare ancora in esecuzione continua: le sue risposte a <code>save</code>, <code>extend</code> e <code>unlock</code> sono false.",
+"MujHL5FAoxjZasL2QbZM3b":"Versione <code>0.1.0-rc.4</code> · Dipende da <a href=\"../../lib/service/\">kscript/service</a>",
+"OEwlI1ljxFjz5wTLoH8yn0":"Le chiavi dei valori attivi archiviati con questo gruppo, ordinate in base ai byte. Per la pagina successiva, passa l’ultima chiave come <code>after</code>.",
+"SGLmxuaaUCIg2aaKzh5XU6":"<a href=\"#fn-keys\">keys</a>",
+"V_yWXqv0GWUmoQKOg3bO6x":"Per quanto tempo resta valido un valore memorizzato, oppure null se non ce n'è uno.",
+"Wo6gLobsAXeWkOk9tWHtDR":"Memorizza un valore per ogni worker e lo restituisce. Con un <code>group</code>, la chiave rimane leggibile nello store, così <code>keys(group)</code> può elencarla. Senza, viene conservato solo il digest.",
+"l8x2_-sWvI1yi3KWUQbTXz":"Le intestazioni <code>RateLimit</code> che indicano a un client quanto del suo limite è ancora disponibile, per <code>-&gt;withHeaders(..)</code> o per la <code>headers:</code> di una risposta. Anche una chiamata rifiutata include <code>Retry-After</code>.",
+"m9gF9vdlnK_JucdkMuLzQ9":"<a href=\"#fn-headers\">header</a>",
+"oVixR5W5KHYguLZDstE67y":"Acquisisce il lock con il nome indicato, attendendo al massimo <code>wait</code> se è già detenuto da qualcun altro. Restituisce null se qualcun altro lo detiene. La lease dura <code>ttl</code>, fino a un giorno, anche se chi la detiene termina; perciò, se il lavoro ha una durata imprevedibile, imposta un <code>ttl</code> breve e rinnova la lease man mano che procedi con <code>extend</code>."
+}

@@ -1,0 +1,12 @@
+{
+"0M-9QB9D-uN_wvhozxCiAA":"<code>routes.bytes</code>または<code>io.replaceBytes</code>用のWordファイル形式のドキュメントです。見出し、リスト、表、キャプション、脚注、数式はWordの実際の要素なので、すべて編集できます。<code>font</code>は本文に使うフォント名で、読み手のコンピューターにインストールされている必要があります。同じドキュメントからは常に同じバイト列が生成されます。ファイルが上限を超える場合はTooLargeをスローし、document.DocumentErrorを返します。",
+"12ctduIUbse2SDxETWSbZT":"kscript/word · KScript ドキュメント",
+"2_zeodQEhpbAYc3sOPwG3C":"文書固有の内容を含め、1つのプログラムの処理に収まるものです。",
+"JD0669eINHBPAriN4exmFp":"リストが集計されるまで、エントリが属するリストです。",
+"Qt71Wgbc5r63OZAIjqbdoF":"パートが使用できる名前空間です。",
+"UxTzfDf72_2ZGtQ-zAizib":"リンクなど、末尾に番号が付くものの周囲に置きます。ドキュメントには制御文字が含まれないため、テキストがそのように見えることはありません。",
+"Wvr9YYmVP3Oi_W_9aFdpPC":"kscript/word",
+"dEYFSnCXshxusjggp2cxmQ":"ドキュメント内の100か所にあるリンク、リスト、ID。1つのリストには10,000項目が入ります。",
+"gPY14T4hUnKsuUq-qPMGYl":"1 つの Word ファイルには大きすぎます。<code>found</code>と<code>limit</code>は<code>unit</code>を数えます。たとえば<code>bytes</code>です。",
+"xrA7OHKc1Cu2D-2nYQ_ZIK":"バージョン <code>0.2.0</code> · 依存関係: <a href=\"../../lib/document/\">kscript/document</a>、<a href=\"../../lib/latex/\">kscript/latex</a>、<a href=\"../../lib/zip/\">kscript/zip</a>"
+}

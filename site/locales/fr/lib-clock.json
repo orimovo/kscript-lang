@@ -1,0 +1,21 @@
+{
+"-IzOYXmYQNb_yxE9sw0D7e":"Vrai pour un jour avant aujourd’hui.",
+"-YEBvIYDCK77mKxzevx7Z4":"<a href=\"#fn-freeze\">geler</a>",
+"16gdiXQ-n1PdAED2ZlVlMd":"Date du jour&#39;s : en UTC ou avec un décalage en minutes vers l’est.",
+"BDAivBW89SIibL47WlzLn2":"<a href=\"#type-ClockError\">ClockError</a>",
+"BNFwODK5Mv-1K15RBGHOwq":"<a href=\"#fn-millis\">millis</a>",
+"MseLWOEUqic9hn_QyAt1-h":"L’heure actuelle en millisecondes Unix, pour les caches, l’expiration et le chronométrage.",
+"Py-_UyY1NoMy1hh5eD7MyN":"Uniquement dans un test : fige l’horloge à une heure exprimée en millisecondes Unix jusqu’à la fin du cas. null rétablit l’heure réelle. En dehors de <code>kscript test</code>, le programme s’arrête avec KS_TEST_ONLY.",
+"V0ZLswTChVZWMfnaspAM-Z":"Vrai pour un jour après aujourd’hui.",
+"Xdt412cBSQx_aG5BTZ1t6X":"Cette date n’existe pas ou le décalage ne se situe pas entre -840 et 840 minutes.",
+"YGFlvTtTB7v9NWqDZWHv6h":"kscript/clock",
+"Yi2dLRvDy8Vd1T1Ay2igMo":"kscript/clock · Documentation KScript",
+"Z7ZaKWgwPAtl7hq2rbgmiM":"<a href=\"#fn-isFuture\">isFuture</a>",
+"al2BTO-XY56Ew_IvchTNzm":"Version <code>0.1.0</code> · Dépend de <a href=\"../../lib/calendar/\">kscript/calendar</a>",
+"eloidcJXMCaMycwRcb_nn3":"<a href=\"#fn-isToday\">isToday</a>",
+"gtwrXGqNy5nZIPcs9IZ4Ky":"Vrai pour aujourd’hui.",
+"n4XVt8oFBEKfLpBdPZO59C":"<a href=\"#fn-today\">aujourd’hui</a>",
+"qfcEPd3z5KgKak4tUbFAVp":"<a href=\"#fn-isPast\">isPast</a>",
+"vJQT5ywL6KAY0QIVDyGSOc":"La date et l’heure actuelles : UTC, ou selon un décalage en minutes à l’est de ce fuseau.",
+"yjJ9nHAuu4vTxwSbaSkMxv":"<a href=\"#fn-now\">now</a>"
+}

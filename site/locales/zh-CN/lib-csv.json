@@ -1,0 +1,12 @@
+{
+"5B3ToSkZSJmaqfZoEB0aF6":"解码结果：解析出的行；如果出错，则为空列表，并附有错误所在行号和面向用户的消息。",
+"Bwat8RVqBUx1pZqUqEJrSt":"指定首行中（引号外）出现最多的分隔符；如果没有，则使用逗号。使用 <code>spaces: true</code> 时，如果没有分隔符，且首行或第二行是由空格分隔的数字，则使用 <code>space</code>。",
+"XwBCDWpYX26lJMlzInTKSs":"<a href=\"#fn-hasHeader\">hasHeader</a>",
+"eiNp6WItIVeFDNzkq4YdRX":"第一行是否包含列名：如果第一行包含数字或重复的名称，则为 false；没有行时也为 false。",
+"iapi4GvakbD1d3-frOKQOf":"<a href=\"#type-Separator\">分隔符</a>",
+"jpaN2cC-IXbWcMADKHxC_b":"将行写为 CSV，使用 CRLF 换行，并对需要引号的字段加引号。所有行的非零列数必须相同；控制字符会被拒绝。文本长度仅受单个值可容纳的大小限制，即 1 MiB。",
+"s0_OJUacrAtyjPgUs9aUF2":"<a href=\"#fn-separatorOf\">separatorOf</a>",
+"t8rQ2w84e2dGAYJHXtWx-u":"将 CSV 文本解析为字段行。使用 <code>separator: space</code> 时，连续的空格会分隔单元格。多列表格中的空白行会被跳过。除非设置了 uneven，否则长度不一的行会报错。结果中会包含 Error 及其所在行，而不会抛出异常。表格大小只受单个值可容纳的数据量限制：最多 10,000 行，每行 10,000 个字段，大小为 1 MiB。",
+"vmRgTP_zAfkenqYuOUcorZ":"可以放在一行单元格之间的字符。",
+"wB9CEPq5qMUwOwoz_IVDAr":"encode 的结果：CSV 文本；如果出错，则返回空文本、所在行号（第一行为 1）以及面向用户的错误消息。"
+}

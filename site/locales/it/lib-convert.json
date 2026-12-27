@@ -1,0 +1,12 @@
+{
+"5APnxXiaOYQlWVCR9bc3mN":"<a href=\"#type-FileFormat\">FileFormat</a>",
+"6dE5_2RW5nSVq82cKSmD9d":"<a href=\"#fn-decodeText\">decodeText</a>",
+"AcaJSebZuCC1HFwSgiR4v4":"Versione <code>0.4.0</code> · Dipende da <a href=\"../../lib/csv/\">kscript/csv</a>",
+"GvEty6xKIpOrS73kE9rIiv":"Scrive un valore come testo JSON, YAML o CSV che convert può rileggere entro i suoi limiti. JSON è compatto oppure usa due spazi per livello se è indentato. YAML è sempre disposto su righe e racchiude tra virgolette il testo che potrebbe essere interpretato diversamente da chi lo legge. CSV accetta un elenco di elenchi o di mappe, i cui nomi diventano la prima riga. Genera Limit per testo di oltre 1 MiB e Csv per un valore che non è una tabella.",
+"Oe0N897SV58cT2eMYPoj28":"Legge testo JSON, YAML o CSV come dati. Per CSV usa la prima riga come intestazione, a meno che header non sia false; accetta un separatore diverso e converte in numeri le colonne elencate in numbers, usando null per le celle vuote. Genera un errore Json, Yaml o Csv per il testo che non riesce a leggere e Limit se il risultato supera la capacità. Ogni errore include una riga e un record, che sono null quando non sono noti.",
+"QUhxirtbgSnAmM47v1Njs8":"Il testo di un file ricavato dai suoi byte, nel formato usato da Excel e dagli strumenti Windows: UTF-8 con o senza indicatore dell'ordine dei byte, oppure UTF-16 che inizia con tale indicatore. L'indicatore viene escluso. Null per gli altri byte. <code>decodeText(io.readBytes(&quot;export.csv&quot;))</code>. Genera Limit per UTF-16 oltre 512 KiB.",
+"QzM5pSsJQN0MW4ioPq7gWn":"Il testo di una lista o di una mappa destinata a un file con questo nome: <code>.json</code>, <code>.yaml</code> oppure <code>.yml</code>, <code>.csv</code> o <code>.tsv</code> con tabulazioni, in entrambi i casi. Genera FileFormat per un altro nome e per gli errori generati da encode.",
+"RqgUquBijmpQ-Spb89W9iR":"<a href=\"#fn-encodeFor\">encodeFor</a>",
+"T8te7K8h99iyFUgTfuPtlW":"Formati di testo che convert può leggere e encode può scrivere.",
+"jChs-28AGl_Ub-bKHYvG45":"Il nome di un file non termina con un formato riconosciuto da encodeFor."
+}

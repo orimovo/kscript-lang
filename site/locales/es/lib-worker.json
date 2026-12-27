@@ -1,0 +1,14 @@
+{
+"0u6S7KvZE3MCbvbx9lRJ0V":"Compatibilidad con <code>kscript worker</code>. Toma el siguiente trabajo y espera hasta un segundo a que haya uno.",
+"3cryO7IfrhPJ0oJ7pFGAJH":"Versión <code>0.2.0-rc.9</code> · Depende de <a href=\"../../lib/job/\">kscript/job</a>, <a href=\"../../lib/queue/\">kscript/queue</a>",
+"5nrFYcm3MidIFdLS9sheQr":"Lo que hizo una ejecución de <code>worker(…)</code> con el trabajo que reservó. <code>code</code> indica por qué falló: <code>rejected</code> (el contenido no se ajustaba a su declaración), <code>failed</code> (el controlador respondió false), <code>threw</code> (el controlador lanzó una excepción), <code>unclaimed</code> (ningún trabajo de la lista es propietario del contenido) o <code>lost</code> (un trabajador murió durante el último intento de un trabajo de un lote).",
+"AgoULZvHSbq_ocn31smCHS":"---- kscript worker ----",
+"H8Zfto13QH8PR_EKv1ZuEs":"<code>kscript worker</code> escribe un pequeño programa de la aplicación alrededor de <code>take</code> y <code>settle</code>. La aplicación llama a su propio controlador entre ambos, así que el controlador tiene los permisos de la aplicación y esta biblioteca nunca lo conserva. Una ejecución de ese programa realiza como máximo un trabajo. Lo que responde una ejecución cuando tiene que volver a ejecutarse: después de un trabajo, y también después de uno que ha fallado.",
+"KixTLuLdu1OzyqfzXM36Hu":"El registro de mensajes fallidos. <code>kscript/queue</code> lo escribe y describe sus campos.",
+"XfXSM994yL3RBhrDcnGa6j":"<a href=\"#fn-threw\">lanzó una excepción</a>",
+"_AaULgdOMNS0IP1etpl9MG":"<a href=\"#fn-answered\">respondido</a>",
+"dC-a6qP6NT-4IFurILwnLP":"Compatibilidad con <code>kscript worker</code>: lo que respondió el controlador, si lanzó una excepción o si su registro rechazó la carga útil.",
+"fCn6bl_LA8Zf6AOLprqKVe":"<a href=\"#type-Turn\">Girar</a>",
+"hYErAFKyTfEzla6cR7MEBm":"Compatibilidad con <code>kscript worker</code>: un turno. <code>job</code> indica el controlador al que llamar con <code>data</code>. Si está vacío, no hay nada que llamar y la respuesta es <code>code</code>.",
+"vS-cSj5HzYfvvVixI34MaE":"Compatibilidad con <code>kscript worker</code>. Confirma, reintenta o abandona el trabajo de este turno, lo indica en una línea y devuelve lo que responde el programa."
+}

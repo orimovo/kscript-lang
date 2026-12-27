@@ -1,0 +1,15 @@
+{
+"1I7X2GcNRIuvJtYlDy_eih":"カスタムのサイドカーコンテナを追加した Setup を返します。<code>secretFiles: {DB_PASSWORD_FILE: &quot;DATABASE_PASSWORD&quot;}</code> は、その設定の値をコンテナ用のファイルに書き込み、そのパスを変数に格納します。<code>temp</code> はメモリ内のフォルダーに名前を付けます。",
+"1T8cf53TIHaEppDhrYsXCc":"17.12-alpine、2026-12-25に読み込まれました。",
+"91z1y02unn6sGZ_ililMZZ":"11.8.10、2026-12-25閲覧。",
+"HYJTcq6rGyk0HXJk7cXOXP":"8.12.2-alpine、2026-12-25に読み込み。",
+"Hb0zz8pFLufsZ0FkxIEkyT":"1.1.0、2026-12-25に読み込み。",
+"I3RwFjFRgg1XTgH7zjo2am":"9.2.2-alpine、2026-12-25 に読み取りました。",
+"NXIX-Zmt14uKoLExrl2hlz":"v1.60.2、2026-12-25に確認。",
+"QuFnehNAa7n3IHwuMYV-fJ":"8.4.13、2026-12-25閲覧。",
+"XMV8RGiPlxNsFY7FyQYmaX":"バージョン<code>0.10.0</code>",
+"bGEuOJF3eidT4JAKkR4cAD":"検証済みのプロバイダーPlanを宛先に設定したSetupを返します。PlanはSetupの名前と、許可されたプログラムに一致している必要があります。Planにない<code>env(set:)</code>の値は失われるため、その名前を示すエラーになります。それ以外の検証エラーではValidationをスローします。",
+"bK1CAgDvReaFjZfyU_mHvW":"アプリケーションと並行してプロバイダーを起動します。各プロバイダーには、<code>postgresImage</code>のように、ここで検証して固定したイメージを使用します。<code>image</code>または<code>images</code>でイメージを置き換えられ、<code>external: true</code>はプロバイダーが別の場所で実行されることを示します。環境変数の代わりに、<code>database</code>でデータベースを指定します。",
+"mT6uZt9qiaJluc5w9oFSqP":"v1.35.1、2026-12-25に閲覧。",
+"qXQ4igPqWST4Vt186rZsO5":"プロバイダーが生成するデプロイコマンドです。プログラム、引数、標準入力、必要な変数名が含まれます。使用前に検証されます。実行を許可するのはホストだけです。先にビルドまたはアップロードを行うプロバイダーの場合は、代わりに<code>{steps: [...]}</code>を指定します。"
+}

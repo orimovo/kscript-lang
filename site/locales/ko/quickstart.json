@@ -1,0 +1,9 @@
+{
+"3U1EsxsU13JxFBnJ96i1rz":"<a href=\"../storage/\"><code>--read</code>, <code>--write</code> 및 <code>--edit</code>으로 허용한 폴더에서 파일을 읽고 변경하세요</a>.",
+"LCXrljqlJ7lR1p4nLF61sp":"<a href=\"#ask-and-answer\">질문과 답변</a>",
+"MHtYxQdEN8H7BEFpJu1OUN":"묻고 답하기",
+"PCE0Bw7uWRQ8DMZEBF7d2R":"<code>kscript make app shop --fullstack</code>은 <a href=\"../scaffolding/#a-site-that-saves\">데이터를 저장하는 사이트</a>를 만들어요. <code>kscript make --list</code>는 생성기를 보여 줘요.",
+"U65jphJ587R85owK5ypX1i":"직접 작성한 스크립트는 요청할 때 권한이 필요하지 않아요. <code>password</code>, <code>choose</code>, <code>chooseMany</code>도 사용할 수 있어요. 파이프에서 답을 받을 수도 있어요: <code>kscript tea.kscript &lt; answers.txt</code>.",
+"V6l_grOrwAPjMmap5Cv4gC":"⚠️ KScript 0.16.0보다 최신 버전이 필요해요. 먼저 <code>kscript lib add kscript/terminal@rc</code>를 실행하세요.",
+"jKPdKiFkq-UiBDsKTAR7n5":"파일 이름 뒤에 입력한 단어를 가져오며, 타입으로 검사해요: <code>kscript hello.kscript Joan --loud</code>. <code>int</code>를 반환하면 종료 코드가 설정돼요"
+}

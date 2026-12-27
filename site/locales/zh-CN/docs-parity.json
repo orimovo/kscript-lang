@@ -1,0 +1,11 @@
+{
+"6lmQ0wZTBw5NK7nTrRBXR0":"<code>kscript mcp</code>，一个独立运行且不带授权的进程",
+"7pe6_V6diHt4MH0Idrl01Z":"没有授权、运行时间为 5 秒且内存为 64 MB 的进程。",
+"A0iOPaj2O51CAPZqN19221":"✅ 不带授权的脚本。⛔ 缺失：提示问题的答案、可供写入的文件夹和内存数据库，这些都是旧沙箱所具备的功能",
+"XsZfCa5GFjRtmaOkN1SvqS":"<code> </code><code></code>kscript <code> block fails </code>kscript check<code>. </code> <code></code><code>kscript error </code> 必须失败；<code> </code><code></code>kscript next <code> waits for a newer library; </code> <code></code><code>kscript fragment </code> 不会被检查，片段数量只能减少（目前为 43）",
+"aRKJLxQViDqR07dyfP4IXg":"<code>site.libraries</code>：索引、搜索和快速入门页面都使用全部内容；库页面使用其自身内容；指南页面不使用内容",
+"e__DiFhHGf4Qtf5c3nglsV":"✅ 已完成，且比旧版本少（<a href=\"#mcp\">以下</a>）",
+"evqhplJ-NA5iDgAAYrJJbJ":"贯穿各章节以及每个已安装库的 <code>describe</code>",
+"gY3rtnrhiS0J0OvPsW-7uP":"C# <code>kscript mcp</code> 工具 <code>search_docs</code>、<code>read_doc</code>、<code>lookup</code>、<code>list_make_commands</code>、<code>check_code</code>、<code>format_code</code>、<code>convert_code</code> 和 <code>run_code</code>。Rust [<code>kscript mcp</code>](mcp.md) 具有相同的工具，但没有 XML 转换功能。",
+"s-tI0tkH0zJ-sKyJ5fx8t-":"使用项目设置的工作进程"
+}

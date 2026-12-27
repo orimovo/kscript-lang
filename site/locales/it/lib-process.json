@@ -1,0 +1,5 @@
+{
+"T3iucTSrkc_4rLYvFUIMPY":"Viene arrestato con KS_PROCESS_TIMEOUT dopo <code>timeout</code>, fino a un massimo di 15m. La scadenza della richiesta o dell’esecuzione può arrestarlo prima.",
+"qA3NLNww3gp_gQlKSMFUkh":"<code>program</code> è il suo nome, se ne sono stati concessi diversi. Si avvia da <code>folder</code>, all’interno di <code>--read</code> oppure di <code>--write</code>, o nella stessa cartella se non ne è indicata una. Riceve le variabili in <code>env</code> e quelle di questo programma indicate da <code>keep</code> e concesse da <code>--read-env</code>, oltre a <code>input</code> in lettura. Con <code>show</code> scrive nel terminale mentre è in esecuzione e i due testi sono vuoti.",
+"srjFaAXk4Hx0ile7XJ3cT9":"Esegue un programma autorizzato con <code>--exec</code>. Ogni stringa è un argomento. Restituisce il codice di uscita e ciò che ha scritto, come testo UTF-8."
+}

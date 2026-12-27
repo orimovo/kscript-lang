@@ -1,0 +1,10 @@
+{
+"28zkC2-RFV8hKkMuZ8qD3Y":"<a href=\"#type-BucketError\">BucketError</a>",
+"cSp29gdTwgQOWItwNorlJ2":"kscript/bucket · Documentazione di KScript",
+"dUWArmN7-ZuJF-446Ayfbw":"<a href=\"#fn-Bucket\">Bucket</a>",
+"dvd1ZNTinKwSMGGRvgWtmF":"kscript/bucket",
+"jnfvvtp1FueOhV2JZ_GwtW":"Una voce di <code>buckets</code> nelle impostazioni del provider. Vedi <code>open</code>.",
+"ouiQsMGqCrqtOIkWr7qtCf":"Un file in un bucket o una cartella trovata da <code>list</code>. <code>modified</code> è in UTC, come <code>2015-10-21T07:28:00Z</code>. Un elenco non ha <code>type</code>.",
+"qtZQk-3HQ3Svw1DSP2Ceoy":"Il bucket che le impostazioni del provider chiamano <code>name</code>. <code>timeout</code> è il tempo massimo che <code>download</code> può impiegare. Ogni altra richiesta ha un limite di 4,5 s.",
+"wWlspVgBEi5GFCxrfP-sdz":"Un’operazione sul bucket che non è stata eseguita. <code>code</code> spiega il motivo; vedi il README."
+}

@@ -1,0 +1,13 @@
+{
+"H7YVCrJCofToZvjVtZrqAg":"Захватывает блокировку с указанным именем, ожидая освобождения не дольше <code>wait</code>. Если её удерживает кто-то другой, возвращает null. Блокировка действует <code>ttl</code>, но не более суток, даже если владелец завершится. Поэтому для работы неизвестной длительности задавайте короткий <code>ttl</code> и периодически обновляйте его с помощью <code>extend</code>.",
+"HD6eQ0lDdD52kwhNb1bCs_":"Ключи актуальных значений, сохранённых в этой группе, в порядке байтов. Чтобы получить следующую страницу, передайте последний ключ в <code>after</code>.",
+"OFnwDD1L_X1lSKuWOOxgFq":"Срок хранения значения или null, если его нет.",
+"OhotTLCNw7mvJ6A_R5q4Hx":"Ключи одного списка от 1 до 1000.",
+"TOSK1cPbgRhspUUE93MQcV":"Сохраняет значение для каждого worker и возвращает его. Если указать <code>group</code>, ключ остаётся читаемым в хранилище, поэтому <code>keys(group)</code> может вывести его в списке. Без него сохраняется только хеш.",
+"UXPye6OoBbIDnlpYpFUVz_":"<a href=\"#fn-keys\">ключи</a>",
+"bSJiOgiLcO_MOio2AAiTtP":"Версия <code>0.1.0-rc.4</code> · Зависит от <a href=\"../../lib/service/\">kscript/service</a>",
+"dG_H53KVVEVgDWN7_88hq8":"<a href=\"#fn-free\">бесплатно</a>",
+"ekjCk8XsygBsVdAiFLq0_P":"Прекращает любую аренду блокировки, даже если срок аренды ещё не истёк. Используйте для завершившего работу владельца, оставившего долгую аренду. ⚠️ Владелец, который всё ещё работает, продолжит работу: его <code>save</code>, <code>extend</code> и <code>unlock</code> вернут false.",
+"lLd8v1p6SIvflOfvH_6JNG":"<a href=\"#fn-headers\">headers</a>",
+"yClJP9o2ksNrcySYVYLnzO":"Заголовки <code>RateLimit</code>, сообщающие клиенту, сколько запросов осталось в его лимите: для <code>-&gt;withHeaders(..)</code> или для <code>headers:</code> ответа. В отклонённом вызове также есть <code>Retry-After</code>."
+}

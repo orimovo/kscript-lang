@@ -1,0 +1,4 @@
+{
+"F0i1nQLPZGvFV9T1Njul2_":"Versione <code>0.2.0</code> · Dipende da <a href=\"../../lib/service-plan/\">kscript/service-plan</a>",
+"m4bSPrtg3OMjKov6xzJMrW":"Le impostazioni <code>mail</code> per <code>kscript-services.json</code> che inviano tutte le email a questa casella. Con <code>local: false</code> il provider viene eseguito in un container accanto a essa, mentre <code>plain</code> accetta che questa rete trasmetta email in chiaro."
+}

@@ -33,8 +33,8 @@ class TestArchives(unittest.TestCase):
         self.assertEqual(WORKFLOW.count("RUSTC_WORKSPACE_WRAPPER:"), 1)
         compile_cli = producer.split("RUSTC_WORKSPACE_WRAPPER:")[0].rsplit("- if:", 1)[1]
         self.assertIn("matrix.suite == 'host'", compile_cli)
-        self.assertEqual(WORKFLOW.count("KSCRIPT_TEST_DOCS_DIR:"), 2)
-        share = tests.split("KSCRIPT_TEST_DOCS_DIR:")[0].rsplit("- if:", 1)[1]
+        self.assertEqual(WORKFLOW.count("KSCRIPT_TEST_DOCS_DIR:"), 3)
+        share = tests.split("KSCRIPT_TEST_DOCS_DIR:")[1].rsplit("- if:", 1)[1]
         self.assertIn("matrix.suite == 'host'", share)
         self.assertIn("steps.archive.outputs.ready == 'true'", share)
         self.assertIn("KSCRIPT_REQUIRE_RELEASED_CATALOGUE", share)
@@ -63,7 +63,7 @@ class TestArchives(unittest.TestCase):
                 self.assertIn("!cancelled() && !inputs.docs && inputs.only == ''", consumer)
             elif suffix == "-macos":
                 self.assertIn("shard: ${{ fromJSON(inputs.of == 4 && '[1, 2, 3, 4, 5, 6]' || inputs.shards) }}", consumer)
-                self.assertIn("inputs.of == 4 && matrix.os == 'macos-15' && matrix.suite == 'host' && 6 || inputs.of", WORKFLOW)
+                self.assertIn("inputs.of == 4 && (matrix.os == 'macos-15' || matrix.suite == 'default') && 6 || inputs.of", WORKFLOW)
             elif suffix == "-windows":
                 self.assertIn("shard: ${{ fromJSON(inputs.of == 4 && '[1, 2, 3, 4, 5, 6, 7, 8]' || inputs.shards) }}", consumer)
                 self.assertIn("inputs.of == 4 && matrix.os == 'windows-2022' && matrix.suite == 'host' && 8 ||", WORKFLOW)
@@ -72,6 +72,19 @@ class TestArchives(unittest.TestCase):
         self.assertIn("if: contains(needs.*.result, 'success')", WORKFLOW)
         self.assertIn("shared-key: frontend-frontend", WORKFLOW.split("\n  frontend:\n")[1].split("\n\n")[0])
 
+    def test_weighted_host_workers_use_the_same_planner_on_fallback(self):
+        self.assertIn("inputs.of == 4 && matrix.os == 'windows-2022' && matrix.suite == 'host' && 8", WORKFLOW)
+        planner = WORKFLOW.split(" -B tools/host_shards.py")[0].rsplit("- if:", 1)[1]
+        self.assertIn("matrix.suite == 'host' && runner.os == 'Windows' && inputs.only == '' && env.PARTITIONS == 8", planner)
+        self.assertIn("KSCRIPT_REQUIRE_RELEASED_CATALOGUE", planner)
+        self.assertIn("KSCRIPT_TEST_BATCH_NATIVE", planner)
+        self.assertIn("KSCRIPT_TEST_DOCS_DIR", planner)
+        self.assertNotIn("shell: bash", planner)
+        command = WORKFLOW.split(" -B tools/host_shards.py")[1].split("      # Every target")[0]
+        self.assertIn("--archive-file target/archive/tests.tar.zst", command)
+        self.assertIn('--locked --features "host,lsp,mcp,fmt,debug,ide,fast-build" --bins --tests', command)
+        self.assertEqual(WORKFLOW.count("env.PARTITIONS != 8 && inputs.only == '' && steps.archive.outputs.ready"), 2)
+
     def test_extra_partitions_cover_both_native_default_suites_once(self):
         default = WORKFLOW.split("\n  frontend-default:\n")[1].split("\n\n")[0]
         self.assertIn("inputs.of == 4 && (matrix.os == 'windows-2022' || matrix.os == 'macos-15') && "
@@ -79,7 +92,7 @@ class TestArchives(unittest.TestCase):
         full = re.search(r"shard: .*fromJSON\(inputs.of == 4 && '(.+)' \|\| inputs.shards\)", default)
         shards = json.loads(full[1])
         excluded = re.findall(r"- \{os: (.*?), shard: (\d+)\}", default)
-        for system, count in (("ubuntu-24.04", 4), ("macos-15", 7), ("windows-2022", 7)):
+        for system, count in (("ubuntu-24.04", 6), ("macos-15", 7), ("windows-2022", 7)):
             selected = [i for i in shards if (system, str(i)) not in excluded]
             self.assertEqual(selected, list(range(1, count + 1)))
         self.assertEqual(WORKFLOW.count("matrix.suite == 'default' && matrix.shard == env.PARTITIONS"), 2)
@@ -116,7 +129,7 @@ class TestArchives(unittest.TestCase):
         self.assertIn("strategy: *scurry-pool", mac)
         self.assertIn("steps: *scurry-steps", mac)
         self.assertIn("KSCRIPT_REQUIRE_RELEASED_CATALOGUE: '1'", mac)
-        self.assertIn("runner.os == 'Windows' && inputs.only == '' && steps.archive.outputs.ready == 'true'", WORKFLOW)
+        self.assertIn("runner.os == 'Windows' && env.PARTITIONS != 8 && inputs.only == '' && steps.archive.outputs.ready == 'true'", WORKFLOW)
         self.assertEqual(WORKFLOW.count("role: verify"), 2)
         for role in ("producer", "worker"):
             self.assertEqual(WORKFLOW.count("role: " + role), 1)

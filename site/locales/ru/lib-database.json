@@ -1,0 +1,17 @@
+{
+"3vAYB6CqnetRs4dYDdzqDc":"Запускает сидеры <code>database/seeders</code> в порядке имён файлов или только сидер из файла <code>name</code> и возвращает имена запущенных сидеров. При первой выброшенной ошибке выполнение останавливается, а ранее сохранённые данные остаются.",
+"6-pvpDUz7PqE-qfbBHCc-t":"<a href=\"#fn-requiredRun\">requiredRun</a>",
+"Hd8qXadlq5sxIuQxcuSpiu":"<code>kscript db</code> со словами после него. Ничего не выводит: CLI отображает <code>text</code> и записывает <code>files</code>.",
+"M4rjCxyhP3whGD66oZUgwa":"Расположение базы данных. <code>waiting</code> содержит имена файлов, которые ещё не запускались.",
+"Q8MuyL2zH6hLYhZNHsL0Zb":"Сидер задаёт сохраняемые данные в <code>fn run()</code> с помощью моделей или SQL.",
+"SIP0TNG_UIaReuIOkzTecD":"Запускает ещё не выполненные миграции по порядку и возвращает текущую версию базы данных. Если список не указан, используются файлы из <code>database/migrations</code>. Либо выполняются все миграции, либо ни одна. Если в миграции указано заполнение начальными данными, оно запускается на соответствующем месте; если последующая миграция завершится с ошибкой, результаты предыдущих сохраняются.",
+"VlvuZBVw_Kf8B88Nnp5PWD":"Запускает сидер с указанным именем.",
+"_VHiBfiQIySPH-xQxWHpMB":"Версия <code>0.1.0-rc.8</code> · Зависит от <a href=\"../../lib/migration/\">kscript/migration</a>, <a href=\"../../lib/orm/\">kscript/orm</a>, <a href=\"../../lib/sql/\">kscript/sql</a>",
+"btTBRvdptsRY-OuTcDYRYu":"То, чем заполняется база данных. Файл в <code>database/seeders</code> экспортирует одно значение: <code>export seeder books { fn run() { .. } }</code>.",
+"mj7vDLNHXshpc8wD8izoQI":"<a href=\"#type-Seeder\">Seeder</a>",
+"nNi0nR64FLtlzKWf7_Euik":"Количество выполненных миграций и имена ожидающих файлов: <code>database.status().waiting</code>.",
+"qZAjmgxSdBbYjDQJLJ7zxM":"kscript/database · Документация KScript",
+"rSCYqllWX9eOLHVlxvI9a6":"Отменяет последние миграции <code>database/migrations</code> и возвращает оставшуюся версию. <code>lose</code> указывает, что может быть потеряно, как и в migrate().",
+"uVO9FitwVgDI4s7pY7NM7I":"kscript/database",
+"zvdP_uL4N3iNnt6Gn_2oHt":"Одна миграция, создающая таблицы этих моделей: <code>database.tables([Author, Book])</code>. Для каждой таблицы создаются ключ, столбцы, значения по умолчанию, правила и уникальные поля, внешний ключ с индексом для каждого поля, содержащего ID другой модели, и таблица связей для <code>ManyToMany</code>. Порядок списка не имеет значения. Для модели, не включённой в список, таблица уже должна существовать. Выбрасывает ModelError, если двум моделям сначала нужны строки друг друга или если план содержит более 256 инструкций."
+}

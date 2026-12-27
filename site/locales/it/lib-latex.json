@@ -1,0 +1,21 @@
+{
+"4fX7PxB9aKQZYENE5A9cYM":"Una formula in MathML, che i browser visualizzano senza script. <code>block: true</code> serve per una formula su una riga a sé. Ogni carattere al suo interno viene sottoposto a escaping, così può essere inserita direttamente in una pagina.",
+"7OvoSCEJUPXfBLwfvZvHMN":"<a href=\"#fn-mathKind\">mathKind</a>",
+"JBGjUtow_1dNGVIjoOH9Be":"I comandi di una formula. Ogni tabella è un testo, come se una mappa venisse ricreata per ogni formula: un nome, il suo carattere e il suo tipo come in <code>Node</code>. Il primo nome di un carattere è quello che <code>mathSource</code> scrive.",
+"QUeQEo7YwZHS6_cjRmkrdu":"<a href=\"#fn-mathLetter\">mathLetter</a>",
+"ZopF_T06tFEJQOxghEaw77":"Il tipo di un elemento, dove <code>f</code> è un operatore o una parola come <code>sin</code>.",
+"_SfGDSLlUGszqykBPsKNtk":"Una cella di una matrice.",
+"bWN51I5uJ4gSMlpDZmVs_X":"Le lettere dei caratteri, nell'ordine di PLAIN.",
+"dhUDUUUAzkUoMPCYGzDo4R":"Un elemento di una formula. Gli elenchi contengono, in ordine, gli elementi di una riga. <code>kind</code> di un atomo è <code>o</code> per uno normale, <code>b</code> tra due valori come <code>+</code>, <code>r</code> per una relazione come <code>=</code>, <code>(</code> o <code>)</code> per una parentesi e <code>p</code> per la punteggiatura. Determina lo spazio attorno all'elemento. <code>font</code> è vuoto, oppure <code>rm</code>, <code>bf</code>, <code>it</code>, <code>sf</code>, <code>tt</code>, <code>bb</code>, <code>cal</code> o <code>frak</code>. <code>size</code> di una frazione è <code>d</code> per la dimensione di una formula su una riga propria, <code>t</code> per quella all'interno di una riga, oppure vuoto. <code>limits</code> dispone sopra e sotto un operatore gli elementi indicati, in una formula su una riga propria. <code>named</code> indica un elemento che è una parola, come <code>lim</code>. <code>form</code> è il nome dell'ambiente e <code>sides</code> contiene <code>l</code>, <code>c</code> o <code>r</code> per ogni colonna. <code>accent</code> è un nome come <code>hat</code>.",
+"eCjs9qxvnMsJB2duIrnDsL":"<a href=\"#type-Node\">Node</a>",
+"eYQtu7hi8aKeVdjiMHDymq":"Le parti di una formula in LaTeX, riscritte a partire da ciò che è stato letto: non può contenere altro. Richiede i pacchetti amsmath, amssymb e mathtools.",
+"iCvhz-vdkGs0ZGRQaoy_T3":"Una lettera o una cifra in un font di formule, come il carattere che Unicode le assegna: <code>R</code> in <code>bb</code> è <code>ℝ</code>. Qualsiasi altro carattere resta invariato. I font sono <code>bf</code>, <code>bb</code>, <code>cal</code>, <code>frak</code>, <code>sf</code> e <code>tt</code>.",
+"mEM2wEiMLfYJFCOW9abqXM":"Legge una formula, ad esempio <code>\\\\frac\\{1\\}\\{2\\}</code>, e la scompone nei suoi elementi per una libreria che la disegna. Scrivila tra apici singoli, così KScript lascia invariati i backslash e le parentesi graffe. Genera MathError per un comando sconosciuto, indicando il nome, e per qualsiasi formula che superi i 2.000 caratteri o i 12 livelli.",
+"mlvA_d4M10Vg4cTNHcVqzJ":"Con un asterisco quando ciò che segue è disposto sotto la parola.",
+"oWUVGi4e1M_1f-tBLjuX7C":"Testo che LaTeX stampa così com'è: ogni carattere con un significato in LaTeX viene scritto in modo da non averne alcuno.",
+"rB6nMTPNt4j-ublnW0Vw0J":"<a href=\"#fn-mathSource\">mathSource</a>",
+"wVG_lOk65AyQK_6WGc6vPf":"Dimensioni che si ottengono automaticamente.",
+"x3irPDFO2olVukYQz_YJ_L":"Il controllo di <code>docblock</code> per un testo che hai a disposizione. Per richiedere un sorgente più lungo, usa <code>most</code>, fino a 262144 caratteri.",
+"yAVHdK646-5gHNAxGzBD8j":"<a href=\"#fn-mathml\">mathml</a>",
+"zoYkNRzrSqmoT3Ey_2mf8Y":"Una formula che non può essere letta. <code>command</code> è il comando, il simbolo o il nome in corrispondenza del quale si è fermata, e <code>at</code> la sua posizione, contando da 1."
+}

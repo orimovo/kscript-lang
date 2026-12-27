@@ -1,0 +1,21 @@
+{
+"20AC599rbrruY1r9R363Pz":"以 MathML 表示的公式，浏览器无需脚本即可绘制。<code>block: true</code>用于独占一行的公式。其中的每个字符都会转义，因此可以直接放入页面。",
+"4jQu5TLYekj4WE8pkiSPwm":"<a href=\"#fn-mathSource\">mathSource</a>",
+"57I8glZ0ukU-Dk8Vr1HN5w":"公式的命令。每个表格是一段文本，因为每个公式都会重新构建映射：名称、对应的字符，以及其类型（如 <code>Node</code>）。字符的第一个名称是 <code>mathSource</code> 写入的名称。",
+"7-fGu0MfuMv8N-qQpZ9FNT":"公式字体中的字母或数字字符，使用 Unicode 为其指定的字符表示：<code>bb</code> 中的 <code>R</code> 是 <code>ℝ</code>。其他字符保持原样。字体包括 <code>bf</code>、<code>bb</code>、<code>cal</code>、<code>frak</code>、<code>sf</code> 和 <code>tt</code>。",
+"9gLu1XQURKRj2tJGi8AxUm":"检查你持有的文本的 <code>docblock</code>。较长的源内容通过 <code>most</code> 请求，最多 262144 个字符。",
+"F4EBkXJrpbTWGJX6J4EwT0":"一段内容的种类，其中 <code>f</code> 是运算符或像 <code>sin</code> 这样的单词。",
+"JASC5qAAjxK5_EyYcjyGZw":"<a href=\"#type-Node\">节点</a>",
+"NDZEG3wW4cSKB1KS7RjwVK":"公式的各个部分以 LaTeX 形式表示，并根据读取的内容重新生成：其中不能包含其他内容。需要使用 amsmath、amssymb 和 mathtools 宏包。",
+"NUe4ScVvXuYgKZ9JwkpZmh":"无法读取的公式。<code>command</code> 是解析停止时遇到的命令、标记或名称，<code>at</code> 是它的位置，从 1 开始计数。",
+"ZPM2w1_NXLQEpxBvKjPMSA":"自动生成正确结果的尺寸。",
+"f47F37M8ndRhmP6DqrgcwH":"矩阵中的一个单元格。",
+"jqvdi-jhz5rdqUHZFRVW1H":"<a href=\"#fn-mathml\">mathml</a>",
+"k--bY3k62zIPmtA-TM7wF7":"将公式（例如 <code>\\\\frac\\{1\\}\\{2\\}</code>）解析为各个组成部分，供绘制公式的库使用。请用单引号括起来；KScript 不会处理其中的反斜杠和花括号。对于未知命令（会附带其名称），以及长度超过 2,000 个字符或嵌套超过 12 层的内容，会抛出 MathError。",
+"or-17WCJ5bMhR-6QrXj5fx":"LaTeX 按原样打印的文本：每个在 LaTeX 中具有特殊含义的字符都会以失去其特殊含义的方式书写。",
+"pvxmVl4VMfy_uoeLjGs4Dj":"如果下方内容位于单词下方，则加上星号。",
+"sjqq99F0N8tzAF8K_-SBIT":"<a href=\"#fn-mathKind\">mathKind</a>",
+"tkNDdbiG7_KsNy_Ug0wLDx":"<a href=\"#fn-mathLetter\">mathLetter</a>",
+"vDINW64mOXdCmwYCjDPbwe":"字体的字母，按 PLAIN 的顺序排列。",
+"vU6X5NQjcVpKJoSZTFVsS5":"公式的一部分。列表按顺序保存一行中的各部分。原子的 <code>kind</code> 可以是 <code>o</code> 普通文本、<code>b</code> 位于两个值之间（例如 <code>+</code>）、<code>r</code> 表示关系（例如 <code>=</code>）、<code>(</code> 或 <code>)</code> 括号，也可以是 <code>p</code> 标点符号。它决定周围的间距。<code>font</code> 为空，或为 <code>rm</code>、<code>bf</code>、<code>it</code>、<code>sf</code>、<code>tt</code>、<code>bb</code>、<code>cal</code> 或 <code>frak</code>。分数的 <code>size</code> 可以是 <code>d</code>，用于独占一行的公式大小；<code>t</code>，用于行内公式大小；也可以为空。<code>limits</code> 会将运算符上下方的内容放在运算符处，用于独占一行的公式。<code>named</code> 标记文字形式的运算符，例如 <code>lim</code>。<code>form</code> 是环境名称，<code>sides</code> 对每一列使用 <code>l</code>、<code>c</code> 或 <code>r</code>。<code>accent</code> 是一个名称，例如 <code>hat</code>。"
+}

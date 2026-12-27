@@ -1,0 +1,12 @@
+{
+"1P2VypxpZwLSBp6MR_iyHu":"Resultado da decodificação: as linhas analisadas ou uma lista vazia com um erro, a linha em que ele ocorre e uma mensagem para as pessoas.",
+"7vvpmkyOzcdQ1333CeHYD9":"Se a primeira linha contém os nomes das colunas: false se houver um número ou um nome repetido, e também quando não há linhas.",
+"AB2xZnlsmRCxzK7KiyUesX":"Indica o separador mais usado na primeira linha, fora das aspas; se não houver, usa a vírgula. Com <code>spaces: true</code>, será <code>space</code> quando não houver nenhum e a primeira ou a segunda linha tiver números separados por espaços.",
+"E_oT87V38lCl7z61II7W60":"<a href=\"#fn-separatorOf\">separatorOf</a>",
+"Ti0s8Aa9KYAEWvOE_PHJUb":"<a href=\"#type-Separator\">Separador</a>",
+"bHSqnmygo5kSFD27rwTAMD":"Caracteres que podem ficar entre as células de uma linha.",
+"ewWXShZBxBrHTIQNGdDKOO":"<a href=\"#fn-hasHeader\">hasHeader</a>",
+"jY2f9P7OWlk21scUn2NU5S":"Grava linhas como CSV com quebras de linha CRLF, colocando entre aspas os campos que precisam. As linhas devem ter a mesma quantidade não nula de colunas; caracteres de controle são rejeitados. O texto é limitado apenas ao que um valor comporta: 1 MiB.",
+"uNegOj_K60z5_2XphElSoW":"Analisa o texto CSV em linhas de campos. Com <code>separator: space</code>, sequências de espaços separam as células. Uma linha em branco numa tabela com várias colunas é ignorada. Linhas com comprimentos diferentes geram um erro, a menos que uneven esteja definido. O resultado contém um Error e o número da linha, em vez de lançar uma exceção. Os limites são apenas os do que um valor pode conter: 10.000 linhas, 10.000 campos por linha e 1 MiB.",
+"zi5zQrqh8xsFTVCzyKKgQz":"Resultado da codificação: o texto CSV ou um texto vazio com um erro, a linha em que ele está (a primeira é 1) e uma mensagem para as pessoas."
+}

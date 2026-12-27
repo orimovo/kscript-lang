@@ -1,0 +1,18 @@
+{
+"-DgoPQd4zdQJY7C7DnO4zc":"<a href=\"#setting-bundle\">pacote</a>",
+"2g-_nrbaM7Cm9luJCxFS9C":"<a href=\"#setting-build\">build</a>",
+"4J24gICya-5QVnFxETkAAE":"<a href=\"#setting-settings\">configurações</a>",
+"PRoRrw1TfGKktodtGS_2Nh":"Os arquivos que um programa compilado carrega, como build.files.",
+"SqgpHTGqva1A-bdyjq7-Jw":"Transforma uma biblioteca em uma lista de pacotes que lib add adiciona em conjunto.",
+"ZVyYirQmXqZ0G-NM7AWKmd":"Os níveis dos avisos de `kscript check` e o padrão a partir do qual começam.",
+"bydBDxrpKEcqD5IoBWkdSA":"Como uma biblioteca lista os comandos disponíveis apenas quando ela está presente.",
+"j-woNLhUJhOmZy3JHcSOMw":"<a href=\"#setting-app\">app</a>",
+"j4aDCE7nDoxJpMoXmcx3UD":"Ambientes nomeados, cada um com suas próprias configurações, origem, porta e marca padrão.",
+"kC0e9fcYOcmBacI4dX3wxR":"Valores do bloco de configurações do aplicativo. Nunca são secretos.",
+"oQsIT6CoMwvfBvmz8avXaA":"<a href=\"#setting-check\">verificar</a>",
+"sqAMX5M4nfW8iExGAMTWqo":"<a href=\"#setting-environments\">ambientes</a>",
+"us_n0Bm9YWW81ewDNMNOuQ":"Em uma biblioteca, o intervalo de versões do compilador de que ela precisa. Em um projeto, a versão ou série que a executa, de acordo com a versão fixada de kscript.",
+"yISxihi2cB92ktpZKjtmlI":"Valores de cabeçalho HTTP, domínio de cookie e origem de redirecionamento permitidos pelo aplicativo, sua origem pública e a porta em que ele escuta.",
+"zYrgEfF3GCIWV8qZJuaXaF":"<a href=\"#setting-menu\">menu</a>",
+"zjFWgpLSssl2WdlaaHREqB":"O nome, a versão, o id, o ícone, os arquivos e as permissões de um aplicativo desktop empacotado."
+}

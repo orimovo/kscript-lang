@@ -1,0 +1,21 @@
+{
+"5Lv_jkK6tkaj3DLeCceUj0":"<a href=\"#fn-isToday\">isToday</a>",
+"669uSIvXJno8A6gPmcpMVW":"<a href=\"#type-ClockError\">ClockError</a>",
+"7GVDjvRr5Ctc7vLEzHnVOa":"<a href=\"#fn-today\">heute</a>",
+"9HslG6bML4OIkBn25fcuA3":"Gilt an einem Tag nach heute.",
+"9wu1TyGrQFHnSif2dK3Yli":"<a href=\"#fn-millis\">Millisekunden</a>",
+"CUk0eY-xv5eoe4OhjqLn-k":"Das aktuelle Datum und die Uhrzeit: UTC oder mit einem Offset in Minuten östlich davon.",
+"Ht0vGGKxnxqV3nMGvr_Dbw":"Nur in einem Test: Hält die Uhr bis zum Ende des Testfalls bei einer Zeitangabe in Unix-Millisekunden an. null stellt die Echtzeit wieder her. Außerhalb von <code>kscript test</code> wird mit KS_TEST_ONLY abgebrochen.",
+"J0jSTiVEFUcvMNosKxvzA8":"Version <code>0.1.0</code> · Abhängig von <a href=\"../../lib/calendar/\">kscript/calendar</a>",
+"NMIPU3IfCXusSKS7GiiUP9":"Das heutige Datum: in UTC oder mit einem Offset in Minuten östlich davon.",
+"YMFeMhUiCfzCYajIDyr7zc":"<a href=\"#fn-freeze\">freeze</a>",
+"c3bKNEl3S-k4It3eGtsGAt":"Gilt für heute.",
+"dV8Dv1INx1j6xLZxoVrUxr":"kscript/clock · KScript-Dokumentation",
+"l-6AbOKPGFh2f0m_X9-1BI":"Die aktuelle Zeit in Unix-Millisekunden, für Caches, Ablaufzeiten und Zeitmessung.",
+"mwwbtHNy9eiuju3ioERVnY":"True für einen Tag vor heute.",
+"oOQLXDVFFOFBTVEIN_LfSV":"kscript/clock",
+"s7XEHzIBJGkZC-Gy2e5ZAo":"<a href=\"#fn-isFuture\">isFuture</a>",
+"syplgn1mqgG329KA5j2JQ4":"<a href=\"#fn-isPast\">isPast</a>",
+"uRJBNEA20flKS3t51oLzHp":"<a href=\"#fn-now\">now</a>",
+"yaQit8F1EOUbhyaKcXVxrI":"Dieses Datum gibt es nicht oder der Offset liegt nicht zwischen -840 und 840 Minuten."
+}

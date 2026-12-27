@@ -1,0 +1,16 @@
+{
+"1nftIYGXDyyVylf3Z0nFza":"プロバイダーから応答がありませんでした。",
+"2POFvAuMW_quqCfM_Si2Wx":"<a href=\"#type-SessionError\">SessionError</a>",
+"Ao1V-DJ8f-Gno-Qv2O3L98":"値の名前：英字、数字、<code>.</code>、<code>_</code>、<code>-</code>を使用でき、最大64文字です。",
+"Hu94enA99rWeXHF-KFGGst":"サインアウト時などに、この訪問者に関するすべての情報を消去します。",
+"NX_Mnb0J38U3_CheBvzFFj":"値を1つ忘れます。",
+"j-DEHw6A9I7ghGvKlympre":"バージョン<code>0.1.0-rc.1</code> · 依存関係: <a href=\"../../lib/http/\">kscript/http</a>、<a href=\"../../lib/service/\">kscript/service</a>",
+"kbSyr_Wkqg3gv-fs5gm_da":"kscript/session · KScript ドキュメント",
+"ltNwozIfGf54O2_41xFAmq":"<a href=\"#type-SessionLimit\">SessionLimit</a>",
+"oIK9pm6lbR6NzamddfgMxZ":"この訪問者について保持されている値を、指定した型で返します。値がない場合、期限切れの場合、またはその型に適合しなくなった場合はnullです。",
+"rMON_SXVwp2PZ0_PXCY7KH":"kscript/session",
+"rZY-pk8_ZasFa5iikgYsOt":"値がJSONとして4096バイトを超えているか、この訪問者が送信できる数を超えています。",
+"wC04OWRryeJdiVQLRMepKi":"<a href=\"#type-SessionLate\">SessionLate</a>",
+"wFLBXmMqpKA8BUlRijJo0u":"訪問者が2週間以内に再訪する間、この訪問者の値を保持します。<code>keep</code> を使うと、有効期限を個別に設定できます。最長で現在から30日後までです。",
+"xgfFsiK8voY-h0Sw1-jA4U":"応答はすでに送信されているため、そのCookieで訪問者を特定することはできません。"
+}

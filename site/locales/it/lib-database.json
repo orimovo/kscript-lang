@@ -1,0 +1,17 @@
+{
+"-9YvU6Dk_3zVrqfCr3bjK-":"Dove si trova un database. <code>waiting</code> contiene i nomi dei file che non sono ancora stati eseguiti.",
+"6Uhsmmpb67mpWvRZlH74W6":"Quante migrazioni sono state eseguite e i nomi dei file in attesa: <code>database.status().waiting</code>.",
+"6ob-N4osoKGOBdM25NdNG9":"Esegue i seeders di <code>database/seeders</code> nell’ordine dei nomi dei file, oppure solo quello del file <code>name</code>, e restituisce i nomi eseguiti. Si ferma al primo che genera un’eccezione; i dati salvati prima rimangono.",
+"7wXnF472JD0bnrkbqT8gLX":"Esegue, nell’ordine, le migrazioni non ancora eseguite e restituisce la versione attuale del database. Se non viene fornito un elenco, usa i file in <code>database/migrations</code>. Vengono eseguite tutte oppure nessuna. Una migrazione che indica un seeder lo esegue al proprio turno; ciò che è stato eseguito prima rimane anche se una migrazione successiva non riesce.",
+"9jOhnC1bT7JT5r-R-xt6j3":"<a href=\"#fn-requiredRun\">requiredRun</a>",
+"Gqp_gJdSzAmi8qenWevWVC":"Cosa riempie il database. Un file in <code>database/seeders</code> ne esporta uno: <code>export seeder books { fn run() { .. } }</code>.",
+"N4LWfPwXVMP4JL7UDbCsYm":"Annulla le ultime migrazioni di <code>database/migrations</code> e restituisce la versione risultante. <code>lose</code> indica cosa potrebbe andare perso, come in migrate().",
+"YhNAhrc1akgGyyMDz-KQAE":"Avvia un generatore con il nome specificato.",
+"ZZnsQ86RShxof_jX52PWhT":"Un seeder indica cosa salva in <code>fn run()</code>, usando modelli o SQL.",
+"deQDr6bp4oTl45BkfUaSMc":"<a href=\"#type-Seeder\">Seeder</a>",
+"iWBZVXV7JMmzTe4T3jC4vQ":"Una migrazione che crea le tabelle di questi modelli: <code>database.tables([Author, Book])</code>. Ogni tabella riceve la propria chiave, le colonne, i valori predefiniti, le regole e i campi univoci, una chiave esterna con un indice per ogni campo che contiene l’ID di un altro modello e la tabella di collegamento di un <code>ManyToMany</code>. L’ordine dell’elenco non è importante. Un modello non incluso deve avere già la propria tabella. Genera ModelError se due modelli hanno bisogno prima della riga dell’altro o se il piano contiene più di 256 istruzioni.",
+"mdrFzujxt4iZtBy1kA2fuf":"Versione <code>0.1.0-rc.8</code> · Dipende da <a href=\"../../lib/migration/\">kscript/migration</a>, <a href=\"../../lib/orm/\">kscript/orm</a>, <a href=\"../../lib/sql/\">kscript/sql</a>",
+"puSTVCzW8GV3qiT8UaJqnt":"kscript/database",
+"svvlF72cV2_WL1llPXidvC":"<code>kscript db</code>, con le parole che lo seguono. Non stampa nulla: la CLI mostra <code>text</code> e scrive <code>files</code>.",
+"tiU94kEUVt9yjR7Qs_akiT":"kscript/database · Documentazione di KScript"
+}

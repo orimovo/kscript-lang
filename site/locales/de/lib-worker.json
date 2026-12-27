@@ -1,0 +1,14 @@
+{
+"3HfC_8dQEALiXZ3oY51v7e":"Unterstützung für <code>kscript worker</code>: die Antwort des Handlers, ob er einen Fehler ausgelöst hat oder ob sein Datensatz den Payload abgelehnt hat.",
+"50SPE3ImqPwOHxShi4V5E4":"Version <code>0.2.0-rc.9</code> · Abhängig von <a href=\"../../lib/job/\">kscript/job</a>, <a href=\"../../lib/queue/\">kscript/queue</a>",
+"KdOgG0FnKr12neN7uhvHdp":"---- kscript worker ----",
+"Kp6crcV8kuSzL3YFqzi7Ux":"Unterstützung für <code>kscript worker</code>: ein Durchlauf. <code>job</code> benennt den Handler, der mit <code>data</code> aufgerufen werden soll. Ist der Wert leer, gibt es nichts aufzurufen, und <code>code</code> ist die Antwort.",
+"O-FjzdStNC1dD6zdDcc37b":"<a href=\"#fn-threw\">hat einen Fehler ausgelöst</a>",
+"Rrw2n5LEkZ05xbLOZF9nr1":"Unterstützung für <code>kscript worker</code>. Bestätigt den Auftrag dieses Durchlaufs, versucht ihn erneut oder gibt ihn auf, meldet dies in einer Zeile und gibt zurück, was das Programm antwortet.",
+"TCmYT61ASDgNBKAhezBhKT":"Was ein einzelner <code>worker(…)</code>-Lauf mit dem reservierten Job gemacht hat. <code>code</code> gibt den Grund für den Fehlschlag an: <code>rejected</code> (die Nutzlast entsprach nicht ihrer Deklaration), <code>failed</code> (der Handler antwortete mit false), <code>threw</code> (der Handler hat eine Exception ausgelöst), <code>unclaimed</code> (kein aufgeführter Job ist für die Nutzlast zuständig) oder <code>lost</code> (ein Worker ist beim letzten Versuch eines Batch-Jobs ausgefallen).",
+"dxgVFTvz3uO1OdD5xipfJG":"Der Dead-Letter-Datensatz. <code>kscript/queue</code> schreibt ihn und beschreibt seine Felder.",
+"jjvy-fWEZffvjmMVgzgJUV":"<code>kscript worker</code> schreibt ein kleines Programm der Anwendung um <code>take</code> und <code>settle</code>. Die Anwendung ruft zwischendurch ihren eigenen Handler auf, sodass der Handler die Berechtigungen der Anwendung hat und diese Bibliothek sie nie besitzt. Eine Ausführung dieses Programms erledigt höchstens einen Auftrag. Das gibt eine Ausführung zurück, wenn sie erneut ausgeführt werden muss: nach einem Auftrag, auch nach einem fehlgeschlagenen.",
+"lJQMgnZi5mAhFDZlAHsWJy":"<a href=\"#type-Turn\">Umschalten</a>",
+"wmDPIWbwLhzMjg5t1Dt9Fx":"<a href=\"#fn-answered\">beantwortet</a>",
+"xFmv922qlp3tD-6av4bwLH":"Unterstützung für <code>kscript worker</code>. Nimmt den nächsten Job entgegen und wartet dafür bis zu einer Sekunde."
+}

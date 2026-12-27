@@ -1,0 +1,16 @@
+{
+"0h9pdW_DiuHKT7eoYa1ieO":"<a href=\"#type-SessionError\">SessionError</a>",
+"4Q_Ew8Wx25IgVi55aGGkbL":"<a href=\"#type-SessionLate\">SessionLate</a>",
+"4xh-7gOjsFIdre78nFeCtM":"Name eines Werts: Buchstaben, Ziffern, <code>.</code>, <code>_</code> und <code>-</code>, höchstens 64.",
+"87Wo_ItAMvSjF7nUR2xpi0":"Vergisst alles über diesen Besucher, zum Beispiel beim Abmelden.",
+"9wjuEEBSCnhQn6G8fMSOWN":"Was für diesen Besucher gespeichert wurde, und zwar als der von dir angeforderte Typ. Null, wenn nichts gespeichert ist, es abgelaufen ist oder nicht mehr zu diesem Typ passt.",
+"RCoJdNbxN3skJl-hWSrdgi":"<a href=\"#type-SessionLimit\">SessionLimit</a>",
+"T3zhwdE3pxzmkUqDUtbtuW":"Speichert einen Wert für diesen Besucher, solange er innerhalb von zwei Wochen wiederkommt. <code>keep</code> legt ein eigenes Ablaufdatum fest, höchstens 30 Tage ab jetzt.",
+"_JSmi2b4UaXPYKm5lBT9QE":"kscript/session · KScript-Dokumentation",
+"bhXzjXhidj_t3OzpI6uDjq":"Ein Wert ist als JSON größer als 4096 Bytes oder überschreitet das Limit für diesen Besucher.",
+"dvwiJHN1e8P6rSAB01klfB":"Die Antwort wurde bereits gesendet, daher kann ihr Cookie den Besucher nicht identifizieren.",
+"iVsIlB7EBbL1kQ8GLT84YK":"Version <code>0.1.0-rc.1</code> · Abhängig von <a href=\"../../lib/http/\">kscript/http</a>, <a href=\"../../lib/service/\">kscript/service</a>",
+"pidXm0814tnyniCUp9zV-M":"Der Anbieter hat nicht geantwortet.",
+"rnl3lNzHfMOAONodSrWj9h":"kscript/session",
+"z01IkmhvX1ai9VnbVCF-QE":"Vergisst einen Wert."
+}

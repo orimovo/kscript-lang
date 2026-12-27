@@ -1,0 +1,22 @@
+{
+"2aQna6jUFH89Wu_u2ZaPL8":"名前、または各行に含めるフィールドを指定したロガーです。",
+"4S9gNiOWEHvLhFcHPf1o0h":"kscript/log · KScript ドキュメント",
+"4kfRdRFI932lYMU1h_n62L":"<a href=\"#fn-debug\">デバッグ</a>",
+"7kNzZJ4xD-MArvQPbulpVF":"kscript/log",
+"9YkXihF8GjNnDRnUr_YBtE":"<a href=\"#fn-warn\">警告</a>",
+"AxFUhnqrx34OWskSbBbDhF":"<a href=\"#type-Logger\">ロガー</a>",
+"GtzzcB_8OkuygmePyD2SHK":"このレベルの行を書き出すかどうかです。その行だけが必要な処理を始める前に確認してください。",
+"Hfii7432XL_56YI05Kfsy9":"<a href=\"#fn-Logger\">Logger</a>",
+"JMSvALNu3iuZ0eRP-iCm83":"<a href=\"#fn-enabled\">enabled</a>",
+"M8bbn-weYp9QdLFs7DBXT3":"問題を調べる人向けです。<code>--log-level debug</code> だけで書かれています。",
+"RN-ulNOgXHOygTRchwGp7U":"深刻度の低いものから高いものの順です。",
+"RwORJ2Sos-EHWQ-l2L_oFv":"テスト中は、レベルを問わず、これまでにログに記録された内容が表示されます。そこには何も出力されません。それ以外の場所ではKS_TEST_ONLYで失敗します。",
+"lHudK4e0IAXjATiOwKMDYz":"<code>entries()</code>がテストに渡すもの、つまり行の名前と値です。非表示の項目は<code>&lt;hidden&gt;</code>になります。",
+"oRderfffkopWnL__aqXmmH":"プログラムのどの部分から出力された行かがわかるロガーです。",
+"p9uNSnzuuGaMiZpWpiVnqu":"<a href=\"#fn-entries\">エントリー</a>",
+"vkCVyY952VWz282qvevqQr":"<a href=\"#fn-named\">名前付き</a>",
+"wnMDp0QSEJsJrMj-7YxVZf":"起きるべくして起きたことです。",
+"x2NzLMKRMR7dth_y_pWIq7":"プログラムは続行しますが、人が確認すべき内容です。",
+"yZWzNudoGEdi9w9OuQHRa6":"各ログ行にこれらのフィールドを追加するロガーです。",
+"zO55wVdJpzhDtcjijgfGpj":"失敗したものです。"
+}

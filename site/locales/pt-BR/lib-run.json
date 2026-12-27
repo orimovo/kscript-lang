@@ -1,0 +1,15 @@
+{
+"1bOnFl2E2oePere1-B_fZU":"Inicia provedores junto ao aplicativo, cada um a partir de uma imagem verificada e fixada aqui, como <code>postgresImage</code>. <code>image</code> ou <code>images</code> a substitui, e <code>external: true</code> indica que o provedor é executado em outro lugar. <code>database</code> especifica o banco de dados, em vez do ambiente.",
+"A9EUuOKvXeXYik4EjBiunY":"1.1.0, lido em 2026-12-25.",
+"BJ4Duig71CriwTNm4Qk2Ob":"v1.60.2, consultado em 2026-12-25.",
+"Ll7Nmf6Y75OsPESf2KVyGA":"17.12-alpine, lido em 2026-12-25.",
+"SNI7j2smDpMi_RrJ0xCvp9":"Retorna um Setup com um Plan de provedor validado definido como destino. O plan precisa corresponder ao nome do Setup e a um programa permitido. Um valor de <code>env(set:)</code> que não esteja no plan seria perdido, então isso é um erro com o nome do valor. Caso contrário, gera Validation.",
+"W5WlOyrS-WhaLvwhFz6bdx":"8.4.13, leitura em 2026-12-25.",
+"XpvQeM8YGGBu_b4KXcklCc":"Retorna um Setup com um contêiner sidecar personalizado adicionado. <code>secretFiles: {DB_PASSWORD_FILE: &quot;DATABASE_PASSWORD&quot;}</code> grava o valor dessa configuração em um arquivo para o contêiner e o caminho do arquivo na variável. <code>temp</code> nomeia pastas na memória.",
+"j3A-W-DNFq18o2yMl9MBo7":"11.8.10, leitura em 2026-12-25.",
+"jnX6CK8Cy2T3yY-2Ia_KWa":"v1.35.1, lido em 2026-12-25.",
+"kLD-oiQKBQ6nPBa_N9E_wJ":"8.12.2-alpine, consultado em 2026-12-25.",
+"qR_0cqA7thsgI6qu5L5MdL":"Comando de implantação produzido por um provedor: programa, argumentos, entrada padrão e nomes das variáveis obrigatórias. Validado antes do uso; somente o host concede permissão para executá-lo. Um provedor que primeiro compila ou faz upload fornece <code>{steps: [...]}</code>.",
+"r0yhMkcUUfsTeYpK6im7Kd":"Versão <code>0.10.0</code>",
+"zSAPBC2SiiSHdhq6a2Ss_j":"9.2.2-alpine, lido em 2026-12-25."
+}

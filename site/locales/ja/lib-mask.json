@@ -1,0 +1,16 @@
+{
+"5LzTZmosV7zqTrJLgqYVzd":"<a href=\"#fn-diamond\">ひし形</a>",
+"78LWVxL2ljcQvs9D1U55U0":"<code>length</code> セルを最大 16 個並べた斜めの行です。<code>rotated</code> を指定すると、<code>find</code> は両方向の斜めを読み取ります。",
+"DtVntcSI-K08B0xBSpf_Mo":"<a href=\"#fn-circle\">circle</a>",
+"NWQlE-QOKnbyqzdhWU9l6m":"<a href=\"#fn-diagonal\">対角線</a>",
+"PfDFaS4Z3IXVOugKE0zzJx":"長方形の縁、または<code>filled</code>を指定した場合は全体です。",
+"Vu4NI_2Ne9gZO19YdZw_C0":"中央から最大7個までのセルを<code>radius</code>で囲んだリングです。",
+"Z5lu9mvRbdtxAsWBVeTT8o":"<code>find</code>用の、<code>{{column: 2, row: 0}}</code>のような点のリストを並べたグリッドです。各点には「#」、それ以外には「 」が入ります。",
+"ZN2-KqLjvl_b_lcU5WztJV":"角を下にした正方形です。中心から各頂点まで<code>radius</code>セルで、最大7です。",
+"bJKpWegIOVUMEun7llOjCi":"<a href=\"#fn-plot\">プロット</a>",
+"gHzSp0S3Q1dpZtUH9ooVdi":"<a href=\"#fn-rectangle\">rectangle</a>",
+"nalU_mb0T5_rqkxn_SKbfd":"<code>side</code>個のセルで構成される正方形の端です。最大16個まで指定でき、<code>filled</code>では全体を対象にします。",
+"pi_QbiTuvaMWkOCktGskhG":"<a href=\"#fn-square\">正方形</a>",
+"tWK-jn-blqtuXcbu-lukfz":"グリッドまたはテキスト内で、1つ以上のパターンに一致するものを検索します。パターンは最大32個です。グリッドは最大4,096セルです。<code>most</code>を使うと、最大40,000セルまで処理できます。<code>pad</code>は、最も長い行に満たない行を埋めます。",
+"xyv6hqB8chWoUQp2XtYg1r":"<code>length</code> セルを横一列に並べます。<code>rotated</code> と組み合わせると、<code>find</code> は縦方向にも読み取ります。"
+}

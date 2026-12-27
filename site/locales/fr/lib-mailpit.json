@@ -1,0 +1,4 @@
+{
+"PxktWtUCfmzYXwShxQ9p3M":"Version <code>0.2.0</code> · Dépend de <a href=\"../../lib/service-plan/\">kscript/service-plan</a>",
+"oUIBjVmlBXJ3IEt1GmbsOg":"Les paramètres <code>mail</code> de <code>kscript-services.json</code> qui envoient tous les e-mails vers cette boîte de réception. Avec <code>local: false</code>, le fournisseur s’exécute dans un conteneur à côté, et <code>plain</code> accepte que ce réseau transporte les e-mails en clair."
+}

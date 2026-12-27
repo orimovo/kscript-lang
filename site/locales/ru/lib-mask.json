@@ -1,0 +1,16 @@
+{
+"7nKEQO7onY3nhGLd5PIevj":"<a href=\"#fn-diagonal\">диагональ</a>",
+"JTIgqMm8zD1C2_sgdTmWNf":"Сетка для списка точек, например <code>{{column: 2, row: 0}}</code>, где в каждой точке стоит «#», а в остальных местах — пробел, для <code>find</code>.",
+"XpzxYB_qLw44u8AsboIlSb":"Строка ячеек <code>length</code>. С <code>rotated</code> команда <code>find</code> также читает их по столбцам.",
+"ZixHBS9S03P3F_FdAvj9Xn":"<a href=\"#fn-square\">квадрат</a>",
+"_NB4uGe3sGcVeHxhO3HESu":"Кольцо ячеек <code>radius</code> от центра, до 7.",
+"_UFU9VuCAu1Hif36Lie1XS":"Наклонный ряд ячеек <code>length</code>, не более 16. С <code>rotated</code> <code>find</code> считывает оба направления наклона.",
+"gDyR8F3T8XGvwaOKNqhbC_":"Сторона квадрата размером <code>side</code> ячеек, не более 16, или весь квадрат с <code>filled</code>.",
+"iJDjKznkm7xG1z-jLimuzl":"Квадрат, поставленный на угол: <code>radius</code> ячеек от центра до каждой вершины, не более 7.",
+"iPGY3xNOXGLv1tLDh2daWY":"Ищет совпадения с одним или несколькими шаблонами в сетке или тексте. Допускается не более 32 шаблонов. В сетке не более 4 096 ячеек; <code>most</code> принимает сетку большего размера — до 40 000 ячеек. <code>pad</code> дополняет строки, которые короче самой длинной.",
+"kJ47CP8o1HKuwmGwdHJVwr":"<a href=\"#fn-rectangle\">прямоугольник</a>",
+"lLEa-uMB_mjgFJjBrF3Nhb":"<a href=\"#fn-circle\">circle</a>",
+"mABMY19X6yZYLl9TGwULBq":"<a href=\"#fn-diamond\">ромб</a>",
+"mExPxogHEbDVJPNABZlS9I":"<a href=\"#fn-plot\">график</a>",
+"u8YUY12CrKft7hY6Kg7SKN":"Край прямоугольника или весь прямоугольник с помощью <code>filled</code>."
+}

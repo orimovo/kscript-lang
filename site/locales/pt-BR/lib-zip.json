@@ -1,0 +1,12 @@
+{
+"EipodTbszNbXs8QttP59V7":"CRC-32 de cada byte, como quatro tabelas de bytes: KScript não tem operador para &quot;ou exclusivo&quot;, então ele opera em bytes, cujos resultados cabem em uma tabela.",
+"J-YjDe8xS5OT0rUXkThIdg":"O runtime interrompe um programa após 50 milhões de etapas, mesmo que haja um bloco catch. O checksum leva cerca de 40 etapas por byte de texto e 61 por byte de qualquer outra coisa.",
+"NdNgv_C0_-PRISSAKmM5mj":"Um arquivo que não pode ser incluído em um arquivo compactado. A mensagem informa o que alterar.",
+"VFhQnneeLNik7ZlmKRxc1F":"kscript/zip · Documentação do KScript",
+"Y_FCtXaQBbVtP0pLscaYHV":"Um arquivo de um arquivo compactado.",
+"dHfL1OIpnXkXz-p120l02d":"Um arquivo compactado com alguns arquivos, na ordem em que aparecem. Eles são armazenados como estão, sem compressão. Os mesmos arquivos geram os mesmos bytes: cada um tem a data 1980-01-01 ou o <code>date</code> que você passar como <code>2026-05-03</code>. Lança ZipError se um nome aparecer duas vezes e TooLarge se houver mais de 850.000 bytes ou 1.000 arquivos. Um byte que não seja texto conta como um e meio.",
+"o4XKtNqq4Zauh5GOjlT1nk":"kscript/zip",
+"w1FKmyvf_XERb0rRAjD-ZI":"Grande demais para um único arquivo. <code>found</code> e <code>limit</code> contam o <code>unit</code>: <code>bytes</code> ou <code>files</code>.",
+"y33GoUgngKMu8a6EgXPqjH":"Um arquivo para <code>zip.bytes</code>: o nome dele no arquivo compactado e o texto ou os bytes. As pastas são definidas pelo nome: <code>images/owl.png</code>. Lança ZipError para um nome vazio, com mais de 255 caracteres, que comece com <code>/</code> ou contenha <code>..</code>, <code>\\\\</code>, <code>:</code> ou um caractere de controle.",
+"z7RPMQxNNWzXNoKTDUgBht":"<a href=\"#type-ZipError\">ZipError</a>"
+}

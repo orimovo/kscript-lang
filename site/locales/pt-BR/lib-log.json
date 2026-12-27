@@ -1,0 +1,22 @@
+{
+"-6ZL5ibproYNAEvV0af24i":"<a href=\"#fn-enabled\">ativado</a>",
+"3ArdOGs6DmoI_pJqgV25q0":"Do menos grave ao mais grave.",
+"3a3b3hCE1T1vK_4dqhf5r2":"Para quem estiver procurando um erro. Escrito usando apenas <code>--log-level debug</code>.",
+"CivzUUSyb40ukvbyMb7eTh":"kscript/log",
+"GxRuQvAQD0PoM5cC_SpnfF":"Algo que falhou.",
+"O1esQTco5X9QSm5Wh1Yy1f":"<a href=\"#fn-debug\">depurar</a>",
+"UWwh1p-UW1XfzeJnGgV-J1":"<a href=\"#fn-Logger\">Logger</a>",
+"YcOWGb8ZE2SpyxKTIR4u6A":"Algo que aconteceu, como deveria.",
+"ZprdoFv8uDI2NpCe4lqlnt":"<a href=\"#fn-named\">nomeado</a>",
+"ZyVjjRdWQS8kM4HSAk4yAt":"Um logger que adiciona esses campos a cada linha.",
+"iDN1ukau89tFwxBOmfewHX":"Se uma linha deste nível será escrita. Pergunte antes de começar um trabalho que só precisa dessa linha.",
+"nPHTmON0J8oiIyt2QJ0dGt":"Algo que uma pessoa deve verificar, embora o programa continue.",
+"nfDnOFR16xYDegnhZH2tRH":"Em um teste: o que foi registrado até agora, seja qual for o nível. Nada é impresso ali. Falha com KS_TEST_ONLY em outros contextos.",
+"oJHOmVA7HFrW24nx_HbbRu":"Um logger cujas linhas indicam de que parte do programa vêm.",
+"sZs88Y4GWahFH6kOEns3NC":"Um logger com um nome ou com campos presentes em cada linha.",
+"sn4wJjlgqoyoMNr9WVxZ4y":"kscript/log · Documentação do KScript",
+"tupzQchB94stWfk8kVTVa0":"<a href=\"#fn-entries\">entradas</a>",
+"vfnAalWaFnikCX65H48X5n":"O que <code>entries()</code> fornece a um teste: os nomes e valores da linha, em que um campo oculto é <code>&lt;hidden&gt;</code>.",
+"xZr-lfKpiH85TZ2xzCTuGn":"<a href=\"#fn-warn\">warn</a>",
+"ymFoefA9Ep_l8ijPBBIp3L":"<a href=\"#type-Logger\">Logger</a>"
+}

@@ -1,0 +1,17 @@
+{
+"-NsxE3eNS-3abdQ2zG7v9P":"실행된 마이그레이션 수와 대기 중인 파일 이름: <code>database.status().waiting</code>.",
+"5cGZT1BABNmjV2TXFZfoVe":"kscript/database",
+"A2ll-lGOBFaZ7OAfEk9lMx":"데이터베이스를 채우는 내용이에요. <code>database/seeders</code>의 파일에서 하나를 내보내요: <code>export seeder books { fn run() { .. } }</code>.",
+"B6NYRa9kE-0WTwaDAu1dkR":"<code>database/migrations</code>의 마지막 마이그레이션들을 되돌리고 남은 버전을 반환해요. migrate()에서처럼 <code>lose</code>은 손실될 수 있는 항목을 지정해요.",
+"F_Aqr_7_CrCXRABfsq1DnQ":"kscript/database · KScript 문서",
+"Kc0mAgMFpzLP28hIPsmY69":"아직 실행하지 않은 마이그레이션을 순서대로 실행하고 데이터베이스의 현재 버전을 반환해요. 목록이 없으면 <code>database/migrations</code>에 있는 파일을 사용해요. 전부 실행되거나 하나도 실행되지 않아요. 시더를 지정한 마이그레이션은 해당 위치에서 시더를 실행하며, 나중 마이그레이션이 실패해도 그 전에 실행된 항목은 유지돼요.",
+"M90B-EqP2YHuU7pm5zoXGX":"<a href=\"#fn-requiredRun\">필수실행</a>",
+"NIuk9PNwApjZ1UaAf9RodF":"이 모델의 테이블을 생성하는 마이그레이션 하나예요: <code>database.tables([Author, Book])</code>. 각 테이블에는 키, 열, 기본값, 규칙, 고유 필드, 다른 모델의 ID를 담는 각 필드의 인덱스가 있는 외래 키, 그리고 <code>ManyToMany</code>의 연결 테이블이 생성돼요. 목록의 순서는 중요하지 않아요. 목록에 없는 모델은 테이블이 이미 있어야 해요. 두 모델이 서로의 행을 먼저 필요로 하거나 계획에 문장이 256개를 초과하면 ModelError를 발생시켜요.",
+"RO0Pw-cvgbYBWRLIZwyLHb":"시더는 모델이나 SQL을 사용해 <code>fn run()</code>에 저장할 내용을 지정해요.",
+"XUwfRinmzR9iT1KnQsCgyh":"데이터베이스가 있는 위치예요. <code>waiting</code>에는 아직 실행되지 않은 파일의 이름이 들어 있어요.",
+"jrfF5UDTD9y_UHh-AcKE6R":"지정한 이름으로 시더를 시작해요.",
+"lwWyL8yl7s1_f_a4toDKHZ":"<code>database/seeders</code>의 시더를 파일 이름 순서대로 실행하거나, <code>name</code> 파일의 시더만 실행하고 실행한 이름을 반환해요. 처음 예외를 던지는 시더에서 중단하며, 그 전에 저장된 내용은 유지돼요.",
+"pY_38-uTdAZIJssDLUUQwL":"<code>kscript db</code>와 그 뒤의 단어를 사용해요. 아무것도 출력하지 않아요. CLI는 <code>text</code>를 표시하고 <code>files</code>를 기록해요.",
+"qKEmrkjhbVyvAdC17V_QEd":"<a href=\"#type-Seeder\">시더</a>",
+"wSz-gzrGwDtSaCMYGjpv1i":"버전 <code>0.1.0-rc.8</code> · <a href=\"../../lib/migration/\">kscript/migration</a>, <a href=\"../../lib/orm/\">kscript/orm</a>, <a href=\"../../lib/sql/\">kscript/sql</a>에 의존해요"
+}
