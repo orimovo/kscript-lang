@@ -140,36 +140,43 @@ def said(text, paths):
     return hashlib.sha256("\n".join(lines).encode()).hexdigest() if lines else None
 
 
-# Keep the libraries' own part selection. Inside each part, put a few expensive
-# checks on separate runners. Every new script belongs to the default lane.
-# The two Meilisearch tests share a downloaded image.
-LONG = {
-    "tests/failure_log.py", "tests/reload.py", "tests/docs.py", "tests/file_uploads.py",
-    "tests/worker_deaths.py", "tests/ai_slow.py",
-    "tests/real_images.py", "tests/search_server.py", "tests/shared_state.py",
-    "tests/database_command.py", "tests/rooms.py", "tests/mail_smtp.py",
-    "tests/client_web.py", "tests/delivery.py",
-    "tests/accounts.py", "tests/report.py",
-}
-
-
-# Only these service parts have a third runner. If libraries move a script
-# to a different part, it must still run on a lane that exists there.
-EXTRA = {
-    "queues": {"tests/new_projects.py"},
-    "rest": {"tests/portable.py", "tests/readme_examples.py", "tests/storage.py",
-             "tests/redis.py", "tests/mail.py", "tests/ai.py"},
+# The library list chooses the part. Keep each script with all its arguments,
+# Redis launcher and stores. New scripts and scripts that change part fall back
+# to default. Balance by the measured times in Actions run 52125228980.
+LANES = {
+    "packages": {
+        "long": {"tests/failure_log.py", "tests/reload.py"},
+        "documents": {"tests/documents.py", "tests/docs.py", "tests/file_uploads.py"},
+    },
+    "rest": {
+        "long": {"tests/portable.py", "tests/client_web.py", "tests/report.py"},
+        "database": {"tests/database_command.py", "tests/accounts.py", "tests/delivery.py"},
+        "storage": {"tests/storage.py", "tests/redis.py", "tests/atomic.py", "tests/orm_queries.py"},
+        "mail": {"tests/rooms.py", "tests/mail_smtp.py", "tests/mail.py", "tests/mail_modes.py"},
+        "examples": {"tests/readme_examples.py", "tests/ai.py", "tests/ai_errors.py", "tests/ai_config.py",
+                     "tests/make_auth.py", "tests/signed_in.py", "tests/application.py", "tests/issues_web.py",
+                     "tests/job_blocks.py", "tests/client_files.py"},
+    },
+    "queues": {
+        # Both tests use the same downloaded Meilisearch image.
+        "long": {"tests/real_images.py", "tests/search_server.py"},
+        "projects": {"tests/new_projects.py"},
+        "insight": {"tests/queue_insight.py"},
+        "state": {"tests/shared_state.py"},
+    },
+    "deaths": {
+        # Do not use --only here. The aggregate death count must still be checked.
+        "long": {"tests/worker_deaths.py"},
+        "generators": {"tests/make_files.py"},
+    },
 }
 
 
 def lane_for(args, part):
-    # Keep the Redis launcher and the check it runs together.
     path = args[1]
     if args[:4] == ["-B", "tests/redis_server.py", "python3", "-B"] and len(args) > 4:
         path = args[4]
-    if path in EXTRA.get(part, ()):
-        return "extra"
-    return "long" if path in LONG else "default"
+    return next((lane for lane, paths in LANES[part].items() if path in paths), "default")
 
 
 def check(args, output, seconds=SECONDS):
@@ -177,7 +184,7 @@ def check(args, output, seconds=SECONDS):
     if args[:1] != ["-B"] or not args[1:2] or not args[1].endswith(".py"):
         return subprocess.run([sys.executable, *args]).returncode
     lane = os.environ.get("ECOSYSTEM_LANE", "all")
-    if lane != "all" and lane != lane_for(args, os.environ.get("KSCRIPT_TEST_PART")):
+    if lane != "all" and lane != lane_for(args, os.environ["KSCRIPT_TEST_PART"] or LISTED):
         return 0
     path = args[1]
     # Without the paths that differ from one machine to the next.
@@ -408,15 +415,13 @@ def main(argv=None):
     run.add_argument("--catalog", type=Path, default=os.environ.get("KSCRIPT_CATALOG"))
     run.add_argument("--service", type=Path, help="The native service. Without it the service checks are left out")
     run.add_argument("--part", help=f"`{LISTED}`, or a part of the services list. Without it, all")
-    run.add_argument("--lane", choices=("all", "default", "long", "extra"), default="all",
+    run.add_argument("--lane", default="all",
                      help="Run a disjoint subset of the scripts in the selected part")
     run.add_argument("--base", type=Path, help="A checkout of the compiler without the change. Built only after a failure")
     args = parser.parse_args(argv)
 
-    if args.lane != "all" and not args.part:
-        parser.error("--lane needs --part")
-    if args.lane == "extra" and args.part not in EXTRA:
-        parser.error("no extra lane for this part")
+    if args.lane != "all" and (args.part not in LANES or args.lane not in ("default", *LANES[args.part])):
+        parser.error("--lane needs a matching --part")
     os.environ["ECOSYSTEM_LANE"] = args.lane
     if args.part not in (None, LISTED) and not args.service:
         parser.error(f"--part {args.part} needs --service")
