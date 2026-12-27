@@ -1,4 +1,7 @@
 name: Catalogue compatibility
+# compatibility-publish.yml reads this title: a run with `optimised-native` has
+# its own issue. Keep the condition the same as that job's.
+run-name: ${{ (github.event.schedule == '17 3 * * 0' || github.event_name == 'workflow_dispatch') && 'Catalogue compatibility with optimised-native' || 'Catalogue compatibility' }}
 # Tests this compiler against library catalogues it does not pin:
 # - pinned: the release named by catalogue.json (the release gate)
 # - newest: the newest catalog/* release of kscript-libraries
