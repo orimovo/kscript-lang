@@ -618,7 +618,7 @@ impl Server {
             _ => self.documents.get(uri)?,
         };
         let a = Analysis::analyze(doc, Some((self, uri)));
-        Some(match method {
+        let answer = match method {
             "textDocument/completion" => {
                 let caret = offset(a.source, &params["position"])?;
                 if let Some(answer) = self
@@ -706,8 +706,26 @@ impl Server {
                 offset(a.source, &params["position"])?,
                 &self.docs,
             )?,
-        })
+        };
+        if method != "textDocument/hover" {
+            return Some(answer);
+        }
+        Some(explained(&a, offset(a.source, &params["position"])?, answer))
     }
+}
+
+/// A hover also says why a mistake under the caret is one.
+fn explained(a: &Analysis<'_>, at: usize, mut answer: Value) -> Value {
+    let said = super::checks::explanations(a.doc, at);
+    if said.is_empty() {
+        return answer;
+    }
+    let text = said.join("\n\n");
+    match answer["text"].as_str() {
+        Some(shown) => answer["text"] = json!(format!("{shown}\n\n{text}")),
+        None => answer = json!({"range":a.range(&(at..at)),"text":text}),
+    }
+    answer
 }
 
 // Words that are keywords only where a declaration puts them.
