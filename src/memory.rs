@@ -510,6 +510,17 @@ pub fn deep() -> String {
     crate::runtime::LIMIT.into()
 }
 
+/// Whether the failure on its way out is that of [`deep`].
+#[allow(dead_code)]
+pub fn too_deep() -> bool {
+    DEEP.get()
+}
+
+/// The failure was taken, so a later one is not told as this.
+pub fn taken() {
+    DEEP.set(false);
+}
+
 /// What a person who ran out of the budget, or of calls, can do. Nobody else
 /// reads it.
 pub fn said(code: &str) -> Option<String> {

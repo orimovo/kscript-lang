@@ -908,6 +908,22 @@ impl Program {
                 }
             }};
         }
+        // A call too deep is a limit of that call alone, so `catch Limit` takes
+        // it. A stop of the whole run comes first, and no `catch` sees that one.
+        macro_rules! too_deep {
+            () => {{
+                let code = crate::memory::deep();
+                crate::memory::check()?;
+                output.late()?;
+                if !guards.iter().any(|(_, all)| *all) {
+                    return Err(code);
+                }
+                let places = places(f, frames).collect();
+                let value = raise!(crate::faults::too_deep(places), code);
+                crate::memory::taken();
+                value
+            }};
+        }
         // Copying captures checks every captured value. Charge that work
         // as steps, so creating values in a loop stays within the budget.
         // Charges and fused operations can step over any one value, so poll
@@ -1362,26 +1378,30 @@ impl Program {
                     let id = method.as_ref().map_or(id, |m| m.body as u32);
                     let base = locals.len();
                     let count = self.bodies.get(id as usize).ok_or("KS_INSTRUCTION")?.slots;
-                    if frames.len() >= crate::runtime::FRAMES || count > 65_536 - base {
-                        return Err(crate::memory::deep());
+                    if count > 65_536 - base {
+                        return Err(LIMIT.into());
                     }
-                    locals.resize(base + count, Val::Null);
-                    for &slot in args.iter().rev() {
-                        *locals[base..].get_mut(slot).ok_or("KS_STACK")? = pop!();
+                    if frames.len() >= crate::runtime::FRAMES {
+                        too_deep!()
+                    } else {
+                        locals.resize(base + count, Val::Null);
+                        for &slot in args.iter().rev() {
+                            *locals[base..].get_mut(slot).ok_or("KS_STACK")? = pop!();
+                        }
+                        if let Some(method) = method {
+                            method.restore(&mut locals[base..])?;
+                        }
+                        frames.push(std::mem::replace(
+                            f,
+                            Frame {
+                                body: id as usize,
+                                pc: 0,
+                                base,
+                            },
+                        ));
+                        ops = &self.bodies[id as usize].ops;
+                        continue;
                     }
-                    if let Some(method) = method {
-                        method.restore(&mut locals[base..])?;
-                    }
-                    frames.push(std::mem::replace(
-                        f,
-                        Frame {
-                            body: id as usize,
-                            pc: 0,
-                            base,
-                        },
-                    ));
-                    ops = &self.bodies[id as usize].ops;
-                    continue;
                 }
                 Closure(body, layout, signature) => {
                     let (value, cost) = methods.closure(
@@ -1399,28 +1419,29 @@ impl Program {
                     let id = callee.body;
                     let base = locals.len();
                     let slots = self.bodies.get(id).ok_or("KS_INSTRUCTION")?.slots;
-                    if frames.len() >= crate::runtime::FRAMES
-                        || slots < count
-                        || slots > 65_536 - base
-                    {
-                        return Err(crate::memory::deep());
+                    if slots < count || slots > 65_536 - base {
+                        return Err(LIMIT.into());
                     }
-                    locals.resize(base + slots, Val::Null);
-                    for slot in (0..count).rev() {
-                        locals[base + slot] = pop!();
+                    if frames.len() >= crate::runtime::FRAMES {
+                        too_deep!()
+                    } else {
+                        locals.resize(base + slots, Val::Null);
+                        for slot in (0..count).rev() {
+                            locals[base + slot] = pop!();
+                        }
+                        pop!();
+                        callee.restore(&mut locals[base..])?;
+                        frames.push(std::mem::replace(
+                            f,
+                            Frame {
+                                body: id,
+                                pc: 0,
+                                base,
+                            },
+                        ));
+                        ops = &self.bodies[id].ops;
+                        continue;
                     }
-                    pop!();
-                    callee.restore(&mut locals[base..])?;
-                    frames.push(std::mem::replace(
-                        f,
-                        Frame {
-                            body: id,
-                            pc: 0,
-                            base,
-                        },
-                    ));
-                    ops = &self.bodies[id].ops;
-                    continue;
                 }
                 Group(layout, required) => {
                     runtime::group(&mut locals[f.base..], &self.slots[layout], required)?;

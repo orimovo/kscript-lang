@@ -95,6 +95,14 @@ impl State {
     // The failure `code` as a value, when its name can be caught.
     fn mistake(&mut self, code: &str) -> Option<Val> {
         let null = self.null == self.location;
+        // As the VM does: a call too deep, unless the whole run has to stop.
+        if code == LIMIT && memory::too_deep() {
+            if memory::check().is_err() || check_deadline().is_err() {
+                return None;
+            }
+            let (_, places) = runtime::uncaught("", Some(self.location));
+            return Some(faults::too_deep(places));
+        }
         // Any other failure keeps the callers that were noted for it.
         if !faults::known(code, null) {
             return None;

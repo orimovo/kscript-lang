@@ -1271,3 +1271,38 @@ fn a_contract_method_with_a_question_mark_may_be_left_out() {
     Script::new("interface S { fn label(): string }\nstruct A { x: int }\nfn f(s: S) => echo s->label()\nf(A(x: 1))\n")
         .fails("check", "KS_CONTRACT");
 }
+
+/// Parity row 14-131.
+#[test]
+fn only_a_catch_that_names_limit_takes_too_much_recursion() {
+    let down = "fn down(n: int): int => down(n + 1)\n";
+    let s = Script::new(&format!(
+        "{down}echo down(0) catch Limit => -1\nfn twice(): int {{\n    for i in 0..3 {{ let x = down(0) catch Limit => i }}\n    return 1\n}}\necho twice()\ntry {{ echo down(0) }} catch Limit as e {{ echo \"{{e.type}} {{e.code}}\" }} finally {{ echo 'done' }}\n"
+    ));
+    let shown = "-1\n1\nLimit KS_RESOURCE_LIMIT\ndone";
+    assert_eq!(s.run(), shown);
+    s.native(&s.0.join("main.test.kscript"), &format!("{shown}\n"), 0);
+    // Not a bare catch, not one of a type, and no finally runs.
+    for source in [
+        format!("{down}echo down(0) catch => -1\n"),
+        format!("{down}echo down(0) catch Type => -1\n"),
+        format!("{down}echo down(0) catch Math => -1\n"),
+        format!("{down}try {{ echo down(0) }} finally {{ echo 'no' }}\n"),
+    ] {
+        Script::new(&source).fails("run", "KS_RESOURCE_LIMIT");
+    }
+    // It does not buy more steps.
+    let s = Script::new(&format!(
+        "{down}while true {{ let x = down(0) catch Limit => 0 }}\n"
+    ));
+    let out = s.call("run", &["--steps", "1000000"], 3);
+    assert_eq!(out["code"], "KS_STEP_LIMIT", "{out}");
+    let out = s.call("run", &["--deadline", "1"], 3);
+    assert_eq!(out["code"], "KS_TIMEOUT", "{out}");
+    // The memory of the whole run is another limit, which `Limit` never takes.
+    let s = Script::new(
+        "fn grow(): int {\n    var all = []\n    while true { all->push('x'->repeat(1000000)) }\n    return 0\n}\ntry { echo grow() catch Limit => -1 } finally { echo 'no' }\n",
+    );
+    let out = s.call("run", &["--memory", "16MB"], 3);
+    assert_eq!(out["code"], "KS_MEMORY", "{out}");
+}

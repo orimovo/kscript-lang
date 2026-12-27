@@ -799,6 +799,7 @@ fn names_mistake(kind: Option<&str>) -> bool {
 fn may(op: &Op, name: &str) -> bool {
     match op {
         Op::Call(..) | Op::Apply(_) | Op::Invoke(..) | Op::Method(..) => true,
+        _ if name == "Limit" => false,
         #[cfg(feature = "host")]
         Op::Host(_) => true,
         Op::Index | Op::SetPath(..) => name != "Math",

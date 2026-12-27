@@ -8,7 +8,8 @@ use crate::{
 };
 
 /// The mistakes in a value. No `error` of a program can have such a name.
-pub const NAMES: [&str; 4] = ["Index", "Key", "Math", "Null"];
+/// `Limit` is a limit of one call, never one of the whole run.
+pub const NAMES: [&str; 5] = ["Index", "Key", "Limit", "Math", "Null"];
 
 /// What `catch IO` takes too.
 #[allow(dead_code)]
@@ -72,6 +73,23 @@ pub fn caught(code: &str, null: bool, places: Vec<Place>) -> Option<Val> {
     );
     runtime::first(&value, places.into_iter());
     Some(value)
+}
+
+/// A call too deep, as a value. It is made only where the call was refused:
+/// `KS_RESOURCE_LIMIT` also tells limits that no `catch` may take.
+#[cold]
+#[inline(never)]
+pub fn too_deep(places: Vec<Place>) -> Val {
+    let value = made(
+        vec![
+            ("type", text("Limit")),
+            ("message", text("Too much recursion")),
+            ("code", text(runtime::LIMIT)),
+        ],
+        MISTAKE,
+    );
+    runtime::first(&value, places.into_iter());
+    value
 }
 
 /// `err->where()`: where a failure happened, and the calls from the handler to
