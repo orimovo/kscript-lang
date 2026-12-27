@@ -166,11 +166,11 @@ first + 1
             "15.5  float",
             "8  int",
             "\"a \\\"quote\\\"\\t2\"  string",
-            "{name: \"Ada\", none: null, odd key: true, sizes: [1, 2.0], when: 5m}  map",
+            "{name: \"Ada\", sizes: [1, 2.0], when: 5m, none: null, odd key: true}  map",
             "5  int",
             "five",
-            "[{age: null, name: \"Ada\"}]  list<User>",
-            "{age: null, name: \"Ada\"}  any",
+            "[{name: \"Ada\", age: null}]  list<User>",
+            "{name: \"Ada\", age: null}  any",
             "6  int",
             "[]  list",
         ]
@@ -336,7 +336,7 @@ let card: Card = raw
     assert_eq!(run.lines[0], "<hidden>  hidden string");
     assert_eq!(
         run.lines[3],
-        "{keys: [<hidden>], name: \"Ada\", password: <hidden>}  User"
+        "{name: \"Ada\", password: <hidden>, keys: [<hidden>]}  User"
     );
     assert!(run.lines[4].contains("password: null"));
     assert!(
@@ -443,7 +443,7 @@ fn a_model_brings_the_type_of_its_rows() {
     assert_eq!(
         run.lines,
         [
-            "[{id: 1, pin: <hidden>, title: \"Ada\"}]  list<Note>",
+            "[{id: 1, title: \"Ada\", pin: <hidden>}]  list<Note>",
             "\"Ada\"  any",
             "{id: 2, title: \"Eve\"}  Note"
         ]

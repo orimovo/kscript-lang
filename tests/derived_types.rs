@@ -133,7 +133,7 @@ fn report(error: map) {
 }
 let bad: Public? = '{"id":"x","displayName":"A"}'->parseJson() catch Type => report(err)"#,
     )
-    .parity("{\"displayName\":\"Ann\",\"id\":1}\ndisplayName: KS_REFINEMENT\nid: KS_TYPE");
+    .parity("{\"id\":1,\"displayName\":\"Ann\"}\ndisplayName: KS_REFINEMENT\nid: KS_TYPE");
 }
 
 #[test]
@@ -154,7 +154,7 @@ echo entry->greet()
 let parent: m.WaitList = entry
 echo parent.email"#,
     )
-    .parity("{\"email\":\"a@b.co\",\"source\":\"web\"}\nhi a@b.co\na@b.co");
+    .parity("{\"source\":\"web\",\"email\":\"a@b.co\"}\nhi a@b.co\na@b.co");
     Project::using(r#"let entry: m.WaitList.Api = '{"source":"web"}'->parseJson()"#)
         .parity_fails("KS_FIELD");
 }
@@ -459,7 +459,7 @@ fn a_literal_field_holds_one_value() {
          let v: Usa = '{{\"id\":2,\"country\":\"US\",\"zip\":\"8\"}}'->parseJson()\necho v.zip\n\
          echo Usa(id: 1, country: \"US\", zip: \"9\") == u"
     ))
-    .parity("US\n{\"country\":\"US\",\"id\":1,\"zip\":\"9\"}\n8\ntrue");
+    .parity("US\n{\"country\":\"US\",\"zip\":\"9\",\"id\":1}\n8\ntrue");
     // Data has to say it, and to say exactly it.
     for (country, code) in [
         (String::new(), "KS_FIELD"),
@@ -486,7 +486,7 @@ fn a_literal_field_works_in_nested_derived_and_imported_structs() {
          struct D { source from W.Api.kind }\n\
          echo W.Api(a: 1)->toJson()\necho D(source: \"api\").source",
     )
-    .parity("{\"a\":1,\"kind\":\"api\"}\napi");
+    .parity("{\"kind\":\"api\",\"a\":1}\napi");
     let project = Project::new("import './models.kscript' { Usa }\necho Usa(zip: \"1\").country");
     fs::write(
         project.0.join("models.kscript"),
@@ -568,8 +568,10 @@ fn a_value_is_written_as_a_struct_derived_from_it() {
          fn twice(x: m.User): string => x->toJson(Public, {{age: x->toJson(Card).length + 1}})\necho twice(u)"
     ))
     .parity(
-        "{\"age\":30,\"displayName\":\"Ann\",\"id\":1}\n{\"age\":41,\"displayName\":\"Ann\",\"id\":1}\n\
-         {\"id\":1,\"kind\":\"user\",\"level\":1}\n{\"age\":33,\"displayName\":\"Ann\",\"id\":1}",
+        "{\"id\":1,\"displayName\":\"Ann\",\"age\":30}\n\
+         {\"id\":1,\"displayName\":\"Ann\",\"age\":41}\n\
+         {\"id\":1,\"kind\":\"user\",\"level\":1}\n\
+         {\"id\":1,\"displayName\":\"Ann\",\"age\":33}",
     );
 }
 
@@ -587,7 +589,7 @@ fn a_derived_field_can_be_written_in_the_second_argument() {
         "import './models.kscript' as m\nstruct P { nick? from m.User\n  id from m.User }\n\
          let u: m.User = {id: 1, name: \"Ann\"}\necho u->toJson(P)",
     )
-    .parity("{\"id\":1,\"nick\":null}");
+    .parity("{\"nick\":null,\"id\":1}");
 }
 
 #[test]
@@ -599,7 +601,7 @@ fn a_struct_that_composes_the_source_is_written_too() {
          let a = Admin(id: 7, name: \"Ann\", level: 2)\necho a->toJson(P)\necho a->toJson(Q)\n\
          echo W.V(a: 1, b: 2)->toJson(Out.More)",
     )
-    .parity("{\"id\":7}\n{\"id\":7,\"level\":2}\n{\"a\":1,\"b\":2}");
+    .parity("{\"id\":7}\n{\"level\":2,\"id\":7}\n{\"b\":2,\"a\":1}");
     // The nearest declaration of a field decides whether it is derived.
     Project::using(
         "struct P { id from m.User }\nstruct Q with [P] { id: int }\n\
@@ -616,7 +618,7 @@ fn a_view_checks_every_rule_and_shows_no_value() {
         "struct A { low: int }\nstruct B { low from A\n  high: int\n  rule low < high }\n\
          let a = A(low: 5)\necho a->toJson(B, {high: 6})",
     )
-    .parity("{\"high\":6,\"low\":5}");
+    .parity("{\"low\":5,\"high\":6}");
     Project::new(
         "struct A { low: int }\nstruct B { low from A\n  high: int\n  rule low < high }\n\
          echo A(low: 5)->toJson(B, {high: 4})",

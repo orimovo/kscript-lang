@@ -94,8 +94,8 @@ echo big(3)"
             &leaf("genre", "in", "[novel, story]"),
             &format!("{{not: {}}}", leaf("pages", "in", "[300, 2]")),
             &leaf("title", "startsWith", "The"),
-            "{field: title, fold: true, op: contains, value: The}",
-            "{field: title, fold: false, op: endsWith, value: The}",
+            "{field: title, op: contains, value: The, fold: true}",
+            "{field: title, op: endsWith, value: The, fold: false}",
             &format!(
                 "{{any: [{}, {}]}}",
                 leaf("price", "eq", "null"),
@@ -104,7 +104,7 @@ echo big(3)"
             &leaf("id", "gt", "0"),
             &leaf("author_id", "eq", "4"),
             &leaf("code", "ne", "d"),
-            &leaf("on", "eq", "{id: 3, type: book}"),
+            &leaf("on", "eq", "{type: book, id: 3}"),
             "{pages: 300}",
             "{pages: 300}",
             "all",
@@ -226,12 +226,12 @@ echo Entry->save(whole)
 echo Entry->create(raw({{title: \"c\"}})) catch Type => err.code"
         ),
         &[
-            "size:2 title:a",
-            "size:3 title:a",
-            "size:2 title:b",
-            "size:1 title:c",
-            "size:1 title:c",
-            "id:4 made:now size:2 title:b",
+            "title:a size:2",
+            "title:a size:3",
+            "title:b size:2",
+            "title:c size:1",
+            "title:c size:1",
+            "id:4 made:now title:b size:2",
             "KS_FIELD",
         ],
     );
@@ -291,7 +291,7 @@ echo change({{title: \"T\", pages: 2}})
 echo change({{title: \"T\"}})
 ",
         ),
-        &["author_id:3 genre:novel pages:9 price:null sold:false title:T","author_id:3 genre:novel pages:1 price:null sold:false title:T","author_id:3 genre:novel pages:9 price:null sold:false title:T","author_id:1 genre:story pages:2 price:1.5 sold:true title:F","caught","author_id:3 genre:novel pages:1 price:null sold:false title:T","refused","author_id:3 genre:novel pages:1 price:null sold:false title:T","{price: null, title: T}","{pages: 2, title: T}","{title: T}",],
+        &["genre:novel pages:9 price:null sold:false title:T author_id:3","genre:novel pages:1 price:null sold:false title:T author_id:3","genre:novel pages:9 price:null sold:false title:T author_id:3","title:F pages:2 author_id:1 price:1.5 genre:story sold:true","caught","genre:novel pages:1 price:null sold:false title:T author_id:3","refused","genre:novel pages:1 price:null sold:false title:T author_id:3","{title: T, price: null}","{title: T, pages: 2}","{title: T}",],
     );
     for (source, text) in [
         (
@@ -366,7 +366,7 @@ echo Stay->create(starts: 1, ends: 2, kind: Kind.long) catch Type => err.code
 let stay: Stay = raw({{id: 1, kind: \"long\", starts: 1, ends: 2, note: \"n\"}})
 echo stay.note"
         ),
-        &["ends:2 kind:short note:null starts:1", "[starts, ends, kind]", "KS_REFINEMENT", "n"],
+        &["starts:1 ends:2 kind:short note:null", "[starts, ends, kind]", "KS_REFINEMENT", "n"],
     );
     let own = |rule: &str| {
         format!(

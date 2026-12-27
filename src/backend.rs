@@ -110,6 +110,11 @@ fn compile(
         // Without -O rustc turns these on, which would change what a program does.
         cmd.args(["-C", "debug-assertions=no"]);
     }
+    // So that the tests stop at a warning in what a build compiles.
+    #[cfg(debug_assertions)]
+    if std::env::var_os("KSCRIPT_TEST_DENY_WARNINGS").is_some() {
+        cmd.args(["-D", "warnings"]);
+    }
     link(cmd, code, output)
 }
 

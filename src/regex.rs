@@ -5,7 +5,7 @@
 //! places a match can still end. The way forward then never tries in vain.
 use crate::{
     gc::Shared,
-    values::{MAX_BYTES, MAX_ITEMS, SECRET, Val, ordered},
+    values::{MAX_BYTES, MAX_ITEMS, SECRET, Val},
 };
 use std::{cell::Cell, cell::RefCell, rc::Rc};
 
@@ -1230,7 +1230,9 @@ impl<'a> Search<'a> {
     fn value(&self) -> Val {
         // One copy for both maps.
         fn map(items: &mut dyn Iterator<Item = (&str, Val)>) -> Val {
-            Val::Map(Shared::new(ordered(items.map(|(k, v)| (k.to_owned(), v)))))
+            Val::Map(Shared::new(crate::values::entries(
+                items.map(|(k, v)| (k.to_owned(), v)),
+            )))
         }
         let group = |n: usize| self.part(self.spans.get(2 * n..2 * n + 2).unwrap_or_default());
         let groups = self.re.names.iter();

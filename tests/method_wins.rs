@@ -236,9 +236,9 @@ echo seen.length
         "6",
         // The type shows nowhere else.
         "true",
-        "{note: n, size: 1}",
-        r#"{"note":"n","size":1}"#,
-        "[note, size]",
+        "{size: 1, note: n}",
+        r#"{"size":1,"note":"n"}"#,
+        "[size, note]",
         "2",
     ];
     everywhere(

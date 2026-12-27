@@ -10,7 +10,7 @@ use crate::{
     values::Val,
 };
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::HashMap,
     fs,
     io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
@@ -131,7 +131,7 @@ impl Files {
                 hash
             }
         };
-        Ok(Val::Map(Shared::new(BTreeMap::from([
+        Ok(Val::Map(Shared::new(crate::values::Entries::from([
             ("size".into(), Val::Int(meta.len() as i64)),
             ("sha256".into(), Val::Str(hash.into())),
             ("changed".into(), Val::Int(changed(&meta))),

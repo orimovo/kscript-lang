@@ -23,6 +23,12 @@ concurrency:
   group: ci-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
+# A warning stops the build. Every workflow that shares a cache or a prebuilt
+# archive sets the same, as both are keyed on it.
+env:
+  RUSTFLAGS: -D warnings
+  KSCRIPT_TEST_DENY_WARNINGS: '1'
+
 jobs:
   platforms:
     runs-on: ubuntu-24.04

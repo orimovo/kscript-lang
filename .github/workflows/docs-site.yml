@@ -11,6 +11,12 @@ on:
 permissions:
   contents: read
 
+# A warning stops the build. Every workflow that shares a cache or a prebuilt
+# archive sets the same, as both are keyed on it.
+env:
+  RUSTFLAGS: -D warnings
+  KSCRIPT_TEST_DENY_WARNINGS: '1'
+
 jobs:
   build:
     runs-on: ubuntu-24.04

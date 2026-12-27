@@ -587,7 +587,7 @@ fn drawings_styles_and_page_data_take_values_on_both_backends() {
     let output = vm["output"].as_str().unwrap().to_owned();
     let expected = [
         r##"<i style="--c:#8A50FF;--pad:3px; width:calc(100% - 3px);margin:-3px"></i><svg viewBox="0 0 3 6" width="3"><g id="g-u" class="u" transform="rotate(-1.5 1 2)" clip-path="url(#c-u)"><stop offset="0" stop-color="#8A50FF"/><stop offset="1" stop-color="#8A50FF"/><path d="M0 0&quot;&gt;&lt;script&gt;" stroke="url(#g-u)"/></g></svg>"##,
-        r#"<script type="application/json">{"items":["\u003cb\u003e"],"label":"\u003c/script\u003e\u003c!--\u0026"}</script><script type="application/ld+json"> ["\u003c/SCRIPT\u003e"] </script>"#,
+        r#"<script type="application/json">{"label":"\u003c/script\u003e\u003c!--\u0026","items":["\u003cb\u003e"]}</script><script type="application/ld+json"> ["\u003c/SCRIPT\u003e"] </script>"#,
     ]
     .join("\n");
     assert_eq!(output, expected);

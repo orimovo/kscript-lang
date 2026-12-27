@@ -24,8 +24,8 @@ echo filled->map(fn(b) => b.todos.length)
 let one = built.todos->push("tea")
 echo "{one.length} {built.todos.length} {Board(title: "two").todos.length}""#,
     );
-    let empty = r#"{"settings":{},"title":"Home","todos":[]}"#;
-    let wide = r#"{"kids":[],"settings":{},"title":"x","todos":[]}"#;
+    let empty = r#"{"title":"Home","todos":[],"settings":{}}"#;
+    let wide = r#"{"kids":[],"title":"x","todos":[],"settings":{}}"#;
     Program::new(&source).prints(&format!("{empty}\ntrue\n{wide}\n[1, 0]\n1 0 0"));
 }
 

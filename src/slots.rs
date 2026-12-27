@@ -174,7 +174,7 @@ pub fn call(receiver: &Val, name: &str, args: &[Val]) -> Result<Val, String> {
             let mut out = Vec::new();
             text(id, &mut out);
             for arg in args {
-                encode(arg, &mut out, 0, MAX_KEY)?;
+                encode(arg, &mut out, 0, MAX_KEY, true)?;
             }
             Ok(Val::Str(sha256::digest(&out).into()))
         }
@@ -197,7 +197,7 @@ pub fn call(receiver: &Val, name: &str, args: &[Val]) -> Result<Val, String> {
                 .filter(|ms| (1..=MAX_AGE as u64).contains(ms))
                 .ok_or("KS_ADDON_SLOT")?;
             let mut bytes = Vec::new();
-            match encode(value, &mut bytes, 0, MAX_BYTES) {
+            match encode(value, &mut bytes, 0, MAX_BYTES, false) {
                 // Too large to keep, which is a miss next time.
                 Err(code) if code == LIMIT => bytes.clear(),
                 other => other?,
@@ -226,8 +226,15 @@ fn text(s: &str, out: &mut Vec<u8>) {
 }
 
 // Each value has one encoding and no two values share one: a tag, then a fixed
-// size or a length before the content.
-fn encode(value: &Val, out: &mut Vec<u8>, depth: usize, limit: usize) -> Result<(), String> {
+// size or a length before the content. A key lists a map by its keys, so equal
+// maps find one value. A kept value lists it as it was written.
+fn encode(
+    value: &Val,
+    out: &mut Vec<u8>,
+    depth: usize,
+    limit: usize,
+    sorted: bool,
+) -> Result<(), String> {
     if depth > MAX_DEPTH {
         return Err(LIMIT.into());
     }
@@ -264,7 +271,7 @@ fn encode(value: &Val, out: &mut Vec<u8>, depth: usize, limit: usize) -> Result<
             out.push(b'l');
             out.extend((items.len() as u64).to_le_bytes());
             for item in items.iter() {
-                encode(item, out, depth + 1, limit)?;
+                encode(item, out, depth + 1, limit, sorted)?;
             }
         }
         // Methods hold captured values that nothing here can compare.
@@ -280,9 +287,13 @@ fn encode(value: &Val, out: &mut Vec<u8>, depth: usize, limit: usize) -> Result<
                 text(written, out);
             }
             out.extend((items.len() as u64).to_le_bytes());
-            for (key, item) in items.iter() {
+            let mut entries: Vec<_> = items.iter().collect();
+            if sorted {
+                crate::maps::arrange(&mut entries, &mut |a, b| a.0.cmp(b.0));
+            }
+            for (key, item) in entries {
                 text(key, out);
-                encode(item, out, depth + 1, limit)?;
+                encode(item, out, depth + 1, limit, sorted)?;
             }
         }
         Val::Hidden(_) => return Err("KS_HIDDEN".into()),
@@ -357,7 +368,7 @@ impl<'a> Input<'a> {
                     1 => Some(self.text()?.into()),
                     _ => None,
                 };
-                let mut items = BTreeMap::new();
+                let mut items = crate::values::Entries::new();
                 for _ in 0..self.len()? {
                     items.insert(self.text()?.to_owned(), self.value(depth + 1)?);
                 }

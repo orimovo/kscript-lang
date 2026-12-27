@@ -158,7 +158,7 @@ tag unused {{ fn build(item: Card) {{ assert(false); return item }} }}"
         let data = base
             .call_export(vec![
                 Val::Str("base".into()),
-                Val::Map(Shared::new(BTreeMap::new())),
+                Val::Map(Shared::new(crate::values::Entries::new())),
             ])
             .unwrap();
         assert_eq!(data.field("title").unwrap().text(), "base!");
@@ -187,7 +187,7 @@ tag unused {{ fn build(item: Card) {{ assert(false); return item }} }}"
 
     #[test]
     fn children_lower_to_the_same_builder() {
-        let empty = || Val::Map(Shared::new(BTreeMap::new()));
+        let empty = || Val::Map(Shared::new(crate::values::Entries::new()));
         let built = plan(BASE, "#tag:base", empty()).unwrap();
         let listed = plan("tag base(default) { mark() }", "#tag:base", empty()).unwrap();
         assert_eq!(built, listed);
