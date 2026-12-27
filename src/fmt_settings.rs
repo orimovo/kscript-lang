@@ -57,6 +57,7 @@ pub(crate) fn read(value: &Value) -> Option<Settings> {
 
 impl Settings {
     /// `below` is the path from the folder of kscript.json, with `/`.
+    #[cfg_attr(not(any(feature = "fmt", test)), allow(dead_code))]
     pub(crate) fn excludes(&self, below: &str) -> bool {
         self.exclude.iter().any(|entry| {
             below
