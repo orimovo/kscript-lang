@@ -249,7 +249,7 @@ impl Wanted {
 }
 
 /// The installation that keeps the releases.
-struct Home {
+pub(crate) struct Home {
     root: PathBuf,
     installed: String,
     /// This process is a kept release, which was chosen already.
@@ -360,6 +360,19 @@ impl Home {
             true => Ok(version),
             false => Err(below(&version)),
         }
+    }
+
+    /// Makes this computer use a release that is here. True when that is
+    /// another one than the installed, which runs without a choice.
+    fn set_default(&self, version: &str) -> Result<bool> {
+        let file = self.folder().join("default");
+        let chosen = version != self.installed;
+        if chosen {
+            replace(&file, &format!("{version}\n")).map_err(|_| failed("write"))?;
+        } else if file.symlink_metadata().is_ok() {
+            fs::remove_file(&file).map_err(|_| failed("write"))?;
+        }
+        Ok(chosen)
     }
 
     /// This computer's release, from `kscript version use`.
@@ -767,16 +780,47 @@ fn overridden(home: &Home, version: &str, mut reply: Value) -> Value {
 fn choose(home: &Home, spec: &str) -> Result<Value> {
     let version = home.resolve(spec, "default", &download)?;
     home.install(&version, &download)?;
-    let file = home.folder().join("default");
-    // The installed release is what runs without a choice, also after an update.
-    let chosen = version != home.installed;
-    if chosen {
-        replace(&file, &format!("{version}\n")).map_err(|_| failed("write"))?;
-    } else if file.symlink_metadata().is_ok() {
-        fs::remove_file(&file).map_err(|_| failed("write"))?;
-    }
+    let chosen = home.set_default(&version)?;
     let reply = json!({"version": version, "path": home.binary(&version), "default": chosen});
     Ok(overridden(home, &version, reply))
+}
+
+/// The installation that this command is, for `kscript update`.
+pub(crate) fn installed_here() -> Result<Home> {
+    let home = Home::find().ok_or_else(unmanaged)?;
+    match home.kept {
+        true => {
+            let mut e = kept_by("This is a kept version", env!("CARGO_PKG_VERSION"));
+            e["help"] = json!("Run kscript update with the installed kscript.");
+            Err(e)
+        }
+        false => Ok(home),
+    }
+}
+
+/// `kscript update` changes what this computer uses through the same folders
+/// as `kscript version`. The installed release and its files are not touched.
+impl crate::update::Computer for Home {
+    fn in_use(&self) -> String {
+        self.default_version()
+            .filter(|version| *version == self.installed || self.has(version))
+            .unwrap_or_else(|| self.installed.clone())
+    }
+
+    fn choose(&self, version: &str) -> Result<()> {
+        self.install(version, &download)?;
+        self.set_default(version).map(|_| ())
+    }
+
+    fn forget(&self) -> Result<()> {
+        self.set_default(&self.installed).map(|_| ())
+    }
+
+    fn still_here(&self, version: &str) -> Option<Value> {
+        overridden(self, version, json!({}))
+            .as_object_mut()?
+            .remove("overridden")
+    }
 }
 
 /// The kscript.json of the application here, with its text.
@@ -1169,6 +1213,30 @@ mod tests {
         // A person still chooses any.
         let person = home.pick("0.18.0-beta.1", "variable");
         assert_eq!(person.as_deref(), Some("0.18.0-beta.1"));
+    }
+
+    #[test]
+    fn an_older_release_in_use_leaves_the_installed_one_as_it_was() {
+        use crate::update::Computer;
+        let scratch = Scratch::new("older");
+        let releases = Releases::new();
+        releases.add("8.0.0", setup("8.0.0"), None);
+        let home = &scratch.0;
+        let bin = home.root.join("bin");
+        fs::create_dir(&bin).unwrap();
+        let files = ["kscript", ".kscript-install", "kscript-libraries-v1.json"];
+        for file in files {
+            fs::write(bin.join(file), file).unwrap();
+        }
+        home.install("8.0.0", &releases.fetch()).unwrap();
+        home.choose("8.0.0").unwrap();
+        assert_eq!(home.in_use(), "8.0.0");
+        home.forget().unwrap();
+        assert_eq!(home.in_use(), "9.0.0");
+        for file in files {
+            assert_eq!(fs::read_to_string(bin.join(file)).unwrap(), file);
+        }
+        assert_eq!(fs::read_dir(&bin).unwrap().count(), files.len());
     }
 
     #[test]

@@ -36,10 +36,11 @@ mod locks;
 mod source;
 pub use source::Source;
 mod manifest;
+pub(crate) use manifest::release;
 #[cfg(feature = "host")]
 pub(crate) use manifest::{escaped, nearest};
 #[cfg(all(feature = "host", feature = "ide"))]
-pub(crate) use manifest::{release, series, set_version_pin};
+pub(crate) use manifest::{series, set_version_pin};
 mod members;
 pub(crate) mod mistakes;
 mod named;

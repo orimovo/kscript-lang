@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param([switch] $Developer, [switch] $Production, [ValidateNotNullOrEmpty()] [string] $Root, [string] $LibrariesTag,
-      [switch] $NoModifyPath, [switch] $Update)
+      [switch] $NoModifyPath, [switch] $Rc, [switch] $Update)
 
 $ErrorActionPreference = 'Stop'
 if ($Developer -and $Production) { throw 'Select either -Developer or -Production.' }
@@ -10,8 +10,18 @@ if ($PSBoundParameters.ContainsKey('LibrariesTag')) {
         throw 'Expected -LibrariesTag catalog/NUMBER.NUMBER'
     }
 }
-$version = '0.18.0-rc.1'
-$base = "https://github.com/orimovo/kscript-lang/releases/download/v$version"
+$version = '0.17.1'
+# The newest release candidate that no final release has ended, or nothing.
+$candidate = '0.18.0-rc.1'
+$release = $version
+if ($Rc) {
+    if ($candidate -cnotmatch '\A([0-9]+\.[0-9]+\.[0-9]+-(alpha|beta|rc)\.[0-9]+)?\z') {
+        throw 'Invalid release candidate line'
+    }
+    if ($candidate) { $release = $candidate }
+    else { "No release candidate is newer than $version. Installing $version." }
+}
+$base = "https://github.com/orimovo/kscript-lang/releases/download/v$release"
 $arch = $env:PROCESSOR_ARCHITEW6432
 if (-not $arch) { $arch = $env:PROCESSOR_ARCHITECTURE }
 $cpu = switch ($arch) {
@@ -94,27 +104,6 @@ function Get-VerifiedAsset([string] $Name, [int] $Limit) {
     }
 }
 
-function Get-ReleaseOrder([string] $VersionText) {
-    if ($VersionText -cnotmatch '\A([0-9]+\.[0-9]+\.[0-9]+)(?:-(alpha|beta|rc)\.([0-9]+))?\z') {
-        throw 'Invalid KScript release version.'
-    }
-    $main = [version]$Matches[1]
-    $channel = if ($Matches[2]) { $Matches[2] } else { 'stable' }
-    $number = [long]$Matches[3]
-    return @($main,$channel,$number)
-}
-
-function Complete-KScriptUpdate([string] $Installed) {
-    if ($env:KSCRIPT_UPDATE_FORMAT -eq 'json') {
-        '{"schemaVersion":1,"result":{"version":"' + $Installed + '"}}'
-    } else {
-        "KScript $Installed is current"
-        if ($Installed -ne $env:KSCRIPT_UPDATE_VERSION -and $env:KSCRIPT_UPDATE_PROFILE -eq 'dev') {
-            'In a project, move its libraries up: kscript lib update'
-        }
-    }
-}
-
 function Remove-RunningImage {
     $work = [IO.Path]::Combine($Root, '.kscript-setup')
     $busy = [IO.Path]::Combine($work, 'running.exe')
@@ -144,32 +133,27 @@ try {
 
 try {
     if ($Update) {
-        # Preview releases do not appear at releases/latest. Extract only
-        # the release assignment as data, never run the downloaded file.
-        $base = 'https://raw.githubusercontent.com/orimovo/kscript-lang/main'
-        Get-KScriptAsset 'install.sh' 65536
-        $lines = @(Get-Content -LiteralPath (Join-Path $temp 'install.sh') |
-            Where-Object { $_ -cmatch '^ *version=' })
-        if ($lines.Count -ne 1) { throw 'Expected one KScript release pin.' }
-        $version = $lines[0].Split('=', 2)[1]
-        $old = Get-ReleaseOrder $current
-        $new = Get-ReleaseOrder $version
-        $i = 0
-        while ($i -lt 3 -and $old[$i] -eq $new[$i]) { $i++ }
-        if ($i -eq 3 -or $old[$i] -gt $new[$i]) {
-            Complete-KScriptUpdate $current
+        # Without a release, install.sh is printed for the command to read.
+        # It is data, never run.
+        $target = $env:KSCRIPT_UPDATE_TARGET
+        if (-not $target) {
+            $base = 'https://raw.githubusercontent.com/orimovo/kscript-lang/main'
+            Get-KScriptAsset 'install.sh' 65536
+            [Console]::Out.Write([IO.File]::ReadAllText((Join-Path $temp 'install.sh')))
             return
         }
-        $base = "https://github.com/orimovo/kscript-lang/releases/download/v$version"
+        if ($target -cnotmatch '\A[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?\z') {
+            throw 'Invalid KScript release version.'
+        }
+        $base = "https://github.com/orimovo/kscript-lang/releases/download/v$target"
     }
     Get-KScriptAsset SHA256SUMS 65536
     Get-VerifiedAsset $asset 33554432
     $exe = Join-Path $temp $asset
     if ($Update) {
-        & $exe --root $Root --no-modify-path --upgrade-from $current $version $profileName | Out-Null
+        & $exe --root $Root --no-modify-path --upgrade-from $current $target $profileName | Out-Null
         if ($LASTEXITCODE -ne 0) { throw "KScript installer exited with $LASTEXITCODE" }
         Remove-RunningImage
-        Complete-KScriptUpdate $version
         return
     }
     $options = @()

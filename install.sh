@@ -2,9 +2,11 @@
 # The final call runs only after this entire function has been read.
 install_kscript() (
     set -eu
+    unset candidate
     fail() { printf 'kscript install failed: %s\n' "$*" >&2; exit 1; }
-    version=0.18.0-rc.1
-    base="https://github.com/orimovo/kscript-lang/releases/download/v$version"
+    version=0.17.1
+    # Release candidates that no final release has ended, oldest first.
+    candidate=0.18.0-rc.1
     libraries=https://github.com/orimovo/kscript-libraries/releases
     # The catalogue this release was tested with. cut_release.py copies it from catalogue.json.
     pinned_tag=catalog/1023.4
@@ -14,10 +16,12 @@ install_kscript() (
     no_modify_path=
     root=
     tag=
+    rc=
     while [ "$#" -gt 0 ]; do
         case "$1" in
             --production) profile=prod ;;
             --developer) developer=yes ;;
+            --rc) rc=yes ;;
             --no-modify-path) no_modify_path=yes ;;
             --root)
                 [ -z "$root" ] && [ -n "${2:-}" ] || fail "--root requires one directory"
@@ -38,8 +42,9 @@ install_kscript() (
                 esac
                 shift ;;
             -h|--help)
-                echo "Usage: install.sh [--root DIR] [--no-modify-path] [--production | [--developer] [--libraries-tag catalog/NUMBER.NUMBER]]"
+                echo "Usage: install.sh [--rc] [--root DIR] [--no-modify-path] [--production | [--developer] [--libraries-tag catalog/NUMBER.NUMBER]]"
                 echo "Use --developer to add kscript/ide and install the editor extension."
+                echo "Use --rc for the newest release candidate, when one is newer than $version."
                 echo "Use --no-modify-path to skip shell startup changes. Custom roots always skip them."
                 exit 0 ;;
             *) fail "Unexpected argument $1" ;;
@@ -49,6 +54,18 @@ install_kscript() (
     if [ "$profile" = prod ] && [ -n "$developer$tag" ]; then
         fail "--production cannot be combined with --developer or --libraries-tag"
     fi
+    release=$version
+    # The last candidate line wins, and the lines are oldest first.
+    if [ -n "$rc" ]; then
+        if [ -z "${candidate:-}" ]; then
+            echo "No release candidate is newer than $version. Installing $version."
+        else
+            printf '%s\n' "$candidate" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+-(alpha|beta|rc)\.[0-9]+' ||
+                fail "Invalid release candidate line"
+            release=$candidate
+        fi
+    fi
+    base="https://github.com/orimovo/kscript-lang/releases/download/v$release"
     case $(uname -s) in
         Linux) os=linux ;;
         Darwin) os=macos ;;

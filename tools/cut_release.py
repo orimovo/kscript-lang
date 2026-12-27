@@ -1,4 +1,7 @@
-"""Validate the six release pins and plan a local version bump offline."""
+"""Validate the release pins and plan a local version bump offline.
+
+The installers name the newest final release, and one candidate for each number
+that no final release has ended. A release candidate changes only the second."""
 import argparse
 import json
 from pathlib import Path
@@ -40,6 +43,38 @@ def next_version(current, requested):
     return result
 
 
+# The candidate lines of install.sh stand below this one, oldest first.
+MARK = "    # Release candidates that no final release has ended, oldest first."
+
+
+def candidates(text):
+    """The candidate lines below MARK, and where they stand."""
+    head = re.findall(rf"^{re.escape(MARK)}\n((?:    candidate=[^\r\n]*\n)*)", text, re.MULTILINE)
+    found = re.findall(r"^[ \t]*candidate=(.*)$", text, re.MULTILINE)
+    if len(head) != 1 or head[0].count("candidate=") != len(found):
+        raise ValueError("install.sh needs its candidate lines below their comment, and nowhere else")
+    ordered = sorted(found, key=order)
+    if (found != ordered or any(order(version)[3] == "stable" for version in found)
+            or len({order(version)[:3] for version in found}) != len(found)):
+        raise ValueError("install.sh needs one release candidate for each number, oldest first")
+    return found, head[0]
+
+
+def pins(files, current):
+    """The final release and the candidates that the installers name now."""
+    found = re.findall(r"^[ \t]*version=([^\r\n]*)", files["install.sh"], re.MULTILINE)
+    if len(found) != 1 or order(found[0])[3] != "stable":
+        raise ValueError("install.sh needs one version line, with a final release")
+    final, (newer, block) = found[0], candidates(files["install.sh"])
+    if order(current)[3] == "stable":
+        right = final == current and not newer
+    else:
+        right = order(final) < order(current) and newer[-1:] == [current]
+    if not right:
+        raise ValueError(f"install.sh does not name {current} as the release of Cargo.toml")
+    return final, newer, block
+
+
 def replace_pin(files, path, pattern, old, new):
     text = files[path]
     matches = list(re.finditer(pattern, text, re.MULTILINE))
@@ -77,13 +112,25 @@ def plan(requested):
         if tomllib.loads(files[path]) != expected:
             raise ValueError(f"unexpected edit to {path}")
 
-    # Keep the literal release line readable by both updaters' ^ *version= matcher.
-    replace_pin(files, "install.sh", r"^[ \t]*(version=[^\r\n]*)", f"version={current}", f"version={target}")
+    # Keep the literal release line readable by every updater's ^ *version= matcher.
+    # Older updaters move everybody to what it says, so it names final releases.
+    final, newer, block = pins(files, current)
     if not re.search(r"^ *version=", files["install.sh"], re.MULTILINE):
         raise ValueError("install.sh requires a space-indented version pin")
-    # The updater also assigns $version dynamically from the downloaded shell pin.
-    replace_pin(files, "install.ps1", r"(?i)^[ \t]*\$version[ \t]*=(?![ \t]*\$lines\[0\])([^\r\n]*)",
-                f" '{current}'", f" '{target}'")
+    new_final, new_newer = final, newer
+    if target != current:
+        core = order(target)[:3]
+        if order(target)[3] == "stable":
+            new_final = target
+            new_newer = [version for version in newer if order(version)[:3] > core]
+        else:
+            new_newer = sorted([v for v in newer if order(v)[:3] != core] + [target], key=order)
+    replace_pin(files, "install.sh", r"^[ \t]*(version=[^\r\n]*)", f"version={final}", f"version={new_final}")
+    lines = "".join(f"    candidate={version}\n" for version in new_newer)
+    files["install.sh"] = files["install.sh"].replace(f"{MARK}\n{block}", f"{MARK}\n{lines}")
+    replace_pin(files, "install.ps1", r"(?i)^[ \t]*\$version[ \t]*=([^\r\n]*)", f" '{final}'", f" '{new_final}'")
+    replace_pin(files, "install.ps1", r"(?i)^\$candidate[ \t]*=([^\r\n]*)",
+                f" '{''.join(newer[-1:])}'", f" '{''.join(new_newer[-1:])}'")
     # A release installs the catalogue it was tested with, never "latest".
     pin = json.loads((ROOT / "catalogue.json").read_text(encoding="utf-8"))
     tag, digest = pin["tag"], pin["sha256"]

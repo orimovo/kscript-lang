@@ -1185,6 +1185,9 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
                 "{}",
                 json!({"schemaVersion":1,"result":{"version":version}})
             );
+        } else if human && version.contains('-') {
+            // Only a person is told: a script reads the line as it is.
+            println!("kscript {version} (release candidate)");
         } else {
             println!("kscript {version}");
         }
@@ -1269,11 +1272,7 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
     if let [name, rest @ ..] = args.as_slice()
         && name == "update"
     {
-        return if rest.is_empty() {
-            update::run(human)
-        } else {
-            Err(usage())
-        };
+        return update::run(rest, human);
     }
     #[cfg(all(feature = "host", feature = "ide"))]
     if let [name, rest @ ..] = args.as_slice()

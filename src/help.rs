@@ -96,7 +96,13 @@ pub(crate) fn topic(name: &str) -> Result<&'static str> {
     Ok(match name {
         "help" => "kscript help [COMMAND]\n  kscript COMMAND --help",
         "update" => {
-            "kscript update\n\nVerify and install the latest prebuilt release in the same directory and profile."
+            r#"kscript update            The newest release above the one in use
+  kscript update --rc       Join the newest release candidate
+  kscript update --stable   The newest final release, up or down
+  kscript update X          Exactly this release, such as 0.18.0
+
+A release is checked and installed in the same directory and profile. An older
+one is kept beside the installed one. A candidate ends with its final release."#
         }
         #[cfg(all(feature = "host", feature = "ide"))]
         "version" => {

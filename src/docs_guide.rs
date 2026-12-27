@@ -276,16 +276,16 @@ pub(crate) const ENVIRONMENT: &[(&str, &str)] = &[
         "Internal: the updater passes the CPU variant to its helper.",
     ),
     (
-        "KSCRIPT_UPDATE_FORMAT",
-        "Internal: the updater passes the output format to its helper.",
-    ),
-    (
         "KSCRIPT_UPDATE_PID",
         "Internal: the updater passes its process id to its helper.",
     ),
     (
         "KSCRIPT_UPDATE_PROFILE",
         "Internal: the updater passes the install profile to its helper.",
+    ),
+    (
+        "KSCRIPT_UPDATE_TARGET",
+        "Internal: the updater passes the release to install to its helper.",
     ),
     (
         "KSCRIPT_UPDATE_VERSION",
