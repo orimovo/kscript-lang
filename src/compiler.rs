@@ -74,6 +74,8 @@ mod scoped;
 pub(crate) mod shell;
 mod suggest;
 mod tables;
+#[cfg(feature = "lsp")]
+pub(crate) use tables::declared_table;
 mod unions;
 mod updates;
 use exceptions::Exit;

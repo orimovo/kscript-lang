@@ -3,7 +3,7 @@
 //! fills in. Accepted programs run alike on the VM and as built programs.
 use crate::model_records::Project;
 
-const LIB: &str = r#"
+pub(crate) const LIB: &str = r#"
 export interface FieldType { name: string, nullable: bool, refinement: string?, default: any, relation?: Relation, hidden?: bool, targets?: list<string>, references?: map, filled?: bool, cascade?: bool, setNull?: bool }
 export interface Relation { kind: string, by: string, to?: string, key?: string, toKey?: string, target?: string, model?: Model, through?: Model }
 export enum Filled { Id, Stamp }

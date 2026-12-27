@@ -165,3 +165,41 @@ fn an_html_block_offers_tags_attributes_and_style_properties() {
     assert!(items.is_empty(), "{items:?}");
     c.finish();
 }
+
+/// 09-118
+#[test]
+fn a_query_on_a_declared_model_shows_its_sql() {
+    use std::fs;
+    let (root, base) = block_workspace("model-sql");
+    let library = format!(
+        "{}export const modelSql: string = 'FROM {{table}}'\n\
+         export const whereSql: string = 'WHERE {{match}}'\n",
+        crate::model_filters::LIB
+    );
+    let main = "import \"./orm.kscript\" as orm\n\
+                orm Book { id: orm.Id, title: string }\n\
+                orm Story(table: \"tales\") { id: orm.Id, title: string }\n\
+                echo Book->where(title: \"a\")\n\
+                echo Story->where(title: \"a\")\n";
+    fs::write(root.join("orm.kscript"), library).unwrap();
+    fs::write(root.join("main.kscript"), main).unwrap();
+    let mut c = Client::launch_with(&mut cli(), Some(&root));
+    if c.initialize()["workspaceSymbolProvider"] != true {
+        assert!(!cfg!(feature = "ide"), "workspace capabilities absent");
+        c.finish();
+        fs::remove_dir_all(root).unwrap();
+        return;
+    }
+    let source = format!("{base}/main.kscript");
+    assert_eq!(c.open(&source, main), json!([]));
+    for (line, column, table) in [(3, 13, "books"), (4, 14, "tales")] {
+        let hover = c.request("textDocument/hover", point(&source, line, column));
+        let text = hover["contents"]["value"].as_str().unwrap_or_default();
+        assert!(
+            text.contains(&format!("SELECT * FROM {table}\nWHERE title = ?")),
+            "{hover}"
+        );
+    }
+    c.finish();
+    fs::remove_dir_all(root).unwrap();
+}

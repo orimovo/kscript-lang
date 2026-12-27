@@ -70,6 +70,20 @@ fn names_tables(block: &Function) -> bool {
         .any(|p| p.name == PARAM && matches!(p.default.as_ref().map(|d| &d.kind), Some(E::Null)))
 }
 
+/// The library's alias and the table of a model that a file declares, for the
+/// editor. A table written as a constant is not worked out.
+#[cfg(feature = "lsp")]
+pub(crate) fn declared_table(stmts: &[Stmt], model: &str) -> Option<(String, String)> {
+    let (alias, args, _) = exposure::declared_in(stmts, model)?;
+    let written = args.iter().find(|a| a.label.as_deref() == Some(PARAM));
+    let table = match written.map(|a| &a.value.kind) {
+        None => plural(relations::column(model)),
+        Some(E::Str(text)) => text.clone(),
+        Some(_) => return None,
+    };
+    Some((alias.to_owned(), table))
+}
+
 impl Compiler<'_, '_> {
     /// Records `user` of `table`, and refuses it beside an earlier user unless
     /// both are models that write the table, or both are hidden links. A model

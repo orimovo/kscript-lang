@@ -412,7 +412,43 @@ impl Server {
                 .unwrap_or_default();
             clauses.apply(&template, &params, &link.args);
         }
-        clauses.lines()
+        // A declared model names no table in a call: the compiler does.
+        clauses.lines().or_else(|| {
+            let (start, end) = link.receiver?;
+            let name = a.source.get(start..end)?.trim_end_matches("()");
+            let (declaring, name) = match name.rsplit_once('.') {
+                Some((alias, name)) => (Some(alias), name),
+                None => (a.listed.get(name).map(|alias| &**alias), name),
+            };
+            let source = match declaring {
+                Some(alias) => {
+                    let path = imports.get(alias).copied().flatten()?;
+                    let target = self.imported_uri(uri, path, alias)?;
+                    &self.snapshot(&target)?.text
+                }
+                None => a.source,
+            };
+            let stmts = syntax::parse(source).ok()?;
+            let (_, table) = crate::compiler::declared_table(&stmts, name)?;
+            let first = super::sql::Arg {
+                label: None,
+                shape: super::sql::Shape::Text(table),
+            };
+            let from = libraries.get(&self.imported_uri(
+                uri,
+                imports.get(link.alias.as_ref()).copied().flatten()?,
+                &link.alias,
+            )?)?;
+            let template = from.iter().find_map(|library| {
+                let declared = library
+                    .symbols
+                    .iter()
+                    .find(|s| s.name == "modelSql" && s.exported && s.kind == "constant")?;
+                super::sql::template(&library.source[declared.span.clone()])
+            })?;
+            clauses.apply(&template, &["table".into()], &[first]);
+            clauses.lines()
+        })
     }
 
     pub(super) fn navigate(
