@@ -27,6 +27,17 @@ class TestArchives(unittest.TestCase):
                       "--extract-to . --extract-overwrite " + partition + "\n", tests)
         self.assertIn("run: *run-archive", tests)
 
+    def test_only_host_archives_use_the_optimised_cli_and_shared_site(self):
+        producer, tests = WORKFLOW.split("\n  archives:\n")[1].split("\n  frontend:\n")
+        self.assertEqual(WORKFLOW.count("RUSTC_WORKSPACE_WRAPPER:"), 1)
+        compile_cli = producer.split("RUSTC_WORKSPACE_WRAPPER:")[0].rsplit("- if:", 1)[1]
+        self.assertIn("matrix.suite == 'host'", compile_cli)
+        self.assertEqual(WORKFLOW.count("KSCRIPT_TEST_DOCS_DIR:"), 1)
+        share = tests.split("KSCRIPT_TEST_DOCS_DIR:")[0].rsplit("- if:", 1)[1]
+        self.assertIn("matrix.suite == 'host'", share)
+        self.assertIn("steps.archive.outputs.ready == 'true'", share)
+        self.assertIn("KSCRIPT_REQUIRE_RELEASED_CATALOGUE", share)
+
     def test_each_suite_waits_only_for_its_own_archives(self):
         for suffix, suite in (("", "host"), ("-default", "default")):
             producer = WORKFLOW.split(f"\n  archives{suffix}:\n")[1].split("\n\n")[0]
