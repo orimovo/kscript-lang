@@ -587,6 +587,7 @@ fn kscript_blocks_are_coloured_from_the_editor_grammar() {
     let mut blocks = 0;
     for page in ["language", "quickstart", "guide", "packages", "lib/html"] {
         let text = fs::read_to_string(dir.join(page).join("index.html")).unwrap();
+        assert!(!text.trim().is_empty(), "{page}: empty documentation page");
         for part in text
             .split("<div class=\"code\" data-lang=\"kscript\">")
             .skip(1)
