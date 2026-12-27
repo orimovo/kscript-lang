@@ -1,0 +1,16 @@
+{
+"6XjjlXnptQjGpCIXjXo-5B":"Версия <code>0.1.0-rc.10</code> · Зависит от <a href=\"../../lib/html/\">kscript/html</a>",
+"7S7OBkA-LLXTdRu3Xo_80V":"<a href=\"#fn-Alternate\">Альтернативный</a>",
+"ANpEQeVvba9KlRFJeGbGpu":"<code>styles</code>, <code>scripts</code> и <code>manifest</code> — файлы этого сайта, например <code>/assets/app.css</code>. Поместите файлы другого хоста в собственный <code>&lt;head&gt;</code> страницы. <code>xDefault</code> — адрес для читателей, язык которых не указан.",
+"E84VxwIQUg3fjKbsQr6K01":"Что страница сообщает о себе для <code>&lt;k:page&gt;</code>. Пустое поле ничего не выводит.",
+"IWEqfMnPEZUlzMYKW5lxkA":"<a href=\"#fn-Page\">Page</a>",
+"MPzXi8W1s8wYdA9-Xr9Lpf":"Другой язык страницы. <code>og</code> — её форма Open Graph, например <code>en_GB</code>.",
+"Mft61fPLbXY_S9HNBBE1FJ":"<a href=\"#type-Alternate\">Чередующийся</a>",
+"iLRJ-0Qrey4eiZSoE9NBfP":"<a href=\"#fn-escapeAsset\">escapeAsset</a>",
+"jmMrvD-_HAm7IlfRAMEIv9":"Документ вокруг <code>&lt;k:page&gt;</code>, который компилятор вызывает с тегами из <code>&lt;head&gt;</code> автора и всем <code>&lt;body&gt;</code>.",
+"mx1HfGa3Ge1Cz0UrD0sxSE":"Одно имя в буквальном пути скрипта или таблицы стилей, например <code>app</code> в <code>/assets/app.js</code>: буквы, цифры, <code>-</code>, <code>_</code> и <code>.</code>. Оно не может обозначать другую папку, даже в percent-encoded виде: многие серверы декодируют путь до его проверки.",
+"o_YEMewEFS29rqPvyRsLX0":"Текст для одного значения в <code>style</code> или атрибута цвета: <code>#8A50FF</code>, слово, например <code>red</code>, число, например <code>1.5em</code>, или градиенты на их основе. Любой другой текст отклоняется без исправлений: ни один допустимый текст не может завершить объявление, открыть другую функцию, строку или комментарий либо выйти за пределы атрибута.",
+"olnOeQYHD1673QYxxxoAO4":"<a href=\"#fn-escapeCss\">escapeCss</a>",
+"x5nML-w_nd6OP2L2kJ9lKv":"Атрибуты, которые библиотека компонентов запрашивает для одного тега, например <code>{name: &quot;_call&quot;, value: &quot;add&quot;, checked: true}</code>. Значение <code>true</code> записывает только имя, а <code>false</code> и <code>null</code> ничего не записывают. Все остальные значения экранируются. Имя, которое может запустить или загрузить что-либо, отклоняется.",
+"zhIfFv42wy8cy9tbhXU29c":"<a href=\"#fn-attributes\">атрибуты</a>"
+}

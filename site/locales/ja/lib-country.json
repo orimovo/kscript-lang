@@ -1,0 +1,18 @@
+{
+"-Ghb2blevVaVxyV--mj2DS":"<a href=\"#fn-locale\">locale</a>",
+"C6VlYfRZH68B6kCK9IVEyn":"電話番号です。<code>number</code>は<code>+442079460958</code>である国際形式、<code>link</code>はその番号に発信するリンクのアドレスです。<code>countries</code>でコードを使用します。",
+"GOE-FvjHAspTlbqjMpSBfl":"入力中の電話番号を読み取り、スペース、ドット、ハイフン、括弧を許容します。<code>+</code>または<code>00</code>で始まるか、<code>country</code>で発信元を指定します。国番号が不明な場合、または数字が7桁未満もしくは15桁を超える場合はNullです。その番号が使用中かどうかは確認しません。",
+"Hpucgbv0Y1vf86KW8IXrWf":"<a href=\"#type-Locale\">ロケール</a>",
+"VlkUAGESsM9dqidQ0B7C3g":"kscript/country · KScript ドキュメント",
+"WBvAXnEXM3lizt5LL8GczT":"言語メニュー用に、コードで指定した2文字の言語コードすべてです。",
+"hx19OL6mvdTYAsZQF2FF_5":"<a href=\"#type-Phone\">電話</a>",
+"ieQajD8rlAV-faJKix77_a":"言語と、コードで指定された場合はその文字体系または国です。<code>name</code> は英語、<code>ownName</code> はその言語自体で、CLDRに該当するものがない場合はnullです。",
+"jVFWGdj8FQoa2ybpuWkTTM":"kscript/country",
+"jVxfzzvB3m_isgXvGtp_fl":"この2文字または3文字のコードに対応する国です。大文字と小文字は区別されません。該当する国がない場合はnullです。",
+"mqO4r4m6rUa4AUP7lfq2E4":"<a href=\"#type-Country\">国</a>",
+"nHHuQWbDNa9Tdob_vWzVbF":"<a href=\"#fn-phone\">電話</a>",
+"otFx6UdeThLB6kL88YPvav":"<a href=\"#fn-languages\">言語</a>",
+"xlOojcEE56KAgoo3mYfXi4":"ISO 3166の国または地域です。<code>currency</code>はISO 4217のコードで、<code>money</code>には設定されていない場合があります。<code>callingCode</code>は<code>+</code>を除いた電話番号の国番号です。",
+"zCz0kAeF33xHoNrjJ_arnQ":"選択リスト用の、コード別の全世界の国です。",
+"zDeogqqAoOiUWRKySe6jPs":"<code>fr</code>, <code>fr-CA</code>, <code>fr_ca</code>, <code>zh-Hant-TW</code> または <code>es-419</code> を読み取り、2文字の言語コードを使って一般的な形式を返します。不明な言語、文字体系、地域の場合は null を返します。"
+}

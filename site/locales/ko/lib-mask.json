@@ -1,0 +1,16 @@
+{
+"2MPfLpNh6HXq0-_e8XOUOY":"그리드나 텍스트에서 하나 이상의 패턴과 일치하는 항목을 찾으며, 패턴은 최대 32개까지 사용할 수 있어요. 그리드는 셀이 최대 4,096개예요. 더 큰 그리드에서는 <code>most</code>를 사용하면 최대 40,000개까지 처리해요. <code>pad</code>는 가장 긴 행보다 짧은 행을 채워요.",
+"5s7DITaPupRqdRQ640HzPJ":"<a href=\"#fn-diagonal\">대각선</a>",
+"8PH_vUHUFCjtH8ECxQs-RT":"<a href=\"#fn-rectangle\">rectangle</a>",
+"Fz8MjcPrr3jrSYqqSRNmJz":"최대 16개의 <code>length</code> 셀이 대각선으로 이어진 행이에요. <code>rotated</code>를 사용하면 <code>find</code>이 양방향 대각선을 모두 읽어요.",
+"GZp2U5qFNcPMCu91iJDp5a":"<code>length</code> 셀로 이루어진 일직선 행이에요. <code>rotated</code>를 사용하면 <code>find</code>도 아래로 읽어요.",
+"IF8hDHM6BSjO4fZX230zD3":"중심에서 바깥쪽으로 최대 7칸까지 셀의 고리를 <code>radius</code>해요.",
+"Ib0Q8I-l04upSZL72nt3OF":"<code>side</code> 셀로 된 정사각형의 변 길이예요. 최대 16까지 지정할 수 있고, <code>filled</code>를 사용하면 정사각형 전체를 뜻해요.",
+"LmwjmKVi-ZZOQOVyeUjsx7":"<code>find</code>에 사용할 점 목록(예: <code>{{column: 2, row: 0}}</code>)의 격자예요. 각 점에는 &quot;#&quot;을, 나머지 위치에는 &quot; &quot;을 넣어요.",
+"SG5OeB0muZBswTXVmue_wT":"<a href=\"#fn-square\">정사각형</a>",
+"Tx5DcSif_8FbLFd7QNRX9P":"모서리를 아래로 향하게 세운 정사각형이에요. 중심에서 각 모서리까지의 거리는 <code>radius</code>셀이고, 최대 7이에요.",
+"UR4Y6XApvYEmjj6K702pGV":"<a href=\"#fn-diamond\">마름모</a>",
+"e5Xeev3RmBIos5xqKvgOao":"사각형의 테두리예요. <code>filled</code>를 사용하면 전체를 가리켜요.",
+"mb_HD0oxNZ-BWgiwVKDNvW":"<a href=\"#fn-circle\">원</a>",
+"sNNxTmyKggjz9iYXN7aXaV":"<a href=\"#fn-plot\">plot</a>"
+}

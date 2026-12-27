@@ -1,0 +1,18 @@
+{
+"1Lb3WRQwGxpEfBLlcenIR1":"<a href=\"#setting-bundle\">bundle</a>",
+"6rA0GNLPNeHZFwwoZJpr04":"<a href=\"#setting-settings\">Einstellungen</a>",
+"8R9zAZHzLFb6bkyWtRWP9n":"HTTP-Header, Cookie-Domain und Weiterleitungsursprünge, die die Anwendung zulässt, ihr öffentlicher Ursprung und der Port, an dem sie lauscht.",
+"CWIoe9f2oP1K0XdzxEGFIN":"Die Dateien, die ein kompiliertes Programm mitführt, als build.files.",
+"ClCYb3dGyekyASGFWinqML":"Die Warnstufen von `kscript check` und die Stufe, ab der sie standardmäßig gelten.",
+"GT9IKIb32Q2YZ8nf2ai42D":"Wie eine Bibliothek die Befehle aufführt, die es nur mit ihr gibt.",
+"Jjpt3CnBv139-zga2RqiK4":"<a href=\"#setting-build\">build</a>",
+"VT--RdE42OoKXHA2AG7vgo":"Name, Version, ID, Symbol, Dateien und Rechte einer paketierten Desktop-App.",
+"W9T-XUgjeVDqm_e_30Ecvl":"Macht eine Bibliothek zu einer Liste von Paketen, die lib add zusammen hinzufügt.",
+"dOq-nU7DpG0ZFNZIu0Tbff":"<a href=\"#setting-environments\">Umgebungen</a>",
+"ehouhb9UILrYjjCd5OKuNc":"<a href=\"#setting-app\">app</a>",
+"fVciDE4SzfNLubKfA92D-4":"Benannte Umgebungen, jeweils mit eigenen Einstellungen, Ursprung, Port und Standardmarkierung.",
+"o8gErbA2aeyIhlAQRvbb68":"In einer Bibliothek der Compilerbereich, den sie benötigt. In einem Projekt die Version oder Reihe, mit der sie ausgeführt wird, aus dem Versions-Pin von kscript.",
+"sD7-amvUcHv6A745UD_SXk":"<a href=\"#setting-menu\">Menü</a>",
+"ug3mXCuj4X6b4D5Lum8JAf":"Werte für den Einstellungsblock der Anwendung. Niemals ein Geheimnis.",
+"vPnPM-inbYi_3m0mKiHBWq":"<a href=\"#setting-check\">prüfen</a>"
+}

@@ -1,0 +1,3 @@
+{
+"GLlF0SePnHh8rb_-wSoPfv":"使用此服务器的 <code>kscript-services.json</code> 配置行：<code>redis</code> 用于 <code>kscript/redis</code>，<code>jobs</code> 用于队列，<code>shared</code> 用于 <code>kscript/shared</code>。配置方案不会保留密码：请将密码写在 <code>PASSWORD</code> 所在的位置。使用 <code>local: false</code> 时，程序会在服务器的容器网络中与其并行运行，配置行则写作 <code>valkeys://</code>。该方案不包含 TLS：<code>tlsNote</code> 说明了如何在不使用 TLS 的情况下进行更改。"
+}

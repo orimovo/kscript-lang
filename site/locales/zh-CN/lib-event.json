@@ -1,0 +1,15 @@
+{
+"2ej0BnI3FlcG-qW20Wn5To":"<code>event OrderPlaced { id: int }</code> 声明可能发生的情况，以及已知的信息。",
+"6N4O0AAp6JAWrb2HEuAA5k":"事件无法送达其监听器的原因。此时没有任何内容进入队列。",
+"HxrwVzJbTc3xuT0xsRgMe-":"已声明的事件：其名称以及已声明的字段名称。监听器是一个带有 <code>on:</code> 的作业。没有其他信息可以区分两个事件：库无法查看自身的代码块，因此无法拒绝重复项。",
+"N31CZJ6RGnmua__z7vpjL4":"为事件的每个监听器准备一个任务，顺序与其文件顺序一致。不会将任务加入队列：使用 <code>job.sendAll</code> 发送，或将它们记录在 <code>job.fake()</code> 中。",
+"PXM_5Xw8QoQDFCa4lB2tGK":"<a href=\"#type-EventError\">EventError</a>",
+"RdF7fhdHMlwA40Cvqe_Wjb":"版本 <code>0.1.0-rc.1</code> · 依赖 <a href=\"../../lib/job/\">kscript/job</a>、<a href=\"../../lib/queue/\">kscript/queue</a>",
+"SchWqyYroavAqDuOkwW6tc":"<a href=\"#fn-happened\">happened</a>",
+"W2xe9Jrpv0B7FJsCMdq82c":"通知事件已发生：将任务加入每个监听器的队列，并返回已排队任务的 ID。工作线程会逐个单独运行这些任务，因此失败的任务会单独重试。没有监听器时，不会排入任何任务。<code>key</code>会确保对于仍有任务保存在存储中的监听器，重复添加不会产生额外任务。",
+"XLgg8A_GO3mVT61lhSyHYl":"kscript/event · KScript 文档",
+"ZN9QalRpiah8S_R4gkcHBR":"kscript/event",
+"aBJNWKcWjH7de2hV6XW4rk":"编译器会描述 <code>event Name { … }</code> 块中的每个字段。",
+"eK1PgMLe_1frYbI6rmGI9y":"<a href=\"#fn-listeners\">侦听器</a>",
+"xQI6X4RVmR-wvIsuDJLxe8":"每个字段都会发送给声明了该字段的监听器。"
+}

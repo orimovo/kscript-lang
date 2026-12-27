@@ -1,0 +1,3 @@
+{
+"TFxq1GShStdNWPMqEu0x4z":"Decodifica uma string de consulta em pares. Divide nos delimitadores antes de desfazer o escape e limita o tamanho a 8192 caracteres, ou <code>most</code>, e a 128 pares. O modo de formulário trata o sinal de mais como espaço."
+}

@@ -1,0 +1,9 @@
+{
+"SQR_9ZPEk4_ZVarSb1319T":"<code>rule</code> 会抛出什么。<code>reason</code> 会指出它拒绝了哪一部分。",
+"_osNxTOohg2-Hh4SnPT9Wu":"嵌套数据的自定义属性，例如从 JSON 文件读取的主题：<code>{color: {primary: &quot;#35f&quot;}}</code> 会提供 <code>{&quot;--color-primary&quot;: &quot;#35f&quot;}</code>。<code>rule(&quot;:root&quot;, …)</code> 用于检查和写入这些属性。",
+"oHzowuFA4pgTLBP45puPdp":"<code>minWidth</code> 的屏幕宽度（像素），范围为 1 到 65535，适用于 <code>rule</code>。",
+"p5ieLEdwD4earGdzSz-BRR":"<a href=\"#fn-properties\">属性</a>",
+"rsO-0PDQB03ekilL11F9iG":"<a href=\"#type-Width\">宽度</a>",
+"rz_CTpvriRlSX5iUJHGXtU":"一条带行尾的 CSS 规则，适用于由脚本通过自己的循环和条件构建的样式表。每个值都是文本或数字，并像 <code>compile</code> 中那样经过检查，不使用 <code>$</code> 占位符。名称可以是自定义属性，例如 <code>--gap</code>，选择器也可以是 <code>:root</code>。声明按名称顺序写入，而不是按你指定的顺序：要覆盖时，请另写一条规则。<code>minWidth</code> 会将规则写入 <code>@media (min-width: …)</code>。如果某一部分被拒绝，就会抛出 <code>StyleError</code>，因此不会输出不完整的样式表。",
+"tyLAByzf1aL2ToxST4nuWy":"<a href=\"#type-StyleError\">样式错误</a>"
+}

@@ -1,0 +1,17 @@
+{
+"3c8_-Zq2bZe4GV6Y3_CA62":"<code>database/seeders</code>のシーダーをファイル名順に実行するか、ファイル<code>name</code>のシーダーだけを実行し、実行した名前を返します。最初に例外を投げたシーダーで停止し、それまでに保存された内容はそのまま残ります。",
+"4NBtb2MLCpQVcASjsfy_4S":"まだ実行されていないマイグレーションを順番に実行し、データベースの現在のバージョンを返します。リストを指定しない場合、<code>database/migrations</code>内のファイルが対象です。すべて実行されるか、何も実行されないかのどちらかです。シーダーを指定するマイグレーションは、その位置でシーダーを実行します。後続のマイグレーションが失敗しても、それ以前に実行された内容は残ります。",
+"77Eq2KGGIRG3ae0V4678Pu":"<a href=\"#type-Seeder\">シーダー</a>",
+"BIF-965vvnW5yGwGSjR-s8":"次のモデルのテーブルを作成するマイグレーションです: <code>database.tables([Author, Book])</code>。各テーブルにはキー、列、デフォルト値、ルール、一意フィールドが作成されます。また、別のモデルの ID を保持する各フィールドにインデックス付き外部キーが作成され、<code>ManyToMany</code> のリンクテーブルも作成されます。リストの順序は関係ありません。リストにないモデルは、あらかじめテーブルが作成されている必要があります。2 つのモデルが互いの行を先に必要とする場合、または計画に 256 を超えるステートメントが含まれる場合は、ModelError をスローします。",
+"HrQQGeP-rNiFdMk8pRJy0W":"データベースの場所です。<code>waiting</code>には、まだ実行されていないファイルの名前が格納されています。",
+"KibUf0gZOZSRBfQSW6TCSz":"シーダーでは、モデルまたはSQLを使って、<code>fn run()</code>に保存する内容を指定します。",
+"RrJt4PN_Vtws1khSeo45Sn":"実行されたマイグレーションの数と、待機中のファイル名です: <code>database.status().waiting</code>。",
+"RtZWFh1NLnGCZoLH2Xol8M":"データベースにデータを入力するものです。<code>database/seeders</code> 内のファイルは、次のものをエクスポートします: <code>export seeder books { fn run() { .. } }</code>。",
+"YWGPJ471wn1YHw6p9Ji1Pf":"指定した名前でシーダーを開始します。",
+"nryY-KULhmqnHKqV9wk3mW":"<a href=\"#fn-requiredRun\">requiredRun</a>",
+"qTbbObVSLdwjbsXjMqvr_2":"kscript/database",
+"qTl2KITZif-yRFNyKeB1qB":"kscript/database · KScript ドキュメント",
+"s8sJteEPhzSDD1sK65E1oy":"<code>database/migrations</code>の最後のマイグレーションを取り消し、残ったバージョンを返します。<code>lose</code>では、migrate()と同様に、失われる可能性があるものを指定します。",
+"tZygEpE1WVrJM0bac31llC":"<code>kscript db</code>と、その後に続く語を指定します。何も出力しません。CLIが<code>text</code>を表示し、<code>files</code>を書き込みます。",
+"xoe3ZwOqCOUi6EHB4SCgeW":"バージョン <code>0.1.0-rc.8</code> · 依存関係: <a href=\"../../lib/migration/\">kscript/migration</a>、<a href=\"../../lib/orm/\">kscript/orm</a>、<a href=\"../../lib/sql/\">kscript/sql</a>"
+}

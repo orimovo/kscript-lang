@@ -1,0 +1,16 @@
+{
+"1kinJeUeRN8Ajkg_wd3YGd":"<code>socket.receive()</code> con le stanze già gestite: usalo al suo posto. Un evento di tipo <code>rooms</code> è il timer che si occupa di farlo e non richiede nulla da parte tua. Un evento <code>close</code> ha già lasciato le sue stanze.",
+"93evN4Qf7uqJybuYViNOfJ":"I nomi nella stanza, ciascuno una sola volta.",
+"9Fq-l2ZROWkAjHPBqQbbau":"Rimuove un socket da una stanza. Restituisce false se non ne faceva parte.",
+"HUj8NYl1SlnjjQ7B0xwNbB":"<a href=\"#fn-members\">membri</a>",
+"K2uAmOsPgpuCtOCoKEITsY":"⚠️ Un programma che si unisce a delle stanze deve attendere con <code>rooms.receive()</code>. Con <code>socket.receive()</code> il socket non viene rinnovato e, dopo un minuto, il programma non si trova più in nessuna stanza. Un <code>send</code> o un <code>members</code> eseguito tra quel momento e 10 secondi dopo l'accesso alla stanza lo segnala nel log.",
+"KTzB04Syp5rJr_5dKF49kM":"Invia un testo di massimo 65.536 caratteri a tutti in una stanza e restituisce quanti lo hanno ricevuto o sono in attesa di riceverlo. I membri di questo server lo ricevono subito, quelli di un altro entro 2 secondi, fino a un massimo di 4 MiB di testi in attesa in 10 secondi. Chi se ne va lascia la stanza.",
+"KbOqTIT0k72GY35rzYVhHc":"<a href=\"#fn-leave\">lascia</a>",
+"UCR6ldqvk4-AOgHgxTix2L":"Versione <code>0.1.0-rc.1</code> · Dipende da <a href=\"../../lib/shared/\">kscript/shared</a>, <a href=\"../../lib/socket/\">kscript/socket</a>",
+"UHtYp3GhDNxXR9r6kXgTQp":"kscript/rooms · Documentazione di KScript",
+"ZbUZDdH_Pbw7o_q-oX--JV":"⚠️ Un socket da cui lo store condiviso ha eliminato qualcosa viene chiuso con il codice 4012: alcuni messaggi potrebbero essere andati persi. La pagina si riconnette e si iscrive di nuovo.",
+"k9rMVcKTjV_pjU9uoEaA_v":"Inserisce un socket di questo server in una stanza con un nome. Restituisce false se il socket non esiste più. Il nome di una stanza inviato da un visitatore non gli dà alcun diritto: verifica prima che possa accedervi.",
+"kffJpBXKDasJfAfKmvfPP1":"Quello che <code>keep</code> ha memorizzato per questo socket, oppure null. Puoi ancora leggerlo nell'evento <code>close</code> del socket; viene rimosso 10 secondi dopo.",
+"qI5g92Kc-6N6SqrQOwOLli":"Mantiene un testo fino a 1.000.000 di byte associato a un socket di questo server, per i suoi eventi successivi. È false quando il socket non esiste più.",
+"tSAmIiBYwNyFC0MtNTqlhj":"kscript/rooms"
+}

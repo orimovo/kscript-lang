@@ -1,0 +1,16 @@
+{
+"06iENqetD4rLoovdVz81PZ":"Вызывает приложение проекта любым способом. Карта в виде <code>json</code> или <code>form</code> становится телом запроса.",
+"8NLP3vJy8eR-NG8adO1eHI":"<a href=\"#fn-Reply\">Ответить</a>",
+"EYSwvm6dErH97LXN39MKxG":"Отправляет тело запроса или карту как <code>form</code> либо <code>json</code>.",
+"IGOv2Cq9yIhyKpsTOvA219":"Изменяет часть чего-либо.",
+"S-__cT34Qa1Gpq9H2j0lK6":"Запрашивает страницу как посетитель, который здесь ещё не был.",
+"T3IdK-xwJxknBOiZI7JGdh":"Элемент страницы: его тег, текст, который читает человек, и классы.",
+"YS9U6SC7GzHFBCXhHa3swP":"Ответ приложения. <code>path</code> — запрошенный адрес, а <code>location</code> — адрес, указанный перенаправлением. <code>body</code> пуст, если байты не являются текстом.",
+"aYmlCYzxLeBTvK-_GVRpV-":"kscript/test-app · Документация KScript",
+"cj9eWUKO30z-zPVUAQpsDD":"<a href=\"#fn-Element\">Элемент</a>",
+"gMfzfoPG7sn6aAWcKSx7IM":"Версия <code>0.1.5</code> · Зависит от <a href=\"../../lib/query/\">kscript/query</a>",
+"huLrpRZCsEWwxKV032UblM":"Удаляет что-либо.",
+"oRvK3UqhlEW-MBUa0nXUA4":"Тело как данные. Укажите ему тип, чтобы проверить его: <code>let person: Person = reply-&gt;json()</code>.",
+"pi0Jsw5lk5Pw3xjLDgHnhj":"Заменяет что-либо.",
+"xk9fcgl8WHG1trODceZCtj":"Первый заголовок с таким именем независимо от регистра букв или null."
+}

@@ -1,0 +1,16 @@
+{
+"133kqPfNPxoK7i3OllU3yS":"Versión <code>0.1.0-rc.1</code> · Depende de <a href=\"../../lib/shared/\">kscript/shared</a>, <a href=\"../../lib/socket/\">kscript/socket</a>",
+"5GJ3J9XjF9fcp_gnd-EVDi":"⚠️ Un programa que se une a salas debe esperar usando <code>rooms.receive()</code>. Con <code>socket.receive()</code> no se renueva el socket y, al cabo de un minuto, ya no está en ninguna sala. Un <code>send</code> o <code>members</code> entre ese momento y 10 segundos después de que se haya unido lo indica en el registro.",
+"GS3V84Tv6rBxQAKQXwiLH8":"<a href=\"#fn-members\">miembros</a>",
+"IUGxpnVRD-UcSJpF7GpP3V":"<a href=\"#fn-leave\">salir</a>",
+"JA4DckmKzVmqvh3dwJXn_8":"Añade un socket de este servidor a una sala con un nombre. Devuelve false si el socket ya no está conectado. El nombre de una sala enviado por un visitante no le da permiso por sí solo: comprueba primero que este visitante pueda unirse a ella.",
+"MjzaBeXxOVcYZHq-LVny4o":"<code>socket.receive()</code> con las salas supervisadas: úsalo en su lugar. Un evento de tipo <code>rooms</code> es el temporizador que lo hace y no necesita nada de ti. Un evento <code>close</code> ya ha salido de sus salas.",
+"MrcLfVfDNxicM669blN2jA":"⚠️ Si el almacén compartido descarta algo, el socket se cierra con el código 4012: es posible que se hayan perdido mensajes. La página vuelve a conectarse y a unirse.",
+"bI1jHCp6O_4bYJ76kWMv-m":"Guarda un texto de hasta 1.000.000 de bytes con un socket de este servidor para sus eventos posteriores. False si el socket ya no existe.",
+"etiXK0x4gvG3xv1QQZ9b7_":"Lo que <code>keep</code> almacenó para este socket, o null. Se puede seguir leyendo en el evento <code>close</code> del socket y se elimina 10 segundos después.",
+"p937NzK6lmx_J0eAugyhjB":"Los nombres de una sala, una sola vez cada uno.",
+"s8-pFY2FnalPMI0F2YQpSa":"kscript/rooms",
+"sz5iPk0Fjmyu03vo6RbTG6":"Saca un socket de una sala. Devuelve false si no estaba en ella.",
+"uzGL9J94Na692UkbZNiuQi":"Envía un texto de hasta 65,536 caracteres a todo el mundo en una sala y devuelve a cuántas personas llegó o para cuántas está esperando. Los miembros de este servidor lo reciben al instante y los de otro, en un máximo de 2 segundos; puede haber hasta 4 MiB de textos en espera durante 10 segundos. Quienes se hayan ido salen de la sala.",
+"vN9Lcj4G7HwDbGR9rNhCyY":"kscript/rooms · Documentación de KScript"
+}

@@ -1,0 +1,8 @@
+{
+"0-woi5iB_4UJC-yYFtDNdc":"<a href=\"#type-Host\">Host</a>",
+"3ooeUSugMUE1_PAuX-67t-":"Lo que la aplicación necesita de este host de Docker, además de su imagen.",
+"DfXC4yRaV8mO_k-67ioPvZ":"Versión <code>0.6.0</code>",
+"Ihf2fIwyeZkneLWYbO1eZA":"<a href=\"#fn-Host\">Host</a>",
+"JIT-6nVqOTn6966abROXr3":"<a href=\"#fn-Environment\">Entorno</a>",
+"UDYlv-YysAomte6C3OCPJt":"La variable que contiene la ruta absoluta del proyecto para una compilación."
+}

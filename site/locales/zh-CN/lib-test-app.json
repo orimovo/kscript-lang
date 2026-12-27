@@ -1,0 +1,16 @@
+{
+"6mDNvO6aLWB4w1U-NmPXAB":"<a href=\"#fn-Reply\">回复</a>",
+"7lFZjTz3c8gw4Tv_15Wmr3":"不区分大小写地查找具有此名称的第一个标头；若找不到则返回 null。",
+"8vJH05K4NJ4Ocrdkaq9fg1":"更改某个事物的一部分。",
+"CzL_mclgb73Q7qw6tl3h-q":"以从未到访过的访客身份请求页面。",
+"DqFYl3Ow17vS5Dig4YHUUr":"<a href=\"#fn-Element\">元素</a>",
+"GkKUTCLYaV0J3YQ07dIY_-":"作为数据的正文。指定类型即可进行检查：<code>let person: Person = reply-&gt;json()</code>。",
+"HZsNuDDhTMd1fPqEy_fmAn":"版本 <code>0.1.5</code> · 依赖 <a href=\"../../lib/query/\">kscript/query</a>",
+"RlMbhsUnD7DGbLmpNuwfoD":"页面中的一个元素：它的标签、人们读取的内容以及它的类。",
+"WtNT0Z0LxQcvHOzL0cPxP7":"发送请求体，或将映射作为 <code>form</code> 或 <code>json</code> 发送。",
+"iNhFRmpIuyNYbKhmw-jduJ":"替换某个内容。",
+"mQTYyFEkfeBxKzh-_o3geZ":"kscript/test-app · KScript 文档",
+"parv8BVYdHvt1rm1_RWCyt":"应用的响应。<code>path</code>是请求的地址，<code>location</code>是重定向所指向的地址。字节不是文本时，<code>body</code>为空。",
+"vmlUNHDXMsPz8WknFNsGXP":"使用任意方法请求项目的应用。如果映射是 <code>json</code> 或 <code>form</code>，则会成为请求正文。",
+"wcCJFkTQTlf1AkhzX7uNxU":"移除某项内容。"
+}

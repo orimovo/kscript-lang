@@ -1,0 +1,19 @@
+{
+"9pifdcbvEX3XDNcfPJOm1l":"报告的存放位置。使用 <code>sentry</code> 或 <code>webhook</code> 创建一个。",
+"E3rIGkA7veU19GK2MOO5sC":"要发送的一行内容，例如 <code>report.entry(&quot;Stock is low&quot;, level: &quot;warn&quot;, fields: {left: 2})</code>。",
+"G4Coa-XDJizNEjjUcxZbgL":"报告的处理结果。投递失败会作为答案返回，而不是错误，因此不会掩盖你报告的问题。<code>code</code> 是 &quot;&quot;，或 <code>kscript/client</code>、<code>input</code> 中的一个（用于 JSON 无法表示的字段）；<code>sent</code> 表示另一台服务器接收了多少个条目。",
+"J8Mos5NRbRqiIF7wUJYJPl":"无法生成的报告。<code>code</code> 会说明原因：<code>dsn</code> 或 <code>limit</code>。",
+"MKyrEgddKMDI13kNm4AudD":"一条故障信息或一行日志。使用 <code>entry</code> 或 <code>failure</code> 创建。",
+"PtBoIUImgq243JoJdyweEo":"<a href=\"#fn-webhook\">webhook</a>",
+"RdGAa3bbOt1RVKGcuA6s9V":"<a href=\"#type-ReportError\">ReportError</a>",
+"TM0Nawc1ZsEzp3aq7qC9oY":"<a href=\"#fn-entry\">entry</a>",
+"XlI0FzIThTS7CvfO7caedF":"kscript/report",
+"Yvbh9lbqNsoIKGMp1HN6HP":"一个将 <code>{&quot;entries&quot;: [..]}</code> 作为 JSON 接收的地址。<code>headers</code> 可以保存用于登录的内容，例如 <code>[[&quot;Authorization&quot;, &quot;Bearer {key}&quot;]]</code>。",
+"jrwZbyaYemyv3pL21gRyse":"通过项目的 DSN 连接 Sentry 或支持其协议的服务器：<code>https://KEY@host/PROJECT</code>。其主机是 <code>kscript-services.json</code> 中的一个源。其他文本会触发 <code>ReportError</code>。",
+"k4cX6tYyjRml4PMaDf7R-K":"<a href=\"#fn-Target\">目标</a>",
+"m1ZVoH6T6Qszkcm4Bs069A":"<a href=\"#fn-Entry\">条目</a>",
+"o4bXo1QL_HY2G8Uw8JSZsD":"版本 <code>0.1.0</code> · 依赖 <a href=\"../../lib/calendar/\">kscript/calendar</a>、<a href=\"../../lib/client/\">kscript/client</a>、<a href=\"../../lib/http/\">kscript/http</a>、<a href=\"../../lib/random/\">kscript/random</a>",
+"qXpXUFcp5S_P8RXEyzCYPE":"要发送的已捕获错误：它的类型、代码和消息，仅此而已。⚠️ 如果你的代码把已泄露的机密放进消息中，该消息会原样发出。",
+"sVrdOUmYrrdbt_uFveUelp":"kscript/report · KScript 文档",
+"yYkwJ86aaKaqmsSIElvva0":"<a href=\"#fn-sentry\">sentry</a>"
+}

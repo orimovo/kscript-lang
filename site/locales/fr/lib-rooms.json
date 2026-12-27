@@ -1,0 +1,16 @@
+{
+"-2T9O7LgxR3D04hIR2Nyrl":"<a href=\"#fn-leave\">leave</a>",
+"6scRFT8uEsUXjdo_206Yp6":"Ce que <code>keep</code> a stocké pour cette socket, ou null. Cette valeur peut encore être lue dans l’événement <code>close</code> de la socket et disparaît 10 secondes après.",
+"Asw1FuiJyMTo17rs5Pdwze":"Les noms dans une salle, chacun une seule fois.",
+"DxrTXHp_hdyI5FJxPOAztQ":"Version <code>0.1.0-rc.1</code> · Dépend de <a href=\"../../lib/shared/\">kscript/shared</a>, <a href=\"../../lib/socket/\">kscript/socket</a>",
+"JRM0C7eWI__nJMlyMg1zEX":"Retire un socket d’une room. Renvoie false s’il n’en faisait pas partie.",
+"PferLt4REF8vvTu006T5ce":"Conserve un texte d’au plus 1 000 000 octets avec un socket de ce serveur pour ses événements ultérieurs. Renvoie false lorsque le socket est fermé.",
+"Q8AUTdtTuKJDsdnsrjESJi":"⚠️ Un programme qui rejoint des salons doit patienter avec <code>rooms.receive()</code>. Avec <code>socket.receive()</code>, le socket n’est pas renouvelé et, au bout d’une minute, il n’appartient plus à aucun salon. Un <code>send</code> ou un <code>members</code> survenu entre ce moment et 10 secondes après sa connexion l’indique dans le journal.",
+"UWzL6cwjOQz_-F92VHkCTY":"Place une socket de ce serveur dans une salle sous un nom donné. Renvoie false si la socket n’existe plus. Le nom d’une salle envoyé par un visiteur ne lui donne aucun droit à lui seul : vérifiez d’abord que ce visiteur peut la rejoindre.",
+"aYRaomQDWTNhcu1urn8sql":"Envoie un texte de 65 536 caractères maximum à tous les membres d’un salon et renvoie le nombre de personnes qui l’ont reçu ou qui l’attendent. Les membres de ce serveur le reçoivent immédiatement, ceux d’un autre dans les 2 secondes, dans la limite de 4 Mio de textes en attente sur 10 secondes. Les personnes qui ne sont plus là quittent le salon.",
+"gVVkmr8p8KeidVCST5Facn":"kscript/rooms",
+"gZ8eXvoxjj2kVSC7H5nhrf":"⚠️ Un socket dont le magasin partagé a perdu des données est fermé avec le code 4012 : des textes ont peut-être été manqués. La page se reconnecte et rejoint à nouveau la session.",
+"jq22MVVxljuOj6oMtjons5":"<code>socket.receive()</code> avec les salles déjà prises en charge : utilisez-le à sa place. Un événement de type <code>rooms</code> est le minuteur qui s’en charge ; vous n’avez rien à faire. Un événement <code>close</code> a déjà libéré ses salles.",
+"tPJEdS3bNIUMAqJEI2mW9L":"kscript/rooms · Documentation KScript",
+"wvp2XZEFmJCcZMN10aPPkv":"<a href=\"#fn-members\">members</a>"
+}

@@ -1,0 +1,13 @@
+{
+"3XbnsyUIVNRYvKCeQBLwKd":"Beendet die Lease der Sperre, ohne selbst Inhaber der Lease zu sein. Für einen Inhaber, der gestorben ist und eine lange Lease hinterlassen hat. ⚠️ Ein Inhaber, der noch läuft, läuft weiter: Sein <code>save</code>, <code>extend</code> und <code>unlock</code> geben false zurück.",
+"Fq0sN02-mByn_doowsnweC":"Schlüssel einer Liste, von 1 bis 1000.",
+"GogfHsEm3Dc2HXzPNt7ypO":"Nimmt die benannte Sperre und wartet höchstens <code>wait</code> auf einen anderen Inhaber. Gibt null zurück, solange sie von jemand anderem gehalten wird. Die Lease gilt <code>ttl</code>, höchstens einen Tag, auch wenn der Inhaber abstürzt. Gib daher Arbeiten unbekannter Dauer eine kurze <code>ttl</code> und <code>extend</code> sie nach und nach.",
+"HfBsHoCeQCQiSmzHKI8XAd":"Die Schlüssel der Live-Werte, die mit dieser Gruppe gespeichert wurden, sortiert nach ihren Bytes. Für die nächste Seite gib den letzten Schlüssel als <code>after</code> an.",
+"IZakoHS2AmW6YK3ZlYwrE8":"Wie lange ein gespeicherter Wert noch gültig ist oder null, wenn es keinen gibt.",
+"MJAAyJll9FnnlMdV6aTwGy":"<a href=\"#fn-keys\">keys</a>",
+"XL7aJCHa01b5E4cw2g5sr9":"<a href=\"#fn-free\">kostenlos</a>",
+"aQaG_lS0gH71uGmeLjOzHn":"Die <code>RateLimit</code>-Header, die einem Client mitteilen, wie viel von seinem Limit noch übrig ist – für <code>-&gt;withHeaders(..)</code> oder für das <code>headers:</code> einer Antwort. Auch ein abgelehnter Aufruf enthält <code>Retry-After</code>.",
+"hrvaWr9l5dqshi7PxUOtgk":"<a href=\"#fn-headers\">Header</a>",
+"jGNOrfGBi7wdQyyTHUwi09":"Version <code>0.1.0-rc.4</code> · Abhängig von <a href=\"../../lib/service/\">kscript/service</a>",
+"sN-Qg3p3fZocYzjdNF0lp3":"Speichert einen Wert für jeden Worker und gibt ihn zurück. Mit einem <code>group</code> bleibt der Schlüssel im Store lesbar, sodass <code>keys(group)</code> ihn auflisten kann. Ohne einen solchen Schlüssel wird nur sein Digest gespeichert."
+}

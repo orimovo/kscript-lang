@@ -1,0 +1,16 @@
+{
+"5FO2ny_mTGgAIFyLCIp-Gw":"O que o app respondeu. <code>path</code> é o endereço solicitado, e <code>location</code> é o endereço indicado por um redirecionamento. <code>body</code> fica vazio quando os bytes não são texto.",
+"5pu6LS6hGVjWJL5SgRKR8b":"Substitui algo.",
+"7Pfm7cOuYqhT_mtsov8D1t":"<a href=\"#fn-Reply\">Resposta</a>",
+"CMZhN3VgjDPJVSINdZZ-ys":"kscript/test-app · documentação do KScript",
+"DfXdH7UCQFw-IibXNnOVfg":"<a href=\"#fn-Element\">Elemento</a>",
+"KB0bk3jiRLUo0rfDyYbJyj":"Remove algo.",
+"L2DGcOUcJOXonCGKkN_wEB":"O corpo como dados. Defina um tipo para validá-lo: <code>let person: Person = reply-&gt;json()</code>.",
+"SuLx4Uf3qYu5SicBrhI74g":"Um elemento de uma página: sua tag, o que uma pessoa lê nele e suas classes.",
+"Vwn4grpRzdQaKh_BPVZEXL":"O primeiro cabeçalho com este nome, sem diferenciar maiúsculas de minúsculas, ou null.",
+"goVjbjxfXAHPLz94cHbppO":"Solicita uma página como um visitante que nunca esteve aqui.",
+"jelrZkllBR1s8jNu8S1BNa":"Altera uma parte de algo.",
+"l4R2z27gnJbepe204Pudlw":"Versão <code>0.1.5</code> · Depende de <a href=\"../../lib/query/\">kscript/query</a>",
+"oLchmjbyfbmpnJV_a3JU0T":"Envia um corpo ou um mapa como <code>form</code> ou <code>json</code>.",
+"tlU1Hf6xkr00ydYu2I6Qi0":"Faz uma solicitação ao aplicativo do projeto usando qualquer método. Um mapa em <code>json</code> ou <code>form</code> se torna o corpo."
+}

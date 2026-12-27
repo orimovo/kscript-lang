@@ -1,0 +1,13 @@
+{
+"1TMTP5sl3HFX_mambMz9Bw":"1つの一覧のキー（1～1000）です。",
+"3t9WEZdlpoM4fU8QzwhBUo":"各ワーカーの値を保存して返します。<code>group</code>を指定すると、キーはストア内で読み取り可能な状態で保持されるため、<code>keys(group)</code>で一覧表示できます。指定しない場合は、ダイジェストだけが保持されます。",
+"51JV1jMwE-tjwoK2UqRlvr":"クライアントに残りの上限を知らせる<code>RateLimit</code>ヘッダーです。<code>-&gt;withHeaders(..)</code>または応答の<code>headers:</code>に対する上限を示します。拒否された呼び出しにも<code>Retry-After</code>があります。",
+"JNA-AOlN70Qwd7TxHYMRvz":"指定したロックを取得します。別の保持者がいる場合は<code>wait</code>まで待ちます。別の誰かがロックを保持している間はnullを返します。リースは<code>ttl</code>継続し、保持者が終了した場合でも最長1日です。そのため、所要時間が不明な作業には短い<code>ttl</code>を指定し、作業中に<code>extend</code>してください。",
+"N0l_IVADW9ySe6OMSLDwKI":"<a href=\"#fn-headers\">headers</a>",
+"QJ8ZiPK_IOrXHmtnD45a7i":"保存された値が有効な期間です。値がない場合はnullです。",
+"QmG7gMWHnafbAd0q3zdAqI":"<a href=\"#fn-free\">無料</a>",
+"Y_8mSIuonjzK5QMfMfowjb":"ロックが保持するリースを、リースの有無にかかわらずすべて終了します。長いリースを残して停止したホルダーに使用します。⚠️ まだ動作中のホルダーは動作を続けます。その<code>save</code>、<code>extend</code>、<code>unlock</code>はfalseを返します。",
+"d0MlFr44ICSO2KdYlMm2sC":"このグループで保存された有効な値のキーを、バイト順に並べたものです。次のページを取得するには、最後のキーを<code>after</code>として指定します。",
+"fdDqU4WFOuw50HFKkrS167":"<a href=\"#fn-keys\">キー</a>",
+"xCyQJAfyNzt-g0UhHxixJz":"バージョン<code>0.1.0-rc.4</code> · 依存先: <a href=\"../../lib/service/\">kscript/service</a>"
+}

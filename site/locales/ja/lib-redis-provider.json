@@ -1,0 +1,3 @@
+{
+"ltdrErIRdO53JU4-b0_iLm":"このサーバーを使う<code>kscript-services.json</code>の設定行は次のとおりです。<code>kscript/redis</code>には<code>redis</code>、キューには<code>jobs</code>、<code>kscript/shared</code>には<code>shared</code>を指定します。パスワードを設定ファイルに直接書かず、<code>PASSWORD</code>の箇所に書いてください。<code>local: false</code>を使うと、プログラムはサーバーと同じコンテナーネットワーク内で実行され、設定行は<code>rediss://</code>となります。この設定にはTLSがありません。TLSを使わない場合に変更する設定については<code>tlsNote</code>を参照してください。"
+}

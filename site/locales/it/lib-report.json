@@ -1,0 +1,19 @@
+{
+"41bYwNsJmfbxfocAPN7pqW":"<a href=\"#fn-webhook\">webhook</a>",
+"AJ-sAs-u0BsjsMKX5V5OtA":"Un indirizzo che accetta <code>{&quot;entries&quot;: [..]}</code> come JSON. <code>headers</code> può contenere i dati usati per accedere, come <code>[[&quot;Authorization&quot;, &quot;Bearer {key}&quot;]]</code>.",
+"CoSLllMmrDe46dK_YJXmKW":"Una riga da inviare, ad esempio <code>report.entry(&quot;Stock is low&quot;, level: &quot;warn&quot;, fields: {left: 2})</code>.",
+"Cpu9QfL2C7KEtn_vIXGCWT":"Sentry, o un server che supporta il suo protocollo, tramite il DSN del progetto: <code>https://KEY@host/PROJECT</code>. Il suo host è un'origine in <code>kscript-services.json</code>. Genera <code>ReportError</code> per un altro testo.",
+"D_RBgIYeR2luUmRpJ4Ctyf":"<a href=\"#fn-Target\">Destinazione</a>",
+"MTXohtbX-s_RESz7dDPrDy":"<a href=\"#fn-sentry\">sentry</a>",
+"PFkMwQVPVwiety5t5dEpVr":"Un errore o una riga di log. Crealo con <code>entry</code> o <code>failure</code>.",
+"PuK5kh7yF7zTijpIWCQYRt":"kscript/report · Documentazione di KScript",
+"TXGm03HrkdQggQtPamn--Y":"Versione <code>0.1.0</code> · Dipende da <a href=\"../../lib/calendar/\">kscript/calendar</a>, <a href=\"../../lib/client/\">kscript/client</a>, <a href=\"../../lib/http/\">kscript/http</a>, <a href=\"../../lib/random/\">kscript/random</a>",
+"aBtaaLIG-Qp0d4BG2Smaxq":"Dove vanno i report. Creane uno con <code>sentry</code> o <code>webhook</code>.",
+"l1KELJTtvIaJEXGXyxvzMg":"<a href=\"#fn-entry\">entry</a>",
+"ofMeS5EK-z21kJs0M48T17":"<a href=\"#type-ReportError\">ReportError</a>",
+"qogYn-wr5HiZP_u8zK7Xcm":"Un errore intercettato da inviare: il tipo, il codice e il messaggio, nient'altro. ⚠️ Un messaggio in cui il tuo codice ha inserito un segreto rivelato viene inviato così com'è.",
+"s1wdxkx13WykukZ8-GZMTm":"Che fine ha fatto un report. Una consegna non riuscita è una risposta, non un errore, quindi non può nascondere l'errore che segnali. <code>code</code> è &quot;&quot; oppure il valore di <code>kscript/client</code>, <code>input</code> per i campi che JSON non può contenere e <code>sent</code> indica quante voci ha accettato l'altro server.",
+"tB2Ns9bUZU-u_eIeKdqbCa":"Impossibile generare un report. <code>code</code> spiega il motivo: <code>dsn</code> oppure <code>limit</code>.",
+"uLT-_r0byIMEXn7VgIqg0R":"kscript/report",
+"vyGFygdKVGEQY3_e5J4Wh_":"<a href=\"#fn-Entry\">Entry</a>"
+}

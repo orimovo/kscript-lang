@@ -1,0 +1,9 @@
+{
+"-fzVWXRQtggXMr4cnObtJX":"<a href=\"../storage/\">Читать и изменять файлы</a> в папках, доступ к которым вы разрешили с помощью <code>--read</code>, <code>--write</code> и <code>--edit</code>.",
+"OasSq_PcYl-lL8RPsRfXIw":"<code>kscript make app shop --fullstack</code> создаёт <a href=\"../scaffolding/#a-site-that-saves\">сайт с сохранением данных</a>. В <code>kscript make --list</code> показаны генераторы.",
+"eRJ1Uu8DuYgFOcY2czC3cD":"Вашему скрипту не нужно разрешение, чтобы отправить запрос. Также доступны <code>password</code>, <code>choose</code> и <code>chooseMany</code>. Ответы можно передавать через канал: <code>kscript tea.kscript &lt; answers.txt</code>.",
+"gLDaFbOIlxXL6yXlGPxshH":"Запрос и ответ",
+"kO5xi2LS_RgxuzCrbQ32h_":"Принимает слова, введённые после имени файла, с проверкой типа: <code>kscript hello.kscript Joan --loud</code>. Возврат <code>int</code> задаёт код выхода",
+"oUkPpg1RAKRWp1GY2P7uGh":"<a href=\"#ask-and-answer\">Вопросы и ответы</a>",
+"sQ0KHi9uURZU0JyeEmTnKH":"⚠️ Требуется KScript версии новее 0.16.0. Сначала выполните <code>kscript lib add kscript/terminal@rc</code>."
+}

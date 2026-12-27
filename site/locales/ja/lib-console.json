@@ -1,0 +1,19 @@
+{
+"CK9qnbUf3K3HdN3WMQ6PQX":"<a href=\"#fn-stopwatch\">stopwatch</a>",
+"IsPQXxnT9Ju43TYgupswgC":"<code>columns</code>で名前とその順序を指定します。指定しない場合は、すべての名前がアルファベット順になります。リスト形式の行には名前がないため、<code>titles</code>は見出しのリストです。レコードの場合は<code>titles</code>に<code>{price: &quot;Price&quot;}</code>のようなマップを指定します。<code>align</code>で列の<code>left</code>、<code>center</code>、または<code>right</code>を設定します。指定しない場合、数値または金額の列は右寄せになります。<code>borders: false</code>では列間にスペースが2つ入ります。",
+"O7nivoJJZsaMIYbsRHz7fN":"ターミナル向けのMarkdownテキストです。見出し、太字と斜体の単語、リスト、タスク、引用、コード、区切り線、表を表示します。リンクのアドレスはリンクの後に表示されます。ファイルやパイプに色を出力しない<code>terminal.print</code>で表示します。<code>kscript/markdown</code>と同様にMarkdownErrorをスローします。",
+"Pj8Igyb8aYJ9T3Ykri2t50":"kscript/console",
+"UZx7EvFCDjNf2VzgQbm-f0":"バージョン <code>0.2.0</code> · 依存関係: <a href=\"../../lib/markdown/\">kscript/markdown</a>、<a href=\"../../lib/terminal/\">kscript/terminal</a>",
+"Vl8caTnKo24yRHqsyyIUou":"<a href=\"#type-Lap\">ラップ</a>",
+"Vp0CNyfcuL-Q2DZDqarRdb":"実行の各部分にかかった時間を計測します。<code>var</code>内で<code>stopwatch()</code>を使って作成し、各部分の後に<code>watch-&gt;lap(&quot;load&quot;)</code>を呼び出します。",
+"a0XmbMXNhJQCuLUUg70M8K":"<a href=\"#type-Stopwatch\">Stopwatch</a>",
+"ad6sPEEZ5ThFBLHwDhXMDD":"<a href=\"#fn-step\">step</a>",
+"aneRtIGkNcTRveIgmalGzU":"レコード、マップ、リストを表形式にし、各セルを枠線で囲みます。",
+"cX7gLx1buH2SR76voDeMau":"kscript/console · KScript ドキュメント",
+"ezCR7kJw2cmw_rYR7MeCBF":"<a href=\"#fn-Stopwatch\">ストップウォッチ</a>",
+"fGImNVEIFWySk3pgj0oXmx":"テーブルに収まらない行数の行や、<code>left</code>、<code>center</code>、<code>right</code>以外の辺です。",
+"fa0L1jit-GHdMV9_ApQ-4D":"今すぐ開始するストップウォッチです。",
+"m_-Mpra72HBICkSkpcHsME":"1つのステップを実行し、その名前と時間とともにDONEまたはFAILを出力します。ステップが返す値を返し、失敗はスクリプトに伝播します。",
+"obdsCgw2BPXlVZPhv_TXtZ":"ストップウォッチで計測した実行の一部分です。名前、開始時刻（ストップウォッチの開始からのミリ秒数）、所要時間が含まれます。",
+"rLgsPaKegup99AtRGne44i":"<a href=\"#type-ConsoleError\">ConsoleError</a>"
+}

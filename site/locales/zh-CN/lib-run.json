@@ -1,0 +1,15 @@
+{
+"3xmPkikzK052wa94qOXTKZ":"v1.35.1，读取于 2026-12-25。",
+"4I4CoQkkNG5x45RbKZjO5n":"版本 <code>0.10.0</code>",
+"968H9ct0bjYv3teBFjMN0q":"由提供程序生成的部署命令：程序、参数、标准输入和必需的变量名。使用前会进行验证；只有主机才会授予执行权限。先进行构建或上传的提供程序会改为提供 <code>{steps: [...]}</code>。",
+"Bl0HSOSOdi5NVwDQADl3IQ":"1.1.0，于 2026-12-25 阅读。",
+"CzT2ksDJbofWdLJnmd0MeU":"8.4.13，读取日期：2026-12-25。",
+"M8Hl7CP050b1ChSkK0UD3l":"8.12.2-alpine，于 2026-12-25 读取。",
+"R0xqOe0Q9tmhHQCNlD_fsM":"17.12-alpine，于 2026-12-25 读取。",
+"RfL83lODfSXtsPDyVWWb1E":"11.8.10，读取日期：2026-12-25。",
+"XHJBRc_yH0d18RPUpXjJwN":"在应用旁启动各个提供程序，每个都使用在此处检查并固定的镜像，例如 <code>postgresImage</code>。<code>image</code> 或 <code>images</code> 会替换它，而 <code>external: true</code> 表示提供程序在其他位置运行。<code>database</code> 指定数据库，而不是环境。",
+"Zya2Q9A8iPMYcuvNxEHTEY":"v1.60.2，阅读日期：2026-12-25。",
+"cXvVZsXIi8njZYHbK3bPGv":"9.2.2-alpine，阅读日期：2026-12-25。",
+"kmxD-5FbU-Jb64UQ2BW7_l":"返回一个 Setup，其目标设置为经过验证的提供程序 Plan。该计划必须与 Setup 名称及允许使用的程序相匹配。不在计划中的 <code>env(set:)</code> 值会丢失，因此会报错并指出其名称。否则抛出 Validation。",
+"vmrrMcHDAZqNukw3YEzDHZ":"返回一个添加了自定义 sidecar 容器的 Setup。<code>secretFiles: {DB_PASSWORD_FILE: &quot;DATABASE_PASSWORD&quot;}</code> 会将该设置的值写入容器的文件，并将文件路径放入变量中。<code>temp</code> 用于命名内存中的文件夹。"
+}

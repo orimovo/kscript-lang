@@ -1,0 +1,18 @@
+{
+"1kwN0whPw7pvCOmYI1SwU5":"Un numero di telefono. <code>number</code> è la forma internazionale, <code>+442079460958</code>, e <code>link</code> l’indirizzo di un link che lo chiama. <code>countries</code> usa il codice.",
+"2wu12hwqfUWgF0an3fUHFM":"kscript/country",
+"3p9BzuXDHQUzGvCNs9odKd":"<a href=\"#fn-languages\">lingue</a>",
+"DRbqim7tLYx8XOKSRpuGCF":"kscript/country · Documentazione di KScript",
+"GKi38Pv1d-LuGvV4qfPRlU":"<a href=\"#type-Locale\">Impostazioni internazionali</a>",
+"GwUv9mQhKhGZHybY4PVNli":"Legge un numero di telefono mentre lo digiti, con spazi, punti, trattini e parentesi. Inizia con <code>+</code> o <code>00</code>, oppure <code>country</code> indica da dove proviene. Null se il prefisso non è noto o se ci sono meno di 7 o più di 15 cifre. Non verifica se il numero è in uso.",
+"H3tgb0zL6l8NetKZTjUQDs":"<a href=\"#type-Country\">Paese</a>",
+"Vk9KtpkfPn_TZVlBzsTUVg":"Legge <code>fr</code>, <code>fr-CA</code>, <code>fr_ca</code>, <code>zh-Hant-TW</code> o <code>es-419</code>, con il codice della lingua di due lettere, e restituisce la forma consueta. Se la lingua, la scrittura o la regione non sono riconosciute, restituisce null.",
+"YQRaf5z64gt-SzZrLXIHwf":"<a href=\"#type-Phone\">Telefono</a>",
+"Z16QTfsc1_ZjO9NrRz9M2g":"Il paese corrispondente a questo codice di due o tre lettere, indipendentemente dalle maiuscole, oppure null.",
+"e8ZOyu0oFB0p-9uo1FDDHx":"Tutti i paesi, identificati dal codice, per una lista di selezione.",
+"oa0dodCWPj9-EiuFj1rdDS":"<a href=\"#fn-locale\">locale</a>",
+"pa618eadNVUAmgOCj3Rxw9":"<a href=\"#fn-phone\">telefono</a>",
+"vsgzZngE9Ni6QHa1lmzRH6":"Un paese o territorio secondo lo standard ISO 3166. <code>currency</code> è il suo codice ISO 4217, che <code>money</code> potrebbe non avere. <code>callingCode</code> è il suo prefisso telefonico senza <code>+</code>.",
+"wamMP6zlJFJYhCnY-AzOZg":"Una lingua, con uno script o un paese quando il codice ne indica uno. <code>name</code> è in inglese, <code>ownName</code> nella lingua stessa oppure null se CLDR non ne ha una.",
+"yABEur1e0xtc-YrNFzGg8Q":"Tutte le lingue indicate da codici di due lettere, per un menu delle lingue."
+}

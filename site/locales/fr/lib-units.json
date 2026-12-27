@@ -1,0 +1,12 @@
+{
+"-AlX4xUI7vG58EBjn2eJpa":"Les noms que <code>convert</code> connaît pour un type : <code>length</code>, <code>mass</code>, <code>volume</code>, <code>area</code>, <code>speed</code>, <code>time</code>, <code>data</code> ou <code>temperature</code>.",
+"AIoDiFP5J9Lh2Lp8G8c5fT":"kscript/units · Documentation KScript",
+"I6s9tRwhl8w55Ae7FYbfvT":"<a href=\"#fn-names\">noms</a>",
+"OXW1dzHcUFk76UZ8vU6y1E":"Une valeur dans une autre unité : <code>convert(12, &quot;in&quot;, &quot;cm&quot;)</code> vaut 30,48. Le résultat comporte au maximum 12 chiffres. Les noms conservent leurs majuscules : <code>mm</code>, <code>in</code>, <code>kg</code>, <code>ukpt</code>, <code>km/h</code>, <code>MB</code>, <code>C</code>.",
+"_OBlWxXKBCXAAvjtqCTTmc":"<a href=\"#type-UnknownUnit\">UnknownUnit</a>",
+"aC2rr8NbB9QbhHANcHFn4f":"<a href=\"#type-UnitKind\">UnitKind</a>",
+"eQVZumJDDxArDpRDjBZFlB":"kscript/units",
+"m7L9mUry1dDKijw-a4B2IH":"Version <code>0.1.0</code> · Dépend de <a href=\"../../lib/math/\">kscript/math</a>",
+"myKZE5bTuBdy-yYWeCCtsI":"Une unité que <code>convert</code> ne connaît pas.",
+"x9v_G-WjVvKG5jY-lfM0Zh":"Deux unités qui mesurent des choses différentes, comme <code>m</code> et <code>kg</code>."
+}

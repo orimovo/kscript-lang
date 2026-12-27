@@ -1,0 +1,11 @@
+{
+"7cYokgr7HdLjVK0EyjQpWD":"Indique si cela s’exécute pour une requête web, qui dispose de cinq secondes au total.",
+"8cjazpcntB_be3y71xtXpQ":"Envoie des octets après les champs. Un service plus ancien renvoie <code>unavailable</code>.",
+"E_QFiMjJvk5xL0Op97lZK4":"<a href=\"#fn-replace\">replace</a>",
+"ObMUHqw6WEsezpFCxumrki":"<a href=\"#fn-callBytes\">callBytes</a>",
+"UNuGGsWnHlZSdJIiiYH2yk":"<a href=\"#fn-inRequest\">inRequest</a>",
+"kH6NRrwQNgthGcOZRwI6qp":"Demander une lecture. L’hôte refuse toute opération autre que sql.query et http.request ou http.requestBytes avec GET ou HEAD. Une entrée parallèle peut donc appeler ceci.",
+"p7yBOUQDtDZrA4XaVdjIgK":"<code>data</code> contient les octets associés aux valeurs d’une réponse, le cas échéant.",
+"xbkMArVfbe9TbHMsgQyjcJ":"Demande une réponse de n’importe quelle taille et crée un fichier avec son contenu une fois celui-ci reçu en entier. Nécessite --write ; un paquet doit également avoir « write » dans le manifeste de l’application.",
+"zICihpIQBOx_3BFbkSfSD5":"Comme save, et remplace un fichier existant. Nécessite --edit ; un paquet nécessite aussi &quot;edit&quot;."
+}

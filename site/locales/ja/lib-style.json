@@ -1,0 +1,9 @@
+{
+"2Fr590JHofD24_vdofhII4":"<a href=\"#type-StyleError\">StyleError</a>",
+"2gbeAZo2b9fT1FUkOBjpEm":"<a href=\"#type-Width\">幅</a>",
+"Cy5LlOIHS-16eGEESSFbAt":"JSONファイルから読み込んだテーマなど、ネストされたデータのカスタムプロパティです。<code>{color: {primary: &quot;#35f&quot;}}</code>は<code>{&quot;--color-primary&quot;: &quot;#35f&quot;}</code>を返します。<code>rule(&quot;:root&quot;, …)</code>はそれらを検査して書き込みます。",
+"SuMVVG95RthnqVoetYevJc":"スタイルシートをスクリプトが独自のループと条件分岐で作成する場合に使う、行末を含むCSSルール1つです。各値はテキストまたは数値で、<code>compile</code>と同様に検証されますが、<code>$</code>スロットはありません。名前には<code>--gap</code>のようなカスタムプロパティを指定でき、セレクターには<code>:root</code>を指定できます。宣言は指定した順ではなく、名前順に書き込まれます。上書きする場合は、2つ目のルールに記述してください。<code>minWidth</code>によって、ルールは<code>@media (min-width: …)</code>に追加されます。一部でも拒否されると<code>StyleError</code>がスローされるため、シートが途中まで出力されることはありません。",
+"_WQzFMEyj5PRe3LgvAyE4i":"<a href=\"#fn-properties\">プロパティ</a>",
+"p_hrZFa0UzscOlXRcPlGLy":"<code>rule</code> の <code>minWidth</code> に対する画面幅をピクセル単位で指定します。範囲は1～65535です。",
+"uszHrBW_DVjqrJbPxjqWhc":"<code>rule</code>がスローする内容です。<code>reason</code>は、どの部分が拒否されたかを示します。"
+}

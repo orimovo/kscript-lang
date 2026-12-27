@@ -1,0 +1,9 @@
+{
+"-tkG0hHsoc6s6R9_xLYRgo":"Una regla CSS con su salto de línea, para una hoja de estilo que un script genera con sus propios bucles y opciones. Cada valor es texto o un número y se valida como en <code>compile</code>, sin espacios <code>$</code>. Un nombre puede ser una propiedad personalizada, como <code>--gap</code>, y el selector puede ser <code>:root</code>. Las declaraciones se escriben en orden alfabético por nombre, no en el orden que indiques: añade una segunda regla para sobrescribir una declaración. <code>minWidth</code> añade la regla a <code>@media (min-width: …)</code>. Si se rechaza alguna parte, se lanza <code>StyleError</code> y no se envía ninguna parte de la hoja.",
+"DfAR84K_cn4gPk8RwDzYmN":"Un ancho de pantalla en píxeles para <code>minWidth</code> de <code>rule</code>, entre 1 y 65535.",
+"IiuwgjkwLrab4MN2796q-J":"Lo que lanza <code>rule</code>. <code>reason</code> indica qué parte ha rechazado.",
+"Kaam52Jx2n5RyMq-9MjvpG":"<a href=\"#type-StyleError\">StyleError</a>",
+"Y8YXJO44V8NI9WwmV454Zg":"<a href=\"#fn-properties\">propiedades</a>",
+"dgmZU5d5Q4gtC2XllJxUzH":"Las propiedades personalizadas de datos anidados, como un tema leído de un archivo JSON: <code>{color: {primary: &quot;#35f&quot;}}</code> devuelve <code>{&quot;--color-primary&quot;: &quot;#35f&quot;}</code>. <code>rule(&quot;:root&quot;, …)</code> las comprueba y escribe.",
+"rPYqt0SigLTMDrc45GY1hx":"<a href=\"#type-Width\">Anchura</a>"
+}

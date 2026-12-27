@@ -1,0 +1,23 @@
+{
+"6YlBNku3yOOoqsq_SLf3rn":"D’où provient la valeur d’un paramètre.",
+"87_BPZCL_Yb9bG04zCRMig":"<a href=\"#fn-environment\">environment</a>",
+"8RMXGq4D4-KZArqezxzacb":"Pour le compilateur : le texte fourni pour chaque champ. Il les convertit dans les types déclarés.",
+"DF0Vc8QuHRWaFRF2B4LN_n":"<a href=\"#fn-sources\">sources</a>",
+"LizpdMu-_WVJFRol2DkR_u":"kscript/settings · Documentation KScript",
+"NW4stZar3w3S4ggZ0iliRa":"<code>settings App { name: string = &quot;Shop&quot;, port: int = 8080, databaseUrl: hidden string }</code>. Un champ avec une valeur par défaut ou un <code>?</code> peut être omis. <code>prefix: &quot;mail&quot;</code> lit <code>MAIL_*</code> et les valeurs sous <code>&quot;mail&quot;</code>.",
+"TDqJmEhuRtMoA8-xMgmPeT":"Un bloc déclaré. <code>App</code> désigne ses valeurs, <code>App.port</code>, ainsi que le bloc lui-même lorsqu’une fonction de cette bibliothèque en attend un.",
+"Vlmh4Krk2-BOwq1-NE7xXc":"Pour le compilateur : les valeurs d’un bloc, provenant de la source la plus proche pour chacune.",
+"YK3dfVVqZgD17bz_yRrsZw":"kscript/settings",
+"Zqo7nqAuBJKwiQPEp2Mztp":"Valeur de chaque paramètre issue de : <code>test</code>, <code>env(set:)</code>, <code>process</code>, un fichier <code>.env</code>, <code>config</code>, <code>kscript.json</code> ou <code>default</code>. Jamais une valeur.",
+"ZtJu7DE76suOwB-C5Anqvn":"Chaque champ correspond à un paramètre. Le compilateur lit son type et sa valeur par défaut.",
+"_WPum5KnWQupYm0pXh7sGc":"Une seule chose incorrecte, dans les noms. Ne contient jamais la valeur.",
+"_i6ar7I_1SWTyAfxSqnjyz":"L’environnement dans lequel ce programme s’exécute, par exemple <code>production</code>, ou null.",
+"dHDVh41V7IC5Vi8sSWmVAW":"Pourquoi un paramètre ne peut pas être utilisé.",
+"gI4sz016MeWXV8X9jRJyC_":"Autres valeurs pour un cas de test : <code>settings.override(App, {port: 9000})</code>. Elles sont supprimées à la fin du cas. Seul un fichier <code>.test.kscript</code> peut l’appeler.",
+"gRq78JFRbzwTBiyvneoiQb":"<a href=\"#fn-override\">override</a>",
+"hkbYNkZls6NZ1zgq5vAyZj":"Nécessite <code>--settings</code>",
+"jEBI0eSCzl42N5RzTgduIT":"Le compilateur décrit chaque champ d’un bloc <code>settings App { … }</code>. La bibliothèque ne reçoit que ces valeurs, jamais le code source.",
+"sclfZ3pwcJCJDjgQE7IY-3":"<a href=\"#type-Invalid\">Non valide</a>",
+"vxpPCuHEFLSwYBp21HbLk1":"<a href=\"#fn-texts\">textes</a>",
+"yOMPrY6kvA2gGcIErs8Gs_":"Les paramètres du programme sont incomplets. <code>problems</code> les répertorie tous."
+}

@@ -1,0 +1,17 @@
+{
+"2-rN9OFsTfLDDsoql4ZQaC":"kscript/database",
+"4NqA9CfvMxm2Q-weZKa0F7":"Quantas migrações foram executadas e os nomes dos arquivos que aguardam: <code>database.status().waiting</code>.",
+"5uSrASXLLrds3psEBgFxDq":"Inicie um seeder com o nome informado.",
+"9ZurhvOXiBNqwlRVLYhT5J":"O que preenche o banco de dados. Um arquivo em <code>database/seeders</code> exporta um: <code>export seeder books { fn run() { .. } }</code>.",
+"BQwaxiXRcS2c_Vv6WLl2QJ":"Desfaz as últimas migrações de <code>database/migrations</code> e retorna a versão restante. <code>lose</code> especifica o que pode ser perdido, como em migrate().",
+"E_OUbvN1mhBR8TwuGBuZjq":"<a href=\"#fn-requiredRun\">requiredRun</a>",
+"JQx_9CqWgtN7EZsdrNeyF3":"<a href=\"#type-Seeder\">Seeder</a>",
+"JVJe0xvbPYi8pv7XNZCnks":"Versão <code>0.1.0-rc.8</code> · Depende de <a href=\"../../lib/migration/\">kscript/migration</a>, <a href=\"../../lib/orm/\">kscript/orm</a>, <a href=\"../../lib/sql/\">kscript/sql</a>",
+"Pae5L_gbRsBrJguA6Jiern":"Um seeder declara o que salva em <code>fn run()</code>, usando modelos ou SQL.",
+"bExleKpSS4TYRhs5XlMEuk":"<code>kscript db</code>, com as palavras depois dele. Não imprime nada: a CLI mostra <code>text</code> e grava <code>files</code>.",
+"cf-eb1lzR01h2iJdgqnK4i":"kscript/database · Documentação do KScript",
+"elznLfbaJkcG-eJuxCJKL2":"Executa os seeders de <code>database/seeders</code> na ordem dos nomes dos arquivos ou apenas o seeder do arquivo <code>name</code>, e retorna os nomes que foram executados. Para no primeiro que lança uma exceção; o que já foi salvo permanece.",
+"o1JUlfCduguguskEVrrqZp":"Onde fica um banco de dados. <code>waiting</code> contém os nomes dos arquivos que ainda não foram executados.",
+"umKhO6xpdYFmyUqvzCJDTI":"Uma migração que cria as tabelas destes modelos: <code>database.tables([Author, Book])</code>. Cada tabela recebe sua chave, colunas, valores padrão, regras e campos únicos, uma chave estrangeira com um índice para cada campo que contém o ID de outro modelo e a tabela de ligação de um <code>ManyToMany</code>. A ordem da lista não importa. Um modelo que não está na lista já precisa ter sua tabela. Lança ModelError quando dois modelos precisam primeiro da linha um do outro ou quando o plano tem mais de 256 instruções.",
+"ytyc62m7BHbg3mrzOZjlXU":"Executa, em ordem, as migrações que ainda não foram executadas e retorna a versão atual do banco de dados. Sem uma lista, essas são os arquivos em <code>database/migrations</code>. Todas são executadas ou nenhuma. Uma migração que nomeia um seeder o executa na posição correspondente, e o que foi executado antes permanece mesmo se uma migração posterior falhar."
+}

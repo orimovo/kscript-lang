@@ -1,0 +1,18 @@
+{
+"4TkqFipLVvWhVKHIphGVLH":"Valeurs du bloc de paramètres de l’application. Jamais un secret.",
+"9CcwBoPoilaeup5WfFsG2W":"<a href=\"#setting-menu\">menu</a>",
+"IQaI4LlviCQOx9ZTtL1uxo":"La façon dont une bibliothèque répertorie les commandes qui ne sont disponibles qu’avec elle.",
+"LbB-pliFyUMtDtEhEB2Dc0":"Les niveaux des avertissements de `kscript check` et la norme à partir de laquelle ils sont définis.",
+"SK5w9FKYVs7K-1qD210ru0":"<a href=\"#setting-app\">app</a>",
+"UIK2iU6-Nlh7TrQDl5OtUP":"<a href=\"#setting-settings\">paramètres</a>",
+"X8eDhMKAI1kQVnlA8HShtO":"Transforme une bibliothèque en une liste de packages que lib add ajoute ensemble.",
+"aeGrcKdjGgJYJIJtStMK0y":"<a href=\"#setting-bundle\">bundle</a>",
+"d-XIkpGz-BaKp8XPzSQ4oJ":"Le nom, la version, l’identifiant, l’icône, les fichiers et les droits d’une application de bureau empaquetée.",
+"hEThXMhtRBydw0s8VdtMkh":"Les fichiers inclus dans un programme compilé, via build.files.",
+"iZwF4rjXzd-v5bK_KX_oj_":"Environnements nommés, chacun avec ses propres paramètres, origine, port et marque par défaut.",
+"qd4FHoffcmM1s03fnpiGrE":"<a href=\"#setting-build\">build</a>",
+"sYkoHZVr1LS4A6f4r4NbLk":"<a href=\"#setting-environments\">environnements</a>",
+"uBC8Ldp8goE1hveJPkITiH":"<a href=\"#setting-check\">vérifier</a>",
+"uiCzWWRMMEuZrAschdbb5h":"Les valeurs d’en-tête HTTP, de domaine de cookie et d’origine de redirection autorisées par l’application, son origine publique et le port sur lequel elle écoute.",
+"zHNVDA0dSPQ6V01WgfYDm8":"Dans une bibliothèque, la plage du compilateur dont elle a besoin. Dans un projet, la version ou la série qui l’exécute, indiquée par la version épinglée de kscript."
+}

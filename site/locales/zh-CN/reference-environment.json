@@ -1,0 +1,18 @@
+{
+"-lDCFsIEAIOmbc1SVis200":"<a href=\"#kscript-use\">KSCRIPT_USE</a>",
+"3jjn0Crf1xU9_I9M0FysUL":"<a href=\"#kscript-stdin\">KSCRIPT_STDIN</a>",
+"Hv69OpIVuX37bUE-rptmWI":"内部使用：`frames` 会告知由 `--service` 启动的程序，其输入包含消息。",
+"NWG7sxcjYe8Ji0oJ04v1uh":"内部：更新器会将要安装的版本传递给其辅助程序。",
+"NcAUbDlykRdKASv5bwGlCu":"内部设置：每个站点提供方所服务的 Web worker 数量。",
+"PTi9tQGRLmQqJA0Q1tNG0y":"<a href=\"#kscript-developing\">KSCRIPT_DEVELOPING</a>",
+"QPJQuk8sYPUHqTfGqzweAS":"设置它后，`kscript db migrate` 就不需要操作员标记。`kscript serve` 会为未由其启动的数据库设置它。",
+"Smo3Fl1JUt8mchKuGbinMr":"用于替代系统中 `--app-data` 目录的绝对路径。",
+"T-wDFU6CeWR-j56QZ0050U":"由 `kscript schedule` 为其启动的每一轮设置。请勿更改。",
+"U9eew3y5v1EgE6R-MrrHs4":"至少 32 字节，用于签署实时页面携带的内容。多个进程之间应设置相同的值；若要在重启后保持页面打开，也应设置此值。",
+"UDVuprb3xi02t_2m352qGb":"<a href=\"#kscript-secret\">KSCRIPT_SECRET</a>",
+"X1M3EqoKdxDOAq8MyVYQjU":"有人查看开发者命令时，为提供方设置此项：回复旁边会显示其备注。",
+"Z7UEBDxTYCFq2XpVLCo2VY":"内部使用：为 `kscript worker --workers` 启动的进程设置。",
+"coq3drr1NVpRQE9hHORo2f":"通过 `kscript db migrate`、`rollback` 和 `fresh` 为提供程序设置：操作员会运行迁移。",
+"o4AD3NHCOT6sY-u1zpsERk":"使用此 KScript 版本或系列，在项目和计算机上运行一条命令。不会下载任何内容。",
+"zf7oxqD_eFiYrDZWSRO1Pa":"内部：为 `kscript test --parallel` 启动的进程设置。"
+}

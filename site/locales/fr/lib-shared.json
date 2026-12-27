@@ -1,0 +1,13 @@
+{
+"4IHsU5DoT1YKWP2zAodwA-":"Les clés des valeurs actives enregistrées avec ce groupe, dans l’ordre de leurs octets. Pour la page suivante, indiquez la dernière clé comme <code>after</code>.",
+"AOFldiy-huyUwljUqvDQM6":"<a href=\"#fn-headers\">headers</a>",
+"TvxBxsyD-bTjCtI67DBA-0":"Version <code>0.1.0-rc.4</code> · Dépend de <a href=\"../../lib/service/\">kscript/service</a>",
+"XlY0A0TN_ttavCAXkhcCWi":"Stocke une valeur pour chaque processus de travail et la renvoie. Avec un <code>group</code>, la clé reste lisible dans le magasin, afin que <code>keys(group)</code> puisse la lister. Sans cela, seul son condensat est conservé.",
+"ZgJ7qQ6E8uVneZURGXUp1n":"<a href=\"#fn-free\">libre</a>",
+"a7Z-7SzZKOB5gtDPpcOoxV":"Met fin à tout bail associé au verrou, sans le bail. Pour un détenteur qui est mort en laissant un bail long. ⚠️ Un détenteur qui fonctionne encore continue de fonctionner : ses <code>save</code>, <code>extend</code> et <code>unlock</code> renvoient false.",
+"cWVXKkrM-07e98XkICuH1u":"Les en-têtes <code>RateLimit</code> qui indiquent à un client quelle part de sa limite il lui reste, pour <code>-&gt;withHeaders(..)</code> ou pour le <code>headers:</code> d’une réponse. Un appel refusé comporte aussi <code>Retry-After</code>.",
+"eXMMMhYd0X4StJlk0b29yf":"Clés d’un élément de liste, de 1 à 1000.",
+"ffC3fz-Rh4DHDYqRcFbeZj":"<a href=\"#fn-keys\">keys</a>",
+"hSHs2UhZEcqocnuqM-noTM":"Durée de validité restante d’une valeur stockée, ou null si elle n’en a pas.",
+"o3cxLOEvq8UMpwQBmUmKym":"Prend le verrou nommé, en attendant au plus <code>wait</code> qu’un autre détenteur le libère. Renvoie null si quelqu’un d’autre le détient. Le bail dure <code>ttl</code>, jusqu’à un jour, même si le détenteur s’arrête. Pour les tâches de durée inconnue, définissez donc un <code>ttl</code> court et <code>extend</code> le bail au fur et à mesure."
+}

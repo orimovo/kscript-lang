@@ -1,0 +1,13 @@
+{
+"6ElUaqImCPFZsdrOSQQhf9":"実行せずに、到達可能なすべてのモジュールを解析してチェックし、<a href=\"../formatting/#find-mistakes\">すべてのエラーを一覧表示します</a>。動的に解決される操作には、引き続き実行時チェックが必要です。",
+"8YnclcXmjZ6mwfjn0R_0e9":"ルート関数、トップレベルのセットアップ、インポート、拒否された繰り返しに対する<a href=\"https://github.com/orimovo/kscript-lang/blob/main/tests/discovery.rs\">検出</a>、<a href=\"https://github.com/orimovo/kscript-lang/blob/main/tests/entry.rs\">コンパイラのチェック</a>、デバッガーの対応。VMとビルド済みプログラムでの<a href=\"https://github.com/orimovo/kscript-lang/blob/main/tests/script_arguments.rs\">型付き引数、終了コード、未捕捉エラー</a>",
+"9F_aDjy6cAsbPFmDsppSrB":"オプションの<a href=\"../mcp/\">MCPライブラリ</a>を使って、ドキュメント、チェック、実行結果をアシスタントに提供できます。",
+"AXPAKaDTxFsXJjuOMNDND9":"設定可能なエントリー関数",
+"N26k3m6mMfO7Dq-Sx7nxI3":"rustupをインストールすると、リポジトリでRust 1.95.0が固定されます。CIと同じチェックを実行します。",
+"UaEK9WUOGvf5ni4NtKz6cY":"環境と、実行される環境およびその理由を一覧表示します。また、<a href=\"../settings/#see-every-setting\">各設定の取得元</a>も確認できます。",
+"Xctkg5DGFtnDOUI3a28AAA":"<code>.kscript</code>ファイルを直接実行すると、プレーンテキストが出力されます。構造化された結果（<a href=\"../language/#output\">output</a>）を得るには<code>--json</code>を追加します。<code>run</code>などの明示的なサブコマンドはJSONを使います。終了コードは、成功が0、呼び出しまたは入力エラーが2、診断が3です。<code>main</code>が<code>int</code>を返す場合は、<a href=\"../language/#exit-code\">独自に選択します</a>。スパンは、終端を含まない0始まりのUTF-8バイト位置を使います。<code>describe</code>と読み取り専用の<code>mcp</code> stdioリソース<code>kscript://language/calls</code>は、カタログのメタデータを共有します。ソースから開発する場合は、コマンドの前に<code>cargo run --locked --</code>を実行します。KScriptの実行時に末尾に<code>--locked</code>を付けるには、アプリケーションのロックが必要です。CargoオプションはRustツールチェーンの依存関係に適用されます。",
+"a1mt4K1CIwbBHv8jFSiC4U":"別途インストールした<code>kscript-css</code>実行ファイルを呼び出して、[<code>.ks.css</code>と<code>.ks.scss</code>](language.md#stylesheets-kscript-css)をコンパイルします。本番環境では使用しないでください。",
+"cOzLdSN26q_H-F5xVkt2J1":"解決してコンパイルした後、メモリ上の命令ストリームを実行します。単語はスクリプトの[<code>main</code>](language.md#script-arguments)に渡されます",
+"eoAVy6oUTIRyTakTki7iXo":"外部メールとプロキシの受け入れ、追加のデータベースエンジン",
+"uFyP-b1k-w01s3o4yTbS3T":"別途インストールした<code>kscript-fmt</code>実行ファイルで、<a href=\"../formatting/\">ファイルをその場でフォーマット</a>します。本番環境では使用しないでください。"
+}

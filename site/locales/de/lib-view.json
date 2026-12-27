@@ -1,0 +1,16 @@
+{
+"47P2NYIcZ4v1-732cC67EV":"Version <code>0.1.0-rc.10</code> · Abhängig von <a href=\"../../lib/html/\">kscript/html</a>",
+"4m4OTVFp-Nrh8VXitkHOK_":"<a href=\"#fn-attributes\">Attribute</a>",
+"AANu6jIroPsE30FN8Aqhg0":"<a href=\"#fn-Page\">Seite</a>",
+"ACz-X8tR9YIrfSMIyra1K1":"<a href=\"#fn-escapeCss\">escapeCss</a>",
+"EkQuVnaKO0NmJ8XzWYe9xE":"<a href=\"#fn-escapeAsset\">escapeAsset</a>",
+"GtRIrkBVcHSrrXhftwkrpt":"Text für einen Wert in <code>style</code> oder ein Farb-Attribut: <code>#8A50FF</code>, ein Wort wie <code>red</code>, eine Zahl wie <code>1.5em</code> oder Verläufe davon. Alles andere wird abgelehnt, nicht korrigiert: Kein akzeptierter Text kann eine Deklaration beenden, eine andere Funktion, einen String oder einen Kommentar öffnen oder das Attribut verlassen.",
+"I6cAaeixiQQSke4FJUhM1W":"Die Attribute, die eine Komponentenbibliothek für ein einzelnes Tag verlangt, etwa <code>{name: &quot;_call&quot;, value: &quot;add&quot;, checked: true}</code>. Der Wert <code>true</code> schreibt nur den Namen, und <code>false</code> sowie <code>null</code> schreiben nichts. Jeder andere Wert wird escaped. Ein Name, der etwas ausführen oder laden könnte, wird abgewiesen.",
+"ImbEJQn2779lAH_WDUmL2y":"<a href=\"#fn-Alternate\">Abwechselnd</a>",
+"OvdQoKG2icGsd3pi6hm-Gb":"Das Dokument um ein <code>&lt;k:page&gt;</code>, das der Compiler mit den Tags im <code>&lt;head&gt;</code> des Autors und dem gesamten <code>&lt;body&gt;</code> aufruft.",
+"SnSW1tEa-hoCPZx4rMhlkU":"Eine weitere Seitensprache. <code>og</code> ist die Open-Graph-Form davon, zum Beispiel <code>en_GB</code>.",
+"TwX0w7Q-f-gW_3XQGoJLvI":"Ein Name im literalen Pfad eines Skripts oder Stylesheets, etwa <code>app</code> in <code>/assets/app.js</code>: Buchstaben, Ziffern, <code>-</code>, <code>_</code> und <code>.</code>. Er darf keinen anderen Ordner bezeichnen, auch nicht percent-kodiert, da viele Server die Kodierung vor der Prüfung auflösen.",
+"cIy2cVBnxNkXwAi223UpnA":"Was eine Seite über sich selbst aussagt, für <code>&lt;k:page&gt;</code>. Bei einem leeren Feld wird nichts geschrieben.",
+"n7gL9HQyPkZY71EyOTM07S":"<a href=\"#type-Alternate\">Alternative</a>",
+"oyZDlEem26FcPxX_X6bsT2":"<code>styles</code>, <code>scripts</code> und <code>manifest</code> sind Dateien dieser Website, zum Beispiel <code>/assets/app.css</code>. Trage die eines anderen Hosts in das eigene <code>&lt;head&gt;</code> der Seite ein. <code>xDefault</code> ist die Adresse für Leser, deren Sprache nicht aufgeführt ist."
+}

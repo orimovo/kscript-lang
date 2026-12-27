@@ -1,0 +1,15 @@
+{
+"1TV2IznGecYZ3rb7kVyK2L":"kscript/event",
+"1hYIipm2Og1NIF1JD6-sO_":"Il compilatore descrive ogni campo di un blocco <code>event Name { … }</code>.",
+"221jDfwKeXtpEN65Ko1CQr":"Indica che è successo: mette in coda ogni listener e restituisce gli ID dei job accodati. Un worker li esegue uno alla volta, quindi un job che fallisce viene riprovato da solo. Se non ci sono listener, non viene accodato nulla. <code>key</code> fa sì che una ripetizione non aggiunga nulla per un listener il cui job è ancora nello store.",
+"3Cv0Az1hqniMlM-0qn0k36":"Un evento dichiarato: il suo nome, più i nomi dei campi dichiarati. Un listener è un job con <code>on:</code>. Nient’altro distingue due eventi: una libreria non può vedere i propri blocchi per rifiutare un duplicato.",
+"63xTSR7QF1NDyE_2I8sHpp":"<a href=\"#fn-listeners\">listener</a>",
+"7R-eORQlOjPYALTsmm7pPk":"<code>event OrderPlaced { id: int }</code> dichiara qualcosa che può accadere e ciò che si sa al riguardo.",
+"8fMxuZWXYKIq88hX78PWuE":"<a href=\"#type-EventError\">EventError</a>",
+"IeAsNPVrlpMKKleHE56LDa":"<a href=\"#fn-happened\">è successo</a>",
+"VgaMCU3mVXW45q98XgLA8K":"Un job preparato per ogni listener dell'evento, nell'ordine dei rispettivi file. Non viene accodato nulla: inviali con <code>job.sendAll</code> oppure registrali in un <code>job.fake()</code>.",
+"WjnATqbh4mkrwhHk7i__na":"Ogni campo viene inviato ai listener che lo dichiarano.",
+"XYBVOcMNCtPgsndliWsMuq":"Versione <code>0.1.0-rc.1</code> · Dipende da <a href=\"../../lib/job/\">kscript/job</a>, <a href=\"../../lib/queue/\">kscript/queue</a>",
+"dNhzxYZgcuzJgI1Jk_OpQD":"kscript/event · Documentazione di KScript",
+"klnIXrv6N8L28yojFctVj2":"Perché un evento non è potuto arrivare ai listener. In quel momento non è stato accodato nulla."
+}

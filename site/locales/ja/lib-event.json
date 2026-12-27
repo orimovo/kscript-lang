@@ -1,0 +1,14 @@
+{
+"1v2TRXEOb17wezm87sUtX3":"コンパイラーは <code>event Name { … }</code> ブロック内の各フィールドを説明します。",
+"CMAIMjkp5p0LVNkVpUGIZF":"各フィールドは、そのフィールドを宣言したリスナーに渡されます。",
+"DVAocJqm1WqmWoJI-EGur2":"kscript/event",
+"JJigIvQXIcui7tNvHhhYjl":"イベントがリスナーに届かなかった理由です。その時点では何もキューに入っていませんでした。",
+"MIwKMOI7y_-ME6YJI9c6Aa":"<a href=\"#type-EventError\">EventError</a>",
+"QIZWtCaF3pMsl524URv8RZ":"宣言されたイベントです。名前と、宣言されたフィールド名で構成されます。リスナーは <code>on:</code> を持つジョブです。2つのイベントを区別する方法はほかにありません。ライブラリーは自分自身のブロックを確認できないため、重複を拒否できません。",
+"QJBuNsj_wL4W2Sktyq3kQU":"<a href=\"#fn-happened\">発生しました</a>",
+"QbFpREnp31fjU3wZMs9kNd":"バージョン<code>0.1.0-rc.1</code> · 依存関係：<a href=\"../../lib/job/\">kscript/job</a>、<a href=\"../../lib/queue/\">kscript/queue</a>",
+"XducyQOxCtGRmZq3-yFpG3":"イベントの発生を通知します。各リスナーをキューに追加し、キューに入れたジョブのIDを返します。ワーカーは各ジョブを個別に実行するため、失敗したジョブだけが再試行されます。リスナーがなければ、何もキューに追加されません。<code>key</code>を使うと、ジョブがまだストアにあるリスナーについては、同じイベントを繰り返し追加しても新しいジョブは追加されません。",
+"f7AVG2wk2IBJL58B1cEwQN":"<code>event OrderPlaced { id: int }</code> は、発生しうることと、それについて判明していることを宣言します。",
+"mwrCavJ5uo1IfrGbW5ifcH":"イベントの各リスナーにつき、ファイルの順に準備されたジョブが1つあります。キューには入りません。<code>job.sendAll</code>で送信するか、<code>job.fake()</code>に記録してください。",
+"nJtumqVoTbOAPj3g6aak0D":"<a href=\"#fn-listeners\">リスナー</a>"
+}

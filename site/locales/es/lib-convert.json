@@ -1,0 +1,12 @@
+{
+"5Cf_CZpU5uXcnLOKEELL-0":"El texto de un archivo a partir de sus bytes, tal y como lo escriben Excel y las herramientas de Windows: UTF-8 con o sin marca de orden de bytes, o UTF-16 que empieza con una. La marca se omite. Null para otros bytes. <code>decodeText(io.readBytes(&quot;export.csv&quot;))</code>. Lanza Limit si el UTF-16 supera los 512 KiB.",
+"9jhNnK20wP3lKwA3lzU5tU":"Versión <code>0.4.0</code> · Depende de <a href=\"../../lib/csv/\">kscript/csv</a>",
+"EVIV77G-_wMsbEeAG2qlOB":"<a href=\"#fn-encodeFor\">encodeFor</a>",
+"KxC40jv_g_ffwMdObw_fiv":"Formatos de texto que puede leer convert y escribir encode.",
+"Oev0iRVJkMHJpp5ttGITd1":"El texto que indica que una lista o un mapa corresponde a un archivo de este nombre: <code>.json</code>, <code>.yaml</code> o <code>.yml</code>, <code>.csv</code>, o <code>.tsv</code> con tabuladores, en cualquier combinación de mayúsculas y minúsculas. Lanza FileFormat si el nombre es otro, y también los errores que lanza encode.",
+"U4boJoyeF31EMhd0-XiAMb":"<a href=\"#fn-decodeText\">decodeText</a>",
+"WH_QN19fOD3kkOr7hg50oj":"El nombre del archivo no termina en un formato que encodeFor conozca.",
+"ZxsEAgErz3i9eGyNr1HLPG":"Lee texto JSON, YAML o CSV como datos. CSV usa la primera fila como nombres, salvo que header sea false; acepta otro separador y convierte en números las columnas indicadas en numbers, usando null para las celdas vacías. Lanza Json, Yaml o Csv si no puede leer el texto, y Limit si contiene más valores de los que se pueden almacenar. Cada error incluye una línea y una fila; ambas son null si se desconocen.",
+"qW4HPaoVs0siaFKW9he6hR":"<a href=\"#type-FileFormat\">FileFormat</a>",
+"tQ1ukv0A5r1F4BrYgV9Dub":"Escribe un valor como texto JSON, YAML o CSV que convert puede volver a leer dentro de sus límites. JSON es compacto o tiene dos espacios de sangría por nivel. YAML siempre se distribuye en líneas y pone entre comillas el texto que un lector podría interpretar de otra manera. CSV acepta una lista de listas o una lista de mapas cuyos nombres forman la primera fila. Lanza Limit si el texto supera 1 MiB y Csv si el valor no es una tabla."
+}

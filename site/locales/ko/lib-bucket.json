@@ -1,0 +1,10 @@
+{
+"KhGksIZNSITnHo7tK6kM95":"kscript/bucket · KScript 문서",
+"bGVF7wY5_noZVWvej34GKm":"제공자의 설정 호출 <code>name</code>가 사용하는 버킷이에요. <code>timeout</code>는 <code>download</code>에 걸릴 수 있는 시간을 뜻해요. 다른 모든 요청은 최대 4.5초예요.",
+"epq9aOhApaq9F8_YrUTnta":"프로바이더 설정의 <code>buckets</code> 항목 하나예요. <code>open</code>를 참조하세요.",
+"kCBQf5fUvWedY7HVKUwigS":"kscript/bucket",
+"ncSwzZEaiOdItcnCpCUP0Q":"버킷에 있는 파일이거나 <code>list</code>가 찾은 폴더예요. <code>modified</code>는 <code>2015-10-21T07:28:00Z</code> 기준으로 UTC예요. 목록에는 <code>type</code>가 없어요.",
+"opb7nY4xGdNtFR2HY2oioy":"발생하지 않은 버킷 작업이에요. <code>code</code>에 이유가 나와 있어요. README를 확인하세요.",
+"p6GSKYJE_EIOwchQwl1iaW":"<a href=\"#fn-Bucket\">버킷</a>",
+"uijtU5kXwgTCPxFRb9ikKn":"<a href=\"#type-BucketError\">BucketError</a>"
+}

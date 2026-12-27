@@ -1,0 +1,4 @@
+{
+"DD9pG2Ix4HN0U0p6UW_x2t":"Настройки <code>mail</code> для <code>kscript-services.json</code>, при которых вся почта отправляется в этот почтовый ящик. При использовании <code>local: false</code> провайдер работает в контейнере рядом с ним, а <code>plain</code> принимает, что в этой сети почта передаётся открытым текстом.",
+"gAmn6zL1o3ONPnoEPPSe6D":"Версия <code>0.2.0</code> · Зависит от <a href=\"../../lib/service-plan/\">kscript/service-plan</a>"
+}

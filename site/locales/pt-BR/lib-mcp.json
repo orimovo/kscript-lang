@@ -1,0 +1,3 @@
+{
+"zdZVNG_D8xab9mCmoFYQpK":"Responde a uma mensagem decodificada ou a um lote. Retorna <code>{reply}</code>, <code>{asks}</code> quando o host precisa fazer algo primeiro, ou null quando nada é enviado de volta."
+}

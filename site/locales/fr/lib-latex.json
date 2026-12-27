@@ -1,0 +1,21 @@
+{
+"-4BhaPbcKjaSwPTtR8XH8B":"La vérification de <code>docblock</code>, pour un texte que vous détenez. Pour une source plus longue, utilisez <code>most</code>, jusqu’à 262144 caractères.",
+"1KxGZinYjq4g5DU3tcFR_c":"Le type d’un élément, où <code>f</code> est un opérateur ou un mot tel que <code>sin</code>.",
+"3UWuhdt8UbUfDuHRzy3Dml":"Une formule au format MathML, que les navigateurs affichent sans script. <code>block: true</code> est destiné à une formule sur sa propre ligne. Tous ses caractères sont échappés : vous pouvez donc l’insérer tel quel dans une page.",
+"ABpAlCzf56NeGGtTfTy8zW":"Un élément d’une formule. Les listes contiennent, dans l’ordre, les éléments d’une ligne. <code>kind</code> d’un atome est <code>o</code> ordinaire, <code>b</code> entre deux valeurs comme <code>+</code>, <code>r</code> une relation comme <code>=</code>, <code>(</code> ou <code>)</code> une parenthèse, et <code>p</code> une ponctuation. Il détermine l’espacement autour de l’élément. <code>font</code> est vide, ou <code>rm</code>, <code>bf</code>, <code>it</code>, <code>sf</code>, <code>tt</code>, <code>bb</code>, <code>cal</code> ou <code>frak</code>. <code>size</code> d’une fraction est <code>d</code> pour la taille d’une formule sur sa propre ligne, <code>t</code> pour celle d’une formule dans une ligne, ou vide. <code>limits</code> place au-dessus et en dessous d’un opérateur les éléments qui s’y trouvent, dans une formule sur sa propre ligne. <code>named</code> indique qu’un élément est un mot, comme <code>lim</code>. <code>form</code> est le nom de l’environnement, et <code>sides</code> contient <code>l</code>, <code>c</code> ou <code>r</code> pour chaque colonne. <code>accent</code> est un nom comme <code>hat</code>.",
+"C_whCQc6IkSBHrZ3ngJA41":"Une formule illisible. <code>command</code> est la commande, le signe ou le nom sur lequel l’analyse s’est arrêtée, et <code>at</code> sa position, comptée à partir de 1.",
+"Ihes9ep27IIe9HjaDOuhxY":"<a href=\"#fn-mathLetter\">mathLetter</a>",
+"JLnMbEfHcIX3qOY5duZVpp":"<a href=\"#fn-mathml\">mathml</a>",
+"Jj5MC6hR2oW9G6Pmpoc0fk":"Texte que LaTeX imprime tel quel : chaque caractère ayant une signification en LaTeX est écrit de façon à n’en avoir aucune.",
+"Ll3YpEzHUn4Z3Ayr23v-hA":"<a href=\"#fn-mathKind\">mathKind</a>",
+"MABkwU4q_8-MbalSzbL8Wo":"Des tailles qui s’ajustent automatiquement.",
+"P-no_YF4hanc-5uArdufxG":"Avec une étoile lorsque ce qui suit se trouve sous le mot.",
+"QMdf4fylmn1dwSHxbjpWWq":"Les éléments d’une formule au format LaTeX, réécrits à partir de ce qui a été lu : rien d’autre ne peut y figurer. Les packages amsmath, amssymb et mathtools sont requis.",
+"VqdYAwtbAWoKzFmMZkRApx":"Une lettre ou un chiffre dans une police mathématique, comme le caractère Unicode correspondant : <code>R</code> dans <code>bb</code> est <code>ℝ</code>. Tout autre caractère reste inchangé. Les polices sont <code>bf</code>, <code>bb</code>, <code>cal</code>, <code>frak</code>, <code>sf</code> et <code>tt</code>.",
+"cWx8hwGAsWrsBN3Ps0twnl":"<a href=\"#type-Node\">Nœud</a>",
+"i8GxUDewpR0Hpf_4kLSFrZ":"Les lettres des polices, dans l’ordre de PLAIN.",
+"jbiRpcUePegEOTI-tGVPh-":"<a href=\"#fn-mathSource\">mathSource</a>",
+"kPcbS8BCQFait06Q7WJ97T":"Une cellule d’une matrice.",
+"tiguWP1yaMnesL-6YGH-jN":"Lit une formule, telle que <code>\\\\frac\\{1\\}\\{2\\}</code>, et la décompose en ses éléments pour une bibliothèque qui l’affiche. Écrivez-la entre apostrophes simples : KScript conserve les barres obliques inverses et les accolades telles quelles. Déclenche MathError si une commande est inconnue, avec son nom, ou si la formule dépasse 2 000 caractères ou 12 niveaux.",
+"u1XL1Mitjwd9mfX3fFTzmW":"Les commandes d’une formule. Chaque table est un texte unique, comme si une map était reconstruite pour chaque formule : un nom, son caractère et son type, comme dans <code>Node</code>. Le premier nom d’un caractère est celui que <code>mathSource</code> écrit."
+}

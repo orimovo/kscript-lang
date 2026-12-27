@@ -1,0 +1,9 @@
+{
+"D-6PBp4sTaQYTU7_9_malO":"<a href=\"../storage/\">Leer y modificar archivos</a> en las carpetas que permitas con <code>--read</code>, <code>--write</code> y <code>--edit</code>.",
+"O7_YMCN6HA45MREvNRYMHR":"<code>kscript make app shop --fullstack</code> crea un <a href=\"../scaffolding/#a-site-that-saves\">sitio que guarda</a>. <code>kscript make --list</code> muestra generadores.",
+"P0o1hophwvHdX6MaySUxhm":"Tu propio script no necesita permiso para preguntar. También están <code>password</code>, <code>choose</code> y <code>chooseMany</code>. Las respuestas pueden venir de una tubería: <code>kscript tea.kscript &lt; answers.txt</code>.",
+"ZsNnVpNl--f0NXhdu3xhVu":"Toma las palabras escritas después del nombre del archivo&#39;s, comprobadas por tipo: <code>kscript hello.kscript Joan --loud</code>. Devolver un <code>int</code> establece el código de salida",
+"_lsgvjBvYs-mHBRDU582Hl":"<a href=\"#ask-and-answer\">Preguntar y responder</a>",
+"bsGKXibLeuCce7JyaodfLL":"⚠️ Requiere una versión de KScript posterior a la 0.16.0. Ejecuta <code>kscript lib add kscript/terminal@rc</code> primero.",
+"yQ9XboRAA9FCcA8VfaWCKA":"Preguntar y responder"
+}
