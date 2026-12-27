@@ -749,3 +749,39 @@ fn the_commands_of_the_guide_run() {
         work.read("types/address.kscript")
     );
 }
+
+#[test]
+fn names_take_folders_and_a_project_can_move_its_own() {
+    let work = Work::new();
+    let made = work.make(&["script", "blog/Nightly"]);
+    assert_eq!(
+        made["files"],
+        serde_json::json!(["scripts/blog/nightly.kscript"])
+    );
+    let made = work.make(&["type", "admin/User", "name:string", "--dir", "app/kinds"]);
+    assert_eq!(
+        made["files"],
+        serde_json::json!(["app/kinds/admin/user.kscript"])
+    );
+    work.put(
+        "kscript.json",
+        r#"{"schemaVersion":1,"paths":{"scripts":"tools"}}"#,
+    );
+    let made = work.make(&["script", "Weekly"]);
+    assert_eq!(made["files"], serde_json::json!(["tools/weekly.kscript"]));
+    // A file that is there stays, unless --force says otherwise.
+    work.put("tools/weekly.kscript", "echo 1\n");
+    work.refuse(&["script", "Weekly"]);
+    work.make(&["script", "Weekly", "--force"]);
+    assert_ne!(work.read("tools/weekly.kscript"), "echo 1\n");
+    work.put("types/book.kscript", "export struct Book { a: int }\n");
+    work.refuse(&["type", "Book", "title:string"]);
+    work.make(&["type", "Book", "title:string", "--force"]);
+    assert!(work.read("types/book.kscript").contains("title: string"));
+    work.refuse(&["script", "../x"]);
+    work.refuse(&["script", "x", "--dir", "../up"]);
+    let (done, help) = work.call(&["help", "make", "model"]);
+    assert!(done, "{help}");
+    let help = help["result"]["help"].as_str().unwrap();
+    assert!(help.contains("Writes models/NAME.kscript"), "{help}");
+}

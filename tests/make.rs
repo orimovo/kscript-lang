@@ -134,7 +134,7 @@ fn custom_source_never_controls_paths_or_runs_at_generation() {
     );
     for name in [
         "",
-        "Bad/Path",
+        "Bad/../Path",
         "../escape",
         "1Bad",
         "bad\nname",

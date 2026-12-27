@@ -4,8 +4,9 @@ use super::*;
 use std::io::IsTerminal;
 
 /// The flags that a value follows.
-const VALUED: [&str; 13] = [
+const VALUED: [&str; 14] = [
     "--database",
+    "--dir",
     "--deploy",
     "--functions",
     "--method",
@@ -117,6 +118,35 @@ pub(super) fn bad_word(word: &str, message: &str, help: &str) -> Value {
     e
 }
 
+/// What `kscript help make KIND` says.
+pub(crate) fn help(kind: &str) -> Option<String> {
+    let listed = TEMPLATES.iter().find(|t| t.0 == kind);
+    let (what, path) = match (kind, listed) {
+        (_, Some((_, path, what, _))) => (*what, Some(path.replace("{{file}}", "NAME"))),
+        ("app", _) => ("A new project", None),
+        ("docker", _) => ("Docker for the project", None),
+        ("deploy", _) => ("A production environment", None),
+        _ => return None,
+    };
+    let mut text = format!("{what}\n\nExample\n  {}\n", example(kind));
+    if let Some(path) = path {
+        text.push_str(&format!(
+            "\nWrites {path}. A name can have folders, such as blog/sidebar.\n"
+        ));
+    }
+    let mut flags = vec!["--dry-run"];
+    let known = FLAGS.iter().find(|(name, _)| *name == kind);
+    flags.extend(known.map_or(&[][..], |(_, flags)| flags));
+    if kind != "app" {
+        flags.push("--force");
+    }
+    if listed.is_some() && kind != "route" {
+        flags.push("--dir");
+    }
+    text.push_str(&format!("\nFlags: {}", flags.join(", ")));
+    Some(text)
+}
+
 pub(super) fn takes_fields(kind: &str) -> bool {
     FIELDS.iter().any(|(name, _)| *name == kind)
 }
@@ -153,6 +183,14 @@ impl Words {
         while let Some(arg) = args.next() {
             if arg == "--dry-run" {
                 words.dry = true;
+            } else if arg == "--force" && kind != "app" {
+                words.flags.insert(arg.clone(), String::new());
+            } else if arg == "--dir" && !matches!(kind, "app" | "route" | "docker" | "deploy") {
+                let value = args.next().filter(|v| !v.starts_with('-') && !v.is_empty());
+                let help = "Write a folder of the project, such as app/models";
+                let value =
+                    value.ok_or_else(|| bad_word(arg, "Write a value after this flag", help))?;
+                words.flags.insert(arg.clone(), value.clone());
             } else if arg.starts_with('-') {
                 let is_known = known.contains(&arg.as_str());
                 let value = if is_known && !VALUED.contains(&arg.as_str()) {
@@ -220,8 +258,11 @@ impl Words {
             names(&name)?;
             self.name = Some(name);
         }
-        if !person || !takes_fields(&self.kind) || !self.fields.is_empty() || !self.flags.is_empty()
-        {
+        if !person || !self.fields.is_empty() || !self.flags.is_empty() {
+            return Ok(());
+        }
+        self.ask_flags()?;
+        if !takes_fields(&self.kind) || !self.flags.is_empty() {
             return Ok(());
         }
         println!("One field on each line, such as title:string. Press Enter when done.");
@@ -234,6 +275,31 @@ impl Words {
             }
         }
         Ok(())
+    }
+}
+
+impl Words {
+    /// Offers the flags of the kind, typed as on the command line.
+    fn ask_flags(&mut self) -> Result<()> {
+        let Some((_, known)) = FLAGS.iter().find(|(name, _)| *name == self.kind) else {
+            return Ok(());
+        };
+        println!("Flags of this type: {}", known.join(", "));
+        loop {
+            let Some(line) = answer("Flags (Enter for none): ")? else {
+                return Ok(());
+            };
+            let args: Vec<_> = line.split_whitespace().map(str::to_owned).collect();
+            match Words::parse(&self.kind, &args) {
+                Ok(typed) if typed.name.is_none() => {
+                    self.flags = typed.flags;
+                    self.dry |= typed.dry;
+                    return Ok(());
+                }
+                Ok(_) => println!("Write flags, such as {}", known[0]),
+                Err(e) => println!("{}", terminal::clean(e["message"].as_str().unwrap_or(""))),
+            }
+        }
     }
 }
 

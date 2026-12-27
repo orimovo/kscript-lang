@@ -350,6 +350,8 @@ Example
   kscript make deploy [--to server|fly|kubernetes|systemd] [--dry-run] [--add]
   kscript make auth [--api] [--passkeys] [--dry-run] [--add]
   kscript make lib NAME DIR
+  kscript help make TYPE
+  --force writes over files that are there, --dir FOLDER puts a file elsewhere
 
 Examples
   kscript make app shop --api
@@ -562,6 +564,12 @@ pub fn show(args: &[String], json_mode: bool) -> Result<bool> {
         #[cfg(feature = "ide")]
         [a, b] if a == "chrome" && flag(b) => Some("chrome"),
         [a] if a == "ide" => Some("ide"),
+        #[cfg(feature = "host")]
+        [a, b, c] if a == "help" && b == "make" => return kind_help(c, json_mode),
+        #[cfg(feature = "host")]
+        [a, b, c] if a == "make" && flag(c) && crate::make::help(b).is_some() => {
+            return kind_help(b, json_mode);
+        }
         [a, b] if a == "help" || flag(a) => Some(b.as_str()),
         [a, b] if flag(b) && (COMMANDS.contains(&a.as_str()) || a == "ide" || a == "fmt") => {
             Some(a.as_str())
@@ -571,6 +579,18 @@ pub fn show(args: &[String], json_mode: bool) -> Result<bool> {
         _ => return Ok(false),
     };
     print_help(name, json_mode)
+}
+
+/// The help of one type of `kscript make`.
+#[cfg(feature = "host")]
+fn kind_help(kind: &str, json_mode: bool) -> Result<bool> {
+    let text = crate::make::help(kind).ok_or_else(crate::usage)?;
+    if json_mode {
+        println!("{}", json!({"schemaVersion":1,"result":{"help":text}}));
+    } else {
+        println!("{text}");
+    }
+    Ok(true)
 }
 
 #[cold]
