@@ -56,3 +56,9 @@ class AptChecks(unittest.TestCase):
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()
         for directory in (".", "./candidate"):
             self.assertIn(f"uses: {directory}/.github/actions/apt\n        with:\n          package: valgrind", workflow)
+
+    def test_new_redis_install_leaves_port_for_container_tests(self):
+        action = (ROOT / ".github/actions/apt/action.yml").read_text()
+        install = action.split('if ! command -v "$PACKAGE"', 2)[2]
+        self.assertIn('if [[ "$PACKAGE" == redis-server ]]; then', install)
+        self.assertLess(install.index("install.py"), install.index("sudo systemctl stop redis-server"))
