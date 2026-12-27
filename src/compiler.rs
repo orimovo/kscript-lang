@@ -5392,6 +5392,18 @@ impl Compiler<'_, '_> {
                     return self.mapped_json(v, name, mapping, &arg.value, e);
                 }
                 if name == "toJson"
+                    && let [flag] = args.as_slice()
+                    && flag.label.as_deref() == Some("pretty")
+                {
+                    let t = self.expr(v)?;
+                    present(&t, span(v))?;
+                    let given = self.expr(&flag.value)?;
+                    self.cast(&given, "bool", Some(&flag.value))?;
+                    let k = self.key(name);
+                    self.emit(Op::Method(k as u32, 1));
+                    return Ok("string".into());
+                }
+                if name == "toJson"
                     && let [shape] | [shape, _] = args.as_slice()
                     && shape.label.is_none()
                     && let Some(target) = self.named_struct(&shape.value)

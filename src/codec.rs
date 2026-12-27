@@ -24,6 +24,9 @@ pub const METHODS: &[(&str, &str, usize, &str)] = &[
     ("bool", "toJson", 0, "string"),
     ("list", "toJson", 0, "string"),
     ("map", "toJson", 0, "string"),
+    // `toJson(pretty: true)`: one value a line, to be read.
+    ("list", "toJson", 1, "string"),
+    ("map", "toJson", 1, "string"),
     ("map", "jsonAs", 1, "map"),
     ("null", "toJson", 0, "string"),
     ("money", "toJson", 0, "string"),
@@ -145,7 +148,11 @@ pub fn method(value: &Val, name: &str, args: &[Val]) -> Result<Val, String> {
         ("toJson", _) => {
             let mut out = String::new();
             encode(value, &mut out, 0, false)?;
-            Ok(Val::Str(out.into()))
+            match args {
+                [] | [Val::Bool(false)] => Ok(Val::Str(out.into())),
+                [Val::Bool(true)] => Ok(Val::Str(indented(&out)?.into())),
+                _ => Err("KS_TYPE".into()),
+            }
         }
         // Every malformed or over-limit input is one catchable code, so hostile
         // input never ends the program.
@@ -309,6 +316,58 @@ fn from_base64(text: &[u8]) -> Option<Vec<u8>> {
 
 // Without `shown`, a hidden map entry is left out and a hidden list element is
 // `null`. A hidden value on its own has no JSON.
+/// The same JSON with each item on a line of its own, two spaces a level.
+#[inline(never)]
+fn indented(json: &str) -> Result<String, String> {
+    let mut out = String::new();
+    let (mut depth, mut quoted, mut escaped) = (0_usize, false, false);
+    let line = |out: &mut String, depth: usize| -> Result<(), String> {
+        room::fit(out, 2 * depth + 64)?;
+        out.push('\n');
+        out.extend(std::iter::repeat_n(' ', 2 * depth));
+        Ok(())
+    };
+    let mut chars = json.chars().peekable();
+    while let Some(c) = chars.next() {
+        room::fit(&mut out, 8)?;
+        if quoted {
+            out.push(c);
+            quoted = escaped || c != '"';
+            escaped = !escaped && c == '\\';
+            continue;
+        }
+        match c {
+            '"' => {
+                quoted = true;
+                out.push(c);
+            }
+            '{' | '[' => {
+                out.push(c);
+                // An empty one stays on its line.
+                match chars.next_if(|&next| next == '}' || next == ']') {
+                    Some(end) => out.push(end),
+                    None => {
+                        depth += 1;
+                        line(&mut out, depth)?;
+                    }
+                }
+            }
+            '}' | ']' => {
+                depth = depth.saturating_sub(1);
+                line(&mut out, depth)?;
+                out.push(c);
+            }
+            ',' => {
+                out.push(c);
+                line(&mut out, depth)?;
+            }
+            ':' => out.push_str(": "),
+            _ => out.push(c),
+        }
+    }
+    Ok(out)
+}
+
 fn encode(value: &Val, out: &mut String, depth: usize, shown: bool) -> Result<(), String> {
     if depth > MAX_DEPTH {
         return Err("KS_VALUE_LIMIT".into());

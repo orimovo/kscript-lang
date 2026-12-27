@@ -1,6 +1,6 @@
 # Language: old KScript against native
 
-[All areas](README.md). 103 of 129 work.
+[All areas](README.md). 104 of 129 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -10,7 +10,7 @@
 | 01-004 | Truthy conditions | ✅ Works, written differently |  | A condition must be bool; and, or, not are words (docs/language.md:865) Test: tests/language.rs |  |  |
 | 01-005 | guard: check first, else leave | ✅ Works, written differently |  | if x == null => return ..., or x ?? throw ...; the value is not null after the check Test: tests/nullability.rs |  |  |
 | 01-006 | match with values and a fallback | ✅ Works | high | match arms with several values, ranges `3..9` and `..=`, blocks, echo, return, break and continue (docs/language.md, "Several values, ranges and blocks in one arm") Test: tests/match_arms.rs |  |  |
-| 01-007 | echo a line | 🔨 Partly | medium | echo value; lists and maps print as one plain line (docs/language.md:882) | No `newline: false`, no indented and coloured JSON for lists and maps, no `format:`. toJson() is compact only | Should echo of a map be readable JSON as before? |
+| 01-007 | echo a line | ✅ Works, written differently | medium | echo of a value; `echo value->toJson(pretty: true)` for indented JSON (tests/language.rs) | | |
 | 01-008 | exit with a code | ✅ Works, written differently |  | A `main` that returns int chooses the exit code, 0 to 255 (docs/language.md#exit-code). A function gives its answer to main, or throws, which ends with 3 Test: tests/script_arguments.rs::main_chooses_the_exit_code |  |  |
 | 01-009 | Return value of main as the exit code | ✅ Works |  | fn main(): int { return 2 } exits with 2, also in a built program (docs/language.md#exit-code) Test: tests/script_arguments.rs::main_chooses_the_exit_code |  |  |
 | 01-010 | Entry function main | ✅ Works |  | fn main() runs last, only in the entry file Test: tests/entry.rs |  |  |

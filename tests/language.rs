@@ -1232,3 +1232,15 @@ fn locals_count_live_slots_not_declarations() {
     let inner: String = (0..4097).map(|i| format!("let a{i} = {i}\n")).collect();
     Script::new(&format!("if true {{\n{inner}}}")).fails("check", "KS_LIMIT");
 }
+
+/// Parity row 01-007.
+#[test]
+fn pretty_json_puts_one_item_on_a_line() {
+    let s = Script::new(
+        "struct A { name: string, tags: list<string> }\necho A(name: 'x, {', tags: [])->toJson(pretty: true)\necho [1, {}]->toJson(pretty: true)\necho [1]->toJson(pretty: false)\n",
+    );
+    let shown = "{\n  \"name\": \"x, {\",\n  \"tags\": []\n}\n[\n  1,\n  {}\n]\n[1]";
+    assert_eq!(s.run(), shown);
+    s.native(&s.0.join("main.test.kscript"), &format!("{shown}\n"), 0);
+    Script::new("echo [1]->toJson(pretty: 1)\n").fails("check", "KS_TYPE");
+}
