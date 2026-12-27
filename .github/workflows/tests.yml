@@ -80,7 +80,7 @@ jobs:
       KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
       KSCRIPT_FAST_TARGET: ${{ matrix.os == 'ubuntu-24.04' && 'x86_64-unknown-linux-musl' || '' }}
       # Debug builds of kscript skip rustc -O for the programs tests build,
-      # release candidates included. compatibility.yml runs them optimised nightly.
+      # release candidates included. compatibility.yml runs them optimised weekly.
       KSCRIPT_TEST_NO_OPT: '1'
       # No debug info in test builds: panics keep file and line, and there is
       # less to write and link. Debug assertions and overflow checks stay on.

@@ -4357,5 +4357,6 @@ echo plain";
         );
         c.finish();
     }
+    mod editor_rows;
     mod projects;
 }

@@ -55,7 +55,7 @@ jobs:
           fi
           docs=false
           if git diff --quiet "$base" HEAD -- catalogue.json; then changed=false; else changed=true; fi
-          # On main, compatibility.yml tests the libraries independently.
+          # Not on main: the queue tested them, and compatibility.yml does nightly.
           libraries=false
           if [[ "$GITHUB_REF" == refs/heads/mergify/merge-queue/* || "$GITHUB_HEAD_REF" == mergify/* || "$EVENT" == merge_group ]]; then
             libraries=true
