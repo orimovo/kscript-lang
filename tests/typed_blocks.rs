@@ -1416,7 +1416,7 @@ fn a_model_composes_interfaces_whose_fields_become_columns() {
     );
     p.parity(
         "import './orm.kscript' as model\nimport './auth.kscript' as auth\nmodel User(table: \"users\") with [auth.Authable] {\n    name: string\n}\nlet u: User = {name: \"ann\", passwordHash: \"x\", token: \"t\"}\necho u->signedIn()\necho u->who()\necho User.columns->keys().length\necho User.columns[\"passwordHash\"]\necho User.columns[\"token\"].nullable",
-        "true\nuser ann\n3\n{default: null, name: string, nullable: false, refinement: null}\ntrue",
+        "true\nuser ann\n3\n{name: string, nullable: false, refinement: null, default: null}\ntrue",
     );
     // A column the model declares itself wins over the composed one.
     p.reject(

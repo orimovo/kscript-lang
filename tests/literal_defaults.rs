@@ -80,7 +80,7 @@ export fn field(self: Comp, name: string, type: FieldType): Comp => self
 export fn member(self: Comp, name: string): Comp => {members: self.members + 1}
 "#;
 
-const FILLED: &str = r#"{"likes":3,"tag":"new","title":"a"}"#;
+const FILLED: &str = r#"{"title":"a","likes":3,"tag":"new"}"#;
 
 #[test]
 fn a_literal_takes_the_defaults_it_leaves_out() {
@@ -93,7 +93,7 @@ let written: Card = {{title: "a", likes: 9, tag: null}}
 echo written->toJson()
 "#
     );
-    let written = r#"{"likes":9,"tag":null,"title":"a"}"#;
+    let written = r#"{"title":"a","likes":9,"tag":null}"#;
     assert_eq!(p.prints(&source), format!("{FILLED}\n{written}"));
 }
 
@@ -201,7 +201,7 @@ let many: list<Near> = [{name: "x"}]
 echo many->toJson()
 "#;
     let near = r#"{"name":"x","size":"large"}"#;
-    let far = r#"{"n":9,"name":"x","size":"large"}"#;
+    let far = r#"{"name":"x","n":9,"size":"large"}"#;
     assert_eq!(p.prints(source), format!("{far}\n{near}\n[{near}]"));
 }
 
@@ -220,7 +220,7 @@ let home: Home = {pet: {kind: "cat"}}
 echo home->toJson()
 "#;
     let cat = r#"{"kind":"cat","lives":9}"#;
-    let dog = r#"{"kind":"dog","lives":1,"name":"Rex"}"#;
+    let dog = r#"{"kind":"dog","name":"Rex","lives":1}"#;
     let wanted = format!("{cat}\n[{dog},{cat}]\n{{\"pet\":{cat}}}");
     assert_eq!(p.prints(source), wanted);
 }
@@ -245,7 +245,7 @@ echo one->toJson()
 let all: list<cards.Counter> = [{title: "b", likes: 1}, {title: "c"}]
 echo all->toJson()
 "#;
-    let wanted = "{\"likes\":4,\"title\":\"a\"}\n[{\"likes\":1,\"title\":\"b\"},{\"likes\":4,\"title\":\"c\"}]";
+    let wanted = "{\"title\":\"a\",\"likes\":4}\n[{\"title\":\"b\",\"likes\":1},{\"title\":\"c\",\"likes\":4}]";
     assert_eq!(p.prints(source), wanted);
 }
 
@@ -270,7 +270,7 @@ fn a_field_without_a_default_is_still_needed() {
     }
     // One choice with a written default is an ordinary field.
     let one = "type Only with [string] { oneOf: ['a'] }\nstruct A { kind: Only = 'a', n: int }\nlet a: A = {n: 2}\necho a->toJson()\n";
-    assert_eq!(p.prints(one), r#"{"kind":"a","n":2}"#);
+    assert_eq!(p.prints(one), r#"{"n":2,"kind":"a"}"#);
     let (code, _) = p.refused("struct A { n: int }\nlet a: list<A> = [{}]\n");
     assert_eq!(code, "KS_FIELD");
     // A misspelt field is named, not covered up by its default.
@@ -359,11 +359,11 @@ for i in [1, 2] {
     echo each->toJson()
 }
 "#;
-    let wanted = r#"{"item":{"a":1,"x":0},"n":3}
-{"item":{"b":2,"x":0},"n":3}
+    let wanted = r#"{"item":{"x":0,"a":1},"n":3}
+{"item":{"x":0,"b":2},"n":3}
 {"item":5,"n":3}
-[{"a":1,"x":1}]
-[{"a":1,"x":2}]"#;
+[{"x":1,"a":1}]
+[{"x":2,"a":1}]"#;
     assert_eq!(p.prints(source), wanted);
 }
 
@@ -398,13 +398,13 @@ echo take({x: 6} catch => {x: 9})
 let bad: A = '{"x": 7}'->parseJson() catch => {x: 9}
 echo bad->toJson()
 "#;
-    let wanted = r#"{"a":1,"x":1}
-{"a":1,"x":2}
-[{"a":1,"x":3}]
-{"all":[{"a":1,"x":4}],"one":{"a":1,"x":4},"z":4}
-{"a":1,"x":5}
-{"a":1,"x":6}
-{"a":1,"x":9}"#;
+    let wanted = r#"{"x":1,"a":1}
+{"x":2,"a":1}
+[{"x":3,"a":1}]
+{"one":{"x":4,"a":1},"all":[{"x":4,"a":1}],"z":4}
+{"x":5,"a":1}
+{"x":6,"a":1}
+{"x":9,"a":1}"#;
     assert_eq!(p.prints(source), wanted);
     // The literal is wrong, so its handler does not cover it up.
     let source = "struct A { x: int, a: int = 1 }\nlet a: A = {a: 2} catch => {x: 9}\n";
@@ -463,9 +463,9 @@ fn go(a: A?, b: B?, data: map?) {
 }
 go(null, null, null)
 "#;
-    let wanted = r#"{"a":1,"x":1}
+    let wanted = r#"{"x":1,"a":1}
 {"x":1}
-{"b":2,"x":1}
+{"x":1,"b":2}
 {"x":1}"#;
     assert_eq!(p.prints(source), wanted);
 }
@@ -508,8 +508,8 @@ echo Counter.add(state, "a")->toJson()
 echo Counter.keep(state, true)->toJson()
 echo Counter.keep(state, false)->toJson()
 "#;
-    let wanted = r#"{"items":[{"n":3,"t":"a"}],"last":null,"views":8}
-{"items":[],"last":{"n":3,"t":"k"},"views":8}
+    let wanted = r#"{"items":[{"t":"a","n":3}],"last":null,"views":8}
+{"items":[],"last":{"t":"k","n":3},"views":8}
 {"items":[],"last":null,"views":8}"#;
     assert_eq!(p.prints(source), wanted);
 }
@@ -555,8 +555,8 @@ let near: list<Near> = [{{}}, {{x: 5}}]
 echo near->toJson()
 "
     );
-    let wanted = r#"{"l":1,"n":9,"s":"q"}
-[{"l":4,"x":2,"y":7},{"l":4,"x":5,"y":7}]"#;
+    let wanted = r#"{"s":"q","l":1,"n":9}
+[{"l":4,"x":2,"y":7},{"x":5,"l":4,"y":7}]"#;
     assert_eq!(p.prints(&source), wanted);
     for with in ["A, D", "A, E", "lib.Sealed"] {
         let source = format!("{head}component C with [{with}] {{ l: int = 4 }}\nlet c: C = {{}}\n");

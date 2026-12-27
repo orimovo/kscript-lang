@@ -103,6 +103,29 @@ echo read->toJson(NoteApi)
     ));
 }
 
+/// A library creates a table from `columns`, so their order is the order of the
+/// fields in the model, and no other.
+#[test]
+fn a_model_lists_its_columns_in_the_order_declared() {
+    Program::new(
+        r#"
+import './orm.kscript' as model
+model Zed { zeta: int, mid: string, alpha: int }
+echo Zed.columns->keys()
+"#,
+    )
+    .file(
+        "orm.kscript",
+        r#"
+export interface FieldType { name: string, nullable: bool, refinement: string?, default: any }
+export interface Model { columns: map }
+export fn block(name: string): Model => {columns: {}}
+export fn field(self: Model, name: string, type: FieldType): Model => {columns: self.columns->set(name, type)}
+"#,
+    )
+    .prints("[zeta, mid, alpha]");
+}
+
 /// The lock file, the catalogue and the protocol replies are written through
 /// `serde_json`, which lists keys sorted unless a feature says otherwise.
 #[test]

@@ -179,8 +179,8 @@ for name in ["direct", "below", "again", "value", "both", "closed", "plain", "co
             "routes.kscript",
             &(std::fs::read_to_string(p.path("routes.kscript")).unwrap() + get),
         );
-        let seat = r#"fail SeatTaken {"exposed":true,"status":409}"#;
-        let closed = r#"fail Closed {"exposed":false,"status":503}"#;
+        let seat = r#"fail SeatTaken {"status":409,"exposed":true}"#;
+        let closed = r#"fail Closed {"status":503,"exposed":false}"#;
         assert_eq!(
             p.lines(&source),
             [
@@ -220,8 +220,8 @@ fn at(url: string): string => routes(url) {{
 for name in ["held", "again", "gone"] {{ echo at("/" + name) }}
 "#
         );
-        let held = r#"fail Held {"exposed":true,"status":409}"#;
-        let gone = r#"fail Gone {"exposed":false,"status":404}"#;
+        let held = r#"fail Held {"status":409,"exposed":true}"#;
+        let gone = r#"fail Gone {"status":404,"exposed":false}"#;
         assert_eq!(project().lines(&source), [held, held, gone]);
     }
 
@@ -289,7 +289,7 @@ for name in ["none", "late", "bare", "form", "id/x", "nope", "group"] {{ echo at
             "fn page(form: routes.Form): view.Html => \"x\"->rendered()\n",
             "",
         );
-        let closed = r#"fail Closed {"exposed":false,"status":503}"#;
+        let closed = r#"fail Closed {"status":503,"exposed":false}"#;
         assert_eq!(
             project().lines(&source),
             [

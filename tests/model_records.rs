@@ -693,7 +693,7 @@ echo Author->add(raw({{id: \"q\", name: \"r\", books: 3}})) catch Type => \"{{er
                 "id:2 name:r x1",
                 "id:1 name:z",
                 "id:1 name:z x1",
-                "[{code: KS_TYPE, expected: Author.Id, path: id}]",
+                "[{code: KS_TYPE, path: id, expected: Author.Id}]",
             ],
         );
         for call in [
@@ -724,11 +724,11 @@ echo Span->update(1, starts: raw(5), ends: 2, books: null) catch Type => \"{{err
             ),
             &[
                 "books:null",
-                "books:null name:a",
-                "books:null name:a",
-                "books:null name:a",
-                "books:null starts:1",
-                "[{code: KS_REFINEMENT, expected: Span, fields: [starts, ends], path: }]",
+                "name:a books:null",
+                "name:a books:null",
+                "name:a books:null",
+                "starts:1 books:null",
+                "[{code: KS_REFINEMENT, path: , expected: Span, fields: [starts, ends]}]",
             ],
         );
     }

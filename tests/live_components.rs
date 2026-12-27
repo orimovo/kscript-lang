@@ -155,7 +155,7 @@ echo sent("", {}, {}, {})
             r#"{"gone":"[1]","query":"\"gone\""}"#,
             r#"{"gone":"[1,2]","query":"\"sold\""}"#,
             r#"{}"#,
-            r#"{"exact":"true","query":"\"te\""}"#,
+            r#"{"query":"\"te\"","exact":"true"}"#,
             r#"{}"#,
         ]
     );
@@ -249,14 +249,14 @@ fn the_markup_carries_the_calls_and_kinds_that_the_library_writes() {
     for part in [
         // Only what is on the page now, with the values that it chose.
         r#"<button data-call="drop {&quot;id&quot;:1}">Tea</button>"#,
-        r#"data-kind="text" data-value="&quot;&quot;" data-words="live 500ms address" name="_set.query""#,
-        r#"type="checkbox" data-kind="flag" data-value="false" name="_set.exact""#,
+        r#"name="_set.query" data-kind="text" data-value="&quot;&quot;" data-words="live 500ms address""#,
+        r#"type="checkbox" name="_set.exact" data-kind="flag" data-value="false""#,
         r#"data-call="add" data-off>2</button>"#,
         r#"<button data-call="draw">Go</button>"#,
         r#"<input type="hidden" name="_call" value="order">"#,
-        r#"data-kind="text" data-value="null" data-words="blur" name="name"><i>name</i>"#,
-        r#"<option value="small" data-choice="small" data-kind="option""#,
-        r#"data-choice="a" data-kind="many" data-value="null" name="tags""#,
+        r#"name="name" data-kind="text" data-value="null" data-words="blur"><i>name</i>"#,
+        r#"<option value="small" name="size" data-kind="option" data-value="null" data-choice="small">"#,
+        r#"name="tags" data-kind="many" data-value="null" data-choice="a""#,
     ] {
         assert!(html.contains(part), "{part}\n{html}");
     }
@@ -718,7 +718,7 @@ fn three(): int => 3
 fn rowOf(p: Place): int => p.row + p.col
 fn page(): string => Board()
 let drawn = page()
-echo drawn->contains(\"a: 5\") and drawn->contains(\"b: red\") and drawn->contains(\"col: 7, row: 1\")
+echo drawn->contains(\"a: 5\") and drawn->contains(\"b: red\") and drawn->contains(\"row: 1, col: 7\")
 ",
         holds("Other", "title: string = \"t\""),
         holds("Board", fields).replace(">x</button>", &format!(">{shown}</button>")),

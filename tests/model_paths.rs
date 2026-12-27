@@ -359,7 +359,7 @@ echo page->toJson()
 echo page.items[0]->get(\"books\") == null
 echo Author->give({id: 1, books: {items: [{id: 2, author: 1}], loaded: true}})->page().items[0].books.items.length",
         &[
-            "{\"first\":{\"id\":1},\"items\":[{\"id\":1}],\"more\":{\"first\":null,\"items\":[{\"id\":1}],\"more\":null,\"pages\":1},\"pages\":1}",
+            "{\"items\":[{\"id\":1}],\"first\":{\"id\":1},\"more\":{\"items\":[{\"id\":1}],\"first\":null,\"pages\":1,\"more\":null},\"pages\":1}",
             "true",
             "1",
         ],
@@ -399,7 +399,7 @@ echo routes {{ get('/a', show) }}"
     let typed = ": orm.Paged<Person>";
     p.parity(
         &app("(exposed)", typed),
-        &["{\"first\":{\"id\":1},\"items\":[{\"id\":1}],\"more\":{\"first\":null,\"items\":[{\"id\":1}],\"more\":null,\"pages\":1},\"pages\":1}"],
+        &["{\"items\":[{\"id\":1}],\"first\":{\"id\":1},\"more\":{\"items\":[{\"id\":1}],\"first\":null,\"pages\":1,\"more\":null},\"pages\":1}"],
     );
     p.refused(&app("", typed), "KS_EXPOSE", "show");
     p.refused(&app("", ""), "KS_EXPOSE", "show");
