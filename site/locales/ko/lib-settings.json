@@ -1,0 +1,23 @@
+{
+"08LtL3W8wcvwJDJzLQsAPG":"컴파일러용 블록 값이에요. 각 값은 가장 가까운 소스에서 가져와요.",
+"2GGcbdOrnqXhuDoHJM84-_":"kscript/settings · KScript 문서",
+"76BsmeJfxGo5aqDn6koPRh":"각 필드는 설정 하나에 해당해요. 컴파일러가 필드의 형식과 기본값을 읽어요.",
+"8HLbi1_uNXJhSLgI6AoTxi":"이 프로그램이 실행되는 환경이에요. 예를 들어 <code>production</code> 또는 null이에요.",
+"9wUuCO-PUywq7l2qfOcu5I":"<a href=\"#type-Invalid\">잘못됨</a>",
+"Ib00QrByGcvfZSN1-_Hlm_":"<a href=\"#fn-texts\">텍스트</a>",
+"KqOh5BwECEnctvQf_lSuPe":"컴파일러를 위한 값이에요. 각 필드에 전달된 텍스트를 선언된 타입으로 변환해요.",
+"MYYsOwS_cCpNnhWyNOI0_2":"하나의 테스트 사례에 사용할 다른 값: <code>settings.override(App, {port: 9000})</code>. 이 값은 사례가 끝나면 사라져요. <code>.test.kscript</code> 파일에서만 호출할 수 있어요.",
+"NDAj7Q-5T8MHoSdtVY_7wf":"각 설정의 값이 어디에서 왔는지예요. <code>test</code>, <code>env(set:)</code>, <code>process</code>, <code>.env</code> 파일, <code>config</code>, <code>kscript.json</code> 또는 <code>default</code>예요. 값 자체는 아니에요.",
+"Xvr7P5iWLN6lZjjnwbyPvf":"설정값의 출처예요.",
+"Z9FLmFwF2IuLLN_A712Vj5":"선언된 블록이에요. <code>App</code>는 블록의 값과 <code>App.port</code>를 나타내고, 이 라이브러리의 함수가 블록 자체를 받는 경우에는 블록 자체를 나타내요.",
+"fKtGCAwzONHX3wI2FwgwAz":"<code>settings App { name: string = &quot;Shop&quot;, port: int = 8080, databaseUrl: hidden string }</code>. 기본값이 있거나 <code>?</code>인 필드는 생략할 수 있어요. <code>prefix: &quot;mail&quot;</code>는 <code>MAIL_*</code>와 <code>&quot;mail&quot;</code> 아래의 값을 읽어요.",
+"iJUpsJb0UbOUG8eVP9Ndbq":"프로그램 설정이 완전하지 않아요. <code>problems</code>에서 전체 목록을 확인할 수 있어요.",
+"j5GbFwM-5aD51U2QryC64E":"이름에서 잘못된 한 가지예요. 값은 절대 보유하지 않아요.",
+"pJNc0Z3nqEZkqfu3Pael90":"컴파일러는 <code>settings App { … }</code> 블록의 각 필드를 설명해요. 라이브러리는 이 값만 받으며, 소스는 받지 않아요.",
+"qeRYPD0bMTSnMumV-wPLSY":"<a href=\"#fn-environment\">환경</a>",
+"qzif8UpYK3ZyxWvcWfhNK9":"kscript/settings",
+"tRZtMXNy-UAeaQJz2RZLfz":"<a href=\"#fn-sources\">소스</a>",
+"xGJwxSAYTbvtRMxHfKTeHh":"<a href=\"#fn-override\">재정의</a>",
+"ynkcqdfgJF_zpA5RDzrAD_":"설정을 사용할 수 없는 이유예요.",
+"zE-_pVpy4p8D2ZMNcT6mer":"<code>--settings</code> 필요"
+}

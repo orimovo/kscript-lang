@@ -1,0 +1,3 @@
+{
+"GKU2FwODKW5gxOjLJFipMa":"Dekodiert eine Query-Zeichenfolge in Paare. Teilt an Trennzeichen, bevor Escape-Sequenzen aufgelöst werden, und begrenzt die Größe auf 8192 Zeichen oder <code>most</code> sowie auf 128 Paare. Im Formularmodus wird Plus als Leerzeichen behandelt."
+}

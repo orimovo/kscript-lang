@@ -1,0 +1,17 @@
+{
+"0QI1ntGtVupHxqz1UITjTd":"Emplacement d’une base de données. <code>waiting</code> contient les noms des fichiers qui n’ont pas encore été exécutés.",
+"0htI0CH6apoknZl6nfZAot":"Une migration qui crée les tables de ces modèles : <code>database.tables([Author, Book])</code>. Chaque table reçoit sa clé, ses colonnes, ses valeurs par défaut, ses règles et ses champs uniques, une clé étrangère avec un index pour chaque champ contenant l’ID d’un autre modèle, ainsi que la table de liaison d’un <code>ManyToMany</code>. L’ordre de la liste n’a pas d’importance. Un modèle absent de la liste doit déjà avoir sa table. Lève ModelError si deux modèles ont besoin en premier de la ligne de l’autre, ou si le plan comporte plus de 256 instructions.",
+"I8iC_944CCGfQZg1OUXktg":"Version <code>0.1.0-rc.8</code> · Dépend de <a href=\"../../lib/migration/\">kscript/migration</a>, <a href=\"../../lib/orm/\">kscript/orm</a>, <a href=\"../../lib/sql/\">kscript/sql</a>",
+"IXvBXDkyLBFjRSmDujk5Fq":"Exécute les seeders de <code>database/seeders</code> dans l’ordre de leurs noms de fichier, ou uniquement celui du fichier <code>name</code>, et renvoie les noms des seeders exécutés. L’exécution s’arrête au premier qui lève une exception ; les données enregistrées avant restent en place.",
+"JP-9pVOhCfRuOvTHGr_YjU":"<a href=\"#type-Seeder\">Seeder</a>",
+"KdObas068LA8T_deigN9qs":"<code>kscript db</code>, suivi des mots qui le composent. N’affiche rien : la CLI montre <code>text</code> et écrit <code>files</code>.",
+"WXjupLsBlubqTQMNurWkdI":"Exécute les migrations qui ne l’ont pas encore été, dans l’ordre, et renvoie la version actuelle de la base de données. Sans liste, il s’agit des fichiers dans <code>database/migrations</code>. Elles sont toutes exécutées ou aucune ne l’est. Une migration qui nomme un script de peuplement l’exécute à cet endroit, et les opérations déjà effectuées sont conservées si une migration ultérieure échoue.",
+"Y9BS-RDvZXIUpAj-NINH7O":"Le nombre de migrations exécutées et les noms des fichiers en attente : <code>database.status().waiting</code>.",
+"_5naLeNU20mc1_r374kRNf":"kscript/database",
+"cKIdbTG0lNTQQ4lLxFbTIB":"Annule les dernières migrations de <code>database/migrations</code> et renvoie la version restante. <code>lose</code> indique ce qui risque d’être perdu, comme dans migrate().",
+"goB-IjeQ0ngLOvEWXWS6e_":"kscript/database · Documentation KScript",
+"l6O6Kus6rep9HRYTKeEy3N":"Démarre un seeder portant le nom donné.",
+"opftf4SMybXuIPLai-iMJ_":"Ce qui remplit la base de données. Un fichier dans <code>database/seeders</code> en exporte un : <code>export seeder books { fn run() { .. } }</code>.",
+"pEBDqMGsDJiICjqSE3C0ch":"Un seeder indique ce qu’il enregistre dans <code>fn run()</code>, avec des modèles ou du SQL.",
+"vDzEYr6JQ4DPjqMjSYIN1u":"<a href=\"#fn-requiredRun\">requiredRun</a>"
+}

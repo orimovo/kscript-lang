@@ -1,0 +1,15 @@
+{
+"1ANVkb4QgNQy2Q1oaIxXf3":"Version <code>0.10.0</code>",
+"DxRYjKfVJDUm2zph_u76Ng":"8.12.2-alpine, consulté le 2026-12-25.",
+"JAJZAG3_6lO-DFQ9S3ksix":"v1.60.2, consulté le 2026-12-25.",
+"XRTzSTCCTO33rv_zkvM1SC":"Démarre des fournisseurs à côté de l’application, chacun à partir d’une image vérifiée et épinglée ici, comme <code>postgresImage</code>. <code>image</code> ou <code>images</code> la remplace, et <code>external: true</code> indique que le fournisseur s’exécute ailleurs. <code>database</code> désigne la base de données, au lieu de l’environnement.",
+"cIG2bNanY949qDWWfA4ude":"9.2.2-alpine, consulté le 2026-12-25.",
+"gjJ_mcP3d7zoCx-bDmG7Jy":"1.1.0, lu le 2026-12-25.",
+"i4G2sYEPKgbHI3zK8yYsyU":"v1.35.1, lu le 2026-12-25.",
+"i95d3V21p7HZYQbK_S0NVt":"11.8.10, lu le 2026-12-25.",
+"jdu_mbLtnutOj6ZPGEcu3j":"8.4.13, lu le 2026-12-25.",
+"pzG-ciCV4VoMV-hFQFyqQw":"Renvoie un Setup auquel un conteneur sidecar personnalisé a été ajouté. <code>secretFiles: {DB_PASSWORD_FILE: &quot;DATABASE_PASSWORD&quot;}</code> place la valeur de ce paramètre dans un fichier destiné au conteneur, et son chemin dans la variable. <code>temp</code> nomme les dossiers en mémoire.",
+"s7WA2A1DKlhsmK4GRBYAwk":"Renvoie un Setup dont la destination est définie sur un Plan de fournisseur validé. Le plan doit correspondre au nom du Setup et à un programme autorisé. Une valeur de <code>env(set:)</code> absente du plan serait perdue : cela déclenche donc une erreur portant son nom. Sinon, lève Validation.",
+"tNS30Vvq6FIJYneuoTViYy":"Commande de déploiement produite par un fournisseur : programme, arguments, entrée standard et noms des variables requises. Validée avant utilisation ; seul l’hôte accorde le droit d’exécution. Un fournisseur qui construit ou téléverse d’abord renvoie plutôt <code>{steps: [...]}</code>.",
+"twO2NAKFmYEk95SqizKfRP":"17.12-alpine, consulté le 25/12/2026."
+}

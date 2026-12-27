@@ -1,0 +1,12 @@
+{
+"3xfLuAWAgQSLU-dHQs9l2H":"归档中的一个文件。",
+"G0L7k19zm0b5E9rvh1l49K":"按顺序排列的一些文件的归档。文件按原样存储，不进行压缩。相同的文件会生成相同的字节：每个文件的日期都是 1980-01-01，或者是你作为 <code>2026-05-03</code> 传入的 <code>date</code>。如果名称重复，会抛出 ZipError；大小超过 850,000 字节或文件超过 1,000 个时，会抛出 TooLarge。非文本字节按一个半字节计算。",
+"JS7hlSgt8wehOLae93w_ch":"无法放入归档文件的文件。消息会说明要更改什么。",
+"L2LpMmtssNCGoGeBp3LWyV":"每个字节的 CRC-32，以四个字节表的形式表示：KScript 没有“异或”运算符，因此它按字节运算，结果可以放入表中。",
+"MQHpd97B84ys5FzlacsYr_":"内容过多，无法放入一个归档文件。<code>found</code> 和 <code>limit</code> 会统计 <code>unit</code>：<code>bytes</code> 或 <code>files</code>。",
+"NFjfJ3G2gWYGWn6cpTXRDw":"用于 <code>zip.bytes</code> 的文件：其在压缩包中的名称，以及文本或字节。文件夹会根据名称创建：<code>images/owl.png</code>。名称为空、超过 255 个字符、以 <code>/</code> 开头，或包含 <code>..</code>、<code>\\\\</code>、<code>:</code> 或控制字符时，会抛出 ZipError。",
+"_xllspjEpYqHWXa-JzfT43":"kscript/zip",
+"qt6y-onR7Zm1lHP2o6v11J":"kscript/zip · KScript 文档",
+"uivnpkmqUzYy7nbuF26FF9":"运行时会在执行 5000 万步后停止程序，且不会被任何 catch 捕获。校验和对每个文本字节约需 40 步，对其他内容的每个字节约需 61 步。",
+"y21twiYMMw0V97poaF8Jmc":"<a href=\"#type-ZipError\">ZipError</a>"
+}

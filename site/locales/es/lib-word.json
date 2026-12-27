@@ -1,0 +1,12 @@
+{
+"2hNqHpqLj7njScCfJoRQ1x":"kscript/word",
+"4_fuC5aIzg_WQJuSOM5YUK":"Lo que cabe en el trabajo de un programa, con espacio para lo que necesita el documento.",
+"7syqiuuSEwcDrnD3hUjecY":"Se coloca alrededor de lo que recibe su número al final, como un enlace. Un documento no contiene caracteres de control, así que ningún texto puede parecerse a uno.",
+"A93VJ0x7WjNRAwAdOgNoFz":"Enlaces, listas e identificadores en 100 partes de un documento. Una lista contiene 10.000 elementos.",
+"DCVmvT6MInFpc6eVyj11iQ":"Los espacios de nombres que puede usar una parte.",
+"JgTGSu_TA3iLbq_XdJNwcO":"La lista a la que pertenece una entrada, hasta que se cuenten las listas.",
+"U4WIHTm6dQEzURBwPgfmkX":"kscript/word · Documentación de KScript",
+"iOZ3ou0ffZLKwBadJkmPqe":"Versión <code>0.2.0</code> · Depende de <a href=\"../../lib/document/\">kscript/document</a>, <a href=\"../../lib/latex/\">kscript/latex</a>, <a href=\"../../lib/zip/\">kscript/zip</a>",
+"m_yzwn3aUBm5DUUPdJB1ao":"Demasiado para un solo archivo de Word. <code>found</code> y <code>limit</code> cuentan los <code>unit</code>, como <code>bytes</code>.",
+"tVYTUhu1EWOI8X1nm8j8M6":"El documento como archivo de Word, para <code>routes.bytes</code> o <code>io.replaceBytes</code>. Se puede cambiar todo: los encabezados, las listas, las tablas, los pies de foto, las notas al pie y las fórmulas son elementos nativos de Word. <code>font</code> es el nombre de una fuente para el texto y debe estar en el ordenador del lector. El mismo documento genera los mismos bytes. Lanza TooLarge si el archivo supera el tamaño máximo y document.DocumentError."
+}

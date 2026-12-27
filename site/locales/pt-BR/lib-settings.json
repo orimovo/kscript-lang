@@ -1,0 +1,23 @@
+{
+"-eWAizNhM0VEMAoEAAujyO":"Requer <code>--settings</code>",
+"DSJQYZ7I0pBqKq2Q0PE243":"Outros valores para um caso de teste: <code>settings.override(App, {port: 9000})</code>. Eles deixam de valer quando o caso termina. Somente um arquivo <code>.test.kscript</code> pode chamá-lo.",
+"EO7k7rx5kIdwqQZI5xrnCj":"<a href=\"#fn-sources\">fontes</a>",
+"GhEeIDczZ4Rd4t8SBy0yue":"De onde vem o valor de cada configuração: <code>test</code>, <code>env(set:)</code>, <code>process</code>, um arquivo <code>.env</code>, <code>config</code>, <code>kscript.json</code> ou <code>default</code>. Nunca um valor.",
+"HsQTdFRQrUcrQ8y16Cmo96":"O ambiente em que este programa é executado, como <code>production</code>, ou nulo.",
+"J5uGi-KLvYWBrcR1nuzFVq":"Cada campo é uma configuração. O compilador lê seu tipo e valor padrão.",
+"JhwJx5uXTWDPdJdP-ixHaD":"<a href=\"#fn-environment\">ambiente</a>",
+"M2H-XOIQrozIdgTnyDRNR-":"Um bloco declarado. <code>App</code> representa seus valores, <code>App.port</code> e o próprio bloco quando uma função desta biblioteca recebe um.",
+"ON-iQJ9HoEg9v2HCO8CDA9":"Para o compilador: os valores de um bloco, obtidos da fonte mais próxima de cada um.",
+"U0-VA85bydUwnWPzLd7UJH":"<code>settings App { name: string = &quot;Shop&quot;, port: int = 8080, databaseUrl: hidden string }</code>. Um campo com valor padrão ou um <code>?</code> pode ser omitido. <code>prefix: &quot;mail&quot;</code> lê <code>MAIL_*</code> e os valores em <code>&quot;mail&quot;</code>.",
+"ZRemqVkyCVxY3rF3cvjdaG":"kscript/settings · Documentação do KScript",
+"bnuGVewBXWJgKMPQXEY8j1":"kscript/settings",
+"ctplGjoRDUq9q4Uh9pGZEv":"Para o compilador: o texto recebido por cada campo. Ele os converte para os tipos declarados.",
+"iXgB0FktKdUlo5Kib2LyUu":"<a href=\"#fn-texts\">textos</a>",
+"kxY8udMd5NzWttNTdTWq-9":"<a href=\"#fn-override\">substituir</a>",
+"l7OZiyKnR0fcnG7IbHuRpM":"Algo que está errado em nomes. Nunca contém o valor.",
+"m1W63VR2Pi_e1YuGpxiWws":"<a href=\"#type-Invalid\">Inválido</a>",
+"mZ5i8pg5zOpbaQQtm8ilcW":"De onde vem o valor de uma configuração.",
+"rxJKyN-54l15bLQ-99eSzc":"As configurações do programa estão incompletas. <code>problems</code> lista todas elas.",
+"s4i1eKcmf3VH7aaMxlsukZ":"O compilador descreve cada campo de um bloco <code>settings App { … }</code>. A biblioteca recebe apenas esses valores, nunca o código-fonte.",
+"wVtd4_avahqaxoSwKZY0gb":"Por que uma configuração não pode ser usada."
+}

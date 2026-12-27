@@ -1,0 +1,3 @@
+{
+"nUldZdhnFtOUCmtUA4SoIK":"Verarbeitet eine dekodierte Nachricht oder einen Nachrichtenstapel. Gibt <code>{reply}</code> zurück, <code>{asks}</code>, wenn der Host zuerst etwas tun muss, oder null, wenn nichts zurückgesendet wird."
+}

@@ -1,0 +1,16 @@
+{
+"0ixdctmXRbv2gZAcEYYaF_":"Un anello di celle <code>radius</code> dal centro, fino a 7.",
+"2n4kE3-YVjzraGygL3MsI_":"<a href=\"#fn-diagonal\">diagonale</a>",
+"30w8y3KQa3cztLyRg3N-O7":"<a href=\"#fn-plot\">grafico</a>",
+"4d0k8DrLscqW0CYcrHM_fR":"<a href=\"#fn-circle\">cerchio</a>",
+"9SVVPWzim8e4XjTjNvbfbv":"Il bordo di un rettangolo, o tutto il rettangolo con <code>filled</code>.",
+"CE0bI32eQukZgyaTxlDpbF":"Una riga semplice di celle <code>length</code>. Con <code>rotated</code>, <code>find</code> la legge anche dall'alto verso il basso.",
+"DYxXzsAGMyZY4cxKk_DnfX":"Il bordo di un quadrato di <code>side</code> celle, fino a 16, oppure tutto il quadrato con <code>filled</code>.",
+"EMjtTaaDJr7F6DmsZqmu9N":"Trova corrispondenze per uno o più pattern in una griglia o in un testo e accetta al massimo 32 pattern. Una griglia può contenere al massimo 4.096 celle; <code>most</code> ne accetta una più grande, fino a 40.000. <code>pad</code> riempie le righe più corte della più lunga.",
+"KcjLCp51twHCu9IFJLi23J":"Un quadrato appoggiato su un angolo, con <code>radius</code> celle dal centro a ciascun angolo, fino a 7.",
+"RGEXB-ZAJqDNHNbrjnXUG5":"<a href=\"#fn-rectangle\">rettangolo</a>",
+"atgXRvuw3DXIGAeNcNGEL1":"La griglia di una lista di punti come <code>{{column: 2, row: 0}}</code>, con &quot;#&quot; in ogni punto e &quot; &quot; altrove, per <code>find</code>.",
+"iY9fa4nXf7b8TXlFqfwNRt":"Una fila diagonale di celle <code>length</code>, fino a 16. Con <code>rotated</code>, <code>find</code> legge in entrambe le direzioni diagonali.",
+"kOH1-n1j6wnoYpLIIl72jw":"<a href=\"#fn-square\">square</a>",
+"vxQxxsSlsw3hgChxQWnI8C":"<a href=\"#fn-diamond\">diamond</a>"
+}

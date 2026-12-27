@@ -1,0 +1,12 @@
+{
+"CFVImnwdRp8yBMFlA52-Yb":"링크처럼 마지막에 번호가 붙는 항목을 둘러싸요. 문서에는 제어 문자가 없으므로 어떤 텍스트도 이런 항목처럼 보일 수 없어요.",
+"F--J1H8lrMep6Q5LNUxJGk":"문서의 100개 부분에 있는 링크, 목록, ID예요. 한 목록에는 항목이 10,000개 있어요.",
+"L6MjYBkyODATP9yQlmugNL":"kscript/word · KScript 문서",
+"PRIe4PxQpxcG1zsMqFX7JA":"문서를 구성하는 내용을 담을 여유를 두고, 한 프로그램이 처리할 작업량에 맞춰요.",
+"Z2i8NB0UAFCTMylyYhGeP0":"목록의 개수를 세기 전까지 항목이 속하는 목록이에요.",
+"ZKVIlbUmLDPqRmqXNhDk68":"Word 파일 형식의 문서예요. <code>routes.bytes</code> 또는 <code>io.replaceBytes</code>에 사용해요. 문서의 모든 내용을 편집할 수 있어요. 제목, 목록, 표, 캡션, 각주, 수식은 모두 Word의 실제 요소예요. <code>font</code>는 텍스트에 사용할 글꼴 이름이며, 읽는 사람의 컴퓨터에 설치되어 있어야 해요. 같은 문서는 항상 같은 바이트를 생성해요. 파일이 허용된 크기를 초과하면 TooLarge와 document.DocumentError를 던져요.",
+"agVvYfr1wy73gHAUrFGEHd":"Word 파일 하나로는 너무 커요. <code>found</code>과 <code>limit</code>는 <code>unit</code>를 계산해요. 예를 들면 <code>bytes</code>예요.",
+"cijAQSzRzzqnMiUCoQwuHk":"파트에서 사용할 수 있는 네임스페이스예요.",
+"lgk3k3jLHE-37Stq1TAz1x":"kscript/word",
+"oYlRCjnRn5B53oHQN-Ca7i":"버전 <code>0.2.0</code> · <a href=\"../../lib/document/\">kscript/document</a>, <a href=\"../../lib/latex/\">kscript/latex</a>, <a href=\"../../lib/zip/\">kscript/zip</a>에 의존해요"
+}

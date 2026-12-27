@@ -1,0 +1,18 @@
+{
+"8XShbcNECVhss-UsIGyUDV":"<a href=\"#setting-app\">app</a>",
+"Cw3mIHCaF_Htz4SiDvlKCW":"命名环境，每个环境都有自己的设置、源站、端口和默认标记。",
+"DZxp8Bs8hT23oZrZ8GKGd4":"`kscript check` 的警告级别，以及它们的起始标准。",
+"GE5rllgQEcSwIlERXVbrUB":"应用允许的 HTTP 标头、Cookie 域和重定向来源值、应用的公共来源，以及应用监听的端口。",
+"QRmEJcGPV_EuJZlaU6akyd":"编译后的程序所携带的文件，即 build.files。",
+"ScrRBMIJUhTbzhxg8x5JRV":"打包桌面应用的名称、版本、id、图标、文件和权限。",
+"WaqroZW9B8dhYiCFlAoGfA":"<a href=\"#setting-check\">检查</a>",
+"_CPR19CTwcASZ8MKIzaDZZ":"应用设置块的值。不得包含机密信息。",
+"bTvX7TDTpU8_wE9-AJuUe1":"<a href=\"#setting-menu\">菜单</a>",
+"bwI6Tww2hEumi4Oi2nlzGp":"<a href=\"#setting-settings\">设置</a>",
+"d_LU8_VGOdImie5Zl5tX2A":"<a href=\"#setting-environments\">环境</a>",
+"iKeEzxDqOBuhRqubG8P56c":"<a href=\"#setting-bundle\">捆绑包</a>",
+"kXKNhm1JWn9E2K2KY5i96E":"在库中，这是它所需的编译器版本范围。在项目中，这是运行它的发行版或系列，取自 kscript version pin。",
+"r99U_ENrLcnOmpJ_Wepo6H":"使库成为一个包列表，lib add 会将这些包一起添加。",
+"zE70qRB_zpGtSBuyR1KdQB":"库如何列出仅在使用该库时才存在的命令。",
+"zcL8IkwOCKkNrrVdprpTHR":"<a href=\"#setting-build\">构建</a>"
+}

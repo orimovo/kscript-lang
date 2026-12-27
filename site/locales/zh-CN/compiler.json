@@ -1,0 +1,21 @@
+{
+"-6tVMtM5NycTypKc2j1rGy":"支持在 Intel 和 Apple Silicon 上运行、<a href=\"../desktop/#make-an-app-to-open-with-a-double-click\">应用包</a>、签名和公证",
+"-cxswkgb4CYenoD0Q2aIgA":"如何发现每一种错误",
+"-jaQy6onNAA7AwGskHbig8":"更正",
+"5OCL02ZUHFVMU0kSA6-clB":"语法",
+"6mXH-XK8OKLucOzd-xfYJm":"<a href=\"#how-every-mistake-is-found\">如何找到每个错误</a>",
+"6qiV1nRPT2OHPSV2iVTxU0":"解析器会继续处理下一行，该行的起始缩进与出错语句相同。遇到未闭合的括号或文本后，解析器就会停止",
+"7kk-JwYed17mGa-N1VFvji":"为什么还要再次读取？",
+"CBENvSX5cjCKY--IRvSllH":"依赖于错误的内容",
+"D0jfQWOZflY9WfYdnjR2jk":"<a href=\"https://github.com/orimovo/kscript-lang/blob/main/examples/bench/gc.kscript\">压力测试用例</a>会在每次迭代中创建一个列表和一个映射。计数指一次执行中的不同集合对象数量。<code>peakLive</code> 测量峰值。<code>live</code> 测量清理后剩余的数量。运行 <code>cargo test --locked --test it -- gc:: scope::</code>，检查别名、嵌套控制流、错误，以及两条路径是否生成相同的报告。使用 <a href=\"../performance/\">分配门槛</a>单独跟踪分配器流量。这两项指标单独都无法确定常驻内存总量，也无法限制不可信程序。",
+"HHkaBJZhQz9k70QpUb9haW":"<a href=\"https://github.com/orimovo/kscript-lang/blob/main/src/fixes.rs\">统一位置</a>可将错误转为编辑操作，适用于编辑器、JSON 和 [<code>check --fix</code>](formatting.md#correct-mistakes)。仅当编译器知道原意时才会设置 <code>certain</code>",
+"MPsZ4oVZF6P6pgGDZDdq9-":"其语句声明的名称、导入失败、类型未知的参数，以及未显式声明结果类型且函数失败时的返回结果。使用其中任何一项的内容也会被一并移除",
+"MhQUQyjvGUJKh0uRrZ6S_E":"它不会报告任何内容。列表可能会漏掉某个错误，直到其他错误都修正后才发现；也绝不会包含不存在的错误",
+"OU0Jzd9AuMbiDLVmlSg-Id":"<a href=\"../performance/#what-a-list-of-every-mistake-costs\">几条读取记录和 48 KB 的命令内容</a>，仅在出错时提供。读取 32 MiB 源码或运行 500 轮后便会停止，并统计剩余部分",
+"TWQ18vGNAfqHizI-dw5av0":"一个错误可能掩盖其他错误，因此不能报告由它引起的结果。只有没有该错误的读取才能区分两者",
+"ZZkjBPKwakOYRR9mGxq4KN":"解析器、编辑器和解析服务会处理不可信输入。<a href=\"https://doc.rust-lang.org/book/ch04-01-what-is-ownership.html\">Rust 所有权</a>有助于在编译期间强制执行对象生命周期。编译器、运行时和生成的应用程序中都禁止使用不安全代码。唯一例外是一个<a href=\"https://github.com/orimovo/kscript-lang/blob/main/meter/src/lib.rs\">独立 crate</a>，它会原样带入生成的程序中。它包含计数分配器（12 月 23 日决定，用户，<a href=\"../security/#memory-budget\">规则</a>）以及<a href=\"../security/#asking-a-person\">隐藏密码</a>背后的系统调用；标准库中没有提供这些功能。我们放弃的替代方案：向系统查询常驻内存会让每次检查都产生一次文件读取，也无法说明是哪一个请求占用了内存；此前尝试手动统计值的方案则漏掉了临时文本。依赖项以及未来的任何后端边界应单独审查。仅靠内存安全无法强制执行软件包权限，也无法防止资源耗尽。",
+"ehNhP_pU1g7BYFckh9aAVe":"无法确定时",
+"gl5wz-80xaOySiY_p8vy0i":"<a href=\"https://github.com/orimovo/kscript-lang/blob/main/src/backend.rs\">构建器</a>会选择一个预先链接的可执行文件，填充其只读数据槽位，并发布一个新文件，不会覆盖现有输出。槽位的容量为 4 KiB、256 KiB 或 16 MiB，因此大型程序的表观大小会按这些步长递增。[文件<code>build.files</code>](security.md#files-inside-a-built-program)会与程序一起放在同一个槽位中，运行时暂时不会读取它们。CLI 会省略未使用的填充空间。应用程序只读取自己的槽位。整个过程不涉及项目缓存、外部字节码加载器或应用端编译。整个程序会在运行任何部分之前读取并检查一次。如果程序被截断、过长、包含非 UTF-8 文本或包含未知指令，运行将以 <code>KS_IMAGE</code> 结束。不会检查索引的值，因为这些值只有编译器会写入。文本在可执行文件中的位置保持不变，所有工作线程和辅助线程都运行同一个程序。",
+"hcn4MwhJZYpUQUBQxbl2RP":"编译器会解析导入、验证所需的锁定项、检查程序，并将其降低为类型化操作。<a href=\"https://github.com/orimovo/kscript-lang/blob/main/src/image.rs\">编码器</a>会将数字、字符串、绑定、细化和指令存储为数据：先存放所有文本，再存放 32 位字。",
+"qd0ccqZACmdBoQFiAgZhTD":"正确的程序只编译一次；如果有错误，就会在第一个错误处停止。然后<a href=\"https://github.com/orimovo/kscript-lang/blob/main/src/modules/mistakes.rs\">一个模块</a>会在不包含导致错误的语句及其所有依赖项的情况下重新读取程序，直到没有其他错误为止。这种读取<a href=\"https://github.com/orimovo/kscript-lang/blob/main/src/compiler/every.rs\">会在出错后继续</a>，因此 50 个错误只需读取几次，而不是 50 次。每个命令（包括生产环境命令）以及编辑器中的<a href=\"../formatting/#find-mistakes\">列表</a>都相同。"
+}

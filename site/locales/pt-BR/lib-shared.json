@@ -1,0 +1,12 @@
+{
+"9cafNPazeLpD3ELxAd_AMP":"<a href=\"#fn-keys\">chaves</a>",
+"IHycFUrMxR4Kj408g2FsTj":"<a href=\"#fn-headers\">headers</a>",
+"Lxl3jXws7VbfFqX3deNcIR":"Chaves de uma listagem, de 1 a 1000.",
+"R0oJS4u6KZ__PDaYrV1c7X":"Encerra qualquer concessão que o bloqueio tenha, sem a concessão. Para um titular que morreu e deixou uma concessão longa. ⚠️ Um titular que ainda está em execução continua em execução: <code>save</code>, <code>extend</code> e <code>unlock</code> retornam false.",
+"S8vezaFoXfj2GMcD3ibuxu":"Armazena um valor para cada worker e o retorna. Com um <code>group</code>, a chave permanece legível no armazenamento, para que <code>keys(group)</code> possa listá-la. Sem um, somente seu resumo é armazenado.",
+"V-nXZSKjYmW6TVeL2psefC":"Versão <code>0.1.0-rc.4</code> · Depende de <a href=\"../../lib/service/\">kscript/service</a>",
+"YtvjrBBhJyvIEuJN-1IIOu":"Os cabeçalhos <code>RateLimit</code> informam ao cliente quanto resta do limite, para <code>-&gt;withHeaders(..)</code> ou para o <code>headers:</code> de uma resposta. Uma chamada recusada também tem <code>Retry-After</code>.",
+"_VwE1L3uusTur5TWVOb36p":"<a href=\"#fn-free\">gratuito</a>",
+"aUfOHXegOf10A56EIQK3-Q":"Por quanto tempo um valor armazenado ainda dura, ou null quando não há nenhum.",
+"g1_qKGV7F2vsXxf4FYWpFk":"As chaves dos valores ativos armazenados com este grupo, ordenadas por seus bytes. Para a próxima página, informe a última chave como <code>after</code>."
+}

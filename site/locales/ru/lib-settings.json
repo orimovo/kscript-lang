@@ -1,0 +1,23 @@
+{
+"1BrKzIHXxvsglz0nYPb4Po":"<a href=\"#fn-override\">переопределить</a>",
+"EpJsrXEwiLzdtW_uKVRNlY":"Почему настройку нельзя использовать.",
+"EtMta3oVjZq-Lhv08JiA-E":"<code>settings App { name: string = &quot;Shop&quot;, port: int = 8080, databaseUrl: hidden string }</code>. Поле со значением по умолчанию или <code>?</code> можно не указывать. <code>prefix: &quot;mail&quot;</code> считывает <code>MAIL_*</code> и значения в <code>&quot;mail&quot;</code>.",
+"HJIanHRfK-hj7uRQugupLd":"Объявленный блок. <code>App</code> обозначает его значения, <code>App.port</code> — сам блок, если функция этой библиотеки принимает блок.",
+"M1Kgse0nrNY8333KgVH2AN":"Каждое поле — это отдельная настройка. Компилятор считывает её тип и значение по умолчанию.",
+"MZchSAdQ1bhRiVrFflSfpl":"<a href=\"#fn-sources\">исходники</a>",
+"Rtp4tEFB-BiA7Nfn47lpnv":"Требуется <code>--settings</code>",
+"SuEfF7SREOOZf1Ssu9RRWK":"<a href=\"#type-Invalid\">Недопустимо</a>",
+"XTtmTpc7F5B1lbl6KDWfvv":"Откуда настройка получает своё значение.",
+"ZxMPmbBSVXud-IHOuLBSmd":"kscript/settings",
+"ew4sON6KNtwjcIvzC7g_lf":"Для компилятора: значения блока, взятые из ближайшего источника каждого из них.",
+"fZp5BixLdriK44n3xUhg11":"Для компилятора: текст, заданный для каждого поля. Компилятор преобразует его в объявленные типы.",
+"j0g5Kl8Y2GmkW8YrlHJXKq":"kscript/settings · документация KScript",
+"pIhW4fxW_v3pewlhDZr1yO":"<a href=\"#fn-environment\">environment</a>",
+"pbcYlZBGcVXUIR0ATCnho4":"Одна ошибка в именах. Значение никогда не сохраняется.",
+"pqq1cUIg7eu3d2yt7JkD3w":"Среда, в которой работает эта программа, например <code>production</code>, или null.",
+"qJ2LhXzmCO3nTWgg7Ccewm":"Откуда берётся значение каждой настройки: <code>test</code>, <code>env(set:)</code>, <code>process</code>, файл <code>.env</code>, <code>config</code>, <code>kscript.json</code> или <code>default</code>. Никогда не значение.",
+"r3QV0pOmSvDqfJvgtQB7-_":"<a href=\"#fn-texts\">тексты</a>",
+"tNR1lstiKBVEQ7viERZEPg":"Другие значения для одного тестового случая: <code>settings.override(App, {port: 9000})</code>. Они завершаются вместе со случаем. Вызывать их может только файл <code>.test.kscript</code>.",
+"umurV1mj1w1D8paOrdi04L":"Компилятор описывает каждое поле блока <code>settings App { … }</code>. Библиотека получает только эти значения, но не исходный код.",
+"yQdCYl6ehEy-zb1vViulYp":"Настройки программы указаны не полностью. <code>problems</code> выводит их полный список."
+}

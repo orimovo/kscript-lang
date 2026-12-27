@@ -1,0 +1,16 @@
+{
+"3NI1MU6V6e1Ejuq2zX1rj9":"<code>socket.receive()</code>，并照看好房间：用它替代当前对象。<code>rooms</code> 类型的事件就是负责此事的计时器，无需你做任何操作。<code>close</code> 事件则表示它已经离开房间。",
+"3xdkEB5eY2df_HCyA2eE6W":"将此服务器上的一个套接字以指定名称加入房间。套接字已断开时返回 false。访客发送的房间名称本身不会授予权限：请先检查该访客是否可以加入该房间。",
+"Izx7aQ-hALnz058L8T3UsB":"kscript/rooms · KScript 文档",
+"KXQGytkAmAHE0-e-PV-DGx":"⚠️ 如果共享存储删除了某些内容，套接字就会以代码 4012 关闭：可能会漏掉文本。页面会重新连接并重新加入。",
+"Q4GOeB3PKj4eg4mjOPZp0Z":"<a href=\"#fn-leave\">离开</a>",
+"REauMtfqRgn0TdnpqeZof8":"向房间内的所有人发送最多含 65,536 个字符的文本，并返回已送达或正在等待送达的数量。本服务器的成员会立即收到，其他服务器的成员会在 2 秒内收到；10 秒内最多可等待 4 MiB 的文本。已离开的人会退出房间。",
+"fHdSBdeMzuGT49KQMeksuj":"版本 <code>0.1.0-rc.1</code> · 依赖于 <a href=\"../../lib/shared/\">kscript/shared</a>、<a href=\"../../lib/socket/\">kscript/socket</a>",
+"gAvcpYCD7LxMPF3l3xSYMV":"<a href=\"#fn-members\">成员</a>",
+"gKuK_HWNrjNPzQ9N5CpbOz":"房间中的名称，每个名称只出现一次。",
+"hEio0XhqsTiXyZSCclapfh":"kscript/rooms",
+"jdsyRZKHUNtFkvMtul-1vb":"<code>keep</code> 为此套接字存储的内容，或者 null。仍可在套接字的 <code>close</code> 事件中读取，并会在该事件发生 10 秒后过期。",
+"ji7i2zDDIjz0PEf0YcQqwi":"⚠️ 加入房间的程序必须通过 <code>rooms.receive()</code> 等待。使用 <code>socket.receive()</code> 时，不会有任何内容续接套接字，一分钟后它就不在任何房间里了。它加入后 10 秒内发生的 <code>send</code> 或 <code>members</code> 会在日志中说明这一点。",
+"oFFCPPzNfBUxtj84rjBSX9":"通过此服务器的套接字保存最多 1,000,000 字节的文本，供其后续事件使用。套接字断开时返回 False。",
+"xjiUIaApw5QqAdkBQbj24J":"将套接字从房间中移除。如果套接字不在房间中，则返回 false。"
+}

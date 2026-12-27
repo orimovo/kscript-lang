@@ -1,0 +1,11 @@
+{
+"6nllf2UUPLguoku8r3_sSG":"Se isso é executado em uma solicitação web, que tem cinco segundos no total.",
+"AigD5CtnmfOMOed68skNdU":"Solicita uma resposta de qualquer tamanho e cria um arquivo com ela quando estiver completa. Requer --write; um pacote também precisa de &quot;write&quot; no manifesto do aplicativo.",
+"EkAgYsMLQ5B4A7E-3PdiNu":"Solicite uma leitura. O host recusa qualquer operação que não seja sql.query nem http.request ou http.requestBytes com GET ou HEAD, então uma entrada paralela pode chamar isto.",
+"I93JVJVTz6w1fTxuxl0EYz":"<a href=\"#fn-callBytes\">callBytes</a>",
+"IEHWSi98eR1BjiFq4gXJ4e":"<a href=\"#fn-inRequest\">inRequest</a>",
+"WJG-n82W_TSL4qyToX-GhH":"Como save, e substitui um arquivo que já existe. Requer --edit, e um pacote também precisa de &quot;edit&quot;.",
+"eURJcrsA3TyJuPM2Dl_N85":"<a href=\"#fn-replace\">substituir</a>",
+"yptGALgMVmpeI8ymldLER0":"<code>data</code> contém os bytes por trás dos valores de uma resposta, se houver.",
+"zRoR1BAPAN0fCqvLLX1LfF":"Envia bytes junto com os campos. Um serviço mais antigo responde <code>unavailable</code>."
+}

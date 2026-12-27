@@ -1,0 +1,9 @@
+{
+"F5qZNBNJGbfGGamYR198af":"콜백 결과예요. <code>returnTo</code>는 항상 이 사이트의 경로예요. <code>authTime</code>는 제공자의 마지막 로그인 시간(Unix 초)이며, 단계 상향 인증 후에는 항상 설정돼요. <code>claims</code>는 제공자의 <code>claims</code> 설정에 지정된 항목이고, <code>reason</code>는 로그인이 실패한 이유를 알려 줘요.",
+"JudN9mkGiNmn-Ql_DSN1J6":"<a href=\"#fn-claims\">claims</a>",
+"R3mZ3gZj-GDqDON9PHvUkx":"로그인한 계정이에요. 핸들러나 가드에서 계정을 요청하는 경우에 제공돼요. 방문자에게는 <code>null</code>예요. GET과 HEAD 이외의 요청은 요청을 보낸 주체가 본인임을 증명해야 해요. <code>post</code>의 경우와 마찬가지로 필드 하나 <code>csrf</code> 또는 헤더 <code>X-CSRF-Token</code>에 본인 출처의 <code>viewer</code> 토큰을 넣어야 해요. 토큰이 없으면 <code>null</code>이므로 사용자가 필요한 핸들러는 실행되기 전에 401을 반환해요. 파일이 1 MiB를 넘는 폼은 여기서 아직 읽지 않아요. 헤더를 보내세요.",
+"SsbGRNyFq4E0KPZNcEMTaG":"로그인한 사용자가 제공자의 <code>claims</code> 설정에서 지정한 클레임이에요. 로그인 당시의 값이 사용돼요. 방문자에게는 <code>null</code>예요. 사용자가 제공자에서 변경할 수 있는 클레임을 기준으로 레코드 키를 만들거나 권한을 부여하지 마세요.",
+"V99ixR230gp9hDrEJO3e_z":"로그에 기록할 로그인 실패 이유예요. 제공업체의 원문 메시지는 저장하지 않아요.",
+"bJCpTHuKMOB301Rse1LrhF":"<code>loginHint</code>는 제공자가 입력할 수 있는 주소이고, <code>locales</code>는 페이지의 언어예요. 예를 들면 <code>&quot;da en&quot;</code>예요.",
+"pQwAr4-tOjmpfyCizO8ek2":"버전 <code>0.1.0-rc.5</code> · <a href=\"../../lib/http/\">kscript/http</a>, <a href=\"../../lib/query/\">kscript/query</a>, <a href=\"../../lib/service/\">kscript/service</a>에 의존해요"
+}

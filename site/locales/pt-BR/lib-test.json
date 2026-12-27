@@ -1,0 +1,13 @@
+{
+"4dhdCBpU0Sz5WZG6kHcrma":"Os erros de um arquivo deste projeto. Nada nele é executado.",
+"Bdmk4rVh4QzqqU5ZZrCHah":"<a href=\"#fn-skip\">skip</a>",
+"HNIXYD839_8yQN9toYzrN5":"<a href=\"#type-Ran\">Executado</a>",
+"MqHH3hVyQjB3g9Ulj8nAaw":"<a href=\"#fn-output\">output</a>",
+"O_tO30GAQUSdvDDJ7JyMGY":"O que um script fez: seu código de saída, o que imprimiu e o que foi enviado para os erros.",
+"TYfgcm5TRmG5wIVGJKsK0A":"Deixe este teste de fora e conte-o como ignorado, com o motivo.",
+"XUz4nXuIzoWQ4TXJhkGbeP":"O que <code>echo</code> imprimiu enquanto a função era executada. Isso não é incluído no relatório.",
+"_NgRs_kwV9hKSkLrOH1NGY":"Um erro em um arquivo, conforme relatado por <code>kscript check</code>.",
+"dHqn_7rRPTkMBqc2FCGnrJ":"Executa um script deste projeto em um processo próprio, com estas palavras e esta entrada. Ele tem o acesso concedido a esta execução de teste, e nada além disso. O caminho é relativo à pasta do arquivo de teste.",
+"g0Sa7drD38Hf3FAqUf_F30":"O teste falha se a função executar mais etapas que <code>steps</code> e é interrompido se ela usar mais de <code>memory</code> bytes. Os limites são iguais em todas as máquinas.",
+"p8RtZ7X-2wVpNMA2i7ylJQ":"<a href=\"#type-Mistake\">Erro</a>"
+}

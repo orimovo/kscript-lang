@@ -1,0 +1,19 @@
+{
+"42dwYU_m2PXa2uvxF905QR":"Misst die einzelnen Teile eines Durchlaufs. Erstelle eine mit <code>stopwatch()</code> in einem <code>var</code> und gib nach jedem Teil <code>watch-&gt;lap(&quot;load&quot;)</code> an.",
+"4L2qR3HxdQX3qDvPZHZcOW":"Markdown-Text für ein Terminal: Überschriften, fett und kursiv formatierte Wörter, Listen, Aufgaben, Zitate, Code, Trennlinien und Tabellen. Die Adresse eines Links steht dahinter. Gib ihn mit <code>terminal.print</code> aus; dabei werden die Farben für eine Datei oder eine Pipe weggelassen. Wirft wie <code>kscript/markdown</code> einen MarkdownError.",
+"7LsUI0I-AobqJYyePSqG4B":"Version <code>0.2.0</code> · Abhängig von <a href=\"../../lib/markdown/\">kscript/markdown</a>, <a href=\"../../lib/terminal/\">kscript/terminal</a>",
+"9cwnwsdgdaDiquMb5jNZ2D":"<code>columns</code> legt die Namen und ihre Reihenfolge fest, andernfalls werden alle Namen alphabetisch sortiert. Zeilen in Listenform haben keine Namen, daher ist <code>titles</code> eine Liste mit Überschriften. <code>titles</code> für Datensätze ist eine Map wie <code>{price: &quot;Price&quot;}</code>. <code>align</code> legt für eine Spalte <code>left</code>, <code>center</code> oder <code>right</code> fest. Ohne diese Angabe werden Zahlen- und Geldspalten rechtsbündig ausgerichtet. <code>borders: false</code> setzt zwei Leerzeichen zwischen die Spalten.",
+"9p7RPF-5t_UgJOhugpCvW7":"<a href=\"#fn-step\">Schritt</a>",
+"PPJ4NUyqVUK4Dcd5WfQIp8":"<a href=\"#type-ConsoleError\">ConsoleError</a>",
+"WOfnd6swQ3CJywHZcJaMzJ":"<a href=\"#fn-Stopwatch\">Stoppuhr</a>",
+"WknB2tw1MGso-EFY3ytqU_":"<a href=\"#fn-stopwatch\">Stoppuhr</a>",
+"XtovxJD-Twyp_jdg11Fid5":"Eine Stoppuhr, die jetzt startet.",
+"lv-S3I2tsyjYIVjbkXrVai":"Ein Teil eines Durchlaufs, den eine Stoppuhr gemessen hat: sein Name, der Zeitpunkt seines Beginns in Millisekunden seit dem Start der Stoppuhr und seine Dauer.",
+"oYMcg0KasmNRs5mHyzITm3":"<a href=\"#type-Lap\">Runde</a>",
+"qop21zVU2xjANiRkmvUa_z":"Eine Tabelle mit Datensätzen, Maps oder Listen und einem Rahmen um jede Zelle.",
+"tKhDIM0XK1lOO7xH_aHEbL":"Zeilen, die keine Zeilen sind, mehr als eine Tabelle aufnehmen kann oder eine Seite, die nicht <code>left</code>, <code>center</code> oder <code>right</code> ist.",
+"vXB8QAYwWkm7ccRqBtGvQF":"Führt einen Schritt aus und gibt DONE oder FAIL mit seinem Namen und seiner Dauer aus. Gibt den Rückgabewert des Schritts zurück; ein Fehler wird an dein Skript weitergegeben.",
+"wykTiQHBWSLOYpZotukthB":"kscript/console · KScript-Dokumentation",
+"x8X3rj-7pp-WJ6z7JpQbQi":"kscript/console",
+"zkYKyT0LJ0XeJEw2L5rIVQ":"<a href=\"#type-Stopwatch\">Stoppuhr</a>"
+}

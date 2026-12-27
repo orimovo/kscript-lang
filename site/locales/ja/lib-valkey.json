@@ -1,0 +1,3 @@
+{
+"togdKMPNPaD1TS8s2sgiaS":"このサーバーを使う <code>kscript-services.json</code> の行です。<code>kscript/redis</code> には <code>redis</code>、キューには <code>shared</code>、<code>kscript/shared</code> には <code>jobs</code> を指定します。プランにパスワードは保存されません。<code>PASSWORD</code> の箇所に書き込んでください。<code>local: false</code> を使うと、プログラムはサーバーと同じコンテナネットワーク内で実行され、行には <code>valkeys://</code> と記述します。プランには TLS がありません。<code>tlsNote</code> は TLS なしで変更する内容を示します。"
+}

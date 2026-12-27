@@ -1,0 +1,3 @@
+{
+"TU-WUv4HL4LYDjJ1mkiKol":"Décode une chaîne de requête en paires. Sépare les éléments au niveau des délimiteurs avant de les déséchapper, et limite la taille à 8192 caractères, ou <code>most</code>, et à 128 paires. En mode formulaire, les signes plus sont traités comme des espaces."
+}

@@ -1,0 +1,14 @@
+{
+"0gyY8bs5dB7jrJ6FJo_x4V":"<code>kscript worker</code>のサポートは1ターンです。<code>job</code>は<code>data</code>を指定して呼び出すハンドラーを示します。空の場合は呼び出すものがなく、<code>code</code>が答えです。",
+"0pxyCpyEB-iy59lO77Lj8s":"<code>worker(…)</code>の実行で、予約したジョブに対して行われた処理です。<code>code</code>は失敗理由を示します。<code>rejected</code>（ペイロードが宣言に適合しなかった）、<code>failed</code>（ハンドラーがfalseを返した）、<code>threw</code>（ハンドラーが例外をスローした）、<code>unclaimed</code>（ペイロードを所有するジョブが一覧にない）、または<code>lost</code>（バッチのジョブの最後の試行中にワーカーが停止した）です。",
+"2QMVkeR9b9_zP_8IxPKQOV":"<a href=\"#fn-threw\">スローされた</a>",
+"9gPXBkYivkdI_PZySgXVNb":"<a href=\"#type-Turn\">ターン</a>",
+"9hnUT9T27ZrlYkSV0Wxqt7":"<a href=\"#fn-answered\">回答済み</a>",
+"HTk8Tb3HzMabvDW6GEEqlU":"<code>kscript worker</code>は、<code>take</code>と<code>settle</code>を囲むアプリケーション用の小さなプログラムを書き出します。アプリケーションはその間に独自のハンドラーを呼び出すため、ハンドラーにはアプリケーションの権限が適用され、このライブラリがハンドラーを保持することはありません。そのプログラムの1回の実行で処理するジョブは最大1件です。再度実行する必要がある場合に実行が返す値です。ジョブの処理後、およびジョブが失敗した後に返します。",
+"IJKKupHV5J2FfbaUx9HQCk":"<code>kscript worker</code>をサポートします。次のジョブを取得し、ジョブが来るまで最大1秒待ちます。",
+"oIEOGG93yibjsCJdpBAZCu":"デッドレターのレコードです。<code>kscript/queue</code>がこれを書き込み、各フィールドについて説明します。",
+"qDc9wxSk97-m9LxsOQgo9D":"<code>kscript worker</code>のサポートです。このターンのジョブを確認、再試行、または放棄し、その結果を1行で伝えて、プログラムの応答を返します。",
+"vo3HXwhweNn_bB4bpMU7SL":"バージョン<code>0.2.0-rc.9</code> · 依存先：<a href=\"../../lib/job/\">kscript/job</a>、<a href=\"../../lib/queue/\">kscript/queue</a>",
+"wYkRjSkUHPX3BugX_1LDww":"---- kscript worker ----",
+"xeq3GOmPqLwhLn7f8er017":"<code>kscript worker</code>のサポート内容は、ハンドラーの応答、例外のスロー、またはレコードによるペイロードの拒否です。"
+}

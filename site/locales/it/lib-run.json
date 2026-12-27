@@ -1,0 +1,15 @@
+{
+"06yxge4jnFEfwxc9sfUzdK":"Restituisce un Setup a cui è stato aggiunto un container sidecar personalizzato. <code>secretFiles: {DB_PASSWORD_FILE: &quot;DATABASE_PASSWORD&quot;}</code> inserisce in un file il valore di questa impostazione per il container e mette il percorso del file nella variabile. <code>temp</code> indica le cartelle in memoria.",
+"1G1_txysPMMNifCmeMcHCc":"17.12-alpine, letto il 2026-12-25.",
+"389yJZ-hk-jMrwcio5FBdr":"1.1.0, aggiornato al 2026-12-25.",
+"AAsMQoMFaItm5FAORL7exn":"Comando di distribuzione generato da un provider: programma, argomenti, input standard e nomi delle variabili richieste. Convalidato prima dell'uso; solo l'host autorizza l'esecuzione. Un provider che prima compila o carica fornisce invece <code>{steps: [...]}</code>.",
+"AFHfU_zNw6lsqPXkJ1sEgv":"Restituisce un Setup con un Plan del provider convalidato impostato come destinazione. Il piano deve corrispondere al nome del Setup e a un programma consentito. Un valore di <code>env(set:)</code> non presente nel piano andrebbe perso: questo è un errore che ne indica il nome. Altrimenti genera Validation.",
+"Z89jNxwiaA3pNOcp5VbsoF":"9.2.2-alpine, letto il 2026-12-25.",
+"ZD71EfIMEHxGIV9hahc4dY":"v1.35.1, letto il 2026-12-25.",
+"aKtI5WZh4wQy018hssITYJ":"Avvia i provider accanto all’applicazione, ognuno da un’immagine verificata e fissata qui, come <code>postgresImage</code>. <code>image</code> o <code>images</code> la sostituisce, mentre <code>external: true</code> indica che il provider viene eseguito altrove. <code>database</code> specifica il database, anziché l’ambiente.",
+"awb5e4hpFaBpmAj4tWTlGI":"11.8.10, letto il 2026-12-25.",
+"iM48mimRNzdHRZKi9WfUZ8":"8.12.2-alpine, lettura del 2026-12-25.",
+"lxqXXmYRld2uESL3etlkv-":"v1.60.2, letto il 2026-12-25.",
+"n_QLPH3ZC_Nhe93LSHfO_c":"Versione <code>0.10.0</code>",
+"zmKkQ90H0Q3kWwf0EHCzSj":"8.4.13, letto il 2026-12-25."
+}

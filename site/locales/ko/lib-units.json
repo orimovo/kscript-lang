@@ -1,0 +1,12 @@
+{
+"504qEqNp2aCeCwyoOj3ud7":"kscript/units · KScript 문서",
+"EraC4tb2ErzoPoFo57Norb":"<a href=\"#type-UnitKind\">UnitKind</a>",
+"SwhPkX2Ojniv29ddJ3BDzP":"버전 <code>0.1.0</code> · <a href=\"../../lib/math/\">kscript/math</a>에 의존해요",
+"VjOCeSZRMYQTlSS6eTXttW":"<a href=\"#type-UnknownUnit\">UnknownUnit</a>",
+"_xe9BShOz3r3oJItck4IGz":"<code>convert</code>가 알지 못하는 단위예요.",
+"mdam1i3qdY8c-pVyEbigaf":"kscript/units",
+"qeVHhZnm2eeInH3VuF1gPu":"다른 단위의 값이에요. <code>convert(12, &quot;in&quot;, &quot;cm&quot;)</code>는 30.48이에요. 결과는 최대 12자리예요. 이름의 대문자는 유지돼요: <code>mm</code>, <code>in</code>, <code>kg</code>, <code>ukpt</code>, <code>km/h</code>, <code>MB</code>, <code>C</code>.",
+"qhl5Y37O24ivnC8G_m-9x9":"<a href=\"#fn-names\">이름</a>",
+"sgxgROkcUaleiz2yW8RGmL":"서로 다른 것을 측정하는 두 단위예요. 예: <code>m</code>와 <code>kg</code>.",
+"xA5w7QZoQf7cgQ789I2anE":"<code>convert</code>가 한 종류에 대해 알고 있는 이름: <code>length</code>, <code>mass</code>, <code>volume</code>, <code>area</code>, <code>speed</code>, <code>time</code>, <code>data</code> 또는 <code>temperature</code>예요."
+}

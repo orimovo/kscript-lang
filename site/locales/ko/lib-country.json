@@ -1,0 +1,18 @@
+{
+"-qNAmUDxLTkYGoiF323WZ7":"전화번호예요. <code>number</code>는 국제 형식인 <code>+442079460958</code>이고, <code>link</code>는 해당 번호로 전화를 거는 링크의 주소예요. <code>countries</code>에서는 코드를 사용하세요.",
+"AKeKjvlChggGu2jKZvQwOe":"<a href=\"#fn-phone\">전화</a>",
+"DAYrBYO-B7IH1t_s0Vu4Wp":"ISO 3166에 정의된 국가 또는 지역이에요. <code>currency</code>은 ISO 4217 코드이며, <code>money</code>에는 이 코드가 없을 수도 있어요. <code>callingCode</code>은 <code>+</code> 없이 표시하는 전화 국가 코드예요.",
+"EltBAuVhlu8Aayp_0ZpHl5":"<a href=\"#fn-languages\">언어</a>",
+"FyOvzIInz4_Y6a7sLUc2kW":"사람들이 전화번호를 입력할 때 공백, 마침표, 대시 및 괄호를 포함해 읽어요. <code>+</code> 또는 <code>00</code>로 시작하거나, <code>country</code>이 지역을 알려줘요. 코드를 알 수 없거나 숫자가 7개 미만 또는 15개 초과이면 Null을 반환해요. 해당 번호가 사용 중인지는 확인하지 않아요.",
+"HcmtQkLb_FVyxvFAwerdz3":"kscript/country · KScript 문서",
+"HsyuWGQb5iDA_JE9mPC6O9":"두세 글자 코드로 표시된 국가예요. 대소문자를 구분하지 않으며, null일 수도 있어요.",
+"Jq0Rv7ZNu96pKhy5yQHrsw":"kscript/country",
+"XaoSBR4g3FzwT5VtvOzzxv":"<a href=\"#fn-locale\">locale</a>",
+"XjAqZ_BG1UfevnU3Gdk-w0":"두 글자로 된 언어 코드와 함께 <code>fr</code>, <code>fr-CA</code>, <code>fr_ca</code>, <code>zh-Hant-TW</code> 또는 <code>es-419</code>를 읽고 일반적인 형식을 반환해요. 알 수 없는 언어, 문자 체계 또는 지역은 null을 반환해요.",
+"_cPSA1s-wyIVmvysOqUqZ8":"선택 목록에 사용할 모든 국가를 코드와 함께 제공해요.",
+"bxOyomtqwxU09M57O5PCui":"언어예요. 코드에 언어 코드가 지정된 경우에는 그 언어를, 국가가 지정된 경우에는 해당 국가를 나타내요. <code>name</code>는 영어로, <code>ownName</code>는 언어 자체의 표기로 표시하고, CLDR에 해당 표기가 없으면 null이에요.",
+"iuCFOZiQ6nXPkNVqE3pqgO":"<a href=\"#type-Phone\">전화</a>",
+"k5oKCo_3QYag9cZenejXvE":"<a href=\"#type-Locale\">로캘</a>",
+"qTiI_JuGtcralcwG8Miyjt":"언어 메뉴에 사용할 코드별 두 글자 언어 코드예요.",
+"w2Nc5d6nX9G2CnRha_4EaM":"<a href=\"#type-Country\">국가</a>"
+}

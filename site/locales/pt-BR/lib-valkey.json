@@ -1,0 +1,3 @@
+{
+"guOm-0fQcZJ_pZ07QvbvG0":"As linhas de <code>kscript-services.json</code> que usam este servidor: <code>redis</code> para <code>kscript/redis</code>, <code>jobs</code> para filas e <code>shared</code> para <code>kscript/shared</code>. O plano nunca contém a senha: escreva-a no lugar de <code>PASSWORD</code>. Com <code>local: false</code>, o programa é executado ao lado do servidor na rede do contêiner, e as linhas dizem <code>valkeys://</code>. O plano não tem TLS: <code>tlsNote</code> indica o que alterar para funcionar sem ele."
+}

@@ -1,0 +1,16 @@
+{
+"-5QFEeRSA1sb7h3fPG0Ke1":"<a href=\"#cmd-schedule\">schedule</a>",
+"6UNBOvulZW_SYi3QebNhdq":"実行中のファイルを停止、ステップ実行して内部を確認します",
+"9ahv9z3PlDDkH8PACCw1E-":"<a href=\"#cmd-shell\">シェル</a>",
+"DyVBbMZ1rVRdYf5P02wGQs":"env",
+"IFKIRoMWbJ48-fG14izStW":"version",
+"OsCMvfmjgwwwsSGpnr844e":"<a href=\"#cmd-env\">env</a>",
+"QoIXvMF-5Z1EbOqLjxxXBc":".ks.css と .ks.scss のスタイルシートをコンパイルします",
+"VhVxeyylakmT_gTlhEWHbs":"<a href=\"#cmd-css\">css</a>",
+"ZIduR4ix4bKpNRI2p5uXxw":"<a href=\"#cmd-worker\">worker</a>",
+"iaEXYV-nEt99Fjpk-5z2GX":"スケジュール",
+"m9NIeKRF4RbdCn9QZZUo-a":"css",
+"mCym7ij02Rsozed5uDfI8F":"ワーカー",
+"uXwEUH0T4rlXW-E11R4QH2":"<a href=\"#cmd-version\">バージョン</a>",
+"uZ9Ep--FBsSPGg995nKlrU":"shell"
+}

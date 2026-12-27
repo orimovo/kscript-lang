@@ -1,0 +1,4 @@
+{
+"FDwcwOISDC4_IMKnEzOii3":"버전 <code>0.2.0</code> · Depends on <a href=\"../../lib/service-plan/\">kscript/service-plan</a>",
+"hTYsoa_gKjr8Vc7nKSuCXi":"이 받은 편지함으로 모든 메일을 보내는 <code>kscript-services.json</code>의 <code>mail</code> 설정이에요. <code>local: false</code>를 사용하면 공급자가 옆에 있는 컨테이너에서 실행되고, <code>plain</code>를 사용하면 이 네트워크를 통해 메일이 암호화되지 않은 상태로 전송되는 것을 허용해요."
+}

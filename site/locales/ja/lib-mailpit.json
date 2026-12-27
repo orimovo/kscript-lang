@@ -1,0 +1,4 @@
+{
+"0RcbEjeQh9fSkMUDtY_QVj":"バージョン <code>0.2.0</code> · 依存先 <a href=\"../../lib/service-plan/\">kscript/service-plan</a>",
+"toV6nWoTIvUk7d8kK8aB1h":"この受信トレイにすべてのメールを送る、<code>kscript-services.json</code> 用の <code>mail</code> 設定です。<code>local: false</code> を使うとプロバイダーは隣接するコンテナー内で実行され、<code>plain</code> はこのネットワーク上でメールが暗号化されずに送信されることを許可します。"
+}

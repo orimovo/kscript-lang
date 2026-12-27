@@ -1,0 +1,4 @@
+{
+"5q_pxzKN0cs-rFtFhmUJvc":"As configurações de <code>mail</code> para <code>kscript-services.json</code>, que enviam todas as mensagens para esta caixa de entrada. Com <code>local: false</code>, o provedor é executado em um contêiner ao lado dela, e <code>plain</code> aceita que essa rede transmita mensagens sem criptografia.",
+"tnv39wzJWvrIfioYuJjD0T":"Versão <code>0.2.0</code> · Depende de <a href=\"../../lib/service-plan/\">kscript/service-plan</a>"
+}

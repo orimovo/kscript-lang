@@ -1,0 +1,19 @@
+{
+"-nCrnDbOl9GEwY-ybhYMSS":"<a href=\"#type-ConsoleError\">ConsoleError</a>",
+"0_S8SdoHPg53EMNKNyTKdS":"<a href=\"#fn-Stopwatch\">Chronomètre</a>",
+"3gU-dscoVmIUKyOzao_jP9":"<code>columns</code> choisit les noms et leur ordre ; sinon, tous les noms sont classés par ordre alphabétique. Les lignes qui sont des listes n’ont pas de noms : <code>titles</code> est donc une liste d’en-têtes. <code>titles</code> pour les enregistrements est une map, par exemple <code>{price: &quot;Price&quot;}</code>. <code>align</code> définit <code>left</code>, <code>center</code> ou <code>right</code> pour une colonne. Sans cela, une colonne de nombres ou de montants est alignée à droite. <code>borders: false</code> laisse deux espaces entre les colonnes.",
+"DXFWLqPnEf9xtmt3d2ooiK":"Un chronomètre qui démarre maintenant.",
+"GFtwZ7ibtcwbMsBCtb3p9X":"<a href=\"#fn-step\">étape</a>",
+"LaIeNOHMyiNTdlmqs0_0xj":"kscript/console · Documentation KScript",
+"NT2lWLhre5i8WMI_7nCsoZ":"Texte Markdown pour un terminal : titres, mots en gras et en italique, listes, tâches, citations, code, lignes de séparation et tableaux. L’adresse d’un lien apparaît après celui-ci. Affichez-le avec <code>terminal.print</code>, qui omet les couleurs dans un fichier ou un tube. Lève MarkdownError, comme <code>kscript/markdown</code>.",
+"OZ4bXjxLIbYi65FUiggVQl":"<a href=\"#type-Lap\">Tour</a>",
+"ZDlXe29L5T4QSTH_hzLfBC":"Exécute une étape et affiche DONE ou FAIL avec son nom et sa durée. Renvoie ce que l’étape renvoie, et toute erreur est transmise à votre script.",
+"cBHPwaZRw-NpwkFai6jZA-":"Lignes qui ne sont pas des lignes, qui dépassent la capacité d’une table, ou un côté qui n’est ni <code>left</code>, ni <code>center</code>, ni <code>right</code>.",
+"eNLYQpZnJPu1OViSw9Kq4H":"<a href=\"#fn-stopwatch\">chronomètre</a>",
+"hdQehg7DMAuEOeemFIc_nE":"Une partie d’une exécution mesurée par un chronomètre : son nom, son heure de début en millisecondes depuis le démarrage du chronomètre et sa durée.",
+"hwI90jpiGX5Gyl6VW5xZPZ":"Un tableau d’enregistrements, de maps ou de listes, avec une bordure autour de chaque cellule.",
+"joxn0BsPcg00rt26JI-hpc":"kscript/console",
+"jvP96FyAebA_hJgO-igY8Q":"Chronomètre les différentes parties d’une exécution. Créez-en un avec <code>stopwatch()</code> dans un <code>var</code>, puis indiquez <code>watch-&gt;lap(&quot;load&quot;)</code> après chaque partie.",
+"lxT0d2wxbGXkn3BAVRcTrK":"Version <code>0.2.0</code> · Dépend de <a href=\"../../lib/markdown/\">kscript/markdown</a>, <a href=\"../../lib/terminal/\">kscript/terminal</a>",
+"w6j8fge7cxuKU_xG9RWnGx":"<a href=\"#type-Stopwatch\">Chronomètre</a>"
+}

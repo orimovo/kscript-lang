@@ -1,0 +1,22 @@
+{
+"5yjxJvBizFnThHzCafehmp":"In einem Test: alles, was bisher protokolliert wurde, unabhängig von der Stufe. Es wird dort nichts ausgegeben. Schlägt außerhalb davon mit KS_TEST_ONLY fehl.",
+"6YwxX4jfeb-kERiZRGCPtN":"<a href=\"#fn-debug\">Debuggen</a>",
+"C3tMGF3IGqKCUuxnogKHG-":"Etwas, das wie vorgesehen passiert ist.",
+"CbM7RdDyCUONftGPlIo-s_":"Etwas, das sich jemand ansehen sollte, obwohl das Programm weiterläuft.",
+"HOQQo5sC2bNDBwXyMeHWHx":"Etwas, das fehlgeschlagen ist.",
+"HZWtXqHe5lSXotUAKH3sHI":"Ein Logger mit einem Namen oder mit Feldern, die jede seiner Zeilen enthält.",
+"IO-14UEwYyNIV5uKqW6fSC":"Legt fest, ob eine Zeile dieser Ebene ausgegeben wird. Frag erst nach, bevor du Arbeit erledigst, die nur diese Zeile erfordert.",
+"IjSOPu0-DBwdzNvsaVTM5P":"<a href=\"#fn-warn\">warn</a>",
+"KIiww_am3zKisaUf6cdvLm":"Was <code>entries()</code> für einen Test liefert: die Namen und Werte der Zeile, wobei ein ausgeblendeter Wert <code>&lt;hidden&gt;</code> ist.",
+"NTgvknoWk2qO718ooJVXOI":"<a href=\"#fn-enabled\">aktiviert</a>",
+"Y_8HqRcwI0iJ-WVYvBBt6p":"<a href=\"#fn-Logger\">Logger</a>",
+"iNdW2q-Sf-MneEVObK75hQ":"kscript/log · KScript-Dokumentation",
+"idnI_0YDi_nJ2oJ1BZHsx3":"<a href=\"#type-Logger\">Logger</a>",
+"jbRv_0gVx7FsUbCu1X7EBF":"kscript/log",
+"on4WJTETmcFM4Y0c_3Nyln":"<a href=\"#fn-named\">benannt</a>",
+"sAbSYX62PwHUWw6ngZdTG4":"Für alle, die nach einem Fehler suchen. Nur mit <code>--log-level debug</code> geschrieben.",
+"srFGvcnWFwJJbRLqUlS9Le":"Von der geringsten bis zur größten Schwere.",
+"u_75pWmVLBAnuffGFmJGDR":"Ein Logger, der diese Felder zu jeder seiner Zeilen hinzufügt.",
+"xqOftnm42cRtBdVEAko2Q6":"<a href=\"#fn-entries\">Einträge</a>",
+"xyPF9AvXd5ilKEqbzSvOOg":"Ein Logger, dessen Zeilen angeben, aus welchem Teil des Programms sie stammen."
+}

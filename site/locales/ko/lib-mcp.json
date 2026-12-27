@@ -1,0 +1,3 @@
+{
+"CHRi8j70ZMAYT6I5XAeU3C":"디코딩된 메시지 하나 또는 배치를 처리해요. <code>{reply}</code>를 반환하거나, 호스트가 먼저 작업해야 하면 <code>{asks}</code>를 반환하고, 응답을 보내지 않으면 null을 반환해요."
+}

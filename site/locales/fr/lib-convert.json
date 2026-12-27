@@ -1,0 +1,12 @@
+{
+"-3_scNnkJ6-q2Oa-xP-K-m":"<a href=\"#fn-encodeFor\">encodeFor</a>",
+"B_mKsfFnwgqBVIU2yKGs98":"Le texte d’un fichier à partir de ses octets, tel qu’Excel et les outils Windows l’écrivent : UTF-8 avec ou sans marque d’ordre des octets, ou UTF-16 qui commence par une telle marque. La marque est exclue. Null pour les autres octets. <code>decodeText(io.readBytes(&quot;export.csv&quot;))</code>. Lance Limit si le fichier UTF-16 dépasse 512 KiB.",
+"NDQhaDj7W7k00LXy-pl6Gt":"Lit du texte JSON, YAML ou CSV et le convertit en données. Pour le CSV, la première ligne sert de noms, sauf si header vaut false. Vous pouvez choisir un autre séparateur et convertir en nombres les colonnes indiquées dans numbers ; une cellule vide devient null. Lève une erreur Json, Yaml ou Csv si le texte ne peut pas être lu, et Limit si le nombre de valeurs dépasse la capacité. Chaque erreur comporte une ligne et un enregistrement, qui valent null si ces informations sont inconnues.",
+"QwstImwwAcQjx1vw_r2RkW":"<a href=\"#type-FileFormat\">FileFormat</a>",
+"WrQFcbx82yxlnwiCfDzCb_":"<a href=\"#fn-decodeText\">decodeText</a>",
+"ZMDJG4-CMB4YdjQ-IWffHs":"Le nom du fichier ne se termine pas par un format connu de encodeFor.",
+"jFZ947nnwAwMack_b6Yfkc":"Le texte qu’une liste ou une map utilise pour un fichier de ce nom : <code>.json</code>, <code>.yaml</code> ou <code>.yml</code>, <code>.csv</code>, ou <code>.tsv</code> avec des tabulations, dans tous les cas. Lève FileFormat si le nom est différent, ainsi que les erreurs levées par encode.",
+"okBDUcEtm6md7OxZMCOGFt":"Écrit une valeur au format JSON, YAML ou CSV, dans un texte que convert peut relire dans les limites prévues. Le JSON est compact ou, avec l’indentation, utilise deux espaces par niveau. Le YAML est toujours présenté sur plusieurs lignes et place entre guillemets le texte qu’un lecteur pourrait interpréter autrement. Le CSV accepte une liste de listes ou une liste de maps, dont les noms deviennent la première ligne. Déclenche Limit si le texte dépasse 1 Mio et Csv si la valeur n’est pas une table.",
+"tBWK22uLlFHC7hHX7Ua40M":"Formats texte que convert peut lire et qu’encode peut écrire.",
+"tC0-x49Cv1lddhUm81NHuO":"Version <code>0.4.0</code> · Dépend de <a href=\"../../lib/csv/\">kscript/csv</a>"
+}

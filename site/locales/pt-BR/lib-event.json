@@ -1,0 +1,15 @@
+{
+"6wPNpkKcg7GSGnB4ZlsusZ":"<code>event OrderPlaced { id: int }</code> declara algo que pode acontecer e o que se sabe sobre isso.",
+"BEuESBrxTvvyrQHrve2mZH":"Informa que isso aconteceu: coloca cada listener na fila e retorna os IDs dos jobs enfileirados. Um worker os executa, cada um isoladamente, então um que falhar é repetido sozinho. Sem um listener, nada é enfileirado. <code>key</code> faz com que uma repetição não adicione nada para um listener cujo job ainda está no armazenamento.",
+"KhA6rm5qJA5ElDiiYXiUzv":"Um trabalho preparado para cada listener do evento, na ordem dos arquivos. Nada é colocado em fila: envie-os com <code>job.sendAll</code> ou registre-os em um <code>job.fake()</code>.",
+"LeJynX6xHT3CLSblEKLGix":"Cada campo é enviado aos listeners que o declaram.",
+"RLbPLL3SeVWTIsbJePkGc5":"kscript/event",
+"WCLItINl6wDqaRmcUXz-iy":"kscript/event · documentação do KScript",
+"aaCwgBVJqicEgKa4F_UXRJ":"<a href=\"#type-EventError\">EventError</a>",
+"boeExOpjsyPlZ8sQ6IwE47":"<a href=\"#fn-listeners\">listeners</a>",
+"fkxojiHWks4g5eIg-0KZ8h":"<a href=\"#fn-happened\">aconteceu</a>",
+"i1UhB1JzPmq_XqUR0uDjG8":"Um evento declarado: seu nome, mais os nomes dos campos declarados. Um ouvinte é um trabalho com <code>on:</code>. Nada mais diferencia dois eventos: uma biblioteca não consegue ver os próprios blocos para recusar um duplicado.",
+"lKzFKPX0eeKxrnL69s3SLg":"Versão <code>0.1.0-rc.1</code> · Depende de <a href=\"../../lib/job/\">kscript/job</a>, <a href=\"../../lib/queue/\">kscript/queue</a>",
+"oGK9riW3rbQuwQpnC0fqeF":"Por que um evento não pôde chegar aos seus listeners. Nada foi enfileirado naquele momento.",
+"wHhaXcSgddoAj_LYlVbmB7":"O compilador descreve cada campo de um bloco <code>event Name { … }</code>."
+}

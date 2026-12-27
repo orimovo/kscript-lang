@@ -1,0 +1,21 @@
+{
+"3uEMuXXAlrurWxXLa9rcRT":"<code>\\\\frac\\{1\\}\\{2\\}</code>などの数式を読み込み、描画ライブラリ用に各要素へ分解します。KScriptがバックスラッシュと波括弧をそのまま扱えるよう、シングルクォートで囲んで記述します。不明なコマンド（コマンド名を含む）、文字数が2,000文字を超える数式、または階層が12段を超える数式ではMathErrorが発生します。",
+"762zuM2OzG4tlpHw4q4rW8":"ピースの種類です。<code>f</code> は演算子、または <code>sin</code> のような単語です。",
+"85lh2OivalDk-UCtVW5lgM":"フォーミュラのコマンドです。各テーブルは1つのテキストで、各フォーミュラに対してマップを再構築する場合と同じです。名前、文字、その種類を <code>Node</code> のように指定します。文字の最初の名前は、<code>mathSource</code> が書き込む名前です。",
+"8Hhrg8qZK-qhio0T7qUoe1":"ブラウザーがスクリプトなしで描画する、MathML形式の数式です。<code>block: true</code>は、独立した行に表示する場合に使います。すべての文字がエスケープされているため、そのままページに記述できます。",
+"9q5VjB8Y2QpclR3PtBMrmb":"LaTeXがそのまま出力するテキストです。LaTeXで意味を持つ各文字が、意味を持たないように記述されています。",
+"AHTbzvgZYbIT5mL-ypezqj":"数式の各要素をLaTeXで表します。読み取った内容から再生成されるため、それ以外は含められません。amsmath、amssymb、mathtoolsの各パッケージが必要です。",
+"BtprsVPYKbQcuOB8T3ATmL":"<a href=\"#fn-mathLetter\">mathLetter</a>",
+"HNgWYpUOH-afAu0uFMGl1i":"読み取れない式です。<code>command</code>は処理が停止したコマンド、記号、または名前で、<code>at</code>はその位置を1から数えた値です。",
+"P1zv-tTZT9nBhUdq7OYP9a":"数式用フォントにある文字または数字で、Unicodeで対応する文字が定義されているものです。たとえば、<code>bb</code>の<code>R</code>は<code>ℝ</code>です。それ以外の文字はそのままです。フォントは<code>bf</code>、<code>bb</code>、<code>cal</code>、<code>frak</code>、<code>sf</code>、<code>tt</code>です。",
+"TUIyhgYoK5qoQSeDFwmVtx":"<a href=\"#type-Node\">Node</a>",
+"TyTw6Y_JeXLUcIDoWZVwGa":"行列のセルです。",
+"X5tCCm1o9QXXoCuTXHd_M8":"PLAINの順に並んだフォントの文字です。",
+"_LYu8BLLCVh4MS0GDo0aG-":"<a href=\"#fn-mathSource\">mathSource</a>",
+"_iVz6N1oB15Yizs_7ESG_l":"<a href=\"#fn-mathml\">mathml</a>",
+"jYrOr-v_iMiTJHOzNEOXui":"手元にあるテキストに対する<code>docblock</code>のチェックです。より長いソースは<code>most</code>で最大262144文字まで指定できます。",
+"lfXtMGztjl0FZW1CGP8v-3":"下にある内容がその語の配下に入る場合は、星印を付けます。",
+"vCTnPqigXVzS13Le-iEeGR":"自動的に適切なサイズになります。",
+"wt2PGwmJNj1nPXrtVDAyJe":"<a href=\"#fn-mathKind\">mathKind</a>",
+"yYjX2xPRuf8bXGRKBaKcGL":"数式の一要素です。リストには、1行分の要素を順番に格納します。原子の<code>kind</code>は、通常の<code>o</code>、<code>+</code>など2つの値の間にある<code>b</code>、<code>=</code>などの関係を表す<code>r</code>、<code>)</code>などの括弧を表す<code>(</code>、または句読点を表す<code>p</code>です。これはその要素の前後の空きを設定します。<code>font</code>は空か、<code>rm</code>、<code>bf</code>、<code>it</code>、<code>sf</code>、<code>tt</code>、<code>bb</code>、<code>cal</code>、または<code>frak</code>です。分数の<code>size</code>は、単独行の数式サイズなら<code>d</code>、行内サイズなら<code>t</code>、または空です。<code>limits</code>は、単独行の数式で演算子の上下に置く内容を指定します。<code>named</code>は<code>lim</code>のような単語を表します。<code>form</code>は環境の名前で、<code>sides</code>には各列について<code>l</code>、<code>c</code>、または<code>r</code>を指定します。<code>accent</code>は<code>hat</code>のような名前です。"
+}

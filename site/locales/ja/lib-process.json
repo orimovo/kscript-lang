@@ -1,0 +1,5 @@
+{
+"PSA3n0rS6CU678P0STgJ3E":"<code>--exec</code>で許可されたプログラムを実行します。各文字列が1つの引数になります。終了コードと、プログラムが出力した内容をUTF-8テキストで返します。",
+"cvdzV-V8TrObyW_KDaB8GJ":"複数のものが許可されている場合、<code>program</code>はその名前です。<code>folder</code>で始まり、<code>--read</code>の下、または<code>--write</code>の下に置かれます。どちらもない場合は、その隣に置かれます。<code>env</code>内の変数と、このプログラムのうち<code>keep</code>で指定され<code>--read-env</code>によって許可された変数を受け取り、<code>input</code>を読み取ります。<code>show</code>を使うと、実行中にターミナルへ書き込みます。どちらのテキストも空です。",
+"ucxqp9vc_Wfq4borXSjjnO":"<code>timeout</code> 後に KS_PROCESS_TIMEOUT で停止します。最長でも15分です。リクエストまたは実行の期限により、それより早く停止することがあります。"
+}

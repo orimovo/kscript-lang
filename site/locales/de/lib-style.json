@@ -1,0 +1,9 @@
+{
+"5HMnu6GdVr5lOx0kYJi4gV":"Was <code>rule</code> auslöst. <code>reason</code> gibt an, welchen Teil es abgelehnt hat.",
+"7rFHF5FbaFzoFEzhuVeQ8S":"Eine CSS-Regel mit Zeilenende für ein Stylesheet, das ein Skript mit eigenen Schleifen und Auswahlmöglichkeiten erstellt. Jeder Wert ist Text oder eine Zahl und wird wie in <code>compile</code> geprüft, ohne <code>$</code>-Platzhalter. Ein Name kann eine benutzerdefinierte Eigenschaft wie <code>--gap</code> sein, und der Selektor kann <code>:root</code> sein. Die Deklarationen werden nach der Reihenfolge ihrer Namen geschrieben, nicht nach deiner: Schreibe eine Überschreibung in eine zweite Regel. <code>minWidth</code> fügt die Regel in <code>@media (min-width: …)</code> ein. Ein abgelehnter Teil löst <code>StyleError</code> aus, sodass nie ein Teil eines Stylesheets ausgegeben wird.",
+"SVc1nV1pScXSBqrr3lc6WW":"<a href=\"#type-Width\">Breite</a>",
+"g7-388zxxCze7bXVlPjgLs":"<a href=\"#type-StyleError\">StyleError</a>",
+"vlTVgTa6pm3LkVvsFDw7xH":"<a href=\"#fn-properties\">properties</a>",
+"xL6KHgxfi2q8m-zpuSGw8C":"Eine Bildschirmbreite in Pixeln für <code>minWidth</code> von <code>rule</code>, von 1 bis 65535.",
+"z5Cz6q2s5pU7t6MMGpCEEd":"Die benutzerdefinierten Eigenschaften verschachtelter Daten, etwa eines aus einer JSON-Datei eingelesenen Designs: <code>{color: {primary: &quot;#35f&quot;}}</code> liefert <code>{&quot;--color-primary&quot;: &quot;#35f&quot;}</code>. <code>rule(&quot;:root&quot;, …)</code> prüft und schreibt sie."
+}

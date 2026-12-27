@@ -1,0 +1,22 @@
+{
+"-cfGqlh6VR7_ieUGzCLvvY":"<a href=\"#fn-enabled\">включено</a>",
+"0NXKkOT_LatU8OliIm7JC6":"kscript/log",
+"5OecoSxCh5T_NDpqgptANS":"То, на что человеку стоит обратить внимание, хотя программа продолжает работу.",
+"AO4CHhHdBr68aq_wwSneJq":"То, что <code>entries()</code> передаёт тесту: имена и значения строки, где скрытое значение обозначено как <code>&lt;hidden&gt;</code>.",
+"BfEIwLyXqpgxIH2pT60Cru":"<a href=\"#fn-named\">с именем</a>",
+"Ck3DA3YKsVVO7gi0bpdnf9":"В тесте: всё, что функция записала к этому моменту, независимо от уровня. Здесь ничего не выводится. В других случаях завершается с ошибкой KS_TEST_ONLY.",
+"DLAMw7Egl1Wom92D3QPixz":"Логгер с именем или полями, которые добавляются к каждой его строке.",
+"DqikXM1essqilvjxEce9dI":"От наименее серьёзного к наиболее серьёзному.",
+"E-t1C0ij0KdSepwZagKDIj":"Определяет, записывается ли строка этого уровня. Запрашивайте это перед работой, которая нужна только для строки.",
+"ImfxZtR-9Cuq2teqO-swJC":"То, что произошло, как и должно было.",
+"JZU-b2LUXLBR7HKizJCXM2":"Логгер, в строках которого указано, из какой части программы они поступают.",
+"Je64j92QXCdHl7RP_8Ug_a":"Логгер, который добавляет эти поля в каждую строку.",
+"PUvq6CJ0DzGvBRc5yRKT4J":"<a href=\"#fn-warn\">warn</a>",
+"Z-QqAQKooB6MhGYhQ9YWM1":"<a href=\"#type-Logger\">Logger</a>",
+"c_WNh7-2FzcIQuybBdmM44":"<a href=\"#fn-debug\">отладка</a>",
+"cnolNn8WNEJapfGkIQOs3H":"<a href=\"#fn-Logger\">Logger</a>",
+"nFZ6uyNwjZhbzePDRmvcSW":"<a href=\"#fn-entries\">записи</a>",
+"nSnATWas8G6v9xXwav5kxN":"Для тех, кто ищет неисправность. Написано только с помощью <code>--log-level debug</code>.",
+"rPlbPp1CmfIxIgFH-fbhMH":"Что-то пошло не так.",
+"xhhyIafUR4oS6Soz7uxDY2":"kscript/log · Документация KScript"
+}

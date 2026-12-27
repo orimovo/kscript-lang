@@ -1,0 +1,16 @@
+{
+"8Udr38BkaKXDwrrF4XZ4nt":"оболочка",
+"KX5Su8varXkv-oFwI7eDzd":"расписание",
+"M9ALseNEQH8biz0-mFJbMn":"worker",
+"OG1UVwnQlyexIxTjScDR_6":"версия",
+"RgY1i6ikgiD-svdsPBEgq8":"css",
+"WT-TpOtPtAn5FYV3mq3das":"<a href=\"#cmd-shell\">оболочка</a>",
+"cUgYS-DrdbAZYGReSARdrg":"<a href=\"#cmd-css\">css</a>",
+"fc5PSwGvLs3LXERPTBiU6c":"Компиляция таблиц стилей .ks.css и .ks.scss",
+"jF_8tqO047eafqrHbRjhXC":"<a href=\"#cmd-worker\">рабочий процесс</a>",
+"lh8YCReTDrZRMt4WBZjKu-":"env",
+"n6YLOTmyFrjw2eRNA4xmJq":"<a href=\"#cmd-env\">env</a>",
+"unCLiPIdTmGuEYwg_JIDDi":"<a href=\"#cmd-schedule\">schedule</a>",
+"xuiifvchQPA-Ea6ItlPZNC":"Останавливайте выполнение, переходите по шагам и заглядывайте внутрь работающего файла",
+"yq1fCNtzPwOTvcXSxi0nmx":"<a href=\"#cmd-version\">version</a>"
+}

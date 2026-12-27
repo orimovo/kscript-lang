@@ -1,0 +1,21 @@
+{
+"1FCtyIn1T_fufNpO9OqAV3":"<a href=\"#type-ClockError\">ClockError</a>",
+"7_aWJPAU5N9UJ_L-7Cayt0":"<a href=\"#fn-now\">сейчас</a>",
+"D2hJFZE5EgisgZvoVCK8q5":"Текущее время в миллисекундах Unix для кэшей, срока действия и отсчёта времени.",
+"D4VEuh13EOsUnSWLfczfSP":"kscript/clock · Документация KScript",
+"F0EDFd66FUU79Ffe9qXV2O":"Сегодняшняя дата: в формате UTC или со смещением в минутах к востоку от UTC.",
+"FQgEbX06K_X06ZtHDXhcEN":"<a href=\"#fn-millis\">миллисекунды</a>",
+"GjQAB3PEEu5KGRVHOVHGGr":"<a href=\"#fn-freeze\">замороженный</a>",
+"LaSVHx8MbsO3tx5nt5DUbo":"<a href=\"#fn-isFuture\">isFuture</a>",
+"VJkPw1avDae7A-QcWTPfYm":"<a href=\"#fn-isPast\">isPast</a>",
+"VVhKgpm85e_aKmML2s2fs4":"Только в тесте: фиксирует часы на время в миллисекундах Unix до завершения тестового случая. Значение null возвращает реальное время. Вне <code>kscript test</code> выполнение останавливается с кодом KS_TEST_ONLY.",
+"WtoFW65bEAppomICiOmLsu":"Верно на сегодня.",
+"WuBZ8mYRX9QHE5XcnxZCzM":"Текущие дата и время: UTC или время со смещением в минутах к востоку от UTC.",
+"ZOeeNpHRAgrvsUTYbCUueq":"<a href=\"#fn-today\">сегодня</a>",
+"jMGSMJh-h3pd5GWPreIDoS":"kscript/clock",
+"nZCsaW04evm0NTYxBLivrT":"<a href=\"#fn-isToday\">isToday</a>",
+"ro_YWKhAZcNjVH1iCJC3wJ":"Истина в течение дня после сегодняшнего.",
+"s5lmfKtoztSVqkY87TnjCT":"Истина, если день предшествует сегодняшнему.",
+"sWPCoM8_oOO1ntVvEWiClD":"Версия <code>0.1.0</code> · Зависит от <a href=\"../../lib/calendar/\">kscript/calendar</a>",
+"zjIEIfDWbSkZLQmD0Hvqyw":"Такой даты нет или смещение не находится в диапазоне от -840 до 840 минут."
+}

@@ -1,0 +1,9 @@
+{
+"4Y9VlSV2Bke1GAyNM1yqdY":"Uma largura de tela em pixels para <code>minWidth</code> de <code>rule</code>, de 1 a 65535.",
+"4Z-law6yuB3S1D3H6HMWKd":"<a href=\"#type-StyleError\">StyleError</a>",
+"Eb3qcKdPj3YDhSCx_ztN-9":"O que <code>rule</code> gera. <code>reason</code> informa qual parte foi recusada.",
+"Wwj5oBjDdTbzC9xX0UhtId":"<a href=\"#type-Width\">Largura</a>",
+"XH6kqaM-3pA_b9MXf9nDJT":"As propriedades personalizadas dos dados aninhados, como um tema lido de um arquivo JSON: <code>{color: {primary: &quot;#35f&quot;}}</code> fornece <code>{&quot;--color-primary&quot;: &quot;#35f&quot;}</code>. <code>rule(&quot;:root&quot;, …)</code> verifica e grava essas propriedades.",
+"hqlOCoWtSdg03_Ixhy2k1N":"Uma regra CSS com sua quebra de linha, para uma folha de estilo que um script gera com seus próprios loops e escolhas. Cada valor é texto ou número e é verificado como em <code>compile</code>, sem slots <code>$</code>. Um nome pode ser uma propriedade personalizada, como <code>--gap</code>, e o seletor pode ser <code>:root</code>. As declarações são escritas na ordem dos nomes, não na sua: coloque uma substituição em uma segunda regra. <code>minWidth</code> coloca a regra em <code>@media (min-width: …)</code>. Uma parte rejeitada lança <code>StyleError</code>, para que a folha não seja parcialmente enviada.",
+"qY0RvaItjLYLNjLmHJLl9Q":"<a href=\"#fn-properties\">propriedades</a>"
+}

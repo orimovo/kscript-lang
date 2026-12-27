@@ -1,0 +1,21 @@
+{
+"-M7Z_OGdxdQ35hYC2gei5R":"오늘은 true예요.",
+"-pqRWhEeD-a09RJHa6LAgB":"<a href=\"#fn-isToday\">isToday</a>",
+"2GKnUjybZ2UQj7tNzzuVVJ":"현재 날짜와 시간: UTC 또는 동쪽 기준 분 단위 오프셋이에요.",
+"97fXYEvjKVMkOISv3PynG9":"kscript/clock · KScript 문서",
+"EXwwl4pQW-1fcciQcocWMX":"해당 날짜가 없거나 오프셋이 -840~840분 범위가 아니에요.",
+"KM7CteS07DFaFC3b1l-nS7":"오늘 날짜: UTC 기준 또는 UTC보다 동쪽으로 몇 분 차이가 나는 오프셋 기준이에요.",
+"LVlYBOAdepJMSA98WhSTRX":"<a href=\"#type-ClockError\">ClockError</a>",
+"Lc6LApcKRVETLXZGQQCBr1":"<a href=\"#fn-isFuture\">isFuture</a>",
+"_D4sR2avSjxt8P8GBCkL9x":"<a href=\"#fn-freeze\">freeze</a>",
+"bto3t3Oab6Zf1GcI_BGWL7":"<a href=\"#fn-today\">오늘</a>",
+"dnjV5o-jxGLIBRzTx1hx44":"<a href=\"#fn-isPast\">isPast</a>",
+"e-dL3Qbs6xN_GCU7u-j4p8":"<a href=\"#fn-now\">now</a>",
+"hOsXyb7OS_ItrTRErTd6JI":"kscript/clock",
+"mfVLekW2G8TcFMNQI4Ry9H":"버전 <code>0.1.0</code> · <a href=\"../../lib/calendar/\">kscript/calendar</a>에 의존해요",
+"rJpj-vJWsAFi3a2DugchEe":"오늘 이전의 날짜라면 참이에요.",
+"trmEecYdFG2ziUtRTT890a":"테스트에서만 사용해요. 테스트 케이스가 끝날 때까지 시계를 Unix 밀리초 기준 시간으로 고정해요. null을 지정하면 실제 시간으로 돌아가요. <code>kscript test</code> 밖에서 사용하면 KS_TEST_ONLY 오류와 함께 중단돼요.",
+"vo7pYHvKFKkkgvyn7Q3hSA":"<a href=\"#fn-millis\">밀리초</a>",
+"wOx98m5PSLESk6scyI7Tvy":"캐시, 만료 및 타이밍에 사용하는 현재 Unix 밀리초예요.",
+"y5yMjYWdG_VLaa4mGd7BHs":"오늘 다음 날부터 하루 동안 true예요."
+}

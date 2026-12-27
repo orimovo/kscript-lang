@@ -1,0 +1,8 @@
+{
+"Gb5t82dreJBaxLfyo_49Zz":"引数を受け取る",
+"NHO9bof2PCrCdozQpRMnV2":"<a href=\"#take-arguments\">引数を受け取る</a>",
+"jIHbpUi2X3sdlilQ9T1aKn":"<code>main</code>関数には、ファイル名の後に入力した語句が渡されます。これを<code>price.kscript</code>として保存します。",
+"n9kOfKroPpTDw6vPHlEJqO":"スクリプトが受け取る内容",
+"v2z9VXUv01U0C_fRyqV3Ud":"これを基にビルドしたプログラムも、同じ語句を受け取ります。ルールについては<a href=\"../language/#script-arguments\">スクリプト引数</a>を参照してください。",
+"yuAZXd4uV8C2ND_1QrukG4":"<a href=\"../quickstart/#ask-and-answer\">スクリプトの実行者に確認し</a>、<a href=\"../storage/#change-files\">ファイルを変更します</a>。"
+}

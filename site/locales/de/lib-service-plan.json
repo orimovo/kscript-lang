@@ -1,0 +1,3 @@
+{
+"_hM02Z-zBIY2eeibSfcGRQ":"Erstellt den Docker-Compose-Befehl und das Dokument für einen festgelegten Dienst. Ports werden an 127.0.0.1 gebunden. Es sind nur freigegebene Variablen und Zugangsdaten-Namen zulässig. Jede Zugangsdangabe ist eine geheime Datei im Container, niemals ein Wert des Plans. Bei jeder nicht unterstützten Eingabe wird Validation ausgelöst."
+}

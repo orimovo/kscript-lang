@@ -1,0 +1,19 @@
+{
+"0QPcgHBcx3Q_xrjJG2ORDX":"Versão <code>0.1.0</code> · Depende de <a href=\"../../lib/calendar/\">kscript/calendar</a>, <a href=\"../../lib/client/\">kscript/client</a>, <a href=\"../../lib/http/\">kscript/http</a>, <a href=\"../../lib/random/\">kscript/random</a>",
+"4QRWK8BufP712Ca4yNnayb":"<a href=\"#type-ReportError\">ReportError</a>",
+"5L-jTpqoWyH3H0gu7iVgFE":"Para onde os relatórios são enviados. Crie um com <code>sentry</code> ou <code>webhook</code>.",
+"8N6Gk8WCIklgmULTKufRQn":"Uma falha ou uma linha de log. Crie-a com <code>entry</code> ou <code>failure</code>.",
+"B2SXONiejWtlwWALC5WoSn":"kscript/report",
+"CmJvnfbLorlL6L2r2o9B6C":"O que aconteceu com um relatório. Uma entrega que falha é uma resposta, não um erro, portanto não pode ocultar a falha que você relata. <code>code</code> é &quot;&quot; ou o valor de <code>kscript/client</code>, <code>input</code> para campos que JSON não consegue armazenar, e <code>sent</code> informa quantas entradas o outro servidor aceitou.",
+"DH4rU_Xs63hMtHEDB9AG-6":"<a href=\"#fn-webhook\">webhook</a>",
+"JDWVRAe8F_hMHjhjJelOFd":"<a href=\"#fn-sentry\">sentry</a>",
+"KcVDl3aUFsWONuvut1zMnY":"Um erro capturado para enviar: seu tipo, código e mensagem, e nada mais. ⚠️ Uma mensagem na qual seu código inseriu um segredo revelado é enviada como está.",
+"RzFCuj6rBITK4l0DA-3EMf":"Um endereço que recebe <code>{&quot;entries&quot;: [..]}</code> como JSON. <code>headers</code> pode conter o que autentica você, como <code>[[&quot;Authorization&quot;, &quot;Bearer {key}&quot;]]</code>.",
+"WU-nKdHhuJf8xVYB4szaF7":"kscript/report · documentação do KScript",
+"_7s4PcW_-tWn_GAVQHezWA":"Uma linha para enviar, como <code>report.entry(&quot;Stock is low&quot;, level: &quot;warn&quot;, fields: {left: 2})</code>.",
+"j5p38lYqfEL-cHaXYAYsBa":"Um relatório que não pode ser gerado. <code>code</code> explica o motivo: <code>dsn</code> ou <code>limit</code>.",
+"jCbn70IMS42PyKW-0AwwRi":"<a href=\"#fn-entry\">entrada</a>",
+"jft2NO9TMDOq4Cz8wubmK0":"<a href=\"#fn-Entry\">Entrada</a>",
+"oi3_3UcjNiXcoO25kyIf9A":"<a href=\"#fn-Target\">Destino</a>",
+"zvcZNQIaYcjUksh9Sqr2bo":"Sentry, ou um servidor compatível com o protocolo dele, usando o DSN do projeto: <code>https://KEY@host/PROJECT</code>. O host dele é uma origem em <code>kscript-services.json</code>. Lança <code>ReportError</code> para outro texto."
+}

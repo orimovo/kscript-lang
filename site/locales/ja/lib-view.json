@@ -1,0 +1,16 @@
+{
+"0F5Wtz9YMIxX0y1Hr5QM7g":"バージョン <code>0.1.0-rc.10</code> · 依存先 <a href=\"../../lib/html/\">kscript/html</a>",
+"AEWQeTfmOqiLaGyrG_i5Yt":"<code>style</code>内の1つの値、または色属性に使うテキストです。<code>#8A50FF</code>、<code>red</code>のような単語、<code>1.5em</code>のような数値、またはそれらのグラデーションを指定できます。それ以外は拒否され、修正されることはありません。受け入れられるテキストによって宣言を終了したり、別の関数、文字列、コメントを開始したり、属性の外に出たりすることはできません。",
+"AWHeawQeuIabysi29AXQ0b":"<a href=\"#fn-Alternate\">交互</a>",
+"AfGgbCd_Lnws5YZEuM37J9":"<a href=\"#type-Alternate\">代替</a>",
+"D-jxMUibHicib2HIbZ415w":"<code>&lt;k:page&gt;</code> について、そのページ自身が説明する内容です。空のフィールドは何も書き出しません。",
+"EUtPdKIU_6Qajq04mUzan_":"<code>&lt;k:page&gt;</code>を囲むドキュメントです。コンパイラーは、作成者の<code>&lt;head&gt;</code>にあるタグと全体の<code>&lt;body&gt;</code>を使ってこれを呼び出します。",
+"EZfDymf_RvQWvdKwjaNMIr":"ページの別の言語です。<code>og</code>はそのOpen Graph形式で、<code>en_GB</code>などがあります。",
+"FnZTPmuF_cMl8nv4ShjA5o":"スクリプトまたはスタイルシートのリテラルパスにある1つの名前です。たとえば<code>/assets/app.js</code>内の<code>app</code>のようなものです。使用できる文字は、英字、数字、<code>-</code>、<code>_</code>、<code>.</code>です。別のフォルダーを指定することはできません。多くのサーバーは確認前にパーセントエンコードをデコードするため、パーセントエンコードを使っても指定できません。",
+"HNlhav-SuRjv00uAJ0VOZi":"<a href=\"#fn-Page\">ページ</a>",
+"LRU5yv-gHRF4v7jawEzVGY":"<a href=\"#fn-attributes\">attributes</a>",
+"UIcW25P9NU0nAhdf4y893L":"<a href=\"#fn-escapeAsset\">escapeAsset</a>",
+"VaZ21TYwKAX_5EuBbr_ZEj":"<a href=\"#fn-escapeCss\">escapeCss</a>",
+"aFBAIXhc7bvhopD7JK4DzT":"コンポーネントライブラリが1つのタグに要求する属性です（<code>{name: &quot;_call&quot;, value: &quot;add&quot;, checked: true}</code>など）。<code>true</code>を指定すると名前だけが出力され、<code>false</code>と<code>null</code>を指定すると何も出力されません。それ以外の値はすべてエスケープされます。コードを実行したり何かを読み込んだりする可能性のある名前は拒否されます。",
+"bdgnwrar4wE_F9y1VdoXx5":"<code>styles</code>、<code>scripts</code>、<code>manifest</code> は、このサイトのファイルです。たとえば <code>/assets/app.css</code> です。別のホストのものは、ページ独自の <code>&lt;head&gt;</code> に置きます。<code>xDefault</code> は、列挙された言語に該当しない読者向けのアドレスです。"
+}

@@ -1,0 +1,13 @@
+{
+"0DvUQW3uJJKCi6Aodqbo9v":"このプロジェクトのファイル内のエラーです。その内容は実行されません。",
+"1g6UEvZ1Rn59l1xQqWe-a8":"スクリプトの実行内容：終了コード、出力内容、エラー出力です。",
+"3kOSo0TGGw1i5ILenj0bLv":"<a href=\"#fn-skip\">スキップ</a>",
+"7doIiJND9laurZmOCKscX1":"<a href=\"#type-Ran\">実行済み</a>",
+"MY2tFjPX_hZrh0rZy8oNRq":"<code>kscript check</code>が報告する、ファイル内の1つのエラーです。",
+"UN8TyZrajXUMQhMm8h0KOb":"<a href=\"#fn-output\">出力</a>",
+"YdBheUjV7ubWHBkHtt8GAk":"このテストを実行せず、理由を添えてスキップとしてカウントします。",
+"mZFrtunoVjnAVB1BZ5az6B":"関数の実行中に<code>echo</code>が出力した内容です。レポートには含まれません。",
+"n99XHNPicIIcSiRcAyBhiJ":"<a href=\"#type-Mistake\">Mistake</a>",
+"pMFWDHG3RWYH7h1u65cGIE":"このプロジェクトのスクリプトを、指定された単語と入力を使って独立したプロセスで実行します。そのプロセスには、このテスト実行に与えられたアクセス権限だけがあり、それ以上はありません。パスはテストファイルのフォルダーからの相対パスです。",
+"zd6zRQpHBYBfKDf1HBrkhy":"関数のステップ数が<code>steps</code>を超えるとテストは失敗し、保持するデータが<code>memory</code>バイトを超えるとテストは停止します。どちらの上限も、どのマシンでも同じように適用されます。"
+}

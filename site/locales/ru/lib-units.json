@@ -1,0 +1,12 @@
+{
+"3D0qjQF11AV32EB5Sy1GsX":"Две единицы измерения для разных величин, например <code>m</code> и <code>kg</code>.",
+"FccqLtFc2eDM7GNNrtDOHQ":"Значение в другой единице измерения: <code>convert(12, &quot;in&quot;, &quot;cm&quot;)</code> равно 30.48. Результат содержит не более 12 цифр. Регистр в названиях сохраняется: <code>mm</code>, <code>in</code>, <code>kg</code>, <code>ukpt</code>, <code>km/h</code>, <code>MB</code>, <code>C</code>.",
+"M2n_50_I6HAA4to5wmHMuX":"<a href=\"#type-UnknownUnit\">UnknownUnit</a>",
+"SGOTZy1X2_J0PNUWrpbU9X":"Единица измерения, неизвестная <code>convert</code>.",
+"_qnR4enGEpjDSK1h8hdLqR":"<a href=\"#fn-names\">имена</a>",
+"g6yqrbB6qUXvg9z6d-oBEQ":"Версия <code>0.1.0</code> · Зависит от <a href=\"../../lib/math/\">kscript/math</a>",
+"gTOlYCAD0oTg0s9WHHeUni":"Имена, которые <code>convert</code> знает для одного вида: <code>length</code>, <code>mass</code>, <code>volume</code>, <code>area</code>, <code>speed</code>, <code>time</code>, <code>data</code> или <code>temperature</code>.",
+"gyylr4KUkzpSsIoV3rj3rS":"kscript/units",
+"uReo1h9z8GLthnmvIBvxtj":"kscript/units · Документация KScript",
+"z7_OvQJaESll7S9QjDM4Wn":"<a href=\"#type-UnitKind\">UnitKind</a>"
+}

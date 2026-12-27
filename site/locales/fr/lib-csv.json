@@ -1,0 +1,12 @@
+{
+"0MuwkP7Zax_UkTZNyA_UHK":"<a href=\"#fn-separatorOf\">separatorOf</a>",
+"BoAJZYsH52-uBQjpa1zcei":"Caractères pouvant séparer les cellules d’une ligne.",
+"PPew3RY-MvcLoyD3u7IfZe":"Écrit des lignes au format CSV avec des fins de ligne CRLF et met entre guillemets les champs qui le nécessitent. Les lignes doivent avoir le même nombre de colonnes, différent de zéro ; les caractères de contrôle sont refusés. La longueur du texte est limitée uniquement par la capacité d’une valeur, soit 1 MiB.",
+"TTmzZOvdukzuxQGdrSm2N8":"<a href=\"#type-Separator\">Séparateur</a>",
+"dCTPz_yXq0LhC-MF0Qk_Ec":"Résultat du décodage : les lignes analysées, ou une liste vide accompagnée d’une erreur, de la ligne concernée et d’un message destiné aux utilisateurs.",
+"hNxKHcLNEKEKe4054NLLMY":"Analyse un texte CSV en lignes de champs. Avec <code>separator: space</code>, les suites d’espaces séparent les cellules. Dans une table à plusieurs colonnes, les lignes vides sont ignorées. Les lignes de longueurs différentes provoquent une erreur, sauf si l’option uneven est activée. Le résultat contient une Error et son numéro de ligne au lieu de lever une exception. Seule la taille maximale d’une valeur limite la table : 10 000 lignes, 10 000 champs par ligne et 1 Mio.",
+"kqwhDyEWslyI5TW-liA68K":"Indique si la première ligne nomme les colonnes : false si elle contient un nombre ou deux fois le même nom, ou s’il n’y a aucune ligne.",
+"lSh1xz5oBSlNI8128zoWmh":"Résultat de l’encodage : le texte CSV, ou un texte vide accompagné d’une erreur, du numéro de ligne (la première est la 1) et d’un message destiné aux utilisateurs.",
+"mrtWKn-lnHMhMNqty8zbzH":"<a href=\"#fn-hasHeader\">hasHeader</a>",
+"zHxCaQA-9I0VDtMLhI20cr":"Indique le séparateur le plus utilisé sur la première ligne, hors guillemets ; à défaut, la virgule. Avec <code>spaces: true</code>, il s’agit de <code>space</code> s’il n’y en a aucun et que la première ou la deuxième ligne contient des nombres séparés par des espaces."
+}

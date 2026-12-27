@@ -1,0 +1,13 @@
+{
+"5lwWuPv8Hd04Z5_ut5JBsQ":"<a href=\"#fn-output\">salida</a>",
+"9r0I7JlUc6VFKdq3nz1jID":"Ejecuta un script de este proyecto en un proceso independiente, con estas palabras y esta entrada. Tiene el acceso que se concedió a esta ejecución de prueba, y nada más. La ruta parte de la carpeta del archivo de prueba.",
+"E4r4hzysKdQTkH1vcoqx6-":"<a href=\"#fn-skip\">skip</a>",
+"OhlOzG5_kbc9tRJ9fOoJrl":"Los errores de un archivo de este proyecto. No se ejecuta nada de él.",
+"_PJUPtU3PeZr8iq-L8Ki93":"<a href=\"#type-Mistake\">Error</a>",
+"e6V36Q9uD0rLtxo82GVU2e":"Un error de un archivo, tal como lo informa <code>kscript check</code>.",
+"g3ZZ6JOWN1V2IfTnnplEIt":"Lo que <code>echo</code> imprimió mientras se ejecutaba la función. Se omite del informe.",
+"gz4R3VfYNWq3bX0Cl_cnGw":"Qué hizo un script: su código de salida, lo que imprimió y lo que envió a sus errores.",
+"q6z2I2Yq7mVJL_ElM1Fdsc":"La prueba falla si la función da más pasos que <code>steps</code> y se detiene si contiene más de <code>memory</code> bytes. Ambos límites son iguales en todas las máquinas.",
+"whRlYhLXWLtcHQrrXdlD75":"Omite esta prueba y cuenta como omitida, indicando el motivo.",
+"xNlkNU7jx6DLUaEGCWGwb5":"<a href=\"#type-Ran\">Ejecutado</a>"
+}

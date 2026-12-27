@@ -1,0 +1,13 @@
+{
+"-AG2BIpHHet4stSGxBONzM":"<a href=\"#fn-output\">출력</a>",
+"1Qh6_6NTPEm98ZgkTPxNZj":"<a href=\"#fn-skip\">건너뛰기</a>",
+"L6JA7Z_xwSG-V8Biy-fkIk":"스크립트가 한 일: 종료 코드, 출력한 내용, 오류로 보낸 내용이에요.",
+"T81b1b42FGJI-Kt8NvN7P8":"이 프로젝트 파일의 오류예요. 파일의 어떤 내용도 실행되지 않아요.",
+"Y1xOCzKgICJYBMCcv3ziuT":"이 테스트를 제외하고 건너뛴 것으로 처리하면서 이유를 적으세요.",
+"c52p6XmSi30a_BKcGXYWYl":"<code>kscript check</code>가 보고하는 파일 오류 하나예요.",
+"ls6cMUEa7JQyVGOmyZ3FGH":"<a href=\"#type-Ran\">실행됨</a>",
+"q8B8wsdAY1T3I0975A5ln-":"<a href=\"#type-Mistake\">Mistake</a>",
+"sU5YJuA2iIN6VIai6uRVCG":"함수가 실행되는 동안 <code>echo</code>가 출력한 내용이에요. 보고서에서는 제외돼요.",
+"tiflKOwGlD9uQJVIHxzWrW":"이 프로젝트의 스크립트를 지정한 인수와 입력으로 별도 프로세스에서 실행해요. 테스트 실행에 부여된 권한만 사용하며 그 이상의 권한은 없어요. 경로는 테스트 파일이 있는 폴더를 기준으로 해요.",
+"y8sag8l-VEcNfCHxf6Te2k":"함수가 <code>steps</code>보다 많은 단계를 실행하면 테스트를 실패 처리하고, <code>memory</code>바이트보다 많은 메모리를 보유하면 테스트를 중지해요. 두 한도는 모든 컴퓨터에서 동일하게 적용돼요."
+}

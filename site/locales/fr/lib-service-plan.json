@@ -1,0 +1,3 @@
+{
+"OmAgppcBs7PwDQwCm-_nEm":"Construit la commande docker compose et le document pour un service fixe. Les ports sont liés à 127.0.0.1, seules les variables et les noms d’identifiants autorisés sont acceptés, et chaque identifiant est stocké dans un fichier secret du conteneur, jamais dans une valeur du plan. Lève Validation si une entrée n’est pas prise en charge."
+}

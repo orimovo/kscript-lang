@@ -1,0 +1,11 @@
+{
+"-8Zy0JgbQc98BqnDPc0EYN":"Se viene eseguito per una richiesta web, che ha cinque secondi in tutto.",
+"2zV3Isbd9VUFJUQexc5GlD":"<a href=\"#fn-inRequest\">inRequest</a>",
+"HxMJzOUABAzeqGa6xiRnVr":"Chiedi una lettura. L’host rifiuta qualsiasi operazione diversa da sql.query e http.request o http.requestBytes con GET o HEAD, quindi una voce parallela può chiamarlo.",
+"JKDIZGoKR6dE7h59lIxzg3":"<a href=\"#fn-replace\">sostituisci</a>",
+"Ma9r6YgKZPzi1W_SMJNcIN":"<code>data</code> contiene i byte dietro ai valori di una risposta, se presenti.",
+"PA83o_TVAoiTGi8d9D8LWS":"Richiede una risposta di qualsiasi dimensione e crea un file con essa, una volta ricevuta per intero. Richiede --write; inoltre, un pacchetto deve avere &quot;write&quot; nel manifest dell'applicazione.",
+"TUKFcX8M4smIig77Ii-ami":"<a href=\"#fn-callBytes\">callBytes</a>",
+"Uu1dI5Onh7YG8hKArJDMnO":"Come save, e sostituisce un file già presente. Richiede --edit e, per un pacchetto, anche &quot;edit&quot;.",
+"a_gU1Mz5a8f63I43Bj_5xK":"Invia byte dopo i campi. Un servizio meno recente risponde <code>unavailable</code>."
+}

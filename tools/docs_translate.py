@@ -1,7 +1,7 @@
 """Machine-translate the docs pieces that have no translation yet.
 
   python3 -B tools/docs_translate.py --pieces target/docs-pieces.json --locales site/locales \\
-      [--langs fr,de] [--dry-run] [--max-items N] [--max-usd X] [--report FILE]
+      [--langs fr,de] [--dry-run] [--max-items N] [--max-usd X] [--report FILE] [--now [--workers N]]
 
 The input is the list of pieces the docs build found, each
 `{"kind": "text" | "html", "source": "...", "groups": ["guide-errors"]}`. A piece
@@ -16,6 +16,10 @@ applies. A rejected piece is retried once, in one later batch, never more.
 Results are saved piece by piece, so a rerun never pays twice. Without
 `OPENAI_API_KEY` the step prints what is missing and exits 0.
 
+`--now` sends the same requests to the Responses API in parallel instead of as a
+Batch job. It takes minutes and costs twice as much. Each group of requests is
+saved as it returns, so a stopped run repeats at most one group.
+
 What leaves the machine: docs text with its markup and code replaced by
 numbered placeholders. No secret, path or repository data. The key is read from
 the environment, sent only to api.openai.com, and never printed. Model output is
@@ -24,6 +28,7 @@ it is written only to the locale JSON.
 """
 import argparse
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -59,6 +64,11 @@ MAX_SOURCE = 4000
 DEFAULT_MAX_ITEMS = 5000
 DEFAULT_MAX_USD = 5.0
 POLL_SECONDS = 30
+NOW_WORKERS = 8  # Requests in flight with --now, unless --workers says otherwise.
+NOW_GROUP = 100  # Requests between saves with --now.
+NOW_WAITS = (2, 5, 15, 30, 60, 60)  # Seconds before each retry of a busy or lost request.
+NOW_RETRY = {"KS_TRANSLATE_NETWORK", "KS_TRANSLATE_HTTP_429", "KS_TRANSLATE_HTTP_500",
+             "KS_TRANSLATE_HTTP_502", "KS_TRANSLATE_HTTP_503", "KS_TRANSLATE_HTTP_504"}
 RETRIES = 1  # Resubmissions per piece.
 
 SYSTEM = (
@@ -105,6 +115,8 @@ VOID = {"br", "wbr", "img", "hr", "input", "meta", "link", "source"}
 ANY_TAG = re.compile(r"<[^>]+>")
 ENTITY = re.compile(r"&[a-z]+;|&#\d+;", re.I)
 LETTERS = re.compile(r"[^\W\d_]{2,}")
+# A piece that is only a signature or a diagnostic code stays as it is.
+CODE_ONLY = re.compile(r"(?:fn [A-Za-z_]\w*\(.*|KS_[A-Z0-9_]+)\Z", re.S)
 # Plain text keeps its URLs, {names} and `code` out of the model's hands.
 TEXT_KEEP = re.compile(r"https?://\S+|\{[^{}]*\}|`[^`]*`|\$[A-Za-z_][\w.]*")
 
@@ -327,7 +339,7 @@ def plan(pieces, langs, cache, denied=frozenset()):
             if k in have or k in denied:
                 continue
             target = (lang, group_of(sorted(groups)))
-            if not has_words(source) or len(source) > MAX_SOURCE or (kind == "text" and PLACEHOLDER.search(source)):
+            if not has_words(source) or len(source) > MAX_SOURCE or (kind == "text" and (PLACEHOLDER.search(source) or CODE_ONLY.match(source))):
                 free.setdefault(target, {})[k] = source
             else:
                 todo.setdefault(lang, {})[k] = (kind, source, target[1])
@@ -446,11 +458,8 @@ class OpenAIBatch:
                 except (ValueError, KeyError, TypeError):
                     continue
                 out.setdefault(custom, None)
-                try:
-                    message = [p for o in row["response"]["body"]["output"] if o.get("type") == "message" for p in o["content"]]
-                    out[custom] = next(p["text"] for p in message if p.get("type") == "output_text")
-                except (KeyError, TypeError, StopIteration):
-                    out[custom] = None
+                response = row.get("response")
+                out[custom] = output_text(response.get("body") if isinstance(response, dict) else None)
         # The uploaded input and the results are removed once read.
         for file_id in files + [info.get("input_file_id")]:
             if file_id:
@@ -459,6 +468,53 @@ class OpenAIBatch:
                 except Stop:
                     pass
         return out
+
+
+class OpenAINow(OpenAIBatch):
+    """The same requests sent at once. An earlier Batch job is still read through the Batch API."""
+
+    waits = NOW_WAITS
+
+    def __init__(self, token, base=API, workers=NOW_WORKERS):
+        super().__init__(token, base)
+        self.workers = min(max(workers, 1), 64)
+        self.done, self.number = {}, 0
+
+    def one(self, line):
+        body = json.dumps(line["body"], ensure_ascii=False).encode()
+        for wait in (*self.waits, None):
+            try:
+                reply = self.call("POST", "/responses", body, {"Content-Type": "application/json"})
+                break
+            except Stop as stop:
+                if wait is None or stop.code not in NOW_RETRY:
+                    raise
+                time.sleep(wait)
+        return output_text(reply)
+
+    def submit(self, lines):
+        with ThreadPoolExecutor(self.workers) as pool:
+            texts = list(pool.map(self.one, lines))
+        self.number += 1
+        name = f"now_{self.number}"
+        self.done[name] = {line["custom_id"]: text for line, text in zip(lines, texts)}
+        return name
+
+    def status(self, batch):
+        return ("completed", {}) if batch in self.done else super().status(batch)
+
+    def results(self, batch):
+        return self.done.pop(batch) if batch in self.done else super().results(batch)
+
+
+def output_text(reply):
+    """The message text of a Responses API body, as bytes or JSON, or None."""
+    try:
+        body = json.loads(reply) if isinstance(reply, bytes) else reply
+        message = [p for o in body["output"] if o.get("type") == "message" for p in o["content"]]
+        return next(p["text"] for p in message if p.get("type") == "output_text")
+    except (ValueError, KeyError, TypeError, AttributeError, StopIteration):
+        return None
 
 
 # ---- The run ----------------------------------------------------------------------------------------------------
@@ -488,6 +544,8 @@ def run(args, provider, environ, out=sys.stdout):
     missing = {lang: sorted(items) for lang, items in todo.items()}
     count = sum(len(v) for v in missing.values())
     tokens_in, tokens_out, usd = estimate(todo)
+    if args.now:
+        usd *= 2  # Without the Batch discount.
     print(json.dumps({"plan": {"model": MODEL, "pieces": len(pieces), "languages": len(langs), "missing": {k: len(v) for k, v in sorted(missing.items())},
                                "items": count, "denied": len(denied), "requests": sum(1 for _ in chunks(todo)), "estimatedInputTokens": tokens_in,
                                "estimatedOutputTokens": tokens_out, "estimatedUsd": round(usd, 2)}}), file=out)
@@ -569,18 +627,24 @@ def run(args, provider, environ, out=sys.stdout):
         pending = {k for items in todo.values() for k in items if attempts.get(k, 0) <= RETRIES}
         if not pending:
             break
-        lines, manifest = [], {}
-        for number, (lang, items) in enumerate(chunks(todo, pending)):
-            custom = f"{round_number}-{number}"
-            manifest[custom] = {"lang": lang, "items": [list(x) for x in items]}
-            lines.append(request_line(custom, lang, items))
-        batch = provider.submit(lines)
-        for entry in manifest.values():
-            for k, *_ in entry["items"]:
-                attempts[k] = attempts.get(k, 0) + 1
-        state["batches"][str(round_number)] = {"id": batch, "manifest": manifest}
-        save_state()
-        collect(state["batches"][str(round_number)])
+        requests = list(enumerate(chunks(todo, pending)))
+        size = NOW_GROUP if args.now else max(len(requests), 1)
+        for start in range(0, len(requests), size):
+            lines, manifest = [], {}
+            for number, (lang, items) in requests[start:start + size]:
+                custom = f"{round_number}-{number}"
+                manifest[custom] = {"lang": lang, "items": [list(x) for x in items]}
+                lines.append(request_line(custom, lang, items))
+            batch = provider.submit(lines)
+            for entry in manifest.values():
+                for k, *_ in entry["items"]:
+                    attempts[k] = attempts.get(k, 0) + 1
+            state["batches"][str(round_number)] = {"id": batch, "manifest": manifest}
+            save_state()
+            collect(state["batches"][str(round_number)])
+            if args.now:
+                print(f"round {round_number + 1}: {min(start + size, len(requests))} of {len(requests)} requests",
+                      file=sys.stderr, flush=True)
     cache = load_locales(args.locales)
     _, todo = plan(pieces, langs, cache, denied)
     # What the model answered badly on both tries is not paid for again until the model or prompt changes.
@@ -599,6 +663,8 @@ def main(argv, environ=None, provider=None, out=sys.stdout, err=sys.stderr):
     parser.add_argument("--locales", required=True)
     parser.add_argument("--langs", default="")
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--now", action="store_true", help="Send requests in parallel: minutes, at twice the price")
+    parser.add_argument("--workers", type=int, default=NOW_WORKERS, help="Requests in flight with --now, 1 to 64")
     parser.add_argument("--max-items", type=int, default=DEFAULT_MAX_ITEMS)
     parser.add_argument("--max-usd", type=float, default=DEFAULT_MAX_USD)
     parser.add_argument("--report", default="")
@@ -611,7 +677,8 @@ def main(argv, environ=None, provider=None, out=sys.stdout, err=sys.stderr):
             # Plan and report, then stop quietly. Pages fall back to English.
             args.dry_run = True
             print("translation skipped: OPENAI_API_KEY is not set", file=err)
-        code = run(args, provider or (lambda: OpenAIBatch(environ.get("OPENAI_API_KEY", ""))), environ, out)
+        code = run(args, provider or (lambda: OpenAINow(environ.get("OPENAI_API_KEY", ""), workers=args.workers) if args.now
+                                     else OpenAIBatch(environ.get("OPENAI_API_KEY", ""))), environ, out)
         return code
     except Stop as stop:
         print(json.dumps({"diagnostics": [{"code": stop.code}], "schemaVersion": 1}), file=err)

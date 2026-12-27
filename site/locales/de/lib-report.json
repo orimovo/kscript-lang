@@ -1,0 +1,19 @@
+{
+"0nBej94H0AsOSLZ0Ang3uI":"Ein Bericht, der nicht erstellt werden kann. <code>code</code> erklärt den Grund: <code>dsn</code> oder <code>limit</code>.",
+"1iAJPDibRk4UVOKMtH2hq9":"<a href=\"#fn-webhook\">Webhook</a>",
+"5hre0vpbrtpXT5eVq6ATMj":"Eine zu sendende Zeile, zum Beispiel <code>report.entry(&quot;Stock is low&quot;, level: &quot;warn&quot;, fields: {left: 2})</code>.",
+"A6axRuAegZ_wIbTa-eJjRC":"Was aus einem Bericht wurde. Eine fehlgeschlagene Zustellung ist eine Antwort und kein Fehler. Sie kann den von dir gemeldeten Fehler daher nicht verbergen. <code>code</code> ist &quot;&quot; oder der Wert von <code>kscript/client</code>, <code>input</code> steht für Felder, die JSON nicht darstellen kann, und <code>sent</code> gibt an, wie viele Einträge der andere Server übernommen hat.",
+"BAE111lGOay7dxv-rbia6b":"<a href=\"#fn-Entry\">Eintrag</a>",
+"BlNq-dRRFOUQeyapnMH-Nh":"Wohin Berichte gehen. Erstelle eines mit <code>sentry</code> oder <code>webhook</code>.",
+"GD9dpb4hgEwbYsjxOjVDUa":"kscript/report",
+"J4wHpUMjpCBZoeGZ9lxZmj":"Ein Fehler oder eine Logzeile. Erstelle sie mit <code>entry</code> oder <code>failure</code>.",
+"KI0KH2zfFHPEnXXle7uXz3":"<a href=\"#fn-entry\">entry</a>",
+"RjoXMI60pn-Z3rYtxXb_Lv":"kscript/report · KScript-Dokumentation",
+"So_okh2Kk3uC0475xCOveT":"<a href=\"#fn-sentry\">sentry</a>",
+"fqaAhteJ6SHO54pqWiayey":"<a href=\"#fn-Target\">Ziel</a>",
+"o8c9POOCQy2307r95W-KjU":"Sentry oder ein Server, der sein Protokoll spricht, über die DSN des Projekts: <code>https://KEY@host/PROJECT</code>. Sein Host ist ein Origin in <code>kscript-services.json</code>. Wirft <code>ReportError</code> bei anderem Text.",
+"ox_CDvW6zpIKoeQAb5uGb4":"Version <code>0.1.0</code> · Abhängigkeiten: <a href=\"../../lib/calendar/\">kscript/calendar</a>, <a href=\"../../lib/client/\">kscript/client</a>, <a href=\"../../lib/http/\">kscript/http</a>, <a href=\"../../lib/random/\">kscript/random</a>",
+"s7SKgcKKM9SDYzFg2imRmx":"<a href=\"#type-ReportError\">ReportError</a>",
+"tq-4G2oEYvsBxrK6LqOAOp":"Ein abgefangener Fehler zum Senden: sein Typ, sein Code und seine Nachricht, sonst nichts davon. ⚠️ Eine Nachricht, in die dein Code ein offengelegtes Geheimnis eingefügt hat, wird unverändert gesendet.",
+"vGUzLNoPgONfyd5Z3Kc-sP":"Eine Adresse, die <code>{&quot;entries&quot;: [..]}</code> als JSON entgegennimmt. <code>headers</code> kann enthalten, womit du dich anmeldest, zum Beispiel <code>[[&quot;Authorization&quot;, &quot;Bearer {key}&quot;]]</code>."
+}

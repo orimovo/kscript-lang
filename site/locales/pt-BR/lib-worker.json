@@ -1,0 +1,14 @@
+{
+"4LjKE9DBDvhhYrva2VTcAW":"<a href=\"#fn-answered\">respondido</a>",
+"7t43LYe9ycWKBDkIa-5MS9":"O que uma execução de <code>worker(…)</code> fez com o trabalho que reservou. <code>code</code> indica por que ela falhou: <code>rejected</code> (o payload não corresponde à declaração), <code>failed</code> (o handler respondeu false), <code>threw</code> (o handler lançou uma exceção), <code>unclaimed</code> (nenhum trabalho listado é dono do payload) ou <code>lost</code> (um worker morreu durante a última tentativa de um trabalho em lote).",
+"A01wyCqcCn_6VqL32W1HGX":"Suporte a <code>kscript worker</code>. Confirma, tenta novamente ou desiste do trabalho desta rodada, informa isso em uma linha e retorna o que o programa responder.",
+"Fs11wU8oUsoTGyXVbg5RXg":"<code>kscript worker</code> grava um programa pequeno do aplicativo em torno de <code>take</code> e <code>settle</code>. O aplicativo chama o próprio manipulador entre eles, então o manipulador tem as permissões do aplicativo e esta biblioteca nunca o mantém. Uma execução desse programa realiza no máximo um trabalho. O que uma execução responde quando precisa ser executada novamente: após um trabalho e após um trabalho que falhou.",
+"RqYFUCmT_4mUNl1c5MTS6u":"O registro de mensagens não entregues. <code>kscript/queue</code> o grava e descreve seus campos.",
+"Tjx8eVTojS_s9TQfWGwJX0":"<a href=\"#type-Turn\">Turn</a>",
+"ULTBsFvD1p6rUmYyND1mJA":"Suporte para <code>kscript worker</code>. Obtém o próximo job, aguardando até um segundo por um.",
+"aGxMxOQDrSJl5Z-22Q2kfg":"Versão <code>0.2.0-rc.9</code> · Depende de <a href=\"../../lib/job/\">kscript/job</a>, <a href=\"../../lib/queue/\">kscript/queue</a>",
+"eFcCqMfq4aLQLlKjJeoJf_":"Suporte para <code>kscript worker</code>: um turno. <code>job</code> nomeia o manipulador a ser chamado com <code>data</code>. Quando está vazio, não há nada a chamar e <code>code</code> é a resposta.",
+"vMbq6JcfpFMpdcSWHEClj1":"Suporte para <code>kscript worker</code>: o que o handler respondeu, se lançou uma exceção ou se o registro recusou o payload.",
+"vx12s-BRfYHCT8PV2DNIu4":"<a href=\"#fn-threw\">lançou</a>",
+"w0NPY5AWbc_uvDXuG4VWkR":"---- worker do kscript ----"
+}

@@ -1,0 +1,12 @@
+{
+"-KNo97JDY-KWt9r6SDtACg":"Un file per <code>zip.bytes</code>: il suo nome nell’archivio e il suo testo o i suoi byte. Le cartelle derivano dal nome: <code>images/owl.png</code>. Genera ZipError se il nome è vuoto, supera i 255 caratteri, inizia con <code>/</code> o contiene <code>..</code>, <code>\\\\</code>, <code>:</code> o un carattere di controllo.",
+"5shzsCHXaSO8RuAFhT7kf1":"Un file che non può essere inserito in un archivio. Il messaggio indica cosa modificare.",
+"_fxyyZBezcLXuTfDyzu3CK":"<a href=\"#type-ZipError\">ZipError</a>",
+"_umG0oDBhHXqGYl4t8xkSO":"CRC-32 di ogni byte, sotto forma di quattro tabelle di byte: KScript non ha un operatore per lo «XOR», quindi opera sui byte, i cui risultati possono essere contenuti in una tabella.",
+"ahgb7FS8hM_nbhcYtLepP1":"kscript/zip · Documentazione di KScript",
+"bm-J4NM8s3qXKgj9oK42Xu":"Troppo grande per un solo archivio. <code>found</code> e <code>limit</code> contano il <code>unit</code>: <code>bytes</code> o <code>files</code>.",
+"hkf68B6rKY_KEniislc-b7":"Un file di un archivio.",
+"j3YZYLgjLdpJK-U4Fjsg5a":"Un archivio di alcuni file, nel loro ordine. Vengono memorizzati così come sono, senza compressione. Gli stessi file producono gli stessi byte: ciascuno ha la data 1980-01-01 oppure la data <code>date</code> che passi come <code>2026-05-03</code>. Genera ZipError se un nome è duplicato e TooLarge se supera 850.000 byte o 1.000 file. Un byte che non è testo conta come uno e mezzo.",
+"rb6f9Wh4OrW9XRwEtsF0Bh":"Il runtime interrompe un programma, oltrepassando qualsiasi catch, dopo 50 milioni di passaggi. Il checksum ne richiede circa 40 per ogni byte di testo e 61 per ogni byte di qualsiasi altro tipo.",
+"tn6NoaTxO4CyEtuOFlsu7L":"kscript/zip"
+}

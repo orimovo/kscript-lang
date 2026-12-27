@@ -1,0 +1,13 @@
+{
+"4R9Bgf0BvNW59U3K8AzHSK":"函数运行时 <code>echo</code> 打印的内容。它不会包含在报告中。",
+"8q3Rld5yhvU07B-qiXWaxr":"文件中的一个错误，如 <code>kscript check</code> 报告的错误。",
+"CS6iKP_OMzbKp9lwnI1GFG":"<a href=\"#type-Ran\">已运行</a>",
+"Dz_FqUBcpPfi8GqDFiKeLY":"脚本执行情况：退出代码、输出内容以及错误输出。",
+"GS3-vSIB3ImZXcethhQkIe":"<a href=\"#fn-output\">输出</a>",
+"JDdKMqRd5lMNTsSGl1v3rD":"在独立进程中运行此项目的脚本，并传入这些词语和此输入。它拥有此次测试运行获准的访问权限，不会更多。路径相对于测试文件所在文件夹。",
+"JPmehRSHrmBMIZ1QVAU1F6":"此项目文件中的错误。文件中的代码不会运行。",
+"UO0T1No-RZVxPirotXuyV-":"跳过此测试，并说明原因。",
+"nHKESKavhm-IffW30SAuW6":"如果函数执行的步骤超过 <code>steps</code>，测试就会失败；如果它持有的字节数超过 <code>memory</code>，测试就会停止。无论在哪台机器上，两者的计数方式都相同。",
+"nvQBOgrRDmnI7G-0Aw5YSB":"<a href=\"#fn-skip\">跳过</a>",
+"tmTeOSXYAGkHNdG30Bfyf9":"<a href=\"#type-Mistake\">错误</a>"
+}

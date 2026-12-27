@@ -1,0 +1,10 @@
+{
+"8jmzx26XeHNTsElO68PUQ2":"プロバイダーの設定にある<code>buckets</code>の項目です。<code>open</code>を参照してください。",
+"Ov9HeUIkXiRpe3X4b7iPVR":"実行されなかったバケット操作です。<code>code</code>に理由が記載されています。READMEを参照してください。",
+"TNvbIYUhAUtn15l4mNu4CB":"プロバイダーの設定で <code>name</code> と呼ばれるバケットです。<code>timeout</code> は <code>download</code> にかかる時間です。それ以外のリクエストはすべて最大 4.5 秒です。",
+"cX2z9yCcDDq2LUjy5nFjGM":"kscript/bucket",
+"mhbH8ewB2CkzRUWrgzfEgy":"<a href=\"#type-BucketError\">BucketError</a>",
+"mufEE4g0_WOqNG11Svyzr2":"バケット内のファイル、または<code>list</code>が見つけたフォルダーです。<code>modified</code>は<code>2015-10-21T07:28:00Z</code>のとおりUTCです。リストには<code>type</code>がありません。",
+"vzMj2rNIc9EPpImXNIFYSq":"kscript/bucket · KScript ドキュメント",
+"zJ9j43KwTGHpObtA6UHTuc":"<a href=\"#fn-Bucket\">バケット</a>"
+}

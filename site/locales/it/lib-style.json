@@ -1,0 +1,9 @@
+{
+"3DyYopBucB58j0fKu_ed_K":"Cosa genera <code>rule</code>. <code>reason</code> indica quale parte ha rifiutato.",
+"9qjxDzNb4rXLLx1YlMD3r0":"<a href=\"#fn-properties\">proprietà</a>",
+"AwR7sOl7Kka2E0b5XbVwB2":"<a href=\"#type-Width\">Larghezza</a>",
+"D3PJB2nAcnqXdi8gm6LZ1Z":"<a href=\"#type-StyleError\">StyleError</a>",
+"TIFMI8XcGfGIS9eAd3XBbq":"Le proprietà personalizzate dei dati annidati, ad esempio un tema letto da un file JSON: <code>{color: {primary: &quot;#35f&quot;}}</code> restituisce <code>{&quot;--color-primary&quot;: &quot;#35f&quot;}</code>. <code>rule(&quot;:root&quot;, …)</code> le controlla e le scrive.",
+"rGH9_gg_7zZrsbPDh9o4op":"Una regola CSS con il terminatore di riga, per un foglio di stile creato da uno script con i propri cicli e le proprie scelte. Ogni valore è testo o un numero e viene verificato come in <code>compile</code>, senza slot <code>$</code>. Un nome può essere una proprietà personalizzata, come <code>--gap</code>, e il selettore può essere <code>:root</code>. Le dichiarazioni vengono scritte nell'ordine dei nomi, non nel tuo: inserisci una sovrascrittura in una seconda regola. <code>minWidth</code> inserisce la regola in <code>@media (min-width: …)</code>. Una parte rifiutata genera <code>StyleError</code>, quindi non viene inviato un foglio parziale.",
+"tly1_QwOaQ1L9th5PTm2T-":"Larghezza dello schermo in pixel per <code>minWidth</code> di <code>rule</code>, da 1 a 65535."
+}

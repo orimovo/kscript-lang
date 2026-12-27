@@ -1,0 +1,9 @@
+{
+"0TlNB1paIM2xoTClsbwUOU":"<code>loginHint</code> 是提供方可以填写的地址，<code>locales</code> 是其页面所用的语言，例如 <code>&quot;da en&quot;</code>。",
+"D8y9L_aACV24aYfxVGxgYP":"<a href=\"#fn-claims\">claims</a>",
+"Es_MymkKaD69XcHGXIzYwe":"对于需要已登录账号的处理程序或守卫，这是已登录的账号。访客则为 <code>null</code>。对于 GET 和 HEAD 以外的请求，请求还必须证明它属于你，与 <code>post</code> 一样：在一个字段 <code>csrf</code> 中，或在标头 <code>X-CSRF-Token</code> 中，提供来自你自己来源的 <code>viewer</code> 令牌。没有该令牌时，请求会被视为 <code>null</code>，因此需要用户的处理程序会在运行前返回 401。此处尚未读取超过 1 MiB 的带文件表单：请发送标头。",
+"Gf9h77wQRm1FRHM-OKk07Z":"登录失败的原因，供日志记录。绝不会保留提供方自己的措辞。",
+"Zek4NBQb9TVBgESv9PqLEi":"版本 <code>0.1.0-rc.5</code> · 依赖 <a href=\"../../lib/http/\">kscript/http</a>、<a href=\"../../lib/query/\">kscript/query</a>、<a href=\"../../lib/service/\">kscript/service</a>",
+"pk7KvPFvKOTvBwUyVH6EJo":"已登录用户的声明，其值是该提供方<code>claims</code>设置在登录时指定的值。访客则为<code>null</code>。切勿使用用户可以在提供方更改的声明来构建记录键或授予权限。",
+"vxrgV8Pyljrq8UoE_a5hxR":"回调结果。<code>returnTo</code> 始终是此站点上的路径。<code>authTime</code> 是 provider 上次登录的时间（Unix 秒），且始终会在升级验证后设置。<code>claims</code> 是 provider 的 <code>claims</code> 设置中指定的值，<code>reason</code> 说明登录失败的原因。"
+}

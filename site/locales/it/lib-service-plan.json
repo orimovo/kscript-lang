@@ -1,0 +1,3 @@
+{
+"geXcJel5SkplSTp_9ntn89":"Crea il comando docker compose e il documento per un singolo servizio fisso. Le porte vengono associate a 127.0.0.1, sono accettate solo le variabili e i nomi delle credenziali inclusi nella lista consentita e ogni credenziale è un file segreto del container, mai un valore del piano. Genera Validation per qualsiasi input non supportato."
+}

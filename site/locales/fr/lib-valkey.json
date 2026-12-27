@@ -1,0 +1,3 @@
+{
+"0sp7YAv6dRiIGAzBAi3tv3":"Les lignes de <code>kscript-services.json</code> qui utilisent ce serveur : <code>redis</code> pour <code>kscript/redis</code>, <code>jobs</code> pour les files d’attente et <code>shared</code> pour <code>kscript/shared</code>. Le plan ne contient jamais le mot de passe : écrivez-le à la place de <code>PASSWORD</code>. Avec <code>local: false</code>, le programme s’exécute à côté du serveur dans son réseau de conteneurs et les lignes indiquent <code>valkeys://</code>. Le plan n’inclut pas TLS : <code>tlsNote</code> indique ce qu’il faut modifier pour s’en passer."
+}
