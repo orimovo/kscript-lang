@@ -78,6 +78,8 @@ jobs:
       actions: read
       contents: read
     uses: ./.github/workflows/docs-site.yml
+    with:
+      preflight: ${{ !inputs.candidate && ((github.event_name == 'push' && startsWith(github.ref, 'refs/heads/mergify/merge-queue/')) || (github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && github.ref != 'refs/heads/main')) }}
 
   # The checks, lint and Rust tests, which branch.yml also runs on every push.
   tests:
@@ -99,6 +101,9 @@ jobs:
   # package-install, package-growth and package-attacks take them as artifacts.
   package:
     needs: platforms
+    permissions:
+      contents: read
+      actions: read
     if: needs.platforms.outputs.docs != 'true'
     env: &package-env
       KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
@@ -121,13 +126,23 @@ jobs:
     runs-on: &package-runner ${{ !startsWith(github.ref, 'refs/heads/mergify/merge-queue/') && !startsWith(github.head_ref, 'mergify/') && github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (matrix.os == 'ubuntu-24.04' && vars.WARDEN_LINUX || matrix.os == 'windows-2022' && vars.WARDEN_WINDOWS) || matrix.os }}
     timeout-minutes: 25
     steps: &package-steps
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - &profile-checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ inputs.candidate || github.sha }}
+          fetch-depth: 2
           persist-credentials: false
       - if: runner.os == 'Linux'
         run: rustup target add x86_64-unknown-linux-musl
+      - id: profile
+        if: &profile-event ${{ !inputs.candidate && ((github.event_name == 'push' && startsWith(github.ref, 'refs/heads/mergify/merge-queue/')) || (github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && github.ref != 'refs/heads/main')) }}
+        continue-on-error: true
+        uses: ./.github/actions/ci-profile
+        with:
+          mode: restore
+          profile: ${{ matrix.profile }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: steps.profile.outputs.hit != 'true'
         with:
           cache-bin: 'false'
           # A cache for each build. The developer tools keep the key both had.
@@ -136,16 +151,22 @@ jobs:
       # After rust-cache: a partial cache restore empties target/.
       - name: Fetch the catalogue named by catalogue.json
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/catalogue.py fetch --output target
-      - if: matrix.profile == 'minimal'
-        run: ${{ env.BUILD }} cargo build --locked --release --no-default-features
+      - if: steps.profile.outputs.hit != 'true' && (matrix.profile != 'dev' || !inputs.candidate)
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -I tools/ci_profile.py build ${{ matrix.profile }}
       - name: Rehearse unsigned production preview
         if: matrix.profile == 'minimal'
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/preview.py
+      - if: matrix.profile == 'minimal'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: package-${{ matrix.os }}-minimal
+          path: target/release/kscript${{ runner.os == 'Windows' && '.exe' || '' }}
+          if-no-files-found: error
+          retention-days: 3
       - name: Build and package static production as a release does
         if: matrix.profile == 'static'
         run: |
           target=x86_64-unknown-linux-musl
-          $BUILD cargo build --locked --release --no-default-features --bin kscript --target "$target"
           $BUILD python3 -B tools/dist.py --bin-dir "target/$target/release" --output dist --production --target "$target"
       - name: Package production
         if: matrix.profile == 'minimal' && runner.os != 'Linux'
@@ -159,19 +180,12 @@ jobs:
           path: dist/
           if-no-files-found: error
           retention-days: 3
-      - if: matrix.profile == 'minimal'
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
-        with:
-          name: package-${{ matrix.os }}-minimal
-          path: target/release/kscript${{ runner.os == 'Windows' && '.exe' || '' }}
-          if-no-files-found: error
-          retention-days: 3
       # Thin LTO keeps the test installer inside the 32 MiB bootstrap limit.
       # A release candidate keeps full optimisation.
-      - if: matrix.profile == 'dev'
+      - if: matrix.profile == 'dev' && inputs.candidate != ''
         env:
-          CARGO_PROFILE_RELEASE_LTO: ${{ inputs.candidate && 'fat' || 'thin' }}
-          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: ${{ inputs.candidate && '1' || '16' }}
+          CARGO_PROFILE_RELEASE_LTO: 'fat'
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '1'
         run: ${{ env.BUILD }} cargo build --locked --release --features host,mcp,fmt,lsp,debug,ide,fast-build --bins
       - if: matrix.profile == 'dev'
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
@@ -187,6 +201,9 @@ jobs:
   # Compile the ordinary Linux CLI at the same time as its static installer.
   package-linux-minimal:
     needs: platforms
+    permissions:
+      contents: read
+      actions: read
     if: needs.platforms.outputs.docs != 'true'
     strategy:
       matrix:
@@ -197,10 +214,12 @@ jobs:
     timeout-minutes: 25
     steps: *package-steps
 
-  # Compatibility and growth only consume this one artifact. Start them
-  # as soon as it is ready, even while Windows and production still build.
+  # Compatibility and growth use only the Linux developer artifact.
   package-linux-dev:
     needs: platforms
+    permissions:
+      contents: read
+      actions: read
     if: needs.platforms.outputs.docs != 'true'
     strategy:
       matrix:
@@ -215,7 +234,12 @@ jobs:
   library-service:
     needs: platforms
     if: needs.platforms.outputs.libraries == 'true'
+    permissions:
+      contents: read
+      actions: read
     uses: ./.github/workflows/library-service.yml
+    with:
+      preflight: ${{ !inputs.candidate && ((github.event_name == 'push' && startsWith(github.ref, 'refs/heads/mergify/merge-queue/')) || (github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && github.ref != 'refs/heads/main')) && 'restore' || 'off' }}
 
   # The tests of kscript-libraries on this compiler, with the CLI package built. A
   # change to the language can break every library while all other jobs pass.
@@ -233,9 +257,14 @@ jobs:
       service-attempt: ${{ needs.library-service.outputs.attempt }}
       base: ${{ needs.platforms.outputs.base }}
 
-  # Packaging and installs, from the binaries package built.
+  # Workers start with the producers. Each waits only for its own artifacts.
+  # ci-ok requires every producer even when an upload precedes other checks.
   package-install:
-    needs: [platforms, package, package-linux-dev]
+    needs: platforms
+    if: needs.platforms.outputs.docs != 'true'
+    permissions:
+      contents: read
+      actions: read
     env:
       KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
       KSCRIPT_FAST_TARGET: ${{ matrix.os == 'ubuntu-24.04' && 'x86_64-unknown-linux-musl' || '' }}
@@ -251,32 +280,46 @@ jobs:
     # runner-warden (home-ci) when the repo variable for that OS is set, never for
     # fork pull requests: their code always runs on GitHub's runners.
     runs-on: ${{ !startsWith(github.ref, 'refs/heads/mergify/merge-queue/') && !startsWith(github.head_ref, 'mergify/') && github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (matrix.os == 'ubuntu-24.04' && vars.WARDEN_LINUX || matrix.os == 'windows-2022' && vars.WARDEN_WINDOWS) || matrix.os }}
-    timeout-minutes: 25
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ inputs.candidate || github.sha }}
           persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      - name: Fetch the catalogue named by catalogue.json
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/catalogue.py fetch --output target
+      - if: runner.os == 'Linux'
+        run: bash tools/debian12.sh true
+      - uses: orimovo/scurry/wait-artifacts@v0.3.0-beta.5
         with:
-          name: package-${{ matrix.os }}-production
-          path: dist
+          names: package-${{ matrix.os }}-dev
+          producers: ${{ runner.os == 'Linux' && 'package-linux-dev (ubuntu-24.04, dev)' || 'package (windows-2022, dev)' }}
+          timeout: 1200
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: package-${{ matrix.os }}-dev
           path: target/release
       # Artifacts drop the executable bit.
       - shell: bash
-        run: chmod +x target/release/* dist/kscript-setup-*
-      - name: Fetch the catalogue named by catalogue.json
-        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/catalogue.py fetch --output target
+        run: chmod +x target/release/*
       - name: Check synthetic site migrations on VM and standalone
         if: runner.os == 'Linux'
         run: python3 -B tests/compatibility/migration.py --kscript target/release/kscript
       - name: Package developer tools
         run: ${{ env.BUILD }} ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/dist.py --bin-dir target/release --output dist
+      - uses: orimovo/scurry/wait-artifacts@v0.3.0-beta.5
+        with:
+          names: package-${{ matrix.os }}-production
+          producers: ${{ runner.os == 'Linux' && 'package (ubuntu-24.04, static)' || 'package (windows-2022, minimal)' }}
+          timeout: 1200
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: package-${{ matrix.os }}-production
+          path: dist
+      - shell: bash
+        run: chmod +x dist/kscript-setup-*
       - name: Install prebuilt archives without build tools
-        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tests/installer/smoke.py --dist dist
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tests/installer/smoke.py --dist dist ${{ runner.os == 'Windows' && '--workers 3' || '' }}
       - name: Install and run both archives on Debian 12
         if: runner.os == 'Linux'
         run: bash tests/installer/debian12.sh dist
@@ -290,34 +333,40 @@ jobs:
 
   # Linux only: the instruction profiler counts what built applications run.
   package-growth:
-    needs: package-linux-dev
+    needs: platforms
+    if: needs.platforms.outputs.docs != 'true'
+    permissions:
+      contents: read
+      actions: read
     env:
       KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
       KSCRIPT_FAST_TARGET: x86_64-unknown-linux-musl
       KSCRIPT_TEST_NO_OPT: '1'
     runs-on: ${{ !startsWith(github.ref, 'refs/heads/mergify/merge-queue/') && !startsWith(github.head_ref, 'mergify/') && github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.WARDEN_LINUX || 'ubuntu-24.04' }}
-    timeout-minutes: 25
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ inputs.candidate || github.sha }}
           persist-credentials: false
       - run: rustup target add x86_64-unknown-linux-musl
+      - name: Fetch the catalogue named by catalogue.json
+        run: python3 -B tools/catalogue.py fetch --output target
+      - name: Install the instruction profiler
+        uses: ./.github/actions/apt
+        with:
+          package: valgrind
+      - uses: orimovo/scurry/wait-artifacts@v0.3.0-beta.5
+        with:
+          names: package-ubuntu-24.04-dev
+          producers: package-linux-dev (ubuntu-24.04, dev)
+          timeout: 1200
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: package-ubuntu-24.04-dev
           path: target/release
       # Artifacts drop the executable bit.
       - run: chmod +x target/release/*
-      - name: Fetch the catalogue named by catalogue.json
-        run: python3 -B tools/catalogue.py fetch --output target
-      - name: Install the instruction profiler
-        run: |
-          if ! command -v valgrind >/dev/null; then
-            sudo apt-get update -qq
-            sudo apt-get install -y --no-install-recommends valgrind
-          fi
-          valgrind --version
       - name: Check how the cost of each operation grows in built applications
         run: |
           mkdir -p target/growth
@@ -335,7 +384,11 @@ jobs:
           retention-days: 14
 
   package-attacks:
-    needs: [package-linux-minimal, package-linux-dev]
+    needs: platforms
+    if: needs.platforms.outputs.docs != 'true'
+    permissions:
+      contents: read
+      actions: read
     env: &attack-env
       KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
       KSCRIPT_FAST_TARGET: ${{ matrix.os == 'ubuntu-24.04' && 'x86_64-unknown-linux-musl' || '' }}
@@ -350,7 +403,7 @@ jobs:
     # runner-warden (home-ci) when the repo variable for that OS is set, never for
     # fork pull requests: their code always runs on GitHub's runners.
     runs-on: &attack-runner ${{ !startsWith(github.ref, 'refs/heads/mergify/merge-queue/') && !startsWith(github.head_ref, 'mergify/') && github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (matrix.os == 'ubuntu-24.04' && vars.WARDEN_LINUX || matrix.os == 'windows-2022' && vars.WARDEN_WINDOWS) || matrix.os }}
-    timeout-minutes: 25
+    timeout-minutes: 45
     steps: &attack-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -358,6 +411,17 @@ jobs:
           persist-credentials: false
       - if: runner.os == 'Linux'
         run: rustup target add x86_64-unknown-linux-musl
+      - name: Fetch the catalogue named by catalogue.json
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/catalogue.py fetch --output target
+      - uses: orimovo/scurry/wait-artifacts@v0.3.0-beta.5
+        with:
+          names: |
+            package-${{ matrix.os }}-minimal
+            package-${{ matrix.os }}-dev
+          producers: |
+            ${{ runner.os == 'Linux' && 'package-linux-minimal (ubuntu-24.04, minimal)' || 'package (windows-2022, minimal)' }}
+            ${{ runner.os == 'Linux' && 'package-linux-dev (ubuntu-24.04, dev)' || 'package (windows-2022, dev)' }}
+          timeout: 1200
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: package-${{ matrix.os }}-minimal
@@ -369,8 +433,6 @@ jobs:
       # Artifacts drop the executable bit.
       - shell: bash
         run: chmod +x target/release/* target/minimal/*
-      - name: Fetch the catalogue named by catalogue.json
-        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/catalogue.py fetch --output target
       - name: Send hostile traffic to a built application
         shell: bash
         run: >-
@@ -380,28 +442,36 @@ jobs:
           --targets ${{ matrix.programs == 'native-main' && 'native --entry main' || matrix.programs == 'native-plain' && 'native --entry plain' || runner.os == 'Linux' && 'build,static,vm' || 'build,vm' }}
 
   package-windows-attacks:
-    needs: [platforms, package]
-    if: contains(fromJSON(needs.platforms.outputs.os), 'windows-2022')
+    needs: platforms
+    if: contains(fromJSON(needs.platforms.outputs.os), 'windows-2022') && needs.platforms.outputs.docs != 'true'
+    permissions:
+      contents: read
+      actions: read
     env: *attack-env
     strategy:
       matrix:
         os: [windows-2022]
         programs: [usual]
     runs-on: *attack-runner
-    timeout-minutes: 25
+    timeout-minutes: 45
     steps: *attack-steps
 
-  # No other job builds Linux ARM64 before a release does.
+  # Each profile must be packaged before the next build replaces its CLI.
   package-linux-arm64:
     needs: platforms
+    permissions:
+      contents: read
+      actions: read
     if: contains(fromJSON(needs.platforms.outputs.os), 'windows-2022')
     runs-on: ubuntu-24.04-arm
+    env:
+      KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
+      KSCRIPT_FAST_TARGET: ''
+      KSCRIPT_TEST_NO_OPT: '1'
+      BUILD: bash tools/debian12.sh
     timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ inputs.candidate || github.sha }}
-          persist-credentials: false
+    steps: &native-steps
+      - *profile-checkout
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           cache-bin: 'false'
@@ -409,22 +479,60 @@ jobs:
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       # After rust-cache: a partial cache restore empties target/.
       - name: Fetch the catalogue named by catalogue.json
-        run: python3 -B tools/catalogue.py fetch --output target
-      - name: Build and package both profiles
-        run: |
-          set -euo pipefail
-          bash tools/debian12.sh cargo build --locked --release --no-default-features --bin kscript
-          bash tools/debian12.sh python3 -B tools/dist.py --bin-dir target/release --output dist --production
-          bash tools/debian12.sh cargo build --locked --release --features host,mcp,fmt,lsp,debug,ide,fast-build --bins
-          bash tools/debian12.sh python3 -B tools/dist.py --bin-dir target/release --output dist
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/catalogue.py fetch --output target
+      - id: minimal
+        if: *profile-event
+        continue-on-error: true
+        uses: ./.github/actions/ci-profile
+        with:
+          mode: restore
+          profile: minimal
+      - if: steps.minimal.outputs.hit != 'true'
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -I tools/ci_profile.py build minimal
+      - name: Package production
+        run: ${{ env.BUILD }} ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/dist.py --bin-dir target/release --output dist --production
+      - id: dev
+        if: *profile-event
+        continue-on-error: true
+        uses: ./.github/actions/ci-profile
+        with:
+          mode: restore
+          profile: dev
+      - if: steps.dev.outputs.hit != 'true'
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -I tools/ci_profile.py ${{ steps.dev.outcome == 'skipped' && 'build-full' || 'build' }} dev
+      - name: Package developer tools
+        run: ${{ env.BUILD }} ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/dist.py --bin-dir target/release --output dist
       - name: Install and run both archives on Debian 12
+        if: runner.os == 'Linux'
         run: bash tests/installer/debian12.sh dist
+
+  package-native:
+    needs: platforms
+    if: *profile-event
+    permissions:
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15-intel, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    env:
+      KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
+      KSCRIPT_FAST_TARGET: ''
+      KSCRIPT_TEST_NO_OPT: '1'
+      BUILD: ''
+    timeout-minutes: 25
+    steps: *native-steps
 
   # The Apple Silicon release binaries, built on Linux: optimised builds are the
   # Mac's slowest work. package-macos installs and runs them natively.
   macos-binaries:
     needs: platforms
     if: contains(fromJSON(needs.platforms.outputs.os), 'macos-15')
+    permissions:
+      actions: read
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -432,34 +540,37 @@ jobs:
     runs-on: ${{ !startsWith(github.ref, 'refs/heads/mergify/merge-queue/') && !startsWith(github.head_ref, 'mergify/') && github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.WARDEN_LINUX || 'ubuntu-24.04' }}
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - *profile-checkout
+      - id: cross
+        if: *profile-event
+        continue-on-error: true
+        uses: ./.github/actions/ci-profile
         with:
-          ref: ${{ inputs.candidate || github.sha }}
-          persist-credentials: false
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+          mode: restore
+          profile: macos-${{ matrix.profile }}
+      - if: steps.cross.outputs.hit != 'true'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           cache-bin: 'false'
           key: ${{ matrix.profile == 'dev' && 'macos-binaries' || 'macos-production' }}
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-      # After rust-cache: a partial cache restore empties target/.
       - name: Prepare the macOS linker
+        if: steps.cross.outputs.hit != 'true'
         run: python3 -B tools/macos_cross.py --env "$GITHUB_ENV"
-      - name: Build production
-        if: matrix.profile == 'prod'
-        run: |
-          cargo build --locked --release --no-default-features --bin kscript --target aarch64-apple-darwin
-          mkdir macos
-          cp target/aarch64-apple-darwin/release/kscript macos/
-      - name: Build developer tools
-        if: matrix.profile == 'dev'
+      - if: steps.cross.outputs.hit != 'true' && (matrix.profile == 'prod' || !inputs.candidate)
+        run: python3 -I tools/ci_profile.py build macos-${{ matrix.profile }}
+      - name: Build fully optimised candidate tools
+        if: matrix.profile == 'dev' && inputs.candidate != ''
         env:
-          CARGO_PROFILE_RELEASE_LTO: ${{ inputs.candidate && 'fat' || 'off' }}
-          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: ${{ inputs.candidate && '1' || '16' }}
+          CARGO_PROFILE_RELEASE_LTO: 'fat'
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '1'
+        run: cargo build --locked --release --features host,mcp,fmt,lsp,debug,ide,fast-build --bins --target aarch64-apple-darwin
+      - name: Stage Apple Silicon executables
         run: |
-          cargo build --locked --release --features host,mcp,fmt,lsp,debug,ide,fast-build --bins --target aarch64-apple-darwin
-          out=target/aarch64-apple-darwin/release
           mkdir macos
-          cp "$out/kscript" "$out/kscript-fmt" "$out/kscript-css" macos/
+          out=target/aarch64-apple-darwin/release
+          cp "$out/kscript" macos/
+          if [[ "${{ matrix.profile }}" == dev ]]; then cp "$out/kscript-fmt" "$out/kscript-css" macos/; fi
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
           name: macos-binaries-${{ matrix.profile }}
@@ -468,7 +579,11 @@ jobs:
           retention-days: 3
 
   package-macos:
-    needs: macos-binaries
+    needs: platforms
+    if: contains(fromJSON(needs.platforms.outputs.os), 'macos-15')
+    permissions:
+      contents: read
+      actions: read
     strategy:
       fail-fast: false
       matrix:
@@ -476,12 +591,23 @@ jobs:
     env:
       KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
     runs-on: ${{ !startsWith(github.ref, 'refs/heads/mergify/merge-queue/') && !startsWith(github.head_ref, 'mergify/') && github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.WARDEN_MACOS || 'macos-15' }}
-    timeout-minutes: 25
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ inputs.candidate || github.sha }}
           persist-credentials: false
+      - name: Fetch the catalogue named by catalogue.json
+        run: python3 -B tools/catalogue.py fetch --output target
+      - uses: orimovo/scurry/wait-artifacts@v0.3.0-beta.5
+        with:
+          names: |
+            macos-binaries-prod
+            macos-binaries-dev
+          producers: |
+            macos-binaries (prod)
+            macos-binaries (dev)
+          timeout: 1200
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: macos-binaries-prod
@@ -492,8 +618,6 @@ jobs:
           path: macos/dev
       # Artifacts drop the executable bit.
       - run: chmod +x macos/*/*
-      - name: Fetch the catalogue named by catalogue.json
-        run: python3 -B tools/catalogue.py fetch --output target
       - name: Rehearse unsigned production preview
         if: matrix.suite == 'install'
         run: |
@@ -548,6 +672,9 @@ jobs:
   # The six isolated checks start with the same compiler. Save the attempt
   # with the build so rerunning one failed check can reuse that artifact.
   soak-build:
+    permissions:
+      contents: read
+      actions: read
     outputs:
       attempt: ${{ github.run_attempt }}
     needs: platforms
@@ -560,14 +687,30 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ inputs.candidate || github.sha }}
+          fetch-depth: 2
           persist-credentials: false
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - id: soak
+        if: >-
+          !inputs.candidate &&
+          ((github.event_name == 'push' && startsWith(github.ref, 'refs/heads/mergify/merge-queue/')) ||
+           (github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && github.ref != 'refs/heads/main'))
+        uses: orimovo/scurry@v0.3.0-beta.5
+        with:
+          role: preflight
+          preflight: restore
+          preflight-early: true
+          preflight-key: soak-host-fast-build-musl
+          preflight-path: target/release/kscript
+      - if: steps.soak.outputs.preflight-hit != 'true'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           cache-bin: 'false'
           key: soak
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-      - run: rustup target add x86_64-unknown-linux-musl
-      - run: cargo build --locked --release --features host,fast-build --bin kscript
+      - if: steps.soak.outputs.preflight-hit != 'true'
+        run: rustup target add x86_64-unknown-linux-musl
+      - if: steps.soak.outputs.preflight-hit != 'true'
+        run: cargo build --locked --release --features host,fast-build --bin kscript
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
           name: soak-compiler-${{ github.run_attempt }}
@@ -638,20 +781,21 @@ jobs:
           key: profile
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       - name: Install the instruction profiler
-        run: |
-          if ! command -v valgrind >/dev/null; then
-            sudo apt-get update -qq
-            sudo apt-get install -y --no-install-recommends valgrind
-          fi
-          valgrind --version
+        uses: ./candidate/.github/actions/apt
+        with:
+          package: valgrind
       - name: Build both optimized CLIs with symbols
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$CANDIDATE"
           test "$(git -C ../base rev-parse HEAD)" = "$BASE"
           toolchain=$(rustup show active-toolchain | cut -d' ' -f1)
-          (cd ../base && cargo +"$toolchain" build --locked --release --no-default-features --bin kscript --target-dir target/base-build)
-          cargo build --locked --release --no-default-features --bin kscript --target-dir target/candidate-build
+          (cd ../base && cargo +"$toolchain" build --locked --release --no-default-features --bin kscript --target-dir target/base-build) &
+          base_pid=$!
+          status=0
+          cargo build --locked --release --no-default-features --bin kscript --target-dir target/candidate-build || status=$?
+          wait "$base_pid" || status=$?
+          exit "$status"
       - name: Compare compiler and VM instruction counts
         run: |
           set -euo pipefail
@@ -680,7 +824,7 @@ jobs:
   # report this name (tools/check.py).
   ci-ok:
     if: always()
-    needs: [platforms, tests, package, package-linux-minimal, package-linux-dev, package-windows-attacks, library-service, libraries, package-install, package-growth, package-attacks, package-linux-arm64, macos-binaries, package-macos, performance, soak-build, soak, profile, site]
+    needs: [platforms, tests, package, package-linux-minimal, package-linux-dev, package-windows-attacks, library-service, libraries, package-install, package-growth, package-attacks, package-linux-arm64, package-native, macos-binaries, package-macos, performance, soak-build, soak, profile, site]
     permissions:
       actions: read
     runs-on: ubuntu-24.04
@@ -694,6 +838,7 @@ jobs:
         shell: bash
         env:
           EVENT: ${{ startsWith(github.ref, 'refs/heads/mergify/merge-queue/') && 'queue' || github.event_name }}
+          NATIVE: *profile-event
           NEEDS: ${{ toJSON(needs) }}
         run: |
           refused=$(jq -r --arg event "$EVENT" '
@@ -705,9 +850,10 @@ jobs:
             | (if $chosen.docs == "true"
                then ["package", "package-linux-minimal", "package-linux-dev", "package-windows-attacks", "package-install", "package-growth", "package-attacks", "performance", "soak-build", "soak", "profile"]
                else [] end) as $docs
+            | (if env.NATIVE == "false" then ["package-native"] else [] end) as $native
             | to_entries[]
             | select(.value.result != "success" or .key == "libraries" and (.value.outputs.passed // "" | IN("", "0")))
-            | select((.value.result == "skipped" and (.key | IN(($platforms + $site + $libraries + $docs)[]))) | not)
+            | select((.value.result == "skipped" and (.key | IN(($platforms + $site + $libraries + $docs + $native)[]))) | not)
             | "::error::\(.key): \(.value.result)\(if .value.result == "success" then ", but no check ran" else "" end)"' <<< "$NEEDS")
           if [ -n "$refused" ]; then echo "$refused"; exit 1; fi
       - uses: orimovo/mergify-config/ci-ok@eed808d357fdbbe002093b094559f65c8a9fa9c0 # v1

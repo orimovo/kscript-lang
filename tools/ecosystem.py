@@ -152,7 +152,9 @@ LANES = {
         "long": {"tests/portable.py", "tests/client_web.py", "tests/report.py"},
         "database": {"tests/database_command.py", "tests/accounts.py", "tests/delivery.py"},
         "storage": {"tests/storage.py", "tests/redis.py", "tests/atomic.py", "tests/orm_queries.py"},
-        "mail": {"tests/rooms.py", "tests/mail_smtp.py", "tests/mail.py", "tests/mail_modes.py"},
+        # Run 52163113557: rooms took 42 s, the three mail checks together 44 s.
+        "rooms": {"tests/rooms.py"},
+        "mail": {"tests/mail_smtp.py", "tests/mail.py", "tests/mail_modes.py"},
         "examples": {"tests/readme_examples.py", "tests/ai.py", "tests/ai_errors.py", "tests/ai_config.py",
                      "tests/make_auth.py", "tests/signed_in.py", "tests/application.py", "tests/issues_web.py",
                      "tests/job_blocks.py", "tests/client_files.py"},
@@ -163,6 +165,8 @@ LANES = {
         "projects": {"tests/new_projects.py"},
         "insight": {"tests/queue_insight.py"},
         "state": {"tests/shared_state.py"},
+        # The schedule check took 55 s, the remaining default checks 18 s.
+        "schedule": {"tests/schedule.py"},
     },
     "deaths": {
         # Do not use --only here. The aggregate death count must still be checked.
@@ -237,8 +241,9 @@ def check(args, output, seconds=SECONDS):
     return 0
 
 
-def follow(process, progress):
+def follow(process, progress, started):
     """Print what the checks say as they say it, until the list ends."""
+    first = True
     with open(progress, encoding="utf-8") as heard:
         while True:
             try:
@@ -246,6 +251,9 @@ def follow(process, progress):
             except subprocess.TimeoutExpired:
                 pass
             while line := heard.readline():
+                if first:
+                    print(f"Time before first check  {time.monotonic() - started:.1f} s", flush=True)
+                    first = False
                 print(line, end="", flush=True)
             if process.returncode is not None:
                 return process.returncode
@@ -272,7 +280,7 @@ def run_list(path, args, libraries, output, part=None):
         # On Windows a bare `bash` is the one of WSL, whatever PATH says.
         process = subprocess.Popen([shutil.which("bash") or "bash", path, *args], cwd=libraries, env=env,
                                    stdin=subprocess.DEVNULL, stdout=out, stderr=errors)
-        code = follow(process, progress)
+        code = follow(process, progress, started)
     print(f"ended  {time.monotonic() - started:.0f} s  {path}", flush=True)
     printed, said = (file.read_text(encoding="utf-8", errors="replace") for file in (printed, log))
     rows = [json.loads(line) for line in kept.read_text(encoding="utf-8").splitlines()] if kept.exists() else []

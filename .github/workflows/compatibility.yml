@@ -191,10 +191,12 @@ jobs:
           - {os: ubuntu-24.04, part: rest, lane: database}
           - {os: ubuntu-24.04, part: rest, lane: storage}
           - {os: ubuntu-24.04, part: rest, lane: mail}
+          - {os: ubuntu-24.04, part: rest, lane: rooms}
           - {os: ubuntu-24.04, part: rest, lane: examples}
           - {os: ubuntu-24.04, part: queues, lane: projects}
           - {os: ubuntu-24.04, part: queues, lane: insight}
           - {os: ubuntu-24.04, part: queues, lane: state}
+          - {os: ubuntu-24.04, part: queues, lane: schedule}
           - {os: ubuntu-24.04, part: deaths, lane: generators}
     runs-on: ${{ matrix.os }}
     # A run that passes takes about 10 minutes. After a failure it also builds the
@@ -278,6 +280,11 @@ jobs:
           ref: ${{ inputs.base }}
           path: target/base
           persist-credentials: false
+      - name: Prepare Redis for service checks
+        if: runner.os == 'Linux' && matrix.part != 'packages'
+        uses: ./.github/actions/apt
+        with:
+          package: redis-server
       - name: Run every library test and example
         id: libraries
         env:
