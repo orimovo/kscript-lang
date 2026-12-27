@@ -145,6 +145,11 @@ jobs:
       - if: runner.os == 'Linux'
         run: rustup target add x86_64-unknown-linux-musl
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        # Archive consumers only need build dependencies for extra Cargo
+        # suites. A missing or incompatible archive can still build cold.
+        if: >-
+          needs.archives.result != 'success' || runner.os == 'Linux' ||
+          (matrix.suite == 'default' && (matrix.shard == 2 || matrix.shard == inputs.of))
         with:
           cache-bin: 'false'
           key: frontend
@@ -155,7 +160,7 @@ jobs:
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/catalogue.py fetch --output target
       - if: matrix.suite == 'host' && matrix.shard == 1 && inputs.only == ''
         run: cargo fmt --all --check
-      - if: matrix.suite == 'host' && matrix.shard == 1 && inputs.only == '' && runner.os != 'Windows'
+      - if: matrix.suite == 'host' && matrix.shard == 1 && inputs.only == '' && runner.os == 'Linux'
         run: &workspace-lint cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
       - *install-nextest
       - id: download
@@ -245,8 +250,8 @@ jobs:
         run: python3 -B tools/starter_upgrade.py --new target/debug/kscript
       - if: matrix.suite == 'default' && matrix.shard == inputs.of
         run: cargo nextest run --locked --features fmt --test it -E 'test(/^formatter::/)'
-      # Windows runs this build in its own job below.
-      - if: matrix.suite == 'host' && matrix.shard == 2 && inputs.only == '' && matrix.os != 'windows-2022'
+      # Windows and macOS run this build in parallel with the archives.
+      - if: matrix.suite == 'host' && matrix.shard == 2 && inputs.only == '' && runner.os == 'Linux'
         run: &parallel-tests cargo nextest run --locked --features parallel-exec,host --bin kscript --test it -E 'kind(bin) | test(/^(parallel|parallel_reads)::/)'
       # Last: it builds kscript again, with a throwaway publisher key.
       - name: Refuse a catalogue that its publisher did not sign
@@ -256,35 +261,35 @@ jobs:
         if: failure()
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/failed_tests.py target/nextest/default/junit.xml
 
-  # Only when the caller selected the full Windows suite. Use the same
-  # catalogue, nextest digest and test filter as the other platforms.
-  parallel-windows:
-    if: ${{ !inputs.docs && inputs.only == '' && contains(fromJSON(inputs.os), 'windows-2022') }}
-    runs-on: ${{ !startsWith(github.ref, 'refs/heads/mergify/merge-queue/') && !startsWith(github.head_ref, 'mergify/') && github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.WARDEN_WINDOWS || 'windows-2022' }}
+  # These builds don't use the archives. Start them alongside the producers.
+  parallel:
+    if: >-
+      !inputs.docs && inputs.only == '' &&
+      (contains(fromJSON(inputs.os), 'windows-2022') || contains(fromJSON(inputs.os), 'macos-15'))
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(inputs.os) }}
+        exclude:
+          - os: ubuntu-24.04
+    runs-on: *test-runner
     timeout-minutes: 25
-    env:
-      KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
-      KSCRIPT_TEST_NO_OPT: '1'
-      CARGO_PROFILE_DEV_DEBUG: '0'
+    env: *test-environment
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ inputs.candidate || github.sha }}
-          persist-credentials: false
+      - *test-checkout
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           cache-bin: 'false'
           shared-key: frontend-frontend
           save-if: false
-      - run: python -B tools/catalogue.py fetch --output target
-      - run: python -B tools/nextest.py
-      # Keep the lint on Windows, on its shortest job. Run it after tests
-      # so a lint failure never prevents this suite from running.
+      - run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/catalogue.py fetch --output target
+      - *install-nextest
+      # A lint failure must not prevent the tests from running.
       - id: parallel
         run: *parallel-tests
       - name: Name the failed tests
         if: failure()
-        run: python -B tools/failed_tests.py target/nextest/default/junit.xml
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/failed_tests.py target/nextest/default/junit.xml
       - if: ${{ !cancelled() && (steps.parallel.outcome == 'success' || steps.parallel.outcome == 'failure') }}
         run: *workspace-lint
 

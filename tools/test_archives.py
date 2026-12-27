@@ -27,6 +27,19 @@ class TestArchives(unittest.TestCase):
                       "--extract-to . --extract-overwrite " + partition + "\n", tests)
         self.assertIn("run: *run-archive", tests)
 
+    def test_parallel_build_and_lint_run_once_per_selected_platform(self):
+        frontend, parallel = WORKFLOW.split("\n  frontend:\n")[1].split("\n  parallel:\n")
+        parallel = parallel.split("\n  documents:\n")[0]
+        for shard, command in ((1, "workspace-lint"), (2, "parallel-tests")):
+            self.assertIn(f"matrix.shard == {shard} && inputs.only == '' && runner.os == 'Linux'\n"
+                          f"        run: &{command} ", frontend)
+            self.assertEqual(parallel.count(f"run: *{command}"), 1)
+        self.assertNotIn("needs:", parallel)
+        self.assertIn("!inputs.docs && inputs.only == ''", parallel)
+        self.assertIn("contains(fromJSON(inputs.os), 'windows-2022') || contains(fromJSON(inputs.os), 'macos-15')", parallel)
+        self.assertIn("os: ${{ fromJSON(inputs.os) }}\n        exclude:\n          - os: ubuntu-24.04", parallel)
+        self.assertIn("fail-fast: false", parallel)
+
     def test_compile_time_paths_and_revision_must_match(self):
         # Exercise the workflow's decision on another runner without downloading an artifact.
         script = textwrap.dedent(WORKFLOW.split("<<'PYTHON'\n")[1].split("\n          PYTHON")[0])
