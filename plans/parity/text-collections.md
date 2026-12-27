@@ -1,6 +1,6 @@
 # Text and lists: old KScript against native
 
-[All areas](README.md). 99 of 109 work.
+[All areas](README.md). 100 of 109 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -65,7 +65,7 @@
 | 03-059 | Most and least common items, also by a field | ✅ Works |  | src/values.rs:163. Rarest first: `xs->unique()->sortBy(fn(x) => xs->countOf(x))`. By a field: `common()` on the mapped keys, then the first item of each Test: tests/methods.rs::list_transformations_and_map_updates_leave_sources_unchanged |  |  |
 | 03-060 | Keep or drop items of one type | ✅ Works |  | `filter(fn(x) => x->type() in ["int", "float"])` |  |  |
 | 03-061 | Every way to pick some items | ✅ Works |  | `items->combinations(2)` of kscript/collections; `pick[0]` is the first of a pick. Test: libraries/kscript-collections/src/collections.test.kscript in kscript-libraries |  |  |
-| 03-062 | Every order of the items | 🔨 Partly | low | `items->permutations()` of kscript/collections (libraries/kscript-collections/src/collections.test.kscript) | Eight items (40,320 orders) pass the 10,000 item limit until the memory budget is the limit (PR 464) |  |
+| 03-062 | Every order of the items | ✅ Works | low | `items->permutations()` of kscript/collections; eight items give all 40,320 orders (run on 27 December) | | |
 | 03-063 | Median and standard deviation of a list | ✅ Works |  | No method. Two or three lines each with `sortBy`, `average` and `** 0.5` (statistics as a whole: area 04) |  |  |
 | 03-064 | Rows and columns of a grid, turning and flipping it | ✅ Works |  | `g[r][c]`, and one line for the columns. For lines of different lengths, filter the rows long enough first |  |  |
 | 03-065 | Where a value is in a grid | ✅ Works |  | No method. A two-line loop |  |  |
