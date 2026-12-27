@@ -115,11 +115,14 @@ class ReleaseWorkflowTests(unittest.TestCase):
         # a name is used once.
         def uploads(name):
             text = (TOOLS.parent / ".github/workflows" / name).read_text()
-            return set(re.findall(r"upload-artifact@.*\n(?:.*\n)??        with:\n          name: (\S+)", text))
+            names = re.findall(r"upload-artifact@.*\n(?:.*\n)??        with:\n          name: ([^\n]+)", text)
+            return {name.split(" #", 1)[0].strip() for name in names}
         tests, ci, release = uploads("tests.yml"), uploads("ci.yml"), uploads("release.yml")
         self.assertIn("example-comparison", tests)
         self.assertFalse(tests & (ci | release))
-        self.assertIn("macos-binaries", ci)
+        self.assertIn("macos-binaries-${{ matrix.profile }}", ci)
+        for profile in ("prod", "dev"):
+            self.assertNotIn(f"macos-binaries-{profile}", tests | release)
         self.assertIn("release-macos-binaries", release)
         self.assertFalse(ci & release)
 
