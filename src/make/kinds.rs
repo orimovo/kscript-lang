@@ -1369,7 +1369,7 @@ impl Build<'_> {
             let full = format!("{}{path}", target.prefix);
             let full = full.trim_end_matches('/');
             for (file, route, before) in &there {
-                if route.method != *method {
+                if route.method != *method && route.method != "any" && method != "any" {
                     continue;
                 }
                 if let Some((module, handler)) = &route.needs {
@@ -1453,8 +1453,8 @@ impl Build<'_> {
         };
         let segments = segments(path)?;
         let method = self.words.value("--method").unwrap_or("get").to_lowercase();
-        if !["get", "post", "put", "patch", "delete"].contains(&method.as_str()) {
-            let help = "Use get, post, put, patch or delete";
+        if !["get", "post", "put", "patch", "delete", "options", "any"].contains(&method.as_str()) {
+            let help = "Use get, post, put, patch, delete, options or any";
             return Err(bad_word(&method, "Unknown method", help));
         }
         let name = match self.words.value("--name") {
@@ -1555,10 +1555,9 @@ impl Build<'_> {
             }
             return self.append(&target, &source, &line, &all, &[text]);
         }
-        let Some(to) = self.words.value("--to") else {
-            let help = format!("Write --to, --view or --resource. {help}");
-            return Err(refused("Say what answers this path", &help));
-        };
+        // Without a word about it, the path says who answers.
+        let by_path = action(path, &method);
+        let to = self.words.value("--to").unwrap_or(&by_path);
         let Some((controller, handler)) = to.split_once('.') else {
             return Err(bad_word(to, "Write the controller and its function", &help));
         };
@@ -1720,6 +1719,25 @@ impl Guards {
         e["file"] = json!(self.file);
         Err(e)
     }
+}
+
+/// `/books/:book/cover` is answered by `books.cover`, `GET /books` by
+/// `books.index` and `DELETE /books/:book` by `books.destroy`.
+fn action(path: &str, method: &str) -> String {
+    let parts: Vec<_> = path.split('/').filter(|p| !p.is_empty()).collect();
+    let mut plain = parts.iter().filter(|p| !p.starts_with(':'));
+    let controller = plain.next().copied().unwrap_or("home");
+    let usual = match method {
+        "post" => "store",
+        "put" | "patch" => "update",
+        "delete" => "destroy",
+        _ if parts.last().is_some_and(|p| p.starts_with(':')) => "show",
+        _ => "index",
+    };
+    let handler = plain
+        .next_back()
+        .map_or(usual.to_owned(), |last| camel(last));
+    format!("{controller}.{handler}")
 }
 
 /// The named segments of a path, each with its type if it has one.

@@ -320,10 +320,11 @@ kscript make route /health --to health.show --api
 | Part | Detail |
 | --- | --- |
 | Path | `:book` gives the handler a `Book` when the project has that model, else text. `:id<int>` gives a number |
+| Nothing but the path | `/books/:book/cover` is `books.cover`, `GET /books` is `books.index`, `POST` is `store`, `PUT` is `update`, `DELETE` is `destroy` and `/books/:book` is `show` |
 | `--to books.cover` | The function `cover` in `controllers/books.kscript`. If it is not there, it is added with the parameters of the path |
 | `--view About` | A view whose parameters all have a default |
 | `--resource pens` | Every standard handler that `controllers/pens.kscript` has |
-| `--method post` | `get` when left out |
+| `--method post` | `get` when left out. Also `options` and `any` |
 | `--api` | `routes/api.kscript`, below `/api`. Else `routes/web.kscript`. A program that lists one route file uses that one |
 | New route file | Also listed in the `bootstrap` block of the program |
 | Policy | A model with a policy gets `->can(…)` for its route. A policy without that function stops the command, and `--resource` is refused, because it asks no policy |
@@ -410,6 +411,34 @@ kscript env main.kscript
 | `.env.example` | The names of the variables, without values. An existing file stays as it is |
 
 Without `kscript/settings` in the project the file holds a plain interface with default values. Each new project has a `.gitignore` that keeps `.env` files out of the repository, except `.env.example`.
+
+## Your own kinds of file
+
+A file in `_templates/` whose first line says where to write is a kind of its own. `_templates/report.kscript`:
+
+```text
+// make: reports/{{file}}.kscript
+echo "{{Name}} by {{who}}"
+```
+
+`kscript make report Weekly --who Ann` writes `reports/weekly.kscript`. `{{Name}}`, `{{name}}` and `{{file}}` come from the name, and every other word from a flag of that name. There are no conditions or loops, nothing runs, and the file stays inside the project.
+
+## Flags of the built-in kinds
+
+| Flag | For | What it does |
+| --- | --- | --- |
+| `--force` | Every kind | Writes over files that are there |
+| `--dir app/models` | Every kind with a name | Puts the file there. `"paths": {"models": "app/models"}` in kscript.json does so every time |
+| A name such as `admin/User` | Every kind with a name | Puts the file in that folder |
+| `--timestamps`, `--soft-deletes` | `model` | The library keeps the times |
+| `--form` | `component --model` | A form that changes one row. It asks no policy |
+| `--message`, `--extends` | `error` | Its message, and the error it is a kind of |
+| `--min`, `--max` | `native` | The length of the text |
+| `--subject`, `--vars name,day` | `mail` | The subject, and a field for each name |
+| `--title`, `--layout` | `markdown` | The front matter |
+| `--template article\|report\|new` | `document` | How the document starts |
+
+`job` takes fields, and `const` takes `"size:int = 10"`. `kscript help make model` lists the flags of one kind.
 
 ## Customise a template
 

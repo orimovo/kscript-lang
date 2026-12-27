@@ -498,8 +498,7 @@ fn a_route_that_could_never_answer_is_refused() {
         assert_eq!(e["word"], path);
     }
     for args in [
-        &["route", "/x"][..],
-        &["route", "/x", "--to", "pens"],
+        &["route", "/x", "--to", "pens"][..],
         &["route", "/x", "--to", "../pens.show"],
         &["route", "/x", "--to", "pens.show()"],
         &["route", "/x", "--to", "pens.a", "--view", "About"],
@@ -845,4 +844,28 @@ fn a_project_adds_its_own_kinds_and_flags_fill_the_samples() {
         "It is gone",
     ]);
     work.check(&made);
+}
+
+#[test]
+fn a_path_alone_says_who_answers_it() {
+    let work = Work::site();
+    for (args, line) in [
+        (&["route", "/pens"][..], "get(\"/pens\", pens.index)"),
+        (&["route", "/pens/:pen"], "get(\"/pens/:pen\", pens.show)"),
+        (
+            &["route", "/pens/:pen/cap"],
+            "get(\"/pens/:pen/cap\", pens.cap)",
+        ),
+        (
+            &["route", "/pens", "--method", "post"],
+            "post(\"/pens\", pens.store)",
+        ),
+    ] {
+        work.make(args);
+        assert!(
+            work.read("routes/web.kscript").contains(line),
+            "{args:?} {}",
+            work.read("routes/web.kscript")
+        );
+    }
 }
