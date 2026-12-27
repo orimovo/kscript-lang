@@ -514,6 +514,32 @@ fn changed(old: &Files, new: &Files, name: &str) -> Option<String> {
         .or_else(|| records(old, name).find_map(|file| moved(file, new)))
 }
 
+/// The libraries that the project wrote itself: a folder that its manifest
+/// names, without the pin or the publisher of a copy. An edit of one is an edit
+/// of the project. A name alone does not say which library is meant, so every
+/// file that `records_of` hold under it lies in that folder.
+fn authored(project: &Project, records_of: &[&Files]) -> Names {
+    let Ok(app) = Package::load(project.root.clone(), None, PathBuf::new()) else {
+        return Names::new();
+    };
+    let inside = |name: &str, path: &str| {
+        let folder = resolve_path(&app, &app.root, path, true);
+        let folder = folder.and_then(|folder| lock_path(&project.root, &folder));
+        folder.is_ok_and(|folder| {
+            let held = records_of.iter().flat_map(|files| records(files, name));
+            let mut held = held.map(|(file, _)| file.strip_prefix(folder.as_str()));
+            held.all(|rest| rest.is_some_and(|rest| rest.starts_with('/')))
+        })
+    };
+    let own = app.dependencies.iter().filter(|(id, dep)| {
+        !id.starts_with("kscript/")
+            && dep.pin.is_none()
+            && dep.published.is_none()
+            && dep.path.as_ref().is_some_and(|path| inside(id, path))
+    });
+    own.map(|(id, _)| id.clone()).collect()
+}
+
 /// Whether a program that a lock names is still in the project. A lock is
 /// text, so its path may lead out, and a folder can be another project by now.
 fn holds(project: &Project, program: &str) -> Result<bool> {
@@ -605,8 +631,13 @@ pub(crate) fn verify(modules: &[Module], test: bool, mode: Mode, demand: Demand)
     {
         return Ok(data);
     }
+    // The developer's own libraries are edited like the rest of the project.
+    let authored = match mode {
+        Mode::Locked => Names::new(),
+        _ => authored(project, &[&found.packages, &lock.files]),
+    };
     // Name the first package file that differs, so the fix is clear.
-    for name in &found.names {
+    for name in found.names.iter().filter(|name| !authored.contains(*name)) {
         if let Some(path) = changed(&lock.files, &found.packages, name) {
             let list = writer(Some(name));
             return Err(drift(dev, list, Some((&path, "package-changed")), ""));
@@ -621,7 +652,15 @@ pub(crate) fn verify(modules: &[Module], test: bool, mode: Mode, demand: Demand)
         let blocked = name.map(|name| (name, "package-unlisted"));
         Err(drift(dev, writer(name), blocked, ""))
     };
-    if mode == Mode::Locked || recorded && mode == Mode::Check {
+    // Nothing differs but those, so a check passes once their rights do.
+    let mine = listed
+        && policy
+        && !edited
+        && new.is_empty()
+        && !stale.is_empty()
+        && stale.iter().all(|name| authored.contains(*name))
+        && (!recorded || base.len() == found.names.len());
+    if mode == Mode::Locked || recorded && mode == Mode::Check && !mine {
         return refused(new.first().filter(|_| test).map(|name| name.as_str()));
     }
     // Accepting more authority is always an explicit act: a widened or new
@@ -656,14 +695,44 @@ pub(crate) fn verify(modules: &[Module], test: bool, mode: Mode, demand: Demand)
             return Err(e);
         }
     }
+    if mode == Mode::Check && mine {
+        return Ok(data);
+    }
+    // Code that a right is given to is not replaced without a word.
+    let own = stale.iter().filter(|name| {
+        authored.contains(**name) && changed(&lock.files, &found.packages, name).is_some()
+    });
+    let own: Vec<&&String> = own.collect();
     // It is no program of the project, so it has no list and writes none.
     #[cfg(all(feature = "host", feature = "ide"))]
     if modules[0].path.ends_with(super::shell::FILE) {
+        if !own.is_empty() {
+            let notice = json!({"schemaVersion":1,"notice":"KS_LOCK_UPDATED",
+                "program":program,"added":[],"removed":[],"grants":[],"edited":own,
+                "kept":file_name(dev)})
+            .to_string();
+            // The shell checks its code more than once, and says it once.
+            static SAID: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+            let mut said = SAID.lock().unwrap_or_else(|held| held.into_inner());
+            // By the digests too: another change of the same library is told.
+            let digests = own.iter().flat_map(|name| records(&found.packages, name));
+            let digests: Vec<&Value> = digests.map(|(_, file)| &file["sha256"]).collect();
+            let told = format!("{notice}{}", json!(digests));
+            if *said != told {
+                eprintln!("{notice}");
+                *said = told;
+            }
+        }
         return Ok(data);
     }
     // Less authority waits for the main program or its own command. A test
     // file never gets a list of its own.
-    let kept = !main(&lock) && (!policy || stale.iter().any(|name| lock.shared(name, list)));
+    let before = rights(&lock.view(&base));
+    // An own library that holds the same rights is only edited.
+    let edit =
+        |name: &String| authored.contains(name) && before.get(name) == has.get(name.as_str());
+    let held = |name: &&String| !edit(name) && lock.shared(name, list);
+    let kept = !main(&lock) && (!policy || stale.iter().any(held));
     let unlisted = new.first().map(|name| name.as_str());
     if kept {
         return Err(drift(dev, lock.first(project, list), None, ""));
@@ -674,7 +743,6 @@ pub(crate) fn verify(modules: &[Module], test: bool, mode: Mode, demand: Demand)
     if aside {
         return Ok(data);
     }
-    let before = rights(&lock.view(&base));
     let removed: Vec<String> = if recorded {
         base.difference(&found.names).cloned().collect()
     } else {
@@ -687,10 +755,13 @@ pub(crate) fn verify(modules: &[Module], test: bool, mode: Mode, demand: Demand)
         .filter(|(name, held)| found.names.contains(*name) && before.get(name) != Some(held))
         .map(|(name, _)| name)
         .collect();
-    let notice = json!({"schemaVersion":1,"notice":"KS_LOCK_UPDATED",
+    let mut notice = json!({"schemaVersion":1,"notice":"KS_LOCK_UPDATED",
         "program":if test { "tests" } else { &program },
         "added":new,"removed":removed,"grants":grants});
-    let said = !grants.is_empty() || !removed.is_empty();
+    if !own.is_empty() {
+        notice["edited"] = json!(own);
+    }
+    let said = !grants.is_empty() || !removed.is_empty() || !own.is_empty();
     let leads = leads || main(&lock);
     if test {
         let names = found.names.difference(&base).cloned();
@@ -729,7 +800,13 @@ pub(super) fn verify_open(all: &[Module], plain: &[Module]) -> Result<()> {
     let Some(lock) = Lock::parse(&read(&path, &mut (LIMIT as u64))?, project, dev) else {
         return covered;
     };
-    for (path, file) in &Reached::of(all)?.packages {
+    let opened = Reached::of(all)?.packages;
+    let authored = authored(project, &[&opened, &lock.files]);
+    for (path, file) in &opened {
+        let name = file["manifest"]["name"].as_str();
+        if name.is_some_and(|name| authored.contains(name)) {
+            continue;
+        }
         let held = lock.files.get(path);
         if held.is_some_and(|held| held["sha256"] != file["sha256"]) {
             let list = lock.first(project, List::Tests);
@@ -1175,7 +1252,39 @@ pub fn lock_program(modules: &[Module]) -> Result<Value> {
     let lines = relock(project, dev, &program, false, &found)?;
     let mut data = found.data(&program, dev);
     data["programs"] = lines;
+    // One `kscript lock` renews the development lock of the project too. The
+    // production lock is written by now, so a failure here is reported.
+    if !dev && project.main() == Some(&program) {
+        let kept = |why: Value| Some(json!({"kept": file_name(true), "why": why}));
+        if let Some(done) = renew_development(project, &program).unwrap_or_else(kept) {
+            data["development"] = done;
+        }
+    }
     Ok(data)
+}
+
+/// Renews kscript.dev.lock, when the project has one that the main program or
+/// only the tests are on. Says why when it is there and stays as it was.
+fn renew_development(project: &Project, main: &str) -> Result<Option<Value>> {
+    let path = project.root.join(file_name(true));
+    if !lock_exists(&path)? {
+        return Ok(None);
+    }
+    let kept = |why: &str| Ok(Some(json!({"kept": file_name(true), "why": why})));
+    let renewed = |lines: Value| Ok(Some(json!({"programs": lines})));
+    let Some(old) = Lock::parse(&read(&path, &mut (LIMIT as u64))?, project, true) else {
+        return kept("It cannot be read as a lock of this project");
+    };
+    if old.programs.contains_key(main) {
+        let found = Reached::of(&load(&project.root.join(main), true)?)?;
+        return renewed(relock(project, true, main, false, &found)?);
+    }
+    #[cfg(feature = "testing")]
+    if old.programs.is_empty() && old.tests.is_some() {
+        let found = crate::test_runner::reached(&project.root)?;
+        return renewed(relock(project, true, "", true, &found)?);
+    }
+    kept("It does not list the main program")
 }
 
 /// `kscript lock --tests`: what every test file and example of the project

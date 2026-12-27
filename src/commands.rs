@@ -24,12 +24,20 @@ mod tools_registry;
 use tools_registry::CHROME;
 pub(crate) use tools_registry::{available, discovery, registrations};
 
+#[path = "bundle.rs"]
+mod bundle;
+#[path = "menu.rs"]
+mod listing;
+pub(crate) use listing::menu;
 #[path = "lib_change.rs"]
 mod change;
+#[path = "lib_global.rs"]
+mod global;
 #[path = "install.rs"]
 mod install;
 #[path = "lib_update.rs"]
 mod update;
+pub(crate) use global::update_global;
 pub(crate) use install::{remove, why};
 pub(crate) use update::update;
 
@@ -237,6 +245,31 @@ pub(crate) fn add(spec: &str, global: bool, allow: &[String]) -> Result<Value> {
     }
     // Report an unmet compiler range before writing a manifest or lock.
     release.compiler()?;
+    if bundle::is(&data) {
+        // Before anything is written.
+        crate::modules::bundle_list(data.as_object().ok_or_else(manifest_error)?)?;
+        if !allow.is_empty() {
+            let message = "A bundle gives no rights: add the package that needs one by name";
+            return Err(error("KS_USAGE", message));
+        }
+        let members = bundle::members(&data);
+        let root = if global {
+            let root = crate::global_root()?;
+            fs::create_dir_all(&root).map_err(|_| denied())?;
+            root
+        } else {
+            PathBuf::from(".")
+        };
+        match local {
+            true => install::own(&root, spec, &release)?,
+            false => install::install(&root, release, libraries.as_ref(), &[])?,
+        };
+        let done = bundle::gather(&members, global, false)?;
+        return Ok(json!({
+            "package": id, "version": ver, "bundle": true, "members": done.added,
+            "skipped": done.skipped, "needs": done.needs
+        }));
+    }
     let mut installed = json!({"package":id,"version":ver,"sourceSha256":package_digest(&release.source,&release.parts),"manifestSha256":digest(&release.manifest)});
     if let Some(entries) = data["commands"].as_object()
         && entries.values().any(Value::is_object)

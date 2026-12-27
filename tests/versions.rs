@@ -539,3 +539,13 @@ fn a_pin_leaves_a_project_file_that_changed_meanwhile() {
     assert_eq!(refusal(&ran), "KS_IO");
     assert_eq!(computer.read("shop/kscript.json"), format!("{newer}\n"));
 }
+
+#[test]
+fn a_project_pin_chooses_no_release_for_user_wide_tools() {
+    let computer = Computer::new("global");
+    computer.keep("1.0.0", true);
+    let pinned = r#"{"schemaVersion":1,"kscript":"1.0.0"}"#;
+    computer.write("shop/kscript.json", pinned);
+    let ran = computer.run(&["lib", "update", "--global", "--json"]);
+    assert!(!said(&ran).contains("kept 1.0.0"), "{ran:?}");
+}

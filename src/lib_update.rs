@@ -6,6 +6,7 @@
 //! `kscript make app` copies libraries without a pin. Such a copy counts as
 //! installed only while its bytes are exactly those of a release.
 use super::super::locks::Renewal;
+use super::bundle;
 use super::change::{Change, exact, folder, missing, occupied, slug};
 use super::install::{Check, Release, conflict, declared, manifest, shares};
 use super::*;
@@ -53,13 +54,25 @@ pub(super) fn newer(version: &str, had: Option<&str>) -> bool {
     }
 }
 
-fn outcome(id: &str, version: Option<&str>, reason: &str) -> Value {
+pub(super) fn outcome(id: &str, version: Option<&str>, reason: &str) -> Value {
     json!({"package": id, "version": version, "reason": reason})
 }
 
 /// Why an update of packages that were named changes nothing.
-fn refused(id: &str, reason: &str) -> Value {
+pub(super) fn refused(id: &str, reason: &str) -> Value {
     let (message, help) = match reason {
+        "local" => (
+            "This tool was added from a folder, not from the KScript release",
+            "Add it again from its folder: kscript lib add ./FOLDER --global",
+        ),
+        "right" => (
+            "The new version needs a right, which a user-wide tool cannot have",
+            "The old version stays. Add the library to a project to give it the right.",
+        ),
+        "command" => (
+            "The new version no longer offers a user-wide command like this one",
+            "The old version stays. Add the new one to a project.",
+        ),
         "changed" => (
             "The folder of this library was changed",
             "Move the folder away, so that your changes stay in it, then update again.",
@@ -132,6 +145,48 @@ fn alone(id: &str, kept: &[String], cause: Value) -> Value {
 
 pub(crate) fn update(names: &[String], dry: bool, anyway: bool) -> Result<Value> {
     let root = Path::new(".");
+    let bundles = bundle::declared(root)?;
+    let mut reply = update_at(root, names, dry, anyway)?;
+    let named = |(id, _): &&(String, Value)| names.is_empty() || names.contains(id);
+    let bundles: Vec<_> = bundles.iter().filter(named).cloned().collect();
+    let (done, dropped) =
+        bundle::follow(root, &bundles, false, dry).map_err(|e| after(e, &reply, dry))?;
+    merge(&mut reply, done, dropped, dry);
+    Ok(reply)
+}
+
+/// A failure after the update moved packages says which, so that none is lost
+/// from sight.
+pub(super) fn after(mut e: Value, reply: &Value, dry: bool) -> Value {
+    if !dry {
+        e["updated"] = reply["updated"].clone();
+    }
+    e
+}
+
+/// Puts what the bundles brought into the reply of an update.
+pub(super) fn merge(reply: &mut Value, done: bundle::Added, dropped: Vec<Value>, dry: bool) {
+    if !dry && !done.added.is_empty() {
+        reply["changed"] = json!(true);
+    }
+    // One entry for a package: that its bundle dropped it says more.
+    if let Some(kept) = reply["kept"].as_array_mut() {
+        kept.retain(|item| !dropped.iter().any(|d| d["package"] == item["package"]));
+    }
+    for (key, items) in [
+        ("added", done.added),
+        ("needs", done.needs),
+        ("kept", done.skipped),
+        ("kept", dropped),
+    ] {
+        if let Some(list) = reply[key].as_array_mut() {
+            list.extend(items);
+        }
+    }
+}
+
+/// The update of the packages that the manifest in `root` declares.
+pub(super) fn update_at(root: &Path, names: &[String], dry: bool, anyway: bool) -> Result<Value> {
     let libraries = Catalogue::load()?;
     if !has_manifest(root)? {
         return Err(error(

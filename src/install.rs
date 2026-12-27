@@ -99,7 +99,9 @@ impl Release {
                 "manifestSha256": digest(&self.manifest)
             }
         });
-        if self.id == "kscript/providers" {
+        if let Some(labels) = self.info["bundle"]["labels"].as_array() {
+            dep["labels"] = json!(labels);
+        } else if self.id == "kscript/providers" {
             dep["labels"] = json!(["dev", "ci", "providers"]);
         } else if matches!(self.id.as_str(), "kscript/test" | "kscript/test-app") || self.tool() {
             dep["labels"] = json!(["dev", "local", "ci"]);
@@ -170,7 +172,11 @@ fn of(id: &str, mut e: Value) -> Value {
 
 /// The packages a manifest lets the application choose.
 pub(super) fn shares(info: &Value) -> impl Iterator<Item = &String> {
-    let dependencies = info["dependencies"].as_object().into_iter().flatten();
+    // What a bundle lists is added one by one, and needs no bundle afterwards.
+    let listed = info["dependencies"]
+        .as_object()
+        .filter(|_| !super::bundle::is(info));
+    let dependencies = listed.into_iter().flatten();
     dependencies
         .filter(|(_, dep)| dep["shared"] == true)
         .map(|(id, _)| id)

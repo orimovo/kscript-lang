@@ -703,8 +703,10 @@ fn changed_bytes_of_a_bundle_or_a_member_are_drift() {
         let path = p.root.join(format!("libraries/{file}/src/index.kscript"));
         let text = fs::read_to_string(&path).unwrap() + "\n// changed\n";
         fs::write(path, text).unwrap();
-        p.fails(&["run", MAIN], "KS_LOCK_DRIFT");
         p.fails(&["run", MAIN, "--locked"], "KS_LOCK_DRIFT");
+        // An edit of an own library renews the lock of a run without it.
+        p.ok(&["run", MAIN]);
+        p.ok(&["run", MAIN, "--locked"]);
     }
 }
 
@@ -749,7 +751,7 @@ fn a_second_program_has_the_members_it_names_on_its_own_list() {
     data["files"][site]["exports"]["html"] = json!("acme/view");
     p.put("kscript.lock", &format!("{data:#}\n"));
     for program in ["other.kscript", MAIN] {
-        let refused = p.fails(&["check", program], "KS_LOCK_DRIFT");
+        let refused = p.fails(&["check", program, "--locked"], "KS_LOCK_DRIFT");
         assert_eq!(refused["fix"], "package-changed", "{program}");
     }
 }
@@ -1380,12 +1382,12 @@ mod completion {
                 assert_ne!(items(file, member), 0, "{file} {member}");
             }
         }
-        // A changed file that the lock holds is not offered to either.
+        // So is an edit of an own library, to both.
         let view = "libraries/acme-view/src/index.kscript";
         p.put(view, &format!("{VIEW}export fn more(): int => 1\n"));
         for file in [MAIN, "other.kscript"] {
             for member in ["html", "view", "badge"] {
-                assert_eq!(items(file, member), 0, "{file} {member}");
+                assert_ne!(items(file, member), 0, "{file} {member}");
             }
         }
     }
@@ -1435,10 +1437,10 @@ mod completion {
         p.lock();
         let source = "import \"acme/site\" as web\necho web.badge.▏";
         assert_eq!(complete(&p, source)["items"], json!(["block()", "shown()"]));
-        // The bytes the lock holds must still match.
+        // An edit of an own library needs no new lock to be offered.
         let file = "libraries/acme-html/src/index.kscript";
         p.put(file, &HTML.replace("= 7", "= 8"));
-        assert_eq!(complete(&p, source)["items"], json!([]));
+        assert_eq!(complete(&p, source)["items"], json!(["block()", "shown()"]));
     }
 }
 
