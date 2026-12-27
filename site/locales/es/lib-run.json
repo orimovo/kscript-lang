@@ -1,0 +1,15 @@
+{
+"8WJS7i8PLUwB2LzmxzaIjb":"Versión <code>0.10.0</code>",
+"A7Tg2aKK07uiSYED0C1n6z":"11.8.10, leído el 2026-12-25.",
+"E9oUeCwtaaI8lVo9kviJ5G":"v1.35.1, consultado el 2026-12-25.",
+"FpY0ev4bGQlFkQm1dJEIBG":"8.12.2-alpine, consultado el 2026-12-25.",
+"G0fl-l_ndKt-g6N5oKhj-A":"Comando de implementación generado por un proveedor: programa, argumentos, entrada estándar y nombres de variables necesarios. Se valida antes de usarse; solo el host concede permiso para ejecutarlo. Un proveedor que primero compila o sube algo devuelve <code>{steps: [...]}</code> en su lugar.",
+"Ghdy5aeMWkCE8JK4kpx0o7":"v1.60.2, actualizado el 2026-12-25.",
+"QPQFv9pMfgRo8QBPcFsu2t":"8.4.13, leído el 2026-12-25.",
+"TYPiSdDvnLuIX-T7VdGbV9":"17.12-alpine, consultado el 25-12-2026.",
+"UZWbzWbmujX11v1IE4G4gz":"Devuelve un Setup con un contenedor sidecar personalizado. <code>secretFiles: {DB_PASSWORD_FILE: &quot;DATABASE_PASSWORD&quot;}</code> escribe el valor de esa configuración en un archivo para el contenedor y su ruta en la variable. <code>temp</code> nombra carpetas en memoria.",
+"crvvLp4d-7MdhyCYS-hQm8":"Devuelve un Setup con un Plan del proveedor validado como destino. El plan debe coincidir con el nombre de Setup y con un programa permitido. Si un valor de <code>env(set:)</code> no está en el plan, se perdería; por eso se produce un error con su nombre. En los demás casos, se lanza Validation.",
+"gqyi4ZooYydi1A8wzjjgID":"9.2.2-alpine, leído el 2026-12-25.",
+"iYDiAJoEn28ShEilK0WcrC":"Inicia proveedores junto a la aplicación, cada uno desde una imagen que se comprueba y fija aquí, como <code>postgresImage</code>. <code>image</code> o <code>images</code> lo reemplaza, y <code>external: true</code> indica que el proveedor se ejecuta en otro lugar. <code>database</code> especifica la base de datos en lugar del entorno.",
+"kKsbZsgxnXzkjpUzjL3gZ7":"1.1.0, leído el 2026-12-25."
+}

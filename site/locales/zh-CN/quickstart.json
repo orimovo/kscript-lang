@@ -1,0 +1,9 @@
+{
+"8431YfS4euhnt2VN9Vi35g":"在你通过 <code>--read</code>、<code>--write</code> 和 <code>--edit</code> 允许访问的文件夹中<a href=\"../storage/\">读取和更改文件</a>。",
+"GmT-eCy3u-GiZeVGShun0q":"<a href=\"#ask-and-answer\">提问并回答</a>",
+"NwsG8kFsRJ4HEiE9uLabJn":"获取文件名后输入的单词，并按类型检查：<code>kscript hello.kscript Joan --loud</code>。返回一个 <code>int</code> 会设置退出代码",
+"U5n-oDZfCqzsNh6JgETC4X":"提问与回答",
+"eV3ykQqsdscQVK75ZePOZu":"你自己的脚本无需权限即可提出请求。此外还有 <code>password</code>、<code>choose</code> 和 <code>chooseMany</code>。答案也可以来自管道：<code>kscript tea.kscript &lt; answers.txt</code>。",
+"gIv7A8FFA0xS9VOE0mOsg_":"<code>kscript make app shop --fullstack</code> 会创建一个 <a href=\"../scaffolding/#a-site-that-saves\">可保存的网站</a>。<code>kscript make --list</code> 会显示生成器。",
+"w55NbAsVa2sAWqAl9cyHL8":"⚠️ 需要高于 0.16.0 的 KScript。请先运行 <code>kscript lib add kscript/terminal@rc</code>。"
+}

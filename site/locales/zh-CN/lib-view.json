@@ -1,0 +1,16 @@
+{
+"4gVNWTIh57aLdPC4rjgvTM":"页面对自身的描述，用于 <code>&lt;k:page&gt;</code>。字段为空时不会写入任何内容。",
+"8F9-74ZzKAixEO5jhQp0l9":"版本 <code>0.1.0-rc.10</code> · 依赖 <a href=\"../../lib/html/\">kscript/html</a>",
+"GAZriEJM0e4k-Dyt-5ZSKz":"组件库要求在单个标签上设置的属性，例如 <code>{name: &quot;_call&quot;, value: &quot;add&quot;, checked: true}</code>。值为 <code>true</code> 时只写入名称；值为 <code>false</code> 或 <code>null</code> 时不写入任何内容。其他值都会进行转义。可能会执行代码或加载内容的名称会被拒绝。",
+"SQUYmtfAqN9j7KMDwynigG":"围绕 <code>&lt;k:page&gt;</code> 的文档；编译器会使用作者 <code>&lt;head&gt;</code> 中的标签和整个 <code>&lt;body&gt;</code> 来调用它。",
+"Y_3CTLN0VMXA7PtUkR98Oj":"<a href=\"#fn-Page\">页面</a>",
+"f6lKXcgymwuS1WGoCTsUyz":"页面的另一种语言。<code>og</code> 是其 Open Graph 形式，例如 <code>en_GB</code>。",
+"fVzTX94BSTySH80vP5JaTL":"<a href=\"#fn-escapeCss\">escapeCss</a>",
+"hhH1dch6i4fXqbJ42gTtQZ":"<a href=\"#fn-escapeAsset\">escapeAsset</a>",
+"i8Ka5mnWXMr1er8AMhqKEl":"<a href=\"#fn-attributes\">属性</a>",
+"mhZn0ur7mRc3FA15Ws5rHg":"脚本或样式表字面路径中的一个名称，例如 <code>/assets/app.js</code> 中的 <code>app</code>：由字母、数字、<code>-</code>、<code>_</code> 和 <code>.</code> 组成。它不能表示另一个文件夹，即使经过百分号编码也不行，因为许多服务器会在查找前先解码。",
+"sBJGgtbpPbOeOMW8HfGeF_":"<code>style</code> 中单个值的文本或颜色属性：<code>#8A50FF</code>、<code>red</code> 这样的单词、<code>1.5em</code> 这样的数字，或这些内容的渐变。其他内容都会被拒绝，绝不会修复：任何被接受的文本都不能结束声明、打开其他函数、字符串或注释，也不能离开属性。",
+"siYSgwtJDvJyXYzeX94Maz":"<a href=\"#type-Alternate\">备用</a>",
+"vknxQSZN5kBjv2anI0VG4O":"<code>styles</code>、<code>scripts</code> 和 <code>manifest</code> 是此站点的文件，例如 <code>/assets/app.css</code>。将其他主机的文件放入页面自己的 <code>&lt;head&gt;</code> 中。<code>xDefault</code> 是未列出语言的读者所用的地址。",
+"vyABQx0FPA-mkdNRdj5Szw":"<a href=\"#fn-Alternate\">Alternate</a>"
+}

@@ -1,0 +1,16 @@
+{
+"-Q_2HZmcRvRw2ifaQnWEO_":"Los atributos que una biblioteca de componentes solicita en una etiqueta, como <code>{name: &quot;_call&quot;, value: &quot;add&quot;, checked: true}</code>. Un valor <code>true</code> escribe solo el nombre, y <code>false</code> y <code>null</code> no escriben nada. Cualquier otro valor se escapa. Se rechaza cualquier nombre que pueda ejecutar o cargar algo.",
+"8ugW1Y8R7TpYIhDGoRDvRW":"Versión <code>0.1.0-rc.10</code> · Depende de <a href=\"../../lib/html/\">kscript/html</a>",
+"J7iUuj-bO2qaiaJqXIbKK3":"El documento que envuelve un <code>&lt;k:page&gt;</code>, al que el compilador llama con las etiquetas del <code>&lt;head&gt;</code> del autor y todo el <code>&lt;body&gt;</code>.",
+"KV32j3YfyLRHw-am_QGvsd":"<a href=\"#fn-escapeAsset\">escapeAsset</a>",
+"MBd3_cwqVDj33I-fNJ0NBc":"<a href=\"#fn-escapeCss\">escapeCss</a>",
+"MgD-LlysoMaWwGOQRCzHHR":"<a href=\"#fn-Alternate\">Alternativo</a>",
+"O45cDaiSc7F15wDLptKzsc":"<a href=\"#type-Alternate\">Alternativo</a>",
+"SovxM0sQZkmfWzXYQ96MRh":"<a href=\"#fn-attributes\">atributos</a>",
+"VDNlhlAOnR786EhqVE_Et5":"Otro idioma de una página. <code>og</code> es su formato Open Graph, como <code>en_GB</code>.",
+"YTt5pFdWJPt-yCIoPAqW5N":"Un nombre en la ruta literal de un script o una hoja de estilos, como <code>app</code> en <code>/assets/app.js</code>: letras, dígitos, <code>-</code>, <code>_</code> y <code>.</code>. No puede designar otra carpeta, ni siquiera codificada con porcentajes, ya que muchos servidores decodifican antes de buscar.",
+"cmq63-Ej05PIngHSrx92mr":"<code>styles</code>, <code>scripts</code> y <code>manifest</code> son archivos de este sitio, como <code>/assets/app.css</code>. Pon los de otro host en el propio <code>&lt;head&gt;</code> de la página. <code>xDefault</code> es la dirección para lectores de idiomas que no estén en la lista.",
+"ghmJ7ZYYvYstcHAkhdPY3c":"Lo que una página dice de sí misma, para <code>&lt;k:page&gt;</code>. Si el campo está vacío, no se escribe nada.",
+"goJaMgD-Wj3tf-AdZfRbuu":"<a href=\"#fn-Page\">Página</a>",
+"r_DuJEJyZDz2vRdXzor8RA":"Texto para un valor en <code>style</code> o un atributo de color: <code>#8A50FF</code>, una palabra como <code>red</code>, un número como <code>1.5em</code> o degradados de estos. Cualquier otra cosa se rechaza, nunca se corrige: ningún texto aceptado puede terminar una declaración, abrir otra función, una cadena o un comentario, ni salir del atributo."
+}

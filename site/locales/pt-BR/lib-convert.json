@@ -1,0 +1,12 @@
+{
+"-4k0GEXC4_2enm3-keTHXQ":"O texto de um arquivo a partir de seus bytes, como o Excel e as ferramentas do Windows o gravam: UTF-8 com ou sem marca de ordem de bytes, ou UTF-16 iniciado por uma. A marca é removida. Nulo para outros bytes. <code>decodeText(io.readBytes(&quot;export.csv&quot;))</code>. Lança Limit para UTF-16 com mais de 512 KiB.",
+"6RgOG1Y_55DDCEvoeLjg5g":"O texto que uma lista ou um mapa representa para um arquivo com este nome: <code>.json</code>, <code>.yaml</code> ou <code>.yml</code>, <code>.csv</code> ou <code>.tsv</code> com tabulações, em qualquer combinação de maiúsculas e minúsculas. Lança FileFormat para outro nome e propaga o erro de encode.",
+"JNR7Apw5snHfD44O3lACud":"<a href=\"#type-FileFormat\">FileFormat</a>",
+"Urma1WqM6pt9Zq1a3b2fPT":"Lê texto JSON, YAML ou CSV como dados. O CSV usa a primeira linha como nomes, a menos que header seja false; aceita outro separador e converte em números as colunas listadas em numbers, usando null para uma célula vazia. Lança Json, Yaml ou Csv para texto que não consegue ler, e Limit quando há mais valores do que o limite permite. Cada erro tem uma linha e uma linha do CSV, que serão null quando não forem conhecidas.",
+"_eVIxQXxtlhlQvHF3UIlx9":"Formatos de texto que podem ser lidos por convert e gravados por encode.",
+"alr6TtmeWmDy1CPS3lmaEl":"Escreve um valor como texto JSON, YAML ou CSV que convert consegue ler de volta dentro dos próprios limites. JSON é compacto ou, quando indentado, usa dois espaços por nível. YAML é sempre organizado em linhas e coloca entre aspas o texto que poderia ser interpretado como outra coisa. CSV recebe uma lista de listas ou de mapas, cujos nomes se tornam a primeira linha. Lança Limit para texto com mais de 1 MiB e Csv quando o valor não é uma tabela.",
+"duSf-dP19SaPz55dX1GOYW":"<a href=\"#fn-encodeFor\">encodeFor</a>",
+"pO9-69GOOovP2hYZEPca5x":"O nome de um arquivo não termina com um formato que encodeFor reconheça.",
+"riCZ06kG9cJMn_pd5TPI0g":"<a href=\"#fn-decodeText\">decodeText</a>",
+"vRmSFhpX5GGrLAn9W98dzt":"Versão <code>0.4.0</code> · Depende de <a href=\"../../lib/csv/\">kscript/csv</a>"
+}

@@ -1,0 +1,12 @@
+{
+"5k22rSuyttGIJng0O_Xs2l":"用于测量不同事物的两个单位，例如 <code>m</code> 和 <code>kg</code>。",
+"7ByyRIkQZdeBDUHFXd60pd":"<a href=\"#type-UnitKind\">UnitKind</a>",
+"FFQp_vHxV-9tPSq1Rv2Z7U":"<code>convert</code> 不认识的单位。",
+"OWbHqtom3THMNYoPVF13Lq":"kscript/units",
+"Wi3VzkKVNBIphkJy2ofGdR":"<a href=\"#fn-names\">名称</a>",
+"b7z4Zdl2r_9BClixPFnG-2":"kscript/units · KScript 文档",
+"lF40sct8uike0EAkVjZCoZ":"<code>convert</code> 为一种类型识别的名称：<code>length</code>、<code>mass</code>、<code>volume</code>、<code>area</code>、<code>speed</code>、<code>time</code>、<code>data</code> 或 <code>temperature</code>。",
+"nSqRvspftMLGYfBp6_czGo":"以另一种单位表示的值：<code>convert(12, &quot;in&quot;, &quot;cm&quot;)</code> 为 30.48。结果最多有 12 位数字。名称保留大小写：<code>mm</code>、<code>in</code>、<code>kg</code>、<code>ukpt</code>、<code>km/h</code>、<code>MB</code>、<code>C</code>。",
+"qjBcy15-Unp1FvDkEmpznR":"版本 <code>0.1.0</code> · 依赖于 <a href=\"../../lib/math/\">kscript/math</a>",
+"yuDT_BZm3xCWnvRuFyiGOc":"<a href=\"#type-UnknownUnit\">UnknownUnit</a>"
+}

@@ -1,0 +1,13 @@
+{
+"42nLvFS8gzRdyFByghaUbF":"<a href=\"#fn-keys\">keys</a>",
+"F-N3sXSzP1bCmaHLsj6q-9":"Claves de un listado, de 1 a 1000.",
+"IZ1vh3jvhVyCKSHkPBiE6E":"Almacena un valor para cada trabajador y lo devuelve. Si se proporciona <code>group</code>, la clave se conserva legible en el almacén para que <code>keys(group)</code> pueda mostrarla. Si no, solo se guarda su resumen.",
+"g5o7v04J2fzoe9DBLHUQhW":"Cuánto tiempo sigue vigente un valor almacenado, o null si no hay ninguno.",
+"g6ixqVPuL2fWY0ENJcthKY":"Versión <code>0.1.0-rc.4</code> · Depende de <a href=\"../../lib/service/\">kscript/service</a>",
+"hu5NG2I66WEEkBfEemBLZP":"Las claves de los valores activos almacenados con este grupo, en el orden de sus bytes. Para la página siguiente, indica la última clave como <code>after</code>.",
+"iLKwIg2GvNvXrkouc0vSGA":"Los encabezados <code>RateLimit</code> indican a un cliente cuánto le queda de su límite, para <code>-&gt;withHeaders(..)</code> o para el <code>headers:</code> de una respuesta. Una llamada rechazada también incluye <code>Retry-After</code>.",
+"jAf5SQdQ29GalSAEj1d89o":"Adquiere el bloqueo con nombre y espera como máximo <code>wait</code> a que lo libere otro titular. Devuelve null mientras lo tenga otra persona. La concesión dura <code>ttl</code>, hasta un día, incluso si el titular termina, así que asigna un <code>ttl</code> breve a los trabajos de duración desconocida y ve renovándolo con <code>extend</code>.",
+"ny56MbW9nho4_4AWv6_lLF":"<a href=\"#fn-free\">libre</a>",
+"wHDK4x44Gs-rpUl0jeqnu2":"<a href=\"#fn-headers\">encabezados</a>",
+"ykWxgNjMi8sJ4IepMkSPZu":"Termina cualquier arrendamiento que tenga el bloqueo, sin necesitar el arrendamiento. Para un proceso que murió y dejó uno de larga duración. ⚠️ Un proceso que aún se ejecuta sigue ejecutándose: sus <code>save</code>, <code>extend</code> y <code>unlock</code> devuelven false."
+}

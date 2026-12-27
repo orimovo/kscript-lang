@@ -1,0 +1,16 @@
+{
+"-rPbK1LmffHGsiOKg6AGSs":"Le document qui entoure un <code>&lt;k:page&gt;</code> et que le compilateur appelle avec les balises de <code>&lt;head&gt;</code> de l’auteur et l’ensemble de <code>&lt;body&gt;</code>.",
+"-v641J7NHklegdY6K_oGbv":"<code>styles</code>, <code>scripts</code> et <code>manifest</code> sont des fichiers de ce site, comme <code>/assets/app.css</code>. Placez ceux d’un autre hôte dans le <code>&lt;head&gt;</code> propre à la page. <code>xDefault</code> est l’adresse destinée aux lecteurs dont la langue n’est pas répertoriée.",
+"3jL_mqUUvUf2nvr1zaBky_":"<a href=\"#type-Alternate\">Alternative</a>",
+"8yXJ9K7CSnqe9Sj1Iv57vd":"Version <code>0.1.0-rc.10</code> · Dépend de <a href=\"../../lib/html/\">kscript/html</a>",
+"D75ViVjv1U67TFMbKS-QaN":"Une autre langue pour une page. <code>og</code> est sa forme Open Graph, par exemple <code>en_GB</code>.",
+"LJ5nXOuNXgZjkUlGHLFZ3I":"Ce qu’une page dit d’elle-même, pour <code>&lt;k:page&gt;</code>. Un champ vide n’écrit rien.",
+"Orq7F0H-8u8UwHpwWZA5D8":"<a href=\"#fn-attributes\">attributs</a>",
+"TqPLz8kFASL4bukbRdJdDU":"<a href=\"#fn-escapeCss\">escapeCss</a>",
+"YAb1sp623fmtzqzPKHO6Vq":"<a href=\"#fn-escapeAsset\">escapeAsset</a>",
+"YaLT1Ikr4cXcbgkr1jEK-v":"<a href=\"#fn-Alternate\">Alternate</a>",
+"bJsB1irif0dP2aA8vIW64s":"Texte pour une valeur dans <code>style</code> ou un attribut de couleur : <code>#8A50FF</code>, un mot tel que <code>red</code>, un nombre tel que <code>1.5em</code>, ou des dégradés de ces valeurs. Tout autre contenu est refusé, jamais corrigé : aucun texte accepté ne peut terminer une déclaration, ouvrir une autre fonction, une chaîne ou un commentaire, ni sortir de l’attribut.",
+"i4p9oCi1WvMXbGf0gfnU2U":"<a href=\"#fn-Page\">Page</a>",
+"svn1b-dDBm7mv9dXyMnG9u":"Un nom dans le chemin littéral d’un script ou d’une feuille de style, par exemple <code>app</code> dans <code>/assets/app.js</code> : lettres, chiffres, <code>-</code>, <code>_</code> et <code>.</code>. Il ne peut pas désigner un autre dossier, même encodé en pourcentage, car de nombreux serveurs décodent le chemin avant de le vérifier.",
+"wg5_JU7KwrU_EllUVyJBM_":"Les attributs qu’une bibliothèque de composants demande sur une balise, comme <code>{name: &quot;_call&quot;, value: &quot;add&quot;, checked: true}</code>. Une valeur <code>true</code> écrit uniquement le nom, tandis que <code>false</code> et <code>null</code> n’écrivent rien. Toute autre valeur est échappée. Un nom susceptible d’exécuter ou de charger quelque chose est refusé."
+}

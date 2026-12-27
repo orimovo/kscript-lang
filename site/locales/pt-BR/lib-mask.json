@@ -1,0 +1,16 @@
+{
+"-h5kGuNSyFhc_n0919idZW":"Uma linha diagonal de células <code>length</code>, até 16. Com <code>rotated</code>, <code>find</code> lê nas duas direções diagonais.",
+"18c-gjjPt3T4oJXBMiaTMK":"<a href=\"#fn-plot\">plot</a>",
+"2T3wvcgnGa5IqCP7Fk1Yrd":"Encontre correspondências de um ou mais padrões em uma grade ou texto, com um limite de 32 padrões. Uma grade pode ter no máximo 4.096 células; <code>most</code> aceita uma maior, com até 40.000. <code>pad</code> preenche as linhas mais curtas que a mais longa.",
+"CnZmuiFiKy-ZhIjBkhkv6J":"A grade de uma lista de pontos como <code>{{column: 2, row: 0}}</code>, com &quot;#&quot; em cada ponto e &quot; &quot; nos demais, para <code>find</code>.",
+"GyIT1qmosH07cvHLLgiPFl":"Uma linha reta de células <code>length</code>. Com <code>rotated</code>, <code>find</code> também a lê de cima para baixo.",
+"KSzWTgm4F7Tf-vWSVh13zO":"<a href=\"#fn-square\">square</a>",
+"KgTWCPKXO01Ks2IrvrAyB4":"<a href=\"#fn-diagonal\">diagonal</a>",
+"NVJO404MFc3RnnL1VdS7H5":"<a href=\"#fn-circle\">circle</a>",
+"Rm04juPBAoMMMk3FmPUc8A":"Um quadrado apoiado em um vértice, com células <code>radius</code> do centro até cada vértice, até 7.",
+"S8iOPS4r9uf-C6vds-9-QM":"<a href=\"#fn-diamond\">diamond</a>",
+"VWYbFN0b9PqFadRz9vQq7Y":"A borda de um quadrado de células <code>side</code>, até 16, ou todo ele com <code>filled</code>.",
+"qTROPf_LG2h5VRciq2Yu_X":"Um anel de células <code>radius</code> a partir do meio, até 7.",
+"rpfykcVRWpdonLba6sqcO0":"A borda de um retângulo, ou ele inteiro com <code>filled</code>.",
+"vvcCK8UQrzw6Bxk7o6-aQA":"<a href=\"#fn-rectangle\">retângulo</a>"
+}

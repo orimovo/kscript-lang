@@ -1,0 +1,16 @@
+{
+"BWqUsjgwQbbXUBfFYvBd87":"Interroge l’application du projet avec n’importe quelle méthode. Une map passée comme <code>json</code> ou <code>form</code> devient le corps de la requête.",
+"Eu9fa1QztvE80qerbAu_S0":"kscript/test-app · Documentation de KScript",
+"FZfAAf_9IlKkN53NVT-tqq":"Un élément d’une page : sa balise, le texte qu’une personne y lit et ses classes.",
+"GqExYK0v7z_vYJ9aPZZOOA":"<a href=\"#fn-Element\">Élément</a>",
+"KcW7Xp8u2YapAiRIMhnUpb":"Modifie une partie de quelque chose.",
+"LgfZNTTqyOlLUyKZ4gzdC4":"Envoie un corps, ou une map sous forme de <code>form</code> ou de <code>json</code>.",
+"R0e5bC8ye5sUOLYQ3bzpFx":"Supprime un élément.",
+"SWFPRMFLZmKqqORVCY1XOf":"La première occurrence de cet en-tête, quelle que soit la casse, ou null.",
+"Z2jqgWg5afy6gDpl-VmXGU":"<a href=\"#fn-Reply\">Reply</a>",
+"_4yI8ka7sNlvC53WsOq4EI":"Demande une page en tant que visiteur qui n’est encore jamais venu.",
+"cQoGQutr1Oh6-0oZ6W1JSp":"Le corps sous forme de données. Indiquez un type pour le faire vérifier : <code>let person: Person = reply-&gt;json()</code>.",
+"pQ5n5735thN73uka5K36jT":"La réponse de l’application. <code>path</code> est l’adresse demandée et <code>location</code> celle indiquée par une redirection. <code>body</code> est vide lorsque les octets ne sont pas du texte.",
+"ukhxHWC2W_rrGYzhWM_7-W":"Version <code>0.1.5</code> · Dépend de <a href=\"../../lib/query/\">kscript/query</a>",
+"uyw_AFc_mnMVk_B7d91TmD":"Remplace un élément."
+}

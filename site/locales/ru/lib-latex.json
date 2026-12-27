@@ -1,0 +1,21 @@
+{
+"-O5WlI_h4V5ZPLR4txqjxN":"Размеры, которые определяются автоматически.",
+"4Zogpgc8vYzL0RK9Bz_BVn":"Со звёздочкой, если текст ниже располагается под словом.",
+"63MBzCLrfaPusfkV6-6KD6":"Части формулы в формате LaTeX, заново записанные по прочитанному тексту: ничего другого внутри быть не может. Нужны пакеты amsmath, amssymb и mathtools.",
+"7zffQJA9p4Caeb4wlRPJey":"<a href=\"#fn-mathKind\">mathKind</a>",
+"9e_Lnya4SU_KhRNZYN084S":"Команды формулы. Каждая таблица — это один текст, как если бы для каждой формулы заново создавалась карта: имя, символ и тип, как в <code>Node</code>. Первое имя символа записывает <code>mathSource</code>.",
+"DXj2hPsAQwyH2kVhhzCe0q":"Символы шрифтов в порядке PLAIN.",
+"DqAIUPu-ZMvYb5wycgBpVI":"<a href=\"#type-Node\">Node</a>",
+"E90PqJ9SKEG6nBkPZ_C4rs":"Формула, которую не удалось прочитать. <code>command</code> — команда, знак или имя, на котором чтение остановилось, а <code>at</code> — его позиция, считая с 1.",
+"IEAlkw_ZXe7ODjMyNkR2MA":"Буква или цифра в начертании для формул, соответствующем символу Unicode: <code>R</code> в <code>bb</code> — это <code>ℝ</code>. Все остальные символы остаются без изменений. Доступны шрифты <code>bf</code>, <code>bb</code>, <code>cal</code>, <code>frak</code>, <code>sf</code> и <code>tt</code>.",
+"ImuHbCqgOMB1LEQHDcgYgI":"Часть формулы. Списки содержат части одной строки по порядку. <code>kind</code> атома — это <code>o</code> обычный элемент, <code>b</code> между двумя значениями, например <code>+</code>, <code>r</code> между отношениями, например <code>=</code>, <code>(</code> или <code>)</code> скобка, а <code>p</code> знак препинания. От этого зависит пробел вокруг элемента. <code>font</code> — пустое значение или <code>rm</code>, <code>bf</code>, <code>it</code>, <code>sf</code>, <code>tt</code>, <code>bb</code>, <code>cal</code> или <code>frak</code>. <code>size</code> дроби — это <code>d</code> для размера формулы на отдельной строке, <code>t</code> для размера внутри строки или пустое значение. <code>limits</code> помещает над и под оператором то, что должно располагаться там в формуле на отдельной строке. <code>named</code> помечает элемент как слово, например <code>lim</code>. <code>form</code> — имя окружения, а <code>sides</code> содержит для каждого столбца <code>l</code>, <code>c</code> или <code>r</code>. <code>accent</code> — это имя, например <code>hat</code>.",
+"ObWdYlbpZTFpfpw0rGhSkF":"Формула в MathML, которую браузеры отображают без скрипта. <code>block: true</code> предназначен для формулы в отдельной строке. Все символы в нём экранированы, поэтому его можно вставить на страницу без изменений.",
+"PhIDzl_kjPuixxgEugFPH1":"Ячейка матрицы.",
+"VIjSX4eX6RaIOvVmFyjIkF":"Тип фрагмента: <code>f</code> — это оператор или слово, например <code>sin</code>.",
+"dF8YlPA_DhjGZRxZitJVeP":"Проверка <code>docblock</code> для хранимого текста. Чтобы запросить более длинный исходный текст, используйте <code>most</code>. Максимальная длина — 262144 символа.",
+"eFHOwBcm16eDX-fqsqxsV9":"Разбирает формулу, например <code>\\\\frac\\{1\\}\\{2\\}</code>, на составляющие для библиотеки, которая её отображает. Запишите формулу в одинарных кавычках: KScript не обрабатывает в них обратные косые черты и фигурные скобки. Вызывает MathError, если команда неизвестна (с указанием её имени), а также если формула длиннее 2 000 символов или содержит более 12 уровней.",
+"n1QO9UtwYHjcSBPhKbo2Ra":"<a href=\"#fn-mathSource\">mathSource</a>",
+"t7-NHN-z2cH62SUvocOpkb":"<a href=\"#fn-mathLetter\">mathLetter</a>",
+"vqfRWhGT2WhV_cYn6KWhrJ":"<a href=\"#fn-mathml\">mathml</a>",
+"zNZH85SPPa4cYIbw6B_67X":"Текст, который LaTeX выводит как есть: каждый символ со специальным значением в LaTeX записывается так, чтобы это значение потерял."
+}

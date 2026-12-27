@@ -1,0 +1,10 @@
+{
+"BRJzj1wa6NTsGVH-NOFOvc":"提供程序设置中的一个 <code>buckets</code> 条目。参见 <code>open</code>。",
+"H4s6us2HPMbI4gvr6IBUn_":"kscript/bucket",
+"Liy4g0PyG9VZ-lPW7bLKNM":"kscript/bucket · KScript 文档",
+"MXigeN015HvBkbil3QkRwh":"<a href=\"#fn-Bucket\">存储桶</a>",
+"aqgbOni6kQtopHzeFWvFnV":"<a href=\"#type-BucketError\">BucketError</a>",
+"dMPxaVqI-i7uNpMZXmDwYB":"一次未执行的存储桶操作。<code>code</code>说明了原因，详见 README。",
+"shp6bAX-6-I0EgOeYbY0nl":"存储桶中的文件，或 <code>list</code> 找到的文件夹。<code>modified</code> 使用 UTC 时间，如 <code>2015-10-21T07:28:00Z</code>。列表没有 <code>type</code>。",
+"v_gbxZU7IFeP4MDbfqwbPv":"提供程序的设置所调用的存储桶 <code>name</code>。<code>timeout</code> 是 <code>download</code> 可能花费的最长时间。其他请求的上限均为 4.5 秒。"
+}

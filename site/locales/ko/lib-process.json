@@ -1,0 +1,5 @@
+{
+"RMp0c4Px8L4-siRT-PNT37":"여러 개를 허용한 경우 <code>program</code>가 그 이름이에요. <code>folder</code> 아래의 <code>--read</code>에 있거나, 그렇지 않으면 <code>--write</code>에 있어요. 그런 곳이 없으면 자기 자신과 같은 위치에 있어요. <code>env</code>의 변수와, <code>keep</code>가 지정하고 <code>--read-env</code>가 허용한 이 프로그램의 변수, 그리고 읽기 위한 <code>input</code>를 받아요. <code>show</code>를 사용하면 실행 중 터미널에 출력하고, 두 텍스트는 빈 문자열이에요.",
+"_hfPBOq6_WIG7ZioX8dWUD":"<code>--exec</code>로 권한을 부여한 프로그램을 실행해요. 각 문자열은 인수 하나예요. 종료 코드와 프로그램이 출력한 내용을 UTF-8 텍스트로 반환해요.",
+"f7QAK0Y3sVeYieN0uce0IG":"<code>timeout</code> 후에 KS_PROCESS_TIMEOUT으로 중지되며, 최대 15분까지 실행돼요. 요청 또는 실행의 마감 시간이 더 빠르면 그 전에 중지될 수 있어요."
+}

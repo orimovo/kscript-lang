@@ -1,0 +1,9 @@
+{
+"2fERe6oQA9mP6bFFv8j7Ca":"<a href=\"#fn-properties\">properties</a>",
+"7GA4tFIe7xtXzg_X53h33l":"Une règle CSS avec son saut de ligne final, pour une feuille de style qu’un script construit avec ses propres boucles et choix. Chaque valeur est du texte ou un nombre, et est vérifiée comme dans <code>compile</code>, sans emplacements <code>$</code>. Un nom peut être une propriété personnalisée, telle que <code>--gap</code>, et le sélecteur peut être <code>:root</code>. Les déclarations sont écrites dans l’ordre de leurs noms, et non dans le vôtre : ajoutez une règle distincte pour remplacer une valeur. <code>minWidth</code> place la règle dans <code>@media (min-width: …)</code>. Une partie refusée déclenche <code>StyleError</code>, afin qu’aucune feuille partielle ne soit envoyée.",
+"DMO6z3K9SqkbI5myAiuBOr":"Largeur d’écran en pixels pour <code>minWidth</code> de <code>rule</code>, de 1 à 65535.",
+"DSflbNSX3zAsJYYd1cZ6yj":"<a href=\"#type-StyleError\">StyleError</a>",
+"KEs3_4ESprGYyuuH1QqMs9":"Ce que <code>rule</code> lance. <code>reason</code> indique quelle partie a été refusée.",
+"sqUqKTciLJXeJipGcP-EcU":"<a href=\"#type-Width\">Largeur</a>",
+"xG-iWJJsGT4cOjKXODPcS0":"Les propriétés personnalisées des données imbriquées, comme un thème lu dans un fichier JSON : <code>{color: {primary: &quot;#35f&quot;}}</code> donne <code>{&quot;--color-primary&quot;: &quot;#35f&quot;}</code>. <code>rule(&quot;:root&quot;, …)</code> les vérifie et les écrit."
+}

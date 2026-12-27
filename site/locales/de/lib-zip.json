@@ -1,0 +1,12 @@
+{
+"3EnsB7M4zLWRP1Jma1el_U":"Eine Datei für <code>zip.bytes</code>: ihr Name im Archiv und ihr Text oder ihre Bytes. Ordner werden anhand des Namens ermittelt: <code>images/owl.png</code>. Löst ZipError aus, wenn ein Name leer ist, mehr als 255 Zeichen hat, mit <code>/</code> beginnt oder <code>..</code>, <code>\\\\</code>, <code>:</code> oder ein Steuerzeichen enthält.",
+"H6AaFU4vUucttJeGyB2LTK":"Zu groß für ein einzelnes Archiv. <code>found</code> und <code>limit</code> zählen den <code>unit</code>: <code>bytes</code> oder <code>files</code>.",
+"NOf83VtDHZqV8iHN3H-c3l":"Die Laufzeit hält ein Programm nach 50 Millionen Schritten an, auch wenn ein Fehler abgefangen wird. Die Prüfsumme braucht etwa 40 Schritte pro Textbyte und 61 pro Byte aller anderen Daten.",
+"PzlS2pl4evgmCbPZXrpgUI":"kscript/zip · KScript-Dokumentation",
+"Su7F9nEub8tq4dDwrsZTTA":"Ein Archiv mit einigen Dateien in ihrer Reihenfolge. Sie werden unverändert, ohne Komprimierung gespeichert. Dieselben Dateien ergeben dieselben Bytes: Jede Datei hat das Datum 1980-01-01 oder das <code>date</code>, das du als <code>2026-05-03</code> übergibst. Löst ZipError aus, wenn ein Name doppelt vorkommt, und TooLarge bei mehr als 850.000 Bytes oder 1.000 Dateien. Ein Byte, das kein Text ist, zählt als eineinhalb.",
+"ULG7zzxK1f5aqLRS3oUQq5":"Eine Datei, die nicht in ein Archiv aufgenommen werden kann. Die Meldung sagt dir, was du ändern musst.",
+"YQmTQxfytcU9NNc7tKp8NY":"Eine Datei in einem Archiv.",
+"Z1ZAyogUpqK8OXjYfn-sMv":"CRC-32 jedes Bytes, als vier Byte-Tabellen: KScript hat keinen Operator für „exklusives Oder“, deshalb arbeitet es mit Bytes, deren Ergebnisse in eine Tabelle passen.",
+"_FYiLDPiOdunyUy9Z8KbuG":"<a href=\"#type-ZipError\">ZipError</a>",
+"zq8s_PfHhESPhsv2INrCx7":"kscript/zip"
+}

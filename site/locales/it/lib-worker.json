@@ -1,0 +1,14 @@
+{
+"-kJR8THTLstzuoXK1Vzg7e":"<a href=\"#type-Turn\">Turno</a>",
+"7l88O3zsmX5fvRJevbA07v":"L'esito dell'esecuzione di un singolo <code>worker(…)</code> per il job che ha riservato. <code>code</code> indica il motivo dell'errore: <code>rejected</code> (il payload non corrispondeva alla sua dichiarazione), <code>failed</code> (il gestore ha risposto false), <code>threw</code> (il gestore ha generato un'eccezione), <code>unclaimed</code> (nessun job elencato corrisponde al payload) oppure <code>lost</code> (un worker è terminato durante l'ultimo tentativo di un job del batch&#39;s).",
+"BvJZQTCs5DNu2IfoM0E0Kl":"<a href=\"#fn-answered\">risposto</a>",
+"EJMcAl5ogO_iA-tx35Df0O":"Versione <code>0.2.0-rc.9</code> · Dipende da <a href=\"../../lib/job/\">kscript/job</a>, <a href=\"../../lib/queue/\">kscript/queue</a>",
+"GK-QnLMlyZt7xiOfBbSbU5":"Supporto per <code>kscript worker</code>. Prende il prossimo lavoro, aspettando fino a un secondo che ne arrivi uno.",
+"RorRQttS9yKjzq83M7Dia6":"---- kscript worker ----",
+"eWyrCpogU16dwns6o71fJ8":"Il record della coda degli errori. <code>kscript/queue</code> lo scrive e ne descrive i campi.",
+"eqhnUXmhookcMKCjZzL6Ta":"<a href=\"#fn-threw\">ha generato un'eccezione</a>",
+"j37njaB2JhErfN35jjrAn1":"<code>kscript worker</code> crea un piccolo programma dell'applicazione attorno a <code>take</code> e <code>settle</code>. L'applicazione chiama il proprio gestore nel frattempo, quindi il gestore ha i diritti dell'applicazione e questa libreria non li detiene mai. Un'esecuzione di quel programma svolge al massimo un'attività. Cosa restituisce un'esecuzione quando deve essere avviata di nuovo: dopo un'attività, anche se non è riuscita.",
+"jkORWk4uhPFRiEphcqY8av":"Supporto per <code>kscript worker</code>: ciò che ha risposto l’handler, se ha generato un’eccezione o se il suo record ha rifiutato il payload.",
+"pxfYXOUFylxEV4Jgi8dMo-":"Supporto per <code>kscript worker</code>. Conferma, ritenta o rinuncia al job di questo turno, lo comunica con una riga e restituisce ciò che risponde il programma.",
+"xCf53I15LQ1_ZGrQxuoBGA":"Supporto per <code>kscript worker</code>: un turno. <code>job</code> specifica il gestore da chiamare con <code>data</code>. Se è vuoto, non c'è nulla da chiamare e la risposta è <code>code</code>."
+}

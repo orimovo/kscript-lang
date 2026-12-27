@@ -1,0 +1,16 @@
+{
+"16odvRW0TX-x-WRoZbdpGj":"Ersetzt etwas.",
+"3wblDVJp0yJH63p4WktSsR":"Der erste Header mit diesem Namen, unabhängig von Groß- und Kleinschreibung, oder null.",
+"6Qdhxi_wsk3Fa6LyIlS4Pp":"Der Body als Daten. Gib ihm einen Typ, damit er geprüft wird: <code>let person: Person = reply-&gt;json()</code>.",
+"7pN15_W3urnWgrzxo2IDPs":"Entfernt etwas.",
+"AdCbxNzUa1Pih2BB5ARrs6":"Ändert einen Teil von etwas.",
+"Ge2AfMZTT47kjkRWOnrY4s":"Was die App geantwortet hat. <code>path</code> ist die angefragte Adresse und <code>location</code> die im Redirect angegebene. <code>body</code> ist leer, wenn die Bytes kein Text sind.",
+"L-jj_xdo6AOisCsYw4YV0x":"kscript/test-app · KScript-Dokumentation",
+"LMBZ3co6hbuinVDNACCL6p":"Ruft eine Seite als Besucher auf, der noch nie hier war.",
+"Nrh3i6U32a-wpFOsq7ts99":"Version <code>0.1.5</code> · Abhängig von <a href=\"../../lib/query/\">kscript/query</a>",
+"Pj4C8hugWwGkeqa_L-jcRf":"Stellt eine Anfrage an die App des Projekts, mit einer beliebigen Methode. Eine Map wie <code>json</code> oder <code>form</code> wird zum Body.",
+"RlvBmmJSesLUex9NEZ3jJQ":"<a href=\"#fn-Element\">Element</a>",
+"U5heY0puqKBKlfXE8OIq19":"Sendet einen Body oder eine Map als <code>form</code> oder <code>json</code>.",
+"VBnMSpgThhVjBzbU_GT40O":"Ein Element einer Seite: sein Tag, der darin angezeigte Text und seine Klassen.",
+"yV8dwc6a__MUGj5hjnKRN3":"<a href=\"#fn-Reply\">Antworten</a>"
+}

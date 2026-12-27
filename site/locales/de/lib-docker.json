@@ -1,0 +1,8 @@
+{
+"2AW82f0HgTyHxiStVKi0zr":"Version <code>0.6.0</code>",
+"40FrZfXTud2d9q1UkrllNX":"Die Variable, die für einen Build den absoluten Pfad des Projekts enthält.",
+"Ipnh5T_c7bvW9nO-YvxHbo":"<a href=\"#fn-Host\">Host</a>",
+"ePEfs9e2132R9pT6lZRMVQ":"<a href=\"#fn-Environment\">Umgebung</a>",
+"saw5zvHdIWgPJ5puWkNgYv":"Was die Anwendung zusätzlich zu ihrem Image von diesem Docker-Host benötigt.",
+"t1VHcG7muP6TymvjuWGCzj":"<a href=\"#type-Host\">Host</a>"
+}

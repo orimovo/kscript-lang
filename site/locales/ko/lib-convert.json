@@ -1,0 +1,12 @@
+{
+"0M1iwwdTl8VU6Irs9T_fRw":"JSON, YAML 또는 CSV 텍스트를 데이터로 읽어요. CSV는 header가 false가 아닌 한 첫 행을 이름으로 사용하고, 다른 구분 기호를 지정할 수 있어요. numbers에 나열된 열은 숫자로 변환하고, 빈 셀은 null로 처리해요. 읽을 수 없는 텍스트에는 Json, Yaml 또는 Csv를, 값이 담을 수 있는 개수를 초과하면 Limit을 발생시켜요. 각 오류에는 행과 줄이 포함되며, 알 수 없는 경우에는 null이에요.",
+"1hJrD-g_XP-pRyjQZPDZnK":"버전 <code>0.4.0</code> · <a href=\"../../lib/csv/\">kscript/csv</a>에 의존해요",
+"Aoo4wsmbdHYFHlArrKf5bt":"이 이름의 파일에서 목록이나 맵을 나타내는 텍스트예요. <code>.json</code>, <code>.yaml</code> 또는 <code>.yml</code>, <code>.csv</code>, 탭으로 구분한 <code>.tsv</code> 형식이며, 대소문자는 구분하지 않아요. 다른 이름이면 FileFormat을 던지고, encode가 던지는 예외도 던져요.",
+"EjyCvhw6i4qeb7B6GjJY_C":"<a href=\"#fn-encodeFor\">인코딩 대상</a>",
+"T4R8whKd9R6Iw63pMU0Ae8":"convert가 읽고 encode가 쓸 수 있는 텍스트 형식이에요.",
+"VtBeNH214DI7OynaAXLK2d":"<a href=\"#fn-decodeText\">decodeText</a>",
+"b9IQHlbbtRGasr9LzWJYBK":"값을 JSON, YAML 또는 CSV 텍스트로 기록해요. 이 텍스트는 제한 범위 내에서 convert로 다시 읽을 수 있어요. JSON은 압축된 형식이거나, 들여쓰기할 때 단계마다 공백 두 칸을 사용해요. YAML은 항상 줄 단위로 배치하고, 다른 것으로 오해할 수 있는 텍스트는 따옴표로 감싸요. CSV에는 리스트의 리스트나 맵의 리스트를 전달하며, 이름은 첫 번째 행이 돼요. 1 MiB를 초과하는 텍스트에는 Limit을, 테이블이 아닌 값에는 Csv를 발생시켜요.",
+"eIKvJiPHu2cPm65cQT4sYg":"<a href=\"#type-FileFormat\">FileFormat</a>",
+"jYoFBwuGOzGPbCFQZA6-Q0":"파일 이름이 encodeFor에서 아는 형식으로 끝나지 않아요.",
+"mvWgvixQGj662Jkr8j6oLJ":"Excel과 Windows 도구가 파일의 바이트를 기록하는 방식에 따른 파일 텍스트예요. 바이트 순서 표시가 있거나 없는 UTF-8 또는 바이트 순서 표시로 시작하는 UTF-16을 지원해요. 표시 문자는 제외돼요. 그 외 바이트인 경우 null이에요. <code>decodeText(io.readBytes(&quot;export.csv&quot;))</code>. 512 KiB를 초과하는 UTF-16에는 Limit을 발생시켜요."
+}

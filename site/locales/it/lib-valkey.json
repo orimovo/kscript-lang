@@ -1,0 +1,3 @@
+{
+"kBtWwIN-XGJddjxnjI1GNV":"Le righe di <code>kscript-services.json</code> che usano questo server: <code>redis</code> per <code>kscript/redis</code>, <code>jobs</code> per le code e <code>shared</code> per <code>kscript/shared</code>. Il piano non contiene mai la password: scrivila dove compare <code>PASSWORD</code>. Con <code>local: false</code> il programma viene eseguito accanto al server nella sua rete di container e le righe indicano <code>valkeys://</code>. Il piano non usa TLS: <code>tlsNote</code> indica cosa modificare per aggiungerlo."
+}

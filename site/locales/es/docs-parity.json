@@ -1,0 +1,11 @@
+{
+"2D4KrmEg5xbuwwfBkBPubF":"Por todos los capítulos y <code>describe</code> de cada biblioteca instalada",
+"5mBdwiZiRER1e6eIc8ZRFL":"<code>kscript mcp</code>, un proceso independiente sin permisos",
+"BVHMxcMiatGe1SzUwFA35_":"Herramientas de C# <code>kscript mcp</code> <code>search_docs</code>, <code>read_doc</code>, <code>lookup</code>, <code>list_make_commands</code>, <code>check_code</code>, <code>format_code</code>, <code>convert_code</code> y <code>run_code</code>. Rust [<code>kscript mcp</code>](mcp.md) tiene las mismas herramientas, salvo que no hay XML que convertir.",
+"PoJyek0s4k9yN0gp_K6zOn":"<code>site.libraries</code>: todos ellos para el índice, la búsqueda y la guía de inicio rápido; los suyos propios para una página de biblioteca; ninguno para una página de guía",
+"UdPWHplHF34j0ujQgJ5kPt":"✅ un script sin permisos. ⛔ carencias: respuestas a solicitudes, una carpeta en la que escribir y una base de datos en memoria, que sí tenía el sandbox anterior",
+"XchzwWXZEaZi-LgxP4Wt3c":"✅ listo, con menos que el anterior (<a href=\"#mcp\">abajo</a>)",
+"fYbCa3iRGXnCOHLpprGoFE":"Un proceso de trabajo con la configuración del proyecto",
+"oTLn0tER7bOshYAT-1Szdm":"Un proceso sin permisos, con 5 segundos y 64 MB.",
+"vwh5stZKRLFeSgGLAytM61":"Un <code> </code><code></code>kscript <code> block fails </code>kscript check<code>. </code> <code></code><code>kscript error </code> debe fallar; <code> </code><code></code>kscript next <code> waits for a newer library; </code> <code></code><code>kscript fragment </code> no se comprueba, y el número de fragmentos solo puede disminuir (43 actualmente)"
+}

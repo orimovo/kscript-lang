@@ -1,0 +1,16 @@
+{
+"9v82bb-h2Xk3jvrCb8R5Nn":"El borde de un cuadrado de <code>side</code> celdas, hasta 16, o todo el cuadrado con <code>filled</code>.",
+"A7jb2jq81cqegofNKZQRWq":"Busca coincidencias de uno o varios patrones en una cuadrícula o texto y admite un máximo de 32 patrones. Una cuadrícula tiene como máximo 4.096 celdas; <code>most</code> acepta una más grande, de hasta 40.000. <code>pad</code> completa las filas más cortas que la más larga.",
+"GcX9lkpKwKht1tiGe98xQj":"La cuadrícula de una lista de puntos como <code>{{column: 2, row: 0}}</code>, con «#» en cada punto y « » en los demás, para <code>find</code>.",
+"P-qyWri-_ScbQrayPXaHC8":"El borde de un rectángulo o todo el rectángulo con <code>filled</code>.",
+"Y4iOpZrGtOIoHXdxoc6LSQ":"<a href=\"#fn-plot\">gráfico</a>",
+"ewtE8Pp33bAqPGsAhVLZs_":"Una fila diagonal de celdas <code>length</code>, hasta 16. Con <code>rotated</code>, <code>find</code> lee en ambas direcciones diagonales.",
+"g3_M-mrlMWo-irGxj5nuc1":"Un anillo de celdas <code>radius</code> desde su centro, hasta 7.",
+"lKLjo5oNn_188x7GKgkW8v":"Una fila recta de celdas <code>length</code>. Con <code>rotated</code>, <code>find</code> también la lee en vertical.",
+"q5kgmV6VAxRHBVpiAVtqGv":"<a href=\"#fn-diagonal\">diagonal</a>",
+"r9ynpQC8ewsT3EV7DjYVXN":"<a href=\"#fn-rectangle\">rectangle</a>",
+"syackPJ59PgiD1nrMaTay8":"Un cuadrado apoyado en una esquina, con celdas <code>radius</code> desde el centro hasta cada esquina, hasta un máximo de 7.",
+"t1kh3VsVNWqDwdUrzZiQQT":"<a href=\"#fn-diamond\">diamante</a>",
+"vYS-nPP22IMa-KYS9b-DWm":"<a href=\"#fn-square\">square</a>",
+"zn_1dKds0ALH5iTflujKgx":"<a href=\"#fn-circle\">circle</a>"
+}

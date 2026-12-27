@@ -954,15 +954,15 @@ class Results:
         return {key: states for key, states in found.items() if len(set(states.values())) > 1}
 
 
-def attack(results, target, source, work, only):
+def attack(results, target, source, work, only, entries):
     launches = {}
-    for entry in ("main", "plain"):
+    for entry in entries:
         launches[entry] = target.prepare(source, entry, work)
-    if target.flags is not None:
+    if "main" in launches and target.flags is not None:
         results.run(target.name, "main", "grants", lambda: grants(launches["main"]))
     slow = a_client_that_stops_in_the_middle_loses_its_socket
     beside = threading.Thread(target=lambda: results.run(target.name, "main", slow.__name__, lambda: slow(launches["main"])))
-    if only in slow.__name__:
+    if "main" in launches and only in slow.__name__:
         beside.start()
     try:
         answered(results, target, launches, only)
@@ -1002,8 +1002,11 @@ def main():
     parser.add_argument("--targets", default="build,vm", help="any of build, static, native and vm")
     parser.add_argument("--service", type=Path)
     parser.add_argument("--production", type=Path)
+    parser.add_argument("--entry", choices=("main", "plain"), help="Run one native application in package CI")
     parser.add_argument("--only", default="", help="run the cases whose name holds this text")
     args = parser.parse_args()
+    if args.entry and (args.targets != "native" or args.service):
+        parser.error("--entry requires --targets native without --service")
     if not args.catalog:
         parser.error("--catalog or KSCRIPT_CATALOG is needed")
     cli = args.kscript.resolve(strict=True)
@@ -1025,7 +1028,7 @@ def main():
                 command([production, "build", "main.kscript", "--out", folder / ("main" + SUFFIX), "--locked"], folder, "KS_[A-Z_]+")
             results.run("minimal", "main", "the_minimal_cli_does_not_serve", refused)
         for target in targets:
-            attack(results, target, source, work, args.only)
+            attack(results, target, source, work, args.only, [args.entry] if args.entry else ["main", "plain"])
             if args.service and not args.only:
                 launch, seed = target.prepare(source, "data", work), target.prepare(source, "seed", work)
                 seed = ([cli, "run", "seed.kscript"], seed[1], ["--locked"]) if target.flags is None else ([seed[0][0]], seed[1], [])

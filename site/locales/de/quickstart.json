@@ -1,0 +1,9 @@
+{
+"0xzby5x2AmJd_7My-67RvF":"Fragen und Antworten",
+"AgJZ8G-qhnhYTqUrVksHxd":"⚠️ Erfordert eine neuere KScript-Version als 0.16.0. Führe zuerst <code>kscript lib add kscript/terminal@rc</code> aus.",
+"Hu28P_itpoBPLeu-WIR3MH":"<code>kscript make app shop --fullstack</code> erstellt eine <a href=\"../scaffolding/#a-site-that-saves\">Website, die Daten speichert</a>. <code>kscript make --list</code> zeigt Generatoren.",
+"JnkCmxVVV0qksdIPx3wtFW":"<a href=\"../storage/\">Dateien lesen und ändern</a> in Ordnern, die du mit <code>--read</code>, <code>--write</code> und <code>--edit</code> freigibst.",
+"knDX37JKlc4itxvne46n-U":"<a href=\"#ask-and-answer\">Fragen und Antworten</a>",
+"od0sTIhP0GP6Wq069KiH0L":"Übernimmt die nach dem Dateinamen eingegebenen Wörter und prüft sie anhand ihres Typs: <code>kscript hello.kscript Joan --loud</code>. Die Rückgabe eines <code>int</code> legt den Exit-Code fest",
+"ux2W9FTuf_jzLUVJq5ZA6L":"Dein eigenes Skript braucht keine Berechtigung, um eine Anfrage zu stellen. Außerdem gibt es <code>password</code>, <code>choose</code> und <code>chooseMany</code>. Antworten können aus einer Pipe kommen: <code>kscript tea.kscript &lt; answers.txt</code>."
+}

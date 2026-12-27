@@ -1,0 +1,13 @@
+{
+"3tp2ZFHWT4zPOlBj5Z-P1i":"Une erreur dans un fichier, telle que signalée par <code>kscript check</code>.",
+"6Kt8nSKBbjj-SZi_Lfpqey":"Exécute un script de ce projet dans son propre processus, avec ces mots et cette entrée. Il dispose des accès accordés à cette exécution de test, et d’aucun autre. Le chemin est relatif au dossier du fichier de test.",
+"8a6lgSGAVXSHiIzv2-9y2u":"Ce qu’un script a fait : son code de sortie, ce qu’il a affiché et ce qui a été envoyé dans ses erreurs.",
+"J1bdtV7WV3tVlgXooEYJo0":"Ignorez ce test et comptez-le comme ignoré, en indiquant la raison.",
+"Jo8YvBy7mh5SjVwDJ2dB12":"<a href=\"#type-Mistake\">Erreur</a>",
+"UrswAm-nUtJt7l4jtMYZgL":"<a href=\"#fn-output\">sortie</a>",
+"Yc7LfOLFRpCtbRGANRYuUr":"Échoue le test si la fonction dépasse <code>steps</code> étapes et arrête le test si elle contient plus de <code>memory</code> octets. Les deux limites sont comptées de la même façon sur toutes les machines.",
+"aun-fJVBKfWzBp3WbMW5sO":"Les erreurs d’un fichier de ce projet. Rien de ce fichier n’est exécuté.",
+"eSOrS0rpa2Y-BGLGnXwJpH":"<a href=\"#fn-skip\">ignorer</a>",
+"qph7tKQw_XQIcWhFHhSCS8":"Ce que <code>echo</code> a affiché pendant l’exécution de la fonction. Ce contenu est exclu du rapport.",
+"uhYtRAlmiPDS-vC622mVt4":"<a href=\"#type-Ran\">Exécuté</a>"
+}

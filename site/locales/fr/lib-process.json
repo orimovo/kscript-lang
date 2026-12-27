@@ -1,0 +1,5 @@
+{
+"E6nOiywKxXCYVkvW6CQwoN":"Exécute un programme auquel des autorisations ont été accordées avec <code>--exec</code>. Chaque chaîne est un argument. Renvoie son code de sortie et ce qu’il a écrit, sous forme de texte UTF-8.",
+"j4uoTOjU0__mzdz11i3VLp":"<code>program</code> est son nom, lorsque plusieurs ont été accordés. Il démarre dans <code>folder</code>, sous <code>--read</code> ou, à défaut, sous <code>--write</code>, ou à côté de lui-même s’il n’y en a pas. Il reçoit les variables de <code>env</code> et celles de ce programme que <code>keep</code> nomme et que <code>--read-env</code> a accordées, ainsi que <code>input</code> en lecture. Avec <code>show</code>, il écrit dans le terminal pendant son exécution, et les deux textes sont vides.",
+"jrwUe6gut2NtZR8OOgyVVM":"Il est arrêté par KS_PROCESS_TIMEOUT après <code>timeout</code>, au plus tard au bout de 15m. Une échéance de la requête ou de l’exécution peut l’arrêter plus tôt."
+}

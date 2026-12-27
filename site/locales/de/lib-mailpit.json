@@ -1,0 +1,4 @@
+{
+"TGdfcy_jh9V76lSEZwPgXb":"Version <code>0.2.0</code> · Abhängig von <a href=\"../../lib/service-plan/\">kscript/service-plan</a>",
+"dOCkrwSl8lbST7bfS5NZ7O":"Die <code>mail</code>-Einstellungen für <code>kscript-services.json</code>, die alle E-Mails an dieses Postfach senden. Mit <code>local: false</code> läuft der Anbieter in einem Container daneben, und <code>plain</code> akzeptiert, dass dieses Netzwerk E-Mails im Klartext überträgt."
+}

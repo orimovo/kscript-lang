@@ -1,0 +1,17 @@
+{
+"0-0tMshf9eueDi3c9c54fu":"按顺序运行尚未运行的迁移，并返回数据库当前的版本。如果没有提供列表，则使用 <code>database/migrations</code> 中的文件。所有迁移要么全部运行，要么一个也不运行。指定种子程序的迁移会在相应位置运行它；如果后续迁移失败，之前已运行的迁移仍会保留。",
+"8YR5vbl0P7AJh3wwebLCAR":"kscript/database · KScript 文档",
+"KvVg5lBfjVkanFs0KmQFV9":"启动指定名称的播种器。",
+"SfP6MsvBNzpR_tNFbGDoFV":"<a href=\"#type-Seeder\">Seeder</a>",
+"_2-vOKv9jRnrahrw8YEw87":"<code>kscript db</code> 及其后的单词。不打印任何内容：CLI 会显示 <code>text</code> 并写入 <code>files</code>。",
+"_CDocyuxv3TuabyeCB4P7e":"按文件名顺序运行 <code>database/seeders</code> 的 seeders，或只运行文件 <code>name</code> 中的 seeder，并返回已运行的名称。遇到第一个抛出异常的 seeder 时即停止，之前保存的数据会保留。",
+"_v8_QAZQXE_JGWHAUwzAJe":"一个迁移，用于创建这些模型的表：<code>database.tables([Author, Book])</code>。每个表都会获得自己的键、列、默认值、规则和唯一字段；每个保存另一个模型 ID 的字段都会有一个带索引的外键；此外还会创建 <code>ManyToMany</code> 的链接表。列表顺序无关紧要。未列出的模型必须已经有对应的表。如果两个模型需要先有对方的行，或者计划包含的语句超过 256 条，则抛出 ModelError。",
+"cYzFuuEFM6J2DscpSIY1JX":"kscript/database",
+"fACWrgFXJHsK9239pfkC6E":"已运行的迁移数量，以及仍在等待的文件名：<code>database.status().waiting</code>。",
+"ikXb_cdmMMv5kcy6D_q3Ev":"数据库的填充内容。<code>database/seeders</code> 中的文件会导出一个：<code>export seeder books { fn run() { .. } }</code>。",
+"p1zBvD_nf6mVb0Yl7d3acr":"<a href=\"#fn-requiredRun\">requiredRun</a>",
+"qJy-MNF-Ewy1_MafCCZZI2":"撤销 <code>database/migrations</code> 的最后几次迁移，并返回剩余的版本。<code>lose</code> 用于指定可能丢失的内容，与 migrate() 中的用法相同。",
+"syzAlfS5icCT5Zn_M1ja4e":"版本 <code>0.1.0-rc.8</code> · 依赖于 <a href=\"../../lib/migration/\">kscript/migration</a>、<a href=\"../../lib/orm/\">kscript/orm</a>、<a href=\"../../lib/sql/\">kscript/sql</a>",
+"uHvvcD1okPzzRoL1VnxiIv":"Seeder 会说明它使用模型或 SQL 保存到 <code>fn run()</code> 的内容。",
+"xuq4dOWPAMPlMgwnHbxMKc":"数据库的位置。<code>waiting</code> 保存尚未运行的文件名。"
+}

@@ -1,0 +1,21 @@
+{
+"0SGsoJgAdZgCEBaESOU3Zh":"<a href=\"#fn-freeze\">freeze</a>",
+"1HELd4n1WE_Yu7iq8yOf1s":"<a href=\"#fn-today\">今日</a>",
+"37ee-74g6JiK_ldFiIFWs5":"今日の日付です。UTC、またはUTCより東の分単位のオフセットで指定します。",
+"4-MZMo4J-0iuDmBAsVnWTQ":"kscript/clock · KScript ドキュメント",
+"5Pt-v4pR4Sm6TCUzxUx1xZ":"現在の日付と時刻。UTC、または UTC から東への分単位のオフセットで指定します。",
+"MzXskEcTbBoPzHOfo5tmGK":"<a href=\"#type-ClockError\">ClockError</a>",
+"NTtlEHqq9Ya4TiD7lWdmht":"<a href=\"#fn-millis\">ミリ秒</a>",
+"Nl_G8KsXhMBJkRf_VjoQgV":"<a href=\"#fn-now\">今すぐ</a>",
+"NllhHpQqZ9m5rDkBsk7amb":"明日以降の1日間はtrueです。",
+"NqhkE19N5pHnHhbwQvz9du":"今日の場合は true です。",
+"R8NPCSzlGwQcdCQCPTOly4":"キャッシュ、有効期限、時間計測に使う、現在のUnix時刻（ミリ秒単位）です。",
+"RMJLSqR6CWv5OYtPWFlgj2":"<a href=\"#fn-isToday\">isToday</a>",
+"Y_pacCyy9l_w7gsvQzzI8c":"<a href=\"#fn-isPast\">isPast</a>",
+"ZjJfRXw82z3CwUsxBuudxi":"その日付が存在しないか、オフセットが -840 分から 840 分の範囲外です。",
+"aRcxz7wYkiniwPvtWdPWUs":"バージョン<code>0.1.0</code> · 依存関係: <a href=\"../../lib/calendar/\">kscript/calendar</a>",
+"b7N9W_L1VbrONsOcWikbig":"テスト内でのみ使用できます。ケースが終了するまで、Unixミリ秒単位で指定した時刻に時計を固定します。nullを指定すると、実際の時刻に戻ります。<code>kscript test</code>の外で使うと、KS_TEST_ONLYで停止します。",
+"hPn6lO9MrX99oI9-tTn6Yb":"今日より前の日付であればtrueです。",
+"z8xElCuppY_EJhiB4rlr3W":"<a href=\"#fn-isFuture\">isFuture</a>",
+"zn2tfvWbt3Wx0X7WmKqoh3":"kscript/clock"
+}

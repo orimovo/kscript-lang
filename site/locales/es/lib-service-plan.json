@@ -1,0 +1,3 @@
+{
+"FUY4SeEJRgQHDdTYtOci44":"Construye el comando y el documento de Docker Compose para un único servicio fijo. Los puertos se enlazan a 127.0.0.1; solo se aceptan variables y nombres de credenciales permitidos, y cada credencial es un archivo secreto del contenedor, nunca un valor del plan. Lanza Validation si alguna entrada no es compatible."
+}

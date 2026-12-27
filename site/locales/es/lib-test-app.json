@@ -1,0 +1,16 @@
+{
+"1cWcJ9A0qZnRTU84miaoz6":"La primera cabecera con este nombre, sin importar las mayúsculas y minúsculas, o null.",
+"4daeZKvBzRrAw4m7zOcSWE":"Versión <code>0.1.5</code> · Depende de <a href=\"../../lib/query/\">kscript/query</a>",
+"5jWBCd4372e3a_eyqwXo08":"Sustituye algo.",
+"9rWnlpbi8cpCbxdkycO3fE":"<a href=\"#fn-Element\">Elemento</a>",
+"E1DuZuYDz7Eaem8SRLBrKe":"Modifica una parte de algo.",
+"Nc9Xk7CPcugCXt_kf0kJJ9":"Hace una petición a la app del proyecto con cualquier método. Un mapa como <code>json</code> o <code>form</code> se convierte en el cuerpo.",
+"OZI_k7QSqPyoWApiqvAC2U":"kscript/test-app · Documentación de KScript",
+"XU29jy7sEFhKXWeSHS4KuR":"Lo que respondió la aplicación. <code>path</code> es la dirección consultada y <code>location</code> la que indica una redirección. <code>body</code> está vacío cuando los bytes no son texto.",
+"YoZfx5VNrgkghL4urKrvZ7":"Elimina algo.",
+"_WOWED78VNSVq-gEPT_mcI":"Envía un cuerpo o un mapa como <code>form</code> o <code>json</code>.",
+"bZjQF4c2pWMY4dq0-eadpR":"Un elemento de una página: su etiqueta, lo que lee una persona y sus clases.",
+"h6tWWLwD6Ba1Vq04gai4xL":"Solicita una página como visitante que nunca ha estado aquí.",
+"nW0DTix6D_o9E57e9wNOPc":"El cuerpo como datos. Asígnale un tipo para que se compruebe: <code>let person: Person = reply-&gt;json()</code>.",
+"ymlSaoBGxHJaQw8RN3T4O6":"<a href=\"#fn-Reply\">Responder</a>"
+}

@@ -1,4 +1,4 @@
-"""Assign the Linux host tests by duration and check the partition against JUnit."""
+"""Assign host tests by duration and check the partition against JUnit."""
 from collections import Counter
 import json
 from pathlib import Path
@@ -7,14 +7,23 @@ import sys
 from xml.etree import ElementTree
 
 
-def durations():
-    # Summed milliseconds by exact name from Actions run 52134128383.
+def durations(platform=sys.platform):
+    # Summed milliseconds by name. Windows cases >= 2 s from run 52148706085,
+    # Linux estimates from run 52134128383.
+    filename = "windows_host_times.tsv" if platform == "win32" else "host_times.tsv"
     # Store just the slower cases. A stale or missing estimate affects placement only.
     times = {}
-    for row in Path(__file__).with_name("host_times.tsv").read_text().splitlines():
+    for row in Path(__file__).with_name(filename).read_text().splitlines():
         ms, name = row.split("\t")
         times[name] = int(ms)
     return times
+
+
+# Both read the same site, exported once under a per-worker lock.
+SITE_TESTS = (
+    "docs::host::library_pages_match_describe",
+    "docs_drift::kscript_blocks_are_coloured_from_the_editor_grammar",
+)
 
 
 def partition(cases, times, shard, count):
@@ -23,13 +32,19 @@ def partition(cases, times, shard, count):
     # --exact selects a name across all binaries. Keep those cases together.
     groups = Counter(name for _, name in cases)
     costs = {name: times.get(name, 100 * copies) for name, copies in groups.items()}
+    first, second = SITE_TESTS
+    share = first in costs and second in costs
+    if share:
+        costs[first] += costs.pop(second)
     loads = [0] * count
     names = set()
-    for name in sorted(groups, key=lambda key: (-costs[key], key)):
+    for name in sorted(costs, key=lambda key: (-costs[key], key)):
         index = loads.index(min(loads))
         loads[index] += costs[name]
         if index + 1 == shard:
             names.add(name)
+            if share and name == first:
+                names.add(second)
     if not names:
         raise ValueError("Empty host shard")
     return [case for case in cases if case[1] in names]
@@ -46,6 +61,19 @@ def verify(expected, report):
         raise ValueError(f"Missing tests: {wanted - seen}, extra tests: {seen - wanted}")
 
 
+def batches(names, platform=sys.platform):
+    # Keep space for the executable and build arguments under Windows'
+    # 32,767 UTF-16 unit process limit. Never split a name across binaries.
+    if platform == "win32" and len(subprocess.list2cmdline(names).encode("utf-16-le")) > 60000:
+        if len(names) == 1:
+            raise ValueError("Test name exceeds the Windows command limit")
+        middle = len(names) // 2
+        yield from batches(names[:middle], platform)
+        yield from batches(names[middle:], platform)
+    else:
+        yield names
+
+
 def main(shard, count, *build):
     # Discover from the actual archive or the identical local build. Never mix a
     # count-based fallback with weighted workers if a download fails.
@@ -56,9 +84,11 @@ def main(shard, count, *build):
     expected = partition(cases, durations(), int(shard), int(count))
     names = sorted({name for _, name in expected})
     report = Path("target/nextest/default/junit.xml")
-    report.unlink(missing_ok=True)
-    subprocess.run(["cargo", "nextest", "run", *build, "--no-fail-fast", "--", "--exact", *names], check=True)
-    verify(expected, report)
+    for batch in batches(names):
+        report.unlink(missing_ok=True)
+        subprocess.run(["cargo", "nextest", "run", *build, "--no-fail-fast", "--", "--exact", *batch], check=True)
+        selected = set(batch)
+        verify([case for case in expected if case[1] in selected], report)
     print(f"Host shard {shard}/{count} verified {len(expected)} of {len(cases)} tests")
 
 

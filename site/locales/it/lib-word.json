@@ -1,0 +1,12 @@
+{
+"-esZkssjjm8_z6QQ6jQgM6":"kscript/word",
+"6fxK1XH7TCScRxduUHCA3x":"I namespace che una parte può usare.",
+"Ka3U73g1Og0f2eYyGwrWzC":"kscript/word · Documentazione di KScript",
+"WbX-w_zvthLH5dmQOoDjgw":"Il documento come file Word, per <code>routes.bytes</code> o <code>io.replaceBytes</code>. Puoi modificare ogni elemento: titoli, elenchi, tabelle, didascalie, note a piè di pagina e formule sono elementi Word veri e propri. <code>font</code> è il nome di un font usato per il testo, che deve essere presente sul computer di chi legge. Lo stesso documento produce gli stessi byte. Genera TooLarge se il file supererebbe la dimensione massima, e document.DocumentError.",
+"YL3Ct8i0rQeUIleiH2y3e8":"Collegamenti, elenchi e ID in 100 parti di un documento. Un elenco contiene 10.000 elementi.",
+"jJabdNwUdF7X2koMnB5lpe":"Indica a cosa si riferisce il numero alla fine, per esempio un collegamento. Un documento non contiene caratteri di controllo, quindi nessun testo può sembrare un elemento di questo tipo.",
+"kEVObJ0Nq9qF0EBebyKku3":"Ciò che può rientrare nel lavoro di un singolo programma, con spazio per ciò che dà forma al documento.",
+"kgJATWWGfibYtNCSfvBWVZ":"L'elenco a cui appartiene una voce, finché non vengono contati gli elenchi.",
+"pT6D0oYIcZaSM_LmbkHTQx":"Versione <code>0.2.0</code> · Dipende da <a href=\"../../lib/document/\">kscript/document</a>, <a href=\"../../lib/latex/\">kscript/latex</a>, <a href=\"../../lib/zip/\">kscript/zip</a>",
+"s04dNTBb65_O5Ljp6ZNRkc":"Troppo per un unico file Word. <code>found</code> e <code>limit</code> contano il <code>unit</code>, ad esempio <code>bytes</code>."
+}

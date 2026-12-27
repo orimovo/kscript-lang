@@ -1,0 +1,18 @@
+{
+"12z8oTkgR9sWZabL0Bqa-7":"捕捉したエラーのうち、送信するのは型、コード、メッセージだけです。それ以外は送信されません。⚠️ コードで明かした秘密を含めてしまったメッセージは、そのまま送信されます。",
+"3iYTZ4XTG3-alEwIxDcN-c":"作成できないレポートです。理由は<code>code</code>で、<code>dsn</code>または<code>limit</code>です。",
+"6x-_bvLz9gHkus9sviJVp0":"<a href=\"#fn-Entry\">エントリー</a>",
+"Giq9fHns9DFtjlsxvNfCOg":"1件の失敗、またはログの1行です。<code>entry</code>か<code>failure</code>で作成します。",
+"JsshAqATw2Aok3ItyAHGwP":"<a href=\"#fn-webhook\">webhook</a>",
+"LjGnW-d-ZBWPfIkVSmSe0M":"バージョン<code>0.1.0</code> · 依存関係: <a href=\"../../lib/calendar/\">kscript/calendar</a>、<a href=\"../../lib/client/\">kscript/client</a>、<a href=\"../../lib/http/\">kscript/http</a>、<a href=\"../../lib/random/\">kscript/random</a>",
+"M5zRspDX9UBkIKjlD_TYGu":"<code>{&quot;entries&quot;: [..]}</code> を JSON として受け取るアドレスです。<code>headers</code> には、<code>[[&quot;Authorization&quot;, &quot;Bearer {key}&quot;]]</code> など、サインインに使う情報を指定できます。",
+"UMw-2riJ28Yq6QF4jJGwfP":"送信する行です（<code>report.entry(&quot;Stock is low&quot;, level: &quot;warn&quot;, fields: {left: 2})</code>など）。",
+"Y0bbAVsvdQyCSXy8Qvowdr":"<a href=\"#type-ReportError\">ReportError</a>",
+"Zwd1QMUpYgTPL64Zt7sgXa":"プロジェクトのDSNで指定するSentry、またはそのプロトコルに対応するサーバーです。<code>https://KEY@host/PROJECT</code>。ホストは<code>kscript-services.json</code>のオリジンです。それ以外のテキストでは<code>ReportError</code>をスローします。",
+"jojvVLob8Ms-k54NfZiFrY":"<a href=\"#fn-Target\">ターゲット</a>",
+"jsqf1l9hsK3IF2ZaBSl8lf":"<a href=\"#fn-sentry\">sentry</a>",
+"mVHkKsB2nYAkuJTuGAqcPX":"レポートの結果です。配信の失敗はエラーではなく応答なので、報告した失敗が隠されることはありません。フィールドがJSONで保持できない場合、<code>code</code>は&quot;&quot;または<code>kscript/client</code>、<code>input</code>のいずれかとなり、<code>sent</code>は相手のサーバーが受け取ったエントリー数を示します。",
+"qVoiNwBVojq1AfyiA-VpMB":"kscript/report",
+"skFnoX-ghip0UdTkUdJbID":"<a href=\"#fn-entry\">entry</a>",
+"xk6G5n0iDNLmMrnr7-BVVm":"レポートの送信先です。<code>sentry</code>または<code>webhook</code>で作成します。"
+}

@@ -1,0 +1,10 @@
+{
+"44xkisGML_mkedvSyPKq-c":"<a href=\"#fn-Bucket\">Bucket</a>",
+"Dn1-K4sZHM2nSf_UjEEdR9":"<a href=\"#type-BucketError\">BucketError</a>",
+"I31Db7fRKuBqvlmlwzzMtZ":"kscript/bucket",
+"IN6PJ8QH4feJmyW_Xjzvm7":"kscript/bucket · Documentation KScript",
+"NUuEySTQCUBG1YAjO-4Auh":"Un fichier dans un bucket, ou un dossier trouvé par <code>list</code>. <code>modified</code> est en UTC, comme <code>2015-10-21T07:28:00Z</code>. Une liste n’a pas de <code>type</code>.",
+"aXDnVEDu_g_wVu_o-XpXuF":"Une opération sur le bucket qui n’a pas abouti. <code>code</code> en indique la raison ; consultez le README.",
+"ibuDRquGD9UPv4MRKqSJZi":"Une entrée de <code>buckets</code> dans les paramètres du fournisseur. Voir <code>open</code>.",
+"wigwI_YIHelg3AgO5Tdyso":"Le compartiment que les paramètres du fournisseur appellent <code>name</code>. <code>timeout</code> correspond à la durée maximale de <code>download</code>. Toute autre requête dispose d’au plus 4,5 s."
+}

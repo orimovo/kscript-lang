@@ -1,0 +1,11 @@
+{
+"-AxvIvpH5R9DZXQ2v6VF36":"✅ готово, объём меньше, чем у прежнего варианта (<a href=\"#mcp\">ниже</a>)",
+"4NPLvcnmaP0qx_nn3IlIaz":"<code>site.libraries</code>: все файлы для главной страницы, поиска и краткого руководства; собственные файлы для страницы библиотеки; ни одного для страницы руководства",
+"7cRXyGb1WK8Hjzof1MaGdH":"✅ скрипт без разрешений. ⛔ пробел: ответы на запросы, папка для записи и база данных в памяти — всё это было в старой песочнице",
+"PHZnb30r_A_IKTDFzekij0":"Процесс без разрешений, с ограничением в 5 секунд и 64 МБ.",
+"Q22B_iKzvXLFPcQR6dGp6S":"По главам и <code>describe</code> каждой установленной библиотеки",
+"UV4zeHULGFHMdo6YfQl1KK":"<code>kscript mcp</code>, отдельный процесс без разрешений",
+"mxqGXeZziSWAiR17Dr3kbC":"Инструменты C# <code>kscript mcp</code>, <code>search_docs</code>, <code>read_doc</code>, <code>lookup</code>, <code>list_make_commands</code>, <code>check_code</code>, <code>format_code</code>, <code>convert_code</code> и <code>run_code</code>. В Rust [<code>kscript mcp</code>](mcp.md) есть те же инструменты, но нет преобразования XML.",
+"oBLemX8uOsOGCwydYDqB6B":"Сбой проверки <code> </code><code></code>kscript <code> block fails </code>kscript check<code>. </code> <code></code><code>kscript error </code> обязателен; <code> </code><code></code>kscript next <code> waits for a newer library; </code> <code></code><code>kscript fragment </code> не проверяется, а число фрагментов может только уменьшаться (сейчас 43)",
+"yTzNBbRQXPf3tZdaHzDfzD":"Рабочий процесс с настройками проекта"
+}

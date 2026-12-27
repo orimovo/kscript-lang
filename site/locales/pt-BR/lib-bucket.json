@@ -1,0 +1,10 @@
+{
+"2JKAmlAltpa6GkpElGl6eD":"<a href=\"#fn-Bucket\">Bucket</a>",
+"2evP40aAp54THPDD9uQpr0":"O bucket que as configurações do provedor chamam de <code>name</code>. <code>timeout</code> é o tempo que <code>download</code> pode levar. Todas as outras solicitações têm no máximo 4,5 s.",
+"ADB3wyPzjZy5O15Xi88v9W":"Um arquivo em um bucket ou uma pasta que <code>list</code> encontrou. <code>modified</code> está em UTC, como <code>2015-10-21T07:28:00Z</code>. Uma lista não tem <code>type</code>.",
+"OY9gF5NKa7cc1AiunKaMDH":"Uma entrada de <code>buckets</code> nas configurações do provedor. Consulte <code>open</code>.",
+"Tr3usJluGfE95vr1ZhiLeb":"kscript/bucket · Documentação do KScript",
+"_fwYrDNfpcHlA3WUlc9svy":"Uma operação de bucket que não aconteceu. <code>code</code> informa o motivo; consulte o README.",
+"j-Werz11syMfEw54Y7Zg7w":"<a href=\"#type-BucketError\">BucketError</a>",
+"zA424aP5NAeHahnN89c-Xh":"kscript/bucket"
+}

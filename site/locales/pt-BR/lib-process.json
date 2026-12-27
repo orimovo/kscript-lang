@@ -1,0 +1,5 @@
+{
+"Qtozv_Q31CiwhfmvF8ky9e":"Executa um programa autorizado com <code>--exec</code>. Cada string é um argumento. Retorna o código de saída e o que o programa escreveu, como texto UTF-8.",
+"Y7N1QL7v5KRmVD_h1PpUUt":"<code>program</code> é o nome dele, quando vários foram concedidos. Ele começa em <code>folder</code>, abaixo de <code>--read</code> ou, caso contrário, de <code>--write</code>, ou ao lado de si mesmo se não houver um. Ele recebe as variáveis em <code>env</code> e as deste programa que <code>keep</code> nomeia e <code>--read-env</code> concedeu, além de <code>input</code> para leitura. Com <code>show</code>, ele grava no terminal enquanto é executado, e os dois textos ficam vazios.",
+"_7ZD5jRpuz9HpifbQvl33d":"Ele é interrompido com KS_PROCESS_TIMEOUT após <code>timeout</code>, no máximo 15m. Um prazo da solicitação ou da execução pode interrompê-lo antes."
+}

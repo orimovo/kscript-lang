@@ -1,0 +1,12 @@
+{
+"-WPfhWa-dXdqN0Z_JGF-93":"<a href=\"#type-UnitKind\">UnitKind</a>",
+"3BhD_KuZTbMyPiYx_w6yLW":"kscript/units · KScript ドキュメント",
+"ACNm3QD1GoscdH3IIpd6W6":"バージョン<code>0.1.0</code> · <a href=\"../../lib/math/\">kscript/math</a>に依存",
+"HphrR4An3aNPudP4I8deeC":"<code>m</code>と<code>kg</code>のように、異なるものを測る2つの単位です。",
+"M4Jy0FNdYX_TMXnIPcTiwk":"別の単位での値です。<code>convert(12, &quot;in&quot;, &quot;cm&quot;)</code>は30.48です。結果は最大12桁です。名前の大文字・小文字はそのまま保持されます。<code>mm</code>、<code>in</code>、<code>kg</code>、<code>ukpt</code>、<code>km/h</code>、<code>MB</code>、<code>C</code>です。",
+"Suuc-AT-eV4S66T6D-KkMy":"1種類の項目について<code>convert</code>が認識する名前: <code>length</code>、<code>mass</code>、<code>volume</code>、<code>area</code>、<code>speed</code>、<code>time</code>、<code>data</code>、または<code>temperature</code>。",
+"X8Hc3tmBw1Vvn28rZAeTVv":"<code>convert</code>が認識しない単位です。",
+"XlBK9MCSRyI2pZx4AVlooP":"<a href=\"#type-UnknownUnit\">UnknownUnit</a>",
+"aH7yw8POi1FTsOc_1jjx14":"kscript/units",
+"sYTTYBCcGeU3vqZx19imd8":"<a href=\"#fn-names\">names</a>"
+}

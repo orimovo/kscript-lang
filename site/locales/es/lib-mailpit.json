@@ -1,0 +1,4 @@
+{
+"DNvsHwIJYoVk_9NjMrYqWb":"Versión <code>0.2.0</code> · Depende de <a href=\"../../lib/service-plan/\">kscript/service-plan</a>",
+"Ko5Qc6r03gmiXZpO8vVuJM":"La configuración <code>mail</code> de <code>kscript-services.json</code> que envía todos los correos a esta bandeja de entrada. Con <code>local: false</code>, el proveedor se ejecuta en un contenedor junto a ella, y <code>plain</code> acepta que esta red transporte correo sin cifrar."
+}

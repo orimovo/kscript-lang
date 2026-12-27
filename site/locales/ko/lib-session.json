@@ -1,0 +1,16 @@
+{
+"-bQ_XS3KBx3EnNLLmV6r55":"kscript/session",
+"BgbxCXPP1Zs9GZvQI3kzuc":"버전 <code>0.1.0-rc.1</code> · 의존 항목: <a href=\"../../lib/http/\">kscript/http</a>, <a href=\"../../lib/service/\">kscript/service</a>",
+"CEDf7qRIEd3XEuVoqu0Q_M":"<a href=\"#type-SessionLimit\">SessionLimit</a>",
+"DKfFdF7csgEQaj3jk1M6cE":"공급자가 응답하지 않았어요.",
+"KpaxO96jqNCom8jxOV2-7K":"kscript/session · KScript 문서",
+"Mkmysi7hc24eBRspzz9KH9":"이 방문자를 위해 저장된 내용을 요청한 타입으로 반환해요. 값이 없거나 만료됐거나 해당 타입에 더 이상 맞지 않으면 Null을 반환해요.",
+"Pkxj3zidwZuahTOj_wx9qE":"응답은 이미 전송됐으므로 쿠키에 방문자를 지정할 수 없어요.",
+"QRuz_iqFCmHp6m5hMhM3M0":"<a href=\"#type-SessionError\">SessionError</a>",
+"Tum3Jqo6ZsqsDq6tCl_6KI":"방문자가 2주 안에 다시 방문하는 동안 값을 유지해요. <code>keep</code>를 사용하면 최장 30일 뒤에 자체 만료되도록 설정할 수 있어요.",
+"WV9AuqfUJt2jNCLYEBKv7E":"값 하나를 잊어요.",
+"gA0LaGDq_nQyjdOGleIjsP":"값의 이름이에요. 문자, 숫자, <code>.</code>, <code>_</code> 및 <code>-</code>를 사용할 수 있으며, 최대 64자예요.",
+"kLBf4GnW8seIB-PMLEm6a1":"로그아웃할 때처럼 방문자에 관한 정보를 모두 지워요.",
+"lZRmvRkNLLmWqKPB8ww8LA":"값이 JSON 형식으로 4096바이트를 초과하거나, 이 방문자에게 허용된 개수보다 많아요.",
+"wnoZxTIhjUVV9ZRWZ9zyMM":"<a href=\"#type-SessionLate\">SessionLate</a>"
+}

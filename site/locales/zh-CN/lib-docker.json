@@ -1,0 +1,8 @@
+{
+"0h8WzVpZhWte6GP0pvtZOG":"版本 <code>0.6.0</code>",
+"E8XwJfVwMZw6VBX4JYP-is":"<a href=\"#type-Host\">主机</a>",
+"L3TzQSsmvfMAPfq8ZgqUkQ":"<a href=\"#fn-Environment\">环境</a>",
+"LJYFYnyjpmPVCFnKJmVrtA":"<a href=\"#fn-Host\">主机</a>",
+"cUbghzvIML8Q6wJb2oXaoe":"应用程序除了自身镜像之外，还需要 Docker 主机提供什么。",
+"vjKcLpZ3XxSJVsbAdSlVPE":"构建时保存项目绝对路径的变量。"
+}

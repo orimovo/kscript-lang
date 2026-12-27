@@ -1,0 +1,5 @@
+{
+"M-jwxfjLniQbMZDIMzttvC":"Führt ein Programm aus, das mit <code>--exec</code> freigegeben wurde. Jede Zeichenfolge ist ein Argument. Gibt den Exit-Code und die Ausgabe als UTF-8-Text zurück.",
+"VVJyItBAqQly2B5wCLfmRP":"<code>program</code> ist sein Name, wenn mehrere gewährt wurden. Es startet in <code>folder</code>, unterhalb von <code>--read</code> oder andernfalls <code>--write</code>, oder ohne eines davon neben sich selbst. Es erhält die Variablen in <code>env</code> und diejenigen dieses Programms, die <code>keep</code> nennt und <code>--read-env</code> gewährt hat, sowie <code>input</code> zum Lesen. Mit <code>show</code> schreibt es während der Ausführung ins Terminal, und beide Texte sind leer.",
+"aH6ULNqiBWUkhXJEKmid_s":"Der Prozess wird nach <code>timeout</code> mit KS_PROCESS_TIMEOUT beendet, spätestens nach 15m. Ein Request- oder Run-Deadline kann ihn früher beenden."
+}

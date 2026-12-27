@@ -1,0 +1,13 @@
+{
+"0clcKlFbp9oA71b5RjilgN":"版本 <code>0.1.0-rc.4</code> · 依赖 <a href=\"../../lib/service/\">kscript/service</a>",
+"64D3j_Ci6cPjHgA08tIc0E":"<a href=\"#fn-keys\">keys</a>",
+"8HEr5SJ4HQLgyeZORCLUuC":"获取指定名称的锁，最多等待 <code>wait</code>。如果其他人持有该锁，则返回 null。租约持续 <code>ttl</code>，最长一天；即使持有者退出，租约也会继续有效。因此，对于长度未知的工作，请设置较短的 <code>ttl</code>，并在工作过程中不断续期<code>extend</code>。",
+"8Lhl9csk8Hat1Mdv1bEKHo":"<a href=\"#fn-free\">空闲</a>",
+"TE9Mt7tJ1CUas0UB6FD4UN":"为每个工作线程存储一个值并返回。使用 <code>group</code> 时，键会以可读形式保存在存储中，因此 <code>keys(group)</code> 可以列出它。否则只会保存其摘要。",
+"VHLT_pA0nZReuvVhhNkR1n":"存储值还能保留多久；如果没有存储值，则为 null。",
+"VWvNgK49Bz-8cf-u7t-665":"此组中存储的实时值的键，按字节顺序排列。请求下一页时，将最后一个键作为 <code>after</code> 传入。",
+"WiqalqIqiZjRrdhfa9GIgy":"<a href=\"#fn-headers\">标头</a>",
+"Yb9o6PSvghseD4aV4KZuMN":"一个列表中的键，范围为 1 到 1000。",
+"Z66rzV91zDk57qq6OcJvBA":"结束锁所持有的任何租约，无论租约如何。适用于已终止且留下长期租约的持有者。⚠️ 仍在运行的持有者会继续运行：其 <code>save</code>、<code>extend</code> 和 <code>unlock</code> 都会返回 false。",
+"cc_PiFY3i0IIzbFVKaNJGd":"<code>-&gt;withHeaders(..)</code> 或答案的 <code>headers:</code> 中，告知客户端其剩余限额的 <code>RateLimit</code> 响应头。被拒绝的调用还会带有 <code>Retry-After</code>。"
+}

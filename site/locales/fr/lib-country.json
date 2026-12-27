@@ -1,0 +1,18 @@
+{
+"863TcDyJdJ0-kOZsCrrEjw":"<a href=\"#fn-languages\">languages</a>",
+"DDpTUF8L7S2sYXViU_McvG":"<a href=\"#type-Phone\">Téléphone</a>",
+"Gd4iDryVS7oyTC_VsoJv5K":"<a href=\"#fn-phone\">téléphone</a>",
+"Hm6lQSChTZQAkk7OiZ_uCz":"Toutes les langues codées sur deux lettres, pour un menu de langues.",
+"LDMU765nMV78zI4raW9oj0":"Le pays correspondant à ce code de deux ou trois lettres, quelle que soit la casse, ou null.",
+"TTFO2fMxO-O3jBhoK8kJZz":"<a href=\"#fn-locale\">locale</a>",
+"ZeX4-jrX3ueXwnPNKFlgOG":"Un pays ou territoire selon la norme ISO 3166. <code>currency</code> est son code ISO 4217, que <code>money</code> peut ne pas contenir. <code>callingCode</code> est son indicatif téléphonique sans <code>+</code>.",
+"c-Ru1BM9MFdzSLMOgYV0dT":"kscript/country · Documentation KScript",
+"d4X2-44QNUdcD9gpVVa_go":"Lit un numéro de téléphone au fur et à mesure de sa saisie, avec les espaces, les points, les tirets et les parenthèses. Il commence par <code>+</code> ou <code>00</code>, ou <code>country</code> indique son origine. Renvoie Null si le code est inconnu, ou s’il y a moins de 7 ou plus de 15 chiffres. Ne vérifie pas si le numéro est en service.",
+"g6RBVwmF_Ldgib81ZSRaxJ":"Une langue, éventuellement accompagnée d’un script ou d’un pays indiqué par le code. <code>name</code> est en anglais, <code>ownName</code> dans la langue elle-même, ou null si CLDR n’en indique aucun.",
+"jt13plvLvo9TkDadHERF3y":"<a href=\"#type-Country\">Pays</a>",
+"jur2zU1fSquiDvlJwTeLib":"Un numéro de téléphone. <code>number</code> est la forme internationale, <code>+442079460958</code>, et <code>link</code> l’adresse d’un lien qui l’appelle. <code>countries</code> utilisez le code.",
+"q93f_gA5dfA5CHxQr57Ql3":"Tous les pays, par code, pour une liste de sélection.",
+"y6jS8h229ukPkQEu-bfkkj":"<a href=\"#type-Locale\">Paramètres régionaux</a>",
+"yqeIkxWBG0QwzzU4yZA8Gv":"Lit <code>fr</code>, <code>fr-CA</code>, <code>fr_ca</code>, <code>zh-Hant-TW</code> ou <code>es-419</code>, avec le code de langue de deux lettres, et renvoie sa forme habituelle. Une langue, un script ou une région non reconnu renvoie null.",
+"zYwmCG7pF-OOR6sEeRtMQa":"kscript/country"
+}

@@ -1,0 +1,23 @@
+{
+"2qZeWbMgui9OYQbksJs0-i":"De dónde obtiene su valor una opción.",
+"5Lduq24gYTADOdtPtaYhV-":"Por qué no se puede usar una configuración.",
+"AmL-ljDUpq_xE97EbUhe8W":"De dónde obtiene su valor cada configuración: <code>test</code>, <code>env(set:)</code>, <code>process</code>, un archivo <code>.env</code>, <code>config</code>, <code>kscript.json</code> o <code>default</code>. Nunca un valor.",
+"FMzhx-JY_NrvKyQWW_9jEe":"Otros valores para un caso de prueba: <code>settings.override(App, {port: 9000})</code>. Terminan con el caso. Solo un archivo <code>.test.kscript</code> puede llamarlo.",
+"GhrZYkz1ooRykNm8zGHGHT":"kscript/settings · Documentación de KScript",
+"He2nTCZtxVrsNhCuWEdhVM":"<code>settings App { name: string = &quot;Shop&quot;, port: int = 8080, databaseUrl: hidden string }</code>. Puedes omitir un campo con un valor predeterminado o un <code>?</code>. <code>prefix: &quot;mail&quot;</code> lee <code>MAIL_*</code> y los valores de <code>&quot;mail&quot;</code>.",
+"J7q1C-aYSOoNeJWbk-jZoM":"kscript/settings",
+"NekDCuyvuqAAKK8e_-iWhY":"<a href=\"#fn-texts\">textos</a>",
+"PiDhBA_9PazOGlY9Bv1zp4":"Un bloque declarado. <code>App</code> representa sus valores, <code>App.port</code> y el propio bloque cuando una función de esta biblioteca lo acepta.",
+"Zs0_OdFTNpD1Y6fYLi7tvF":"Para el compilador: los valores de un bloque, tomados de la fuente más cercana de cada uno.",
+"_N_Vs41ZL8vSgj9_3v86hF":"<a href=\"#fn-environment\">environment</a>",
+"aR9TMh9XiSO2BRt7TIpPJo":"Cada campo es un ajuste. El compilador lee su tipo y valor predeterminado.",
+"bkjEOiqXIH3oJ7VRCmsFuo":"Requiere <code>--settings</code>",
+"daU0oVZjGe21vtoE9DSDLl":"<a href=\"#type-Invalid\">No válido</a>",
+"f1qfE6vzJfeOd4CKcyBJ4Z":"El compilador describe cada campo de un bloque <code>settings App { … }</code>. La biblioteca solo recibe estos valores, nunca el código fuente.",
+"mQ_28axQgIq3L044pdkAtj":"La configuración del programa está incompleta. <code>problems</code> los enumera todos.",
+"olgCnOQtWQNFC6Fsl5jqKC":"<a href=\"#fn-sources\">fuentes</a>",
+"vDLTCoKMBgySEpcnzkQBkF":"Un error en los nombres. Nunca contiene el valor.",
+"vrmW-0d_Hn19GEC1zQZsQh":"Para el compilador: el texto asignado a cada campo. Lo convierte a los tipos declarados.",
+"wQgPPPJRWIpVH3rhrAlF7s":"<a href=\"#fn-override\">override</a>",
+"wrSRYjPMU5B8ukiwHreemL":"El entorno en el que se ejecuta este programa, como <code>production</code>, o null."
+}

@@ -1,0 +1,12 @@
+{
+"2SNgBSrG7lNtkRpADUeOaa":"kscript/word · Документация KScript",
+"3JS1bhQh-uru7hMLq5jdU3":"Версия <code>0.2.0</code> · Зависит от <a href=\"../../lib/document/\">kscript/document</a>, <a href=\"../../lib/latex/\">kscript/latex</a>, <a href=\"../../lib/zip/\">kscript/zip</a>",
+"9J_pHrMa9NEHc-KuqoOKrm":"Документ в формате Word для <code>routes.bytes</code> или <code>io.replaceBytes</code>. В нём можно изменить всё: заголовки, списки, таблицы, подписи, сноски и формулы — это настоящие элементы Word. <code>font</code> — название шрифта для текста; он должен быть установлен на компьютере читателя. Один и тот же документ всегда даёт одни и те же байты. Выбрасывает TooLarge, если размер файла превысит допустимый, и document.DocumentError.",
+"BGEd7q8zDanw2KYCnyUhCe":"Пространства имён, которые может использовать часть.",
+"BZs7qh5VT243B-dD1Z98nx":"kscript/word",
+"JYHzhDvGnxfB6n5ieAUnjh":"Ссылки, списки и идентификаторы в 100 частях документа. В одном списке — 10 000 элементов.",
+"K6T9WzFcMiV8T39_yRHBTI":"Обрамляет то, что получает номер в конце, например ссылку. Документ не содержит управляющих символов, поэтому никакой текст не может выглядеть как такой символ.",
+"ab7cKRfpv0wzPgUknV7Wo-":"Список, к которому принадлежит запись, пока списки не подсчитаны.",
+"bJ1OsWR9CSqWoxPMs8CK03":"Слишком много для одного файла Word. <code>found</code> и <code>limit</code> считают <code>unit</code>, например <code>bytes</code>.",
+"eTBRBvAzf1iu0z41SG2ZVA":"Что помещается в работу одной программы, оставляя место для того, что делает документ."
+}

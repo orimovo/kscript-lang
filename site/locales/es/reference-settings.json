@@ -1,0 +1,18 @@
+{
+"3mN4CZCgdLkdYGNY5g8qNv":"El nombre, la versión, el id, el icono, los archivos y los permisos de una aplicación de escritorio empaquetada.",
+"9PWLLgCbhraCqBx4qZg8sF":"Valores para el bloque de configuración de la aplicación. Nunca un secreto.",
+"AUMrpcr_vKXlAJKhQcZSMf":"Los archivos que incluye un programa compilado, como build.files.",
+"BAEH0TyLf3Z4kLZJkp_kZA":"<a href=\"#setting-menu\">menú</a>",
+"B_ObH0BaGuwdzD3Z0DnkoP":"<a href=\"#setting-settings\">ajustes</a>",
+"C0QboRxMVGrc6jlCT1tJdA":"<a href=\"#setting-environments\">entornos</a>",
+"EjvtRTqf9IAs8UTeob-f6Q":"Los valores de encabezado HTTP, dominio de cookie y origen de redirección que permite la aplicación, su origen público y el puerto en el que escucha.",
+"FUkhTzqdeoAYWfGqQtxHxY":"En una biblioteca, el rango del compilador que necesita. En un proyecto, la versión o serie que lo ejecuta, según la versión fijada en kscript.",
+"PDo4eUMbT2yauhBRI0yE9p":"Hace que una biblioteca sea una lista de paquetes que lib add añade juntos.",
+"RQwUwM2zRHTQxLZnwf6UKh":"<a href=\"#setting-bundle\">bundle</a>",
+"e5AoNNt1BVR5Sh62DRWkzm":"Los niveles de las advertencias de `kscript check` y el nivel inicial de cada una.",
+"emTGtI5z9PhI2qLgDEk1P_":"Cómo indica una biblioteca qué comandos solo están disponibles con ella.",
+"kUCYlrK4XfrEz6uT9VqjHw":"<a href=\"#setting-check\">check</a>",
+"o8LgG7oSOtt8rh5flAv8fq":"<a href=\"#setting-app\">app</a>",
+"se6aSBuYIhj41fVuLfBPj-":"<a href=\"#setting-build\">build</a>",
+"vRrGL0SrH39wKdL8eDWxH2":"Entornos con nombre, cada uno con sus propios ajustes, origen, puerto y marca predeterminada."
+}

@@ -1,0 +1,22 @@
+{
+"-6a3YplJTZPfUZiiRNPRhV":"<a href=\"#fn-entries\">entries</a>",
+"-b5tuFZW1vS27Cp_XHuXF5":"Para quien busque un fallo. Escrito solo con <code>--log-level debug</code>.",
+"4R88pGTAWBUe_PeFf0roXJ":"Indica si se escribe una línea de este nivel. Consúltalo antes de hacer un trabajo que solo requiera esa línea.",
+"6Px8Nuq_pyp4Vi4uvfTVc1":"En una prueba: lo que ha registrado hasta ahora, sea cual sea el nivel. No se imprime nada ahí. Falla con KS_TEST_ONLY en cualquier otro sitio.",
+"8NqyhxJHAfU4HuAkiMNIhn":"Algo que ha fallado.",
+"DzCRT-Odzo5utFkUIBACrS":"kscript/log · Documentación de KScript",
+"J0WlMX52FCLXWFGLwzsV0F":"kscript/log",
+"JYwKL2Lbvy3KvqT3n2gK6B":"Lo que <code>entries()</code> proporciona a una prueba: los nombres y valores de la línea, donde uno oculto es <code>&lt;hidden&gt;</code>.",
+"KSF7dKLM85Gu2BQxp_TjJg":"<a href=\"#fn-named\">con nombre</a>",
+"NIVhtxj-GpCllj2r7hvYee":"<a href=\"#type-Logger\">Logger</a>",
+"OaZ7D4fVK_0X8RNfzW-rvh":"Un logger con nombre o con campos que aparecen en cada una de sus líneas.",
+"SJYsXkfloYjz4AakR_qypb":"Un registrador cuyas líneas indican de qué parte del programa proceden.",
+"YXOiuqCWk7w4r-PJpEAN_N":"<a href=\"#fn-debug\">debug</a>",
+"bU9R2SGrbveuccKIYcYgPw":"<a href=\"#fn-enabled\">enabled</a>",
+"dIS2wWMoXbycnJ7iI1WQV0":"Algo que ocurrió, como debía.",
+"f5_VV_KptmT9xaDqZjRntd":"Un registrador que añade estos campos a cada una de sus líneas.",
+"gcUu6lDFwwD-EchYTRtqw8":"Algo que una persona debería revisar, aunque el programa continúe.",
+"usnKG-orQw2QD1gwNDVtHn":"<a href=\"#fn-warn\">advertir</a>",
+"vlICPA10HoUp5HGfj4oYaE":"<a href=\"#fn-Logger\">Logger</a>",
+"wpoKtaub3jhwFc6CNL3EQJ":"De menor a mayor gravedad."
+}

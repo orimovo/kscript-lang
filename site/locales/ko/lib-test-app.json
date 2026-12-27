@@ -1,0 +1,16 @@
+{
+"6rKZ7LkNiMshlcZ97fFGjh":"<a href=\"#fn-Element\">요소</a>",
+"6vv05u-rbmDsjiyCkq7GUZ":"무언가의 일부를 변경해요.",
+"8V4iZoFKBsoKcRTSHisWVY":"본문이나 <code>form</code> 또는 <code>json</code> 같은 맵을 보내요.",
+"DWvSsD9mKEAmX2me5g-iXb":"대소문자를 구분하지 않고 이 이름을 가진 첫 번째 헤더예요. 없으면 null이에요.",
+"IT9EvpQmNU_ekf9DR-Nl8E":"무언가를 대체해요.",
+"RwaF2NtoJjwDge_k0epp-X":"페이지를 구성하는 요소 하나예요. 태그, 사람이 읽는 내용, 클래스가 포함돼요.",
+"a6BDOszmVuB-QTUYDuj_5t":"데이터로 된 본문이에요. 검사할 타입을 지정하세요: <code>let person: Person = reply-&gt;json()</code>.",
+"bNvyOkHTOT-GuX-KGu2ZHe":"앱이 반환한 내용이에요. <code>path</code>은 요청한 주소이고, <code>location</code>는 리디렉션에 지정된 주소예요. 바이트가 텍스트가 아니면 <code>body</code>은 비어 있어요.",
+"fRYqBD20JtGSo2gHOLemnt":"무언가를 제거해요.",
+"ivsgU0m_twuxPxIWK0TKfR":"한 번도 방문한 적 없는 방문자로서 페이지를 요청해요.",
+"jN8wHoAGavEbcaq4Tsz0nB":"버전 <code>0.1.5</code> · <a href=\"../../lib/query/\">kscript/query</a>에 의존",
+"uPh30UF7LY2HF_hmmilClv":"kscript/test-app · KScript 문서",
+"v5z08GmBsGSe_j85RzY2sX":"<a href=\"#fn-Reply\">응답</a>",
+"zMIdT-gWBW53sPhnp25MK9":"모든 메서드로 프로젝트의 앱에 요청해요. <code>json</code> 또는 <code>form</code> 같은 맵은 본문이 돼요."
+}
