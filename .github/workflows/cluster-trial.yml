@@ -1,0 +1,123 @@
+name: Linux cluster trial
+on:
+  push:
+    branches: [perf/maelstrom-cluster-trial]
+    paths: ['.github/cluster/**', '.github/workflows/cluster-trial.yml']
+permissions:
+  contents: read
+concurrency:
+  group: linux-cluster-trial-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FEATURES: host,lsp,mcp,fmt,debug,ide,fast-build
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  KSCRIPT_FAST_TARGET: x86_64-unknown-linux-musl
+  KSCRIPT_TEST_NO_OPT: '1'
+  KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
+  KSCRIPT_REQUIRE_RELEASED_CATALOGUE: '1'
+  RUSTC_WORKSPACE_WRAPPER: ${{ github.workspace }}/target/host-test-rustc.exe
+
+jobs:
+  broker:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: bash .github/cluster/install.sh maelstrom-broker
+      - uses: ./.github/cluster
+        with:
+          component: maelstrom-broker
+  worker:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        index: [1, 2, 3, 4]
+    steps:
+      - *checkout
+      - run: bash .github/cluster/install.sh maelstrom-worker
+      - uses: ./.github/cluster
+        with:
+          component: maelstrom-worker
+  client:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - *checkout
+      - &prepare
+        name: Prepare pinned toolchain and catalogue
+        run: |
+          rustup target add x86_64-unknown-linux-musl
+          python3 -B tools/nextest.py
+          python3 -B tools/catalogue.py fetch --output target
+          rustc --edition=2024 tools/host_test_rustc.rs -o "$RUSTC_WORKSPACE_WRAPPER"
+      - run: bash .github/cluster/install.sh cargo-maelstrom
+      - name: Compile the cluster suite
+        run: cargo test --no-run --locked --features "$FEATURES" --bins --tests
+      - run: python3 -B .github/cluster/inputs.py
+      - name: Distribute host tests
+        uses: ./.github/cluster
+        with:
+          component: cargo-maelstrom
+      - name: Inspect test records
+        if: always()
+        run: find target -name test-listing.toml -print -exec head -10 {} \;
+      - if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: distributed-results
+          path: target/**/test-listing.toml
+          retention-days: 1
+  shutdown:
+    needs: client
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - *checkout
+      - run: bash .github/cluster/install.sh maelstrom-admin
+      - uses: ./.github/cluster
+        with:
+          component: maelstrom-admin
+  archive:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - *checkout
+      - *prepare
+      - name: Compile and archive the control suite
+        run: cargo nextest archive --locked --features "$FEATURES" --bins --tests --archive-file target/control.tar.zst
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: control
+          path: target/control.tar.zst
+          retention-days: 1
+          compression-level: 0
+  control:
+    needs: archive
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - *checkout
+      - *prepare
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: control
+      - name: Run nextest partition
+        run: cargo nextest run --archive-file control.tar.zst --extract-to . --extract-overwrite --no-fail-fast --partition count:${{ matrix.shard }}/4
+      - if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: control-${{ matrix.shard }}
+          path: target/nextest/default/junit.xml
+          retention-days: 1

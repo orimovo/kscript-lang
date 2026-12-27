@@ -1,0 +1,9 @@
+name: Run pinned Maelstrom component
+description: Give just this component access to the same-run artifact service
+inputs:
+  component:
+    description: Tool to start
+    required: true
+runs:
+  using: node24
+  main: launch.js
