@@ -1673,6 +1673,25 @@ fn identity(name: &str) -> bool {
         && identifier_part(package)
 }
 
+/// What a bundle may list: other packages of this catalogue, each by its plain
+/// name. No folder, version or anything else that `lib add` would follow.
+pub(crate) fn bundle_list(fields: &serde_json::Map<String, Value>) -> Result<()> {
+    let own = fields.get("name").and_then(Value::as_str);
+    let listed = match fields.get("dependencies") {
+        Some(listed) => Some(listed.as_object().ok_or_else(manifest_error)?),
+        None => None,
+    };
+    let plain = |(id, dep): (&String, &Value)| {
+        id.strip_prefix("kscript/").is_some_and(identifier_part)
+            && own != Some(id)
+            && *dep == json!({"shared": true})
+    };
+    if fields.contains_key("devDependencies") || !listed.into_iter().flatten().all(plain) {
+        return Err(manifest_error());
+    }
+    Ok(())
+}
+
 fn parse_labels(value: &Value) -> Option<Labels> {
     let mut labels = Labels::new();
     for label in value.as_array()? {
@@ -2031,6 +2050,9 @@ impl Package {
         // A bundle only lists packages, which the application then declares
         // itself. It depends on none, so none has to be there for it.
         let bundle = expected.is_some() && fields.get("bundle").is_some_and(Value::is_object);
+        if bundle {
+            bundle_list(fields)?;
+        }
         for (field, dev) in [("dependencies", false), ("devDependencies", true)] {
             let Some(deps) = fields.get(field).filter(|_| !bundle) else {
                 continue;

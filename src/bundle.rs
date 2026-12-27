@@ -3,6 +3,7 @@
 //! alone, so it gives no right and no way to install that a name alone has not.
 use super::install::Release;
 use super::*;
+use crate::modules::bundle_list;
 
 /// The tools that come with kscript, which are declared by their version.
 const TOOLS: &[&str] = &[MCP, FMT, LSP, "kscript/debug"];
@@ -139,6 +140,9 @@ pub(super) fn follow(
         let new = release.map(|release| release.info);
         let new = new.or_else(|| now.iter().find(|(n, _)| n == id).map(|(_, i)| i.clone()));
         let Some(new) = new else { continue };
+        if let Some(fields) = new.as_object() {
+            bundle_list(fields)?;
+        }
         let listed = members(&new);
         for member in members(old) {
             if !listed.contains(&member) {

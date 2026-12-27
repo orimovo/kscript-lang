@@ -234,7 +234,7 @@ A bundle is a library that only lists packages, for a setup that changes without
 
 A package that you removed yourself stays removed until a new version of the bundle lists it again for the first time.
 
-A bundle of your own is added from its folder, `kscript lib add ./FOLDER`, and lists `kscript/` packages.
+A bundle of your own is added from its folder, `kscript lib add ./FOLDER`. Every bundle lists other packages by their plain `kscript/NAME` with `{"shared": true}` and nothing else, so no folder, address or version can be listed.
 
 ## Choose libraries by label
 

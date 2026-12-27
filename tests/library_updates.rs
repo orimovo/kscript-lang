@@ -1270,3 +1270,29 @@ fn a_user_wide_bundle_adds_the_tools_and_names_the_rest() {
     assert_eq!(app.ok(&["shout"])["said"], 1);
     assert_eq!(app.state(), project);
 }
+
+#[test]
+fn a_bundle_lists_plain_package_names_only() {
+    let app = App::new(bundled("1.0.0", &[TINT]));
+    let outside = app.root.join("elsewhere").display().to_string();
+    let shared = json!({"shared": true});
+    for (name, listed) in [
+        ("../elsewhere", &shared),
+        (outside.as_str(), &shared),
+        ("acme/kit", &shared),
+        (".", &shared),
+        ("kscript/greet@1.0.0", &shared),
+        ("kscript/greet", &json!({"shared": true, "path": "../x"})),
+    ] {
+        let manifest = json!({"schemaVersion":1,"kind":"library","name":"acme/kit",
+            "version":"1.0.0","exports":{".":"src/index.kscript"},
+            "dependencies":{name: listed},"bundle":{}});
+        let kit = app.root.join("kit");
+        fs::create_dir_all(kit.join("src")).unwrap();
+        fs::write(kit.join("kscript.json"), manifest.to_string()).unwrap();
+        fs::write(kit.join("src/index.kscript"), "// A bundle holds no code.\n").unwrap();
+        let before = app.state();
+        app.fails(&["lib", "add", "./kit"], "KS_MANIFEST");
+        assert_eq!(app.state(), before, "{name}");
+    }
+}

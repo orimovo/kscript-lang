@@ -246,6 +246,8 @@ pub(crate) fn add(spec: &str, global: bool, allow: &[String]) -> Result<Value> {
     // Report an unmet compiler range before writing a manifest or lock.
     release.compiler()?;
     if bundle::is(&data) {
+        // Before anything is written.
+        crate::modules::bundle_list(data.as_object().ok_or_else(manifest_error)?)?;
         if !allow.is_empty() {
             let message = "A bundle gives no rights: add the package that needs one by name";
             return Err(error("KS_USAGE", message));
