@@ -90,3 +90,78 @@ fn a_mistake_links_to_its_explanation() {
     );
     c.finish();
 }
+
+const ROW: &str = "struct Row { name: string }\nfn all(): list<Row> => []\n";
+
+/// 14-060 and 12-050
+#[test]
+fn a_type_the_compiler_works_out_completes_members() {
+    let Some(mut c) = Client::editor() else {
+        return;
+    };
+    for (at, marked) in [
+        "for a in all() {\n    echo a.▏\n}\n",
+        "fn f(rows: list<Row>) => rows->map(fn(r) => r.▏)\n",
+        "echo all()->sortBy(.▏)\n",
+        "echo all()->filter(.▏)\n",
+        "fn f(row: Row) => \"x {row.▏}\"\n",
+        "import \"kscript/view\" as view\nfn V(rows: list<Row>) => ```html\n<ul><k:for p in rows><li>{p.▏}</li></k:for></ul>\n```\n",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let items = offered(&mut c, &format!("member-{at}"), &format!("{ROW}{marked}"));
+        assert_eq!(items, ["name"], "{marked}");
+    }
+    // A number has no fields, and a value with none is not filled in.
+    let items = offered(&mut c, "none", "for n in 0..3 {\n    echo n.▏\n}\n");
+    assert!(items.is_empty(), "{items:?}");
+    c.finish();
+}
+
+/// 14-060
+#[test]
+fn an_empty_place_and_a_text_offer_the_names_in_scope() {
+    let Some(mut c) = Client::editor() else {
+        return;
+    };
+    for (at, (marked, wanted)) in [
+        ("fn add(one: int, two: int) => one + ▏\n", "two"),
+        ("fn f(mail: email) => \"to {▏}\"\n", "mail"),
+        ("fn f(mail: email) => \"to {ma▏}\"\n", "mail"),
+        ("fn main() {\n  let b = 2\n  ▏\n}\n", "b"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let items = offered(&mut c, &format!("empty-{at}"), marked);
+        assert!(items.iter().any(|item| item == wanted), "{marked} {items:?}");
+    }
+    // A plain text has no names.
+    let items = offered(&mut c, "plain", "let a = 1\necho \"a ▏\"\n");
+    assert!(items.is_empty(), "{items:?}");
+    c.finish();
+}
+
+/// 14-060
+#[test]
+fn an_html_block_offers_tags_attributes_and_style_properties() {
+    let Some(mut c) = Client::editor() else {
+        return;
+    };
+    for (at, (body, wanted)) in [
+        ("<di▏", "div"),
+        ("<a hr▏></a>", "href"),
+        ("<style>\n.a { col▏ }\n</style>", "color"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let marked = format!("fn page() => ```html\n{body}\n```\n");
+        let items = offered(&mut c, &format!("markup-{at}"), &marked);
+        assert!(items.iter().any(|item| item == wanted), "{body} {items:?}");
+    }
+    let items = offered(&mut c, "text", "fn page() => ```html\n<p>hel▏</p>\n```\n");
+    assert!(items.is_empty(), "{items:?}");
+    c.finish();
+}

@@ -13,6 +13,8 @@ use std::path::Path;
 
 mod asks;
 #[cfg(feature = "lsp")]
+mod members;
+#[cfg(feature = "lsp")]
 mod bundles;
 #[cfg(feature = "lsp")]
 mod models;
@@ -2182,6 +2184,19 @@ pub(crate) fn complete_with(
     project: impl Fn(&[Stmt], Spelled<'_>) -> Option<Vec<Module>>,
 ) -> crate::Result<Value> {
     #[cfg(feature = "lsp")]
+    if let Some((quote, brace)) = written_in_text(s, pos) {
+        // What stands in `{ }` of a text is completed as code of its own,
+        // without the text around it.
+        let code = format!("{}{}", &s[..quote], &s[brace + 1..pos]);
+        let mut answer = complete_with(&code, code.len(), test_source, project)?;
+        let moved = brace + 1 - quote;
+        let at = |key: &str| answer[key].as_u64().unwrap_or_default() as usize + moved;
+        let (from, word) = (at("start"), |c: char| c.is_alphanumeric() || c == '_');
+        answer["start"] = json!(from);
+        answer["end"] = json!(s.len() - s[pos..].trim_start_matches(word).len());
+        return Ok(answer);
+    }
+    #[cfg(feature = "lsp")]
     if s.is_char_boundary(pos)
         && let Some(reading) = bundles::Reading::new(s, pos, &project)
     {
@@ -2189,7 +2204,75 @@ pub(crate) fn complete_with(
         let answer = complete_in(&reading.text, pos, test_source, project)?;
         return Ok(reading.answer(answer, s, pos));
     }
-    complete_in(s, pos, test_source, |tree| project(tree, &[]))
+    let answer = complete_in(s, pos, test_source, |tree| project(tree, &[]))?;
+    #[cfg(feature = "lsp")]
+    let answer = checked_members(answer, s, pos, |tree| project(tree, &[]));
+    Ok(answer)
+}
+
+/// The quote and the brace of the `{ }` of a text that holds the caret.
+#[cfg(feature = "lsp")]
+pub(crate) fn written_in_text(s: &str, pos: usize) -> Option<(usize, usize)> {
+    let before = s.get(..pos)?;
+    let line = before.rfind('\n').map_or(0, |at| at + 1);
+    let (mut quote, mut open, mut escaped) = (None, vec![], false);
+    for (at, c) in before[line..].char_indices() {
+        let at = line + at;
+        match c {
+            _ if escaped => escaped = false,
+            '\\' => escaped = true,
+            '"' if quote.is_none() => quote = Some(at),
+            '"' if open.is_empty() => quote = None,
+            '{' if quote.is_some() => open.push(at),
+            '}' => drop(open.pop()),
+            '/' if quote.is_none() && before[at + 1..].starts_with('/') => break,
+            _ => {}
+        }
+    }
+    Some((quote?, *open.last()?))
+}
+
+/// A member list that the written types leave empty is filled from the types
+/// that the compiler works out.
+#[cfg(feature = "lsp")]
+fn checked_members(
+    mut answer: Value,
+    s: &str,
+    pos: usize,
+    project: impl Fn(&[Stmt]) -> Option<Vec<Module>>,
+) -> Value {
+    if answer["items"].as_array().is_none_or(|all| !all.is_empty()) {
+        return answer;
+    }
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let start = s[..pos].trim_end_matches(word).len();
+    let needle = &s[start..pos];
+    let Some((_, tokens)) = syntax::cursor(&s[..start]) else {
+        return answer;
+    };
+    let called = s[pos..]
+        .trim_start_matches(word)
+        .trim_start()
+        .starts_with('(');
+    // A list that the written types do fill, but not with this name, is left.
+    if !needle.is_empty() {
+        let bare = format!("{}{}", &s[..start], &s[pos..]);
+        let known = complete_in(&bare, start, false, &project);
+        if known.is_ok_and(|all| all["items"].as_array().is_some_and(|all| !all.is_empty())) {
+            return answer;
+        }
+    }
+    if let Some(names) = members::names(s, start, &tokens, &project) {
+        let mut items: Vec<String> = vec![];
+        for (name, suffix) in names {
+            let item = format!("{name}{}", if called { "" } else { suffix });
+            if name.starts_with(needle) && !name.contains(['#', '@']) && !items.contains(&item) {
+                items.push(item);
+            }
+        }
+        answer["items"] = json!(items);
+    }
+    answer
 }
 
 fn complete_in(

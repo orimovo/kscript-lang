@@ -621,19 +621,29 @@ impl Server {
         let answer = match method {
             "textDocument/completion" => {
                 let caret = offset(a.source, &params["position"])?;
+                // With nothing typed, the file often does not parse, and then
+                // its names are not known. A name at the caret brings them.
+                let word = |c: char| c.is_alphanumeric() || c == '_';
+                let mut filled = a.source.to_owned();
+                filled.insert(caret, '_');
+                let filled = (!a.source[..caret].ends_with(word)
+                    && crate::syntax::parse(a.source).is_err()
+                    && crate::syntax::parse(&filled).is_ok())
+                .then(|| super::Document::new(doc.version, filled, doc.test_source));
+                let named = filled
+                    .as_ref()
+                    .map(|filled| Analysis::analyze(filled, Some((self, uri))));
+                let named = named.as_ref().unwrap_or(&a);
                 if let Some(answer) = self
                     .import_complete(uri, &a, caret)
                     .or_else(|| self.doc_complete(&a, caret))
-                    .or_else(|| a.fence_complete(caret))
+                    .or_else(|| named.fence_complete(caret))
                     .or_else(|| a.route_complete(self, uri, caret))
                 {
                     return Some(answer);
                 }
-                a.enrich(
-                    doc.complete(self, uri, &params["position"])?,
-                    caret,
-                    &self.docs,
-                )
+                let answer = doc.complete(self, uri, &params["position"])?;
+                named.enrich(answer, caret, &self.docs)
             }
             "textDocument/signatureHelp" => {
                 let at = offset(a.source, &params["position"])?;

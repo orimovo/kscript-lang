@@ -392,6 +392,9 @@ impl Analysis<'_> {
         if let Some(answer) = self.export_complete(at) {
             return Some(answer);
         }
+        if let Some(answer) = self.markup_complete(at) {
+            return Some(answer);
+        }
         let fence = self
             .fences
             .iter()
@@ -469,11 +472,13 @@ impl Analysis<'_> {
         } else {
             let mut parts = names.split('.');
             let root = parts.next()?;
+            // A loop's name is nearer than a parameter of the same name.
             let mut ty = fence
                 .slots
                 .iter()
+                .chain(&fence.locals)
                 .map(|&id| &self.symbols[id])
-                .find(|s| s.name == root)?
+                .rfind(|s| s.name == root && s.selection.start < at)?
                 .ty
                 .clone();
             for part in parts {
@@ -496,6 +501,22 @@ impl Analysis<'_> {
         }
         items.truncate(256);
         Some(json!({"items":items,"range":self.range(&(start..at)),"incomplete":false}))
+    }
+
+    /// Tags, attributes and style properties of an html block.
+    fn markup_complete(&self, at: usize) -> Option<Value> {
+        let &(start, _) = self
+            .tokens
+            .iter()
+            .find(|&&(i, t)| t.starts_with("```html\n") && i < at && at + 3 <= i + t.len())?;
+        let before = self.source.get(start + "```html\n".len()..at)?;
+        let (typed, found) = super::markup::names(before)?;
+        let items: Vec<_> = found
+            .iter()
+            .map(|&(name, kind)| rich_item(name, kind, name, ""))
+            .collect();
+        let range = self.range(&(at - typed..at));
+        Some(json!({"items":items,"range":range,"incomplete":false}))
     }
 
     /// The tag names after `<k:`, and the closing tag of the open block after
@@ -545,7 +566,14 @@ impl Analysis<'_> {
         let word = |c: char| c.is_alphanumeric() || c == '_';
         let start = self.source[..at].trim_end_matches(word).len();
         let prefix = &self.source[start..at];
-        let Some((_, tokens)) = syntax::cursor(&self.source[..start]) else {
+        // What stands in `{ }` of a text is read without the text around it.
+        let code = match crate::editor::written_in_text(self.source, at) {
+            Some((quote, brace)) => {
+                format!("{}{}", &self.source[..quote], &self.source[brace + 1..start])
+            }
+            None => self.source[..start].to_owned(),
+        };
+        let Some((_, tokens)) = syntax::cursor(&code) else {
             data["items"] = json!([]);
             return data;
         };
@@ -677,9 +705,12 @@ impl Analysis<'_> {
         }
         // Keep the compiler's filtering for argument labels, fields and methods.
         // Add lexical bindings only where an expression can start.
+        // With nothing typed yet, the names are offered where an expression
+        // starts: after an operator, or on a line of its own.
+        let line = self.source[..start].trim_end_matches([' ', '\t']);
+        let fresh = line.ends_with('\n') && active_call(&tokens).is_none();
         if member.is_none()
-            && !prefix.is_empty()
-            && matches!(
+            && (fresh && !prefix.is_empty() || fresh && line.trim_end() != "" || matches!(
                 tokens.last().copied(),
                 None | Some(
                     "echo"
@@ -698,8 +729,12 @@ impl Analysis<'_> {
                         | "??"
                         | "{"
                         | ";"
+                        | "("
+                        | ","
+                        | "["
+                        | "?"
                 )
-            )
+            ) && (!prefix.is_empty() || !tokens.is_empty()))
         {
             let mut seen = HashSet::new();
             for (_, s) in self

@@ -13,6 +13,7 @@ use std::{
 mod analysis;
 mod checks;
 mod features;
+mod markup;
 mod navigation;
 mod queries;
 mod routes;
