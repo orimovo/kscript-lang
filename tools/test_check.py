@@ -1,4 +1,5 @@
 import os
+import re
 import subprocess
 import tempfile
 import textwrap
@@ -278,6 +279,46 @@ class CatalogueChecks(unittest.TestCase):
         gate = ci.split("\n  ci-ok:\n")[1].split("permissions:")[0]
         for job in ("package-linux-minimal", "package-linux-dev", "package-attacks", "package-windows-attacks"):
             self.assertIn(job, gate)
+
+    def test_optimised_native_tests_run_on_one_of_the_weekly_schedules(self):
+        workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/compatibility.yml").read_text(encoding="utf-8")
+        triggers = workflow.split("\non:\n")[1].split("\n  workflow_dispatch:")[0]
+        self.assertNotIn("push:", triggers)
+        # Together the two schedules run every night, and no night twice.
+        self.assertEqual(re.findall(r'- cron: "(.*)"', triggers), ["17 3 * * 1-6", "17 3 * * 0"])
+        job = workflow.split("\n  optimised-native:\n")[1].split("strategy:")[0]
+        self.assertIn("github.event.schedule == '17 3 * * 0' || github.event_name == 'workflow_dispatch'", job)
+
+    def test_only_a_run_with_the_optimised_tests_closes_their_issue(self):
+        workflows = Path(__file__).resolve().parents[1] / ".github/workflows"
+        tested = (workflows / "compatibility.yml").read_text(encoding="utf-8")
+        published = (workflows / "compatibility-publish.yml").read_text(encoding="utf-8")
+        condition = "github.event.schedule == '17 3 * * 0' || github.event_name == 'workflow_dispatch'"
+        marked = "Catalogue compatibility with optimised-native"
+        self.assertIn(f"run-name: ${{{{ ({condition}) && '{marked}' || 'Catalogue compatibility' }}}}\n", tested)
+        self.assertIn("RUN_TITLE: ${{ github.event.workflow_run.display_title }}\n", published)
+        report = published.split("\n  report:\n")[1].split("\n  raise:\n")[0]
+        script = textwrap.dedent(report.split("run: |\n")[1])
+        self.assertNotIn("${{", script)
+        nightly = "Library catalogue compatibility is failing"
+        optimised = nightly + " with optimised native tests"
+        # Issue 1 is the nightly one and issue 2 the optimised one.
+        stub = f'''gh() {{
+          if [[ "$2" == list ]]; then
+            case "$6" in 'in:title "{nightly}"') echo 1 ;; 'in:title "{optimised}"') echo 2 ;; esac
+          else echo "$2 $3 $4" >> calls; fi
+        }}
+        '''
+        for title, result, expected in (
+            ("Catalogue compatibility", "success", ["close 1 --comment"]),
+            ("Catalogue compatibility", "failure", ["comment 1 --body"]),
+            (marked, "success", ["close 1 --comment", "close 2 --comment"]),
+            (marked, "failure", ["comment 2 --body"]),
+        ):
+            with self.subTest(title=title, result=result), tempfile.TemporaryDirectory() as tmp:
+                env = dict(os.environ, RUN_TITLE=title, RESULT=result, RUN="run", NEWEST="catalog/1.1")
+                subprocess.run(["bash", "-c", stub + script], cwd=tmp, env=env, check=True)
+                self.assertEqual((Path(tmp) / "calls").read_text().splitlines(), expected)
 
     def test_library_revision_must_be_a_commit_from_main(self):
         workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/compatibility.yml").read_text(encoding="utf-8")
