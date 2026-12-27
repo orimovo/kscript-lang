@@ -1,7 +1,7 @@
 """Machine-translate the docs pieces that have no translation yet.
 
   python3 -B tools/docs_translate.py --pieces target/docs-pieces.json --locales site/locales \\
-      [--langs fr,de] [--dry-run] [--max-items N] [--max-usd X] [--report FILE] [--now]
+      [--langs fr,de] [--dry-run] [--max-items N] [--max-usd X] [--report FILE] [--now [--workers N]]
 
 The input is the list of pieces the docs build found, each
 `{"kind": "text" | "html", "source": "...", "groups": ["guide-errors"]}`. A piece
@@ -64,9 +64,9 @@ MAX_SOURCE = 4000
 DEFAULT_MAX_ITEMS = 5000
 DEFAULT_MAX_USD = 5.0
 POLL_SECONDS = 30
-NOW_WORKERS = 8  # Requests in flight with --now.
+NOW_WORKERS = 8  # Requests in flight with --now, unless --workers says otherwise.
 NOW_GROUP = 100  # Requests between saves with --now.
-NOW_WAITS = (2, 5, 15, 30, 60)  # Seconds before each retry of a busy or lost request.
+NOW_WAITS = (2, 5, 15, 30, 60, 60)  # Seconds before each retry of a busy or lost request.
 NOW_RETRY = {"KS_TRANSLATE_NETWORK", "KS_TRANSLATE_HTTP_429", "KS_TRANSLATE_HTTP_500",
              "KS_TRANSLATE_HTTP_502", "KS_TRANSLATE_HTTP_503", "KS_TRANSLATE_HTTP_504"}
 RETRIES = 1  # Resubmissions per piece.
@@ -473,8 +473,9 @@ class OpenAINow(OpenAIBatch):
 
     waits = NOW_WAITS
 
-    def __init__(self, token, base=API):
+    def __init__(self, token, base=API, workers=NOW_WORKERS):
         super().__init__(token, base)
+        self.workers = min(max(workers, 1), 64)
         self.done, self.number = {}, 0
 
     def one(self, line):
@@ -490,7 +491,7 @@ class OpenAINow(OpenAIBatch):
         return output_text(reply)
 
     def submit(self, lines):
-        with ThreadPoolExecutor(NOW_WORKERS) as pool:
+        with ThreadPoolExecutor(self.workers) as pool:
             texts = list(pool.map(self.one, lines))
         self.number += 1
         name = f"now_{self.number}"
@@ -661,6 +662,7 @@ def main(argv, environ=None, provider=None, out=sys.stdout, err=sys.stderr):
     parser.add_argument("--langs", default="")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--now", action="store_true", help="Send requests in parallel: minutes, at twice the price")
+    parser.add_argument("--workers", type=int, default=NOW_WORKERS, help="Requests in flight with --now, 1 to 64")
     parser.add_argument("--max-items", type=int, default=DEFAULT_MAX_ITEMS)
     parser.add_argument("--max-usd", type=float, default=DEFAULT_MAX_USD)
     parser.add_argument("--report", default="")
@@ -673,7 +675,8 @@ def main(argv, environ=None, provider=None, out=sys.stdout, err=sys.stderr):
             # Plan and report, then stop quietly. Pages fall back to English.
             args.dry_run = True
             print("translation skipped: OPENAI_API_KEY is not set", file=err)
-        code = run(args, provider or (lambda: (OpenAINow if args.now else OpenAIBatch)(environ.get("OPENAI_API_KEY", ""))), environ, out)
+        code = run(args, provider or (lambda: OpenAINow(environ.get("OPENAI_API_KEY", ""), workers=args.workers) if args.now
+                                     else OpenAIBatch(environ.get("OPENAI_API_KEY", ""))), environ, out)
         return code
     except Stop as stop:
         print(json.dumps({"diagnostics": [{"code": stop.code}], "schemaVersion": 1}), file=err)
