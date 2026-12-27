@@ -26,6 +26,8 @@ class Profiles(unittest.TestCase):
             self.assertEqual(dev[:2] == ["bash", "tools/debian12.sh"], system == "Linux")
             if system in ("Linux", "Windows") and arch == "X64":
                 self.assertEqual(flags, {"CARGO_PROFILE_RELEASE_LTO": "thin", "CARGO_PROFILE_RELEASE_CODEGEN_UNITS": "16"})
+            elif system == "macOS" and arch == "X64":
+                self.assertEqual(flags, {"CARGO_PROFILE_RELEASE_LTO": "off", "CARGO_PROFILE_RELEASE_CODEGEN_UNITS": "16"})
             else:
                 self.assertEqual(flags, {})
         self.assertEqual(profile.recipe("static", "Linux", "X64")[0][-2:], ["--target", profile.MUSL])

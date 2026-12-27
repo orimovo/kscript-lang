@@ -21,6 +21,10 @@ def recipe(profile, system, arch):
         command += ["--features", "host,mcp,fmt,lsp,debug,ide,fast-build", "--bins"]
         if arch == "X64" and system in ("Linux", "Windows"):
             flags = {"CARGO_PROFILE_RELEASE_LTO": "thin", "CARGO_PROFILE_RELEASE_CODEGEN_UNITS": "16"}
+        elif system == "macOS" and arch == "X64":
+            # Same CI link settings as the Apple Silicon developer package.
+            # The separate release workflow never uses this recipe.
+            flags = {"CARGO_PROFILE_RELEASE_LTO": "off", "CARGO_PROFILE_RELEASE_CODEGEN_UNITS": "16"}
     elif profile == "minimal":
         command.append("--no-default-features")
         if arch == "ARM64" or system == "macOS":
