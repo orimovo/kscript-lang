@@ -38,6 +38,8 @@ fn update_is_reserved_and_refuses_redirects_and_unmanaged_installations() {
             .any(|value| value == "update")
     );
     for flag in [
+        "latest",
+        "0.17",
         "--production",
         "--developer",
         "--root",
@@ -136,33 +138,4 @@ fn chrome_is_developer_only_and_never_uses_project_commands() {
     }
     assert!(!dir.join("home/chrome").exists());
     fs::remove_dir_all(dir).unwrap();
-}
-
-/// Only a developer's kscript has `lib update`, and only a newer release
-/// brings newer libraries. JSON stays the one result.
-#[cfg(unix)]
-#[test]
-fn an_update_to_a_newer_release_names_the_command_that_moves_the_libraries() {
-    let script = include_str!("../src/update.sh");
-    let start = script.find("done_update() {").unwrap();
-    let end = start + script[start..].find("\n}\n").unwrap() + 3;
-    let script = format!(
-        "version=$1; shift\n{}done_update \"$@\"",
-        &script[start..end]
-    );
-    let says = |new: &str, profile: &str, format: &str| {
-        let args = [new, "cli", "1.0.0", "linux", "x64", profile, format];
-        let output = Command::new("/bin/sh")
-            .args(["-ec", &script, "kscript"])
-            .args(args)
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{output:?}");
-        String::from_utf8(output.stdout).unwrap()
-    };
-    assert!(says("1.1.0", "dev", "text").contains("kscript lib update"));
-    assert!(!says("1.0.0", "dev", "text").contains("lib update"));
-    assert!(!says("1.1.0", "prod", "text").contains("lib update"));
-    let reply: Value = serde_json::from_str(&says("1.1.0", "dev", "json")).unwrap();
-    assert_eq!(reply["result"]["version"], "1.1.0");
 }

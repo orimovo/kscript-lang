@@ -57,12 +57,12 @@ export fn total(price: money, quantity: int = 1, ship: bool = false): money {
 | Call `pricing.delivery()` | `KS_PRIVATE` stops binding at the call site. |
 | Insert `echo "loaded"` at the top level of the imported file | `KS_MODULE_BODY` prevents import-time execution. |
 | Add a build hook or request a network capability in the library manifest | `KS_MANIFEST` rejects the unsupported request. |
-| Change only the calculation in an imported file after locking | `KS_LOCK_DRIFT` stops execution before calling the library. |
+| Change only the calculation in an imported file after locking, then run with `--locked` | `KS_LOCK_DRIFT` stops execution before calling the library. So does a run without it, unless the file is of [a library of your own](packages.md#one-lock-for-a-project). |
 | Delete the dependency lock and run with `--locked` | `KS_LOCK_MISSING` stops execution. |
 
 Libraries may declare data-only [type refinements](native-types.md#declare-a-native-refinement-today). Rules use literal bounds and exclusions. Their validation runs without executing library functions at compile time. The loader verifies hashes of the same bytes it parsed. It permits only local source dependencies. No registry downloads, package install scripts, FFI plugins or arbitrary Rust snippets are available in this path. Native generation uses numeric function IDs and quotes source strings as data. A library can still produce bad calculations, print data passed to it or exhaust resources. Review dependencies before trusting them.
 
-**A lockfile has to come from a trusted review.** Outside `--locked` and deploy, the CLI rewrites it when your own manifest or imports change, except that a new or widened grant (listen, service or a host right) stops with `KS_LOCK_DRIFT`, naming the grant, until you run `kscript lock` to accept it. Narrowing a grant refreshes automatically. Run flags such as `--read` still decide what a process can touch, and a changed package digest never refreshes. The one exception is [`kscript lib update`](packages.md#move-libraries-up): it renews the locks for the packages that it moved, and only those. It never gives a new right, and any other difference keeps the locks as they were. Each program of a project has its own list in the lock, and the tests have one in `kscript.dev.lock` ([rules](packages.md#one-lock-for-a-project)). A program holds only the rights of the packages on its list. A run adds a package to a list only when that package holds no right. Review the diff of `kscript.lock` in version control and use `--locked` in automation. It covers the loaded package sources with their digests, manifests, grants and the import edges that cross from the application into a package. Application files appear only as importers of packages, without a digest, and their imports of each other are not recorded. The resolver marks a file as the application's by where it loaded it from, never by its path, so a symlink, `..` or case variant cannot make a package file look local. The lock does not certify a publisher, cover the application body or prevent a change to both the lock and the package. Require `--locked` in automation and inspect the diff before regenerating it. Paths assume a stationary filesystem. Use separate OS isolation for untrusted workspaces.
+**A lockfile has to come from a trusted review.** Outside `--locked` and deploy, the CLI rewrites it when your own manifest or imports change, except that a new or widened grant (listen, service or a host right) stops with `KS_LOCK_DRIFT`, naming the grant, until you run `kscript lock` to accept it. Narrowing a grant refreshes automatically. Run flags such as `--read` still decide what a process can touch. A changed package digest never refreshes, with two exceptions. An edit of [a library of your own](packages.md#one-lock-for-a-project) refreshes like an edit of the application, and the notice names the library in `edited`, also from the shell and `-r`, which write no lock. So a library of your own that already holds a right runs changed code without a stop, also code that `git pull` brought: `--locked` is the guard. **Decision of the owner, 27 December 2026:** an own library refreshes like application code, for simplicity. This loosens the rule of 24 December, under which a changed package never refreshed. A new or wider right still stops. A library becomes your own when its `pin` line goes, so a pull that removes the line and changes the code of one that holds a right runs without a stop. The other is [`kscript lib update`](packages.md#move-libraries-up): it renews the locks for the packages that it moved, and only those. It never gives a new right, and any other difference keeps the locks as they were. Each program of a project has its own list in the lock, and the tests have one in `kscript.dev.lock` ([rules](packages.md#one-lock-for-a-project)). A program holds only the rights of the packages on its list. A run adds a package to a list only when that package holds no right. Review the diff of `kscript.lock` in version control and use `--locked` in automation. It covers the loaded package sources with their digests, manifests, grants and the import edges that cross from the application into a package. Application files appear only as importers of packages, without a digest, and their imports of each other are not recorded. The resolver marks a file as the application's by where it loaded it from, never by its path, so a symlink, `..` or case variant cannot make a package file look local. The lock does not certify a publisher, cover the application body or prevent a change to both the lock and the package. Require `--locked` in automation and inspect the diff before regenerating it. Paths assume a stationary filesystem. Use separate OS isolation for untrusted workspaces.
 
 ### 2. Validate values at the point where they acquire meaning
 
@@ -365,7 +365,7 @@ A [bundle](packages.md#decision-one-import-for-several-libraries) offers other l
 | A bundle update that changes what a word means | The lock holds each member's identity and the digest of its files. A word that two libraries offer is an error |
 | A member that hides a name of the file | The alias is reserved, and a bare member name is never a value |
 | A member that takes the place of `bootstrap { }`, so that route files and their guards drop out | No member can have that name: `KS_REEXPORT` |
-| A changed member or bundle file | `KS_LOCK_DRIFT`. A pinned package is checked before it is read |
+| A changed member or bundle file | `KS_LOCK_DRIFT`. A pinned package is checked before it is read. A library of your own is taken without `--locked` |
 | `lib add` or `lib update` that brings a package with rights | Neither gives one. They list what each package asks for. Only a right typed after `--allow` is written, and only for a package that asks for it |
 | An update that replaces your own changes, or another package with the same name | Only a folder whose files match its pin is replaced. The versions come from the signed catalogue of the installed release |
 | A right left behind | `lib remove` takes the declaration and its grants away together and prints them, also when the package itself is broken |
@@ -459,6 +459,19 @@ A [`settings` block](settings.md) names every value a program may get.
 | `settings.override` works in a `.test.kscript` file only | The compiler and the host |
 
 The [tests](../tests/settings.rs) cover these cases with a made-up secret that no output may repeat. ⚠️ A setting that is not `hidden` is ordinary data, so the program may print it. Mark a password, key or connection text `hidden`.
+
+### How many workers serve
+
+Each web worker has its own provider, which answers one request at a time. A provider that limits slow work, such as password checks while imported hashes remain, has to know how many workers serve: a limit protects the other pages only when it is below that number.
+
+| Rule | Detail |
+| --- | --- |
+| What the host says | `KSCRIPT_SERVE_WORKERS`, from 1 to 32, on every provider it starts while it serves |
+| Who can say it | Only the host. It removes the name from whatever a shell, a CI setting or a list of the host holds |
+| No site is served | The name is absent, and a provider takes one worker |
+| What it grants | Nothing. It is a number, and no right depends on it |
+
+⚠️ When the system refuses a worker's thread, or the first worker ends before the others, a provider that started before that keeps the higher number. [Regression](../tests/provider_messages.rs).
 
 ### The operator runs a migration
 

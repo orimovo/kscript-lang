@@ -351,10 +351,13 @@ fn another_program_cannot_change_a_record_the_main_one_relies_on() {
             let source = p.text(file).replace('3', "4");
             p.write(file, &source);
         }
-        for args in [
-            &["lock", "scripts/import.kscript"][..],
-            &["run", "scripts/import.kscript"],
-        ] {
+        // A run takes an edit of an own library, `lock FILE` does not.
+        let commands = match fix {
+            "grant-widened" => &["lock", "run"][..],
+            _ => &["lock"],
+        };
+        for command in commands {
+            let args = &[command, "scripts/import.kscript"];
             let answer = p.run(args);
             assert_eq!(answer.code(), "KS_LOCK_DRIFT", "{file} {args:?}");
             assert_eq!(answer.fault()["fix"], fix, "{file} {args:?}");
@@ -518,20 +521,15 @@ fn a_project_without_a_main_program_is_told_a_command_that_works() {
     p.run(&["run", "tool.kscript", "--locked"]).ok();
     // One that both use is for the first program to accept.
     p.write("libs/disk/index.kscript", "export fn one(): int => 4\n");
-    for args in [
-        ["run", "scripts/import.kscript"],
-        ["lock", "scripts/import.kscript"],
-    ] {
-        let answer = p.run(&args);
-        assert_eq!(answer.fault()["fix"], "package-changed", "{args:?}");
-        assert_eq!(Project::advised(answer.fault()), ["lock", "tool.kscript"]);
-    }
+    let answer = p.run(&["lock", "scripts/import.kscript"]);
+    assert_eq!(answer.fault()["fix"], "package-changed");
+    assert_eq!(Project::advised(answer.fault()), ["lock", "tool.kscript"]);
     p.run(&["lock", "tool.kscript"]).ok();
     p.run(&["run", "scripts/import.kscript", "--locked"]).ok();
     // Without that one, each is told its own.
     fs::remove_file(p.0.join("tool.kscript")).unwrap();
     p.write("libs/disk/index.kscript", "export fn one(): int => 5\n");
-    let answer = p.run(&["run", "scripts/import.kscript"]);
+    let answer = p.run(&["run", "scripts/import.kscript", "--locked"]);
     assert_eq!(answer.fault()["fix"], "package-changed");
     p.follow(answer.fault());
     p.run(&["run", "scripts/import.kscript", "--locked"]).ok();
@@ -875,11 +873,9 @@ mod tests {
         let before = p.text(DEV);
         let source = "export fn one(): int => 2 + 0\n";
         p.write("libs/other/index.kscript", source);
-        for args in [&["test"][..], &["test", "--locked"]] {
-            let fault = p.refused(args);
-            assert_eq!(fault["code"], "KS_LOCK_DRIFT", "{args:?}");
-            assert_eq!(fault["fix"], "package-changed", "{args:?}");
-        }
+        let fault = p.refused(&["test", "--locked"]);
+        assert_eq!(fault["code"], "KS_LOCK_DRIFT");
+        assert_eq!(fault["fix"], "package-changed");
         assert_eq!(p.text(DEV), before);
         p.run(&["lock", "--tests"]).ok();
         p.passed(&["test", "--locked"]);
@@ -896,4 +892,135 @@ mod tests {
         assert_eq!(answer.fault()["fix"], "package-changed");
         assert_eq!(Project::advised(answer.fault()), ["lock", "--env", "dev"]);
     }
+}
+
+#[test]
+fn an_edit_of_an_own_library_renews_the_lock_and_a_wider_right_does_not() {
+    let p = Project::new();
+    p.run(&["lock"]).ok();
+    p.write("libs/plain/index.kscript", "export fn one(): int => 7\n");
+    let refused = p.run(&["run", "main.kscript", "--locked"]);
+    assert_eq!(refused.fault()["fix"], "package-changed");
+    let before = p.text(LOCK);
+    p.run(&["run", "main.kscript"]).ok();
+    assert_ne!(p.text(LOCK), before);
+    p.run(&["run", "main.kscript", "--locked"]).ok();
+
+    // It now reaches one that may read files.
+    p.library("plain", json!({"acme/disk":{"shared":true}}));
+    p.write(
+        "libs/plain/index.kscript",
+        "import \"acme/disk\" as disk\nexport fn one(): int => disk.one()\n",
+    );
+    let before = p.text(LOCK);
+    let refused = p.run(&["run", "main.kscript"]);
+    assert_eq!(refused.fault()["fix"], "grant-widened");
+    assert_eq!(p.text(LOCK), before);
+}
+
+#[test]
+fn one_lock_command_renews_the_development_lock_too() {
+    let p = Project::new();
+    p.write(
+        "kscript.json",
+        &json!({"schemaVersion":1,"main":"main.kscript","dependencies":{
+            "acme/plain":{"path":"libs/plain"}}})
+        .to_string(),
+    );
+    p.run(&["lock"]).ok();
+    p.run(&["lock", "--env", "dev"]).ok();
+    p.write("libs/plain/index.kscript", "export fn one(): int => 8\n");
+    let reply = p.run(&["lock"]).ok();
+    let development = &reply.data["result"]["development"];
+    assert!(development["programs"].is_array(), "{}", reply.data);
+    p.run(&["run", "main.kscript", "--env", "dev", "--locked"])
+        .ok();
+}
+
+#[test]
+fn a_carried_library_is_not_the_own_one_of_the_same_name() {
+    let p = Project::new();
+    p.library("carrier", json!({"acme/other":{"path":"vendor"}}));
+    p.write(
+        "libs/carrier/index.kscript",
+        "import \"acme/other\" as other\nexport fn one(): int => other.one()\n",
+    );
+    let carried = json!({"schemaVersion":1,"name":"acme/other","kind":"library",
+        "version":"1.0.0","exports":{".":"index.kscript"}});
+    p.write("libs/carrier/vendor/kscript.json", &carried.to_string());
+    let vendor = "libs/carrier/vendor/index.kscript";
+    p.write(vendor, "export fn one(): int => 5\n");
+    p.write(
+        "kscript.json",
+        &json!({"schemaVersion":1,"dependencies":{
+            "acme/carrier":{"path":"libs/carrier"},"acme/other":{"path":"libs/other"}}})
+        .to_string(),
+    );
+    p.write(
+        "main.kscript",
+        "import \"acme/carrier\" as carrier\necho carrier.one()\n",
+    );
+    p.run(&["lock"]).ok();
+    let before = p.text(LOCK);
+    p.write(vendor, "export fn one(): int => 6\n");
+    let refused = p.run(&["run", "main.kscript"]);
+    assert_eq!(refused.fault()["fix"], "package-changed");
+    assert_eq!(p.text(LOCK), before);
+}
+
+#[test]
+fn an_edit_is_named_and_a_development_lock_that_stays_is_too() {
+    let p = Project::new();
+    p.write(
+        "kscript.json",
+        &json!({"schemaVersion":1,"main":"main.kscript","dependencies":{
+            "acme/plain":{"path":"libs/plain"}}})
+        .to_string(),
+    );
+    p.run(&["lock"]).ok();
+    p.write("libs/plain/index.kscript", "export fn one(): int => 9\n");
+    let answer = p.run(&["run", "main.kscript"]).ok();
+    assert_eq!(answer.notice()["edited"], json!(["acme/plain"]));
+    p.write(DEV, "{}");
+    let reply = p.run(&["lock"]).ok();
+    assert_eq!(reply.data["result"]["development"]["kept"], DEV);
+    assert_eq!(p.text(DEV), "{}");
+}
+
+#[test]
+fn an_edited_own_library_that_holds_a_right_is_named_and_locked_refuses_it() {
+    let p = Project::new();
+    // The shell holds what the main program holds.
+    p.write("main.kscript", DISK);
+    p.run(&["lock"]).ok();
+    p.write(
+        "libs/disk/index.kscript",
+        "export fn load(): string => hostRead('a')\nexport fn one(): int => 30\n",
+    );
+    let before = p.text(LOCK);
+    let refused = p.run(&["run", "main.kscript", "--locked"]);
+    assert_eq!(refused.fault()["fix"], "package-changed");
+    assert_eq!(p.text(LOCK), before);
+
+    // The shell writes no lock, and still says whose code changed.
+    #[cfg(all(feature = "host", feature = "ide"))]
+    {
+        let code = "import \"acme/disk\" as disk; echo disk.one()";
+        let answer = p.run(&["-r", code]).ok();
+        assert_eq!(answer.notice()["edited"], json!(["acme/disk"]));
+        assert_eq!(answer.notice()["kept"], LOCK);
+        assert_eq!(p.text(LOCK), before);
+    }
+
+    let answer = p.run(&["run", "main.kscript"]).ok();
+    assert_eq!(answer.notice()["edited"], json!(["acme/disk"]));
+    p.run(&["run", "main.kscript", "--locked"]).ok();
+
+    // A new right still needs `kscript lock`.
+    p.manifest(json!(["read", "write"]));
+    let before = p.text(LOCK);
+    let refused = p.run(&["run", "main.kscript"]);
+    assert_eq!(refused.code(), "KS_LOCK_DRIFT");
+    assert_eq!(refused.fault()["fix"], "grant-widened");
+    assert_eq!(p.text(LOCK), before);
 }

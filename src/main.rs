@@ -307,7 +307,7 @@ fn command(
     let [_, file, extra @ ..] = args else {
         return match action {
             "context" => {
-                let result = json!({"version":env!("CARGO_PKG_VERSION"),"schemaVersion":1,"offsets":"zero-based UTF-8 bytes, end exclusive","commands":COMMANDS,"environment":environment,"host":cfg!(feature="host"),"toolLibraries":{"kscript/debug":{"linked":cfg!(feature="debug")},"kscript/ide":{"linked":cfg!(feature="ide")},"kscript/lsp":{"linked":cfg!(feature="lsp")},"kscript/mcp":{"linked":cfg!(feature="mcp")},"kscript/fmt":{"dispatch":cfg!(feature="fmt")}},"catalog":catalog()});
+                let result = json!({"version":env!("CARGO_PKG_VERSION"),"schemaVersion":1,"offsets":"zero-based UTF-8 bytes, end exclusive","commands":help::listed(),"environment":environment,"host":cfg!(feature="host"),"toolLibraries":{"kscript/debug":{"linked":cfg!(feature="debug")},"kscript/ide":{"linked":cfg!(feature="ide")},"kscript/lsp":{"linked":cfg!(feature="lsp")},"kscript/mcp":{"linked":cfg!(feature="mcp")},"kscript/fmt":{"dispatch":cfg!(feature="fmt")}},"catalog":catalog()});
                 #[cfg(feature = "ide")]
                 let result = {
                     let mut value = result;
@@ -1185,6 +1185,9 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
                 "{}",
                 json!({"schemaVersion":1,"result":{"version":version}})
             );
+        } else if human && version.contains('-') {
+            // Only a person is told: a script reads the line as it is.
+            println!("kscript {version} (release candidate)");
         } else {
             println!("kscript {version}");
         }
@@ -1269,11 +1272,7 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
     if let [name, rest @ ..] = args.as_slice()
         && name == "update"
     {
-        return if rest.is_empty() {
-            update::run(human)
-        } else {
-            Err(usage())
-        };
+        return update::run(rest, human);
     }
     #[cfg(all(feature = "host", feature = "ide"))]
     if let [name, rest @ ..] = args.as_slice()
@@ -1689,13 +1688,24 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
                         let has = |flag: &str| more.iter().any(|arg| arg == flag);
                         let names: Vec<_> = more
                             .iter()
-                            .filter(|arg| !matches!(arg.as_str(), "--dry-run" | "--anyway"))
+                            .filter(|arg| {
+                                !matches!(arg.as_str(), "--dry-run" | "--anyway" | "--global")
+                            })
                             .cloned()
                             .collect();
                         if names.iter().any(|name| name.starts_with('-')) {
                             return Err(usage());
                         }
-                        modules::commands::update(&names, has("--dry-run"), has("--anyway"))?
+                        match (has("--global"), has("--anyway")) {
+                            // There is no program to compile.
+                            (true, true) => return Err(usage()),
+                            (true, false) => {
+                                modules::commands::update_global(&names, has("--dry-run"))?
+                            }
+                            (false, anyway) => {
+                                modules::commands::update(&names, has("--dry-run"), anyway)?
+                            }
+                        }
                     }
                     _ => return Err(usage()),
                 }

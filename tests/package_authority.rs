@@ -165,7 +165,7 @@ fn authority_requires_a_lock_and_an_explicit_runtime_resource() {
         "export fn load(): string => hostRead('../sample')",
     );
     a.cli(
-        &["build", "main.kscript", "--out", "other"],
+        &["build", "main.kscript", "--out", "other", "--locked"],
         "KS_LOCK_DRIFT",
     );
     a.cli(&["lock", "main.kscript"], "");

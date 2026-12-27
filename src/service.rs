@@ -136,6 +136,15 @@ impl Drop for Channel {
 /// Tells a provider that a person reads the notes it puts beside a reply.
 const DEVELOPING: &str = "KSCRIPT_DEVELOPING";
 static SHOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Tells a provider how many web workers serve, so it can leave one of them
+/// free. Absent when no site is served.
+const WORKERS: &str = "KSCRIPT_SERVE_WORKERS";
+static SERVING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+pub(crate) fn serving(workers: usize) {
+    SERVING.store(workers, Ordering::Relaxed);
+}
+
 /// Tells a provider that the operator runs a migration, so it may make what a
 /// program may not. A frame cannot say it, and no environment of a program or
 /// a shell reaches a provider.
@@ -232,6 +241,7 @@ impl Channel {
             .envs([crate::system::FRAMES])
             .env_remove(DEVELOPING)
             .env_remove(OPERATOR)
+            .env_remove(WORKERS)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
@@ -240,6 +250,10 @@ impl Channel {
         }
         if marked {
             command.env(OPERATOR, "1");
+        }
+        let workers = SERVING.load(Ordering::Relaxed);
+        if workers > 0 {
+            command.env(WORKERS, workers.to_string());
         }
         #[cfg(feature = "ide")]
         apart(&mut command);

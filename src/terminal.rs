@@ -131,7 +131,15 @@ pub fn result(args: &[String], value: &Value, human: bool) {
             #[cfg(all(feature = "host", feature = "fast-build"))]
             crate::built_files::display(value);
         }
-        "lock" => println!("Locked dependencies for {}", file()),
+        "lock" => {
+            println!("Locked dependencies for {}", file());
+            let development = &value["development"];
+            if let Some(kept) = development["kept"].as_str() {
+                let why = &development["why"];
+                let why = why["message"].as_str().or(why.as_str()).unwrap_or_default();
+                println!("{kept} was not renewed: {why}");
+            }
+        }
         "make" if value["name"].is_string() => println!(
             "Created library  {}  in {}",
             field("name"),
@@ -430,6 +438,11 @@ fn updated(value: &Value) {
             Some("elsewhere") => "kscript lib add did not install it",
             Some("newer") => "newer than this KScript release",
             Some("absent") => "not in this KScript release",
+            Some("local") => "it was added from a folder",
+            Some("right") => "the new version needs a right",
+            Some("command") => "the new version has no such command",
+            Some("dropped") => "its bundle no longer lists it; lib remove takes it out",
+            Some("project") => "add it in a project",
             // It has this version already.
             _ => continue,
         };
@@ -445,6 +458,7 @@ fn updated(value: &Value) {
     println!(
         "\n{}",
         match (value["changed"] == true, any("updated") || any("added")) {
+            (true, _) if value["scope"] == "Global" => "Updated your user-wide tools.",
             (true, _) => "Review the change, then run: kscript lock",
             (false, true) => "Nothing was changed.",
             (false, false) if stayed => "Nothing was changed.",

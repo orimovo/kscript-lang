@@ -81,18 +81,16 @@ fn rejected(command: Command, code: &str) {
 }
 
 #[test]
-fn context_always_advertises_mcp_and_reports_linkage() {
+fn context_names_mcp_only_with_its_package_and_always_reports_linkage() {
     let project = Project::new();
     let context = invoke(project.command(&["context"]), 0);
     let result = &context["result"];
     assert_eq!(result["environment"], "prod");
-    assert!(
-        result["commands"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|cmd| cmd == "mcp")
-    );
+    // The project declares nothing and neither does this computer's user. A
+    // build without `ide` has no library commands, so it names every command.
+    let named = result["commands"].as_array().unwrap();
+    let mcp = named.iter().any(|cmd| cmd == "mcp");
+    assert_eq!(mcp, !cfg!(feature = "ide"), "{named:?}");
     assert_eq!(
         result["toolLibraries"]["kscript/mcp"]["linked"],
         cfg!(feature = "mcp")
