@@ -273,7 +273,7 @@ jobs:
           read -ra words <<< "$ONLY"
           cargo nextest run --locked --no-fail-fast --features host,lsp,mcp,fmt,debug,ide,fast-build --bins --tests -- "${words[@]}"
       # Use the pinned compiler directly for the many standalone builds.
-      - if: runner.os == 'Windows' && inputs.only == ''
+      - if: matrix.suite == 'default' && runner.os == 'Windows'
         shell: pwsh
         run: |
           $compiler = rustup which rustc
@@ -317,18 +317,15 @@ jobs:
           fi
       # Every worker uses the same planner, including a local fallback.
       - if: matrix.suite == 'host' && inputs.only == '' && env.PARTITIONS == 8
-        shell: bash
         env:
           KSCRIPT_REQUIRE_RELEASED_CATALOGUE: "1"
           KSCRIPT_TEST_BATCH_NATIVE: ${{ runner.os == 'Windows' && steps.archive.outputs.ready == 'true' && '1' || '0' }}
           KSCRIPT_TEST_DOCS_DIR: ${{ runner.temp }}/docs-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.shard }}
-          ARCHIVED: ${{ steps.archive.outputs.ready }}
-        run: |
-          build=(--locked --features "host,lsp,mcp,fmt,debug,ide,fast-build" --bins --tests)
-          if [[ "$ARCHIVED" == true ]]; then
-            build=(--archive-file target/archive/tests.tar.zst --extract-to . --extract-overwrite)
-          fi
-          ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/host_shards.py ${{ matrix.shard }} "$PARTITIONS" "${build[@]}"
+        # Keep Windows tests in the same native shell as count partitions.
+        run: >-
+          ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/host_shards.py ${{ matrix.shard }} ${{ env.PARTITIONS }}
+          ${{ steps.archive.outputs.ready == 'true' && '--archive-file target/archive/tests.tar.zst --extract-to . --extract-overwrite' ||
+              '--locked --features "host,lsp,mcp,fmt,debug,ide,fast-build" --bins --tests' }}
       # Every target, with no filter. The archive and local build use the same features.
       - if: matrix.suite == 'host' && inputs.only == '' && env.PARTITIONS != 8 && steps.archive.outputs.ready == 'true'
         env:

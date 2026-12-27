@@ -77,7 +77,7 @@ class TestArchives(unittest.TestCase):
             else:
                 self.assertIn("inputs.only != '' && inputs.shards || '[1, 2, 3, 4, 5, 6, 7, 8]'", consumer)
                 self.assertIn("matrix.os == 'ubuntu-24.04' && matrix.suite == 'host' && inputs.only == '' && 8", WORKFLOW)
-                self.assertIn('-B tools/host_shards.py ${{ matrix.shard }} "$PARTITIONS"', consumer)
+                self.assertIn('-B tools/host_shards.py ${{ matrix.shard }} ${{ env.PARTITIONS }}', consumer)
         self.assertIn("shared-key: frontend-frontend", WORKFLOW.split("\n  frontend:\n")[1].split("\n\n")[0])
 
     def test_weighted_host_workers_use_the_same_planner_on_fallback(self):
@@ -87,6 +87,10 @@ class TestArchives(unittest.TestCase):
         self.assertIn("KSCRIPT_REQUIRE_RELEASED_CATALOGUE", planner)
         self.assertIn("KSCRIPT_TEST_BATCH_NATIVE", planner)
         self.assertIn("KSCRIPT_TEST_DOCS_DIR", planner)
+        self.assertNotIn("shell: bash", planner)
+        command = WORKFLOW.split(" -B tools/host_shards.py")[1].split("      # Every target")[0]
+        self.assertIn("--archive-file target/archive/tests.tar.zst", command)
+        self.assertIn('--locked --features "host,lsp,mcp,fmt,debug,ide,fast-build" --bins --tests', command)
         self.assertEqual(WORKFLOW.count("env.PARTITIONS != 8 && steps.archive.outputs.ready"), 2)
 
     def test_extra_partitions_cover_each_default_suite_once(self):

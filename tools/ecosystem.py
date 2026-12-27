@@ -320,7 +320,7 @@ def excuse(results, before):
 
 def build(folder):
     """The command of the compiler without the change, built as the tested one is."""
-    env = {**os.environ, "CARGO_PROFILE_RELEASE_LTO": "off", "CARGO_PROFILE_RELEASE_CODEGEN_UNITS": "16"}
+    env = {**os.environ, "CARGO_PROFILE_RELEASE_LTO": "thin", "CARGO_PROFILE_RELEASE_CODEGEN_UNITS": "16"}
     if platform.system() == "Linux":
         subprocess.run(["rustup", "target", "add", "x86_64-unknown-linux-musl"], cwd=folder, check=True)
         env["KSCRIPT_FAST_TARGET"] = "x86_64-unknown-linux-musl"
