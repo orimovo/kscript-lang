@@ -390,7 +390,9 @@ Next:
 - The image holds the program, its migrations and `kscript-services`. The migrations run before the program at each start, and a failed one keeps it from starting.
 - The health check asks `/health` or `/api/health`, when the project has that route.
 - The files hold names of variables, never a value. `make` connects to nothing and deploys nothing.
-- An environments file that exists is never changed.
+- An environments file that exists is never changed without `--force`.
+- `--redis` or `--valkey` starts one beside the application for jobs and shared values, and `--storage` starts RustFS for files. Both work with `docker` and `server`. `make docker` writes the Redis password to `.secrets`. A server makes its own.
+- `--force` writes a file of a target anew.
 - ⚠️ Fill in the two SHA-256 sums that the command names. A build stops at a sum that does not fit.
 - ⚠️ The command names each policy that still lets anyone change the data, and each file in `routes/` with a changing route that asks no policy. It reads the text and tries nothing, so a rule that is wrong in another way is not seen.
 - The first of these commands also writes `environments/local.kscript`, so that `kscript serve` still knows which environment you mean.

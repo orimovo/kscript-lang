@@ -62,8 +62,11 @@ const FLAGS: &[(&str, &[&str])] = &[
             "--soft-deletes",
         ],
     ),
-    ("docker", &["--add"]),
-    ("deploy", &["--to", "--add"]),
+    ("docker", &["--add", "--redis", "--valkey", "--storage"]),
+    (
+        "deploy",
+        &["--to", "--add", "--redis", "--valkey", "--storage"],
+    ),
     ("controller", &["--model", "--functions", "--add"]),
     ("policy", &["--model", "--add"]),
     ("seeder", &["--model", "--add"]),

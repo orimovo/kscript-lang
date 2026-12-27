@@ -374,7 +374,7 @@ fn make(root: &Path, choices: &Choices, dry: bool) -> Result<Value> {
         add(&dir, &[(super::deploy::LOCAL, &text)], None)?;
     }
     for target in &targets {
-        let mut plan = super::deploy::plan(&dir, slug(root), target)?;
+        let mut plan = super::deploy::plan(&dir, slug(root), target, None, false)?;
         plan.notes.retain(|note| !notes.contains(note));
         notes.append(&mut plan.notes);
         later.extend(plan.next.pop());
