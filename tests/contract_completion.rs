@@ -215,6 +215,7 @@ fn hidden_invalid_and_unrelated_receivers_supply_no_members() {
 #[test]
 fn stale_locks_and_omitted_dependencies_hide_only_imported_contracts() {
     let p = Project::new();
+    crate::support::installed(&p.0);
     p.write("main.kscript", &format!("{IMPORT}echo api.Method.GET"));
     p.invoke(&["lock", "main.kscript"]);
     assert_eq!(

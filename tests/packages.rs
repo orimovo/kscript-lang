@@ -493,11 +493,6 @@ fn plain_commands_never_accept_a_changed_package() {
         (HELPER, "42", "43"),
         (ENTRY, "helper.value()", "helper.value() + 0"),
         (MANIFEST, "1.2.3", "1.2.4"),
-        (
-            "shop/index.kscript",
-            "as rates",
-            "as rates\nexport fn x() => 1",
-        ),
     ] {
         let project = Project::new();
         project.lock();
@@ -744,7 +739,7 @@ fn a_second_program_needs_a_canonical_lock_of_its_environment() {
     let mut dev = data.clone();
     dev["environment"] = json!("dev");
     let mut rewired = data.clone();
-    rewired["files"]["shop/index.kscript"]["imports"]["rates"] = json!(HELPER);
+    rewired["files"][ENTRY]["imports"]["helper"] = json!(ENTRY);
     let mut old = data.clone();
     old["schemaVersion"] = json!(0);
     let mut texts = vec!["{}".to_owned(), data.to_string(), format!("{data:#}")];

@@ -17,6 +17,37 @@ pub mod program;
 #[allow(unused_imports)]
 pub use builder::{Catalogue, Package, stand_in};
 
+/// Marks every library of the project in `root` as an installed copy, with the
+/// pin of what its folder holds now. The project did not write such a library,
+/// so no edit of one is taken without a review.
+pub fn installed(root: &Path) {
+    use sha2::{Digest, Sha256};
+    let read = |path: PathBuf| fs::read_to_string(path).unwrap();
+    let digest = |text: &str| format!("{:x}", Sha256::digest(text));
+    let json = |text: &str| serde_json::from_str::<serde_json::Value>(text).unwrap();
+    let mut manifest = json(&read(root.join("kscript.json")));
+    for field in ["dependencies", "devDependencies"] {
+        let all = manifest.get_mut(field).and_then(|all| all.as_object_mut());
+        for dep in all.into_iter().flat_map(|all| all.values_mut()) {
+            let Some(path) = dep["path"].as_str() else {
+                continue;
+            };
+            let folder = root.join(path);
+            let Ok(own) = fs::read_to_string(folder.join("kscript.json")) else {
+                continue;
+            };
+            let info = json(&own);
+            let entry = info["exports"]["."].as_str().unwrap();
+            dep["pin"] = serde_json::json!({
+                "version": info["version"],
+                "sourceSha256": digest(&read(folder.join(entry))),
+                "manifestSha256": digest(&own)
+            });
+        }
+    }
+    fs::write(root.join("kscript.json"), manifest.to_string()).unwrap();
+}
+
 /// The catalogue a host-side test runs against: the release named by
 /// KSCRIPT_CATALOG when there is one, else `offline`, built here.
 pub fn catalogue_for(offline: Catalogue) -> PathBuf {

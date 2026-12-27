@@ -232,8 +232,8 @@ fn package_boundary_and_content_lock() {
     );
     s.write("main.test.kscript", &format!("{prefix}answer()"));
     s.write(lib, "export fn answer() => 42\nfn hidden() => 0");
-    s.fails("run", "KS_LOCK_DRIFT");
-    s.call("lock", &[], 0);
+    assert_eq!(s.call("run", &["--locked"], 3)["code"], "KS_LOCK_DRIFT");
+    // An edit of an own library renews the lock of a run without it.
     assert_eq!(s.run(), "42");
     s.write("main.test.kscript", &format!("{prefix}hidden()"));
     s.fails("check", "KS_PRIVATE");

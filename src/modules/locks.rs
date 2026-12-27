@@ -514,6 +514,21 @@ fn changed(old: &Files, new: &Files, name: &str) -> Option<String> {
         .or_else(|| records(old, name).find_map(|file| moved(file, new)))
 }
 
+/// The libraries that the project wrote itself: a folder that its manifest
+/// names, without the pin or the publisher of a copy. An edit of one is an edit
+/// of the project.
+fn authored(project: &Project) -> Names {
+    let app = Package::load(project.root.clone(), None, PathBuf::new());
+    let all = app.iter().flat_map(|app| &app.dependencies);
+    let own = all.filter(|(id, dep)| {
+        !id.starts_with("kscript/")
+            && dep.path.is_some()
+            && dep.pin.is_none()
+            && dep.published.is_none()
+    });
+    own.map(|(id, _)| id.clone()).collect()
+}
+
 /// Whether a program that a lock names is still in the project. A lock is
 /// text, so its path may lead out, and a folder can be another project by now.
 fn holds(project: &Project, program: &str) -> Result<bool> {
@@ -605,8 +620,13 @@ pub(crate) fn verify(modules: &[Module], test: bool, mode: Mode, demand: Demand)
     {
         return Ok(data);
     }
+    // The developer's own libraries are edited like the rest of the project.
+    let authored = match mode {
+        Mode::Locked => Names::new(),
+        _ => authored(project),
+    };
     // Name the first package file that differs, so the fix is clear.
-    for name in &found.names {
+    for name in found.names.iter().filter(|name| !authored.contains(*name)) {
         if let Some(path) = changed(&lock.files, &found.packages, name) {
             let list = writer(Some(name));
             return Err(drift(dev, list, Some((&path, "package-changed")), ""));
@@ -621,7 +641,15 @@ pub(crate) fn verify(modules: &[Module], test: bool, mode: Mode, demand: Demand)
         let blocked = name.map(|name| (name, "package-unlisted"));
         Err(drift(dev, writer(name), blocked, ""))
     };
-    if mode == Mode::Locked || recorded && mode == Mode::Check {
+    // Nothing differs but those, so a check passes once their rights do.
+    let mine = listed
+        && policy
+        && !edited
+        && new.is_empty()
+        && !stale.is_empty()
+        && stale.iter().all(|name| authored.contains(*name))
+        && (!recorded || base.len() == found.names.len());
+    if mode == Mode::Locked || recorded && mode == Mode::Check && !mine {
         return refused(new.first().filter(|_| test).map(|name| name.as_str()));
     }
     // Accepting more authority is always an explicit act: a widened or new
@@ -656,6 +684,9 @@ pub(crate) fn verify(modules: &[Module], test: bool, mode: Mode, demand: Demand)
             return Err(e);
         }
     }
+    if mode == Mode::Check && mine {
+        return Ok(data);
+    }
     // It is no program of the project, so it has no list and writes none.
     #[cfg(all(feature = "host", feature = "ide"))]
     if modules[0].path.ends_with(super::shell::FILE) {
@@ -663,7 +694,12 @@ pub(crate) fn verify(modules: &[Module], test: bool, mode: Mode, demand: Demand)
     }
     // Less authority waits for the main program or its own command. A test
     // file never gets a list of its own.
-    let kept = !main(&lock) && (!policy || stale.iter().any(|name| lock.shared(name, list)));
+    let before = rights(&lock.view(&base));
+    // An own library that holds the same rights is only edited.
+    let edit =
+        |name: &String| authored.contains(name) && before.get(name) == has.get(name.as_str());
+    let held = |name: &&String| !edit(name) && lock.shared(name, list);
+    let kept = !main(&lock) && (!policy || stale.iter().any(held));
     let unlisted = new.first().map(|name| name.as_str());
     if kept {
         return Err(drift(dev, lock.first(project, list), None, ""));
@@ -674,7 +710,6 @@ pub(crate) fn verify(modules: &[Module], test: bool, mode: Mode, demand: Demand)
     if aside {
         return Ok(data);
     }
-    let before = rights(&lock.view(&base));
     let removed: Vec<String> = if recorded {
         base.difference(&found.names).cloned().collect()
     } else {
@@ -729,7 +764,12 @@ pub(super) fn verify_open(all: &[Module], plain: &[Module]) -> Result<()> {
     let Some(lock) = Lock::parse(&read(&path, &mut (LIMIT as u64))?, project, dev) else {
         return covered;
     };
+    let authored = authored(project);
     for (path, file) in &Reached::of(all)?.packages {
+        let name = file["manifest"]["name"].as_str();
+        if name.is_some_and(|name| authored.contains(name)) {
+            continue;
+        }
         let held = lock.files.get(path);
         if held.is_some_and(|held| held["sha256"] != file["sha256"]) {
             let list = lock.first(project, List::Tests);
@@ -1175,7 +1215,36 @@ pub fn lock_program(modules: &[Module]) -> Result<Value> {
     let lines = relock(project, dev, &program, false, &found)?;
     let mut data = found.data(&program, dev);
     data["programs"] = lines;
+    // One `kscript lock` renews the development lock of the project too.
+    if !dev
+        && project.main() == Some(&program)
+        && let Some(lines) = renew_development(project, &program)?
+    {
+        data["development"] = json!({"programs": lines});
+    }
     Ok(data)
+}
+
+/// Renews kscript.dev.lock, when the project has one that the main program or
+/// only the tests are on.
+fn renew_development(project: &Project, main: &str) -> Result<Option<Value>> {
+    let path = project.root.join(file_name(true));
+    if !lock_exists(&path)? {
+        return Ok(None);
+    }
+    let Some(old) = Lock::parse(&read(&path, &mut (LIMIT as u64))?, project, true) else {
+        return Ok(None);
+    };
+    if old.programs.contains_key(main) {
+        let found = Reached::of(&load(&project.root.join(main), true)?)?;
+        return relock(project, true, main, false, &found).map(Some);
+    }
+    #[cfg(feature = "testing")]
+    if old.programs.is_empty() && old.tests.is_some() {
+        let found = crate::test_runner::reached(&project.root)?;
+        return relock(project, true, "", true, &found).map(Some);
+    }
+    Ok(None)
 }
 
 /// `kscript lock --tests`: what every test file and example of the project
