@@ -486,9 +486,9 @@ impl Compiler<'_> {
             }
             end = line(end);
         }
-        for at in from..end {
+        for (at, &c) in s.iter().enumerate().take(end).skip(from) {
             self.not_slot(at, "a comment")?;
-            if s[at] != b'\n' {
+            if c != b'\n' {
                 self.blank(at, at + 1, b' ');
             }
         }
