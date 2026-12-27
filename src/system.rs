@@ -466,6 +466,8 @@ pub fn check_deadline() -> Checked<()> {
 }
 
 /// Gives the next job of a worker the whole time of `--deadline`.
+// A built program calls this too, and it is made without the CLI's features.
+#[cfg_attr(not(feature = "ide"), allow(dead_code))]
 pub fn renew() {
     HOST.with_borrow_mut(|host| {
         let next = (host.budget).and_then(|budget| Instant::now().checked_add(budget));
@@ -475,6 +477,7 @@ pub fn renew() {
 
 /// A person started this command and can stop it, so one call may take as long
 /// as the whole run.
+#[cfg(feature = "ide")]
 pub(crate) fn attended() {
     HOST.with_borrow_mut(|host| {
         let longest = Instant::now() + Duration::from_millis(MAX_PROCESS_MS);

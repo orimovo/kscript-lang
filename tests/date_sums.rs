@@ -1,5 +1,7 @@
 //! Sums with `date` and `datetime`, and what they ask the clock.
-use crate::support::program::{Program, documented, rejects};
+#[cfg(feature = "host")]
+use crate::support::program::documented;
+use crate::support::program::{Program, rejects};
 
 /// Worked out by Python's datetime: a day, days to add, and the day found.
 const DAYS: [(&str, i64, &str); 40] = [

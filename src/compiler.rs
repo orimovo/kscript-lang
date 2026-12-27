@@ -74,6 +74,8 @@ mod scoped;
 pub(crate) mod shell;
 mod suggest;
 mod tables;
+#[cfg(feature = "lsp")]
+pub(crate) use tables::declared_table;
 mod unions;
 mod updates;
 use exceptions::Exit;
@@ -4780,14 +4782,18 @@ impl Compiler<'_, '_> {
         if let Some(types) = &mut self.expression_types
             && types.values.len() < 8192
         {
-            let name = match rule_id(&t) {
+            // A list of a declared type is shown by the type's name too.
+            let item = t.trim_end_matches("[]");
+            let lists = &t[item.len()..];
+            let name = match rule_id(item) {
                 Some(id) => match self.cx.declarations[id].name.as_str() {
                     "" => self.cx.program.rules[id].name.as_str(),
                     name => name,
                 },
-                None => t.as_str(),
+                None => item,
             };
             if name.len() <= 256 {
+                let name = format!("{name}{lists}");
                 let nullable = t.ends_with('?') && !name.ends_with('?');
                 types.values.insert(
                     span(e),

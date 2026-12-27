@@ -90,6 +90,8 @@ mod maps;
 mod memory;
 #[cfg(feature = "lsp")]
 mod mend;
+#[cfg(feature = "lsp")]
+mod method_docs;
 mod modules;
 mod naming;
 mod native;
@@ -2049,16 +2051,13 @@ fn main() -> ExitCode {
         .next_back()
         .is_none_or(|last| last != "--json")
         && terminal::interactive(&[]);
-    let args = words::typed().map(|args| {
-        #[cfg(all(feature = "host", feature = "ide"))]
-        let args = {
-            let mut args = args;
-            if args.first().is_some_and(|arg| arg == versions::GET) {
-                args.remove(0);
-            }
-            modules::take_at_once(&mut args);
-            args
-        };
+    let args = words::typed();
+    #[cfg(all(feature = "host", feature = "ide"))]
+    let args = args.map(|mut args| {
+        if args.first().is_some_and(|arg| arg == versions::GET) {
+            args.remove(0);
+        }
+        modules::take_at_once(&mut args);
         args
     });
     let run = || {
@@ -2078,10 +2077,7 @@ fn main() -> ExitCode {
     #[cfg(all(feature = "host", feature = "ide"))]
     let result = versions::switch().and_then(|ran| ran.map_or_else(run, Ok));
     #[cfg(not(all(feature = "host", feature = "ide")))]
-    let result = {
-        let run = run;
-        run()
-    };
+    let result = run();
     match result {
         Ok(status) => status,
         Err(error) => {

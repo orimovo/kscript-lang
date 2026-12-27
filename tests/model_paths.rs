@@ -2,7 +2,9 @@
 //! after another, whether a field has a default, and records inside a generic
 //! result. Accepted programs run alike on the VM and as built programs.
 use crate::model_records::Project;
+#[cfg(feature = "host")]
 use crate::support::Package;
+#[cfg(feature = "host")]
 use serde_json::json;
 
 const LIB: &str = r#"
@@ -42,6 +44,7 @@ export fn pair(self: Model): Pair<Self, int> => {a: self.rows[0], b: 2}
 export fn beside<T>(self: Model, other: T): Pair<Self, T> => {a: self.rows[0], b: other}
 "#;
 
+#[cfg(feature = "host")]
 const MODELS: &str = "orm Author { id: orm.Id, name: string, books: orm.HasMany<Book>, boss: Author.Id, team: orm.HasMany<Author>(by: .boss) }
 orm Book { id: orm.Id, author: Author.Id, notes: orm.HasMany<Note>(by: .on), tags: orm.ManyToMany<Tag>(through: BookTag) }
 orm Note { id: orm.Id, on: Book.Id | Tag.Id }

@@ -243,16 +243,22 @@ Examples
             "kscript chrome extension\n\nDownload and verify the KScript Chrome extension. Open chrome://extensions, enable Developer mode and choose Load unpacked with the printed directory."
         }
         "ide" => {
-            r#"kscript ide install
+            r#"kscript ide install [--editor NAME]
+kscript ide list
+kscript ide uninstall [--editor NAME]
+kscript ide config nvim|helix|sublime|emacs
 
-Install or update the KScript extension for VS Code.
-The extension starts the installed language server and debug adapter.
+Install, list or remove the KScript extension of VS Code, Cursor, VSCodium or
+Windsurf. NAME is vscode, cursor, vscodium or windsurf; without it the first
+one found is used. The extension starts the installed language server and debug
+adapter. config prints the settings of another editor: where they go and what
+to write there.
 
 Setup
   kscript lib add kscript/ide
   kscript ide install
 
-Set KSCRIPT_CODE to the absolute VS Code launcher path if needed."#
+Set KSCRIPT_CODE to the absolute launcher path of another editor if needed."#
         }
         #[cfg(feature = "host")]
         "agents" => {
