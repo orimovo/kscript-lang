@@ -575,6 +575,7 @@ pub fn run<T, E, F: Fn() -> Result<T, E>>(
     if !parallel() {
         if serve {
             crate::memory::workers(1);
+            crate::service::serving(1);
         }
         let result = worker(execute, error_code);
         crate::ahead::close();
@@ -593,6 +594,8 @@ pub fn run<T, E, F: Fn() -> Result<T, E>>(
         if fit < workers {
             crate::runtime::report(format_args!("Worker unavailable: {}", crate::memory::CODE));
         }
+        // Before any worker starts a provider.
+        crate::service::serving(fit);
         let open = Arc::default();
         let mut started = 1;
         for _ in 1..fit {
@@ -643,6 +646,7 @@ pub fn run<T, E, F: Fn() -> Result<T, E>>(
             started += 1;
         }
         crate::memory::started(started);
+        crate::service::serving(started);
         HOST.with_borrow_mut(|host| {
             host.sockets.room(started);
             host.start = Some(Start {

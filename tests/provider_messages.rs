@@ -319,7 +319,8 @@ impl Site {
         assert!(lock.status.success(), "{lock:?}");
         let service = project.0.join("provider");
         let words = ["run", "web.kscript", "--serve", "--listen", "127.0.0.1:0"];
-        let mut command = project.command(&words, &[]);
+        // The host says how many serve, not the shell.
+        let mut command = project.command(&words, &[("KSCRIPT_SERVE_WORKERS", "9")]);
         command
             .args(["--workers", workers, "--service"])
             .arg(service);
@@ -349,6 +350,48 @@ impl Site {
         }
         panic!("{said:?}");
     }
+}
+
+// Writes down what it was told of the workers, and answers each frame with `v`.
+const COUNTS: &str = r#"#!/bin/sh
+echo "${KSCRIPT_SERVE_WORKERS:-unset}" >> told
+while :; do
+    size=$(dd bs=1 count=4 2>/dev/null | od -An -tu4 | tr -d ' ')
+    [ -n "$size" ] || exit 0
+    case "$(dd bs=1 count="$size" 2>/dev/null | tr -d '\000-\037')" in
+    features) cat >/dev/null; exit 0 ;;
+    esac
+    printf '\011\000\000\000\000\000\000\000\001\000\000\000v'
+done
+"#;
+
+#[test]
+fn a_provider_is_told_how_many_workers_serve_and_only_by_the_host() {
+    let answer = "let reply = web.ask()\n    \
+        web.reply(\"HTTP/1.1 200 OK\\r\\nContent-Length: {reply.values.length}\\r\\nConnection: close\\r\\n\\r\\n1\")";
+    for workers in ["1", "3"] {
+        let (project, site) = Site::start(&format!("told{workers}"), COUNTS, answer, workers);
+        let listening = site.until(|line| line.starts_with("LISTENING "));
+        let address = listening.last().unwrap()["LISTENING ".len()..].to_owned();
+        let mut stream = TcpStream::connect(&address).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(25)))
+            .unwrap();
+        stream
+            .write_all(b"GET / HTTP/1.1\r\nHost: local\r\n\r\n")
+            .unwrap();
+        let mut text = String::new();
+        stream.read_to_string(&mut text).unwrap();
+        assert!(text.starts_with("HTTP/1.1 200 "), "{text}");
+        let told = fs::read_to_string(project.0.join("told")).unwrap();
+        assert!(told.lines().all(|line| line == workers), "{told}");
+    }
+    // A program that serves no site has no such number, whatever the shell says.
+    let project = Project::new("told-none");
+    project.put("provider", COUNTS);
+    project.piped(&["run", "main.kscript"], &[("KSCRIPT_SERVE_WORKERS", "9")]);
+    let told = fs::read_to_string(project.0.join("told")).unwrap();
+    assert_eq!(told, "unset\n");
 }
 
 #[test]

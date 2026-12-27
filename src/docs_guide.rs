@@ -292,6 +292,10 @@ pub(crate) const ENVIRONMENT: &[(&str, &str)] = &[
         "Internal: the updater passes the running version to its helper.",
     ),
     (
+        "KSCRIPT_SERVE_WORKERS",
+        "Internal: how many web workers serve, set for each provider of a site.",
+    ),
+    (
         "KSCRIPT_USE",
         "Runs one command with this KScript release or series, over the project and the computer. It downloads nothing.",
     ),

@@ -460,6 +460,19 @@ A [`settings` block](settings.md) names every value a program may get.
 
 The [tests](../tests/settings.rs) cover these cases with a made-up secret that no output may repeat. ⚠️ A setting that is not `hidden` is ordinary data, so the program may print it. Mark a password, key or connection text `hidden`.
 
+### How many workers serve
+
+Each web worker has its own provider, which answers one request at a time. A provider that limits slow work, such as password checks while imported hashes remain, has to know how many workers serve: a limit protects the other pages only when it is below that number.
+
+| Rule | Detail |
+| --- | --- |
+| What the host says | `KSCRIPT_SERVE_WORKERS`, from 1 to 32, on every provider it starts while it serves |
+| Who can say it | Only the host. It removes the name from whatever a shell, a CI setting or a list of the host holds |
+| No site is served | The name is absent, and a provider takes one worker |
+| What it grants | Nothing. It is a number, and no right depends on it |
+
+⚠️ When the system refuses a worker's thread, a provider that started before that keeps the higher number. [Regression](../tests/provider_messages.rs).
+
 ### The operator runs a migration
 
 A migration can make what a program may not, such as a view. So the database provider has to know that a person runs it, and only the host can say so.
