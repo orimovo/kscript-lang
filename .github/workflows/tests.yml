@@ -13,7 +13,7 @@ on:
         type: string
         required: true
       shards:
-        description: The parts the tests are split into, as a JSON list from 1 to `of`
+        description: The parts of each suite, as a JSON list from 1 to `of`
         type: string
         required: true
       of:
@@ -61,9 +61,18 @@ jobs:
       - run: python3 -B -m unittest discover -s benchmarks/build -p test_compare.py
       - run: python3 -B -m unittest discover -s benchmarks/evaluation -p "test_*.py"
 
-  frontend:
-    if: ${{ !inputs.docs }}
-    env:
+  # Only full CI. Branch tests need their first result without a build job.
+  archives:
+    if: >-
+      !inputs.docs && inputs.only == '' && inputs.of == 4 &&
+      (github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/mergify/merge-queue/')))
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(inputs.os) }}
+        suite: [default, host]
+    env: &test-environment
       # The release named by catalogue.json, verified by tag and SHA-256.
       KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
       KSCRIPT_FAST_TARGET: ${{ matrix.os == 'ubuntu-24.04' && 'x86_64-unknown-linux-musl' || '' }}
@@ -74,22 +83,13 @@ jobs:
       # less to write and link. Debug assertions and overflow checks stay on.
       CARGO_PROFILE_DEV_DEBUG: '0'
       ONLY: ${{ inputs.only }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: ${{ fromJSON(inputs.os) }}
-        # The tests are CPU-bound on the runner's 3 or 4 cores, so each shard runs
-        # its part of every partitioned step. Together they run every test once;
-        # `count` deals them out in turn, which spreads the slow ones better than
-        # `hash`. The first shard also lints and the last runs the unpartitioned
-        # steps. tools/check.py holds every caller to a complete list.
-        shard: ${{ fromJSON(inputs.shards) }}
     # runner-warden (home-ci) when the repo variable for that OS is set, never for
     # fork pull requests: their code always runs on GitHub's runners.
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (matrix.os == 'ubuntu-24.04' && vars.WARDEN_LINUX || matrix.os == 'windows-2022' && vars.WARDEN_WINDOWS || matrix.os == 'macos-15' && vars.WARDEN_MACOS) || matrix.os }}
+    runs-on: &test-runner ${{ !startsWith(github.ref, 'refs/heads/mergify/merge-queue/') && !startsWith(github.head_ref, 'mergify/') && github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (matrix.os == 'ubuntu-24.04' && vars.WARDEN_LINUX || matrix.os == 'windows-2022' && vars.WARDEN_WINDOWS || matrix.os == 'macos-15' && vars.WARDEN_MACOS) || matrix.os }}
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - &test-checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ inputs.candidate || github.sha }}
           persist-credentials: false
@@ -98,18 +98,95 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           cache-bin: 'false'
+          shared-key: frontend-frontend
+          save-if: false
+      - &install-nextest
+        name: Install cargo-nextest by digest
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/nextest.py
+      - if: matrix.suite == 'default'
+        run: cargo nextest archive --locked --archive-file target/tests.tar.zst
+      - if: matrix.suite == 'host'
+        run: cargo nextest archive --locked --archive-file target/tests.tar.zst --features host,lsp,mcp,fmt,debug,ide,fast-build --bins --tests
+      - name: Record the checkout, toolchain and paths built into these tests
+        shell: bash
+        run: &test-layout |
+          git rev-parse HEAD > target/layout.txt
+          rustc -vV >> target/layout.txt
+          cargo metadata --locked --no-deps --format-version 1 >> target/layout.txt
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: nextest-${{ matrix.os }}-${{ matrix.suite }}
+          path: |
+            target/tests.tar.zst
+            target/layout.txt
+          compression-level: 0
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 3
+
+  frontend:
+    needs: archives
+    # The archive job is skipped outside full CI. A failed producer still
+    # fails the run, but every suite can give results from a local build.
+    if: ${{ !cancelled() && !inputs.docs }}
+    env: *test-environment
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(inputs.os) }}
+        # Compile only the suite this runner tests. A filtered run has one
+        # host shard. The full runs partition each suite independently.
+        suite: ${{ fromJSON(inputs.only != '' && '["host"]' || '["default", "host"]') }}
+        shard: ${{ fromJSON(inputs.shards) }}
+    runs-on: *test-runner
+    timeout-minutes: 25
+    steps:
+      - *test-checkout
+      - if: runner.os == 'Linux'
+        run: rustup target add x86_64-unknown-linux-musl
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-bin: 'false'
           key: frontend
-          # All shards build the same test targets; one saves the shared cache.
-          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.shard == 1 }}
+          # Save one full host build per OS.
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.suite == 'host' && matrix.shard == 1 }}
       # After rust-cache: a partial cache restore empties target/.
       - name: Fetch the catalogue named by catalogue.json
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/catalogue.py fetch --output target
-      - if: matrix.shard == 1 && inputs.only == ''
+      - if: matrix.suite == 'host' && matrix.shard == 1 && inputs.only == ''
         run: cargo fmt --all --check
-      - if: matrix.shard == 1 && inputs.only == ''
-        run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
-      - name: Install cargo-nextest by digest
-        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/nextest.py
+      - if: matrix.suite == 'host' && matrix.shard == 1 && inputs.only == '' && runner.os != 'Windows'
+        run: &workspace-lint cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+      - *install-nextest
+      - id: download
+        if: needs.archives.result == 'success'
+        # A rerun can outlive the archive. It still runs every test.
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: nextest-${{ matrix.os }}-${{ matrix.suite }}
+          path: target/archive
+      - if: steps.download.outcome == 'success'
+        shell: bash
+        run: *test-layout
+      - id: archive
+        if: steps.download.outcome == 'success'
+        shell: bash
+        # env!("CARGO_BIN_EXE_kscript") and CARGO_MANIFEST_DIR are absolute.
+        # nextest restores binaries under target/ when extracting to ".".
+        run: |
+          py=python3; if [[ "$RUNNER_OS" == Windows ]]; then py=python; fi
+          "$py" - <<'PYTHON'
+          import json, os
+          from pathlib import Path
+          layout = Path("target/layout.txt").read_bytes()
+          target = json.loads(layout.splitlines()[-1])["target_directory"]
+          if layout == Path("target/archive/layout.txt").read_bytes() and Path(target) == Path.cwd() / "target":
+              with open(os.environ["GITHUB_OUTPUT"], "a") as results:
+                  print("ready=true", file=results)
+          else:
+              print("::notice::Build paths or toolchain differ. Building on this runner.")
+          PYTHON
       - name: Run only the tests asked for
         if: inputs.only != ''
         shell: bash
@@ -119,44 +196,97 @@ jobs:
         run: |
           read -ra words <<< "$ONLY"
           cargo nextest run --locked --no-fail-fast --features host,lsp,mcp,fmt,debug,ide,fast-build --bins --tests -- "${words[@]}"
-      # nextest runs the test binaries in parallel. There are no doctests.
-      - if: inputs.only == ''
+      # Extract in the checkout to restore the exact binary paths used by
+      # the examples, integration tests and starter upgrade check.
+      - if: matrix.suite == 'default' && steps.archive.outputs.ready == 'true'
+        env:
+          KSCRIPT_TEST_BATCH_NATIVE: '1'
+        run: &run-archive cargo nextest run --archive-file target/archive/tests.tar.zst --extract-to . --extract-overwrite --no-fail-fast --partition count:${{ matrix.shard }}/${{ inputs.of }}
+      - if: matrix.suite == 'default' && steps.archive.outputs.ready != 'true'
         run: cargo nextest run --locked --no-fail-fast --partition count:${{ matrix.shard }}/${{ inputs.of }}
+      - if: matrix.suite == 'default' && matrix.shard == inputs.of
+        shell: bash
+        env:
+          ARCHIVED: ${{ steps.archive.outputs.ready }}
+        run: |
+          cli=(cargo run --locked --)
+          if [[ "$ARCHIVED" == true ]]; then cli=(target/debug/kscript); fi
+          "${cli[@]}" check examples/copy.kscript --json
+          "${cli[@]}" run examples/email.kscript --json
       # The other crates with tests. Cargo leaves them out unless they are named, so
       # tools/check.py asks for each of them.
-      - if: matrix.shard == 2 && inputs.only == ''
+      - if: matrix.suite == 'default' && matrix.shard == 2
         run: cargo nextest run --locked --no-fail-fast -p kscript-meter
       - name: Run the catalogue tests offline with the stand-ins each test builds
-        if: inputs.only == ''
+        if: matrix.suite == 'host' && inputs.only == ''
         shell: bash
+        env:
+          ARCHIVED: ${{ steps.archive.outputs.ready }}
         run: |
           unset KSCRIPT_CATALOG
-          cargo nextest run --locked --no-fail-fast --partition count:${{ matrix.shard }}/${{ inputs.of }} --features host,lsp,mcp,fmt,debug,ide,fast-build --test it -E 'test(/^(catalogue|projects|update|lsp|mcp|debug|commands)::/)'
-      # Every target, never a list of names, so a feature-gated test file cannot
-      # be left out. tools/check.py holds this step to that.
-      - if: inputs.only == ''
+          filter='test(/^(catalogue|projects|update|lsp|mcp|debug|commands)::/)'
+          if [[ "$ARCHIVED" == true ]]; then
+            cargo nextest run --archive-file target/archive/tests.tar.zst --extract-to . --extract-overwrite --no-fail-fast --partition count:${{ matrix.shard }}/${{ inputs.of }} -E "binary(=it) & $filter"
+          else
+            cargo nextest run --locked --no-fail-fast --partition count:${{ matrix.shard }}/${{ inputs.of }} --features host,lsp,mcp,fmt,debug,ide,fast-build --test it -E "$filter"
+          fi
+      # Every target, with no filter. The archive and local build use the same features.
+      - if: matrix.suite == 'host' && inputs.only == '' && steps.archive.outputs.ready == 'true'
+        env:
+          KSCRIPT_REQUIRE_RELEASED_CATALOGUE: "1"
+        run: *run-archive
+      - if: matrix.suite == 'host' && inputs.only == '' && steps.archive.outputs.ready != 'true'
         env:
           KSCRIPT_REQUIRE_RELEASED_CATALOGUE: "1"
         run: cargo nextest run --locked --no-fail-fast --partition count:${{ matrix.shard }}/${{ inputs.of }} --features host,lsp,mcp,fmt,debug,ide,fast-build --bins --tests
       # Right after it: target/debug/kscript still has every feature.
       - name: Move the starters of the last release to this build
-        if: matrix.shard == 1 && inputs.only == '' && runner.os == 'Linux'
+        if: matrix.suite == 'host' && matrix.shard == 1 && inputs.only == '' && runner.os == 'Linux'
         run: python3 -B tools/starter_upgrade.py --new target/debug/kscript
-      - if: matrix.shard == inputs.of && inputs.only == ''
+      - if: matrix.suite == 'default' && matrix.shard == inputs.of
         run: cargo nextest run --locked --features fmt --test it -E 'test(/^formatter::/)'
-      - if: matrix.shard == inputs.of && inputs.only == ''
-        run: cargo nextest run --locked --features parallel-exec,host --bin kscript --test it -E 'kind(bin) | test(/^(parallel|parallel_reads)::/)'
-      - if: matrix.shard == inputs.of && inputs.only == ''
-        run: cargo run --locked -- check examples/copy.kscript --json
-      - if: matrix.shard == inputs.of && inputs.only == ''
-        run: cargo run --locked -- run examples/email.kscript --json
+      # Windows runs this build in its own job below.
+      - if: matrix.suite == 'host' && matrix.shard == 2 && inputs.only == '' && matrix.os != 'windows-2022'
+        run: &parallel-tests cargo nextest run --locked --features parallel-exec,host --bin kscript --test it -E 'kind(bin) | test(/^(parallel|parallel_reads)::/)'
       # Last: it builds kscript again, with a throwaway publisher key.
       - name: Refuse a catalogue that its publisher did not sign
-        if: matrix.shard == inputs.of && inputs.only == '' && runner.os == 'Linux'
+        if: matrix.suite == 'host' && matrix.shard == inputs.of && inputs.only == '' && runner.os == 'Linux'
         run: python3 -B tests/signed_catalogue.py
       - name: Name the failed tests
         if: failure()
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/failed_tests.py target/nextest/default/junit.xml
+
+  # Only when the caller selected the full Windows suite. Use the same
+  # catalogue, nextest digest and test filter as the other platforms.
+  parallel-windows:
+    if: ${{ !inputs.docs && inputs.only == '' && contains(fromJSON(inputs.os), 'windows-2022') }}
+    runs-on: ${{ !startsWith(github.ref, 'refs/heads/mergify/merge-queue/') && !startsWith(github.head_ref, 'mergify/') && github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.WARDEN_WINDOWS || 'windows-2022' }}
+    timeout-minutes: 25
+    env:
+      KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
+      KSCRIPT_TEST_NO_OPT: '1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.candidate || github.sha }}
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-bin: 'false'
+          shared-key: frontend-frontend
+          save-if: false
+      - run: python -B tools/catalogue.py fetch --output target
+      - run: python -B tools/nextest.py
+      # Keep the lint on Windows, on its shortest job. Run it after tests
+      # so a lint failure never prevents this suite from running.
+      - id: parallel
+        run: *parallel-tests
+      - name: Name the failed tests
+        if: failure()
+        run: python -B tools/failed_tests.py target/nextest/default/junit.xml
+      - if: ${{ !cancelled() && (steps.parallel.outcome == 'success' || steps.parallel.outcome == 'failure') }}
+        run: *workspace-lint
 
   # What a change to documents only runs beside `checks`: the tests that read
   # documents, on Linux. tools/check.py holds the list to every such test.
@@ -167,7 +297,7 @@ jobs:
       KSCRIPT_FAST_TARGET: x86_64-unknown-linux-musl
       KSCRIPT_TEST_NO_OPT: '1'
       CARGO_PROFILE_DEV_DEBUG: '0'
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.WARDEN_LINUX || 'ubuntu-24.04' }}
+    runs-on: ${{ !startsWith(github.ref, 'refs/heads/mergify/merge-queue/') && !startsWith(github.head_ref, 'mergify/') && github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.WARDEN_LINUX || 'ubuntu-24.04' }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1

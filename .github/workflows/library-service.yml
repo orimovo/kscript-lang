@@ -1,0 +1,42 @@
+name: Library test service
+# One fresh executable per workflow run. There is no cross-run binary cache.
+on:
+  workflow_call:
+    outputs:
+      commit:
+        description: Libraries main revision used for the service
+        value: ${{ jobs.build.outputs.commit }}
+      attempt:
+        description: Run attempt that produced the service
+        value: ${{ jobs.build.outputs.attempt }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      commit: ${{ steps.main.outputs.commit }}
+      attempt: ${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        id: main
+        with:
+          repository: orimovo/kscript-libraries
+          ref: refs/heads/main
+          path: target/libraries-main
+          persist-credentials: false
+      - name: Build the native service the libraries test against
+        env:
+          RUSTUP_TOOLCHAIN: 1.95.0
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target/native
+        run: |
+          rustup toolchain install 1.95.0 --profile minimal
+          cargo build --locked --release --manifest-path target/libraries-main/services/Cargo.toml
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: library-service-${{ github.run_attempt }}
+          path: target/native/release/kscript-services
+          if-no-files-found: error

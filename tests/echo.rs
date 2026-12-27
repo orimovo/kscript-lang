@@ -372,6 +372,39 @@ fn workers_that_print_together_keep_their_memory_and_their_lines() {
     }
 }
 
+/// Stop the work as soon as the lines arrive. Drain the pipe after stopping:
+/// if everything came out at the end, the final number will be there too.
+fn printed_early(way: &mut Command, expected: &[u8]) {
+    for attempt in 0..2 {
+        let mut child = way.stdout(Stdio::piped()).spawn().unwrap();
+        let mut out = child.stdout.take().unwrap();
+        let (ready, read) = std::sync::mpsc::channel();
+        let mut lines = vec![0; expected.len()];
+        let reader = std::thread::spawn(move || {
+            let _ = ready.send(out.read_exact(&mut lines));
+            out.read_to_end(&mut lines).unwrap();
+            lines
+        });
+        // Only a guard against a stuck child. The final number decides the test.
+        let result = read.recv_timeout(std::time::Duration::from_secs(10));
+        let running = child.try_wait().unwrap().is_none();
+        let _ = child.kill();
+        let status = child.wait().unwrap();
+        let printed = reader.join().unwrap();
+        assert!(matches!(result, Ok(Ok(()))), "{way:?}: {result:?}");
+        // A busy runner may schedule the reader only after the child exits.
+        if attempt == 0 && status.success() && printed.len() > expected.len() {
+            continue;
+        }
+        assert_eq!(printed, expected, "{way:?}");
+        assert!(
+            running && !status.success(),
+            "{way:?} exited early: {status}"
+        );
+        return;
+    }
+}
+
 /// A line that says what comes next is there while that runs.
 #[test]
 fn the_first_line_does_not_wait_for_long_work() {
@@ -380,15 +413,7 @@ fn the_first_line_does_not_wait_for_long_work() {
                   for i in 0..400 { n = n + text->replace('a', 'c').length }\necho n";
     let project = Project::new("first", source);
     for mut way in project.ways() {
-        // The reader can be late itself, but hardly every time.
-        let alone = (0..10).any(|_| {
-            let mut child = way.stdout(Stdio::piped()).spawn().unwrap();
-            let mut some = [0; 100];
-            let size = child.stdout.as_mut().unwrap().read(&mut some).unwrap();
-            assert!(child.wait_with_output().unwrap().status.success());
-            &some[..size] == b"zq9\n"
-        });
-        assert!(alone, "{way:?}");
+        printed_early(&mut way, b"zq9\n");
     }
 }
 
@@ -400,19 +425,7 @@ fn a_later_line_does_not_wait_for_long_work() {
                   for j in 0..2000 { n = n + j % 3 } }\necho n";
     let project = Project::new("later", source);
     for mut way in project.ways() {
-        // The reader can be late itself, but hardly every time.
-        let before = (0..10).any(|_| {
-            let mut child = way.stdout(Stdio::piped()).spawn().unwrap();
-            let mut out = child.stdout.take().unwrap();
-            let mut some = [0; 8];
-            out.read_exact(&mut some).unwrap();
-            assert_eq!(&some, b"zq9\nzq8\n");
-            let begun = std::time::Instant::now();
-            out.read_to_end(&mut Vec::new()).unwrap();
-            assert!(child.wait().unwrap().success());
-            begun.elapsed() > std::time::Duration::from_millis(100)
-        });
-        assert!(before, "{way:?}");
+        printed_early(&mut way, b"zq9\nzq8\n");
     }
 }
 

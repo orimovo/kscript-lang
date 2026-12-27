@@ -1,0 +1,53 @@
+"""The shared nextest build must cover the same targets as a local build."""
+
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import textwrap
+import unittest
+
+
+WORKFLOW = (Path(__file__).resolve().parents[1] / ".github/workflows/tests.yml").read_text(encoding="utf-8")
+
+
+class TestArchives(unittest.TestCase):
+    def test_archive_has_the_same_targets_and_unfiltered_partitions(self):
+        producer, tests = WORKFLOW.split("\n  archives:\n")[1].split("\n  frontend:\n")
+        partition = "--no-fail-fast --partition count:${{ matrix.shard }}/${{ inputs.of }}"
+        local = "run: cargo nextest run --locked " + partition
+        shared = "run: cargo nextest archive --locked --archive-file target/tests.tar.zst"
+        targets = [line.strip()[len(local):] for line in tests.splitlines() if line.strip().startswith(local)]
+        archive = [line.strip()[len(shared):] for line in producer.splitlines() if line.strip().startswith(shared)]
+        self.assertEqual(len(targets), 2)
+        self.assertEqual(targets, archive)
+        self.assertIn("run: &run-archive cargo nextest run --archive-file target/archive/tests.tar.zst "
+                      "--extract-to . --extract-overwrite " + partition + "\n", tests)
+        self.assertIn("run: *run-archive", tests)
+
+    def test_compile_time_paths_and_revision_must_match(self):
+        # Exercise the workflow's decision on another runner without downloading an artifact.
+        script = textwrap.dedent(WORKFLOW.split("<<'PYTHON'\n")[1].split("\n          PYTHON")[0])
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            target, output = root / "target", root / "output"
+            (target / "archive").mkdir(parents=True)
+
+            def layout(directory=target, revision="abc"):
+                return revision + "\nrustc\n" + json.dumps({"target_directory": str(directory)}) + "\n"
+
+            def ready(built, here):
+                (target / "archive/layout.txt").write_text(built, encoding="utf-8")
+                (target / "layout.txt").write_text(here, encoding="utf-8")
+                output.write_text("", encoding="utf-8")
+                subprocess.run([sys.executable, "-B", "-c", script], cwd=root, check=True,
+                               env=dict(os.environ, GITHUB_OUTPUT=str(output)), capture_output=True)
+                return output.read_text(encoding="utf-8").strip()
+
+            self.assertEqual(ready(layout(), layout()), "ready=true")
+            self.assertEqual(ready(layout(revision="def"), layout()), "")
+            self.assertEqual(ready(layout(root / "elsewhere"), layout()), "")
+            custom = layout(root / "custom")
+            self.assertEqual(ready(custom, custom), "")

@@ -1,8 +1,11 @@
 name: CI
 on:
   push:
-    branches: [main]
+    branches: [main, 'mergify/merge-queue/**']
+  # The old policy still governs a PR that changes the queue itself.
+  # Test queue commits on push, with or without a Mergify draft PR.
   pull_request:
+    paths: ['.mergify.yml']
   merge_group:
   # The full run of a branch: gh workflow run ci.yml --ref BRANCH
   # compatibility-publish.yml starts this on its catalogue branch.
@@ -34,59 +37,38 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ inputs.candidate || github.sha }}
-          fetch-depth: ${{ github.event_name == 'workflow_dispatch' && '0' || '2' }}
+          fetch-depth: ${{ (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/heads/mergify/merge-queue/')) && '0' || '2' }}
           persist-credentials: false
       - id: select
-        # On a PR github.sha is the merge commit: its first parent is the base and
-        # its second the branch. Only a PR into main that is behind main can get
-        # fewer platforms: the queue updates it, and that starts another run.
-        # Mergify queue PRs (mergify/*) and non-PR events get every platform.
+        # The queue can push several commits. Compare the whole candidate
+        # with main, never just the last commit, and run all platforms.
         env:
           EVENT: ${{ github.event_name }}
-          HEAD_REF: ${{ github.head_ref }}
-          BASE_REF: ${{ github.base_ref }}
           CANDIDATE: ${{ inputs.candidate }}
         run: |
           set -euo pipefail
-          full=1
-          if [ "$EVENT" = pull_request ] && [ "$BASE_REF" = main ]; then
-            case "$HEAD_REF" in
-              mergify/*) ;;
-              *) full=0 ;;
-            esac
-          fi
-          if [ "$full" = 0 ]; then
-            os=$(python3 -B tools/ci_platforms.py --base HEAD^1 --head HEAD --branch HEAD^2)
-          else
-            os=$(python3 -B tools/ci_platforms.py --full)
-          fi
-          # A run started by hand reports ci-ok on the branch's own commit, so it
-          # compares the whole branch with main, as a pull request's run does.
+          os=$(python3 -B tools/ci_platforms.py --full)
           base=$(git rev-parse HEAD^1)
-          if [ "$EVENT" = workflow_dispatch ] && [ -z "$CANDIDATE" ]; then
+          if [[ "$GITHUB_REF" == refs/heads/mergify/merge-queue/* || ( "$EVENT" == workflow_dispatch && -z "$CANDIDATE" ) ]]; then
             fork=$(git merge-base origin/main HEAD)
             [ "$fork" = "$(git rev-parse HEAD)" ] || base=$fork
           fi
-          # A pull request of documents only runs what reads them. A push to
-          # main and a run by hand still run everything.
           docs=false
-          if [ "$EVENT" = pull_request ] && [ "$BASE_REF" = main ]; then
-            docs=$(python3 -B tools/ci_platforms.py --docs --base HEAD^1 --head HEAD)
-          fi
-          [ "$docs" != true ] || os='["ubuntu-24.04"]'
           if git diff --quiet "$base" HEAD -- catalogue.json; then changed=false; else changed=true; fi
-          # compatibility.yml runs the library tests for a push to main. A release
-          # candidate is a commit of main with another version number.
+          # On main, compatibility.yml tests the libraries independently.
           libraries=false
-          if [ "$EVENT" != push ] && [ -z "$CANDIDATE" ]; then
+          if [[ "$GITHUB_REF" == refs/heads/mergify/merge-queue/* || "$GITHUB_HEAD_REF" == mergify/* || "$EVENT" == merge_group ]]; then
+            libraries=true
+            changed=true  # Test the documentation site on the queue commit too.
+          elif [[ "$EVENT" != push && -z "$CANDIDATE" ]]; then
             libraries=$(python3 -B tools/ci_platforms.py --libraries --base "$base" --head HEAD)
           fi
           printf '%s\n' "os=$os" "base=$base" "catalogue=$changed" "libraries=$libraries" "docs=$docs" >> "$GITHUB_OUTPUT"
 
-  # A new pin can break the site. A push to main builds it in docs.yml.
+  # Build the site for a new pin and on queue commits. Main has docs.yml.
   site:
     needs: platforms
-    if: github.event_name != 'push' && needs.platforms.outputs.catalogue == 'true'
+    if: (github.event_name != 'push' || github.ref != 'refs/heads/main') && needs.platforms.outputs.catalogue == 'true'
     permissions:
       actions: read
       contents: read
@@ -99,8 +81,8 @@ jobs:
     with:
       candidate: ${{ inputs.candidate }}
       os: ${{ needs.platforms.outputs.os }}
-      shards: '[1, 2, 3, 4, 5, 6, 7, 8]'
-      of: 8
+      shards: '[1, 2, 3, 4]'
+      of: 4
       docs: ${{ needs.platforms.outputs.docs == 'true' }}
 
   # Release builds run beside the tests, not after them. The minimal CLI and the
@@ -124,7 +106,7 @@ jobs:
           - os: macos-15 # package-macos
     # runner-warden (home-ci) when the repo variable for that OS is set, never for
     # fork pull requests: their code always runs on GitHub's runners.
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (matrix.os == 'ubuntu-24.04' && vars.WARDEN_LINUX || matrix.os == 'windows-2022' && vars.WARDEN_WINDOWS) || matrix.os }}
+    runs-on: ${{ !startsWith(github.ref, 'refs/heads/mergify/merge-queue/') && !startsWith(github.head_ref, 'mergify/') && github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (matrix.os == 'ubuntu-24.04' && vars.WARDEN_LINUX || matrix.os == 'windows-2022' && vars.WARDEN_WINDOWS) || matrix.os }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -189,15 +171,26 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
+  # Build once alongside the CLI, including on a cold runner.
+  library-service:
+    needs: platforms
+    if: needs.platforms.outputs.libraries == 'true'
+    uses: ./.github/workflows/library-service.yml
+
   # The tests of kscript-libraries on this compiler, with the CLI package built. A
   # change to the language can break every library while all other jobs pass.
   libraries:
-    needs: [platforms, package]
-    if: needs.platforms.outputs.libraries == 'true'
+    needs: [platforms, package, library-service]
+    # A failed service build still leaves the package-only checks runnable.
+    if: >-
+      !cancelled() && needs.platforms.outputs.libraries == 'true' &&
+      needs.package.result == 'success' && needs.library-service.outputs.commit != ''
     uses: ./.github/workflows/compatibility.yml
     with:
       ref: ${{ github.sha }}
       cli: package-ubuntu-24.04-dev
+      service-commit: ${{ needs.library-service.outputs.commit }}
+      service-attempt: ${{ needs.library-service.outputs.attempt }}
       base: ${{ needs.platforms.outputs.base }}
 
   # Packaging and installs, from the binaries package built.
@@ -217,7 +210,7 @@ jobs:
           - os: macos-15 # package-macos
     # runner-warden (home-ci) when the repo variable for that OS is set, never for
     # fork pull requests: their code always runs on GitHub's runners.
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (matrix.os == 'ubuntu-24.04' && vars.WARDEN_LINUX || matrix.os == 'windows-2022' && vars.WARDEN_WINDOWS) || matrix.os }}
+    runs-on: ${{ !startsWith(github.ref, 'refs/heads/mergify/merge-queue/') && !startsWith(github.head_ref, 'mergify/') && github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (matrix.os == 'ubuntu-24.04' && vars.WARDEN_LINUX || matrix.os == 'windows-2022' && vars.WARDEN_WINDOWS) || matrix.os }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -261,7 +254,7 @@ jobs:
       KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
       KSCRIPT_FAST_TARGET: x86_64-unknown-linux-musl
       KSCRIPT_TEST_NO_OPT: '1'
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.WARDEN_LINUX || 'ubuntu-24.04' }}
+    runs-on: ${{ !startsWith(github.ref, 'refs/heads/mergify/merge-queue/') && !startsWith(github.head_ref, 'mergify/') && github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.WARDEN_LINUX || 'ubuntu-24.04' }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -318,7 +311,7 @@ jobs:
           - {os: windows-2022, programs: native}
     # runner-warden (home-ci) when the repo variable for that OS is set, never for
     # fork pull requests: their code always runs on GitHub's runners.
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (matrix.os == 'ubuntu-24.04' && vars.WARDEN_LINUX || matrix.os == 'windows-2022' && vars.WARDEN_WINDOWS) || matrix.os }}
+    runs-on: ${{ !startsWith(github.ref, 'refs/heads/mergify/merge-queue/') && !startsWith(github.head_ref, 'mergify/') && github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (matrix.os == 'ubuntu-24.04' && vars.WARDEN_LINUX || matrix.os == 'windows-2022' && vars.WARDEN_WINDOWS) || matrix.os }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -381,7 +374,7 @@ jobs:
   macos-binaries:
     needs: platforms
     if: contains(fromJSON(needs.platforms.outputs.os), 'macos-15')
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.WARDEN_LINUX || 'ubuntu-24.04' }}
+    runs-on: ${{ !startsWith(github.ref, 'refs/heads/mergify/merge-queue/') && !startsWith(github.head_ref, 'mergify/') && github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.WARDEN_LINUX || 'ubuntu-24.04' }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -416,7 +409,7 @@ jobs:
     needs: macos-binaries
     env:
       KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.WARDEN_MACOS || 'macos-15' }}
+    runs-on: ${{ !startsWith(github.ref, 'refs/heads/mergify/merge-queue/') && !startsWith(github.head_ref, 'mergify/') && github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.WARDEN_MACOS || 'macos-15' }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -475,20 +468,15 @@ jobs:
           rustup target add x86_64-unknown-linux-musl
           python3 -B tools/performance.py --target x86_64-unknown-linux-musl
 
-  # Built applications in a container of the smallest size, with more asked of
-  # them than it holds: fails when the system ends one or its memory grows.
-  # A runner each: they take minutes one after another, and beside each other
-  # on one runner they would slow the requests that are timed. The list is
-  # CHECKS in tools/soak.py, which tools/test_soak.py holds it to.
-  soak:
+  # The six isolated checks start with the same compiler. Save the attempt
+  # with the build so rerunning one failed check can reuse that artifact.
+  soak-build:
+    outputs:
+      attempt: ${{ github.run_attempt }}
     needs: platforms
     if: needs.platforms.outputs.docs != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        check: ['native:28', 'fast:28', 'static:28', 'fast:128', 'static:128', 'vm:128']
     env:
       KSCRIPT_FAST_TARGET: x86_64-unknown-linux-musl
     steps:
@@ -503,6 +491,38 @@ jobs:
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       - run: rustup target add x86_64-unknown-linux-musl
       - run: cargo build --locked --release --features host,fast-build --bin kscript
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: soak-compiler-${{ github.run_attempt }}
+          path: target/release/kscript
+          if-no-files-found: error
+
+  # Built applications in a container of the smallest size, with more asked of
+  # them than it holds: fails when the system ends one or its memory grows.
+  # A runner each: they take minutes one after another, and beside each other
+  # on one runner they would slow the requests that are timed. The list is
+  # CHECKS in tools/soak.py, which tools/test_soak.py holds it to.
+  soak:
+    needs: soak-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        check: ['native:28', 'fast:28', 'static:28', 'fast:128', 'static:128', 'vm:128']
+    env:
+      KSCRIPT_FAST_TARGET: x86_64-unknown-linux-musl
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.candidate || github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: soak-compiler-${{ needs.soak-build.outputs.attempt }}
+          path: target/release
+      - run: chmod +x target/release/kscript
+      - run: rustup target add x86_64-unknown-linux-musl
       - run: python3 -B tools/soak.py check target/release/kscript --only ${{ matrix.check }}
 
   profile:
@@ -516,7 +536,7 @@ jobs:
     env:
       # The PR merge commit and its actual target use the same toolchain and fixtures.
       # A run started by hand on a branch compares it with where it left main.
-      BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before || inputs.candidate && github.sha || needs.platforms.outputs.base }}
+      BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.ref == 'refs/heads/main' && github.event.before || inputs.candidate && github.sha || needs.platforms.outputs.base }}
       CANDIDATE: ${{ inputs.candidate || github.sha }}
       CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
       CARGO_PROFILE_RELEASE_STRIP: none
@@ -582,7 +602,7 @@ jobs:
   # report this name (tools/check.py).
   ci-ok:
     if: always()
-    needs: [platforms, tests, package, libraries, package-install, package-growth, package-attacks, package-linux-arm64, macos-binaries, package-macos, performance, soak, profile, site]
+    needs: [platforms, tests, package, library-service, libraries, package-install, package-growth, package-attacks, package-linux-arm64, macos-binaries, package-macos, performance, soak-build, soak, profile, site]
     permissions:
       actions: read
     runs-on: ubuntu-24.04
@@ -595,7 +615,7 @@ jobs:
       - name: Refuse a job that was skipped without a reason
         shell: bash
         env:
-          EVENT: ${{ github.event_name }}
+          EVENT: ${{ startsWith(github.ref, 'refs/heads/mergify/merge-queue/') && 'queue' || github.event_name }}
           NEEDS: ${{ toJSON(needs) }}
         run: |
           refused=$(jq -r --arg event "$EVENT" '
@@ -603,9 +623,9 @@ jobs:
             | (if ($chosen.os | fromjson | contains(["windows-2022", "macos-15"])) then []
                else ["package-linux-arm64", "macos-binaries", "package-macos"] end) as $platforms
             | (if $event == "push" or $chosen.catalogue == "false" then ["site"] else [] end) as $site
-            | (if $chosen.libraries == "false" then ["libraries"] else [] end) as $libraries
+            | (if $chosen.libraries == "false" then ["library-service", "libraries"] else [] end) as $libraries
             | (if $chosen.docs == "true"
-               then ["package", "package-install", "package-growth", "package-attacks", "performance", "soak", "profile"]
+               then ["package", "package-install", "package-growth", "package-attacks", "performance", "soak-build", "soak", "profile"]
                else [] end) as $docs
             | to_entries[]
             | select(.value.result != "success" or .key == "libraries" and (.value.outputs.passed // "" | IN("", "0")))

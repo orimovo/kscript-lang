@@ -6,7 +6,9 @@ on:
     tags: ['v[0-9]+.[0-9]+.[0-9]+']
   # cut-release.yml starts this on the new tag. On a branch it only builds, like a pull request.
   workflow_dispatch:
+  # The queue checks the site for every candidate. Preview site work early.
   pull_request:
+    paths: ['.mergify.yml', 'docs/**', 'site/**', 'tools/*site*.py', '.github/workflows/docs*.yml', 'catalogue.json']
   merge_group:
 
 permissions:

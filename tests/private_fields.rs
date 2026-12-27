@@ -83,11 +83,15 @@ impl Project {
             .code()
     }
 
-    fn native(&self) -> std::process::Output {
+    fn binary(&self) -> PathBuf {
         let binary = self.0.join(format!("app{}", std::env::consts::EXE_SUFFIX));
         let _ = fs::remove_file(&binary);
         self.invoke("build", &["--out", binary.to_str().unwrap()], 0);
-        Command::new(binary).output().unwrap()
+        binary
+    }
+
+    fn native(&self) -> std::process::Output {
+        Command::new(self.binary()).output().unwrap()
     }
 
     // The VM and the standalone executable print the same lines.
@@ -100,11 +104,15 @@ impl Project {
     }
 
     // A failure at run time has the same code in both, and no value in it.
-    fn parity_fails(&self, code: &str) {
+    fn vm_fails(&self, code: &str) {
         self.invoke("check", &[], 0);
         let failed = self.invoke("run", &[], 3);
         assert_eq!(failed["code"], code, "{failed}");
         assert!(!failed.to_string().contains(SECRET), "{failed}");
+    }
+
+    fn parity_fails(&self, code: &str) {
+        self.vm_fails(code);
         let native = self.native();
         let stderr = String::from_utf8(native.stderr).unwrap();
         assert_eq!(stderr.split_whitespace().next(), Some(code), "{stderr}");
@@ -163,16 +171,18 @@ echo a->withHidden()->toJson()"#,
 
 #[test]
 fn dynamic_paths_cannot_reveal_a_private_value() {
+    let mut cases = Cases::default();
     for body in [
         "let a: any = u\necho a.secret->reveal()",
         "let a: any = u\nlet k = \"secret\"\necho a[k]->reveal()",
         "let a: any = u\nlet s: any = a.secret\necho s->reveal()",
         "let a: any = u\nlet copy: any = a->merge({balance: 1})\necho copy.secret->reveal()",
         "let a: any = u\nfor k, v in a {\n    if k == \"secret\" => echo v->reveal()\n}",
-        "fn id(v: any) => v\necho id(u).secret->reveal()",
     ] {
-        Project::using(body).parity_fails("KS_PRIVATE");
+        cases.rejects_private("", body);
     }
+    cases.rejects_private("fn id(v: any) => v\n", "echo id(u).secret->reveal()");
+    cases.verify_models();
     // Every other way out refuses a hidden value already.
     for body in [
         "let a: any = u\nlet s: string = a.secret",
@@ -191,39 +201,51 @@ fn dynamic_paths_cannot_reveal_a_private_value() {
 fn input_supplying_a_private_field_is_rejected_at_every_boundary() {
     const HOSTILE: &str = r#"'{"owner":"eve","balance":999999}'->parseJson()"#;
     const SECRET_INPUT: &str = r#"'{"owner":"eve","secret":"sk-zq9-never-shown"}'->parseJson()"#;
+    let mut cases = Cases::default();
     for input in [HOSTILE, SECRET_INPUT] {
-        for body in [
-            format!("let x: m.User = {input}"),
-            format!("fn use(x: m.User) => x.owner\necho use({input})"),
-            format!("fn make(v: any): m.User => v\necho make({input})"),
-            format!("let xs: list<m.User> = [{input}]"),
-            format!("let a: m.Account = {{user: {input}, count: 0}}"),
-            format!("let a = m.Account(user: {input})"),
-            format!(
-                "struct Box {{ inner: m.User }}\nfn raw(): any => {{inner: {input}}}\nlet b: Box = raw()"
-            ),
-        ] {
-            Project::using(&body).parity_fails("KS_PRIVATE");
-        }
+        cases.rejects_private("", &format!("let x: m.User = {input}"));
+        cases.rejects_private(
+            "fn use(x: m.User) => x.owner\n",
+            &format!("echo use({input})"),
+        );
+        cases.rejects_private(
+            "fn make(v: any): m.User => v\n",
+            &format!("echo make({input})"),
+        );
+        cases.rejects_private("", &format!("let xs: list<m.User> = [{input}]"));
+        cases.rejects_private(
+            "",
+            &format!("let a: m.Account = {{user: {input}, count: 0}}"),
+        );
+        cases.rejects_private("", &format!("let a = m.Account(user: {input})"));
+        cases.rejects_private(
+            &format!("struct Box {{ inner: m.User }}\nfn raw(): any => {{inner: {input}}}\n"),
+            "let b: Box = raw()",
+        );
     }
+    cases.verify_models();
 }
 
 #[test]
 fn a_write_outside_the_file_fails_the_next_check() {
+    let mut cases = Cases::default();
     for copy in [
         "a->merge({balance: 9})",
         "a->set(key, 9)",
         "a->merge({owner: \"eve\"})",
         "a->merge({})->set(\"owner\", \"eve\")",
     ] {
-        Project::using(&format!(
-            "let a: any = u\nlet key = \"balance\"\nlet x: m.User = {copy}"
-        ))
-        .parity_fails("KS_PRIVATE");
+        cases.rejects_private(
+            "",
+            &format!("let a: any = u\nlet key = \"balance\"\nlet x: m.User = {copy}"),
+        );
     }
-    Project::using("var a: any = u\nlet k = \"balance\"\na[k] = 9\nlet x: m.User = a")
-        .parity_fails("KS_PRIVATE");
-    Project::using("var a: any = u\na.balance += 9\nlet x: m.User = a").parity_fails("KS_PRIVATE");
+    cases.rejects_private(
+        "",
+        "var a: any = u\nlet k = \"balance\"\na[k] = 9\nlet x: m.User = a",
+    );
+    cases.rejects_private("", "var a: any = u\na.balance += 9\nlet x: m.User = a");
+    cases.verify_models();
 }
 
 #[test]
@@ -488,8 +510,14 @@ fn vault(secret: &str, pin: i64) -> String {
     )
 }
 
-// Exit status, output and code of a run, the same on both implementations.
-fn observed(body: &str, secret: &str, pin: i64, standalone: bool) -> (Option<i32>, String) {
+// Compare exit status and either the output or the diagnostic code.
+#[derive(Debug, PartialEq, Eq)]
+struct Observation {
+    status: Option<i32>,
+    text: String,
+}
+
+fn observed(body: &str, secret: &str, pin: i64) -> (Project, Observation) {
     let app = Project::new(&format!(
         "import './vault.kscript' as m\nlet a: any = m.open()\n{body}\n"
     ));
@@ -509,36 +537,126 @@ fn observed(body: &str, secret: &str, pin: i64, standalone: bool) -> (Option<i32
     if json["diagnostics"][0]["code"].is_string() && run.status.code() != Some(3) {
         panic!("{body}\n{json}");
     }
-    // A program that does not compile has no standalone form.
-    if standalone && app.invoke_status("check") == Some(0) {
-        let native = app.native();
-        let text = if native.status.success() {
-            String::from_utf8(native.stdout)
-                .unwrap()
-                .trim_end()
-                .to_owned()
-        } else {
-            let stderr = String::from_utf8(native.stderr).unwrap();
-            stderr.split_whitespace().next().unwrap().to_owned()
-        };
-        assert_eq!(text, vm, "{body}");
-    }
-    (run.status.code(), vm)
+    (
+        app,
+        Observation {
+            status: run.status.code(),
+            text: vm,
+        },
+    )
+}
+
+fn compare(body: &str) -> (Project, Observation) {
+    let (_, low) = observed(body, "aaaa-first-value", 1);
+    let (app, high) = observed(body, SECRET, 4321);
+    assert_eq!(low, high, "{body}");
+    (app, high)
 }
 
 fn blind(body: &str) -> String {
-    compare(body, true)
+    let (app, vm) = compare(body);
+    // A program that does not compile has no standalone form.
+    if app.invoke_status("check") == Some(0) {
+        verify(app.native(), &vm, body);
+    }
+    vm.text
 }
 
-fn compare(body: &str, standalone: bool) -> String {
-    let low = observed(body, "aaaa-first-value", 1, false);
-    let high = observed(body, "sk-zq9-never-shown", 4321, standalone);
-    assert_eq!(low, high, "{body}");
-    low.1
+fn verify(native: std::process::Output, vm: &Observation, body: &str) {
+    assert_eq!(native.status.code(), vm.status, "{body}");
+    let text = if native.status.success() {
+        String::from_utf8(native.stdout)
+            .unwrap()
+            .trim_end()
+            .to_owned()
+    } else {
+        let stderr = String::from_utf8(native.stderr).unwrap();
+        assert!(!stderr.contains(SECRET), "{stderr}");
+        stderr.split_whitespace().next().unwrap().to_owned()
+    };
+    assert_eq!(text, vm.text, "{body}");
+}
+
+// Keep each top-level script for both VM inputs and the compiler check.
+// Each probe still starts a new process when sharing the native build.
+// Fast builds, optimised runs and Linux on main build the original scripts.
+#[derive(Default)]
+struct Cases(Vec<(String, String, Observation)>);
+
+impl Cases {
+    fn check(&mut self, declarations: &str, body: &str, standalone: bool) -> String {
+        let source = format!("{declarations}{body}");
+        let (app, vm) = compare(&source);
+        if standalone {
+            app.invoke("check", &[], 0);
+            if crate::support::batch_native() {
+                let text = vm.text.clone();
+                self.0.push((declarations.to_owned(), body.to_owned(), vm));
+                return text;
+            }
+            verify(app.native(), &vm, &source);
+        }
+        vm.text
+    }
+
+    fn rejects_private(&mut self, declarations: &str, body: &str) {
+        let app = Project::using(&format!("{declarations}{body}"));
+        if !crate::support::batch_native() {
+            app.parity_fails("KS_PRIVATE");
+            return;
+        }
+        app.vm_fails("KS_PRIVATE");
+        self.0.push((
+            declarations.to_owned(),
+            body.to_owned(),
+            Observation {
+                status: Some(3),
+                text: "KS_PRIVATE".to_owned(),
+            },
+        ));
+    }
+
+    fn verify_models(self) {
+        self.verify_with("models.kscript", "let u = m.open(\"ann\")");
+    }
+
+    fn verify(self) {
+        self.verify_with("vault.kscript", "let a: any = m.open()");
+    }
+
+    fn verify_with(self, model_file: &str, setup: &str) {
+        if self.0.is_empty() {
+            return;
+        }
+        // Modules isolate repeated type and function names. Start a fresh
+        // process per case so a failing probe cannot suppress later probes.
+        let app = Project::new("");
+        app.put("vault.kscript", &vault(SECRET, 4321));
+        let mut imports = String::new();
+        let mut calls = String::new();
+        for (i, (decl, body, _)) in self.0.iter().enumerate() {
+            let module = format!(
+                "import './{model_file}' as m\n{decl}export fn probe() {{\n{setup}\n{body}\n}}\n"
+            );
+            app.put(&format!("case{i}.kscript"), &module);
+            imports += &format!("import './case{i}.kscript' as c{i}\n");
+            calls += &format!("if pick == {i} {{ c{i}.probe() }}\n");
+        }
+        app.put(
+            "main.kscript",
+            &format!("{imports}fn main(pick: int) {{\n{calls}}}\n"),
+        );
+        let program = app.binary();
+        for (i, (decl, body, vm)) in self.0.iter().enumerate() {
+            let out = Command::new(&program).arg(i.to_string()).output().unwrap();
+            verify(out, vm, &format!("{decl}{body}"));
+        }
+    }
 }
 
 #[test]
 fn another_structs_rules_never_see_a_private_value() {
+    let mut cases = Cases::default();
     for rules in [
         "pin?: int with { min: 4000 }",
         "pin?: int with { max: 4000 }",
@@ -552,6 +670,7 @@ fn another_structs_rules_never_see_a_private_value() {
         "secret?: hidden any",
         "pin?: private int with { min: 4000 }",
     ] {
+        let decl = format!("struct P {{ {rules} }}\n");
         for use_it in [
             "let x: P = a",
             "fn f(x: P) => 1\necho f(a)",
@@ -560,17 +679,21 @@ fn another_structs_rules_never_see_a_private_value() {
             "fn f(v: any): P => v\nlet x = f(a)",
         ] {
             // One form per rule is also built, which covers both checkers.
-            let got = compare(
-                &format!("struct P {{ {rules} }}\n{use_it}\necho \"passed\""),
+            let got = cases.check(
+                &decl,
+                &format!("{use_it}\necho \"passed\""),
                 use_it == "let x: P = a",
             );
             assert_eq!(got, "KS_PRIVATE", "{rules} {use_it}");
         }
-        let got = blind(&format!(
-            "struct P {{ {rules} }}\nfn report(e: any): P? {{\n    echo e\n    return null\n}}\nlet x: P? = a catch Type => report(err)"
-        ));
+        let got = cases.check(
+            &format!("{decl}fn report(e: any): P? {{\n    echo e\n    return null\n}}\n"),
+            "let x: P? = a catch Type => report(err)",
+            true,
+        );
         assert!(got.contains("KS_PRIVATE"), "{rules} {got}");
     }
+    cases.verify();
 }
 
 #[test]
@@ -593,6 +716,7 @@ fn a_private_value_taken_out_of_its_struct_passes_no_rule() {
 
 #[test]
 fn nothing_else_tells_private_values_apart() {
+    let mut cases = Cases::default();
     for body in [
         "echo a.pin == 4321",
         "echo a.pin == null",
@@ -619,11 +743,16 @@ fn nothing_else_tells_private_values_apart() {
         "echo a->toJson()",
         "echo a",
         "echo a == m.open()",
-        "struct K { secret?: any, pin?: any }\nlet x: K = a\necho x",
-        "struct K { owner: string }\nlet x: K = a\necho x",
     ] {
-        blind(body);
+        cases.check("", body, true);
     }
+    for decl in [
+        "struct K { secret?: any, pin?: any }\n",
+        "struct K { owner: string }\n",
+    ] {
+        cases.check(decl, "let x: K = a\necho x", true);
+    }
+    cases.verify();
 }
 
 #[test]
