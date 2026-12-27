@@ -683,13 +683,13 @@ fn pattern_matching_stays_linear_on_hostile_input() {
 #[test]
 fn a_bound_can_be_a_constant_of_the_file() {
     let script = Script::new(
-        "const MAX = 2\ntype Name with [string] { max: MAX }\nlet name: Name = \"abc\"\necho name\n",
+        "const limit = 2\ntype Name with [string] { max: limit }\nlet name: Name = \"abc\"\necho name\n",
     );
     script.invalid_literal("main.test.kscript", "\"abc\"");
     for source in [
-        "const MAX = 2 * 3\ntype Name with [string] { max: MAX }\n",
-        "type Name with [string] { max: MAX }\nconst MAX = 2\n",
-        "fn f() {\n    const MAX = 2\n}\ntype Name with [string] { max: MAX }\n",
+        "const limit = 2 * 3\ntype Name with [string] { max: limit }\n",
+        "type Name with [string] { max: limit }\nconst limit = 2\n",
+        "fn f() {\n    const limit = 2\n}\ntype Name with [string] { max: limit }\n",
     ] {
         let found = Script::new(source).invoke("check", &[], 3);
         assert_eq!(found["code"], "KS_SYNTAX", "{source}: {found}");
