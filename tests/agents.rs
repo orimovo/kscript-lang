@@ -98,6 +98,24 @@ mod developer {
     }
 
     #[test]
+    fn listed_markdown_goes_into_the_block() {
+        let p = Project::new();
+        p.write(
+            "kscript.json",
+            r#"{"schemaVersion":1,"main":"start.kscript","agents":["docs/rules.md"]}"#,
+        );
+        p.write("docs/rules.md", "## Team rules\n\nUse pounds.\n");
+        let block = p.agents(&["--print"], 0)["section"].clone();
+        let block = block.as_str().unwrap();
+        assert!(
+            block.contains("Use pounds.\n<!-- kscript agents: end -->"),
+            "{block}"
+        );
+        p.write("docs/rules.md", "<!-- kscript agents: end -->");
+        p.agents(&["--print"], 3);
+    }
+
+    #[test]
     fn preview_check_refresh_and_preserve_hand_written_notes() {
         let p = Project::new();
         p.write("AGENTS.md", "# Local notes");
