@@ -26,19 +26,31 @@ class Profiles(unittest.TestCase):
             self.assertEqual(dev[:2] == ["bash", "tools/debian12.sh"], system == "Linux")
             if system in ("Linux", "Windows") and arch == "X64":
                 self.assertEqual(flags, {"CARGO_PROFILE_RELEASE_LTO": "thin", "CARGO_PROFILE_RELEASE_CODEGEN_UNITS": "16"})
-            elif system == "macOS" and arch == "X64":
-                self.assertEqual(flags, {"CARGO_PROFILE_RELEASE_LTO": "off", "CARGO_PROFILE_RELEASE_CODEGEN_UNITS": "16"})
             else:
-                self.assertEqual(flags, {})
+                self.assertEqual(flags, {"CARGO_PROFILE_RELEASE_LTO": "off", "CARGO_PROFILE_RELEASE_CODEGEN_UNITS": "64",
+                                         "CARGO_PROFILE_RELEASE_OPT_LEVEL": "0"})
+        self.assertEqual(profile.recipe("dev", "Linux", "ARM64", native_ci=False), (
+            profile.recipe("dev", "Linux", "ARM64")[0], {}))
         self.assertEqual(profile.recipe("static", "Linux", "X64")[0][-2:], ["--target", profile.MUSL])
         with self.assertRaises(ValueError):
             profile.recipe("static", "Linux", "ARM64")
+
+    def test_linux_arm_main_keeps_the_release_recipe(self):
+        with patch.dict(os.environ, {"RUNNER_OS": "Linux", "RUNNER_ARCH": "ARM64"}, clear=True), \
+                patch.object(profile.subprocess, "run") as run:
+            profile.main("build-full", "dev")
+            full = run.call_args
+            profile.main("build", "dev")
+            self.assertEqual(full.args, run.call_args.args)
+            self.assertIn("--release", full.args[0])
+            self.assertNotIn("CARGO_PROFILE_RELEASE_OPT_LEVEL", full.kwargs["env"])
+            self.assertEqual(run.call_args.kwargs["env"]["CARGO_PROFILE_RELEASE_OPT_LEVEL"], "0")
 
     def test_apple_silicon_profiles_match_the_pinned_cross_build(self):
         target = ["--target", "aarch64-apple-darwin"]
         for name, source in (("macos-prod", "minimal"), ("macos-dev", "dev")):
             cmd, flags = profile.recipe(name, "Linux", "X64")
-            native, settings = profile.recipe(source, "macOS", "X64")
+            native, settings = profile.recipe(source, "macOS", "X64", native_ci=False)
             self.assertEqual(cmd, native + target)
             self.assertEqual(flags, settings)
             self.assertEqual(profile.names(name, "Linux"), profile.names(source, "macOS"))
@@ -110,6 +122,7 @@ class Profiles(unittest.TestCase):
         self.assertIn("bash tests/installer/debian12.sh dist", ci)
         self.assertIn("package-native", ci.split("  ci-ok:\n")[1].split("permissions:")[0])
         self.assertIn("env.NATIVE", ci)
+        self.assertIn("steps.dev.outcome == 'skipped' && 'build-full' || 'build'", ci)
         for os_name in ("macos-15-intel", "windows-11-arm", "ubuntu-24.04-arm"):
             self.assertIn(os_name, ci)
             self.assertIn(os_name, prebuild)

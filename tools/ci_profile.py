@@ -14,9 +14,9 @@ MUSL = "x86_64-unknown-linux-musl"
 LIMIT = 128 * 1024 * 1024
 
 
-def recipe(profile, system, arch):
+def recipe(profile, system, arch, *, native_ci=True):
     if profile in ("macos-prod", "macos-dev") and (system, arch) == ("Linux", "X64"):
-        command, flags = recipe("minimal" if profile == "macos-prod" else "dev", "macOS", "X64")
+        command, flags = recipe("minimal" if profile == "macos-prod" else "dev", "macOS", "X64", native_ci=False)
         return command + ["--target", DARWIN], flags
     command = ["bash", "tools/debian12.sh"] if system == "Linux" else []
     command += ["cargo", "build", "--locked", "--release"]
@@ -25,9 +25,11 @@ def recipe(profile, system, arch):
         command += ["--features", "host,mcp,fmt,lsp,debug,ide,fast-build", "--bins"]
         if arch == "X64" and system in ("Linux", "Windows"):
             flags = {"CARGO_PROFILE_RELEASE_LTO": "thin", "CARGO_PROFILE_RELEASE_CODEGEN_UNITS": "16"}
+        elif native_ci and (system, arch) in (("Linux", "ARM64"), ("Windows", "ARM64"), ("macOS", "X64")):
+            # Package checks exercise all developer tools without size optimisation.
+            flags = {"CARGO_PROFILE_RELEASE_LTO": "off", "CARGO_PROFILE_RELEASE_CODEGEN_UNITS": "64",
+                     "CARGO_PROFILE_RELEASE_OPT_LEVEL": "0"}
         elif system == "macOS" and arch == "X64":
-            # Same CI link settings as the Apple Silicon developer package.
-            # The separate release workflow never uses this recipe.
             flags = {"CARGO_PROFILE_RELEASE_LTO": "off", "CARGO_PROFILE_RELEASE_CODEGEN_UNITS": "16"}
     elif profile == "minimal":
         command.append("--no-default-features")
@@ -93,11 +95,11 @@ def install(path, folder, expected):
 
 def main(mode, profile):
     system = os.environ["RUNNER_OS"]
-    command, flags = recipe(profile, system, os.environ["RUNNER_ARCH"])
+    command, flags = recipe(profile, system, os.environ["RUNNER_ARCH"], native_ci=mode != "build-full")
     target = command[command.index("--target") + 1] if "--target" in command else ""
     folder = Path("target") / target / "release"
     path = Path("target") / f"preflight-{profile}.zip"
-    if mode == "build":
+    if mode in ("build", "build-full"):
         subprocess.run(command, env=dict(os.environ, **flags), check=True)
     elif mode in ("save", "restore"):
         if mode == "save":

@@ -497,7 +497,7 @@ jobs:
           mode: restore
           profile: dev
       - if: steps.dev.outputs.hit != 'true'
-        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -I tools/ci_profile.py build dev
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -I tools/ci_profile.py ${{ steps.dev.outcome == 'skipped' && 'build-full' || 'build' }} dev
       - name: Package developer tools
         run: ${{ env.BUILD }} ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/dist.py --bin-dir target/release --output dist
       - name: Install and run both archives on Debian 12
