@@ -356,7 +356,7 @@ fn collect(
     ]))))
 }
 
-#[cfg(any(feature = "ide", test))]
+#[cfg(any(feature = "ide", all(test, unix)))]
 pub(crate) fn invoke(
     path: &Path,
     args: &Val,
@@ -374,7 +374,7 @@ pub(crate) fn invoke(
     )
 }
 
-#[cfg(any(feature = "ide", test))]
+#[cfg(any(feature = "ide", all(test, unix)))]
 pub(crate) fn invoke_in(
     directory: &Path,
     path: &Path,
