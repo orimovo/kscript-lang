@@ -283,7 +283,7 @@ fn a_name_from_elsewhere_is_offered_with_its_import() {
     write("kscript.json", &manifest.to_string());
     write(
         "deep/math.kscript",
-        "export fn offerLocal(): int => 2\nexport struct OfferPoint { x: int }\nfn offerPrivate(): int => 3\n",
+        "export fn offerLocal(): int => 2\nexport fn offerMethod(self: int): int => self\nexport struct OfferPoint { x: int }\nfn offerPrivate(): int => 3\n",
     );
     // A script that runs something, a test, a hidden folder and another
     // project cannot be imported from.

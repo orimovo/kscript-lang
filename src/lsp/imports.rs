@@ -73,6 +73,16 @@ fn exports(source: &str) -> Vec<Export> {
     found
 }
 
+/// Whether an export is called on a value, so that its name alone is no start
+/// of anything.
+fn method(export: &Export) -> bool {
+    export
+        .signature
+        .split_once('(')
+        .and_then(|(_, rest)| rest.strip_prefix("self"))
+        .is_some_and(|rest| rest.starts_with([':', ',', ')']))
+}
+
 /// Whether a script holds declarations only, so that another can import it.
 fn importable(source: &str) -> bool {
     syntax::parse(source).is_ok_and(|tree| {
@@ -198,7 +208,7 @@ impl Server {
         let Some(items) = data["items"].as_array_mut() else {
             return;
         };
-        for offer in &offers {
+        for offer in offers.iter().filter(|offer| !method(&offer.export)) {
             let suffix = match offer.export.kind {
                 "function" if !called => "()",
                 _ => "",

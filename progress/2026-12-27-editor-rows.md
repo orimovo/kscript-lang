@@ -37,3 +37,9 @@ The quick fix's title in the editor reads `Declare Import .. with ..`: kscript/l
 The list of codes that 14-147 links to is empty on the published site: `errorsPage` of kscript/docs gets no entries.
 
 Unverified: the extension with these changes, the settings that `ide config` prints in the four editors, and Windows and macOS editor discovery.
+
+The merge queue found one fault: inside a route block, completion offered to
+import `group`, a method of a file already imported under an alias. A function
+whose first parameter is `self` is no longer offered as a bare word. Its quick
+fix stays. Checked with `tests/lsp/protocol/editor_rows.rs` and the libraries'
+`tests/ide/check.py --editor` on a developer build.

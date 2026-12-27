@@ -56,7 +56,7 @@ While you type you get completion, signature help, hover, type hints, highlighti
 
 ## Names from other files
 
-Type the start of a name that the file does not have, and completion offers it with where it comes from. Taking it writes the import. An unknown name has the same as a quick fix.
+Type the start of a name that the file does not have, and completion offers it with where it comes from. Taking it writes the import. An unknown name has the same as a quick fix. Completion leaves out a function whose first parameter is `self`, because it is called on a value.
 
 **Decision (27 December).** The editor offers exported names from two places only, and writes a [listed import](language.md#imports).
 
