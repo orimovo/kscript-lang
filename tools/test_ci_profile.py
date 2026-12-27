@@ -34,6 +34,24 @@ class Profiles(unittest.TestCase):
         with self.assertRaises(ValueError):
             profile.recipe("static", "Linux", "ARM64")
 
+    def test_apple_silicon_profiles_match_the_pinned_cross_build(self):
+        target = ["--target", "aarch64-apple-darwin"]
+        for name, source in (("macos-prod", "minimal"), ("macos-dev", "dev")):
+            cmd, flags = profile.recipe(name, "Linux", "X64")
+            native, settings = profile.recipe(source, "macOS", "X64")
+            self.assertEqual(cmd, native + target)
+            self.assertEqual(flags, settings)
+            self.assertEqual(profile.names(name, "Linux"), profile.names(source, "macOS"))
+            with self.assertRaises(ValueError):
+                profile.recipe(name, "Linux", "ARM64")
+            with patch.object(profile.subprocess, "check_output", return_value="compiler"), patch.dict(os.environ, clear=True):
+                key = profile.identity(cmd, flags)
+                sdk = Path("target/macos-cross").resolve()
+                os.environ.update(SDKROOT=str(sdk), CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER=str(sdk / "macos-clang"))
+                self.assertEqual(key, profile.identity(cmd, flags))
+                os.environ["SDKROOT"] = "other"
+                self.assertNotEqual(key, profile.identity(cmd, flags))
+
     def test_key_includes_profile_and_environment(self):
         with patch.object(profile.subprocess, "check_output", return_value="compiler"):
             command, flags = profile.recipe("dev", "Linux", "X64")

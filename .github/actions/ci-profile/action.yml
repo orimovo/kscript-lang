@@ -2,7 +2,7 @@ name: Scurry test profile
 description: Save or restore the exact set of binaries before running package checks.
 inputs:
   profile:
-    description: minimal, dev or static
+    description: minimal, dev, static, macos-prod or macos-dev
     required: true
   mode:
     description: save or restore

@@ -271,16 +271,44 @@ class CatalogueChecks(unittest.TestCase):
         producer = linux.split("\n  library-service:\n")[0]
         self.assertIn("os: [ubuntu-24.04]\n        profile: [dev]", producer)
         self.assertIn("steps: *package-steps", producer)
-        self.assertIn("\n  package-install:\n    needs: [platforms, package, package-linux-dev]", ci)
-        self.assertIn("\n  package-growth:\n    needs: package-linux-dev", ci)
         self.assertIn("service-commit: ${{ needs.library-service.outputs.commit }}", ci)
         self.assertIn("service-attempt: ${{ needs.library-service.outputs.attempt }}", ci)
         self.assertIn("name: library-service-${{ inputs.service-attempt || needs.library-service.outputs.attempt }}", tests)
 
+    def test_package_workers_prepare_early_and_require_their_own_producers(self):
+        ci = (Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml").read_text()
+        gate = ci.split("\n  ci-ok:\n")[1].split("permissions:")[0]
+        for name in ("package", "package-linux-dev", "package-linux-minimal", "macos-binaries"):
+            self.assertIn(name + ",", gate)
+        jobs = {}
+        for name in ("package-install", "package-growth", "package-attacks", "package-windows-attacks", "package-macos"):
+            job = jobs[name] = ci.split("\n  " + name + ":\n")[1].split("\n\n")[0]
+            self.assertIn(name + ",", gate)
+            self.assertTrue(job.startswith("    needs: platforms\n"))
+            self.assertIn("actions: read", job)
+            if name == "package-windows-attacks":
+                self.assertIn("'windows-2022'", job)
+                self.assertIn("steps: *attack-steps", job)
+                continue
+            if name != "package-macos":
+                self.assertIn("needs.platforms.outputs.docs != 'true'", job)
+            self.assertLess(job.index("tools/catalogue.py"), job.index("scurry/wait-artifacts@"))
+            self.assertLess(job.index("scurry/wait-artifacts@"), job.index("actions/download-artifact@"))
+            self.assertEqual(job.count("producers:"), job.count("scurry/wait-artifacts@"))
+        install = jobs["package-install"]
+        self.assertLess(install.index("names: package-${{ matrix.os }}-dev"), install.index("Package developer tools"))
+        self.assertLess(install.index("Package developer tools"), install.index("names: package-${{ matrix.os }}-production"))
+        self.assertIn("package (ubuntu-24.04, static)", install)
+        self.assertIn("package-linux-minimal (ubuntu-24.04, minimal)", jobs["package-attacks"])
+        for job in (install, jobs["package-attacks"]):
+            for producer in ("package-linux-dev (ubuntu-24.04, dev)", "package (windows-2022, dev)",
+                             "package (windows-2022, minimal)"):
+                self.assertIn(producer, job)
+        growth = jobs["package-growth"]
+        self.assertLess(growth.index("package: valgrind"), growth.index("names: package-ubuntu-24.04-dev"))
+
     def test_linux_cli_checks_need_the_two_linux_clis_and_install_uses_the_static_archive(self):
         ci = (Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml").read_text(encoding="utf-8")
-        self.assertIn("\n  package-attacks:\n    needs: [package-linux-minimal, package-linux-dev]", ci)
-        self.assertIn("\n  package-windows-attacks:\n    needs: [platforms, package]", ci)
         self.assertIn("profile: [minimal, dev, static]", ci)
         self.assertIn("- {os: ubuntu-24.04, profile: minimal}", ci)
         self.assertIn("- {os: windows-2022, profile: static}", ci)

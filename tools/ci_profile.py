@@ -9,11 +9,15 @@ import sys
 import tempfile
 import zipfile
 
+DARWIN = "aarch64-apple-darwin"
 MUSL = "x86_64-unknown-linux-musl"
 LIMIT = 128 * 1024 * 1024
 
 
 def recipe(profile, system, arch):
+    if profile in ("macos-prod", "macos-dev") and (system, arch) == ("Linux", "X64"):
+        command, flags = recipe("minimal" if profile == "macos-prod" else "dev", "macOS", "X64")
+        return command + ["--target", DARWIN], flags
     command = ["bash", "tools/debian12.sh"] if system == "Linux" else []
     command += ["cargo", "build", "--locked", "--release"]
     flags = {}
@@ -40,6 +44,12 @@ def identity(command, flags):
     settings = {k: v for k, v in os.environ.items() if k.startswith((
         "RUSTC", "RUSTFLAGS", "CARGO_PROFILE_", "CARGO_BUILD_", "CARGO_TARGET_", "CARGO_ENCODED_RUSTFLAGS",
         "KSCRIPT_FAST_TARGET", "KSCRIPT_CATALOG", "CC", "CFLAGS", "SDKROOT", "MACOSX_DEPLOYMENT_TARGET"))}
+    if DARWIN in command:
+        # macos_cross.py exports these after downloading the pinned linker.
+        # Verify its build paths on save and derive them without downloads on restore.
+        sdk = Path("target/macos-cross").resolve()
+        settings.setdefault("SDKROOT", str(sdk))
+        settings.setdefault("CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER", str(sdk / "macos-clang"))
     # Scurry also checks the runner image, CPU, repository inputs and workflow,
     # including the pinned Debian image and catalogue digest.
     values = [str(Path.cwd()), command, flags, settings]
@@ -50,7 +60,8 @@ def identity(command, flags):
 
 def names(profile, system):
     ext = ".exe" if system == "Windows" else ""
-    return [name + ext for name in (("kscript", "kscript-fmt", "kscript-css") if profile == "dev" else ("kscript",))]
+    binaries = ("kscript", "kscript-fmt", "kscript-css") if profile in ("dev", "macos-dev") else ("kscript",)
+    return [name + ext for name in binaries]
 
 
 def pack(path, folder, expected):
@@ -83,7 +94,8 @@ def install(path, folder, expected):
 def main(mode, profile):
     system = os.environ["RUNNER_OS"]
     command, flags = recipe(profile, system, os.environ["RUNNER_ARCH"])
-    folder = Path("target") / (MUSL if profile == "static" else "") / "release"
+    target = command[command.index("--target") + 1] if "--target" in command else ""
+    folder = Path("target") / target / "release"
     path = Path("target") / f"preflight-{profile}.zip"
     if mode == "build":
         subprocess.run(command, env=dict(os.environ, **flags), check=True)
