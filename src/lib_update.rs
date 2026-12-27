@@ -149,9 +149,19 @@ pub(crate) fn update(names: &[String], dry: bool, anyway: bool) -> Result<Value>
     let mut reply = update_at(root, names, dry, anyway)?;
     let named = |(id, _): &&(String, Value)| names.is_empty() || names.contains(id);
     let bundles: Vec<_> = bundles.iter().filter(named).cloned().collect();
-    let (done, dropped) = bundle::follow(root, &bundles, false, dry)?;
+    let (done, dropped) =
+        bundle::follow(root, &bundles, false, dry).map_err(|e| after(e, &reply, dry))?;
     merge(&mut reply, done, dropped, dry);
     Ok(reply)
+}
+
+/// A failure after the update moved packages says which, so that none is lost
+/// from sight.
+pub(super) fn after(mut e: Value, reply: &Value, dry: bool) -> Value {
+    if !dry {
+        e["updated"] = reply["updated"].clone();
+    }
+    e
 }
 
 /// Puts what the bundles brought into the reply of an update.

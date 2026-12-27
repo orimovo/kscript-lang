@@ -3,7 +3,7 @@
 //! alone, so it gives no right and no way to install that a name alone has not.
 use super::install::Release;
 use super::*;
-use crate::modules::bundle_list;
+use crate::modules::{bundle_list, resolve_path};
 
 /// The tools that come with kscript, which are declared by their version.
 const TOOLS: &[&str] = &[MCP, FMT, LSP, "kscript/debug"];
@@ -28,9 +28,10 @@ pub(super) fn declared(root: &Path) -> Result<Vec<(String, Value)>> {
     let mut found = vec![];
     for (id, dep) in &app.dependencies {
         let Some(path) = &dep.path else { continue };
-        let file = root.join(path).join(MANIFEST);
         // A folder that is not there, or cannot be read, holds no bundle.
-        let Ok(text) = read(&file, &mut 65536) else {
+        let folder = resolve_path(&app, &app.root, path, true);
+        let text = folder.and_then(|folder| read(&folder.join(MANIFEST), &mut 65536));
+        let Ok(text) = text else {
             continue;
         };
         let info: Value = serde_json::from_str(&text).unwrap_or_default();
@@ -134,6 +135,7 @@ pub(super) fn follow(
     let now = declared(root)?;
     let mut wanted = vec![];
     let mut dropped = vec![];
+    let mut again = vec![];
     for (id, old) in before {
         // A dry run left the folder as it was: the release says what comes.
         let release = Release::read(&libraries, id).ok().filter(|_| dry);
@@ -153,7 +155,17 @@ pub(super) fn follow(
         }
         // One that somebody removed stays removed: only new ones come.
         let had = members(old);
-        wanted.extend(listed.into_iter().filter(|member| !had.contains(member)));
+        let new: Vec<_> = listed.into_iter().filter(|m| !had.contains(m)).collect();
+        if !new.is_empty() {
+            let scope = if global { " --global" } else { "" };
+            again.push(format!("kscript lib add {id}{scope}"));
+        }
+        wanted.extend(new);
     }
-    Ok((gather(&wanted, global, dry)?, dropped))
+    // The bundle has moved already, so only adding it brings the rest.
+    let done = gather(&wanted, global, dry).map_err(|mut e| {
+        e["help"] = json!(format!("To add the rest, run {}", again.join(" and ")));
+        e
+    })?;
+    Ok((done, dropped))
 }

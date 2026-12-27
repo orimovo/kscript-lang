@@ -3,7 +3,7 @@
 use super::bundle;
 use super::change::missing;
 use super::install::Release;
-use super::update::{merge, newer, outcome, refused, update_at};
+use super::update::{after, merge, newer, outcome, refused, update_at};
 use super::*;
 
 pub(crate) fn update_global(names: &[String], dry: bool) -> Result<Value> {
@@ -138,7 +138,7 @@ pub(crate) fn update_global(names: &[String], dry: bool) -> Result<Value> {
     });
     if !bundles.is_empty() {
         let ids: Vec<String> = bundles.iter().map(|(id, _)| id.clone()).collect();
-        let moved = update_at(&root, &ids, dry, false)?;
+        let moved = update_at(&root, &ids, dry, false).map_err(|e| after(e, &reply, dry))?;
         for key in ["updated", "kept"] {
             if let (Some(all), Some(more)) = (reply[key].as_array_mut(), moved[key].as_array()) {
                 all.extend(more.iter().cloned());
@@ -147,7 +147,8 @@ pub(crate) fn update_global(names: &[String], dry: bool) -> Result<Value> {
         if moved["changed"] == true {
             reply["changed"] = json!(true);
         }
-        let (done, dropped) = bundle::follow(&root, &bundles, true, dry)?;
+        let (done, dropped) =
+            bundle::follow(&root, &bundles, true, dry).map_err(|e| after(e, &reply, dry))?;
         merge(&mut reply, done, dropped, dry);
     }
     Ok(reply)

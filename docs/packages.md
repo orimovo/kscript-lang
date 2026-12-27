@@ -227,8 +227,9 @@ A bundle is a library that only lists packages, for a setup that changes without
 | --- | --- |
 | `kscript lib add kscript/dev` | Declares the bundle, with its `labels`, then adds each listed package as `lib add` would alone. The reply lists them in `members` |
 | With `--global` | The same for what a person can have without a project. The others are in `skipped` |
+| `kscript/ide` or `kscript/chrome` is listed | It is registered user-wide, also by a `lib add` for a project |
 | Rights | None. `--allow` is refused: add the package that needs one by name. `needs` lists them |
-| A failure | The packages added before it stay, and the error lists them in `added`. Run it again |
+| A failure | The packages added before it stay, and the error lists them in `added`. Run `kscript lib add BUNDLE` again. An update that fails at this step also lists in `updated` what moved already |
 | `kscript lib update [--global]` | Moves the bundle, adds what it lists now, and names with `reason` `dropped` what it lists no more. Nothing is removed |
 | `kscript lib remove` | Takes out the bundle or a listed package, each alone |
 
