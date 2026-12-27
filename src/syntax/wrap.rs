@@ -23,14 +23,22 @@ const OFF: &str = "// kscript-fmt: off";
 const ON: &str = "// kscript-fmt: on";
 /// Each round breaks one level of nesting.
 const ROUNDS: usize = 12;
+/// Lines tried one at a time when their breaks together change the program.
+const ALONE: usize = 64;
 
 pub fn format_with(source: &str, style: Style) -> Result<String> {
     let unit = " ".repeat(style.indent);
-    let mut out = indented(source, &unit)?;
-    if style.width > 0 {
-        out = wrap(out, &unit, style.width);
+    let plain = indented(source, &unit)?;
+    if style.width == 0 {
+        return Ok(kept(source, plain));
     }
-    Ok(kept(source, out))
+    let out = kept(source, wrap(plain.clone(), &unit, style.width));
+    // Whatever was put back or reflowed, the program is the one written.
+    Ok(if program(&out) == program(&plain) {
+        out
+    } else {
+        kept(source, plain)
+    })
 }
 
 /// The words of a program and what they parse to. The numbers of the tree are
@@ -195,7 +203,7 @@ fn wrap(mut text: String, unit: &str, width: usize) -> String {
                 // One of them changes the program, so each is tried alone,
                 // from the last, whose places the earlier ones do not move.
                 let before = text.clone();
-                for places in lines.iter().rev() {
+                for places in lines.iter().rev().take(ALONE) {
                     if let Some(new) = broken(&text, places, unit).filter(same) {
                         text = new;
                     }

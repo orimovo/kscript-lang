@@ -689,7 +689,13 @@ impl Server {
                     })
                     && let Some(actions) = answer["actions"].as_array_mut()
                 {
-                    actions.extend(a.move_type(uri, params));
+                    // A file that is there already is never written over.
+                    actions.extend(a.move_type(uri, params).filter(|action| {
+                        action["edit"]["documentChanges"][0]["uri"]
+                            .as_str()
+                            .and_then(|target| self.workspace.path(target))
+                            .is_none_or(|(_, path)| !path.exists())
+                    }));
                 }
                 answer
             }
