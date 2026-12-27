@@ -278,6 +278,22 @@ Tests: [bodies](../src/bodies.rs), [host rules](../src/system/tests.rs), [provid
 
 Tests: [test_grants.rs](../tests/test_grants.rs) and [test_abilities.rs](../tests/test_abilities.rs).
 
+#### The file of rights
+
+`tests.json` is part of the project, so whoever can change the project can change it. It is therefore only a request.
+
+| Rule | Detail |
+| --- | --- |
+| Who gives | The person, with `kscript test --permit`. Without the flag the file is not read |
+| Review | `kscript lock --tests` records the digest of the file in `kscript.dev.lock`. Any other content is `KS_TEST_PERMIT`, and no other command records it |
+| Which file | The one beside `kscript.json` of the project of every path. Paths of two projects are refused |
+| Folders | Inside the project, links resolved. A folder to write in holds no `kscript.json`, lock or `tests.json`, at any depth |
+| Programs | An absolute path that leads neither into the project nor into a folder that the run may write, links resolved. Otherwise a test could write a program and run it |
+| The rest | The checks of the flags: loopback listener, one local or private connection, no production. A test of a library gets no program, listener or connection |
+| Shown | The report lists every right, and `permit` |
+
+Tests: [test_permit.rs](../tests/test_permit.rs).
+
 #### Scripts, budgets and web calls of a test
 
 The calls `hostTest*` are for `kscript/test` and `kscript/client`. Production builds do not contain them.
@@ -301,7 +317,7 @@ The calls `hostTest*` are for `kscript/test` and `kscript/client`. Production bu
 | Rule | Detail |
 | --- | --- |
 | Downloads | Refused unless the run has `--downloads`. It covers the downloads that KScript itself makes. A program granted with `--exec` is not held by it |
-| Limits | 60 s (`KS_TIMEOUT`), when what the program started ends too, and 1 MiB on each stream (`KS_VALUE_LIMIT`) |
+| Limits | 60 s (`KS_TIMEOUT`), when what the program started ends too, and 1 MiB on each stream (`KS_VALUE_LIMIT`). After an `exec` that ran out of time, the same number is `KS_ARGUMENT` in that case: build it again |
 | When the run ends | A program that `run`, `check`, `build`, `exec` or `cli` of `kscript/test` started ends with the run, however it was stopped, and so does what it started. A program granted with `--exec` that detaches itself is not found. `process.run` in the test itself has its own limits and is not covered |
 | Environment | `KSCRIPT_ENV` is that of the run if it is `dev`, `local` or `ci`, else `dev`. A `.env` file does not change it |
 | Built programs | `build` needs the script's lock as `kscript build` does, and writes none in the project. It puts the program in a folder that only this user can open, named at random, and removes it with the case. `exec` takes the number that `build` gave in this case, never a path (`KS_ARGUMENT`). A run that may write in that folder is refused (`KS_GRANT`): otherwise a test could replace the program and run anything it wrote |

@@ -3,9 +3,11 @@
 pub(crate) mod calls;
 pub(crate) mod guard;
 mod history;
+mod permit;
 mod report;
 mod select;
 mod spawn;
+pub(crate) use permit::digest as permit_digest;
 
 use crate::json::json;
 use crate::{
@@ -53,6 +55,8 @@ pub(crate) struct Run<'a> {
     app_data: bool,
     /// A program that a test starts may download.
     downloads: bool,
+    /// Takes the rights that `tests.json` of the project asks for.
+    permit: bool,
     locked: bool,
     /// Only what failed the last time it ran.
     failed: bool,
@@ -701,6 +705,7 @@ impl<'a> Run<'a> {
             temp_data: false,
             app_data: false,
             downloads: false,
+            permit: false,
             locked,
             failed: false,
             changed: false,
@@ -761,6 +766,10 @@ impl<'a> Run<'a> {
                 run.app_data = true;
                 continue;
             }
+            if flag == "--permit" && !run.permit {
+                run.permit = true;
+                continue;
+            }
             if flag == "--downloads" && !run.downloads {
                 run.downloads = true;
                 continue;
@@ -771,14 +780,48 @@ impl<'a> Run<'a> {
             let value = value.ok_or_else(crate::usage)?;
             run.grants.extend([flag.clone(), value.clone()]);
         }
-        if run.temp_data && run.service().is_none() {
-            let mut e = crate::usage();
-            e["help"] = json!(
-                "Name the service program too, as in --service /absolute/kscript-services --temp-data. Download it from https://github.com/orimovo/kscript-libraries/releases"
-            );
-            return Err(e);
+        // With `--permit`, the file may name the service program.
+        if !run.permit {
+            run.served()?;
         }
         Ok(run)
+    }
+
+    /// Fresh data is of a service program.
+    fn served(&self) -> Result<()> {
+        if !self.temp_data || self.service().is_some() {
+            return Ok(());
+        }
+        let mut e = crate::usage();
+        e["help"] = json!(
+            "Name the service program too, as in --service /absolute/kscript-services --temp-data. Download it from https://github.com/orimovo/kscript-libraries/releases"
+        );
+        Err(e)
+    }
+
+    /// Adds what `tests.json` asks for. Every path is of one project, whose
+    /// file it is.
+    fn permitted(&mut self, environment: &str) -> Result<()> {
+        let mut roots = Vec::new();
+        for path in &self.paths {
+            roots.push(project(path)?.0);
+        }
+        roots.dedup();
+        let [Some(root)] = &roots[..] else {
+            let message = "--permit takes paths of one project, which has a kscript.json";
+            return Err(crate::diagnostic("KS_TEST_PERMIT", message));
+        };
+        // Without a name it is the environment of a test.
+        let environment = match environment {
+            "prod" => "test",
+            named => named,
+        };
+        let found = permit::take(root, environment, &self.grants)?;
+        self.grants.extend(found.grants);
+        self.app_data |= found.app_data && cfg!(feature = "host");
+        self.temp_data |= found.temp_data;
+        self.downloads |= found.downloads;
+        self.served()
     }
 
     fn service(&self) -> Option<usize> {
@@ -814,6 +857,9 @@ impl<'a> Run<'a> {
         if self.app_data {
             given["appData"] = json!(true);
         }
+        if self.permit {
+            given["permit"] = json!(permit::FILE);
+        }
         if self.downloads {
             given["downloads"] = json!(true);
         }
@@ -844,7 +890,16 @@ impl<'a> Run<'a> {
         args
     }
 
-    pub(crate) fn start(&self, human: bool, environment: &str) -> Result<std::process::ExitCode> {
+    pub(crate) fn start(
+        &mut self,
+        human: bool,
+        environment: &str,
+    ) -> Result<std::process::ExitCode> {
+        // A run of `--watch` reads the file again in every round, and a
+        // process of `--parallel` is given what it said.
+        if self.permit && !self.watch {
+            self.permitted(environment)?;
+        }
         // A folder that is not there stops the run, not every case of it.
         grant(&self.grants)?;
         run(self, human, environment)
