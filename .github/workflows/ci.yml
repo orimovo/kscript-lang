@@ -62,6 +62,11 @@ jobs:
             changed=true  # Test the documentation site on the queue commit too.
           elif [[ "$EVENT" != push && -z "$CANDIDATE" ]]; then
             libraries=$(python3 -B tools/ci_platforms.py --libraries --base "$base" --head HEAD)
+            if [[ "$EVENT" == workflow_dispatch ]]; then
+              # A manual full run measures the same required work as the queue.
+              changed=true
+              libraries=true
+            fi
           fi
           printf '%s\n' "os=$os" "base=$base" "catalogue=$changed" "libraries=$libraries" "docs=$docs" >> "$GITHUB_OUTPUT"
 
