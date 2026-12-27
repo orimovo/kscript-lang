@@ -519,17 +519,14 @@ jobs:
         run: cargo fmt --all --check
       - if: matrix.check == 'lint'
         run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+      # Use the native runner shell. Windows ACL tests must run in the same
+      # environment as the other host and installer checks.
       - if: startsWith(matrix.check, 'tests')
-        shell: bash
-        env:
-          ARCHIVED: ${{ steps.preflight.outputs.preflight-hit }}
-          PART: ${{ runner.os == 'Linux' && '1/1' || matrix.check == 'tests' && '1/2' || '2/2' }}
-        run: |
-          build=(--locked --features 'parallel-exec,host' --bin kscript --test it)
-          if [[ "$ARCHIVED" == true ]]; then
-            build=(--archive-file target/tests.tar.zst --extract-to . --extract-overwrite)
-          fi
-          cargo nextest run "${build[@]}" --partition "count:$PART" -E 'kind(bin) | test(/^(parallel|parallel_reads)::/)'
+        run: >-
+          cargo nextest run
+          ${{ steps.preflight.outputs.preflight-hit == 'true' && '--archive-file target/tests.tar.zst --extract-to . --extract-overwrite' || '--locked --features parallel-exec,host --bin kscript --test it' }}
+          --partition count:${{ runner.os == 'Linux' && '1/1' || matrix.check == 'tests' && '1/2' || '2/2' }}
+          -E 'kind(bin) | test(/^(parallel|parallel_reads)::/)'
       - name: Refuse a catalogue that its publisher did not sign
         if: matrix.check == 'signed'
         run: python3 -B tests/signed_catalogue.py

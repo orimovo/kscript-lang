@@ -752,8 +752,39 @@ if ($key.Writes -ne 1) { throw 'Duplicate expanded entry' }
                 self.assertEqual(self.bootstrap(*args, ok=False), [])
 
 
+def run_isolated(suite, workers):
+    # Every case owns a temporary home and environment. Only the input
+    # archives are shared. Keep results separate and print in discovery order.
+    from concurrent.futures import ThreadPoolExecutor
+    from io import StringIO
+
+    def run(test):
+        output = StringIO()
+        result = unittest.TextTestRunner(stream=output, verbosity=2).run(test)
+        return output.getvalue(), result.wasSuccessful()
+
+    def cases(tests):
+        for test in tests:
+            if isinstance(test, unittest.TestSuite):
+                yield from cases(test)
+            else:
+                yield test
+
+    outcomes = []
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        for output, passed in pool.map(run, cases(suite)):
+            print(output, file=sys.stderr, end="")
+            outcomes.append(passed)
+    return bool(outcomes) and all(outcomes)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dist", type=Path, default=DIST)
-    DIST = parser.parse_args().dist.resolve()
+    parser.add_argument("--workers", type=int, choices=(1, 3), default=1)
+    options = parser.parse_args()
+    DIST = options.dist.resolve()
+    if options.workers > 1:
+        suite = unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__])
+        sys.exit(0 if run_isolated(suite, options.workers) else 1)
     unittest.main(argv=[sys.argv[0]], verbosity=2)

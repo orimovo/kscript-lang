@@ -23,3 +23,24 @@ class Overlap(unittest.TestCase):
         self.assertIn("base_pid=$!", before)
         self.assertIn("--target-dir target/candidate-build", before)
         self.assertIn("tools/pr_profile.py", after)
+
+    def test_smoke_workers_run_every_case_and_report_failure(self):
+        from contextlib import redirect_stderr
+        from io import StringIO
+        import runpy
+
+        script = WORKFLOWS.parents[1] / "tests/installer/smoke.py"
+        run = runpy.run_path(str(script))["run_isolated"]
+        seen = []
+
+        def case(number):
+            def exercise():
+                seen.append(number)
+                self.assertNotEqual(number, 1)
+            return unittest.FunctionTestCase(exercise)
+
+        with redirect_stderr(StringIO()):
+            self.assertFalse(run([case(i) for i in range(8)], 3))
+            self.assertCountEqual(seen, range(8))
+            self.assertTrue(run([case(9)], 3))
+            self.assertFalse(run([], 3))

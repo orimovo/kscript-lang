@@ -133,9 +133,11 @@ class TestArchives(unittest.TestCase):
         self.assertIn("exclude:\n          - {os: ubuntu-24.04, check: tests2}", parallel)
         self.assertIn("runner.os == 'Linux' && '1/1' || matrix.check == 'tests' && '1/2' || '2/2'", parallel)
         self.assertIn("if: steps.preflight.outputs.preflight-hit != 'true'", parallel)
-        self.assertIn("build=(--locked --features 'parallel-exec,host' --bin kscript --test it)", parallel)
-        self.assertIn("build=(--archive-file target/tests.tar.zst --extract-to . --extract-overwrite)", parallel)
-        self.assertIn("""cargo nextest run "${build[@]}" --partition "count:$PART" -E 'kind(bin) | test(/^(parallel|parallel_reads)::/)'""", parallel)
+        self.assertIn("--locked --features parallel-exec,host --bin kscript --test it", parallel)
+        self.assertIn("--archive-file target/tests.tar.zst --extract-to . --extract-overwrite", parallel)
+        self.assertIn("if: startsWith(matrix.check, 'tests')\n        run: >-\n          cargo nextest run", parallel)
+        self.assertIn("--partition count:", parallel)
+        self.assertIn("-E 'kind(bin) | test(/^(parallel|parallel_reads)::/)'", parallel)
         self.assertIn("check: signed", parallel)
         for check, command in (("lint", "cargo clippy"), ("lint", "cargo fmt --all --check"),
                                ("signed", "python3 -B tests/signed_catalogue.py")):

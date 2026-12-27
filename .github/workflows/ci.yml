@@ -319,7 +319,7 @@ jobs:
       - shell: bash
         run: chmod +x dist/kscript-setup-*
       - name: Install prebuilt archives without build tools
-        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tests/installer/smoke.py --dist dist
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tests/installer/smoke.py --dist dist ${{ runner.os == 'Windows' && '--workers 3' || '' }}
       - name: Install and run both archives on Debian 12
         if: runner.os == 'Linux'
         run: bash tests/installer/debian12.sh dist
@@ -792,8 +792,10 @@ jobs:
           toolchain=$(rustup show active-toolchain | cut -d' ' -f1)
           (cd ../base && cargo +"$toolchain" build --locked --release --no-default-features --bin kscript --target-dir target/base-build) &
           base_pid=$!
-          cargo build --locked --release --no-default-features --bin kscript --target-dir target/candidate-build
-          wait "$base_pid"
+          status=0
+          cargo build --locked --release --no-default-features --bin kscript --target-dir target/candidate-build || status=$?
+          wait "$base_pid" || status=$?
+          exit "$status"
       - name: Compare compiler and VM instruction counts
         run: |
           set -euo pipefail
