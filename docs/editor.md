@@ -18,6 +18,7 @@ Cursor, VSCodium and Windsurf take the same extension. Without a name the first 
 | --- | --- |
 | Which editors are here, and which hold the extension | `kscript ide list` |
 | Install it in one of them | `kscript ide install --editor cursor` |
+| Install an extension file of your own, which is not checked | `kscript ide install --vsix kscript-ide.vsix` |
 | Remove it | `kscript ide uninstall` |
 
 After `kscript update`, run `kscript ide install` again. The update says so when it finds one of those editors. It starts none of them to find out.
@@ -66,6 +67,18 @@ Type the start of a name that the file does not have, and completion offers it w
 | Libraries that `kscript.json` of the project already lists and the loader finds installed | Any other library, installed or in the catalogue |
 
 It never adds a library, never downloads and never writes a lock. After a new library import, `kscript lock` is yours to run as before. An import the file already has of the same place takes the name in its list. Without a granted folder nothing is offered. A project's first 256 scripts, up to 4 MiB, are read, and 32 of its libraries. A script is read again only when its file or its open text changes.
+
+## Names in migrations
+
+Inside the quotes of a migration step, completion offers the tables and columns that the project's migrations make. `dropColumn` or `renameColumn` of a column that none of them gives the table is warned as `KS_COLUMN`. The files are only read, and the order of migrations is not considered.
+
+## Stylesheets
+
+A `.ks.css` or `.ks.scss` file is checked while you type: what `kscript css` would refuse is underlined as `KS_CSS`, with 0 in the place of each `{$name}`. Colours, completion and hover are the editor's own for CSS and SCSS.
+
+## Move a type to its own file
+
+On a `struct`, `enum` or `type` that the file does not export and that needs no other name of the file, the light bulb offers **Move Point to point.kscript**. It makes the file and imports the type back. It needs `kscript/lsp` 0.3.2 or later and an editor that can make files from an edit.
 
 ## Mistakes
 

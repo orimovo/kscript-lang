@@ -17,9 +17,14 @@ mod features;
 mod holes;
 mod imports;
 mod markup;
+mod mask;
+mod migrations;
+mod move_type;
 mod navigation;
 mod queries;
 mod routes;
+#[cfg(feature = "css")]
+mod sheets;
 mod sql;
 mod workspace;
 pub(crate) use analysis::doc_comment;
@@ -292,6 +297,8 @@ impl Document {
 struct Server {
     protocol: Handler,
     editor: bool,
+    /// The library and the client both take a code action that makes a file.
+    file_actions: bool,
     formatting: bool,
     docs: Vec<Value>,
     legend: Value,
@@ -299,6 +306,9 @@ struct Server {
     workspace: Workspace,
     /// The names that other scripts and libraries export, as they were read.
     offered: std::cell::RefCell<imports::Exports>,
+    /// The text of each open stylesheet.
+    #[cfg(feature = "css")]
+    sheets: BTreeMap<String, String>,
     /// What the client shows for each file.
     shown: BTreeMap<String, Vec<Value>>,
     watching: bool,
@@ -322,11 +332,14 @@ impl Server {
             protocol: Handler::compile(source, "reply").map_err(io::Error::other)?,
             documents: HashMap::new(),
             editor: false,
+            file_actions: false,
             formatting: cfg!(feature = "fmt")
                 && !workspace.omit_fmt
                 && crate::tool_root().is_ok_and(|root| modules::check_fmt(&root).is_ok()),
             workspace,
             offered: Default::default(),
+            #[cfg(feature = "css")]
+            sheets: BTreeMap::new(),
             shown: BTreeMap::new(),
             watching: false,
             docs: vec![],
@@ -468,6 +481,10 @@ impl Server {
                 }]}
             })]);
         }
+        #[cfg(feature = "css")]
+        if let Some(sent) = self.sheet(method, params) {
+            return sent;
+        }
         if let Some(uris) = Self::events(method, params) {
             self.changed(&uris);
             return self.publish(None);
@@ -516,8 +533,18 @@ impl Server {
                 if init["result"]["capabilities"].is_object() {
                     self.editor = true;
                     self.docs = queries::documentation();
+                    self.file_actions = init["result"]["capabilities"]["experimental"]
+                        ["kscriptFileActions"]
+                        == true
+                        && params["capabilities"]["workspace"]["workspaceEdit"]
+                            ["resourceOperations"]
+                            .as_array()
+                            .is_some_and(|all| all.iter().any(|kind| kind == "create"));
                     let capabilities = &mut init["result"]["capabilities"];
                     self.legend = capabilities["semanticTokensProvider"]["legend"].clone();
+                    if cfg!(feature = "css") {
+                        capabilities["experimental"]["kscriptStylesheets"] = json!(true);
+                    }
                     self.follow(capabilities);
                     Ok(init)
                 } else {

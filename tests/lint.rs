@@ -503,3 +503,31 @@ fn a_folder_is_checked_with_the_files_that_nothing_imports() {
     assert_eq!((code, messages.len()), (Some(0), 0), "{report}");
     assert_eq!(project.read("lib/unused.kscript"), "echo 1\n");
 }
+
+#[test]
+fn a_drawing_that_define_refuses_is_warned_about() {
+    let library = "export interface Mask { kind: string }\nexport fn define(kind: string, layout: string, symbols: map? = null): Mask => {kind: kind}\nexport fn docblock(source: string): string => source";
+    let project = Project::new(&[
+        (
+            "kscript.json",
+            r#"{"schemaVersion":1,"dependencies":{"kscript/mask":{"path":"mask"}}}"#,
+        ),
+        (
+            "mask/kscript.json",
+            r#"{"schemaVersion":1,"name":"kscript/mask","kind":"library","version":"1.0.0","exports":{".":"index.kscript"},"dependencies":{},"capabilities":[]}"#,
+        ),
+        ("mask/index.kscript", library),
+        (
+            "main.kscript",
+            "import \"kscript/mask\" as mask\nlet d = \"x#x\"\necho mask.define(\"a\", d, {x: 1, y: 2}).kind\necho mask.define(\"b\", \"  \").kind\necho mask.define(\"c\", d, {\"#\": 1}).kind\n",
+        ),
+    ]);
+    project.run(&["lock", "main.kscript"]);
+    let found = project.warnings("main.kscript");
+    let lines: Vec<_> = found
+        .iter()
+        .filter(|(_, code, _)| code == "KS_MASK")
+        .map(|(line, ..)| *line)
+        .collect();
+    assert_eq!(lines, [3, 4], "{found:?}");
+}

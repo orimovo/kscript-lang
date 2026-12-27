@@ -34,6 +34,7 @@ KS_CHROME_PATH	Cannot install Chrome files into the KScript home	Chrome files ar
 KS_CIDR	Invalid CIDR range	A CIDR value must be an IP address, a slash and a numeric prefix no wider than the address family allows.	Write the range as address/prefix, for example 10.0.0.0/8 or fd00::/8.
 KS_CLEANUP	Partial output could not be removed	After a failed copy or write, the partial output must be deleted so no half-written file remains.	Check permissions on the destination path and delete the leftover file or directory manually.
 KS_CODE_UNKNOWN	Unknown diagnostic code	The registry has no entry for the code you asked about.	Copy the KS_ code from an error message, or run `kscript help`.
+KS_COLUMN	No migration makes this column	A migration step names a column that no migration of the project gives the table, so the step fails when it runs.	Correct the name, or add the column in an earlier migration.
 KS_COMMAND_AMBIGUOUS	Command target is ambiguous	When a project registers several targets, the command must say which one to use.	Pass the target with the command's NAME option, or inspect the choices with --list.
 KS_COMMAND_CONFLICT	Conflicting command registration	Command target names and providers must be unique and agree on their input.	Rename the repeated command or remove one of the libraries that provides the same command.
 KS_COMMAND_EXIT	Project command exited with a failure status	A project command must exit with status 0 to be treated as successful.	Run the command directly to see its error, fix the cause, then rerun.
@@ -152,6 +153,7 @@ KS_LSP_WORKSPACE	Workspace directory not accepted	The language server reads only
 KS_MAC	Invalid MAC address	A MAC value must contain exactly twelve hexadecimal digits.	Write six hex pairs, for example 00:1A:2B:3C:4D:5E.
 KS_MAKE	Invalid make request	A type, a name, a field, a flag or a route does not fit. Nothing was written.	Run kscript make --list for the types, and kscript make --help for the flags and examples.
 KS_MANIFEST	Invalid kscript.json	The project manifest must be valid JSON containing only supported fields and valid values.	Open kscript.json and fix the field named in the message; run kscript explain KS_RENAMED if it says a name moved. Supported fields are in docs/packages.md.
+KS_MASK	Drawing that mask.define refuses	A drawing of kscript/mask is empty, or a symbol rule names a character that the drawing does not have, so define throws when the script runs.	Draw the character, or remove its rule.
 KS_MATCH	Match does not cover every case	A match over an enum names every variant, and a rule match covers every combination, or it ends with an any arm, which also takes null.	Name each missing variant or combination, or add a final any arm. The diagnostic lists what is missing and the arms to add.
 KS_MCP_DEPENDENCY	Missing kscript/mcp dependency	The MCP server needs the kscript/mcp library declared and selected in the project.	Declare kscript/mcp version 0.1.0 in kscript.json and include it in the library selection.
 KS_MCP_ENVIRONMENT	MCP server needs a development environment	The MCP server is a developer tool and runs only in dev or local.	Run kscript mcp --env local.

@@ -570,3 +570,41 @@ routes {
         assert_eq!(fs::read_to_string(&own).unwrap(), UNTIDY);
     }
 }
+
+#[cfg(feature = "fmt")]
+#[test]
+fn a_project_sets_the_layout_and_leaves_parts_alone() {
+    let project = Project::new();
+    let write = |name: &str, text: &str| {
+        let path = project.0.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    write(
+        "kscript.json",
+        r#"{"schemaVersion":1,"dependencies":{"kscript/fmt":{"version":"0.1.0"}},"fmt":{"indent":2,"width":30,"lineEndings":"lf","exclude":["generated"]}}"#,
+    );
+    let source = "// kscript-fmt: off\r\nlet grid = [1,0,\r\n            0,1]\r\n// kscript-fmt: on\r\nfn f(items: list) {\r\n// a comment that is much longer than the width allows\r\nreturn items->map(fn(x) => x)->filter(fn(x) => x)\r\n}\r\necho f([111111, 222222, 333333, 444444])\r\n";
+    write("main.kscript", source);
+    write("generated/a.kscript", "echo   1\n");
+    invoke(cli().current_dir(&project.0).arg("--json"), 0);
+    let text = fs::read_to_string(project.0.join("main.kscript")).unwrap();
+    assert_eq!(
+        text,
+        "// kscript-fmt: off\nlet grid = [1,0,\n            0,1]\n// kscript-fmt: on\nfn f(items: list) {\n  // a comment that is much\n  // longer than the width\n  // allows\n  return items\n    ->map(fn(x) => x)\n    ->filter(fn(x) => x)\n}\necho f([\n  111111,\n  222222,\n  333333,\n  444444\n])\n"
+    );
+    assert_eq!(
+        fs::read_to_string(project.0.join("generated/a.kscript")).unwrap(),
+        "echo   1\n"
+    );
+    // A second run changes nothing.
+    invoke(cli().current_dir(&project.0).args(["--check", "--json"]), 0);
+    write("kscript.json", r#"{"schemaVersion":1,"fmt":{"tabs":true}}"#);
+    let response = invoke(
+        cli()
+            .current_dir(&project.0)
+            .args(["--stdout", "main.kscript", "--json"]),
+        3,
+    );
+    assert_eq!(response["diagnostics"][0]["code"], "KS_MANIFEST");
+}

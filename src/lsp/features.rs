@@ -375,8 +375,12 @@ impl Analysis<'_> {
     }
 
     #[cfg(feature = "fmt")]
-    fn formatted(&self, fences: bool) -> Value {
-        let Ok(text) = syntax::format(self.source) else {
+    fn formatted(&self, fences: bool, settings: &crate::fmt_settings::Settings) -> Value {
+        let style = syntax::Style {
+            indent: settings.indent,
+            width: settings.width,
+        };
+        let Ok(text) = syntax::format_with(self.source, style) else {
             return Value::Null;
         };
         if !fences {
@@ -645,6 +649,8 @@ impl Server {
                 let named = named.as_ref().unwrap_or(&a);
                 if let Some(answer) = self
                     .import_complete(uri, &a, caret)
+                    .or_else(|| self.migration_names(uri, &a, caret))
+                    .or_else(|| self.mask_symbols(&a, caret))
                     .or_else(|| self.doc_complete(&a, caret))
                     .or_else(|| named.fence_complete(caret))
                     .or_else(|| a.route_complete(self, uri, caret))
@@ -675,6 +681,22 @@ impl Server {
                 {
                     actions.extend(self.import_fixes(uri, &a, &selection));
                 }
+                if self.file_actions
+                    && only.is_none_or(|items| {
+                        items
+                            .iter()
+                            .any(|v| v.as_str().is_some_and(|k| "refactor.move".starts_with(k)))
+                    })
+                    && let Some(actions) = answer["actions"].as_array_mut()
+                {
+                    // A file that is there already is never written over.
+                    actions.extend(a.move_type(uri, params).filter(|action| {
+                        action["edit"]["documentChanges"][0]["uri"]
+                            .as_str()
+                            .and_then(|target| self.workspace.path(target))
+                            .is_none_or(|(_, path)| !path.exists())
+                    }));
+                }
                 answer
             }
             "textDocument/documentSymbol" => a.outline(),
@@ -695,7 +717,12 @@ impl Server {
             }
             #[cfg(feature = "fmt")]
             "textDocument/formatting" | "kscript/formatWithFences" => {
-                a.formatted(method == "kscript/formatWithFences")
+                let fences = method == "kscript/formatWithFences";
+                match self.workspace.fmt_settings(uri) {
+                    Some(settings) => a.formatted(fences, &settings),
+                    // The project leaves this file alone.
+                    None => Value::Null,
+                }
             }
             "kscript/docsForSuggestion" => a.suggestion(uri, params, &self.docs)?,
             "kscript/blocks" => json!(

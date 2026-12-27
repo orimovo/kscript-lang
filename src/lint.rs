@@ -11,12 +11,14 @@ use serde_json::Value;
 
 #[path = "lint/lookalike.rs"]
 mod lookalike;
+#[path = "lint/mask.rs"]
+mod mask;
 #[path = "lint/unused.rs"]
 mod unused;
 
 /// Every warning, and whether it guards permissions or secrets. A project
 /// cannot switch that one off, only the line that has it can.
-pub(crate) const RULES: [(&str, bool); 16] = [
+pub(crate) const RULES: [(&str, bool); 17] = [
     ("KS_ALLOW", false),
     ("KS_CATCH", false),
     ("KS_COMMENT_DIVIDE", false),
@@ -26,6 +28,7 @@ pub(crate) const RULES: [(&str, bool); 16] = [
     ("KS_ELSE_RETURN", false),
     ("KS_ERROR_NAME", false),
     ("KS_EXPERIMENTAL", false),
+    ("KS_MASK", false),
     ("KS_NAMING", false),
     ("KS_NOT_CALLED", false),
     ("KS_PLAIN_BRACES", false),
@@ -125,6 +128,7 @@ pub(crate) fn warnings(graph: &[Module], notes: &[Value]) -> Result<Vec<Value>> 
     found.extend(crate::doc::warnings(graph));
     found.extend(unused::warnings(graph));
     found.extend(lookalike::warnings(graph));
+    found.extend(mask::warnings(graph));
     let file = entry.path.to_string_lossy();
     for warning in &mut found {
         if warning.get("file").is_none() {
