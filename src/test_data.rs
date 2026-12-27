@@ -63,6 +63,8 @@ static FOLDER: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
 /// Deletes the data of a run whose parent is gone.
 pub(crate) fn abandon() {
+    #[cfg(feature = "host")]
+    crate::test_runner::calls::abandon();
     if let Some(root) = FOLDER.get() {
         remove(root);
     }

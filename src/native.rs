@@ -357,7 +357,7 @@ const NO_REGEX: &str = r#"#[derive(Clone, Debug, PartialEq)]
 
 fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String> {
     let mut source = String::from(
-        "#![deny(unsafe_code)]\n#![allow(unused_imports,unused_variables,unused_mut,dead_code)]\n",
+        "#![deny(unsafe_code)]\n#![allow(unused_imports,unused_variables,unused_mut,dead_code,unreachable_code)]\n",
     );
     let packed = packed_sources();
     let [

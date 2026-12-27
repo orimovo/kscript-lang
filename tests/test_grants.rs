@@ -140,10 +140,7 @@ fn only_these_flags_and_only_after_the_path() {
     p.test("a.test.kscript", "fn testOne() { assert(1 == 1) }");
     let code = |args: &[&str]| p.run(args)["diagnostics"][0]["code"].clone();
     for flags in [
-        &["--listen", "127.0.0.1:0"][..],
-        &["--listen-public", "0.0.0.0:0"],
-        &["--connect", "127.0.0.1:1"],
-        &["--exec", "/bin/sh"],
+        &["--listen-public", "0.0.0.0:0"][..],
         &["--public", "fixtures"],
         &["--workers", "2"],
         &["--deadline", "5"],
@@ -164,6 +161,9 @@ fn only_these_flags_and_only_after_the_path() {
         &["--read", "fixtures", "--read", "out"],
         &["--read-env", "lower"],
         &["--service", "relative"],
+        &["--exec", "relative/file"],
+        &["--listen", "0.0.0.0:0"],
+        &["--connect", "8.8.8.8:53"],
         &["--write", "out", "--edit", "fixtures"],
     ] {
         let args: Vec<&str> = ["test"].iter().chain(flags).copied().collect();
