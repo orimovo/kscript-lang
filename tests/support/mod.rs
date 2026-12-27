@@ -57,6 +57,15 @@ pub fn batch_native() -> bool {
             || env::var_os("KSCRIPT_TEST_BATCH_NATIVE").is_some_and(|v| v == "1"))
 }
 
+/// Explicit --native builds can share a link even when the default
+/// backend is fast. Keep every separate --fast build in that suite.
+pub fn batch_explicit_native() -> bool {
+    batch_native()
+        || (cfg!(all(feature = "fast-build", debug_assertions))
+            && env::var_os("KSCRIPT_TEST_NO_OPT").is_some_and(|v| v == "1")
+            && env::var_os("KSCRIPT_TEST_BATCH_NATIVE").is_some_and(|v| v == "1"))
+}
+
 /// The catalogue a host-side test runs against: the release named by
 /// KSCRIPT_CATALOG when there is one, else `offline`, built here.
 pub fn catalogue_for(offline: Catalogue) -> PathBuf {

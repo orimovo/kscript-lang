@@ -83,6 +83,77 @@ impl Program {
     }
 }
 
+/// In unoptimised archive tests, share the native link, never the process.
+/// Each fixture supplies a common header and optional one-line declarations.
+/// Main, local builds and optimised runs keep the original standalone sources.
+pub fn native_probes(header: &str, cases: &[String], flags: &[&str]) -> Option<Vec<Output>> {
+    if !super::batch_native() || std::env::var("KSCRIPT_TEST_BATCH_PROBES").as_deref() != Ok("1") {
+        return None;
+    }
+    let mut imports = String::new();
+    let mut calls = String::new();
+    let mut project = Program::new("");
+    for (i, case) in cases.iter().enumerate() {
+        // Separate modules keep repeated function and type names private.
+        let (decls, body): (Vec<_>, Vec<_>) = case.lines().partition(|line| {
+            ["struct ", "type ", "enum ", "fn "]
+                .iter()
+                .any(|prefix| line.starts_with(prefix))
+        });
+        let module = format!(
+            "{header}{}\nexport fn probe() {{\n{}\n}}\n",
+            decls.join("\n"),
+            body.join("\n")
+        );
+        project = project.file(&format!("case{i}.kscript"), &module);
+        imports += &format!("import './case{i}.kscript' as c{i}\n");
+        calls += &format!("if pick == {i} {{ c{i}.probe() }}\n");
+    }
+    let project = project.file(
+        "main.kscript",
+        &format!("{imports}fn main(pick: int) {{\n{calls}}}\n"),
+    );
+    let app = project.0.join("probe.exe");
+    project.invoke("build", &["--out", app.to_str().unwrap(), "--native"], 0);
+    let run = |i: usize| {
+        Command::new(&app)
+            .args(flags)
+            .arg(i.to_string())
+            .output()
+            .unwrap()
+    };
+    // Loading the combined program must itself fit the same budget.
+    let control = run(cases.len());
+    assert!(control.status.success(), "{control:?}");
+    Some((0..cases.len()).map(run).collect())
+}
+
+/// Check every original script on the VM and compare each native failure.
+pub fn failure_probes(header: &str, cases: &[String], flags: &[&str], code: &str) {
+    let batch = native_probes(header, cases, flags);
+    for (i, case) in cases.iter().enumerate() {
+        let source = format!("{header}{case}");
+        let app = Program::new(&source);
+        app.invoke("check", &[], 0);
+        assert_eq!(app.invoke("run", flags, 3)["code"], code, "{source}");
+        let native = match &batch {
+            Some(results) => &results[i],
+            None => {
+                let binary = app.0.join("app.exe");
+                app.invoke("build", &["--out", binary.to_str().unwrap()], 0);
+                &Command::new(binary).args(flags).output().unwrap()
+            }
+        };
+        assert_eq!(native.status.code(), Some(3), "{source}: {native:?}");
+        let stderr = std::str::from_utf8(&native.stderr).unwrap();
+        assert_eq!(
+            stderr.split_whitespace().next(),
+            Some(code),
+            "{source}: {stderr}"
+        );
+    }
+}
+
 /// How a built program begins to say what the VM said as `error`.
 #[allow(dead_code)]
 pub fn stood(error: &Value) -> String {

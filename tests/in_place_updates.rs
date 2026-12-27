@@ -30,13 +30,17 @@ fn everywhere(label: &str, source: &str) -> Vec<Output> {
         if kind == "--fast" && !cfg!(feature = "fast-build") {
             continue;
         }
-        let binary = format!("app{kind}{}", std::env::consts::EXE_SUFFIX);
-        let build = kscript(&dir, &["build", "main.kscript", "--out", &binary, kind]);
-        assert!(build.status.success(), "{label} {kind}: {build:?}");
-        found.push(Command::new(dir.join(&binary)).output().unwrap());
+        found.push(built(&dir, label, kind));
     }
     fs::remove_dir_all(&dir).unwrap();
     found
+}
+
+fn built(dir: &Path, label: &str, kind: &str) -> Output {
+    let binary = format!("app{kind}{}", std::env::consts::EXE_SUFFIX);
+    let build = kscript(dir, &["build", "main.kscript", "--out", &binary, kind]);
+    assert!(build.status.success(), "{label} {kind}: {build:?}");
+    Command::new(dir.join(&binary)).output().unwrap()
 }
 
 fn prints(label: &str, source: &str, expected: &[&str]) {
@@ -60,7 +64,7 @@ fn fail_cases(label: &str, declarations: &str, cases: &[String], code: &str) {
         let text = String::from_utf8(text).unwrap();
         assert!(text.contains(code), "{label} {at} {kind}: {text}");
     };
-    if !crate::support::batch_native() {
+    if !crate::support::batch_explicit_native() {
         for (at, case) in cases.iter().enumerate() {
             for (kind, run) in ["vm", "native", "fast"]
                 .into_iter()
@@ -76,6 +80,9 @@ fn fail_cases(label: &str, declarations: &str, cases: &[String], code: &str) {
     for (at, case) in cases.iter().enumerate() {
         let dir = project(label, &format!("{declarations}{case}"));
         check(at, "vm", kscript(&dir, &["run", "main.kscript"]));
+        if cfg!(feature = "fast-build") {
+            check(at, "fast", built(&dir, label, "--fast"));
+        }
         fs::remove_dir_all(&dir).unwrap();
         source.push_str(&format!("if which == {at} {{\n{case}\n}}\n"));
     }
