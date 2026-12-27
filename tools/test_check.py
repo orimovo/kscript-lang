@@ -239,7 +239,7 @@ class CatalogueChecks(unittest.TestCase):
         service = (root / "library-service.yml").read_text()
         save = (root / "prebuild.yml").read_text()
         restore = (root / "ci.yml").read_text().split("\n  soak-build:")[1].split("\n  soak:")[0]
-        self.assertIn("service-linux-x64-rust-1.95.0-release-${{ steps.main.outputs.commit }}", service)
+        self.assertIn("service-linux-x64-rust-1.95.0-release-v2-${{ steps.inputs.outputs.key || steps.main.outputs.commit }}", service)
         self.assertIn("preflight-key: *service-key", service)
         self.assertIn("steps.service.outputs.preflight-hit != 'true'", service)
         self.assertIn("if: inputs.preflight != 'save'", service)

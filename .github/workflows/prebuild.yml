@@ -16,6 +16,9 @@ jobs:
       matrix:
         os: [ubuntu-24.04, macos-15, windows-2022]
         suite: [default, host]
+        include:
+          - {os: macos-15, suite: parallel}
+          - {os: windows-2022, suite: parallel}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     env:
@@ -41,6 +44,8 @@ jobs:
           save-if: false
       - if: matrix.suite == 'default'
         run: cargo nextest archive --locked --archive-file target/tests.tar.zst
+      - if: matrix.suite == 'parallel'
+        run: cargo nextest archive --locked --archive-file target/tests.tar.zst --features parallel-exec,host --bin kscript --test it
       - if: matrix.suite == 'host'
         shell: bash
         run: |
@@ -155,3 +160,28 @@ jobs:
           preflight-early: true
           preflight-key: soak-host-fast-build-musl
           preflight-path: target/release/kscript
+
+  site-cli:
+    if: github.event.pull_request.head.repo.id == github.event.repository.id
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - run: python3 -B tools/catalogue.py fetch --output target
+      - name: Build the site CLI with debug checks and level-one optimisation
+        run: |
+          rustc --edition=2024 tools/host_test_rustc.rs -o target/site-rustc
+          RUSTC_WORKSPACE_WRAPPER="$PWD/target/site-rustc" cargo build --locked --features ide --bin kscript
+      - name: Save site compiler
+        uses: orimovo/scurry@v0.3.0-beta.5
+        with:
+          role: preflight
+          preflight: save
+          preflight-early: true
+          preflight-key: docs-debug-ide-level-one
+          preflight-path: target/debug/kscript

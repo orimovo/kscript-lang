@@ -1,6 +1,6 @@
 name: Library test service
 # Standalone compatibility always builds locally. CI can reuse the same locked
-# service build if both the PR inputs and libraries main still match.
+# service build if both the PR inputs and service build inputs on libraries main still match.
 on:
   workflow_call:
     inputs:
@@ -38,6 +38,9 @@ jobs:
           ref: refs/heads/main
           path: target/libraries-main
           persist-credentials: false
+      - id: inputs
+        if: inputs.preflight != 'off'
+        run: python3 -I tools/service_inputs.py >> "$GITHUB_OUTPUT"
       - id: service
         if: inputs.preflight == 'restore'
         uses: orimovo/scurry@v0.3.0-beta.5
@@ -45,17 +48,20 @@ jobs:
           role: preflight
           preflight: restore
           preflight-early: true
-          preflight-key: &service-key service-linux-x64-rust-1.95.0-release-${{ steps.main.outputs.commit }}
+          preflight-key: &service-key service-linux-x64-rust-1.95.0-release-v2-${{ steps.inputs.outputs.key || steps.main.outputs.commit }}
           preflight-exclude: site/locales
           preflight-path: target/native/release/kscript-services
       - name: Build the native service the libraries test against
         if: steps.service.outputs.preflight-hit != 'true'
         env:
           RUSTUP_TOOLCHAIN: 1.95.0
+          SERVICE_KEY: ${{ steps.inputs.outputs.key }}
           CARGO_TARGET_DIR: ${{ github.workspace }}/target/native
         run: |
           rustup toolchain install 1.95.0 --profile minimal
-          cargo build --locked --release --manifest-path target/libraries-main/services/Cargo.toml
+          source=target/libraries-main/services
+          if [[ -n "$SERVICE_KEY" ]]; then source="$RUNNER_TEMP/scurry-service"; fi
+          cargo build --locked --release --manifest-path "$source/Cargo.toml"
       - if: inputs.preflight == 'save'
         uses: orimovo/scurry@v0.3.0-beta.5
         with:

@@ -123,16 +123,21 @@ class TestArchives(unittest.TestCase):
         self.assertEqual(WORKFLOW.count("matrix.suite == 'default' && matrix.shard == env.PARTITIONS"), 2)
         self.assertIn("matrix.suite == 'default' && matrix.shard == 2", WORKFLOW)
 
-    def test_parallel_build_and_lint_run_once_per_selected_platform(self):
+    def test_parallel_workers_cover_the_same_filters_and_lint_once_per_platform(self):
         frontend, parallel = WORKFLOW.split("\n  frontend:\n")[1].split("\n  parallel:\n")
         parallel = parallel.split("\n  scurry-host:\n")[0]
         self.assertNotIn("needs:", parallel)
         self.assertIn("!inputs.docs && inputs.only == ''", parallel)
         self.assertIn("os: ${{ fromJSON(inputs.os) }}", parallel)
-        self.assertIn("check: [tests, lint]", parallel)
+        self.assertIn("check: [tests, tests2, lint]", parallel)
+        self.assertIn("exclude:\n          - {os: ubuntu-24.04, check: tests2}", parallel)
+        self.assertIn("runner.os == 'Linux' && '1/1' || matrix.check == 'tests' && '1/2' || '2/2'", parallel)
+        self.assertIn("if: steps.preflight.outputs.preflight-hit != 'true'", parallel)
+        self.assertIn("build=(--locked --features 'parallel-exec,host' --bin kscript --test it)", parallel)
+        self.assertIn("build=(--archive-file target/tests.tar.zst --extract-to . --extract-overwrite)", parallel)
+        self.assertIn("""cargo nextest run "${build[@]}" --partition "count:$PART" -E 'kind(bin) | test(/^(parallel|parallel_reads)::/)'""", parallel)
         self.assertIn("check: signed", parallel)
-        for check, command in (("tests", "cargo nextest run --locked --features parallel-exec,host"),
-                               ("lint", "cargo clippy"), ("lint", "cargo fmt --all --check"),
+        for check, command in (("lint", "cargo clippy"), ("lint", "cargo fmt --all --check"),
                                ("signed", "python3 -B tests/signed_catalogue.py")):
             self.assertIn(f"if: matrix.check == '{check}'\n        run: {command}", parallel)
             self.assertEqual(WORKFLOW.count(command), 1)
@@ -198,7 +203,7 @@ class TestArchives(unittest.TestCase):
             custom = layout(root / "custom")
             self.assertEqual(ready(custom, custom), "")
 
-    def test_preflight_matches_both_suites_on_every_platform(self):
+    def test_preflight_matches_all_suites_on_selected_platforms(self):
         root = Path(__file__).resolve().parents[1]
         prebuild = (root / ".github/workflows/prebuild.yml").read_text()
         self.assertIn("github.event.pull_request.head.repo.id == github.event.repository.id", prebuild)
@@ -209,6 +214,8 @@ class TestArchives(unittest.TestCase):
         self.assertIn("preflight-path: target/tests.tar.zst", prebuild)
         self.assertIn("os: [ubuntu-24.04, macos-15, windows-2022]", prebuild)
         self.assertIn("suite: [default, host]", prebuild)
+        for os_name in ("macos-15", "windows-2022"):
+            self.assertIn(f"{{os: {os_name}, suite: parallel}}", prebuild)
         producer = WORKFLOW.split("      - id: identity\n")[1].split("      - if: matrix.suite !=")[0]
         self.assertIn("!inputs.candidate", producer)
         self.assertIn("refs/heads/mergify/merge-queue/", producer)
@@ -222,8 +229,11 @@ class TestArchives(unittest.TestCase):
             self.assertEqual(workflow.count("preflight-key: ${{ steps.identity.outputs.key }}"), consumers)
             self.assertEqual(re.findall(r"preflight-exclude: (.*)", workflow), ["site/locales"] * consumers)
         commands = r"run: (cargo nextest archive --locked .*)"
-        self.assertEqual(re.findall(commands, producer), re.findall(commands, prebuild))
-        self.assertEqual(len(re.findall(commands, prebuild)), 2)
+        builds = re.findall(commands, prebuild)
+        builds.remove("cargo nextest archive --locked --archive-file target/tests.tar.zst "
+                      "--features parallel-exec,host --bin kscript --test it")
+        self.assertEqual(re.findall(commands, producer), builds)
+        self.assertEqual(len(builds), 2)
 
     def test_preflight_key_tracks_toolchain_metadata_and_build_environment(self):
         key = archive_key.key
@@ -235,6 +245,7 @@ class TestArchives(unittest.TestCase):
 
         identity = key("host", {}, fixture())
         self.assertNotEqual(key("default", {}, fixture()), identity)
+        self.assertNotEqual(key("parallel", {}, fixture()), identity)
         with self.assertRaises(ValueError):
             key("invalid", {}, fixture())
         self.assertEqual(key("host", {"GITHUB_SHA": "other"}, fixture()), identity)

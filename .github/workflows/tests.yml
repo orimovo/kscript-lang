@@ -128,7 +128,9 @@ jobs:
           preflight-key: ${{ steps.identity.outputs.key }}
           preflight-exclude: site/locales
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        if: steps.preflight.outputs.preflight-hit != 'true'
+        # Scurry restores non-Windows host archives itself. Avoid restoring
+        # build dependencies before trying it. A miss can still compile cold.
+        if: steps.preflight.outputs.preflight-hit != 'true' && !(matrix.suite == 'host' && runner.os != 'Windows' && steps.identity.outputs.key)
         with:
           cache-bin: 'false'
           shared-key: frontend-frontend
@@ -320,14 +322,16 @@ jobs:
         run: |
           read -ra words <<< "$ONLY"
           cargo nextest run --locked --no-fail-fast --features host,lsp,mcp,fmt,debug,ide,fast-build --bins --tests -- "${words[@]}"
-      # Use the pinned compiler directly for the many standalone builds.
-      # Keep the toolchain change local to the Windows default suite.
-      - if: matrix.suite == 'default' && runner.os == 'Windows'
-        shell: pwsh
+      # Avoid a rustup proxy per native invocation. Resolve the pinned
+      # toolchain in the checkout before any tests change their directory.
+      - &native-compiler
+        if: runner.os != 'Linux'
+        shell: bash
         run: |
-          $compiler = rustup which rustc
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Split-Path -Parent $compiler >> $env:GITHUB_PATH
+          compiler=$(rustup which rustc)
+          [[ -n "$compiler" ]]
+          if [[ "$RUNNER_OS" == Windows ]]; then compiler=$(cygpath -m "$compiler"); fi
+          dirname "$compiler" >> "$GITHUB_PATH"
       # Extract in the checkout to restore the exact binary paths used by
       # the examples, integration tests and starter upgrade check.
       - if: matrix.suite == 'default' && steps.archive.outputs.ready == 'true'
@@ -462,15 +466,17 @@ jobs:
     timeout-minutes: 25
     steps: *frontend-steps
 
-  # These builds don't use the archives. Start them alongside the producers.
+  # macOS and Windows split the same filtered inventory across two workers.
   parallel:
     if: ${{ !inputs.docs && inputs.only == '' }}
     strategy:
       fail-fast: false
       matrix:
-        check: [tests, lint]
+        check: [tests, tests2, lint]
         os: ${{ fromJSON(inputs.os) }}
         suite: [parallel]
+        exclude:
+          - {os: ubuntu-24.04, check: tests2}
         include:
           - os: ubuntu-24.04
             suite: parallel
@@ -482,7 +488,28 @@ jobs:
       - *test-checkout
       - if: runner.os == 'Linux'
         run: rustup target add x86_64-unknown-linux-musl
+      - if: startsWith(matrix.check, 'tests')
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/nextest.py
+      - id: identity
+        if: >-
+          startsWith(matrix.check, 'tests') && runner.os != 'Linux' && inputs.archives && !inputs.candidate &&
+          ((github.event_name == 'push' && startsWith(github.ref, 'refs/heads/mergify/merge-queue/')) ||
+           (github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && github.ref != 'refs/heads/main'))
+        continue-on-error: true
+        shell: bash
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -I tools/archive_key.py parallel >> "$GITHUB_OUTPUT"
+      - id: preflight
+        if: steps.identity.outputs.key
+        uses: orimovo/scurry@v0.3.0-beta.5
+        with:
+          role: preflight
+          preflight: restore
+          preflight-early: true
+          preflight-path: target/tests.tar.zst
+          preflight-key: ${{ steps.identity.outputs.key }}
+          preflight-exclude: site/locales
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: steps.preflight.outputs.preflight-hit != 'true'
         with:
           cache-bin: 'false'
           shared-key: frontend-frontend
@@ -492,15 +519,22 @@ jobs:
         run: cargo fmt --all --check
       - if: matrix.check == 'lint'
         run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
-      - if: matrix.check == 'tests'
-        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/nextest.py
-      - if: matrix.check == 'tests'
-        run: cargo nextest run --locked --features parallel-exec,host --bin kscript --test it -E 'kind(bin) | test(/^(parallel|parallel_reads)::/)'
+      - if: startsWith(matrix.check, 'tests')
+        shell: bash
+        env:
+          ARCHIVED: ${{ steps.preflight.outputs.preflight-hit }}
+          PART: ${{ runner.os == 'Linux' && '1/1' || matrix.check == 'tests' && '1/2' || '2/2' }}
+        run: |
+          build=(--locked --features 'parallel-exec,host' --bin kscript --test it)
+          if [[ "$ARCHIVED" == true ]]; then
+            build=(--archive-file target/tests.tar.zst --extract-to . --extract-overwrite)
+          fi
+          cargo nextest run "${build[@]}" --partition "count:$PART" -E 'kind(bin) | test(/^(parallel|parallel_reads)::/)'
       - name: Refuse a catalogue that its publisher did not sign
         if: matrix.check == 'signed'
         run: python3 -B tests/signed_catalogue.py
       - name: Name the failed tests
-        if: failure() && matrix.check == 'tests'
+        if: failure() && startsWith(matrix.check, 'tests')
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/failed_tests.py target/nextest/default/junit.xml
 
   # Start as siblings of the Linux archive producer. Scurry waits after setup.
@@ -522,6 +556,7 @@ jobs:
       KSCRIPT_TEST_BATCH_NATIVE: '0'
     steps: &scurry-steps
       - *test-checkout
+      - *native-compiler
       - *install-nextest
       - if: runner.os == 'Linux'
         run: rustup target add x86_64-unknown-linux-musl
