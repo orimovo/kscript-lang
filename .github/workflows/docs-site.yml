@@ -31,7 +31,10 @@ jobs:
       # After rust-cache: a partial cache restore empties target/.
       - name: Fetch the catalogue named by catalogue.json
         run: python3 -B tools/catalogue.py fetch --output target
-      - run: cargo build --locked --features ide --bin kscript
+      - name: Build the site CLI with debug checks and level-one optimisation
+        run: |
+          rustc --edition=2024 tools/host_test_rustc.rs -o target/site-rustc
+          RUSTC_WORKSPACE_WRAPPER="$PWD/target/site-rustc" cargo build --locked --features ide --bin kscript
       - name: Earlier releases, for the version picker
         if: (github.event_name == 'push' && !startsWith(github.ref, 'refs/heads/mergify/merge-queue/')) || github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/tags/v')
         continue-on-error: true

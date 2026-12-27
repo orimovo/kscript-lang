@@ -29,6 +29,19 @@ class QueueTests(unittest.TestCase):
         self.assertIn("pull_request:\n    paths: ['.mergify.yml']", full)
         self.assertIn("  ci-ok:\n    if: always()", full)
 
+    def test_the_queue_builds_the_site_once_under_the_gate(self):
+        workflows = ROOT / ".github/workflows"
+        docs = (workflows / "docs.yml").read_text()
+        site = docs.split("\njobs:\n  site:\n")[1].split("\n  released:\n")[0]
+        self.assertIn("if: ${{ !startsWith(github.head_ref, 'mergify/') }}", site)
+        # What makes the skip safe: ci.yml builds it on the queue commit and
+        # ci-ok refuses a site job that did not run there.
+        ci = (workflows / "ci.yml").read_text()
+        self.assertIn("changed=true  # Test the documentation site on the queue commit too.", ci)
+        self.assertIn("uses: ./.github/workflows/docs-site.yml", ci)
+        self.assertRegex(ci, r"(?m)^    needs: \[platforms, .*\bsite\]$")
+        self.assertIn('if $event == "push" or $chosen.catalogue == "false" then ["site"]', ci)
+
     def test_only_existing_module_names_enter_the_filter(self):
         names = selected(["tests/echo.rs", "src/parser/echo.rs", "tests/removed.rs",
                           "tests/x)|all().rs", "tools/check.py"], ROOT / "tests")
