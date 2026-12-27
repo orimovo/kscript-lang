@@ -33,8 +33,8 @@ class TestArchives(unittest.TestCase):
         self.assertEqual(WORKFLOW.count("RUSTC_WORKSPACE_WRAPPER:"), 1)
         compile_cli = producer.split("RUSTC_WORKSPACE_WRAPPER:")[0].rsplit("- if:", 1)[1]
         self.assertIn("matrix.suite == 'host'", compile_cli)
-        self.assertEqual(WORKFLOW.count("KSCRIPT_TEST_DOCS_DIR:"), 1)
-        share = tests.split("KSCRIPT_TEST_DOCS_DIR:")[0].rsplit("- if:", 1)[1]
+        self.assertEqual(WORKFLOW.count("KSCRIPT_TEST_DOCS_DIR:"), 2)
+        share = tests.rsplit("KSCRIPT_TEST_DOCS_DIR:", 1)[0].rsplit("- if:", 1)[1]
         self.assertIn("matrix.suite == 'host'", share)
         self.assertIn("steps.archive.outputs.ready == 'true'", share)
         self.assertIn("KSCRIPT_REQUIRE_RELEASED_CATALOGUE", share)
@@ -53,8 +53,16 @@ class TestArchives(unittest.TestCase):
                     self.assertIn("os: ${{ fromJSON(inputs.os) }}", job)
                     self.assertIn("suite: [default]", job)
                 self.assertIn("fail-fast: false", job)
-            self.assertIn(f"needs: archives{suffix}\n", consumer)
-            self.assertIn("if: inputs.archives && !inputs.docs && inputs.only == ''", producer)
+            if suffix:
+                self.assertIn(f"needs: archives{suffix}\n", consumer)
+                self.assertIn("if: inputs.archives && !inputs.docs && inputs.only == ''", producer)
+            else:
+                self.assertNotIn("needs:", consumer)
+                self.assertIn("!inputs.docs && inputs.only == ''", producer)
+                self.assertIn("github.run_attempt == '1'", consumer)
+                self.assertIn("SECONDS < 360", consumer)
+                self.assertLess(consumer.index("run: &parallel-tests"), consumer.index("gh api"))
+                self.assertIn("inputs.only == '' && (inputs.archives ||", consumer)
             self.assertIn("!cancelled() && !inputs.docs", consumer)
             if suffix:
                 self.assertIn("steps: *archive-steps", producer)
@@ -64,9 +72,12 @@ class TestArchives(unittest.TestCase):
             elif suffix == "-macos":
                 self.assertIn("shard: ${{ fromJSON(inputs.of == 4 && '[1, 2, 3, 4, 5, 6]' || inputs.shards) }}", consumer)
                 self.assertIn("inputs.of == 4 && matrix.os == 'macos-15' && matrix.suite == 'host' && 6 || inputs.of", WORKFLOW)
-            else:
+            elif suffix == "-windows":
                 self.assertIn("shard: ${{ fromJSON(inputs.shards) }}", consumer)
-        self.assertIn("if: contains(needs.*.result, 'success')", WORKFLOW)
+            else:
+                self.assertIn("inputs.only != '' && inputs.shards || '[1, 2, 3, 4, 5, 6, 7, 8]'", consumer)
+                self.assertIn("matrix.os == 'ubuntu-24.04' && matrix.suite == 'host' && inputs.only == '' && 8", WORKFLOW)
+                self.assertIn('python3 -B tools/host_shards.py ${{ matrix.shard }} "$PARTITIONS"', consumer)
         self.assertIn("shared-key: frontend-frontend", WORKFLOW.split("\n  frontend:\n")[1].split("\n\n")[0])
 
     def test_extra_partitions_cover_the_entire_windows_default_suite_once(self):

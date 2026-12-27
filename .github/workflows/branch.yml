@@ -62,6 +62,9 @@ jobs:
   tests:
     needs: start
     if: needs.start.outputs.run == 'true'
+    permissions:
+      contents: read
+      actions: read
     uses: ./.github/workflows/tests.yml
     with:
       os: '["ubuntu-24.04"]'

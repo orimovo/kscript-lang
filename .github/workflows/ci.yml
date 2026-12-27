@@ -77,12 +77,15 @@ jobs:
   # The checks, lint and Rust tests, which branch.yml also runs on every push.
   tests:
     needs: platforms
+    permissions:
+      contents: read
+      actions: read
     uses: ./.github/workflows/tests.yml
     with:
       candidate: ${{ inputs.candidate }}
       os: ${{ needs.platforms.outputs.os }}
-      # Main warms the Cargo cache with local builds. Queue commits and
-      # manually dispatched runs share each platform's nextest archives.
+      # Linux host workers always share a build. Other suites build locally
+      # on main to refresh their Cargo caches.
       archives: >-
         ${{ github.event_name != 'push' || startsWith(github.ref, 'refs/heads/mergify/merge-queue/') }}
       shards: '[1, 2, 3, 4]'
