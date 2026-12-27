@@ -3,7 +3,7 @@
 //! fills in. Accepted programs run alike on the VM and as built programs.
 use crate::model_records::Project;
 
-const LIB: &str = r#"
+pub(crate) const LIB: &str = r#"
 export interface FieldType { name: string, nullable: bool, refinement: string?, default: any, relation?: Relation, hidden?: bool, targets?: list<string>, references?: map, filled?: bool, cascade?: bool, setNull?: bool }
 export interface Relation { kind: string, by: string, to?: string, key?: string, toKey?: string, target?: string, model?: Model, through?: Model }
 export enum Filled { Id, Stamp }
@@ -543,4 +543,25 @@ fn the_editor_completes_the_fields_a_condition_tests() {
         assert_eq!(offered(marked), all, "{marked}");
     }
     assert_eq!(offered("Author->where(.na▏)"), ["name"]);
+    // Nothing written yet: a condition, a value by name, or the labels.
+    assert_eq!(
+        offered("Author->where(▏)"),
+        [
+            ".chief", ".id", ".name", "chief: ", "id: ", "name: ", "test: ", "values: "
+        ]
+    );
+    assert_eq!(
+        offered("Author->most(▏)"),
+        [".chief", ".id", ".name", "column: ", "test: "]
+    );
+    assert_eq!(
+        offered("Author->where(.id > 3 and ▏)"),
+        [".chief", ".id", ".name"]
+    );
+    assert_eq!(offered("Author->where(na▏)"), ["name: "]);
+    // A loop takes the model from the verb that gives the rows.
+    assert_eq!(
+        offered("fn all(): list<Author> => []\nfor a in all() {\n    echo a.▏\n}"),
+        ["books", "chief", "id", "name"]
+    );
 }

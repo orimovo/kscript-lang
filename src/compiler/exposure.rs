@@ -60,7 +60,14 @@ pub(super) fn declared<'a>(
     module: &'a Module,
     name: &str,
 ) -> Option<(&'a str, &'a [Arg], &'a [Child])> {
-    module.stmts.iter().find_map(|stmt| {
+    declared_in(&module.stmts, name)
+}
+
+pub(super) fn declared_in<'a>(
+    stmts: &'a [Stmt],
+    name: &str,
+) -> Option<(&'a str, &'a [Arg], &'a [Child])> {
+    stmts.iter().find_map(|stmt| {
         let value = match &stmt.kind {
             S::Bind {
                 name: n,

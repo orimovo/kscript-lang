@@ -51,6 +51,7 @@ pub(crate) struct Reached {
     local: Names,
 }
 
+#[cfg(feature = "ide")]
 impl Reached {
     pub(crate) fn holds(&self, package: &str) -> bool {
         self.names.contains(package)
@@ -1044,6 +1045,7 @@ fn relock(
 
 /// The locks of a project as `lib update` finds them, before it moves a
 /// library. It renews every one of them or none.
+#[cfg(feature = "ide")]
 pub(super) struct Renewal {
     root: PathBuf,
     /// Each lock that exists: whether it is the development one, and its text.
@@ -1052,6 +1054,7 @@ pub(super) struct Renewal {
     manifest: Value,
 }
 
+#[cfg(feature = "ide")]
 impl Renewal {
     pub(super) fn of(app: &Package) -> Self {
         let locks = [false, true].into_iter().filter_map(|dev| {
@@ -1148,6 +1151,7 @@ impl Renewal {
 }
 
 /// Writes each lock, or puts back the ones that were written.
+#[cfg(feature = "ide")]
 fn write_all(locks: &[(PathBuf, &str, Lock)]) -> Result<()> {
     for (at, (path, _, lock)) in locks.iter().enumerate() {
         if let Err(e) = lock.write(path) {
@@ -1160,6 +1164,7 @@ fn write_all(locks: &[(PathBuf, &str, Lock)]) -> Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "ide")]
 impl Lock {
     /// This lock with every program it lists, and the tests, read again as they
     /// are now. Nothing, when one of them cannot be.

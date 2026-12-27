@@ -115,6 +115,7 @@ fn packed_sources() -> Vec<String> {
 }
 
 /// Those that only a program with a host needs: `sockets`, then `system`.
+#[cfg(any(feature = "host", test))]
 fn packed_host() -> Vec<String> {
     unpack(include_bytes!(concat!(env!("OUT_DIR"), "/host.pack")))
 }

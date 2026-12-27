@@ -21,8 +21,9 @@ def durations(platform=sys.platform):
 
 
 def default_durations(platform=sys.platform):
-    # Run 52155928296, first nextest summary per frontend-default job. Sum
-    # PASS times by name per OS in ms. Keep names >= 2 s on at least one OS.
+    # Runs 52157509268, 52159805483, 52163113557. For each OS sum PASS ms
+    # per name through the first frontend-default summary on each worker.
+    # Average across runs and keep names averaging >= 2 s on any OS.
     with Path(__file__).with_name("default_times.tsv").open(newline="") as table:
         return {row["name"]: int(row[platform]) for row in csv.DictReader(table, delimiter="\t")
                 if int(row[platform]) > 0}
@@ -35,7 +36,7 @@ SITE_TESTS = (
 )
 
 
-def partition(cases, times, shard, count, *, default=False):
+def partition(cases, times, shard, count, *, default=False, platform=sys.platform):
     if not 1 <= shard <= count:
         raise ValueError("Invalid shard")
     # --exact selects a name across all binaries. Keep those cases together.
@@ -47,9 +48,14 @@ def partition(cases, times, shard, count, *, default=False):
         costs[first] += costs.pop(second)
     loads = [0] * count
     if default:
-        # The last worker also compiles the formatter and checks examples.
-        # Reserve ~20 s across four slots, capped for small suites.
-        loads[-1] = min(80000, sum(costs.values()) // (2 * count))
+        # Measured extra seconds outside the default suite for worker 2
+        # (meter) and the last worker (formatter and examples). Convert
+        # to aggregate test milliseconds and cap for small inventories.
+        slots, meter, formatter = {"darwin": (3, 6, 32), "win32": (4, 10, 29)}.get(platform, (4, 2, 19))
+        cap = sum(costs.values()) // (2 * count)
+        if count > 2:
+            loads[1] = min(meter * slots * 1000, cap)
+        loads[-1] = min(formatter * slots * 1000, cap)
     names = set()
     for name in sorted(costs, key=lambda key: (-costs[key], key)):
         index = loads.index(min(loads))
