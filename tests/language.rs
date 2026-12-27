@@ -155,6 +155,17 @@ fn checked_failures() {
     }
 }
 
+/// Parity row 01-123.
+#[test]
+fn a_function_that_never_ends_is_told_of_recursion() {
+    let s = Script::new("fn down(n: int): int => down(n + 1)\necho down(0)\n");
+    let err = s.fails("run", "KS_RESOURCE_LIMIT");
+    assert_eq!(
+        err["message"],
+        "Too much recursion: at most 256 calls can be inside each other"
+    );
+}
+
 #[test]
 fn scope_ranges_and_short_circuit() {
     let s = Script::new(

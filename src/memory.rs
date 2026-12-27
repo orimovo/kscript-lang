@@ -498,8 +498,24 @@ pub fn check() -> Result<(), &'static str> {
     if left() < 0 { more() } else { Ok(()) }
 }
 
-/// What a person who ran out of the budget can do. Nobody else reads it.
+thread_local! {
+    /// Whether the last call that found no room was one too many inside each other.
+    static DEEP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The failure of a call with no frame left for it.
+#[cold]
+pub fn deep() -> String {
+    DEEP.set(true);
+    crate::runtime::LIMIT.into()
+}
+
+/// What a person who ran out of the budget, or of calls, can do. Nobody else
+/// reads it.
 pub fn said(code: &str) -> Option<String> {
+    if code == crate::runtime::LIMIT && DEEP.take() {
+        return Some("Too much recursion: at most 256 calls can be inside each other".into());
+    }
     (code == CODE).then(|| {
         let most = pool().budget / MB;
         format!("The program needs more than its {most} MB. Give it more with --memory")

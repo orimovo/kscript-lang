@@ -1363,7 +1363,7 @@ impl Program {
                     let base = locals.len();
                     let count = self.bodies.get(id as usize).ok_or("KS_INSTRUCTION")?.slots;
                     if frames.len() >= 256 || count > 65_536 - base {
-                        return Err(LIMIT.into());
+                        return Err(crate::memory::deep());
                     }
                     locals.resize(base + count, Val::Null);
                     for &slot in args.iter().rev() {
@@ -1400,7 +1400,7 @@ impl Program {
                     let base = locals.len();
                     let slots = self.bodies.get(id).ok_or("KS_INSTRUCTION")?.slots;
                     if frames.len() >= 256 || slots < count || slots > 65_536 - base {
-                        return Err(LIMIT.into());
+                        return Err(crate::memory::deep());
                     }
                     locals.resize(base + slots, Val::Null);
                     for slot in (0..count).rev() {
