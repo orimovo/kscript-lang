@@ -120,6 +120,7 @@ mod mcp;
 mod mcp_http;
 mod memory;
 mod method_wins;
+mod method_docs;
 mod methods;
 mod mistakes;
 mod model_binding;

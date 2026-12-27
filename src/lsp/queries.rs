@@ -19,11 +19,26 @@ fn entry(name: &str, signature: &str, description: &str) -> Value {
 
 fn method(receiver: &str, name: &str, count: usize, result: &str) -> Value {
     let qualified = format!("{receiver}->{name}");
-    let args: Vec<_> = (1..=count).map(|n| format!("arg{n}")).collect();
+    let found = crate::method_docs::lookup(receiver, name, count);
+    let args: Vec<String> = match &found {
+        Some(doc) => doc.parameters.iter().map(|&p| p.to_owned()).collect(),
+        None => (1..=count).map(|n| format!("arg{n}")).collect(),
+    };
+    let description = match &found {
+        Some(doc) if !doc.example.is_empty() => {
+            let example = doc.example.replace("; ", "\n");
+            format!(
+                "{}.\n\nExample:\n{example}\nprints {}",
+                doc.description, doc.prints
+            )
+        }
+        Some(doc) => format!("{}.", doc.description),
+        None => format!("A {receiver} method taking {count} arguments. Returns {result}."),
+    };
     let mut data = entry(
         &qualified,
         &format!("{qualified}({}): {result}", args.join(", ")),
-        &format!("A {receiver} method taking {count} positional arguments. Returns {result}."),
+        &description,
     );
     data["parameters"] = json!(args);
     data
