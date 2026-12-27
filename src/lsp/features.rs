@@ -681,6 +681,16 @@ impl Server {
                 {
                     actions.extend(self.import_fixes(uri, &a, &selection));
                 }
+                if self.file_actions
+                    && only.is_none_or(|items| {
+                        items
+                            .iter()
+                            .any(|v| v.as_str().is_some_and(|k| "refactor.move".starts_with(k)))
+                    })
+                    && let Some(actions) = answer["actions"].as_array_mut()
+                {
+                    actions.extend(a.move_type(uri, params));
+                }
                 answer
             }
             "textDocument/documentSymbol" => a.outline(),

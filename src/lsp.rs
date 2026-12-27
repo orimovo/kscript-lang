@@ -19,6 +19,7 @@ mod imports;
 mod markup;
 mod mask;
 mod migrations;
+mod move_type;
 mod navigation;
 mod queries;
 mod routes;
@@ -296,6 +297,8 @@ impl Document {
 struct Server {
     protocol: Handler,
     editor: bool,
+    /// The library and the client both take a code action that makes a file.
+    file_actions: bool,
     formatting: bool,
     docs: Vec<Value>,
     legend: Value,
@@ -329,6 +332,7 @@ impl Server {
             protocol: Handler::compile(source, "reply").map_err(io::Error::other)?,
             documents: HashMap::new(),
             editor: false,
+            file_actions: false,
             formatting: cfg!(feature = "fmt")
                 && !workspace.omit_fmt
                 && crate::tool_root().is_ok_and(|root| modules::check_fmt(&root).is_ok()),
@@ -529,6 +533,13 @@ impl Server {
                 if init["result"]["capabilities"].is_object() {
                     self.editor = true;
                     self.docs = queries::documentation();
+                    self.file_actions = init["result"]["capabilities"]["experimental"]
+                        ["kscriptFileActions"]
+                        == true
+                        && params["capabilities"]["workspace"]["workspaceEdit"]
+                            ["resourceOperations"]
+                            .as_array()
+                            .is_some_and(|all| all.iter().any(|kind| kind == "create"));
                     let capabilities = &mut init["result"]["capabilities"];
                     self.legend = capabilities["semanticTokensProvider"]["legend"].clone();
                     if cfg!(feature = "css") {

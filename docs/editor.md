@@ -76,6 +76,10 @@ Inside the quotes of a migration step, completion offers the tables and columns 
 
 A `.ks.css` or `.ks.scss` file is checked while you type: what `kscript css` would refuse is underlined as `KS_CSS`, with 0 in the place of each `{$name}`. Colours, completion and hover are the editor's own for CSS and SCSS.
 
+## Move a type to its own file
+
+On a `struct`, `enum` or `type` that the file does not export and that needs no other name of the file, the light bulb offers **Move Point to point.kscript**. It makes the file and imports the type back. It needs `kscript/lsp` 0.3.2 or later and an editor that can make files from an edit.
+
 ## Mistakes
 
 The editor shows what `kscript check` lists, while you type and for every file at once.
