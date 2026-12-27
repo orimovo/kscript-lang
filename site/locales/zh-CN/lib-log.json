@@ -1,0 +1,22 @@
+{
+"-TXsjdYVVwTerJ6UyjtrhR":"如期发生的事情。",
+"1H6HdjnuUj-rkECIZt8Cc5":"日志记录器会在每行中注明日志来自程序的哪个部分。",
+"8wF3jUtcsV8BbFX6T4guQs":"<code>entries()</code> 提供给测试的内容：该行的名称和值，其中隐藏项为 <code>&lt;hidden&gt;</code>。",
+"92Pnvdhju0TW-V4dCR5Cun":"献给寻找故障的人。仅使用 <code>--log-level debug</code> 编写。",
+"9rSu14k3F8vz8JVPDcp2_o":"需要用户留意的内容，但程序会继续运行。",
+"FDhQOjqsFhVaXrKr4uv4nb":"在测试中：目前记录的内容，无论级别如何。这里不会打印任何内容。在其他地方会因 KS_TEST_ONLY 失败。",
+"Fo6wVYu9bKk3WRZ3ukn2xM":"kscript/log",
+"NXqI0JDCh8sFoycv0C6EOO":"<a href=\"#fn-warn\">警告</a>",
+"OFihtEIIzzEE9ifgisX8sb":"kscript/log · KScript 文档",
+"PghfsixNp9UabMzb9XX46b":"<a href=\"#fn-enabled\">已启用</a>",
+"U-pCvuWfOBdAHCGgpdN4L1":"带有名称的日志记录器，或带有每条日志行都包含的字段的日志记录器。",
+"U4HgCHQFDdTfSjodM9cC9q":"从最轻微到最严重。",
+"WUIRfIr4DBXV5edKiLmLjD":"<a href=\"#fn-Logger\">日志记录器</a>",
+"bEY0E7IbI7XDur1woyeE_c":"<a href=\"#fn-debug\">debug</a>",
+"gc2grvNnZUhMVAsC71QMUe":"是否写入此级别的行。仅当工作内容需要该行时才询问。",
+"je4hB2sRSBXksNlbzgvk0U":"<a href=\"#fn-named\">命名</a>",
+"pTMATlCA7Tcbx80uHKxs-E":"<a href=\"#type-Logger\">日志记录器</a>",
+"qyT5h5LzH348sDaei5uGaa":"<a href=\"#fn-entries\">条目</a>",
+"rRq_Z0KtCfKs-tuxsqmFCI":"发生了故障。",
+"wonmJsCib-7laiwAeh44qg":"一个会将这些字段添加到每行日志中的记录器。"
+}

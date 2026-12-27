@@ -1,0 +1,21 @@
+{
+"0-rFNMG8EhwQufTrn-XSUj":"수식의 명령이에요. 각 표는 하나의 텍스트예요. 수식마다 맵을 다시 만들기 때문이에요. 이름, 해당 문자가 쓰는 문자, 그리고 <code>Node</code>에서처럼 종류를 포함해요. 문자의 첫 번째 이름은 <code>mathSource</code>가 쓰는 이름이에요.",
+"0RV8ERHbSujbu1tkl5bc42":"읽을 수 없는 수식이에요. <code>command</code>은(는) 읽기를 멈춘 명령, 기호 또는 이름이고, <code>at</code>는 1부터 세는 위치예요.",
+"3POMd3c9UmfNNNq8pPfDoF":"수식을 <code>\\\\frac\\{1\\}\\{2\\}</code>처럼 구성 요소로 읽어, 수식을 그리는 라이브러리에서 사용할 수 있게 해요. KScript가 백슬래시와 중괄호를 그대로 두도록 작은따옴표로 작성하세요. 알 수 없는 명령어와 그 이름, 또는 2,000자를 초과하거나 12단계를 넘는 항목에 대해 MathError를 발생시켜요.",
+"8mWj9CJn-wc7K5Z_JJUKUF":"아래에 적힌 내용이 단어 아래로 들어가면 별표를 사용해요.",
+"9P5D41TENtlBoBvRWJ7WK5":"PLAIN 순서에 따른 글꼴 문자예요.",
+"B0CvMBQONGI6Zb3ofdTmfV":"<a href=\"#fn-mathLetter\">mathLetter</a>",
+"C_oeWcIM318wFwJ1GJFdmf":"수식용 글꼴에서 문자로 지정된 글자나 숫자예요. 예를 들어 <code>bb</code>의 <code>R</code>은 <code>ℝ</code>예요. 다른 문자는 그대로 유지돼요. 글꼴은 <code>bf</code>, <code>bb</code>, <code>cal</code>, <code>frak</code>, <code>sf</code>, <code>tt</code>예요.",
+"DYmiPBdfNGGsavZDgsWYOQ":"LaTeX가 그대로 출력하는 텍스트예요. LaTeX에서 의미가 있는 각 문자를 의미가 없도록 써요.",
+"F2Kum9OVV3Yp5cd_7sBjj0":"읽어 온 내용을 바탕으로 다시 작성한 수식의 LaTeX 조각이에요. 다른 내용은 넣을 수 없어요. amsmath, amssymb, mathtools 패키지가 필요해요.",
+"GfoelwFD6HHRW17QwAOH4R":"수식의 한 부분이에요. 목록에는 한 행을 구성하는 부분들이 순서대로 들어 있어요. 원자의 <code>kind</code>은(는) <code>o</code> 일반 항목, <code>b</code> 두 값 사이에 있는 <code>+</code> 같은 항목, <code>r</code> <code>=</code> 같은 관계 연산자, <code>(</code> 또는 <code>)</code> 같은 괄호, <code>p</code> 문장 부호예요. 이 값은 항목 주변의 간격을 정해요. <code>font</code>은(는) 비어 있거나 <code>rm</code>, <code>bf</code>, <code>it</code>, <code>sf</code>, <code>tt</code>, <code>bb</code>, <code>cal</code> 또는 <code>frak</code>이에요. 분수의 <code>size</code>은(는) 독립된 줄의 수식 크기를 위한 <code>d</code>, 줄 안의 수식 크기를 위한 <code>t</code> 또는 빈 값이에요. <code>limits</code>는 독립된 줄의 수식에서 연산자 위아래에 놓일 내용을 지정해요. <code>named</code>는 <code>lim</code>처럼 단어인 항목을 표시해요. <code>form</code>는 환경 이름이고, 각 열의 <code>sides</code>에는 <code>l</code>, <code>c</code> 또는 <code>r</code>가 있어요. <code>accent</code>은(는) <code>hat</code> 같은 이름이에요.",
+"HwJyTACN6136ch8CwmGOnr":"보유한 텍스트에서 <code>docblock</code>를 검사해요. 더 긴 원본은 <code>most</code>로 요청하며, 최대 262144자까지 가능해요.",
+"NLVxWuRdTEG34jTL2YIwwQ":"<a href=\"#fn-mathKind\">mathKind</a>",
+"UqNdUVSPuucJ-GROaSBkmu":"행렬의 셀이에요.",
+"W0EhpoO-XuAKMtYeN_AxMe":"<a href=\"#fn-mathSource\">mathSource</a>",
+"W12N63uMWVQi6MmE_HtVhw":"<a href=\"#type-Node\">Node</a>",
+"WNjsuzNtyzfeoFBWB5QXwG":"<a href=\"#fn-mathml\">mathml</a>",
+"ZRQcEkLGvhaSl9PqgT2pKp":"조각의 종류예요. <code>f</code>는 연산자이거나 <code>sin</code> 같은 단어예요.",
+"dCWL-LzUElOjZctPt4LPWB":"알맞은 크기가 자동으로 정해져요.",
+"z_LoR2G-jY0rV-8aYbySXQ":"브라우저가 스크립트 없이 그리는 MathML 형식의 수식이에요. <code>block: true</code>는 단독 줄에 표시할 때 사용해요. 모든 문자가 이스케이프되므로 그대로 페이지에 넣을 수 있어요."
+}

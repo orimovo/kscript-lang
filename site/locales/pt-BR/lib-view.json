@@ -1,0 +1,16 @@
+{
+"-ENM5Lc3zig6KQ-VaMFaXE":"<a href=\"#fn-escapeCss\">escapeCss</a>",
+"51mfUa7JFB-ChDxhHwqwSr":"<a href=\"#fn-escapeAsset\">escapeAsset</a>",
+"5FDDOpXag1szAliZhWhOYF":"<a href=\"#fn-attributes\">atributos</a>",
+"9QKJPykfZmKq5LIQnGQ_GQ":"Outro idioma de uma página. <code>og</code> é sua forma Open Graph, como <code>en_GB</code>.",
+"Dsh1h-KUP1kNv7d_ICSveP":"<a href=\"#type-Alternate\">Alternativa</a>",
+"Gngfi6VAYmppvW-YGVTeL2":"<code>styles</code>, <code>scripts</code> e <code>manifest</code> são arquivos deste site, como <code>/assets/app.css</code>. Coloque os de outro host no <code>&lt;head&gt;</code> da própria página. <code>xDefault</code> é o endereço para leitores que não falam nenhum dos idiomas listados.",
+"INzdgiREQvP5HQp2Zq5_8A":"O que uma página diz sobre si mesma, para <code>&lt;k:page&gt;</code>. Um campo vazio não escreve nada.",
+"KLLSxfryAssXWEjHzV0rsz":"O documento que envolve um <code>&lt;k:page&gt;</code>, que o compilador chama com as tags no <code>&lt;head&gt;</code> do autor e o <code>&lt;body&gt;</code> inteiro.",
+"PhUQgSH6PCQ1nQXoBX0NXL":"Os atributos que uma biblioteca de componentes solicita em uma única tag, como <code>{name: &quot;_call&quot;, value: &quot;add&quot;, checked: true}</code>. Um valor de <code>true</code> escreve apenas o nome, e <code>false</code> e <code>null</code> não escrevem nada. Todos os outros valores são escapados. Um nome que possa executar ou carregar algo é recusado.",
+"Y4hxIm-wXtiGAYh69-Piap":"<a href=\"#fn-Alternate\">Alternativo</a>",
+"YtTB4-Ujqlw_wMktXVG97d":"<a href=\"#fn-Page\">Página</a>",
+"jBWy5WjU4IRr0_Nc1yxXjf":"Um único nome no caminho literal de um script ou folha de estilos, como <code>app</code> em <code>/assets/app.js</code>: letras, dígitos, <code>-</code>, <code>_</code> e <code>.</code>. Não pode indicar outra pasta, nem mesmo com codificação percentual, pois muitos servidores decodificam o caminho antes de verificá-lo.",
+"trs3rvJpd-RUnE9PRVpvaw":"Versão <code>0.1.0-rc.10</code> · Depende de <a href=\"../../lib/html/\">kscript/html</a>",
+"yr2JNsaRTdpZzpzu9SqGGn":"Texto para um valor em <code>style</code> ou um atributo de cor: <code>#8A50FF</code>, uma palavra como <code>red</code>, um número como <code>1.5em</code> ou gradientes desses. Qualquer outra coisa é rejeitada, nunca corrigida: nenhum texto aceito pode encerrar uma declaração, abrir outra função, uma string ou um comentário, nem sair do atributo."
+}

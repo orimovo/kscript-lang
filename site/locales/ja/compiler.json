@@ -1,0 +1,21 @@
+{
+"-XHIs6pml3XsKu1QALjw17":"修正",
+"032Dl9RVQN-Z3ns0q-OC8w":"構文",
+"6IxOucC9nuc9EBP97JtQFc":"確信が持てない場合",
+"Fb9hgrXMhLbqyF-6mJ15kU":"<a href=\"https://github.com/orimovo/kscript-lang/blob/main/src/fixes.rs\">One place</a> は、エディター、JSON、[<code>check --fix</code>](formatting.md#correct-mistakes) での誤りを編集可能な形に変換します。<code>certain</code> が設定されるのは、コンパイラーが意図を把握できる場合だけです",
+"IKLENP2-BtBd_kgXr8Yk0B":"Intel と Apple Silicon での実行、<a href=\"../desktop/#make-an-app-to-open-with-a-double-click\">アプリバンドル</a>、署名、公証",
+"JLSM64Q3a21JErGBHZI0Nt":"<a href=\"https://github.com/orimovo/kscript-lang/blob/main/examples/bench/gc.kscript\">ストレスケース</a>では、反復ごとに1つのリストと1つのマップを作成します。カウントは、1回の実行で使われたコレクションオブジェクトの個数（重複なし）を表します。<code>peakLive</code>は高水位点を測定します。<code>live</code>はクリーンアップ後に残る量を測定します。<code>cargo test --locked --test it -- gc:: scope::</code>を実行して、エイリアス、ネストした制御フロー、エラー、および両方の経路から得られるレポートが同一であることを確認してください。アロケーターの処理量は、<a href=\"../performance/\">割り当てゲート</a>を使って別途追跡してください。いずれか一方の測定だけでは、常駐メモリの総量や、信頼できないプログラムに対する上限は確認できません。",
+"OKoMRaLunWf1dAAkV7S_rg":"コンパイラーはインポートを解決し、必要なロックを検証し、プログラムをチェックして型付き操作に変換します。<a href=\"https://github.com/orimovo/kscript-lang/blob/main/src/image.rs\">エンコーダー</a>は、数値、文字列、バインディング、精緻化、命令をデータとして格納します。まずすべてのテキストをまとめ、その後に32ビットワードを格納します。",
+"ORb9qrc00SqAtqeQP0X1y5":"パーサー、エディター、リゾルバーは信頼できない入力を処理します。<a href=\"https://doc.rust-lang.org/book/ch04-01-what-is-ownership.html\">Rustの所有権</a>により、コンパイル時にオブジェクトのライフタイムを強制できます。コンパイラー、ランタイム、生成されるアプリケーションでは、unsafeコードを禁止します。唯一の例外は、生成プログラムにそのまま組み込まれる<a href=\"https://github.com/orimovo/kscript-lang/blob/main/meter/src/lib.rs\">独自のcrate</a>です。このcrateには、カウント用アロケーター（12月23日決定、ユーザー、<a href=\"../security/#memory-budget\">ルール</a>）と、標準ライブラリにはない<a href=\"../security/#asking-a-person\">隠しパスワード</a>の背後にあるシステムコールが含まれます。採用しなかった代替案は次のとおりです。システムに常駐メモリを問い合わせる方法は、確認のたびにファイル読み取りが発生し、どのリクエストがメモリを使用したかも分かりません。また、以前試した手動で値を数える方法では、一時的なテキストを見逃しました。依存関係と、将来のバックエンド境界については、別途レビューします。メモリ安全性だけでは、パッケージの権限を強制したり、リソース枯渇を防いだりすることはできません。",
+"ReupruVbSIffvMB2FiXZW_":"<a href=\"https://github.com/orimovo/kscript-lang/blob/main/src/backend.rs\">ビルダー</a>は、事前にリンクされた実行ファイルを選び、読み取り専用のデータスロットに値を設定し、既存の出力を上書きせずに新しいファイルを公開します。スロットのサイズは4 KiB、256 KiB、または16 MiBのため、大きなプログラムでは見かけのサイズが段階的に増えることがあります。[<code>build.files</code>のファイル](security.md#files-inside-a-built-program)は同じスロット内でプログラムの後ろに置かれますが、ランタイムはまだ読み込みません。使われていないパディングはCLIから除外されます。アプリケーションが読み取るのは自身のスロットだけです。プロジェクトキャッシュ、外部バイトコードローダー、アプリケーション側でのコンパイルは関与しません。プログラム全体は、実行開始前に一度だけ読み込まれ、検証されます。プログラムが途中で切れている、長すぎる、UTF-8ではないテキストを含む、または未知の命令を含む場合、<code>KS_IMAGE</code>で終了します。インデックスの値は、コンパイラーだけが書き込むため検証されません。テキストは実行ファイル内の元の位置に保持され、すべてのワーカーとヘルパースレッドは同じプログラムを実行します。",
+"cRlIFa6IBJpGk2gaJflMw9":"パーサーは、失敗した文と同じ深さで始まる次の行から解析を続けます。開き括弧またはテキストの後で停止します",
+"dq2cdqrbOadevPgUReSJJI":"<a href=\"#how-every-mistake-is-found\">間違いを検出する仕組み</a>",
+"e8JLUze9r_AST5jJLrVPXC":"間違いによって起きること",
+"fLKMqRQKvVTMMTPN0yS2b8":"なぜ再度読み込む必要があるのでしょうか",
+"jJEKMowNTHUs0uROlvWr41":"その文が宣言する名前、失敗したインポート、不明な型のパラメーター、そして戻り値の型が明示されていない関数が失敗した場合の結果です。これらのいずれかを使うものも、すべて取り除かれます",
+"mzN_fSnkSrO1Vjw5jKZk89":"<a href=\"../performance/#what-a-list-of-every-mistake-costs\">コマンドの一部と48 KBの範囲</a>を読み取ります。エラーがある場合のみです。ソースを32 MiB読み取るか、500回パスを実行すると停止し、残りをカウントします",
+"nORqua9NQ5RSFfujh96fji":"正しいプログラムは一度でコンパイルされ、誤りがあれば最初の誤りで停止します。<a href=\"https://github.com/orimovo/kscript-lang/blob/main/src/modules/mistakes.rs\">1つのモジュール</a>が、その箇所とそれに依存するすべてを除いてプログラムを再度読み込み、ほかに問題がなくなるまで続けます。この読み込みは<a href=\"https://github.com/orimovo/kscript-lang/blob/main/src/compiler/every.rs\">誤りがあっても続行する</a>ため、50個の誤りがあっても、50回ではなく数回の読み込みで済みます。<a href=\"../formatting/#find-mistakes\">リスト</a>は本番コマンドを含むすべてのコマンドで同じで、エディターでも同じです。",
+"pW7KiChbFdHYN83D2-6jCr":"1つの誤りがほかの誤りを隠すことがあり、その誤りから導かれる情報を伝えてはいけません。それらを区別できるのは、誤りのない読み取りだけです。",
+"tMbNOON933irDCjuguqygN":"すべての誤りを見つける方法",
+"uS7GlCmdZnLA9IAbb1Dsvh":"何も報告しません。ほかの問題を修正するまで一覧から問題が漏れることがあります。また、存在しない問題が一覧に含まれることはありません"
+}

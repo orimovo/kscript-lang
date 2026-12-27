@@ -1,0 +1,16 @@
+{
+"3p9XjEKh0cJcMvvZKJEU3F":"kscript/session",
+"9V8XKQaqkH1NSBdbWfamng":"Olvida un valor.",
+"G1DquvycUj7yG_-Gn0zceS":"Un valor ocupa más de 4096 bytes en JSON o hay uno de más para este visitante.",
+"HZXiZsGiTpxAhDDkIay8kI":"Lo que se guardó para este visitante, con el tipo que solicites. Es nulo si no hay nada, si ha caducado o si ya no coincide con ese tipo.",
+"KFjkuafvhJBy1FoQbzFqQR":"Nombre de un valor: letras, dígitos, <code>.</code>, <code>_</code> y <code>-</code>, como máximo 64.",
+"TWDQG5oWHKFYYh_Cf2EUYU":"Olvida todo lo relacionado con este visitante, por ejemplo, al cerrar sesión.",
+"X-ytH4PczTt_6h-GfxJr7D":"Guarda un valor para este visitante mientras vuelva en un plazo de dos semanas. <code>keep</code> le asigna una fecha de caducidad propia, como máximo a 30 días desde ahora.",
+"Y7OvbLdZ0u0CzbcF3Myike":"El proveedor no respondió.",
+"cauQlyKvPETar-ETicM4BK":"<a href=\"#type-SessionLate\">SessionLate</a>",
+"hLpLuKSq7JktX3aTuPXnp8":"<a href=\"#type-SessionLimit\">SessionLimit</a>",
+"kQeXawhUrIkmoKmWxuiKx7":"kscript/session · Documentación de KScript",
+"o6MKSTEuC9thkNV59oTtma":"<a href=\"#type-SessionError\">SessionError</a>",
+"tDK2aqa199Jnbv2XQPKn9R":"La respuesta ya se había enviado, así que su cookie no puede identificar al visitante.",
+"zIPY7-7PUnYv6FQnLdXz5W":"Versión <code>0.1.0-rc.1</code> · Depende de <a href=\"../../lib/http/\">kscript/http</a>, <a href=\"../../lib/service/\">kscript/service</a>"
+}

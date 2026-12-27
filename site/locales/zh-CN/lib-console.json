@@ -1,0 +1,19 @@
+{
+"-fwn_-TNYlzwOvyRynAjLZ":"<a href=\"#fn-Stopwatch\">秒表</a>",
+"1_l3qjQtTPX-Sca8_r-NTJ":"带有单元格边框的记录、映射或列表表格。",
+"47n9YPPfm2QLYwtq0mf7Lb":"kscript/console",
+"4n2_0oAf1faBAV9ym9F0Dh":"<a href=\"#type-Lap\">圈</a>",
+"7QZGOyJCVO13r0Ymyemn0f":"版本 <code>0.2.0</code> · 依赖 <a href=\"../../lib/markdown/\">kscript/markdown</a>、<a href=\"../../lib/terminal/\">kscript/terminal</a>",
+"9PrrGUWQBOb8Z66FJ_lFIP":"测量一次运行中各部分的耗时。使用 <code>stopwatch()</code> 在 <code>var</code> 中创建一个计时器，并在每个部分之后调用 <code>watch-&gt;lap(&quot;load&quot;)</code>。",
+"HLFYbHoZPkPWDFncj0KzSv":"运行一个步骤，并打印 DONE 或 FAIL，以及步骤名称和耗时。它会返回该步骤的返回值；如果步骤失败，错误会传递给你的脚本。",
+"O8-d8XChl0lHgY19oJna-8":"kscript/console · KScript 文档",
+"RWG0DaBtZm81NiwUHhRg6Y":"从现在开始计时的秒表。",
+"X2DGhz7VEaeJmsfMnCmvvE":"<a href=\"#type-ConsoleError\">ConsoleError</a>",
+"dCAkgnh_ay6zvlFoTi23lN":"这些行并非行、数量超过表格容量，或者 side 不是 <code>left</code>、<code>center</code> 或 <code>right</code>。",
+"gJfIoWM4TY3nZpy7yVZrgE":"<a href=\"#type-Stopwatch\">秒表</a>",
+"jwwMZWUQ34kl0eUhechFBI":"秒表计时的一次运行片段：其名称、开始时间（以秒表启动后的毫秒数表示）以及耗时。",
+"qLi41GgNE1ZhDDc9H8ArPd":"<a href=\"#fn-stopwatch\">秒表</a>",
+"rmhn-KhxdpYkDuXiRe3VGf":"<a href=\"#fn-step\">步</a>",
+"sAEkVuB-fnUrqRNl8NNWFS":"<code>columns</code> 用于选择名称及其顺序；否则按字母顺序排列所有名称。列表类型的行没有名称，因此 <code>titles</code> 是一个标题列表。记录类型的 <code>titles</code> 是一个映射，例如 <code>{price: &quot;Price&quot;}</code>。<code>align</code> 会为列设置 <code>left</code>、<code>center</code> 或 <code>right</code>。如果不设置，数字或货币列会靠右对齐。<code>borders: false</code> 会在列之间留出两个空格。",
+"u_L-lMs7h975l08Zk01YHP":"适用于终端的 Markdown 文本：标题、粗体和斜体文字、列表、任务、引用、代码、分隔线和表格。链接地址紧跟在链接后面。使用 <code>terminal.print</code> 打印；输出到文件或管道时，它会省略颜色。与 <code>kscript/markdown</code> 一样，会抛出 MarkdownError。"
+}

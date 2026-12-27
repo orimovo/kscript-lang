@@ -1,0 +1,11 @@
+{
+"16PCZNUwn2ec38mdomevV-":"Как save, но заменяет существующий файл. Требуется --edit; для пакета также требуется &quot;edit&quot;.",
+"6cuNSF3y8CoIsRj3uyG8j1":"<a href=\"#fn-inRequest\">inRequest</a>",
+"Dxlul6bciXmXMUp-OGjbaL":"Отправляет байты в обход полей. Старый сервис отвечает <code>unavailable</code>.",
+"KaHE0TFY9WMiT-bjwsLJ4m":"Запрашивает ответ любого размера и создаёт файл с ним, когда он получен целиком. Требуется --write; для пакета также нужно указать &quot;write&quot; в манифесте приложения.",
+"OHNW49H0RsGbUMhERoePrm":"Запрашивает чтение. Хост запрещает любые операции, кроме sql.query и http.request или http.requestBytes с GET или HEAD, поэтому этот метод можно вызвать из параллельной точки входа.",
+"f0XySw9_CbYILJdik4dkVp":"Выполняется ли это при веб-запросе, на который отводится всего пять секунд.",
+"f7mFSLXJYSHKAQGJT6j_Tc":"<code>data</code> хранит байты, лежащие в основе значений ответа, если они есть.",
+"py9M76NUfr4L-1psDTmtUC":"<a href=\"#fn-callBytes\">callBytes</a>",
+"xgy6B5tL6H712b3ck-hzc4":"<a href=\"#fn-replace\">заменить</a>"
+}

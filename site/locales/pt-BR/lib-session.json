@@ -1,0 +1,16 @@
+{
+"7tW3pf_Erc29iHDAWWzNya":"O provedor não respondeu.",
+"8JJnYQt4xZnyzD2Xa-XQX0":"O que foi armazenado para este visitante, no tipo que você solicitar. Null quando não há nada, quando expirou ou quando não corresponde mais a esse tipo.",
+"DSND3RqA80Tfdlyxwzqgr_":"<a href=\"#type-SessionLimit\">SessionLimit</a>",
+"EoeBXivceAVXdvqYLCngz8":"kscript/session · Documentação do KScript",
+"LJmRBlTJXE5kejfLT__sKq":"<a href=\"#type-SessionLate\">SessionLate</a>",
+"NE44r4z9mtb_7k7TEKGwNe":"Esquece um valor.",
+"NM0yF9WbleH4h2gnBF6i0d":"Nome de um valor: letras, dígitos, <code>.</code>, <code>_</code> e <code>-</code>, no máximo 64.",
+"WZII1q4o9gZyVRp56wi0B7":"<a href=\"#type-SessionError\">SessionError</a>",
+"YRpywVSrSaQ24VUMYJNjAh":"Versão <code>0.1.0-rc.1</code> · Depende de <a href=\"../../lib/http/\">kscript/http</a>, <a href=\"../../lib/service/\">kscript/service</a>",
+"ZXO8BuHuc8fsfCyzaaP0oR":"Esquece tudo sobre este visitante, como ao sair da conta.",
+"agksjhsRwNUm8slWmsPqnF":"Um valor tem mais de 4096 bytes como JSON ou excede o limite deste visitante.",
+"bIPgflmzV34ggg1VQwG8Jf":"kscript/session",
+"z3CyEgdZNjqJ9ZFuVRjGri":"A resposta já foi enviada, então o cookie não pode identificar o visitante.",
+"zncGAuBRWN2FtAxIwHDCP_":"Mantém um valor para este visitante enquanto ele voltar dentro de duas semanas. <code>keep</code> define um prazo próprio, de no máximo 30 dias a partir de agora."
+}

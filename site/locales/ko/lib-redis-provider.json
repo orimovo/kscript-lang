@@ -1,0 +1,3 @@
+{
+"v8zKVpAdJIaVzhfUCguSq2":"이 서버를 사용하는 <code>kscript-services.json</code>의 줄은 다음과 같아요. <code>kscript/redis</code>에는 <code>redis</code>, 큐에는 <code>jobs</code>, <code>kscript/shared</code>에는 <code>shared</code>를 사용해요. 계획에는 비밀번호를 넣지 않아요. <code>PASSWORD</code>이 있는 곳에 적으세요. <code>local: false</code>을 사용하면 프로그램이 컨테이너 네트워크에서 서버와 함께 실행되며, 줄에는 <code>rediss://</code>라고 적혀요. 계획에는 TLS가 없어요. TLS 없이 사용할 설정은 <code>tlsNote</code>에 나와 있어요."
+}

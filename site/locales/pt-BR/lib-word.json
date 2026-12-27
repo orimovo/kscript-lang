@@ -1,0 +1,12 @@
+{
+"0BPEeZGqHHJ7IIdn321jBa":"Links, listas e IDs em 100 partes de um documento. Uma lista contém 10.000 itens.",
+"67zSVPbM-l1v8m4ISrY-dz":"A lista à qual uma entrada pertence, até que as listas sejam contabilizadas.",
+"8tKxMkd9zQWPRGkX30Y4AI":"kscript/word · Documentação do KScript",
+"IQ6E4A_LDdiGNTqbyVt377":"kscript/word",
+"WrUYOlfi3ZYzbCKADGETtW":"Os namespaces que uma parte pode usar.",
+"heTc4w5Gp6n8C8Oun6t-u8":"Grande demais para um único arquivo do Word. <code>found</code> e <code>limit</code> contam os <code>unit</code>, como <code>bytes</code>.",
+"jT0isHOmqykcAWDMK0pqkS":"Fica em volta do que recebe seu número no fim, como um link. Um documento não contém caracteres de controle, então nenhum texto pode parecer um.",
+"p5SDuTYImrHkdPS5rCQkz8":"Versão <code>0.2.0</code> · Depende de <a href=\"../../lib/document/\">kscript/document</a>, <a href=\"../../lib/latex/\">kscript/latex</a>, <a href=\"../../lib/zip/\">kscript/zip</a>",
+"sRhGS5N7j0EZ_LEzW4kOUr":"O documento como arquivo do Word, para <code>routes.bytes</code> ou <code>io.replaceBytes</code>. Uma pessoa pode alterar tudo nele: títulos, listas, tabelas, legendas, notas de rodapé e fórmulas são os elementos reais do Word. <code>font</code> é o nome de uma fonte para o texto, que precisa estar no computador de quem lê. O mesmo documento gera os mesmos bytes. Lança TooLarge quando o arquivo excederia o limite, e document.DocumentError.",
+"u_04HX-QRC8WZ3AZEbdCct":"O que cabe no trabalho de um único programa, com espaço para o que compõe o documento."
+}

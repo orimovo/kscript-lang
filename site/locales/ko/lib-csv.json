@@ -1,0 +1,12 @@
+{
+"0zYgpObKECHy5ljVgk9Thr":"인코딩 결과예요. CSV 텍스트를 반환하거나, 오류가 있으면 빈 텍스트와 오류가 발생한 행(첫 행은 1), 사용자에게 보여 줄 메시지를 반환해요.",
+"7BZGOEPY04xKskuF1l5K7Y":"행의 셀 사이에 넣을 수 있는 문자예요.",
+"9LcaXnV87mfrM-C6aOPYil":"첫 번째 행에 열 이름이 있는지를 나타내요. 숫자나 중복된 이름이 들어 있거나 행이 없으면 false예요.",
+"EI1s6EUaxMPF00MwOO2T0c":"<a href=\"#fn-hasHeader\">hasHeader</a>",
+"F7oNUr8ieNfvA8S5vefwDs":"따옴표 밖에서 첫 줄에 가장 많이 쓰인 구분자를 지정해요. 없으면 쉼표를 사용해요. <code>spaces: true</code>를 사용하면 구분자가 없을 때와 첫째 줄이나 둘째 줄의 숫자 사이가 공백일 때 <code>space</code>예요.",
+"NPWQXTKUQgrcYq5lZXIEaf":"<a href=\"#fn-separatorOf\">separatorOf</a>",
+"gcWZKzCNe5mC29LvZcQimO":"CSV 텍스트를 필드 행으로 파싱해요. <code>separator: space</code>를 사용하면 연속된 공백이 셀을 구분해요. 여러 열이 있는 표에서 빈 줄은 건너뛰어요. uneven을 설정하지 않으면 행마다 길이가 다를 때 오류가 발생해요. 예외를 던지는 대신 결과에 오류와 오류가 발생한 행이 포함돼요. 표의 크기는 값 하나에 담을 수 있는 크기로 제한돼요. 최대 10,000개 행, 한 행당 10,000개 필드, 1MiB예요.",
+"kJGilUIsuJi62YylZ5ZoTN":"decode의 결과예요. 파싱된 행이나, 오류가 발생한 행 번호와 사용자에게 보여 줄 메시지가 포함된 빈 목록을 반환해요.",
+"twko5ViEhh3dMDyOg5X1CJ":"<a href=\"#type-Separator\">구분자</a>",
+"wDTsgpb73czyPqJQA29Sif":"행을 CRLF 줄바꿈을 사용하는 CSV로 기록하고, 필요한 필드는 인용 부호로 감싸요. 행의 열 개수는 모두 같고 0보다 커야 해요. 제어 문자는 허용되지 않아요. 텍스트 길이는 값 하나에 담을 수 있는 크기인 1 MiB로만 제한돼요."
+}

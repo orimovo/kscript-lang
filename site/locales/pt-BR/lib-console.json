@@ -1,0 +1,19 @@
+{
+"5gssCWM-bJjKMsbMrvyDsj":"Texto Markdown para um terminal: títulos, palavras em negrito e itálico, listas, tarefas, citações, código, linhas e tabelas. O endereço de um link aparece depois dele. Imprima com <code>terminal.print</code>, que omite as cores ao gravar em um arquivo ou em um pipe. Lança MarkdownError, assim como <code>kscript/markdown</code>.",
+"6MFUWi9KbBpZIvzsdXP4i3":"<a href=\"#fn-step\">etapa</a>",
+"Axl_zZd5APg-L5Qe-5GjXP":"kscript/console · Documentação do KScript",
+"B-vKyXPGgDGUf2cvSg45j4":"Um cronômetro que começa agora.",
+"BgfJYyRr4zRsnbEqbPdgnL":"Uma parte de uma execução cronometrada por um cronômetro: seu nome, quando começou, em milissegundos desde o início do cronômetro, e quanto tempo levou.",
+"Pbmvkn75kFCnLgxH6D3Hsv":"Uma tabela de registros, mapas ou listas com bordas em volta de cada célula.",
+"Tmdm7AxntS5ZlCIwrvv1Q2":"Linhas que não são linhas, mais linhas do que uma tabela pode conter ou um lado que não seja <code>left</code>, <code>center</code> ou <code>right</code>.",
+"VJcWa3rN9Yq6LvLQ6jUWSi":"<a href=\"#type-Stopwatch\">Cronômetro</a>",
+"XtGnu4cglIJA9xsR7WVmoF":"Versão <code>0.2.0</code> · Depende de <a href=\"../../lib/markdown/\">kscript/markdown</a>, <a href=\"../../lib/terminal/\">kscript/terminal</a>",
+"YWGuSZgv52Q6dTgZAGpvhv":"<code>columns</code> escolhe os nomes e sua ordem; caso contrário, usa todos os nomes em ordem alfabética. Linhas que são listas não têm nomes, então <code>titles</code> é uma lista de cabeçalhos. <code>titles</code> para registros é um mapa, como <code>{price: &quot;Price&quot;}</code>. <code>align</code> define <code>left</code>, <code>center</code> ou <code>right</code> para uma coluna. Sem isso, uma coluna de números ou valores monetários fica alinhada à direita. <code>borders: false</code> deixa dois espaços entre as colunas.",
+"_AvbhBlKP8owNlI2BmRhxO":"Executa uma etapa e imprime DONE ou FAIL com o nome e o horário. Retorna o que a etapa retorna, e uma falha é propagada para o seu script.",
+"cP-DMYbRbk1aG7T3vH3lYd":"<a href=\"#fn-Stopwatch\">Cronômetro</a>",
+"dNFF0HVZG9GXKnm2RUJd0m":"Cronometra as partes de uma execução. Crie um com <code>stopwatch()</code> em um <code>var</code> e chame <code>watch-&gt;lap(&quot;load&quot;)</code> após cada parte.",
+"hokNuImH5M6VdDXt1QhpkH":"<a href=\"#type-ConsoleError\">ConsoleError</a>",
+"pbmJfs2Bzyf332NZwtvgqx":"kscript/console",
+"ygvWlSdjlNvisFRDsBNPq7":"<a href=\"#type-Lap\">Volta</a>",
+"zRKjDfhsloB85t3V5TJecV":"<a href=\"#fn-stopwatch\">cronômetro</a>"
+}

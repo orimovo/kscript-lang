@@ -1,0 +1,16 @@
+{
+"4JEpON5gK_7l4-70xW3lvT":"<a href=\"#fn-members\">멤버</a>",
+"9a0nH0RT5by6WM89gTdxnF":"최대 65,536자의 텍스트를 방 안의 모든 사람에게 보내고, 전달되었거나 대기 중인 대상 수를 반환해요. 이 서버의 구성원은 즉시 받고, 다른 서버의 구성원은 2초 이내에 받아요. 10초 동안 대기 중인 텍스트는 최대 4 MiB까지예요. 사라진 구성원은 방에서 나가요.",
+"Nj7YV1NSeKULO9TpDr2ckv":"버전 <code>0.1.0-rc.1</code> · 의존 항목: <a href=\"../../lib/shared/\">kscript/shared</a>, <a href=\"../../lib/socket/\">kscript/socket</a>",
+"O_kIRzemGtwIrgklLxD5iT":"이 서버의 소켓을 지정한 이름의 룸에 넣어요. 소켓이 사라졌으면 false를 반환해요. 방문자가 보낸 룸 이름만으로는 권한이 주어지지 않아요. 먼저 이 방문자가 해당 룸에 참여할 수 있는지 확인하세요.",
+"Rx-ogsMi1C08HxFj-jDO9F":"공유 저장소에서 데이터가 유실된 소켓은 코드 4012로 닫혀요. 텍스트가 누락됐을 수 있어요. 페이지가 다시 연결하고 재가입해요.",
+"W7x4_AEhy-PqbVL-yzMIaJ":"kscript/rooms · KScript 문서",
+"XL4tpbjzTjYtCFxA_UItC5":"방들이 이미 정리된 <code>socket.receive()</code>예요. 대신 사용하세요. <code>rooms</code> 종류의 이벤트는 이를 처리하는 타이머이므로 따로 할 일이 없어요. <code>close</code> 이벤트는 이미 방에서 나간 상태예요.",
+"YBFqUYIAghJQ-QTi8ay2Xe":"소켓을 방에서 나가게 해요. 소켓이 방에 없었으면 false를 반환해요.",
+"dzcfVo-U3IrVFvw19ztJwX":"이 소켓에 저장된 <code>keep</code> 값 또는 null이에요. 소켓의 <code>close</code> 이벤트에서도 읽을 수 있으며, 이벤트가 발생한 뒤 10초 후에 사라져요.",
+"i_LO3_IpHgpIpmVeaDYwHr":"kscript/rooms",
+"jgfSoT_w82mtYz4xk4N6ye":"방에 있는 이름을 각각 한 번씩 표시해요.",
+"p44ZECTcw2tpoDhp4reVF_":"이 서버의 소켓에 최대 1,000,000바이트의 텍스트를 보관해 이후 이벤트에서 사용할 수 있어요. 소켓이 끊기면 False를 반환해요.",
+"ySwAofNPtCzUXvZL0CMzbl":"<a href=\"#fn-leave\">떠나다</a>",
+"yXgxrFHJmiP-yIeGDworMl":"⚠️ 방에 참여하는 프로그램은 <code>rooms.receive()</code>으로 기다려야 해요. <code>socket.receive()</code>를 사용하면 소켓을 갱신하는 것이 없어서 1분 뒤에는 어떤 방에도 속해 있지 않아요. 참여한 뒤 10초가 지나기 전까지 <code>send</code> 또는 <code>members</code>가 발생하면 로그에 기록돼요."
+}

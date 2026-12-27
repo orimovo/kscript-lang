@@ -1,0 +1,3 @@
+{
+"YOr4KD2EttkZIgh2h5IoWn":"响应一条已解码的消息或一个批次。返回 <code>{reply}</code>、在主机必须先执行某些操作时返回 <code>{asks}</code>，或者在不发送任何内容时返回 null。"
+}

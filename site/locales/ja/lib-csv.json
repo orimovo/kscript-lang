@@ -1,0 +1,12 @@
+{
+"6wZXZZ8fFXkcBlDc1ivzH0":"エンコード結果: CSV テキスト。エラーがある場合は空のテキストと、該当する行（1行目は1）および利用者向けのメッセージを返します。",
+"CRV5tTRClnYqLcuBkSqmwb":"<a href=\"#fn-hasHeader\">hasHeader</a>",
+"FwtXeZlYXZ_XpQUNEfz1du":"デコード結果：解析された行、またはエラー、該当する行番号、利用者向けメッセージを含む空のリストです。",
+"ULlfz68fIKAMEmATGKiNZ4":"引用符の外で最初の行に最も多く使われている区切り文字を指定します。それ以外の場合はカンマです。<code>spaces: true</code>の場合、区切り文字がなく、1行目または2行目が空白区切りの数値であれば<code>space</code>になります。",
+"cjQzQUMQGYHDWS28vMe-xV":"<a href=\"#type-Separator\">Separator</a>",
+"fQ4cAnhcsGTadx4v115rkT":"<a href=\"#fn-separatorOf\">separatorOf</a>",
+"msKcEI2TuvzH2dNoOg6zo0":"最初の行に列名があるかどうかを示します。数値が含まれる場合、同じ名前が2回ある場合、および行がない場合はfalseです。",
+"p8A1aOlLvgnIlyBMhyLTlh":"必要なフィールドを引用符で囲み、CRLF 改行で行を CSV として書き込みます。行の列数は同じで、0 以外でなければなりません。制御文字は拒否されます。テキストの長さに制限はありませんが、1つの値に保持できる上限である 1 MiB までです。",
+"s8gYthqcye4qN-BwUre2Yo":"CSVテキストをフィールドの行に解析します。<code>separator: space</code>を指定すると、連続する空白でセルを区切ります。複数列のテーブルでは空行をスキップします。不揃いを設定しない限り、行の長さが異なるとエラーになります。エラーをスローする代わりに、結果にエラーとその行番号が含まれます。表のサイズは、単一の値に格納できる範囲が上限です。行数は10,000行、1行あたりのフィールド数は10,000個、サイズは1 MiBです。",
+"yEcy9s5NFjTso78f-nY_Mf":"行のセル間に置ける文字です。"
+}

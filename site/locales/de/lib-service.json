@@ -1,0 +1,11 @@
+{
+"1zVEoqapqvRsqaNOHFBbCh":"Ob das bei einer Webanfrage ausgeführt wird, für die insgesamt fünf Sekunden zur Verfügung stehen.",
+"3xC4bQGVSBNJNbrKWIqa4U":"Fordert einen Lesezugriff an. Der Host verweigert alle Operationen außer sql.query und http.request oder http.requestBytes mit GET oder HEAD. Daher kann ein paralleler Eintrag diesen Aufruf verwenden.",
+"B-6yrq-BqXarbS2jt1NffN":"<code>data</code> enthält die Bytes hinter den Werten einer Antwort, sofern sie welche hat.",
+"Er_6RgUOrTr65N_P6HFuT2":"Fragt nach einer Antwort beliebiger Größe und erstellt eine Datei damit, sobald sie vollständig vorliegt. Erfordert --write; bei einem Paket muss außerdem „write“ im Manifest der Anwendung stehen.",
+"Kl1LXDz4JCFQ1X44CboE1P":"<a href=\"#fn-inRequest\">inRequest</a>",
+"MEHhZeV5I2h30nGEQ6d1sF":"Wie save, ersetzt aber eine bereits vorhandene Datei. Erfordert --edit; bei einem Paket ist zusätzlich &quot;edit&quot; erforderlich.",
+"aqhDuSfpPwfFOIyAQ-9eeM":"<a href=\"#fn-callBytes\">callBytes</a>",
+"ku5-yNU8Zm1hgUdUSYOqvY":"Sendet Bytes hinter den Feldern. Ein älterer Dienst antwortet mit <code>unavailable</code>.",
+"uQLbGFb5U3YJmW5lL-oE0R":"<a href=\"#fn-replace\">replace</a>"
+}

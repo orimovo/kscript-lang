@@ -1,0 +1,16 @@
+{
+"21ndiv0FUJOegcbyBgWKYH":"<a href=\"#fn-diamond\">diamond</a>",
+"7cANbaJ-LfdsV_cfgWyHmx":"Findet Übereinstimmungen mit einem oder mehreren Mustern in einem Raster oder Text und erlaubt höchstens 32 Muster. Ein Raster hat höchstens 4.096 Zellen; <code>most</code> verarbeitet größere Raster mit bis zu 40.000 Zellen. <code>pad</code> füllt Zeilen auf, die kürzer als die längste Zeile sind.",
+"9XjWgBEOsPT7dzTkqVJeFM":"<a href=\"#fn-rectangle\">Rechteck</a>",
+"G2h5KMqmZuTqk6PqCFjFOU":"<a href=\"#fn-square\">square</a>",
+"K5VrwxFm5yOCbrZ_BXwYBx":"<a href=\"#fn-plot\">Diagramm</a>",
+"OrNQvqyD0apGHcYoZJg-Zd":"Ein Quadrat auf einer Ecke stehend, mit <code>radius</code> Zellen von der Mitte bis zu jeder Ecke, maximal 7.",
+"VvgZ-Jz89hHRDVWUj1j6M_":"Der Rand eines Quadrats aus <code>side</code> Zellen, bis zu 16, oder das ganze Quadrat mit <code>filled</code>.",
+"YBzpOZFS6CDD90FlHSkYTl":"Eine gerade Zeile aus <code>length</code> Zellen. Mit <code>rotated</code> liest <code>find</code> sie auch von oben nach unten.",
+"h1d2hLuleEXPQ9uBDpm-aj":"<a href=\"#fn-diagonal\">diagonal</a>",
+"jGkqP3MEFh9LqT5RfS7ZyS":"<a href=\"#fn-circle\">Kreis</a>",
+"jev-Fcb5M9WJ2l_JS_U7fR":"Das Raster einer Punktliste wie <code>{{column: 2, row: 0}}</code> mit „#“ an jedem Punkt und „ “ an allen anderen Stellen, für <code>find</code>.",
+"kwrj9BkQLivyt97nJ2wvEl":"Der Rand eines Rechtecks oder mit <code>filled</code> das gesamte Rechteck.",
+"rCxqlWsArCVkIjjl8pldWB":"Ein Ring aus Zellen <code>radius</code> von seiner Mitte aus nach oben, bis zu 7.",
+"zEvJughc1aLZQlHe8_Evf9":"Eine schräge Reihe von <code>length</code>-Zellen, bis zu 16. Mit <code>rotated</code> liest <code>find</code> beide Schrägrichtungen."
+}

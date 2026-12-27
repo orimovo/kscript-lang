@@ -1,0 +1,14 @@
+{
+"-8VMA9Jq4HzHiqKECTHtzV":"Ce qu’une exécution de <code>worker(…)</code> a fait avec la tâche qu’elle a réservée. <code>code</code> indique la raison de l’échec : <code>rejected</code> (la charge utile ne respecte pas sa déclaration), <code>failed</code> (le gestionnaire a répondu false), <code>threw</code> (le gestionnaire a levé une exception), <code>unclaimed</code> (aucune tâche répertoriée ne possède la charge utile) ou <code>lost</code> (un processus de travail s’est arrêté pendant la dernière tentative d’une tâche d’un lot&#39;s).",
+"1oMfFHUAH-MpHylJpe4IQZ":"<a href=\"#fn-threw\">a levé</a>",
+"4fp-MTcrHC9Q18g37Xxa25":"<a href=\"#type-Turn\">Tour</a>",
+"EiEo9pxVgbXxq6nJUuNAs1":"---- kscript worker ----",
+"F3pB_ZcM5bDrNx-Fa-mbya":"Version <code>0.2.0-rc.9</code> · Dépend de <a href=\"../../lib/job/\">kscript/job</a>, <a href=\"../../lib/queue/\">kscript/queue</a>",
+"bapS1UUOiT1TIguj6g8aBj":"<code>kscript worker</code> écrit un petit programme de l’application autour de <code>take</code> et <code>settle</code>. L’application appelle son propre gestionnaire entre les deux : celui-ci dispose donc des droits de l’application, et cette bibliothèque ne le détient jamais. Une exécution de ce programme effectue au plus une tâche. Ce qu’une exécution renvoie lorsqu’elle doit être relancée : après une tâche, et après une tâche qui a échoué.",
+"dQV9luLWfKqmf0jYTuedEx":"Prise en charge de <code>kscript worker</code> : réponse du gestionnaire, exception levée ou refus de la charge utile par son enregistrement.",
+"ms_GP7KCC2ZtUE1faC2YBf":"Prise en charge de <code>kscript worker</code>. Récupère la tâche suivante, en attendant jusqu’à une seconde si nécessaire.",
+"n5jT2Kp2YRyqpGdzWPiHkC":"L’enregistrement des messages non distribuables. <code>kscript/queue</code> l’écrit et décrit ses champs.",
+"phzVWxMUc5AD6_y669YIgF":"<a href=\"#fn-answered\">répondu</a>",
+"sZQjJRfMECuT1mKfsgRPe_":"Prise en charge de <code>kscript worker</code>. Confirme la prise en charge, réessaie ou abandonne le travail de ce tour, l’indique sur une ligne et renvoie la réponse du programme.",
+"z95OB4z3PujFY3WcMPVbTN":"Prise en charge de <code>kscript worker</code> : un tour. <code>job</code> indique le gestionnaire à appeler avec <code>data</code>. S’il est vide, il n’y a rien à appeler et <code>code</code> est la réponse."
+}

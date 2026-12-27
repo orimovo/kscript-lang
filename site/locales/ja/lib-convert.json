@@ -1,0 +1,12 @@
+{
+"1JCegm9PVPk7exsNu1YJfd":"ファイル名の末尾が encodeFor が認識できる形式ではありません。",
+"CeYpFYklQNabUPk4pUYLIi":"<a href=\"#fn-encodeFor\">encodeFor</a>",
+"HRsW4g2Q_KDDm3oNE1alxS":"convertで読み込め、encodeで書き込めるテキスト形式です。",
+"ME0qWijQRPoervw0XpkvBC":"値をJSON、YAML、またはCSVテキストとして書き出します。convertは制限の範囲内でこれを読み戻します。JSONはコンパクトにするか、インデントする場合は1段につき2つのスペースを使います。YAMLは常に行に分けて配置し、別のものと読み違えられる可能性があるテキストは引用符で囲みます。CSVではリストのリスト、またはマップのリストを指定します。マップの場合、名前が最初の行になります。1 MiBを超えるテキストではLimitをスローし、値がテーブルでない場合はCsvをスローします。",
+"NKn2bZFsYQ--mwvsPdl4Kr":"<a href=\"#type-FileFormat\">FileFormat</a>",
+"T_wqUu1xhm8z0zdM2_9y3m":"バージョン <code>0.4.0</code> · <a href=\"../../lib/csv/\">kscript/csv</a> に依存します",
+"avsKPgylGG9mPzktydiiPh":"ExcelやWindowsのツールが書き出す形式で、バイト列からファイルのテキストを取得します。バイトオーダーマーク付きまたはなしのUTF-8、またはバイトオーダーマークで始まるUTF-16に対応します。マークは除外されます。それ以外のバイト列ではnullを返します。<code>decodeText(io.readBytes(&quot;export.csv&quot;))</code>。512 KiBを超えるUTF-16の場合はLimitをスローします。",
+"bd9MtCmGiHdO5uLPpF5QTZ":"リストまたはマップに使うテキストは、次のいずれかの名前のファイル用です。<code>.json</code>、<code>.yaml</code>、<code>.yml</code>、<code>.csv</code>、またはタブ区切りの <code>.tsv</code>。大文字と小文字は区別されません。それ以外の名前では FileFormat がスローされます。また、encode がスローする内容も同様です。",
+"hWuK_sKHOBnEg5iJnwXo6-":"<a href=\"#fn-decodeText\">decodeText</a>",
+"uAnie8YiRrmL5L9ylSsUNn":"JSON、YAML、CSV形式のテキストをデータとして読み取ります。CSVでは、headerがfalseでない限り先頭行を名前として扱い、別の区切り文字を指定できます。また、numbersに指定された列を数値に変換し、空のセルはnullにします。読み取れないテキストの場合はJson、Yaml、Csvをスローし、保持できる値が複数ある場合はLimitをスローします。それぞれに行番号と行があり、不明な場合はnullになります。"
+}

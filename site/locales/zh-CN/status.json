@@ -1,0 +1,13 @@
+{
+"3hP3DoU982J-Hy06zpLijO":"可配置的入口函数",
+"5Z45r1cIJk_rKQXVjV4PrI":"外部电子邮件和代理接受，以及其他数据库引擎",
+"7Rf6YgFzeCuDV87BzwC7o9":"解析并检查所有可达模块，但不执行它们，并<a href=\"../formatting/#find-mistakes\">列出所有错误</a>。动态解析的操作仍需在运行时检查。",
+"AN1stflQFaQ7Y4o_4WmZyx":"对根函数、顶层设置、导入和被拒绝的重复项进行<a href=\"https://github.com/orimovo/kscript-lang/blob/main/tests/discovery.rs\">发现</a>、<a href=\"https://github.com/orimovo/kscript-lang/blob/main/tests/entry.rs\">编译器检查</a>和调试器覆盖。<a href=\"https://github.com/orimovo/kscript-lang/blob/main/tests/script_arguments.rs\">在虚拟机和已编译程序中检查带类型的参数、退出代码和未捕获错误</a>",
+"AUGJ_H8foPfYyV3etzK3Ca":"使用单独安装的 <code>kscript-fmt</code> 可执行文件<a href=\"../formatting/\">就地格式化文件</a>。不用于生产环境。",
+"F0SZ1yB2YdoH_ogZ9JxXLX":"列出各个环境、当前运行的环境及其原因，并说明<a href=\"../settings/#see-every-setting\">每项设置的来源</a>。",
+"VUUaRaZhZ65ZKIxdkBfwXL":"解析并编译，然后执行内存中的指令流。相关内容会传递给脚本的 [<code>main</code>](language.md#script-arguments)",
+"badQVXqGuBWBzx2Jf0TP1G":"调用单独安装的 <code>kscript-css</code> 可执行文件来编译 [<code>.ks.css</code> 和 <code>.ks.scss</code>](language.md#stylesheets-kscript-css)。不用于生产环境。",
+"tGN0T3XyhFu91Ejnj9YmS5":"安装 rustup 后，仓库会固定使用 Rust 1.95.0。运行与 CI 相同的检查。",
+"to4QyoKXUF_Gnj8ukSR7Yk":"直接调用 <code>.kscript</code> 文件会输出纯文本。追加 <code>--json</code> 可获取结构化结果（<a href=\"../language/#output\">输出</a>）。显式子命令（如 <code>run</code>）使用 JSON。成功时退出码为 0，调用或输入错误时为 2，诊断信息时为 3。返回 <code>int</code> 的 <code>main</code> <a href=\"../language/#exit-code\">可自行选择</a>退出码。跨度使用从零开始的 UTF-8 字节偏移，结束位置不包含在内。<code>describe</code> 和只读的 <code>mcp</code> 标准输入输出资源 <code>kscript://language/calls</code> 共用目录元数据。从源代码开发时，请在运行命令前执行 <code>cargo run --locked --</code>。执行 KScript 时，末尾的 <code>--locked</code> 要求应用程序锁定。Cargo 选项适用于 Rust 工具链依赖项。",
+"xeGcM95z1LUu-cOfxVJJ4D":"借助可选的 <a href=\"../mcp/\">MCP 库</a>，向助手提供文档、检查和运行功能。"
+}

@@ -1,0 +1,19 @@
+{
+"-n5fkw4B4P5GhdiuE3U_Uy":"생성할 수 없는 보고서예요. <code>code</code>에 이유가 표시돼요. <code>dsn</code> 또는 <code>limit</code>예요.",
+"3Hm-0gX1VhcLdJR8DyMjI5":"<code>{&quot;entries&quot;: [..]}</code>을 JSON으로 받는 주소예요. <code>headers</code>에는 <code>[[&quot;Authorization&quot;, &quot;Bearer {key}&quot;]]</code>처럼 로그인 정보를 담을 수 있어요.",
+"QiCV3-VXzGUhKnvyFSYKP8":"<a href=\"#fn-entry\">항목</a>",
+"YVYC1YUjxdpsQIMUBjtsHY":"보고서가 어떻게 처리되었는지를 나타내요. 전달 실패는 오류가 아닌 응답이므로, 보고한 실패를 감출 수 없어요. <code>code</code>는 &quot;&quot;이거나 <code>kscript/client</code>, JSON에 담을 수 없는 필드의 경우 <code>input</code> 중 하나예요. <code>sent</code>는 다른 서버가 가져간 항목 수를 알려줘요.",
+"bFrCtp7G8LeruB8B_datpX":"<a href=\"#fn-Entry\">Entry</a>",
+"bZx-8VrpZ5PsYy5j9CmCvz":"<a href=\"#fn-sentry\">sentry</a>",
+"baD1E3VHKosBmePzpJPMJi":"잡힌 오류에서 전송할 내용이에요. 유형, 코드, 메시지만 전송하고 다른 내용은 전송하지 않아요. ⚠️ 코드에서 비밀 정보를 공개한 메시지를 넣었다면, 해당 메시지는 있는 그대로 전송돼요.",
+"bb81VmOJoM81adzWPiTtMA":"<a href=\"#fn-webhook\">webhook</a>",
+"c5y2BHHFICSFaJ6U0BsO7N":"<a href=\"#type-ReportError\">ReportError</a>",
+"moVCn_9kYv97EFFoLhCaLc":"kscript/report · KScript 문서",
+"moW89rKPABRgLPrlMWRtaJ":"<a href=\"#fn-Target\">대상</a>",
+"oA7grlg0TW_eFFyREkhtDp":"버전 <code>0.1.0</code> · 의존 항목: <a href=\"../../lib/calendar/\">kscript/calendar</a>, <a href=\"../../lib/client/\">kscript/client</a>, <a href=\"../../lib/http/\">kscript/http</a>, <a href=\"../../lib/random/\">kscript/random</a>",
+"oHMKVhHXWD26ZmoVHGy936":"프로젝트의 DSN으로 지정하는 Sentry 또는 Sentry 프로토콜을 지원하는 서버예요: <code>https://KEY@host/PROJECT</code>. 해당 호스트는 <code>kscript-services.json</code>의 출처여야 해요. 다른 텍스트를 지정하면 <code>ReportError</code>를 발생시켜요.",
+"qkd1V1vTJj8wWxCBxHZL1e":"보고서가 저장되는 위치예요. <code>sentry</code> 또는 <code>webhook</code>로 만드세요.",
+"quTuuISq-GFmCav9qaYQc9":"실패 하나 또는 로그 한 줄이에요. <code>entry</code> 또는 <code>failure</code>로 만드세요.",
+"vUzUJfrVjeV-zk71-0bHQT":"보낼 줄이에요. 예를 들면 <code>report.entry(&quot;Stock is low&quot;, level: &quot;warn&quot;, fields: {left: 2})</code>예요.",
+"zzz4JTN2-63mDVTowfMWsN":"kscript/report"
+}

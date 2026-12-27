@@ -1,0 +1,9 @@
+{
+"09Fp_Yc3fT3Efqr_1QmfYx":"Motivo da falha na autenticação, para o seu log. As próprias palavras do provedor nunca são armazenadas.",
+"RDpRGESIJuuVQGmr7MC28r":"<code>loginHint</code> é o endereço que o provedor pode preencher, e <code>locales</code> são os idiomas das páginas, como <code>&quot;da en&quot;</code>.",
+"S-3zvXRBPiJN6-t3wgE9cF":"<a href=\"#fn-claims\">declarações</a>",
+"d3gkH62feNB19qAxqA6wUr":"A conta com sessão iniciada, para um handler ou guard que a solicite. <code>null</code> para um visitante. Em qualquer método que não seja GET ou HEAD, a solicitação também precisa comprovar que é sua, como em <code>post</code>: um campo <code>csrf</code> ou o cabeçalho <code>X-CSRF-Token</code>, com o token de <code>viewer</code>, vindo da sua própria origem. Sem isso, é <code>null</code>, então um handler que precisa de um usuário responde 401 antes de ser executado. Um formulário com arquivos maiores que 1 MiB ainda não foi lido neste ponto: envie o cabeçalho.",
+"ju8cFfeilI7sEoKYP4xGsc":"O resultado do callback. <code>returnTo</code> é sempre um caminho neste site. <code>authTime</code> é o horário do último login do provedor (segundos Unix), sempre definido após uma etapa de verificação adicional. <code>claims</code> são os valores nomeados pela configuração <code>claims</code> do provedor, e <code>reason</code> informa por que o login falhou.",
+"sOyGoz4bMA6zJstEMESbxP":"Versão <code>0.1.0-rc.5</code> · Depende de <a href=\"../../lib/http/\">kscript/http</a>, <a href=\"../../lib/query/\">kscript/query</a>, <a href=\"../../lib/service/\">kscript/service</a>",
+"tTj7zDzlQ_elb4vmJYZd9F":"As declarações da pessoa que iniciou a sessão que a configuração <code>claims</code> do provedor nomeia, conforme estavam no momento do início da sessão. <code>null</code> para um visitante. Nunca use uma declaração que a pessoa possa alterar no provedor como chave de registros ou para conceder algo."
+}

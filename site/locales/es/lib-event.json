@@ -1,0 +1,15 @@
+{
+"0rAcJh4Zq2ZduRrQw_54t2":"Por qué un evento no pudo llegar a sus listeners. En ese momento no se puso nada en la cola.",
+"5QzdnzW1L_knh69FMHlmov":"Indica que ha ocurrido: pone en cola a cada listener y devuelve los ID de los trabajos encolados. Un worker los ejecuta de uno en uno, así que si uno falla, solo se reintenta ese. Si no hay ningún listener, no se pone nada en cola. <code>key</code> hace que una repetición no añada nada para un listener cuyo trabajo siga en el almacén.",
+"9ageC3EPfc5MI2R34ZgFHE":"Un trabajo preparado por cada listener del evento, en el orden de sus archivos. No se pone nada en cola: envíalos con <code>job.sendAll</code> o regístralos en un <code>job.fake()</code>.",
+"BgqcU8Zi-Ispe7cXRLFRXp":"Cada campo se envía a los listeners que lo declaran.",
+"CkvSd2zG-5ibQAIFppRwK4":"<a href=\"#type-EventError\">EventError</a>",
+"CvGu3LU9UxWaOr_kD49Hh2":"<a href=\"#fn-happened\">ocurrió</a>",
+"FeLgaBbqSK4NiVVSOO1z0-":"<code>event OrderPlaced { id: int }</code> declara algo que puede ocurrir y lo que se sabe al respecto.",
+"K6rj96H_8CSmoU5OIY7Wy_":"Un evento declarado: su nombre y los nombres de los campos declarados. Un listener es una tarea con <code>on:</code>. Nada más distingue dos eventos: una biblioteca no puede ver sus propios bloques para rechazar un duplicado.",
+"KLenueW4nwoRJzth-tQPtx":"kscript/event · Documentación de KScript",
+"nVxZQHKoRubRVeFmxRe0el":"<a href=\"#fn-listeners\">listeners</a>",
+"s9OVEfEmpVGcL5s_zRtKWz":"Versión <code>0.1.0-rc.1</code> · Depende de <a href=\"../../lib/job/\">kscript/job</a>, <a href=\"../../lib/queue/\">kscript/queue</a>",
+"v_ob26BVHfjS9LpzAe8BHz":"kscript/event",
+"xnVLKqqa_Wejo10Lgx973f":"El compilador describe cada campo de un bloque <code>event Name { … }</code>."
+}

@@ -1,0 +1,12 @@
+{
+"CvJkX2eLIEM3DaMWhm0yzI":"ファイルを一部、順番どおりに格納したアーカイブです。圧縮せず、そのまま保存します。同じファイルからは同じバイト列が生成されます。各ファイルの日付は1980-01-01です。または、<code>2026-05-03</code>として渡した<code>date</code>が使われます。名前が重複するとZipErrorをスローし、850,000バイトまたは1,000ファイルを超えるとTooLargeをスローします。テキストではないバイトは1.5バイトとして数えます。",
+"HSHd_VsxPhj33W6zZgPMkY":"kscript/zip",
+"V927kozY0YrjvytcjYzJ2D":"<a href=\"#type-ZipError\">ZipError</a>",
+"YbCpfNZPX21tGnE1MYZxN8":"ランタイムは5000万ステップで、catchを通過した後もプログラムを停止します。チェックサムの計算には、テキストの1バイトあたり約40ステップ、それ以外の値の1バイトあたり61ステップかかります。",
+"a1YuktxRKm0Y-7zHmrBXpj":"1つのアーカイブには大きすぎます。<code>found</code>と<code>limit</code>は<code>unit</code>を数えます: <code>bytes</code>または<code>files</code>。",
+"cXW6Tee29JLDjIra_e6lIB":"<code>zip.bytes</code>用のファイルです。アーカイブ内の名前と、テキストまたはバイト列で構成されます。フォルダーは名前から作成されます：<code>images/owl.png</code>。名前が空、255文字を超える、<code>/</code>で始まる、または<code>..</code>、<code>\\\\</code>、<code>:</code>、制御文字を含む場合はZipErrorが発生します。",
+"oDP0ysg5v82ZFEcy1_64sO":"アーカイブに含められないファイルです。メッセージに変更する内容が示されます。",
+"oiz8_yfWqHCE0ldy366da1":"各バイトのCRC-32を、バイト単位の4つのテーブルとして計算します。KScriptには &quot;排他的論理和&quot; の演算子がないため、結果をテーブルに収められるバイト単位で処理します。",
+"r6UR5SFl-Ab20oB-gSLm7D":"アーカイブ内の1つのファイルです。",
+"w-fE0XCBIXm3qSaxr1sjCh":"kscript/zip · KScript ドキュメント"
+}

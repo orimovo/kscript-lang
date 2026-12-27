@@ -1,0 +1,3 @@
+{
+"8549R_AhzLmNQcsit-E7mX":"Строки <code>kscript-services.json</code>, в которых используются этот сервер: <code>redis</code> для <code>kscript/redis</code>, <code>jobs</code> для очередей и <code>shared</code> для <code>kscript/shared</code>. В плане пароль не хранится: укажите его вместо <code>PASSWORD</code>. С <code>local: false</code> программа работает рядом с сервером в сети его контейнера, а строки имеют вид <code>valkeys://</code>. В плане не настроен TLS: <code>tlsNote</code> описывает, что нужно изменить, чтобы обойтись без него."
+}

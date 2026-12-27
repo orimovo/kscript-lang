@@ -1,0 +1,21 @@
+{
+"2R7kF3wTxDjc5MFhSYSuxQ":"<a href=\"#fn-mathml\">mathml</a>",
+"F6paJDILe-6jnbnof2xZ3C":"Tamaños que se ajustan por sí solos.",
+"FbdiB9MPPdyDkeOt-SpPOR":"<a href=\"#fn-mathSource\">mathSource</a>",
+"IioIXlTswsTF7FUcNfybtc":"La comprobación de <code>docblock</code>, para un texto que tienes. Para solicitar un origen más largo, usa <code>most</code>, hasta 262144 caracteres.",
+"Ln6CEKhfp_J7yt3FBygT8d":"No se puede leer la fórmula. <code>command</code> es el comando, marca o nombre en el que se detuvo, y <code>at</code> su posición, contada desde 1.",
+"TWGyMZSfGasXgK-7EScON-":"Lee una fórmula, como <code>\\\\frac\\{1\\}\\{2\\}</code>, y la descompone en sus partes para una biblioteca que la dibuja. Escríbela entre comillas simples; así, KScript no modifica las barras invertidas ni las llaves. Lanza MathError si el comando es desconocido, indicando su nombre, o si tiene más de 2.000 caracteres o 12 niveles.",
+"Tx5wUufQ6TS8EM7y2TUYrm":"Una parte de una fórmula. Las listas contienen, en orden, las partes de una fila. <code>kind</code> de un átomo es <code>o</code> ordinario, <code>b</code> entre dos valores como <code>+</code>, <code>r</code> una relación como <code>=</code>, <code>(</code> o <code>)</code> un delimitador, y <code>p</code> puntuación. Determina el espacio que lo rodea. <code>font</code> está vacío o contiene <code>rm</code>, <code>bf</code>, <code>it</code>, <code>sf</code>, <code>tt</code>, <code>bb</code>, <code>cal</code> o <code>frak</code>. <code>size</code> de una fracción es <code>d</code> para el tamaño de una fórmula en una línea propia, <code>t</code> para el de una fórmula dentro de una línea o está vacío. <code>limits</code> coloca encima y debajo del operador lo que corresponda, en una fórmula en una línea propia. <code>named</code> marca un elemento que es una palabra, como <code>lim</code>. <code>form</code> es el nombre del entorno y <code>sides</code> contiene <code>l</code>, <code>c</code> o <code>r</code> para cada columna. <code>accent</code> es un nombre como <code>hat</code>.",
+"V8VFvWDKeLpcfulCqpYem4":"Los comandos de una fórmula. Cada tabla es un texto, como si se volviera a crear un mapa para cada fórmula: un nombre, su carácter y su tipo, como en <code>Node</code>. El primer nombre de un carácter es el que escribe <code>mathSource</code>.",
+"Z81MWv6rRmdrbTtIqAg179":"Los componentes de una fórmula en LaTeX, reconstruidos a partir de lo que se leyó: no puede contener nada más. Necesita los paquetes amsmath, amssymb y mathtools.",
+"ZudemyHbbaVPH8gqxFm-PT":"Con un asterisco cuando lo que aparece debajo va debajo de la palabra.",
+"b-DzzOR1-n5i-UZhaRJP6L":"<a href=\"#type-Node\">Node</a>",
+"f4QT6tomJW3a0SnvNT4y00":"<a href=\"#fn-mathKind\">mathKind</a>",
+"g11-4ZJTygXVjcCYIEMCXp":"Una letra o un dígito en una fuente de fórmulas, como el carácter que Unicode le asigna: <code>R</code> en <code>bb</code> es <code>ℝ</code>. Los demás caracteres se mantienen tal cual. Las fuentes son <code>bf</code>, <code>bb</code>, <code>cal</code>, <code>frak</code>, <code>sf</code> y <code>tt</code>.",
+"myAoI_tOakqGyrFAU7hyXC":"Texto que LaTeX imprime tal cual: cada carácter con significado en LaTeX se escribe de forma que no tenga ninguno.",
+"nO1udFDEr7NRWsqhbbY6e5":"Una fórmula en MathML que los navegadores representan sin un script. <code>block: true</code> sirve para una fórmula en una línea propia. Todos sus caracteres están escapados, así que puedes incluirla tal cual en una página.",
+"ua2ejw6FSYZp6ODnbJI8d2":"Las letras de las fuentes, en el orden de PLAIN.",
+"vOgqdwBAeB5ypDNrV0rgyo":"<a href=\"#fn-mathLetter\">mathLetter</a>",
+"vYK8wirrYZLKBqEkpTp7xz":"El tipo de un fragmento, donde <code>f</code> es un operador o una palabra como <code>sin</code>.",
+"zI7nVvmE-df8yrBRcvbyDK":"Una celda de una matriz."
+}

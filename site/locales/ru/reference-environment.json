@@ -1,0 +1,18 @@
+{
+"-2s0g21zqrie0oGvAz4QSS":"Внутреннее: средство обновления передаёт своему помощнику выпуск, который нужно установить.",
+"1NGGfiYbbhWYQzKTYrDC_5":"Внутреннее: `frames` сообщает программе, запущенной с `--service`, что её ввод содержит сообщения.",
+"23itqEKvwupcwLJLL_W6Sf":"Запускает одну команду с этим релизом или серией KScript для проекта и компьютера. Ничего не скачивает.",
+"F1UZd2yX94HOHboPGbRPGy":"Задаётся для провайдера, когда пользователь следит за командой разработчика: его заметка рядом с ответом выводится на экран.",
+"FxPfdBZJ5t_0Feccyl5hei":"Абсолютный путь к папке, которая заменяет системную папку для `--app-data`.",
+"KN9VhTjLdjRk2JusPbuDEJ":"Внутреннее: задаётся для процессов, запускаемых командой `kscript test --parallel`.",
+"NVGF3OBErUg8syCJfPl5G4":"Задаётся для провайдера командами `kscript db migrate`, `rollback` и `fresh`: миграции запускает оператор.",
+"T5ZjVcWQtXbQJpGLkGc6cc":"<a href=\"#kscript-use\">KSCRIPT_USE</a>",
+"T5n8ecyb1JQrhI6zLOuf9Y":"Внутреннее: задаётся для процессов, запускаемых командой `kscript worker --workers`.",
+"f2FriVcH19HmUdQsA-xcYZ":"<a href=\"#kscript-stdin\">KSCRIPT_STDIN</a>",
+"hh9jMGASLmnvYIH-j_Jynf":"Не менее 32 байт для подписи данных, передаваемых действующей страницей. Задайте это значение для нескольких процессов или чтобы страницы оставались открытыми после перезапуска.",
+"iPWmelUwjDJbr86gmBJdFC":"Внутренний параметр: число обслуживающих запросы веб-воркеров; задаётся для каждого провайдера сайта.",
+"lvMG4uwQ7VAZ6G9nTQjUCr":"Установите его, и `kscript db migrate` не получит метку оператора. `kscript serve` устанавливает его для базы данных, которую не запускал.",
+"oHZyfjG8gZzWMkqngkxave":"Задаётся командой `kscript schedule` для каждого запускаемого раунда. Не изменяйте это значение.",
+"qvT39mtrO-WZdh43oy8j8a":"<a href=\"#kscript-developing\">KSCRIPT_DEVELOPING</a>",
+"uZ71EeAZUrq1900dxxlIgR":"<a href=\"#kscript-secret\">KSCRIPT_SECRET</a>"
+}

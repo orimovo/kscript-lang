@@ -1,0 +1,23 @@
+{
+"1ti3c6dkt62VAu_e-oSUfS":"<a href=\"#fn-texts\">Texte</a>",
+"6QykhPkio6oi-UEzGYjkSo":"Woher eine Einstellung ihren Wert bezieht.",
+"8oRtGKnHV5DAY61i3gxa55":"Ein deklarierter Block. <code>App</code> steht für seine Werte, <code>App.port</code> und für den Block selbst, wenn eine Funktion dieser Bibliothek ihn entgegennimmt.",
+"9DRQHn0v5h7ssEHosvXveX":"Jedes Feld ist eine Einstellung. Der Compiler liest ihren Typ und Standardwert.",
+"GFLiFd-v9CL1xvby9OVLfL":"<a href=\"#fn-override\">Überschreiben</a>",
+"GfRbYdwGjRP1R--XILtJ44":"Warum eine Einstellung nicht verwendet werden kann.",
+"IX6gbs09wgJ1w-Cn9tV6Ty":"Für den Compiler: der Text, der jedem Feld übergeben wurde. Er wandelt ihn in die deklarierten Typen um.",
+"OFdEH4BQiwCtrtiXSNx8Kz":"Weitere Werte für einen Testfall: <code>settings.override(App, {port: 9000})</code>. Sie gelten bis zum Ende des Testfalls. Aufrufen darf das nur eine <code>.test.kscript</code>-Datei.",
+"PBfo65Iti0HlGEmwnBniwv":"Erfordert <code>--settings</code>",
+"Tr9yvi912UBC-T12cBFmZv":"<a href=\"#fn-environment\">environment</a>",
+"TzjHx_LCYp8sHm-T8dJpzY":"Ein einzelner Fehler in Namen. Enthält nie den Wert.",
+"YSekeNve_J4uAXlZsnVo6-":"Der Compiler beschreibt jedes Feld eines <code>settings App { … }</code>-Blocks. Die Bibliothek erhält nur diese Werte, niemals den Quelltext.",
+"hGYdMRbVZoYJe-YtQZrXXA":"<code>settings App { name: string = &quot;Shop&quot;, port: int = 8080, databaseUrl: hidden string }</code>. Ein Feld mit einem Standardwert oder einem <code>?</code> kann weggelassen werden. <code>prefix: &quot;mail&quot;</code> liest <code>MAIL_*</code> und die Werte unter <code>&quot;mail&quot;</code>.",
+"i9qDjhNxWR5a4wtCxRzJUs":"Für den Compiler: die Werte eines Blocks, jeweils aus der nächstgelegenen Quelle.",
+"nsXxQg8-qlc3Bml2TcUqwl":"<a href=\"#fn-sources\">Quellen</a>",
+"o1WrRPJJP4gg4rp9Sxe0VW":"kscript/settings",
+"rzbmSOEY1yIkvg0GHpKQll":"Dabei hat jede Einstellung ihren Wert aus: <code>test</code>, <code>env(set:)</code>, <code>process</code>, einer <code>.env</code>-Datei, <code>config</code>, <code>kscript.json</code> oder <code>default</code>. Niemals ein Wert.",
+"sHOZXh7Q6HojLSKj-xYoQR":"Die Programmeinstellungen sind nicht vollständig. <code>problems</code> listet sie alle auf.",
+"tL1aS6mn5bw3SOOMq7K6Lw":"Die Umgebung, in der dieses Programm ausgeführt wird, z. B. <code>production</code> oder null.",
+"yEGj9Vr97qHhAHjVJ5ZBmE":"kscript/settings · KScript-Dokumentation",
+"zMSvQC94Rms6YPDgh-yHI3":"<a href=\"#type-Invalid\">Ungültig</a>"
+}

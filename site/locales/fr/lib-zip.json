@@ -1,0 +1,12 @@
+{
+"4h4yJ2NqZaW8lvx-nx5hDJ":"CRC-32 de chaque octet, sous forme de quatre tables d’octets : KScript n’a pas d’opérateur pour le « ou exclusif », il travaille donc sur des octets, dont les résultats tiennent dans une table.",
+"6uGw4bQ2Q1eZ7MULO7Fv2d":"kscript/zip · documentation KScript",
+"MttoOrd_1gmuDcZn9epuWG":"Un fichier d’une archive.",
+"OyZam_LTk7U6yzVCqaSELn":"Un fichier pour <code>zip.bytes</code> : son nom dans l’archive et son texte ou ses octets. Les dossiers sont déduits du nom : <code>images/owl.png</code>. Lève ZipError si un nom est vide, dépasse 255 caractères, commence par <code>/</code> ou contient <code>..</code>, <code>\\\\</code>, <code>:</code> ou un caractère de contrôle.",
+"SV8oj6bbuOdRVY7go5WI5t":"Une archive de certains fichiers, dans l’ordre où ils sont présentés. Ils sont stockés tels quels, sans compression. Les mêmes fichiers produisent les mêmes octets : chacun porte la date 1980-01-01, ou celle de <code>date</code> que vous transmettez comme <code>2026-05-03</code>. Lance ZipError si un nom apparaît deux fois, et TooLarge si l’archive dépasse 850 000 octets ou 1 000 fichiers. Un octet qui ne correspond pas à du texte compte pour un octet et demi.",
+"X5dHyH4UEQQAXvMOe2_edS":"kscript/zip",
+"crq6N_bKyUUw6DFUU5_9P9":"L’environnement d’exécution arrête un programme, même au-delà de tout bloc catch, après 50 millions d’étapes. Le calcul de la somme de contrôle nécessite environ 40 étapes par octet de texte et 61 par octet de tout autre type.",
+"gF_R0IpfC8o_Wd0YrmDboU":"Un fichier qui ne peut pas être ajouté à une archive. Le message indique ce qu’il faut modifier.",
+"h5FPytTVg7S21pPTx57_5V":"Trop volumineux pour une seule archive. <code>found</code> et <code>limit</code> comptent les <code>unit</code> : <code>bytes</code> ou <code>files</code>.",
+"vnioHU9d-i9g-Ll8XMUDSM":"<a href=\"#type-ZipError\">ZipError</a>"
+}

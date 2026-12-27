@@ -1,0 +1,12 @@
+{
+"-mfArIhXrvT3lSfyzFn6_d":"일부 파일을 순서대로 저장한 아카이브예요. 압축하지 않고 그대로 저장해요. 같은 파일이면 바이트도 같아요. 각 파일의 날짜는 1980-01-01이거나 <code>2026-05-03</code>로 전달한 <code>date</code>예요. 이름이 중복되면 ZipError가 발생하고, 크기가 850,000바이트를 넘거나 파일이 1,000개를 넘으면 TooLarge가 발생해요. 텍스트가 아닌 바이트는 1.5개로 계산해요.",
+"BKElzxgRqmE4yWWs2RGDDT":"kscript/zip",
+"GUH7F1wHSoHnoQIlDH4rU0":"<code>zip.bytes</code>용 파일이에요. 아카이브에서의 이름과 텍스트 또는 바이트가 들어 있어요. 폴더는 이름에서 만들어져요: <code>images/owl.png</code>. 이름이 비어 있거나, 255자를 초과하거나, <code>/</code>로 시작하거나, <code>..</code>, <code>\\\\</code>, <code>:</code> 또는 제어 문자를 포함하면 ZipError를 발생시켜요.",
+"KcAZ5ztB7Ydu2rzVvU74MB":"각 바이트의 CRC-32를 바이트 테이블 네 개로 계산해요. KScript에는 &quot;배타적 논리합&quot; 연산자가 없으므로, 결과를 테이블에 담을 수 있는 바이트 단위로 처리해요.",
+"TzaS8BQa8mcb74FEJ9E3gL":"런타임은 예외 처리 이후에도 프로그램이 5천만 단계를 넘으면 중지해요. 체크섬 계산에는 텍스트 바이트당 약 40단계, 그 외 바이트당 61단계가 걸려요.",
+"WDHr1Vrk4GVCMg1alR5Jec":"<a href=\"#type-ZipError\">ZipError</a>",
+"X-CvOJavGqInU7WMlR9m9C":"하나의 아카이브에 담기에는 너무 많아요. <code>found</code>와 <code>limit</code>는 <code>unit</code>를 세요. <code>bytes</code> 또는 <code>files</code>예요.",
+"Xp9RihE2mws7vGXARwXjTN":"kscript/zip · KScript 문서",
+"YnmFhFM7nu0GSBxx2HmhYk":"아카이브의 파일 하나예요.",
+"fs6oDPRZ7S39oTSKxVzB6p":"아카이브에 넣을 수 없는 파일이에요. 메시지에 변경할 내용이 표시돼요."
+}

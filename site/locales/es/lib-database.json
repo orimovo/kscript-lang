@@ -1,0 +1,17 @@
+{
+"23AV-Z7-FrkulPl2aeskuG":"Cuántas migraciones se han ejecutado y los nombres de los archivos pendientes: <code>database.status().waiting</code>.",
+"3vqIjEv7AP492jQEJLHbfG":"Un seeder indica qué guarda en <code>fn run()</code>, mediante modelos o SQL.",
+"CHtUvFro65WV_kh26x8dkd":"Revierte las últimas migraciones de <code>database/migrations</code> y devuelve la versión resultante. <code>lose</code> indica qué se puede perder, como en migrate().",
+"DzACKNC0Cn1X0KFovtvscm":"Una migración que crea las tablas de estos modelos: <code>database.tables([Author, Book])</code>. Cada tabla obtiene su clave, columnas, valores predeterminados, reglas y campos únicos, una clave externa con un índice para cada campo que contiene el ID de otro modelo y la tabla de vínculos de un <code>ManyToMany</code>. El orden de la lista no importa. Los modelos que no estén en la lista deben tener ya su tabla. Lanza ModelError si dos modelos necesitan primero la fila del otro o si el plan tiene más de 256 instrucciones.",
+"MIKI14e5gGBfTpiaRzOWcu":"kscript/database",
+"OAuJeR6xiagO9l6jPMqeOk":"Lo que llena la base de datos. Un archivo en <code>database/seeders</code> exporta uno: <code>export seeder books { fn run() { .. } }</code>.",
+"Qn7g4BXcm2UoCKOfJHcPSO":"Inicia un seeder con el nombre indicado.",
+"T0AC0XXRNsyzdite87qGCb":"Dónde está la base de datos. <code>waiting</code> contiene los nombres de los archivos que aún no se han ejecutado.",
+"TPGqM8BPYhC6rENxYsNh1f":"Versión <code>0.1.0-rc.8</code> · Depende de <a href=\"../../lib/migration/\">kscript/migration</a>, <a href=\"../../lib/orm/\">kscript/orm</a>, <a href=\"../../lib/sql/\">kscript/sql</a>",
+"WvkDcVDt7QZnHy9jIfoE3Q":"Ejecuta los seeders de <code>database/seeders</code> en el orden de sus nombres de archivo, o solo el del archivo <code>name</code>, y devuelve los nombres de los que se han ejecutado. Se detiene ante el primero que lanza una excepción; lo que se haya guardado antes permanece.",
+"e9GU73mngKiPxxXXARw9Ly":"<code>kscript db</code>, con las palabras que lo siguen. No imprime nada: la CLI muestra <code>text</code> y escribe <code>files</code>.",
+"imrt25Pfgv07OASlFKTyIG":"kscript/database · Documentación de KScript",
+"kQBtxuDu-ssDAnvwGRhnAP":"<a href=\"#fn-requiredRun\">requiredRun</a>",
+"kbbihKeXdis0RBB8zMDxEm":"Ejecuta, en orden, las migraciones que aún no se hayan ejecutado y devuelve la versión actual de la base de datos. Sin una lista, usa los archivos de <code>database/migrations</code>. Se ejecutan todas o ninguna. Una migración que indique un seeder lo ejecuta en su lugar, y lo que se haya ejecutado antes se conserva si falla una migración posterior.",
+"mWy7ToAKVhnirLGR_xwCH6":"<a href=\"#type-Seeder\">Generador de datos</a>"
+}

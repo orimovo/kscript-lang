@@ -1,0 +1,17 @@
+{
+"IgSHYYwkXOExgPy0-i2ia6":"Führt die Seeder von <code>database/seeders</code> in der Reihenfolge ihrer Dateinamen aus oder nur den Seeder aus der Datei <code>name</code>, und gibt die Namen der ausgeführten Seeder zurück. Beim ersten Seeder, der einen Fehler auslöst, wird abgebrochen; bereits gespeicherte Daten bleiben erhalten.",
+"KJTnm4w1_IsA6aCKl6V5gK":"Führt die noch nicht ausgeführten Migrationen der Reihe nach aus und gibt die jetzt in der Datenbank gespeicherte Version zurück. Ohne Liste sind dies die Dateien in <code>database/migrations</code>. Entweder werden alle ausgeführt oder keine. Eine Migration, die einen Seeder angibt, führt ihn an ihrer Stelle aus; was davor ausgeführt wurde, bleibt bestehen, wenn eine spätere Migration fehlschlägt.",
+"SmGfEi_IppA4iBZa5MrlGW":"Eine Migration, die die Tabellen dieser Modelle erstellt: <code>database.tables([Author, Book])</code>. Jede Tabelle erhält ihren Schlüssel, Spalten, Standardwerte, Regeln und eindeutige Felder sowie für jedes Feld, das die ID eines anderen Modells enthält, einen Fremdschlüssel mit Index und die Verknüpfungstabelle eines <code>ManyToMany</code>. Die Reihenfolge der Liste spielt keine Rolle. Für ein nicht aufgeführtes Modell muss die Tabelle bereits vorhanden sein. Löst ModelError aus, wenn zwei Modelle zuerst jeweils die Zeile des anderen benötigen oder der Plan mehr als 256 Anweisungen enthält.",
+"VxNLVVRGeZOzykLFEihlSO":"<a href=\"#fn-requiredRun\">requiredRun</a>",
+"Zv7OS-hKAdDS73JPSqi4Zg":"kscript/database · KScript-Dokumentation",
+"b7QNMeX8ujcMxQsjsoCfFu":"<code>kscript db</code>, mit den Wörtern danach. Gibt nichts aus: Die CLI zeigt <code>text</code> an und schreibt <code>files</code>.",
+"fZvn4YwD6I66vaDCSdXiuJ":"<a href=\"#type-Seeder\">Seeder</a>",
+"le30wdiyZS_16s8TOq0f5d":"Ein Seeder gibt an, was er in <code>fn run()</code> speichert, mit Modellen oder SQL.",
+"nIw-8eNag-J7FlDBc7lS2X":"Wie viele Migrationen ausgeführt wurden und welche Dateinamen noch ausstehen: <code>database.status().waiting</code>.",
+"nhLoZ7VdY9WbTjBbssikv0":"kscript/database",
+"pLgXO_mf8kZVwPyghiyVgF":"Was die Datenbank füllt. Eine Datei in <code>database/seeders</code> exportiert eine: <code>export seeder books { fn run() { .. } }</code>.",
+"slYbhZdYnyID6yKJQ26hDx":"Macht die letzten Migrationen von <code>database/migrations</code> rückgängig und gibt die verbleibende Version zurück. <code>lose</code> gibt wie bei migrate() an, was verloren gehen kann.",
+"w0URD4AjPbF3Ko9PGQOwn6":"Starte einen Seeder mit dem angegebenen Namen.",
+"yLsE4R2t00P6Rphu8DC9ux":"Wo sich eine Datenbank befindet. <code>waiting</code> enthält die Namen der Dateien, die noch nicht ausgeführt wurden.",
+"zjabmXtUnddDrLNfXHUaJs":"Version <code>0.1.0-rc.8</code> · Abhängigkeiten: <a href=\"../../lib/migration/\">kscript/migration</a>, <a href=\"../../lib/orm/\">kscript/orm</a>, <a href=\"../../lib/sql/\">kscript/sql</a>"
+}

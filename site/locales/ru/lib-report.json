@@ -1,0 +1,19 @@
+{
+"49lcDX9JLP-fUyVQTqH8XR":"Отчёт, который нельзя сформировать. <code>code</code> объясняет причину: <code>dsn</code> или <code>limit</code>.",
+"5GAhdiS8jd5q8JZGDfSmRH":"Строка для отправки, например <code>report.entry(&quot;Stock is low&quot;, level: &quot;warn&quot;, fields: {left: 2})</code>.",
+"5kAjgl_nqa27qBJXGy6zPA":"kscript/report · Документация KScript",
+"7n_M1EOlidjtQq5Bu7b2Wi":"<a href=\"#type-ReportError\">ReportError</a>",
+"CQHRFhbD4ZJbxhmUGYW4bZ":"<a href=\"#fn-sentry\">sentry</a>",
+"POucAqF023MlJmIJ5wfv_A":"<a href=\"#fn-Entry\">Запись</a>",
+"a7XV-T5eRj-zWJWngJvVlY":"<a href=\"#fn-Target\">Цель</a>",
+"e-FAkK4ljEIorpco6Y9Uad":"Результат отчёта. Неудачная доставка — это ответ, а не ошибка, поэтому она не может скрыть сбой, о котором вы сообщаете. <code>code</code> — это &quot;&quot; или значение <code>kscript/client</code>, <code>input</code> — для полей, которые JSON не может хранить, а <code>sent</code> указывает, сколько записей принял другой сервер.",
+"i92sbTl4UZQM9s3IIUpuBj":"Одна ошибка или одна строка журнала. Создайте её с помощью <code>entry</code> или <code>failure</code>.",
+"kdDAqUh68lxVpw4HH644Mz":"Sentry или сервер, поддерживающий его протокол, по DSN проекта: <code>https://KEY@host/PROJECT</code>. Его узел — это origin в <code>kscript-services.json</code>. Для другого текста выбрасывает <code>ReportError</code>.",
+"lb2LeQ6xUIG2jYmajNmVey":"Версия <code>0.1.0</code> · Зависит от <a href=\"../../lib/calendar/\">kscript/calendar</a>, <a href=\"../../lib/client/\">kscript/client</a>, <a href=\"../../lib/http/\">kscript/http</a>, <a href=\"../../lib/random/\">kscript/random</a>",
+"mQiAW7wIous2-xclGcQF-9":"<a href=\"#fn-webhook\">вебхук</a>",
+"mWI2AiwLy5pq3PG5G2_qPJ":"Куда отправляются отчёты. Создайте его с помощью <code>sentry</code> или <code>webhook</code>.",
+"slEKYt0rtQF0QV48okhI3t":"kscript/report",
+"sqm-wMeED2MaAvILWOudSR":"Адрес, принимающий <code>{&quot;entries&quot;: [..]}</code> в формате JSON. В <code>headers</code> можно передать данные для входа, например <code>[[&quot;Authorization&quot;, &quot;Bearer {key}&quot;]]</code>.",
+"z0ntWTQNvqOYyV5f51a6Vm":"<a href=\"#fn-entry\">запись</a>",
+"zj2_Caqlv-9wrYyuzfQE9Z":"Перехваченная ошибка, которую нужно отправить: её тип, код и сообщение, и ничего больше. ⚠️ Если ваш код добавил в сообщение раскрытый секрет, оно отправляется без изменений."
+}

@@ -1,0 +1,11 @@
+{
+"1e_NyTtnRO4yCS7hgLUGTM":"此项是否会针对 Web 请求运行；Web 请求的总时限为五秒。",
+"5LK3RPmGIsZJWkGFAoRA7j":"<a href=\"#fn-replace\">replace</a>",
+"5vbf0c8brfpZev7v_rroyj":"<code>data</code> 保存回复值背后的字节（如果回复有值）。",
+"WknE3DLg-3K6M9kC0ocB_R":"发送字段之后的字节。较旧的服务会返回 <code>unavailable</code>。",
+"bo0RCow54b_U__MQAmQRTg":"<a href=\"#fn-callBytes\">callBytes</a>",
+"cDE4Gln9NKwd8_p07MVsRc":"<a href=\"#fn-inRequest\">inRequest</a>",
+"jpW7bCVGmCpZtqLQdeoVMn":"请求任意大小的响应，并在响应全部到达后创建包含该响应的文件。需要 --write；包还需要在应用程序的清单中包含 &quot;write&quot;。",
+"q6IP46zMU96KVimrXUlcQz":"与 save 相同，并替换已有文件。需要 --edit；对于包，还需要 &quot;edit&quot;。",
+"vaS4GbRHXcmfLOe1pyBbuS":"请求读取权限。主机只允许 sql.query，以及使用 GET 或 HEAD 的 http.request 或 http.requestBytes 操作，因此并行入口可以调用此项。"
+}

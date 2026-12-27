@@ -1,0 +1,14 @@
+{
+"5dbktXQaeWTEt1nnazti2X":"Поддержка <code>kscript worker</code>. Подтверждает получение задания, повторяет попытку или прекращает её, сообщает об этом одной строкой и возвращает ответ программы.",
+"85IcFNYMio7LGpI5VSnXz8":"<a href=\"#type-Turn\">Переключить</a>",
+"KxduG2t9QAw87cake2RX3e":"Поддержка <code>kscript worker</code>: ответ обработчика, его исключение или отказ его записи принять данные.",
+"PeWwIbP17X6yBhKP0kEuYs":"Запись в очереди необработанных сообщений. Её записывает <code>kscript/queue</code> и описывает её поля.",
+"V7b-XXJPwTSC92CDte0DPw":"Версия <code>0.2.0-rc.9</code> · Зависит от <a href=\"../../lib/job/\">kscript/job</a>, <a href=\"../../lib/queue/\">kscript/queue</a>",
+"eIM-DGSPdzrE4IA00dwmuA":"<a href=\"#fn-answered\">ответил</a>",
+"eh3JD_b8pug63zmRr6bU9S":"Результат обработки задания, зарезервированного одним запуском <code>worker(…)</code>. <code>code</code> указывает причину сбоя: <code>rejected</code> (данные не соответствуют объявлению), <code>failed</code> (обработчик вернул false), <code>threw</code> (обработчик вызвал исключение), <code>unclaimed</code> (ни одно из перечисленных заданий не соответствует данным) или <code>lost</code> (рабочий процесс завершился во время последней попытки выполнить задание пакета).",
+"f56WOcVMjuGVj8eTM5xy4q":"---- kscript worker ----",
+"kAh0oPsab23mlRlRl05SAO":"<a href=\"#fn-threw\">выбросил</a>",
+"ldcqviRVPqjueaRUvvKg3s":"<code>kscript worker</code> записывает небольшую программу приложения вокруг <code>take</code> и <code>settle</code>. Между ними приложение вызывает собственный обработчик, поэтому у обработчика есть права приложения, а эта библиотека никогда им не владеет. За один запуск этой программы выполняется не более одной задачи. Что возвращает запуск, когда задачу нужно выполнить снова: после завершения задачи, а также после её сбоя.",
+"ojSKcASZtrAbQShexnV9LN":"Поддержка <code>kscript worker</code>: один ход. <code>job</code> задаёт обработчик, которому нужно передать <code>data</code>. Если он пуст, вызывать нечего, и ответом будет <code>code</code>.",
+"t9CxpTkh_2UKfixE45DXPK":"Поддержка <code>kscript worker</code>. Берёт следующую задачу, ожидая её появления не дольше секунды."
+}

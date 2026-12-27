@@ -1,0 +1,18 @@
+{
+"3YKRl3kJYS6BVuKhUGxxoZ":"<a href=\"#setting-menu\">меню</a>",
+"4yKMYdvigmfjycgDmsevHn":"<a href=\"#setting-build\">сборка</a>",
+"D6uYgT6Y-BNNUVOMXBr0nX":"<a href=\"#setting-settings\">настройки</a>",
+"JyFAnZqNYnQsZDVoXsceTu":"Файлы, которые несёт в себе собранная программа, — build.files.",
+"LNJ3df4wPKLeEFrIfvp33Z":"<a href=\"#setting-environments\">окружения</a>",
+"NP9Vnq9gzO2gbWKBvjV9oM":"Значения HTTP-заголовка, домена cookie и источника перенаправления, разрешённые приложением, его публичный источник и порт, на котором оно принимает подключения.",
+"RycCqOC5bY0ZDgdcVb9itu":"Именованные среды, у каждой из которых свои настройки, источник, порт и метка по умолчанию.",
+"TDhFX4oAQ1GHhD_BRb4XPk":"Позволяет указать список пакетов, которые команда lib add добавит вместе.",
+"XxGg_Q822x2ohdKcHOOY9v":"Уровни предупреждений `kscript check` и стандарт, начиная с которого они действуют.",
+"YGC4LrRHhb_0tRgGrWRUWT":"Как библиотека перечисляет команды, доступные только при её подключении.",
+"fgqkForNY8tWftOw79O1Q-":"Имя, версия, идентификатор, значок, файлы и права упакованного настольного приложения.",
+"lMUupCoX9Ny2KL9dGBFhac":"<a href=\"#setting-check\">check</a>",
+"nZ7wk1Jfwgt0AnB-neEt9T":"<a href=\"#setting-bundle\">bundle</a>",
+"rTfFJdgR85W4v207Rlfnbg":"<a href=\"#setting-app\">app</a>",
+"slnCij4N-TzNEhl2L_2Fvi":"В библиотеке — необходимый ей диапазон версий компилятора. В проекте — выпуск или серия, в которой он запускается, согласно закреплённой версии kscript.",
+"tumCkE-amc26a9wl-pdQ6w":"Значения блока настроек приложения. Не используйте секреты."
+}

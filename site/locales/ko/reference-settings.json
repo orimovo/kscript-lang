@@ -1,0 +1,18 @@
+{
+"1HhHhNul8xBhw7Rr420v_J":"<a href=\"#setting-check\">검사</a>",
+"2_QGt1AO_JrqVhyGgvOrrs":"<a href=\"#setting-app\">앱</a>",
+"3u2LYaFAXxdTSNuJPn9Kyh":"패키지된 데스크톱 앱의 이름, 버전, ID, 아이콘, 파일 및 권한이에요.",
+"A3HHIi9uDd-FJf9tYrOrIX":"`kscript check`의 경고 수준과 경고가 시작되는 기준이에요.",
+"G-ECD-hXV6DwYvVWmNGVAY":"라이브러리에만 있는 명령을 라이브러리가 나열하는 방법이에요.",
+"SNDAqSisL7RN3pf1Uro5ZT":"각각 고유한 설정, 출처, 포트, 기본 마크를 가진 이름 있는 환경이에요.",
+"T3ZIz-XwUydYQ9pEU8rpOS":"빌드된 프로그램이 포함하는 파일이에요. build.files와 같아요.",
+"VaIgk_HpPd5EPeHT9waKkF":"<a href=\"#setting-settings\">설정</a>",
+"ZK7TyTGZ_iz6_XjK6u3pWc":"<a href=\"#setting-bundle\">번들</a>",
+"c-3fdtJIJZaVcJUSfEqF4v":"<a href=\"#setting-environments\">환경</a>",
+"jY3lD100wz8TQrjKLggYAR":"애플리케이션에서 허용하는 HTTP 헤더, 쿠키 도메인 및 리디렉션 오리진 값, 공개 오리진, 그리고 수신 대기 포트예요.",
+"puw28VVTF24iEYnIKd56_L":"<a href=\"#setting-build\">build</a>",
+"qTWU0JGkgcDnoyU6eYZ_E-":"애플리케이션 설정 블록의 값이에요. 비밀 값은 절대 넣지 마세요.",
+"tIhEvIp7W70Bbpwu2yttnX":"<a href=\"#setting-menu\">메뉴</a>",
+"yswlxu810_YxgOaWIJ2TdI":"라이브러리에서는 필요한 컴파일러 버위예요. 프로젝트에서는 kscript version pin에서 지정한, 프로젝트를 실행하는 릴리스 또는 시리즈예요.",
+"z0LuyfyzrHosahc7nbBL5A":"라이브러리를 lib add가 함께 추가하는 패키지 목록으로 만들어요."
+}

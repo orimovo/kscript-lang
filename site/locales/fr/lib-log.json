@@ -1,0 +1,22 @@
+{
+"1IJhFkeKZApDfe17UNaWub":"Quelque chose qui a échoué.",
+"8VaiaD2Ls1ryoFWM9z3YJt":"<a href=\"#fn-Logger\">Enregistreur</a>",
+"9UhRiBO5pwrhw5Bw8etdak":"Du moins grave au plus grave.",
+"AxQTG5fyZY1pQLMwCazJtO":"Quelque chose qui s’est passé comme prévu.",
+"GGIb1OA_SrhBiisk3rIRWp":"<a href=\"#fn-warn\">avertir</a>",
+"IECe9eBJ_zxzstmeqEaizo":"Dans un test : ce qui a été consigné jusqu’ici, quel que soit le niveau. Rien n’est affiché ici. Échoue avec KS_TEST_ONLY ailleurs.",
+"Ib4cUSYdRwBd3Z_JtwAWOY":"<a href=\"#fn-debug\">debug</a>",
+"Ll7jfwtrSiWA06sgzMulKf":"kscript/log",
+"MO02XrIJQacMhgcDb5vmHJ":"Un enregistreur avec un nom, ou avec des champs présents sur chacune de ses lignes.",
+"MpbIpzaLQ2B4GLRs6DQ9bJ":"Un logger dont les lignes indiquent de quelle partie du programme elles proviennent.",
+"NC3u2RpaB09fj22FdHf7Oo":"<a href=\"#fn-enabled\">activé</a>",
+"fk8iCAh60pxlMrUbr43yM9":"Ce que <code>entries()</code> donne à un test : les noms et les valeurs de la ligne, où une valeur masquée est <code>&lt;hidden&gt;</code>.",
+"hIHTZhV63ptaM2LIHkxu7m":"kscript/log · Documentation KScript",
+"j9k-kifSePHcQDoVO9U9Tc":"<a href=\"#fn-entries\">entrées</a>",
+"jWgtHITtjEkTRoHkX6HdU3":"Un enregistreur qui ajoute ces champs à chacune de ses lignes.",
+"jg5_flwfuC_urNMfWzu3BA":"Pour toute personne qui cherche un défaut. Écrit uniquement avec <code>--log-level debug</code>.",
+"kGY33fOeHL3gSNsLdl3yM-":"<a href=\"#type-Logger\">Logger</a>",
+"n_TZW4feEHxILI7o9Z8psW":"Indique si une ligne de ce niveau est écrite. Demandez confirmation avant d’effectuer une opération qui ne nécessite que cette ligne.",
+"vkcgahPfmVUNQbXKOnB8ny":"<a href=\"#fn-named\">named</a>",
+"zYV66wrogKbBO340WniHmo":"Un élément qu’une personne devrait examiner, même si le programme continue."
+}

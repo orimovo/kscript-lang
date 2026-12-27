@@ -1,0 +1,21 @@
+{
+"3PEk5_2OF_BPlVTYLqzY-B":"Ein Teil einer Formel. Listen enthalten die Teile einer Zeile in der richtigen Reihenfolge. <code>kind</code> eines Atoms ist <code>o</code> gewöhnlich, <code>b</code> zwischen zwei Werten wie <code>+</code>, <code>r</code> eine Relation wie <code>=</code>, <code>(</code> oder <code>)</code> eine Klammer und <code>p</code> ein Satzzeichen. Es legt den Abstand darum herum fest. <code>font</code> ist leer oder <code>rm</code>, <code>bf</code>, <code>it</code>, <code>sf</code>, <code>tt</code>, <code>bb</code>, <code>cal</code> oder <code>frak</code>. <code>size</code> eines Bruchs ist <code>d</code> für die Größe einer Formel in einer eigenen Zeile, <code>t</code> für die Größe innerhalb einer Zeile oder leer. <code>limits</code> setzt, in einer Formel in einer eigenen Zeile, das darüber und darunter Stehende an diese Stelle. <code>named</code> kennzeichnet, dass es sich um ein Wort handelt, etwa <code>lim</code>. <code>form</code> ist der Name der Umgebung, und <code>sides</code> enthält für jede Spalte <code>l</code>, <code>c</code> oder <code>r</code>. <code>accent</code> ist ein Name wie <code>hat</code>.",
+"6oHM0w4twYl3Y55wcyK-mi":"Liest eine Formel wie <code>\\\\frac\\{1\\}\\{2\\}</code> für eine Bibliothek, die sie zeichnet, in ihre Bestandteile ein. Schreibe sie in einfache Anführungszeichen; darin lässt KScript Backslashes und geschweifte Klammern unverändert. Löst MathError für einen unbekannten Befehl mit dessen Namen sowie bei mehr als 2.000 Zeichen oder 12 Ebenen aus.",
+"C-UnLNj8fuIeK6ohCuOyTm":"Eine Zelle einer Matrix.",
+"EHqQx4eC2YxajHax5X9YvW":"Ein Buchstabe oder eine Ziffer in einer Formelschriftart, als das Zeichen, das Unicode dafür vorsieht: <code>R</code> in <code>bb</code> ist <code>ℝ</code>. Jedes andere Zeichen bleibt unverändert. Schriftarten sind <code>bf</code>, <code>bb</code>, <code>cal</code>, <code>frak</code>, <code>sf</code> und <code>tt</code>.",
+"Fv0EcZVJM4Ur91OageAiaI":"Größen, die automatisch richtig ausfallen.",
+"Ia6fqfuk_DDYLwgvWutTaM":"Die Buchstaben der Schriftarten, in der Reihenfolge von PLAIN.",
+"LfOe3v-YHzIejrKTSt09ZU":"<a href=\"#fn-mathKind\">mathKind</a>",
+"UDzRCH7Z0oxLIbFlL88X5y":"<a href=\"#fn-mathSource\">mathSource</a>",
+"ZBsKgNy-rLWSoHAu_jFIit":"Eine Formel, die nicht gelesen werden kann. <code>command</code> ist der Befehl, die Markierung oder der Name, an dem die Verarbeitung abbrach, und <code>at</code> dessen Position, beginnend bei 1.",
+"ZTC-kKAlQUyNmm9MFW8zBP":"Die Prüfung von <code>docblock</code> für einen Text, den du vorliegen hast. Einen längeren Quelltext forderst du mit <code>most</code> an, bis zu 262144 Zeichen.",
+"_OAjbiSM7ODGPyf2VNGfbq":"<a href=\"#fn-mathml\">mathml</a>",
+"aSUkMNt091Mn-S5E9M9aMy":"<a href=\"#fn-mathLetter\">mathLetter</a>",
+"e0sgCrTfkGYcFwPvxL2JQS":"Die Befehle einer Formel. Jede Tabelle ist ein Text, so wie eine Map für jede Formel neu erstellt würde: ein Name, sein Zeichen und seine Art wie in <code>Node</code>. Der erste Name eines Zeichens ist der, den <code>mathSource</code> schreibt.",
+"fWL73H0F8mmtvt1GFwsf5-":"Text, den LaTeX unverändert ausgibt: Jedes Zeichen, das in LaTeX eine Bedeutung hat, wird so geschrieben, dass es keine hat.",
+"ifi-2QBIxyVPKIeKRxO1iW":"Mit einem Stern, wenn das Darunterstehende unter das Wort gehört.",
+"n7J1UuvcOp3bmCxohdLJsU":"Die Bestandteile einer Formel als LaTeX, erneut aus dem Gelesenen geschrieben: Sie darf nichts anderes enthalten. Sie benötigt die Pakete amsmath, amssymb und mathtools.",
+"qLB2R7ehwfTXeZUycR8U2T":"<a href=\"#type-Node\">Node</a>",
+"ttlov4zsB_wTS4hP-fMkCI":"Eine Formel als MathML, die Browser ohne Skript darstellen. <code>block: true</code> ist für eine Formel in einer eigenen Zeile. Jedes Zeichen darin ist escaped, sodass sie unverändert in eine Seite eingefügt werden kann.",
+"vEw5V8C_eKwDWsqMadTKZ6":"Die Art eines Teils, wobei <code>f</code> ein Operator oder ein Wort wie <code>sin</code> ist."
+}

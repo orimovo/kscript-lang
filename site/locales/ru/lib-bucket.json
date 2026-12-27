@@ -1,0 +1,10 @@
+{
+"3saenwzVM0n5IQf3qS5VS6":"Бакет, который вызывает <code>name</code> при настройке провайдера. <code>timeout</code> — это максимальное время выполнения <code>download</code>. Для всех остальных запросов оно не превышает 4,5 с.",
+"4aFHcH42HOHDvUE-ZgJd7u":"Операция с bucket, которая не выполнилась. <code>code</code> указывает причину; см. README.",
+"M1xoYw7pPQ93Erla5muECL":"<a href=\"#fn-Bucket\">Bucket</a>",
+"Q9FrlkJmT_YI-TmKRN4LfH":"Одна запись <code>buckets</code> в настройках поставщика. См. <code>open</code>.",
+"Qw9bo76W1u6_pWXsNjJrDv":"Файл в бакете или папка, найденная с помощью <code>list</code>. <code>modified</code> указывается в UTC, например <code>2015-10-21T07:28:00Z</code>. У списка нет <code>type</code>.",
+"V4k_tdoLmg15wntU0X_jAC":"kscript/bucket · Документация KScript",
+"cEhv24EEOnBdXYyZhjDAwy":"<a href=\"#type-BucketError\">BucketError</a>",
+"jSPILl8_Rvle5Rnlx88XI8":"kscript/bucket"
+}

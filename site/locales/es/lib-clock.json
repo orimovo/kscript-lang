@@ -1,0 +1,21 @@
+{
+"6HHrr0k5zNnt2lySN-F07R":"Verdadero para hoy.",
+"7gXR6Wf8IbK4Wa1onyTS5T":"<a href=\"#fn-isToday\">isToday</a>",
+"BTdx889OTetQuL4wMPX2O9":"La fecha no existe o el desplazamiento no está entre -840 y 840 minutos.",
+"Fg0LNpOWDuSaUm_XPSgUtW":"<a href=\"#fn-millis\">millis</a>",
+"IELjJRfISRjGhMKY3PxpnK":"La fecha y hora actuales: en UTC o con un desfase en minutos al este de UTC.",
+"IsQ9sNgJRewWB0697LTiOb":"kscript/clock",
+"N-Rkb6NtAmnJ4UHEbJhroY":"<a href=\"#fn-now\">ahora</a>",
+"UZ9CHlGatvGJ4y2My1BzlY":"<a href=\"#type-ClockError\">ClockError</a>",
+"YWwxd_2Iwf-g7v-LBmcXml":"<a href=\"#fn-isPast\">isPast</a>",
+"YcwJ7s9obqZgSk1pAfWdMf":"<a href=\"#fn-isFuture\">isFuture</a>",
+"dzetvQKwVb4_WC_YTfYno6":"<a href=\"#fn-today\">hoy</a>",
+"eEgROXhToecIuS5H0RtesW":"kscript/clock · Documentación de KScript",
+"fVvEVuOd4hkPciSZv10IGN":"La hora actual en milisegundos Unix, para cachés, caducidad y mediciones de tiempo.",
+"gXD2dVBKx-7g1UXoJZm6TO":"La fecha de hoy: en UTC o con un desfase en minutos hacia el este.",
+"h-L4adBv-kaM1ArHieFokk":"Verdadero durante un día después de hoy.",
+"h2erR8u_4HyX3gmkMAoeVO":"<a href=\"#fn-freeze\">freeze</a>",
+"j2dKhDtF3A7J_wdycTzGS-":"Versión <code>0.1.0</code> · Depende de <a href=\"../../lib/calendar/\">kscript/calendar</a>",
+"rYwliYSvVoOeAeWyPQ3B7j":"Solo en una prueba: fija el reloj en una hora expresada en milisegundos Unix hasta que termine el caso. null restablece la hora real. Fuera de <code>kscript test</code>, se detiene con KS_TEST_ONLY.",
+"ssjLLBt1OTFpid24_9OMVg":"Verdadero durante un día anterior al de hoy."
+}

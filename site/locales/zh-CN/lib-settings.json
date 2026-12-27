@@ -1,0 +1,23 @@
+{
+"-P_ItHXLUfgB1hPGIQBrPI":"<a href=\"#fn-texts\">文本</a>",
+"4iZxuO0H1iVRs8qMHkt4sP":"各项设置的值来源：<code>test</code>、<code>env(set:)</code>、<code>process</code>、<code>.env</code> 文件、<code>config</code>、<code>kscript.json</code> 或 <code>default</code>。绝不是某个值。",
+"5Au-os7sLJLB4s4TPTyhNn":"每个字段都是一个设置。编译器会读取其类型和默认值。",
+"8mN7sBPbw5ts4tZuZCwgK3":"一个名称错误。它绝不会包含值。",
+"AcOkYwmIlig9KYxoh7cChO":"一个测试用例的其他值：<code>settings.override(App, {port: 9000})</code>。这些值会在用例结束时清除。只有 <code>.test.kscript</code> 文件可以调用它。",
+"CTKoF-0d_vmuS4HgQgQgXm":"设置无法使用的原因。",
+"OfAlpzw_lIYfB-cXavGqQX":"已声明的块。<code>App</code> 代表其值，<code>App.port</code> 代表块本身，供此库中接收块的函数使用。",
+"P58psZP6ofsT2IgtuW70Mx":"kscript/settings · KScript 文档",
+"QBqc9rzidYxAgHeexr2_KB":"需要 <code>--settings</code>",
+"VN8yF4g1HFsQuLcCDrtLey":"编译器会描述 <code>settings App { … }</code> 块的每个字段。库只会接收这些值，不会接收源代码。",
+"WchowO_f_glVXyW19pAdFb":"程序的设置尚不完整。<code>problems</code> 会列出所有设置。",
+"Wz335TbFiP0R8f29u7FknM":"设置值的来源。",
+"abW_0ii2sKFrbK2R-NVWmN":"kscript/settings",
+"fuxLQZtNE3QS7TgHFyFAkP":"<a href=\"#fn-sources\">源文件</a>",
+"gH1Qsl3GL7AuVYazLIET55":"供编译器使用：每个字段被赋予的文本。编译器会将它们转换为声明的类型。",
+"gqsj5Xye1HIaKSm6-Lmen7":"<a href=\"#type-Invalid\">无效</a>",
+"pHffoXWPRtDT9Q4re6P8Fe":"<a href=\"#fn-override\">override</a>",
+"tXLlgPuygjb3pUZU06nMSJ":"<code>settings App { name: string = &quot;Shop&quot;, port: int = 8080, databaseUrl: hidden string }</code>。有默认值的字段或 <code>?</code> 可以省略。<code>prefix: &quot;mail&quot;</code> 会读取 <code>MAIL_*</code> 以及 <code>&quot;mail&quot;</code> 下的值。",
+"tzN-Srn3EVvJlbNospeP5C":"对于编译器：块的值，分别取自每个值最近的来源。",
+"u8wadFzrUJmlWfVeI4Uxdv":"此程序运行所在的环境，例如 <code>production</code>，或 null。",
+"zCRR65lQbU3cTHjHjQfJmN":"<a href=\"#fn-environment\">环境</a>"
+}

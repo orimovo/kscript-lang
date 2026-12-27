@@ -1,0 +1,11 @@
+{
+"-fXJ9ZgbGKolIO5rWY6wwL":"Steht um das, was seine Nummer am Ende erhält, etwa einen Link. Ein Dokument enthält keine Steuerzeichen, daher kann kein Text wie eines aussehen.",
+"3gcOHq-M1TRc5TwU5jjPIw":"Version <code>0.2.0</code> · Abhängig von <a href=\"../../lib/document/\">kscript/document</a>, <a href=\"../../lib/latex/\">kscript/latex</a>, <a href=\"../../lib/zip/\">kscript/zip</a>",
+"ZrdIK6g8Mi9DcpstlrATxB":"Zu viel für eine Word-Datei. <code>found</code> und <code>limit</code> zählen die <code>unit</code>, zum Beispiel <code>bytes</code>.",
+"ckf7ate2RjZWAqcj1UhBxf":"Die Liste, zu der ein Eintrag gehört, bis die Listen gezählt werden.",
+"dE4SL0oeRuqXteTS5XHkfM":"kscript/word",
+"faPPCPqEgvCKD0RH4Sgb4L":"Die Namespaces, die ein Teil verwenden kann.",
+"pa1KAhJAWkbN_re4RvUTAg":"Was in die Arbeit eines einzelnen Programms passt, mit Platz für das, was das Dokument ausmacht.",
+"paSBun3TDL4wCxwvaKpxZm":"Das Dokument als Word-Datei, für <code>routes.bytes</code> oder <code>io.replaceBytes</code>. Alles darin lässt sich bearbeiten: Überschriften, Listen, Tabellen, Beschriftungen, Fußnoten und Formeln sind die echten Word-Elemente. <code>font</code> ist der Name einer Schriftart für den Text, die auf dem Computer der lesenden Person installiert sein muss. Dasselbe Dokument ergibt dieselben Bytes. Löst TooLarge aus, wenn die Datei größer wäre als zulässig, sowie document.DocumentError.",
+"qTYxuGXN0rcBnGT_kdxbNz":"Links, Listen und IDs in 100 Teilen eines Dokuments. Eine Liste enthält 10.000 Elemente."
+}

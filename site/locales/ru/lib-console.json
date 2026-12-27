@@ -1,0 +1,19 @@
+{
+"-do4jh5jjhWAxKhBz7O9lS":"Текст Markdown для терминала: заголовки, полужирный и курсивный текст, списки, задачи, цитаты, код, разделители и таблицы. Адрес ссылки указывается после неё. Выведите текст с помощью <code>terminal.print</code>, чтобы убрать цвета при записи в файл или канал. Выбрасывает MarkdownError, как и <code>kscript/markdown</code>.",
+"3-z30eL8jQQyecKlwTzIWZ":"<a href=\"#fn-Stopwatch\">Секундомер</a>",
+"8nHQ63gO29chKCY5xIRADx":"<a href=\"#type-Stopwatch\">Секундомер</a>",
+"B5m_GbHDvp-L1mfEMLhB8X":"<code>columns</code> выбирает имена и их порядок; иначе выводятся все имена в алфавитном порядке. У строк-списков нет имён, поэтому <code>titles</code> — это список заголовков. Для записей <code>titles</code> — это карта, например <code>{price: &quot;Price&quot;}</code>. <code>align</code> задаёт для столбца <code>left</code>, <code>center</code> или <code>right</code>. Если настройка не задана, числа и суммы в столбце выравниваются по правому краю. <code>borders: false</code> оставляет между столбцами два пробела.",
+"PzC53R9q43s92e_UJVrAhY":"<a href=\"#fn-stopwatch\">секундомер</a>",
+"QyFxmaJmBRAhC4auvTBJNy":"Таблица записей, отображений или списков с рамкой вокруг каждой ячейки.",
+"VmRBIFq4lA9dvb3U11nErb":"Строки, которые не являются строками, их больше, чем может вместить таблица, или сторона не равна <code>left</code>, <code>center</code> или <code>right</code>.",
+"ZQIe7UIH1F1H-giCz34Kvx":"Выполняет один шаг и выводит DONE или FAIL с его именем и временем. Возвращает результат шага, а ошибку передаёт вашему скрипту.",
+"Zx3Z8pjfVAdpt3M5Mik7P0":"<a href=\"#type-ConsoleError\">ConsoleError</a>",
+"_GGqNMFd529LfG4ZDatwUg":"Одна часть выполнения, измеренная секундомером: её название, время начала в миллисекундах от запуска секундомера и длительность.",
+"dYCjnIzmxgjC6QUILn7OmR":"<a href=\"#type-Lap\">Круг</a>",
+"hODOQQ-BTOtiLOBbBdS7rh":"Версия <code>0.2.0</code> · Зависит от <a href=\"../../lib/markdown/\">kscript/markdown</a>, <a href=\"../../lib/terminal/\">kscript/terminal</a>",
+"ikQguUbqVaARnyi7d4Dued":"kscript/console",
+"jQPH4qwa9FKc1c8pRt170J":"kscript/console · Документация KScript",
+"oO_J4d_xIBo_Hjp_kiR2Vk":"<a href=\"#fn-step\">шаг</a>",
+"oTKLLLR-1mFSaAPMQ7FLjG":"Умножает части выполнения. Создайте его с помощью <code>stopwatch()</code> в <code>var</code> и укажите <code>watch-&gt;lap(&quot;load&quot;)</code> после каждой части.",
+"p-Hg77OgHHPnSbg5rdLTE9":"Секундомер, который запускается сейчас."
+}

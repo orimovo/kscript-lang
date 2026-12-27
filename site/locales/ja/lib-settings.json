@@ -1,0 +1,22 @@
+{
+"-jyltQ6X9gKqeA0JwegFRQ":"<code>settings App { name: string = &quot;Shop&quot;, port: int = 8080, databaseUrl: hidden string }</code>。デフォルト値または<code>?</code>があるフィールドは省略できます。<code>prefix: &quot;mail&quot;</code>は<code>MAIL_*</code>と<code>&quot;mail&quot;</code>の値を読み取ります。",
+"1MuoH_h96n8J3Cw_nO51z5":"各設定の値の取得元です。<code>test</code>、<code>env(set:)</code>、<code>process</code>、<code>.env</code>ファイル、<code>config</code>、<code>kscript.json</code>、または<code>default</code>です。値そのものではありません。",
+"2nzqEWwMvpKsudc2jadIUF":"設定を使用できない理由。",
+"6UXpHaFWnjx1I3ENLtU781":"設定値の取得元です。",
+"AyzMK_gtLXyHb3sULUjd1Y":"<a href=\"#fn-override\">override</a>",
+"Ee5AwRNV4c80zJPepRnAXB":"<code>--settings</code>が必要です",
+"H42c4hfMO9Mmeor_lUctrK":"宣言されたブロックです。<code>App</code>はその値と<code>App.port</code>を表し、このライブラリの関数がブロックを受け取る場合はブロック自体を表します。",
+"Kd_H58pPyDRLPSfr-3Y1Sc":"各フィールドが1つの設定項目です。コンパイラーがその型とデフォルト値を読み取ります。",
+"Kpnirkvy4313MnrZxPZVcB":"kscript/settings",
+"O-ZBH7WD41vC-MzOf0LTFN":"<a href=\"#fn-texts\">テキスト</a>",
+"S6hsYSgnVlu5tRgrRGWEYt":"プログラムの設定がすべてそろっていません。<code>problems</code>ですべて確認できます。",
+"aEhIr7fnuDuK9a5rASt7Ju":"このプログラムの実行環境（<code>production</code>など）です。環境がない場合はnullです。",
+"aavYbgBPmSVvcJa2PfghQO":"<a href=\"#fn-environment\">環境</a>",
+"dTo64CEM_SmF--cW-M9aKD":"コンパイラーは <code>settings App { … }</code> ブロックの各フィールドを記述します。ライブラリが受け取るのはこれらの値だけで、ソースは受け取りません。",
+"iPh2DaucENqy6ZzstCcB1E":"コンパイラー向け: ブロックの値。それぞれ最も近い値の取得元から取得します。",
+"jWi2qjv9tgAMrLVREsH_82":"<a href=\"#type-Invalid\">無効</a>",
+"kqDp1d8epg1165dBpazNxM":"1つのテストケースに対するその他の値: <code>settings.override(App, {port: 9000})</code>。これらはケースの終わりで終了します。呼び出せるのは<code>.test.kscript</code>ファイルだけです。",
+"luIaLXbDBEjN4QO40TLj3J":"<a href=\"#fn-sources\">ソース</a>",
+"nC05Cgs9GENFpR42AyOnl_":"名前における誤りを表します。値を保持することはありません。",
+"t6PdQTgYlUmfLSWa2ddmXI":"コンパイラー用の値です。各フィールドに渡されたテキストを、宣言された型に変換します。"
+}
