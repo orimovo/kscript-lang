@@ -302,7 +302,7 @@ jobs:
         env:
           KSCRIPT_REQUIRE_RELEASED_CATALOGUE: "1"
           # Only tests that explicitly build --native may batch this leg.
-          KSCRIPT_TEST_BATCH_NATIVE: ${{ runner.os == 'macOS' && '1' || '0' }}
+          KSCRIPT_TEST_BATCH_NATIVE: ${{ (runner.os == 'macOS' || runner.os == 'Windows') && '1' || '0' }}
           KSCRIPT_TEST_DOCS_DIR: ${{ runner.temp }}/docs-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.shard }}
         run: *run-archive
       - if: matrix.suite == 'host' && inputs.only == '' && steps.archive.outputs.ready != 'true'

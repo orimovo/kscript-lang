@@ -100,7 +100,7 @@ class TestArchives(unittest.TestCase):
         default = WORKFLOW.split("KSCRIPT_TEST_BATCH_PROBES:")[0].rsplit("- if:", 1)[1]
         self.assertIn("matrix.suite == 'default' && steps.archive.outputs.ready == 'true'", default)
         self.assertIn("KSCRIPT_TEST_BATCH_PROBES: ${{ runner.os == 'Windows' && '1' || '0' }}", WORKFLOW)
-        self.assertIn("KSCRIPT_TEST_BATCH_NATIVE: ${{ runner.os == 'macOS' && '1' || '0' }}", WORKFLOW)
+        self.assertIn("KSCRIPT_TEST_BATCH_NATIVE: ${{ (runner.os == 'macOS' || runner.os == 'Windows') && '1' || '0' }}", WORKFLOW)
 
     def test_compile_time_paths_and_revision_must_match(self):
         # Exercise the workflow's decision on another runner without downloading an artifact.
