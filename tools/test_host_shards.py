@@ -1,8 +1,9 @@
-"""Regression checks for exact Linux host selection and result accounting."""
+"""Regression checks for exact host selection and result accounting."""
 import io
+import subprocess
 import unittest
 
-from host_shards import durations, partition, verify
+from host_shards import SITE_TESTS, batches, durations, partition, verify
 
 
 class HostShards(unittest.TestCase):
@@ -12,6 +13,25 @@ class HostShards(unittest.TestCase):
         self.assertCountEqual(partition(cases, times, 1, 2), cases[:2])
         self.assertCountEqual(partition(list(reversed(cases)), times, 2, 2), cases[2:])
         self.assertGreater(len(durations()), 0)
+
+    def test_site_readers_share_a_worker_but_either_can_run_alone(self):
+        cases = [("it", name) for name in SITE_TESTS]
+        other = ("it", "other")
+        times = dict.fromkeys(SITE_TESTS, 2000)
+        self.assertEqual(partition(cases + [other], times, 1, 2), cases)
+        self.assertEqual(partition(cases + [other], times, 2, 2), [other])
+        for case in cases:
+            self.assertEqual(partition([case, other], times, 1, 2), [case])
+
+    def test_windows_batches_fit_and_preserve_every_name(self):
+        self.assertNotEqual(durations("win32"), durations("linux"))
+        names = [f"{i}::{'𐐀' * 90}" for i in range(350)]
+        parts = list(batches(names, "win32"))
+        self.assertGreater(len(parts), 1)
+        self.assertEqual([name for part in parts for name in part], names)
+        for part in parts:
+            self.assertLessEqual(len(subprocess.list2cmdline(part).encode("utf-16-le")), 60000)
+        self.assertEqual(list(batches(names, "linux")), [names])
 
     def test_equal_times_and_unknown_cases_are_deterministic(self):
         cases = [("it", f"case-{i}") for i in range(41)]
