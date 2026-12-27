@@ -248,6 +248,10 @@ pub(crate) const ENVIRONMENT: &[(&str, &str)] = &[
         "Internal: set for the programs that a test starts, unless the run has `--downloads`.",
     ),
     (
+        "KSCRIPT_TEST_CHILD",
+        "Internal: set for a program of this command that a test starts. It runs in no production environment and takes no listener by itself.",
+    ),
+    (
         "KSCRIPT_NO_OPERATOR_MARK",
         "Set it and `kscript db migrate` gets no operator mark. `kscript serve` sets it for a database that it did not start.",
     ),

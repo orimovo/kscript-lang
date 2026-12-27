@@ -247,6 +247,15 @@ fn usage() -> Value {
     json!({"code":"KS_USAGE","commands":COMMANDS,"message":"Run 'kscript help' or 'kscript help COMMAND' for usage."})
 }
 
+/// Whether a test started this program with words of its own.
+#[cfg(feature = "host")]
+fn test_child() -> bool {
+    #[cfg(feature = "testing")]
+    return env::var_os(test_runner::calls::CHILD).is_some();
+    #[cfg(not(feature = "testing"))]
+    false
+}
+
 /// A plain run may listen only for the project's own web entry: the file is
 /// the manifest `main`, and the application manifest (the only place a
 /// delegation is read from) gives `listen` to a package the entry imports
@@ -564,6 +573,8 @@ fn command(
     }
     #[cfg(feature = "host")]
     let serves = action == "run"
+        // A program that a test started takes no listener by itself.
+        && !test_child()
         && !extra
             .iter()
             .any(|s| s == "--serve" || s.starts_with("--listen") || s == "--gc-stats")
@@ -1172,6 +1183,11 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
     {
         let at = args.len() - 3;
         args[at..].rotate_left(1);
+    }
+    // What a test starts with its own words is never a command of production.
+    #[cfg(all(feature = "host", feature = "ide"))]
+    if test_child() && modules::environment::heads_for_production(&args)? {
+        return Err(failure("KS_TEST_ENVIRONMENT"));
     }
     let human = terminal::interactive(&args);
     let json_mode = args.last().is_some_and(|s| s == "--json");

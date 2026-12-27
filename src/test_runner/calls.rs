@@ -376,10 +376,95 @@ fn restrict(command: &mut Command) {
     }
 }
 
+/// Ends a program and what it started. Each is stopped before its own are
+/// looked for, so that none is started in between.
+#[cfg(unix)]
+fn stop(child: &mut std::process::Child) {
+    let signal = |name: &str, id: u32| {
+        let _ = Command::new("/bin/kill")
+            .args([name, &id.to_string()])
+            .stderr(Stdio::null())
+            .status();
+    };
+    let mut found = vec![child.id()];
+    let mut next = 0;
+    while next < found.len() {
+        let id = found[next];
+        signal("-STOP", id);
+        for started in started_by(id) {
+            if !found.contains(&started) {
+                found.push(started);
+            }
+        }
+        next += 1;
+    }
+    for id in found.into_iter().skip(1) {
+        signal("-KILL", id);
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// The programs that this one started.
+#[cfg(target_os = "linux")]
+fn started_by(parent: u32) -> Vec<u32> {
+    let processes = std::fs::read_dir("/proc").into_iter().flatten().flatten();
+    processes
+        .filter_map(|entry| entry.file_name().to_str()?.parse::<u32>().ok())
+        .filter(|id| {
+            let stat = std::fs::read_to_string(format!("/proc/{id}/stat")).unwrap_or_default();
+            // The name is in brackets and may hold spaces.
+            let after = stat.rsplit_once(')').map_or("", |(_, after)| after);
+            after.split_whitespace().nth(1) == Some(&parent.to_string())
+        })
+        .collect()
+}
+
+#[cfg(all(unix, not(target_os = "linux")))]
+fn started_by(parent: u32) -> Vec<u32> {
+    let listed = Command::new("/bin/ps")
+        .args(["-A", "-o", "pid=,ppid="])
+        .output();
+    let text = listed.map_or_else(|_| Vec::new(), |out| out.stdout);
+    String::from_utf8_lossy(&text)
+        .lines()
+        .filter_map(|line| {
+            let mut words = line.split_whitespace();
+            let id = words.next()?.parse().ok()?;
+            (words.next()?.parse() == Ok(parent)).then_some(id)
+        })
+        .collect()
+}
+
+#[cfg(windows)]
+fn stop(child: &mut std::process::Child) {
+    let root = std::env::var_os("SystemRoot").map(PathBuf::from);
+    if let Some(root) = root.filter(|root| root.is_absolute()) {
+        let _ = Command::new(root.join(r"System32\taskkill.exe"))
+            .args(["/T", "/F", "/PID", &child.id().to_string()])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+#[cfg(not(any(unix, windows)))]
+fn stop(child: &mut std::process::Child) {
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
 /// The exit code of that process and what it printed, within the limits.
-fn finished(
+fn finished(command: Command, given: String) -> std::result::Result<(i32, String, String), String> {
+    finished_within(command, given, LONGEST)
+}
+
+fn finished_within(
     mut command: Command,
     given: String,
+    longest: Duration,
 ) -> std::result::Result<(i32, String, String), String> {
     let failed = |_| "KS_TEST_PROCESS".to_owned();
     let mut child = command
@@ -394,14 +479,13 @@ fn finished(
     }
     let output = child.stdout.take().map(kept);
     let errors = child.stderr.take().map(kept);
-    let until = Instant::now() + LONGEST;
+    let until = Instant::now() + longest;
     let status = loop {
         if let Some(status) = child.try_wait().map_err(failed)? {
             break status;
         }
         if Instant::now() >= until {
-            let _ = child.kill();
-            let _ = child.wait();
+            stop(&mut child);
             return Err("KS_TIMEOUT".into());
         }
         thread::sleep(Duration::from_millis(5));
@@ -595,6 +679,7 @@ fn build(file: &str) -> std::result::Result<Val, String> {
     command.arg("--json");
     restrict(&mut command);
     homed(&mut command, &home);
+    command.env(CHILD, "1").env("KSCRIPT_ENV", development());
     let (code, output, errors) = finished(command, String::new())?;
     let id = if code == 0 {
         number.to_string()
@@ -626,45 +711,112 @@ fn exec(built: &str, input: &str, words: Vec<String>) -> std::result::Result<Val
     command.args(rights()?).arg("--").args(words);
     restrict(&mut command);
     homed(&mut command, &home);
+    command.env("KSCRIPT_ENV", development());
     let (code, output, errors) = finished(command, input.to_owned())?;
     Ok(ran(code, output, errors, built))
 }
 
-/// The commands that a test may give to a child of this program, and whether
-/// each one writes in the folder that it runs in.
-const COMMANDS: [(&str, bool); 9] = [
-    ("check", false),
-    ("tree", false),
-    ("explain", false),
-    ("describe", false),
-    ("run", false),
-    ("lock", true),
-    ("fmt", true),
-    ("make", true),
-    ("lib", true),
+/// A command that a test may give to a child of this program: the flags that
+/// it may have, and whether it writes in the folder that it runs in.
+struct Allowed {
+    name: &'static str,
+    writes: bool,
+    flags: &'static [&'static str],
+}
+
+const fn allowed(name: &'static str, writes: bool, flags: &'static [&'static str]) -> Allowed {
+    Allowed {
+        name,
+        writes,
+        flags,
+    }
+}
+
+/// A flag that is not listed here is refused.
+const COMMANDS: [Allowed; 9] = [
+    allowed(
+        "check",
+        false,
+        &["--warnings-as-errors", "--locked", "--json"],
+    ),
+    allowed("tree", false, &["--why", "--locked", "--json"]),
+    allowed("explain", false, &["--locked", "--json"]),
+    allowed("describe", false, &["--json"]),
+    allowed("run", false, &["--locked", "--gc-stats", "--json"]),
+    allowed("lock", true, &["--tests", "--json"]),
+    allowed("fmt", true, &["--check", "--stdout", "--json"]),
+    allowed(
+        "make",
+        true,
+        &[
+            "--add",
+            "--all",
+            "--api",
+            "--cache",
+            "--component",
+            "--controller",
+            "--database",
+            "--defaults",
+            "--deploy",
+            "--desktop",
+            "--docker",
+            "--dry-run",
+            "--for",
+            "--fullstack",
+            "--functions",
+            "--issues",
+            "--json",
+            "--list",
+            "--method",
+            "--migration",
+            "--model",
+            "--name",
+            "--passkeys",
+            "--policy",
+            "--port",
+            "--resource",
+            "--sample",
+            "--seeder",
+            "--status",
+            "--to",
+            "--values",
+            "--view",
+            "--web",
+        ],
+    ),
+    allowed(
+        "lib",
+        true,
+        &[
+            "--allow",
+            "--anyway",
+            "--dry-run",
+            "--json",
+            "--locked",
+            "--omit",
+        ],
+    ),
 ];
 
-/// The flags that give a right, or reach what is the person's own.
-const REFUSED: [&str; 18] = [
-    "--read",
-    "--write",
-    "--edit",
-    "--read-env",
-    "--service",
-    "--exec",
-    "--connect",
-    "--listen",
-    "--listen-public",
-    "--public",
-    "--app-data",
-    "--docker",
-    "--step-exec",
-    "--pass-env",
-    "--trust-proxy",
-    "--serve",
-    "--global",
-    "--jobs",
-];
+/// The commands that take `--locked`, so that a locked run passes it on.
+const LOCKABLE: [&str; 4] = ["check", "tree", "explain", "run"];
+
+/// The environments that a program of a test may name. None of them is
+/// production, and the child refuses one that takes from production.
+const ENVIRONMENTS: [&str; 3] = ["dev", "local", "ci"];
+
+/// Set for a child of this program that a test started with its own words. It
+/// runs in no production environment and takes no listener by itself.
+pub(crate) const CHILD: &str = "KSCRIPT_TEST_CHILD";
+
+/// The environment of the run, or the one for development.
+fn development() -> String {
+    let environment = lock(&ENVIRONMENT).clone();
+    match ENVIRONMENTS.contains(&environment.as_str()) {
+        true => environment,
+        false => "dev".to_owned(),
+    }
+}
 
 /// Whether a word names no place outside the folder that the command runs in.
 fn stays(word: &str) -> bool {
@@ -682,30 +834,100 @@ fn stays(word: &str) -> bool {
     })
 }
 
+/// The folders whose files the run may change: `--edit`, and the folder that
+/// the runner made for `--app-data`. `--write` only adds files.
+fn editable() -> Vec<PathBuf> {
+    let test = lock(&FILE);
+    let pairs = test.iter().flat_map(|test| test.grants.chunks_exact(2));
+    pairs
+        .filter(|pair| matches!(pair[0].as_str(), "--edit" | "--app-data"))
+        .filter_map(|pair| Path::new(&pair[1]).canonicalize().ok())
+        .collect()
+}
+
+fn within(path: &Path, roots: &[PathBuf]) -> bool {
+    roots.iter().any(|root| path.starts_with(root))
+}
+
+/// The folder of the project that a command finds from here.
+fn found_project(from: &Path) -> Option<&Path> {
+    from.ancestors().find(|folder| {
+        ["kscript.json", "kscript.lock", "kscript.dev.lock"]
+            .iter()
+            .any(|file| folder.join(file).exists())
+    })
+}
+
+/// Every word that names something that is there stays where the command may
+/// be: a script of the project for one that only reads, and a folder that the
+/// run may change for one that writes, with the whole project that it finds.
+fn placed(
+    command: &Allowed,
+    words: &[String],
+    folder: &Path,
+    root: &Path,
+) -> std::result::Result<(), String> {
+    let changed = editable();
+    let held = |from: &Path| found_project(from).is_none_or(|project| within(project, &changed));
+    if command.writes && !(within(folder, &changed) && held(folder)) {
+        return Err("KS_GRANT".into());
+    }
+    let read = [root.to_owned()];
+    if !(command.writes || folder.starts_with(root) || within(folder, &changed)) {
+        return Err("KS_GRANT".into());
+    }
+    for word in words.iter().skip(1) {
+        let value = match word.split_once('=') {
+            Some((_, value)) => value,
+            None if word.starts_with('-') => continue,
+            None => word,
+        };
+        let path = folder.join(value);
+        if value.is_empty() || path.symlink_metadata().is_err() {
+            continue;
+        }
+        let path = path.canonicalize().map_err(|_| "KS_TEST_FILE")?;
+        if command.writes {
+            let parent = path.parent().unwrap_or(&path);
+            if !(within(&path, &changed) && held(parent)) {
+                return Err("KS_GRANT".into());
+            }
+        } else if !((within(&path, &read) || within(&path, &changed))
+            && path.extension().is_some_and(|end| end == "kscript")
+            && path.is_file())
+        {
+            return Err("KS_TEST_FILE".into());
+        }
+    }
+    Ok(())
+}
+
 /// Runs a command of this program for a test. It gets no flag that gives a
 /// right: `run` gets the rights of the test run, and every other command none.
 fn cli(words: Vec<String>, input: &str, how: &Val) -> std::result::Result<Val, String> {
     let Val::Map(how) = how else {
         return Err("KS_TYPE".into());
     };
-    let command = words.first().ok_or("KS_ARGUMENT")?;
-    let writes = COMMANDS
-        .iter()
-        .find_map(|(name, writes)| (name == command).then_some(*writes))
-        .ok_or("KS_ARGUMENT")?;
+    let name = words.first().ok_or("KS_ARGUMENT")?;
+    let command = COMMANDS.iter().find(|command| command.name == name);
+    let command = command.ok_or("KS_ARGUMENT")?;
     let end = words.iter().position(|word| word == "--");
     let (own, rest) = words.split_at(end.unwrap_or(words.len()));
+    // Only a script has words of its own after `--`.
+    if command.name != "run" && !rest.is_empty() {
+        return Err("KS_ARGUMENT".into());
+    }
     let refused = |word: &String| {
         let flag = word.split_once('=').map_or(word.as_str(), |(flag, _)| flag);
-        REFUSED.contains(&flag) || !stays(word)
+        word.starts_with('-') && !command.flags.contains(&flag) || !stays(word)
     };
     if own.iter().any(refused) {
         return Err("KS_ARGUMENT".into());
     }
-    let (test_folder, root) = {
+    let (test_folder, root, locked) = {
         let test = lock(&FILE);
         let test = test.as_ref().ok_or("KS_TEST_ONLY")?;
-        (test.folder.clone(), test.root.clone())
+        (test.folder.clone(), test.root.clone(), test.locked)
     };
     let folder = match how.get("folder") {
         None | Some(Val::Null) => test_folder.clone(),
@@ -714,31 +936,44 @@ fn cli(words: Vec<String>, input: &str, how: &Val) -> std::result::Result<Val, S
             named.canonicalize().map_err(|_| "KS_FILE_MISSING")?
         }
     };
-    let may_write = written().iter().any(|at| folder.starts_with(at));
-    if !(may_write || !writes && folder.starts_with(&root)) || !folder.is_dir() {
+    if !folder.is_dir() {
         return Err("KS_GRANT".into());
     }
+    placed(command, own, &folder, &root)?;
     let home = {
         let mut built = lock(&BUILT);
         scratch(&mut built)?.folder.join("home")
     };
     let mut child = crate::this_program(false).map_err(|_| "KS_TEST_PROCESS")?;
     child.current_dir(&folder);
-    child.args(own);
-    if command == "run" {
+    let mut own = own.to_vec();
+    let json = own.last().is_some_and(|word| word == "--json");
+    if json {
+        own.pop();
+    }
+    let locked = locked && LOCKABLE.contains(&command.name) && !own.iter().any(|w| w == "--locked");
+    child.args(&own);
+    if command.name == "run" {
         child.args(rights()?);
+    }
+    if locked {
+        child.arg("--locked");
+    }
+    if json {
+        child.arg("--json");
     }
     child.args(rest);
     restrict(&mut child);
     homed(&mut child, &home);
+    child.env(CHILD, "1").env("KSCRIPT_ENV", development());
     match how.get("env") {
         None | Some(Val::Null) => {}
         Some(Val::Map(variables)) => {
             for (name, value) in variables.iter() {
                 let value = string(Some(value))?;
                 match name.as_str() {
-                    "KSCRIPT_ENV" => child.env(name, value),
-                    "KSCRIPT_CATALOG" if stays(value) => child.env(name, folder.join(value)),
+                    "KSCRIPT_ENV" if ENVIRONMENTS.contains(&value) => child.env(name, value),
+                    "KSCRIPT_CATALOG" => child.env(name, catalogue(&folder, value)?),
                     _ => return Err("KS_ARGUMENT".into()),
                 };
             }
@@ -747,6 +982,82 @@ fn cli(words: Vec<String>, input: &str, how: &Val) -> std::result::Result<Val, S
     }
     let (code, output, errors) = finished(child, input.to_owned())?;
     Ok(ran(code, output, errors, ""))
+}
+
+#[cfg(all(test, unix))]
+mod limits {
+    use super::{LONGEST, MOST, finished_within};
+    use std::{
+        process::Command,
+        time::{Duration, Instant},
+    };
+
+    fn shell(script: &str) -> Command {
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", script]);
+        command
+    }
+
+    #[test]
+    fn the_limits_are_a_minute_and_a_mebibyte() {
+        assert_eq!(LONGEST, Duration::from_secs(60));
+        assert_eq!(MOST, 1 << 20);
+        let all = shell("head -c 2000000 /dev/zero");
+        let found = finished_within(all, String::new(), LONGEST);
+        assert_eq!(found, Err("KS_VALUE_LIMIT".to_owned()));
+    }
+
+    #[test]
+    fn a_built_program_gets_no_data_folder_of_the_run() {
+        let grants = ["--app-data", "/data", "--read", "/notes"].map(String::from);
+        let here = std::path::Path::new("/project/a.test.kscript");
+        super::offer(here, here, &grants, false, false, false);
+        let given = super::rights();
+        super::offer(here, here, &grants, false, true, false);
+        let library = super::rights();
+        super::withdraw();
+        assert_eq!(given, Ok(vec!["--read".to_owned(), "/notes".to_owned()]));
+        assert_eq!(library, Ok(Vec::new()));
+    }
+
+    #[test]
+    fn what_a_program_started_ends_with_it() {
+        let name = format!("ks-limit-{}", std::process::id());
+        let file = std::env::temp_dir().join(name);
+        let script = format!("sleep 30 & echo $! > '{}'; wait", file.display());
+        let started = Instant::now();
+        let found = finished_within(shell(&script), String::new(), Duration::from_secs(1));
+        assert_eq!(found, Err("KS_TIMEOUT".to_owned()));
+        assert!(started.elapsed() < Duration::from_secs(20));
+        let id = std::fs::read_to_string(&file).unwrap();
+        let _ = std::fs::remove_file(&file);
+        // Gone, or ended and not yet collected.
+        let gone = (0..200).any(|_| {
+            std::thread::sleep(Duration::from_millis(10));
+            let listed = Command::new("/bin/ps")
+                .args(["-o", "stat=", "-p", id.trim()])
+                .output()
+                .unwrap();
+            let state = String::from_utf8_lossy(&listed.stdout);
+            state.trim().is_empty() || state.trim().starts_with('Z')
+        });
+        assert!(gone, "{id}");
+    }
+}
+
+/// A catalogue of the test's own: only from the folder that the runner made.
+fn catalogue(folder: &Path, value: &str) -> std::result::Result<PathBuf, String> {
+    let made: Vec<PathBuf> = {
+        let test = lock(&FILE);
+        let pairs = test.iter().flat_map(|test| test.grants.chunks_exact(2));
+        pairs
+            .filter(|pair| pair[0] == "--app-data")
+            .filter_map(|pair| Path::new(&pair[1]).canonicalize().ok())
+            .collect()
+    };
+    let path = folder.join(value).canonicalize().ok();
+    path.filter(|path| within(path, &made))
+        .ok_or_else(|| "KS_ARGUMENT".into())
 }
 
 /// In the process that `test.check` started: the mistakes of the file.

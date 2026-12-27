@@ -270,7 +270,7 @@ Tests: [bodies](../src/bodies.rs), [host rules](../src/system/tests.rs), [provid
 | Programs | `--exec NAME=FILE` as for a run. A package still needs the delegation in `kscript.json`. ⚠️ Granting `kscript` itself, or a shell or an interpreter, gives a test every right of the person who runs it |
 | Network | `--listen` is loopback only. `--connect` is one numeric loopback or private endpoint. `--listen-public` is refused. A [fake client](testing.md#answer-calls-to-other-services) still answers first |
 | Reach | Every test file and case of that run, and the [app they ask](#asking-the-app-of-a-test). An `@example` gets none |
-| A test of a library | Gets no `--exec`, `--listen` or `--connect`, also when the run has them |
+| A test of a library | Gets no `--exec`, `--listen` or `--connect`, also when the run has them. A test in a folder inside a library counts, up to the path that was given |
 | Refused | `--listen-public`, `--public`, `--workers`, `--serve` and budgets are `KS_USAGE`. Production stays `KS_TEST_ENVIRONMENT` |
 | Report | `grants` in JSON names the rights. The value of a variable never appears |
 | `--temp-data` | The service program runs from a [private copy](testing.md#a-database-for-each-test-file) with a configuration that the host writes. The one beside your program is not read |
@@ -301,14 +301,17 @@ The calls `hostTest*` are for `kscript/test` and `kscript/client`. Production bu
 | Rule | Detail |
 | --- | --- |
 | Downloads | Refused unless the run has `--downloads`. It covers the downloads that KScript itself makes. A program granted with `--exec` is not held by it |
-| Limits | 60 s (`KS_TIMEOUT`) and 1 MiB on each stream (`KS_VALUE_LIMIT`) |
+| Limits | 60 s (`KS_TIMEOUT`), when what the program started ends too, and 1 MiB on each stream (`KS_VALUE_LIMIT`) |
+| Environment | `KSCRIPT_ENV` is that of the run if it is `dev`, `local` or `ci`, else `dev`. A `.env` file does not change it |
 | Built programs | `build` needs the script's lock as `kscript build` does, and writes none in the project. It puts the program in a folder that only this user can open, named at random, and removes it with the case. `exec` takes the number that `build` gave in this case, never a path (`KS_ARGUMENT`). A run that may write in that folder is refused (`KS_GRANT`): otherwise a test could replace the program and run anything it wrote |
 | What `exec` passes | The rights of the run except `--app-data`, then `--` and the words, so no word is read as a flag. A test of a library passes none |
 | Home | `build`, `exec` and `cli` get a private home, so they find no settings or global libraries of the person |
 | What `cli` may run | `check`, `tree`, `explain`, `describe`, `run`, `lock`, `fmt`, `make` and `lib`. Anything else is `KS_ARGUMENT`: that keeps out the installer, updates and servers |
-| Words of `cli` | A flag that gives a right, `--global`, `--serve`, and a path that is absolute, starts with `~` or has `..` are `KS_ARGUMENT`. `run` gets the rights of the test run and every other command none |
-| Folder of `cli` | A folder of the project. A command that writes (`lock`, `fmt`, `make`, `lib`) needs a folder that the run may write in (`KS_GRANT`) |
-| Variables of `cli` | `KSCRIPT_ENV`, and `KSCRIPT_CATALOG` as a path inside the folder. Any other name is `KS_ARGUMENT` |
+| Words of `cli` | Each command has a list of its own flags, and any other flag is `KS_ARGUMENT`. So is a path that is absolute, starts with `~` or has `..`, and `--` for any command but `run`. `run` gets the rights of the test run and every other command none. A locked run adds `--locked` where the command takes it |
+| What `cli` reads | The folder is one of the project. A file that is named is a `.kscript` file of the project, with links resolved (`KS_TEST_FILE`) |
+| What `cli` writes | `lock`, `fmt`, `make` and `lib` can replace files, so they need `--edit` (or the folder of `--app-data`) for the folder, for each file that is named and for the whole project that they find. `--write` is not enough (`KS_GRANT`) |
+| Variables of `cli` | `KSCRIPT_ENV` as `dev`, `local` or `ci`, and `KSCRIPT_CATALOG` as a path, with links resolved, to a file in the folder that the runner made for `--app-data`. Any other name or value is `KS_ARGUMENT` |
+| Production and listeners | A command of `cli` or `build` that would run in production, also through a launch setup that extends it, is `KS_TEST_ENVIRONMENT`. A web program takes no listener unless the run has `--listen` |
 | Production | `build`, `exec` and `cli` are not in a production build or a built program: `KS_TEST_ONLY` |
 
 #### Asking the app of a test

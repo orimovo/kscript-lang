@@ -225,6 +225,29 @@ fn grant(flags: &[String]) -> Result<()> {
     Ok(())
 }
 
+/// Whether a project around the file is a library: one between it and the path
+/// that was given, or the folder that the run started in.
+fn under_library(file: &Path, given: &[&str]) -> bool {
+    let real = |path: &Path| path.canonicalize().ok();
+    let Some(folder) = real(file).and_then(|file| file.parent().map(Path::to_owned)) else {
+        return true;
+    };
+    let tops = given.iter().map(Path::new).chain([Path::new(".")]);
+    let top = tops
+        .filter_map(real)
+        .filter(|top| folder.starts_with(top))
+        .map(|top| top.components().count())
+        .min();
+    let top = top.unwrap_or_else(|| folder.components().count());
+    folder
+        .ancestors()
+        .take_while(|at| at.components().count() >= top)
+        .any(|at| {
+            let manifest = std::fs::read(at.join("kscript.json")).unwrap_or_default();
+            serde_json::from_slice::<Value>(&manifest).is_ok_and(|m| m["kind"] == "library")
+        })
+}
+
 /// The rights without these flags and their values.
 fn without(grants: &[String], flags: &[&str]) -> Vec<String> {
     grants
@@ -470,7 +493,8 @@ fn suite(
     };
     locked(&graph, strict, false)?;
     let mut grants = give()?;
-    if graph[0].project.library {
+    let library = graph[0].project.library || under_library(file, &run.paths);
+    if library {
         grants = without(&grants, &OUTSIDE);
     }
     grant(&grants)?;
@@ -486,7 +510,7 @@ fn suite(
         let project = &graph[0].project;
         let root = project.folder.as_ref().unwrap_or(&project.root);
         let root = root.canonicalize().unwrap_or_else(|_| root.clone());
-        calls::offer(file, &root, &grants, strict, project.library, run.downloads);
+        calls::offer(file, &root, &grants, strict, library, run.downloads);
     }
     let takes_none = |f: &crate::syntax::Function| f.params.is_empty();
     let setup = graph[0].stmts.iter().find_map(|stmt| match &stmt.kind {
