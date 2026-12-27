@@ -3,6 +3,10 @@ name: Documentation site
 # runs it too when catalogue.json changes, so that ci-ok covers it.
 on:
   workflow_call:
+    inputs:
+      preflight:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -23,6 +27,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           cache-bin: 'false'
@@ -31,7 +36,20 @@ jobs:
       # After rust-cache: a partial cache restore empties target/.
       - name: Fetch the catalogue named by catalogue.json
         run: python3 -B tools/catalogue.py fetch --output target
+      - id: site-cli
+        if: inputs.preflight
+        continue-on-error: true
+        uses: orimovo/scurry@v0.3.0-beta.5
+        with:
+          role: preflight
+          preflight: restore
+          preflight-early: true
+          preflight-key: docs-debug-ide-level-one
+          preflight-path: target/debug/kscript
+      - if: steps.site-cli.outputs.preflight-hit == 'true'
+        run: chmod +x target/debug/kscript
       - name: Build the site CLI with debug checks and level-one optimisation
+        if: steps.site-cli.outputs.preflight-hit != 'true'
         run: |
           rustc --edition=2024 tools/host_test_rustc.rs -o target/site-rustc
           RUSTC_WORKSPACE_WRAPPER="$PWD/target/site-rustc" cargo build --locked --features ide --bin kscript

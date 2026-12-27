@@ -1,0 +1,129 @@
+"""Profile compatibility, extraction and isolation checks for Scurry."""
+from pathlib import Path
+import os
+import stat
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+import zipfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ci_profile as profile  # noqa: E402
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class Profiles(unittest.TestCase):
+    def test_ci_targets_and_link_settings(self):
+        for system, arch in (("Linux", "X64"), ("Windows", "X64"), ("Linux", "ARM64"),
+                             ("Windows", "ARM64"), ("macOS", "X64")):
+            minimal, flags = profile.recipe("minimal", system, arch)
+            self.assertIn("--no-default-features", minimal)
+            self.assertEqual(flags, {})
+            dev, flags = profile.recipe("dev", system, arch)
+            self.assertEqual(dev[-3:], ["--features", "host,mcp,fmt,lsp,debug,ide,fast-build", "--bins"])
+            self.assertEqual(dev[:2] == ["bash", "tools/debian12.sh"], system == "Linux")
+            if system in ("Linux", "Windows") and arch == "X64":
+                self.assertEqual(flags, {"CARGO_PROFILE_RELEASE_LTO": "thin", "CARGO_PROFILE_RELEASE_CODEGEN_UNITS": "16"})
+            else:
+                self.assertEqual(flags, {"CARGO_PROFILE_RELEASE_LTO": "off", "CARGO_PROFILE_RELEASE_CODEGEN_UNITS": "64",
+                                         "CARGO_PROFILE_RELEASE_OPT_LEVEL": "0" if system == "Windows" else "1"})
+        self.assertEqual(profile.recipe("dev", "Linux", "ARM64", native_ci=False), (
+            profile.recipe("dev", "Linux", "ARM64")[0], {}))
+        self.assertEqual(profile.recipe("static", "Linux", "X64")[0][-2:], ["--target", profile.MUSL])
+        with self.assertRaises(ValueError):
+            profile.recipe("static", "Linux", "ARM64")
+
+    def test_linux_arm_main_keeps_the_release_recipe(self):
+        with patch.dict(os.environ, {"RUNNER_OS": "Linux", "RUNNER_ARCH": "ARM64"}, clear=True), \
+                patch.object(profile.subprocess, "run") as run:
+            profile.main("build-full", "dev")
+            full = run.call_args
+            profile.main("build", "dev")
+            self.assertEqual(full.args, run.call_args.args)
+            self.assertIn("--release", full.args[0])
+            self.assertNotIn("CARGO_PROFILE_RELEASE_OPT_LEVEL", full.kwargs["env"])
+            self.assertEqual(run.call_args.kwargs["env"]["CARGO_PROFILE_RELEASE_OPT_LEVEL"], "1")
+
+    def test_apple_silicon_profiles_match_the_pinned_cross_build(self):
+        target = ["--target", "aarch64-apple-darwin"]
+        for name, source in (("macos-prod", "minimal"), ("macos-dev", "dev")):
+            cmd, flags = profile.recipe(name, "Linux", "X64")
+            native, settings = profile.recipe(source, "macOS", "X64", native_ci=False)
+            self.assertEqual(cmd, native + target)
+            self.assertEqual(flags, settings)
+            self.assertEqual(profile.names(name, "Linux"), profile.names(source, "macOS"))
+            with self.assertRaises(ValueError):
+                profile.recipe(name, "Linux", "ARM64")
+            with patch.object(profile.subprocess, "check_output", return_value="compiler"), patch.dict(os.environ, clear=True):
+                key = profile.identity(cmd, flags)
+                sdk = Path("target/macos-cross").resolve()
+                os.environ.update(SDKROOT=str(sdk), CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER=str(sdk / "macos-clang"))
+                self.assertEqual(key, profile.identity(cmd, flags))
+                os.environ["SDKROOT"] = "other"
+                self.assertNotEqual(key, profile.identity(cmd, flags))
+
+    def test_key_includes_profile_and_environment(self):
+        with patch.object(profile.subprocess, "check_output", return_value="compiler"):
+            command, flags = profile.recipe("dev", "Linux", "X64")
+            original = profile.identity(command, flags)
+            self.assertNotEqual(original, profile.identity(command, {}))
+            self.assertNotEqual(original, profile.identity(*profile.recipe("minimal", "Linux", "X64")))
+            for key in ("KSCRIPT_FAST_TARGET", "KSCRIPT_CATALOGUE_PUBLIC_KEY", "RUSTFLAGS"):
+                with patch.dict(os.environ, {key: "different"}):
+                    self.assertNotEqual(original, profile.identity(command, flags))
+
+    def test_profile_round_trip_and_unexpected_members(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            expected = profile.names("dev", "Windows")
+            self.assertEqual(expected, ["kscript.exe", "kscript-fmt.exe", "kscript-css.exe"])
+            path = root / "profile.zip"
+            for name in expected:
+                (root / name).write_bytes(name.encode())
+            profile.pack(path, root, expected)
+            profile.install(path, root / "release", expected)
+            for name in expected:
+                self.assertEqual((root / "release" / name).read_bytes(), name.encode())
+            with self.assertRaises(ValueError):
+                profile.install(path, root / "wrong", profile.names("minimal", "Windows"))
+            with zipfile.ZipFile(path, "a") as archive:
+                archive.writestr("../extra", b"wrong")
+            with self.assertRaises(ValueError):
+                profile.install(path, root / "wrong", expected)
+            self.assertFalse((root / "wrong").exists())
+
+    def test_invalid_final_file_leaves_previous_cli_intact(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "kscript").write_bytes(b"previous")
+            path = root / "profile.zip"
+            with zipfile.ZipFile(path, "w") as archive:
+                archive.writestr("kscript", b"new")
+                archive.writestr("kscript-fmt", b"new")
+                link = zipfile.ZipInfo("kscript-css")
+                link.external_attr = (stat.S_IFLNK | 0o755) << 16
+                archive.writestr(link, b"kscript")
+            with self.assertRaises(ValueError):
+                profile.install(path, root, profile.names("dev", "Linux"))
+            self.assertEqual((root / "kscript").read_bytes(), b"previous")
+
+    def test_ci_fallback_and_release_isolation(self):
+        ci = (ROOT / ".github/workflows/ci.yml").read_text()
+        prebuild = (ROOT / ".github/workflows/prebuild.yml").read_text()
+        self.assertIn("if: &profile-event ${{ !inputs.candidate", ci)
+        self.assertIn("github.ref_type == 'branch' && github.ref != 'refs/heads/main'", ci)
+        for step in ("minimal", "dev", "profile"):
+            block = ci.split("      - id: " + step + "\n")[1]
+            self.assertIn("continue-on-error: true", block.split("uses: ./.github/actions/ci-profile")[0])
+            self.assertIn(f"if: steps.{step}.outputs.hit != 'true'", block)
+        self.assertIn("CARGO_PROFILE_RELEASE_LTO: 'fat'", ci)
+        self.assertIn("bash tests/installer/debian12.sh dist", ci)
+        self.assertIn("package-native", ci.split("  ci-ok:\n")[1].split("permissions:")[0])
+        self.assertIn("env.NATIVE", ci)
+        self.assertIn("steps.dev.outcome == 'skipped' && 'build-full' || 'build'", ci)
+        for os_name in ("macos-15-intel", "windows-11-arm", "ubuntu-24.04-arm"):
+            self.assertIn(os_name, ci)
+            self.assertIn(os_name, prebuild)
+        self.assertNotIn("preflight", (ROOT / ".github/workflows/release.yml").read_text())

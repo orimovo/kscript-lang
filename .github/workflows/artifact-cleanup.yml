@@ -16,7 +16,7 @@ jobs:
       closed-workflow: cancel-closed.yml
       groups: 'ci.yml: linux-host macos-host'
       artifacts: |
-        ci.yml: nextest-ubuntu-24.04-default nextest-macos-15-default nextest-windows-2022-default nextest-windows-2022-host
+        ci.yml: nextest-ubuntu-24.04-default-{n} nextest-macos-15-default-{n} nextest-windows-2022-default-{n} nextest-windows-2022-host-{n}
         ci.yml: soak-compiler-{n} library-service-{n} macos-binaries-prod macos-binaries-dev
         ci.yml: package-ubuntu-24.04-dev package-ubuntu-24.04-production package-ubuntu-24.04-minimal
         ci.yml: package-windows-2022-dev package-windows-2022-production package-windows-2022-minimal

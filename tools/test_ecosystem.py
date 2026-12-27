@@ -48,6 +48,23 @@ class Classify(unittest.TestCase):
                     self.assertEqual(e.lane_for(args, part), lane)
             self.assertEqual(e.lane_for(["-B", "tests/future.py"], part), "default")
 
+    def test_service_lanes_prepare_redis_before_running_the_list(self):
+        workflow = (Path(e.__file__).parents[1] / ".github/workflows/compatibility.yml").read_text()
+        setup = workflow.split("\n  ecosystem:\n", 1)[1].split("      - name: Run every library test", 1)[0]
+        self.assertIn("""      - name: Prepare Redis for service checks
+        if: runner.os == 'Linux' && matrix.part != 'packages'
+        uses: ./.github/actions/apt
+        with:
+          package: redis-server""", setup)
+
+    def test_slow_checks_have_independent_stores(self):
+        def lane(part, script):
+            return e.lane_for(["-B", "tests/redis_server.py", "python3", "-B", f"tests/{script}.py"], part)
+        self.assertEqual(lane("queues", "schedule"), "schedule")
+        self.assertEqual(lane("queues", "workers"), "default")
+        self.assertEqual(lane("rest", "rooms"), "rooms")
+        self.assertEqual(lane("rest", "mail_smtp"), "mail")
+
     def test_first_code_is_the_earliest_in_either_form(self):
         self.assertEqual(e.first_code('x "code":"KS_TYPE" y KS_IMPORT'), "KS_TYPE")
         self.assertEqual(e.first_code("boom KS_LOCK later KS_TYPE"), "KS_LOCK")

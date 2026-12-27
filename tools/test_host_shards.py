@@ -7,15 +7,17 @@ from host_shards import SITE_TESTS, batches, default_durations, durations, inven
 
 
 class HostShards(unittest.TestCase):
-    def test_default_shards_cover_every_name_and_reserve_formatter_time(self):
-        for platform, count in (("linux", 6), ("darwin", 7), ("win32", 7)):
+    def test_default_shards_cover_every_name_and_reserve_extra_suite_time(self):
+        for platform, count in (("linux", 8), ("darwin", 10), ("win32", 12)):
             times = default_durations(platform)
             cases = [("it", name) for name in times] + [("lib", "new"), ("bin", "new")]
-            parts = [partition(cases, times, i, count, default=True) for i in range(1, count + 1)]
+            parts = [partition(cases, times, i, count, default=True, platform=platform) for i in range(1, count + 1)]
             self.assertCountEqual([case for part in parts for case in part], cases)
             loads = [sum(times.get(name, 100) for _, name in part) for part in parts]
-            self.assertLess(loads[-1], min(loads[:-1]))
-            self.assertLess(max(loads[:-1]) - min(loads[:-1]), 5000)
+            ordinary = loads[:1] + loads[2:-1]
+            self.assertLess(loads[-1], loads[1])
+            self.assertLess(loads[1], min(ordinary))
+            self.assertLess(max(ordinary) - min(ordinary), 5000)
 
     def test_inventory_rejects_unlisted_binaries_and_respects_ignored_cases(self):
         active = {"ignored": False, "filter-match": {"status": "matches"}}
