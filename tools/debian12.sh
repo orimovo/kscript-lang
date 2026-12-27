@@ -12,7 +12,7 @@ rustc --version >&2
 cargo=$(realpath "${CARGO_HOME:-$HOME/.cargo}")
 rustup=$(realpath "${RUSTUP_HOME:-$HOME/.rustup}")
 settings=()
-for name in $(compgen -e | grep -E '^(KSCRIPT_|CARGO_PROFILE_)' || true); do settings+=(--env "$name"); done
+for name in $(compgen -e | grep -E '^(KSCRIPT_|CARGO_PROFILE_|RUSTFLAGS$)' || true); do settings+=(--env "$name"); done
 exec docker run --rm --user "$(id -u):$(id -g)" --workdir "$PWD" \
     --volume "$PWD:$PWD" --volume "$cargo:$cargo" --volume "$rustup:$rustup" \
     --env HOME=/tmp --env CARGO_HOME="$cargo" --env RUSTUP_HOME="$rustup" \

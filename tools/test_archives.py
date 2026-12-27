@@ -139,10 +139,16 @@ class TestArchives(unittest.TestCase):
         self.assertIn("--partition count:", parallel)
         self.assertIn("-E 'kind(bin) | test(/^(parallel|parallel_reads)::/)'", parallel)
         self.assertIn("check: signed", parallel)
-        for check, command in (("lint", "cargo clippy"), ("lint", "cargo fmt --all --check"),
+        for check, command in (("lint", "cargo clippy --locked --workspace --all-targets --all-features"),
+                               ("lint", "cargo fmt --all --check"),
                                ("signed", "python3 -B tests/signed_catalogue.py")):
             self.assertIn(f"if: matrix.check == '{check}'\n        run: {command}", parallel)
             self.assertEqual(WORKFLOW.count(command), 1)
+        # A warning of a partial build shows on no other command. One system is enough.
+        self.assertEqual(WORKFLOW.count("cargo clippy"), 2)
+        partial = parallel.split("name: Clippy without all features")[1]
+        self.assertIn('--features "$features" -- -D warnings', partial)
+        self.assertIn("if: matrix.check == 'lint' && runner.os == 'Linux'\n        name: Clippy without", parallel)
         self.assertIn("fail-fast: false", parallel)
 
     def test_scurry_covers_all_host_targets_and_keeps_the_offline_leg(self):
