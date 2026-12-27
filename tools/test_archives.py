@@ -11,6 +11,9 @@ import textwrap
 import unittest
 
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import host_archive_key  # noqa: E402
+
 WORKFLOW = (Path(__file__).resolve().parents[1] / ".github/workflows/tests.yml").read_text(encoding="utf-8")
 
 
@@ -172,3 +175,41 @@ class TestArchives(unittest.TestCase):
             self.assertEqual(ready(layout(root / "elsewhere"), layout()), "")
             custom = layout(root / "custom")
             self.assertEqual(ready(custom, custom), "")
+
+    def test_preflight_prepares_only_the_exact_host_archive(self):
+        root = Path(__file__).resolve().parents[1]
+        prebuild = (root / ".github/workflows/prebuild.yml").read_text()
+        self.assertIn("github.event.pull_request.head.repo.id == github.event.repository.id", prebuild)
+        self.assertIn("ref: ${{ github.event.pull_request.head.sha }}", prebuild)
+        self.assertIn("cancel-in-progress: true", prebuild)
+        self.assertIn("save-if: false", prebuild)
+        self.assertIn("preflight: save", prebuild)
+        self.assertIn("preflight-path: target/tests.tar.zst", prebuild)
+        config = (root / ".config/scurry.yml").read_text()
+        command = config.split("build: |")[1].strip().replace('"$SCURRY_ARCHIVE"', 'target/tests.tar.zst')
+        self.assertIn(textwrap.indent(textwrap.dedent("  " + command), "          "), prebuild)
+        producer = WORKFLOW.split("      - id: host\n")[1].split("      - if: matrix.suite !=")[0]
+        self.assertIn("!inputs.candidate", producer)
+        self.assertIn("refs/heads/mergify/merge-queue/", producer)
+        self.assertIn("github.ref != 'refs/heads/main'", producer)
+        self.assertIn("steps.host.outputs.key && 'restore' || 'off'", producer)
+        for workflow in (producer, prebuild):
+            self.assertIn("tools/host_archive_key.py", workflow)
+            self.assertIn("preflight-key: ${{ steps.host.outputs.key }}", workflow)
+            self.assertEqual(re.findall(r"preflight-exclude: (.*)", workflow), ["site/locales"])
+
+    def test_preflight_key_tracks_toolchain_metadata_and_build_environment(self):
+        key = host_archive_key.key
+
+        def fixture(change=()):
+            def output(command, text):
+                return "changed" if tuple(command[:len(change)]) == change and change else "current"
+            return output
+
+        identity = key({}, fixture())
+        self.assertEqual(key({"GITHUB_SHA": "other"}, fixture()), identity)
+        for command in (("rustc",), ("cargo", "-vV"), ("cargo", "nextest"), ("cargo", "metadata")):
+            self.assertNotEqual(key({}, fixture(command)), identity)
+        for name in ("CARGO_PROFILE_DEV_DEBUG", "KSCRIPT_FAST_TARGET", "RUSTFLAGS",
+                     "KSCRIPT_CATALOGUE_PUBLIC_KEY", "KSCRIPT_CATALOG", "CARGO_TARGET_DIR"):
+            self.assertNotEqual(key({name: "different"}, fixture()), identity)
