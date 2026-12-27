@@ -571,6 +571,7 @@ jobs:
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
           name: soak-compiler-${{ github.run_attempt }}
+          retention-days: 2
           path: target/release/kscript
           if-no-files-found: error
 

@@ -258,3 +258,9 @@ Publish a per-target result table with pass, fail, unavailable and skipped clear
 The [library pipeline](https://github.com/orimovo/kscript-libraries/blob/main/.github/workflows/libraries.yml) builds the optional services and registry commands for x64 and ARM64 on Linux, macOS and Windows. The Linux application job uses a private PostgreSQL socket, SQLite and loopback HTTP. The compiler job builds the dual Linux x64 host templates and checks the selected runtime, offline execution, missing grants and static linkage. Preserve the production size and timing budgets when adding a host operation.
 
 A separate reviewer examines changes to authority, package selection and sensitive data. Regression cases cover shadowed boolean decisions, permission changes, contract tampering, service timeout and account-store replacement. Review [registry trust requirements](https://github.com/orimovo/kscript-libraries/blob/main/registry/README.md) before provisioning a signing key. Signing is optional for the preview. The default installer still checks SHA-256 digests.
+
+### Temporary test artifacts
+
+After successful CI, [cleanup](../.github/workflows/artifact-cleanup.yml) removes only the named test transfers from that run. To repeat a successful suite, rerun all jobs together. Failed suites keep transfers until expiry for retries. Timing reports, diagnostics, release files and dependency caches are outside cleanup.
+
+Preflight keeps the latest successful open PR head for up to two days. A completed prebuild or PR closure checks that branch for superseded or failed builds. The cleanup runner reads only the reviewed script on main and GitHub metadata. It never downloads PR code or artifacts.
