@@ -40,10 +40,11 @@ jobs:
           persist-credentials: false
       - id: service
         if: inputs.preflight == 'restore'
-        uses: orimovo/scurry@v0.3.0-beta.3
+        uses: orimovo/scurry@v0.3.0-beta.4
         with:
           role: preflight
           preflight: restore
+          preflight-early: true
           preflight-key: &service-key service-linux-x64-rust-1.95.0-release-${{ steps.main.outputs.commit }}
           preflight-exclude: site/locales
           preflight-path: target/native/release/kscript-services
@@ -56,10 +57,11 @@ jobs:
           rustup toolchain install 1.95.0 --profile minimal
           cargo build --locked --release --manifest-path target/libraries-main/services/Cargo.toml
       - if: inputs.preflight == 'save'
-        uses: orimovo/scurry@v0.3.0-beta.3
+        uses: orimovo/scurry@v0.3.0-beta.4
         with:
           role: preflight
           preflight: save
+          preflight-early: true
           preflight-key: *service-key
           preflight-exclude: site/locales
           preflight-path: target/native/release/kscript-services
