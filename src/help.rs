@@ -157,7 +157,7 @@ The default URL is http://127.0.0.1:8000/ and no certificate is required.
 
   --port PORT                Choose a loopback port (0 for an available port)
   --listen 127.0.0.1:PORT    Specify the loopback address and port
-  --listen-public IPV4:PORT  Expose plain HTTP on an IPv4 address, 0.0.0.0 or NAME:PORT
+  --listen-public ADDR:PORT  Expose plain HTTP on an IPv4 or [IPv6] address or NAME:PORT
   --workers 1..32            Set the number of workers (default 1)
   --memory SIZE              Stay inside this much memory, such as 64MB or 2GB
   --public DIR               Let http.serveFile send static files below DIR

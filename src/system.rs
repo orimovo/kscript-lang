@@ -8,7 +8,7 @@ use std::{
     cell::RefCell,
     fs,
     io::{self, Read, Seek, SeekFrom, Write},
-    net::{Ipv4Addr, SocketAddrV4, TcpListener, TcpStream, ToSocketAddrs},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs},
     path::{Path, PathBuf},
     sync::{
         Arc, Condvar, Mutex, OnceLock,
@@ -230,7 +230,7 @@ struct Host {
     /// By name and domain, what `hostCookie` keeps for the answer.
     cookies: Vec<(String, String)>,
     files: crate::files::Files,
-    listen: Option<SocketAddrV4>,
+    listen: Option<SocketAddr>,
     listener: Option<Arc<OnceLock<Checked<TcpListener>>>>,
     // Until this worker first waits for a request.
     start: Option<Start>,
@@ -1081,7 +1081,7 @@ pub(crate) fn asked<E>(
     HOST.with_borrow_mut(|host| {
         host.serve = true;
         host.private = true;
-        host.listen = Some(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0));
+        host.listen = Some(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)));
     });
     let execute = || {
         let Some(stream) = next() else {
@@ -1203,16 +1203,24 @@ fn configure_host(flags: &[String], serve_command: bool) -> Result<(), String> {
                     .ok()
                     .filter(|p| p.to_string() == *value)
                     .ok_or(DENIED)?;
-                host.listen = Some(SocketAddrV4::new(Ipv4Addr::LOCALHOST, port));
+                host.listen = Some(SocketAddr::from((Ipv4Addr::LOCALHOST, port)));
             }
             "--listen" | "--listen-public" if host.listen.is_none() => {
-                let addr = match value.parse::<SocketAddrV4>() {
+                let addr = match value.parse::<SocketAddr>() {
                     Ok(addr) => addr,
                     Err(_) if flag == "--listen-public" => named(value)?,
                     Err(_) => return Err(DENIED.into()),
                 };
-                let ip = *addr.ip();
-                if (flag == "--listen" && ip != Ipv4Addr::LOCALHOST)
+                let ip = addr.ip();
+                let here =
+                    ip == IpAddr::V4(Ipv4Addr::LOCALHOST) || ip == IpAddr::V6(Ipv6Addr::LOCALHOST);
+                // A scope or a flow label would say more than the address does.
+                let plain = match addr {
+                    SocketAddr::V6(v6) => v6.scope_id() == 0 && v6.flowinfo() == 0,
+                    SocketAddr::V4(_) => true,
+                };
+                if (flag == "--listen" && !here)
+                    || !plain
                     || !(unicast(ip) || flag == "--listen-public" && ip.is_unspecified())
                 {
                     return Err(DENIED.into());
@@ -1243,7 +1251,7 @@ fn configure_host(flags: &[String], serve_command: bool) -> Result<(), String> {
     }
     if serve_command {
         host.listen
-            .get_or_insert(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 8000));
+            .get_or_insert(SocketAddr::from((Ipv4Addr::LOCALHOST, 8000)));
     }
     // Socket limits belong to a service.
     if !host.serve
@@ -1288,20 +1296,25 @@ pub fn budget_flag(flag: &str) -> bool {
     matches!(flag, "--deadline" | "--steps" | "--memory")
 }
 
-fn unicast(ip: Ipv4Addr) -> bool {
-    !(ip.is_unspecified() || ip.is_multicast() || ip.is_broadcast())
+/// One address of one machine. An IPv4 address written as IPv6 is refused, so
+/// that each has one spelling.
+fn unicast(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(ip) => !(ip.is_unspecified() || ip.is_multicast() || ip.is_broadcast()),
+        IpAddr::V6(ip) => {
+            !(ip.is_unspecified() || ip.is_multicast() || ip.to_ipv4_mapped().is_some())
+        }
+    }
 }
 
 /// Resolves `NAME:PORT` to the one address of this machine that the name points at.
-fn named(value: &str) -> Result<SocketAddrV4, String> {
-    let mut local: Vec<SocketAddrV4> = value
+fn named(value: &str) -> Result<SocketAddr, String> {
+    let mut local: Vec<SocketAddr> = value
         .to_socket_addrs()
         .map_err(|_| DENIED)?
-        .filter_map(|addr| match addr {
-            std::net::SocketAddr::V4(addr) => Some(addr),
-            _ => None,
-        })
-        .filter(|addr| unicast(*addr.ip()) && std::net::UdpSocket::bind((*addr.ip(), 0)).is_ok())
+        // A name stands for an IPv4 address. Write an IPv6 one itself.
+        .filter(SocketAddr::is_ipv4)
+        .filter(|addr| unicast(addr.ip()) && std::net::UdpSocket::bind((addr.ip(), 0)).is_ok())
         .collect();
     local.sort();
     local.dedup();
@@ -3257,7 +3270,7 @@ impl Host {
         &mut self,
         stream: TcpStream,
         peer: std::net::SocketAddr,
-        addr: SocketAddrV4,
+        addr: SocketAddr,
         delimiter: &str,
         deadline: Instant,
         replay: bool,
