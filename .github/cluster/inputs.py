@@ -1,11 +1,9 @@
 """Assemble only runner toolchain files, tracked sources and verified assets."""
-import io
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
-import tarfile
 
 def read(*args):
     return subprocess.check_output(args, text=True).strip()
@@ -18,63 +16,61 @@ py = Path("/usr/bin/python3").resolve()
 target = root / "target"
 catalogue = Path(os.environ["KSCRIPT_CATALOG"])
 assert catalogue == target / "kscript-libraries-v1.json" and catalogue.is_file()
-archive = target / "tools.tar"
+fixtures = target / "lookup"
+fixtures.mkdir(exist_ok=True)
+(fixtures / "hosts").write_text("127.0.0.1 localhost\n")
+(fixtures / "nsswitch.conf").write_text("hosts: files\n")
 added = set()
-def add(file, dest=None):
+def add(file):
     file = Path(file)
-    name = str(dest or file).lstrip("/")
+    name = os.path.normpath(file)
     if name in added or not file.is_file():
         return
-    tar.add(file, name, recursive=False)
     added.add(name)
 
-def binary(file, dest=None):
-    add(file, dest)
+def binary(file):
+    add(file)
     result = subprocess.run(["ldd", str(file)], text=True, capture_output=True)
     for dep in re.findall(r"(?:=> |^\s*)(/\S+) \(", result.stdout, re.M):
         if not dep.endswith(("ld-linux-x86-64.so.2", "libc.so.6", "libgcc_s.so.1")):
             add(dep)
 
-with tarfile.open(archive, "w", format=tarfile.GNU_FORMAT, dereference=True) as tar:
-    for cmd in ("dash bash env true false cat sleep printf echo sort wc tr head tee pwd yes "
-                "ls stat cp touch mkfifo mkdir rm chmod cut sed grep awk dirname basename "
-                "readlink mktemp date id uname tail mv ln dd timeout od sha256sum find "
-                "kill xargs seq expr which cmp as ld cc gcc").split():
-        path = Path("/usr/bin") / cmd
-        if path.is_file():
-            binary(path)
-    binary(py)
-    add(py, "/usr/bin/python3")
-    for f in (Path("/usr/lib") / py.name).rglob("*"):
-        if "__pycache__" not in f.parts:
-            if f.suffix == ".so":
-                binary(f)
-            else:
-                add(f)
-    for f in (sysroot / "lib").glob("*.so*"):
-        binary(f)
-    binary(sysroot / "bin/rustc")
-    for triple in ("x86_64-unknown-linux-gnu", "x86_64-unknown-linux-musl"):
-        for f in (sysroot / "lib/rustlib" / triple).rglob("*"):
-            if f.name in ("rust-lld", "ld.lld"):
-                binary(f)
-            elif f.suffix in (".a", ".rlib", ".rmeta", ".o", ".so"):
-                add(f)
-    for f in gcc.iterdir():
-        if f.name in ("collect2", "liblto_plugin.so"):
+for cmd in ("dash bash env true false cat sleep printf echo sort wc tr head tee pwd yes "
+            "ls stat cp touch mkfifo mkdir rm chmod cut sed grep awk dirname basename "
+            "readlink mktemp date id uname tail mv ln dd timeout od sha256sum find "
+            "kill xargs seq expr which cmp as ld cc gcc").split():
+    path = Path("/usr/bin") / cmd
+    if path.is_file():
+        binary(path)
+binary(py)
+add("/usr/bin/python3")
+for f in (Path("/usr/lib") / py.name).rglob("*"):
+    if "__pycache__" not in f.parts:
+        if f.suffix == ".so":
             binary(f)
-        elif f.suffix in (".a", ".o", ".so"):
+        else:
             add(f)
-    for glob in ("*crt*.o","libc.*","libc_nonshared.a","libm.*","libmvec.*",
-                 "libdl.*","libpthread.*","libutil.*","librt.*","libresolv.*","libgcc_s.*"):
-        for f in lib.glob(glob):
+for f in (sysroot / "lib").glob("*.so*"):
+    binary(f)
+binary(sysroot / "bin/rustc")
+for triple in ("x86_64-unknown-linux-gnu", "x86_64-unknown-linux-musl"):
+    for f in (sysroot / "lib/rustlib" / triple).rglob("*"):
+        if f.name in ("rust-lld", "ld.lld"):
+            binary(f)
+        elif f.suffix in (".a", ".rlib", ".rmeta", ".o", ".so"):
             add(f)
-    for name, content in [("etc/hosts", b"127.0.0.1 localhost\n"),
-                          ("etc/nsswitch.conf", b"hosts: files\n")]:
-        info = tarfile.TarInfo(name)
-        info.size = len(content)
-        tar.addfile(info, io.BytesIO(content))
-print("Tool files", len(added), "bytes", archive.stat().st_size)
+for f in gcc.iterdir():
+    if f.name in ("collect2", "liblto_plugin.so"):
+        binary(f)
+    elif f.name in ("libgcc.a", "libgcc_eh.a", "libgcc_s.so", "libatomic.so") or f.suffix == ".o":
+        add(f)
+for glob in ("*crt*.o","libc.*","libc_nonshared.a","libm.*","libmvec.*",
+             "libdl.*","libpthread.*","libutil.*","librt.*","libresolv.*","libgcc_s.*"):
+    for f in lib.glob(glob):
+        add(f)
+unique = {Path(p).resolve() for p in added}
+print("Tool paths", len(added), "unique files", len(unique),
+      "bytes", sum(p.stat().st_size for p in unique))
 
 files = read("git", "ls-files", "-z").strip("\0").split("\0")
 files.extend("target/debug/" + name for name in ("kscript", "kscript-css", "kscript-fmt"))
@@ -87,7 +83,8 @@ working_directory = "{root}"
 layers = [
     {{ stubs = [ "/{{proc,sys,tmp}}/", "/dev/{{full,null,random,urandom,zero}}", "{target}/tmp/" ] }},
     {{ paths = {json.dumps(paths)} }},
-    {{ tar = "{archive}" }},
+    {{ paths = {json.dumps(sorted(added))}, follow_symlinks = true }},
+    {{ paths = ["{fixtures}/hosts", "{fixtures}/nsswitch.conf"], strip_prefix = "{fixtures}", prepend_prefix = "/etc" }},
     {{ symlinks = [ {{ link = "/bin", target = "/usr/bin" }}, {{ link = "/usr/bin/sh", target = "/usr/bin/dash" }} ] }}
 ]
 mounts = [

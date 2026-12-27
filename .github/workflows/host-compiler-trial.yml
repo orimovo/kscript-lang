@@ -1,0 +1,69 @@
+name: Host compiler trial
+on:
+  push:
+    branches: [perf/maelstrom-cluster-trial]
+    paths: ['.github/workflows/host-compiler-trial.yml']
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [current, no-local-lto, unoptimised]
+    env:
+      MODE: ${{ matrix.profile }}
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      KSCRIPT_FAST_TARGET: x86_64-unknown-linux-musl
+      KSCRIPT_TEST_NO_OPT: '1'
+      KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
+      KSCRIPT_REQUIRE_RELEASED_CATALOGUE: '1'
+      FEATURES: host,lsp,mcp,fmt,debug,ide,fast-build
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Prepare the same toolchain and dependencies
+        run: |
+          rustup target add x86_64-unknown-linux-musl
+          cargo fetch --locked
+          python3 -B tools/nextest.py
+          python3 -B tools/catalogue.py fetch --output target
+          cp tools/host_test_rustc.rs target/probe.rs
+          case "$MODE" in
+            current) ;;
+            no-local-lto) sed -i 's/if cfg!(windows)/if true/' target/probe.rs ;;
+            unoptimised) sed -i 's/-Copt-level=1/-Copt-level=0/' target/probe.rs ;;
+          esac
+          rustc --edition=2024 --test target/probe.rs -o target/check
+          target/check
+          rustc --edition=2024 target/probe.rs -o target/wrapper
+          echo "RUSTC_WORKSPACE_WRAPPER=$PWD/target/wrapper" >> "$GITHUB_ENV"
+      - name: Time all build units
+        run: cargo test --timings --offline --locked --no-run --features "$FEATURES" --bins --tests
+      - name: Report actual compiler timings
+        run: |
+          python3 - <<'PY'
+          import json, pathlib
+          html = pathlib.Path('target/cargo-timings/cargo-timing.html').read_text()
+          units = json.JSONDecoder().raw_decode(html.split('const UNIT_DATA = ')[1])[0]
+          for u in units:
+              if u['name'] in ('kscript', 'ed25519-dalek'):
+                  print('UNIT', u['name'], u['target'], u['start'], u['duration'])
+          PY
+      - name: Exercise CLI, documentation, host and native builds
+        run: |
+          cargo nextest run --locked --offline --features "$FEATURES" --test it --no-fail-fast --test-threads 4 \
+            -E 'test(/^script_arguments::|^private_fields::|^docs::host::library_pages_match_describe$|^docs_drift::kscript_blocks_are_coloured_from_the_editor_grammar$|^in_place_updates::typed_lists_check_what_is_added_or_changed$|^in_place_updates::a_size_that_is_kept_still_stops_at_the_limit$|^own_program::|^memory::/)'
+      - if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: build-${{ matrix.profile }}
+          path: |
+            target/cargo-timings/cargo-timing.html
+            target/nextest/default/junit.xml
+          retention-days: 1

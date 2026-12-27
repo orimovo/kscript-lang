@@ -40,7 +40,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        index: [1, 2, 3, 4]
+        index: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - *checkout
       - run: bash .github/cluster/install.sh maelstrom-worker
@@ -68,8 +68,15 @@ jobs:
         run: |
           cargo fetch --locked
           tar --zstd -xf compiled.tar.zst
-          cargo test --locked --offline --no-run --features "$FEATURES" --bins --tests
+          cargo test -v --locked --offline --no-run --features "$FEATURES" --bins --tests
       - run: python3 -B .github/cluster/inputs.py
+      - name: Check the worker with a native build
+        uses: ./.github/cluster
+        env:
+          SMOKE: 'yes'
+        with:
+          component: cargo-maelstrom
+      - run: mv target/maelstrom/state/test-listing.toml "$RUNNER_TEMP/smoke.toml"
       - name: Distribute host tests
         uses: ./.github/cluster
         with:
@@ -109,8 +116,8 @@ jobs:
         run: cargo nextest archive --locked --features "$FEATURES" --bins --tests --archive-file target/control.tar.zst
       - name: Preserve build fingerprints and source timestamps
         run: |
-          git ls-files -z > "$RUNNER_TEMP/sources"
-          tar -I 'zstd -1 -T0' -cf compiled.tar.zst --null -T "$RUNNER_TEMP/sources" target/debug target/host-test-rustc.exe
+          git ls-files -z -- . ':!src' ':!meter' > "$RUNNER_TEMP/sources"
+          tar --format=posix -I 'zstd -1 -T0' -cf compiled.tar.zst --null -T "$RUNNER_TEMP/sources" src meter target/debug target/host-test-rustc.exe
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
           name: compiled

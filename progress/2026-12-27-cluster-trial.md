@@ -13,3 +13,11 @@ cases. Its workers lacked rustc, Python, core utilities and local lookup.
 The second trial supplies those tools, selects the host package and starts
 the workers after the shared archive. Check worker disconnects against
 administrative stop and compare every name and outcome again.
+
+Run 52131893526 passed all 3,022 nextest cases in 366 seconds. Maelstrom
+could not assemble the tar layer. Its database marked every case new.
+Restoring the shared archive rebuilt the host CLI. Try a path manifest,
+a separate native smoke test and eight workers, preserve source directory
+timestamps and measure fetch and execution events. The compiler trial times
+the host wrapper settings separately on three Ubuntu VMs with identical
+checks. Neither experiment gates merges.
