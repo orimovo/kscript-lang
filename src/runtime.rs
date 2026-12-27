@@ -830,6 +830,9 @@ pub type Place = (usize, usize);
 /// How much of a thrown message a person is told.
 const MESSAGE: usize = 1000;
 
+/// How many calls can be inside each other.
+pub const FRAMES: usize = 1000;
+
 /// How many callers an exception remembers, so deep recursion costs no more.
 const CALLERS: usize = 256;
 

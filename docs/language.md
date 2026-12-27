@@ -1757,7 +1757,7 @@ fn rates(day: string): string->retry(5) => load(day)
 | Listings | After a function's header, `->` completes the add-ons in the file or listed in its imports that fit it. `describe FILE` lists every add-on in `addOns` and, on each function of the application, their names in `fits`. `describe kscript/NAME` lists the exported ones. One without a body is never listed. A `- name: text` line in the doc comment documents an argument, and one that names none is `KS_DOC`. ⚠️ An add-on that keeps results is still listed for a function whose body reads the request or runs a `->can` further in, and is refused when it is used |
 | Wrong target | `KS_ADDON_TARGET` at the `->`. Methods, block members, `fn` expressions and nested functions take none |
 | No body | The add-on only declares. Using it is `KS_ADDON_PENDING` |
-| Cost | Each use compiles its own copy, called directly. A call uses one frame for the function, one per add-on and one for the body, out of 256. At most 2,048 made functions 1 MiB of copied source and 1,048,576 forwarded arguments a program (`KS_LIMIT`) |
+| Cost | Each use compiles its own copy, called directly. A call uses one frame for the function, one per add-on and one for the body, out of 1,000. At most 2,048 made functions 1 MiB of copied source and 1,048,576 forwarded arguments a program (`KS_LIMIT`) |
 
 ### Keep a result
 

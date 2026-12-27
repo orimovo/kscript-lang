@@ -514,7 +514,10 @@ pub fn deep() -> String {
 /// reads it.
 pub fn said(code: &str) -> Option<String> {
     if code == crate::runtime::LIMIT && DEEP.take() {
-        return Some("Too much recursion: at most 256 calls can be inside each other".into());
+        return Some(format!(
+            "Too much recursion: at most {} calls can be inside each other",
+            crate::runtime::FRAMES
+        ));
     }
     (code == CODE).then(|| {
         let most = pool().budget / MB;

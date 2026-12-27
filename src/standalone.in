@@ -131,7 +131,8 @@ impl State {
     }
 
     fn check_frame(&self, slots: usize) -> Result<(), &'static str> {
-        if self.depth >= 256 || runtime::stack() < self.floor || self.locals.len() + slots > 65_536 { return Err(LIMIT) }
+        if self.depth >= runtime::FRAMES { memory::deep(); return Err(LIMIT) }
+        if runtime::stack() < self.floor || self.locals.len() + slots > 65_536 { return Err(LIMIT) }
         Ok(())
     }
 

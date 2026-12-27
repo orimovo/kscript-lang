@@ -835,7 +835,7 @@ impl Program {
         macro_rules! visit_range {
             ($start:expr, $end:expr) => {
                 if !observed {
-                    let allowed = frames.len() < 256
+                    let allowed = frames.len() < crate::runtime::FRAMES
                         && locals.len() <= 65_536 - reduction::MAX_VALUES
                         && stack.len() <= 65_536 - reduction::MAX_VALUES;
                     ranges.visit(
@@ -1362,7 +1362,7 @@ impl Program {
                     let id = method.as_ref().map_or(id, |m| m.body as u32);
                     let base = locals.len();
                     let count = self.bodies.get(id as usize).ok_or("KS_INSTRUCTION")?.slots;
-                    if frames.len() >= 256 || count > 65_536 - base {
+                    if frames.len() >= crate::runtime::FRAMES || count > 65_536 - base {
                         return Err(crate::memory::deep());
                     }
                     locals.resize(base + count, Val::Null);
@@ -1399,7 +1399,10 @@ impl Program {
                     let id = callee.body;
                     let base = locals.len();
                     let slots = self.bodies.get(id).ok_or("KS_INSTRUCTION")?.slots;
-                    if frames.len() >= 256 || slots < count || slots > 65_536 - base {
+                    if frames.len() >= crate::runtime::FRAMES
+                        || slots < count
+                        || slots > 65_536 - base
+                    {
                         return Err(crate::memory::deep());
                     }
                     locals.resize(base + slots, Val::Null);

@@ -162,8 +162,17 @@ fn a_function_that_never_ends_is_told_of_recursion() {
     let err = s.fails("run", "KS_RESOURCE_LIMIT");
     assert_eq!(
         err["message"],
-        "Too much recursion: at most 256 calls can be inside each other"
+        "Too much recursion: at most 1000 calls can be inside each other"
     );
+}
+
+#[test]
+fn a_thousand_calls_can_be_inside_each_other() {
+    let s = Script::new(
+        "fn down(n: int): int => n == 0 ? 0 : 1 + down(n - 1)\necho down(999)\necho [1]->map(fn(x) => down(900))\n",
+    );
+    assert_eq!(s.run(), "999\n[900]");
+    s.native(&s.0.join("main.test.kscript"), "999\n[900]\n", 0);
 }
 
 #[test]

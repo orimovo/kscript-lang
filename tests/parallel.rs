@@ -172,11 +172,11 @@ fn burn(n: int): int {
 fn call_depth_is_per_entry_and_bounded() {
     let down = "fn down(n: int): int => n == 0 ? 0 : down(n - 1) // recurse\n";
     succeeds(
-        &format!("{down}let a = down(250)\nlet b = down(250)\necho a + b"),
+        &format!("{down}let a = down(900)\nlet b = down(900)\necho a + b"),
         "0",
     );
     stops(
-        &format!("{down}let a = down(10)\nlet b = down(300)\necho a + b"),
+        &format!("{down}let a = down(10)\nlet b = down(1100)\necho a + b"),
         "KS_RESOURCE_LIMIT",
         "// recurse",
     );
