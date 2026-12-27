@@ -79,6 +79,7 @@ It never adds a blank line. There are no style options. It does not load imports
 | --- | --- |
 | What KScript or a library fills in, such as `{id}`, `{$brand}`, the slots of an HTML block, and `?`, `:name` or `$1` in SQL | Has to come out unchanged, in the same order. Otherwise the block stays as typed |
 | Who tells the editor | `kscript/formatWithFences` gives each block's language, place and these pieces (`holes`) |
+| A block with more than 1,024 such pieces | Is not given to the editor, so it stays as typed |
 | The extension | ⚠️ Does not do this yet. It is work in kscript-libraries |
 
 ## Find mistakes

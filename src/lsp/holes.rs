@@ -14,17 +14,34 @@ fn name(inner: &str) -> bool {
 
 /// Where the `<style>` or `<script>` that starts at `at` ends.
 fn raw_end(body: &str, at: usize) -> Option<usize> {
-    let rest = &body[at..];
+    let rest = &body.as_bytes()[at + 1..];
     let tag = ["style", "script"].into_iter().find(|tag| {
-        rest.get(1..=tag.len())
-            .is_some_and(|name| name.eq_ignore_ascii_case(tag))
+        // `<styled-x>` is another tag.
+        rest.len() >= tag.len()
+            && rest[..tag.len()].eq_ignore_ascii_case(tag.as_bytes())
+            && rest
+                .get(tag.len())
+                .is_none_or(|&c| c.is_ascii_whitespace() || matches!(c, b'>' | b'/'))
     })?;
-    let end = rest.to_ascii_lowercase().find(&format!("</{tag}"));
-    Some(end.map_or(body.len(), |end| at + end))
+    // Searched in place: the rest of a large block is never copied.
+    let closes = |from: &[u8]| {
+        from.len() >= tag.len() + 2
+            && from.starts_with(b"</")
+            && from[2..2 + tag.len()].eq_ignore_ascii_case(tag.as_bytes())
+    };
+    let end = body[at..]
+        .match_indices("</")
+        .map(|(i, _)| at + i)
+        .find(|&i| closes(&body.as_bytes()[i..]));
+    Some(end.unwrap_or(body.len()))
 }
 
-/// The pieces, in the order they are written.
-pub(super) fn holes<'a>(language: &str, body: &'a str) -> Vec<&'a str> {
+/// A block with more pieces than this is not formatted at all.
+const MAX_HOLES: usize = 1024;
+
+/// The pieces, in the order they are written. None when there are too many to
+/// name: a formatter could then change one that nobody compares.
+pub(super) fn holes<'a>(language: &str, body: &'a str) -> Option<Vec<&'a str>> {
     let markup = language.eq_ignore_ascii_case("html");
     let sql = language.eq_ignore_ascii_case("sql");
     let mut found = vec![];
@@ -32,11 +49,15 @@ pub(super) fn holes<'a>(language: &str, body: &'a str) -> Vec<&'a str> {
     let mut raw = 0;
     let mut next = 0;
     for (at, c) in body.char_indices() {
-        if at < next || found.len() == 1024 {
+        if found.len() > MAX_HOLES {
+            return None;
+        }
+        if at < next {
             continue;
         }
         match c {
-            '<' if markup => raw = raw_end(body, at).unwrap_or(raw),
+            // Inside a style or a script no tag starts.
+            '<' if markup && at >= raw => raw = raw_end(body, at).unwrap_or(raw),
             '{' => {
                 let end = if markup && at >= raw {
                     syntax::closing_brace(body, at + 1)
@@ -66,27 +87,55 @@ pub(super) fn holes<'a>(language: &str, body: &'a str) -> Vec<&'a str> {
             _ => {}
         }
     }
-    found
+    (found.len() <= MAX_HOLES).then_some(found)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::holes;
+    use super::{MAX_HOLES, holes, raw_end};
+
+    fn found<'a>(language: &str, body: &'a str) -> Vec<&'a str> {
+        holes(language, body).unwrap()
+    }
 
     #[test]
     fn a_block_keeps_what_is_filled_in_and_nothing_else() {
         let sql = "select a::text from t where id = {id} and x = :name or y = $1 or z = ?";
-        assert_eq!(holes("sql", sql), ["{id}", ":name", "$1", "?"]);
+        assert_eq!(found("sql", sql), ["{id}", ":name", "$1", "?"]);
         // The braces of an object are its own.
         let json = "{\"a\": {\"b\": 1}, \"c\": {name}}";
-        assert_eq!(holes("json", json), ["{name}"]);
+        assert_eq!(found("json", json), ["{name}"]);
         let css = ".a { color: {$brand}; }";
-        assert_eq!(holes("css", css), ["{$brand}"]);
-        let html = "<p title={user.name}>{n > 1 ? \"{n} books\" : \"one\"}</p>\n<style>\n.a { color: red }\n</style>";
+        assert_eq!(found("css", css), ["{$brand}"]);
+        let html = "<p title={user.name}>{n > 1 ? \"{n} books\" : \"one\"}</p>\n<STYLE>\n.a { color: red }\n</Style>";
         assert_eq!(
-            holes("html", html),
+            found("html", html),
             ["{user.name}", "{n > 1 ? \"{n} books\" : \"one\"}"]
         );
-        assert!(holes("", "a { b } c").is_empty());
+        assert!(found("", "a { b } c").is_empty());
+    }
+
+    #[test]
+    fn a_tag_that_only_starts_like_a_style_is_markup() {
+        assert_eq!(found("html", "<styled-x>{a}</styled-x>{b}"), ["{a}", "{b}"]);
+        assert_eq!(found("html", "<scripts>{a}</scripts>"), ["{a}"]);
+        assert_eq!(raw_end("<style-guide>", 0), None);
+        assert_eq!(raw_end("<style>a</style>", 0), Some(8));
+        assert_eq!(raw_end("<script defer>a", 0), Some(15));
+    }
+
+    #[test]
+    fn many_tags_inside_a_style_are_passed_over_once() {
+        // A megabyte of openings. Searching the rest at each one would take
+        // minutes, so the test would not end.
+        let body = format!("<style>{}</style>{{a}}", "<style".repeat(160_000));
+        assert_eq!(found("html", &body), ["{a}"]);
+    }
+
+    #[test]
+    fn a_block_with_too_many_pieces_is_not_formatted() {
+        assert_eq!(found("sql", &"?".repeat(MAX_HOLES)).len(), MAX_HOLES);
+        assert_eq!(holes("sql", &"?".repeat(MAX_HOLES + 1)), None);
+        assert_eq!(holes("sql", &"{a} ".repeat(MAX_HOLES + 1)), None);
     }
 }

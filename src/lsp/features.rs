@@ -396,11 +396,13 @@ impl Analysis<'_> {
                 let end = i + t.len() - marks;
                 let start = i + t.len() - rest.len();
                 let language = language.trim();
+                // A block whose pieces cannot all be named is left as typed.
+                let holes = super::holes::holes(language, &text[start..end])?;
                 Some(json!({
                     "language":language, "text":&text[start..end],
                     "start":text[..start].encode_utf16().count(),
                     "end":text[..end].encode_utf16().count(), "indent":"", "length":marks,
-                    "holes":super::holes::holes(language, &text[start..end])
+                    "holes":holes
                 }))
             })
             .collect();

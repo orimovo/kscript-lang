@@ -432,6 +432,12 @@ fn a_block_names_what_its_formatter_must_keep() {
     assert_eq!(fence["language"], "sql");
     assert_eq!(fence["holes"], json!(["{id}"]));
     assert_eq!(fence["length"], 3);
+    // Past the limit a block is not offered for formatting.
+    let uri = "untitled:crowded";
+    let source = format!("let q = ```sql\n{}\n```\n", "?".repeat(1025));
+    c.open(uri, &source);
+    let reply = c.request("kscript/formatWithFences", point(uri, 0, 0));
+    assert_eq!(reply["fences"], json!([]));
     c.finish();
 }
 
