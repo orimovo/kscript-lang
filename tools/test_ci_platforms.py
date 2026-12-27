@@ -187,7 +187,7 @@ class GateTests(unittest.TestCase):
 
     def test_documents_alone_skip_what_builds_a_release(self):
         skipped = {name: "skipped" for name in (
-            "package", "package_install", "package_growth", "package_attacks", "package_linux_arm64",
+            "package", "package_linux_dev", "package_install", "package_growth", "package_attacks", "package_linux_arm64",
             "macos_binaries", "package_macos", "performance", "soak", "profile", "site", "libraries")}
         given = dict(os=ci_platforms.LINUX, catalogue="false", felt="false", passed=None, **skipped)
         self.assertTrue(self.passes(docs="true", **given))

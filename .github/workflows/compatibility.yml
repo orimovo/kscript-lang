@@ -139,10 +139,29 @@ jobs:
     if: inputs.ref == '' && !inputs.cli && !inputs.pinned-only
     uses: ./.github/workflows/library-service.yml
 
+  # Queue CI already provides its developer CLI. For standalone compatibility
+  # build the same Linux host as before, once alongside the native service.
+  ecosystem-host:
+    if: inputs.ref == '' && !inputs.cli && !inputs.pinned-only
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      attempt: ${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: cargo build --locked --release --features host,debug,ide,mcp,fast-build --bins
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: ecosystem-host-${{ github.run_attempt }}
+          path: target/release/kscript*
+          if-no-files-found: error
+
   # Every libraries test and example against this compiler, run to the end so
   # the report is complete. Push and ci.yml: ubuntu only. Nightly and manual: all three.
   ecosystem:
-    needs: library-service
+    needs: [library-service, ecosystem-host]
     # Even when the native build fails, give the packages their results.
     if: ${{ !cancelled() && (inputs.cli || needs.library-service.outputs.commit != '') }}
     strategy:
@@ -152,7 +171,11 @@ jobs:
         # The tests take too long for one job. `packages` is the packages list.
         # The others are parts of the list with a database, which only Linux runs.
         part: [packages, rest, queues, deaths]
+        lane: [default, long]
         exclude:
+          # Non-Linux jobs run all package tests once with their native host.
+          - {os: macos-15, lane: long}
+          - {os: windows-2022, lane: long}
           - {os: macos-15, part: rest}
           - {os: macos-15, part: queues}
           - {os: macos-15, part: deaths}
@@ -222,16 +245,16 @@ jobs:
             --compiler "$compiler" --output "$RUNNER_TEMP/catalog"
           cp "$RUNNER_TEMP/catalog/kscript-libraries-v1.json" "$RUNNER_TEMP/catalog/kscript-ide.vsix" target/
       - name: Build the host from this commit
-        if: ${{ !inputs.cli }}
+        if: runner.os != 'Linux'
         run: cargo build --locked --release --features host,debug,ide,mcp,fast-build --bins
-      - name: Take the host the calling run has built
-        if: inputs.cli
+      - name: Take the Linux host from this run
+        if: runner.os == 'Linux'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          name: ${{ inputs.cli }}
+          name: ${{ inputs.cli || format('ecosystem-host-{0}', needs.ecosystem-host.outputs.attempt) }}
           path: target/release
       # Artifacts drop the executable bit.
-      - if: inputs.cli
+      - if: runner.os == 'Linux'
         run: chmod +x target/release/*
       # Only built after a failure, to tell this change's doing from a library
       # that the base breaks already (tools/ecosystem.py).
@@ -241,30 +264,29 @@ jobs:
           ref: ${{ inputs.base }}
           path: target/base
           persist-credentials: false
-      - if: inputs.base
-        run: rustup target add x86_64-unknown-linux-musl
       - name: Run every library test and example
         id: libraries
         env:
           PART: ${{ matrix.part }}
+          LANE: ${{ runner.os == 'Linux' && matrix.lane || 'all' }}
           BASE: ${{ inputs.base }}
         run: |
           set -euo pipefail
           py=python3; ext=""; if [[ "$RUNNER_OS" == Windows ]]; then py=python; ext=.exe; fi
-          args=(--libraries target/libraries-main --kscript "target/release/kscript$ext" --output target/ecosystem --part "$PART")
+          args=(--libraries target/libraries-main --kscript "target/release/kscript$ext" --output target/ecosystem --part "$PART" --lane "$LANE")
           if [[ "$RUNNER_OS" == Linux && "$PART" != packages ]]; then args+=(--service target/native/release/kscript-services); fi
           if [[ -n "$BASE" ]]; then args+=(--base target/base); fi
           $py -B tools/ecosystem.py run "${args[@]}"
       # ci.yml has a job of its own for this, without the database.
       - name: Send hostile traffic to a built application with a database and sign-in
-        if: always() && runner.os == 'Linux' && !inputs.cli && matrix.part == 'rest'
+        if: always() && runner.os == 'Linux' && !inputs.cli && matrix.part == 'rest' && matrix.lane == 'default'
         run: >-
           python3 -B tests/attacks/attacks.py target/release/kscript --targets build,native,vm
           --service target/native/release/kscript-services
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         if: always()
         with:
-          name: ecosystem-${{ runner.os }}-${{ matrix.part }}
+          name: ecosystem-${{ runner.os }}-${{ matrix.part }}-${{ matrix.lane }}
           path: target/ecosystem
           if-no-files-found: ignore
 

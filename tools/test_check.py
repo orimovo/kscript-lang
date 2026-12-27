@@ -247,7 +247,17 @@ class CatalogueChecks(unittest.TestCase):
             self.assertNotIn("services/Cargo.toml", workflow)
         for workflow in (tests, build):
             self.assertNotIn("actions/cache", workflow)
-        self.assertIn("needs: [platforms, package, library-service]", ci)
+        self.assertIn("needs: [platforms, package-linux-dev, library-service]", ci)
+        self.assertIn("needs.package-linux-dev.result == 'success'", ci)
+        matrix, linux = ci.split("\n  package:\n")[1].split("\n  package-linux-dev:\n")
+        self.assertIn("- {os: ubuntu-24.04, profile: dev}", matrix)
+        self.assertIn("steps: &package-steps", matrix)
+        producer = linux.split("\n  library-service:\n")[0]
+        self.assertIn("os: [ubuntu-24.04]\n        profile: [dev]", producer)
+        self.assertIn("steps: *package-steps", producer)
+        for job in ("package-install", "package-attacks"):
+            self.assertIn(f"\n  {job}:\n    needs: [platforms, package, package-linux-dev]", ci)
+        self.assertIn("\n  package-growth:\n    needs: package-linux-dev", ci)
         self.assertIn("service-commit: ${{ needs.library-service.outputs.commit }}", ci)
         self.assertIn("service-attempt: ${{ needs.library-service.outputs.attempt }}", ci)
         self.assertIn("name: library-service-${{ inputs.service-attempt || needs.library-service.outputs.attempt }}", tests)
