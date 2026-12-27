@@ -1,0 +1,58 @@
+"""CI downloads can accelerate installs but cannot supply trusted metadata."""
+import hashlib
+import importlib.util
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+spec = importlib.util.spec_from_file_location("ci_apt", ROOT / ".github/actions/apt/install.py")
+apt = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(apt)
+
+
+class AptChecks(unittest.TestCase):
+    def test_restore_only_exact_hash_and_regular_file(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(subprocess, "run") as run:
+            cache = Path(directory)
+            name = "valgrind_1%3a3.22_amd64.deb"
+            metadata = "SHA256: " + hashlib.sha256(b"valid").hexdigest()
+            (cache / name).write_bytes(b"wrong")
+            apt.restore(cache, name, metadata)
+            (cache / "link").symlink_to(name)
+            (cache / name).write_bytes(b"valid")
+            apt.restore(cache, "link", metadata)
+            run.assert_not_called()
+            apt.restore(cache, name, metadata)
+            self.assertEqual(run.call_args.kwargs["input"], b"valid")
+            self.assertEqual(run.call_args.args[0][-1], str(apt.ARCHIVES / name))
+
+    def test_only_dependencies_in_apt_plan(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(subprocess, "run"), \
+                patch.object(subprocess, "check_output") as read:
+            cache = Path(directory)
+            name = "valgrind_1%3a3.22_amd64.deb"
+            (cache / name).write_bytes(b"wrong")
+            (cache / "extra.deb").write_bytes(b"extra")
+            read.side_effect = [f"'https://mirror/file' {name} 5 MD5Sum:ignored\n", "SHA256: wrong"]
+            apt.download("valgrind", cache)
+            self.assertEqual(read.call_count, 2)
+            self.assertEqual(read.call_args.args[0], ["apt-cache", "show", "valgrind:amd64=1:3.22"])
+
+    def test_cold_image_and_broken_cache_install_via_apt(self):
+        with patch.dict(os.environ, RUNNER_TEMP="/tmp"), patch.object(apt, "download", side_effect=OSError), \
+                patch.object(subprocess, "run") as run:
+            apt.install("redis-server")
+            self.assertIn("update", run.call_args_list[0].args[0])
+            self.assertEqual(run.call_args.args[0], ["sudo", "apt-get", "install", "-y",
+                                                    "--no-install-recommends", "redis-server"])
+            with self.assertRaises(ValueError):
+                apt.install("invalid")
+
+    def test_both_profiler_jobs_use_their_checkout(self):
+        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+        for directory in (".", "./candidate"):
+            self.assertIn(f"uses: {directory}/.github/actions/apt\n        with:\n          package: valgrind", workflow)
