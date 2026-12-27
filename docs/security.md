@@ -302,7 +302,7 @@ The calls `hostTest*` are for `kscript/test` and `kscript/client`. Production bu
 | --- | --- |
 | Downloads | Refused unless the run has `--downloads`. It covers the downloads that KScript itself makes. A program granted with `--exec` is not held by it |
 | Limits | 60 s (`KS_TIMEOUT`), when what the program started ends too, and 1 MiB on each stream (`KS_VALUE_LIMIT`) |
-| When the run ends | A program ends with the run, however it was stopped, and so does what it started. A program granted with `--exec` that detaches itself is not found |
+| When the run ends | A program that `run`, `check`, `build`, `exec` or `cli` of `kscript/test` started ends with the run, however it was stopped, and so does what it started. A program granted with `--exec` that detaches itself is not found. `process.run` in the test itself has its own limits and is not covered |
 | Environment | `KSCRIPT_ENV` is that of the run if it is `dev`, `local` or `ci`, else `dev`. A `.env` file does not change it |
 | Built programs | `build` needs the script's lock as `kscript build` does, and writes none in the project. It puts the program in a folder that only this user can open, named at random, and removes it with the case. `exec` takes the number that `build` gave in this case, never a path (`KS_ARGUMENT`). A run that may write in that folder is refused (`KS_GRANT`): otherwise a test could replace the program and run anything it wrote |
 | What `exec` passes | The rights of the run except `--app-data`, then `--` and the words, so no word is read as a flag. A test of a library passes none |

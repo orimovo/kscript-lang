@@ -401,7 +401,7 @@ fn finished_within(
         // A script that reads none of it closes the pipe.
         thread::spawn(move || lock(&writer).write_all(&given));
     }
-    let _open = if held { stdin } else { None };
+    let mut open = if held { stdin } else { None };
     let output = child.stdout.take().map(kept);
     let errors = child.stderr.take().map(kept);
     let until = Instant::now() + longest;
@@ -410,6 +410,13 @@ fn finished_within(
             break status;
         }
         if Instant::now() >= until {
+            // A guard ends the program and its group when the pipe closes.
+            if open.take().is_some() {
+                let patience = Instant::now() + Duration::from_secs(10);
+                while Instant::now() < patience && child.try_wait().map_err(failed)?.is_none() {
+                    thread::sleep(Duration::from_millis(5));
+                }
+            }
             guard::stop(&mut child);
             return Err("KS_TIMEOUT".into());
         }

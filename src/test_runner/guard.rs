@@ -1,11 +1,13 @@
 //! A process between the runner and each program that a test starts. It holds
 //! one end of a pipe from the runner: when the runner is gone, however it was
-//! stopped, the program and what it started end with it.
+//! stopped, the program and what it started end with it. The program has a
+//! group of its own, so what a terminal sends to the runner's group reaches
+//! only the runner and the guard, and the guard stays to end things.
 
 use std::{
     ffi::OsString,
     io::{Read, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::{
         Arc,
@@ -17,6 +19,18 @@ use std::{
 
 /// Set for such a process. It names the folder of built programs, or nothing.
 pub(crate) const GUARD: &str = "KSCRIPT_TEST_GUARD";
+
+/// Whether this is a folder of built programs, the only thing a guard removes:
+/// `kscript-built-` and 32 hex digits, directly among the temporary files.
+fn built(folder: &Path) -> bool {
+    let temp = std::env::temp_dir().canonicalize();
+    let random = folder
+        .file_name()
+        .and_then(|name| name.to_str())
+        .and_then(|name| name.strip_prefix("kscript-built-"));
+    temp.is_ok_and(|temp| folder.parent() == Some(temp.as_path()))
+        && random.is_some_and(|r| r.len() == 32 && r.bytes().all(|b| b.is_ascii_hexdigit()))
+}
 
 /// The command that runs `command` under a guard.
 pub(super) fn over(command: &Command, folder: Option<PathBuf>) -> std::io::Result<Command> {
@@ -45,6 +59,11 @@ pub(super) fn framed(input: &str) -> Vec<u8> {
 
 /// The guard itself: its words are the program and its words.
 pub(crate) fn watch_over(folder: OsString) -> ! {
+    // A handler that does nothing, not an ignored signal: the program would
+    // inherit that.
+    if ctrlc::set_handler(|| {}).is_err() || !(folder.is_empty() || built(Path::new(&folder))) {
+        std::process::exit(3);
+    }
     let gone = Arc::new(AtomicBool::new(false));
     let remove = || {
         if !folder.is_empty() {
@@ -63,11 +82,14 @@ pub(crate) fn watch_over(folder: OsString) -> ! {
         remove();
         std::process::exit(130);
     };
-    let child = Command::new(program)
-        .args(words)
-        .env_remove(GUARD)
-        .stdin(Stdio::piped())
-        .spawn();
+    let mut command = Command::new(program);
+    command.args(words).env_remove(GUARD).stdin(Stdio::piped());
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    // CREATE_NEW_PROCESS_GROUP
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut command, 0x200);
+    let child = command.spawn();
     let Ok(mut child) = child else {
         std::process::exit(3);
     };
@@ -118,6 +140,12 @@ pub(super) fn stop(child: &mut std::process::Child) {
     for id in found.into_iter().skip(1) {
         signal("-KILL", id);
     }
+    // And its group, for one that had already lost its parent. Only a program
+    // under a guard leads a group.
+    let _ = Command::new("/bin/kill")
+        .args(["-KILL", "--", &format!("-{}", child.id())])
+        .stderr(Stdio::null())
+        .status();
     let _ = child.kill();
     let _ = child.wait();
 }

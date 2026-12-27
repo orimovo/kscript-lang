@@ -575,16 +575,17 @@ fn a_child_reads_only_scripts_of_the_project() {
     let p = Project::new("");
     p.write("app/notes.txt", "private\n");
     p.write("work/outside.kscript", "echo 1\n");
-    let mut files = vec!["notes.txt"];
+    #[cfg(not(unix))]
+    let files = ["notes.txt"];
     #[cfg(unix)]
-    {
+    let files = {
         std::os::unix::fs::symlink(
             p.0.join("work/outside.kscript"),
             p.0.join("app/link.kscript"),
         )
         .unwrap();
-        files.push("link.kscript");
-    }
+        ["notes.txt", "link.kscript"]
+    };
     for command in ["check", "explain", "describe"] {
         let calls: Vec<String> = files
             .iter()
@@ -956,4 +957,51 @@ fn what_a_test_started_ends_when_watching_is_stopped() {
     until("the program outlived its round", || {
         running_below(&program).is_empty()
     });
+}
+
+/// What a terminal sends goes to every process of the run's group.
+#[cfg(unix)]
+#[test]
+fn a_signal_to_the_group_leaves_nothing_running() {
+    for signal in ["-INT", "-TERM", "-HUP"] {
+        let p = Project::new("");
+        let held = p.0.join("held");
+        p.write(
+            "app/slow.kscript",
+            &format!(
+                "import \"kscript/process\" as process\nprocess.run([\"-c\", \"trap '' INT TERM HUP; sleep 50; : {}\"])\n",
+                held.display()
+            ),
+        );
+        locked(&p, "slow.kscript");
+        cases(
+            &p,
+            &["let built = test.build(\"slow.kscript\")\ntest.exec(built.built)"],
+        );
+        let temp = p.0.join("temp");
+        fs::create_dir(&temp).unwrap();
+        let shell = fs::canonicalize("/bin/sh").unwrap();
+        let grant = format!("sh={}", shell.display());
+        let mut command = p.command(&["test", "a.test.kscript", "--exec", &grant]);
+        command
+            .env("TMPDIR", &temp)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        std::os::unix::process::CommandExt::process_group(&mut command, 0);
+        let mut run = command.spawn().unwrap();
+        until("the program never ran", || !running_below(&held).is_empty());
+        let group = format!("-{}", run.id());
+        let sent = Command::new("/bin/kill")
+            .args([signal, "--", &group])
+            .status()
+            .unwrap();
+        assert!(sent.success());
+        run.wait().unwrap();
+        until("the program outlived the signal", || {
+            running_below(&held).is_empty()
+        });
+        until("the built folder stayed", || {
+            fs::read_dir(&temp).unwrap().next().is_none()
+        });
+    }
 }
