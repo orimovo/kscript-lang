@@ -542,6 +542,8 @@ impl Server {
                             .is_some_and(|all| all.iter().any(|kind| kind == "create"));
                     let capabilities = &mut init["result"]["capabilities"];
                     self.legend = capabilities["semanticTokensProvider"]["legend"].clone();
+                    // An editor checks what its formatter returns with this.
+                    capabilities["experimental"]["kscriptHoles"] = json!(true);
                     if cfg!(feature = "css") {
                         capabilities["experimental"]["kscriptStylesheets"] = json!(true);
                     }
@@ -601,6 +603,7 @@ impl Server {
             | "kscript/convertExample"
             | "textDocument/formatting"
             | "kscript/formatWithFences"
+            | "kscript/holes"
                 if self.editor
                     && (self.formatting
                         || !matches!(
