@@ -52,10 +52,14 @@ fn a_five_minute_idle_close_needs_no_waiting() {
     let started = Instant::now();
     let host = Host::new();
     let mut client = host.open(&[]).unwrap();
-    host.advance(seconds(299));
+    // At five minutes the socket is still live. Only exceeding it closes it.
+    host.advance(Duration::from_millis(299_999));
     client.expect_quiet();
     assert!(host.events().is_empty());
-    host.advance(seconds(2));
+    host.advance(Duration::from_millis(1));
+    client.expect_quiet();
+    assert!(host.events().is_empty());
+    host.advance(Duration::from_millis(1));
     assert_eq!(client.expect_close(), POLICY);
     // The app is told, once.
     assert_eq!(host.events(), [format!("close:{POLICY}")]);
