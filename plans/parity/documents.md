@@ -1,6 +1,6 @@
 # Documents: old KScript against native
 
-[All areas](README.md). 74 of 81 work.
+[All areas](README.md). 75 of 81 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -53,7 +53,7 @@
 | 12-047 | Reuse a part in several documents as a component with a slot | ✅ Works, written differently | low | `document.part()` is a piece that any document takes, and a component can carry a `look document`. Test: tests/documents.test.kscript (run by tests/documents.py) in kscript-libraries |  |  |
 | 12-048 | Make text safe inside LaTeX: @latex_escape | ✅ Works |  | `latex.escape(text)` in `kscript/latex` |  |  |
 | 12-049 | Start a new document script: kscript make document | 🔨 Partly | low | kscript make document Name writes a function that returns numbered lines of plain text (src/make/stubs/document.kscript) | It does not write a file, and has no headings, maths, table or template choice |  |
-| 12-050 | Editor and check know the fields of a table's rows | 🔨 Partly | low | Typed structs in a view: kscript check names a wrong field (KS_FIELD). The editor completes fields in ordinary code, not inside a view | No suggestions after p. inside a view, where the table is written (same cause as 14-060) |  |
+| 12-050 | Editor and check know the fields of a table's rows | ✅ Works | low | Fields complete in ordinary code and after a loop's name inside a view's `<k:for>`. Test: tests/lsp/protocol/editor_rows.rs::a_type_the_compiler_works_out_completes_members | | |
 | 12-051 | Documents written in the XML form | ➖ Dropped |  | Recorded: AGENTS.md:20 "Do not introduce an XML script dialect" |  |  |
 | 12-052 | Turn Markdown as people write it into safe HTML: headings, bold, italic, code, bullets, quotes and tables work, much else does not. Raw HTML shows as text and javascript: links do nothing | ✅ Works |  | `md.html(text)` reads CommonMark, and GitHub tables, task lists and struck-out text. HTML in the text shows as text Test: tests/markdown.test.kscript in kscript-libraries |  |  |
 | 12-053 | Markdown: numbered lists | ✅ Works |  | `1.` and `1)`, nested, with several paragraphs in an item and any first number Test: tests/markdown.test.kscript in kscript-libraries |  |  |

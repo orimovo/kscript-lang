@@ -173,6 +173,8 @@ const PLANNED: &[&str] = &[
     "--offline",
     "--release",
     "--compiler",
+    // Of `kscript ide`, a feature-gated tool.
+    "--editor",
     "--loud",
     "--name",
     "--seats",

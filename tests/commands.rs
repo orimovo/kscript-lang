@@ -59,6 +59,20 @@ fn explicit_add_never_runs_the_editor_or_package_hooks() {
         "KS_TOOL_ENVIRONMENT"
     );
     assert_eq!(p.invoke(&["ide", "bad"], false), "KS_IDE_USAGE");
+    // Parity rows 14-077, 15-178 and 15-179.
+    for editor in ["nvim", "helix", "sublime", "emacs"] {
+        let config = p.invoke(&["ide", "config", editor], true);
+        let content = config["content"].as_str().unwrap();
+        assert!(content.contains("\"lsp\""), "{content}");
+        assert!(!content.contains("KSCRIPT,"), "{content}");
+    }
+    assert_eq!(
+        p.invoke(&["ide", "config", "notepad"], false),
+        "KS_IDE_USAGE"
+    );
+    // No editor is found where `KSCRIPT_CODE` names none.
+    assert_eq!(p.invoke(&["ide", "list"], true)["editors"], json!([]));
+    assert_eq!(p.invoke(&["ide", "uninstall"], false), "KS_EDITOR_MISSING");
     let dir = p.0.join("sample");
     fs::create_dir(&dir).unwrap();
     let manifest = json!({"schemaVersion":1,"kind":"library","name":"acme/demo","version":"0.1.2-rc.1","exports":{".":"index.kscript"},"commands":{"demo":"run"}});
@@ -1659,4 +1673,52 @@ fn a_plan_with_an_unmet_required_file_never_starts_the_program() {
     fs::write(root.join("index.html"), "built").unwrap();
     assert_eq!(run()["result"]["code"], 0);
     assert!(ran.exists());
+}
+
+/// Parity rows 15-177 and 15-178: the editor that `KSCRIPT_CODE` names is
+/// asked, told and shown, and nothing else is.
+#[cfg(unix)]
+#[test]
+fn the_editor_commands_tell_the_editor_what_to_do() {
+    use std::os::unix::fs::PermissionsExt;
+    let p =
+        Project::new("editors").offline(support::Catalogue::new().add(support::stand_in::ide()));
+    p.invoke(&["lib", "add", "kscript/ide"], true);
+    let editor = p.0.join("code");
+    let log = p.0.join("asked");
+    fs::write(
+        &editor,
+        format!(
+            "#!/bin/sh\necho \"$@\" >> '{}'\ncase \"$1\" in --list-extensions) echo orimovo.kscript-ide@0.5.1;; esac\n",
+            log.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&editor, fs::Permissions::from_mode(0o700)).unwrap();
+    let run = |args: &[&str]| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_kscript"));
+        if let Some(catalogue) = &p.1 {
+            command.env("KSCRIPT_CATALOG", catalogue);
+        }
+        let output = command
+            .env_remove("KSCRIPT_ENV")
+            .env("KSCRIPT_HOME", p.0.join("home"))
+            .env("KSCRIPT_CODE", &editor)
+            .current_dir(&p.0)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{args:?} {output:?}");
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()["result"].take()
+    };
+    assert_eq!(
+        run(&["ide", "list"])["editors"],
+        json!([{"editor":"vscode","extension":"0.5.1"}])
+    );
+    assert_eq!(run(&["ide", "uninstall"])["editor"], "vscode");
+    let asked = fs::read_to_string(&log).unwrap();
+    assert_eq!(
+        asked,
+        "--list-extensions --show-versions\n--uninstall-extension orimovo.kscript-ide\n"
+    );
 }

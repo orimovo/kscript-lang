@@ -13,6 +13,10 @@ use std::{
 mod analysis;
 mod checks;
 mod features;
+#[cfg(feature = "fmt")]
+mod holes;
+mod imports;
+mod markup;
 mod navigation;
 mod queries;
 mod routes;
@@ -293,6 +297,8 @@ struct Server {
     legend: Value,
     documents: HashMap<String, Document>,
     workspace: Workspace,
+    /// The names that other scripts and libraries export, as they were read.
+    offered: std::cell::RefCell<imports::Exports>,
     /// What the client shows for each file.
     shown: BTreeMap<String, Vec<Value>>,
     watching: bool,
@@ -320,6 +326,7 @@ impl Server {
                 && !workspace.omit_fmt
                 && crate::tool_root().is_ok_and(|root| modules::check_fmt(&root).is_ok()),
             workspace,
+            offered: Default::default(),
             shown: BTreeMap::new(),
             watching: false,
             docs: vec![],
@@ -364,6 +371,7 @@ impl Server {
             }
             "textDocument/didSave" => {
                 self.documents.get(&uri)?;
+                self.offered.get_mut().libraries.clear();
                 self.compare(&uri);
             }
             "textDocument/didOpen"
@@ -417,6 +425,8 @@ impl Server {
     /// Reads changed files again, and checks the open files they reach.
     fn changed(&mut self, uris: &BTreeSet<String>) {
         if !uris.is_empty() {
+            // A library that is edited where it lies is read again.
+            self.offered.get_mut().libraries.clear();
             let open = self.open_texts();
             self.workspace.refresh(uris, &open);
             self.check_others(uris, None);
