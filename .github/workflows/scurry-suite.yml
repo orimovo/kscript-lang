@@ -36,6 +36,12 @@ jobs:
           statistic: median
           slots: 4
           exclusive:
+            - kscript::bin/kscript::service::tests::timeout_discards_channel_without_replay
+            - kscript::bin/kscript::sockets::tests::heads::whole_requests_count_until_a_worker_has_them
+            - kscript::bin/kscript::sockets::tests::heads::a_stalled_head_does_not_hold_up_a_complete_one
+            - kscript::it::refinements::pattern_matching_stays_linear_on_hostile_input
+            - kscript::it::mistakes::a_large_file_with_many_mistakes_takes_a_few_readings
+            - kscript::it::mistakes::thousands_of_mistakes_do_not_take_longer_and_longer
           CONFIG
       - uses: orimovo/scurry@beta
         with:
