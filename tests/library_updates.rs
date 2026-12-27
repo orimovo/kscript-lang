@@ -1202,3 +1202,70 @@ fn a_command_of_a_package_is_listed_only_with_the_package() {
     let inspect = inspect.split_once("\n\n").unwrap().0;
     assert!(listed(inspect) && inspect.contains("Marker"), "{menu_text}");
 }
+
+const BUNDLE: &str = "kscript/kit";
+
+/// A bundle: nothing but the packages it lists.
+fn kit(version: &str, members: &[&str]) -> Package {
+    let listed: serde_json::Map<String, Value> = members
+        .iter()
+        .map(|id| (id.to_string(), json!({"shared": true})))
+        .collect();
+    let labels = ["dev", "local", "ci"];
+    let manifest = json!({"schemaVersion":1,"kind":"library","name":BUNDLE,"version":version,
+        "exports":{".":"src/index.kscript"},"dependencies":listed,"bundle":{"labels":labels}});
+    Package::new(BUNDLE, version)
+        .file("src/index.kscript", "// A bundle holds no code.\n")
+        .file("kscript.json", &manifest.to_string())
+}
+
+fn bundled(version: &str, members: &[&str]) -> Catalogue {
+    let greet = tool("greet", "1.0.0", "{said: 1}");
+    let shout = tool("shout", "1.0.0", "{said: 1}");
+    Catalogue::new()
+        .add(kit(version, members))
+        .add(greet)
+        .add(shout)
+        .add(tint())
+}
+
+#[test]
+fn a_bundle_adds_what_it_lists_and_an_update_follows_it() {
+    let mut app = App::new(bundled("1.0.0", &["kscript/greet", TINT]));
+    app.fails(&["lib", "add", BUNDLE, "--allow", "service"], "KS_USAGE");
+    let reply = app.ok(&["lib", "add", BUNDLE]);
+    assert_eq!(reply["members"].as_array().unwrap().len(), 2, "{reply}");
+    assert_eq!(
+        app.dependency(BUNDLE)["labels"],
+        json!(["dev", "local", "ci"])
+    );
+    assert!(app.dependency(TINT)["pin"].is_object());
+    assert_eq!(app.ok(&["greet"])["said"], 1);
+
+    // The bundle gains one and drops one. Nothing is taken away.
+    app.catalogue = bundled("1.1.0", &["kscript/shout", TINT]).build();
+    let dry = app.ok(&["lib", "update", "--dry-run"]);
+    assert_eq!(dry["added"][0]["package"], "kscript/shout", "{dry}");
+    app.fails(&["shout"], "KS_USAGE");
+    let reply = app.ok(&["lib", "update"]);
+    assert_eq!(reply["added"][0]["package"], "kscript/shout", "{reply}");
+    assert_eq!(reason(&reply, "kscript/greet"), "dropped");
+    assert_eq!(app.ok(&["shout"])["said"], 1);
+    assert_eq!(app.ok(&["greet"])["said"], 1);
+    // What it lists can be removed: the bundle does not hold it.
+    app.ok(&["lib", "remove", TINT]);
+}
+
+#[test]
+fn a_user_wide_bundle_adds_the_tools_and_names_the_rest() {
+    let mut app = App::new(bundled("1.0.0", &["kscript/greet", TINT]));
+    let project = app.state();
+    let reply = app.ok(&["lib", "add", BUNDLE, "--global"]);
+    assert_eq!(reply["members"][0]["package"], "kscript/greet", "{reply}");
+    assert_eq!(reply["skipped"][0]["package"], TINT, "{reply}");
+    app.catalogue = bundled("1.1.0", &["kscript/greet", "kscript/shout"]).build();
+    let reply = app.ok(&["lib", "update", "--global"]);
+    assert_eq!(reply["added"][0]["package"], "kscript/shout", "{reply}");
+    assert_eq!(app.ok(&["shout"])["said"], 1);
+    assert_eq!(app.state(), project);
+}

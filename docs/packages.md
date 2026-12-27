@@ -212,6 +212,30 @@ The package declares its line of the menu in its own manifest:
 
 A package without an entry has its command listed with the package's name, so a catalogue that declares none still works.
 
+## Bundles
+
+A bundle is a library that only lists packages, for a setup that changes without a new KScript release.
+
+```json
+{ "name": "kscript/dev", "kind": "library", "version": "0.1.0",
+  "exports": { ".": "src/index.kscript" },
+  "dependencies": { "kscript/fmt": { "shared": true }, "kscript/test": { "shared": true } },
+  "bundle": { "labels": ["dev", "local", "ci"] } }
+```
+
+| | What happens |
+| --- | --- |
+| `kscript lib add kscript/dev` | Declares the bundle, with its `labels`, then adds each listed package as `lib add` would alone. The reply lists them in `members` |
+| With `--global` | The same for what a person can have without a project. The others are in `skipped` |
+| Rights | None. `--allow` is refused: add the package that needs one by name. `needs` lists them |
+| A failure | The packages added before it stay, and the error lists them in `added`. Run it again |
+| `kscript lib update [--global]` | Moves the bundle, adds what it lists now, and names with `reason` `dropped` what it lists no more. Nothing is removed |
+| `kscript lib remove` | Takes out the bundle or a listed package, each alone |
+
+A package that you removed yourself stays removed until a new version of the bundle lists it again for the first time.
+
+A bundle of your own is added from its folder, `kscript lib add ./FOLDER`, and lists `kscript/` packages.
+
 ## Choose libraries by label
 
 ### Inspect installed libraries

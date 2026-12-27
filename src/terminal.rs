@@ -433,6 +433,8 @@ fn updated(value: &Value) {
             Some("local") => "it was added from a folder",
             Some("right") => "the new version needs a right",
             Some("command") => "the new version has no such command",
+            Some("dropped") => "its bundle no longer lists it; lib remove takes it out",
+            Some("project") => "add it in a project",
             // It has this version already.
             _ => continue,
         };

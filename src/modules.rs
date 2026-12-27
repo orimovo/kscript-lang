@@ -2028,8 +2028,11 @@ impl Package {
                 return Err(manifest_error());
             }
         }
+        // A bundle only lists packages, which the application then declares
+        // itself. It depends on none, so none has to be there for it.
+        let bundle = expected.is_some() && fields.get("bundle").is_some_and(Value::is_object);
         for (field, dev) in [("dependencies", false), ("devDependencies", true)] {
-            let Some(deps) = fields.get(field) else {
+            let Some(deps) = fields.get(field).filter(|_| !bundle) else {
                 continue;
             };
             for (id, declaration) in deps.as_object().ok_or_else(manifest_error)? {

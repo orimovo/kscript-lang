@@ -6,6 +6,7 @@
 //! `kscript make app` copies libraries without a pin. Such a copy counts as
 //! installed only while its bytes are exactly those of a release.
 use super::super::locks::Renewal;
+use super::bundle;
 use super::change::{Change, exact, folder, missing, occupied, slug};
 use super::install::{Check, Release, conflict, declared, manifest, shares};
 use super::*;
@@ -144,6 +145,38 @@ fn alone(id: &str, kept: &[String], cause: Value) -> Value {
 
 pub(crate) fn update(names: &[String], dry: bool, anyway: bool) -> Result<Value> {
     let root = Path::new(".");
+    let bundles = bundle::declared(root)?;
+    let mut reply = update_at(root, names, dry, anyway)?;
+    let named = |(id, _): &&(String, Value)| names.is_empty() || names.contains(id);
+    let bundles: Vec<_> = bundles.iter().filter(named).cloned().collect();
+    let (done, dropped) = bundle::follow(root, &bundles, false, dry)?;
+    merge(&mut reply, done, dropped, dry);
+    Ok(reply)
+}
+
+/// Puts what the bundles brought into the reply of an update.
+pub(super) fn merge(reply: &mut Value, done: bundle::Added, dropped: Vec<Value>, dry: bool) {
+    if !dry && !done.added.is_empty() {
+        reply["changed"] = json!(true);
+    }
+    // One entry for a package: that its bundle dropped it says more.
+    if let Some(kept) = reply["kept"].as_array_mut() {
+        kept.retain(|item| !dropped.iter().any(|d| d["package"] == item["package"]));
+    }
+    for (key, items) in [
+        ("added", done.added),
+        ("needs", done.needs),
+        ("kept", done.skipped),
+        ("kept", dropped),
+    ] {
+        if let Some(list) = reply[key].as_array_mut() {
+            list.extend(items);
+        }
+    }
+}
+
+/// The update of the packages that the manifest in `root` declares.
+pub(super) fn update_at(root: &Path, names: &[String], dry: bool, anyway: bool) -> Result<Value> {
     let libraries = Catalogue::load()?;
     if !has_manifest(root)? {
         return Err(error(

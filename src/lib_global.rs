@@ -1,8 +1,9 @@
 //! `lib update --global`: the user-wide tools at the versions of this release.
 //! Nothing of a project is read or written, and no right is given.
+use super::bundle;
 use super::change::missing;
 use super::install::Release;
-use super::update::{newer, outcome, refused};
+use super::update::{merge, newer, outcome, refused, update_at};
 use super::*;
 
 pub(crate) fn update_global(names: &[String], dry: bool) -> Result<Value> {
@@ -38,8 +39,14 @@ pub(crate) fn update_global(names: &[String], dry: bool) -> Result<Value> {
         kept.push(outcome(id, version, reason));
         Ok(())
     };
+    // A bundle is a folder here too, and moves as one does in a project.
+    let bundles = match app {
+        Some(_) => bundle::declared(&root)?,
+        None => vec![],
+    };
+    let bundles: Vec<_> = bundles.into_iter().filter(|(id, _)| wanted(id)).collect();
     for (id, dep) in declared {
-        if !wanted(id) {
+        if !wanted(id) || bundles.iter().any(|(bundle, _)| bundle == id) {
             continue;
         }
         // A tool that comes with kscript is declared by its version, and a
@@ -136,8 +143,23 @@ pub(crate) fn update_global(names: &[String], dry: bool) -> Result<Value> {
             return Err(e);
         }
     }
-    Ok(json!({
+    let mut reply = json!({
         "scope": "Global", "updated": updated, "added": [], "kept": kept, "needs": [],
         "changed": changed && !dry, "compiles": null
-    }))
+    });
+    if !bundles.is_empty() {
+        let ids: Vec<String> = bundles.iter().map(|(id, _)| id.clone()).collect();
+        let moved = update_at(&root, &ids, dry, false)?;
+        for key in ["updated", "kept"] {
+            if let (Some(all), Some(more)) = (reply[key].as_array_mut(), moved[key].as_array()) {
+                all.extend(more.iter().cloned());
+            }
+        }
+        if moved["changed"] == true {
+            reply["changed"] = json!(true);
+        }
+        let (done, dropped) = bundle::follow(&root, &bundles, true, dry)?;
+        merge(&mut reply, done, dropped, dry);
+    }
+    Ok(reply)
 }
