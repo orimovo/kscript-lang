@@ -20,7 +20,6 @@ mod bodies;
 mod built_files;
 #[cfg(any(feature = "lsp", feature = "mcp", feature = "host"))]
 mod catalogue;
-#[cfg(feature = "host")]
 mod check_many;
 mod checked;
 #[cfg(feature = "ide")]
@@ -1225,7 +1224,6 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         terminal::result(&args, &result, human);
         return Ok(ExitCode::SUCCESS);
     }
-    #[cfg(feature = "host")]
     let many = check_many::targets(&mut args)?;
     #[cfg(feature = "host")]
     entry::expand(&mut args)?;
@@ -1764,14 +1762,13 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         #[cfg(not(feature = "lsp"))]
         let data = match fix {
             true => Err(diagnostic(
-                "KS_TOOL_UNAVAILABLE",
+                "KS_FIX_UNAVAILABLE",
                 "Fix mistakes with the developer CLI. This one lists them.",
             )),
             false => run(args),
         };
         data
     };
-    #[cfg(feature = "host")]
     let data = match &many {
         Some(files) => check_many::run(files, environment != "prod", &mut |file| {
             let mut words = args.clone();
@@ -1780,8 +1777,6 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         }),
         None => one(&args),
     }?;
-    #[cfg(not(feature = "host"))]
-    let data = one(&args)?;
     if let Value::String(output) = &data {
         // With nothing to add it does not wait for whoever reads the rest.
         if !output.is_empty() && !runtime::stuck() {

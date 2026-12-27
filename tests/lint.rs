@@ -495,6 +495,10 @@ fn a_folder_is_checked_with_the_files_that_nothing_imports() {
     // A file that nothing imports is warned about, and fixed, like any other.
     let (code, _, _) = found(&["check", ".", "--warnings-as-errors"]);
     assert_eq!(code, Some(3));
+    // Only the developer CLI writes to files.
+    if !cfg!(feature = "lsp") {
+        return;
+    }
     let (code, messages, report) = found(&["check", ".", "--fix"]);
     assert_eq!((code, messages.len()), (Some(0), 0), "{report}");
     assert_eq!(project.read("lib/unused.kscript"), "echo 1\n");
