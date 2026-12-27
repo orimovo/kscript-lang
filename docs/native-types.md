@@ -204,6 +204,8 @@ type Username with [string] { trim, lower, min: 5, max: 200 }
 
 **Pattern (F21b).** `pattern: /[a-z0-9_]+/` on a `string` refinement must match the whole mapped value. It is the literal of a [regular expression](#regular-expressions), with the same flags, engine and errors. `^` and `$` are allowed and change nothing at the ends. Text over 64 KiB fails the rule, whatever `max` says. Quoted text, `pattern: "[a-z]+"`, still works without flags. ⚠️ A pattern is a check only. No `CHECK` constraint is generated from it, because SQL regex dialects differ.
 
+**The captured parts.** `.groups` on a value of such a type is what the pattern captured in the whole of it: with `pattern: /(?<count>\d+)(?<unit>kb|mb)/`, `size.groups.unit` of `"12mb"` is `mb`. It works on a variable and on its fields, not on the result of a call.
+
 Imported libraries can use their own refinements in function signatures without a core change. Each declaration has a module-specific identity. A caller cannot satisfy another module's rules just by using the same name. The current implementation supports individual and nullable refinements. Lists of refinements, unions containing them and custom storage remain planned. Your own steps are [`tidy:` and `check:`](language.md#your-own-tidying-and-check).
 
 A type name is local to its file unless it is exported. An importer writes an `export type` as `lib.Type`, or lists it as in `import "lib" { Type }`.

@@ -600,3 +600,25 @@ fn the_formatter_keeps_a_pattern() {
         "let p = /a b/i\necho 4 / 2 / 1\n"
     );
 }
+
+/// Parity row 02-111.
+#[test]
+fn a_pattern_type_gives_what_its_pattern_captured() {
+    let s = crate::support::program::Program::new(
+        r#"type Size with [string] { pattern: /(?<count>\d+)(?<unit>kb|mb)/ }
+type Path with [string] { lower, pattern: "(?<head>a|ab)c" }
+struct File { size: Size }
+let size: Size = "12mb"
+let file = File(size: "3kb")
+let path: Path = "ABC"
+echo "{size.groups.count} {size.groups.unit} {file.size.groups.unit} {path.groups.head}"
+"#,
+    );
+    s.prints("12 mb kb ab");
+    let s = crate::support::program::Program::new(
+        "type Size with [string] { pattern: /(?<count>\\d+)/ }\nlet size: Size = \"1\"\necho size.groups.unit\n",
+    );
+    assert_eq!(s.invoke("check", &[], 3)["code"], "KS_FIELD");
+    let s = crate::support::program::Program::new("let size = \"1\"\necho size.groups\n");
+    assert_eq!(s.invoke("check", &[], 3)["code"], "KS_FIELD");
+}

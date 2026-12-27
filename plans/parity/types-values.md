@@ -1,6 +1,6 @@
 # Types and values: old KScript against native
 
-[All areas](README.md). 107 of 122 work.
+[All areas](README.md). 108 of 122 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -114,7 +114,7 @@
 | 02-108 | Break lines longer than 80 columns | ❌ Missing | medium | Long lines and comments stay as they are | No line wrapping for chains, calls, strings or comments |  |
 | 02-109 | Formatter settings, switching rules off, leaving part of a file alone, project style and lint rules | ❌ Missing | low | One fixed style; ignore comments are kept as comments but have no effect | No indent or width setting, no kscript-fmt: off, no kscript.rules.kscript | docs/formatting.md on main says there are no style options. Open: an ignore comment, and project lint rules? |
 | 02-110 | Format HTML pages and HTML inside a component | ❌ Missing | medium | HTML blocks are kept as written by fmt and .html files are refused. The language server gives an editor each block with what its formatter must keep ([decision](../../docs/formatting.md#text-blocks)) | The extension does not run your HTML formatter for a block yet (kscript-libraries). A .html file is the editor's own to format | Decided 27 December |
-| 02-111 | Read the parts a type's pattern captured: .group(1), .group('unit') | 🔨 Partly | low | A match has `.groups.name` and `.captures`. Test: tests/regex.rs::a_match_has_its_place_and_groups | A type's own pattern is written a second time to read its parts |  |
+| 02-111 | Read the parts a type's pattern captured: .group(1), .group('unit') | ✅ Works, written differently | low | `.groups.name` on a value of a type with a pattern (tests/regex.rs::a_pattern_type_gives_what_its_pattern_captured) | | |
 | 02-112 | A type whose value reads as something else: x11 is the number 11 | ✅ Works |  | A checked text type and a one-line function that returns the number Test: tests/refinements.rs |  |  |
 | 02-113 | Your own methods on your own checked type | ✅ Works |  | A function that takes the type. Called with -> only when another file exports it (02-096); in the same file write wide(s) Test: tests/extensions.rs |  |  |
 | 02-114 | A list of your own checked type, every item checked and tidied | ✅ Works |  | list&lt;Tag>, in a variable or a field (docs/native-types.md:99 still calls it planned) |  |  |

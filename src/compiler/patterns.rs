@@ -137,6 +137,70 @@ fn placeholder(text: &str, shape: &Shape) -> Option<String> {
     found.then_some(out)
 }
 
+impl Compiler<'_, '_> {
+    /// The type that `value` is known to have without compiling it: a local,
+    /// or a field of one.
+    fn plain_kind(&self, value: &Expr) -> Option<String> {
+        match &value.kind {
+            E::Name(local) => {
+                let binding = self.find(local).ok()?;
+                let fact = Some((binding.slot, String::new()));
+                Some(self.narrowed(fact, binding.kind))
+            }
+            E::Property(base, name, false, _) => {
+                let id = rule_id(&self.plain_kind(base)?)?;
+                self.cx.program.rules[id].fields.get(name).cloned()
+            }
+            _ => None,
+        }
+    }
+
+    /// `code.groups` of a type with a pattern is what the pattern captured in
+    /// the value: a match of the whole of it, which the type has checked.
+    pub(super) fn pattern_groups(&self, value: &Expr, at: &Expr) -> Option<Expr> {
+        let kind = self.plain_kind(value)?;
+        if kind.ends_with('?') {
+            return None;
+        }
+        let rule = &self.cx.program.rules[rule_id(&kind)?];
+        let pattern = rule.pattern.as_ref().filter(|_| rule.base == "string")?;
+        let mut text = String::from("/^(?:");
+        let mut escaped = false;
+        for c in pattern.pattern.chars() {
+            if c == '/' && !escaped {
+                text.push('\\');
+            }
+            escaped = c == '\\' && !escaped;
+            text.push(c);
+        }
+        text.push_str(")$/");
+        text.push_str(&pattern.flags);
+        let part = |kind| Expr {
+            kind,
+            start: at.start,
+            end: at.end,
+        };
+        let pattern = Arg {
+            label: None,
+            value: part(E::Regex(text)),
+            start: at.start,
+            end: at.end,
+        };
+        let found = part(E::Method(
+            Box::new(value.clone()),
+            "find".into(),
+            vec![pattern],
+            at.start,
+        ));
+        Some(part(E::Property(
+            Box::new(found),
+            "groups".into(),
+            true,
+            at.start,
+        )))
+    }
+}
+
 impl Context<'_> {
     /// The rule of a pattern, whose number says which groups it has.
     pub(super) fn pattern_rule(&mut self, re: &Regex) -> usize {

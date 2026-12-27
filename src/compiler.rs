@@ -5242,6 +5242,13 @@ impl Compiler<'_, '_> {
                 if !*optional && let Some((id, record)) = self.tagged_variant(v, name, span(e))? {
                     return self.construct_variant(id, record, name, &[], e);
                 }
+                if name == "groups"
+                    && !*optional
+                    && let Some(parts) = self.pattern_groups(v, e)
+                {
+                    let kind = self.expr(&parts)?;
+                    return Ok(kind.trim_end_matches('?').to_owned());
+                }
                 if name == "values"
                     && !*optional
                     && !matches!(&v.kind, E::Name(local) if self.find(local).is_ok())
