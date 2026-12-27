@@ -224,7 +224,7 @@ pub(super) fn active_call<'a>(tokens: &[&'a str]) -> Option<Call<'a>> {
     None
 }
 
-fn rich_item(name: &str, kind: &str, detail: &str, docs: &str) -> Value {
+pub(super) fn rich_item(name: &str, kind: &str, detail: &str, docs: &str) -> Value {
     json!({"label":name,"category":kind,"detail":detail,"documentation":docs,"deprecated":docs.starts_with("**Deprecated**")})
 }
 

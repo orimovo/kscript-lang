@@ -243,7 +243,7 @@ Examples
             "kscript chrome extension\n\nDownload and verify the KScript Chrome extension. Open chrome://extensions, enable Developer mode and choose Load unpacked with the printed directory."
         }
         "ide" => {
-            r#"kscript ide install [--editor NAME]
+            r#"kscript ide install [--editor NAME] [--vsix FILE]
 kscript ide list
 kscript ide uninstall [--editor NAME]
 kscript ide config nvim|helix|sublime|emacs
