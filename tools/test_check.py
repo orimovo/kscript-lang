@@ -1,4 +1,5 @@
 import os
+import re
 import subprocess
 import tempfile
 import textwrap
@@ -278,6 +279,15 @@ class CatalogueChecks(unittest.TestCase):
         gate = ci.split("\n  ci-ok:\n")[1].split("permissions:")[0]
         for job in ("package-linux-minimal", "package-linux-dev", "package-attacks", "package-windows-attacks"):
             self.assertIn(job, gate)
+
+    def test_optimised_native_tests_run_on_one_of_the_weekly_schedules(self):
+        workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/compatibility.yml").read_text(encoding="utf-8")
+        triggers = workflow.split("\non:\n")[1].split("\n  workflow_dispatch:")[0]
+        self.assertNotIn("push:", triggers)
+        # Together the two schedules run every night, and no night twice.
+        self.assertEqual(re.findall(r'- cron: "(.*)"', triggers), ["17 3 * * 1-6", "17 3 * * 0"])
+        job = workflow.split("\n  optimised-native:\n")[1].split("strategy:")[0]
+        self.assertIn("github.event.schedule == '17 3 * * 0' || github.event_name == 'workflow_dispatch'", job)
 
     def test_library_revision_must_be_a_commit_from_main(self):
         workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/compatibility.yml").read_text(encoding="utf-8")

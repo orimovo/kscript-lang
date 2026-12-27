@@ -8,13 +8,13 @@ name: Catalogue compatibility
 # call it with read-only permissions.
 # The ecosystem job runs every kscript-libraries test and example against this
 # compiler and names each broken package, the failing check and its first
-# diagnostic code. It runs on every push to main and nightly. ci.yml calls it
-# before a merge with the CLI it has built, when the libraries can feel the change.
+# diagnostic code. It runs nightly. ci.yml calls it before a merge with the CLI
+# it has built, when the libraries can feel the change.
 on:
-  push:
-    branches: [main]
   schedule:
-    - cron: "17 3 * * *"
+    # Monday to Saturday, and Sunday: only the Sunday run has `optimised-native`.
+    - cron: "17 3 * * 1-6"
+    - cron: "17 3 * * 0"
   workflow_dispatch:
   workflow_call:
     inputs:
@@ -159,7 +159,7 @@ jobs:
           if-no-files-found: error
 
   # Every libraries test and example against this compiler, run to the end so
-  # the report is complete. Push and ci.yml: ubuntu only. Nightly and manual: all three.
+  # the report is complete. ci.yml: ubuntu only. Nightly and manual: all three.
   ecosystem:
     needs: [library-service, ecosystem-host]
     # Even when the native build fails, give the packages their results.
@@ -302,9 +302,9 @@ jobs:
           if-no-files-found: ignore
 
   # CI builds test programs without rustc -O. This is the optimised run of the
-  # same tests. Nightly and manual only.
+  # same tests. Weekly, on Sunday, and by hand only.
   optimised-native:
-    if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && inputs.ref == ''
+    if: (github.event.schedule == '17 3 * * 0' || github.event_name == 'workflow_dispatch') && inputs.ref == ''
     strategy:
       fail-fast: false
       matrix:
