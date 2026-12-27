@@ -385,6 +385,7 @@ pub(crate) fn reached(root: &Path) -> Result<modules::Reached> {
 }
 
 /// The test files of the project.
+#[cfg(feature = "ide")]
 pub(crate) fn test_files(root: &Path) -> Result<Vec<PathBuf>> {
     let mut found = Discovery::of(root)?;
     found.retain(|file| modules::is_test_source(file));

@@ -187,6 +187,9 @@ impl<'a> Compiler<'a, '_> {
     /// Tells a default that never ends where it is written, also when nothing
     /// uses it.
     pub(super) fn check_circle(&mut self, owner: usize, kind: &str, child: &Child) -> Result<()> {
+        // Only a settings library, which needs a host, is told apart by it.
+        #[cfg(not(feature = "host"))]
+        let _ = owner;
         let value = child.args.first().map(|arg| &arg.value);
         let Some(value) = value.filter(|value| empties::empty(value).is_none()) else {
             return Ok(());

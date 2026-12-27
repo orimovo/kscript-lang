@@ -1,5 +1,6 @@
 //! `kscript docs`: host checks with a stub renderer, the real kscript/docs
 //! pages against `describe`, and absence from builds without the feature.
+#[cfg(feature = "docs")]
 use crate::support;
 use serde_json::Value;
 #[cfg(feature = "docs")]
