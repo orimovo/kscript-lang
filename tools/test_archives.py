@@ -91,10 +91,10 @@ class TestArchives(unittest.TestCase):
         self.assertEqual(WORKFLOW.count("env.PARTITIONS != 8 && inputs.only == '' && steps.archive.outputs.ready"), 2)
 
     def test_extra_partitions_cover_each_default_suite_once(self):
-        self.assertIn("inputs.of == 4 && (matrix.os == 'windows-2022' || matrix.os == 'macos-15') && "
-                      "matrix.suite == 'default' && 7 ||", WORKFLOW)
-        self.assertIn("inputs.of == 4 && matrix.suite == 'default' && 6 ||", WORKFLOW)
-        for suffix, count in (("", 6), ("-macos", 7), ("-windows", 7)):
+        for suffix, os_name, count in (("", "ubuntu-24.04", 8), ("-macos", "macos-15", 10),
+                                       ("-windows", "windows-2022", 12)):
+            self.assertIn(f"inputs.of == 4 && matrix.os == '{os_name}' && matrix.suite == 'default' && {count} ||",
+                          WORKFLOW)
             default = WORKFLOW.split(f"\n  frontend-default{suffix}:\n")[1].split("\n\n")[0]
             full = re.search(r"shard: .*fromJSON\(inputs.of == 4 && '(.+)' \|\| inputs.shards\)", default)
             self.assertEqual(json.loads(full[1]), list(range(1, count + 1)))

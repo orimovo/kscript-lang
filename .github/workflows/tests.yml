@@ -88,8 +88,9 @@ jobs:
       ONLY: ${{ inputs.only }}
       # Both the local fallback and archive runs use the same partition count.
       PARTITIONS: >-
-        ${{ inputs.of == 4 && (matrix.os == 'windows-2022' || matrix.os == 'macos-15') && matrix.suite == 'default' && 7 ||
-            inputs.of == 4 && matrix.suite == 'default' && 6 ||
+        ${{ inputs.of == 4 && matrix.os == 'windows-2022' && matrix.suite == 'default' && 12 ||
+            inputs.of == 4 && matrix.os == 'macos-15' && matrix.suite == 'default' && 10 ||
+            inputs.of == 4 && matrix.os == 'ubuntu-24.04' && matrix.suite == 'default' && 8 ||
             inputs.of == 4 && matrix.os == 'windows-2022' && matrix.suite == 'host' && 8 ||
             inputs.of == 4 && matrix.os == 'macos-15' && matrix.suite == 'host' && 3 ||
             inputs.of == 4 && matrix.os == 'ubuntu-24.04' && matrix.suite == 'host' && 2 || inputs.of }}
@@ -428,7 +429,7 @@ jobs:
       matrix:
         os: [ubuntu-24.04]
         suite: [default]
-        shard: ${{ fromJSON(inputs.of == 4 && '[1, 2, 3, 4, 5, 6]' || inputs.shards) }}
+        shard: ${{ fromJSON(inputs.of == 4 && '[1, 2, 3, 4, 5, 6, 7, 8]' || inputs.shards) }}
     runs-on: *test-runner
     timeout-minutes: 25
     steps: *frontend-steps
@@ -442,7 +443,7 @@ jobs:
       matrix:
         os: [macos-15]
         suite: [default]
-        shard: ${{ fromJSON(inputs.of == 4 && '[1, 2, 3, 4, 5, 6, 7]' || inputs.shards) }}
+        shard: ${{ fromJSON(inputs.of == 4 && '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]' || inputs.shards) }}
     runs-on: *test-runner
     timeout-minutes: 25
     steps: *frontend-steps
@@ -456,7 +457,7 @@ jobs:
       matrix:
         os: [windows-2022]
         suite: [default]
-        shard: ${{ fromJSON(inputs.of == 4 && '[1, 2, 3, 4, 5, 6, 7]' || inputs.shards) }}
+        shard: ${{ fromJSON(inputs.of == 4 && '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]' || inputs.shards) }}
     runs-on: *test-runner
     timeout-minutes: 25
     steps: *frontend-steps
