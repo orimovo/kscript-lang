@@ -411,6 +411,7 @@ pub(crate) fn invoke(command: &str, args: &[String]) -> Result<Value> {
     }
     // Only install is the library's: the rest looks at the editors.
     let mut editor = None;
+    let mut vsix = None;
     let mut args = args;
     let install = ["install".to_owned()];
     if command == "ide" {
@@ -423,11 +424,18 @@ pub(crate) fn invoke(command: &str, args: &[String]) -> Result<Value> {
                 let (file, content) = editors::config(name).ok_or_else(usage)?;
                 return Ok(json!({"editor":name,"file":file,"content":content}));
             }
-            ["install", "--editor", name] => {
-                editor = Some((*name).to_owned());
+            ["install", options @ ..] => {
+                for option in options.chunks(2) {
+                    match option {
+                        ["--editor", name] if editor.is_none() => {
+                            editor = Some((*name).to_owned())
+                        }
+                        ["--vsix", file] if vsix.is_none() => vsix = Some(PathBuf::from(file)),
+                        _ => return Err(usage()),
+                    }
+                }
                 args = &install;
             }
-            ["install"] => {}
             _ => return Err(usage()),
         }
     }
@@ -440,7 +448,7 @@ pub(crate) fn invoke(command: &str, args: &[String]) -> Result<Value> {
         if result != json!({"action":"installEditor","editor":"vscode"}) {
             return Err(usage());
         }
-        return install_editor(&tools()?, editor.as_deref());
+        return install_editor(&tools()?, editor.as_deref(), vsix.as_deref());
     }
     Ok(result)
 }
@@ -448,23 +456,44 @@ pub(crate) fn invoke(command: &str, args: &[String]) -> Result<Value> {
 fn usage() -> Value {
     error(
         "KS_IDE_USAGE",
-        "Use kscript ide install [--editor NAME], list, uninstall [--editor NAME] or config nvim|helix|sublime|emacs",
+        "Use kscript ide install [--editor NAME] [--vsix FILE], list, uninstall [--editor NAME] or config nvim|helix|sublime|emacs",
     )
 }
 
-fn install_editor(dir: &Path, editor: Option<&str>) -> Result<Value> {
+/// The catalogue's checked extension, or the file the person names. A named
+/// file is not checked: it is theirs to vouch for.
+fn install_editor(dir: &Path, editor: Option<&str>, vsix: Option<&Path>) -> Result<Value> {
+    // The editor starts in another folder, so the name is resolved first.
+    let named = match vsix {
+        Some(file) => Some(
+            file.canonicalize()
+                .ok()
+                .filter(|file| {
+                    file.is_file() && file.extension().is_some_and(|e| e == "vsix")
+                })
+                .ok_or_else(usage)?,
+        ),
+        None => None,
+    };
     let (name, mut cmd) = editors::chosen(editor)?;
-    let path = dir.join(format!("kscript-ide-{}.vsix", std::process::id()));
-    let bytes = Catalogue::load()?.editor()?;
-    store(&path, &bytes)?;
+    let copy = dir.join(format!("kscript-ide-{}.vsix", std::process::id()));
+    let path = match &named {
+        Some(file) => file,
+        None => {
+            store(&copy, &Catalogue::load()?.editor()?)?;
+            &copy
+        }
+    };
     let result = cmd
         .current_dir(dir)
         .arg("--install-extension")
-        .arg(&path)
+        .arg(path)
         .arg("--force")
         .stdout(std::process::Stdio::null())
         .output();
-    let _ = fs::remove_file(path);
+    if named.is_none() {
+        let _ = fs::remove_file(&copy);
+    }
     if let Ok(output) = &result {
         // Only hide the known VS Code Node launcher deprecation on success.
         // Keep unexpected warnings and full diagnostics on failure.

@@ -18,6 +18,7 @@ Cursor, VSCodium and Windsurf take the same extension. Without a name the first 
 | --- | --- |
 | Which editors are here, and which hold the extension | `kscript ide list` |
 | Install it in one of them | `kscript ide install --editor cursor` |
+| Install an extension file of your own, which is not checked | `kscript ide install --vsix kscript-ide.vsix` |
 | Remove it | `kscript ide uninstall` |
 
 After `kscript update`, run `kscript ide install` again. The update says so when it finds one of those editors. It starts none of them to find out.
