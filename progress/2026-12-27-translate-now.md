@@ -6,3 +6,7 @@ price. Busy or lost requests are retried; a refused key stops the run. Results a
 The `docs.yml` job is unchanged and still uses the Batch job.
 
 Check: `python3 -B tools/test_docs_translate.py`. The real API has not been called.
+
+The first run refused about 13,400 pieces twice. About 95% were signatures and `KS_` codes, which the echo
+check rejects because they must not change. They are now kept as they are without a request. The old
+`site/locales/denylist.json` is removed so that the rest are tried once more.

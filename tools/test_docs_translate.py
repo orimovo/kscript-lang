@@ -128,6 +128,13 @@ class Plan(Base):
         self.assertEqual((code, fake.submitted), (0, []))
         self.assertEqual(set(self.stored("fr", "x").values()), {"42", "<code>a</code>"})
 
+    def test_signatures_and_codes_stay_as_they_are_without_a_request(self):
+        fake = Fake()
+        sources = ["fn open(path: string, mode: string = \u2026): File", "KS_MONEY_PRECISION"]
+        code, _, _ = self.run_tool([{"kind": "text", "source": s, "groups": ["x"]} for s in sources], fake, langs="fr")
+        self.assertEqual((code, fake.submitted), (0, []))
+        self.assertEqual(sorted(self.stored("fr", "x").values()), sorted(sources))
+
     def test_the_plan_is_printed_first_and_a_dry_run_sends_nothing(self):
         fake = Fake()
         code, out, _ = self.run_tool([{"kind": "html", "source": HTML, "groups": ["g"]}], fake, "--dry-run")

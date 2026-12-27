@@ -115,6 +115,8 @@ VOID = {"br", "wbr", "img", "hr", "input", "meta", "link", "source"}
 ANY_TAG = re.compile(r"<[^>]+>")
 ENTITY = re.compile(r"&[a-z]+;|&#\d+;", re.I)
 LETTERS = re.compile(r"[^\W\d_]{2,}")
+# A piece that is only a signature or a diagnostic code stays as it is.
+CODE_ONLY = re.compile(r"(?:fn [A-Za-z_]\w*\(.*|KS_[A-Z0-9_]+)\Z", re.S)
 # Plain text keeps its URLs, {names} and `code` out of the model's hands.
 TEXT_KEEP = re.compile(r"https?://\S+|\{[^{}]*\}|`[^`]*`|\$[A-Za-z_][\w.]*")
 
@@ -337,7 +339,7 @@ def plan(pieces, langs, cache, denied=frozenset()):
             if k in have or k in denied:
                 continue
             target = (lang, group_of(sorted(groups)))
-            if not has_words(source) or len(source) > MAX_SOURCE or (kind == "text" and PLACEHOLDER.search(source)):
+            if not has_words(source) or len(source) > MAX_SOURCE or (kind == "text" and (PLACEHOLDER.search(source) or CODE_ONLY.match(source))):
                 free.setdefault(target, {})[k] = source
             else:
                 todo.setdefault(lang, {})[k] = (kind, source, target[1])
