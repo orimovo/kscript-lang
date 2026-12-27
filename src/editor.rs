@@ -2416,6 +2416,16 @@ fn complete_in(
         }
         return Ok(json!({"items":items,"start":start,"end":end}));
     }
+    #[cfg(feature = "lsp")]
+    if let Some(names) = models::starts(s, start, &tokens, &project) {
+        for (name, suffix) in names {
+            offer(&name, suffix);
+        }
+        // Only a field follows `and`, `or` and `not` in a condition.
+        if matches!(tokens.last(), Some(&("and" | "or" | "not"))) {
+            return Ok(json!({"items":items,"start":start,"end":end}));
+        }
+    }
     if let Some(names) = declared_names(s, start, &tokens, &decls, &project) {
         for (name, suffix) in names {
             offer(&name, suffix);
