@@ -81,6 +81,10 @@ jobs:
     with:
       candidate: ${{ inputs.candidate }}
       os: ${{ needs.platforms.outputs.os }}
+      # Main warms the Cargo cache with local builds. Queue commits and
+      # manually dispatched runs share each platform's nextest archives.
+      archives: >-
+        ${{ github.event_name != 'push' || startsWith(github.ref, 'refs/heads/mergify/merge-queue/') }}
       shards: '[1, 2, 3, 4]'
       of: 4
       docs: ${{ needs.platforms.outputs.docs == 'true' }}

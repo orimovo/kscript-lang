@@ -40,27 +40,39 @@ class TestArchives(unittest.TestCase):
         self.assertIn("KSCRIPT_REQUIRE_RELEASED_CATALOGUE", share)
 
     def test_each_suite_waits_only_for_its_own_archives(self):
-        for suffix, suite in (("", "host"), ("-default", "default")):
+        for suffix, system in (("", "ubuntu-24.04"), ("-macos", "macos-15"),
+                               ("-windows", "windows-2022"), ("-default", None)):
             producer = WORKFLOW.split(f"\n  archives{suffix}:\n")[1].split("\n\n")[0]
             consumer = WORKFLOW.split(f"\n  frontend{suffix}:\n")[1].split("\n\n")[0]
             for job in (producer, consumer):
-                self.assertIn("os: ${{ fromJSON(inputs.os) }}", job)
-                self.assertIn(f"suite: [{suite}]", job)
+                if system:
+                    self.assertIn(f"contains(fromJSON(inputs.os), '{system}')", job)
+                    self.assertIn(f"os: [{system}]", job)
+                    self.assertIn("suite: [host]", job)
+                else:
+                    self.assertIn("os: ${{ fromJSON(inputs.os) }}", job)
+                    self.assertIn("suite: [default]", job)
                 self.assertIn("fail-fast: false", job)
             self.assertIn(f"needs: archives{suffix}\n", consumer)
-            if not suffix:
-                self.assertIn("shard: ${{ fromJSON(inputs.shards) }}", consumer)
+            self.assertIn("if: inputs.archives && !inputs.docs && inputs.only == ''", producer)
+            self.assertIn("!cancelled() && !inputs.docs", consumer)
             if suffix:
-                self.assertIn("if: *build-archives", producer)
                 self.assertIn("steps: *archive-steps", producer)
-                self.assertIn("!cancelled() && !inputs.docs && inputs.only == ''", consumer)
                 self.assertIn("steps: *frontend-steps", consumer)
+            if suffix == "-default":
+                self.assertIn("!cancelled() && !inputs.docs && inputs.only == ''", consumer)
+            elif suffix == "-macos":
+                self.assertIn("shard: ${{ fromJSON(inputs.of == 4 && '[1, 2, 3, 4, 5, 6]' || inputs.shards) }}", consumer)
+                self.assertIn("inputs.of == 4 && matrix.os == 'macos-15' && matrix.suite == 'host' && 6 || inputs.of", WORKFLOW)
+            else:
+                self.assertIn("shard: ${{ fromJSON(inputs.shards) }}", consumer)
         self.assertIn("if: contains(needs.*.result, 'success')", WORKFLOW)
+        self.assertIn("shared-key: frontend-frontend", WORKFLOW.split("\n  frontend:\n")[1].split("\n\n")[0])
 
     def test_extra_partitions_cover_the_entire_windows_default_suite_once(self):
         default = WORKFLOW.split("\n  frontend-default:\n")[1].split("\n\n")[0]
-        self.assertIn("PARTITIONS: ${{ inputs.of == 4 && matrix.os == 'windows-2022' && "
-                      "matrix.suite == 'default' && 7 || inputs.of }}", WORKFLOW)
+        self.assertIn("inputs.of == 4 && matrix.os == 'windows-2022' && "
+                      "matrix.suite == 'default' && 7 ||", WORKFLOW)
         full = re.search(r"shard: .*fromJSON\(inputs.of == 4 && '(.+)' \|\| inputs.shards\)", default)
         shards = json.loads(full[1])
         excluded = re.findall(r"- \{os: (.*?), shard: (\d+)\}", default)
@@ -82,6 +94,13 @@ class TestArchives(unittest.TestCase):
         self.assertIn("contains(fromJSON(inputs.os), 'windows-2022') || contains(fromJSON(inputs.os), 'macos-15')", parallel)
         self.assertIn("os: ${{ fromJSON(inputs.os) }}\n        suite: [parallel]\n        exclude:\n          - os: ubuntu-24.04", parallel)
         self.assertIn("fail-fast: false", parallel)
+
+    def test_original_standalone_builds_still_run_before_merge(self):
+        self.assertEqual(WORKFLOW.count("KSCRIPT_TEST_BATCH_PROBES:"), 1)
+        default = WORKFLOW.split("KSCRIPT_TEST_BATCH_PROBES:")[0].rsplit("- if:", 1)[1]
+        self.assertIn("matrix.suite == 'default' && steps.archive.outputs.ready == 'true'", default)
+        self.assertIn("KSCRIPT_TEST_BATCH_PROBES: ${{ runner.os == 'Windows' && '1' || '0' }}", WORKFLOW)
+        self.assertIn("KSCRIPT_TEST_BATCH_NATIVE: ${{ runner.os == 'macOS' && '1' || '0' }}", WORKFLOW)
 
     def test_compile_time_paths_and_revision_must_match(self):
         # Exercise the workflow's decision on another runner without downloading an artifact.

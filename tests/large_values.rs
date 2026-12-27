@@ -89,8 +89,7 @@ echo (json->parseJson()).length"#,
 
 #[test]
 fn one_operation_asks_before_it_takes_the_memory() {
-    let small = &["--memory", "24MB"];
-    for source in [
+    let cases = [
         "echo ('a'->repeat(500000000) catch => 'taken').length",
         "echo ((0..50000000) catch => []).length",
         "let x = 'ab'->repeat(6000000)\necho (x->chars() catch => []).length",
@@ -104,9 +103,8 @@ fn one_operation_asks_before_it_takes_the_memory() {
         "let x = 'x'->repeat(3600000)\necho x->mask('€').length",
         "let x = 'A'->repeat(9000000)\necho (x->fromBase64Url() ?? '').length",
         "let x = 'a'->repeat(6000000)\nlet y = x->toJson()\necho (y->parseJson() catch => '').length + x.length",
-    ] {
-        assert_eq!(stops(source, small), ["KS_MEMORY", "KS_MEMORY"], "{source}");
-    }
+    ].map(str::to_owned);
+    crate::support::program::failure_probes("", &cases, &["--memory", "24MB"], "KS_MEMORY");
 }
 
 #[test]

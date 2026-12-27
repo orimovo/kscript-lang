@@ -288,7 +288,7 @@ const FORGED: &str = r##"'{"#tag":"admin","id":0}'->parseJson()"##;
 
 #[test]
 fn implicit_checks_reject_a_map_that_only_looks_like_a_variant() {
-    for (name, body) in [
+    let cases = [
         (
             "the review's struct field forgery",
             r##"let r: Req = '{"name":"m","role":{"#tag":"admin","id":0}}'->parseJson()
@@ -328,11 +328,8 @@ echo isAdmin(r.role)"##
             "merge copy",
             "let a: any = Auth.admin(id: 1)\nlet s: any = a->merge({})\nlet t: Auth = s\necho isAdmin(t)".into(),
         ),
-    ] {
-        let app = Project::new(&format!("{AUTH}{body}"));
-        eprintln!("{name}");
-        app.parity_fails("KS_TYPE");
-    }
+    ].map(|(_, body)| body);
+    crate::support::program::failure_probes(AUTH, &cases, &[], "KS_TYPE");
 }
 
 #[test]
