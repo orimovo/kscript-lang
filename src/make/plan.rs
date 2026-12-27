@@ -8,7 +8,9 @@ use std::{
 };
 
 /// What the generated code imports. No other package gets a right from here.
-const PACKAGES: [&str; 27] = [
+const PACKAGES: [&str; 29] = [
+    "kscript/job",
+    "kscript/queue",
     "kscript/auth",
     "kscript/component",
     "kscript/convert",

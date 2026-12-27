@@ -785,3 +785,64 @@ fn names_take_folders_and_a_project_can_move_its_own() {
     let help = help["result"]["help"].as_str().unwrap();
     assert!(help.contains("Writes models/NAME.kscript"), "{help}");
 }
+
+#[test]
+fn a_project_adds_its_own_kinds_and_flags_fill_the_samples() {
+    let work = Work::new();
+    work.put(
+        "_templates/report.kscript",
+        "// make: reports/{{file}}.kscript\nlet {{name}} = \"{{Name}} by {{who}}\"\necho {{name}}\n",
+    );
+    let listed = work.make(&["--list"]);
+    let last = listed["templates"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap()
+        .clone();
+    assert_eq!(last["type"], "report", "{listed}");
+    work.refuse(&["report", "Weekly"]);
+    let made = work.make(&["report", "Weekly", "--who", "Ann"]);
+    assert_eq!(made["files"], serde_json::json!(["reports/weekly.kscript"]));
+    work.check(&made);
+    work.put(
+        "_templates/bad.kscript",
+        "// make: ../{{file}}.kscript\necho 1\n",
+    );
+    work.refuse(&["bad", "Out"]);
+    let made = work.make(&[
+        "markdown", "News", "--title", "The news", "--layout", "page",
+    ]);
+    assert_eq!(made["files"], serde_json::json!(["markdown/news.md"]));
+    assert!(
+        work.read("markdown/news.md")
+            .starts_with("---\ntitle: The news\nlayout: page\n")
+    );
+    work.make(&[
+        "mail",
+        "Welcome",
+        "--subject",
+        "Hello",
+        "--vars",
+        "name,day",
+    ]);
+    let mail = work.read("views/mail/welcome.kscript");
+    assert!(
+        mail.contains("subject: 'Hello'") && mail.contains("    day: string"),
+        "{mail}"
+    );
+    work.refuse(&["mail", "Other", "--subject", "a'b"]);
+    let made = work.make(&["const", "Limits", "size:int = 10"]);
+    work.check(&made);
+    let made = work.make(&["native", "Code", "--min", "2", "--max", "8"]);
+    work.check(&made);
+    let made = work.make(&[
+        "error",
+        "Gone",
+        "--status",
+        "404",
+        "--message",
+        "It is gone",
+    ]);
+    work.check(&made);
+}

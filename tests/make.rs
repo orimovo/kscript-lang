@@ -84,6 +84,10 @@ fn every_template_can_be_generated_and_checked() {
                 | "layout"
                 | "view"
                 | "partial"
+                | "model"
+                | "mail"
+                | "document"
+                | "markdown"
         ) {
             let source = fs::read_to_string(project.0.join(file)).unwrap();
             assert!(source.contains(match kind {
@@ -94,10 +98,17 @@ fn every_template_can_be_generated_and_checked() {
                 "migration" => r#"export migration blogPost {"#,
                 "seeder" => r#"export seeder blogPost {"#,
                 "job" => "export job BlogPost(queues: [BlogPostJobs]) {",
+                "model" => "export orm BlogPost(exposed) {",
+                "mail" => "export mail BlogPost(",
+                "document" => r#"document.article(title: "BlogPost")"#,
+                "markdown" => "title: BlogPost\nlayout: default",
                 "window" => r#"ui.window("BlogPost", 0, view"#,
                 _ => r#"name: "blog-post""#,
             }));
-            project.call(&project.0, &["check", file], false);
+            // A .md file is no program.
+            if kind != "markdown" {
+                project.call(&project.0, &["check", file], false);
+            }
         } else {
             project.call(&project.0, &["check", file], true);
         }

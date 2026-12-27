@@ -4,7 +4,16 @@ use super::*;
 use std::io::IsTerminal;
 
 /// The flags that a value follows.
-const VALUED: [&str; 14] = [
+const VALUED: [&str; 23] = [
+    "--extends",
+    "--vars",
+    "--layout",
+    "--max",
+    "--message",
+    "--min",
+    "--subject",
+    "--template",
+    "--title",
     "--database",
     "--dir",
     "--deploy",
@@ -49,6 +58,8 @@ const FLAGS: &[(&str, &[&str])] = &[
             "--component",
             "--all",
             "--add",
+            "--timestamps",
+            "--soft-deletes",
         ],
     ),
     ("docker", &["--add"]),
@@ -56,13 +67,18 @@ const FLAGS: &[(&str, &[&str])] = &[
     ("controller", &["--model", "--functions", "--add"]),
     ("policy", &["--model", "--add"]),
     ("seeder", &["--model", "--add"]),
-    ("component", &["--model", "--add"]),
+    ("component", &["--model", "--add", "--form"]),
+    ("markdown", &["--title", "--layout"]),
+    ("document", &["--title", "--template"]),
+    ("mail", &["--subject", "--vars"]),
+    ("job", &["--add"]),
+    ("native", &["--min", "--max"]),
     ("type", &["--sample"]),
     ("view", &["--add"]),
     ("enum", &["--values"]),
     ("module", &["--functions"]),
     ("extension", &["--functions"]),
-    ("error", &["--status"]),
+    ("error", &["--status", "--message", "--extends"]),
     (
         "route",
         &[
@@ -96,6 +112,8 @@ const FIELDS: &[(&str, &str)] = &[
     ("error", "kscript make error CardRefused reason:string"),
     ("config", "kscript make config Shop \"perPage:int = 20\""),
     ("view", "kscript make view BookPage title:string pages:int"),
+    ("job", "kscript make job SendReport account:int"),
+    ("const", "kscript make const Limits \"size:int = 10\""),
 ];
 
 #[derive(Default)]

@@ -61,7 +61,7 @@ pub(super) const TEMPLATES: &[(&str, &str, &str, &str)] = &[
     (
         "document",
         "documents/{{file}}.kscript",
-        "Plain text document with numbered lines",
+        "Document with a heading, a formula and a table",
         include_str!("stubs/document.kscript"),
     ),
     (
@@ -133,13 +133,13 @@ pub(super) const TEMPLATES: &[(&str, &str, &str, &str)] = &[
     (
         "mail",
         "views/mail/{{file}}.kscript",
-        "Plain text email subject and body",
+        "Email with a subject and an HTML body",
         include_str!("stubs/mail.kscript"),
     ),
     (
         "markdown",
-        "markdown/{{file}}.kscript",
-        "Markdown page with a title and sections",
+        "markdown/{{file}}.md",
+        "Markdown page with front matter",
         include_str!("stubs/markdown.kscript"),
     ),
     (

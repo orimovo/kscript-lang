@@ -1,3 +1,10 @@
-export interface {{Name}} { subject: string, body: string }
+import "kscript/mail" as mail
 
-export fn render(recipient: string, count: int): {{Name}} => {subject: "{{Name}} update", body: "Hello {recipient},\n\nYou have {count} unread messages."}
+// Send it with {{Name}}->send(to: "ann@example.com", ...) and one word for each field.
+export mail {{Name}}(
+    subject: '{{subject}}',
+    html: '{{body}}'
+) {
+    to: email
+{{fields}}
+}
