@@ -223,6 +223,7 @@ Start with the [implementation sequence](plans/plan-index.md) for the proposed c
 | [Security](docs/security.md) | What may each dependency do and how do we prove the limits hold? |
 | [LLM and developer tooling](docs/llm.md) | How can a model learn the installed language, inspect internals and verify its work offline? |
 | [CI/CD](docs/ci-cd.md) | What catches a defect locally, on a PR, at merge and before release? |
+| [Claude cloud sessions](tools/cloud-setup.md) | How do I set up a Claude cloud machine to work on KScript? |
 | [Cut a release](docs/ci-cd.md#cut-a-release) | How do I preview a version bump and publish the verified binaries? |
 | [Performance](docs/performance.md) | How do we measure speed, memory and executable size against Go and PHP? |
 | [Delivery and migration](docs/roadmap.md) | What gets built first, and what questions are open? |
