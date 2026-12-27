@@ -62,6 +62,11 @@ jobs:
             changed=true  # Test the documentation site on the queue commit too.
           elif [[ "$EVENT" != push && -z "$CANDIDATE" ]]; then
             libraries=$(python3 -B tools/ci_platforms.py --libraries --base "$base" --head HEAD)
+            if [[ "$EVENT" == workflow_dispatch ]]; then
+              # A manual full run measures the same required work as the queue.
+              changed=true
+              libraries=true
+            fi
           fi
           printf '%s\n' "os=$os" "base=$base" "catalogue=$changed" "libraries=$libraries" "docs=$docs" >> "$GITHUB_OUTPUT"
 
@@ -77,14 +82,14 @@ jobs:
   # The checks, lint and Rust tests, which branch.yml also runs on every push.
   tests:
     needs: platforms
+    permissions:
+      contents: read
+      actions: read
     uses: ./.github/workflows/tests.yml
     with:
       candidate: ${{ inputs.candidate }}
       os: ${{ needs.platforms.outputs.os }}
-      # Main warms the Cargo cache with local builds. Queue commits and
-      # manually dispatched runs share each platform's nextest archives.
-      archives: >-
-        ${{ github.event_name != 'push' || startsWith(github.ref, 'refs/heads/mergify/merge-queue/') }}
+      archives: true
       shards: '[1, 2, 3, 4]'
       of: 4
       docs: ${{ needs.platforms.outputs.docs == 'true' }}
@@ -105,10 +110,12 @@ jobs:
       fail-fast: false
       matrix:
         os: ${{ fromJSON(needs.platforms.outputs.os) }}
-        profile: [minimal, dev]
+        profile: [minimal, dev, static]
         exclude:
           - os: macos-15 # package-macos
           - {os: ubuntu-24.04, profile: dev} # package-linux-dev
+          - {os: ubuntu-24.04, profile: minimal} # package-linux-minimal
+          - {os: windows-2022, profile: static}
     # runner-warden (home-ci) when the repo variable for that OS is set, never for
     # fork pull requests: their code always runs on GitHub's runners.
     runs-on: &package-runner ${{ !startsWith(github.ref, 'refs/heads/mergify/merge-queue/') && !startsWith(github.head_ref, 'mergify/') && github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (matrix.os == 'ubuntu-24.04' && vars.WARDEN_LINUX || matrix.os == 'windows-2022' && vars.WARDEN_WINDOWS) || matrix.os }}
@@ -124,7 +131,7 @@ jobs:
         with:
           cache-bin: 'false'
           # A cache for each build. The developer tools keep the key both had.
-          key: ${{ matrix.profile == 'dev' && 'package-debian-12' || 'package-debian-12-minimal' }}
+          key: ${{ matrix.profile == 'dev' && 'package-debian-12' || format('package-debian-12-{0}', matrix.profile) }}
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       # After rust-cache: a partial cache restore empties target/.
       - name: Fetch the catalogue named by catalogue.json
@@ -135,7 +142,7 @@ jobs:
         if: matrix.profile == 'minimal'
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/preview.py
       - name: Build and package static production as a release does
-        if: matrix.profile == 'minimal' && runner.os == 'Linux'
+        if: matrix.profile == 'static'
         run: |
           target=x86_64-unknown-linux-musl
           $BUILD cargo build --locked --release --no-default-features --bin kscript --target "$target"
@@ -143,19 +150,20 @@ jobs:
       - name: Package production
         if: matrix.profile == 'minimal' && runner.os != 'Linux'
         run: ${{ env.BUILD }} ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/dist.py --bin-dir target/release --output dist --production
-      - name: Keep the minimal CLI for the attack suite
-        if: matrix.profile == 'minimal'
-        shell: bash
-        run: mkdir -p target/minimal && cp target/release/kscript${{ runner.os == 'Windows' && '.exe' || '' }} target/minimal/
-      # Paths in an artifact start where its paths part: here the repository root,
-      # and target/release for the developer tools.
+      # Windows uses one build for both. Linux installs the static archive
+      # and tests the ordinary minimal CLI alongside the developer tools.
+      - if: matrix.profile == 'static' || (matrix.profile == 'minimal' && runner.os == 'Windows')
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: package-${{ matrix.os }}-production
+          path: dist/
+          if-no-files-found: error
+          retention-days: 3
       - if: matrix.profile == 'minimal'
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
           name: package-${{ matrix.os }}-minimal
-          path: |
-            target/minimal/
-            dist/
+          path: target/release/kscript${{ runner.os == 'Windows' && '.exe' || '' }}
           if-no-files-found: error
           retention-days: 3
       # These binaries are only tested, never shipped, so they skip the whole-program
@@ -175,6 +183,19 @@ jobs:
             target/release/kscript-css${{ runner.os == 'Windows' && '.exe' || '' }}
           if-no-files-found: error
           retention-days: 3
+
+  # Compile the ordinary Linux CLI at the same time as its static installer.
+  package-linux-minimal:
+    needs: platforms
+    if: needs.platforms.outputs.docs != 'true'
+    strategy:
+      matrix:
+        os: [ubuntu-24.04]
+        profile: [minimal]
+    env: *package-env
+    runs-on: *package-runner
+    timeout-minutes: 25
+    steps: *package-steps
 
   # Compatibility and growth only consume this one artifact. Start them
   # as soon as it is ready, even while Windows and production still build.
@@ -238,14 +259,15 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          name: package-${{ matrix.os }}-minimal
+          name: package-${{ matrix.os }}-production
+          path: dist
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: package-${{ matrix.os }}-dev
           path: target/release
       # Artifacts drop the executable bit.
       - shell: bash
-        run: chmod +x target/release/* target/minimal/* dist/kscript-setup-*
+        run: chmod +x target/release/* dist/kscript-setup-*
       - name: Fetch the catalogue named by catalogue.json
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/catalogue.py fetch --output target
       - name: Check synthetic site migrations on VM and standalone
@@ -313,26 +335,23 @@ jobs:
           retention-days: 14
 
   package-attacks:
-    needs: [platforms, package, package-linux-dev]
-    env:
+    needs: [package-linux-minimal, package-linux-dev]
+    env: &attack-env
       KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
       KSCRIPT_FAST_TARGET: ${{ matrix.os == 'ubuntu-24.04' && 'x86_64-unknown-linux-musl' || '' }}
       KSCRIPT_TEST_NO_OPT: '1'
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(needs.platforms.outputs.os) }}
+        os: [ubuntu-24.04]
         # `build --native` programs have a runner of their own, on Linux: the
         # compiler takes about a minute for them.
         programs: [usual, native]
-        exclude:
-          - os: macos-15 # package-macos
-          - {os: windows-2022, programs: native}
     # runner-warden (home-ci) when the repo variable for that OS is set, never for
     # fork pull requests: their code always runs on GitHub's runners.
-    runs-on: ${{ !startsWith(github.ref, 'refs/heads/mergify/merge-queue/') && !startsWith(github.head_ref, 'mergify/') && github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (matrix.os == 'ubuntu-24.04' && vars.WARDEN_LINUX || matrix.os == 'windows-2022' && vars.WARDEN_WINDOWS) || matrix.os }}
+    runs-on: &attack-runner ${{ !startsWith(github.ref, 'refs/heads/mergify/merge-queue/') && !startsWith(github.head_ref, 'mergify/') && github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (matrix.os == 'ubuntu-24.04' && vars.WARDEN_LINUX || matrix.os == 'windows-2022' && vars.WARDEN_WINDOWS) || matrix.os }}
     timeout-minutes: 25
-    steps:
+    steps: &attack-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ inputs.candidate || github.sha }}
@@ -342,6 +361,7 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: package-${{ matrix.os }}-minimal
+          path: target/minimal
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: package-${{ matrix.os }}-dev
@@ -358,6 +378,18 @@ jobs:
           target/release/kscript${{ runner.os == 'Windows' && '.exe' || '' }}
           --production target/minimal/kscript${{ runner.os == 'Windows' && '.exe' || '' }}
           --targets ${{ matrix.programs == 'native' && 'native' || runner.os == 'Linux' && 'build,static,vm' || 'build,vm' }}
+
+  package-windows-attacks:
+    needs: [platforms, package]
+    if: contains(fromJSON(needs.platforms.outputs.os), 'windows-2022')
+    env: *attack-env
+    strategy:
+      matrix:
+        os: [windows-2022]
+        programs: [usual]
+    runs-on: *attack-runner
+    timeout-minutes: 25
+    steps: *attack-steps
 
   # No other job builds Linux ARM64 before a release does.
   package-linux-arm64:
@@ -644,7 +676,7 @@ jobs:
   # report this name (tools/check.py).
   ci-ok:
     if: always()
-    needs: [platforms, tests, package, package-linux-dev, library-service, libraries, package-install, package-growth, package-attacks, package-linux-arm64, macos-binaries, package-macos, performance, soak-build, soak, profile, site]
+    needs: [platforms, tests, package, package-linux-minimal, package-linux-dev, package-windows-attacks, library-service, libraries, package-install, package-growth, package-attacks, package-linux-arm64, macos-binaries, package-macos, performance, soak-build, soak, profile, site]
     permissions:
       actions: read
     runs-on: ubuntu-24.04
@@ -663,11 +695,11 @@ jobs:
           refused=$(jq -r --arg event "$EVENT" '
             .platforms.outputs as $chosen
             | (if ($chosen.os | fromjson | contains(["windows-2022", "macos-15"])) then []
-               else ["package-linux-arm64", "macos-binaries", "package-macos"] end) as $platforms
+               else ["package-windows-attacks", "package-linux-arm64", "macos-binaries", "package-macos"] end) as $platforms
             | (if $event == "push" or $chosen.catalogue == "false" then ["site"] else [] end) as $site
             | (if $chosen.libraries == "false" then ["library-service", "libraries"] else [] end) as $libraries
             | (if $chosen.docs == "true"
-               then ["package", "package-linux-dev", "package-install", "package-growth", "package-attacks", "performance", "soak-build", "soak", "profile"]
+               then ["package", "package-linux-minimal", "package-linux-dev", "package-windows-attacks", "package-install", "package-growth", "package-attacks", "performance", "soak-build", "soak", "profile"]
                else [] end) as $docs
             | to_entries[]
             | select(.value.result != "success" or .key == "libraries" and (.value.outputs.passed // "" | IN("", "0")))

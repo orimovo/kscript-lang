@@ -255,12 +255,27 @@ class CatalogueChecks(unittest.TestCase):
         producer = linux.split("\n  library-service:\n")[0]
         self.assertIn("os: [ubuntu-24.04]\n        profile: [dev]", producer)
         self.assertIn("steps: *package-steps", producer)
-        for job in ("package-install", "package-attacks"):
-            self.assertIn(f"\n  {job}:\n    needs: [platforms, package, package-linux-dev]", ci)
+        self.assertIn("\n  package-install:\n    needs: [platforms, package, package-linux-dev]", ci)
         self.assertIn("\n  package-growth:\n    needs: package-linux-dev", ci)
         self.assertIn("service-commit: ${{ needs.library-service.outputs.commit }}", ci)
         self.assertIn("service-attempt: ${{ needs.library-service.outputs.attempt }}", ci)
         self.assertIn("name: library-service-${{ inputs.service-attempt || needs.library-service.outputs.attempt }}", tests)
+
+    def test_linux_cli_checks_need_the_two_linux_clis_and_install_uses_the_static_archive(self):
+        ci = (Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        self.assertIn("\n  package-attacks:\n    needs: [package-linux-minimal, package-linux-dev]", ci)
+        self.assertIn("\n  package-windows-attacks:\n    needs: [platforms, package]", ci)
+        self.assertIn("profile: [minimal, dev, static]", ci)
+        self.assertIn("- {os: ubuntu-24.04, profile: minimal}", ci)
+        self.assertIn("- {os: windows-2022, profile: static}", ci)
+        self.assertIn("os: [ubuntu-24.04]\n        profile: [minimal]", ci)
+        self.assertIn("programs: [usual, native]", ci)
+        self.assertIn("programs: [usual]", ci)
+        self.assertEqual(ci.count("name: package-${{ matrix.os }}-production"), 2)
+        self.assertEqual(ci.count("name: package-${{ matrix.os }}-minimal"), 2)
+        gate = ci.split("\n  ci-ok:\n")[1].split("permissions:")[0]
+        for job in ("package-linux-minimal", "package-linux-dev", "package-attacks", "package-windows-attacks"):
+            self.assertIn(job, gate)
 
     def test_library_revision_must_be_a_commit_from_main(self):
         workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/compatibility.yml").read_text(encoding="utf-8")
