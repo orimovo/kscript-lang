@@ -37,6 +37,32 @@ struct Found {
 }
 
 /// Whether a mistake can go away when another file appears.
+/// The page that lists every error code.
+const ERRORS: &str = "https://kscript.orimovo.co.uk/docs/reference/errors.html";
+
+/// What `kscript explain` says about each mistake under the caret.
+pub(super) fn explanations(document: &Document, at: usize) -> Vec<String> {
+    let covers = |issue: &&Value| {
+        let end = |key: &str| issue[key].as_u64().map(|n| n as usize);
+        end("start").is_some_and(|start| start <= at) && end("end").is_some_and(|end| at <= end)
+    };
+    let mut seen = vec![];
+    document
+        .issues
+        .iter()
+        .chain(&document.notes)
+        .filter(covers)
+        .filter_map(|issue| {
+            let code = issue["code"].as_str()?;
+            let entry = crate::codes::lookup(code)?;
+            (!seen.contains(&code)).then(|| seen.push(code))?;
+            let help = issue["help"].as_str().unwrap_or(entry.help);
+            Some(format!("{code}: {}\n{}\n{help}", entry.title, entry.why))
+        })
+        .take(4)
+        .collect()
+}
+
 fn about_files(mistake: &Value) -> bool {
     let code = mistake["code"].as_str().unwrap_or_default();
     [
@@ -347,6 +373,14 @@ impl Server {
                 // An editor fades what is not needed.
                 if matches!(issue["code"].as_str(), Some("KS_UNUSED" | "KS_DEAD_CODE")) {
                     sent["tags"] = json!([1]);
+                }
+                // The code is a link to its explanation, which is also kept
+                // here for a client without a browser.
+                if let Some(code) = issue["code"].as_str()
+                    && let Some(entry) = crate::codes::lookup(code)
+                {
+                    sent["codeDescription"] = json!({"href":format!("{ERRORS}#{code}")});
+                    sent["data"] = json!({"why":entry.why,"help":entry.help});
                 }
             }
         }
