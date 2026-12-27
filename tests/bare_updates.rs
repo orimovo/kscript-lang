@@ -408,6 +408,7 @@ export fn id(self: string): uuid => '00000000-0000-4000-8000-000000000000'
 export fn wait(self: string): duration => '5m'
 export fn sender(self: Code): email => 'z@b.co'
 ";
+    let mut accepted = String::from("import './lib.kscript' as lib\n");
     for (start, call) in [
         ("var x: lib.Wide = {ok: true}", "deny()"),
         ("var x: int = 50", "cap()"),
@@ -423,19 +424,19 @@ export fn sender(self: Code): email => 'z@b.co'
         ("var x = '1m'", "wait()"),
         ("var x: lib.Code = 'a@b.c'", "sender()"),
     ] {
-        let run = |line: String, code: Option<&str>| {
-            let script = Script::new(&format!(
-                "import './lib.kscript' as lib\n{start}\n{line}\necho 'ok'"
-            ));
-            script.file("lib.kscript", library);
-            match code {
-                Some(code) => assert_eq!(script.fails("check").0["code"], code, "{start} {call}"),
-                None => script.passes(),
-            }
-        };
-        run(format!("x->{call}"), Some("KS_UNUSED_RESULT"));
-        run(format!("let _ = x->{call}"), None);
+        let script = Script::new(&format!(
+            "import './lib.kscript' as lib\n{start}\nx->{call}\necho 'ok'"
+        ));
+        script.file("lib.kscript", library);
+        assert_eq!(
+            script.fails("check").0["code"],
+            "KS_UNUSED_RESULT",
+            "{start} {call}"
+        );
+        accepted += &format!("if true {{\n{start}\nlet _ = x->{call}\n}}\n");
     }
+    accepted += "echo 'ok'";
+    Script::new(&accepted).file("lib.kscript", library).passes();
     let script = Script::new(
         "import './lib.kscript' as lib\nlet x: lib.Rec = {ok: true}\nx->count()\n// The base type is stored, and checked again.\nvar n: lib.Few = 5\nn->loose()\nassert(n == 1)\necho 'ok'",
     );

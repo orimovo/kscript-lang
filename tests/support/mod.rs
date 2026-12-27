@@ -17,6 +17,15 @@ pub mod program;
 #[allow(unused_imports)]
 pub use builder::{Catalogue, Package, stand_in};
 
+/// Group native probes only in unoptimised default tests. Linux opts in
+/// for the shared archive run. Main still compiles each top-level script.
+pub fn batch_native() -> bool {
+    cfg!(all(not(feature = "fast-build"), debug_assertions))
+        && env::var_os("KSCRIPT_TEST_NO_OPT").is_some_and(|v| v == "1")
+        && (cfg!(any(windows, target_os = "macos"))
+            || env::var_os("KSCRIPT_TEST_BATCH_NATIVE").is_some_and(|v| v == "1"))
+}
+
 /// The catalogue a host-side test runs against: the release named by
 /// KSCRIPT_CATALOG when there is one, else `offline`, built here.
 pub fn catalogue_for(offline: Catalogue) -> PathBuf {

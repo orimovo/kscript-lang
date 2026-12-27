@@ -107,5 +107,6 @@ jobs:
           gh pr create --base main --head "$branch" --title "Raise the library catalogue to $NEWEST" \
             --body "The compatibility job passed against $NEWEST. This changes only catalogue.json (tag and SHA-256)."
           # GitHub starts no pull_request workflow for a PR that a workflow opened.
-          # A dispatched run reports ci-ok on the same commit.
+          # Dispatch both the queue entry checks and the catalogue validation.
+          gh workflow run quick.yml --ref "$branch"
           gh workflow run ci.yml --ref "$branch"

@@ -8,7 +8,7 @@ Prevent known failures from reaching users and make new failures cheap to diagno
 
 Run `python3 -B tools/conciseness.py --check --report target/conciseness-ci.md` to reproduce the [application length check](status.md#migration-size-check). The quick job fails when any paired native application exceeds 110% of its original source length. Download the `example-comparison` artifact for the two sources and the excess count. Additions to the library inventory and unpaired applications need separate review.
 
-The [workflow](../.github/workflows/ci.yml) runs on main pushes, pull requests and merge groups, and by hand. Its `ci-ok` job checks the results of the quick checks, the Rust tests on three operating systems and the Ubuntu 24.04 [release budgets](performance.md). The organization ruleset and the shared Mergify queue (`.mergify.yml`) require `ci-ok`. A failed or cancelled job fails it. So does a skipped one, unless the job was left out for the reason that `ci-ok` names. A check on a direct push reports a failure after the push.
+The [workflow](../.github/workflows/ci.yml) runs on main, queue pushes, changes to the queue policy, merge groups and manual requests. Its `ci-ok` job checks the results of the quick checks, the Rust tests on three operating systems and the Ubuntu 24.04 [release budgets](performance.md). The organization ruleset and the shared Mergify queue (`.mergify.yml`) require `ci-ok`. A failed or cancelled job fails it. So does a skipped one, unless the job was left out for the reason that `ci-ok` names. A check on a direct push reports a failure after the push.
 
 The [profile job](performance.md#pull-request-profiles) compares compiler and VM instruction counts with the PR base. It runs alongside both Linux performance jobs and feeds the same `ci-ok` result. Its summary shows the functions that account for the largest increases. Download the `instruction-profiles` artifact to inspect either side of a regression.
 
@@ -24,12 +24,10 @@ Push the branch and read its run. The full suite is not needed on your own machi
 
 | Run | Starts | Covers | Jobs | Runner minutes | Answer after |
 | --- | --- | --- | ---: | ---: | ---: |
-| [Branch tests](../.github/workflows/branch.yml) | Every push to a branch without an open PR | Repository checks, lint and every Rust test on Linux | 7 | 20 | 5 to 6 min |
+| [Branch tests](../.github/workflows/branch.yml) | Every push to a branch without an open PR | Repository checks, lint and every Rust test on Linux | 8 | pending | pending |
 | Branch tests, some tests | By hand, with names | Only the Linux tests whose name holds one of the words | 2 | 2 | 2 min |
-| CI, PR behind main | Every push to a PR | Linux tests, packages, budgets, soak and the [library tests](#the-library-tests-before-a-merge). Every OS for [sensitive changes](../tools/ci_platforms.py) | 28 | 65 | 6 min |
-| CI, PR that holds main | Every push to a PR | Everything, on Linux, Windows and macOS | 51 | 147 | 7 min |
-| CI, [PR of documents only](#documents-only) | Every push to a PR that changes only `docs/`, `plans/` or `progress/` | Repository checks and the tests that read documents, on Linux | 4 | about 3 | 3 min |
-| CI by hand | By hand, for any branch | Everything a push to main runs, and the library tests | 50 | 155 | 7 min |
+| [PR checks](../.github/workflows/quick.yml) | Each PR update | Repository checks, formatting, Clippy, meter, binary unit tests, CLI, diagnostics and directly matched test modules | 3 | pending | target 3 min |
+| Full CI | Queue commit, main, merge group, queue policy PR or manual run | All platforms, packages, budgets and soak. The queue also checks the site and [library tests](#the-library-tests-before-a-merge) | varies | pending | pending |
 
 ```sh
 gh workflow run branch.yml --ref BRANCH                                    # the quick run
@@ -48,28 +46,16 @@ gh run view RUN_ID                                                         # nam
 | A PR that conflicts with main | GitHub starts no CI run for it, so the branch run tests it |
 | A new push | Cancels the older run of the same branch and kind |
 | Left out | `main`, `mergify/*` and `release/*`. Documents are not left out, because tests read them |
-| Before you queue a PR | Merge main into the branch and wait for its CI run. That run covers every OS, and the queue merges on it if main has not moved. A PR behind main meets Windows and macOS for the first time in the queue, and a failure there throws it out |
-| Is a quick run enough to merge | No. It reports no `ci-ok`, and [tools/check.py](../tools/check.py) keeps that name to `ci.yml`: no other workflow may hold it outside a comment, in any case or spelling, and a job may not take its name from a value |
-| A job that did not run | `ci-ok` fails, unless the first job said that this change does not need it. The library tests must also say how many checks passed |
-| `ci-ok` of a run by hand | It counts for a PR with the same commit until the PR's own run reports. It tests the branch, the PR's run tests the branch merged into main |
+| Before you queue a PR | Review the change and wait for `ci-quick`. Directly matched tests are a preview. The full suite remains mandatory |
+| Is a quick run enough to merge | No. Only [ci.yml](../.github/workflows/ci.yml) can report `ci-ok` |
+| A job that did not run | The full gate refuses an unexpected skip. The library tests must report how many passed |
+| Manual verification | Run full CI on the branch to investigate ahead of the queue. The queue tests its own candidate |
 
 `ci.yml` and `branch.yml` run the same steps from [tests.yml](../.github/workflows/tests.yml), so a new check goes there once.
 
 ### Documents only
 
-A pull request into main that changes files under `docs/`, `plans/` and `progress/` and nothing else builds no package, on one operating system. `ci-ok` still reports.
-
-| Runs | Left out |
-| --- | --- |
-| The repository checks, as every run | Packages, installs, attacks, budgets, soak and the profile |
-| The `documents` job of [tests.yml](../.github/workflows/tests.yml): `docs_drift` and the other tests that read documents. [tools/check.py](../tools/check.py) refuses a test that reads one and is not in its list | The rest of the Rust tests, the library tests, Windows and macOS |
-
-| Still runs everything | Why |
-| --- | --- |
-| A change to `docs/guide.md` | The installer jobs run its commands with a built `kscript` |
-| A push to main and a run by hand | A test of documents that fails only on Windows or macOS shows on main |
-
-[tools/ci_platforms.py](../tools/ci_platforms.py) decides it. A diff that it cannot read is not documents only.
+A documentation or site PR gets an early site build. Every queue candidate gets the full platform checks and the site build, including tests that read documents. Only the existing trusted main or release paths can deploy.
 
 ### The library tests before a merge
 
@@ -81,8 +67,8 @@ A change to the language can break every library while all tests here pass. The 
 | In which jobs | Four, side by side. `packages` is the packages list. `deaths` has the test that kills workers, `queues` the other long tests of the queue, and `rest` every other test with a database, so a new one is never left out. The libraries name these parts themselves, in [test_list.sh](https://github.com/orimovo/kscript-libraries/blob/main/tools/test_list.sh), and their own runs use the same |
 | What a job says | Each test as it starts, and again with its time as it ends, then the ten slowest. A test above 2 minutes is a warning in the run. A job that stops at its limit has the name of the test that ran |
 | A test that fails now and then | It runs once more. If it passes then, the run shows a warning and passes. After three failures nothing is repeated |
-| For which changes | Any that can reach a library: `src/`, the build files and `examples/`. Not documents, tests, tools or the site. The list is in [ci_platforms.py](../tools/ci_platforms.py), and a path it does not know runs them |
-| What it builds | Nothing of the compiler: it takes the CLI of the `package` job. The native service comes from a cache that only main fills, and is built when the libraries have changed it |
+| For which changes | Every queue commit. Outside the queue, any that can reach a library, including `src/`, the build files and `examples/`. Not documents, tests, tools or the site. The list is in [ci_platforms.py](../tools/ci_platforms.py), and a path it does not know runs them |
+| What it builds | All four jobs take the CLI from `package` and use the same revision of libraries main. The three service jobs share one binary built alongside the compiler in this run. Each job verifies the service revision belongs to libraries main before running code. A partial retry uses the original build attempt |
 | What it costs | A passing job takes about 10 minutes and may take 40, for the second run after a failure. The pull request that changes these jobs has their measured times |
 | A branch without a PR | `gh workflow run branch.yml -R orimovo/kscript-libraries -f compiler=BRANCH` |
 | A change that the libraries must follow | Change the libraries first, so that they work with both compilers, then merge here |
@@ -94,14 +80,9 @@ A change to the language can break every library while all tests here pass. The 
 
 ### What the merge queue tests
 
-A PR lands once it has the label `ready-to-land`, or after `@mergifyio queue`. Whoever read it sets the label. Mergify tests one PR at a time on the PR's own branch. When main has moved, it merges main into the branch and waits for the new `ci-ok`. A PR whose branch already holds the tip of main merges at once on the run that it has. Main therefore becomes exactly the tree that was tested, also when several PRs wait. A manual run of `ci.yml` cannot stand in for a PR's failed run: Mergify reads a required check [per workflow and event](https://docs.mergify.com/configuration/conditions/checks).
+A reviewer sets `ready-to-land` or comments `@mergifyio queue`. The local [configuration](../.mergify.yml) overrides the shared default queue rule by name. The GitHub Actions check `ci-quick` controls entry. The queue creates one candidate at a time and requires GitHub Actions `ci-ok` on that candidate before merging. The full workflow listens to the push under `mergify/merge-queue/`, including when the queue creates no draft PR. A PR changing the policy itself runs both stages because Mergify reads the rules already on main.
 
-| PR branch | Can the queue merge it as it is | Its CI run |
-| --- | --- | --- |
-| Holds the tip of main | Yes | Every OS |
-| Behind main | No, the update starts a new run | Linux, or every OS for a sensitive change |
-
-The rule is in [ci_platforms.py](../tools/ci_platforms.py). If it cannot tell, every OS runs.
+Full CI builds a nextest archive per platform and feature set. Each of the four jobs in a set checks the revision, Rust version and build paths before using the archive. If they differ or the artifact has expired, the job builds locally. Each job still executes its partition, with both offline and released catalogue checks for host builds.
 
 ⚠️ A merge by hand with admin rights skips the queue and `ci-ok`. Of the last 66 merged PRs, 62 match their tested tree and four were merged by hand: #298, #299 and #300 before their CI run ended, and #305 behind main.
 
@@ -179,7 +160,7 @@ GitHub starts no workflow for a tag that a workflow made, so the last job of **C
 
 Finish the release by hand. Merge the pull request with the `gh pr merge` command in its description, which refuses a head other than the tested commit. Use a merge commit (not squash or rebase, so the tag stays in history). Until then the installer and `kscript update` stay on the previous version, and [the next cut is refused](../tools/require_merged_releases.sh) while any `v*` tag is missing from `main`. The repository setting **Allow GitHub Actions to create and approve pull requests** must be on. GitHub may not start pull request checks for a pull request opened by a workflow; the same commit has already passed CI in the release run.
 
-If the run fails with **Release pull request not opened**, the release is already published. Do not cut it again: push a `release/` branch at the named commit and open the pull request yourself. If the release branch was moved, treat it as tampering. If the run fails after publishing but before that step (the download or checksum checks), verify the published assets first.
+If the run fails with **Release pull request not opened**, the release is already published. Do not cut it again: push a `release/` branch at the named commit and open the pull request yourself. For a recovery PR, run `gh workflow run ci.yml --ref release/BRANCH` with the exact release branch and wait for `ci-ok` before the manual merge commit. Keep this branch out of the squash queue. If the release branch was moved, treat it as tampering. If the run fails after publishing but before that step (the download or checksum checks), verify the published assets first.
 
 Keep `main` unchanged during a live cut. If it moves, inspect the two commits in the run summary, the temporary branch and the release state. Before tag creation, choose **Run workflow** on current `main` for a fresh cut. **Re-run jobs** keeps the old commit. If a tag already exists, keep it intact. Inspect any draft or public assets and choose a higher unused version for a replacement. A change to `main` during publication can leave a verified preview available by tag while the installer stays on its previous version. The separate [Prebuilt KScript workflow](../.github/workflows/release.yml) only packages the current version on `main` with successful push CI and an unused tag.
 
@@ -212,12 +193,12 @@ Before accepting a compiler feature, add a pinned toolchain, committed dependenc
 - Cache by OS, architecture, toolchain, profile, feature flags and lock digest. Bind build artifacts to the exact source tree. Never promote untrusted PR caches into privileged jobs. Shard by recorded duration and run periodic cold builds to detect hidden inputs.
 - CI and docs restore `Swatinem/rust-cache`, and only pushes to main save it, so PR and merge-queue runs never write a cache. Every step sets `cache-bin: 'false'`: otherwise a saving job deletes `rustc` and `cargo` from the Cargo `bin` that jobs on one runner machine share (`tools/check.py` enforces it). Compatibility pushes to main share one concurrency group, so only the newest pending run starts.
 - Closing or merging a PR cancels its queued and running runs ([cancel-closed.yml](../.github/workflows/cancel-closed.yml)). A new push cancels older CI and docs runs of the same PR or of main. Compatibility and release runs are never cancelled in progress.
-- In CI, `frontend` runs each OS's tests as eight `cargo nextest --partition count:N/8` shards, which together run every test once; lint is on shard 1, the tests of the other crates on shard 2 ([tools/check.py](../tools/check.py) refuses a crate whose tests no step runs), formatter tests, parallel-read tests and example runs on shard 8. A branch run has five shards, on Linux only. Test builds carry no debug info. Beside them, `package` builds the minimal CLI and the developer tools on separate runners, then `package-install`, `package-growth` (Linux) and `package-attacks` check those binaries in parallel. Outside a release candidate the developer tools are built with thin LTO, so they are not byte-for-byte what a release ships; `release.yml` builds its own. The tests are CPU-bound on a 4-core runner, so the split shortens the slowest path rather than adding coverage.
+- In CI, each OS runs four default shards and four host shards. Each suite partitions its own tests with `cargo nextest --partition count:N/4`. Branch tests use three shards per suite on Linux. A filtered run uses a single host shard. The default suite runs the other workspace crates on shard 2 and examples and formatter tests on the last shard. The host suite runs both offline and released catalogue tests across all shards, and on Linux the signed catalogue tests on the last shard. Parallel execution tests run on host shard 2 on Linux and macOS and in a separate job on Windows. Clippy runs in that Windows job and on host shard 1 elsewhere. Test builds carry no debug info. Beside them, `package` builds the minimal CLI and the developer tools on separate runners, then `package-install`, `package-growth` (Linux) and `package-attacks` check those binaries in parallel. Outside a release candidate the developer tools are built with thin LTO, so they are not byte-for-byte what a release ships; `release.yml` builds its own. The tests are CPU-bound on a 4-core runner, so the split shortens the slowest path rather than adding coverage.
 - `package-attacks` and `package-macos` run the [attack suite](../tests/attacks/attacks.py): hostile traffic over loopback against an application made with `kscript build` and started from a folder with only that file and `public/`, then the same cases on `kscript serve`. Linux adds the static build, and `--native` on a runner of its own, because compiling takes over a minute. `package-install` runs the samples of the home page with the packaged CLI. The compatibility `ecosystem` job adds SQL and sign-in cases with the real provider. Every case also checks that the same process still serves. The one that waits half a minute for the host to end a stopped client runs beside the others, on a server of its own. A case marked `known` may fail for the reason it names, and says so when it passes. The top of that file has the command to run it locally.
-- `soak` runs [soak.py](../tools/soak.py): one application built with `--native`, `--fast` and as a static file, each started alone in a container of 28 MB (the smallest that works), the last two also in 128 MB, and the VM in 128 MB. Each must first refuse a budget of its container's whole limit. Every round sends it more than it holds (recursion, captured values, lists, bytes and others at 80 MB each), 96 slow clients and ordinary requests beside them. It fails when the system ends the process, when memory at rest keeps growing, when an ordinary request fails or takes over 10 s, or when small requests still take over 1 s once a round is over. A shared runner may hold up one or two of those in a quarter of the rounds. CI runs each of the six on a runner of its own (`--only KIND:MB`, one matrix leg each). Locally: `python3 -B tools/soak.py check KSCRIPT`, on Linux with Docker.
+- `soak` runs [soak.py](../tools/soak.py): one application built with `--native`, `--fast` and as a static file, each started alone in a container of 28 MB (the smallest that works), the last two also in 128 MB, and the VM in 128 MB. Each must first refuse a budget of its container's whole limit. Every round sends it more than it holds (recursion, captured values, lists, bytes and others at 80 MB each), 96 slow clients and ordinary requests beside them. It fails when the system ends the process, when memory at rest keeps growing, when an ordinary request fails or takes over 10 s, or when small requests still take over 1 s once a round is over. A shared runner may hold up one or two of those in a quarter of the rounds. CI builds the compiler once and runs each of the six on a runner of its own (`--only KIND:MB`, one matrix leg each). Locally: `python3 -B tools/soak.py check KSCRIPT`, on Linux with Docker.
 - Linux builds the Apple Silicon release binaries (`macos-binaries`) with the pinned Zig linker from [macos_cross.py](../tools/macos_cross.py), in CI and releases alike. `package-macos` then packages, installs and runs those files on a Mac. Intel macOS releases still build natively.
-- `frontend` and the `package` jobs run on [runner-warden](https://github.com/orimovo/runner-warden) when the repository variable for that OS is set: `WARDEN_LINUX` (`home-ci-linux`), `WARDEN_WINDOWS`, `WARDEN_MACOS`. Unset, they use GitHub's runners. Pull requests from forks always use GitHub's runners, so only maintainers' branches, the merge queue, main and release candidates run on home-ci. Before setting a variable, the org runner group must allow public repositories and runner-warden must serve this repo (`setup --allow-public`), or jobs queue with no runner. `performance` and `profile` stay on `ubuntu-24.04`, since their budgets are measured there.
-- A PR that holds the tip of main, a push to main, a release candidate and a run by hand use Linux, Windows and macOS. A PR behind main runs `frontend` and the `package` jobs on Linux only, unless `tools/ci_platforms.py` finds platform-sensitive paths or platform-conditional code. An unknown or failed diff selects every OS. This narrows "unknown paths trigger broader coverage" for plain source files. It is safe because [the queue](#what-the-merge-queue-tests) cannot merge such a PR without a new run.
+- `frontend` and the `package` jobs run on [runner-warden](https://github.com/orimovo/runner-warden) when the repository variable for that OS is set: `WARDEN_LINUX` (`home-ci-linux`), `WARDEN_WINDOWS`, `WARDEN_MACOS`. Unset, they use GitHub's runners. Fork PRs, merge groups and queue candidates always use GitHub-hosted machines. Before setting a variable, the org runner group must allow public repositories and runner-warden must serve this repo (`setup --allow-public`), or jobs queue with no runner. `performance` and `profile` stay on `ubuntu-24.04`, since their budgets are measured there.
+- A queued change, a push to main, a release candidate and a manual full run use Linux, Windows and macOS.
 - Generate a machine-readable expected check list before execution. A final job always compares required jobs, collected test counts, shard IDs and candidate digest. Missing, cancelled, stale, unexpectedly skipped or empty required runs fail. Explicitly record justified non-applicable work.
 - Track p50/p95 queue, execution, first actionable failure, cache hits, false negatives, flaky tests and escaped defects by subsystem. Investigate repeated misses, rebalance shards and optimise hot paths before increasing budgets.
 

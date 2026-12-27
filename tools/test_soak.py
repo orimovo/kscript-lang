@@ -37,6 +37,19 @@ class Chosen(unittest.TestCase):
                 soak.chosen(kinds, only)
             self.assertTrue(stopped.exception.code)
 
+    def test_one_compiler_per_run_even_on_a_partial_retry(self):
+        workflow = (Path(soak.ROOT) / ".github/workflows/ci.yml").read_text()
+        build = workflow.split("\n  soak-build:\n", 1)[1].split("\n\n", 1)[0]
+        job = workflow.split("\n  soak:\n", 1)[1].split("\n\n", 1)[0]
+        self.assertNotIn("matrix:", build)
+        self.assertIn("cargo build --locked --release --features host,fast-build --bin kscript", build)
+        self.assertIn("name: soak-compiler-${{ github.run_attempt }}", build)
+        self.assertIn("needs: soak-build", job)
+        self.assertIn("name: soak-compiler-${{ needs.soak-build.outputs.attempt }}", job)
+        self.assertNotIn("cargo build", job)
+        self.assertIn("chmod +x target/release/kscript", job)
+        self.assertIn("soak-build, soak,", workflow.split("\n  ci-ok:\n", 1)[1])
+
     def test_ci_runs_every_check_once(self):
         workflow = (Path(soak.ROOT) / ".github/workflows/ci.yml").read_text()
         job = workflow.split("\n  soak:\n", 1)[1].split("\n\n", 1)[0]

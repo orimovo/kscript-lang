@@ -28,6 +28,14 @@ on:
         description: The artifact of the calling run with the Linux developer tools. Runs the library tests with them, and nothing else
         type: string
         default: ''
+      service-commit:
+        description: Libraries revision built alongside the CLI
+        type: string
+        default: ''
+      service-attempt:
+        description: Attempt of this run that built the service
+        type: string
+        default: ''
       base:
         description: The commit without the change. A library test that fails there the same way does not stop it
         type: string
@@ -102,7 +110,7 @@ jobs:
         if: matrix.source == 'main'
         with:
           repository: orimovo/kscript-libraries
-          ref: main
+          ref: refs/heads/main
           path: target/libraries-main
           persist-credentials: false
       - name: Build a catalogue from libraries main for this compiler
@@ -125,10 +133,18 @@ jobs:
       - name: Run the first application guide
         run: python3 -B tests/installer/guide.py target/debug/kscript
 
+  # CI starts this alongside the compiler and supplies its outputs.
+  # Standalone compatibility runs build it here, except for pinned releases.
+  library-service:
+    if: inputs.ref == '' && !inputs.cli && !inputs.pinned-only
+    uses: ./.github/workflows/library-service.yml
+
   # Every libraries test and example against this compiler, run to the end so
   # the report is complete. Push and ci.yml: ubuntu only. Nightly and manual: all three.
   ecosystem:
-    if: inputs.cli || inputs.ref == '' && !inputs.pinned-only
+    needs: library-service
+    # Even when the native build fails, give the packages their results.
+    if: ${{ !cancelled() && (inputs.cli || needs.library-service.outputs.commit != '') }}
     strategy:
       fail-fast: false
       matrix:
@@ -163,9 +179,31 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: orimovo/kscript-libraries
-          ref: main
+          ref: refs/heads/main
+          fetch-depth: 0
           path: target/libraries-main
           persist-credentials: false
+      # Main may advance between jobs or before a partial retry. Verify
+      # the producer's revision against this checkout before running it.
+      - name: Use the service revision only if it belongs to libraries main
+        working-directory: target/libraries-main
+        env:
+          LIBRARIES_COMMIT: ${{ inputs.service-commit || needs.library-service.outputs.commit }}
+        run: |
+          set -euo pipefail
+          [[ "$LIBRARIES_COMMIT" =~ ^[0-9a-f]{40}$ ]] || exit 1
+          [[ "$(git cat-file -t "$LIBRARIES_COMMIT")" == commit ]] || exit 1
+          verified=$(git merge-base HEAD "$LIBRARIES_COMMIT")
+          [[ "$verified" == "$LIBRARIES_COMMIT" ]] || exit 1
+          git checkout --detach "$verified"
+          [[ "$(git rev-parse HEAD)" == "$LIBRARIES_COMMIT" ]]
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: matrix.part != 'packages'
+        with:
+          name: library-service-${{ inputs.service-attempt || needs.library-service.outputs.attempt }}
+          path: target/native/release
+      - if: matrix.part != 'packages'
+        run: chmod 700 target/native/release/kscript-services
       - name: Build a catalogue from libraries main for this compiler
         run: |
           set -euo pipefail
@@ -205,31 +243,6 @@ jobs:
           persist-credentials: false
       - if: inputs.base
         run: rustup target add x86_64-unknown-linux-musl
-      # Two minutes of work, and always the same for the same sources. Only main
-      # saves it, so a pull request never chooses what another one runs.
-      - name: Name the native service by its sources
-        if: runner.os == 'Linux' && matrix.part != 'packages'
-        id: service
-        run: echo "key=library-service-1.95.0-$(git -C target/libraries-main rev-parse HEAD:services)" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: runner.os == 'Linux' && matrix.part != 'packages'
-        id: built
-        with:
-          path: target/native/release/kscript-services
-          key: ${{ steps.service.outputs.key }}
-      - name: Build the native service the libraries test against
-        if: runner.os == 'Linux' && matrix.part != 'packages' && steps.built.outputs.cache-hit != 'true'
-        env:
-          RUSTUP_TOOLCHAIN: 1.95.0
-          CARGO_TARGET_DIR: ${{ github.workspace }}/target/native
-        run: |
-          rustup toolchain install 1.95.0 --profile minimal
-          cargo build --locked --release --manifest-path target/libraries-main/services/Cargo.toml
-      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: runner.os == 'Linux' && matrix.part != 'packages' && steps.built.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
-        with:
-          path: target/native/release/kscript-services
-          key: ${{ steps.service.outputs.key }}
       - name: Run every library test and example
         id: libraries
         env:

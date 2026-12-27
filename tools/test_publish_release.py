@@ -102,6 +102,8 @@ class ReleaseWorkflowTests(unittest.TestCase):
         workflows = TOOLS.parent / ".github/workflows"
         job = (workflows / "compatibility-publish.yml").read_text().split("\n  raise:\n")[1]
         self.assertIn("      actions: write\n", job)
+        self.assertIn("\n  workflow_dispatch:\n", (workflows / "quick.yml").read_text())
+        self.assertLess(job.index("gh pr create"), job.index('gh workflow run quick.yml --ref "$branch"'))
         self.assertLess(job.index("gh pr create"), job.index('gh workflow run ci.yml --ref "$branch"'))
         ci = (workflows / "ci.yml").read_text()
         self.assertIn("\n  workflow_dispatch:\n", ci)
