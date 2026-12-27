@@ -1009,6 +1009,39 @@ fn what_is_gone_at_that_moment_is_missing() {
     assert_eq!(field(&found, "skipped"), Val::Int(0));
 }
 
+/// A call that deletes the folder holds the unfinished file for a moment.
+#[cfg(windows)]
+#[test]
+fn an_unfinished_file_that_is_held_is_taken_away_once_it_is_let_go() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let dir = Temp::new(&[]);
+    let path = dir.0.join("unfinished");
+    // Shares reading only, so nobody can delete the file meanwhile.
+    let hold = || {
+        fs::write(&path, "part").unwrap();
+        fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(&path)
+            .unwrap()
+    };
+    let clear = || crate::system::clear::<()>(Err("KS_MISSING"), &path);
+    let held = hold();
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(100));
+        drop(held);
+    });
+    // The call keeps its own answer.
+    assert_eq!(clear(), Err("KS_MISSING"));
+    assert!(!path.exists());
+    release.join().unwrap();
+    // One that is never let go is told.
+    let held = hold();
+    assert_eq!(clear(), Err("KS_CLEANUP"));
+    assert!(path.exists());
+    drop(held);
+}
+
 /// Two calls at once on one name end as one after the other would, in one order
 /// or the other: what each is told, and what is there afterwards. No reader sees
 /// half a file, only the start of what is being added, and a code says why.

@@ -2690,9 +2690,16 @@ pub(crate) fn beside(path: &Place, private: bool) -> io::Result<(fs::File, Place
 
 /// Takes away what is left of a file that did not get its name.
 pub(crate) fn clear<T>(done: Checked<T>, beside: &Path) -> Checked<T> {
-    match fs::remove_file(beside) {
+    // Windows refuses while somebody else holds the file, as a call that is
+    // deleting its folder does, so look again.
+    let removed = settled(|| match fs::remove_file(beside) {
+        Err(e) if busy(&e) => Err(BUSY),
         Err(e) if e.kind() != io::ErrorKind::NotFound => Err("KS_CLEANUP"),
-        _ => done,
+        _ => Ok(()),
+    });
+    match removed {
+        Ok(()) => done,
+        Err(_) => Err("KS_CLEANUP"),
     }
 }
 
