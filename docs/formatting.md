@@ -65,9 +65,38 @@ A walk stops at 10,000 files, at 4,096 names in one folder and at 64 folders dee
 | Keeps one blank line where you had several | The line break at the end of the file |
 | Drops blank lines at the start and the end of a file and of a `{ }` block | One blank line between any two things |
 
-It never adds a line break to a long line. `=>` and the `{` of a body stay on the line they belong to.
+It never adds a blank line. `=>` and the `{` of a body stay on the line they belong to. It does not load imports, and files over 4 MiB are refused (`KS_LIMIT`).
 
-It never adds a blank line. There are no style options. It does not load imports, and files over 4 MiB are refused (`KS_LIMIT`).
+## Long lines
+
+A line of more than 100 characters is broken at its `->` chain, inside its longest pair of brackets (one item to a line), or before `and`, `or`, `+` and `??`. A long `//` or `///` comment on a line of its own goes on in a comment below. Text, a comment behind code, and a comment that looks aligned by hand or holds an example are left as they are, so a line can stay long. No break changes what the program means.
+
+## Leave part of a file alone
+
+```kscript
+// kscript-fmt: off
+let grid = [1,0,0,
+            0,1,0,
+            0,0,1]
+// kscript-fmt: on
+```
+
+Without `on`, the rest of the file is left alone.
+
+## Settings of a project
+
+```json
+{"schemaVersion": 1, "fmt": {"indent": 2, "width": 80, "lineEndings": "lf", "exclude": ["generated", "old/table.kscript"]}}
+```
+
+| Setting | Takes | Default |
+| --- | --- | --- |
+| `indent` | 1 to 8 spaces | 4 |
+| `width` | 0 to 1000 characters. 0 wraps nothing | 100 |
+| `lineEndings` | `lf` or `crlf` | What each file has |
+| `exclude` | Files and folders below `kscript.json` | None |
+
+The nearest `kscript.json` above a file decides, for the command and for the editor. `--stdout` also prints an excluded file. Changing `fmt` does not change the lock.
 
 ## Text blocks
 

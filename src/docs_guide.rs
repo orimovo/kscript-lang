@@ -343,6 +343,10 @@ pub(crate) const SETTINGS: &[(&str, &str)] = &[
         "The levels of the warnings of `kscript check`, and the standard they start from.",
     ),
     (
+        "fmt",
+        "How kscript fmt lays out the files: indent, width, lineEndings and exclude.",
+    ),
+    (
         "http",
         "HTTP header, cookie domain and redirect origin values the application allows, its public origin, and the port it listens on.",
     ),

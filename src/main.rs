@@ -57,6 +57,7 @@ mod faults;
 #[cfg(feature = "host")]
 mod files;
 mod fixes;
+mod fmt_settings;
 mod form;
 mod frontend;
 mod gc;

@@ -1,6 +1,8 @@
 //! Standalone source formatter. Use the compiler's grammar without loading modules.
 #[path = "../currencies.rs"]
 mod currencies;
+#[path = "../fmt_settings.rs"]
+mod fmt_settings;
 #[path = "../in_place.rs"]
 mod in_place;
 #[path = "../json.rs"]
@@ -29,7 +31,7 @@ use crate::{
 };
 use serde_json::Value;
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     env, fs,
     path::{Path, PathBuf},
     process::ExitCode,
@@ -189,6 +191,51 @@ struct Run {
     failures: Vec<Value>,
 }
 
+/// The settings of the nearest project above a file, and whether they leave
+/// the file out.
+fn settings(
+    known: &mut BTreeMap<PathBuf, std::rc::Rc<fmt_settings::Settings>>,
+    path: &Path,
+) -> Result<(std::rc::Rc<fmt_settings::Settings>, bool)> {
+    let real = or_here(path).canonicalize().unwrap_or_default();
+    let found = real
+        .ancestors()
+        .skip(1)
+        .take(DEPTH)
+        .find(|folder| folder.join(MANIFEST).is_file());
+    let Some(folder) = found else {
+        return Ok(Default::default());
+    };
+    let settings = match known.get(folder) {
+        Some(settings) => settings.clone(),
+        None => {
+            let manifest = folder.join(MANIFEST);
+            let unreadable = || {
+                at(
+                    failure(
+                        "KS_MANIFEST",
+                        "fmt in this file is not understood. It takes indent, width, lineEndings and exclude.",
+                    ),
+                    &manifest,
+                )
+            };
+            let (text, _) = read(&manifest)?;
+            let data: Value = serde_json::from_str(&text).map_err(|_| unreadable())?;
+            let settings = match data.get("fmt") {
+                Some(value) => fmt_settings::read(value).ok_or_else(unreadable)?,
+                None => Default::default(),
+            };
+            let settings = std::rc::Rc::new(settings);
+            known.insert(folder.to_owned(), settings.clone());
+            settings
+        }
+    };
+    let below = real.strip_prefix(folder).unwrap_or(&real);
+    let parts: Vec<_> = below.iter().map(|part| part.to_string_lossy()).collect();
+    let left = settings.excludes(&parts.join("/"));
+    Ok((settings, left))
+}
+
 fn run(mode: Mode, paths: &[PathBuf]) -> Result<Run> {
     let mut files = Files::default();
     let project = paths.is_empty().then(Files::project).transpose()?;
@@ -215,7 +262,23 @@ fn run(mode: Mode, paths: &[PathBuf]) -> Result<Run> {
     let mut all = std::mem::take(&mut files.found);
     all.retain(|path| !files.pinned(path));
     let mut run = Run::default();
+    let mut projects = BTreeMap::new();
     for path in all {
+        let settings = match settings(&mut projects, &path) {
+            // Printing shows a file whatever is left out.
+            Ok((_, true)) if mode != Mode::Print => continue,
+            Ok((settings, _)) => settings,
+            // Printing changes nothing, so it needs no settings.
+            Err(_) if mode == Mode::Print => Default::default(),
+            Err(error) => {
+                run.failures.push(error);
+                continue;
+            }
+        };
+        let style = syntax::Style {
+            indent: settings.indent,
+            width: settings.width,
+        };
         run.checked += 1;
         let script = path.extension().is_some_and(|end| end == "kscript");
         let text = if script || named_link(&path) || !path.exists() {
@@ -224,14 +287,24 @@ fn run(mode: Mode, paths: &[PathBuf]) -> Result<Run> {
             Err(failure("KS_INPUT", "Only .kscript files are formatted."))
         };
         let one = text.and_then(|(before, meta)| {
-            let after = syntax::format(&before).map_err(|first| {
+            let after = syntax::format_with(&before, style).map_err(|first| {
                 // Whoever fixes the file wants all of it at once.
                 let mut all = syntax::mistakes(&before, true, true);
                 all.retain(|known| known["start"] != first["start"]);
                 all.insert(0, first);
                 Value::Array(all)
             })?;
-            let kept = own_endings(&before, after.clone());
+            let kept = match settings.crlf {
+                None => own_endings(&before, after.clone()),
+                Some(crlf) => {
+                    let plain = after.replace("\r\n", "\n");
+                    if crlf {
+                        plain.replace('\n', "\r\n")
+                    } else {
+                        plain
+                    }
+                }
+            };
             if kept != before && mode != Mode::Print {
                 if mode == Mode::Write {
                     write(&path, &before, &kept, &meta)?;

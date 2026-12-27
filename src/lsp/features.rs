@@ -375,8 +375,12 @@ impl Analysis<'_> {
     }
 
     #[cfg(feature = "fmt")]
-    fn formatted(&self, fences: bool) -> Value {
-        let Ok(text) = syntax::format(self.source) else {
+    fn formatted(&self, fences: bool, settings: &crate::fmt_settings::Settings) -> Value {
+        let style = syntax::Style {
+            indent: settings.indent,
+            width: settings.width,
+        };
+        let Ok(text) = syntax::format_with(self.source, style) else {
             return Value::Null;
         };
         if !fences {
@@ -697,7 +701,12 @@ impl Server {
             }
             #[cfg(feature = "fmt")]
             "textDocument/formatting" | "kscript/formatWithFences" => {
-                a.formatted(method == "kscript/formatWithFences")
+                let fences = method == "kscript/formatWithFences";
+                match self.workspace.fmt_settings(uri) {
+                    Some(settings) => a.formatted(fences, &settings),
+                    // The project leaves this file alone.
+                    None => Value::Null,
+                }
             }
             "kscript/docsForSuggestion" => a.suggestion(uri, params, &self.docs)?,
             "kscript/blocks" => json!(

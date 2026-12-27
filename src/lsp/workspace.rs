@@ -537,6 +537,30 @@ impl Workspace {
             .to_owned()
     }
 
+    /// How the project of `uri` formats it, or `None` when it leaves it out.
+    #[cfg(feature = "fmt")]
+    pub(super) fn fmt_settings(&self, uri: &str) -> Option<crate::fmt_settings::Settings> {
+        let found = || {
+            let path = self.readable(uri)?;
+            let (root, _) = self.path(uri)?;
+            let project = self.project(root, &path);
+            let manifest = project.join("kscript.json");
+            let plain = manifest
+                .symlink_metadata()
+                .is_ok_and(|meta| meta.is_file() && meta.len() <= 64 * 1024);
+            let text = std::fs::read_to_string(plain.then_some(manifest)?).ok()?;
+            let data: serde_json::Value = serde_json::from_str(&text).ok()?;
+            let settings = crate::fmt_settings::read(data.get("fmt")?)?;
+            let below = path.strip_prefix(&project).ok()?;
+            let parts: Vec<_> = below.iter().map(|part| part.to_string_lossy()).collect();
+            Some((settings, parts.join("/")))
+        };
+        match found() {
+            Some((settings, below)) => (!settings.excludes(&below)).then_some(settings),
+            None => Some(Default::default()),
+        }
+    }
+
     /// Reads the project of an open file, unless it is held already.
     pub(super) fn learn(&mut self, uri: &str, open: &BTreeMap<PathBuf, String>) {
         let Some(path) = self.readable(uri) else {
