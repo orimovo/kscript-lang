@@ -8,6 +8,12 @@ concurrency:
   group: preflight-archives-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
+# A warning stops the build. Every workflow that shares a cache or a prebuilt
+# archive sets the same, as both are keyed on it.
+env:
+  RUSTFLAGS: -D warnings
+  KSCRIPT_TEST_DENY_WARNINGS: '1'
+
 jobs:
   archive:
     if: github.event.pull_request.head.repo.id == github.event.repository.id

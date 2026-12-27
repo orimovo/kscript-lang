@@ -691,7 +691,7 @@ fn a_declared_result_is_what_a_fallback_reads() {
         (r#"show(back('5'))"#, "5"),
         (
             r#"Seen(n: at('[1]')->value("k", null), at: at('10')->value("k", 3))->toJson()"#,
-            r#"{"at":3,"n":null}"#,
+            r#"{"n":null,"at":3}"#,
         ),
     ] {
         source += &format!("echo {call}\n");

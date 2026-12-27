@@ -246,7 +246,7 @@ fn a_hidden_value_stays_hidden_in_a_side() {
     let error = p.fault("hidden.test.kscript");
     assert_eq!(error["code"], "KS_ASSERT", "{error}");
     assert!(!error.to_string().contains("s3cr3t"));
-    assert_eq!(error["left"], "[{key: <hidden>, name: \"ada\"}]");
+    assert_eq!(error["left"], "[{name: \"ada\", key: <hidden>}]");
 }
 
 #[cfg(feature = "testing")]

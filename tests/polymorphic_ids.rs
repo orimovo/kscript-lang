@@ -85,7 +85,7 @@ fn a_match_narrows_to_the_id_of_one_model() {
          let read: Comment = '{{\"id\":2,\"target\":{{\"type\":\"post\",\"id\":9}}}}'->parseJson()\n\
          echo show(read.target)\necho c->toJson()"
     );
-    let expected = "v3\np4\np9\n{\"id\":1,\"target\":{\"id\":3,\"type\":\"video\"}}";
+    let expected = "v3\np4\np9\n{\"id\":1,\"target\":{\"type\":\"video\",\"id\":3}}";
     assert_eq!(p.output(&source), expected);
     let exe = format!("targets{}", std::env::consts::EXE_SUFFIX);
     let mode = if cfg!(feature = "fast-build") {
@@ -235,7 +235,7 @@ fn a_catch_does_not_hide_whose_id_a_literal_holds() {
         (
             "Note.on",
             "{type: \"video\", id: v}",
-            "{\"id\":3,\"type\":\"video\"}",
+            "{\"type\":\"video\",\"id\":3}",
         ),
         ("Note.on", "{type: \"post\", id: 0}", "caught"),
         ("Pin", "{id: 0, post: 1}", "caught"),

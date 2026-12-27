@@ -39,6 +39,9 @@ mod lines;
 #[cfg(feature = "host")]
 mod log;
 mod mapped;
+// The maps of values; the compiler's own two kinds stand unused here.
+#[allow(dead_code)]
+mod maps;
 mod memory;
 mod name;
 #[cfg(feature = "own")]

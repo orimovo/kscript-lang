@@ -961,7 +961,7 @@ fn a_form_is_read_and_saved_by_the_number_of_its_part() {
 #[test]
 fn who_asks_goes_into_the_request_that_is_passed() {
     let request = || {
-        Val::Map(Shared::new(BTreeMap::from([(
+        Val::Map(Shared::new(crate::values::Entries::from([(
             "path".to_owned(),
             text("/"),
         )])))

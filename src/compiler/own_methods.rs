@@ -16,9 +16,9 @@ const MOST_COPIES: usize = 256;
 
 /// The methods of a map that a struct takes too, so that one of the same name
 /// is easy to mean and get.
-const NAMED_ALIKE: [&str; 12] = [
-    "contains", "entries", "get", "has", "isEmpty", "keys", "merge", "remove", "set", "toString",
-    "type", "values",
+const NAMED_ALIKE: [&str; 13] = [
+    "contains", "entries", "get", "has", "isEmpty", "keys", "merge", "remove", "set", "sortKeys",
+    "toString", "type", "values",
 ];
 
 /// Whether `value` is only constants, names, written-out functions and lists

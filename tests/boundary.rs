@@ -179,7 +179,7 @@ echo keys()
 "#,
     );
     script.parity(Ok(&[
-        "[code, errors, expected, message, path, type] Type pages Pages",
+        "[code, path, expected, type, message, errors] Type pages Pages",
     ]));
 }
 

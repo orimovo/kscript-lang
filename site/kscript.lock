@@ -159,10 +159,10 @@
       },
       "manifest": {
         "name": "kscript/view",
-        "sha256": "656ba937d07ab99e97337f7462545c46cfc025b5da014766df9b3a1f52704378",
-        "version": "0.1.0-rc.10"
+        "sha256": "5510d46ea2d95c492776a1d116c63a8a90fc355b18f1beacf6cdcb17b90cce82",
+        "version": "0.1.0-rc.11"
       },
-      "sha256": "cca520e783f8f15c97dafcfaf661a9061445dca85b929b299f33cd7d94af2992"
+      "sha256": "9482fce53785767bd81d1238caa24ef6b807505e4354a79415d9b020596c662d"
     },
     "main.kscript": {
       "imports": {

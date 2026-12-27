@@ -424,7 +424,7 @@ mod tests {
     #[test]
     fn a_value_keeps_its_json_shape_across_threads() {
         for written in [Some("a"), Some(""), None] {
-            let items = std::collections::BTreeMap::from([("a".to_owned(), Val::Int(1))]);
+            let items = crate::values::Entries::from([("a".to_owned(), Val::Int(1))]);
             let value = Val::Map(Shared::new(items).with_written(written.map(Into::into)));
             let back = unpack(&share(1).pack(&value, 0).unwrap());
             assert_eq!(back.json_view(), value.json_view(), "{written:?}");

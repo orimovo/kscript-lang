@@ -37,8 +37,19 @@ fn maybe(r: api.Reply?): string => r?.location ?? "none"
 echo maybe(null)
 echo maybe(redirect("/m"))"#;
 
-const EXPECTED: &str = "200 - -\n303 /next -\n200 - -\n200 - k\n200 - -\n404 - -\nmissing\n\
-true {body: x, status: 404}\n{body: b, status: 1}\nlocation|string\npage.size|int\nnone\n/m";
+const EXPECTED: &str = "200 - -\n\
+303 /next -\n\
+200 - -\n\
+200 - k\n\
+200 - -\n\
+404 - -\n\
+missing\n\
+true {status: 404, body: x}\n\
+{status: 1, body: b}\n\
+location|string\n\
+page.size|int\n\
+none\n\
+/m";
 
 struct Project(PathBuf);
 

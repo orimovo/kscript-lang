@@ -1259,7 +1259,7 @@ echo Book.table
     );
     p.parity(
         &source,
-        "Dune:3\ntitle days\nbooks\n{default: null, name: int, nullable: false, refinement: null}\n{default: null, name: string, nullable: true, refinement: null}\n{default: null, name: string, nullable: false, refinement: Title}\n{default: top, name: string, nullable: false, refinement: Shelf}",
+        "Dune:3\ntitle days\nbooks\n{name: int, nullable: false, refinement: null, default: null}\n{name: string, nullable: true, refinement: null, default: null}\n{name: string, nullable: false, refinement: Title, default: null}\n{name: string, nullable: false, refinement: Shelf, default: top}",
     );
     let described = p.invoke("describe", &[], "");
     let types = described["types"].as_array().unwrap();
@@ -1346,7 +1346,7 @@ fn lowercase_or_nested_typed_blocks_declare_no_type() {
     p.put("orm.kscript", ORM);
     p.parity(
         "import './orm.kscript' as model\nmodel book { id: int? = null }\nfn make(): string {\n    model Inner { id: int }\n    return Inner.table\n}\necho book.columns[\"id\"]\necho make()",
-        "{default: null, name: int, nullable: true, refinement: null}\nInner",
+        "{name: int, nullable: true, refinement: null, default: null}\nInner",
     );
     p.reject(
         "import './orm.kscript' as model\nmodel book { id: int }\nlet b: book = {id: 1}",
@@ -1416,7 +1416,7 @@ fn a_model_composes_interfaces_whose_fields_become_columns() {
     );
     p.parity(
         "import './orm.kscript' as model\nimport './auth.kscript' as auth\nmodel User(table: \"users\") with [auth.Authable] {\n    name: string\n}\nlet u: User = {name: \"ann\", passwordHash: \"x\", token: \"t\"}\necho u->signedIn()\necho u->who()\necho User.columns->keys().length\necho User.columns[\"passwordHash\"]\necho User.columns[\"token\"].nullable",
-        "true\nuser ann\n3\n{default: null, name: string, nullable: false, refinement: null}\ntrue",
+        "true\nuser ann\n3\n{name: string, nullable: false, refinement: null, default: null}\ntrue",
     );
     // A column the model declares itself wins over the composed one.
     p.reject(

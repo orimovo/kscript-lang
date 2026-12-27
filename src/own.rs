@@ -4,14 +4,8 @@
 //! writes the program's name. `own/none.rs` stands in for it in a program that
 //! has no such call.
 use crate::{
-    gc::Shared,
-    problems::Listed,
-    process,
-    runtime::Place,
-    service::Service,
-    system::Checked,
-    values::{Val, ordered},
-    words,
+    gc::Shared, problems::Listed, process, runtime::Place, service::Service, system::Checked,
+    values::Val, words,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -205,7 +199,9 @@ pub fn enter() -> Checked<Level> {
 
 fn answer(ok: bool, rest: impl IntoIterator<Item = (String, Val)>) -> Val {
     let fields = [("ok".to_owned(), Val::Bool(ok))];
-    Val::Map(Shared::new(ordered(fields.into_iter().chain(rest))))
+    Val::Map(Shared::new(crate::values::entries(
+        fields.into_iter().chain(rest),
+    )))
 }
 
 /// What `hostGuard` returns for a call that ended well.

@@ -1,5 +1,4 @@
 use super::*;
-use std::collections::BTreeMap;
 
 fn values(entries: Vec<(&'static str, Val)>) -> Vec<(&'static str, Val)> {
     entries
@@ -17,7 +16,7 @@ fn written_as(message: &str, from: &str, fields: &[(&'static str, Val)]) -> (Str
 }
 
 fn map(entries: Vec<(&str, Val)>) -> Val {
-    let entries: BTreeMap<_, _> = entries
+    let entries: crate::values::Entries = entries
         .into_iter()
         .map(|(key, value)| (key.to_owned(), value))
         .collect();
@@ -25,7 +24,7 @@ fn map(entries: Vec<(&str, Val)>) -> Val {
 }
 
 /// As any other program reads the line.
-fn read(line: &str) -> BTreeMap<String, Val> {
+fn read(line: &str) -> crate::values::Entries {
     match crate::codec::method(&Str(line.into()), "parseJson", &[]) {
         Ok(Map(entries)) => entries
             .iter()

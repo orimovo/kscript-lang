@@ -4,7 +4,7 @@
 use crate::{
     gc::Shared,
     runtime::{self, Place},
-    values::{Val, ordered},
+    values::Val,
 };
 
 /// The mistakes in a value. No `error` of a program can have such a name.
@@ -53,7 +53,7 @@ fn made(fields: Vec<(&str, Val)>, mark: u32) -> Val {
     let fields = fields
         .into_iter()
         .map(|(key, value)| (key.to_owned(), value));
-    Val::Map(Shared::new(ordered(fields)).with_mark(mark))
+    Val::Map(Shared::new(crate::values::entries(fields)).with_mark(mark))
 }
 
 /// The mistake `code` as a value. `places` has where it happened and then each

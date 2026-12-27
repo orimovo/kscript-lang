@@ -286,7 +286,7 @@ echo Tick->create(count: 4)
 echo Tick->search()
 echo Tick->search(count: 4)"
         ),
-        "code:hidden id:1 mode:fast old:null text:null\ncode:hidden id:2 mode:slow old:null text:t\ncount:3\ncount:4\nall\n{count: 4}",
+        "id:1 text:null mode:fast old:null code:hidden\nid:2 text:t mode:slow code:hidden old:null\ncount:3\ncount:4\nall\n{count: 4}",
     );
 }
 

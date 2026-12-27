@@ -223,9 +223,9 @@ echo Taken->add(id: 1, bare: \"b\", code: \"c\")",
             "a=1/true kind=dog/true start=4/true note=null/true bare=null/false code=null/false cover=cc/true id=null/false ",
             "likes=3/true code=zz/true id=null/false ",
             "both=null/false id=null/false ",
-            "age b id title",
-            "code id likes",
-            "a bare code cover id kind note start",
+            "id age title b",
+            "id likes code",
+            "id bare code a kind start note cover",
         ],
     );
     // Two structs that give a field leave it to the caller.
@@ -362,7 +362,7 @@ echo page->toJson()
 echo page.items[0]->get(\"books\") == null
 echo Author->give({id: 1, books: {items: [{id: 2, author: 1}], loaded: true}})->page().items[0].books.items.length",
         &[
-            "{\"first\":{\"id\":1},\"items\":[{\"id\":1}],\"more\":{\"first\":null,\"items\":[{\"id\":1}],\"more\":null,\"pages\":1},\"pages\":1}",
+            "{\"items\":[{\"id\":1}],\"first\":{\"id\":1},\"more\":{\"items\":[{\"id\":1}],\"first\":null,\"pages\":1,\"more\":null},\"pages\":1}",
             "true",
             "1",
         ],
@@ -402,7 +402,7 @@ echo routes {{ get('/a', show) }}"
     let typed = ": orm.Paged<Person>";
     p.parity(
         &app("(exposed)", typed),
-        &["{\"first\":{\"id\":1},\"items\":[{\"id\":1}],\"more\":{\"first\":null,\"items\":[{\"id\":1}],\"more\":null,\"pages\":1},\"pages\":1}"],
+        &["{\"items\":[{\"id\":1}],\"first\":{\"id\":1},\"more\":{\"items\":[{\"id\":1}],\"first\":null,\"pages\":1,\"more\":null},\"pages\":1}"],
     );
     p.refused(&app("", typed), "KS_EXPOSE", "show");
     p.refused(&app("", ""), "KS_EXPOSE", "show");
