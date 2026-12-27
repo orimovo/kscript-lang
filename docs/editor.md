@@ -12,13 +12,25 @@ kscript ide install
 
 Open your project folder, trust it and open a `.kscript` file. The extension finds `~/.kscript/bin/kscript`. For another location set `kscript.server.path` to an absolute path in your user settings.
 
+Cursor, VSCodium and Windsurf take the same extension. Without a name the first editor found is used.
+
+| You want | Run |
+| --- | --- |
+| Which editors are here, and which hold the extension | `kscript ide list` |
+| Install it in one of them | `kscript ide install --editor cursor` |
+| Remove it | `kscript ide uninstall` |
+
+After `kscript update`, run `kscript ide install` again. The update says so when an editor holds the extension.
+
 ## FlowIDE
 
 Follow [FlowIDE desktop](install.md#flowide-desktop). Debugging from the editor applies to VS Code.
 
 ## Other editors
 
-Point any Language Server Protocol client at:
+`kscript ide config nvim` prints the settings for Neovim and where they go. It does the same for `helix`, `sublime` and `emacs`.
+
+Point any other Language Server Protocol client at:
 
 ```sh
 kscript lsp --env dev
@@ -40,7 +52,7 @@ kscript lsp --env dev
 | Import a module | **KScript: Add Import** |
 | Look up a type or method | **Search Docs** |
 
-While you type you get completion, signature help, hover, type hints, highlighting, an outline and quick fixes. Use F12 for a definition, Shift+F12 for references and F2 to rename.
+While you type you get completion, signature help, hover, type hints, highlighting, an outline and quick fixes. Completion also works where nothing is typed yet, inside the `{ }` of a text, for the tags, attributes and style properties of an HTML block, and at the start of a query on a model. Use F12 for a definition, Shift+F12 for references and F2 to rename.
 
 ## Mistakes
 
@@ -48,7 +60,7 @@ The editor shows what `kscript check` lists, while you type and for every file a
 
 | You see | Where |
 | --- | --- |
-| Every mistake of the open file | On its own line, with a quick fix where the compiler [knows the edit](formatting.md#correct-mistakes) |
+| Every mistake of the open file | On its own line, with a quick fix where the compiler [knows the edit](formatting.md#correct-mistakes). Its code links to the [list of codes](https://kscript.orimovo.co.uk/docs/reference/errors.html), and hovering over it says why |
 | The mistakes of a file it imports, also a closed one | Under that file |
 | An import that leads nowhere | Once, on the import. The rest is still checked |
 

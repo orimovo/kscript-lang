@@ -2,7 +2,7 @@
 //! Command arguments cross the embedded VM boundary as data.
 use super::*;
 use crate::{embedded::Handler, stdio, version::Version};
-use std::{env, io::Write, process::Command};
+use std::{env, io::Write};
 
 #[path = "project_command.rs"]
 mod project;
@@ -23,6 +23,9 @@ pub(crate) use lifecycle::Lifecycle;
 mod tools_registry;
 use tools_registry::CHROME;
 pub(crate) use tools_registry::{available, discovery, registrations};
+
+#[path = "editors.rs"]
+mod editors;
 
 #[path = "bundle.rs"]
 mod bundle;
@@ -349,6 +352,14 @@ pub(crate) fn ensure_formatter() -> Result<()> {
     Ok(())
 }
 
+/// Whether an editor of this computer holds the KScript extension.
+#[cfg(all(feature = "host", feature = "ide"))]
+pub(crate) fn extension_installed() -> bool {
+    editors::found()
+        .into_iter()
+        .any(|(_, editor)| editors::extension_of(editor).is_some())
+}
+
 pub(crate) fn invoke(command: &str, args: &[String]) -> Result<Value> {
     let mut matches = available(Some(command))?;
     if matches.len() > 1 {
@@ -399,67 +410,51 @@ pub(crate) fn invoke(command: &str, args: &[String]) -> Result<Value> {
             ));
         }
     }
+    // Only install is the library's: the rest looks at the editors.
+    let mut editor = None;
+    let mut args = args;
+    let install = ["install".to_owned()];
+    if command == "ide" {
+        let words: Vec<&str> = args.iter().map(String::as_str).collect();
+        match words.as_slice() {
+            ["list"] => return Ok(editors::list()),
+            ["uninstall"] => return editors::uninstall(None),
+            ["uninstall", "--editor", name] => return editors::uninstall(Some(name)),
+            ["config", name] => {
+                let (file, content) = editors::config(name).ok_or_else(usage)?;
+                return Ok(json!({"editor":name,"file":file,"content":content}));
+            }
+            ["install", "--editor", name] => {
+                editor = Some((*name).to_owned());
+                args = &install;
+            }
+            ["install"] => {}
+            _ => return Err(usage()),
+        }
+    }
     let payload = stdio::from_json(json!(args)).map_err(|code| crate::failure(&code))?;
     let result = Handler::compile(source, export)
         .and_then(|h| h.call(vec![payload]))
         .and_then(|v| stdio::to_json(&v))
         .map_err(|code| crate::failure(&code))?;
     if command == "ide" {
-        if args != ["install"] || result != json!({"action":"installEditor","editor":"vscode"}) {
-            return Err(error("KS_IDE_USAGE", "Use kscript ide install"));
+        if result != json!({"action":"installEditor","editor":"vscode"}) {
+            return Err(usage());
         }
-        return install_editor(&tools()?);
+        return install_editor(&tools()?, editor.as_deref());
     }
     Ok(result)
 }
 
-fn editor() -> Option<Command> {
-    if let Some(value) = env::var_os("KSCRIPT_CODE") {
-        let exe = PathBuf::from(value);
-        if exe.is_absolute()
-            && exe.is_file()
-            && (!cfg!(windows) || exe.extension()?.eq_ignore_ascii_case("exe"))
-        {
-            return Some(Command::new(exe));
-        }
-        return None;
-    }
-    #[cfg(windows)]
-    for (var, sub) in [
-        ("LOCALAPPDATA", "Programs/Microsoft VS Code"),
-        ("ProgramFiles", "Microsoft VS Code"),
-    ] {
-        let Some(base) = env::var_os(var) else {
-            continue;
-        };
-        let root = PathBuf::from(base).join(sub);
-        let exe = root.join("Code.exe");
-        let script = root.join("resources/app/out/cli.js");
-        if exe.is_absolute() && exe.is_file() && script.is_file() {
-            let mut cmd = Command::new(exe);
-            cmd.env("ELECTRON_RUN_AS_NODE", "1").arg(script);
-            return Some(cmd);
-        }
-    }
-    #[cfg(unix)]
-    {
-        let paths = env::var_os("PATH").unwrap_or_default();
-        for bin in env::split_paths(&paths).chain([PathBuf::from(
-            "/Applications/Visual Studio Code.app/Contents/Resources/app/bin",
-        )]) {
-            if bin.is_absolute()
-                && bin.join("code").is_file()
-                && bin.canonicalize().ok() != env::current_dir().ok()
-            {
-                return Some(Command::new(bin.join("code")));
-            }
-        }
-    }
-    None
+fn usage() -> Value {
+    error(
+        "KS_IDE_USAGE",
+        "Use kscript ide install [--editor NAME], list, uninstall [--editor NAME] or config nvim|helix|sublime|emacs",
+    )
 }
 
-fn install_editor(dir: &Path) -> Result<Value> {
-    let mut cmd=editor().ok_or_else(||error("KS_EDITOR_MISSING","Install VS Code or set KSCRIPT_CODE to its absolute CLI path, then run kscript ide install"))?;
+fn install_editor(dir: &Path, editor: Option<&str>) -> Result<Value> {
+    let (name, mut cmd) = editors::chosen(editor)?;
     let path = dir.join(format!("kscript-ide-{}.vsix", std::process::id()));
     let bytes = Catalogue::load()?.editor()?;
     store(&path, &bytes)?;
@@ -493,11 +488,11 @@ fn install_editor(dir: &Path) -> Result<Value> {
     if !result.is_ok_and(|s| s.status.success()) {
         return Err(error(
             "KS_EDITOR_INSTALL",
-            "VS Code did not install the KScript extension",
+            "The editor did not install the KScript extension",
         ));
     }
     Ok(
-        json!({"installed":"orimovo.kscript-ide","editor":"vscode","server":env::current_exe().ok()}),
+        json!({"installed":editors::EXTENSION,"editor":name,"server":env::current_exe().ok()}),
     )
 }
 
