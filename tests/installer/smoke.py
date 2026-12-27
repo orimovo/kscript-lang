@@ -629,10 +629,17 @@ if ($key.Writes -ne 1) { throw 'Duplicate expanded entry' }
     def test_bootstrap_production(self):
         prod = self.asset(True)
         manifest = self.release("lang", prod)
-        base = f"https://github.com/orimovo/kscript-lang/releases/download/v{dist.VERSION}"
-        self.assertEqual(self.bootstrap("--production", "--no-modify-path"),
-                         [f"{base}/SHA256SUMS 65536", f"{base}/{prod.name} 33554432"])
+        script = (REPO / "install.sh").read_text()
+        final = re.search(r"(?m)^    version=(\S+)", script)[1]
+        newest = [final, *re.findall(r"(?m)^    candidate=(\S+)", script)][-1]
+
+        def expected(version):
+            base = f"https://github.com/orimovo/kscript-lang/releases/download/v{version}"
+            return [f"{base}/SHA256SUMS 65536", f"{base}/{prod.name} 33554432"]
+
+        self.assertEqual(self.bootstrap("--production", "--no-modify-path"), expected(final))
         self.verify(True)
+        self.assertEqual(self.bootstrap("--rc", "--production"), expected(newest))
         line = manifest.read_bytes()
         manifest.write_bytes(line * 2)
         self.bootstrap("--production", ok=False, error="SHA256SUMS")
