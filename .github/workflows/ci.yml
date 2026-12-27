@@ -389,6 +389,10 @@ jobs:
   macos-binaries:
     needs: platforms
     if: contains(fromJSON(needs.platforms.outputs.os), 'macos-15')
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [prod, dev]
     runs-on: ${{ !startsWith(github.ref, 'refs/heads/mergify/merge-queue/') && !startsWith(github.head_ref, 'mergify/') && github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.WARDEN_LINUX || 'ubuntu-24.04' }}
     timeout-minutes: 25
     steps:
@@ -399,29 +403,37 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           cache-bin: 'false'
-          key: macos-binaries
+          key: ${{ matrix.profile == 'dev' && 'macos-binaries' || 'macos-production' }}
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       # After rust-cache: a partial cache restore empties target/.
       - name: Prepare the macOS linker
         run: python3 -B tools/macos_cross.py --env "$GITHUB_ENV"
-      - name: Build production and developer tools
+      - name: Build production
+        if: matrix.profile == 'prod'
         run: |
-          set -euo pipefail
-          out=target/aarch64-apple-darwin/release
-          mkdir -p macos/prod macos/dev
           cargo build --locked --release --no-default-features --bin kscript --target aarch64-apple-darwin
-          cp "$out/kscript" macos/prod/
+          mkdir macos
+          cp target/aarch64-apple-darwin/release/kscript macos/
+      - name: Build developer tools
+        if: matrix.profile == 'dev'
+        run: |
           cargo build --locked --release --features host,mcp,fmt,lsp,debug,ide,fast-build --bins --target aarch64-apple-darwin
-          cp "$out/kscript" "$out/kscript-fmt" "$out/kscript-css" macos/dev/
+          out=target/aarch64-apple-darwin/release
+          mkdir macos
+          cp "$out/kscript" "$out/kscript-fmt" "$out/kscript-css" macos/
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
-          name: macos-binaries
+          name: macos-binaries-${{ matrix.profile }}
           path: macos
           if-no-files-found: error
           retention-days: 3
 
   package-macos:
     needs: macos-binaries
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [install, attacks]
     env:
       KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
     runs-on: ${{ !startsWith(github.ref, 'refs/heads/mergify/merge-queue/') && !startsWith(github.head_ref, 'mergify/') && github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.WARDEN_MACOS || 'macos-15' }}
@@ -433,28 +445,39 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          name: macos-binaries
-          path: macos
+          name: macos-binaries-prod
+          path: macos/prod
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: macos-binaries-dev
+          path: macos/dev
       # Artifacts drop the executable bit.
       - run: chmod +x macos/*/*
       - name: Fetch the catalogue named by catalogue.json
         run: python3 -B tools/catalogue.py fetch --output target
       - name: Rehearse unsigned production preview
+        if: matrix.suite == 'install'
         run: |
           mkdir -p target/release
           cp macos/prod/kscript target/release/
           python3 -B tools/preview.py
       - name: Package production
+        if: matrix.suite == 'install'
         run: python3 -B tools/dist.py --bin-dir macos/prod --output dist --production
       - name: Package developer tools
+        if: matrix.suite == 'install'
         run: python3 -B tools/dist.py --bin-dir macos/dev --output dist
       - name: Install prebuilt archives without build tools
+        if: matrix.suite == 'install'
         run: python3 -B tests/installer/smoke.py --dist dist
       - name: Run the first application guide without build tools
+        if: matrix.suite == 'install'
         run: python3 -B tests/installer/guide.py macos/dev/kscript
       - name: Send hostile traffic to a built application
+        if: matrix.suite == 'attacks'
         run: python3 -B tests/attacks/attacks.py macos/dev/kscript --production macos/prod/kscript
       - name: Verify managed uninstall and user file preservation
+        if: matrix.suite == 'install'
         run: python3 -B tests/installer/uninstall.py --dist dist
 
   performance:
