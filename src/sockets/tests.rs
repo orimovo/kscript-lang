@@ -234,7 +234,7 @@ fn pair() -> (TcpStream, TcpStream) {
     (server, client)
 }
 
-fn options(pairs: &[(&'static str, Val)]) -> BTreeMap<String, Val> {
+fn options(pairs: &[(&'static str, Val)]) -> crate::values::Entries {
     pairs
         .iter()
         .map(|(k, v)| ((*k).to_owned(), v.clone()))

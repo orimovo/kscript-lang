@@ -89,7 +89,7 @@ fn a_failure_inside_the_handler_does_not_change_the_answer() {
 fn the_error_itself_names_no_place() {
     prints(
         "try { throw {type: \"Full\", message: \"no\"} } catch Full as e {\n    echo e->toJson()\n    echo e->where()?.line\n}",
-        "{\"message\":\"no\",\"type\":\"Full\"}\n1",
+        "{\"type\":\"Full\",\"message\":\"no\"}\n1",
     );
 }
 

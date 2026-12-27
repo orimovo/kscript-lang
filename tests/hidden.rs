@@ -159,7 +159,7 @@ assert(nested->toJson() == '{"deep":[{"u":{"name":"ann"}}]}')
 assert([u.password, u.token]->toJson() == '[null,null]')
 assert({p: u.password, n: 1}->toJson() == '{"n":1}')
 assert(u->set('other', u.password)->toJson() == '{"name":"ann"}')
-assert({x: 0}->merge(u)->toJson() == '{"name":"ann","x":0}')
+assert({x: 0}->merge(u)->toJson() == '{"x":0,"name":"ann"}')
 "#,
     );
 }
@@ -169,7 +169,7 @@ fn with_hidden_includes_every_hidden_value_for_one_output() {
     passes(
         "all",
         r#"
-let all = '{"name":"ann","password":"s3cret-pw","pin":4711,"token":"s3cret-tk"}'
+let all = '{"name":"ann","password":"s3cret-pw","token":"s3cret-tk","pin":4711}'
 assert(u->withHidden()->toJson() == all)
 let a: any = [u]
 assert(a->withHidden()->toJson() == '[' + all + ']')
@@ -186,7 +186,7 @@ fn with_hidden_fields_includes_only_those_named() {
         r#"
 let one = '{"name":"ann","password":"s3cret-pw"}'
 assert(u->withHidden([.password])->toJson() == one)
-assert(u->withHidden([.pin, .token])->toJson() == '{"name":"ann","pin":4711,"token":"s3cret-tk"}')
+assert(u->withHidden([.pin, .token])->toJson() == '{"name":"ann","token":"s3cret-tk","pin":4711}')
 let l: list<User> = [u]
 assert(l->withHidden([.password])->toJson() == '[' + one + ']')
 let none: User? = null

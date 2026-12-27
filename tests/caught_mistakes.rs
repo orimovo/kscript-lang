@@ -112,8 +112,13 @@ fn a_caught_mistake_says_what_and_where() {
          echo e.type\n    echo e.code\n    echo e->where()?.file\n    echo e->where()?.line\n    \
          echo e->where()?.calls?->map(fn(c) => \"{c.function}:{c.line}\")\n    \
          echo e.message.length > 0\n    echo e->keys()\n}",
-        "Math\nKS_DIV_ZERO\nmain.kscript\n2\n[walk:4, walk:4, walk:4, :5]\ntrue\n\
-         [code, message, type]",
+        "Math\n\
+         KS_DIV_ZERO\n\
+         main.kscript\n\
+         2\n\
+         [walk:4, walk:4, walk:4, :5]\n\
+         true\n\
+         [type, message, code]",
     );
 }
 

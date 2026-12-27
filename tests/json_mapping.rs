@@ -125,9 +125,9 @@ let back = member->toJson(m.MemberApi)->parseJson(m.MemberApi)
 echo back == member"#,
     )
     .parity(concat!(
-        r#"{"age":4,"email_address":"a@b.co","full_name":"Ann"}"#,
+        r#"{"email_address":"a@b.co","full_name":"Ann","age":4}"#,
         "\n",
-        r#"{"age":4,"email":"a@b.co","name":"Ann"}"#,
+        r#"{"email":"a@b.co","name":"Ann","age":4}"#,
         "\ntrue"
     ));
 }
@@ -149,7 +149,7 @@ echo guest->toJson(GuestApi)"#,
     .parity(concat!(
         r#"{"email_address":"a@b.co","full_name":"Ann"}"#,
         "\nbo 1 2\n",
-        r#"{"handle":"bo","other":"1","seen":true,"swap":"2"}"#
+        r#"{"handle":"bo","other":"1","swap":"2","seen":true}"#
     ));
 }
 
@@ -300,7 +300,7 @@ let two: Member? = b->parseJson(Strict) catch Type => report(err)"##,
     )
     .parity(concat!(
         r#"{"email_address":"a@b.co","name":"Ann"}"#,
-        "\nKS_FIELD admin\nadmin KS_FIELD \nemail KS_FIELD \n",
+        "\nKS_FIELD email\nemail KS_FIELD \nadmin KS_FIELD \n",
         "KS_EMAIL email_address\nemail_address KS_EMAIL email\n#tag KS_FIELD "
     ));
     Project::new(
@@ -339,11 +339,11 @@ echo open->toJson(OpenApi)
 echo open->toJson(OpenApi)->parseJson(OpenApi)->toJson(OpenApi)"#
     ))
     .parity(concat!(
-        r#"{"extra":1,"plan":{"seats":3},"tags":[1]}"#,
+        r#"{"plan":{"seats":3},"extra":1,"tags":[1]}"#,
         "\n",
-        r#"{"extra":1,"full_name":"Ann","plan":{"seats":3},"role":"user","tags":[1]}"#,
+        r#"{"full_name":"Ann","role":"user","plan":{"seats":3},"extra":1,"tags":[1]}"#,
         "\n",
-        r#"{"extra":1,"full_name":"Ann","plan":{"seats":3},"role":"user","tags":[1]}"#
+        r#"{"full_name":"Ann","role":"user","plan":{"seats":3},"extra":1,"tags":[1]}"#
     ));
 }
 
@@ -363,7 +363,7 @@ echo open.extra->toJson()"##
         r#"{OPEN}let open: Open = {{name: "Ann", role: "user", extra: {{full_name: "Eve", name: "Eve", api_token: "x", token: "x", role: "admin", note: "n"}}}}
 echo open->toJson(OpenApi)"#
     ))
-    .parity(r#"{"full_name":"Ann","note":"n","role":"user"}"#);
+    .parity(r#"{"full_name":"Ann","role":"user","note":"n"}"#);
     let head = "struct A { id: int, balance: private set int = 0, secret?: private string, extra: map }\njson Api for A { ...extra }\n";
     for key in ["balance", "secret"] {
         Project::new(&format!(
@@ -374,7 +374,7 @@ echo open->toJson(OpenApi)"#
     Project::new(&format!(
         "{head}let a = A(id: 1, balance: 5, secret: \"sk-zq9-never-shown\", extra: {{balance: 9, secret: \"x\", n: 2}})\necho a->toJson(Api)\n"
     ))
-    .parity(r#"{"balance":5,"id":1,"n":2}"#);
+    .parity(r#"{"id":1,"balance":5,"n":2}"#);
 }
 
 #[test]

@@ -176,7 +176,7 @@ mod tests {
     fn json_as_shapes_protocol_replies_too() {
         let map = |items: Vec<(&str, Val)>| {
             let items = items.into_iter().map(|(k, v)| (k.to_owned(), v));
-            Shared::new(items.collect::<std::collections::BTreeMap<_, _>>())
+            Shared::new(items.collect::<crate::values::Entries>())
         };
         let loaded = map(vec![("items", Val::Int(1))]).with_written(Some("items".into()));
         let unloaded = map(vec![]).with_written(Some("".into()));

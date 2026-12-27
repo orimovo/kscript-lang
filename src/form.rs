@@ -8,9 +8,8 @@ use crate::{
     mapped,
     refinement::{Failure, MAX_FAILURES, Rule, name, owned, rule_id},
     runtime,
-    values::{Val, distinct, ordered},
+    values::{Val, distinct},
 };
-use std::collections::BTreeMap;
 
 /// Digits on each side of the point of a decimal number.
 const DIGITS: usize = 15;
@@ -128,11 +127,20 @@ pub(crate) fn by_absence(kind: &str, rules: &[Rule]) -> bool {
     item(plain, rules).is_some() || rule(plain, rules).map_or(plain, |rule| rule.base) == "bool"
 }
 
-/// The fields of `rule` in `sent`. A name it does not declare is dropped, so
-/// a spread never carries `role=admin`.
-fn fields(sent: &BTreeMap<String, Val>, rule: &Rule, rules: &[Rule]) -> BTreeMap<String, Val> {
-    ordered(rule.fields.iter().filter_map(|(key, kind)| {
-        let value = sent.get(key.as_str());
+/// The fields of `rule` in `sent`, in the order sent, then those that it did
+/// not send. A name it does not declare is dropped, so a spread never carries
+/// `role=admin`.
+fn fields(sent: &crate::values::Entries, rule: &Rule, rules: &[Rule]) -> crate::values::Entries {
+    let given = sent
+        .keys()
+        .filter_map(|k| Some((k.as_str(), rule.fields.get(k.as_str())?.as_str())));
+    let unsent = rule
+        .fields
+        .iter()
+        .filter(|(k, _)| !sent.contains_key(k.as_str()))
+        .map(|(k, kind)| (k.as_str(), kind.as_str()));
+    crate::values::entries(given.chain(unsent).filter_map(|(key, kind)| {
+        let value = sent.get(key);
         // Refused by the check, and never filled in here.
         if rule.private(key).is_some() {
             return Some((owned(key), value?.clone()));

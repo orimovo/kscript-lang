@@ -585,7 +585,7 @@ fn stars(n: int): string => "*"->repeat(n)
 fn bound_inputs_clicks_and_computed_values_render_on_both_backends() {
     let p = forms("bind");
     let show = "let s: Rename = {title: \"<Tea>\", count: 2}\nlet html: string = Rename.view(s)\necho html\nlet next: Rename = Rename.apply(s, Rename.Action.rename, {title: \"Milk\", by: \"3\"})\nlet after: string = Rename.view(next)\necho after->contains(\"Rename Milk*****\")";
-    let expected = "<form data-files=\"0\" method=\"post\"><input type=\"hidden\" name=\"_call\" value=\"rename\">\n    <label>Rename &lt;Tea>** <input class=\"wide\" data-kind=\"text\" data-value=\"&quot;&lt;Tea>&quot;\" name=\"title\"></label><select data-kind=\"select\" data-value=\"null\" name=\"by\"><option value=\"1\" data-choice=\"1\" data-kind=\"option\" data-value=\"null\" name=\"by\">1</option></select>\n    </form>\n    <button data-call=\"clear\">Rename &lt;Tea>**</button>\ntrue";
+    let expected = "<form method=\"post\" data-files=\"0\"><input type=\"hidden\" name=\"_call\" value=\"rename\">\n    <label>Rename &lt;Tea>** <input class=\"wide\" name=\"title\" data-kind=\"text\" data-value=\"&quot;&lt;Tea>&quot;\"></label><select name=\"by\" data-kind=\"select\" data-value=\"null\"><option value=\"1\" name=\"by\" data-kind=\"option\" data-value=\"null\" data-choice=\"1\">1</option></select>\n    </form>\n    <button data-call=\"clear\">Rename &lt;Tea>**</button>\ntrue";
     p.put("main.test.kscript", &format!("{RENAME}{show}"));
     p.ok(&["lock", "main.test.kscript"]);
     assert_eq!(
@@ -826,7 +826,7 @@ component Draft { n: int
 const LINES_APP: &str = r#"echo lines.Line.apply(s, lines.Line.Action.add, {by: "2"}).count
 echo lines.Line.add(s, 3).count
 let html: string = lines.Line.view(s)
-echo html->contains("<b>a &lt; b 1</b><input data-kind=\"text\"")
+echo html->contains("<b>a &lt; b 1</b><input name=\"by\" data-kind=\"text\"")
 let next: string = lines.Line.view(lines.Line.apply(s, lines.Line.Action.add, {by: 4}))
 echo next->contains("<b>a &lt; b 5</b>")
 fn post(name: string, input: map): string {

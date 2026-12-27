@@ -6,7 +6,6 @@ use crate::{
     room,
     values::{MAX_BYTES, MAX_ITEMS, Val},
 };
-use std::collections::BTreeMap;
 
 const MAX_DEPTH: usize = 64;
 // Below the runtime's depth cap, so a script can still wrap what it parsed.
@@ -267,7 +266,7 @@ fn draw(generator: &str, name: &str, args: &[Val]) -> Option<Val> {
         }
         _ => return None,
     };
-    let result = BTreeMap::from([
+    let result = crate::values::Entries::from([
         ("next".into(), Val::Str(text(state).into())),
         ("value".into(), value),
     ]);
@@ -486,7 +485,7 @@ impl<'a> Parser<'a> {
             }
             b'{' if depth < PARSE_DEPTH => {
                 self.at += 1;
-                let mut items = BTreeMap::new();
+                let mut items = crate::values::Entries::new();
                 self.space();
                 while !self.eat(b'}') {
                     if !items.is_empty() && !self.eat(b',') || items.len() == self.items {
@@ -499,6 +498,7 @@ impl<'a> Parser<'a> {
                         return None;
                     }
                     let item = self.value(depth + 1)?;
+                    crate::values::may_grow(&items).ok()?;
                     // Two readers must never disagree about a repeated key.
                     if items.insert(key, item).is_some() {
                         return None;

@@ -12,7 +12,6 @@ use crate::{
 use serde_json::Value;
 use std::{
     cell::{Cell, RefCell},
-    collections::BTreeMap,
     io::{ErrorKind, Read, Write},
     net::{Ipv4Addr, TcpListener, TcpStream},
     path::{Path, PathBuf},
@@ -283,10 +282,12 @@ fn parts(mut head: Vec<u8>) -> Result<Val> {
     }
     let head = String::from_utf8(head)
         .map_err(|_| diagnostic("KS_UTF8", "The head of the answer is not text"))?;
-    Ok(Val::Map(crate::gc::Shared::new(BTreeMap::from([
-        ("head".into(), Val::Str(head.into())),
-        ("body".into(), Val::Bytes(body.into())),
-    ]))))
+    Ok(Val::Map(crate::gc::Shared::new(
+        crate::values::Entries::from([
+            ("head".into(), Val::Str(head.into())),
+            ("body".into(), Val::Bytes(body.into())),
+        ]),
+    )))
 }
 
 fn code_of(error: &Value) -> &str {

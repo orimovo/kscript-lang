@@ -88,7 +88,7 @@ echo b.name
 echo a.name->upper()
 "#
     ));
-    app.parity("{age: 18, name: ann, nick: null, password: <hidden>}\nbo\nANN");
+    app.parity("{name: ann, age: 18, password: <hidden>, nick: null}\nbo\nANN");
 }
 
 #[test]
