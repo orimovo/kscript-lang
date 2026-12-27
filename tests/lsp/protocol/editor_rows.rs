@@ -203,3 +203,35 @@ fn a_query_on_a_declared_model_shows_its_sql() {
     c.finish();
     fs::remove_dir_all(root).unwrap();
 }
+
+/// 14-073
+#[test]
+fn a_count_above_a_function_includes_the_uses_in_other_files() {
+    use std::fs;
+    let (root, base) = block_workspace("lens-project");
+    let math =
+        "export fn twice(n: int): int => n * 2\nfn once(n: int): int => n\nexport fn thrice(n: int): int => once(n) * 3\n";
+    let main = "import \"./math.kscript\" as math\necho math.twice(1)\necho math.twice(2)\n";
+    fs::write(root.join("kscript.json"), "{\"schemaVersion\":1}").unwrap();
+    fs::write(root.join("math.kscript"), math).unwrap();
+    fs::write(root.join("main.kscript"), main).unwrap();
+    let mut c = Client::launch_with(&mut cli(), Some(&root));
+    if c.initialize()["workspaceSymbolProvider"] != true {
+        assert!(!cfg!(feature = "ide"), "workspace capabilities absent");
+        c.finish();
+        fs::remove_dir_all(root).unwrap();
+        return;
+    }
+    let source = format!("{base}/math.kscript");
+    assert_eq!(c.open(&source, math), json!([]));
+    let lenses = c.request(
+        "textDocument/codeLens",
+        json!({"textDocument":{"uri":source}}),
+    );
+    let text = lenses.to_string();
+    assert!(text.contains("2 references"), "{lenses}");
+    assert!(text.contains("main.kscript"), "{lenses}");
+    assert!(text.contains("1 reference"), "{lenses}");
+    c.finish();
+    fs::remove_dir_all(root).unwrap();
+}

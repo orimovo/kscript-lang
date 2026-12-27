@@ -253,32 +253,35 @@ impl Analysis<'_> {
         json!(links)
     }
 
-    fn lenses(&self, uri: &str) -> Value {
-        let mut items = vec![];
-        let mut remaining = MAX_BYTES / 2;
-        for (id, s) in self
+    /// How often each function and type is used, in the open file and, for
+    /// one that others can see, in the project around it.
+    fn lenses(&self, server: &Server, uri: &str) -> Value {
+        let ids: Vec<usize> = self
             .symbols
             .iter()
             .enumerate()
             .filter(|(_, s)| matches!(s.kind, "function" | "type" | "interface" | "enum"))
             .take(128)
-        {
-            let mut refs = vec![];
-            for u in self
-                .uses
-                .iter()
-                .filter(|u| u.id == id && u.span != s.selection)
-            {
-                let Some(budget) = remaining.checked_sub(uri.len() + 256) else {
-                    return json!(items);
-                };
-                remaining = budget;
-                refs.push(json!({"uri":uri,"range":self.range(&u.span)}));
+            .map(|(id, _)| id)
+            .collect();
+        let mut refs = vec![vec![]; ids.len()];
+        let mut remaining = MAX_BYTES / 2;
+        // A reply that is too large keeps the counts of what it could hold.
+        let _ = server.each_occurrence(uri, self, &ids, false, |place, file, source, span| {
+            if file != uri || *span != self.symbols[ids[place]].selection {
+                remaining = remaining.checked_sub(file.len() + 256)?;
+                refs[place].push(json!({"uri":file,"range":source.range(span)}));
             }
-            if !refs.is_empty() {
-                items.push(json!({"range":self.range(&s.selection),"references":refs}));
-            }
-        }
+            Some(())
+        });
+        let items: Vec<_> = ids
+            .iter()
+            .zip(refs)
+            .filter(|(_, refs)| !refs.is_empty())
+            .map(|(&id, refs)| {
+                json!({"range":self.range(&self.symbols[id].selection),"references":refs})
+            })
+            .collect();
         json!(items)
     }
 
@@ -654,7 +657,7 @@ impl Server {
             "textDocument/foldingRange" => a.folding(),
             "textDocument/semanticTokens/full" => a.semantic(&self.legend)?,
             "textDocument/documentLink" => a.links(self, uri),
-            "textDocument/codeLens" => json!({"uri":uri,"lenses":a.lenses(uri)}),
+            "textDocument/codeLens" => json!({"uri":uri,"lenses":a.lenses(self, uri)}),
             "textDocument/codeAction" => a.actions(uri, params)?,
             "textDocument/documentSymbol" => a.outline(),
             "textDocument/inlayHint" => {
