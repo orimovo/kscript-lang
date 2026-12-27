@@ -12,7 +12,7 @@ import unittest
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import host_archive_key  # noqa: E402
+import archive_key  # noqa: E402
 
 WORKFLOW = (Path(__file__).resolve().parents[1] / ".github/workflows/tests.yml").read_text(encoding="utf-8")
 
@@ -25,11 +25,15 @@ class TestArchives(unittest.TestCase):
         shared = "run: cargo nextest archive --locked --archive-file target/tests.tar.zst"
         targets = [line.strip()[len(local):] for line in tests.splitlines() if line.strip().startswith(local)]
         archive = [line.strip()[len(shared):] for line in producer.splitlines() if line.strip().startswith(shared)]
-        self.assertEqual(len(targets), 2)
+        default = "tools/host_shards.py --default ${{ matrix.shard }} ${{ env.PARTITIONS }}"
+        self.assertIn(default + " --locked\n", tests)
+        self.assertIn(default + "\n          --archive-file target/archive/tests.tar.zst "
+                      "--extract-to . --extract-overwrite\n", tests)
+        self.assertEqual(len(targets), 1)
+        targets.insert(0, "")  # default fallback uses --locked with no additional targets
         self.assertEqual(targets, archive)
-        self.assertIn("run: &run-archive cargo nextest run --archive-file target/archive/tests.tar.zst "
+        self.assertIn("run: cargo nextest run --archive-file target/archive/tests.tar.zst "
                       "--extract-to . --extract-overwrite " + partition + "\n", tests)
-        self.assertIn("run: *run-archive", tests)
 
     def test_only_host_archives_use_the_optimised_cli_and_shared_site(self):
         producer, tests = WORKFLOW.split("\n  archives:\n")[1].split("\n  frontend:\n")
@@ -44,17 +48,14 @@ class TestArchives(unittest.TestCase):
 
     def test_each_suite_waits_only_for_its_own_archives(self):
         for suffix, system in (("", "ubuntu-24.04"), ("-macos", "macos-15"),
-                               ("-windows", "windows-2022"), ("-default", None)):
+                               ("-windows", "windows-2022"), ("-default", "ubuntu-24.04"),
+                               ("-default-macos", "macos-15"), ("-default-windows", "windows-2022")):
             producer = WORKFLOW.split(f"\n  archives{suffix}:\n")[1].split("\n\n")[0]
             consumer = WORKFLOW.split(f"\n  frontend{suffix}:\n")[1].split("\n\n")[0]
             for job in (producer, consumer):
-                if system:
-                    self.assertIn(f"contains(fromJSON(inputs.os), '{system}')", job)
-                    self.assertIn(f"os: [{system}]", job)
-                    self.assertIn("suite: [host]", job)
-                else:
-                    self.assertIn("os: ${{ fromJSON(inputs.os) }}", job)
-                    self.assertIn("suite: [default]", job)
+                self.assertIn(f"contains(fromJSON(inputs.os), '{system}')", job)
+                self.assertIn(f"os: [{system}]", job)
+                self.assertIn("suite: [default]" if suffix.startswith("-default") else "suite: [host]", job)
                 self.assertIn("fail-fast: false", job)
             self.assertIn(f"needs: archives{suffix}\n", consumer)
             self.assertIn("if: inputs.archives && !inputs.docs && inputs.only == ''", producer)
@@ -62,42 +63,41 @@ class TestArchives(unittest.TestCase):
             if suffix:
                 self.assertIn("steps: *archive-steps", producer)
                 self.assertIn("steps: *frontend-steps", consumer)
-            if suffix == "-default":
+            if suffix.startswith("-default"):
                 self.assertIn("!cancelled() && !inputs.docs && inputs.only == ''", consumer)
             elif suffix == "-macos":
-                self.assertIn("shard: ${{ fromJSON(inputs.of == 4 && '[1, 2, 3, 4, 5, 6]' || inputs.shards) }}", consumer)
-                self.assertIn("inputs.of == 4 && (matrix.os == 'macos-15' || matrix.suite == 'default') && 6 || inputs.of", WORKFLOW)
+                self.assertIn("shard: ${{ fromJSON(inputs.of == 4 && '[1, 2, 3]' || inputs.shards) }}", consumer)
+                self.assertIn("inputs.of == 4 && matrix.os == 'macos-15' && matrix.suite == 'host' && 3 ||", WORKFLOW)
             elif suffix == "-windows":
                 self.assertIn("shard: ${{ fromJSON(inputs.of == 4 && '[1, 2, 3, 4, 5, 6, 7, 8]' || inputs.shards) }}", consumer)
                 self.assertIn("inputs.of == 4 && matrix.os == 'windows-2022' && matrix.suite == 'host' && 8 ||", WORKFLOW)
             else:
-                self.assertIn("shard: ${{ fromJSON(inputs.shards) }}", consumer)
+                self.assertIn("inputs.of == 4 && matrix.os == 'ubuntu-24.04' && matrix.suite == 'host' && 2 ||", WORKFLOW)
+                self.assertIn("shard: ${{ fromJSON(inputs.of == 4 && '[1, 2]' || inputs.shards) }}", consumer)
         self.assertIn("if: contains(needs.*.result, 'success')", WORKFLOW)
         self.assertIn("shared-key: frontend-frontend", WORKFLOW.split("\n  frontend:\n")[1].split("\n\n")[0])
 
     def test_weighted_host_workers_use_the_same_planner_on_fallback(self):
         self.assertIn("inputs.of == 4 && matrix.os == 'windows-2022' && matrix.suite == 'host' && 8", WORKFLOW)
-        planner = WORKFLOW.split(" -B tools/host_shards.py")[0].rsplit("- if:", 1)[1]
+        planner = WORKFLOW.split(" -B tools/host_shards.py ${{")[0].rsplit("- if:", 1)[1]
         self.assertIn("matrix.suite == 'host' && runner.os == 'Windows' && inputs.only == '' && env.PARTITIONS == 8", planner)
         self.assertIn("KSCRIPT_REQUIRE_RELEASED_CATALOGUE", planner)
         self.assertIn("KSCRIPT_TEST_BATCH_NATIVE", planner)
         self.assertIn("KSCRIPT_TEST_DOCS_DIR", planner)
         self.assertNotIn("shell: bash", planner)
-        command = WORKFLOW.split(" -B tools/host_shards.py")[1].split("      # Every target")[0]
+        command = WORKFLOW.split(" -B tools/host_shards.py ${{")[1].split("      # Every target")[0]
         self.assertIn("--archive-file target/archive/tests.tar.zst", command)
         self.assertIn('--locked --features "host,lsp,mcp,fmt,debug,ide,fast-build" --bins --tests', command)
         self.assertEqual(WORKFLOW.count("env.PARTITIONS != 8 && inputs.only == '' && steps.archive.outputs.ready"), 2)
 
-    def test_extra_partitions_cover_both_native_default_suites_once(self):
-        default = WORKFLOW.split("\n  frontend-default:\n")[1].split("\n\n")[0]
+    def test_extra_partitions_cover_each_default_suite_once(self):
         self.assertIn("inputs.of == 4 && (matrix.os == 'windows-2022' || matrix.os == 'macos-15') && "
                       "matrix.suite == 'default' && 7 ||", WORKFLOW)
-        full = re.search(r"shard: .*fromJSON\(inputs.of == 4 && '(.+)' \|\| inputs.shards\)", default)
-        shards = json.loads(full[1])
-        excluded = re.findall(r"- \{os: (.*?), shard: (\d+)\}", default)
-        for system, count in (("ubuntu-24.04", 6), ("macos-15", 7), ("windows-2022", 7)):
-            selected = [i for i in shards if (system, str(i)) not in excluded]
-            self.assertEqual(selected, list(range(1, count + 1)))
+        self.assertIn("inputs.of == 4 && matrix.suite == 'default' && 6 ||", WORKFLOW)
+        for suffix, count in (("", 6), ("-macos", 7), ("-windows", 7)):
+            default = WORKFLOW.split(f"\n  frontend-default{suffix}:\n")[1].split("\n\n")[0]
+            full = re.search(r"shard: .*fromJSON\(inputs.of == 4 && '(.+)' \|\| inputs.shards\)", default)
+            self.assertEqual(json.loads(full[1]), list(range(1, count + 1)))
         self.assertEqual(WORKFLOW.count("matrix.suite == 'default' && matrix.shard == env.PARTITIONS"), 2)
         self.assertIn("matrix.suite == 'default' && matrix.shard == 2", WORKFLOW)
 
@@ -176,7 +176,7 @@ class TestArchives(unittest.TestCase):
             custom = layout(root / "custom")
             self.assertEqual(ready(custom, custom), "")
 
-    def test_preflight_prepares_only_the_exact_host_archive(self):
+    def test_preflight_matches_both_suites_on_every_platform(self):
         root = Path(__file__).resolve().parents[1]
         prebuild = (root / ".github/workflows/prebuild.yml").read_text()
         self.assertIn("github.event.pull_request.head.repo.id == github.event.repository.id", prebuild)
@@ -185,31 +185,39 @@ class TestArchives(unittest.TestCase):
         self.assertIn("save-if: false", prebuild)
         self.assertIn("preflight: save", prebuild)
         self.assertIn("preflight-path: target/tests.tar.zst", prebuild)
-        config = (root / ".config/scurry.yml").read_text()
-        command = config.split("build: |")[1].strip().replace('"$SCURRY_ARCHIVE"', 'target/tests.tar.zst')
-        self.assertIn(textwrap.indent(textwrap.dedent("  " + command), "          "), prebuild)
-        producer = WORKFLOW.split("      - id: host\n")[1].split("      - if: matrix.suite !=")[0]
+        self.assertIn("os: [ubuntu-24.04, macos-15, windows-2022]", prebuild)
+        self.assertIn("suite: [default, host]", prebuild)
+        producer = WORKFLOW.split("      - id: identity\n")[1].split("      - if: matrix.suite !=")[0]
         self.assertIn("!inputs.candidate", producer)
         self.assertIn("refs/heads/mergify/merge-queue/", producer)
         self.assertIn("github.ref != 'refs/heads/main'", producer)
-        self.assertIn("steps.host.outputs.key && 'restore' || 'off'", producer)
-        for workflow in (producer, prebuild):
-            self.assertIn("tools/host_archive_key.py", workflow)
-            self.assertIn("preflight-key: ${{ steps.host.outputs.key }}", workflow)
-            self.assertEqual(re.findall(r"preflight-exclude: (.*)", workflow), ["site/locales"])
+        self.assertIn("steps.identity.outputs.key && 'restore' || 'off'", producer)
+        self.assertIn("steps.identity.outputs.key && (matrix.suite == 'default' || runner.os == 'Windows')", producer)
+        self.assertIn("preflight: restore", producer)
+        self.assertEqual(producer.count("steps.preflight.outputs.preflight-hit != 'true'"), 3)
+        for workflow, consumers in ((producer, 2), (prebuild, 1)):
+            self.assertIn("'python' || 'python3' }} -I tools/archive_key.py ${{ matrix.suite }}", workflow)
+            self.assertEqual(workflow.count("preflight-key: ${{ steps.identity.outputs.key }}"), consumers)
+            self.assertEqual(re.findall(r"preflight-exclude: (.*)", workflow), ["site/locales"] * consumers)
+        commands = r"run: (cargo nextest archive --locked .*)"
+        self.assertEqual(re.findall(commands, producer), re.findall(commands, prebuild))
+        self.assertEqual(len(re.findall(commands, prebuild)), 2)
 
     def test_preflight_key_tracks_toolchain_metadata_and_build_environment(self):
-        key = host_archive_key.key
+        key = archive_key.key
 
         def fixture(change=()):
             def output(command, text):
                 return "changed" if tuple(command[:len(change)]) == change and change else "current"
             return output
 
-        identity = key({}, fixture())
-        self.assertEqual(key({"GITHUB_SHA": "other"}, fixture()), identity)
+        identity = key("host", {}, fixture())
+        self.assertNotEqual(key("default", {}, fixture()), identity)
+        with self.assertRaises(ValueError):
+            key("invalid", {}, fixture())
+        self.assertEqual(key("host", {"GITHUB_SHA": "other"}, fixture()), identity)
         for command in (("rustc",), ("cargo", "-vV"), ("cargo", "nextest"), ("cargo", "metadata")):
-            self.assertNotEqual(key({}, fixture(command)), identity)
+            self.assertNotEqual(key("host", {}, fixture(command)), identity)
         for name in ("CARGO_PROFILE_DEV_DEBUG", "KSCRIPT_FAST_TARGET", "RUSTFLAGS",
                      "KSCRIPT_CATALOGUE_PUBLIC_KEY", "KSCRIPT_CATALOG", "CARGO_TARGET_DIR"):
-            self.assertNotEqual(key({name: "different"}, fixture()), identity)
+            self.assertNotEqual(key("host", {name: "different"}, fixture()), identity)

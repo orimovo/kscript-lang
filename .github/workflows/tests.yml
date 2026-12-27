@@ -89,8 +89,10 @@ jobs:
       # Both the local fallback and archive runs use the same partition count.
       PARTITIONS: >-
         ${{ inputs.of == 4 && (matrix.os == 'windows-2022' || matrix.os == 'macos-15') && matrix.suite == 'default' && 7 ||
+            inputs.of == 4 && matrix.suite == 'default' && 6 ||
             inputs.of == 4 && matrix.os == 'windows-2022' && matrix.suite == 'host' && 8 ||
-            inputs.of == 4 && (matrix.os == 'macos-15' || matrix.suite == 'default') && 6 || inputs.of }}
+            inputs.of == 4 && matrix.os == 'macos-15' && matrix.suite == 'host' && 3 ||
+            inputs.of == 4 && matrix.os == 'ubuntu-24.04' && matrix.suite == 'host' && 2 || inputs.of }}
     # Use the same hosted image and absolute paths as the Scurry workers.
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -103,15 +105,33 @@ jobs:
           persist-credentials: false
       - if: runner.os == 'Linux'
         run: rustup target add x86_64-unknown-linux-musl
+      - &install-nextest
+        name: Install cargo-nextest by digest
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/nextest.py
+      - id: identity
+        if: >-
+          !inputs.candidate &&
+          ((github.event_name == 'push' && startsWith(github.ref, 'refs/heads/mergify/merge-queue/')) ||
+           (github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && github.ref != 'refs/heads/main'))
+        continue-on-error: true
+        shell: bash
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -I tools/archive_key.py ${{ matrix.suite }} >> "$GITHUB_OUTPUT"
+      - id: preflight
+        if: steps.identity.outputs.key && (matrix.suite == 'default' || runner.os == 'Windows')
+        uses: orimovo/scurry@v0.3.0-beta.2
+        with:
+          role: preflight
+          preflight: restore
+          preflight-path: target/tests.tar.zst
+          preflight-key: ${{ steps.identity.outputs.key }}
+          preflight-exclude: site/locales
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: steps.preflight.outputs.preflight-hit != 'true'
         with:
           cache-bin: 'false'
           shared-key: frontend-frontend
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.suite == 'host' }}
-      - &install-nextest
-        name: Install cargo-nextest by digest
-        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/nextest.py
-      - if: matrix.suite == 'default'
+      - if: matrix.suite == 'default' && steps.preflight.outputs.preflight-hit != 'true'
         run: cargo nextest archive --locked --archive-file target/tests.tar.zst
       - if: matrix.suite == 'host'
         shell: bash
@@ -120,7 +140,7 @@ jobs:
           rustc --edition=2024 --test tools/host_test_rustc.rs -o target/wrapper-tests.exe
           target/wrapper-tests.exe
           rustc --edition=2024 tools/host_test_rustc.rs -o target/host-test-rustc.exe
-      - if: matrix.suite == 'host' && runner.os == 'Windows'
+      - if: matrix.suite == 'host' && runner.os == 'Windows' && steps.preflight.outputs.preflight-hit != 'true'
         env:
           RUSTC_WORKSPACE_WRAPPER: ${{ github.workspace }}/target/host-test-rustc.exe
         run: cargo nextest archive --locked --archive-file target/tests.tar.zst --features host,lsp,mcp,fmt,debug,ide,fast-build --bins --tests
@@ -130,21 +150,14 @@ jobs:
           git rev-parse HEAD > target/layout.txt
           rustc -vV >> target/layout.txt
           cargo metadata --locked --no-deps --format-version 1 >> target/layout.txt
-      - id: host
-        if: >-
-          matrix.suite == 'host' && runner.os != 'Windows' && !inputs.candidate &&
-          ((github.event_name == 'push' && startsWith(github.ref, 'refs/heads/mergify/merge-queue/')) ||
-           (github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && github.ref != 'refs/heads/main'))
-        continue-on-error: true
-        run: python3 -B tools/host_archive_key.py >> "$GITHUB_OUTPUT"
       - if: matrix.suite == 'host' && runner.os != 'Windows'
-        uses: orimovo/scurry@v0.3.0-beta.1
+        uses: orimovo/scurry@v0.3.0-beta.2
         env:
           SCURRY_BUILD: '1'
         with:
           role: producer
-          preflight: ${{ steps.host.outputs.key && 'restore' || 'off' }}
-          preflight-key: ${{ steps.host.outputs.key }}
+          preflight: ${{ steps.identity.outputs.key && 'restore' || 'off' }}
+          preflight-key: ${{ steps.identity.outputs.key }}
           preflight-exclude: site/locales
           group: ${{ runner.os == 'macOS' && 'macos-host' || 'linux-host' }}
           config-file: .config/scurry.yml
@@ -186,20 +199,45 @@ jobs:
     timeout-minutes: 25
     steps: *archive-steps
 
-  # Default tests need no host binaries. Let those shards start when
-  # the smaller default builds finish, without waiting for any host build.
+  # Release each default suite as soon as its platform's archive is ready.
   archives-default:
-    if: inputs.archives && !inputs.docs && inputs.only == ''
+    if: inputs.archives && !inputs.docs && inputs.only == '' && contains(fromJSON(inputs.os), 'ubuntu-24.04')
+    env: *test-environment
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(inputs.os) }}
+        os: [ubuntu-24.04]
         suite: [default]
-    env: *test-environment
     runs-on: *test-runner
     timeout-minutes: 25
     steps: *archive-steps
 
+  archives-default-macos:
+    if: inputs.archives && !inputs.docs && inputs.only == '' && contains(fromJSON(inputs.os), 'macos-15')
+    env: *test-environment
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15]
+        suite: [default]
+    runs-on: *test-runner
+    timeout-minutes: 25
+    steps: *archive-steps
+
+  archives-default-windows:
+    if: inputs.archives && !inputs.docs && inputs.only == '' && contains(fromJSON(inputs.os), 'windows-2022')
+    env: *test-environment
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022]
+        suite: [default]
+    runs-on: *test-runner
+    timeout-minutes: 25
+    steps: *archive-steps
+
+  # Linux and macOS run only the offline host selection here. Scurry runs
+  # the complete released-catalogue suite on its independent worker pool.
   frontend:
     needs: archives
     # The archive job is skipped outside full CI. A failed producer still
@@ -211,7 +249,7 @@ jobs:
       matrix:
         os: [ubuntu-24.04]
         suite: [host]
-        shard: ${{ fromJSON(inputs.shards) }}
+        shard: ${{ fromJSON(inputs.of == 4 && '[1, 2]' || inputs.shards) }}
     runs-on: *test-runner
     timeout-minutes: 25
     # Each consumer has exactly one dependency, its own archive matrix.
@@ -288,9 +326,12 @@ jobs:
           KSCRIPT_TEST_BATCH_NATIVE: ${{ (github.event_name != 'push' || startsWith(github.ref, 'refs/heads/mergify/merge-queue/')) && '1' || '0' }}
           # Linux and macOS keep each of these original top-level native builds.
           KSCRIPT_TEST_BATCH_PROBES: ${{ runner.os == 'Windows' && (github.event_name != 'push' || startsWith(github.ref, 'refs/heads/mergify/merge-queue/')) && '1' || '0' }}
-        run: &run-archive cargo nextest run --archive-file target/archive/tests.tar.zst --extract-to . --extract-overwrite --no-fail-fast --partition count:${{ matrix.shard }}/${{ env.PARTITIONS }}
+        run: >-
+          ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/host_shards.py --default ${{ matrix.shard }} ${{ env.PARTITIONS }}
+          --archive-file target/archive/tests.tar.zst --extract-to . --extract-overwrite
       - if: matrix.suite == 'default' && steps.archive.outputs.ready != 'true'
-        run: cargo nextest run --locked --no-fail-fast --partition count:${{ matrix.shard }}/${{ env.PARTITIONS }}
+        run: >-
+          ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/host_shards.py --default ${{ matrix.shard }} ${{ env.PARTITIONS }} --locked
       - if: matrix.suite == 'default' && matrix.shard == env.PARTITIONS
         shell: bash
         env:
@@ -335,7 +376,7 @@ jobs:
           # Only tests that explicitly build --native may batch this leg.
           KSCRIPT_TEST_BATCH_NATIVE: ${{ (runner.os == 'macOS' || runner.os == 'Windows') && (github.event_name != 'push' || startsWith(github.ref, 'refs/heads/mergify/merge-queue/')) && '1' || '0' }}
           KSCRIPT_TEST_DOCS_DIR: ${{ runner.temp }}/docs-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.shard }}
-        run: *run-archive
+        run: cargo nextest run --archive-file target/archive/tests.tar.zst --extract-to . --extract-overwrite --no-fail-fast --partition count:${{ matrix.shard }}/${{ env.PARTITIONS }}
       - if: matrix.suite == 'host' && (runner.os == 'Windows' || !inputs.archives) && env.PARTITIONS != 8 && inputs.only == '' && steps.archive.outputs.ready != 'true'
         env:
           KSCRIPT_REQUIRE_RELEASED_CATALOGUE: "1"
@@ -358,7 +399,7 @@ jobs:
       matrix:
         os: [macos-15]
         suite: [host]
-        shard: ${{ fromJSON(inputs.of == 4 && '[1, 2, 3, 4, 5, 6]' || inputs.shards) }}
+        shard: ${{ fromJSON(inputs.of == 4 && '[1, 2, 3]' || inputs.shards) }}
     env: *test-environment
     runs-on: *test-runner
     timeout-minutes: 25
@@ -380,17 +421,42 @@ jobs:
 
   frontend-default:
     needs: archives-default
-    # A filtered run uses the host suite alone.
-    if: ${{ !cancelled() && !inputs.docs && inputs.only == '' }}
+    if: ${{ !cancelled() && !inputs.docs && inputs.only == '' && contains(fromJSON(inputs.os), 'ubuntu-24.04') }}
     env: *test-environment
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(inputs.os) }}
+        os: [ubuntu-24.04]
+        suite: [default]
+        shard: ${{ fromJSON(inputs.of == 4 && '[1, 2, 3, 4, 5, 6]' || inputs.shards) }}
+    runs-on: *test-runner
+    timeout-minutes: 25
+    steps: *frontend-steps
+
+  frontend-default-macos:
+    needs: archives-default-macos
+    if: ${{ !cancelled() && !inputs.docs && inputs.only == '' && contains(fromJSON(inputs.os), 'macos-15') }}
+    env: *test-environment
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15]
         suite: [default]
         shard: ${{ fromJSON(inputs.of == 4 && '[1, 2, 3, 4, 5, 6, 7]' || inputs.shards) }}
-        exclude:
-          - {os: ubuntu-24.04, shard: 7}
+    runs-on: *test-runner
+    timeout-minutes: 25
+    steps: *frontend-steps
+
+  frontend-default-windows:
+    needs: archives-default-windows
+    if: ${{ !cancelled() && !inputs.docs && inputs.only == '' && contains(fromJSON(inputs.os), 'windows-2022') }}
+    env: *test-environment
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022]
+        suite: [default]
+        shard: ${{ fromJSON(inputs.of == 4 && '[1, 2, 3, 4, 5, 6, 7]' || inputs.shards) }}
     runs-on: *test-runner
     timeout-minutes: 25
     steps: *frontend-steps
@@ -459,7 +525,7 @@ jobs:
       - if: runner.os == 'Linux'
         run: rustup target add x86_64-unknown-linux-musl
       - run: python3 -B tools/catalogue.py fetch --output target
-      - uses: orimovo/scurry@v0.3.0-beta.1
+      - uses: orimovo/scurry@v0.3.0-beta.2
         env:
           KSCRIPT_TEST_DOCS_DIR: ${{ runner.temp }}/docs-${{ matrix.worker }}
         with:
@@ -476,7 +542,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - *test-checkout
-      - uses: orimovo/scurry@v0.3.0-beta.1
+      - uses: orimovo/scurry@v0.3.0-beta.2
         with:
           role: verify
           group: linux-host
@@ -501,7 +567,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - *test-checkout
-      - uses: orimovo/scurry@v0.3.0-beta.1
+      - uses: orimovo/scurry@v0.3.0-beta.2
         with:
           role: verify
           group: macos-host
