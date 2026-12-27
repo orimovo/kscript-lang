@@ -1,0 +1,139 @@
+name: Eight worker Linux host trial
+on:
+  push:
+    branches: [perf/weighted-eight-trial]
+    paths: ['.github/weighted/**', '.github/workflows/weighted.yml']
+permissions:
+  contents: read
+env:
+  FEATURES: host,lsp,mcp,fmt,debug,ide,fast-build
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  KSCRIPT_FAST_TARGET: x86_64-unknown-linux-musl
+  KSCRIPT_TEST_NO_OPT: '1'
+  KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
+  KSCRIPT_REQUIRE_RELEASED_CATALOGUE: '1'
+  RUSTC_WORKSPACE_WRAPPER: ${{ github.workspace }}/target/host-test-rustc.exe
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          cache-bin: 'false'
+          shared-key: frontend-frontend
+          save-if: false
+      - &prepare
+        name: Prepare pinned toolchain and catalogue
+        run: |
+          rustup target add x86_64-unknown-linux-musl
+          python3 -B tools/nextest.py
+          python3 -B tools/catalogue.py fetch --output target
+          # Apply the Windows test CLI's local LTO setting in this experiment only.
+          sed 's/if cfg!(windows)/if true/' tools/host_test_rustc.rs > target/probe.rs
+          grep -F 'if true {' target/probe.rs
+          rustc --edition=2024 target/probe.rs -o "$RUSTC_WORKSPACE_WRAPPER"
+      - name: Build the shared host archive
+        run: |
+          rustc --edition=2024 --test target/probe.rs -o target/wrapper-tests
+          target/wrapper-tests
+          mkdir bundle
+          cargo nextest archive --locked --features "$FEATURES" --bins --tests --archive-file bundle/tests.tar.zst
+      - name: Discover and assign every case
+        run: |
+          python3 -B .github/weighted/plan.py plan
+          (git rev-parse HEAD; rustc -Vv; pwd) > bundle/layout
+          sha256sum bundle/tests.tar.zst bundle/plan.json > bundle/sums
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: bundle-${{ github.run_attempt }}
+          path: bundle
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: inventory
+          path: bundle/plan.json
+          retention-days: 1
+          if-no-files-found: error
+  warm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    permissions:
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [warm]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+      - *checkout
+      - *prepare
+      - name: Wait for this attempt's archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/weighted/wait.sh
+      - &download
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: bundle-${{ github.run_attempt }}
+          path: bundle
+      - &run
+        name: Run nextest
+        env:
+          MODE: ${{ matrix.mode }}
+          SHARD: ${{ matrix.shard }}
+        run: |
+          (git rev-parse HEAD; rustc -Vv; pwd) | cmp - bundle/layout
+          sha256sum -c bundle/sums
+          python3 -B .github/weighted/plan.py "$MODE" "$SHARD"
+      - &report
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: report-${{ matrix.mode }}-${{ matrix.shard }}
+          path: target/nextest/default/junit.xml
+          if-no-files-found: error
+          retention-days: 1
+  delayed:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [weighted, four]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        exclude:
+          - {mode: four, shard: 5}
+          - {mode: four, shard: 6}
+          - {mode: four, shard: 7}
+          - {mode: four, shard: 8}
+    steps:
+      - *checkout
+      - *prepare
+      - *download
+      - *run
+      - *report
+  verify:
+    if: always()
+    needs: [build, warm, delayed]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - *checkout
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: '{inventory,report-*}'
+          path: results
+      - run: python3 -B .github/weighted/plan.py verify
+      - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped')
+        run: exit 1
