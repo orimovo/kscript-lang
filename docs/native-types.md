@@ -13,6 +13,8 @@ let total = price * 3    // GBP59.97
 let timeout = 5m + 30s
 ```
 
+The domain of an email may be written in any language. It is kept in its ASCII form: `"joan@bücher.example"` is `joan@xn--bcher-kva.example`, so two domains that look alike never print alike. A label that mixes Latin, Greek and Cyrillic letters, or uses full-width or mathematical stand-ins, is refused. The part before `@` takes ASCII only.
+
 Every currency in use has its own decimals: `ISK500`, `TRY12.50`, `KWD1.250`. More decimals are `KS_MONEY_PRECISION`, and a code that is no currency is `KS_CURRENCY`. Gold `XAU`, silver `XAG` and `XDR` count whole units. ⚠️ A known code with a digit after it is money, so a variable cannot be called `ALL1` or `TOP10`.
 
 Money prints in its literal form, so `echo price` prints `GBP19.99` and a negative amount prints `-GBP19.99`. The printed text is valid source and converts back to the same value. A float prints with a decimal point, so `GBP12.amount` prints `12.0`.

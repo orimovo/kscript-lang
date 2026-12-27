@@ -1,6 +1,6 @@
 # Types and values: old KScript against native
 
-[All areas](README.md). 108 of 122 work.
+[All areas](README.md). 109 of 122 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -72,7 +72,7 @@
 | 02-066 | Media types such as text/html; charset=utf-8 | ✅ Works |  | A string type with trim, lower and a pattern checks and tidies it; before, after and split read the parts. `mime` is planned (docs/native-types.md:194) |  |  |
 | 02-067 | Paths inside a site or store: depth, parent, segments, within, join | ✅ Works, written differently |  | `url.tidy`, `under`, `within`, `parent`, `segments`, `depth` of `kscript/url`. Test: kscript-libraries libraries/kscript-url/src/url.test.kscript `testPaths` |  |  |
 | 02-068 | Email addresses: tidy, name, domain, text methods | ✅ Works |  | email; other text methods through ->toString() Test: tests/extensions.rs |  |  |
-| 02-069 | Email addresses with unicode domains | ❌ Missing | low | Refused with its own code | joan@bücher.example is refused; the old version took it |  |
+| 02-069 | Email addresses with unicode domains | ✅ Works, written differently | low | A domain in any language, kept in its `xn--` form; mixed look-alike alphabets are refused (src/email.rs tests) | | |
 | 02-070 | Handles such as @joan | ✅ Works |  | handle, with @joan as a literal Test: tests/refinements.rs |  |  |
 | 02-071 | Slugs and their words | ✅ Works |  | slug Test: tests/native.rs |  |  |
 | 02-072 | Unique ids: check, tidy, version, time inside | ✅ Works |  | uuid; the time in a version 7 id is its first 12 digits as a number of milliseconds Test: tests/native_types.rs |  |  |
