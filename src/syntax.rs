@@ -244,6 +244,8 @@ pub struct ContractMethod {
     /// Parameter names and written types, in order.
     pub params: Vec<(String, String)>,
     pub result: Option<String>,
+    /// A struct may leave it out, and a call then answers null.
+    pub optional: bool,
     pub start: usize,
     pub end: usize,
 }
@@ -1707,6 +1709,8 @@ struct Parser<'a> {
     // function parsed had none.
     bodyless_ok: bool,
     bodyless: bool,
+    /// The method of a contract being read has `?` after its name.
+    maybe: bool,
     // Payload records a tagged enum lowers to, appended after the enum.
     variants: Vec<Stmt>,
     // Token index just past the braced body of the latest statement or
@@ -1791,6 +1795,7 @@ impl<'a> Parser<'a> {
             plain_records: Vec::new(),
             bodyless_ok: false,
             bodyless: false,
+            maybe: false,
             variants: Vec::new(),
             braced: usize::MAX,
             faults,
@@ -2308,6 +2313,7 @@ impl<'a> Parser<'a> {
             } else if self.text() == "fn" {
                 self.bodyless_ok = keyword.text == "interface";
                 self.bodyless = false;
+                self.maybe = false;
                 let method = self.function();
                 self.bodyless_ok = false;
                 let mut method = method?;
@@ -2326,7 +2332,16 @@ impl<'a> Parser<'a> {
                             "A contract method takes required typed parameters and no type parameters",
                         ));
                     }
+                    let optional = std::mem::take(&mut self.maybe);
+                    // Missing, it answers null.
+                    if optional
+                        && let Some(result) = &mut method.result
+                        && !result.ends_with('?')
+                    {
+                        result.push('?');
+                    }
                     contract.push(ContractMethod {
+                        optional,
                         name: method.name.clone(),
                         params: method
                             .params
@@ -4421,6 +4436,12 @@ impl<'a> Parser<'a> {
         let lambda = std::mem::take(&mut self.anonymous)
             || self.text() == "(" && self.at >= 4 && self.tokens[self.at - 2].text == "=";
         let name = if lambda { String::new() } else { self.name()? };
+        // `fn label?(): string` of a contract: a struct may leave it out.
+        if self.bodyless_ok && self.text() == "?" {
+            self.tokens[self.at].left = true;
+            self.bump();
+            self.maybe = true;
+        }
         let mut vars: Vec<(String, Option<String>)> = vec![];
         if !lambda && self.text() == "<" {
             self.join();

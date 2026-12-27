@@ -1257,3 +1257,17 @@ fn a_struct_with_plus_minus_and_times_takes_the_operators() {
     Script::new("struct A {\n    x: int\n    fn plus(other: A): A => other\n}\necho A(x: 1) + 1\n")
         .fails("check", "KS_TYPE");
 }
+
+/// Parity row 01-127.
+#[test]
+fn a_contract_method_with_a_question_mark_may_be_left_out() {
+    let source = "interface Shape {\n    fn area(): int\n    fn label?(): string\n}\nstruct Square {\n    side: int\n    fn area(): int => this.side * this.side\n}\nstruct Named {\n    fn area(): int => 1\n    fn label(): string => 'dot'\n}\nfn show(s: Shape) => echo \"{s->label() ?? 'shape'} {s->area()}\"\nshow(Square(side: 3))\nshow(Named())\n";
+    let s = Script::new(source);
+    assert_eq!(s.run(), "shape 9\ndot 1");
+    s.native(&s.0.join("main.test.kscript"), "shape 9\ndot 1\n", 0);
+    // The answer can be null, and a method without the mark is still needed.
+    Script::new("interface S { fn label?(): string }\nstruct A { x: int }\nfn f(s: S): string => s->label()\necho f(A(x: 1))\n")
+        .fails("check", "KS_NULLABLE");
+    Script::new("interface S { fn label(): string }\nstruct A { x: int }\nfn f(s: S) => echo s->label()\nf(A(x: 1))\n")
+        .fails("check", "KS_CONTRACT");
+}
