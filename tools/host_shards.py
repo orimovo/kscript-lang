@@ -1,5 +1,6 @@
-"""Assign host tests by duration and check the partition against JUnit."""
+"""Assign host and default tests by duration and check the partition against JUnit."""
 from collections import Counter
+import csv
 import json
 from pathlib import Path
 import subprocess
@@ -19,6 +20,14 @@ def durations(platform=sys.platform):
     return times
 
 
+def default_durations(platform=sys.platform):
+    # Run 52155928296, first nextest summary per frontend-default job. Sum
+    # PASS times by name per OS in ms. Keep names >= 2 s on at least one OS.
+    with Path(__file__).with_name("default_times.tsv").open(newline="") as table:
+        return {row["name"]: int(row[platform]) for row in csv.DictReader(table, delimiter="\t")
+                if int(row[platform]) > 0}
+
+
 # Both read the same site, exported once under a per-worker lock.
 SITE_TESTS = (
     "docs::host::library_pages_match_describe",
@@ -26,9 +35,9 @@ SITE_TESTS = (
 )
 
 
-def partition(cases, times, shard, count):
+def partition(cases, times, shard, count, *, default=False):
     if not 1 <= shard <= count:
-        raise ValueError("Invalid host shard")
+        raise ValueError("Invalid shard")
     # --exact selects a name across all binaries. Keep those cases together.
     groups = Counter(name for _, name in cases)
     costs = {name: times.get(name, 100 * copies) for name, copies in groups.items()}
@@ -37,6 +46,10 @@ def partition(cases, times, shard, count):
     if share:
         costs[first] += costs.pop(second)
     loads = [0] * count
+    if default:
+        # The last worker also compiles the formatter and checks examples.
+        # Reserve ~20 s across four slots, capped for small suites.
+        loads[-1] = min(80000, sum(costs.values()) // (2 * count))
     names = set()
     for name in sorted(costs, key=lambda key: (-costs[key], key)):
         index = loads.index(min(loads))
@@ -46,7 +59,7 @@ def partition(cases, times, shard, count):
             if share and name == first:
                 names.add(second)
     if not names:
-        raise ValueError("Empty host shard")
+        raise ValueError("Empty shard")
     return [case for case in cases if case[1] in names]
 
 
@@ -74,14 +87,24 @@ def batches(names, platform=sys.platform):
         yield names
 
 
-def main(shard, count, *build):
+def inventory(suites):
+    cases = []
+    for binary, suite in suites.items():
+        if suite["status"] != "listed":
+            raise ValueError(f"Cannot enumerate {binary}")
+        for name, case in suite["testcases"].items():
+            if not case["ignored"] and case["filter-match"]["status"] == "matches":
+                cases.append((binary, name))
+    return cases
+
+
+def main(shard, count, *build, default=False):
     # Discover from the actual archive or the identical local build. Never mix a
     # count-based fallback with weighted workers if a download fails.
     listing = subprocess.check_output(["cargo", "nextest", "list", *build, "--message-format", "json"])
-    suites = json.loads(listing)["rust-suites"]
-    cases = [(binary, name) for binary, suite in suites.items()
-             for name, case in suite["testcases"].items() if case["filter-match"]["status"] == "matches"]
-    expected = partition(cases, durations(), int(shard), int(count))
+    cases = inventory(json.loads(listing)["rust-suites"])
+    times = default_durations() if default else durations()
+    expected = partition(cases, times, int(shard), int(count), default=default)
     names = sorted({name for _, name in expected})
     report = Path("target/nextest/default/junit.xml")
     for batch in batches(names):
@@ -89,8 +112,12 @@ def main(shard, count, *build):
         subprocess.run(["cargo", "nextest", "run", *build, "--no-fail-fast", "--", "--exact", *batch], check=True)
         selected = set(batch)
         verify([case for case in expected if case[1] in selected], report)
-    print(f"Host shard {shard}/{count} verified {len(expected)} of {len(cases)} tests")
+    suite = "Default" if default else "Host"
+    print(f"{suite} shard {shard}/{count} verified {len(expected)} of {len(cases)} tests")
 
 
 if __name__ == "__main__":
-    main(*sys.argv[1:])
+    if sys.argv[1] == "--default":
+        main(*sys.argv[2:], default=True)
+    else:
+        main(*sys.argv[1:])

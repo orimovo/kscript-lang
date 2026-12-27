@@ -67,6 +67,7 @@ jobs:
       actions: read
     uses: ./.github/workflows/tests.yml
     with:
+      archives: true
       os: '["ubuntu-24.04"]'
       shards: ${{ inputs.tests && '[1]' || '[1, 2, 3]' }}
       of: ${{ inputs.tests && 1 || 3 }}
