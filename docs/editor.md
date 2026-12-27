@@ -68,6 +68,10 @@ Type the start of a name that the file does not have, and completion offers it w
 
 It never adds a library, never downloads and never writes a lock. After a new library import, `kscript lock` is yours to run as before. An import the file already has of the same place takes the name in its list. Without a granted folder nothing is offered. A project's first 256 scripts, up to 4 MiB, are read, and 32 of its libraries. A script is read again only when its file or its open text changes.
 
+## Names in migrations
+
+Inside the quotes of a migration step, completion offers the tables and columns that the project's migrations make. `dropColumn` or `renameColumn` of a column that none of them gives the table is warned as `KS_COLUMN`. The files are only read, and the order of migrations is not considered.
+
 ## Mistakes
 
 The editor shows what `kscript check` lists, while you type and for every file at once.

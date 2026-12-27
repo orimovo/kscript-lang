@@ -645,6 +645,7 @@ impl Server {
                 let named = named.as_ref().unwrap_or(&a);
                 if let Some(answer) = self
                     .import_complete(uri, &a, caret)
+                    .or_else(|| self.migration_names(uri, &a, caret))
                     .or_else(|| self.doc_complete(&a, caret))
                     .or_else(|| named.fence_complete(caret))
                     .or_else(|| a.route_complete(self, uri, caret))

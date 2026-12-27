@@ -17,6 +17,7 @@ mod features;
 mod holes;
 mod imports;
 mod markup;
+mod migrations;
 mod navigation;
 mod queries;
 mod routes;

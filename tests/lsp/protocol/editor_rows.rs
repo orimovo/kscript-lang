@@ -481,3 +481,46 @@ fn a_script_is_read_again_only_when_it_changes() {
     c.finish();
     fs::remove_dir_all(root).unwrap();
 }
+
+/// 09-117: a migration step takes the tables and columns that the project's
+/// migrations make.
+#[test]
+fn a_migration_names_its_tables_and_columns() {
+    use std::fs;
+    let (root, base) = block_workspace("migrations");
+    let folder = root.join("migrations");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(root.join("kscript.json"), "{\"schemaVersion\":1}").unwrap();
+    fs::write(
+        folder.join("a.kscript"),
+        "import \"kscript/migration\" as migration\nexport migration a {\n    create(\"books\") {\n        id()\n        string(\"title\")\n    }\n}\n",
+    )
+    .unwrap();
+    let mut c = Client::launch_with(&mut cli(), Some(&root));
+    if c.initialize()["workspaceSymbolProvider"] != true {
+        assert!(!cfg!(feature = "ide"), "workspace capabilities absent");
+        c.finish();
+        fs::remove_dir_all(root).unwrap();
+        return;
+    }
+    let uri = format!("{base}/migrations/b.kscript");
+    let text = "import \"kscript/migration\" as migration\nexport migration b {\n    table(\"books\") {\n        renameColumn(\"titel\", \"name\")\n        dropColumn(\"\")\n    }\n}\n";
+    let shown = c.open(&uri, text);
+    assert!(
+        shown.to_string().contains("gives books a column titel"),
+        "{shown}"
+    );
+    let reply = c.request(
+        "textDocument/completion",
+        json!({"textDocument":{"uri":uri},"position":{"line":4,"character":20}}),
+    );
+    let labels: Vec<_> = reply["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["label"].as_str().unwrap())
+        .collect();
+    assert_eq!(labels, ["id", "name", "title"], "{reply}");
+    c.finish();
+    fs::remove_dir_all(root).unwrap();
+}

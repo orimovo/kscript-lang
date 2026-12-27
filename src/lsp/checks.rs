@@ -196,6 +196,7 @@ impl Server {
                 doc.notes.push(note);
             }
         }
+        doc.notes.extend(self.migration_notes(uri, doc));
         doc.reach = lists;
     }
 
