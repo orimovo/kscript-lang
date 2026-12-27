@@ -183,6 +183,13 @@ fn owns",
     );
     let (status, data) = p.run(&["check", "main.test.kscript"]);
     assert_eq!(status, Some(0), "{data}");
+    // A misspelt ability of a model says which ones the model has (08-037).
+    let d = p.code(&head.replace("->can(edit)", "->can(Note.updat)"));
+    assert_eq!(d["code"], "KS_ARGUMENT", "{d}");
+    assert_eq!(
+        d["message"], "Note has no ability updat. It has: edit, view",
+        "{d}"
+    );
     // A duplicate ability.
     let d = p.code(&head.replace(
         "fn view(",

@@ -1,6 +1,6 @@
 # Language: old KScript against native
 
-[All areas](README.md). 101 of 129 work.
+[All areas](README.md). 102 of 129 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -60,7 +60,7 @@
 | 01-054 | retry: try work again | 🔨 Partly | medium | An add-on of a few lines: modifier retry&lt;T>(times: int) on fn(..): T, used as fn load(): T->retry(3) (docs/language.md:1145) | No library exports one, and a wait between tries needs the sleep program (01-028). Add-ons do not fit methods, closures or nested functions (docs/language.md:1170) | Ship retry in a library? |
 | 01-055 | Error types as values | ❌ Missing | low | kscript describe FILE lists them for tools | An error type has no name, description, fields or parent at run time |  |
 | 01-056 | Error codes with help | ✅ Works |  | kscript explain CODE and a why and help line in each report Test: tests/diagnostics.rs |  |  |
-| 01-057 | type with fields, defaults and methods | 🔨 Partly | low | struct with fields, optional fields, = defaults and methods (docs/language.md:1239) |  |  |
+| 01-057 | type with fields, defaults and methods | ✅ Works | low | struct fields with defaults, optional fields and methods, called with an arrow (docs/language.md:1239). Test: tests/own_methods.rs | | |
 | 01-058 | Rules for a value: value, validate, normalize | ✅ Works, written differently |  | type T with [string] { trim, lower, tidy, min, max, oneOf, not, pattern, check } and rule lines on a struct, each with a message of its own (docs/language.md#your-own-tidying-and-check) Test: tests/type_checks.rs, tests/rule_messages.rs |  |  |
 | 01-059 | construct: code that runs when a value is made | ✅ Works |  | A function that returns the struct, with defaults and worked-out fields: fn point(x: int, y: int = 0): Point => Point(x: x, y: y, sum: x + y). Point(...) itself always takes the fields. Choosing a kind from text: see 02-091 Test: tests/records.rs |  |  |
 | 01-060 | Check data against a type | ✅ Works |  | let u: User = data catch Type => return err.errors gives {path, code, expected} for every field (docs/language.md:1043). Is it a User: let u: User? = data catch => null, then u != null. Each type needs its own two-line function, since a type cannot be passed as a value Test: tests/boundary.rs |  |  |

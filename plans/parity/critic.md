@@ -1,6 +1,6 @@
 # Found at the end: old KScript against native
 
-[All areas](README.md). 16 of 23 work.
+[All areas](README.md). 17 of 23 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -10,7 +10,7 @@
 | 17-004 | Warn when a thrown or caught error name is misspelt | ✅ Works | high | `check` warns with `KS_ERROR_NAME` when a thrown or caught name looks like a slip. Test: tests/error_names.rs::a_slip_in_an_error_name_is_a_warning |  |  |
 | 17-005 | Warn when an error can escape without a catch | ❌ Missing | medium | @throws is checked against the body (14-105), callers are not told | A call that can throw NotFound at the top level gives no warning, and nothing lists the errors a call can raise |  |
 | 17-006 | Warn when two values can never be equal | ✅ Works | medium | `==` and `!=` between types that can never be equal are KS_TYPE Test: tests/match_arms.rs::values_that_are_never_equal_are_refused |  |  |
-| 17-007 | Warn about text and comments that do not do what they look like | ❌ Missing | medium | None | 'Hi {name}' prints the braces, and minutes // per is minutes because // starts a comment. Both pass check with no warning |  |
+| 17-007 | Warn about text and comments that do not do what they look like | ✅ Works | medium | `check` warns about a name of the file in braces in single quotes (KS_PLAIN_BRACES) and about `let h = minutes // 60` (KS_COMMENT_DIVIDE). Test: tests/lint.rs | | |
 | 17-008 | Run finally when a script is stopped with Ctrl+C, and end with code 130 | ❌ Missing | medium | None: the process ends at once by the signal | finally does not run, so a temporary folder, a lock file or a started program stays behind. The old version printed tidied and ended with 130 | Which cleanup may still run, and for how long? |
 | 17-009 | Accept a request whose body length is not known first (chunked), and Expect: 100-continue | ✅ Works |  | `Expect: 100-continue` is answered and a plain `Transfer-Encoding: chunked` is read by the server, up to 1 MiB (docs/security.md, Chunked bodies). Tests: `sockets::tests::heads`, kscript-libraries/tests/http_requests.py |  |  |
 | 17-010 | Serve on an IPv6 address | ❌ Missing | low | IPv4 only (kscript help serve). A proxy in front can listen on IPv6 | --listen and --listen-public take IPv4 only, and the refusal says a grant is missing instead of naming IPv6 |  |
