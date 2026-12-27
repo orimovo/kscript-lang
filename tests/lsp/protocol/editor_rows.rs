@@ -410,3 +410,27 @@ fn a_name_from_elsewhere_is_offered_with_its_import() {
     c.finish();
     fs::remove_dir_all(parent).unwrap();
 }
+
+/// 02-110 and 14-097: an editor formats each block with the formatter it has
+/// for that language, and `kscript fmt` leaves the block as it is written.
+#[cfg(feature = "fmt")]
+#[test]
+fn a_block_names_what_its_formatter_must_keep() {
+    let Some(mut c) = Client::editor() else {
+        return;
+    };
+    let uri = "untitled:blocks";
+    let source = "let  q = ```sql\nselect  *  from t where id = {id}\n```\n";
+    c.open(uri, source);
+    let reply = c.request("kscript/formatWithFences", point(uri, 0, 0));
+    let text = reply["text"].as_str().unwrap();
+    assert!(
+        text.contains("select  *  from t where id = {id}\n"),
+        "{text}"
+    );
+    let fence = &reply["fences"][0];
+    assert_eq!(fence["language"], "sql");
+    assert_eq!(fence["holes"], json!(["{id}"]));
+    assert_eq!(fence["length"], 3);
+    c.finish();
+}

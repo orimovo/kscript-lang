@@ -13,6 +13,8 @@ use std::{
 mod analysis;
 mod checks;
 mod features;
+#[cfg(feature = "fmt")]
+mod holes;
 mod imports;
 mod markup;
 mod navigation;

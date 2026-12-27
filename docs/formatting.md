@@ -69,6 +69,18 @@ It never adds a line break to a long line. `=>` and the `{` of a body stay on th
 
 It never adds a blank line. There are no style options. It does not load imports, and files over 4 MiB are refused (`KS_LIMIT`).
 
+## Text blocks
+
+`kscript fmt` keeps the text of a ```` ``` ```` block as it is written.
+
+**Decision (27 December).** In an editor, a block is formatted by the formatter that the editor already has for the block's language, such as SQL, JSON, CSS or HTML. KScript ships none. Without one, the block stays as typed.
+
+| Rule | Behaviour |
+| --- | --- |
+| What KScript or a library fills in, such as `{id}`, `{$brand}`, the slots of an HTML block, and `?`, `:name` or `$1` in SQL | Has to come out unchanged, in the same order. Otherwise the block stays as typed |
+| Who tells the editor | `kscript/formatWithFences` gives each block's language, place and these pieces (`holes`) |
+| The extension | ⚠️ Does not do this yet. It is work in kscript-libraries |
+
 ## Find mistakes
 
 ```sh

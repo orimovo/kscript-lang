@@ -27,7 +27,8 @@ The quick fix's title in the editor reads `Declare Import .. with ..`: kscript/l
 | Row | Why |
 | --- | --- |
 | 14-047 | Calling a function value of the paused program needs VM work that the debugger refuses on purpose |
-| 03-107, 02-110, 14-097 | Need the compiler or the formatter, and for blocks a decision: their text is kept as written |
+| 03-107 | Needs the compiler and the mask library |
+| 02-110, 14-097 | Decided on 27 December: the editor uses the formatter it has for a block's language, and `kscript fmt` keeps blocks as written ([rule](../docs/formatting.md#text-blocks)). The server side is done (`holes` in `kscript/formatWithFences`); the extension is not |
 | 07-079 | Needs a language for `.ks.css` in the extension before the server can help |
 | 14-071 | Moving a type to its own file needs an edit that creates a file, which the protocol library cannot say |
 | 14-075 | Left to a follow-up by [docs parity](../docs/docs-parity.md) |

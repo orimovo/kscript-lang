@@ -390,13 +390,17 @@ impl Analysis<'_> {
             .filter(|(_, t)| t.starts_with("```"))
             .take(128)
             .filter_map(|(i, t)| {
-                let (language, rest) = t[3..].split_once('\n')?;
-                let end = i + t.len() - 3;
+                // A longer fence holds a shorter one, and ends with as many.
+                let marks = t.len() - t.trim_start_matches('`').len();
+                let (language, rest) = t[marks..].split_once('\n')?;
+                let end = i + t.len() - marks;
                 let start = i + t.len() - rest.len();
+                let language = language.trim();
                 Some(json!({
-                    "language":language.trim(), "text":&text[start..end],
+                    "language":language, "text":&text[start..end],
                     "start":text[..start].encode_utf16().count(),
-                    "end":text[..end].encode_utf16().count(), "indent":"", "length":3
+                    "end":text[..end].encode_utf16().count(), "indent":"", "length":marks,
+                    "holes":super::holes::holes(language, &text[start..end])
                 }))
             })
             .collect();
