@@ -67,7 +67,9 @@ fn the_examples_of_built_in_methods_print_what_they_say() {
     let folder = temp_dir("method-examples");
     for line in TABLE.lines() {
         let cells: Vec<_> = line.split('\t').collect();
-        if cells[4].is_empty() {
+        // A build without the host has no clock to ask.
+        let clock = cells[4].contains("->toDate()->is");
+        if cells[4].is_empty() || clock && !cfg!(feature = "host") {
             continue;
         }
         fs::write(
