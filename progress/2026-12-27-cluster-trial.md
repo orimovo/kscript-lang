@@ -6,3 +6,10 @@ Keep all normal branch checks and the existing merge workflows. Compare
 per-test outcomes and elapsed time including setup and shutdown. The
 sandbox needs explicit files, tools and loopback networking. Count missing
 inputs as trial failures. Results pending the first push.
+
+Run 52130777308 matched all 3,022 host names. Nextest passed all in
+366 seconds end to end. Maelstrom failed 334 and ran another seven meter
+cases. Its workers lacked rustc, Python, core utilities and local lookup.
+The second trial supplies those tools, selects the host package and starts
+the workers after the shared archive. Check worker disconnects against
+administrative stop and compare every name and outcome again.

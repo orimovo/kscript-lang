@@ -21,6 +21,7 @@ env:
 
 jobs:
   broker:
+    needs: archive
     runs-on: ubuntu-24.04
     timeout-minutes: 18
     steps:
@@ -33,6 +34,7 @@ jobs:
         with:
           component: maelstrom-broker
   worker:
+    needs: archive
     runs-on: ubuntu-24.04
     timeout-minutes: 18
     strategy:
@@ -46,6 +48,7 @@ jobs:
         with:
           component: maelstrom-worker
   client:
+    needs: archive
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -58,8 +61,14 @@ jobs:
           python3 -B tools/catalogue.py fetch --output target
           rustc --edition=2024 tools/host_test_rustc.rs -o "$RUSTC_WORKSPACE_WRAPPER"
       - run: bash .github/cluster/install.sh cargo-maelstrom
-      - name: Compile the cluster suite
-        run: cargo test --no-run --locked --features "$FEATURES" --bins --tests
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: compiled
+      - name: Restore the shared test build
+        run: |
+          cargo fetch --locked
+          tar --zstd -xf compiled.tar.zst
+          cargo test --locked --offline --no-run --features "$FEATURES" --bins --tests
       - run: python3 -B .github/cluster/inputs.py
       - name: Distribute host tests
         uses: ./.github/cluster
@@ -75,8 +84,8 @@ jobs:
           path: target/**/test-listing.toml
           retention-days: 1
   shutdown:
-    needs: client
-    if: always()
+    needs: [archive, client]
+    if: always() && needs.archive.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
@@ -90,9 +99,24 @@ jobs:
     timeout-minutes: 10
     steps:
       - *checkout
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          cache-bin: 'false'
+          shared-key: frontend-frontend
+          save-if: false
       - *prepare
-      - name: Compile and archive the control suite
+      - name: Compile and archive the shared suite
         run: cargo nextest archive --locked --features "$FEATURES" --bins --tests --archive-file target/control.tar.zst
+      - name: Preserve build fingerprints and source timestamps
+        run: |
+          git ls-files -z > "$RUNNER_TEMP/sources"
+          tar -I 'zstd -1 -T0' -cf compiled.tar.zst --null -T "$RUNNER_TEMP/sources" target/debug target/host-test-rustc.exe
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: compiled
+          path: compiled.tar.zst
+          retention-days: 1
+          compression-level: 0
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
           name: control
