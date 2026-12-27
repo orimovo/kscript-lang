@@ -352,6 +352,33 @@ impl Site {
     }
 }
 
+#[test]
+fn a_site_without_a_provider_still_builds_native() {
+    let project = Project::new("native");
+    fs::create_dir(project.0.join("web")).unwrap();
+    let web = json!({"schemaVersion": 1, "kind": "library", "name": "acme/web",
+        "version": "1.0.0", "exports": {".": "index.kscript"}});
+    project.put("web/kscript.json", &web.to_string());
+    project.put(
+        "web/index.kscript",
+        "export fn reply(text: string): bool => hostSend(text)\n",
+    );
+    project.put(
+        "web.kscript",
+        "import \"acme/web\" as web\nfn serve() {\n    web.reply(\"\")\n}\nserve()\n",
+    );
+    let manifest = json!({"schemaVersion": 1,
+        "dependencies": {"acme/web": {"path": "web", "host": ["listen"]}}});
+    project.put("kscript.json", &manifest.to_string());
+    for words in [
+        &["lock", "web.kscript"][..],
+        &["build", "web.kscript", "--out", "app", "--native"],
+    ] {
+        let output = project.command(words, &[]).output().unwrap();
+        assert!(output.status.success(), "{words:?}: {output:?}");
+    }
+}
+
 // Writes down what it was told of the workers, and answers each frame with `v`.
 const COUNTS: &str = r#"#!/bin/sh
 echo "${KSCRIPT_SERVE_WORKERS:-unset}" >> told

@@ -714,9 +714,13 @@ pub(crate) fn verify(modules: &[Module], test: bool, mode: Mode, demand: Demand)
             // The shell checks its code more than once, and says it once.
             static SAID: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
             let mut said = SAID.lock().unwrap_or_else(|held| held.into_inner());
-            if *said != notice {
+            // By the digests too: another change of the same library is told.
+            let digests = own.iter().flat_map(|name| records(&found.packages, name));
+            let digests: Vec<&Value> = digests.map(|(_, file)| &file["sha256"]).collect();
+            let told = format!("{notice}{}", json!(digests));
+            if *said != told {
                 eprintln!("{notice}");
-                *said = notice;
+                *said = told;
             }
         }
         return Ok(data);

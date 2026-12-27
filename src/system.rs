@@ -659,6 +659,7 @@ pub fn run<T, E, F: Fn() -> Result<T, E>>(
         HOST.with_borrow_mut(|host| host.start = None);
         if started > 1 {
             crate::memory::started(started - 1);
+            crate::service::serving(started - 1);
             unavailable(&result, error_code);
         }
         result
