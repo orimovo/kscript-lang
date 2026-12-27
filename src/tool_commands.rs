@@ -6,7 +6,7 @@ pub(super) const CHROME: &str = "kscript/chrome";
 const PROJECT: &str = ".kscript-tools";
 
 /// The name of a registration's file. The editor library's is its command.
-fn key(command: &str, id: &str) -> String {
+pub(super) fn key(command: &str, id: &str) -> String {
     match id {
         IDE => command.to_owned(),
         _ => format!("{command}+{}", id.replace('/', "+")),

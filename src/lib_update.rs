@@ -53,13 +53,25 @@ pub(super) fn newer(version: &str, had: Option<&str>) -> bool {
     }
 }
 
-fn outcome(id: &str, version: Option<&str>, reason: &str) -> Value {
+pub(super) fn outcome(id: &str, version: Option<&str>, reason: &str) -> Value {
     json!({"package": id, "version": version, "reason": reason})
 }
 
 /// Why an update of packages that were named changes nothing.
-fn refused(id: &str, reason: &str) -> Value {
+pub(super) fn refused(id: &str, reason: &str) -> Value {
     let (message, help) = match reason {
+        "local" => (
+            "This tool was added from a folder, not from the KScript release",
+            "Add it again from its folder: kscript lib add ./FOLDER --global",
+        ),
+        "right" => (
+            "The new version needs a right, which a user-wide tool cannot have",
+            "The old version stays. Add the library to a project to give it the right.",
+        ),
+        "command" => (
+            "The new version no longer offers a user-wide command like this one",
+            "The old version stays. Add the new one to a project.",
+        ),
         "changed" => (
             "The folder of this library was changed",
             "Move the folder away, so that your changes stay in it, then update again.",

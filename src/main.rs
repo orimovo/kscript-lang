@@ -1689,13 +1689,24 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
                         let has = |flag: &str| more.iter().any(|arg| arg == flag);
                         let names: Vec<_> = more
                             .iter()
-                            .filter(|arg| !matches!(arg.as_str(), "--dry-run" | "--anyway"))
+                            .filter(|arg| {
+                                !matches!(arg.as_str(), "--dry-run" | "--anyway" | "--global")
+                            })
                             .cloned()
                             .collect();
                         if names.iter().any(|name| name.starts_with('-')) {
                             return Err(usage());
                         }
-                        modules::commands::update(&names, has("--dry-run"), has("--anyway"))?
+                        match (has("--global"), has("--anyway")) {
+                            // There is no program to compile.
+                            (true, true) => return Err(usage()),
+                            (true, false) => {
+                                modules::commands::update_global(&names, has("--dry-run"))?
+                            }
+                            (false, anyway) => {
+                                modules::commands::update(&names, has("--dry-run"), anyway)?
+                            }
+                        }
                     }
                     _ => return Err(usage()),
                 }

@@ -1052,3 +1052,104 @@ mod rights {
         app.fails(&["lock", "main.kscript"], "KS_GRANT");
     }
 }
+
+/// A library with one command, `name`, whose export returns `body`.
+fn tool(name: &str, version: &str, body: &str) -> Package {
+    let source = format!("export fn run(args: list): map => {body}");
+    Package::new(&format!("kscript/{name}"), version)
+        .file("src/index.kscript", &source)
+        .command(name, "run")
+}
+
+/// Two user-wide tools and one from a folder, then a release where `greet` is
+/// newer.
+fn tooled(greet: &str) -> App {
+    let old = tool("greet", "1.0.0", "{said: 1}");
+    let shout = tool("shout", "1.0.0", "{said: 1}");
+    let mut app = App::new(Catalogue::new().add(old).add(shout));
+    app.ok(&["lib", "add", "kscript/greet", "--global"]);
+    app.ok(&["lib", "add", "kscript/shout", "--global"]);
+    fs::create_dir_all(app.root.join("own/src")).unwrap();
+    let manifest = r#"{"schemaVersion":1,"kind":"library","name":"acme/own","version":"1.0.0","exports":{".":"src/index.kscript"},"commands":{"own":"run"}}"#;
+    app.put("own/kscript.json", manifest);
+    let source = "export fn run(args: list): map => {said: 1}";
+    app.put("own/src/index.kscript", source);
+    app.ok(&["lib", "add", "./own", "--global"]);
+    let new = tool("greet", "1.1.0", greet);
+    let same = tool("shout", "1.0.0", "{said: 1}");
+    app.catalogue = Catalogue::new().add(new).add(same).build();
+    app
+}
+
+fn tools(app: &App) -> [String; 3] {
+    ["greet+kscript+greet", "shout+kscript+shout", "own+acme+own"]
+        .map(|name| app.text(&format!("home/tools/{name}.json")))
+}
+
+#[test]
+fn a_global_update_moves_the_tools_and_leaves_the_project() {
+    let app = tooled("{said: 2}");
+    app.put("main.kscript", "echo 1");
+    let (project, before) = (app.state(), tools(&app));
+    let dry = app.ok(&["lib", "update", "--global", "--dry-run"]);
+    assert_eq!(dry["updated"][0]["to"], "1.1.0", "{dry}");
+    assert_eq!(dry["changed"], false);
+    assert_eq!(tools(&app), before);
+
+    let reply = app.ok(&["lib", "update", "--global"]);
+    assert_eq!(reply["updated"].as_array().unwrap().len(), 1, "{reply}");
+    assert_eq!(reply["changed"], true);
+    assert_eq!(reason(&reply, "kscript/shout"), "current");
+    assert_eq!(reason(&reply, "acme/own"), "local");
+    assert_eq!(app.ok(&["greet"])["said"], 2);
+    assert_eq!(tools(&app)[1..], before[1..]);
+    assert_eq!(app.state(), project);
+
+    let fails = |more: &[&str], code: &str| {
+        let args = [&["lib", "update", "--global"], more].concat();
+        app.fails(&args, code);
+    };
+    fails(&["acme/own"], "KS_PACKAGE_CONFLICT");
+    fails(&["kscript/none"], "KS_PACKAGE_NOT_FOUND");
+    fails(&["--anyway"], "KS_USAGE");
+    fails(&["--env", "prod"], "KS_TOOL_ENVIRONMENT");
+}
+
+#[cfg(feature = "host")]
+#[test]
+fn a_tool_that_needs_a_right_stays() {
+    let mut app = tooled("{said: 2}");
+    // The new one runs inside a project, with the rights of that project.
+    let greet = tool("greet", "1.1.0", "{said: 2}").program("greet", "run");
+    let same = tool("shout", "1.0.0", "{said: 1}");
+    app.catalogue = Catalogue::new().add(greet).add(same).build();
+    let before = tools(&app);
+    let reply = app.ok(&["lib", "update", "--global"]);
+    assert_eq!(reason(&reply, "kscript/greet"), "right", "{reply}");
+    assert_eq!(reply["changed"], false);
+    assert_eq!(tools(&app), before);
+}
+
+#[test]
+fn a_global_update_that_fails_changes_nothing() {
+    let mut app = tooled("{said: 2}");
+    let greet = tool("greet", "1.1.0", "{said: 2}");
+    let broken = tool("shout", "1.1.0", "{said: missing}");
+    app.catalogue = Catalogue::new().add(greet).add(broken).build();
+    let before = tools(&app);
+    let output = app.output(&["lib", "update", "--global"]);
+    assert!(!output.status.success(), "{output:?}");
+    assert_eq!(tools(&app), before);
+}
+
+/// A tool that comes with kscript is declared by its version.
+#[test]
+fn a_global_update_keeps_a_declared_tool_that_is_current() {
+    let app = App::new(Catalogue::new());
+    fs::create_dir_all(app.root.join("home")).unwrap();
+    let declared = r#"{"schemaVersion":1,"dependencies":{"kscript/fmt":{"version":"0.1.0"}}}"#;
+    app.put("home/kscript.json", declared);
+    let reply = app.ok(&["lib", "update", "--global"]);
+    assert_eq!(reason(&reply, "kscript/fmt"), "current");
+    assert_eq!(app.text("home/kscript.json"), declared);
+}

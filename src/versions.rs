@@ -371,7 +371,7 @@ impl Home {
     }
 
     /// The first of these that names a release, for a command on `named`.
-    fn wanted(&self, named: Option<&Path>) -> Result<Wanted> {
+    fn wanted(&self, named: Option<&Path>, user_wide: bool) -> Result<Wanted> {
         if let Some(value) = env::var_os(ASKED).filter(|value| !value.is_empty()) {
             let value = value.to_string_lossy();
             return Ok(Wanted {
@@ -380,7 +380,7 @@ impl Home {
                 file: None,
             });
         }
-        if let Some(file) = project(named)
+        if let Some(file) = project(named).filter(|_| !user_wide)
             && let Some(spec) = pinned(&file)
         {
             return Ok(Wanted {
@@ -575,6 +575,13 @@ fn download(url: &str, size: usize) -> Option<Vec<u8>> {
     crate::releases::fetch(url, size)
 }
 
+/// Whether the command is about the user's own tools, which no project's pin
+/// chooses a release for.
+fn user_wide(args: &[OsString]) -> bool {
+    let word = |at: usize| args.get(at).and_then(|a| a.to_str());
+    word(0) == Some("lib") && word(1) == Some("update") && args.iter().any(|a| a == "--global")
+}
+
 /// Runs the release that is asked for here, when that is another one. None
 /// means that this command runs it.
 pub(crate) fn switch() -> Result<Option<ExitCode>> {
@@ -602,7 +609,7 @@ pub(crate) fn switch() -> Result<Option<ExitCode>> {
     if home.kept {
         return Ok(None);
     }
-    let wanted = home.wanted(named(&args).as_deref())?;
+    let wanted = home.wanted(named(&args).as_deref(), user_wide(&args))?;
     let version = match home.pick(&wanted.spec, wanted.by) {
         Some(version) => version,
         None if wanted.by == "project" && too_old(&wanted.spec) => {
@@ -684,7 +691,7 @@ pub(crate) fn command(words: &[String]) -> Result<Value> {
         [] => show(&home),
         ["list"] => Ok(list(&home)),
         ["install"] => {
-            let wanted = home.wanted(None)?;
+            let wanted = home.wanted(None, false)?;
             if wanted.by == "installed" {
                 return Err(usage());
             }
@@ -704,7 +711,7 @@ pub(crate) fn command(words: &[String]) -> Result<Value> {
 }
 
 fn show(home: &Home) -> Result<Value> {
-    let wanted = home.wanted(None)?;
+    let wanted = home.wanted(None, false)?;
     let version = home.pick(&wanted.spec, wanted.by);
     let path = version.as_deref().map(|version| home.binary(version));
     let mut value = wanted.describe(json!({
@@ -721,7 +728,7 @@ fn show(home: &Home) -> Result<Value> {
 }
 
 fn list(home: &Home) -> Value {
-    let wanted = home.wanted(None).ok();
+    let wanted = home.wanted(None, false).ok();
     let here = wanted.and_then(|wanted| home.pick(&wanted.spec, wanted.by));
     let default = home.default_version();
     let versions: Vec<Value> = home
@@ -748,7 +755,7 @@ fn installed(home: &Home, version: &str) -> Result<Value> {
 
 /// Says when something else still picks another release in this folder.
 fn overridden(home: &Home, version: &str, mut reply: Value) -> Value {
-    if let Ok(wanted) = home.wanted(None)
+    if let Ok(wanted) = home.wanted(None, false)
         && matches!(wanted.by, "variable" | "project")
         && !asks(&wanted.spec, version)
     {

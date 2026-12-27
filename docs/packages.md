@@ -202,7 +202,7 @@ Neither list command creates a directory, modifies a lock or executes a command.
 | `kscript lib add PACKAGE` | Installs the package and every shared package it declares, all or nothing. A package you already have is never changed: it is listed as kept. A copy whose folder is gone comes back as `kscript.json` pins it. Prints what still needs your permission and grants nothing |
 | `kscript lib add ./FOLDER` | Takes a library of your own, inside the project, by its path. It stays where it is and gets no right |
 | `kscript lib add PACKAGE --allow service` | Also gives the rights you type (`service`, `listen`, `write`, `edit`, with commas between them) to the packages that ask for them, and prints which. A right that none of them asks for is refused |
-| `kscript lib update [PACKAGE...]` | [Moves libraries up](#move-libraries-up) to the versions of your KScript release |
+| `kscript lib update [PACKAGE...]` | [Moves libraries up](#move-libraries-up) to the versions of your KScript release. With `--global`, [your user-wide tools](#your-user-wide-tools) |
 | `kscript lib remove PACKAGE...` | Removes the declaration, the pin and the folder. A folder that was changed or is broken is left and named. Refused with `KS_PACKAGE_CONFLICT` while another installed library needs the package. Prints the grants that went with it and the packages nothing needs any more |
 | `kscript lib why PACKAGE` | Version, grants, the libraries that need it and the [bundles](#decision-one-import-for-several-libraries) that offer it |
 
@@ -241,6 +241,20 @@ $ kscript lib update
 | `compiles` in the reply | Also said when nothing moved. `false` when the main program does not compile, or lacks a right. `null` without a main program |
 | `kscript.lock` and `kscript.dev.lock` | Both are renewed for the libraries that moved, or neither is. A lock that the project does not have is not made. `locks` in the reply says which happened |
 | All or nothing | A failure puts everything back. If the command is killed, the next `kscript lib get`, `add`, `why` or `update` repairs the folders |
+
+#### Your user-wide tools
+
+`kscript lib update [PACKAGE...] --global [--dry-run]` moves the tools that `kscript lib list --global` shows. It reads and writes nothing of the project you stand in, and a version that the project pins does not choose the release. The reply has the same shape, with `scope` `Global`.
+
+| Tool | What happens |
+| --- | --- |
+| A `kscript/` command with a newer release | Its stored copy is replaced. All of them, or none |
+| The new version needs a project's rights | Stays, `reason` `right`. Nothing gives a user-wide tool a right |
+| The new version has no command of that name | Stays, `reason` `command` |
+| Added from a folder | Stays, `reason` `local`. Add it again from the folder |
+| Declared by its version, such as `kscript/fmt` | Comes with `kscript` itself, so it is current |
+
+Naming a tool that cannot move is refused with `KS_PACKAGE_CONFLICT`. After `kscript/ide` or `kscript/chrome` moved, run `kscript ide install` or `kscript chrome extension` again.
 
 A project of the last KScript release, for example from `kscript make app shop --fullstack`:
 

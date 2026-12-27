@@ -207,6 +207,7 @@ Examples
             r#"kscript lib list [--global]
   kscript lib add PACKAGE[@VERSION] [--allow RIGHT,...] [--global]
   kscript lib update [PACKAGE...] [--dry-run] [--anyway]
+  kscript lib update [PACKAGE...] --global [--dry-run]
   kscript lib remove PACKAGE...
   kscript lib why PACKAGE
   kscript lib get [--global] [--omit=LABEL,...]
@@ -217,7 +218,8 @@ Examples
             none but those after --allow: service, listen, write, edit
   update    Move libraries up to the versions of this KScript release. Changes
             nothing when the main program would not compile, except with
-            --anyway. Needs no network and gives no rights
+            --anyway. Needs no network and gives no rights. With --global it
+            moves your user-wide tools and leaves the project alone
   remove    Take packages out of the project with their permissions
   why       Show which libraries need a package and which offer it as a member
   get       Save the selection for the current manifest
@@ -226,6 +228,7 @@ Examples
   kscript lib add kscript/html
   kscript lib add kscript/worker --allow service
   kscript lib update --dry-run
+  kscript lib update --global
   kscript lib list --global
   kscript lib get --omit=dev,local,ci"#
         }

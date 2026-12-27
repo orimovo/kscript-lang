@@ -26,10 +26,13 @@ pub(crate) use tools_registry::{available, discovery, registrations};
 
 #[path = "lib_change.rs"]
 mod change;
+#[path = "lib_global.rs"]
+mod global;
 #[path = "install.rs"]
 mod install;
 #[path = "lib_update.rs"]
 mod update;
+pub(crate) use global::update_global;
 pub(crate) use install::{remove, why};
 pub(crate) use update::update;
 
