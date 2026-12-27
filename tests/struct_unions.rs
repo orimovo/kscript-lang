@@ -87,21 +87,36 @@ impl Project {
 
     // The VM and the standalone executable print the same lines.
     fn parity(&self, expected: &str) {
+        self.parity_with(expected, None);
+    }
+
+    fn parity_with(&self, expected: &str, built: Option<&std::process::Output>) {
         self.invoke("check", &[], 0);
         assert_eq!(self.invoke("run", &[], 0)["output"], expected);
-        let native = self.native();
+        let native = match built {
+            Some(output) => output,
+            None => &self.native(),
+        };
         assert_eq!(native.status.code(), Some(0), "{native:?}");
         assert_eq!(native.stdout, format!("{expected}\n").as_bytes());
     }
 
     // A failure at run time has the same code in both, and no value in it.
     fn parity_fails(&self, code: &str) {
+        self.parity_fails_with(code, None);
+    }
+
+    fn parity_fails_with(&self, code: &str, built: Option<&std::process::Output>) {
         self.invoke("check", &[], 0);
         let failed = self.invoke("run", &[], 3);
         assert_eq!(failed["code"], code, "{failed}");
         assert!(!failed.to_string().contains(UNSHOWN));
-        let native = self.native();
-        let stderr = String::from_utf8(native.stderr).unwrap();
+        let native = match built {
+            Some(output) => output,
+            None => &self.native(),
+        };
+        assert_eq!(native.status.code(), Some(3), "{native:?}");
+        let stderr = std::str::from_utf8(&native.stderr).unwrap();
         assert_eq!(stderr.split_whitespace().next(), Some(code), "{stderr}");
         assert!(!stderr.contains(UNSHOWN));
     }
@@ -292,6 +307,7 @@ fn a_member_may_have_a_function_field() {
 
 #[test]
 fn a_value_checked_as_another_struct_is_no_longer_the_member() {
+    let mut cases = Vec::new();
     for (admin, guest) in [
         ("", ""),
         (", level: private set int = 0", ", level: int"),
@@ -306,13 +322,23 @@ fn a_value_checked_as_another_struct_is_no_longer_the_member() {
             "let a: Who = Admin(name: \"a\")\nlet open: any = a",
         ] {
             let source = format!("{types}{start}\nlet g: Guest = open\n");
-            Project::new(&format!("{source}echo role(g)")).parity("guest");
-            Project::new(&format!("{source}echo [g]->map(role)")).parity_fails("KS_TYPE");
+            cases.push((format!("{source}echo role(g)"), true));
+            cases.push((format!("{source}echo [g]->map(role)"), false));
         }
-        Project::new(&format!(
+        cases.push((format!(
             "{types}fn demote(a: Admin): Guest => a\nlet g = demote(Admin(name: \"a\"))\necho [g]->map(role)"
-        ))
-        .parity_fails("KS_TYPE");
+        ), false));
+    }
+    let (sources, success): (Vec<_>, Vec<_>) = cases.into_iter().unzip();
+    let results = crate::support::program::native_probes("", &sources, &[]);
+    for (i, source) in sources.iter().enumerate() {
+        let project = Project::new(source);
+        let built = results.as_ref().map(|batch| &batch[i]);
+        if success[i] {
+            project.parity_with("guest", built);
+        } else {
+            project.parity_fails_with("KS_TYPE", built);
+        }
     }
 }
 
