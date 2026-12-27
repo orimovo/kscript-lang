@@ -1,14 +1,17 @@
 //! `kscript css` and the standalone kscript-css.
 use serde_json::Value;
+use std::process::Command;
+#[cfg(feature = "css")]
 use std::{
     fs,
     path::PathBuf,
-    process::Command,
     sync::atomic::{AtomicUsize, Ordering},
 };
 
+#[cfg(feature = "css")]
 struct Project(PathBuf);
 
+#[cfg(feature = "css")]
 impl Project {
     fn new() -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
@@ -22,6 +25,7 @@ impl Project {
     }
 }
 
+#[cfg(feature = "css")]
 impl Drop for Project {
     fn drop(&mut self) {
         fs::remove_dir_all(&self.0).unwrap();

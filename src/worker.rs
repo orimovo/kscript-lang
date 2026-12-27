@@ -9,7 +9,7 @@ use serde_json::Value;
 use std::{
     env,
     io::{Read, Write},
-    path::{Path, PathBuf},
+    path::PathBuf,
     process::{Child, ExitCode, Stdio},
     sync::atomic::{AtomicBool, Ordering},
     thread,
@@ -55,10 +55,11 @@ pub(crate) fn graph(dev: bool, locked: bool) -> Result<Vec<modules::Module>> {
 }
 
 /// Whether a program is one that `graph` made.
+#[cfg(feature = "fast-build")]
 pub(crate) fn made(graph: &[modules::Module]) -> bool {
     graph
         .last()
-        .is_some_and(|m| m.path == Path::new(modules::WORK))
+        .is_some_and(|m| m.path == std::path::Path::new(modules::WORK))
 }
 
 /// Takes `--workers N` out of the options.

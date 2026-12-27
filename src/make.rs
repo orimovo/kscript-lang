@@ -19,6 +19,7 @@ use std::{
     path::{Path, PathBuf},
 };
 use templates::{LOOKS, TEMPLATES};
+#[cfg(feature = "ide")]
 pub(crate) use words::{answer, attended};
 
 fn invalid() -> Value {

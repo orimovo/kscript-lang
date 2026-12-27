@@ -122,6 +122,7 @@ fn unticked(kind: &str, rules: &[Rule]) -> Option<Val> {
 }
 
 /// Whether a form says something about this field by sending nothing for it.
+#[cfg(feature = "host")]
 pub(crate) fn by_absence(kind: &str, rules: &[Rule]) -> bool {
     let (plain, _) = bare(kind);
     item(plain, rules).is_some() || rule(plain, rules).map_or(plain, |rule| rule.base) == "bool"
