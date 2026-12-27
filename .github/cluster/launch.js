@@ -1,8 +1,7 @@
 const { spawn } = require("node:child_process");
 const { createInterface } = require("node:readline");
 const tool = process.env.INPUT_COMPONENT;
-const smoke = process.env.SMOKE === 'yes';
-const select = smoke ? "name.equals(native_loop::checked_ranges_preserve_values_limits_and_failure_locations)" : "package.equals(kscript)";
+const select = "package.equals(kscript)";
 const args = new Map([
   ["maelstrom-broker", []],
   ["maelstrom-worker", ["--slots", "4", "--cache-size", "5GB", "-L", "debug"]],
@@ -54,7 +53,7 @@ child.on("close", code => {
   if (worker && code===1 && started>0 &&
       tail.trimEnd().endsWith("Error: reading from broker github queue\n\nCaused by:\n    unexpected eof from github queue")) {
     console.log("Worker queue closed after processing jobs");
-  } else if (client && !code && (smoke ? finished!==1 : finished===0)) {
+  } else if (client && !code && finished===0) {
     console.error("Unexpected number of test results");
     process.exitCode=1;
   } else process.exitCode=code ?? 1;

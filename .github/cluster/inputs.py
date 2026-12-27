@@ -68,6 +68,21 @@ for glob in ("*crt*.o","libc.*","libc_nonshared.a","libm.*","libmvec.*",
              "libdl.*","libpthread.*","libutil.*","librt.*","libresolv.*","libgcc_s.*"):
     for f in lib.glob(glob):
         add(f)
+# The GNU linker scripts name absolute paths under /lib. Preserve both
+# spellings from the runner without replacing the sandbox's loader directory.
+for f in tuple(added):
+    if Path(f).parent == lib:
+        add(Path("/lib/x86_64-linux-gnu") / Path(f).name)
+for script in ("libm.so", "libc.so"):
+    for name in re.findall(rb"/(?:usr/)?lib(?:64)?/[a-zA-Z0-9_./+-]+", (lib / script).read_bytes()):
+        path = Path(os.fsdecode(name))
+        if path.name.startswith(("libm", "libc", "ld-linux")):
+            if not path.is_file():
+                raise FileNotFoundError(path)
+            add(path)
+required = "/lib/x86_64-linux-gnu/libmvec.so.1"
+if required not in added:
+    raise RuntimeError(f"missing native linker input: {required}")
 unique = {Path(p).resolve() for p in added}
 print("Tool paths", len(added), "unique files", len(unique),
       "bytes", sum(p.stat().st_size for p in unique))

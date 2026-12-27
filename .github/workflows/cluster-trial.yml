@@ -70,13 +70,6 @@ jobs:
           tar --zstd -xf compiled.tar.zst
           cargo test -v --locked --offline --no-run --features "$FEATURES" --bins --tests
       - run: python3 -B .github/cluster/inputs.py
-      - name: Check the worker with a native build
-        uses: ./.github/cluster
-        env:
-          SMOKE: 'yes'
-        with:
-          component: cargo-maelstrom
-      - run: mv target/maelstrom/state/test-listing.toml "$RUNNER_TEMP/smoke.toml"
       - name: Distribute host tests
         uses: ./.github/cluster
         with:
