@@ -1,0 +1,22 @@
+name: Remove temporary test artifacts
+on:
+  workflow_run:
+    workflows: [CI, Preflight test archives, Cancel closed pull request runs]
+    types: [completed]
+permissions: {}
+jobs:
+  cleanup:
+    permissions:
+      actions: write
+      pull-requests: read
+    uses: orimovo/scurry/.github/workflows/cleanup.yml@v0.3.0-beta.3
+    with:
+      dry-run: false
+      preflight-workflow: prebuild.yml
+      closed-workflow: cancel-closed.yml
+      groups: 'ci.yml: linux-host macos-host'
+      artifacts: |
+        ci.yml: nextest-ubuntu-24.04-default nextest-macos-15-default nextest-windows-2022-default nextest-windows-2022-host
+        ci.yml: soak-compiler-{n} library-service-{n} macos-binaries-prod macos-binaries-dev
+        ci.yml: package-ubuntu-24.04-dev package-ubuntu-24.04-production package-ubuntu-24.04-minimal
+        ci.yml: package-windows-2022-dev package-windows-2022-production package-windows-2022-minimal

@@ -3,6 +3,7 @@ import contextlib
 import io
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -28,6 +29,25 @@ def output(*cases):
 
 
 class Classify(unittest.TestCase):
+    def test_compatibility_matrix_has_every_extra_lane_exactly_once(self):
+        workflow = (Path(e.__file__).parents[1] / ".github/workflows/compatibility.yml").read_text()
+        matrix = workflow.split("\n  ecosystem:\n", 1)[1].split("    runs-on:", 1)[0]
+        self.assertIn("lane: [default, long]", matrix)
+        self.assertIn("part: [packages, rest, queues, deaths]", matrix)
+        extra = re.findall(r"\{os: ubuntu-24.04, part: (\w+), lane: (\w+)\}", matrix)
+        self.assertCountEqual(extra, [(part, lane) for part, lanes in e.LANES.items()
+                                      for lane in lanes if lane != "long"])
+        for part, lanes in e.LANES.items():
+            self.assertIn("long", lanes)
+            assigned = set()
+            for lane, scripts in lanes.items():
+                self.assertFalse(assigned & scripts)
+                assigned.update(scripts)
+                for script in scripts:
+                    args = ["-B", "tests/redis_server.py", "python3", "-B", script]
+                    self.assertEqual(e.lane_for(args, part), lane)
+            self.assertEqual(e.lane_for(["-B", "tests/future.py"], part), "default")
+
     def test_first_code_is_the_earliest_in_either_form(self):
         self.assertEqual(e.first_code('x "code":"KS_TYPE" y KS_IMPORT'), "KS_TYPE")
         self.assertEqual(e.first_code("boom KS_LOCK later KS_TYPE"), "KS_LOCK")
@@ -178,22 +198,23 @@ python3 -B tests/good.py --entry tests/worker_deaths.py
         self.assertEqual(set(short), {"tests/future.py", "tests/good.py --entry tests/worker_deaths.py"})
         self.assertEqual(short | long, both)
 
-    def test_extra_lane_is_disjoint_and_only_active_in_the_configured_part(self):
-        self.put("tests/new_projects.py", "")
-        self.put("tests/redis_server.py", "")
+    def test_rest_lanes_cover_the_list_once_even_for_new_checks(self):
         self.put(e.SERVICES, """set -eu
-python3 -B tests/new_projects.py
-python3 -B tests/redis_server.py python3 -B tests/shared_state.py
-python3 -B tests/good.py
+for script in good portable database_command rooms storage mail readme_examples; do
+  python3 -B tests/$script.py "$1"
+done
+python3 -B tests/storage.py "$1" --entry second
 """)
-        service = ["--service", self.root / "service", "--part"]
-        all_checks = self.run_it(*service, "queues")
-        lanes = [self.run_it(*service, "queues", "--lane", lane) for lane in ("default", "long", "extra")]
-        self.assertEqual([list(row) for row in lanes], [
-            ["tests/good.py"], ["tests/redis_server.py python3 -B tests/shared_state.py"], ["tests/new_projects.py"]])
-        self.assertEqual(lanes[0] | lanes[1] | lanes[2], all_checks)
-        self.assertIn("tests/new_projects.py", self.run_it(*service, "deaths", "--lane", "default"))
-        self.assertEqual(e.lane_for(["-B", "tests/storage.py", "--entry", "new.kscript"], "rest"), "extra")
+        for script in ("portable", "database_command", "rooms", "storage", "mail", "readme_examples"):
+            self.put(f"tests/{script}.py", "")
+        service = ["--service", self.root / "service", "--part", "rest"]
+        original = self.run_it(*service)
+        combined = {}
+        for lane in ("default", *e.LANES["rest"]):
+            partial = self.run_it(*service, "--lane", lane)
+            self.assertFalse(combined.keys() & partial.keys())
+            combined.update(partial)
+        self.assertEqual(combined, original)
 
     def test_package_lanes_include_new_checks_and_fail_on_empty_selection(self):
         self.put("tests/reload.py", "")

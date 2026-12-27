@@ -6,7 +6,7 @@ on:
     tags: ['v[0-9]+.[0-9]+.[0-9]+']
   # cut-release.yml starts this on the new tag. On a branch it only builds, like a pull request.
   workflow_dispatch:
-  # The queue checks the site for every candidate. Preview site work early.
+  # ci.yml checks the site for every queue candidate. Preview site work early.
   pull_request:
     paths: ['.mergify.yml', 'docs/**', 'site/**', 'tools/*site*.py', '.github/workflows/docs*.yml', 'catalogue.json']
   merge_group:
@@ -21,6 +21,9 @@ concurrency:
 
 jobs:
   site:
+    # A queue draft PR holds the commit that ci.yml tests, and its `site` job
+    # builds the site there under ci-ok.
+    if: ${{ !startsWith(github.head_ref, 'mergify/') }}
     permissions:
       contents: read
       actions: read
