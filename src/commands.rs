@@ -24,6 +24,9 @@ mod tools_registry;
 use tools_registry::CHROME;
 pub(crate) use tools_registry::{available, discovery, registrations};
 
+#[path = "menu.rs"]
+mod listing;
+pub(crate) use listing::menu;
 #[path = "lib_change.rs"]
 mod change;
 #[path = "lib_global.rs"]

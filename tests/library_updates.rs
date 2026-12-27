@@ -1153,3 +1153,52 @@ fn a_global_update_keeps_a_declared_tool_that_is_current() {
     assert_eq!(reason(&reply, "kscript/fmt"), "current");
     assert_eq!(app.text("home/kscript.json"), declared);
 }
+
+/// The words of the help menu, the commands that it names to a program, and
+/// the help of `command`.
+#[cfg(feature = "host")]
+fn menu(app: &App, command: &str) -> (String, bool, String) {
+    let text = |args: &[&str]| String::from_utf8(app.output(args).stdout).unwrap();
+    let named = app.ok(&["context"])["commands"].as_array().unwrap().clone();
+    let named = named.iter().any(|name| name == command);
+    (text(&["help"]), named, text(&["help", command]))
+}
+
+#[cfg(feature = "host")]
+#[test]
+fn a_command_of_a_package_is_listed_only_with_the_package() {
+    let app = App::new(Catalogue::new());
+    let listed = |menu: &str| menu.lines().any(|line| line.starts_with("  schedule "));
+    let (menu_text, named, help) = menu(&app, "schedule");
+    assert!(!listed(&menu_text) && !named, "{menu_text}");
+    assert!(help.contains("kscript lib add kscript/schedule"), "{help}");
+
+    fs::create_dir_all(app.root.join("own/src")).unwrap();
+    app.put("own/src/index.kscript", "export fn one(): int => 1");
+    let manifest = |menu: &str| {
+        format!(
+            r#"{{"schemaVersion":1,"kind":"library","name":"kscript/schedule","version":"1.0.0","exports":{{".":"src/index.kscript"}}{menu}}}"#
+        )
+    };
+    app.put("own/kscript.json", &manifest(""));
+    app.put(
+        "kscript.json",
+        r#"{"schemaVersion":1,"dependencies":{"kscript/schedule":{"path":"own"}}}"#,
+    );
+    // Without a declared entry it is named with its package.
+    let (menu_text, named, help) = menu(&app, "schedule");
+    assert!(listed(&menu_text) && named, "{menu_text}");
+    assert!(!help.contains("kscript lib add"), "{help}");
+
+    let declared = r#","menu":{"schedule":{"summary":"Marker","group":"Inspect"}}"#;
+    app.put("own/kscript.json", &manifest(declared));
+    app.put(
+        "uses.kscript",
+        "import \"kscript/schedule\" as own\necho own.one()",
+    );
+    app.ok(&["lock", "uses.kscript"]);
+    let (menu_text, ..) = menu(&app, "schedule");
+    let (_, inspect) = menu_text.split_once("\nInspect\n").unwrap();
+    let inspect = inspect.split_once("\n\n").unwrap().0;
+    assert!(listed(inspect) && inspect.contains("Marker"), "{menu_text}");
+}

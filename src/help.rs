@@ -588,16 +588,25 @@ fn print_help(name: Option<&str>, json_mode: bool) -> Result<bool> {
         #[cfg(feature = "host")]
         {
             let serve = "  serve       Serve an HTTP application on loopback by default\n";
-            let schedule = "  schedule    Run the scheduled tasks of schedule.kscript\n";
-            let worker = "  worker      Run the jobs of the project's queues\n";
             let shell = "  shell       Type lines and see their values\n";
-            text = text.replace(serve, &format!("{serve}{schedule}{worker}{shell}"));
+            text = text.replace(serve, &format!("{serve}{shell}"));
+        }
+        // These are listed as their packages declare them.
+        text = without(&text, "ide");
+        for (command, _, entry) in crate::modules::commands::menu() {
+            text = without(&text, command);
+            if let Some(entry) = entry {
+                let (summary, group) = entry
+                    .listed
+                    .unwrap_or_else(|| (entry.package.to_owned(), "Developer tools"));
+                let at = text.find(&format!("\n{group}\n")).map(|at| at + 1);
+                let end = at.and_then(|at| Some(at + text[at..].find("\n\n")? + 1));
+                if let Some(end) = end {
+                    text.insert_str(end, &format!("  {:<11} {summary}\n", entry.command));
+                }
+            }
         }
         let commands = crate::modules::commands::discovery();
-        // A library command owns its name, so the core line would list it twice.
-        if commands.iter().any(|c| c["command"] == "ide") {
-            text = text.replace("  ide         Install the VS Code extension\n", "");
-        }
         if !commands.is_empty() {
             text.push_str("\nLibrary commands (use the full name on a clash)\n");
             for item in commands {
@@ -620,6 +629,16 @@ fn print_help(name: Option<&str>, json_mode: bool) -> Result<bool> {
             text.push_str(&format!("  {command:<12} {library}\n"));
         }
     }
+    #[cfg(feature = "ide")]
+    if let Some(name) = name {
+        for (command, package, entry) in crate::modules::commands::menu() {
+            if command == name && entry.is_none() {
+                text.push_str(&format!(
+                    "\nNeeds {package}. Add it: kscript lib add {package}\n"
+                ));
+            }
+        }
+    }
     if name.is_none() && !cfg!(feature = "ide") {
         text.push_str("\nDeveloper tools require the developer installation.\n");
     }
@@ -629,12 +648,33 @@ fn print_help(name: Option<&str>, json_mode: bool) -> Result<bool> {
     if json_mode {
         println!(
             "{}",
-            json!({"schemaVersion":1,"result":{"version":version,"commands":COMMANDS,"topic":name,"help":text}})
+            json!({"schemaVersion":1,"result":{"version":version,"commands":listed(),"topic":name,"help":text}})
         );
     } else {
         print!("{text}");
     }
     Ok(true)
+}
+
+/// The commands that can be used here: without those whose package is not.
+pub(crate) fn listed() -> Vec<&'static str> {
+    #[allow(unused_mut)]
+    let mut commands = COMMANDS.to_vec();
+    #[cfg(feature = "ide")]
+    for (command, _, entry) in crate::modules::commands::menu() {
+        if entry.is_none() {
+            commands.retain(|name| *name != command);
+        }
+    }
+    commands
+}
+
+/// The menu without the line of one command.
+#[cfg(feature = "ide")]
+fn without(text: &str, command: &str) -> String {
+    let start = format!("  {command} ");
+    let kept = text.split_inclusive('\n');
+    kept.filter(|line| !line.starts_with(&start)).collect()
 }
 
 /// Command names with their one-line summaries, read from the overview.

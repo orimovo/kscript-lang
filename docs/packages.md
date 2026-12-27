@@ -187,6 +187,31 @@ The compiler reads such a line and checks the folder against it. **Nothing fetch
 
 `build` in the `kscript.json` of an application holds `files`, the [files that a built program carries](security.md#files-inside-a-built-program). A library cannot have it.
 
+## Commands that are there with a package
+
+Some commands of `kscript` need a package. `kscript help`, `context --json` and `help --json` name them only when the project selects the package or a user-wide tool declares it. `kscript help COMMAND` without it says which package to add.
+
+| Command | Package |
+| --- | --- |
+| `mcp` | `kscript/mcp` |
+| `schedule` | `kscript/schedule` |
+| `worker` | `kscript/queue` |
+| `ide` | `kscript/ide`, listed with the library commands |
+
+The package declares its line of the menu in its own manifest:
+
+```json
+{ "menu": { "schedule": { "summary": "Run the scheduled tasks of schedule.kscript", "group": "Development" } } }
+```
+
+| Key | Rule |
+| --- | --- |
+| Name | The command. Entries for other names are ignored |
+| `summary` | Up to 60 characters, on one line |
+| `group` | `Developer tools` (without one), `Development`, `Libraries` or `Inspect` |
+
+A package without an entry has its command listed with the package's name, so a catalogue that declares none still works.
+
 ## Choose libraries by label
 
 ### Inspect installed libraries
