@@ -130,18 +130,7 @@ pub(crate) fn update_global(names: &[String], dry: bool) -> Result<Value> {
     }
     let changed = !updated.is_empty();
     if !dry {
-        let mut before = vec![];
-        let written = snapshots.iter().try_for_each(|(path, next)| {
-            before.push((path, read(path, &mut (4 * 1024 * 1024))?));
-            commit_lock(path, next)
-        });
-        // All of them, or none.
-        if let Err(e) = written {
-            for (path, old) in before {
-                commit_lock(path, &old)?;
-            }
-            return Err(e);
-        }
+        replace_all(&snapshots)?;
     }
     let mut reply = json!({
         "scope": "Global", "updated": updated, "added": [], "kept": kept, "needs": [],
@@ -162,4 +151,61 @@ pub(crate) fn update_global(names: &[String], dry: bool) -> Result<Value> {
         merge(&mut reply, done, dropped, dry);
     }
     Ok(reply)
+}
+
+/// Replaces every file, or none. All are written beside their places first, so
+/// that only renames are left. A process that is killed between two of them
+/// leaves each file whole, some new and some old.
+fn replace_all(files: &[(PathBuf, String)]) -> Result<()> {
+    let waits = |path: &PathBuf| path.with_extension(format!("{}.new", std::process::id()));
+    let failed = || error("KS_WRITE", "Cannot save the tools");
+    let mut before = vec![];
+    let written = files.iter().try_for_each(|(path, next)| {
+        before.push(read(path, &mut (4 * 1024 * 1024))?);
+        // Left by a killed process that had this number.
+        let _ = fs::remove_file(waits(path));
+        store(&waits(path), next.as_bytes())
+    });
+    let mut moved = 0;
+    let done = written.and_then(|()| {
+        files.iter().try_for_each(|(path, _)| {
+            fs::rename(waits(path), path).map_err(|_| failed())?;
+            moved += 1;
+            Ok(())
+        })
+    });
+    if done.is_err() {
+        // One that cannot be put back does not keep the others from it.
+        for ((path, _), old) in files.iter().zip(before).take(moved) {
+            let _ = commit_lock(path, &old);
+        }
+        for (path, _) in files {
+            let _ = fs::remove_file(waits(path));
+        }
+    }
+    done
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_write_that_fails_halfway_leaves_every_file_as_it_was() {
+        let name = format!("ks-replace-all-{}", std::process::id());
+        let root = std::env::temp_dir().join(name);
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir(&root).unwrap();
+        let (first, second) = (root.join("a.json"), root.join("b.json"));
+        fs::write(&first, "old").unwrap();
+        let next = |path: &PathBuf| (path.clone(), "new".to_owned());
+        // The second has nothing to read, then the first was not yet moved.
+        assert!(replace_all(&[next(&first), next(&second)]).is_err());
+        assert_eq!(fs::read_to_string(&first).unwrap(), "old");
+        // Listed twice, so the second rename finds nothing left to move.
+        assert!(replace_all(&[next(&first), next(&first)]).is_err());
+        assert_eq!(fs::read_to_string(&first).unwrap(), "old");
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
+        fs::remove_dir_all(root).unwrap();
+    }
 }

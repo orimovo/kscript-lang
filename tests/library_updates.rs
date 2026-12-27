@@ -1201,6 +1201,7 @@ fn a_command_of_a_package_is_listed_only_with_the_package() {
     let (_, inspect) = menu_text.split_once("\nInspect\n").unwrap();
     let inspect = inspect.split_once("\n\n").unwrap().0;
     assert!(listed(inspect) && inspect.contains("Marker"), "{menu_text}");
+    assert!(inspect.contains("(kscript/schedule)"), "{menu_text}");
 }
 
 const BUNDLE: &str = "kscript/kit";

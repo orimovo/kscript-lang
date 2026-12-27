@@ -596,9 +596,12 @@ fn print_help(name: Option<&str>, json_mode: bool) -> Result<bool> {
         for (command, _, entry) in crate::modules::commands::menu() {
             text = without(&text, command);
             if let Some(entry) = entry {
-                let (summary, group) = entry
-                    .listed
-                    .unwrap_or_else(|| (entry.package.to_owned(), "Developer tools"));
+                // Whose words these are is said, as for library commands.
+                let package = entry.package;
+                let (summary, group) = match entry.listed {
+                    Some((summary, group)) => (format!("{summary} ({package})"), group),
+                    None => (package.to_owned(), "Developer tools"),
+                };
                 let at = text.find(&format!("\n{group}\n")).map(|at| at + 1);
                 let end = at.and_then(|at| Some(at + text[at..].find("\n\n")? + 1));
                 if let Some(end) = end {

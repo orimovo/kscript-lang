@@ -35,13 +35,24 @@ fn declared(root: &Path) -> BTreeMap<String, Option<PathBuf>> {
     let selected = app.dependencies.iter();
     let selected = selected.filter(|(_, dep)| dep.labels.is_disjoint(&omit));
     selected
-        .map(|(id, dep)| (id.clone(), dep.path.as_ref().map(|at| root.join(at))))
+        .filter_map(|(id, dep)| match &dep.path {
+            // As an import does: a folder of the project, through no link.
+            Some(at) => {
+                let folder = resolve_path(&app, &app.root, at, true).ok()?;
+                Some((id.clone(), Some(folder)))
+            }
+            None => Some((id.clone(), None)),
+        })
         .collect()
 }
 
-/// One line that a terminal can show.
+/// One line that a terminal can show as it is: nothing that ends it, controls
+/// the terminal or turns the direction of the text.
 fn line(text: &str) -> String {
-    text.chars().filter(|c| !c.is_control()).take(60).collect()
+    let shown = |c: &char| {
+        !c.is_control() && !matches!(c, '\u{2028}' | '\u{2029}') && !crate::checked::turns(*c)
+    };
+    text.chars().filter(shown).take(60).collect()
 }
 
 fn listed(command: &str, id: &str, folder: Option<&Path>) -> Option<(String, &'static str)> {
@@ -71,4 +82,16 @@ pub(crate) fn menu() -> Vec<(&'static str, &'static str, Option<Entry>)> {
         (command, package, there)
     };
     NEEDS.iter().map(entry).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::line;
+
+    #[test]
+    fn a_summary_is_one_short_line_of_shown_characters() {
+        assert_eq!(line(&"x".repeat(61)).len(), 60);
+        let hidden = "a\u{1b}b\nc\u{85}d\u{2028}e\u{2029}f\u{202e}g\u{2066}h\u{200f}i\u{61c}j";
+        assert_eq!(line(hidden), "abcdefghij");
+    }
 }

@@ -207,7 +207,7 @@ The package declares its line of the menu in its own manifest:
 | Key | Rule |
 | --- | --- |
 | Name | The command. Entries for other names are ignored |
-| `summary` | Up to 60 characters, on one line |
+| `summary` | Up to 60 characters, on one line. Control and direction characters are left out. The package name follows it |
 | `group` | `Developer tools` (without one), `Development`, `Libraries` or `Inspect` |
 
 A package without an entry has its command listed with the package's name, so a catalogue that declares none still works.
@@ -297,7 +297,7 @@ $ kscript lib update
 
 | Tool | What happens |
 | --- | --- |
-| A `kscript/` command with a newer release | Its stored copy is replaced. All of them, or none |
+| A `kscript/` command with a newer release | Its stored copy is replaced. All of them, or none. A command that is killed while it replaces them can leave some new and some old, each whole. Run it again |
 | The new version needs a project's rights | Stays, `reason` `right`. Nothing gives a user-wide tool a right |
 | The new version has no command of that name | Stays, `reason` `command` |
 | Added from a folder | Stays, `reason` `local`. Add it again from the folder |
