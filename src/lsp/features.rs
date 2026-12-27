@@ -23,7 +23,7 @@ fn folder(uri: &str) -> Option<&str> {
 
 /// The import that leads from the file `from` to the script `to`, when every
 /// part of it can be written.
-fn relative(from: &str, to: &str) -> Option<String> {
+pub(super) fn relative(from: &str, to: &str) -> Option<String> {
     let from: Vec<&str> = folder(from)?.split('/').collect();
     let (dir, name) = local_file(to)?;
     let dir: Vec<&str> = dir.split('/').collect();
@@ -253,32 +253,35 @@ impl Analysis<'_> {
         json!(links)
     }
 
-    fn lenses(&self, uri: &str) -> Value {
-        let mut items = vec![];
-        let mut remaining = MAX_BYTES / 2;
-        for (id, s) in self
+    /// How often each function and type is used, in the open file and, for
+    /// one that others can see, in the project around it.
+    fn lenses(&self, server: &Server, uri: &str) -> Value {
+        let ids: Vec<usize> = self
             .symbols
             .iter()
             .enumerate()
             .filter(|(_, s)| matches!(s.kind, "function" | "type" | "interface" | "enum"))
             .take(128)
-        {
-            let mut refs = vec![];
-            for u in self
-                .uses
-                .iter()
-                .filter(|u| u.id == id && u.span != s.selection)
-            {
-                let Some(budget) = remaining.checked_sub(uri.len() + 256) else {
-                    return json!(items);
-                };
-                remaining = budget;
-                refs.push(json!({"uri":uri,"range":self.range(&u.span)}));
+            .map(|(id, _)| id)
+            .collect();
+        let mut refs = vec![vec![]; ids.len()];
+        let mut remaining = MAX_BYTES / 2;
+        // A reply that is too large keeps the counts of what it could hold.
+        let _ = server.each_occurrence(uri, self, &ids, false, |place, file, source, span| {
+            if file != uri || *span != self.symbols[ids[place]].selection {
+                remaining = remaining.checked_sub(file.len() + 256)?;
+                refs[place].push(json!({"uri":file,"range":source.range(span)}));
             }
-            if !refs.is_empty() {
-                items.push(json!({"range":self.range(&s.selection),"references":refs}));
-            }
-        }
+            Some(())
+        });
+        let items: Vec<_> = ids
+            .iter()
+            .zip(refs)
+            .filter(|(_, refs)| !refs.is_empty())
+            .map(|(&id, refs)| {
+                json!({"range":self.range(&self.symbols[id].selection),"references":refs})
+            })
+            .collect();
         json!(items)
     }
 
@@ -387,13 +390,19 @@ impl Analysis<'_> {
             .filter(|(_, t)| t.starts_with("```"))
             .take(128)
             .filter_map(|(i, t)| {
-                let (language, rest) = t[3..].split_once('\n')?;
-                let end = i + t.len() - 3;
+                // A longer fence holds a shorter one, and ends with as many.
+                let marks = t.len() - t.trim_start_matches('`').len();
+                let (language, rest) = t[marks..].split_once('\n')?;
+                let end = i + t.len() - marks;
                 let start = i + t.len() - rest.len();
+                let language = language.trim();
+                // A block whose pieces cannot all be named is left as typed.
+                let holes = super::holes::holes(language, &text[start..end])?;
                 Some(json!({
-                    "language":language.trim(), "text":&text[start..end],
+                    "language":language, "text":&text[start..end],
                     "start":text[..start].encode_utf16().count(),
-                    "end":text[..end].encode_utf16().count(), "indent":"", "length":3
+                    "end":text[..end].encode_utf16().count(), "indent":"", "length":marks,
+                    "holes":holes
                 }))
             })
             .collect();
@@ -618,22 +627,34 @@ impl Server {
             _ => self.documents.get(uri)?,
         };
         let a = Analysis::analyze(doc, Some((self, uri)));
-        Some(match method {
+        let answer = match method {
             "textDocument/completion" => {
                 let caret = offset(a.source, &params["position"])?;
+                // With nothing typed, the file often does not parse, and then
+                // its names are not known. A name at the caret brings them.
+                let word = |c: char| c.is_alphanumeric() || c == '_';
+                let mut filled = a.source.to_owned();
+                filled.insert(caret, '_');
+                let filled = (!a.source[..caret].ends_with(word)
+                    && crate::syntax::parse(a.source).is_err()
+                    && crate::syntax::parse(&filled).is_ok())
+                .then(|| super::Document::new(doc.version, filled, doc.test_source));
+                let named = filled
+                    .as_ref()
+                    .map(|filled| Analysis::analyze(filled, Some((self, uri))));
+                let named = named.as_ref().unwrap_or(&a);
                 if let Some(answer) = self
                     .import_complete(uri, &a, caret)
                     .or_else(|| self.doc_complete(&a, caret))
-                    .or_else(|| a.fence_complete(caret))
+                    .or_else(|| named.fence_complete(caret))
                     .or_else(|| a.route_complete(self, uri, caret))
                 {
                     return Some(answer);
                 }
-                a.enrich(
-                    doc.complete(self, uri, &params["position"])?,
-                    caret,
-                    &self.docs,
-                )
+                let answer = doc.complete(self, uri, &params["position"])?;
+                let mut answer = named.enrich(answer, caret, &self.docs);
+                self.offer_imports(uri, &a, caret, &mut answer);
+                answer
             }
             "textDocument/signatureHelp" => {
                 let at = offset(a.source, &params["position"])?;
@@ -644,8 +665,18 @@ impl Server {
             "textDocument/foldingRange" => a.folding(),
             "textDocument/semanticTokens/full" => a.semantic(&self.legend)?,
             "textDocument/documentLink" => a.links(self, uri),
-            "textDocument/codeLens" => json!({"uri":uri,"lenses":a.lenses(uri)}),
-            "textDocument/codeAction" => a.actions(uri, params)?,
+            "textDocument/codeLens" => json!({"uri":uri,"lenses":a.lenses(self, uri)}),
+            "textDocument/codeAction" => {
+                let mut answer = a.actions(uri, params)?;
+                let only = params["context"]["only"].as_array();
+                if only.is_none_or(|items| items.iter().any(|v| v == "quickfix"))
+                    && let Some(selection) = a.requested_range(params)
+                    && let Some(actions) = answer["actions"].as_array_mut()
+                {
+                    actions.extend(self.import_fixes(uri, &a, &selection));
+                }
+                answer
+            }
             "textDocument/documentSymbol" => a.outline(),
             "textDocument/inlayHint" => {
                 let r = a.requested_range(params)?;
@@ -706,8 +737,30 @@ impl Server {
                 offset(a.source, &params["position"])?,
                 &self.docs,
             )?,
-        })
+        };
+        if method != "textDocument/hover" {
+            return Some(answer);
+        }
+        Some(explained(
+            &a,
+            offset(a.source, &params["position"])?,
+            answer,
+        ))
     }
+}
+
+/// A hover also says why a mistake under the caret is one.
+fn explained(a: &Analysis<'_>, at: usize, mut answer: Value) -> Value {
+    let said = super::checks::explanations(a.doc, at);
+    if said.is_empty() {
+        return answer;
+    }
+    let text = said.join("\n\n");
+    match answer["text"].as_str() {
+        Some(shown) => answer["text"] = json!(format!("{shown}\n\n{text}")),
+        None => answer = json!({"range":a.range(&(at..at)),"text":text}),
+    }
+    answer
 }
 
 // Words that are keywords only where a declaration puts them.

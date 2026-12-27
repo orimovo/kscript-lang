@@ -90,6 +90,8 @@ mod maps;
 mod memory;
 #[cfg(feature = "lsp")]
 mod mend;
+#[cfg(feature = "lsp")]
+mod method_docs;
 mod modules;
 mod naming;
 mod native;

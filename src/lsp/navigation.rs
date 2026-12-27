@@ -208,20 +208,44 @@ impl Server {
         project_only: bool,
         mut add: impl FnMut(&str, &Analysis<'_>, &Span) -> Option<()>,
     ) -> Option<()> {
-        let symbol = &a.symbols[id];
-        let group = a.routing.group(id);
-        for usage in a.uses.iter().filter(|u| group.contains(&u.id)) {
-            add(uri, a, &usage.span)?;
+        self.each_occurrence(uri, a, &[id], project_only, |_, file, source, span| {
+            add(file, source, span)
+        })
+    }
+
+    /// The uses of several declarations of one file, reading each other file
+    /// once. `add` is told which of `ids`, by its place, a use is of.
+    pub(super) fn each_occurrence(
+        &self,
+        uri: &str,
+        a: &Analysis<'_>,
+        ids: &[usize],
+        project_only: bool,
+        mut add: impl FnMut(usize, &str, &Analysis<'_>, &Span) -> Option<()>,
+    ) -> Option<()> {
+        for (place, &id) in ids.iter().enumerate() {
+            let group = a.routing.group(id);
+            for usage in a.uses.iter().filter(|u| group.contains(&u.id)) {
+                add(place, uri, a, &usage.span)?;
+            }
         }
-        if !symbol.exported && !matches!(symbol.kind, "enum" | "interface" | "type") {
+        // Only these are seen outside their file.
+        let outside: Vec<_> = ids
+            .iter()
+            .enumerate()
+            .filter(|&(_, &id)| {
+                let symbol = &a.symbols[id];
+                symbol.exported || matches!(symbol.kind, "enum" | "interface" | "type")
+            })
+            .map(|(place, &id)| (place, &a.symbols[id], a.outside_names(id)))
+            .collect();
+        if outside.is_empty() {
             return Some(());
         }
         let owner = self.owner(uri);
-        let names = a.outside_names(id);
         for (other, doc) in self.snapshots() {
-            if other == uri
-                || project_only && !self.workspace.files.contains_key(other)
-                || !(doc.text.contains(&symbol.name)
+            let named = |symbol: &Symbol| {
+                doc.text.contains(&symbol.name)
                     || matches!(symbol.name.as_str(), "block" | "field") && doc.text.contains('{')
                     || symbol.name == "handleRefused" && doc.text.contains("refused")
                     || ["optional", "required", "modify", "guard"]
@@ -229,7 +253,11 @@ impl Server {
                         .any(|prefix| {
                             crate::compiler::scope_member(&symbol.name, prefix)
                                 .is_some_and(|member| doc.text.contains(&member))
-                        }))
+                        })
+            };
+            if other == uri
+                || project_only && !self.workspace.files.contains_key(other)
+                || !outside.iter().any(|(_, symbol, _)| named(symbol))
             {
                 continue;
             }
@@ -240,21 +268,23 @@ impl Server {
                 .into_iter()
                 .filter_map(|(alias, path)| {
                     let target = self.imported_uri(other, path?, alias)?;
-                    (symbol.exported && target == owner).then_some(alias)
+                    (target == owner).then_some(alias)
                 })
                 .collect();
-            for usage in &other_doc.external {
-                // A listed name does not say which kind it is.
-                if (usage.call == (symbol.kind == "function")
-                    || other_doc.listed.contains_key(usage.name))
-                    && (!usage.scoped || symbol.scope_child)
-                    && names.iter().any(|name| name == usage.name)
-                    && usage
-                        .alias
-                        .as_deref()
-                        .map_or(same, |alias| aliases.contains(alias))
-                {
-                    add(other, &other_doc, &usage.span)?;
+            for (place, symbol, names) in &outside {
+                for usage in &other_doc.external {
+                    // A listed name does not say which kind it is.
+                    if (usage.call == (symbol.kind == "function")
+                        || other_doc.listed.contains_key(usage.name))
+                        && (!usage.scoped || symbol.scope_child)
+                        && names.iter().any(|name| name == usage.name)
+                        && usage
+                            .alias
+                            .as_deref()
+                            .map_or(same, |alias| symbol.exported && aliases.contains(alias))
+                    {
+                        add(*place, other, &other_doc, &usage.span)?;
+                    }
                 }
             }
         }
@@ -412,7 +442,43 @@ impl Server {
                 .unwrap_or_default();
             clauses.apply(&template, &params, &link.args);
         }
-        clauses.lines()
+        // A declared model names no table in a call: the compiler does.
+        clauses.lines().or_else(|| {
+            let (start, end) = link.receiver?;
+            let name = a.source.get(start..end)?.trim_end_matches("()");
+            let (declaring, name) = match name.rsplit_once('.') {
+                Some((alias, name)) => (Some(alias), name),
+                None => (a.listed.get(name).map(|alias| &**alias), name),
+            };
+            let source = match declaring {
+                Some(alias) => {
+                    let path = imports.get(alias).copied().flatten()?;
+                    let target = self.imported_uri(uri, path, alias)?;
+                    &self.snapshot(&target)?.text
+                }
+                None => a.source,
+            };
+            let stmts = syntax::parse(source).ok()?;
+            let (_, table) = crate::compiler::declared_table(&stmts, name)?;
+            let first = super::sql::Arg {
+                label: None,
+                shape: super::sql::Shape::Text(table),
+            };
+            let from = libraries.get(&self.imported_uri(
+                uri,
+                imports.get(link.alias.as_ref()).copied().flatten()?,
+                &link.alias,
+            )?)?;
+            let template = from.iter().find_map(|library| {
+                let declared = library
+                    .symbols
+                    .iter()
+                    .find(|s| s.name == "modelSql" && s.exported && s.kind == "constant")?;
+                super::sql::template(&library.source[declared.span.clone()])
+            })?;
+            clauses.apply(&template, &["table".into()], &[first]);
+            clauses.lines()
+        })
     }
 
     pub(super) fn navigate(

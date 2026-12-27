@@ -243,6 +243,12 @@ fn lines(reply: &Value, developer: bool) -> Vec<String> {
             "Here {by}, so this folder still runs that version."
         ));
     }
+    if let Some(command) = reply["extension"].as_str() {
+        let command = crate::terminal::clean(command);
+        lines.push(format!(
+            "If your editor has the KScript extension, update it: {command}"
+        ));
+    }
     lines
 }
 
@@ -358,7 +364,13 @@ pub fn run(words: &[String], human: bool) -> Result<ExitCode> {
         status.is_ok_and(|status| status.success())
     };
     let current = env!("CARGO_PKG_VERSION");
-    let reply = update(request, current, &computer, &pins, apply)?;
+    #[cfg_attr(not(all(feature = "host", feature = "ide")), allow(unused_mut))]
+    let mut reply = update(request, current, &computer, &pins, apply)?;
+    // The extension is its own install, so an update says to renew it.
+    #[cfg(all(feature = "host", feature = "ide"))]
+    if reply["version"] != current && crate::modules::commands::editor_present() {
+        reply["extension"] = json!("kscript ide install");
+    }
     if human {
         for line in lines(&reply, cfg!(feature = "ide")) {
             println!("{line}");
@@ -585,6 +597,16 @@ mod tests {
             .unwrap();
         assert_eq!(reply["overridden"]["asked"], "0.17");
         assert!(lines(&reply, false).join("\n").contains("/p asks for 0.17"));
+    }
+
+    /// Parity row 15-177.
+    #[test]
+    fn an_update_names_the_command_that_renews_the_editor_extension() {
+        let reply = json!({"version":"9.0.0","installed":"9.0.0","from":"8.0.0","extension":"kscript ide install"});
+        let said = lines(&reply, true).join("\n");
+        assert!(said.contains("update it: kscript ide install"));
+        let reply = json!({"version":"9.0.0","installed":"9.0.0","from":"8.0.0"});
+        assert!(!lines(&reply, true).join("\n").contains("extension"));
     }
 
     #[test]
