@@ -1,0 +1,8 @@
+{
+"4O3TrW7-qGIxKaecOkBWr-":"Версия <code>0.6.0</code>",
+"P0h_BeiJXVS2_U5ttmbR8-":"<a href=\"#fn-Environment\">Среда</a>",
+"RvHMIPdTWuSAJP9eaP1Tl1":"<a href=\"#fn-Host\">Хост</a>",
+"TtwAk9tIgzo_rQSRTJkZpw":"Что приложению нужно от этого хоста Docker помимо своего образа.",
+"hkYHDxTy3yKje5y8lUdPnr":"Переменная, содержащая абсолютный путь к проекту для сборки.",
+"pVVlgFamgR4JKv4pj2Fh8z":"<a href=\"#type-Host\">Хост</a>"
+}

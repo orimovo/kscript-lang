@@ -1,0 +1,12 @@
+{
+"5ScxZMd5NUBsrEgyEqEu2U":"<a href=\"#fn-separatorOf\">separatorOf</a>",
+"F2XGarqeAcK6io8AORWthk":"<a href=\"#type-Separator\">Trennzeichen</a>",
+"Q7_LdehC1eC1iPEzvBZNYu":"<a href=\"#fn-hasHeader\">hasHeader</a>",
+"UK6XI2_FsH5z0M-mymJD_0":"Zeichen, die zwischen den Zellen einer Zeile stehen können.",
+"WUPphyVHvauNCehh1a90mN":"Ergebnis des Decodierens: die geparsten Zeilen oder eine leere Liste mit einem Fehler, der Zeile, in der er auftritt, und einer verständlichen Meldung.",
+"dljR1kNYo8OFCqrC-KSFoU":"Parst CSV-Text in Zeilen mit Feldern. Mit <code>separator: space</code> trennen Folgen von Leerzeichen die Zellen. Eine Leerzeile in einer Tabelle mit mehreren Spalten wird übersprungen. Zeilen unterschiedlicher Länge sind ein Fehler, sofern uneven nicht gesetzt ist. Das Ergebnis enthält einen Error und dessen Zeile, statt eine Ausnahme auszulösen. Die Tabelle ist nur durch das begrenzt, was ein einzelner Wert aufnehmen kann: 10.000 Zeilen, 10.000 Felder pro Zeile und 1 MiB.",
+"i-8YbOKEdlMJa0H3RuwHOY":"Ergebnis der Codierung: der CSV-Text oder leerer Text mit einem Fehler, der Zeile, in der er steht (die erste ist 1), und einer für Menschen bestimmten Meldung.",
+"jdyMKYPqdKlqvUQEMjTFs-":"Gibt das Trennzeichen an, das in der ersten Zeile außerhalb von Anführungszeichen am häufigsten vorkommt, und andernfalls das Komma. Mit <code>spaces: true</code> ist es <code>space</code>, wenn keines vorhanden ist und die erste oder zweite Zeile Zahlen mit Leerzeichen dazwischen enthält.",
+"kGEIh2n9S5oWmDDdCN_FOb":"Schreibt Zeilen als CSV mit CRLF-Zeilenumbrüchen und setzt Anführungszeichen um Felder, bei denen sie nötig sind. Alle Zeilen müssen dieselbe Anzahl von Spalten haben, und diese darf nicht null sein. Steuerzeichen werden abgelehnt. Der Text ist nur durch die Größe eines einzelnen Werts begrenzt: 1 MiB.",
+"mpuF5-JW-NUD21mp2ywIG6":"Gibt an, ob die erste Zeile die Spalten benennt: false, wenn sie eine Zahl oder denselben Namen zweimal enthält, sowie bei null Zeilen."
+}

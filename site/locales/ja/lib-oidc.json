@@ -1,0 +1,9 @@
+{
+"0GZ4WfpuVpD32Qf4t3ZxzF":"サインインが失敗した理由をログに記録します。プロバイダー独自のメッセージは保存されません。",
+"9HrSNg2JL-obxaZK9TBxzJ":"コールバックの結果です。<code>returnTo</code>は常にこのサイト上のパスです。<code>authTime</code>はプロバイダーの最終サインイン時刻（Unix秒）で、ステップアップ認証後に必ず設定されます。<code>claims</code>はプロバイダーの<code>claims</code>設定で指定されたものです。<code>reason</code>はサインインに失敗した理由を示します。",
+"Ip4iPfFxnkfeDWmKXaYHrH":"ハンドラーまたはガードが要求する場合の、サインイン済みアカウントです。訪問者の場合は<code>null</code>です。GETとHEAD以外のリクエストでは、<code>post</code>の場合と同様に、自分のリクエストであることを証明する必要があります。フィールド<code>csrf</code>またはヘッダー<code>X-CSRF-Token</code>に、自分のオリジンからの<code>viewer</code>のトークンを指定してください。ない場合は<code>null</code>となるため、ユーザーを必要とするハンドラーは実行前に401を返します。1 MiBを超えるファイルを含むフォームは、ここではまだ読み込まれません。ヘッダーを送信してください。",
+"htLE4XH8vR8vCkBeMbs_71":"バージョン <code>0.1.0-rc.5</code> · 依存関係: <a href=\"../../lib/http/\">kscript/http</a>、<a href=\"../../lib/query/\">kscript/query</a>、<a href=\"../../lib/service/\">kscript/service</a>",
+"jgxzaDbWA7IQV07nH7GMGD":"サインインしたユーザーのクレームです。サインイン時点でプロバイダーの<code>claims</code>設定に指定されていたものが使われます。訪問者の場合は<code>null</code>です。プロバイダーでユーザーが変更できるクレームを使ってレコードをキー指定したり、権限を付与したりしないでください。",
+"lOTFkUT4-zF30yz_ylNkRe":"<a href=\"#fn-claims\">claims</a>",
+"xQzp2ztvjWzvObrkUzQJmT":"<code>loginHint</code> はプロバイダーが入力するアドレスで、<code>locales</code> はページの言語です。たとえば <code>&quot;da en&quot;</code> です。"
+}

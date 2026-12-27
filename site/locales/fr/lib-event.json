@@ -1,0 +1,15 @@
+{
+"09as233nFIWiL_e0xfzA3P":"Indiquez que cela s’est produit : met en file d’attente chaque écouteur et renvoie les ID des tâches mises en file. Un worker les exécute une par une ; en cas d’échec, seule la tâche concernée est réessayée. Si aucun écouteur n’est présent, aucune tâche n’est mise en file. <code>key</code> évite d’ajouter un doublon pour un écouteur dont la tâche se trouve encore dans le stockage.",
+"AzHeJbIaJrLY9R3zqilTHS":"kscript/event · Documentation KScript",
+"D2GoYeNPNcRQq3nAWQZQna":"Un événement déclaré : son nom, ainsi que les noms des champs déclarés. Un écouteur est une tâche avec <code>on:</code>. Rien d’autre ne permet de distinguer deux événements : une bibliothèque ne peut pas voir ses propres blocs pour refuser un doublon.",
+"EN0OvLyxw8lo2Na42xyw-i":"<code>event OrderPlaced { id: int }</code> déclare quelque chose qui peut se produire et ce qu’on en sait.",
+"RIxolj_JpMVXiP60tfjlhL":"Pourquoi un événement n’a pas pu atteindre ses écouteurs. Rien n’a alors été mis en file d’attente.",
+"ZzvPj2keHSSLduBet86L83":"kscript/event",
+"e5FEp0twOasmBVPvrbN2Hs":"Une tâche préparée pour chaque écouteur de l’événement, dans l’ordre de leurs fichiers. Rien n’est mis en file d’attente : envoyez-les avec <code>job.sendAll</code> ou consignez-les dans un <code>job.fake()</code>.",
+"j1nGI0BV3UbaD0cmaqTs16":"Version <code>0.1.0-rc.1</code> · Dépend de <a href=\"../../lib/job/\">kscript/job</a>, <a href=\"../../lib/queue/\">kscript/queue</a>",
+"jlhsb-Q5wpZqCCyCcSFk-P":"<a href=\"#type-EventError\">EventError</a>",
+"laksBb1LW0aX2JmQgBIUQq":"Chaque champ est transmis aux écouteurs qui le déclarent.",
+"oP5NRAxxx3j8NjLoOEN4gb":"Le compilateur décrit chaque champ d’un bloc <code>event Name { … }</code>.",
+"qsM13mwCuLJ2iOvbhs_MMX":"<a href=\"#fn-listeners\">écouteurs</a>",
+"rR1UVXt90yOKekckcq68OY":"<a href=\"#fn-happened\">s’est produit</a>"
+}

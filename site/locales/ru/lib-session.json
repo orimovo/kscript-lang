@@ -1,0 +1,16 @@
+{
+"-aIgFN3iqNsIpQfRErrCaB":"Провайдер не ответил.",
+"0KCHjiqdmX_3acduLyUtC0":"Забывает одно значение.",
+"23H6OU_WxZPpG5OUReFm_w":"Имя значения: буквы, цифры, <code>.</code>, <code>_</code> и <code>-</code>, не более 64 символов.",
+"BG7bxymm9n4yk95qFY7Ro9":"Удаляет все данные об этом посетителе, например при выходе из системы.",
+"JFrGLZ5IYwN98TUW_nVsVz":"Хранит значение для этого посетителя, если он возвращается в течение двух недель. <code>keep</code> задаёт для него собственный срок действия — не более 30 дней с текущего момента.",
+"UQh8jC1WTLvv9MNAye1VNF":"Значение превышает 4 096 байт в формате JSON или их слишком много для этого посетителя.",
+"_TueoWetFMLsW42kJdUdYW":"kscript/session · Документация KScript",
+"h4wWPeoHSJ31GKpkDMkC3k":"То, что сохранено для этого посетителя, в запрошенном вами типе. Null, если данных нет, срок хранения истёк или значение больше не подходит этому типу.",
+"iIulbkIQNfEmOgZw-vikBe":"Версия <code>0.1.0-rc.1</code> · Зависит от <a href=\"../../lib/http/\">kscript/http</a>, <a href=\"../../lib/service/\">kscript/service</a>",
+"jURFFjZ587_5l9bF6VCDVN":"kscript/session",
+"kELgssANLGLy7cOOcbb0xL":"<a href=\"#type-SessionLate\">SessionLate</a>",
+"nl5Mfl_VNTWsH04a6NKmo1":"Ответ уже отправлен, поэтому его cookie не может идентифицировать посетителя.",
+"r4L5FvmCF-FYQ5xbBOTa32":"<a href=\"#type-SessionError\">Ошибка сеанса</a>",
+"u3R54HenxKhPlLJM8XU93D":"<a href=\"#type-SessionLimit\">SessionLimit</a>"
+}

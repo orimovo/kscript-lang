@@ -1,0 +1,19 @@
+{
+"2M7f9iyuYc1g686otrD7uI":"kscript/console",
+"2rTsPsg3FOyDxWaoHnt13e":"Righe che non sono righe, più righe di quante ne possa contenere una tabella o un lato diverso da <code>left</code>, <code>center</code> o <code>right</code>.",
+"46cjVM_5ogT9jjKdGVJHh-":"<a href=\"#fn-step\">passaggio</a>",
+"IcKaih3KB95WXpV0AVKQrJ":"<code>columns</code> sceglie i nomi e il loro ordine; altrimenti usa tutti i nomi in ordine alfabetico. Le righe che sono liste non hanno nomi, quindi <code>titles</code> è una lista di intestazioni. <code>titles</code> per i record è una mappa, come <code>{price: &quot;Price&quot;}</code>. <code>align</code> imposta <code>left</code>, <code>center</code> o <code>right</code> per una colonna. In sua assenza, le colonne di numeri o importi sono allineate a destra. <code>borders: false</code> lascia due spazi tra le colonne.",
+"L8MfMQvlBRyNzTbxylsr-6":"<a href=\"#type-Stopwatch\">Cronometro</a>",
+"Mr_tT-zhGYPhT0Cb81BleH":"<a href=\"#fn-Stopwatch\">Cronometro</a>",
+"TadVpD_9NHl-fHmfbzeRXY":"<a href=\"#type-Lap\">Giro</a>",
+"XTqh7BPAD3Wdw7QApHnaMR":"Testo Markdown per un terminale: titoli, parole in grassetto e in corsivo, elenchi, attività, citazioni, codice, linee e tabelle. L'indirizzo di un link viene dopo il link. Stampalo con <code>terminal.print</code>, che omette i colori quando l'output va in un file o in una pipe. Genera MarkdownError come fa <code>kscript/markdown</code>.",
+"c-_tXH-Q5BjyKPnpSVDONQ":"Versione <code>0.2.0</code> · Dipende da <a href=\"../../lib/markdown/\">kscript/markdown</a>, <a href=\"../../lib/terminal/\">kscript/terminal</a>",
+"dt84EL1xwOE_uUU2Q2Wz3m":"Una tabella di record, mappe o elenchi con un bordo attorno a ogni cella.",
+"e3EGX3ZDha9EsKVhRlPRtA":"Un cronometro che parte adesso.",
+"hwRgdvUGz5T6oz6o8_QDVy":"Esegue un passaggio e stampa DONE o FAIL con il relativo nome e orario. Restituisce ciò che restituisce il passaggio e, in caso di errore, lo segnala al tuo script.",
+"i4eV1JAU-elEJeS6_2yAEW":"<a href=\"#fn-stopwatch\">cronometro</a>",
+"pBxY7Ew3d4EWBxyilkpfYD":"kscript/console · documentazione di KScript",
+"s6V4ayHipaiQ0tiFlvQ8iz":"Cronometra le parti di un'esecuzione. Creane uno con <code>stopwatch()</code> in un <code>var</code> e chiama <code>watch-&gt;lap(&quot;load&quot;)</code> dopo ogni parte.",
+"sV5T7wJvCoBb7H18wkm6kL":"<a href=\"#type-ConsoleError\">ConsoleError</a>",
+"yR9J8N7jLOzvyyTZJPY5Vn":"Una parte di un'esecuzione cronometrata: il suo nome, quando è iniziata, in millisecondi dall'avvio del cronometro e quanto è durata."
+}

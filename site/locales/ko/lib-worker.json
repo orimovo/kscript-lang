@@ -1,0 +1,14 @@
+{
+"1PpESnDYEYc6sMpezyiFXq":"배달 불가 메시지 레코드예요. <code>kscript/queue</code>가 이 레코드를 기록하고 필드를 설명해요.",
+"5g-Wq4nv_DwXlIKxhh6wmC":"<a href=\"#fn-threw\">던졌어요</a>",
+"6CyndxOV4KvcWKumyI58OZ":"<code>kscript worker</code> 지원: 한 차례예요. <code>job</code>는 <code>data</code>와 함께 호출할 핸들러를 지정해요. 비어 있으면 호출할 항목이 없고 <code>code</code>가 응답이에요.",
+"FZQKs-KobQrt0dcr-Rv8Kl":"<code>kscript worker</code>를 지원해요. 다음 작업을 가져오며, 작업이 없으면 최대 1초 동안 기다려요.",
+"KxGDoNRCa1HK27fHIaPK9t":"---- kscript worker ----",
+"LwwUxigJdIIBM43QfC4L2e":"<a href=\"#fn-answered\">응답됨</a>",
+"_Sv52VBRkLDB0_g7yRTR1G":"<code>kscript worker</code> 지원: 핸들러가 응답한 내용, 오류를 던졌는지 여부, 또는 레코드가 페이로드를 거부했는지를 나타내요.",
+"a0_9jS_DWT-4iboC6Xlf-n":"버전 <code>0.2.0-rc.9</code> · <a href=\"../../lib/job/\">kscript/job</a>, <a href=\"../../lib/queue/\">kscript/queue</a>에 의존해요",
+"lbFqOmGxnWycVTlYvWWHz2":"<code>kscript worker</code>는 <code>take</code>와 <code>settle</code>를 둘러싼 애플리케이션의 작은 프로그램을 작성해요. 그 사이에 애플리케이션이 자체 핸들러를 호출하므로, 핸들러는 애플리케이션의 권한으로 실행되고 이 라이브러리는 핸들러를 보유하지 않아요. 프로그램을 한 번 실행할 때 작업은 최대 하나만 처리해요. 다시 실행해야 할 때 프로그램이 반환하는 내용은 작업을 처리한 뒤와 작업이 실패한 뒤에 각각 달라요.",
+"m1iE6DdDaezdLptJfgRbjd":"<code>worker(…)</code>를 한 번 실행했을 때 예약한 작업의 결과예요. <code>code</code>는 실패 이유예요. <code>rejected</code>(페이로드가 선언을 위반함), <code>failed</code>(핸들러가 false로 응답함), <code>threw</code>(핸들러가 예외를 던짐), <code>unclaimed</code>(등록된 작업 중 페이로드를 소유한 작업이 없음), <code>lost</code>(배치 작업의 마지막 시도 중 워커가 종료됨).",
+"mEKRtbBuW68XG_XxBPZVze":"<code>kscript worker</code>를 지원해요. 이 턴의 작업을 확인하거나 재시도하거나 포기하고, 한 줄로 상태를 알린 다음 프로그램의 응답을 반환해요.",
+"qKyRpMoobJhZaAMykuFT21":"<a href=\"#type-Turn\">턴</a>"
+}

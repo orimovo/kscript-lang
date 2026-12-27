@@ -1,0 +1,3 @@
+{
+"0H2dP9fZw5PQ6tvnkOyj_O":"使用此服务器的 <code>kscript-services.json</code> 行：<code>redis</code> 用于 <code>kscript/redis</code>，<code>jobs</code> 用于队列，<code>shared</code> 用于 <code>kscript/shared</code>。计划中不会保存密码：请将密码写在 <code>PASSWORD</code> 所在的位置。使用 <code>local: false</code> 时，程序会在服务器旁边的容器网络中运行，配置行写作 <code>rediss://</code>。计划不包含 TLS：<code>tlsNote</code> 说明了如何在不使用 TLS 的情况下进行更改。"
+}

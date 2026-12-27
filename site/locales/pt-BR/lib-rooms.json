@@ -1,0 +1,16 @@
+{
+"-JN3dDtGM6d-ftLlm5OZii":"Versão <code>0.1.0-rc.1</code> · Depende de <a href=\"../../lib/shared/\">kscript/shared</a>, <a href=\"../../lib/socket/\">kscript/socket</a>",
+"-QJ6ggiynyTn7uttd5kGA3":"<code>socket.receive()</code> com os quartos já organizados: use-o no lugar dele. Um evento do tipo <code>rooms</code> é o temporizador que faz isso e não exige nada de você. Um evento <code>close</code> já deixou seus quartos.",
+"3GimywC3_h2t5yKPc2dBhc":"<a href=\"#fn-members\">membros</a>",
+"6eyOveQ5b4GYpg4E5YUhe2":"Os nomes em uma sala, cada um uma vez.",
+"9fjsuqVtwnPrvHv_zmmSAv":"⚠️ Um programa que entra em salas precisa aguardar com <code>rooms.receive()</code>. Com <code>socket.receive()</code>, nada renova o socket e, após um minuto, ele não está em nenhuma sala. Um <code>send</code> ou <code>members</code> entre esse momento e 10 segundos depois de ele entrar aparece no log.",
+"Dm2nfsH5RBT5pGlhIt42uZ":"O que <code>keep</code> armazenou para este socket, ou null. Ainda pode ser lido no evento <code>close</code> do socket e desaparece 10 segundos depois.",
+"MpKT1O7IAGk7lgVj2GzyH0":"kscript/rooms",
+"gDQoObAMZ3DZoxxasazlk_":"kscript/rooms · Documentação do KScript",
+"ge81sob4eGmpug--KkN6yU":"Mantém um texto de até 1.000.000 bytes associado a um socket deste servidor para eventos posteriores. Retorna false quando o socket é encerrado.",
+"hSYCXIJNBgsbezut66K7Qa":"Envia um texto de até 65.536 caracteres para todos em uma sala e retorna quantas pessoas receberam ou estão aguardando. Os membros deste servidor recebem o texto imediatamente; os de outro servidor, em até 2 segundos, para até 4 MiB de textos aguardando em 10 segundos. Quem sair deixa a sala.",
+"jeKuMF_qi8mZM_Km6AiYwk":"⚠️ Um socket do qual o armazenamento compartilhado descartou algo é fechado com o código 4012: algumas mensagens podem ter sido perdidas. A página se conecta e entra novamente.",
+"kvMKL8JYevVFMlbwle9qc2":"<a href=\"#fn-leave\">sair</a>",
+"q33O_vzzFhaKk1LKfrMymJ":"Coloca um socket deste servidor em uma sala com determinado nome. Retorna false se o socket tiver sido encerrado. O nome de uma sala enviado por um visitante não dá acesso por si só: primeiro verifique se esse visitante pode entrar nela.",
+"vyV34zpCEBsTqfG5mguU8m":"Remove um socket de uma sala. Retorna false se ele não estava nela."
+}

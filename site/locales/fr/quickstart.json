@@ -1,0 +1,9 @@
+{
+"Bk7BlaFZz6n6WqDg4DD6IC":"Demander et répondre",
+"WXW2xXbhSf4kPsgveKl9sz":"<a href=\"../storage/\">Lisez et modifiez des fichiers</a> dans les dossiers que vous autorisez avec <code>--read</code>, <code>--write</code> et <code>--edit</code>.",
+"dEa5RqtLxcDw8GtpHZYYTF":"Votre propre script n’a pas besoin d’autorisation pour poser une question. Il y a aussi <code>password</code>, <code>choose</code> et <code>chooseMany</code>. Les réponses peuvent provenir d’un tube : <code>kscript tea.kscript &lt; answers.txt</code>.",
+"kDo8rBQHgn42vaqCRhQGI_":"<code>kscript make app shop --fullstack</code> crée un <a href=\"../scaffolding/#a-site-that-saves\">site avec sauvegarde</a>. <code>kscript make --list</code> affiche les générateurs.",
+"m-oJ1322nW6mcagOQDCO31":"Récupère les mots saisis après le nom du fichier, vérifiés selon le type : <code>kscript hello.kscript Joan --loud</code>. Renvoyer un <code>int</code> définit le code de sortie",
+"mXI0qcdZY0qtDKj_WvzWyY":"<a href=\"#ask-and-answer\">Poser une question et y répondre</a>",
+"spxVZ5mX8WAJImghC1wpuT":"⚠️ Nécessite une version de KScript ultérieure à 0.16.0. Exécutez d’abord <code>kscript lib add kscript/terminal@rc</code>."
+}

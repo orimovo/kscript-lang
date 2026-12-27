@@ -1,0 +1,13 @@
+{
+"4JUC8lJjExXQQPjFTqXVFN":"Escludi questo test e consideralo saltato, indicando il motivo.",
+"5ObTuMRA6KPhb2sUf8nEgZ":"Esegue uno script di questo progetto in un processo separato, con queste parole e questo input. Ha gli stessi permessi assegnati a questa esecuzione di test, e non di più. Il percorso è relativo alla cartella del file di test.",
+"84170jBj4coerK081f4MAK":"Un errore relativo a un file, come segnalato da <code>kscript check</code>.",
+"Au8hlaVN-hV0jWkYs36vVe":"Il test fallisce se la funzione esegue più passaggi di <code>steps</code> e si interrompe se usa più di <code>memory</code> byte. Entrambi i limiti vengono conteggiati allo stesso modo su ogni macchina.",
+"DxdHRgYJqmZYg0vMF0k5tW":"<a href=\"#fn-skip\">salta</a>",
+"Ip8vp0u1cJX0Qdamel2Emc":"Quello che <code>echo</code> ha stampato durante l'esecuzione della funzione. Non viene incluso nel report.",
+"MSE9JCye7O_7rPyymQQTAe":"<a href=\"#type-Ran\">Eseguito</a>",
+"_EeSFmulsIjCft06gZG6Ti":"Gli errori di un file di questo progetto. Non viene eseguito nulla.",
+"abxET3Tlztmy9k3_phhJQk":"<a href=\"#type-Mistake\">Errore</a>",
+"kvlTw6EBEP0Xjph79l6E5W":"<a href=\"#fn-output\">output</a>",
+"mPjCMOGqq7xWRFjZmRRJGg":"Cosa ha fatto uno script: il codice di uscita, ciò che ha stampato e ciò che è finito nei suoi errori."
+}

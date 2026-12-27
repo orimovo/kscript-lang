@@ -1,0 +1,12 @@
+{
+"7d0J1r1DiXx_ptU_7uy-uY":"将值写成 JSON、YAML 或 CSV 文本，convert 可在其限制范围内将其读回。JSON 默认采用紧凑格式；缩进时每层使用两个空格。YAML 始终按行排版，并会为可能被读取器误认为其他内容的文本加上引号。CSV 接受列表的列表或映射的列表，映射的名称会成为首行。文本超过 1 MiB 时会抛出 Limit；值不是表格时会抛出 Csv。",
+"G7ZbdHPp8GcKTrveRKwsLj":"根据文件字节解码出的文本，格式与 Excel 和 Windows 工具写入的格式相同：带或不带字节顺序标记的 UTF-8，或者带字节顺序标记的 UTF-16。标记不会包含在结果中。其他字节则返回 Null。<code>decodeText(io.readBytes(&quot;export.csv&quot;))</code>。UTF-16 超过 512 KiB 时会抛出 Limit。",
+"RclUiEZaWQ7rnvdEdeqY3l":"文件名的扩展名不是 encodeFor 支持的格式。",
+"ZoAq5ypUfMwzKtm-qTY2P1":"版本 <code>0.4.0</code> · 依赖 <a href=\"../../lib/csv/\">kscript/csv</a>",
+"boRCX5jQv2ffPeROg6YGMW":"<a href=\"#type-FileFormat\">FileFormat</a>",
+"djQzBh7oHqxdRGCZ4WVK2v":"列表或映射针对以下名称的文件所使用的文本：<code>.json</code>、<code>.yaml</code> 或 <code>.yml</code>、<code>.csv</code>，或者带制表符的 <code>.tsv</code>，大小写不限。其他名称会抛出 FileFormat；encode 抛出的错误也会如此。",
+"kGKjwbNkU2L3BhbgpkxJ6A":"可转换的文本格式可以读取，可编码的文本格式可以写入。",
+"wwTZENL12kJnyQiSPjvGM3":"<a href=\"#fn-decodeText\">decodeText</a>",
+"xBDpa1SLoEQcpGaT7Pg4Uc":"<a href=\"#fn-encodeFor\">encodeFor</a>",
+"ybw7QoWwoBebdDBfhRg4Dl":"将 JSON、YAML 或 CSV 文本读取为数据。CSV 默认将首行用作名称，除非 header 为 false；也可以使用其他分隔符，并将 numbers 中列出的列转换为数字，空单元格转换为 null。遇到无法读取的文本时会抛出 Json、Yaml 或 Csv；可容纳的值不止一个时会抛出 Limit。每个错误都包含行和记录信息；未知时为 null。"
+}

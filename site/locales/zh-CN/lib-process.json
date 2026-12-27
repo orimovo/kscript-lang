@@ -1,0 +1,5 @@
+{
+"6ISAFjnVw0S6gStgw9iCFa":"运行已通过 <code>--exec</code> 授权的程序。每个字符串都是一个参数。返回其退出代码和它写出的内容，编码为 UTF-8 文本。",
+"OUPX_GlY-O7fahuEVto_Dq":"<code>program</code> 是它的名称（如果授予了多个名称）。它会在 <code>folder</code> 中启动，位于 <code>--read</code> 下方，否则位于 <code>--write</code> 下方；如果没有这些位置，则在自身旁边启动。它会获取 <code>env</code> 中的变量，以及此程序中由 <code>keep</code> 命名并由 <code>--read-env</code> 授予的变量，并可读取 <code>input</code>。使用 <code>show</code> 时，它会在运行期间向终端写入内容，且两种文本都为空。",
+"bb9WCbcu3RRf9fewviIw0x":"经过 <code>timeout</code> 后，将以 KS_PROCESS_TIMEOUT 停止，最长为 15m。请求或运行的截止时间可能会使其更早停止。"
+}

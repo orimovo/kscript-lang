@@ -1,0 +1,3 @@
+{
+"ztmPTlZtLak7mY_WCDGy-3":"Répond à un message décodé ou à un lot de messages. Renvoie <code>{reply}</code>, <code>{asks}</code> lorsque l’hôte doit d’abord effectuer une action, ou null si aucune réponse n’est envoyée."
+}

@@ -1,0 +1,3 @@
+{
+"YyrMeePVogY3HV669Ie1Rz":"Monta o comando e o documento do docker compose para um serviço fixo. As portas são vinculadas a 127.0.0.1, somente variáveis e nomes de credenciais permitidos são aceitos, e cada credencial é armazenada em um arquivo secreto do contêiner, nunca como um valor do plano. Lança Validation diante de qualquer entrada sem suporte."
+}

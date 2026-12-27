@@ -1,0 +1,16 @@
+{
+"1uSOt3dOUnAQ3KHB0MKPXd":"一行<code>length</code>单元格。使用<code>rotated</code>时，<code>find</code>也会按列读取。",
+"8X8OShnQqA3agjG3AEW8PS":"<a href=\"#fn-plot\">plot</a>",
+"CCdVTkW1HjWJFK0TARoXEW":"从中心向外的一圈单元格 <code>radius</code>，最多 7 个。",
+"EvFismBxXC5eeGYF5K11w8":"一排倾斜的 <code>length</code> 个单元格，最多 16 个。使用 <code>rotated</code> 时，<code>find</code> 会读取两个倾斜方向。",
+"Fwirm4vhhH0xP_QUN8t59T":"<a href=\"#fn-circle\">圆形</a>",
+"HBjq3WbsG8O15IHw0Wyl5I":"边长为 <code>side</code> 个单元的正方形的边界，最多 16 个单元；使用 <code>filled</code> 可包含整个正方形。",
+"JE1bqOI4dycH3XJ8mg7lVG":"<a href=\"#fn-square\">正方形</a>",
+"XQXaCIFpx4PNuZqGyaxGLQ":"<a href=\"#fn-diagonal\">对角线</a>",
+"aIIKyPQZ90oHAGEIhdWyRK":"<a href=\"#fn-diamond\">菱形</a>",
+"dtZPV8d3YL9uHKLURhiemv":"在网格或文本中查找一个或多个模式的匹配项，最多允许 32 个模式。网格最多包含 4,096 个单元格；<code>most</code>可处理更大的网格，最多 40,000 个单元格。<code>pad</code>会填充比最长行短的行。",
+"eqtgycZplw629o1WA5n_Si":"<a href=\"#fn-rectangle\">矩形</a>",
+"i5QC9zcFv-cF0YRTiMcB1s":"一个立在角上的正方形，从中心到每个角的格数为 <code>radius</code>，最多为 7。",
+"ic3xUrd9VfaxP3CD1ztOlC":"矩形的边，或使用 <code>filled</code> 时的整个矩形。",
+"lrCZkbVppZMsfeXjLtVSS8":"点列表（如 <code>{{column: 2, row: 0}}</code>）的网格：每个点处为 &quot;#&quot;，其他位置为空格，适用于 <code>find</code>。"
+}

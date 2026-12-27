@@ -1,0 +1,16 @@
+{
+"3qvKnVR31krHIILxRijT-t":"Die Namen in einem Raum, jeden einmal.",
+"ATNBpJ9uP6xL4mawCjh3q-":"Speichert für spätere Ereignisse bis zu 1.000.000 Byte Text zusammen mit einem Socket dieses Servers. False, wenn der Socket nicht mehr vorhanden ist.",
+"CJUR0sK_i1QDFUPfUo1I2S":"⚠️ Ein Socket, bei dem der gemeinsame Speicher etwas verworfen hat, wird mit dem Code 4012 geschlossen: Texte könnten fehlen. Die Seite verbindet sich erneut und tritt wieder bei.",
+"WHpT62bqBTFQBUG4iwf2ks":"Was <code>keep</code> für diesen Socket gespeichert hat, oder null. Es kann weiterhin im <code>close</code>-Ereignis des Sockets gelesen werden und läuft 10 Sekunden danach ab.",
+"_rW3Hl8uNYvHXsrqg2VSYV":"kscript/rooms · KScript-Dokumentation",
+"a9A7Q2yQXanpHR0b9P3JZy":"Ordnet einen Socket dieses Servers einem Raum unter einem Namen zu. Gibt „false“ zurück, wenn der Socket nicht mehr existiert. Ein vom Besucher gesendeter Raumname allein berechtigt nicht zum Beitritt: Prüfe zuerst, ob dieser Besucher dem Raum beitreten darf.",
+"aI-T4_JIy3NLfdy1KDGZCl":"<a href=\"#fn-leave\">leave</a>",
+"iyJ3hoGjEfo0j16ePDCD49":"kscript/rooms",
+"mvjMbp9_36STWJafzdxhDX":"<code>socket.receive()</code> mit verwalteten Räumen: Verwende es stattdessen. Ein Ereignis vom Typ <code>rooms</code> ist der Timer, der das erledigt, und erfordert nichts von dir. Ein <code>close</code>-Ereignis hat seine Räume bereits verlassen.",
+"pER6BrwioCpXM3uaJtZj3s":"<a href=\"#fn-members\">Mitglieder</a>",
+"vgrN7UjaEILV9ZaGppm9cM":"Sendet allen in einem Raum einen Text mit bis zu 65.536 Zeichen und gibt zurück, wie viele ihn erhalten haben oder auf ihn warten. Mitglieder dieses Servers erhalten ihn sofort, Mitglieder eines anderen Servers innerhalb von 2 Sekunden. Es können bis zu 4 MiB an wartenden Texten innerhalb von 10 Sekunden anfallen. Wer den Raum verlässt, wird daraus entfernt.",
+"wjt391Un4UkFR4dMzCbb6J":"Version <code>0.1.0-rc.1</code> · Abhängig von <a href=\"../../lib/shared/\">kscript/shared</a>, <a href=\"../../lib/socket/\">kscript/socket</a>",
+"xsHJalybaON_T1NbN2PPzP":"Entfernt einen Socket aus einem Raum. False, wenn er nicht darin war.",
+"y3hFdEK0mjwht7vXlZtP6c":"⚠️ Ein Programm, das Räumen beitritt, muss mit <code>rooms.receive()</code> warten. Bei <code>socket.receive()</code> wird der Socket nicht erneuert und ist nach einer Minute in keinem Raum mehr. Ein <code>send</code> oder <code>members</code> zwischen diesem Zeitpunkt und 10 Sekunden nach dem Beitritt wird im Protokoll vermerkt."
+}

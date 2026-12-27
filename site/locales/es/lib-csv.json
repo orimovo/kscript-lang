@@ -1,0 +1,12 @@
+{
+"4k9kui__lJa5idXWv6kSyJ":"Resultado de la decodificación: las filas analizadas o una lista vacía con un error, la línea en la que se produjo y un mensaje para las personas.",
+"7X-KWsixfpeWfF8pcmIZv5":"Indica el separador que más se usa en la primera línea, fuera de las comillas; si no, usa la coma. Con <code>spaces: true</code> es <code>space</code> cuando no hay ninguno y la primera o la segunda línea contiene números separados por espacios.",
+"DumTuZCfGlhHNYcldNaLmV":"<a href=\"#fn-hasHeader\">hasHeader</a>",
+"I6A4L1ayUHU2dBPcM8cHja":"Analiza texto CSV y lo convierte en filas de campos. Con <code>separator: space</code>, los grupos de espacios separan las celdas. Se omiten las líneas en blanco de una tabla con varias columnas. Las filas de distinta longitud dan error, salvo que se establezca uneven. El resultado incluye un Error y su línea en lugar de lanzar una excepción. La tabla solo está limitada por lo que puede contener un valor: 10.000 filas, 10.000 campos por fila y 1 MiB.",
+"KsLgsVYPJPmV4AKxYz5kRE":"Escribe las filas en formato CSV con saltos de línea CRLF y entrecomilla los campos que lo necesiten. Las filas deben tener el mismo número de columnas, que no puede ser cero; se rechazan los caracteres de control. El texto solo está limitado por lo que puede contener un único valor: 1 MiB.",
+"M4SITsunw8qQfftqLt0k-C":"<a href=\"#type-Separator\">Separador</a>",
+"TdMf9vcnoO8c8ogcByX2eK":"Indica si la primera fila contiene los nombres de las columnas: false si contiene un número o un nombre duplicado, y también si no hay filas.",
+"Y5cl5mLYhmMVkFuAS6bG9Z":"<a href=\"#fn-separatorOf\">separatorOf</a>",
+"lfhUyD6uDUsdv71TyMBn2g":"Resultado de encode: el texto CSV o, si hay un error, texto vacío, la fila en la que se encuentra (la primera es la 1) y un mensaje para las personas.",
+"o9qQnJkyB-xEszfTsBZS13":"Caracteres que pueden separar las celdas de una fila."
+}

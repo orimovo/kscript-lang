@@ -1,0 +1,16 @@
+{
+"2LKE_80MJMZbVwn2SpP2LK":"Modifica una parte di qualcosa.",
+"48WnlbpKN2j3xKQIf7NHFr":"Invia una richiesta all'app del progetto con qualsiasi metodo. Una mappa come <code>json</code> o <code>form</code> diventa il corpo.",
+"8meengNt5ru_zYmmcuKCN9":"Invia un corpo oppure una mappa come <code>form</code> o <code>json</code>.",
+"JKVrAHZgDE4fsJ9xh0XY2d":"kscript/test-app · Documentazione di KScript",
+"MpsvFfKCG4u-IwhR668Prp":"Il corpo come dato. Assegnagli un tipo per farlo controllare: <code>let person: Person = reply-&gt;json()</code>.",
+"N2pb42wuXkGo9xKJrw01-V":"Rimuove qualcosa.",
+"UXJMd4cliR6t_WCj3rVFTW":"La risposta dell'app. <code>path</code> è l'indirizzo richiesto e <code>location</code> quello indicato da un reindirizzamento. <code>body</code> è vuoto quando i byte non sono testo.",
+"e0OjitoyrYQDh0TXMcZJTa":"Richiede una pagina come un visitatore che non è mai stato qui.",
+"lCdTOp82P14Y1Yw0j-AkCZ":"La prima intestazione con questo nome, indipendentemente da maiuscole e minuscole, oppure null.",
+"q58WGwtYU-bQ40sNZAqwi6":"<a href=\"#fn-Reply\">Rispondi</a>",
+"s4tbViQlB7WeGbKKw9RrVz":"Un elemento di una pagina: il suo tag, il testo che una persona vi legge e le sue classi.",
+"wIlHTFBNLeSYEHEMqFdsMR":"<a href=\"#fn-Element\">Element</a>",
+"xlRg1hhkO_7q3JZvNcNx2k":"Versione <code>0.1.5</code> · Dipende da <a href=\"../../lib/query/\">kscript/query</a>",
+"yYw0KCDuiSZElHK7h1A09B":"Sostituisce qualcosa."
+}

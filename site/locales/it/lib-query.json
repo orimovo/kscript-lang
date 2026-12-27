@@ -1,0 +1,3 @@
+{
+"6LPyYHt57AKTb1lBGpOQPS":"Decodifica una stringa di query in coppie. Divide in corrispondenza dei delimitatori prima di decodificare i caratteri di escape e limita la dimensione a 8192 caratteri, oppure <code>most</code>, e a 128 coppie. In modalità form, interpreta il segno più come uno spazio."
+}

@@ -1,0 +1,15 @@
+{
+"147RyHRrHBGvHU4Hx_ecO2":"프로바이더가 생성하는 배포 명령이에요. 프로그램, 인수, 표준 입력, 필요한 변수 이름으로 구성돼요. 사용하기 전에 검증되며, 실행 권한은 호스트만 부여해요. 먼저 빌드하거나 업로드하는 프로바이더는 대신 <code>{steps: [...]}</code>를 제공해요.",
+"4oe4CsK86sF9eEh6DznLdi":"버전 <code>0.10.0</code>",
+"9vLHbAYeGGDS3wcZsfq7c_":"사용자 지정 사이드카 컨테이너를 추가한 Setup을 반환해요. <code>secretFiles: {DB_PASSWORD_FILE: &quot;DATABASE_PASSWORD&quot;}</code>는 해당 설정의 값을 컨테이너용 파일에 쓰고, 그 파일의 경로를 변수에 넣어요. <code>temp</code>는 메모리에서 폴더를 지정해요.",
+"BQUQ0xDWJzPw_YOSXjUAvr":"v1.35.1, 2026-12-25 기준으로 읽었어요.",
+"Jxeta00jpKNwtepBUNMWbC":"17.12-alpine, 2026-12-25에 읽음.",
+"O6CjzOOH7DkAhoSzUZYIwD":"애플리케이션 옆에서 공급자를 시작해요. 각 공급자는 여기서 확인하고 고정한 이미지로 시작하며, 예를 들면 <code>postgresImage</code>예요. <code>image</code> 또는 <code>images</code>로 이미지를 대체하고, <code>external: true</code>는 공급자가 다른 곳에서 실행된다는 뜻이에요. <code>database</code>는 환경 변수 대신 데이터베이스를 지정해요.",
+"QEYdpVXfICJT5ImrSbZVPO":"8.12.2-alpine, 2026-12-25에 확인했어요.",
+"f-89S2FnyKT6GYUjeMC-KP":"9.2.2-alpine, 2026-12-25에 읽음.",
+"ld_alWyCO6CFePBrhdGrQ-":"11.8.10, 2026-12-25에 읽음.",
+"oCGK9amLquxAII3pC-42fG":"1.1.0, 2026-12-25에 읽음.",
+"vw2ntN3UMbFIsJ-ktnxPlu":"대상으로 검증된 provider Plan이 설정된 Setup을 반환해요. 계획은 Setup 이름 및 허용된 프로그램과 일치해야 해요. 계획에 없는 <code>env(set:)</code> 값은 손실되므로, 해당 값의 이름을 포함한 오류가 발생해요. 그 외의 경우에는 Validation을 발생시켜요.",
+"xsjXQyIBeBsP8F_Boj-ES7":"8.4.13, 2026-12-25에 확인했어요.",
+"zQsG2iPMFN55ZMphkTT4eE":"v1.60.2, 2026-12-25에 확인함."
+}

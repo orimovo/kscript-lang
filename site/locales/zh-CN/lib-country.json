@@ -1,0 +1,18 @@
+{
+"35oO-pPpnniNrnlV1dUihW":"按代码列出所有国家/地区，供选择。",
+"B-e5d_-ESq5G_SKLPZEeD4":"<a href=\"#type-Country\">国家/地区</a>",
+"CR8eNICloasaYJpkUfjV-H":"读取用户输入的电话号码，并识别空格、点、短横线和括号。号码以 <code>+</code> 或 <code>00</code> 开头，或者 <code>country</code> 会指明号码的来源。代码未知，或数字少于 7 位或多于 15 位时，返回 Null。它不会检查号码是否正在使用。",
+"EDJniOBajaxVX0LwqjZkNo":"读取 <code>fr</code>、<code>fr-CA</code>、<code>fr_ca</code>、<code>zh-Hant-TW</code> 或 <code>es-419</code>，以及由两个字母组成的语言代码，并返回其标准形式。未知的语言、文字系统或地区会返回 null。",
+"ExX61ouX5XuntLkClKK-HG":"<a href=\"#type-Locale\">区域设置</a>",
+"FECF3SMRFEr1bt_9-sNztk":"<a href=\"#fn-phone\">电话</a>",
+"SNkrSjtRhIuXGPiXHKEz9Z":"电话号码。<code>number</code> 是其国际格式，<code>+442079460958</code>，而 <code>link</code> 是拨打该号码的链接地址。<code>countries</code> 使用代码。",
+"T08KG69A3fm4yZJsiWgVVc":"<a href=\"#type-Phone\">电话</a>",
+"VQrMX66hHqIYx04MdNMmpA":"kscript/country",
+"amFNlalT3DMw8ziPp9_PWC":"一种语言，可带有脚本或代码中指定的国家/地区。<code>name</code> 为英语，<code>ownName</code> 为该语言本身；如果 CLDR 中没有，则为 null。",
+"bh_viXpfOOSIWgTDFtXYQp":"具有此两字母或三字母代码的国家/地区（不区分大小写），或为 null。",
+"crv3S_oXSSFx1lqHDiHlMf":"ISO 3166 中的国家或地区。<code>currency</code> 是其 ISO 4217 代码，<code>money</code> 可能不包含该代码。<code>callingCode</code> 是不带 <code>+</code> 的电话区号。",
+"f4GFEDlUeN-X5gPUa1dyrI":"kscript/country · KScript 文档",
+"irfFt2-qExj4WTRQJ-uUxR":"<a href=\"#fn-locale\">locale</a>",
+"itlHCHCEqWRZPEA-u1Sl3T":"所有两字母语言代码对应的语言，用于语言菜单。",
+"zpcNucv-H1mxJs_iTahHCp":"<a href=\"#fn-languages\">语言</a>"
+}

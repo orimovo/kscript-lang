@@ -1,0 +1,12 @@
+{
+"05LJjPKQhucWwbOabDUj2D":"Indica se la prima riga contiene i nomi delle colonne: false se contiene un numero o un nome duplicato, oppure se non ci sono righe.",
+"5JezYksuL8kv46MBhMJaT-":"Risultato di encode: il testo CSV oppure un testo vuoto con un errore, la riga in cui si trova (la prima è la 1) e un messaggio per le persone.",
+"ODiHwltTnVjNyWB6Xef1mi":"<a href=\"#fn-hasHeader\">hasHeader</a>",
+"St7cLS_wAlbHuKxKxoXUdA":"Caratteri che possono separare le celle di una riga.",
+"W5HX7EVDXAclJVXX3COtGC":"<a href=\"#type-Separator\">Separatore</a>",
+"X4oprwZUdoDyojIl0nfH77":"Risultato della decodifica: le righe analizzate oppure un elenco vuoto con un errore, la riga in cui si trova e un messaggio per le persone.",
+"hk4FHWkeXyd47HXBwu4g9N":"Analizza il testo CSV in righe di campi. Con <code>separator: space</code>, le sequenze di spazi separano le celle. In una tabella con più colonne, le righe vuote vengono ignorate. Le righe di lunghezza diversa causano un errore, a meno che non sia impostato uneven. Il risultato contiene un Error e la relativa riga invece di generare un’eccezione. La tabella è limitata solo da ciò che può contenere un singolo valore: 10.000 righe, 10.000 campi per riga e 1 MiB.",
+"rFBY1RcyW0BAdYmMBclsYe":"<a href=\"#fn-separatorOf\">separatorOf</a>",
+"vnyEf5aJ1yc1Pcqz-h_rsv":"Scrive le righe in formato CSV con terminatori di riga CRLF e racchiude tra virgolette i campi che ne hanno bisogno. Le righe devono avere lo stesso numero di colonne, maggiore di zero; i caratteri di controllo vengono rifiutati. Il testo è limitato soltanto dalla dimensione massima di un singolo valore, pari a 1 MiB.",
+"xx9E19Xbx6iFPzYR6eec0x":"Indica il separatore più usato nella prima riga, al di fuori delle virgolette; in caso contrario, la virgola. Con <code>spaces: true</code> è <code>space</code> quando non ce n'è nessuno e la prima o la seconda riga contiene numeri separati da spazi."
+}

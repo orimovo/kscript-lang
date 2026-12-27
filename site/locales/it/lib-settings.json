@@ -1,0 +1,23 @@
+{
+"1Gf2nODcYiha-oL_5tXNEr":"<a href=\"#type-Invalid\">Non valido</a>",
+"4SASHXDEW08trai4P4ejo9":"Altri valori per un caso di test: <code>settings.override(App, {port: 9000})</code>. Terminano con il caso. Solo un file <code>.test.kscript</code> può chiamarlo.",
+"GbnOTBEH7gmzRiaBCjeZUv":"Un blocco dichiarato. <code>App</code> rappresenta i suoi valori, <code>App.port</code> e il blocco stesso quando una funzione di questa libreria lo richiede.",
+"InahseZ-3F0LIQKBAvI3DO":"Ogni campo è un'impostazione. Il compilatore ne legge il tipo e il valore predefinito.",
+"L3eLlKpzUYtnili5OgViWr":"kscript/settings · Documentazione di KScript",
+"STFl8JD5TZX1tuY-Tiodb-":"Da dove proviene il valore di un’impostazione.",
+"SylfNujS18p3E2s5KJnHLU":"L'ambiente in cui viene eseguito questo programma, ad esempio <code>production</code>, oppure null.",
+"VVH1OSEdnrNhiUuPlKi0kg":"<code>settings App { name: string = &quot;Shop&quot;, port: int = 8080, databaseUrl: hidden string }</code>. Puoi omettere un campo con un valore predefinito o un <code>?</code>. <code>prefix: &quot;mail&quot;</code> legge <code>MAIL_*</code> e i valori in <code>&quot;mail&quot;</code>.",
+"WR7M3C5Ld2I0sdHcQ5-ikG":"Il compilatore descrive ogni campo di un blocco <code>settings App { … }</code>. La libreria riceve solo questi valori, mai il sorgente.",
+"ZoeiiAfmFaKGNMkH37-0pW":"<a href=\"#fn-sources\">sorgenti</a>",
+"a5LmBKDTYnFNUukUNly6IN":"Da dove proviene il valore di ogni impostazione: <code>test</code>, <code>env(set:)</code>, <code>process</code>, un file <code>.env</code>, <code>config</code>, <code>kscript.json</code> o <code>default</code>. Mai da un valore.",
+"ccoR9DjhUlbhnHyeXDMKz2":"Per il compilatore: il testo assegnato a ciascun campo. Il compilatore lo converte nei tipi dichiarati.",
+"gK6tYn0-is5RJMIJxbr8MU":"<a href=\"#fn-texts\">testi</a>",
+"jMvI1kcucPHNHNV5wXq5gf":"Richiede <code>--settings</code>",
+"kuH__QWYhjWuWerrA9k4X3":"Una cosa errata, nei nomi. Non contiene mai il valore.",
+"lx-SlRduAKBBAQwxkavtTS":"Per il compilatore: i valori di un blocco, dalla fonte più vicina di ciascuno.",
+"mCJ5NWv0plRmt89NHUY6G4":"<a href=\"#fn-override\">override</a>",
+"nF0yoZ5W7TwxAJk3smGQ8A":"Perché un'impostazione non può essere usata.",
+"oDJv0PWECOj5xWR5i-ZK5g":"kscript/settings",
+"qVK4aaDhV37WzdHrzfz7at":"<a href=\"#fn-environment\">ambiente</a>",
+"xp6rM-NKLggn8ApuFpgZxU":"Le impostazioni del programma non sono complete. <code>problems</code> le elenca tutte."
+}

@@ -1,0 +1,3 @@
+{
+"sHYSCes9YXvp0NiI1sh7CI":"Risponde a un messaggio decodificato o a un batch. Restituisce <code>{reply}</code>, <code>{asks}</code> quando l'host deve prima eseguire un'operazione, oppure null se non viene inviato nulla."
+}

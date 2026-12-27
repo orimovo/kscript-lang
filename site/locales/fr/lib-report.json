@@ -1,0 +1,19 @@
+{
+"04HL28qrzoFZRtVxOoHIys":"<a href=\"#fn-entry\">entrée</a>",
+"7blI3CWQBb--2ymeoRP0hO":"Destination des rapports. Créez-en un avec <code>sentry</code> ou <code>webhook</code>.",
+"8FvPcI5akQhMuTkzfoH9qt":"Version <code>0.1.0</code> · Dépend de <a href=\"../../lib/calendar/\">kscript/calendar</a>, <a href=\"../../lib/client/\">kscript/client</a>, <a href=\"../../lib/http/\">kscript/http</a>, <a href=\"../../lib/random/\">kscript/random</a>",
+"FTW858GFYl3psXjyQMb-w2":"<a href=\"#fn-webhook\">webhook</a>",
+"MtuzTKypm1VAHRrRZ-a-N5":"Résultat d’un rapport. Un échec de livraison constitue une réponse, pas une erreur : il ne peut donc pas masquer l’échec que vous signalez. <code>code</code> vaut &quot;&quot; ou l’une des valeurs <code>kscript/client</code>, <code>input</code> pour les champs que JSON ne peut pas contenir, et <code>sent</code> indique le nombre d’entrées acceptées par l’autre serveur.",
+"Q8GhNG_-ALN7XbMH1POydr":"Une erreur interceptée à envoyer : son type, son code et son message, rien d’autre. ⚠️ Si le code a placé un secret dévoilé dans le message, celui-ci est envoyé tel quel.",
+"QixYWwmu1bsbZs16hsAx7W":"<a href=\"#type-ReportError\">ReportError</a>",
+"REProh0AqhVwYm23MxHT71":"Sentry, ou un serveur qui utilise son protocole, à l’aide du DSN du projet : <code>https://KEY@host/PROJECT</code>. Son hôte est une origine dans <code>kscript-services.json</code>. Lance <code>ReportError</code> pour un autre texte.",
+"XL7JKwqVcJ-fciFbfRJgPI":"kscript/report",
+"Xni_jKVMsVX0k7VfKpfD_f":"Une adresse qui accepte <code>{&quot;entries&quot;: [..]}</code> au format JSON. <code>headers</code> peut contenir ce qui vous authentifie, comme <code>[[&quot;Authorization&quot;, &quot;Bearer {key}&quot;]]</code>.",
+"YDG2Z_r_n4bKFICZW_Emii":"<a href=\"#fn-sentry\">sentry</a>",
+"YtM6XSyfGcLxNW091FMTQH":"Un échec ou une ligne de journal. Créez-en un avec <code>entry</code> ou <code>failure</code>.",
+"dRFEHOYIJcELxDiUDNSQEQ":"kscript/report · Documentation de KScript",
+"fUqRDQ3qaCU5d87D_tS1VP":"<a href=\"#fn-Entry\">Entrée</a>",
+"pdae3Pgip-_9wySJw4TjPb":"<a href=\"#fn-Target\">Cible</a>",
+"qsDql-t4K1uEthZSBglwYz":"Une ligne à envoyer, par exemple <code>report.entry(&quot;Stock is low&quot;, level: &quot;warn&quot;, fields: {left: 2})</code>.",
+"uEEJj6w4dQlSyANVW7Hl3C":"Impossible de générer un rapport. <code>code</code> en indique la raison : <code>dsn</code> ou <code>limit</code>."
+}

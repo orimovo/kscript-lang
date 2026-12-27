@@ -1,0 +1,19 @@
+{
+"55dIdjX4v0sf3NC2_chex9":"<a href=\"#fn-Entry\">Entrada</a>",
+"5lNku0ERkVJpcMCbSTk4y2":"<a href=\"#fn-Target\">Destino</a>",
+"82zdMlYYW6nNfZObLZxI7_":"kscript/report",
+"D9_BqAAaBmNtSzpAzCw25j":"Una dirección que acepta <code>{&quot;entries&quot;: [..]}</code> como JSON. <code>headers</code> puede contener lo que te identifica, como <code>[[&quot;Authorization&quot;, &quot;Bearer {key}&quot;]]</code>.",
+"EdRB_rmXeEYbba73OhXUa0":"Una línea que enviar, como <code>report.entry(&quot;Stock is low&quot;, level: &quot;warn&quot;, fields: {left: 2})</code>.",
+"IhkNQ-yfUIZvefKvVbQYif":"Dónde se envían los informes. Crea uno con <code>sentry</code> o <code>webhook</code>.",
+"NUNVofAHptXpc8PwFJa6FJ":"kscript/report · Documentación de KScript",
+"QmvXpqorUeRtVSemQqah5O":"Un error o una línea de un registro. Créalo con <code>entry</code> o <code>failure</code>.",
+"RPZCNv18LvNxknI8orBCkY":"Versión <code>0.1.0</code> · Depende de <a href=\"../../lib/calendar/\">kscript/calendar</a>, <a href=\"../../lib/client/\">kscript/client</a>, <a href=\"../../lib/http/\">kscript/http</a>, <a href=\"../../lib/random/\">kscript/random</a>",
+"WNiXTDPwjDso8nO_Amvmzn":"Qué pasó con un informe. Una entrega fallida es una respuesta, no un error, así que no puede ocultar el fallo que has notificado. <code>code</code> es &quot;&quot; o el valor de <code>kscript/client</code>, <code>input</code> para campos que JSON no puede contener y <code>sent</code> indica cuántas entradas ha aceptado el otro servidor.",
+"cesyvP7Oay9tsLNU4GlBwO":"<a href=\"#fn-webhook\">webhook</a>",
+"eA5MpmUxHpXWRIOjhpHX9S":"<a href=\"#fn-entry\">entrada</a>",
+"eCB8Le8pPUMZ8BsCQMEq3Y":"<a href=\"#type-ReportError\">ReportError</a>",
+"unR_QuQL4RjuVVlWqZSugQ":"<a href=\"#fn-sentry\">sentry</a>",
+"x0s-3JsC3exlefIn7xcFYZ":"Un informe que no se puede generar. <code>code</code> indica el motivo: <code>dsn</code> o <code>limit</code>.",
+"x9C-TCkMThMfr7khaHOhs2":"Sentry, o un servidor que admita su protocolo, mediante el DSN del proyecto: <code>https://KEY@host/PROJECT</code>. Su host es un origen en <code>kscript-services.json</code>. Lanza <code>ReportError</code> si el texto no es válido.",
+"yGvjbqKavXHGuxdpdV5igP":"Un error capturado para enviar: su tipo, código y mensaje, y nada más. ⚠️ Si tu código ha incluido un secreto revelado en el mensaje, se envía tal cual."
+}

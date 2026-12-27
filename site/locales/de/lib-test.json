@@ -1,0 +1,13 @@
+{
+"0Onxs2LsStLwHgRbIQaeoE":"<a href=\"#type-Mistake\">Fehler</a>",
+"KKLFhHIok6X-2XSMWr4X74":"Diesen Test auslassen und mit dem Grund als übersprungen zählen.",
+"N0Ca_KGiPkVtkCHssgN8c_":"Der Test schlägt fehl, wenn die Funktion mehr Schritte als <code>steps</code> benötigt, und wird abgebrochen, wenn sie mehr als <code>memory</code> Bytes belegt. Beide Werte werden auf jedem Rechner gleich gezählt.",
+"_fjd1AyOx9l51_HX6Xm3cg":"Was <code>echo</code> während der Ausführung der Funktion ausgegeben hat. Es wird im Bericht ausgelassen.",
+"_uKjvVG8koe-yTslH7t_61":"<a href=\"#fn-skip\">skip</a>",
+"ePyj8d-MF_gdTj9d437vSE":"<a href=\"#fn-output\">Ausgabe</a>",
+"i7z96tg5AgbJS3B8DL2sc_":"Was ein Skript getan hat: sein Exit-Code, seine Ausgabe und was es in die Fehlerausgabe geschrieben hat.",
+"kDIK4oOVWcLV2ybekbm3fD":"<a href=\"#type-Ran\">Ausgeführt</a>",
+"mD1iOH-_Sb-6nEXWugBMdU":"Führt ein Skript dieses Projekts in einem eigenen Prozess mit diesen Wörtern und dieser Eingabe aus. Es hat die Zugriffsrechte, die diesem Testlauf gewährt wurden, und keine weiteren. Der Pfad gilt relativ zum Ordner der Testdatei.",
+"tjtJg-J8hdt9BtsOpD5t71":"Die Fehler in einer Datei dieses Projekts. Nichts davon wird ausgeführt.",
+"tn2UV7GIXnRUJoO-T-Qety":"Ein Fehler in einer Datei, so wie <code>kscript check</code> ihn meldet."
+}

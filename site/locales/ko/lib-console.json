@@ -1,0 +1,19 @@
+{
+"0QqSgtU-rmF8NbUb_dAIps":"스톱워치로 측정한 실행의 한 구간이에요. 이름, 스톱워치 시작 시점부터 밀리초 단위로 계산한 시작 시간, 걸린 시간을 담아요.",
+"A1UdRCLa7IstrkIv9SCqdT":"버전 <code>0.2.0</code> · <a href=\"../../lib/markdown/\">kscript/markdown</a>, <a href=\"../../lib/terminal/\">kscript/terminal</a>에 의존해요",
+"B7ZGmRZT6CLS_e-ZaYv-e3":"kscript/console · KScript 문서",
+"BFs40UCV___RD7k-88U_Bl":"kscript/console",
+"HXMDwTBW-PxPvXMF3CRn5b":"<code>columns</code>는 이름과 순서를 지정해요. 지정하지 않으면 모든 이름을 알파벳순으로 사용해요. 리스트인 행에는 이름이 없으므로 <code>titles</code>는 머리글 목록이에요. 레코드의 <code>titles</code>는 <code>{price: &quot;Price&quot;}</code> 같은 맵이에요. <code>align</code>는 열의 <code>left</code>, <code>center</code> 또는 <code>right</code>을 설정해요. 지정하지 않으면 숫자나 금액 열은 오른쪽에 정렬돼요. <code>borders: false</code>는 열 사이에 공백 두 개를 넣어요.",
+"KLov7jrp_Ri5zKQSOJjBc7":"한 단계를 실행하고 이름과 시간과 함께 DONE 또는 FAIL을 출력해요. 단계가 반환한 값을 돌려주고, 실패는 스크립트로 전달돼요.",
+"OPdNZYrJlIQqUvkjD__W2U":"<a href=\"#fn-step\">단계</a>",
+"PZG70ZTrdrX5rvmr4344c2":"각 셀 주위에 테두리가 있는 레코드, 맵 또는 목록의 표예요.",
+"QlkH-x6IfEMwBUnYC2wgRH":"행이 아닌 행, 테이블이 담을 수 있는 양보다 많은 행, 또는 <code>left</code>, <code>center</code>, <code>right</code>가 아닌 쪽이에요.",
+"Wqy4jBJxhQyQr9or9SQU2O":"터미널용 Markdown 텍스트예요. 제목, 굵게 및 기울임체, 목록, 작업, 인용문, 코드, 구분선, 표를 지원해요. 링크 주소는 링크 뒤에 표시돼요. <code>terminal.print</code>로 출력하면 파일이나 파이프에서는 색상이 표시되지 않아요. <code>kscript/markdown</code>와 마찬가지로 MarkdownError를 발생시켜요.",
+"bBdGR0KY4TEigO7ftGPHYD":"<a href=\"#type-Lap\">Lap</a>",
+"cAU1pfs_Cpi3CKLxC8iwMk":"실행의 각 부분에 걸린 시간을 측정해요. <code>var</code>에서 <code>stopwatch()</code>로 만들고, 각 부분 뒤에 <code>watch-&gt;lap(&quot;load&quot;)</code>를 지정하세요.",
+"hCE9Cf2T3xwCRJidgxiGQ2":"<a href=\"#type-Stopwatch\">스톱워치</a>",
+"nlzp5vML6HPlxRLZBY9A9A":"<a href=\"#fn-Stopwatch\">스톱워치</a>",
+"otweHEMQveTUUgJrKSPW3a":"지금 시작하는 스톱워치예요.",
+"oxhF47Og-zN4pioD66KpuB":"<a href=\"#type-ConsoleError\">ConsoleError</a>",
+"tKupS2QLSk0-aNchIiQflm":"<a href=\"#fn-stopwatch\">스톱워치</a>"
+}

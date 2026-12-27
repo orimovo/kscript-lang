@@ -1,0 +1,11 @@
+{
+"2K6OAQmKYFj1tFAbUHP0h2":"Si se ejecuta para una solicitud web, solo tienes cinco segundos en total.",
+"4gALvUsBAZlS2-C_mT_Pny":"Como save, y sustituye a un archivo que ya existe. Necesita --edit, y un paquete también necesita &quot;edit&quot;.",
+"9pMqSbv8DKUzsdBKWqxtNb":"<code>data</code> contiene los bytes que hay detrás de los valores de una respuesta que los tenga.",
+"HyLwMICYwsnQQxrVX0zuEU":"<a href=\"#fn-callBytes\">callBytes</a>",
+"JMgRskmdLoiM6MiS1utq-3":"<a href=\"#fn-replace\">replace</a>",
+"VvH4txqHXzVAvm5ixeM_ir":"<a href=\"#fn-inRequest\">inRequest</a>",
+"_7L3eEae0QPOi69HzGrjDY":"Envía bytes detrás de los campos. Un servicio antiguo responde <code>unavailable</code>.",
+"gUcnCvTCgeC9OeiiJkQIMM":"Solicita una respuesta de cualquier tamaño y crea un archivo con ella cuando está completa. Requiere --write; además, el manifiesto de la aplicación debe incluir &quot;write&quot; para el paquete.",
+"j8rC28FXP9z1N5daul8WKF":"Solicita una lectura. El host rechaza cualquier operación que no sea sql.query y http.request o http.requestBytes con GET o HEAD, así que una entrada paralela puede llamar a esto."
+}

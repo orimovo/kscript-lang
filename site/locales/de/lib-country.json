@@ -1,0 +1,18 @@
+{
+"-4vl9eHt79hwx1O0ga-FWY":"Alle Länder nach Code, als Auswahl für eine Liste.",
+"2TQB__P-OEvo98TgPyJWQS":"kscript/country · KScript-Dokumentation",
+"4nPspZsfQ1KfSGbZQNgsXK":"kscript/country",
+"ERtr6OVu_2apH9itNwogmt":"<a href=\"#type-Phone\">Telefon</a>",
+"HjDW-Sq7B1HjX4xjEwVXmD":"<a href=\"#fn-phone\">Telefon</a>",
+"ROSLT3FtZBQIsilan-17sq":"<a href=\"#fn-languages\">Sprachen</a>",
+"X42jw4ersQLGNSyoJ-jsSp":"Liest <code>fr</code>, <code>fr-CA</code>, <code>fr_ca</code>, <code>zh-Hant-TW</code> oder <code>es-419</code> mit dem zweibuchstabigen Sprachcode und gibt die übliche Form zurück. Eine unbekannte Sprache, Schrift oder Region ergibt null.",
+"a0oUJ56GXmX80i0s-QZDcy":"<a href=\"#type-Country\">Land</a>",
+"bqaM_NSXhrDl5inlrSVRqF":"Das Land mit diesem zwei- oder dreibuchstabigen Code, unabhängig von Groß- und Kleinschreibung, oder null.",
+"cbr6SkY1PYt5CVmLBEfYdV":"Ein Land oder Gebiet nach ISO 3166. <code>currency</code> ist sein ISO-4217-Code, den <code>money</code> möglicherweise nicht enthält. <code>callingCode</code> ist seine Telefonvorwahl ohne <code>+</code>.",
+"ehurED3jxSdD2OiZkZF2D7":"Eine Telefonnummer. <code>number</code> ist die internationale Form, <code>+442079460958</code>, und <code>link</code> die Adresse eines Links, der sie anruft. <code>countries</code> verwenden den Code.",
+"hhBI6ka1kpAzygt1juEh0P":"Eine Sprache, mit einem Skript oder einem Land, wenn der Code eines angibt. <code>name</code> ist auf Englisch, <code>ownName</code> in der jeweiligen Sprache oder null, wenn CLDR keinen Eintrag hat.",
+"hnjPSGdirQ7rf5_APE_1yf":"Alle Sprachen mit zweistelligen Codes, für ein Sprachauswahlmenü.",
+"o-9yKVn0mmIdWdeB7GrxbF":"<a href=\"#fn-locale\">Gebietsschema</a>",
+"sJvVJKU7xx4IQsEyz2R3k3":"Liest eine Telefonnummer während der Eingabe so, wie Menschen sie schreiben, mit Leerzeichen, Punkten, Bindestrichen und Klammern. Sie beginnt mit <code>+</code> oder <code>00</code>, oder <code>country</code> gibt an, aus welchem Land sie stammt. Null, wenn der Ländercode unbekannt ist oder die Nummer weniger als 7 oder mehr als 15 Ziffern hat. Es wird nicht geprüft, ob die Nummer verwendet wird.",
+"sa5W0k06LD7CIuNCLZu-V9":"<a href=\"#type-Locale\">Sprache</a>"
+}

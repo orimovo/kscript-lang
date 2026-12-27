@@ -1,0 +1,9 @@
+{
+"1is6V-x37LXgjsIxuEjTvm":"Prende le parole digitate dopo il nome del file, verificate per tipo: <code>kscript hello.kscript Joan --loud</code>. Restituire un <code>int</code> imposta il codice di uscita",
+"656IUwxYxOiR6CXeLeEP6I":"<a href=\"#ask-and-answer\">Chiedi e rispondi</a>",
+"I9ecHUogmFbTgAZI-RgCOd":"Domanda e risposta",
+"UddMnvHngGQTeNrmQJPb-R":"<code>kscript make app shop --fullstack</code> crea un <a href=\"../scaffolding/#a-site-that-saves\">sito che salva</a>. <code>kscript make --list</code> mostra i generatori.",
+"bHgMdRzMACUjx8OuX9c_EY":"⚠️ Serve una versione di KScript successiva alla 0.16.0. Esegui prima <code>kscript lib add kscript/terminal@rc</code>.",
+"bN3YlMd5yojYd10Eu4E-jC":"Il tuo script non ha bisogno di un'autorizzazione per fare la richiesta. Ci sono anche <code>password</code>, <code>choose</code> e <code>chooseMany</code>. Le risposte possono arrivare da una pipe: <code>kscript tea.kscript &lt; answers.txt</code>.",
+"tR1lotLuavaupZuCQocZwP":"<a href=\"../storage/\">Leggi e modifica i file</a> nelle cartelle che autorizzi con <code>--read</code>, <code>--write</code> e <code>--edit</code>."
+}

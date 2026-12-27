@@ -1,0 +1,16 @@
+{
+"6p3FIYaBoKqMmtki4mf0yW":"<a href=\"#type-SessionLimit\">SessionLimit</a>",
+"HbPclHep3Xrgs_9rgYm7VQ":"kscript/session · KScript 文档",
+"OcaWxERh3ukA9dx6O8THfX":"<a href=\"#type-SessionError\">SessionError</a>",
+"P7lhchm4tHMovl-KMoHL_n":"忘记一个值。",
+"Q4TAiqWlyqQupxGPxMozdw":"值的 JSON 大小超过 4096 字节，或者该访客的值数量超出限制。",
+"ReCrCDI10UnfEai-kblYrM":"答案已经发送，因此无法用其 Cookie 标识访问者。",
+"SenPyK4tTGRLZXi7Rts8YV":"<a href=\"#type-SessionLate\">SessionLate</a>",
+"T0Ys4N5B_3O6G_7h_JU2Am":"值的名称：字母、数字、<code>.</code>、<code>_</code> 和 <code>-</code>，最多 64 个字符。",
+"ViQF867DJg4BMRmRLMcrWL":"版本 <code>0.1.0-rc.1</code> · 依赖 <a href=\"../../lib/http/\">kscript/http</a>、<a href=\"../../lib/service/\">kscript/service</a>",
+"_RSie9ID3gCufX_Dg68_zO":"只要访客在两周内再次访问，就会为其保留此值。<code>keep</code> 会为其设置单独的到期时间，最长为从现在起 30 天。",
+"auJB0CL0tUIH0HpXEQ7r06":"kscript/session",
+"m-aurzJ-tFcHFdgtmB23uh":"为此访客保留的值，类型为你请求的类型。没有值、值已过期或不再符合该类型时为 Null。",
+"otwknX3nl6g8FtQ83uSekr":"提供程序未响应。",
+"y5ucfie9I9yAXwnXbQJCtX":"忘记有关此访客的所有信息，例如在退出登录时。"
+}

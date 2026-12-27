@@ -1,0 +1,18 @@
+{
+"4XOBmeyIE2FxDiFuiEVgba":"<a href=\"#setting-build\">build</a>",
+"9o3vAC_ZiP-m-xhE3tZbbO":"<a href=\"#setting-bundle\">bundle</a>",
+"EBlO5Du0__Spy0JSd6DXVz":"Ambienti con nome, ognuno con le proprie impostazioni, origine, porta e indicatore predefinito.",
+"JMvGRtxQTYx7twD6RAaddM":"Nome, versione, ID, icona, file e autorizzazioni di un'app desktop pacchettizzata.",
+"LbrWjH8nUzL5Yi0QxXO6Uc":"<a href=\"#setting-app\">app</a>",
+"XU0ip7jfxvR7C0NiUp71kd":"I livelli degli avvisi di `kscript check` e lo standard da cui partono.",
+"ZS6w8W2T0-rN1VXvpkxrSs":"Come una libreria elenca i comandi disponibili solo quando viene usata.",
+"eBvIAPjki1i6f-Y5PUPaey":"<a href=\"#setting-environments\">ambienti</a>",
+"iWj7tcnRn7iOO2Wa-wMTBL":"Trasforma una libreria in un elenco di pacchetti che lib add aggiunge insieme.",
+"n4VxyT2CCTorJN6m3nk9h_":"In una libreria, l’intervallo di versioni del compilatore di cui ha bisogno. In un progetto, la release o la serie che la esegue, dal pin della versione di kscript.",
+"nOdinyHTlsIqQZxB3LPS5U":"<a href=\"#setting-check\">controlla</a>",
+"oao4bUR3Z3gsc9dyIZQoJC":"I file inclusi in un programma compilato, come build.files.",
+"rOJtAchJ-AcwMYofVEfJeA":"Valori per il blocco delle impostazioni dell'applicazione. Mai un segreto.",
+"tinNOCD-t3ECLRvvmLDdBY":"<a href=\"#setting-menu\">menu</a>",
+"uJ6b0i4YeBNSAepedAEAIU":"Valori consentiti dall’applicazione per l’intestazione HTTP, il dominio dei cookie e l’origine del reindirizzamento, l’origine pubblica e la porta su cui è in ascolto.",
+"y24-mJCu3hhkA-fSMcyC8w":"<a href=\"#setting-settings\">impostazioni</a>"
+}

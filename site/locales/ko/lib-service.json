@@ -1,0 +1,11 @@
+{
+"M9YgfAkNGd9D3RUaOn_7zk":"크기에 제한 없이 답변을 요청하고, 답변을 모두 받은 뒤 그 내용으로 파일을 만들어요. --write가 필요하고, 패키지에서는 애플리케이션 매니페스트에 &quot;write&quot;도 있어야 해요.",
+"NzsrthOvsHqtZmCuZJL_g2":"필드 뒤에 바이트를 전송해요. 오래된 서비스는 <code>unavailable</code>로 응답해요.",
+"O4rb2B7w64zc7QyYhDISdO":"save와 같으며, 이미 있는 파일을 대체해요. --edit가 필요하고, 패키지에도 &quot;edit&quot;가 필요해요.",
+"WGz5LeEr33g0mZx1BD_nW_":"이 코드가 웹 요청에서 실행되는지 여부예요. 웹 요청에는 총 5초가 주어져요.",
+"XYBAfQn5Ur4r7XfdsEpco0":"<a href=\"#fn-callBytes\">callBytes</a>",
+"_1Y2sqYB_-kkocJOLOTC2m":"<code>data</code>은 어떤 값이든 포함된 응답의 값 뒤에 있는 바이트를 보유해요.",
+"h2kK62hcO5nZAuJelNCTrq":"<a href=\"#fn-inRequest\">inRequest</a>",
+"qEYA8xXlM2yXH-0ZMYdtxF":"읽기 작업을 요청해요. 호스트는 sql.query와 GET 또는 HEAD를 사용하는 http.request나 http.requestBytes 이외의 작업은 모두 거부하므로, 병렬 항목에서 이 작업을 호출할 수 있어요.",
+"vElwCTWMCj5wWFsRlvBkJs":"<a href=\"#fn-replace\">바꾸기</a>"
+}

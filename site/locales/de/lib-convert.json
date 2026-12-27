@@ -1,0 +1,12 @@
+{
+"06_tmOGSWWIdpLpLGbmHHC":"<a href=\"#fn-encodeFor\">encodeFor</a>",
+"1TS_MhpAJn6PqF3fhy3jPo":"Textformate, die convert lesen und encode schreiben kann.",
+"5VjAn06IPHrcqcsvYJZ8B3":"<a href=\"#type-FileFormat\">FileFormat</a>",
+"5qCIDM_v_pLJjKGQ9G00ZF":"Der Text einer Datei aus ihren Bytes, wie Excel und Windows-Tools sie schreiben: UTF-8 mit oder ohne Byte-Reihenfolge-Markierung oder UTF-16, das mit einer solchen Markierung beginnt. Die Markierung wird weggelassen. Bei anderen Bytes wird null zurückgegeben. <code>decodeText(io.readBytes(&quot;export.csv&quot;))</code>. Bei UTF-16 mit mehr als 512 KiB wird Limit ausgelöst.",
+"8j2T6bKO1Wz-A6CJ3RZRq5":"Version <code>0.4.0</code> · Abhängig von <a href=\"../../lib/csv/\">kscript/csv</a>",
+"K6ofmz6oz-D1Zr6SMprx3C":"Schreibt einen Wert als JSON-, YAML- oder CSV-Text, den convert innerhalb seiner Grenzen wieder einlesen kann. JSON ist kompakt oder wird bei Einrückung mit zwei Leerzeichen pro Ebene formatiert. YAML wird immer zeilenweise formatiert und setzt Text in Anführungszeichen, den ein Leser sonst für etwas anderes halten könnte. CSV erwartet eine Liste von Listen oder Maps, deren Namen zur ersten Zeile werden. Löst Limit bei Text mit mehr als 1 MiB und Csv aus, wenn der Wert keine Tabelle ist.",
+"NmuRc8N0bxkTk_9P_rqgWw":"Der Text, aus dem eine Liste oder Map für eine Datei dieses Namens besteht: <code>.json</code>, <code>.yaml</code> oder <code>.yml</code>, <code>.csv</code> oder <code>.tsv</code> mit Tabulatoren, jeweils ohne Beachtung der Groß- und Kleinschreibung. Bei einem anderen Namen wird FileFormat ausgelöst; außerdem werden die Fehler ausgelöst, die encode auslöst.",
+"RW0-gtG-vBV_8WdNqEzOZH":"<a href=\"#fn-decodeText\">decodeText</a>",
+"avLIx86ySIYsb_rN6nnQnQ":"Der Dateiname endet nicht mit einem Format, das encodeFor kennt.",
+"kkchjvu_PtqyVB_IHFnphM":"Liest JSON-, YAML- oder CSV-Text als Daten. Bei CSV wird die erste Zeile als Namen verwendet, sofern header nicht false ist; ein anderes Trennzeichen kann angegeben werden, und die in numbers aufgeführten Spalten werden in Zahlen umgewandelt, wobei leere Zellen null ergeben. Wirft Json, Yaml oder Csv bei nicht lesbarem Text und Limit, wenn mehr als ein Wert enthalten sein kann. Jedes davon hat eine Zeile und eine Datensatznummer, die null sind, wenn sie nicht bekannt sind."
+}

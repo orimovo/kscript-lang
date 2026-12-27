@@ -1,0 +1,21 @@
+{
+"57iXMYhj79bEPXS-7nGAxC":"今天为真。",
+"5GdjJwexJkBPwJN_jKfO9-":"<a href=\"#fn-isToday\">isToday</a>",
+"7N4Bv49H_eyvSfEMaOgDzk":"如果日期在明天之前，则为 true。",
+"Bx3W0PHSnoMBWdvhy5WKEe":"<a href=\"#fn-today\">today</a>",
+"ELkgEobT_57GA5e2-GDYFt":"<a href=\"#fn-now\">现在</a>",
+"GuDckNr7Fbv8SlInmSoUID":"版本 <code>0.1.0</code> · 依赖 <a href=\"../../lib/calendar/\">kscript/calendar</a>",
+"J3mxUWCc3fMeoR8POurRRI":"仅用于测试：将时钟固定在一个 Unix 毫秒时间戳，直到测试用例结束。设为 null 可恢复真实时间。在 <code>kscript test</code> 之外调用会以 KS_TEST_ONLY 终止。",
+"J9koLgtyFbDh89Wc1Sx42r":"kscript/clock · KScript 文档",
+"Nbtz8lHIldo1gg9nDh1j6d":"kscript/clock",
+"OwOZhjT8ZcZ5-g0KRaEfix":"当前日期和时间：UTC，或相对于 UTC 向东偏移的分钟数。",
+"ZqMYS1q5xGPOhaKoLnC8Mp":"如果日期早于今天，则为 true。",
+"byZprdD5c4nf3ep3-0C0ox":"<a href=\"#fn-isFuture\">isFuture</a>",
+"hbLpoZR4HAX_FKwCe3hQLU":"<a href=\"#fn-millis\">millis</a>",
+"k-Xugb90ADEn9bylcpuTgO":"<a href=\"#fn-freeze\">freeze</a>",
+"kWo6wUQEBULnrA9goSnffh":"当前的 Unix 毫秒时间，用于缓存、过期和计时。",
+"pZcvSF2fvNmv7z9qXDOyyb":"<a href=\"#type-ClockError\">ClockError</a>",
+"uMZUxv7KyAqaifo1BS2Ih4":"不存在此日期，或偏移量不在 -840 到 840 分钟之间。",
+"uZ53_4_CuDAJbmtJddXtUv":"今天的日期：UTC 日期，或相对于 UTC 向东偏移指定分钟数后的日期。",
+"xh4n6EuFc4RnsPEXMazOCs":"<a href=\"#fn-isPast\">isPast</a>"
+}
