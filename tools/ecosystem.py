@@ -149,6 +149,7 @@ LONG = {
     "tests/new_projects.py", "tests/real_images.py", "tests/search_server.py",
     "tests/database_command.py", "tests/portable.py", "tests/rooms.py", "tests/mail_smtp.py",
     "tests/client_web.py", "tests/readme_examples.py", "tests/delivery.py",
+    "tests/accounts.py", "tests/report.py",
 }
 
 
