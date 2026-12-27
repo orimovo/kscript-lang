@@ -23,8 +23,8 @@ fn main() {
             "-Coverflow-checks=yes",
         ]);
         // Level 1 also enables local ThinLTO. Skip its cross-unit work
-        // for the Windows test CLI, keeping per-unit optimisation.
-        if cfg!(windows) {
+        // for Linux and Windows test CLIs, keeping per-unit optimisation.
+        if cfg!(any(windows, target_os = "linux")) {
             rustc.arg("-Clto=off");
         }
     }
