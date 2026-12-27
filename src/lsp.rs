@@ -297,9 +297,8 @@ struct Server {
     legend: Value,
     documents: HashMap<String, Document>,
     workspace: Workspace,
-    /// The names of the libraries of each project, kept until its manifest or
-    /// a lock changes.
-    offered: std::cell::RefCell<imports::Libraries>,
+    /// The names that other scripts and libraries export, as they were read.
+    offered: std::cell::RefCell<imports::Exports>,
     /// What the client shows for each file.
     shown: BTreeMap<String, Vec<Value>>,
     watching: bool,
@@ -372,7 +371,7 @@ impl Server {
             }
             "textDocument/didSave" => {
                 self.documents.get(&uri)?;
-                self.offered.get_mut().0.clear();
+                self.offered.get_mut().libraries.clear();
                 self.compare(&uri);
             }
             "textDocument/didOpen"
@@ -427,7 +426,7 @@ impl Server {
     fn changed(&mut self, uris: &BTreeSet<String>) {
         if !uris.is_empty() {
             // A library that is edited where it lies is read again.
-            self.offered.get_mut().0.clear();
+            self.offered.get_mut().libraries.clear();
             let open = self.open_texts();
             self.workspace.refresh(uris, &open);
             self.check_others(uris, None);

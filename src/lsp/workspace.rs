@@ -23,6 +23,19 @@ use std::{
     time::SystemTime,
 };
 
+/// A script of a project, not yet read.
+pub(super) struct Script {
+    pub uri: String,
+    path: PathBuf,
+    pub stamp: Option<(u64, SystemTime)>,
+}
+
+impl Script {
+    pub(super) fn read(&self) -> Option<String> {
+        text(&self.path)
+    }
+}
+
 /// The folders one server takes, and the projects of them it holds.
 pub(crate) const FOLDERS: usize = 8;
 const PROJECTS: usize = 8;
@@ -395,10 +408,10 @@ impl Workspace {
         found().unwrap_or_default()
     }
 
-    /// The scripts of the project of `uri` that it could import, read as they
-    /// are on disk: none of a test, of a hidden or build folder, of a project
+    /// The scripts of the project of `uri` that it could import, each with what
+    /// changes when its file does: none of a test, of a hidden or build folder, of a project
     /// inside this one, or through a link. Nothing above the granted folder.
-    pub(super) fn scripts(&self, uri: &str) -> Vec<(String, String)> {
+    pub(super) fn scripts(&self, uri: &str) -> Vec<Script> {
         let found = || {
             let (root, path) = self.path(uri)?;
             directory(path.parent()?)?;
@@ -433,13 +446,20 @@ impl Workspace {
                         && name.ends_with(".kscript")
                         && !modules::is_test_source(&file)
                         && file != path
-                        && let (Some(uri), Some(text)) = (file_uri(&file), text(&file))
+                        && let Some(meta) = single_file(&file)
+                        && meta.len() <= MAX_BYTES as u64
+                        && let Some(uri) = file_uri(&file)
                     {
-                        size += text.len();
+                        size += meta.len() as usize;
                         if size > 4 * MAX_BYTES {
                             return Some(scripts);
                         }
-                        scripts.push((uri, text));
+                        let stamp = stamp(&file);
+                        scripts.push(Script {
+                            uri,
+                            path: file,
+                            stamp,
+                        });
                     }
                 }
             }

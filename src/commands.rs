@@ -352,12 +352,11 @@ pub(crate) fn ensure_formatter() -> Result<()> {
     Ok(())
 }
 
-/// Whether an editor of this computer holds the KScript extension.
+/// Whether an editor that takes the extension is on this computer. No editor
+/// is started to find out.
 #[cfg(all(feature = "host", feature = "ide"))]
-pub(crate) fn extension_installed() -> bool {
-    editors::found()
-        .into_iter()
-        .any(|(_, editor)| editors::extension_of(editor).is_some())
+pub(crate) fn editor_present() -> bool {
+    !editors::found().is_empty()
 }
 
 pub(crate) fn invoke(command: &str, args: &[String]) -> Result<Value> {

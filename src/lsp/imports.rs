@@ -2,14 +2,18 @@
 //! its project, inside the folders that were granted, and of the libraries its
 //! kscript.json already chose. Taking one writes the import line. No library
 //! is added, and no lock is written.
-use super::{Document, Server, analysis::Analysis};
+use super::{Document, Server, analysis::Analysis, workspace::Script};
 use crate::json::json;
 use crate::syntax::{self, S};
 use serde_json::Value;
-use std::{collections::HashMap, path::PathBuf, rc::Rc};
+use std::{collections::HashMap, path::PathBuf, rc::Rc, time::SystemTime};
 
 /// More names than this are not offered at once.
 const MAX_OFFERS: usize = 64;
+/// More quick fixes than this are not offered for one selection.
+const MAX_FIXES: usize = 16;
+/// More scripts than this are not remembered.
+const MAX_KEPT: usize = 1024;
 
 #[derive(Clone)]
 pub(super) struct Export {
@@ -23,8 +27,20 @@ pub(super) struct Export {
 /// manifest and locks they were read with.
 type Read = ([String; 3], Rc<Vec<(String, Export)>>);
 
+/// What a script was when it was read: its file, or the version that the
+/// editor holds.
+#[derive(Clone, Copy, PartialEq)]
+enum Seen {
+    Disk(Option<(u64, SystemTime)>),
+    Open(i64),
+}
+
+/// The names that were read, kept until what they came from changes.
 #[derive(Default)]
-pub(super) struct Libraries(pub(super) HashMap<PathBuf, Read>);
+pub(super) struct Exports {
+    pub(super) libraries: HashMap<PathBuf, Read>,
+    scripts: HashMap<String, (Seen, Rc<Vec<Export>>)>,
+}
 
 /// A name and what an import of it is written from.
 pub(super) struct Offer {
@@ -100,16 +116,12 @@ impl Server {
                 });
             }
         };
-        for (target, text) in self.workspace.scripts(uri) {
-            let Some(spec) = super::features::relative(uri, &target) else {
+        for script in self.workspace.scripts(uri) {
+            let Some(spec) = super::features::relative(uri, &script.uri) else {
                 continue;
             };
-            // What was typed and not saved wins over the file.
-            let text = self.documents.get(&target).map_or(&text, |d| &d.text);
-            if importable(text) {
-                for export in exports(text) {
-                    take(&export, &spec);
-                }
+            for export in self.script_exports(&script).iter() {
+                take(export, &spec);
             }
         }
         for (spec, export) in self.libraries(uri).iter() {
@@ -118,11 +130,37 @@ impl Server {
         offers
     }
 
+    /// The names of one script, read again only when it changed.
+    fn script_exports(&self, script: &Script) -> Rc<Vec<Export>> {
+        // What was typed and not saved wins over the file.
+        let open = self.documents.get(&script.uri);
+        let seen = open.map_or(Seen::Disk(script.stamp), |d| Seen::Open(d.version));
+        if let Some((read, names)) = self.offered.borrow().scripts.get(&script.uri)
+            && *read == seen
+        {
+            return names.clone();
+        }
+        let text = match open {
+            Some(document) => Some(document.text.clone()),
+            None => script.read(),
+        };
+        let names = text.filter(|text| importable(text));
+        let names = Rc::new(names.map(|text| exports(&text)).unwrap_or_default());
+        let mut offered = self.offered.borrow_mut();
+        if offered.scripts.len() >= MAX_KEPT {
+            offered.scripts.clear();
+        }
+        offered
+            .scripts
+            .insert(script.uri.clone(), (seen, names.clone()));
+        names
+    }
+
     fn libraries(&self, uri: &str) -> Rc<Vec<(String, Export)>> {
         let Some((project, state)) = self.workspace.state(uri) else {
             return Rc::default();
         };
-        if let Some((read, names)) = self.offered.borrow().0.get(&project)
+        if let Some((read, names)) = self.offered.borrow().libraries.get(&project)
             && *read == state
         {
             return names.clone();
@@ -135,10 +173,10 @@ impl Server {
         }
         let names = Rc::new(names);
         let mut offered = self.offered.borrow_mut();
-        if offered.0.len() >= 8 {
-            offered.0.clear();
+        if offered.libraries.len() >= 8 {
+            offered.libraries.clear();
         }
-        offered.0.insert(project, (state, names.clone()));
+        offered.libraries.insert(project, (state, names.clone()));
         names
     }
 }
@@ -177,7 +215,9 @@ impl Server {
         a: &Analysis<'_>,
         selection: &std::ops::Range<usize>,
     ) -> Vec<Value> {
-        let mut fixes = vec![];
+        // The names that the mistakes are about, gathered first so that the
+        // project is looked through once for all of them.
+        let mut words: Vec<&str> = vec![];
         for issue in &a.doc.issues {
             let code = issue["code"].as_str().unwrap_or_default();
             let at = |key: &str| issue[key].as_u64().map_or(usize::MAX, |n| n as usize);
@@ -191,23 +231,26 @@ impl Server {
             let Some(text) = a.source.get(start..end) else {
                 continue;
             };
-            // The name that the mistake is about: the last of those in it that
-            // some file exports.
-            let words: Vec<&str> = text
-                .split(|c: char| !(c.is_alphanumeric() || c == '_'))
-                .filter(|w| !w.is_empty())
-                .take(8)
-                .collect();
-            for offer in self.offers(uri, a, |name| words.contains(&name)) {
+            words.extend(
+                text.split(|c: char| !(c.is_alphanumeric() || c == '_'))
+                    .filter(|w| !w.is_empty())
+                    .take(8),
+            );
+        }
+        if words.is_empty() {
+            return vec![];
+        }
+        words.sort_unstable();
+        words.dedup();
+        self.offers(uri, a, |name| words.binary_search(&name).is_ok())
+            .iter()
+            .take(MAX_FIXES)
+            .map(|offer| {
                 let (span, edit) = a.import_edit(&offer.spec, &offer.export.name);
                 let name = format!("Import {} from {}", offer.export.name, offer.spec);
-                fixes.push(
-                    json!({"name":name,"kind":"quickfix","range":a.range(&span),"newText":edit}),
-                );
-            }
-        }
-        fixes.truncate(16);
-        fixes
+                json!({"name":name,"kind":"quickfix","range":a.range(&span),"newText":edit})
+            })
+            .collect()
     }
 }
 

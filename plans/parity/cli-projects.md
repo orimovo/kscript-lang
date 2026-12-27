@@ -180,7 +180,7 @@
 | 15-174 | Remove KScript from a computer | ✅ Works |  | uninstall.sh and uninstall.ps1 (new) |  |  |
 | 15-175 | Update to the newest release | ✅ Works |  | kscript update keeps folder and profile Test: tests/update.rs |  |  |
 | 15-176 | Ask whether there is an update, without installing it (update --check, --force) | ❌ Missing | medium | None | No way to look first, for a person or a CI job |  |
-| 15-177 | The editor extension is updated with kscript | ✅ Works, written differently | medium | After an update that changed the release, `kscript update` names `kscript ide install` when an editor holds the extension. Test: src/update.rs::an_update_names_the_command_that_renews_the_editor_extension | | |
+| 15-177 | The editor extension is updated with kscript | ✅ Works, written differently | medium | After an update that changed the release, `kscript update` names `kscript ide install` when an editor that takes the extension is installed. Test: src/update.rs::an_update_names_the_command_that_renews_the_editor_extension | | |
 | 15-178 | Install the editor extension | 🔨 Partly | medium | `kscript ide install` finds VS Code, Cursor, VSCodium and Windsurf, `--editor` picks one, and `ide list` and `ide uninstall` work. Test: tests/commands.rs::the_editor_commands_tell_the_editor_what_to_do | No `--version` or `--vsix`: the catalogue holds one checked extension |  |
 | 15-179 | Settings for Neovim, Helix, Sublime and Emacs (ide config) | ✅ Works | low | `kscript ide config nvim\|helix\|sublime\|emacs`. Test: tests/commands.rs | | |
 | 15-180 | Language server | ✅ Works |  | kscript lsp --workspace DIR --env dev Test: tests/lsp.rs |  |  |

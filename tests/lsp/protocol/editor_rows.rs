@@ -434,3 +434,44 @@ fn a_block_names_what_its_formatter_must_keep() {
     assert_eq!(fence["length"], 3);
     c.finish();
 }
+
+/// 14-061: a script's names are read once, and again when its file changes.
+#[test]
+fn a_script_is_read_again_only_when_it_changes() {
+    use std::fs;
+    let (root, base) = block_workspace("imports-kept");
+    let path = root.join("math.kscript");
+    fs::write(&path, "export fn offerFirst(): int => 1\n").unwrap();
+    let mut c = Client::launch_with(&mut cli(), Some(&root));
+    if c.initialize()["workspaceSymbolProvider"] != true {
+        assert!(!cfg!(feature = "ide"), "workspace capabilities absent");
+        c.finish();
+        fs::remove_dir_all(root).unwrap();
+        return;
+    }
+    let source = format!("{base}/main.kscript");
+    fs::write(root.join("main.kscript"), "echo offer\n").unwrap();
+    c.open(&source, "echo offer\n");
+    let at = json!({"line":0,"character":10});
+    let names = |c: &mut Client| -> Vec<String> {
+        imported(c, &source, at.clone())
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect()
+    };
+    assert_eq!(names(&mut c), ["offerFirst()"]);
+    // The same size and time: the file is taken as it was, so it was not read.
+    let written = fs::metadata(&path).unwrap().modified().unwrap();
+    let rewrite = |text: &str| {
+        fs::write(&path, text).unwrap();
+        let file = fs::File::options().write(true).open(&path).unwrap();
+        file.set_modified(written).unwrap();
+    };
+    rewrite("export fn offerOther(): int => 1\n");
+    assert_eq!(names(&mut c), ["offerFirst()"]);
+    // Another size is a changed file.
+    rewrite("export fn offerSecond(): int => 1\n");
+    assert_eq!(names(&mut c), ["offerSecond()"]);
+    c.finish();
+    fs::remove_dir_all(root).unwrap();
+}

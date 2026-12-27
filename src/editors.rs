@@ -174,10 +174,14 @@ pub fn config(editor: &str) -> Option<(&'static str, String)> {
 vim.filetype.add({ extension = { kscript = "kscript" } })
 vim.lsp.config("kscript", {
   cmd = function(dispatchers)
-    -- The folder lets the server check imports and closed files.
-    return vim.lsp.rpc.start(
-      { KSCRIPT, "lsp", "--workspace", vim.fn.getcwd(), "--env", "dev" },
-      dispatchers)
+    local command = { KSCRIPT, "lsp", "--env", "dev" }
+    -- The server may read the folder it is given, so only a project's folder,
+    -- the one with kscript.json, is handed to it.
+    local project = vim.fs.root(0, "kscript.json")
+    if project then
+      vim.list_extend(command, { "--workspace", project })
+    end
+    return vim.lsp.rpc.start(command, dispatchers)
   end,
   filetypes = { "kscript" },
   root_markers = { "kscript.json" },

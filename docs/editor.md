@@ -20,7 +20,7 @@ Cursor, VSCodium and Windsurf take the same extension. Without a name the first 
 | Install it in one of them | `kscript ide install --editor cursor` |
 | Remove it | `kscript ide uninstall` |
 
-After `kscript update`, run `kscript ide install` again. The update says so when an editor holds the extension.
+After `kscript update`, run `kscript ide install` again. The update says so when it finds one of those editors. It starts none of them to find out.
 
 ## FlowIDE
 
@@ -28,7 +28,7 @@ Follow [FlowIDE desktop](install.md#flowide-desktop). Debugging from the editor 
 
 ## Other editors
 
-`kscript ide config nvim` prints the settings for Neovim and where they go. It does the same for `helix`, `sublime` and `emacs`.
+`kscript ide config nvim` prints the settings for Neovim and where they go. It does the same for `helix`, `sublime` and `emacs`. The Neovim settings give the server the folder with `kscript.json`, and no folder without one.
 
 Point any other Language Server Protocol client at:
 
@@ -65,7 +65,7 @@ Type the start of a name that the file does not have, and completion offers it w
 | Scripts of the file's project, inside the folders the editor may read, that hold declarations only | Tests, hidden folders, `target`, `node_modules`, another project inside this one, links, and anything above the granted folder |
 | Libraries that `kscript.json` of the project already lists and the loader finds installed | Any other library, installed or in the catalogue |
 
-It never adds a library, never downloads and never writes a lock. After a new library import, `kscript lock` is yours to run as before. An import the file already has of the same place takes the name in its list. Without a granted folder nothing is offered. A project's first 256 scripts, up to 4 MiB, are read, and 32 of its libraries.
+It never adds a library, never downloads and never writes a lock. After a new library import, `kscript lock` is yours to run as before. An import the file already has of the same place takes the name in its list. Without a granted folder nothing is offered. A project's first 256 scripts, up to 4 MiB, are read, and 32 of its libraries. A script is read again only when its file or its open text changes.
 
 ## Mistakes
 
