@@ -1088,6 +1088,18 @@ echo mode(site) == Process.script
 echo mode() == Process.site
 ```
 
+### Operators on a struct
+
+A struct with a method `plus`, `minus` or `times` takes `+`, `-` or `*`, and their `+=` forms on a variable. `a + b` is `a->plus(b)`, so the method decides what the right side may be. `==` stays structural.
+
+```kscript
+struct Point {
+    x: int
+    fn plus(other: Point): Point => Point(x: this.x + other.x)
+}
+echo (Point(x: 1) + Point(x: 2)).x
+```
+
 ### Tagged enums
 
 A variant may carry a checked payload, so one type names the expected alternatives of a call. An enum with no payload stays string-backed and unchanged.

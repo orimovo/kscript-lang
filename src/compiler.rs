@@ -3899,8 +3899,19 @@ impl Compiler<'_, '_> {
                     } else {
                         self.emit(Op::Load(b.slot));
                         let kind = self.narrowed(Some((b.slot, String::new())), b.kind.clone());
-                        let rhs = self.expr(value)?;
-                        self.binary(&kind, op.trim_end_matches('='), &rhs)?
+                        let op = op.trim_end_matches('=');
+                        let held = Expr {
+                            kind: E::Name(name.clone()),
+                            start: value.start,
+                            end: value.end,
+                        };
+                        match self.struct_operator(&kind, op, &held, value)? {
+                            Some(kind) => kind,
+                            None => {
+                                let rhs = self.expr(value)?;
+                                self.binary(&kind, op, &rhs)?
+                            }
+                        }
                     };
                     let value = (op == "=").then_some(value);
                     self.assign_binding(name, &b, &actual, value)?;
@@ -4012,6 +4023,41 @@ impl Compiler<'_, '_> {
         }
         Ok(())
     }
+    /// `a + b` of a struct with a method `plus`, and `-` and `*` with `minus`
+    /// and `times`. `a` is on the stack already, as for `a->plus(b)`.
+    fn struct_operator(
+        &mut self,
+        left: &str,
+        op: &str,
+        a: &Expr,
+        b: &Expr,
+    ) -> Result<Option<String>> {
+        let name = match op {
+            "+" => "plus",
+            "-" => "minus",
+            "*" => "times",
+            _ => return Ok(None),
+        };
+        let found = rule_id(left)
+            .filter(|_| !left.ends_with('?'))
+            .and_then(|id| self.cx.method_of(self.module, id, name));
+        let Some((owner, method)) = found else {
+            return Ok(None);
+        };
+        #[cfg(feature = "host")]
+        if owner != self.module {
+            self.cx.check_grants(self.module, owner, self.at)?;
+        }
+        let other = Arg {
+            label: None,
+            value: b.clone(),
+            start: b.start,
+            end: b.end,
+        };
+        self.bind_call(owner, method, &[other], Some((left, a)))
+            .map(Some)
+    }
+
     fn binary(&mut self, left: &str, op: &str, right: &str) -> Result<String> {
         let l = self.cx.underlying(left);
         let r = self.cx.underlying(right);
@@ -5191,6 +5237,9 @@ impl Compiler<'_, '_> {
             }
             E::Binary(a, op, b) => {
                 let l = self.expr(a)?;
+                if let Some(kind) = self.struct_operator(&l, op, a, b)? {
+                    return Ok(kind);
+                }
                 if matches!(op.as_str(), "==" | "!=" | "===" | "!==") {
                     self.refuse_listed_member(b, &l)?;
                 }

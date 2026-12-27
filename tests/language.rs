@@ -1244,3 +1244,16 @@ fn pretty_json_puts_one_item_on_a_line() {
     s.native(&s.0.join("main.test.kscript"), &format!("{shown}\n"), 0);
     Script::new("echo [1]->toJson(pretty: 1)\n").fails("check", "KS_TYPE");
 }
+
+/// Parity row 02-095.
+#[test]
+fn a_struct_with_plus_minus_and_times_takes_the_operators() {
+    let source = "struct Point {\n    x: int\n    y: int\n\n    fn plus(other: Point): Point => Point(x: this.x + other.x, y: this.y + other.y)\n    fn minus(other: Point): Point => Point(x: this.x - other.x, y: this.y - other.y)\n    fn times(by: int): Point => Point(x: this.x * by, y: this.y * by)\n}\nlet a = Point(x: 1, y: 2)\nvar b = a + a + a - Point(x: 1, y: 1)\nb += a\nb *= 2\necho b->toJson()\n";
+    let s = Script::new(source);
+    assert_eq!(s.run(), r#"{"x":6,"y":14}"#);
+    s.native(&s.0.join("main.test.kscript"), "{\"x\":6,\"y\":14}\n", 0);
+    // Without the method the operator stays refused, and it takes that type.
+    Script::new("struct A { x: int }\necho A(x: 1) + A(x: 2)\n").fails("check", "KS_OPERATOR");
+    Script::new("struct A {\n    x: int\n    fn plus(other: A): A => other\n}\necho A(x: 1) + 1\n")
+        .fails("check", "KS_TYPE");
+}
