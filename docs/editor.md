@@ -49,10 +49,23 @@ kscript lsp --env dev
 | Format it | **Format Document**, see [formatting](formatting.md) |
 | Run tests | The Testing view, or the link above a test |
 | Generate a file | **KScript: Make** |
-| Import a module | **KScript: Add Import** |
+| Import a module | **KScript: Add Import**, or type a name and take the [suggestion](#names-from-other-files) |
 | Look up a type or method | **Search Docs** |
 
 While you type you get completion, signature help, hover, type hints, highlighting, an outline and quick fixes. Completion also works where nothing is typed yet, inside the `{ }` of a text, for the tags, attributes and style properties of an HTML block, and at the start of a query on a model. Use F12 for a definition, Shift+F12 for references and F2 to rename.
+
+## Names from other files
+
+Type the start of a name that the file does not have, and completion offers it with where it comes from. Taking it writes the import. An unknown name has the same as a quick fix.
+
+**Decision (27 December).** The editor offers exported names from two places only, and writes a [listed import](language.md#imports).
+
+| Offered | Not offered |
+| --- | --- |
+| Scripts of the file's project, inside the folders the editor may read, that hold declarations only | Tests, hidden folders, `target`, `node_modules`, another project inside this one, links, and anything above the granted folder |
+| Libraries that `kscript.json` of the project already lists and the loader finds installed | Any other library, installed or in the catalogue |
+
+It never adds a library, never downloads and never writes a lock. After a new library import, `kscript lock` is yours to run as before. An import the file already has of the same place takes the name in its list. Without a granted folder nothing is offered. A project's first 256 scripts, up to 4 MiB, are read, and 32 of its libraries.
 
 ## Mistakes
 

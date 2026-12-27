@@ -16,15 +16,20 @@ Two changes in the compiler, both for the editor only: the type of a list of a d
 
 Run: `cargo test --features host,lsp,mcp,fmt,debug,ide,fast-build --test it -- lsp completion model_ commands:: method_docs help`, and the unit tests `lsp::markup` and `update::`. `block_editor::scoped_navigation_resolves_only_eligible_exports` fails in this container, with and without the change: it needs a catalogue that the container does not have.
 
+## Names from other files
+
+14-061 and the import half of 14-071. The user chose to offer exports of the project's scripts and of the libraries already in `kscript.json`, never adding a library or touching a lock ([rule](../docs/editor.md#names-from-other-files)). `src/lsp/imports.rs` reads them: scripts inside the granted folder without links, libraries through the loader that checks already use. Test: `tests/lsp/protocol/editor_rows.rs::a_name_from_elsewhere_is_offered_with_its_import`. It waits for a security read.
+
+The quick fix's title in the editor reads `Declare Import .. with ..`: kscript/lsp words every quick fix that way.
+
 ## Not done
 
 | Row | Why |
 | --- | --- |
-| 14-061 | Waits for the user: whether to suggest names from other files and add the import |
 | 14-047 | Calling a function value of the paused program needs VM work that the debugger refuses on purpose |
 | 03-107, 02-110, 14-097 | Need the compiler or the formatter, and for blocks a decision: their text is kept as written |
 | 07-079 | Needs a language for `.ks.css` in the extension before the server can help |
-| 14-071 | The second half needs an edit that creates a file, which the protocol library cannot say |
+| 14-071 | Moving a type to its own file needs an edit that creates a file, which the protocol library cannot say |
 | 14-075 | Left to a follow-up by [docs parity](../docs/docs-parity.md) |
 | 14-082, 14-088, 14-148, 14-150 | Work in the extension, in kscript-libraries |
 

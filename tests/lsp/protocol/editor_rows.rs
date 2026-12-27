@@ -238,3 +238,175 @@ fn a_count_above_a_function_includes_the_uses_in_other_files() {
     c.finish();
     fs::remove_dir_all(root).unwrap();
 }
+
+/// The labels that bring their own import, with what each writes.
+fn imported(c: &mut Client, uri: &str, position: Value) -> Vec<(String, String)> {
+    let reply = c.request(
+        "textDocument/completion",
+        json!({"textDocument":{"uri":uri},"position":position}),
+    );
+    let items = reply["items"].as_array().cloned().unwrap_or_default();
+    items
+        .iter()
+        .filter_map(|item| {
+            let edit = item["additionalTextEdits"][0]["newText"].as_str()?;
+            Some((item["label"].as_str()?.to_owned(), edit.to_owned()))
+        })
+        .collect()
+}
+
+/// 14-061 and 14-071: names come from the scripts of the granted project and
+/// from the libraries kscript.json already has, and from nowhere else.
+#[test]
+fn a_name_from_elsewhere_is_offered_with_its_import() {
+    use crate::support::Package;
+    use std::fs;
+    let (parent, parent_uri) = block_workspace("imports");
+    let root = parent.join("app");
+    let base = format!("{parent_uri}/app");
+    let write = |name: &str, text: &str| {
+        let path = root.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    for (name, export) in [
+        ("acme/badge", "offerDeclared"),
+        ("acme/other", "offerUndeclared"),
+    ] {
+        let source = format!("export fn {export}(): int => 1");
+        Package::new(name, "1.0.0")
+            .file("src/index.kscript", &source)
+            .write_to(&root.join("libraries").join(name.replace('/', "-")));
+    }
+    let manifest = json!({"schemaVersion": 1, "dependencies": {
+        "acme/badge": {"path": "libraries/acme-badge"}}});
+    write("kscript.json", &manifest.to_string());
+    write(
+        "deep/math.kscript",
+        "export fn offerLocal(): int => 2\nexport struct OfferPoint { x: int }\nfn offerPrivate(): int => 3\n",
+    );
+    // A script that runs something, a test, a hidden folder and another
+    // project cannot be imported from.
+    write(
+        "runs.kscript",
+        "export fn offerRunning(): int => 4\necho 1\n",
+    );
+    write("a.test.kscript", "export fn offerTest(): int => 5\n");
+    write(".cache/c.kscript", "export fn offerCached(): int => 6\n");
+    write("inner/kscript.json", "{\"schemaVersion\":1}");
+    write("inner/i.kscript", "export fn offerInner(): int => 7\n");
+    fs::write(
+        parent.join("outside.kscript"),
+        "export fn offerOutside(): int => 8\n",
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(parent.join("outside.kscript"), root.join("link.kscript"))
+            .unwrap();
+        std::os::unix::fs::symlink(&parent, root.join("up")).unwrap();
+        fs::hard_link(parent.join("outside.kscript"), root.join("hard.kscript")).unwrap();
+    }
+    write("main.kscript", "echo off\n");
+
+    let mut c = Client::launch_with(&mut cli(), Some(&root));
+    if c.initialize()["workspaceSymbolProvider"] != true {
+        assert!(!cfg!(feature = "ide"), "workspace capabilities absent");
+        c.finish();
+        fs::remove_dir_all(parent).unwrap();
+        return;
+    }
+    let source = format!("{base}/main.kscript");
+    c.open(&source, "echo offer\n");
+    let mut found = imported(&mut c, &source, json!({"line":0,"character":10}));
+    found.sort();
+    assert_eq!(
+        found,
+        [
+            (
+                "offerDeclared()".to_owned(),
+                "import \"acme/badge\" { offerDeclared }\n\n".to_owned()
+            ),
+            (
+                "offerLocal()".to_owned(),
+                "import \"./deep/math.kscript\" { offerLocal }\n\n".to_owned()
+            ),
+        ]
+    );
+    let uri = format!("{base}/typed.kscript");
+    write("typed.kscript", "let p: Offer\n");
+    c.open(&uri, "let p: Offer\n");
+    assert_eq!(
+        imported(&mut c, &uri, json!({"line":0,"character":12})),
+        [(
+            "OfferPoint".to_owned(),
+            "import \"./deep/math.kscript\" { OfferPoint }\n\n".to_owned()
+        )]
+    );
+    // An import that is already there takes one more name, in each way of
+    // writing it.
+    for (at, (import, wanted)) in [
+        ("{ OfferPoint }", ", offerLocal"),
+        ("as math", " { offerLocal }"),
+        ("{\n    OfferPoint,\n}", " offerLocal"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let uri = format!("{base}/next{at}.kscript");
+        let text = format!("import \"./deep/math.kscript\" {import}\necho offerLo\n");
+        write(&format!("next{at}.kscript"), &text);
+        c.open(&uri, &text);
+        let line = text.lines().count() - 1;
+        let found = imported(&mut c, &uri, json!({"line":line,"character":12}));
+        assert_eq!(
+            found,
+            [("offerLocal()".to_owned(), wanted.to_owned())],
+            "{import}"
+        );
+    }
+    // What is written is a file without a mistake.
+    let uri = format!("{base}/applied.kscript");
+    let applied = "import \"./deep/math.kscript\" { offerLocal }\n\necho offerLocal()\n";
+    write("applied.kscript", applied);
+    assert_eq!(c.open(&uri, applied), json!([]));
+    // A comment, a text and a new name have none.
+    for (at, text) in ["// offer", "echo \"offer", "let offer"].iter().enumerate() {
+        let uri = format!("{base}/none{at}.kscript");
+        write(&format!("none{at}.kscript"), text);
+        c.open(&uri, text);
+        let found = imported(&mut c, &uri, json!({"line":0,"character":text.len()}));
+        assert!(found.is_empty(), "{text}: {found:?}");
+    }
+    // The quick fix on an unknown name writes the same line.
+    let uri = format!("{base}/fix.kscript");
+    write("fix.kscript", "echo offerDeclared()\n");
+    let problems = c.open(&uri, "echo offerDeclared()\n");
+    let reply = c.request(
+        "textDocument/codeAction",
+        json!({"textDocument":{"uri":uri},"range":problems[0]["range"],"context":{"diagnostics":[]}}),
+    );
+    let edits = &reply[0]["edit"]["changes"][&uri];
+    assert_eq!(
+        edits[0]["newText"], "import \"acme/badge\" { offerDeclared }\n\n",
+        "{reply}"
+    );
+    // Nothing was written: no library added, no lock made.
+    assert_eq!(
+        fs::read_to_string(root.join("kscript.json")).unwrap(),
+        manifest.to_string()
+    );
+    for lock in ["kscript.dev.lock", "kscript.lock", "kscript.libs.lock"] {
+        assert!(!root.join(lock).exists(), "{lock}");
+    }
+    // A lock that is there is left as it is, whatever it holds.
+    write("kscript.dev.lock", "not a lock\n");
+    c.open(&format!("{base}/locked.kscript"), "echo offer\n");
+    imported(&mut c, &source, json!({"line":0,"character":10}));
+    assert_eq!(
+        fs::read_to_string(root.join("kscript.dev.lock")).unwrap(),
+        "not a lock\n"
+    );
+    c.finish();
+    fs::remove_dir_all(parent).unwrap();
+}

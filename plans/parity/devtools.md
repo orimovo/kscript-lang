@@ -1,6 +1,6 @@
 # Tests, debugging and errors: old KScript against native
 
-[All areas](README.md). 113 of 150 work.
+[All areas](README.md). 114 of 150 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -63,7 +63,7 @@
 | 14-058 | See every mistake in a file at once | ✅ Works |  | Every command, the small production one included, and the editor list every mistake of a program, and nothing that only follows from one. Syntax mistakes come first and by themselves (docs/formatting.md, Find mistakes) Test: tests/mistakes.rs |  |  |
 | 14-059 | Complete fields, methods, names, enum values and arguments | ✅ Works |  | textDocument/completion in src/lsp Test: tests/completion.rs::members_in_incomplete_functions_use_parameters_and_prior_locals |  |  |
 | 14-060 | Suggestions everywhere: empty places, keywords, lambda parameters, text with { }, tags and styles | ✅ Works | medium | Suggestions on an empty expression, for a lambda parameter without a written type, inside `{ }` in text, and for tags, attributes and style properties in an HTML block. Tests: tests/lsp/protocol/editor_rows.rs | | |
-| 14-061 | Suggest a name from another file and add its import | 🔨 Partly | medium | KScript: Add Import lists the project's files and chosen libraries and writes the import, after which names complete | A name that is not imported yet is never suggested, and an unknown name offers no import. You must know which file has it | docs/status.md:163 lists automatic import fixes as open |
+| 14-061 | Suggest a name from another file and add its import | ✅ Works | medium | Completion and a quick fix offer exported names of the project's scripts and of the libraries kscript.json lists, and write the import ([rule](../../docs/editor.md#names-from-other-files)). Test: tests/lsp/protocol/editor_rows.rs::a_name_from_elsewhere_is_offered_with_its_import | | |
 | 14-062 | Complete file and library names in an import | ✅ Works | medium | Inside the path of an import the editor offers scripts and folders of the granted folder, and the libraries that kscript.json names Test: tests/lsp.rs::an_import_path_completes_files_folders_and_chosen_libraries |  |  |
 | 14-063 | See the parameters of a function while calling it | ✅ Works |  | textDocument/signatureHelp for functions in the same file Test: tests/lsp.rs::calls_completion_and_offline_documentation_obey_the_caret |  |  |
 | 14-064 | See the parameters of a function from another file or library | ✅ Works | medium | Parameter help names each argument with its doc line, also for alias.name( and for a function listed in an import Test: tests/lsp.rs::signature_help_names_the_parameters_of_an_imported_function |  |  |
@@ -73,7 +73,7 @@
 | 14-068 | Moving a file to another folder updates the imports | ✅ Works | medium | Renaming or moving a script in the editor updates the imports of it and, after a move, its own relative imports Test: tests/lsp.rs::moving_a_file_to_another_folder_updates_its_imports_both_ways |  |  |
 | 14-069 | Outline, folding, highlighting, links on imports and search for a name | ✅ Works |  | documentSymbol, foldingRange, semanticTokens, documentLink, documentHighlight and workspace/symbol Test: tests/lsp.rs::open_workspace_only_actions_links_tests_and_formatting |  |  |
 | 14-070 | Show parameter names and types beside the code | ✅ Works |  | textDocument/inlayHint Test: tests/lsp.rs::member_details_and_inferred_types_survive_unfinished_lines |  |  |
-| 14-071 | Fix a problem from the light bulb | 🔨 Partly | medium | The light bulb declares what cannot change as var, adds missing match arms, and writes the close name for a misspelt function, method, variable or field | A missing import waits for 14-061. Moving a type to its own file needs an edit that makes a file, which the protocol library has no shape for |  |
+| 14-071 | Fix a problem from the light bulb | 🔨 Partly | medium | The light bulb declares what cannot change as var, adds missing match arms, writes the close name for a misspelt function, method, variable or field, and writes a missing import | Moving a type to its own file needs an edit that makes a file, which the protocol library has no shape for | |
 | 14-072 | Did you mean ...? for a misspelt name | ✅ Works | medium | A misspelt function, method, variable or field says Did you mean, carries the edit, and the light bulb writes it Test: tests/mistakes.rs::a_mistake_carries_the_edit_that_puts_it_right |  |  |
 | 14-073 | Counts of uses above functions in every file | ✅ Works | low | The count covers the open file and, for what others can see, the files of the project. Test: tests/lsp/protocol/editor_rows.rs::a_count_above_a_function_includes_the_uses_in_other_files | | |
 | 14-074 | Read the docs inside the editor | ✅ Works |  | KScript: Search Docs, the docs pane and Open Docs. kscript/searchDocs in the server Test: kscript-libraries tests/ide/check.py |  |  |

@@ -23,7 +23,7 @@ fn folder(uri: &str) -> Option<&str> {
 
 /// The import that leads from the file `from` to the script `to`, when every
 /// part of it can be written.
-fn relative(from: &str, to: &str) -> Option<String> {
+pub(super) fn relative(from: &str, to: &str) -> Option<String> {
     let from: Vec<&str> = folder(from)?.split('/').collect();
     let (dir, name) = local_file(to)?;
     let dir: Vec<&str> = dir.split('/').collect();
@@ -646,7 +646,9 @@ impl Server {
                     return Some(answer);
                 }
                 let answer = doc.complete(self, uri, &params["position"])?;
-                named.enrich(answer, caret, &self.docs)
+                let mut answer = named.enrich(answer, caret, &self.docs);
+                self.offer_imports(uri, &a, caret, &mut answer);
+                answer
             }
             "textDocument/signatureHelp" => {
                 let at = offset(a.source, &params["position"])?;
@@ -658,7 +660,17 @@ impl Server {
             "textDocument/semanticTokens/full" => a.semantic(&self.legend)?,
             "textDocument/documentLink" => a.links(self, uri),
             "textDocument/codeLens" => json!({"uri":uri,"lenses":a.lenses(self, uri)}),
-            "textDocument/codeAction" => a.actions(uri, params)?,
+            "textDocument/codeAction" => {
+                let mut answer = a.actions(uri, params)?;
+                let only = params["context"]["only"].as_array();
+                if only.is_none_or(|items| items.iter().any(|v| v == "quickfix"))
+                    && let Some(selection) = a.requested_range(params)
+                    && let Some(actions) = answer["actions"].as_array_mut()
+                {
+                    actions.extend(self.import_fixes(uri, &a, &selection));
+                }
+                answer
+            }
             "textDocument/documentSymbol" => a.outline(),
             "textDocument/inlayHint" => {
                 let r = a.requested_range(params)?;

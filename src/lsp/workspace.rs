@@ -71,6 +71,8 @@ pub(super) struct Snapshot {
 
 /// More entries of one folder than this are not offered.
 const MAX_LISTED: usize = 2048;
+/// More scripts of a project than this are not read for names to offer.
+const MAX_OFFERED_FILES: usize = 256;
 
 /// A file or folder name that an import can spell.
 fn plain(name: &str) -> bool {
@@ -391,6 +393,91 @@ impl Workspace {
             Some(names)
         };
         found().unwrap_or_default()
+    }
+
+    /// The scripts of the project of `uri` that it could import, read as they
+    /// are on disk: none of a test, of a hidden or build folder, of a project
+    /// inside this one, or through a link. Nothing above the granted folder.
+    pub(super) fn scripts(&self, uri: &str) -> Vec<(String, String)> {
+        let found = || {
+            let (root, path) = self.path(uri)?;
+            directory(path.parent()?)?;
+            let mut folders = vec![self.project(root, &path)];
+            let (mut scripts, mut seen, mut size) = (vec![], 0, 0);
+            while let Some(folder) = folders.pop() {
+                let mut entries: Vec<_> = fs::read_dir(&folder)
+                    .ok()?
+                    .take(MAX_LISTED)
+                    .filter_map(|entry| entry.ok())
+                    .collect();
+                entries.sort_by_key(fs::DirEntry::file_name);
+                for entry in entries {
+                    seen += 1;
+                    if seen > MAX_LISTED || scripts.len() == MAX_OFFERED_FILES {
+                        return Some(scripts);
+                    }
+                    let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+                        continue;
+                    };
+                    let file = entry.path();
+                    // A link is neither a folder nor a file here.
+                    let Ok(kind) = entry.file_type() else {
+                        continue;
+                    };
+                    if !plain(&name) || matches!(name.as_str(), "target" | "node_modules") {
+                        continue;
+                    }
+                    if kind.is_dir() && !modules::has_manifest(&file).unwrap_or(true) {
+                        folders.push(file);
+                    } else if kind.is_file()
+                        && name.ends_with(".kscript")
+                        && !modules::is_test_source(&file)
+                        && file != path
+                        && let (Some(uri), Some(text)) = (file_uri(&file), text(&file))
+                    {
+                        size += text.len();
+                        if size > 4 * MAX_BYTES {
+                            return Some(scripts);
+                        }
+                        scripts.push((uri, text));
+                    }
+                }
+            }
+            Some(scripts)
+        };
+        found().unwrap_or_default()
+    }
+
+    /// What changes when the manifest or a lock of the file's project does.
+    pub(super) fn state(&self, uri: &str) -> Option<(PathBuf, [String; 3])> {
+        let (root, path) = self.path(uri)?;
+        directory(path.parent()?)?;
+        let project = self.project(root, &path);
+        let state = policy(&project)?;
+        Some((project, state))
+    }
+
+    /// The source of a library that the manifest of the project chose, as the
+    /// loader finds it installed. Nothing is fetched, run or written.
+    pub(super) fn library(&self, uri: &str, name: &str) -> Option<Vec<String>> {
+        const ALIAS: &str = "offered";
+        let path = self.readable(uri)?;
+        let asked = format!("import \"{name}\" as {ALIAS}\n");
+        let mut reads = Reads::of(BTreeMap::from([(path.clone(), asked)]));
+        let graph = buffers::load(&path, &mut reads, None).ok()?;
+        let module = graph.get(*graph.first()?.imports.get(ALIAS)?)?;
+        // Nothing from outside the granted folders, as for the index.
+        let granted = self.granted.iter().find(|root| path.starts_with(root))?;
+        let held = |file: &Path| file.starts_with(granted) && single_file(file).is_some();
+        if !held(&module.path) || !module.parts.iter().all(|(part, _)| held(part)) {
+            return None;
+        }
+        let parts = module.parts.iter().map(|(_, text)| text.to_string());
+        Some(
+            std::iter::once(module.source.to_string())
+                .chain(parts)
+                .collect(),
+        )
     }
 
     /// The libraries that the manifest of the file's project chose.
