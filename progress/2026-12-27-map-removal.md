@@ -19,3 +19,10 @@ Run `cargo test --locked --features ide --test it map_order::` and
 `cargo test --locked --bin kscript maps::tests::`. The 8 integration and
 12 unit tests passed locally. The tests cover compaction, key accounting,
 deleting and reinserting keys, lookup, iteration and independent copies.
+
+Linux job 161386303334 passed all 208 growth measurements on the unchanged gate.
+The same run failed the environment reference check for the socket test clock.
+The generated debug reference now describes the switch, and the exact drift
+test passed locally. Linux job 161386304326 ran eight partial feature checks
+sequentially. They now run in three groups. All 12 archive workflow tests and
+actionlint passed, including an inventory check for all eight feature sets.

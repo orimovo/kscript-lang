@@ -320,6 +320,11 @@ pub(crate) const ENVIRONMENT: &[(&str, &str)] = &[
         "KSCRIPT_TEST_DENY_WARNINGS",
         "Debug builds only: fails a native build at a warning, for tests.",
     ),
+    #[cfg(any(debug_assertions, kscript_socket_test_clock))]
+    (
+        "KSCRIPT_TEST_SOCKET_CLOCK",
+        "Only hosts compiled with kscript_socket_test_clock accept stdin to advance the socket reactor in isolated tests. Ordinary builds ignore this setting.",
+    ),
     #[cfg(debug_assertions)]
     (
         "KSCRIPT_TEST_NO_OPT",
