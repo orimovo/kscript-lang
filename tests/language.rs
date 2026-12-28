@@ -1323,6 +1323,30 @@ fn a_struct_gives_its_json_schema() {
     s.native(&s.0.join("main.test.kscript"), &format!("{shown}\n"), 0);
 }
 
+/// The other limits of one call: a value too deep to check, and a pattern with
+/// too much work.
+#[test]
+fn catch_limit_takes_a_check_too_deep_and_a_pattern_too_costly() {
+    let chain = "struct Node { next: Node? }\nvar chain: any = null\nfor _i in 0..60 { chain = {next: chain} }\nfn deep(chain: any): string {\n    let _node: Node = chain\n    return 'checked'\n} catch Limit as e => e.message\n";
+    let pattern = format!("{}b", "a?".repeat(200));
+    let s = Script::new(&format!(
+        "{chain}var text = 'a'\nfor _i in 0..21 {{ text = text + text }}\necho deep(chain)\nfn costs(text: string): string {{\n    return \"{{text->matches(/{pattern}/)}}\"\n}} catch Limit as e => e.message\necho costs(text)\n"
+    ));
+    let shown = "The value is nested too deeply to check\nThe pattern took too much work";
+    assert_eq!(s.run(), shown);
+    s.native(&s.0.join("main.test.kscript"), &format!("{shown}\n"), 0);
+    let bare = chain.replace(" catch Limit as e => e.message", "");
+    for source in [
+        format!("{bare}echo deep(chain) catch => 'bare'\n"),
+        format!("{bare}echo deep(chain) catch Type => 'type'\n"),
+    ] {
+        Script::new(&source).fails("run", "KS_RESOURCE_LIMIT");
+    }
+    let s = Script::new(&format!("{chain}while true {{ let _x = deep(chain) }}\n"));
+    let out = s.call("run", &["--steps", "100000"], 3);
+    assert_eq!(out["code"], "KS_STEP_LIMIT", "{out}");
+}
+
 /// A limit of the whole run, or another limit with the same code, never passes
 /// for a call too deep, also after one was caught.
 #[test]

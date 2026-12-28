@@ -515,6 +515,25 @@ pub fn taken() {
     DEEP.set(false);
 }
 
+thread_local! {
+    /// What the last refusal that `catch Limit` may take said. Only the place
+    /// that refuses sets it: the same code also tells limits of the whole run.
+    static MARK: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
+}
+
+/// The code of a limit of one call, refused here.
+#[cold]
+pub fn marked(said: &'static str) -> &'static str {
+    MARK.set(Some(said));
+    crate::runtime::LIMIT
+}
+
+/// Takes the mark, so that it is never read for a later failure. Called where
+/// a failure is handled or dropped.
+pub fn mark() -> Option<&'static str> {
+    MARK.take()
+}
+
 /// What a person who ran out of the budget, or of calls, can do. Nobody else
 /// reads it.
 pub fn said(code: &str) -> Option<String> {

@@ -1600,9 +1600,11 @@ fn theirs() -> bool {
 
 // Hidden capture edges are invisible to normal collection rendering limits.
 // Bound their nesting too, including lists and maps between callbacks.
+const HELD: &str = "A function holds too much";
 fn check_capture(value: &Val, depth: usize, remaining: &mut usize) -> Result<(), String> {
+    let held = || crate::memory::marked(HELD).to_owned();
     if depth > 64 || *remaining == 0 {
-        return Err(LIMIT.into());
+        return Err(held());
     }
     *remaining -= 1;
     let visit = |v, budget: &mut usize| check_capture(v, depth + 1, budget);
@@ -1611,7 +1613,7 @@ fn check_capture(value: &Val, depth: usize, remaining: &mut usize) -> Result<(),
         Val::Map(fields) => {
             fields.values().try_for_each(|v| visit(v, remaining))?;
             if let Some(methods) = &fields.metadata.0 {
-                *remaining = remaining.checked_sub(methods.len()).ok_or(LIMIT)?;
+                *remaining = remaining.checked_sub(methods.len()).ok_or_else(held)?;
                 for method in methods.values() {
                     for (_, v) in &method.captures {
                         visit(v, remaining)?;

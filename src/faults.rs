@@ -75,15 +75,14 @@ pub fn caught(code: &str, null: bool, places: Vec<Place>) -> Option<Val> {
     Some(value)
 }
 
-/// A call too deep, as a value. It is made only where the call was refused:
-/// `KS_RESOURCE_LIMIT` also tells limits that no `catch` may take.
+/// A marked limit, or a call too deep, as a value.
 #[cold]
 #[inline(never)]
-pub fn too_deep(places: Vec<Place>) -> Val {
+pub fn limit(said: &str, places: Vec<Place>) -> Val {
     let value = made(
         vec![
             ("type", text("Limit")),
-            ("message", text("Too much recursion")),
+            ("message", text(said)),
             ("code", text(runtime::LIMIT)),
         ],
         MISTAKE,

@@ -148,7 +148,11 @@ impl Rule {
             && items
                 .keys()
                 .all(|key| self.fields.contains_key(key.as_str()))
-            && self.check(value.clone(), false, false, rules).is_ok()
+            && {
+                let held = self.check(value.clone(), false, false, rules).is_ok();
+                crate::memory::mark();
+                held
+            }
     }
 
     pub fn check(
@@ -232,7 +236,7 @@ impl Rule {
             return Err("KS_TYPE".into());
         };
         if depth >= 48 {
-            return Err("KS_RESOURCE_LIMIT".into());
+            return Err(crate::memory::marked(DEEPEST).into());
         }
         // An outermost list keeps how many items it was checked for, so adding
         // to a checked list checks what was added. Checking a value twice
@@ -649,7 +653,7 @@ impl Rule {
             // Recursive interfaces follow the input, never the declaration
             // graph alone. Bound the stack even for a deeply nested input.
             if depth >= 48 {
-                return Err("KS_RESOURCE_LIMIT".into());
+                return Err(crate::memory::marked(DEEPEST).into());
             }
             let mut copy = None;
             let mut present = 0;
@@ -835,6 +839,8 @@ fn set(item: &str, input: Val, rules: &[Rule], depth: usize, decode: bool) -> Re
     let made = places.into_iter().map(|p| checked[p].clone()).collect();
     Ok(Val::List(Shared::new(made)))
 }
+
+const DEEPEST: &str = "The value is nested too deeply to check";
 
 /// One failing field of a rejected value: its path, the declared type it
 /// expected and the check's code. Every part comes from declarations.

@@ -799,6 +799,18 @@ fn names_mistake(kind: Option<&str>) -> bool {
 fn may(op: &Op, name: &str) -> bool {
     match op {
         Op::Call(..) | Op::Apply(_) | Op::Invoke(..) | Op::Method(..) => true,
+        // A check of a type can go too deep, and so can what a function takes
+        // with it.
+        Op::Refine(..)
+        | Op::Cast(_)
+        | Op::CastOwn(..)
+        | Op::Boundary(_)
+        | Op::Parse(_)
+        | Op::Closure(..)
+            if name == "Limit" =>
+        {
+            true
+        }
         _ if name == "Limit" => false,
         #[cfg(feature = "host")]
         Op::Host(_) => true,
