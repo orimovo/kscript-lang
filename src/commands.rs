@@ -145,8 +145,9 @@ fn tool_release(libraries: &Catalogue, name: &str) -> Result<String> {
             "No matching version in this KScript release",
         )
     };
-    let known = manifest["version"] == LSP_VERSION;
-    known.then(|| LSP_VERSION.to_owned()).ok_or_else(none)
+    let version = manifest["version"].as_str().unwrap_or_default();
+    let known = LSP_VERSIONS.contains(&version);
+    known.then(|| version.to_owned()).ok_or_else(none)
 }
 
 /// Whether the release has the version that was asked for. Without a selector
