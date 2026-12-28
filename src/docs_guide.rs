@@ -336,6 +336,10 @@ pub(crate) const ENVIRONMENT: &[(&str, &str)] = &[
         "Runs one command with this KScript release or series, over the project and the computer. It downloads nothing.",
     ),
     (
+        "KSCRIPT_WATCHER",
+        "Internal: the file that `run --watch` keeps locked, so that its program ends when it does.",
+    ),
+    (
         "KSCRIPT_WITH_SERVE",
         "Internal: set for the worker and the scheduler that `kscript serve` starts, which end with it.",
     ),

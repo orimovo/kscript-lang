@@ -614,3 +614,75 @@ fn the_plan_refuses_the_names_that_a_run_refuses() {
         assert!(project.trace().is_empty(), "{target} {source}");
     }
 }
+
+/// `serve --with-scheduler` in an environment with services starts the
+/// scheduler once they are up, not before.
+#[cfg(all(feature = "ide", feature = "debug"))]
+#[test]
+fn the_scheduler_of_a_served_site_starts_after_its_services() {
+    use std::io::{BufRead, BufReader};
+    support::needs_released_catalogue!();
+    let project = Project::new(
+        "beside",
+        "setup->run(as: site, port: 8080, entry: \"main.kscript\")->service(name: \"store\", image: image)",
+    );
+    let root = &project.0;
+    let write = |file: &str, text: &str| fs::write(root.join(file), text).unwrap();
+    // A service that takes long to start, and says when it has.
+    write(
+        "docker",
+        "#!/bin/sh\ncase \"$1\" in run) sleep 3; touch \"${0%/*}/up\"; printf '%064d\\n' 1;; esac\n",
+    );
+    fs::create_dir(root.join("web")).unwrap();
+    write(
+        "web/kscript.json",
+        r#"{"schemaVersion":1,"name":"acme/web","kind":"library","version":"1.0.0",
+        "exports":{".":"index.kscript"},"capabilities":[],"dependencies":{}}"#,
+    );
+    write(
+        "web/index.kscript",
+        "export fn next(): string => hostReceive(\"\\r\\n\\r\\n\")\n",
+    );
+    let manifest = fs::read_to_string(root.join("kscript.json")).unwrap();
+    let mut manifest: Value = serde_json::from_str(&manifest).unwrap();
+    manifest["dependencies"]["acme/web"] = serde_json::json!({"path":"web","host":["listen"]});
+    write("kscript.json", &manifest.to_string());
+    write(
+        "main.kscript",
+        "import \"acme/web\" { next }\nlet _ = next()\n",
+    );
+    write("schedule.kscript", "echo 'round'\n");
+    project.run(&["lib", "get"]).unwrap();
+    project.run(&["lock", "main.kscript"]).unwrap();
+    project.run(&["lock", "schedule.kscript"]).unwrap();
+    project.run(&["deploy", "--lock"]).unwrap();
+    let docker = root.join("docker");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_kscript"))
+        .current_dir(root)
+        .env_remove("KSCRIPT_ENV")
+        .env("KSCRIPT_HOME", root.join("home"))
+        .args(["serve", "--listen", "127.0.0.1:0"])
+        .args(["--with-scheduler", "--docker", docker.to_str().unwrap()])
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let (tell, told) = std::sync::mpsc::channel();
+    let log = BufReader::new(child.stderr.take().unwrap());
+    std::thread::spawn(move || {
+        for line in log.lines().map_while(Result::ok) {
+            let _ = tell.send(line);
+        }
+    });
+    let wait = Duration::from_secs(30);
+    let mut said = Vec::new();
+    let ended = std::iter::from_fn(|| told.recv_timeout(wait).ok()).any(|line| {
+        let ended = line.contains("kscript schedule ended");
+        said.push(line);
+        ended
+    });
+    let up = root.join("up").exists();
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert!(ended && up, "{said:?}");
+}

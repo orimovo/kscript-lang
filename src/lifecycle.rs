@@ -635,6 +635,9 @@ impl Lifecycle {
                 let ports: Vec<_> = self.services.iter().filter_map(|s| s.port).collect();
                 migrate(&ports)?;
             }
+            // `serve --with-worker` needs the services and tables that are here now.
+            #[cfg(all(feature = "host", feature = "ide"))]
+            crate::dev_run::start();
             self.steps(&self.before)?;
             let result = {
                 // Its step count has no end, so it looks for the signal itself.
