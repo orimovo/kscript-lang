@@ -124,8 +124,8 @@ impl Compiler<'_, '_> {
             }
             let ty = self.cx.resolve(self.module, &p.ty);
             let open = ty.strip_prefix("hidden ").unwrap_or(&ty);
-            let set = rule_id(open.trim_end_matches('?'))
-                .filter(|&id| self.cx.set_item(id).is_some());
+            let set =
+                rule_id(open.trim_end_matches('?')).filter(|&id| self.cx.set_item(id).is_some());
             if let Some(id) = set {
                 self.emit(Op::Refine(id, open.ends_with('?') || p.optional, false));
             }

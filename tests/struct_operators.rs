@@ -109,6 +109,9 @@ fn a_method_that_does_not_fit_is_refused_where_it_is_used() {
         let start = found["start"].as_u64().unwrap() as usize;
         let end = found["end"].as_u64().unwrap() as usize;
         let marked = &source[start..end];
-        assert!(offending.contains(marked) || marked.contains(offending), "{marked}: {data}");
+        assert!(
+            offending.contains(marked) || marked.contains(offending),
+            "{marked}: {data}"
+        );
     }
 }

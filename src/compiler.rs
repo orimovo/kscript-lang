@@ -18,8 +18,8 @@ mod add_ons;
 mod answers;
 mod arguments;
 mod arms;
-mod bounds;
 mod asks;
+mod bounds;
 mod defaults;
 mod derived;
 mod empties;
@@ -901,7 +901,7 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
     let item = made.item.map(|item| ("#item", item));
     let currency = currency.map(|code| ("#currency", code));
     for (key, value) in [of, item, currency].into_iter().flatten() {
-        rule.fields.insert(key.into(), value.into());
+        rule.fields.insert(key.into(), value);
     }
     for (i, (key, kind)) in decl.members.iter().enumerate() {
         if tagged {
@@ -2029,7 +2029,10 @@ impl<'a> Context<'a> {
                 depth > 0 && item.is_some_and(|item| self.ordered_items(item, depth + 1))
             }
             "map" => {
-                let mut fields = rule.fields.iter().filter(|(name, _)| !name.starts_with('#'));
+                let mut fields = rule
+                    .fields
+                    .iter()
+                    .filter(|(name, _)| !name.starts_with('#'));
                 !rule.fields.is_empty()
                     && fields.all(|(_, kind)| self.ordered_items(kind, depth + 1))
             }

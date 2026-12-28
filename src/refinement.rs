@@ -804,7 +804,10 @@ impl Rule {
             return Err("KS_REFINEMENT".into());
         }
         if let Val::Money(code, _) = &value
-            && self.fields.get("#currency").is_some_and(|only| only[..] != code[..])
+            && self
+                .fields
+                .get("#currency")
+                .is_some_and(|only| only[..] != code[..])
         {
             return Err("KS_REFINEMENT".into());
         }
@@ -840,9 +843,7 @@ fn set(item: &str, input: Val, rules: &[Rule], depth: usize, decode: bool) -> Re
     if !checked.iter().all(orderable) {
         return Err("KS_TYPE".into());
     }
-    crate::values::arrange(&mut places, &mut |a, b| {
-        order(&checked[a], &checked[b])
-    });
+    crate::values::arrange(&mut places, &mut |a, b| order(&checked[a], &checked[b]));
     places.dedup_by(|a, b| order(&checked[*a], &checked[*b]).is_eq());
     // A set that is one already is passed on as it is.
     if places.len() == items.len() && places.iter().enumerate().all(|(i, &p)| i == p) {

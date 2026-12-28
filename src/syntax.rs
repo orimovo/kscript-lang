@@ -3907,7 +3907,11 @@ impl<'a> Parser<'a> {
                 }
                 "min" | "max" => {
                     self.need(":")?;
-                    let (bound, text) = self.bound()?;
+                    // A count of the language is a whole number. Another base
+                    // may be written as its own values are.
+                    let whole =
+                        matches!(&*base, "int" | "handle" | "string") || base.ends_with("[]");
+                    let (bound, text) = self.bound(whole)?;
                     let side = usize::from(rule.text == "max");
                     written[side] = text;
                     if side == 0 {
@@ -4030,13 +4034,14 @@ impl<'a> Parser<'a> {
         found
     }
 
-    fn bound(&mut self) -> Result<(i64, Option<Box<str>>)> {
+    fn bound(&mut self, whole: bool) -> Result<(i64, Option<Box<str>>)> {
         let sign = usize::from(self.text() == "-");
         let text = self.ahead(sign);
         // `1s`, `1.5` or `1e3`, and not the name of a constant.
         let marked = text.starts_with(|c: char| c.is_ascii_digit())
-            && (text.ends_with(|c: char| c.is_ascii_alphabetic()) || text.contains(['.', 'e', 'E']));
-        if !(money_literal(text) || marked) {
+            && (text.ends_with(|c: char| c.is_ascii_alphabetic())
+                || text.contains(['.', 'e', 'E']));
+        if whole || !(money_literal(text) || marked) {
             return Ok((self.integer_bound()?, None));
         }
         if sign == 1 {
@@ -7298,6 +7303,7 @@ mod tests {
                 base: "int".into(),
                 min: Some(1),
                 max: None,
+                written: [None, None],
                 one_of: false,
                 fold: 0,
                 with: vec![],

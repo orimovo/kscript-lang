@@ -19,8 +19,7 @@ impl Folder {
     fn new(source: &str) -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let next = NEXT.fetch_add(1, Ordering::Relaxed);
-        let dir =
-            std::env::temp_dir().join(format!("ks-type-bases-{}-{next}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("ks-type-bases-{}-{next}", std::process::id()));
         fs::create_dir(&dir).unwrap();
         fs::write(dir.join("main.kscript"), source).unwrap();
         Self(dir)
@@ -51,7 +50,10 @@ impl Folder {
             let (status, data) = self.kscript(&build);
             assert_eq!(status, Some(0), "{data}");
         }
-        let output = Command::new(self.0.join(&name)).args(args).output().unwrap();
+        let output = Command::new(self.0.join(&name))
+            .args(args)
+            .output()
+            .unwrap();
         let text = [output.stdout, output.stderr].concat();
         String::from_utf8(text).unwrap().trim_end().to_owned()
     }
@@ -208,9 +210,16 @@ echo Sent.schema->get("properties")->toJson()
     ));
     let printed = folder.output(&["run", "main.kscript"]);
     let found: Value = serde_json::from_str(&printed).unwrap();
-    assert_eq!(found["ratio"], json!({"type":"number","minimum":-0.5,"maximum":1.5}));
+    assert_eq!(
+        found["ratio"],
+        json!({"type":"number","minimum":-0.5,"maximum":1.5})
+    );
     let lines = &found["lines"];
-    assert_eq!(json!([lines["minItems"], lines["maxItems"]]), json!([1, 5]), "{found}");
+    assert_eq!(
+        json!([lines["minItems"], lines["maxItems"]]),
+        json!([1, 5]),
+        "{found}"
+    );
     for unwritten in ["price", "wait"] {
         assert_eq!(found[unwritten], json!({"type":"string"}), "{found}");
     }

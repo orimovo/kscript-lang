@@ -1457,7 +1457,8 @@ echo "{post.numbers} {none}"
     Script::new("var t: set<int> = []\nt->add(\"a\")\n").fails("check", "KS_TYPE");
     Script::new("let t: set<int> = [\"a\"]\n").fails("check", "KS_TYPE");
     Script::new("let t: set<int> = []\nt->add(1)\n").fails("check", "KS_IMMUTABLE");
-    Script::new("struct A { x: int }\nlet t: set<A> = []\necho t\n").fails("check", "KS_TYPE");
+    // A struct is an item when its fields have an order (tests/set_values.rs).
+    Script::new("struct A { x: map }\nlet t: set<A> = []\necho t\n").fails("check", "KS_TYPE");
 }
 
 #[test]
