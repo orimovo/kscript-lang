@@ -441,6 +441,8 @@ pub enum E {
         /// Where `body` starts.
         from: usize,
         body: String,
+        /// The type written after `json` on the fence line, and where.
+        shape: Option<Box<(String, usize, usize)>>,
     },
     Interpolate(Vec<Expr>),
     Handle(String),
@@ -1414,7 +1416,12 @@ impl<'a> Lexer<'a> {
             self.take(|x| x == '`');
             let fence = &self.source[start..self.pos];
             // Keep the optional label and raw data together, without interpolation.
+            let label = self.pos;
             self.take(|x| x.is_ascii_alphanumeric() || matches!(x, '_' | '-' | '.'));
+            // The parser reads the type that may follow `json`.
+            if &self.source[label..self.pos] == "json" && self.eat(" ") {
+                self.take(|x| !matches!(x, '\r' | '\n'));
+            }
             if !(self.eat("\n") || self.eat("\r\n")) {
                 return Err(self
                     .token(start)
@@ -5185,6 +5192,20 @@ impl<'a> Parser<'a> {
         Ok(E::Interpolate(parts))
     }
 
+    /// The type on the line of a ```` ```json ```` block, which starts at `from`.
+    fn fence_type(&mut self, from: usize, written: &str) -> Result<Box<(String, usize, usize)>> {
+        let end = from + written.trim_end().len();
+        let mut p = Parser::new(&self.source[..end], from, self.depth)?;
+        let start = p.peek().start;
+        let ty = p.ty()?;
+        p.need("")?;
+        // `set<T>` declares a type, which JSON cannot hold.
+        if !p.variants.is_empty() {
+            return Err(diagnostic_at("KS_TYPE", "JSON holds no set", start, end));
+        }
+        Ok(Box::new((ty, start, end)))
+    }
+
     // A retired symbol for a logical operator. The formatter rewrites it.
     fn retired(&self, t: Token<'a>, word: &str) -> Result<()> {
         if self.legacy {
@@ -5555,6 +5576,10 @@ impl<'a> Parser<'a> {
                     .or_else(|| body.strip_suffix('\n'))
                     .unwrap_or(raw);
                 let label = label.trim_end_matches('\r');
+                let (label, shape) = match label.strip_prefix("json ") {
+                    Some(written) => ("json", Some(self.fence_type(t.start + marks + 5, written)?)),
+                    None => (label, None),
+                };
                 Ok(if label.is_empty() {
                     E::Str(body.into())
                 } else {
@@ -5563,6 +5588,7 @@ impl<'a> Parser<'a> {
                         start: t.start + marks,
                         from: t.start + marks + 1 + s[marks..].find('\n').unwrap_or_default(),
                         body: body.into(),
+                        shape,
                     }
                 })
             }

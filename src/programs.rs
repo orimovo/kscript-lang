@@ -225,6 +225,7 @@ pub(crate) fn options(call: &str) -> &'static [&'static str] {
         "hostProcess" => &["--exec PROGRAM"],
         "hostEnv" => &["--read-env NAME"],
         "hostApp" => &["--app-data"],
+        "hostTemp" | "hostUser" | "hostMachine" => &["--read-computer"],
         _ => &[],
     }
 }

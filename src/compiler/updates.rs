@@ -409,10 +409,13 @@ impl Compiler<'_, '_> {
     }
 
     /// The `var` a call writes, or why it cannot.
-    fn written(&mut self, root: &Expr, name: &str) -> Result<Binding> {
+    pub(super) fn written(&mut self, root: &Expr, name: &str) -> Result<Binding> {
         let method = short(name);
         let binding = match &root.kind {
-            E::Name(name) => self.find(name).ok(),
+            E::Name(name) => {
+                self.note_write(name);
+                self.find(name).ok()
+            }
             _ => None,
         };
         // The editor treats an update as a write of the binding.

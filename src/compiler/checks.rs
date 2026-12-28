@@ -97,6 +97,15 @@ impl Context<'_> {
 
     /// Whether a value of this type runs code, its own or that of a part.
     pub(super) fn runs_code(&self, id: usize) -> bool {
+        self.reaches(id, |_| true)
+    }
+
+    /// Whether a value of this type is changed by a `tidy:` as it is checked.
+    pub(super) fn kind_tidies(&self, kind: &str) -> bool {
+        named_rule(kind).is_some_and(|id| self.reaches(id, |hook| hook.tidy))
+    }
+
+    fn reaches(&self, id: usize, found: fn(&crate::refinement::Hook) -> bool) -> bool {
         let rules = &self.program.rules;
         let mut seen = vec![id];
         let mut at = 0;
@@ -105,7 +114,7 @@ impl Context<'_> {
             let Some(rule) = rules.get(id) else {
                 continue;
             };
-            if !rule.hooks.is_empty() {
+            if rule.hooks.iter().any(found) {
                 return true;
             }
             for next in rule.fields.values().filter_map(|kind| named_rule(kind)) {

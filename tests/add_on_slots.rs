@@ -257,3 +257,26 @@ fn packages_never_share_a_slot() {
         "{data}"
     );
 }
+
+/// Parity row 01-097: each worker of a site has the rights of the run.
+#[test]
+fn every_worker_of_a_site_may_read_the_computer_when_the_run_may() {
+    let app = App::new();
+    app.put(
+        "main.kscript",
+        "import 'acme/web' as web\nlet _head = web.head()\n// Held, so that requests at once take several workers.\nwait(300ms)\nweb.reply(os.user)\n",
+    );
+    app.lock();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_kscript"));
+    command.current_dir(&app.0).env_remove("KSCRIPT_ENV");
+    command.env("USER", "ada").env("USERNAME", "ada");
+    command.args(["run", "main.kscript", "--listen", "127.0.0.1:0", "--serve"]);
+    command.args(["--workers", "3", "--read-computer"]);
+    let server = Server::start(command);
+    std::thread::scope(|scope| {
+        let asked: Vec<_> = (0..6).map(|_| scope.spawn(|| server.get("/"))).collect();
+        for answer in asked {
+            assert_eq!(answer.join().unwrap(), "ada");
+        }
+    });
+}

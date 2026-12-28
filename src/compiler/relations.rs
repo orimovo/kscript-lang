@@ -364,7 +364,12 @@ impl Compiler<'_, '_> {
             start: self.at.0,
             end: self.at.1,
         };
-        let fields = vec![("table".into(), text(&table)), ("key".into(), text(key))];
+        let mut fields = vec![("table".into(), text(&table)), ("key".into(), text(key))];
+        // Where the other model says it is, so that the library can refuse a
+        // reference into another database.
+        if let Some(name) = self.database_of(module, name) {
+            fields.push(("database".into(), text(&name)));
+        }
         Some(E::Map(fields, vec![]))
     }
 

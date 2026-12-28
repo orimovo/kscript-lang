@@ -205,3 +205,29 @@ fn a_locked_serve_checks_the_lock_for_the_migration() {
     assert!(said.contains("KS_LOCK_DRIFT"), "{said}");
     assert_eq!(locks(), lock);
 }
+
+/// A production image often has `kscript.lock` alone.
+#[test]
+fn the_migration_checks_the_lock_of_the_environment() {
+    let project = Project::new("production", "kscript/database", SAYS);
+    let locked = Command::new(env!("CARGO_BIN_EXE_kscript"))
+        .args(["lock", "main.kscript"])
+        .current_dir(&project.0)
+        .env_remove("KSCRIPT_ENV")
+        .output()
+        .unwrap();
+    assert!(locked.status.success(), "{locked:?}");
+    let lock = fs::read(project.0.join("kscript.lock")).unwrap();
+    let words = [
+        "--migrate",
+        "--service",
+        "provider",
+        "--env",
+        "prod",
+        "--locked",
+    ];
+    let said = text(&project.serve(&words, None));
+    assert!(said.contains(RAN) && said.contains(STARTED), "{said}");
+    assert!(!project.0.join("kscript.dev.lock").exists(), "{said}");
+    assert_eq!(fs::read(project.0.join("kscript.lock")).unwrap(), lock);
+}

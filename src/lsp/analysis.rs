@@ -2107,6 +2107,13 @@ impl<'a> Analysis<'a> {
                 }
             }
             E::Block(stmts) => self.block(stmts, e.end),
+            // The type on the fence line of a `json` block.
+            E::Fence {
+                shape: Some(shape), ..
+            } => {
+                self.type_names(shape.1, shape.2, true);
+                ty = shape.0.clone();
+            }
             E::Map(items, _) => {
                 for (_, item) in items {
                     self.expr(item);

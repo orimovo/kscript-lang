@@ -981,6 +981,40 @@ An unknown method or function names itself and, where there is one, what to writ
 
 `text->split(..)` returns `list<string>`, and an item of a `list<string>` is a `string`, so `parts[0]->length()` fails the check. ⚠️ A `var` that starts as a split result keeps that type: `parts = parts->map(->toInt())` needs a new binding.
 
+### A method that changes `this`
+
+A method of a struct can assign `this`. Call it on a `var` and the changed value goes back into that `var`, beside the method's result. So a stack can give its top item and get shorter.
+
+```kscript
+struct Stack {
+    items: list<int>
+    fn pop(): int {
+        let count = this.items.length
+        let top = this.items[count - 1]
+        this = Stack(items: this.items->take(count - 1))
+        return top
+    }
+}
+
+var stack = Stack(items: [1, 2, 3])
+let top = stack->pop()
+echo "{top} {stack.items}"
+```
+
+This prints `3 [1, 2]`.
+
+| Rule | Detail |
+| --- | --- |
+| What changes it | `this = ..`, and an update in place of `this`, as in `this->bump()`. A field of a record is never patched, so build the new value, or use `this->set("count", 1)` |
+| Where it may be called | Written as a method call on a `var` of the struct, or on `this` in another method that changes it |
+| Anywhere else | `KS_IMMUTABLE`: a `let`, parameter, field, item, result of a call, `?->`, an operator such as `a + b`, or a loop over `part()` |
+| A value of no written type | `KS_UNTYPED_CALL` when the program runs. Give the variable its type |
+| Its result | The result it declares, wherever it is written. A statement that is only the call drops it, and never stores it in the `var` |
+| A failure | A method that throws leaves the `var` as it was |
+| A generic struct | The new value is checked against the type of the `var` |
+
+The method works on its own copy, so a list that it grows is copied once for each call. Tests: `tests/takes_this.rs`.
+
 ### A function of your own as a method
 
 A function whose first parameter is `self` is a method in its own file and in the files that import it. An imported one named like a built-in method for the same type is `KS_METHOD_AMBIGUOUS` at the call.
@@ -1248,6 +1282,8 @@ wait(100ms)
 
 `os.name` is `linux`, `macos` or `windows`. `script.dir` is the folder of the file that was started; in a built program it is the folder of the program. Neither needs a permission, and a variable or import of your own named `os` or `script` is used instead. `script.dir` is for your application's files: a package gets it as an argument (`KS_GRANT`).
 
+`os.temp` is the system's folder for temporary files, `os.user` the name of the account and `os.machine` the name of the computer. They need `--read-computer`, else `KS_GRANT`, and only your application's files can name them. `os.user` and `os.machine` are empty when the system does not say. The name of the folder gives no right to it: `--read` and `--write` do.
+
 ```kscript
 echo "Running on {os.name}"
 ```
@@ -1458,6 +1494,36 @@ Double-quoted strings interpolate `{expression}`. Their escapes are `\"`, `\\`, 
 
 A text block ends at the same number of backticks that opened it. Open it with four to hold a block of three, such as a Markdown file with code in it. A source file may start with a byte order mark and may have Windows line ends.
 
+### A block read as a type
+
+Write a type after `json` on the fence line. The value of the block is that type, not text.
+
+````kscript
+struct Repo {
+    name: string
+    stars: int with { min: 0 }
+}
+
+let repo = ```json Repo
+{"name": "kscript", "stars": 12}
+```
+let all = ```json list<Repo>
+[{"name": "a", "stars": 1}, {"name": "b", "stars": 2}]
+```
+echo "{repo.name} {repo.stars + 1} {all.length}"
+````
+
+This prints `kscript 13 2`. The program reads the block as `text->parseJson()` into that type does, so extra keys are dropped. `kscript check` reads it too and reports a block that does not fit.
+
+| Block | `kscript check` says |
+| --- | --- |
+| Not JSON | `KS_BAD_JSON`, at the place where reading stopped |
+| A field is missing, of another type or breaks a rule | `KS_FIELD`, `KS_TYPE` or `KS_REFINEMENT`, with the path, at the type on the fence line |
+| A type with a `check:` function | The other rules are checked. The function runs when the program does |
+| A type with a `tidy:` function | Only the JSON is read. The type is checked when the program runs |
+
+Only a `json` block takes a type. The type is one that a `let` can write, without `set<T>`. A file that imports a library's block as `json` cannot write one (`KS_TYPE`). The block is no constant and no default. Tests: `tests/json_types.rs`.
+
 ### A slash
 
 | Where | A `/` is |
@@ -1488,6 +1554,30 @@ echo age("no") catch Validation => err.message
 ```
 
 The output is `done`, `21`, `done`, then `Invalid age`. Expression recovery uses `err` for the caught value and evaluates the fallback only on a match. Use `catch => fallback` for any catchable failure. The `??` operator handles null, so `value ?? throw Network "Missing response"` raises a failure only when the value is absent.
+
+### Ctrl+C
+
+Ctrl+C on a script or a built program runs each `finally` on the way out, then ends it with exit code 130. No `catch` takes it.
+
+```kscript
+try {
+    echo "working"
+} finally {
+    echo "tidied"
+}
+```
+
+| Rule | Detail |
+| --- | --- |
+| Which programs | One with a `finally`, run as `kscript FILE`, `kscript run FILE` or built. Without one, Ctrl+C ends the process by the signal, as before |
+| Rights | Those of the script. A `finally` can do what it could do before |
+| Time | 5 seconds from the signal. Then the process ends, also in the middle of a `finally` |
+| A second Ctrl+C | Ends at once |
+| A program that the script started | It is stopped with the wait for it. One that a `finally` starts has what is left of the 5 seconds |
+| A wait | `sleep`, a question and a transfer end for it, so `finally` has its time. A call that cannot be ended holds the program until it returns or the 5 seconds are over |
+| Not covered | SIGTERM and SIGHUP, a site, a built worker that runs jobs, which [finishes its job](queues.md) instead, `kscript test`, `shell`, `schedule` and `worker` of the developer CLI, and a run whose environment has `steps` or `services` |
+
+A `finally` that is already running is stopped too, and then the ones around it run. A `finally` that throws replaces the stop with its error, and a `catch` around it may take that: the program still ends with 130, at the latest after the 5 seconds. Tests: `tests/ctrl_c.rs`.
 
 ### Typed payloads
 
@@ -1661,7 +1751,7 @@ The output is `1`. The function-level handler returns its value.
 | [A mistake in a value](errors.md#catch-a-mistake-in-a-value): `KS_INDEX`, `KS_KEY`, `KS_DIV_ZERO`, `KS_OVERFLOW`, and a field, method or operator on null | Only one that names `Index`, `Key`, `Math` or `Null` |
 | Calls nested more than 1,000 deep, a value nested too deeply to check, a pattern with too much work: `KS_RESOURCE_LIMIT` | Only one that names `Limit`. The same code from any other limit is fatal |
 
-Every other runtime diagnostic is fatal. No `catch` or `finally` runs, and the program stops with that code. When nothing takes one of the failures above, the program stops with the code in the table. For example `echo (1 / 0) catch => 5` fails with `KS_DIV_ZERO`, and `echo (1 / 0) catch Math => 5` prints 5. The [language tests](../tests/language.rs) check that this list covers every code the VM and host services return.
+Every other runtime diagnostic is fatal. No `catch` or `finally` runs, and the program stops with that code. [Ctrl+C](#ctrlc) is no failure: it runs `finally` and no `catch`. When nothing takes one of the failures above, the program stops with the code in the table. For example `echo (1 / 0) catch => 5` fails with `KS_DIV_ZERO`, and `echo (1 / 0) catch Math => 5` prints 5. The [language tests](../tests/language.rs) check that this list covers every code the VM and host services return.
 
 | Area | Fatal codes |
 | --- | --- |

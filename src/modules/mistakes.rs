@@ -475,7 +475,10 @@ impl Mask<'_> {
                         _ => return,
                     },
                     Item::Expr(Expr {
-                        kind: E::Fence { label, .. },
+                        kind:
+                            E::Fence {
+                                label, shape: None, ..
+                            },
                         ..
                     }) => label,
                     _ => return,

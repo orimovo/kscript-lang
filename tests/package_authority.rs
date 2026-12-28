@@ -239,6 +239,8 @@ fn host_operations_are_independent() {
         ("edit", "hostDelete('sample',true)"),
         ("ask", "hostAsk('x')"),
         ("ask", "hostAskHidden('x')"),
+        ("ask", "hostAskKey('x')"),
+        ("read", "hostCreated('sample')"),
     ] {
         a.put(
             "reader/index.kscript",

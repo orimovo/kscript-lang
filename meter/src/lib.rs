@@ -447,6 +447,173 @@ pub mod orphan {
     pub use system::{Tied, end, tie};
 }
 
+/// Lets a script tidy up when Ctrl+C stops it. The first one is only noted: the
+/// runtime then runs each `finally` on its way out. A second one ends the
+/// process at once, and so does the end of `CAP` seconds. Each way the exit
+/// status is `STATUS`.
+pub mod tidy {
+    use std::{
+        sync::{
+            OnceLock,
+            atomic::{AtomicU8, Ordering::SeqCst},
+        },
+        time::{Duration, Instant},
+    };
+
+    /// What a shell tells of a command that Ctrl-C ended.
+    pub const STATUS: i32 = 130;
+    const CAP: u32 = 5;
+    const PENDING: u8 = 1;
+    const TAKEN: u8 = 2;
+    const WATCHED: u8 = 4;
+    static STATE: AtomicU8 = AtomicU8::new(0);
+    /// How often a thread of its own looks for the signal, to note its time.
+    const LOOK: Duration = Duration::from_millis(50);
+    /// Kept of `CAP` for what follows a program that had to be stopped, and for
+    /// the time it took to notice the signal.
+    const MARGIN: Duration = Duration::from_millis(500);
+    static SINCE: OnceLock<Instant> = OnceLock::new();
+    thread_local! {
+        /// Set on a thread that runs beside the script, which the stop is not for.
+        static ASIDE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    /// This thread is not the script's: it neither takes the stop nor ends a
+    /// wait for it.
+    pub fn aside() {
+        ASIDE.set(true);
+    }
+
+    /// After a Ctrl+C, when a program that the script started has to be done:
+    /// none may run on once the process has ended.
+    pub fn ends() -> Option<Instant> {
+        came().then(|| *SINCE.get_or_init(Instant::now) + Duration::from_secs(CAP.into()) - MARGIN)
+    }
+
+    pub fn watching() -> bool {
+        STATE.load(SeqCst) & WATCHED != 0
+    }
+
+    /// Whether a Ctrl+C waits for the program to take it.
+    pub fn pending() -> bool {
+        STATE.load(std::sync::atomic::Ordering::Relaxed) & PENDING != 0 && !ASIDE.get()
+    }
+
+    /// Gives a waiting Ctrl+C to one caller.
+    pub fn take() -> bool {
+        !ASIDE.get()
+            && STATE
+                .compare_exchange(WATCHED | PENDING, WATCHED | TAKEN, SeqCst, SeqCst)
+                .is_ok()
+    }
+
+    /// Whether the run was stopped.
+    pub fn came() -> bool {
+        STATE.load(SeqCst) & (PENDING | TAKEN) != 0
+    }
+
+    #[cfg(unix)]
+    mod system {
+        use super::{CAP, PENDING, STATE, STATUS, SeqCst, WATCHED};
+        use std::ffi::{c_int, c_uint};
+
+        const INTERRUPT: c_int = 2;
+        const ALARM: c_int = 14;
+        const DEFAULT: usize = 0;
+        const FAILED: usize = usize::MAX;
+
+        unsafe extern "C" {
+            fn signal(number: c_int, action: usize) -> usize;
+            fn alarm(seconds: c_uint) -> c_uint;
+            fn _exit(status: c_int) -> !;
+        }
+
+        /// Each call here may be made from a signal handler.
+        extern "C" fn end(_: c_int) {
+            super::super::orphan::end();
+            // SAFETY: it ends the process and takes a number.
+            unsafe { _exit(STATUS) }
+        }
+
+        extern "C" fn first(number: c_int) {
+            if STATE.fetch_or(PENDING, SeqCst) != WATCHED {
+                end(number);
+            }
+            // SAFETY: it may be called from a signal handler.
+            unsafe { alarm(CAP) };
+        }
+
+        pub fn watch() {
+            let (first, end) = (
+                first as extern "C" fn(c_int) as usize,
+                end as extern "C" fn(c_int) as usize,
+            );
+            // SAFETY: the handlers stay valid, and `old` is what was found.
+            unsafe {
+                signal(ALARM, end);
+                let old = signal(INTERRUPT, first);
+                // One that the program ignores or handles already stays so.
+                if old != DEFAULT && old != FAILED {
+                    signal(INTERRUPT, old);
+                }
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    mod system {
+        use super::{CAP, PENDING, STATE, STATUS, SeqCst, WATCHED};
+
+        const CTRL_C: u32 = 0;
+
+        unsafe extern "system" {
+            fn SetConsoleCtrlHandler(
+                handler: Option<unsafe extern "system" fn(u32) -> i32>,
+                add: i32,
+            ) -> i32;
+        }
+
+        /// Windows runs this on a thread of its own.
+        unsafe extern "system" fn first(event: u32) -> i32 {
+            if event != CTRL_C {
+                return 0;
+            }
+            if STATE.fetch_or(PENDING, SeqCst) != WATCHED {
+                std::process::exit(STATUS);
+            }
+            std::thread::spawn(|| {
+                std::thread::sleep(std::time::Duration::from_secs(CAP.into()));
+                std::process::exit(STATUS);
+            });
+            1
+        }
+
+        pub fn watch() {
+            // SAFETY: `first` stays valid for the whole process.
+            unsafe { SetConsoleCtrlHandler(Some(first), 1) };
+        }
+    }
+
+    #[cfg(not(any(unix, windows)))]
+    mod system {
+        pub fn watch() {}
+    }
+
+    /// Note a first Ctrl+C from now on instead of ending by it.
+    pub fn watch() {
+        if STATE.fetch_or(WATCHED, SeqCst) == 0 {
+            system::watch();
+            // Without the thread, the time is noted when it is first asked for.
+            let _ = std::thread::Builder::new().spawn(|| {
+                while !came() {
+                    std::thread::sleep(LOOK);
+                }
+                SINCE.get_or_init(Instant::now);
+            });
+        }
+    }
+}
+
 /// Lets a built worker end its job before it ends itself. The first SIGINT or
 /// SIGTERM, or Ctrl-C on Windows, is only noted. The second ends the process at
 /// once with 130.
@@ -547,6 +714,29 @@ pub mod stop {
     /// Whether a stop was asked for.
     pub fn asked() -> bool {
         ASKED.load(SeqCst)
+    }
+}
+
+/// The name the computer gives itself. Empty when the system does not say.
+pub mod machine {
+    #[cfg(unix)]
+    pub fn name() -> String {
+        unsafe extern "C" {
+            fn gethostname(to: *mut u8, room: usize) -> std::ffi::c_int;
+        }
+        let mut to = [0_u8; 256];
+        // SAFETY: the call writes at most the length it is told, into `to`,
+        // and keeps no pointer to it.
+        if unsafe { gethostname(to.as_mut_ptr(), to.len()) } != 0 {
+            return String::new();
+        }
+        let end = to.iter().position(|byte| *byte == 0).unwrap_or(to.len());
+        String::from_utf8_lossy(&to[..end]).into_owned()
+    }
+
+    #[cfg(not(unix))]
+    pub fn name() -> String {
+        std::env::var("COMPUTERNAME").unwrap_or_default()
     }
 }
 

@@ -106,6 +106,22 @@ fn the_function_has_the_rights_of_the_run_and_no_more() {
     assert!(got(&program).is_empty());
 }
 
+/// The function runs on a thread of its own, with the rights of the run.
+#[test]
+fn the_function_may_read_the_computer_when_the_run_may() {
+    let named = HEAD.replace("line + \"\\n\"", "\"{os.user != null}\\n\"");
+    let made =
+        program(json!({"send": "report"}), "").file("main.kscript", &format!("{named}{ENTRIES}"));
+    made.run(&["lock", "main.kscript"]);
+    let written = run(&made, &["--edit", ".", "--read-computer"]);
+    assert!(
+        !written.contains("The log.send function failed"),
+        "{written}"
+    );
+    let text = fs::read_to_string(made.0.join("got.jsonl")).unwrap();
+    assert_eq!(text, "true\n");
+}
+
 #[test]
 fn a_minute_takes_sixty_lines() {
     let source = "for i in 0..90 { log.write(\"error\", \"many\", null) }\n";
@@ -314,4 +330,49 @@ export fn reply(text: string) {
         (&line["message"], &line["error"]),
         (&json!("request failed"), &json!("KS_INDEX"))
     );
+}
+
+/// Parity row 17-008: the stop is for the script, also while the function runs.
+#[cfg(unix)]
+#[test]
+fn ctrl_c_reaches_the_script_while_the_function_runs() {
+    let source = r#"
+export fn slow(line: string): bool {
+    try {
+        files.add("busy", "yes")
+        while true { }
+    } finally {
+        files.add("swept", "yes")
+    }
+    return true
+}
+try {
+    log.write("error", "not saved", null)
+    files.nap(1m)
+} finally {
+    files.add("tidied", "yes")
+}
+"#;
+    let nap = "export fn nap(time: duration): bool => hostSleep(time)\n";
+    let program = program(json!({"send": "slow"}), source)
+        .file("files/index.kscript", &format!("{FILES}{nap}"));
+    program.run(&["lock", "main.kscript"]);
+    let mut child = Command::new(env!("CARGO_BIN_EXE_kscript"))
+        .current_dir(&program.0)
+        .args(["main.kscript", "--edit", "."])
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let since = Instant::now();
+    while !program.0.join("busy").exists() {
+        assert!(since.elapsed() < Duration::from_secs(30));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let sent = Command::new("kill")
+        .args(["-INT", &child.id().to_string()])
+        .status()
+        .unwrap();
+    assert!(sent.success());
+    assert_eq!(child.wait().unwrap().code(), Some(130));
+    assert!(program.0.join("tidied").exists());
 }

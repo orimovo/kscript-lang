@@ -168,7 +168,7 @@ pub fn turns<T: Default, E, S: Fn(&E)>(
         // A round goes on in this process only after a library that names its
         // tasks ran one. An older one is started again from outside, as before.
         let tasked = rounds && crate::runtime::tasked(false);
-        if !matches!(code, AGAIN | FAILED) || !(jobs || tasked) {
+        if !matches!(code, AGAIN | FAILED) || !(jobs || tasked) || crate::meter::tidy::came() {
             if failed && code == 0 {
                 let _ = crate::runtime::exit(Some(Val::Int(1)));
             }
@@ -189,7 +189,7 @@ pub fn turns<T: Default, E, S: Fn(&E)>(
 /// Options of KScript itself, the first with a value. They mean the same in
 /// every profile and wherever they stand, so no parameter can have their name.
 const TAKES: &str = "read write edit exec read-env service connect listen listen-public workers deadline steps memory log-level log-format log-file env port public socket-idle socket-head socket-per-ip trust-proxy pass-env step-exec docker timeout-ms jobs tls-cert tls-key redirect-http docs-port";
-const PLAIN: &str = "serve migrate app-data dev no-reload open-browser gc-stats timings audit locked json list plan help version stack-trace https with-docs";
+const PLAIN: &str = "serve migrate app-data read-computer dev no-reload open-browser gc-stats timings audit locked json list plan help version stack-trace https with-docs";
 
 const MOST: usize = 10_000;
 const CALLS: usize = 16;
