@@ -185,6 +185,13 @@ impl Question<'_> {
                 .ok_or_else(|| err("KS_COMPILE", (0, 0), "Unknown function"))?,
         };
         let module = info.module;
+        // Where the program stands in its source.
+        let at = info
+            .statements
+            .iter()
+            .filter(|(pc, _)| *pc <= self.pc)
+            .max_by_key(|(pc, _)| *pc)
+            .map_or(usize::MAX, |(_, at)| *at);
         let (mut scope, mut slots, mut functions) = (HashMap::new(), vec![], vec![]);
         // Where each local function was declared, to keep their order.
         let mut inner: Vec<String> = vec![];
@@ -258,11 +265,13 @@ impl Question<'_> {
                     && let S::Lambda(name, f) = &stmt.kind
                     && inner.contains(name)
                 {
-                    found.push((name, f, stmt.end - stmt.start));
+                    found.push((stmt.start, name, f, stmt.end - stmt.start));
                 }
             });
-            for (name, f, size) in found {
-                // Two of one name in one function: the first is taken.
+            // Of two with one name, the one declared last before the pause is
+            // the paused function's own, not that of a function above it.
+            found.retain(|(start, ..)| *start <= at);
+            for (_, name, f, size) in found.into_iter().rev() {
                 if !c.scopes.iter().any(|scope| scope.contains_key(name)) {
                     c.lambda(name, f, size)?;
                 }

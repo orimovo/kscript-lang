@@ -669,8 +669,6 @@ impl Program {
         runtime::uncaught("", None);
     }
 
-    /// Runs the one body of an expression on copies of a paused frame's values.
-    /// `None` when the observer ended it.
     /// A word of the program's table.
     #[cfg(feature = "debug")]
     pub(crate) fn word(&self, at: u32) -> String {
@@ -680,6 +678,8 @@ impl Program {
             .unwrap_or_default()
     }
 
+    /// Runs the one body of an expression on copies of a paused frame's values.
+    /// `None` when the observer ended it.
     #[cfg(feature = "debug")]
     pub(crate) fn evaluate(
         &self,
