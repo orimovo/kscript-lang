@@ -182,6 +182,29 @@ fn the_function_writes_to_a_folder_that_has_a_name() {
     assert!(text.contains("not saved"), "{text}");
 }
 
+#[test]
+fn an_environment_can_name_another_function_or_the_first_one() {
+    let other = r#"
+export fn elsewhere(line: string): bool {
+    files.add("other.jsonl", line + "\n")
+    return true
+}
+"#;
+    let made = program(json!({"send": "report"}), "")
+        .file("main.kscript", &format!("{HEAD}{other}{ENTRIES}"));
+    let text = fs::read_to_string(made.0.join("kscript.json")).unwrap();
+    let mut own: Value = serde_json::from_str(&text).unwrap();
+    own["environments"] = json!({"staging": {"log": {"send": "elsewhere"}}, "quiet": {}});
+    let made = made.file("kscript.json", &own.to_string());
+    made.run(&["lock", "main.kscript"]);
+    run(&made, &["--edit", ".", "--env", "staging"]);
+    assert!(got(&made).is_empty(), "{:?}", got(&made));
+    let there = fs::read_to_string(made.0.join("other.jsonl")).unwrap();
+    assert!(there.contains("not saved"), "{there}");
+    run(&made, &["--edit", ".", "--env", "quiet"]);
+    assert_eq!(got(&made).len(), 1);
+}
+
 struct Server(Child);
 
 impl Drop for Server {
