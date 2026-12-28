@@ -13,6 +13,7 @@ use std::{
 const LIBRARY: &str = r#"
 export fn ask(question: string): string? => hostAsk(question)
 export fn secret(question: string): hidden string? => hostAskHidden(question)
+export fn key(question: string): string? => hostAskKey(question)
 export fn warn(text: string): bool => hostPrintError(text)
 export fn screen(): map => hostTerminal()
 "#;
@@ -237,6 +238,61 @@ fn a_service_a_worker_and_a_provider_cannot_ask() {
     assert_eq!(code(&output), "KS_ASK");
 }
 
+#[test]
+fn a_key_is_never_read_from_a_pipe_or_by_a_service() {
+    let project = Project::new(
+        "key-pipe",
+        r#"echo form.key("Go? ") == null
+echo form.ask("Next? ")"#,
+    );
+    for command in project.both() {
+        let output = project.piped(&command, &[], b"first\n");
+        assert_eq!(printed(&output), ["true", "first"]);
+        let output = project.piped(&command, &["--listen", "127.0.0.1:0"], b"y");
+        assert_eq!(code(&output), "KS_ASK");
+    }
+}
+
+/// `script` of util-linux gives the program a terminal of its own, and `stty`
+/// then shows how it was left.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_key_is_read_from_a_terminal_which_is_then_as_it_was() {
+    use std::io::Read;
+    let project = Project::new("key-pty", r#"echo "got {form.key("Go? ") ?? "none"}""#);
+    project.lock();
+    for (typed, shown) in [("y", "got y"), ("\x1b[15~", "got \r"), ("\r", "got enter")] {
+        let run = format!("{} main.kscript; stty -a", env!("CARGO_BIN_EXE_kscript"));
+        let mut child = project
+            .command("script")
+            .args(["-qec", &run, "/dev/null"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut out = child.stdout.take().unwrap();
+        let mut seen = Vec::new();
+        let mut byte = [0];
+        // Typed before the question would be thrown away.
+        while !seen.ends_with(b"Go? ") {
+            assert_eq!(out.read(&mut byte).unwrap(), 1, "{seen:?}");
+            seen.push(byte[0]);
+        }
+        let mut input = child.stdin.take().unwrap();
+        input.write_all(typed.as_bytes()).unwrap();
+        out.read_to_end(&mut seen).unwrap();
+        drop(input);
+        child.wait().unwrap();
+        let seen = String::from_utf8_lossy(&seen);
+        assert!(seen.contains(shown), "{typed:?}: {seen:?}");
+        let left: Vec<&str> = seen.split_whitespace().collect();
+        assert!(
+            left.contains(&"icanon") && left.contains(&"echo"),
+            "{seen:?}"
+        );
+    }
+}
+
 #[cfg(feature = "testing")]
 #[test]
 fn a_test_cannot_ask() {
@@ -271,7 +327,11 @@ fn a_package_asks_only_with_the_right() {
         assert_eq!(code(&project.cli(&["lock", "main.kscript"])), "KS_GRANT");
     }
     // Neither the application nor a package without the right has the call.
-    for library in ["hostAsk(\"? \")", "hostAskHidden(\"? \")"] {
+    for library in [
+        "hostAsk(\"? \")",
+        "hostAskHidden(\"? \")",
+        "hostAskKey(\"? \")",
+    ] {
         project.write(
             "form/index.kscript",
             &format!("export fn ask(q: string): any => {library}\n"),
