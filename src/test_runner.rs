@@ -194,7 +194,7 @@ fn execute(graph: &[modules::Module], broken: &mut dyn FnMut(Value) -> Value) ->
     #[cfg(all(feature = "testing", feature = "host"))]
     crate::system::new_scratch();
     #[cfg(all(feature = "testing", feature = "host"))]
-    crate::runtime::replaced::start(code.own(), code.wraps());
+    crate::runtime::replaced::start(&code.replaceable(), code.wraps());
     #[cfg(feature = "host")]
     crate::settings::clear();
     #[cfg(feature = "host")]
@@ -1167,6 +1167,30 @@ pub(crate) fn watch_check(
         Ok(command)
     };
     spawn::rerun(command, &roots, human)
+}
+
+/// `kscript run --watch` for the project of `file`, until a signal stops it.
+#[cfg(all(feature = "host", feature = "ide"))]
+pub(crate) fn watch_run(
+    command: impl Fn() -> Result<std::process::Command>,
+    file: &str,
+) -> Result<std::process::ExitCode> {
+    static STOP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let stop = || STOP.store(true, std::sync::atomic::Ordering::Relaxed);
+    ctrlc::set_handler(stop).map_err(|_| json!({"code":"KS_TEST_PROCESS"}))?;
+    let roots = [project(file)?.1];
+    let stopped = || STOP.load(std::sync::atomic::Ordering::Relaxed);
+    spawn::restart(command, &roots, stopped)
+}
+
+/// Keeps a process of `serve` running, started again after each save.
+#[cfg(all(feature = "host", feature = "ide"))]
+pub(crate) fn keep_beside(
+    command: impl Fn() -> Result<std::process::Command>,
+    name: &str,
+    roots: &[PathBuf],
+) {
+    spawn::keep(command, name, roots);
 }
 
 fn run(asked: &Run, human: bool, environment: &str) -> Result<std::process::ExitCode> {

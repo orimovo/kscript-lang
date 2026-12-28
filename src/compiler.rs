@@ -379,18 +379,28 @@ pub struct Compiled {
     // body of that function. `test.replace` is given the first.
     #[cfg(feature = "testing")]
     wraps: Vec<(usize, usize)>,
+    // Bodies of a package that a test may replace all the same.
+    #[cfg(all(feature = "testing", feature = "host"))]
+    hooks: Vec<usize>,
     // The function that starts a script.
     entry: Option<usize>,
 }
 impl Compiled {
-    /// Whether each body is the application's rather than a package's.
-    #[cfg(feature = "testing")]
-    pub(crate) fn own(&self) -> &[bool] {
-        &self.own
-    }
     #[cfg(feature = "testing")]
     pub(crate) fn wraps(&self) -> &[(usize, usize)] {
         &self.wraps
+    }
+    /// What `test.replace` may be given: the application's own functions, and
+    /// the hook of a package that asks a test for an answer.
+    #[cfg(feature = "testing")]
+    pub(crate) fn replaceable(&self) -> Vec<bool> {
+        #[allow(unused_mut)]
+        let mut bodies = self.own.clone();
+        #[cfg(feature = "host")]
+        for &hook in &self.hooks {
+            bodies[hook] = true;
+        }
+        bodies
     }
     pub fn disassemble(&self) -> Value {
         let bodies:Vec<_>=self.program.bodies.iter().enumerate().map(|(id,body)|{
@@ -2889,6 +2899,16 @@ fn compile_with_root(
             question.compile(&mut cx, &debugging.bodies)?;
         }
     }
+    // The function that answers the questions of `ai.fake`. It is given what
+    // was asked, and what it returns reaches the fake of the provider only.
+    #[cfg(all(feature = "testing", feature = "host"))]
+    let hooks = cx
+        .functions
+        .iter()
+        .enumerate()
+        .filter(|(_, (owner, f))| modules[*owner].declared_as("kscript/ai") && f.name == "answers")
+        .map(|(at, _)| at + 1)
+        .collect();
     // Deferred bodies follow all named functions, so earlier references
     // to a function retain their signature table index.
     for deferred in cx.deferred {
@@ -2916,6 +2936,8 @@ fn compile_with_root(
             .iter()
             .filter_map(closures::Compiled::wraps)
             .collect(),
+        #[cfg(all(feature = "testing", feature = "host"))]
+        hooks,
         symbols: json!(symbols),
         // Inline rules and payload records have no descriptor of their own.
         types: json!(
