@@ -662,11 +662,15 @@ fn a_changed_record_that_nothing_reads_is_warned_about() {
     assert_eq!(found[0].0, 10);
 }
 
+#[cfg(feature = "lsp")]
 const LOG: &str = r#"{"schemaVersion":1,"name":"team/log","kind":"library","version":"1.0.0","exports":{".":"src/index.kscript"}}"#;
+#[cfg(feature = "lsp")]
 const LOG_SOURCE: &str =
     "export fn loud(text: string): string => text\nexport fn quiet(text: string): string => text\n";
+#[cfg(feature = "lsp")]
 const HOUSE: &str = r#"{"schemaVersion":1,"name":"team/house","kind":"library","version":"1.0.0","exports":{".":"src/index.kscript"},"check":{"ban":{"team/log.loud":"Use quiet"}}}"#;
 
+#[cfg(feature = "lsp")]
 fn house(check: &str) -> Project {
     let app = [
         r#"{"schemaVersion":1,"dependencies":{"team/log":{"path":"log"},"team/house":{"path":"house"}},"check":"#,
@@ -694,6 +698,7 @@ fn house(check: &str) -> Project {
     project
 }
 
+#[cfg(feature = "lsp")]
 #[test]
 fn a_ban_is_reported_in_every_file_of_the_application() {
     let project = house(r#"{"ban":{"team/log.loud":"Use quiet"}}"#);
@@ -724,6 +729,7 @@ fn a_ban_is_reported_in_every_file_of_the_application() {
     );
 }
 
+#[cfg(feature = "lsp")]
 #[test]
 fn a_standard_of_a_package_bans_and_the_project_only_adds() {
     let project =
