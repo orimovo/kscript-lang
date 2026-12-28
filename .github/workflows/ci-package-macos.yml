@@ -100,6 +100,8 @@ jobs:
         run: python3 -B tools/catalogue.py fetch --services --output target
       - uses: orimovo/scurry/wait-artifacts@latest
         with:
+          # Every job shares the repository's GitHub API allowance.
+          interval: '30'
           names: |
             macos-binaries-prod
             macos-binaries-dev

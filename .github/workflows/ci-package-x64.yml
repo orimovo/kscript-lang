@@ -228,6 +228,8 @@ jobs:
         run: bash tools/debian12.sh true
       - uses: orimovo/scurry/wait-artifacts@latest
         with:
+          # Every job shares the repository's GitHub API allowance.
+          interval: '30'
           names: package-${{ matrix.os }}-dev
           producers: ${{ runner.os == 'Linux' && 'package-linux-dev (ubuntu-24.04, dev)' || 'package (windows-2022, dev)' }}
           timeout: 1200
@@ -245,6 +247,8 @@ jobs:
         run: ${{ env.BUILD }} ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/dist.py --bin-dir target/release --output dist
       - uses: orimovo/scurry/wait-artifacts@latest
         with:
+          # Every job shares the repository's GitHub API allowance.
+          interval: '30'
           names: package-${{ matrix.os }}-production
           producers: ${{ runner.os == 'Linux' && 'package (ubuntu-24.04, static)' || 'package (windows-2022, minimal)' }}
           timeout: 1200
@@ -297,6 +301,8 @@ jobs:
           package: valgrind
       - uses: orimovo/scurry/wait-artifacts@latest
         with:
+          # Every job shares the repository's GitHub API allowance.
+          interval: '30'
           names: package-ubuntu-24.04-dev
           producers: package-linux-dev (ubuntu-24.04, dev)
           timeout: 1200
@@ -353,6 +359,8 @@ jobs:
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/catalogue.py fetch --output target
       - uses: orimovo/scurry/wait-artifacts@latest
         with:
+          # Every job shares the repository's GitHub API allowance.
+          interval: '30'
           names: |
             package-${{ matrix.os }}-minimal
             package-${{ matrix.os }}-dev
