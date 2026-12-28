@@ -581,7 +581,7 @@ A migration can make what a program may not, such as a view. So the database pro
 | Seeders and other code in the same command | The mark is for one change of the tables. That provider ends with it, and also before anything that is no question about the migrations, such as the first row a seeder saves. The next one has none |
 | A person who wants no mark | Set `KSCRIPT_NO_OPERATOR_MARK`: no command gives the mark back, `serve` included |
 | `kscript serve` | By itself it runs `db migrate` with the mark only with `--service local`, and only on the data of the local service or on a database that this command started. A server that runs already (`external: true`) gets none, and another `--service` runs no migration |
-| `kscript serve --migrate` | With a `--service FILE` that the person names, or with `KSCRIPT_SERVE_MIGRATE=1`, it runs `db migrate` first, with the mark and the yes that a database of another machine needs, so also in production. Off by default. No `.env` file, `kscript.json` or program sets the flag or the variable. It runs after the program and its lock are checked and before anything listens, with the `--read-env` names of `serve` and none of its file rights. With `--locked`, the migration too checks the project's main program against the lock and writes none. ⚠️ `kscript.lock` records what programs import: the migration files, and a package that only `kscript db` uses, are not in it, so `--locked` does not check them. What would lose data stops the start. Test: [serve_migrate.rs](../tests/serve_migrate.rs) |
+| `kscript serve --migrate` | With a `--service FILE` that the person names, or with `KSCRIPT_SERVE_MIGRATE=1`, it runs `db migrate` first, with the mark and the yes that a database of another machine needs, so also in production. Off by default. No `.env` file, `kscript.json` or program sets the flag or the variable. It runs after the program and its lock are checked and before anything listens, with the `--read-env` names of `serve` and none of its file rights. With `--locked`, the migration too checks the project's main program against the lock of the environment that `serve` runs in, and writes none. ⚠️ `kscript.lock` records what programs import: the migration files, and a package that only `kscript db` uses, are not in it, so `--locked` does not check them. What would lose data stops the start. Test: [serve_migrate.rs](../tests/serve_migrate.rs) |
 | A program that calls `database.migrate()` | No mark. The same holds for a built program, a worker and `kscript test`, also with a fresh database for each file |
 
 ⚠️ The migrations are those of the project's own folder. When nothing waits, a `migrate --seed` whose first database call is a migration of its own still has the mark.
@@ -1316,6 +1316,11 @@ A protocol failure or timeout discards the channel without replaying a request. 
 | `sql.on("other")` written in the source | The compiler: `KS_GRANT` |
 | A name that only the run knows, or a `sql.on` frame that a program or package sends itself | The host, before the provider gets anything: `KS_GRANT`. Also in a built program |
 | A frame with a mark that only the host writes, from any service call | The host: `KS_GRANT`, and `KS_READ_ONLY` from `hostServiceRead`. Test: [host_marks.rs](../tests/host_marks.rs) |
+| `orm Sale(database: "reports")` and `migration addSales(database: "reports")`: the name is written as text and listed | The compiler: `KS_CONST`, `KS_GRANT`. The host checks what the run sends all the same |
+| A read of a further database, also in a `parallel` entry, is `sql.query` there and nothing else | The host admits no other operation as a read, and the provider runs it where writes are refused |
+| A relation or reference between two databases | `kscript/orm`: `ModelError` |
+
+⚠️ A model is data: a program that changes the `database` of a model value can point it at another listed database, never at an unlisted one.
 
 ⚠️ The list is for the whole program, not for one package: every package that may call the service reaches every listed database. ⚠️ `redisNamed` and `jobsNamed` need no list. Test: [named_databases.rs](../tests/named_databases.rs).
 

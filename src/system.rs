@@ -1960,7 +1960,8 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
     }
     // A helper thread is lent reads only. The compiler admits nothing else in
     // an entry, and this holds even if it did.
-    if crate::ahead::helping() && !matches!(name, "hostByteLength" | "hostInRequest") {
+    if crate::ahead::helping() && !matches!(name, "hostByteLength" | "hostInRequest" | "hostNamed")
+    {
         return Err(DENIED.into());
     }
     // Taken by value: a request that nothing else holds is not copied.

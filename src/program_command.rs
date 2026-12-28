@@ -27,7 +27,9 @@ pub fn run(command: &str, args: &[String], human: bool) -> Result<Option<ExitCod
     let entry = modules::app_main(&root)?.unwrap_or_else(|| root.join("main.kscript"));
     let (options, words, locked) = split(args)?;
     // The command has the packages of the program, checked by the same lock.
-    modules::lock_auto(&modules::load(&entry, true)?, locked)?;
+    // The lock of the environment that a `serve --migrate` runs in.
+    let dev = env::var_os(crate::local_service::PRODUCTION_LOCK).is_none();
+    modules::lock_auto(&modules::load(&entry, dev)?, locked)?;
     let graph = modules::load_call(&entry, &program.library, &program.function, &words)?;
     // The settings of the project are checked first, with the values a run has.
     modules::environment::mode(modules::environment::Mode::Run);
