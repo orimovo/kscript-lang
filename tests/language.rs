@@ -917,6 +917,7 @@ fn only_known_currency_codes_read_as_money() {
     assert_eq!(Script::new("echo GBP5 + GBP1.50").run(), "GBP6.50");
 }
 
+#[cfg(feature = "lsp")]
 fn check_warnings(source: &str) -> Vec<(String, String)> {
     let s = Script::new(source);
     let result = s.call("check", &[], 0);
@@ -933,6 +934,7 @@ fn check_warnings(source: &str) -> Vec<(String, String)> {
         .collect()
 }
 
+#[cfg(feature = "lsp")]
 fn pairs(items: &[(&str, &str)]) -> Vec<(String, String)> {
     items
         .iter()
@@ -1015,6 +1017,7 @@ fn types_in_documentation_examples_exist() {
     }
 }
 
+#[cfg(feature = "lsp")]
 #[test]
 fn a_lowercase_catch_word_naming_an_error_type_is_reported() {
     let source = "fn risky() { throw Custom \"x\" }\ntry { risky() } catch custom { echo custom.type }\ntry { risky() } catch Custom { echo 1 }\ntry { risky() } catch err { echo err.type }\necho risky() catch custom => 2\ntry { risky() } catch type { echo 3 }";
@@ -1137,6 +1140,7 @@ fn only_throw_and_method_type_failures_are_catchable() {
     }
 }
 
+#[cfg(feature = "lsp")]
 #[test]
 fn naming_rules_warn_and_a_lowercase_type_name_is_an_error() {
     let source = "import './lib.kscript' as my_lib\nlet first_name = 1\nfn f_snake(my_arg: int) => my_arg\nenum Colour { Red, blue }\ntype Bad_Name with [int] { min: 1 }\ninterface Person { first_name: string\nfn full_name() => this.first_name }\nfor Row in [1] => echo Row\nlet m = {user_id: 1}\necho m.user_id\nlet _ = f_snake(first_name)\necho my_lib.one\nconst MAX = 1\nenum Method { GET, HEAD, HTTP2 }";

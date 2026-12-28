@@ -84,6 +84,7 @@ impl Project {
                 .to_owned(),
         )
     }
+    #[cfg(feature = "lsp")]
     fn warnings(&self, source: &str) -> Vec<(String, String)> {
         self.put("pages.kscript", source);
         let data = self.run(&["check", "pages.kscript"]);
@@ -316,6 +317,7 @@ fn css_and_javascript_fences_are_strings() {
     assert_eq!(output, "a { b: c }f({})<p>{x}</p>");
 }
 
+#[cfg(feature = "lsp")]
 #[test]
 fn a_written_result_type_on_a_fence_function_warns() {
     let p = Project::new("warn");

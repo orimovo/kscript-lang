@@ -2362,8 +2362,9 @@ pub(crate) fn case_end() -> Option<Instant> {
     HOST.with_borrow(|host| host.deadline.into_iter().chain(host.until).min())
 }
 
-/// Gives the next test case a folder of its own.
-#[cfg(feature = "testing")]
+/// Gives the next test case, or a program that is started again, a folder of
+/// its own for `temp:` names.
+#[cfg(any(feature = "testing", feature = "ide"))]
 pub(crate) fn new_scratch() {
     let old = HOST.with_borrow_mut(|host| std::mem::take(&mut host.scratch));
     drop(old);

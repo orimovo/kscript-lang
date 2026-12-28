@@ -328,6 +328,7 @@ fn a_long_list_is_cut_and_the_rest_is_counted() {
     assert_eq!(report["more"], 160);
 }
 
+#[cfg(feature = "lsp")]
 #[test]
 fn a_correct_file_is_the_same_program_and_the_exit_code_stays() {
     let project = Project::new(&[
@@ -357,6 +358,7 @@ fn a_correct_file_is_the_same_program_and_the_exit_code_stays() {
     );
 }
 
+#[cfg(feature = "lsp")]
 #[test]
 fn warnings_fail_a_check_only_when_asked() {
     let project = Project::new(&[
@@ -710,4 +712,62 @@ fn the_small_command_leaves_the_source_alone() {
     assert_eq!(report["diagnostics"][0]["code"], "KS_FIX_UNAVAILABLE");
     let left = fs::read_to_string(project.0.join("main.kscript")).unwrap();
     assert_eq!(left, source);
+}
+
+// Warnings are the developer command's. This one lists mistakes, and says so
+// where a warning was to fail the check, so nothing passes that should not.
+#[cfg(not(feature = "lsp"))]
+#[test]
+fn the_small_command_never_passes_where_a_warning_was_to_fail() {
+    let source = "let unused = 1\necho \"a\"\n";
+    let project = Project::new(&[("main.kscript", source)]);
+    let report = project.json(&["check", "main.kscript"]);
+    assert_eq!(report["result"]["diagnostics"], json!([]), "{report}");
+    let report = project.json(&["check", "main.kscript", "--warnings-as-errors"]);
+    assert_eq!(report["diagnostics"][0]["code"], "KS_LINT_UNAVAILABLE");
+    let manifest = r#"{"schemaVersion":1,"main":"main.kscript","check":{"KS_UNUSED":"error"}}"#;
+    let project = Project::new(&[("main.kscript", source), ("kscript.json", manifest)]);
+    let report = project.json(&["check", "main.kscript"]);
+    assert_eq!(report["diagnostics"][0]["code"], "KS_LINT_UNAVAILABLE");
+}
+
+// Every build says what a response leaves out, the small command too, and only
+// a comment on the line takes that away.
+#[test]
+fn every_build_says_what_is_left_out_of_a_response() {
+    let orm = "export interface FieldType { name: string, nullable: bool, refinement: string?, default: any }\n\
+        export interface Model { table: string }\n\
+        export fn block(name: string, table: string = \"t\", exposed: bool = false): Model => {table: table}\n\
+        export fn field(self: Model, name: string, type: FieldType): Model => self\n";
+    let routes = "export interface State { url: string, path: string }\n\
+        export fn block(url: string): State => {url: url, path: \"\"}\n\
+        export fn get(self: State, path: string): State => {url: self.url, path: path}\n\
+        export fn matches(self: State): bool => self.url == self.path\n\
+        export fn handle(self: State, value: any): string => value->toJson()\n\
+        export fn finish(self: State): string => \"miss\"\n";
+    let codes = |comment: &str| {
+        let source = format!(
+            "import './orm.kscript' as orm\nimport './routes.kscript' as routes\n\
+             orm Book {{ id: int }}\norm Shelf(exposed) {{ id: int, book: Book }}\n\
+             fn show(): Shelf => {{id: 5, book: {{id: 1}}}}\n\
+             fn serve(): string {{\n    return routes(\"/a\") {{\n{comment}        get(\"/a\", show)\n    }}\n}}\n\
+             echo serve()\n"
+        );
+        let project = Project::new(&[
+            ("orm.kscript", orm),
+            ("routes.kscript", routes),
+            ("main.kscript", &source),
+        ]);
+        let report = project.json(&["check", "main.kscript"]);
+        let found = report["result"]["diagnostics"]
+            .as_array()
+            .expect("a result");
+        found
+            .iter()
+            .filter(|note| note["code"] == "KS_SKIPPED")
+            .count()
+    };
+    assert_eq!(codes(""), 1);
+    let allowed = "        // kscript: allow KS_SKIPPED the shelf shows no book\n";
+    assert_eq!(codes(allowed), 0);
 }
