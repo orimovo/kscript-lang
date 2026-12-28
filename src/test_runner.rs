@@ -57,6 +57,7 @@ pub(crate) struct Run<'a> {
     temp_data: bool,
     /// Each test file gets the folders of the application, fresh.
     app_data: bool,
+    computer: bool,
     /// A program that a test starts may download.
     downloads: bool,
     /// Takes the rights that `tests.json` of the project asks for.
@@ -822,6 +823,7 @@ impl<'a> Run<'a> {
             grants: Vec::new(),
             temp_data: false,
             app_data: false,
+            computer: false,
             downloads: false,
             permit: false,
             locked,
@@ -904,6 +906,10 @@ impl<'a> Run<'a> {
             }
             if cfg!(feature = "host") && flag == "--app-data" && !run.app_data {
                 run.app_data = true;
+                continue;
+            }
+            if cfg!(feature = "host") && flag == "--read-computer" && !run.computer {
+                run.computer = true;
                 continue;
             }
             if flag == "--permit" && !run.permit {
@@ -998,6 +1004,9 @@ impl<'a> Run<'a> {
         if self.app_data {
             given["appData"] = json!(true);
         }
+        if self.computer {
+            given["readComputer"] = json!(true);
+        }
         if self.permit {
             given["permit"] = json!(permit::FILE);
         }
@@ -1024,6 +1033,7 @@ impl<'a> Run<'a> {
         for (given, flag) in [
             (self.temp_data, "--temp-data"),
             (self.app_data, "--app-data"),
+            (self.computer, "--read-computer"),
             (self.downloads, "--downloads"),
             (self.locked, "--locked"),
         ] {
@@ -1397,7 +1407,8 @@ fn run(asked: &Run, human: bool, environment: &str) -> Result<std::process::Exit
     {
         history.save();
     }
-    let grants = (!asked.grants.is_empty() || asked.app_data).then(|| asked.given());
+    let grants =
+        (!asked.grants.is_empty() || asked.app_data || asked.computer).then(|| asked.given());
     report.close(&mut out, grants, nothing).map_err(io)?;
     out.flush().map_err(io)?;
     if let Some(path) = junit {

@@ -154,7 +154,7 @@ struct Launch {
 }
 
 /// Every right by the name an editor could give it.
-const RIGHTS: [&str; 18] = [
+const RIGHTS: [&str; 19] = [
     "grants",
     "read",
     "write",
@@ -173,6 +173,7 @@ const RIGHTS: [&str; 18] = [
     "workers",
     "memory",
     "app-data",
+    "read-computer",
 ];
 
 /// The command that gives a program the rights a launch asked for.
@@ -339,6 +340,7 @@ pub(crate) fn right(operation: &str) -> Option<&'static [&'static str]> {
         }
         "hostFileInfo" | "hostSendFile" => &["--public", "public"],
         "hostApp" => &["--app-data"],
+        "hostTemp" | "hostUser" | "hostMachine" => &["--read-computer"],
         _ => return None,
     })
 }

@@ -6599,8 +6599,9 @@ impl Compiler<'_, '_> {
         }
         self.bind_call(owner, id, args, None)
     }
-    /// `os.name` and `script.dir`, where the file gives `os` or `script` no
-    /// meaning of its own. Neither needs a grant.
+    /// `os.name`, `script.dir` and the computer's own facts, where the file
+    /// gives `os` or `script` no meaning of its own. The first two need no
+    /// grant, the others `--read-computer` when they run.
     #[cfg(feature = "host")]
     fn computer_fact(&self, v: &Expr, name: &str, at: Span) -> Result<Option<&'static str>> {
         let E::Name(word) = &v.kind else {
@@ -6608,6 +6609,9 @@ impl Compiler<'_, '_> {
         };
         let op = match (word.as_str(), name) {
             ("os", "name") => "hostOs",
+            ("os", "temp") => "hostTemp",
+            ("os", "user") => "hostUser",
+            ("os", "machine") => "hostMachine",
             ("script", "dir") => "hostScript",
             _ => return Ok(None),
         };
@@ -6622,8 +6626,15 @@ impl Compiler<'_, '_> {
             return Ok(None);
         }
         // Where the program is on this computer is not for a package to know.
-        if op == "hostScript" && !module.own() {
-            let message = "script.dir is for the application's own files. Pass it to the package";
+        if op != "hostOs" && !module.own() {
+            let message = match op {
+                "hostScript" => {
+                    "script.dir is for the application's own files. Pass it to the package"
+                }
+                _ => {
+                    "os.temp, os.user and os.machine are for the application's own files. Pass the value to the package"
+                }
+            };
             return Err(err("KS_GRANT", at, message));
         }
         Ok(Some(op))

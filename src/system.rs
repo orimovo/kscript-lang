@@ -233,6 +233,8 @@ struct Host {
     further: Vec<Further>,
     // Standard input belongs to a person or a pipe, not to a service.
     ask: bool,
+    // `--read-computer`: the temporary folder and the names of account and machine.
+    computer: bool,
     // The folders of the application itself, and where a test has them.
     apps: Option<Option<PathBuf>>,
     // Static files the HTTP adapter may serve, and their remembered hashes.
@@ -1300,6 +1302,10 @@ fn configure_host(flags: &[String], serve_command: bool) -> Result<(), String> {
             host.apps = Some(None);
             continue;
         }
+        if flag == "--read-computer" && !host.computer {
+            host.computer = true;
+            continue;
+        }
         let value = args
             .next()
             .filter(|v| !v.is_empty() && !v.starts_with('-'))
@@ -1805,7 +1811,7 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         "hostSeal" => 3,
         "hostReadLines" | "hostApp" => 4,
         "hostClock" | "hostTerminal" | "hostNear" | "hostInRequest" | "hostCookies" | "hostOs"
-        | "hostScript" | "hostSinkLine" => 0,
+        | "hostScript" | "hostSinkLine" | "hostTemp" | "hostUser" | "hostMachine" => 0,
         "hostSleep" => 1,
         "hostLogs" | "hostPeer" => 1,
         "hostRunning" => 2,
@@ -1896,6 +1902,9 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
                 | "hostClock"
                 | "hostOs"
                 | "hostScript"
+                | "hostTemp"
+                | "hostUser"
+                | "hostMachine"
                 | "hostRandom"
                 | "hostEnv"
                 | "hostTerminal"
@@ -2053,6 +2062,10 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         ("hostClock", []) => clock(),
         ("hostOs", []) => Ok(Val::Str(std::env::consts::OS.into())),
         ("hostScript", []) => script_folder().map(|folder| Val::Str(folder.into())),
+        ("hostTemp" | "hostUser" | "hostMachine", []) if !host.computer => Err(DENIED),
+        ("hostTemp", []) => temporary_folder().map(|folder| Val::Str(folder.into())),
+        ("hostUser", []) => Ok(Val::Str(account().into())),
+        ("hostMachine", []) => Ok(Val::Str(crate::meter::machine::name().into())),
         ("hostSleep", [Val::Duration(time)]) => {
             sleep(*time, host.deadline.into_iter().chain(host.until).min())
         }
@@ -2739,6 +2752,24 @@ fn script_folder() -> Checked<String> {
     };
     let folder = folder.to_str().ok_or("KS_UTF8")?;
     Ok(without_long_prefix(folder))
+}
+
+fn temporary_folder() -> Checked<String> {
+    let folder = std::env::temp_dir();
+    let folder = folder.canonicalize().unwrap_or(folder);
+    Ok(without_long_prefix(folder.to_str().ok_or("KS_UTF8")?))
+}
+
+/// The name of the account as the system told the program when it started.
+/// Empty when it did not.
+fn account() -> String {
+    let named = if cfg!(windows) {
+        &["USERNAME"][..]
+    } else {
+        &["USER", "LOGNAME"][..]
+    };
+    let found = named.iter().find_map(|name| std::env::var(name).ok());
+    found.unwrap_or_default()
 }
 
 /// A canonical Windows path without its long form prefix. A network share has

@@ -97,7 +97,7 @@ fn grants(options: &[String]) -> Vec<String> {
         if GRANTS.contains(&word.as_str()) {
             found.push(word.clone());
             found.extend(words.next().cloned());
-        } else if word == "--app-data" {
+        } else if word == "--app-data" || word == "--read-computer" {
             found.push(word.clone());
         }
     }

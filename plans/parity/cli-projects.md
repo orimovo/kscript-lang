@@ -1,6 +1,6 @@
 # Commands and projects: old KScript against native
 
-[All areas](README.md). 184 of 198 work.
+[All areas](README.md). 186 of 198 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -166,7 +166,7 @@
 | 15-160 | Your own kinds of file, with options, conditions and loops in templates | ✅ Works, written differently | medium | `_templates/KIND.kscript` with a `// make:` line is a kind of its own, with `{{word}}` placeholders and no conditions or loops | | |
 | 15-161 | Start a project: a site, an API, both, or bare | ✅ Works |  | kscript make app DIR [--web\|--api\|--fullstack\|--issues], or make project Test: tests/profiles.rs |  |  |
 | 15-162 | New API and full-stack projects come with a model in a database, sign-in, cache and tests of the API | ✅ Works | high | `make app --api` and `--fullstack` come with sign-in and notes that belong to their owner. `--no-auth` leaves it out | | |
-| 15-163 | Choose database, sign-in, cache, port, Docker and deployment when starting | 🔨 Partly | high | Database, sign-in, cache, port, Docker and deployment. MySQL follows with its driver | `make app --database` takes sqlite, postgres or none. The MySQL driver is built (09-018), but `make app` does not offer it | |
+| 15-163 | Choose database, sign-in, cache, port, Docker and deployment when starting | ✅ Works | high | `make app` takes the database (sqlite, postgres, mysql, mariadb or none), sign-in, cache, port, Docker and deployment. Test: tests/commands.rs |  | |
 | 15-164 | Set up the current folder as a project (make project .) | ✅ Works | low | kscript make app . makes the project in the current folder, which may hold .git (docs/scaffolding.md) Test: tests/make.rs |  |  |
 | 15-165 | Setup questions when starting a project | ✅ Works, written differently |  | kscript make app DIR with only a name asks at a terminal: kind, database, cache, port, Docker and deployment. A script never waits for an answer Test: kscript-libraries tests/new_projects.py |  |  |
 | 15-166 | New projects come with .gitignore, editor advice, agent files and a Makefile | ✅ Works | medium | kscript make app writes .gitignore, .vscode/extensions.json, Makefile, AGENTS.md, CLAUDE.md, .mcp.json and a test (docs/scaffolding.md) Test: tests/make.rs, tests/issues_starter.rs |  |  |
@@ -179,7 +179,7 @@
 | 15-173 | Downloads are checked before they are used | ✅ Works |  | SHA256SUMS in the installer and in update Test: tests/update.rs |  |  |
 | 15-174 | Remove KScript from a computer | ✅ Works |  | uninstall.sh and uninstall.ps1 (new) |  |  |
 | 15-175 | Update to the newest release | ✅ Works |  | kscript update keeps folder and profile Test: tests/update.rs |  |  |
-| 15-176 | Ask whether there is an update, without installing it (update --check, --force) | 🔨 Partly | medium | kscript update --check says whether a newer release is there, installs nothing and ends with status 1 when there is one | No --force | |
+| 15-176 | Ask whether there is an update, without installing it (update --check, --force) | ✅ Works | medium | `kscript update --check` says whether a newer release is there and ends with status 1 when there is one. `--force` installs the release in use again. Test: tests/installer/smoke.py |  | |
 | 15-177 | The editor extension is updated with kscript | ✅ Works, written differently | medium | After an update that changed the release, `kscript update` names `kscript ide install` when an editor that takes the extension is installed. Test: src/update.rs::an_update_names_the_command_that_renews_the_editor_extension | | |
 | 15-178 | Install the editor extension | ✅ Works, written differently | medium | `kscript ide install` and `--vsix FILE`. There is no `--version`: the catalogue holds one checked extension. Test: tests/commands.rs | | |
 | 15-179 | Settings for Neovim, Helix, Sublime and Emacs (ide config) | ✅ Works | low | `kscript ide config nvim\|helix\|sublime\|emacs`. Test: tests/commands.rs | | |

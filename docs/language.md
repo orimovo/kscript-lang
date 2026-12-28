@@ -1248,6 +1248,8 @@ wait(100ms)
 
 `os.name` is `linux`, `macos` or `windows`. `script.dir` is the folder of the file that was started; in a built program it is the folder of the program. Neither needs a permission, and a variable or import of your own named `os` or `script` is used instead. `script.dir` is for your application's files: a package gets it as an argument (`KS_GRANT`).
 
+`os.temp` is the system's folder for temporary files, `os.user` the name of the account and `os.machine` the name of the computer. They need `--read-computer`, else `KS_GRANT`, and only your application's files can name them. `os.user` and `os.machine` are empty when the system does not say. The name of the folder gives no right to it: `--read` and `--write` do.
+
 ```kscript
 echo "Running on {os.name}"
 ```
