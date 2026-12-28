@@ -60,6 +60,71 @@ jobs:
           filter=$(python3 -B tools/quick_tests.py)
           cargo nextest run --locked --no-fail-fast --features fast-build --bin kscript --test it -E "$filter"
 
+  # The library tests with their service take many runners, so only a pull
+  # request that touches the service path of the host starts them.
+  touched:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    outputs:
+      services: ${{ steps.touched.outputs.services }}
+      base: ${{ steps.touched.outputs.base }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: touched
+        run: |
+          set -euo pipefail
+          # The checkout is the merge commit, so its first parent is the base.
+          base=$(git rev-parse HEAD^1)
+          changed=$(git diff --name-only --no-renames "$base" HEAD)
+          answer=$(python3 -B tools/service_touched.py <<< "$changed")
+          echo "services=$answer" >> "$GITHUB_OUTPUT"
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+          echo "Library service tests: $answer" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # The same host as compatibility.yml builds for a run of its own.
+  host:
+    needs: touched
+    if: needs.touched.outputs.services == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      attempt: ${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: cargo build --locked --release --features host,debug,ide,mcp,fast-build --bins
+        env:
+          CARGO_PROFILE_RELEASE_LTO: 'off'
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '64'
+          CARGO_PROFILE_RELEASE_OPT_LEVEL: '1'
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: service-host-${{ github.run_attempt }}
+          path: target/release/kscript*
+          retention-days: 2
+          if-no-files-found: error
+
+  library-service:
+    needs: touched
+    if: needs.touched.outputs.services == 'true'
+    uses: ./.github/workflows/library-service.yml
+
+  # Every test and example of kscript-libraries main, with its service.
+  library-tests:
+    needs: [touched, host, library-service]
+    uses: ./.github/workflows/compatibility.yml
+    with:
+      ref: ''
+      cli: service-host-${{ needs.host.outputs.attempt }}
+      service-commit: ${{ needs.library-service.outputs.commit }}
+      service-attempt: ${{ needs.library-service.outputs.attempt }}
+      base: ${{ needs.touched.outputs.base }}
+
   # Entry to the queue only. A skipped or cancelled prerequisite cannot pass.
   ci-quick:
     if: always()
