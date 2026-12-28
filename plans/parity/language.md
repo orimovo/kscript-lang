@@ -1,6 +1,6 @@
 # Language: old KScript against native
 
-[All areas](README.md). 106 of 129 work.
+[All areas](README.md). 107 of 129 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -53,7 +53,7 @@
 | 01-047 | Check the type of an error in code | ✅ Works |  | err.type == "NotFound", or catch NotFound Test: tests/typed_errors.rs |  |  |
 | 01-048 | HTTP status of an error | ✅ Works | high | `error Name(status: 409)`, or a name such as `status: http.conflict`. Test: tests/error_status.rs::the_status_travels_with_the_failure |  |  |
 | 01-049 | A failed request is written to the server log | ✅ Works | high | `Request failed method=GET route=.. status=500 error=.. at=FILE:LINE calls=..`. The message and the address are never in the log of a service. The route pattern needs the next `kscript/http` Test: tests/request_log.rs |  |  |
-| 01-050 | Built-in error types | 🔨 Partly | medium | Any capitalised name can be thrown and caught; built-in methods throw Type | About 40 types existed (IO, Timeout, Conflict ...). Now most host failures are fatal codes or result maps, not errors with a type | Which host failures become catchable types? |
+| 01-050 | Built-in error types | ✅ Works, written differently | medium | `catch` takes `FileNotFound`, `FileExists`, `IO`, `Conflict` and `Timeout`; limits and grants stay fatal | | |
 | 01-051 | Catch a bad index, missing key or division by zero | ✅ Works |  | `catch Index`, `Key`, `Math` and `Null`, by name only, and `finally` runs. Test: tests/caught_mistakes.rs::a_catch_that_names_a_mistake_takes_it |  |  |
 | 01-052 | An uncaught error says what went wrong | ✅ Works |  | The person who runs the script sees the message, the file, the line and the calls (docs/errors.md#uncaught-errors). The type is not shown Test: tests/script_arguments.rs::an_uncaught_throw_tells_its_message_place_and_callers |  |  |
 | 01-053 | Stack trace switch and crash reports | 🔨 Partly | low | Every failure lists the calls it came up through, with no switch. Test: tests/script_arguments.rs::every_failure_names_what_called_the_function | No crash report file |  |

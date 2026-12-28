@@ -103,6 +103,7 @@ These come from files and programs. A `catch` without a name takes them too.
 | --- | --- | --- |
 | `FileNotFound` | No such file or folder | `KS_FILE_MISSING` |
 | `FileExists` | The file is there already, or the folder is not empty | `KS_EXISTS`, `KS_NOT_EMPTY` |
+| `Conflict` | The file changed while it was being used | `KS_FILE_CHANGED` |
 | `IO` | The system refused, or the disk is full. `catch IO` also takes `FileNotFound` and `FileExists` | `KS_IO` |
 | `Timeout` | A program ran longer than its `timeout:` | `KS_PROCESS_TIMEOUT` |
 
