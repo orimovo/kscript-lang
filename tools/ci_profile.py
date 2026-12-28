@@ -56,6 +56,7 @@ def identity(command, flags):
         sdk = Path("target/macos-cross").resolve()
         settings.setdefault("SDKROOT", str(sdk))
         settings.setdefault("CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER", str(sdk / "macos-clang"))
+        settings.setdefault("CC_aarch64_apple_darwin", str(sdk / "macos-clang"))
     # Scurry also checks the runner image, CPU, repository inputs and workflow,
     # including the pinned Debian image and catalogue digest.
     values = [str(Path.cwd()), command, flags, settings]
