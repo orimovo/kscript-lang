@@ -28,6 +28,9 @@ struct Running {
     stop: Arc<AtomicBool>,
     threads: Vec<thread::JoinHandle<()>>,
     sites: Vec<Child>,
+    /// Where each site of `sites` that began to listen does so.
+    addresses: Vec<(u32, SocketAddr)>,
+    peers: Vec<super::peer::Peer>,
 }
 
 static RUNNING: Mutex<Option<Running>> = Mutex::new(None);
@@ -188,6 +191,27 @@ fn mail_session(stream: TcpStream, stop: &AtomicBool) -> std::io::Result<()> {
     Ok(())
 }
 
+/// A step of the case's own WebSocket client. It reaches the last site of
+/// this case that still runs, and nothing else.
+pub(super) fn socket(request: &crate::values::Entries) -> Result<Val, &'static str> {
+    let mut held = held(&RUNNING);
+    let running = held.as_mut().ok_or("KS_TEST_PROCESS")?;
+    let Running {
+        sites,
+        addresses,
+        peers,
+        ..
+    } = running;
+    let site = || {
+        // A port that a site left may be another program's now.
+        addresses.iter().rev().find_map(|(id, address)| {
+            let child = sites.iter_mut().find(|child| child.id() == *id)?;
+            matches!(child.try_wait(), Ok(None)).then_some(*address)
+        })
+    };
+    super::peer::call(request, site, peers)
+}
+
 /// What the listeners of this case were sent, in order.
 pub(super) fn heard() -> Val {
     let heard = held(&HEARD);
@@ -229,7 +253,12 @@ pub(super) fn site(file: &str) -> Result<Val, String> {
             }
             thread::sleep(Duration::from_millis(10));
         };
-    held(&RUNNING).get_or_insert_default().sites.push(child);
+    let mut running = held(&RUNNING);
+    let running = running.get_or_insert_default();
+    if listening {
+        running.addresses.push((child.id(), address));
+    }
+    running.sites.push(child);
     match listening {
         true => Ok(Val::Str(address.to_string().into())),
         false => Err("KS_TEST_PROCESS".into()),

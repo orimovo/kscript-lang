@@ -10,7 +10,7 @@ use serde_json::Value;
 // The keys of each object: the type of the value, who may set it (`a` an
 // application, `l` a library, `*` both), then the name. One text each, because
 // a table of texts costs every program that carries it an address per name.
-const KEYS: &str = "n*schemaVersion s*name s*version s*kind o*check o*fmt laagents samain oapaths llfolders olexports \
+const KEYS: &str = "n*schemaVersion s*name s*version s*kind o*check o*fmt o*test laagents samain oapaths llfolders olexports \
     llparts o*dependencies oadevDependencies l*capabilities olcommands oahttp oasettings \
     oaenvironments oaapp oabuild s*kscript olmenu olbundle laallowPlainHttp";
 const DEPENDENCY: &str = "s*path s*version l*labels o*pin b*service b*listen \
@@ -511,4 +511,52 @@ fn a_mistyped_name_finds_the_one_it_meant() {
     ] {
         assert_eq!(nearest(name, names.into_iter()), near);
     }
+}
+
+/// `test` in `kscript.json`: what `kscript test` does when it is not told.
+#[derive(Default)]
+pub(crate) struct TestSettings {
+    /// Folders and files below the project, run when no path is given.
+    pub paths: Vec<String>,
+    /// How many processes `--parallel` starts at most.
+    pub workers: Option<usize>,
+    /// How long one test may take.
+    pub timeout: Option<std::time::Duration>,
+}
+
+/// Nothing when a part is unknown or wrong. A path stays below the project.
+pub(crate) fn test_settings(value: &Value) -> Option<TestSettings> {
+    let below = |path: &str| {
+        let parts = std::path::Path::new(path).components();
+        !path.is_empty()
+            && !path.starts_with('-')
+            && parts
+                .into_iter()
+                .all(|c| matches!(c, std::path::Component::Normal(_)))
+    };
+    let mut settings = TestSettings::default();
+    for (key, value) in value.as_object()? {
+        match key.as_str() {
+            "paths" => {
+                for path in value.as_array()? {
+                    let path = path.as_str().filter(|path| below(path))?;
+                    settings.paths.push(path.to_owned());
+                }
+            }
+            "workers" => {
+                let n = value.as_u64().filter(|n| (1..=64).contains(n))?;
+                settings.workers = usize::try_from(n).ok();
+            }
+            "timeout" => {
+                let written = crate::values::Val::Str(value.as_str()?.into());
+                let Ok(crate::values::Val::Duration(ms)) = written.coerce("duration") else {
+                    return None;
+                };
+                let ms = u64::try_from(ms).ok().filter(|&ms| ms > 0)?;
+                settings.timeout = Some(std::time::Duration::from_millis(ms));
+            }
+            _ => return None,
+        }
+    }
+    Some(settings)
 }

@@ -19,6 +19,10 @@ kscript explain KS_TYPE
 
 Piped output is JSON with `file`, `span` and, for some failures, `callSite`: the place in your code that called into a library. `calls` lists the functions that led to the failure, the nearest first. An [uncaught `throw`](errors.md#uncaught-errors) has its message too. Put `--json` last to force it.
 
+## Find the slow function
+
+`kscript run FILE --timings` runs the file and then lists up to 20 functions on standard error: the time in each, the time in it and what it called, and how often it was called. It is in the developer CLI. A timed run is slower than a plain one, and takes no other option.
+
 ## Print values
 
 ```kscript
@@ -64,6 +68,7 @@ At a terminal it is text, with the time in UTC. Everywhere else each line is one
 | --- | --- |
 | `--log-level` | `debug`, `info`, `warn`, `error`. `info` when left out |
 | `--log-format` | `text`, `json` |
+| `--log-file` | A file the lines are added to, in place of standard error. A new one is for its owner alone. JSON unless you ask for text |
 
 | About | Rule |
 | --- | --- |

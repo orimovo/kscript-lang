@@ -6,6 +6,7 @@ use crate::{
     system::Checked,
     values::Val::{self, Bool, Float, Hidden, Int, List, Map, Null, Str},
 };
+use std::sync::Mutex;
 use std::{
     borrow::Cow,
     fmt::Write,
@@ -51,6 +52,20 @@ pub fn set(flag: &str, value: &str) -> Option<()> {
     Some(())
 }
 
+/// Where `--log-file` puts the lines, in place of standard error.
+static FILE: Mutex<Option<std::fs::File>> = Mutex::new(None);
+
+/// Opens `path` to add to. A new file is for its owner alone.
+pub fn file(path: &str) -> Option<()> {
+    let mut options = std::fs::OpenOptions::new();
+    options.append(true).create(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let opened = options.open(path).ok()?;
+    *FILE.lock().ok()? = Some(opened);
+    Some(())
+}
+
 static TERMINAL: LazyLock<bool> = LazyLock::new(|| std::io::stderr().is_terminal());
 
 /// Asks for the terminal before a service writes. Windows keeps the question
@@ -61,7 +76,8 @@ pub fn ready() {
 
 fn text() -> bool {
     match SHAPE.load(Relaxed) {
-        0 => *TERMINAL,
+        // A file is read later, mostly by a program.
+        0 => *TERMINAL && FILE.lock().is_ok_and(|file| file.is_none()),
         shape => shape == 1,
     }
 }
@@ -213,7 +229,16 @@ fn write<'a>(
         true => plain(ms, level, from, message, fields),
         false => json(ms, level, from, message, fields),
     };
-    report(format_args!("{line}"));
+    let filed = FILE.lock().is_ok_and(|mut file| {
+        file.as_mut().is_some_and(|file| {
+            // As standard error, it never stops the program.
+            let _ = std::io::Write::write_all(file, format!("{line}\n").as_bytes());
+            true
+        })
+    });
+    if !filed {
+        report(format_args!("{line}"));
+    }
 }
 
 fn json<'a>(

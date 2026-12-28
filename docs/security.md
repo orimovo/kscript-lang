@@ -155,6 +155,18 @@ Decided 24 December (user): `--write` never touches a file that is there, and `-
 | `--write DIR` | New files and folders. With `--read`, copies of files up to 64 MiB. What a visitor or another server sent, [as a new file](#files-from-outside) | `hostWrite`, `hostCreateFolder`, `hostCopy`, `hostBodyAccept`, `hostBodySave`, `hostServiceSave` |
 | `--edit DIR` | The same as `--write`, and replacing, extending, moving and deleting | `hostReplace`, `hostAppend`, `hostMove`, `hostDelete`, `hostServiceReplace` |
 
+A name that starts with `temp:`, as `temp:work/a.csv`, is a file in a folder of the run's own. It needs no flag.
+
+| Rule | Detail |
+| --- | --- |
+| Folder | New on first use, under the system's folder for temporary files, for its owner alone (Unix) |
+| Reach | The checks of every name apply below it. One operation stays in one folder, so a copy or move cannot cross between it and a granted folder (`KS_GRANT`). The folder itself cannot be deleted |
+| Calls | Reading, listing, writing, copying, moving and deleting. A library still needs its host operations from the application. Not an answer of a site, a download or `--exec` |
+| Whose | A run has one folder. Each request of a site and each test case has its own, removed with it |
+| Who shares it | All packages of the program: one can read and replace what another wrote there |
+| Size | ⚠️ No limit on the total. A file has the limits of any file, and the disk is the bound |
+| End | Removed with its request or case, else when the command or built program ends, also after a failure. A signal, Ctrl+C included, leaves what is not yet removed to the system's cleaning |
+
 In place of `DIR`, `--read`, `--write` and `--edit` take `known:home`, `known:desktop`, `known:documents`, `known:downloads`, `known:music`, `known:pictures` or `known:videos`: your own folder of that name. Linux reads where you moved it from `user-dirs.dirs`. On Windows a moved folder is not followed. A folder that is a link, such as a `Downloads` that leads to another disk, is followed to where it leads.
 
 | Rule | Detail |
@@ -1425,9 +1437,19 @@ Built in plan step 22 (unreleased, `host` builds only; the production CLI has no
 | Failure | An error anywhere in the upgrading request after the upgrade (including `open`) closes the socket with 1011 and delivers none of its messages. The header check refuses a bare CR, LF or NUL in any line | `sockets::tests`, `tests/sockets.rs` |
 | Order | Events for one socket run one at a time, in order. The first event waits for the upgrading request to end. An app `close`, `closeAll` or replaced name drops the messages that no run has yet, so only the close event follows; after a peer's close they run first | `sockets::tests` |
 | Revocation | Authority is checked at upgrade only, so the app closes sockets when it revokes a credential (`closeAll` by a label such as `user:7`) | by design |
+| Close reason | `close` and `closeAll` take a `reason` of up to 123 bytes of text (`KS_ARGUMENT` past that), which the peer gets with the code | `sockets::tests` |
 | Untrusted input | Headers, path, message text and close codes are data. The host never evaluates them. The adapter lowercases header names and refuses repeats | `tests/sockets.rs` |
 
-**Test client.** `sockets::tests::client` is an in-process peer for the real host: the same handshake, frame rules, limits and timers over an in-memory pipe, with a clock the test advances by hand, so a five minute idle close takes no real time. It is compiled for `cargo test` only. A binding that lets a KScript test drive it (a host call for `kscript test`, with a `kscript/test` wrapper in kscript-libraries) is not built.
+**Test client.** `sockets::tests::client` is an in-process peer for the real host: the same handshake, frame rules, limits and timers over an in-memory pipe, with a clock the test advances by hand, so a five minute idle close takes no real time. It is compiled for `cargo test` only.
+
+**Client of a KScript test.** Changed from the plan, which was to let `kscript test` drive that peer: the peer talks to the socket host with no application behind it, so a route could not be tested. Instead `hostTestSocket`, for `kscript/test` alone, is a WebSocket client over loopback to the site that the case started with `test.server`.
+
+| Boundary | Rule |
+| --- | --- |
+| Reach | It takes a path, never an address: the last site of the case that still runs, on the loopback `--listen` address of the run. A redirect or other status is given back, never followed. Without such a site it is `KS_TEST_PROCESS` |
+| Who | Only `kscript/test`, only in `kscript test`. No build has it |
+| Calls | `open` (a path and header lines, which hold no control character), `send` (`text` or `bytes`), `receive` (a message, a close with its reason, or null after `within`, at most 60 s; no wait outlasts the case's own time, which ends it with `KS_TIMEOUT`) and `close` |
+| Limits | 64 connections a case and 1 MiB a message. All close with the case |
 
 Not covered: TLS (use a TLS proxy and list its public origin) and per-message compression (never negotiated). Rust's standard library has no readiness API, so one host thread polls the sockets: every 1 to 5 ms while busy and every 20 ms after 2 s of quiet, and workers wait on a condition, not a timer. Measured on macOS with 256 idle sockets: 13% of one core before step 23 (debug build) and 5.6% after (debug), 2.1% in a release build; one idle socket 0.3 to 0.5%. A message that arrives after a quiet spell can wait up to 20 ms. Executed on macOS only. Independent review of step 22 is in the scratch pad history; step 23 needs its own.
 

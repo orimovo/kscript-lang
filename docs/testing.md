@@ -435,8 +435,20 @@ kscript test --junit report.xml      # also a report for a build server
 | `--failed`, `--changed` | Need a `kscript.json`. The last run is remembered under `~/.kscript`, never in the project. The first time, all run |
 | `--changed` | Runs a file again while it has a failure, and else when something it runs has changed. It looks at the test file, what it imports, `kscript.json` and the lock, and at your app when the test asks it. ⚠️ Not at data files that a test reads |
 | `--junit FILE` | A new file or an earlier JUnit report, reached through no link below the tested projects or yours, or without a project that folder. Anything else is left as it is, with `KS_TEST_REPORT` |
-| `--watch` | Watches the `.kscript` and `kscript.json` files of the project of each path, or of its folder. Ctrl+C stops |
+| `--watch` | Watches the `.kscript` and `kscript.json` files of the project of each path, or of its folder. Ctrl+C stops. `kscript check --watch` does the same for a check |
 | `--parallel` | As many processes as there are cores. The report is in the order of the files. ⚠️ Files that write the same folder can get in each other's way |
+
+`kscript.json` can hold what a project always wants:
+
+```json
+{"schemaVersion": 1, "test": {"paths": ["tests"], "workers": 4, "timeout": "30s"}}
+```
+
+| Setting | Rule |
+| --- | --- |
+| `paths` | Folders and files below the project, run when the command names none |
+| `workers` | How many processes `--parallel` starts at most, 1 to 64 |
+| `timeout` | How long one test may take. It fails with `KS_TIMEOUT` |
 
 Choices go after the paths and before the rights. Folder search skips hidden folders, `target`, `node_modules` and the folders of the project's dependencies. To test a library, name its folder: `kscript test libraries/text`.
 
@@ -497,7 +509,7 @@ A package that reads files still needs its [`host` right](security.md#lock-depen
 | Output is piped, or `--json` is last | JSON with `cases`, `passed`, `failed`, `skipped` when there are any and, when you gave rights, `grants` with their names |
 | A build server that reads JUnit | `--junit FILE` |
 
-A failed case has `output` and a `diagnostic` with `code`, `file`, `start`, `end`, `span`, `callSite`, `why`, `help` and, for a comparison, `left`, `right` and `operator`. After a `throw` its `message` is the reason and `calls` lists [what called it](errors.md#uncaught-errors). A `TestFailure` with `expected` and `actual` has those too. One that [asked the app](security.md#asking-the-app-of-a-test) also has `requests`: the last 100 that printed or failed. They share 64 KiB of output, and one that was cut has `outputTruncated`.
+On a terminal `PASS`, `FAIL` and `SKIP` are coloured, as the head of a mistake is; `NO_COLOR` turns that off and `FORCE_COLOR` turns it on. Every case has `ms`, how long it ran. A case that took a second or more says so in the list for a person, and a JUnit report has the `time` of each. A failed case has `output` and a `diagnostic` with `code`, `file`, `start`, `end`, `span`, `callSite`, `why`, `help` and, for a comparison, `left`, `right` and `operator`. After a `throw` its `message` is the reason and `calls` lists [what called it](errors.md#uncaught-errors). A `TestFailure` with `expected` and `actual` has those too. One that [asked the app](security.md#asking-the-app-of-a-test) also has `requests`: the last 100 that printed or failed. They share 64 KiB of output, and one that was cut has `outputTruncated`.
 
 In CI, run `kscript test --env ci --locked`. `--locked` stops when `kscript.dev.lock` does not list exactly what the tests use. Write that list with [`kscript lock --tests`](packages.md#one-lock-for-a-project).
 

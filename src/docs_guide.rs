@@ -389,6 +389,10 @@ pub(crate) const SETTINGS: &[(&str, &str)] = &[
         "How kscript fmt lays out the files: indent, width, lineEndings and exclude.",
     ),
     (
+        "test",
+        "What kscript test does when not told: paths, workers and the timeout of one test.",
+    ),
+    (
         "http",
         "HTTP header, cookie domain and redirect origin values the application allows, its public origin, and the port it listens on.",
     ),

@@ -217,6 +217,7 @@ fn execute(slots: usize) -> Execution {
 }
 
 fn launch(slots: usize, options: &[String]) {
+    runtime::watch_crashes();
     runtime::printing(runtime::Printing::Live);
     let result = if options.first().is_some_and(|flag| flag == "--gc-stats") {
         let (result, stats) = gc::measure(|| dispatch(slots, options));
@@ -236,6 +237,7 @@ fn launch(slots: usize, options: &[String]) {
             3
         }
     };
+    runtime::remove_scratch();
     if code != 0 {
         std::process::exit(code)
     }

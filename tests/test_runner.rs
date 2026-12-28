@@ -269,11 +269,13 @@ fn a_junit_file_holds_each_case_and_no_markup_of_a_test() {
     p.test(&["--junit", "report.xml"]);
     let xml = fs::read_to_string(p.0.join("report.xml")).unwrap();
     assert!(xml.contains("tests=\"2\" failures=\"1\""), "{xml}");
-    assert!(xml.contains("name=\"testSays\""));
+    assert!(xml.contains("name=\"testSays\" time=\"0."), "{xml}");
     assert!(xml.contains("<failure type=\"KS_ASSERT\">"));
     assert!(!xml.contains("<x a="), "{xml}");
     // An earlier report is replaced. Any other file is left as it was.
-    assert_eq!(p.test(&["--junit", "report.xml"])["result"]["failed"], 1);
+    let again = p.test(&["--junit", "report.xml"]);
+    assert_eq!(again["result"]["failed"], 1);
+    assert!(again["result"]["cases"][0]["ms"].is_u64(), "{again}");
     for path in ["nowhere/report.xml", "a.test.kscript", "kscript.json"] {
         let before = fs::read_to_string(p.0.join(path)).ok();
         let report = p.test(&["--junit", path]);
@@ -603,4 +605,69 @@ fn processes_of_a_run_end_with_it() {
         gone.recv_timeout(Duration::from_secs(4))
             .unwrap_or_else(|_| panic!("{choice} left a process running"));
     }
+}
+
+#[cfg(feature = "host")]
+#[test]
+fn kscript_json_says_where_tests_are_and_how_long_one_may_take() {
+    let p = Project::new("settings");
+    p.write(
+        "kscript.json",
+        r#"{"schemaVersion":1,"test":{"paths":["checks"],"workers":1,"timeout":"200ms"}}"#,
+    );
+    fs::create_dir(p.0.join("checks")).unwrap();
+    p.write(
+        "checks/a.test.kscript",
+        "fn testSlow() { wait(5s) }\nfn testQuick() {}\n",
+    );
+    p.write("other.test.kscript", "fn testOther() {}");
+    for flags in [&[][..], &["--parallel"]] {
+        let report = p.test(flags);
+        assert_eq!(report["result"]["failed"], 1, "{report}");
+        assert_eq!(report["result"]["passed"], 1, "{report}");
+        let slow = &report["result"]["cases"][0]["diagnostic"];
+        assert_eq!(slow["code"], "KS_TIMEOUT");
+        assert!(slow["message"].as_str().unwrap().contains("test.timeout"));
+    }
+    // A path that is given is the one that runs.
+    assert_eq!(p.names(&["other.test.kscript"]), ["testOther"]);
+    for wrong in [
+        r#"{"paths":["../x"]}"#,
+        r#"{"paths":["/tmp"]}"#,
+        r#"{"workers":0}"#,
+        r#"{"timeout":"soon"}"#,
+        r#"{"retries":1}"#,
+    ] {
+        p.write(
+            "kscript.json",
+            &format!(r#"{{"schemaVersion":1,"test":{wrong}}}"#),
+        );
+        let report = p.test(&["other.test.kscript"]);
+        assert!(
+            report.to_string().contains("KS_MANIFEST"),
+            "{wrong} {report}"
+        );
+    }
+}
+
+/// Parity row 05-041.
+#[test]
+fn check_watch_checks_again_after_a_saved_file() {
+    use std::io::{BufRead, BufReader};
+    let p = Project::new("check-watch");
+    p.write("a.kscript", "echo 1\n");
+    let file = p.0.join("a.kscript");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_kscript"))
+        .args(["check", file.to_str().unwrap(), "--watch"])
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let first = lines.next().unwrap().unwrap();
+    p.write("a.kscript", "echo nope\n");
+    let second = lines.next().unwrap().unwrap();
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert!(!first.contains("KS_NAME"), "{first}");
+    assert!(second.contains("KS_NAME"), "{second}");
 }

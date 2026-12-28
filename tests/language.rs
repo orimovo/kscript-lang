@@ -1487,3 +1487,51 @@ fn spawn_gives_a_value_that_only_await_reads() {
     );
     s.fails("run", "KS_DIV_ZERO");
 }
+
+/// Parity row 01-028.
+#[cfg(feature = "host")]
+#[test]
+fn wait_pauses_with_no_grant_and_the_deadline_ends_it() {
+    let s = Script::new("fn nap() => wait(1ms)\nwait(20ms)\nnap()\necho 'done'\n");
+    let started = std::time::Instant::now();
+    assert_eq!(s.run(), "done");
+    assert!(started.elapsed() >= std::time::Duration::from_millis(20));
+    s.native(&s.0.join("main.test.kscript"), "done\n", 0);
+    let out = Script::new("wait(1m)\n").call("run", &["--deadline", "1"], 3);
+    assert_eq!(out["code"], "KS_TIMEOUT", "{out}");
+    Script::new("wait(2)\n").fails("check", "KS_TYPE");
+    Script::new("let a = parallel { a: wait(1ms) }\n").fails("check", "KS_PARALLEL");
+    // A function of the file keeps the name.
+    assert_eq!(
+        Script::new("fn wait(n: int): int => n\necho wait(2)\n").run(),
+        "2"
+    );
+}
+
+/// Parity rows 14-111 and 15-011.
+#[cfg(feature = "debug")]
+#[test]
+fn timings_name_each_function_with_its_calls() {
+    let s = Script::new(
+        "fn twice(n: int): int => n * 2\nfn both(): int => twice(1) + twice(2)\necho both()\n",
+    );
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_kscript"))
+        .arg("run")
+        .arg(s.0.join("main.test.kscript"))
+        .arg("--timings")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains("\"output\":\"6\""),
+        "{out:?}"
+    );
+    let report = String::from_utf8_lossy(&out.stderr);
+    let calls = |name: &str| {
+        let line = report.lines().find(|line| line.ends_with(name));
+        line.and_then(|line| line.split_whitespace().nth(2))
+            .map(str::to_owned)
+    };
+    assert_eq!(calls("twice").as_deref(), Some("2"), "{report}");
+    assert_eq!(calls("both").as_deref(), Some("1"), "{report}");
+}

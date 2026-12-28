@@ -108,6 +108,7 @@ impl Reply {
 /// The caller's grants for `AHEAD`, and its deadlines. Nothing else is lent.
 #[derive(Clone)]
 pub(crate) struct Lent {
+    scratch: Arc<Scratch>,
     connect: Option<std::net::SocketAddr>,
     provider: Option<PathBuf>,
     read: Option<PathBuf>,
@@ -125,6 +126,7 @@ pub(crate) fn lend(steps: usize) -> Option<Lent> {
     }
     HOST.with_borrow(|host| {
         Some(Lent {
+            scratch: host.scratch.clone(),
             connect: host.connect,
             provider: host.provider.clone(),
             read: host.read.clone(),
@@ -143,6 +145,7 @@ pub(crate) fn borrow(lent: Lent) {
         let mut service = std::mem::take(&mut host.service);
         service.help(lent.workers);
         *host = Host {
+            scratch: lent.scratch,
             connect: lent.connect,
             provider: lent.provider,
             read: lent.read,
@@ -204,6 +207,8 @@ impl Drop for Start {
 
 #[derive(Default)]
 struct Host {
+    /// Where `temp:` names are, for the request or the run.
+    scratch: Arc<Scratch>,
     /// Whether this joined thread helps to answer a request.
     #[cfg(feature = "parallel-exec")]
     helps: bool,
@@ -486,6 +491,24 @@ pub fn renew() {
         let next = (host.budget).and_then(|budget| Instant::now().checked_add(budget));
         host.until = next.or(host.until);
     });
+}
+
+/// Gives one test no longer than `time`, within what the run has. Gives what
+/// there was, for `until` to put back.
+#[cfg(feature = "testing")]
+pub(crate) fn within(time: Duration) -> Option<Instant> {
+    HOST.with_borrow_mut(|host| {
+        let before = host.until;
+        let end = Instant::now().checked_add(time);
+        host.until = before.into_iter().chain(end).min();
+        before
+    })
+}
+
+/// Puts back what `within` took.
+#[cfg(feature = "testing")]
+pub(crate) fn until(before: Option<Instant>) {
+    HOST.with_borrow_mut(|host| host.until = before);
 }
 
 /// A person started this command and can stop it, so one call may take as long
@@ -1192,6 +1215,7 @@ fn configure_host(flags: &[String], serve_command: bool) -> Result<(), String> {
                 crate::log::set(flag, value).ok_or("KS_USAGE")?
             }
             "--memory" if host.memory.is_none() => host.memory = Some(value.clone()),
+            "--log-file" => crate::log::file(value).ok_or("KS_USAGE")?,
             "--socket-idle" if host.socket_idle.is_none() => {
                 host.socket_idle = Some(budget(value, 3600)?);
             }
@@ -1497,27 +1521,33 @@ impl Host {
         let shown = folder
             .to_str()
             .map(|path| path.trim_start_matches(r"\\?\").into());
-        let root = Some(folder);
+        match (name, args) {
+            ("path", []) => shown.map(Val::Str).ok_or("KS_UTF8"),
+            (name, args) => Self::within(&Some(folder), name, args, deadline),
+        }
+    }
+
+    /// A file operation whose names are all below `root`.
+    fn within(root: &Option<PathBuf>, name: &str, args: &[Val], deadline: Instant) -> Checked<Val> {
         let folders = Folders {
-            read: &root,
-            write: &root,
-            edit: &root,
+            read: root,
+            write: root,
+            edit: root,
             public: &None,
         };
         match (name, args) {
-            ("path", []) => shown.map(Val::Str).ok_or("KS_UTF8"),
             ("hostRead", [Val::Str(file)]) => {
-                let file = open_text(&root, file, deadline)?;
+                let file = open_text(root, file, deadline)?;
                 read_string(file, None, deadline).map(|(text, _)| Val::Str(text.into()))
             }
             ("hostReadBytes", [Val::Str(file), Val::Int(from), length]) => {
-                part(&root, file, *from, length, deadline).map(|bytes| Val::Bytes(bytes.into()))
+                part(root, file, *from, length, deadline).map(|bytes| Val::Bytes(bytes.into()))
             }
             ("hostReadOrNull", [Val::Str(file), Val::Bool(bytes)]) => {
-                read_or_null(&root, file, *bytes, deadline)
+                read_or_null(root, file, *bytes, deadline)
             }
-            ("hostReadLines", args) => crate::lines::call(&root, args, deadline),
-            ("hostWrite", [Val::Str(file), data]) => create(&root, file, data, deadline),
+            ("hostReadLines", args) => crate::lines::call(root, args, deadline),
+            ("hostWrite", [Val::Str(file), data]) => create(root, file, data, deadline),
             (name, args) => crate::disk::call(name, args, &folders, deadline),
         }
     }
@@ -1555,11 +1585,13 @@ impl Host {
                 Ok(Reply::Bytes(part.to_vec()))
             }
             ("hostRead", [Val::Str(file)]) => {
-                let file = open_text(&self.read, file, deadline)?;
+                let (root, file) = scratch_or(&self.scratch, &self.read, file)?;
+                let file = open_text(&root, file, deadline)?;
                 read_string(file, None, deadline).map(|(text, _)| Reply::Text(text))
             }
             ("hostReadBytes", [Val::Str(file), Val::Int(from), length]) => {
-                part(&self.read, file, *from, length, deadline).map(Reply::Bytes)
+                let (root, file) = scratch_or(&self.scratch, &self.read, file)?;
+                part(&root, file, *from, length, deadline).map(Reply::Bytes)
             }
             ("hostRedisRead", [args]) => {
                 crate::connect::read(self.connect.ok_or(DENIED)?, args, deadline).map(Reply::Text)
@@ -1658,7 +1690,7 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         "hostTestSent" | "hostTestSteps" | "hostTestMark" | "hostTestHeard" => 0,
         "hostTestCheck" | "hostTestFake" | "hostTestPrinted" | "hostTestBudget"
         | "hostTestRelease" => 1,
-        "hostTestBuild" | "hostTestCalls" | "hostTestServer" => 1,
+        "hostTestBuild" | "hostTestCalls" | "hostTestServer" | "hostTestSocket" => 1,
         "hostTestReplace" | "hostTestListen" => 2,
         "hostTestRun" | "hostTestExec" | "hostTestCli" => 3,
         _ => return Err(DENIED.into()),
@@ -1776,6 +1808,12 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
     if name == "hostPeer" {
         let seen = HOST.with_borrow(|host| host.seen);
         return Ok(with_peer(seen, args.next().unwrap_or(Val::Null)));
+    }
+    // A name of the run's own folder takes no part in what was granted.
+    if let Some(inside) = scratch_args(name, args.as_slice())? {
+        let scratch = HOST.with_borrow(|host| host.scratch.clone());
+        let root = Some(scratch.folder()?);
+        return Host::within(&root, name, &inside, deadline).map_err(str::to_owned);
     }
     HOST.with_borrow_mut(|host| match (name, args.as_slice()) {
         ("hostExtend", [Val::Int(time)]) => host.extend(*time),
@@ -2273,6 +2311,98 @@ fn set_clock(_at: Option<i64>) -> Result<Val, &'static str> {
         }
     }
     Err("KS_TEST_ONLY")
+}
+
+/// A name that starts so is of the run's own folder, which needs no grant.
+const SCRATCH: &str = "temp:";
+
+/// The folder behind `temp:` names, made when first asked for. A run has one,
+/// and each request of a site and each test case its own. It goes when the last
+/// holder lets go of it, or else when the run ends.
+#[derive(Default)]
+struct Scratch(std::sync::Mutex<Option<PathBuf>>);
+
+impl Scratch {
+    /// It is new and for its owner alone.
+    fn folder(&self) -> Checked<PathBuf> {
+        let mut made = self.0.lock().map_err(|_| "KS_IO")?;
+        if let Some(folder) = made.as_ref() {
+            return Ok(folder.clone());
+        }
+        let folder = std::env::temp_dir().join(temporary());
+        #[cfg_attr(not(unix), allow(unused_mut))]
+        let mut builder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        // Fails when the name is taken, so nothing prepared there is used.
+        builder.create(&folder).map_err(|_| "KS_IO")?;
+        let folder = folder.canonicalize().map_err(|_| "KS_IO")?;
+        crate::runtime::scratch(folder.clone());
+        *made = Some(folder.clone());
+        Ok(folder)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        if let Ok(Some(folder)) = self.0.get_mut().map(Option::take) {
+            crate::runtime::unscratch(&folder);
+        }
+    }
+}
+
+/// When the test case that runs has to be over, for what waits on its behalf.
+#[cfg(feature = "testing")]
+pub(crate) fn case_end() -> Option<Instant> {
+    HOST.with_borrow(|host| host.deadline.into_iter().chain(host.until).min())
+}
+
+/// Gives the next test case a folder of its own.
+#[cfg(feature = "testing")]
+pub(crate) fn new_scratch() {
+    let old = HOST.with_borrow_mut(|host| std::mem::take(&mut host.scratch));
+    drop(old);
+}
+
+/// The folder and the name in it that `name` means: the run's own for a
+/// `temp:` name, else `root`.
+fn scratch_or<'a>(
+    scratch: &Scratch,
+    root: &Option<PathBuf>,
+    name: &'a str,
+) -> Checked<(Option<PathBuf>, &'a str)> {
+    match name.strip_prefix(SCRATCH) {
+        Some(rest) => Ok((Some(scratch.folder()?), rest)),
+        None => Ok((root.clone(), name)),
+    }
+}
+
+/// The arguments of a file operation on `temp:` names, without the prefix. One
+/// operation stays in one folder, so it cannot move a file out of a granted one.
+fn scratch_args(name: &str, args: &[Val]) -> Checked<Option<Vec<Val>>> {
+    let names = match name {
+        "hostCopy" | "hostMove" => 2,
+        "hostReadOrNull" | "hostReadLines" | "hostStat" | "hostList" | "hostWrite"
+        | "hostAppend" | "hostReplace" | "hostDelete" | "hostCreateFolder" => 1,
+        _ => return Ok(None),
+    };
+    let bare = |arg: &Val| match arg {
+        Val::Str(name) => name.strip_prefix(SCRATCH).map(|rest| Val::Str(rest.into())),
+        _ => None,
+    };
+    let inside: Vec<Val> = args.iter().take(names).filter_map(bare).collect();
+    if inside.is_empty() {
+        return Ok(None);
+    }
+    if inside.len() != names {
+        return Err(DENIED);
+    }
+    Ok(Some(
+        inside
+            .into_iter()
+            .chain(args.iter().skip(names).cloned())
+            .collect(),
+    ))
 }
 
 /// The longest that one `sleep` may ask for, in milliseconds.
@@ -3922,6 +4052,8 @@ impl Host {
         self.cookies.clear();
         self.allowed = None;
         self.long = None;
+        // What one visitor's request left is nothing to the next one.
+        self.scratch = Arc::default();
         VISITOR.take();
         BODY.take();
         NOTES.take();

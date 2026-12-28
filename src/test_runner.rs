@@ -3,6 +3,8 @@
 pub(crate) mod calls;
 pub(crate) mod guard;
 mod history;
+#[cfg(feature = "host")]
+mod peer;
 mod permit;
 mod report;
 mod select;
@@ -109,6 +111,8 @@ struct Outcome {
     skipped: Option<String>,
     /// The names of the rows of an `@cases` table.
     rows: Option<Vec<Option<String>>>,
+    /// How long it ran, without the time to compile it.
+    took: std::time::Duration,
 }
 
 impl From<Value> for Outcome {
@@ -119,7 +123,31 @@ impl From<Value> for Outcome {
             requests: Vec::new(),
             skipped: None,
             rows: None,
+            took: std::time::Duration::ZERO,
         }
+    }
+}
+
+/// What `kscript.json` says under `test`, once the run has read it.
+static SETTINGS: std::sync::OnceLock<modules::TestSettings> = std::sync::OnceLock::new();
+
+fn settings() -> &'static modules::TestSettings {
+    SETTINGS.get_or_init(Default::default)
+}
+
+/// Reads them from the project of `path`. A file that does not read, or says it
+/// wrongly, is told when the project is loaded.
+fn read_settings(path: &str) {
+    let Ok((Some(root), _)) = project(path) else {
+        return;
+    };
+    let file = root.join("kscript.json");
+    let small = std::fs::metadata(&file).is_ok_and(|m| m.is_file() && m.len() <= 65_536);
+    let text = small.then(|| std::fs::read_to_string(file).ok()).flatten();
+    let data = text.and_then(|text| serde_json::from_str::<Value>(&text).ok());
+    let found = data.and_then(|data| modules::test_settings(data.get("test")?));
+    if let Some(found) = found {
+        let _ = SETTINGS.set(found);
     }
 }
 
@@ -134,6 +162,8 @@ fn execute(graph: &[modules::Module], broken: &mut dyn FnMut(Value) -> Value) ->
     #[cfg(feature = "host")]
     calls::next_case();
     #[cfg(all(feature = "testing", feature = "host"))]
+    crate::system::new_scratch();
+    #[cfg(all(feature = "testing", feature = "host"))]
     crate::runtime::replaced::start(code.own(), code.wraps());
     #[cfg(feature = "host")]
     crate::settings::clear();
@@ -143,7 +173,10 @@ fn execute(graph: &[modules::Module], broken: &mut dyn FnMut(Value) -> Value) ->
         crate::log::kept::clear();
     }
     crate::checked::thrown();
+    #[cfg(all(feature = "testing", feature = "host"))]
+    let before = settings().timeout.map(crate::system::within);
     let mut output = Output::held();
+    let started = std::time::Instant::now();
     let result = code.program.run_to(
         &mut output,
         #[cfg(feature = "debug")]
@@ -151,7 +184,20 @@ fn execute(graph: &[modules::Module], broken: &mut dyn FnMut(Value) -> Value) ->
     );
     #[cfg(feature = "host")]
     crate::ahead::finish();
+    let took = started.elapsed();
+    #[cfg(all(feature = "testing", feature = "host"))]
+    if let Some(before) = before {
+        crate::system::until(before);
+    }
     let mut failure = result.err().map(|fault| code.report(fault));
+    // It is the test's own limit that ended it, not one of the whole run.
+    if let (Some(e), Some(time)) = (&mut failure, settings().timeout)
+        && e["code"] == "KS_TIMEOUT"
+        && took >= time
+    {
+        e["message"] = json!("This test took longer than test.timeout in kscript.json");
+        e["help"] = json!("Make it faster, or raise test.timeout.");
+    }
     let (mut skipped, mut rows) = (None, None);
     if let (Some(e), Some(thrown)) = (&mut failure, crate::checked::thrown())
         && e["code"] == "KS_THROW"
@@ -205,6 +251,7 @@ fn execute(graph: &[modules::Module], broken: &mut dyn FnMut(Value) -> Value) ->
         failure = None;
     }
     Outcome {
+        took,
         output: output.text,
         failure,
         requests,
@@ -724,6 +771,18 @@ impl<'a> Run<'a> {
             run.paths.push(path);
             args = rest;
         }
+        let unnamed = run.paths.is_empty();
+        read_settings(run.paths.first().copied().unwrap_or("."));
+        if unnamed {
+            // The paths are of the project, wherever below it this runs.
+            let root = project(".").ok().and_then(|(root, _)| root);
+            for path in &settings().paths {
+                if let Some(path) = root.as_ref().map(|root| root.join(path)) {
+                    let path = path.to_string_lossy().into_owned();
+                    run.paths.push(Box::leak(path.into_boxed_str()));
+                }
+            }
+        }
         if run.paths.is_empty() {
             run.paths.push(".");
         }
@@ -994,6 +1053,40 @@ pub(crate) fn dispatch(
     Run::parse(args)?.start(human, environment)
 }
 
+/// `kscript check --watch`: the check again after each saved file of the
+/// projects that it names. `args` starts with `check` and has no `--watch`.
+pub(crate) fn watch_check(
+    args: &[String],
+    human: bool,
+    environment: &str,
+) -> Result<std::process::ExitCode> {
+    let mut paths: Vec<&str> = args[1..]
+        .iter()
+        .map(String::as_str)
+        .filter(|a| !a.starts_with("--"))
+        .collect();
+    if paths.is_empty() {
+        paths.push(".");
+    }
+    let mut roots = Vec::new();
+    for path in paths {
+        roots.push(project(path)?.1);
+    }
+    let command = || {
+        let mut command =
+            crate::this_program(false).map_err(|_| json!({"code":"KS_TEST_PROCESS"}))?;
+        command.args(args);
+        if !human {
+            command.arg("--json");
+        }
+        if environment != "prod" {
+            command.env("KSCRIPT_ENV", environment);
+        }
+        Ok(command)
+    };
+    spawn::rerun(command, &roots, human)
+}
+
 fn run(asked: &Run, human: bool, environment: &str) -> Result<std::process::ExitCode> {
     #[cfg(feature = "host")]
     calls::environment(environment);
@@ -1218,8 +1311,10 @@ fn case(file: &Path, name: &str, about: Option<&str>, outcome: Outcome) -> Value
         requests,
         skipped,
         rows: _,
+        took,
     } = outcome;
     let mut case = json!({"file":file,"name":name,"passed":failure.is_none()});
+    case["ms"] = json!(u64::try_from(took.as_millis()).unwrap_or(u64::MAX));
     if let Some(about) = about {
         case["about"] = json!(about);
     }
@@ -1261,7 +1356,8 @@ fn in_parallel(
     environment: &str,
     exact: bool,
 ) -> Vec<Result<Vec<Value>>> {
-    let workers = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let workers = settings().workers.unwrap_or(cores);
     // A worker sees only its file, so the run says what encloses it.
     let jobs: Vec<(Vec<String>, bool)> = picked
         .iter()

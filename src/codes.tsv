@@ -55,6 +55,7 @@ KS_CREATE	Target directory is not fresh	New applications and libraries are only 
 KS_CSS	Stylesheet was not compiled	A .ks.css or .ks.scss file must be well formed, and every {$name} slot needs a value that is safe for its place in the CSS.	Fix the line named in the message, or pass a safe value with --var name=value.
 KS_CSS_UNAVAILABLE	Stylesheet compiler not installed	kscript css needs the separate kscript-css executable built with the css feature.	Install the CLI together with kscript-css and the css feature.
 KS_CURRENCY	Invalid or mismatched currency	Money values must use a known currency code and can be combined only with the same currency.	Use a supported currency code and convert both operands to the same currency first.
+KS_CRASH	KScript itself failed	A fault in KScript stopped it. It is not a mistake in your program.	Send the report that it names to the KScript project, with what you ran. The report holds no source, value or variable.
 KS_CYCLE	Default needs itself	Making this default runs the function or struct that it is a default of, without a value for it, so it would never end.	Give that call a value, or make the field nullable with null as its default.
 KS_DATE	Invalid date	A date is a day that exists in the years 1 to 9999, written as YYYY-MM-DD.	Write the date as YYYY-MM-DD, such as 2026-12-25.
 KS_DATETIME	Invalid date and time	A datetime is one moment, so it needs a date, a time and an offset.	Write it as 2026-12-25T10:00:00Z, or with an offset such as +01:00.

@@ -1,6 +1,6 @@
 # Language: old KScript against native
 
-[All areas](README.md). 108 of 129 work.
+[All areas](README.md). 110 of 129 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -31,7 +31,7 @@
 | 01-025 | Extend: override a method, or load a folder for the whole project | ✅ Works, written differently |  | A clash is refused and each file imports the extension it uses Test: tests/extensions.rs |  |  |
 | 01-026 | Own extension in the same file as a method | ✅ Works | medium | A `self:` function is a method in its own file too: "a"->shout() Test: tests/own_methods.rs |  |  |
 | 01-027 | spawn: run work in the background | ✅ Works | medium | `let t = spawn work()` and `await t`, under the rules of parallel (tests/language.rs) | | |
-| 01-028 | wait: pause a script | 🔨 Partly | medium | kscript/process with the system program: process.run(["0.3"], timeout: 1m), run with --exec /bin/sleep. Queues have delays and pollMilliseconds | No sleep in the language or a library. The way round starts a program for each wait, needs a grant that takes the only --exec place, and does not work on Windows. So polling and a wait between tries are awkward | Where does sleep live, and what grants it? |
+| 01-028 | wait: pause a script | ✅ Works | medium | `wait(2s)`, with no grant (tests/language.rs) | | |
 | 01-029 | collection and item: build data as markup | ➖ Dropped |  | list and map literals |  |  |
 | 01-030 | The kscript root element | ➖ Dropped |  | a file is the script |  |  |
 | 01-031 | slot: where a layout puts the page | ✅ Works, written differently |  | A layout is a view with a parameter, such as content: Html, printed with {content} Test: tests/view_html.rs |  |  |
@@ -56,7 +56,7 @@
 | 01-050 | Built-in error types | ✅ Works, written differently | medium | `catch` takes `FileNotFound`, `FileExists`, `IO`, `Conflict` and `Timeout`; limits and grants stay fatal | | |
 | 01-051 | Catch a bad index, missing key or division by zero | ✅ Works |  | `catch Index`, `Key`, `Math` and `Null`, by name only, and `finally` runs. Test: tests/caught_mistakes.rs::a_catch_that_names_a_mistake_takes_it |  |  |
 | 01-052 | An uncaught error says what went wrong | ✅ Works |  | The person who runs the script sees the message, the file, the line and the calls (docs/errors.md#uncaught-errors). The type is not shown Test: tests/script_arguments.rs::an_uncaught_throw_tells_its_message_place_and_callers |  |  |
-| 01-053 | Stack trace switch and crash reports | 🔨 Partly | low | Every failure lists the calls it came up through, with no switch. Test: tests/script_arguments.rs::every_failure_names_what_called_the_function | No crash report file |  |
+| 01-053 | Stack trace switch and crash reports | ✅ Works, written differently | low | every failure lists its calls; a fault of KScript writes a crash report (`KS_CRASH`). No switch for traces | | |
 | 01-054 | retry: try work again | 🔨 Partly | medium | An add-on of a few lines: modifier retry&lt;T>(times: int) on fn(..): T, used as fn load(): T->retry(3) (docs/language.md:1145) | No library exports one, and a wait between tries needs the sleep program (01-028). Add-ons do not fit methods, closures or nested functions (docs/language.md:1170) | Ship retry in a library? |
 | 01-055 | Error types as values | ✅ Works, written differently | low | An error is told by its name; its fields are listed by `kscript describe` | | |
 | 01-056 | Error codes with help | ✅ Works |  | kscript explain CODE and a why and help line in each report Test: tests/diagnostics.rs |  |  |
@@ -81,7 +81,7 @@
 | 01-075 | Values set for an environment reach the program | ✅ Works |  | env(set:) and env(file:) give a declared setting its value, in a run, a built program and kscript serve Test: tests/settings.rs |  |  |
 | 01-076 | Logger: $log and log | ✅ Works |  | `kscript/log`: levels, fields, time, one line on standard error, text or JSON. Test: tests/logging.rs::each_entry_is_one_json_object_on_standard_error and tests/log.py in kscript-libraries |  |  |
 | 01-077 | Logger: categories, fixed fields, level check | ✅ Works |  | `log.named("db")`, `log.with({..})` and the level check of `kscript/log`. Test: libraries/kscript-log in kscript-libraries |  |  |
-| 01-078 | Where logs go: file, HTTP, Sentry, mail, memory | ❌ Missing | medium | redirect the output of the process | No providers, no daily files, no error reporting service, no memory log for tests | Which targets first: standard error as JSON, file, Sentry? |
+| 01-078 | Where logs go: file, HTTP, Sentry, mail, memory | 🔨 Partly | medium | `kscript/log` writes to standard error as text or JSON, or to a file with `--log-file` (tests/logging.rs). No daily files, error reporting service or mail provider | No daily files and no Sentry, mail or HTTP provider | Which targets first: standard error as JSON, file, Sentry? |
 | 01-079 | Print a formatted line as a log | ✅ Works |  | `log.info("...")` prints a formatted line, `--log-format text` or `json`. Test: tests/logging.rs::the_person_who_starts_a_program_chooses_the_level_and_the_format |  |  |
 | 01-080 | Translate a message | ✅ Works, written differently | medium | `i18n.messages(files)` takes one file or map for each language. `->text(key, locale, count:)` reads nested keys and picks the plural form, and `->missing(locale)` lists the keys without a translation. At run time a missing key still gives the key. Test: libraries/kscript-i18n/src/i18n.test.kscript::testMessagesFromFiles in kscript-libraries |  |  |
 | 01-081 | Plural forms and language links | ✅ Works |  | i18n.plural(n, locale) and i18n.localePath(path, code, locales) for nine languages Test: kscript-i18n/src/i18n.test.kscript |  |  |

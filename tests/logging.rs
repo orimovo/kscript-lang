@@ -444,3 +444,32 @@ fn a_mark_that_shows_nothing_is_escaped() {
         }
     }
 }
+
+/// Parity row 01-078.
+#[test]
+fn a_log_file_takes_the_lines_in_place_of_standard_error() {
+    let program = program(r#"log.write("info", "kept", null, {n: 1})"#);
+    let file = program.0.join("app.log");
+    for output in both(&program, &["--log-file", file.to_str().unwrap()]) {
+        assert!(output.status.success(), "{output:?}");
+        assert!(output.stderr.is_empty(), "{output:?}");
+    }
+    // Each run adds to it, and a file holds JSON.
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert_eq!(text.lines().count(), 2, "{text}");
+    assert!(
+        text.lines()
+            .all(|line| line.starts_with('{') && line.contains(r#""message":"kept""#))
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+        assert_eq!(mode & 0o077, 0);
+    }
+    // A file that cannot be opened stops the start.
+    let nowhere = program.0.join("none/app.log");
+    for output in both(&program, &["--log-file", nowhere.to_str().unwrap()]) {
+        assert!(!output.status.success(), "{output:?}");
+    }
+}

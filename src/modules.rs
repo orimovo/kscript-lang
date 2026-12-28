@@ -37,7 +37,10 @@ pub(crate) mod route_table;
 mod source;
 pub use source::Source;
 mod manifest;
+#[cfg(feature = "testing")]
+pub(crate) use manifest::TestSettings;
 pub(crate) use manifest::release;
+pub(crate) use manifest::test_settings;
 #[cfg(feature = "host")]
 pub(crate) use manifest::{escaped, nearest};
 #[cfg(all(feature = "host", feature = "ide"))]
@@ -2131,6 +2134,12 @@ impl Package {
         if fields
             .get("fmt")
             .is_some_and(|fmt| crate::fmt_settings::read(fmt).is_none())
+        {
+            return Err(manifest_error());
+        }
+        if fields
+            .get("test")
+            .is_some_and(|test| test_settings(test).is_none())
         {
             return Err(manifest_error());
         }

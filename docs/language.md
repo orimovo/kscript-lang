@@ -1235,6 +1235,15 @@ for n in 0..10 {
 }
 ```
 
+## Wait
+
+`wait(2s)` pauses the script. It takes a [duration](native-types.md) of at most 15 minutes and needs no permission. A request's time limit and `--deadline` still end it, with `KS_TIMEOUT`. A function of the file with the same name is used instead.
+
+```kscript
+echo "Trying again in a moment"
+wait(100ms)
+```
+
 ## Parallel blocks
 
 `parallel { name: value, ... }` evaluates independent values and returns one record. **Its reads can run at the same time.** Entries are still evaluated in the order written, and in `host` builds the file, provider and Redis reads of later ones are started early ([limits](security.md#reading-ahead)). Calculations are not sped up: only the experimental `parallel-exec` build feature joins those, in `kscript run` ([plan](../plans/plan-runtime.md#1-join-independent-expressions-within-one-scope)). Use a block for two or more slow reads. For small local files it costs slightly more than it saves.
@@ -1655,7 +1664,7 @@ Every other runtime diagnostic is fatal. No `catch` or `finally` runs, and the p
 | Limits | `KS_VALUE_LIMIT`, `KS_RESOURCE_LIMIT`, `KS_MEMORY`, `KS_STEP_LIMIT`, `KS_TIMEOUT`, `KS_PROCESS_TIMEOUT`, `KS_CANCELLED` |
 | Host services | `KS_GRANT`, `KS_USAGE` for a flag that a service cannot have, `KS_PROGRAM`, `KS_START`, `KS_IO`, `KS_UTF8`, `KS_EXISTS`, `KS_FILE_MISSING`, `KS_FILE_CHANGED`, `KS_EDIT`, `KS_NOT_EMPTY`, `KS_ASK`, `KS_STREAM`, `KS_SERVE`, `KS_SERVICE`, `KS_SQL` for built SQL sent to `kscript/service`, `KS_READ_ONLY`, `KS_CLEANUP`, `KS_COPY`, `KS_SOURCE`, `KS_DESTINATION`, `KS_ENTROPY`, `KS_TEST_ONLY` |
 | Entry | `KS_EXIT` for an [exit code](#exit-code) that is not from 0 to 255 |
-| Internal | `KS_STACK`, `KS_INSTRUCTION`, and `KS_OUTPUT` or `KS_RETURN` from a tool handler |
+| Internal | `KS_STACK`, `KS_INSTRUCTION`, `KS_CRASH` when KScript itself fails, and `KS_OUTPUT` or `KS_RETURN` from a tool handler |
 
 ### Catchable typed boundary
 

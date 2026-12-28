@@ -18,6 +18,7 @@ export fn listen(replies: list<string>): string => hostTestListen(false, replies
 export fn mailServer(): string => hostTestListen(true, [])
 export fn heard(): list<string> => hostTestHeard()
 export fn server(file: string): string => hostTestServer(file)
+export fn socket(request: map): any => hostTestSocket(request)
 export fn run(file: string): map => hostTestRun(file, "", [])
 export fn build(file: string): Ran => hostTestBuild(file)
 export fn exec(built: string, input: string = "", args: list<string> = []): Ran => hostTestExec(built, input, args)
@@ -1492,4 +1493,97 @@ fn a_request_starts_no_program_and_run_still_works_after_it() {
         );
         assert!(ran.ends_with("ran\n"), "{workers}: {ran}");
     }
+}
+
+#[test]
+fn a_case_talks_to_the_socket_route_of_its_own_site() {
+    let test = r#"import "kscript/test" as test
+
+fn open(path: string): map => test.socket({op: "open", path: path})
+
+fn said(id: any): map => test.socket({op: "receive", socket: id})
+
+fn testEcho() {
+    let at = test.server("site.kscript")
+    let id = open("/echo")->get("socket", 0)
+    test.socket({op: "send", socket: id, text: "hello"})
+    assert(said(id)->get("text", "") == "echo:5")
+    test.socket({op: "send", socket: id, text: "close"})
+    assert(said(id)->get("close", 0) == 4005)
+    assert(open("/auth")->get("status", 0) == 401)
+}
+
+fn testNoSite() {
+    open("/echo")
+}
+
+fn testNoAddress() {
+    let at = test.server("site.kscript")
+    open("http://127.0.0.1:1/echo")
+}
+
+fn testNoSecondLine() {
+    let at = test.server("site.kscript")
+    test.socket({op: "open", path: "/echo", headers: ["a: b\r\nc: d"]})
+}
+"#;
+    // A wait ends with the case's own time, however long it asked for.
+    let slow = r#"import "kscript/test" as test
+
+fn testWaits() {
+    let at = test.server("site.kscript")
+    let id = test.socket({op: "open", path: "/echo"})->get("socket", 0)
+    let nothing = test.socket({op: "receive", socket: id, within: 25s})
+}
+"#;
+    let p = Project::new(test);
+    p.write(
+        "app/site.kscript",
+        include_str!("fixtures/sockets/main.kscript"),
+    );
+    let manifest = fs::read_to_string(p.0.join("app/kscript.json")).unwrap();
+    p.write(
+        "app/kscript.json",
+        &manifest.replace(
+            "\"acme/sneaky\":",
+            "\"acme/socket\":{\"path\":\"libs/socket\",\"host\":[\"listen\"]},\"acme/sneaky\":",
+        ),
+    );
+    p.write(
+        "app/libs/socket/kscript.json",
+        r#"{"schemaVersion":1,"name":"acme/socket","kind":"library","version":"1.0.0",
+        "exports":{".":"index.kscript"},"dependencies":{}}"#,
+    );
+    p.write(
+        "app/libs/socket/index.kscript",
+        include_str!("fixtures/sockets/socket.kscript"),
+    );
+    let out = p
+        .command(&["lock", "site.kscript", "--env", "dev"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    // The case with no site, then the two that ask for what a case may not.
+    assert_eq!(
+        p.failures(&["--listen", "127.0.0.1:0"]),
+        ["KS_TEST_PROCESS", "KS_ARGUMENT", "KS_ARGUMENT"],
+        "{}",
+        p.test(&["--listen", "127.0.0.1:0"])
+    );
+    p.write("app/a.test.kscript", slow);
+    let manifest = fs::read_to_string(p.0.join("app/kscript.json")).unwrap();
+    p.write(
+        "app/kscript.json",
+        &manifest.replacen('{', r#"{"test":{"timeout":"2s"},"#, 1),
+    );
+    let out = p.command(&["lock", "--tests"]).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let started = std::time::Instant::now();
+    assert_eq!(p.failures(&["--listen", "127.0.0.1:0"]), ["KS_TIMEOUT"]);
+    let took = started.elapsed();
+    assert!(took < std::time::Duration::from_secs(15), "{took:?}");
 }

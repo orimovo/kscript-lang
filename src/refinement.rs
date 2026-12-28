@@ -1004,6 +1004,8 @@ fn fault(
     if rule.fields.is_empty() || matches!(rule.base, "tagged" | "union") || depth >= 48 {
         if let Err(code) = rule.validate(input.clone(), rules, depth, decode) {
             let broke = rule.broke(&input).filter(|_| code == "KS_REFINEMENT");
+            // Asking which part broke drops failures of its own.
+            crate::memory::mark();
             report(found, name(ty, rules), code);
             if let (Some((broke, message)), Some(last)) = (broke, found.last_mut()) {
                 last.rule = broke;

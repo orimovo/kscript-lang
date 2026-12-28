@@ -870,3 +870,23 @@ impl Transport for Stuck {
     }
     fn close(&mut self) {}
 }
+
+#[test]
+fn an_app_close_carries_its_reason() {
+    let sockets = Sockets::default();
+    let (_, mut client) = open(&sockets, &[("name", Val::Str("room".into()))]);
+    let close = |reason: String| {
+        let given = options(&[
+            ("name", Val::Str("room".into())),
+            ("code", Val::Int(4000)),
+            ("reason", Val::Str(reason.into())),
+        ]);
+        sockets.act("close", &given)
+    };
+    assert!(close("x".repeat(124)).is_err());
+    close("gone home".to_owned()).unwrap();
+    let mut frame = [0u8; 13];
+    client.read_exact(&mut frame).unwrap();
+    assert_eq!(&frame[..4], &[0x88, 11, 0x0f, 0xa0]);
+    assert_eq!(&frame[4..], b"gone home");
+}

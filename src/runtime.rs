@@ -407,6 +407,103 @@ pub fn told(kind: &'static str, text: &str) -> bool {
     listener.as_ref().inspect(|to| to(kind, text)).is_some()
 }
 
+/// Says what to send in when KScript itself fails. What the fault said is left
+/// out, since it can hold a value of the program.
+pub fn watch_crashes() {
+    std::panic::set_hook(Box::new(|info| {
+        // Output that cannot be written is no fault of KScript.
+        let said = info.payload().downcast_ref::<String>();
+        if let Some(said) = said.filter(|said| said.starts_with("failed printing to std")) {
+            // Whoever read it has gone, as `head` does: nothing is told. The
+            // numbers are those of a broken pipe, on Unix and on Windows.
+            let gone: &[&str] = match cfg!(windows) {
+                true => &["(os error 109)", "(os error 232)"],
+                false => &["(os error 32)"],
+            };
+            if !gone.iter().any(|end| said.ends_with(end)) {
+                let _ = writeln!(std::io::stderr(), "error[KS_IO]: {said}");
+            }
+            try_remove_scratch();
+            std::process::exit(3);
+        }
+        let at = info.location();
+        let at = at.map_or_else(String::new, |at| format!("{}:{}", at.file(), at.line()));
+        let kept = keep_crash(&std::env::temp_dir(), &at);
+        let kept = kept.map_or_else(String::new, |file| format!("\n  report: {file}"));
+        // Straight to standard error: `report` takes locks that whoever failed
+        // may hold.
+        let _ = writeln!(
+            std::io::stderr(),
+            "error[KS_CRASH]: KScript itself failed at {at}. This is not a mistake in your program.{kept}"
+        );
+    }));
+}
+
+/// Writes the report into a new file of its owner alone, and gives its path.
+fn keep_crash(folder: &std::path::Path, at: &str) -> Option<String> {
+    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    let name = format!(
+        "kscript-crash-{}-{}.txt",
+        std::process::id(),
+        since.map_or(0, |since| since.as_nanos())
+    );
+    let path = folder.join(name);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let text = format!(
+        "KS_CRASH\nKScript {} on {} {}\nfailed at {at}\n",
+        option_env!("CARGO_PKG_VERSION").unwrap_or("of a built program"),
+        std::env::consts::OS,
+        std::env::consts::ARCH
+    );
+    std::io::Write::write_all(&mut options.open(&path).ok()?, text.as_bytes()).ok()?;
+    Some(path.to_string_lossy().into_owned())
+}
+
+/// Folders of the run's own, which go when it ends.
+static SCRATCH: std::sync::Mutex<Vec<std::path::PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+/// Has `folder` removed when the run ends.
+#[allow(dead_code)]
+pub fn scratch(folder: std::path::PathBuf) {
+    if let Ok(mut folders) = SCRATCH.lock() {
+        folders.push(folder);
+    }
+}
+
+/// Removes `folder` before the run ends.
+#[allow(dead_code)]
+pub fn unscratch(folder: &std::path::Path) {
+    if let Ok(mut folders) = SCRATCH.lock() {
+        folders.retain(|held| held != folder);
+    }
+    let _ = std::fs::remove_dir_all(folder);
+}
+
+/// Ends the folders of the run. Called where a command or a built program ends;
+/// one that a signal stops leaves them for the system's own cleaning.
+pub fn remove_scratch() {
+    let folders = SCRATCH.lock().map(|mut held| std::mem::take(&mut *held));
+    remove_all(folders.unwrap_or_default());
+}
+
+/// As `remove_scratch`, from where a lock may be held already.
+fn try_remove_scratch() {
+    let folders = SCRATCH
+        .try_lock()
+        .map(|mut held| std::mem::take(&mut *held));
+    remove_all(folders.unwrap_or_default());
+}
+
+fn remove_all(folders: Vec<std::path::PathBuf>) {
+    for folder in folders {
+        // It follows no link out of the folder.
+        let _ = std::fs::remove_dir_all(folder);
+    }
+}
+
 /// A line for whoever runs the service. Nobody has to read it.
 #[allow(dead_code)]
 pub fn report(line: std::fmt::Arguments) {
@@ -436,6 +533,7 @@ pub fn refuse(serves: bool, status: i32, line: std::fmt::Arguments) -> ! {
         serving();
     }
     last(line);
+    remove_scratch();
     std::process::exit(status)
 }
 
@@ -1851,5 +1949,28 @@ mod tests {
         }
         let mut stack = vec![full, Int(1), Money("BAD".into(), 1)];
         assert_eq!(join(&mut stack, 3), Err(LIMIT.into()));
+    }
+}
+
+#[cfg(test)]
+mod crash_tests {
+    #[test]
+    fn a_crash_report_holds_the_version_and_the_place_and_no_more() {
+        let folder = std::env::temp_dir().join(format!("ks-crash-test-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = super::keep_crash(&folder, "src/vm.rs:7").unwrap();
+        let text = std::fs::read_to_string(&file).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), 3, "{text}");
+        assert_eq!(lines[0], "KS_CRASH");
+        assert!(lines[1].starts_with(concat!("KScript ", env!("CARGO_PKG_VERSION"), " on ")));
+        assert_eq!(lines[2], "failed at src/vm.rs:7");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+            assert_eq!(mode & 0o077, 0);
+        }
+        std::fs::remove_dir_all(folder).unwrap();
     }
 }

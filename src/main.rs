@@ -155,6 +155,8 @@ mod test_app;
 mod test_data;
 #[cfg(feature = "testing")]
 mod test_runner;
+#[cfg(feature = "debug")]
+mod timings;
 mod title;
 #[cfg(all(feature = "host", feature = "ide"))]
 mod tls;
@@ -648,7 +650,9 @@ fn command(
         && !test_child()
         && !extra
             .iter()
-            .any(|s| s == "--serve" || s.starts_with("--listen") || s == "--gc-stats")
+            .any(|s| {
+            s == "--serve" || s.starts_with("--listen") || s == "--gc-stats" || s == "--timings"
+        })
         && service
         && web_entry(&modules);
     #[cfg(all(feature = "host", feature = "ide"))]
@@ -674,6 +678,7 @@ fn command(
     #[cfg(feature = "host")]
     let extra = if action == "run"
         && extra != ["--gc-stats"]
+        && extra != ["--timings"]
         && (extra.iter().any(|flag| system::budget_flag(flag))
             || compiled
                 .program
@@ -716,8 +721,16 @@ fn command(
         process::end_with_run();
     }
     let omitted = std::cell::Cell::new(0);
+    #[cfg(feature = "debug")]
+    let timed = action == "run" && extra == ["--timings"];
     let run = || {
         let execute = || {
+            #[cfg(feature = "debug")]
+            if timed {
+                let (text, missing) = timings::run(&compiled.program, &compiled.symbols)?;
+                omitted.set(missing);
+                return Ok(text);
+            }
             #[cfg(all(feature = "host", feature = "ide"))]
             if let Some(ran) = reload::run() {
                 return ran;
@@ -874,6 +887,8 @@ fn command(
                 "The entry did not listen. Use an HTTP handler that calls http.receive().",
             ))
         }
+        #[cfg(feature = "debug")]
+        "run" if extra == ["--timings"] => Ok(printed(run()?)),
         "run" if extra == ["--gc-stats"] => {
             let (result, stats) = gc::measure(run);
             let gc = json!({
@@ -1964,6 +1979,13 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
             runtime::Printing::Live
         });
     }
+    #[cfg(feature = "testing")]
+    if args.first().is_some_and(|action| action == "check")
+        && let Some(at) = args.iter().position(|flag| flag == "--watch")
+    {
+        args.remove(at);
+        return test_runner::watch_check(&args, human, environment);
+    }
     let (mut fix, mut strict) = (false, false);
     if args.first().is_some_and(|action| action == "check") {
         CHECKING.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -2323,6 +2345,7 @@ fn docs_beside(args: &mut Vec<String>) -> Result<Option<Beside>> {
 }
 
 fn main() -> ExitCode {
+    runtime::watch_crashes();
     // Before anything reads the words: they are those of another program.
     #[cfg(all(feature = "testing", feature = "host"))]
     if let Some(folder) = env::var_os(test_runner::guard::GUARD) {
@@ -2359,6 +2382,7 @@ fn main() -> ExitCode {
     let result = versions::switch().and_then(|ran| ran.map_or_else(run, Ok));
     #[cfg(not(all(feature = "host", feature = "ide")))]
     let result = run();
+    runtime::remove_scratch();
     match result {
         Ok(status) => status,
         Err(error) => {
