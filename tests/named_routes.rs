@@ -296,3 +296,35 @@ echo routes.table()->toJson()
         );
     }
 }
+
+/// A type that holds itself many times is named once, so the table stays small.
+#[cfg(feature = "ide")]
+#[test]
+fn a_type_that_holds_itself_stays_small() {
+    let p = Project::new("recursive");
+    p.put(
+        "routes.kscript",
+        &format!(
+            "{}\nexport fn tableJson(): string => \"[]\"\n",
+            ROUTES.replace(
+                "value: string): string => value",
+                "value: any): string => \"ok\""
+            )
+        ),
+    );
+    p.put(
+        "main.kscript",
+        r#"import "./routes.kscript" as routes
+struct Node { a: list<Node>, b: list<Node>, c: list<Node>, d: list<Node>, e: list<Node>, f: list<Node> }
+fn show(): list<Node> => []
+fn serve(path: string): string {
+    return routes(path) {
+        get("/nodes", show)->name(nodes)
+    }
+}
+"#,
+    );
+    let (status, data, raw) = p.invoke(&["routes", "main.kscript"]);
+    assert_eq!(status, Some(0), "{data}");
+    assert!(raw.len() < 4000, "{}", raw.len());
+}

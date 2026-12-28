@@ -232,7 +232,9 @@ impl Compiler<'_, '_> {
             Markup::Url(url) => ("escapeUrl", vec![url.0.clone(), url.1.clone()]),
             Markup::Path => ("escapePath", vec![]),
             Markup::Css if !number && exports("tryCss") => {
-                refused = Some((String::new(), "An unsafe style value was left out".into()));
+                // No property takes a `!`, also not a custom one, so the browser
+                // drops the whole declaration.
+                refused = Some(("!".into(), "An unsafe style value was left out".into()));
                 ("tryCss", vec![])
             }
             Markup::Css if !number => ("escapeCss", vec![]),

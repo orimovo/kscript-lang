@@ -1116,10 +1116,18 @@ pub(crate) fn asked<E>(
 // The serve subcommand, or a plain run of an entry whose locked manifest
 // delegates listen, grants the default loopback listener.
 // A run or standalone program still needs both --serve and a listener.
-/// The front of HTTPS has said the address that visitors use.
+/// The front of HTTPS has said the address that visitors use. Only what carries
+/// its secret is believed, and a public front makes the site public: no reload.
 #[cfg(feature = "ide")]
-pub(crate) fn behind_front() {
-    HOST.with_borrow_mut(|host| host.announce_http = false);
+pub(crate) fn behind_front(secret: String, public: bool) -> Result<(), String> {
+    HOST.with_borrow_mut(|host| {
+        host.announce_http = false;
+        host.public = public;
+        host.trust.expect(secret)?;
+        host.sockets.trust(host.trust.clone());
+        Ok::<_, &'static str>(())
+    })
+    .map_err(str::to_owned)
 }
 
 pub fn configure_serve(flags: &[String]) -> Result<(), String> {
@@ -1226,25 +1234,7 @@ fn configure_host(flags: &[String], serve_command: bool) -> Result<(), String> {
                 host.listen = Some(SocketAddr::from((Ipv4Addr::LOCALHOST, port)));
             }
             "--listen" | "--listen-public" if host.listen.is_none() => {
-                let addr = match value.parse::<SocketAddr>() {
-                    Ok(addr) => addr,
-                    Err(_) if flag == "--listen-public" => named(value)?,
-                    Err(_) => return Err(DENIED.into()),
-                };
-                let ip = addr.ip();
-                let here =
-                    ip == IpAddr::V4(Ipv4Addr::LOCALHOST) || ip == IpAddr::V6(Ipv6Addr::LOCALHOST);
-                // A scope or a flow label would say more than the address does.
-                let plain = match addr {
-                    SocketAddr::V6(v6) => v6.scope_id() == 0 && v6.flowinfo() == 0,
-                    SocketAddr::V4(_) => true,
-                };
-                if (flag == "--listen" && !here)
-                    || !plain
-                    || !(unicast(ip) || flag == "--listen-public" && ip.is_unspecified())
-                {
-                    return Err(DENIED.into());
-                }
+                let addr = listen_address(flag, value)?;
                 host.listen = Some(addr);
                 host.public = flag == "--listen-public";
             }
@@ -1325,6 +1315,29 @@ fn unicast(ip: IpAddr) -> bool {
             !(ip.is_unspecified() || ip.is_multicast() || ip.to_ipv4_mapped().is_some())
         }
     }
+}
+
+/// The address of `--listen` or `--listen-public`, when it may be listened on.
+pub(crate) fn listen_address(flag: &str, value: &str) -> Result<SocketAddr, String> {
+    let addr = match value.parse::<SocketAddr>() {
+        Ok(addr) => addr,
+        Err(_) if flag == "--listen-public" => named(value)?,
+        Err(_) => return Err(DENIED.into()),
+    };
+    let ip = addr.ip();
+    let here = ip == IpAddr::V4(Ipv4Addr::LOCALHOST) || ip == IpAddr::V6(Ipv6Addr::LOCALHOST);
+    // A scope or a flow label would say more than the address does.
+    let plain = match addr {
+        SocketAddr::V6(v6) => v6.scope_id() == 0 && v6.flowinfo() == 0,
+        SocketAddr::V4(_) => true,
+    };
+    if (flag == "--listen" && !here)
+        || !plain
+        || !(unicast(ip) || flag == "--listen-public" && ip.is_unspecified())
+    {
+        return Err(DENIED.into());
+    }
+    Ok(addr)
 }
 
 /// Resolves `NAME:PORT` to the one address of this machine that the name points at.

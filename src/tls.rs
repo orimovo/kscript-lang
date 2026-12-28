@@ -7,19 +7,23 @@ use rustls::{
     pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject},
 };
 use std::{
+    collections::BTreeMap,
     io::{self, Read, Write},
-    net::{
-        IpAddr, Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs, UdpSocket,
-    },
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpListener, TcpStream, UdpSocket},
     path::{Path, PathBuf},
-    sync::{
-        Arc, Mutex, MutexGuard,
-        atomic::{AtomicUsize, Ordering},
-    },
+    sync::{Arc, Mutex, MutexGuard},
     thread,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+/// What the server behind the front is told.
+pub(crate) struct Front {
+    pub secret: String,
+    pub public: bool,
+}
+
+/// Connections of one address at once, as the server counts them.
+const EACH: usize = 16;
 const HEAD: usize = 64 * 1024;
 const MOST: usize = 256;
 const HANDSHAKE: Duration = Duration::from_secs(10);
@@ -37,18 +41,15 @@ struct Asked {
 
 /// Takes the flags of HTTPS out of those of `serve`. Without any, nothing
 /// changes. With them the server listens on a loopback port behind the front,
-/// and this says so.
-pub(crate) fn start(flags: &mut Vec<String>, developing: bool) -> Result<bool, String> {
+/// which this returns.
+pub(crate) fn start(flags: &mut Vec<String>, developing: bool) -> Result<Option<Front>, String> {
     const OWN: [&str; 4] = ["--https", "--tls-cert", "--tls-key", "--redirect-http"];
     if !flags.iter().any(|flag| OWN.contains(&flag.as_str())) {
-        return Ok(false);
+        return Ok(None);
     }
     let asked = read(flags)?;
     if !asked.https {
         return Err(FLAGS.into());
-    }
-    if !asked.public && !asked.listen.ip().is_loopback() {
-        return Err("Use --listen-public for an address of this computer".into());
     }
     let (certs, key) = match (&asked.cert, &asked.key) {
         (Some(cert), Some(key)) => load(Path::new(cert), Path::new(key))?,
@@ -58,6 +59,13 @@ pub(crate) fn start(flags: &mut Vec<String>, developing: bool) -> Result<bool, S
     };
     #[expect(deprecated, reason = "ring builds everywhere and is small")]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
+    // What the front sends and nobody else on this computer knows.
+    let mut random = [0; 24];
+    provider
+        .secure_random
+        .fill(&mut random)
+        .map_err(|_| "No random bytes for the front")?;
+    let secret: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
     let config = ServerConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .map_err(|e| e.to_string())?
@@ -81,13 +89,17 @@ pub(crate) fn start(flags: &mut Vec<String>, developing: bool) -> Result<bool, S
         redirect(SocketAddr::new(asked.listen.ip(), port), at.port())?;
     }
     let config = Arc::new(config);
-    accept(listener, move |client| pass(client, &config, inner));
+    let said: Arc<str> = format!("X-Proxy-Secret: {secret}\r\n").into();
+    accept(listener, move |client| pass(client, &config, inner, &said));
     let shown = match at.ip() {
         ip if ip.is_unspecified() => SocketAddr::new(local(), at.port()),
         _ => at,
     };
     crate::runtime::report(format_args!("Serving https://{shown}/"));
-    Ok(true)
+    Ok(Some(Front {
+        secret,
+        public: asked.public,
+    }))
 }
 
 fn read(flags: &mut Vec<String>) -> Result<Asked, String> {
@@ -100,6 +112,7 @@ fn read(flags: &mut Vec<String>) -> Result<Asked, String> {
         https: false,
     };
     let mut kept = vec![];
+    let (mut port_given, mut address) = (false, None);
     let mut args = std::mem::take(flags).into_iter();
     while let Some(flag) = args.next() {
         let mut value = || args.next().ok_or_else(|| format!("{flag} needs a value"));
@@ -108,13 +121,15 @@ fn read(flags: &mut Vec<String>) -> Result<Asked, String> {
             "--tls-cert" => asked.cert = Some(value()?),
             "--tls-key" => asked.key = Some(value()?),
             "--redirect-http" => asked.redirect = Some(port(&value()?)?),
-            "--port" => asked.listen.set_port(port(&value()?)?),
-            "--listen" | "--listen-public" => {
-                asked.public = flag == "--listen-public";
-                let value = value()?;
-                let found = value.to_socket_addrs().ok().and_then(|mut all| all.next());
-                asked.listen = found.ok_or("The address to listen on is not known")?;
+            "--port" if !port_given && address.is_none() => {
+                port_given = true;
+                asked.listen.set_port(port(&value()?)?);
             }
+            "--listen" | "--listen-public" if !port_given && address.is_none() => {
+                asked.public = flag == "--listen-public";
+                address = Some(crate::system::listen_address(&flag, &value()?)?);
+            }
+            "--port" | "--listen" | "--listen-public" => return Err("Choose one listener".into()),
             "--trust-proxy" => {
                 return Err("HTTPS here and a proxy in front do not go together".into());
             }
@@ -122,6 +137,7 @@ fn read(flags: &mut Vec<String>) -> Result<Asked, String> {
         }
     }
     *flags = kept;
+    asked.listen = address.unwrap_or(asked.listen);
     // `--tls-cert` alone asks for HTTPS too.
     asked.https |= asked.cert.is_some();
     Ok(asked)
@@ -175,6 +191,10 @@ fn development(listen: IpAddr) -> Result<Pair, String> {
     let cert = folder.join(format!("dev-{file}.pem"));
     let key = cert.with_extension("key");
     // A year, well inside what a certificate here lasts.
+    std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    std::fs::set_permissions(&folder, std::os::unix::fs::PermissionsExt::from_mode(0o700))
+        .map_err(|e| e.to_string())?;
     let fresh = |path: &Path| {
         let age = std::fs::metadata(path).and_then(|m| m.modified()).ok();
         age.is_some_and(|at| at.elapsed().is_ok_and(|age| age.as_secs() < 365 * 86400))
@@ -190,7 +210,6 @@ fn development(listen: IpAddr) -> Result<Pair, String> {
         params.not_after = rcgen::date_time_ymd(year + 2, 1, 1);
         let pair = rcgen::KeyPair::generate().map_err(fail)?;
         let made = params.self_signed(&pair).map_err(fail)?;
-        std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
         std::fs::write(&cert, made.pem()).map_err(|e| e.to_string())?;
         private(&key, &pair.serialize_pem()).map_err(|e| e.to_string())?;
     }
@@ -211,32 +230,62 @@ fn private(path: &Path, text: &str) -> io::Result<()> {
     options.open(path)?.write_all(text.as_bytes())
 }
 
-/// Each connection on a thread of its own, at most [`MOST`] at once.
+/// Each connection on a thread of its own, at most [`MOST`] at once and
+/// [`EACH`] of one address. Only this computer's own are not counted.
 fn accept(listener: TcpListener, each: impl Fn(TcpStream) + Send + Sync + 'static) {
     let each = Arc::new(each);
-    let open = Arc::new(AtomicUsize::new(0));
+    let open = Arc::new(Mutex::new((0_usize, BTreeMap::<IpAddr, usize>::new())));
     thread::spawn(move || {
         for client in listener.incoming() {
-            let Ok(client) = client else {
+            let Ok((client, peer)) = client.and_then(|client| {
+                let peer = client.peer_addr()?.ip();
+                Ok((client, crate::proxy::network(peer)))
+            }) else {
                 thread::sleep(Duration::from_millis(50));
                 continue;
             };
-            if open.fetch_add(1, Ordering::SeqCst) >= MOST {
-                open.fetch_sub(1, Ordering::SeqCst);
-                continue;
+            // The /64 of `::1` is `::`.
+            let here = peer.is_loopback() || peer == IpAddr::V6(Ipv6Addr::UNSPECIFIED);
+            {
+                let mut open = locked(&open);
+                let held = open.1.get(&peer).copied().unwrap_or(0);
+                if open.0 >= MOST || !here && held >= EACH {
+                    continue;
+                }
+                open.0 += 1;
+                *open.1.entry(peer).or_default() += 1;
             }
             let (each, open) = (each.clone(), open.clone());
             thread::spawn(move || {
                 each(client);
-                open.fetch_sub(1, Ordering::SeqCst);
+                let mut open = locked(&open);
+                open.0 -= 1;
+                if let Some(held) = open.1.get_mut(&peer) {
+                    *held -= 1;
+                    if *held == 0 {
+                        open.1.remove(&peer);
+                    }
+                }
             });
         }
     });
 }
 
-fn lock(tls: &Mutex<ServerConnection>) -> MutexGuard<'_, ServerConnection> {
-    tls.lock()
+fn locked<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
+    value
+        .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Gives the next read what is left until `end`, so that a client which sends
+/// a byte at a time gets no longer than one that sends all at once.
+fn within(client: &TcpStream, end: Option<Instant>) -> io::Result<()> {
+    let Some(end) = end else { return Ok(()) };
+    let left = end.saturating_duration_since(Instant::now());
+    if left.is_zero() {
+        return Err(io::ErrorKind::TimedOut.into());
+    }
+    client.set_read_timeout(Some(left))
 }
 
 fn flush(tls: &mut ServerConnection, mut to: &TcpStream) -> io::Result<()> {
@@ -247,16 +296,21 @@ fn flush(tls: &mut ServerConnection, mut to: &TcpStream) -> io::Result<()> {
 }
 
 /// What the client sent, decrypted. Nothing means that it has finished.
-fn receive(tls: &Mutex<ServerConnection>, mut client: &TcpStream) -> io::Result<Vec<u8>> {
+fn receive(
+    tls: &Mutex<ServerConnection>,
+    mut client: &TcpStream,
+    end: Option<Instant>,
+) -> io::Result<Vec<u8>> {
     let mut raw = [0; 16 * 1024];
     loop {
+        within(client, end)?;
         let read = client.read(&mut raw)?;
         if read == 0 {
             return Ok(vec![]);
         }
         let mut plain = vec![];
         let mut given = &raw[..read];
-        let mut tls = lock(tls);
+        let mut tls = locked(tls);
         while !given.is_empty() {
             tls.read_tls(&mut given)?;
             let state = tls.process_new_packets().map_err(io::Error::other)?;
@@ -273,7 +327,7 @@ fn receive(tls: &Mutex<ServerConnection>, mut client: &TcpStream) -> io::Result<
 
 /// The head of the request as the server is to see it: without what a client
 /// says of who it is, and with what the front knows.
-fn head(head: &[u8], visitor: IpAddr) -> Option<Vec<u8>> {
+fn head(head: &[u8], visitor: IpAddr, secret: &str) -> Option<Vec<u8>> {
     // A line feed of its own could hide a line from this reading.
     let bare = head.iter().enumerate().any(|(at, &byte)| {
         byte == b'\n' && (at == 0 || head[at - 1] != b'\r')
@@ -286,27 +340,35 @@ fn head(head: &[u8], visitor: IpAddr) -> Option<Vec<u8>> {
     for (at, line) in head.split_inclusive(|&b| b == b'\n').enumerate() {
         let name = line.split(|&b| b == b':').next().unwrap_or_default();
         let name = name.to_ascii_lowercase();
-        if at > 0
-            && (name.trim_ascii().starts_with(b"x-forwarded-") || name.trim_ascii() == b"forwarded")
-        {
+        let name = name.trim_ascii();
+        let own =
+            name.starts_with(b"x-forwarded-") || name == b"forwarded" || name == b"x-proxy-secret";
+        if at > 0 && own {
             continue;
         }
         out.extend_from_slice(line);
         if at == 0 {
             let said = format!("X-Forwarded-For: {visitor}\r\nX-Forwarded-Proto: https\r\n");
             out.extend_from_slice(said.as_bytes());
+            out.extend_from_slice(secret.as_bytes());
         }
     }
     Some(out)
 }
 
-fn pass(client: TcpStream, config: &Arc<ServerConfig>, inner: SocketAddr) {
-    let _ = serve(&client, config, inner);
+fn pass(client: TcpStream, config: &Arc<ServerConfig>, inner: SocketAddr, secret: &str) {
+    let _ = serve(&client, config, inner, secret);
     let _ = client.shutdown(Shutdown::Both);
 }
 
-fn serve(client: &TcpStream, config: &Arc<ServerConfig>, inner: SocketAddr) -> io::Result<()> {
-    client.set_read_timeout(Some(HANDSHAKE))?;
+fn serve(
+    client: &TcpStream,
+    config: &Arc<ServerConfig>,
+    inner: SocketAddr,
+    secret: &str,
+) -> io::Result<()> {
+    // One time for the handshake and the whole head.
+    let deadline = Some(Instant::now() + HANDSHAKE);
     client.set_write_timeout(Some(HANDSHAKE))?;
     let visitor = client.peer_addr()?.ip().to_canonical();
     let tls = Arc::new(Mutex::new(
@@ -317,13 +379,13 @@ fn serve(client: &TcpStream, config: &Arc<ServerConfig>, inner: SocketAddr) -> i
         if let Some(at) = got.windows(4).position(|w| w == b"\r\n\r\n") {
             break at + 4;
         }
-        let more = receive(&tls, client)?;
+        let more = receive(&tls, client, deadline)?;
         if more.is_empty() || got.len() + more.len() > HEAD {
             return Ok(());
         }
         got.extend(more);
     };
-    let Some(mut sent) = head(&got[..end], visitor) else {
+    let Some(mut sent) = head(&got[..end], visitor, secret) else {
         return Ok(());
     };
     sent.extend_from_slice(&got[end..]);
@@ -332,7 +394,7 @@ fn serve(client: &TcpStream, config: &Arc<ServerConfig>, inner: SocketAddr) -> i
     client.set_read_timeout(Some(IDLE))?;
     let (up, from, state) = (server.try_clone()?, client.try_clone()?, tls.clone());
     thread::spawn(move || {
-        while let Ok(more) = receive(&state, &from) {
+        while let Ok(more) = receive(&state, &from, None) {
             if more.is_empty() || (&up).write_all(&more).is_err() {
                 break;
             }
@@ -342,7 +404,7 @@ fn serve(client: &TcpStream, config: &Arc<ServerConfig>, inner: SocketAddr) -> i
     let mut piece = [0; 16 * 1024];
     loop {
         let read = (&server).read(&mut piece)?;
-        let mut tls = lock(&tls);
+        let mut tls = locked(&tls);
         if read == 0 {
             tls.send_close_notify();
             return flush(&mut tls, client);
@@ -360,11 +422,14 @@ fn serve(client: &TcpStream, config: &Arc<ServerConfig>, inner: SocketAddr) -> i
 fn redirect(at: SocketAddr, to: u16) -> Result<(), String> {
     let listener = TcpListener::bind(at).map_err(|e| format!("Cannot listen on {at}: {e}"))?;
     accept(listener, move |mut client| {
-        let _ = client.set_read_timeout(Some(HANDSHAKE));
+        let deadline = Some(Instant::now() + HANDSHAKE);
         let _ = client.set_write_timeout(Some(HANDSHAKE));
         let mut got = vec![];
         let mut piece = [0; 4096];
         while !got.windows(4).any(|w| w == b"\r\n\r\n") && got.len() < HEAD {
+            if within(&client, deadline).is_err() {
+                return;
+            }
             match client.read(&mut piece) {
                 Ok(read) if read > 0 => got.extend_from_slice(&piece[..read]),
                 _ => return,
@@ -410,8 +475,9 @@ mod tests {
     fn a_client_cannot_say_who_it_is() {
         let visitor = IpAddr::from(Ipv4Addr::new(192, 0, 2, 7));
         let sent = head(
-            b"GET / HTTP/1.1\r\nHost: a\r\nx-forwarded-for: 127.0.0.1\r\nForwarded : for=1\r\n\r\n",
+            b"GET / HTTP/1.1\r\nHost: a\r\nx-forwarded-for: 127.0.0.1\r\nX-Proxy-Secret: guess\r\nForwarded : for=1\r\n\r\n",
             visitor,
+            "",
         );
         assert_eq!(
             sent.unwrap(),
@@ -420,7 +486,8 @@ mod tests {
         assert!(
             head(
                 b"GET / HTTP/1.1\r\nA: 1\nX-Forwarded-For: 1\r\n\r\n",
-                visitor
+                visitor,
+                ""
             )
             .is_none()
         );

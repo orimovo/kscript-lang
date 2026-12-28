@@ -252,7 +252,7 @@ impl Module {
         // The program holds the text of the own 500 page, so the lock does too.
         if !self.package
             && let Some(file) = manifest["httpPolicy"]["errorPage"][0].as_str()
-            && let Ok(page) = error_page(self.root(), file)
+            && let Ok(page) = error_page(&self.project.root, file)
         {
             manifest["httpPolicy"]["errorPageSha256"] = json!(digest(&page));
         }
@@ -6509,7 +6509,10 @@ mod tests {
         std::fs::write(root.join("errors/own.html"), "<p>\r\nok</p>").unwrap();
         symlink("../.env", root.join("errors/500.html")).unwrap();
         symlink("secrets", root.join("pages")).unwrap();
-        assert_eq!(error_page(&root, "errors/own.html").unwrap(), "<p>\x01ok</p>");
+        assert_eq!(
+            error_page(&root, "errors/own.html").unwrap(),
+            "<p>\x01ok</p>"
+        );
         assert!(error_page(&root, "errors/500.html").is_err());
         assert!(error_page(&root, "pages/500.html").is_err());
         assert!(error_page(&root, "errors").is_err());

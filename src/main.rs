@@ -794,8 +794,9 @@ fn command(
                 )
             })?;
             #[cfg(feature = "ide")]
-            if front {
-                system::behind_front();
+            if let Some(front) = front {
+                system::behind_front(front.secret, front.public)
+                    .map_err(|why| diagnostic("KS_USAGE", &why))?;
             }
             #[cfg(feature = "ide")]
             if !locked

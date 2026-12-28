@@ -14,6 +14,9 @@ use serde_json::{Map, Value};
 const VERBS: [&str; 7] = ["get", "head", "post", "put", "patch", "delete", "options"];
 const ROUTES: usize = 512;
 const DEPTH: usize = 8;
+/// Types named in one table, over all its routes. A type that holds itself, or
+/// many of the next, would grow without this.
+const NODES: usize = 20_000;
 
 /// The library that opts in.
 fn contract(module: &Module) -> bool {
@@ -55,8 +58,22 @@ fn function<'a>(graph: &'a [Module], at: usize, value: &Expr) -> Option<(usize, 
     })
 }
 
-/// A JSON Schema for a written type. An unknown one says nothing.
-fn schema(graph: &[Module], at: usize, ty: &str, output: bool, depth: usize) -> Value {
+/// Where a type is being written: the types it is inside of, and what is left
+/// of [`NODES`].
+struct Types<'a> {
+    graph: &'a [Module],
+    inside: Vec<(usize, String)>,
+    left: usize,
+}
+
+/// A JSON Schema for a written type. An unknown one says nothing, and so does
+/// one past the limit.
+fn schema(types: &mut Types, at: usize, ty: &str, output: bool) -> Value {
+    let Some(left) = types.left.checked_sub(1) else {
+        return json!({});
+    };
+    types.left = left;
+    let graph = types.graph;
     let mut ty = ty.trim().trim_end_matches('?');
     ty = ty.strip_prefix("hidden ").unwrap_or(ty);
     ty = ty.strip_prefix("private ").unwrap_or(ty);
@@ -65,7 +82,7 @@ fn schema(graph: &[Module], at: usize, ty: &str, output: bool, depth: usize) -> 
         inner.strip_suffix('>')
     });
     if let Some(item) = item {
-        let items = schema(graph, at, item, output, depth + 1);
+        let items = schema(types, at, item, output);
         return json!({"type":"array","items":items});
     }
     match ty {
@@ -80,15 +97,22 @@ fn schema(graph: &[Module], at: usize, ty: &str, output: bool, depth: usize) -> 
         _ if ty.starts_with("map<") => return json!({"type":"object"}),
         _ => {}
     }
-    let Some((owner, declared)) = declared(graph, at, ty).filter(|_| depth < DEPTH) else {
+    let Some((owner, declared)) = declared(graph, at, ty) else {
         return json!({});
     };
+    let place = (owner, declared.name.clone());
+    // Inside itself, or deep inside others, a type is only named.
+    if types.inside.len() >= DEPTH || types.inside.contains(&place) {
+        return json!({"type":"object"});
+    }
     if declared.base == "enum" {
         let members: Vec<&str> = declared.members.iter().map(|m| m.0.as_str()).collect();
         return json!({"type":"string","enum":members});
     }
     if !matches!(declared.base.as_str(), "interface" | "struct" | "map") {
-        let mut base = schema(graph, owner, &declared.base, output, depth + 1);
+        types.inside.push(place);
+        let mut base = schema(types, owner, &declared.base, output);
+        types.inside.pop();
         let text = base["type"] == "string";
         for (key, given) in [("min", declared.min), ("max", declared.max)] {
             if let Some(given) = given {
@@ -103,6 +127,7 @@ fn schema(graph: &[Module], at: usize, ty: &str, output: bool, depth: usize) -> 
         }
         return base;
     }
+    types.inside.push(place);
     let mut properties = Map::new();
     let mut required = vec![];
     let included = declared.with.iter().filter_map(|name| {
@@ -115,13 +140,14 @@ fn schema(graph: &[Module], at: usize, ty: &str, output: bool, depth: usize) -> 
             if output && (ty.starts_with("hidden ") || ty.starts_with("private ")) {
                 continue;
             }
-            let value = schema(graph, owner, ty, output, depth + 1);
+            let value = schema(types, owner, ty, output);
             properties.insert(name.clone(), value);
             if !ty.ends_with('?') && !part.optional.contains(name) {
                 required.push(json!(name));
             }
         }
     }
+    types.inside.pop();
     json!({"type":"object","properties":properties,"required":required})
 }
 
@@ -174,14 +200,14 @@ fn path_names(path: &str) -> Vec<&str> {
 }
 
 /// What the handler takes and gives, written into `row`.
-fn typed(graph: &[Module], at: usize, f: &Function, path: &str, row: &mut Value) {
+fn typed(types: &mut Types, at: usize, f: &Function, path: &str, row: &mut Value) {
     let names = path_names(path);
     let mut params = vec![];
     for name in &names {
         let ty = f.params.iter().find(|p| p.name == *name).map(|p| &p.ty);
         let value = ty.map_or_else(
             || json!({"type":"string"}),
-            |ty| schema(graph, at, ty, false, 0),
+            |ty| schema(types, at, ty, false),
         );
         // A model is read by its key, which the address holds as text.
         let value = match value["type"].as_str() {
@@ -192,7 +218,7 @@ fn typed(graph: &[Module], at: usize, f: &Function, path: &str, row: &mut Value)
     }
     let others = |p: &&Param| !names.contains(&p.name.as_str()) && !p.ty.ends_with("Request");
     for p in f.params.iter().filter(others) {
-        let value = schema(graph, at, &p.ty, false, 0);
+        let value = schema(types, at, &p.ty, false);
         match value["type"].as_str() {
             Some("object") => row["body"] = value,
             Some(_) => {
@@ -214,7 +240,7 @@ fn typed(graph: &[Module], at: usize, f: &Function, path: &str, row: &mut Value)
             return;
         }
         "Response" => return,
-        _ => json!({"type":"application/json","schema":schema(graph, at, result, true, 0)}),
+        _ => json!({"type":"application/json","schema":schema(types, at, result, true)}),
     };
 }
 
@@ -225,6 +251,7 @@ struct Walk<'a> {
     prefix: Vec<String>,
     guards: Vec<String>,
     out: Vec<Value>,
+    types: Types<'a>,
 }
 
 impl Walk<'_> {
@@ -256,7 +283,7 @@ impl Walk<'_> {
         let mut row = json!({"method":method,"path":full,"name":name,"guards":all,"meta":meta,"params":[],"status":200});
         row["handler"] = json!(handler.and_then(|(_, value)| written(value)));
         match handler.and_then(|(at, value)| function(self.graph, at, value)) {
-            Some((at, f)) => typed(self.graph, at, f, &full, &mut row),
+            Some((at, f)) => typed(&mut self.types, at, f, &full, &mut row),
             None => {
                 let names = path_names(&full);
                 let params = names.iter().map(|name| {
@@ -383,6 +410,11 @@ fn rows(graph: &[Module], lib: usize) -> Vec<Value> {
         prefix: vec![],
         guards: vec![],
         out: vec![],
+        types: Types {
+            graph,
+            inside: vec![],
+            left: NODES,
+        },
     };
     for (at, module) in graph.iter().enumerate() {
         for stmt in &module.stmts {

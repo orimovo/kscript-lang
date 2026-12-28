@@ -1402,7 +1402,7 @@ echo Card("/ok", "red")
     let out = p.ok(&["run", "main.kscript"]);
     assert_eq!(
         out["output"],
-        "<a data-refused=\"?q=red;x%3Ay\">a</a><p style=\"color: \">b</p>\n\
+        "<a data-refused=\"?q=red;x%3Ay\">a</a><p style=\"color: !\">b</p>\n\
          <a HREF=\"/ok?q=red\">a</a><p style=\"color: red\">b</p>",
     );
 }
