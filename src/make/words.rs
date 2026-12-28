@@ -42,6 +42,7 @@ const FLAGS: &[(&str, &[&str])] = &[
             "--issues",
             "--database",
             "--auth",
+            "--no-auth",
             "--cache",
             "--port",
             "--docker",

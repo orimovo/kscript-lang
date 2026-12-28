@@ -8,7 +8,7 @@ Choose a new directory. The CLI uses the local library catalogue and needs no ne
 
 | Command | What you get |
 | --- | --- |
-| `kscript make app shop --api` | An API that saves notes in a database, with a migration, a policy and tests |
+| `kscript make app shop --api` | An API that saves notes in a database, with sign-in, notes that belong to whoever wrote them, a migration and tests. `--no-auth` leaves sign-in out and adds a policy instead |
 | `kscript make app shop --fullstack` | The same, and a page with a form |
 | `kscript make app invoice` | A command-line application with a typed user, a greeting and a test |
 | `kscript make app site --web` | An HTTP listener with a page, reusable components and a data file |
@@ -29,14 +29,16 @@ kscript test --service local
 kscript serve --service local
 ```
 
-Open <http://127.0.0.1:8000/>. Guests read the notes, and nobody can add one yet. To let them, write `=> true` behind `create` in `policies/note.kscript`, start again and write a note. It is still there after a restart.
+Open <http://127.0.0.1:8000/sign-up>, make an account and write a note. It is yours: every query asks for the rows of the signed-in person, so another account does not find it. It is still there after a restart.
 
 | Part | Detail |
 | --- | --- |
 | `--service local` | A [local database](queues.md#the-local-queue) in `.kscript/services`, with the `kscript-services` program beside `kscript` |
 | `kscript serve --service local` | Runs new migrations first and prints their names. If one fails, nothing starts and the message names it. Any other service is never migrated by `serve`: use `kscript db migrate` |
 | `README.md` of the project | The commands and what each file is for |
-| ⚠️ `policies/note.kscript` | Nobody can add, change or delete notes until you write there who may. The tests of the project expect that too |
+| `auth.kscript` | The pages of [`kscript make auth`](auth.md#the-pages-of-kscript-make-auth) |
+| `kscript.json` | `kscript/orm` gets `service` and `handlers`, so that it may call the functions of this application with its rights |
+| ⚠️ With `--no-auth` | A `policies/note.kscript` in place of sign-in. Nobody can add, change or delete notes until you write there who may |
 
 ### Choose the parts
 
@@ -49,7 +51,8 @@ With only a directory, a terminal asks for each part. Enter takes the first answ
 
 | Flag | Without it | What it adds |
 | --- | --- | --- |
-| `--database sqlite` | This one | A model, its migration, a policy and a controller |
+| `--database sqlite` | This one | A model, its migration and a controller, with sign-in or a policy |
+| `--no-auth` | Sign-in | No accounts. A policy says who may change the notes |
 | `--database postgres` | | The same, and `.env` with a new password that only you can read |
 | `--database none` | | One route that needs no database |
 | `--cache` | No cache | `lib/cache.kscript`, a [cache](cache.md) that every process shares |
@@ -59,7 +62,8 @@ With only a directory, a terminal asks for each part. Enter takes the first answ
 
 - These flags need `--api` or `--fullstack`. A value that does not exist is an error with the list.
 - The directory must be new or empty. If one file cannot be written, none is left. A new directory gets its name when all files are in it, so a command that is killed leaves no half project there.
-- MySQL and MariaDB have no driver yet. `make app` has no `--auth`: make the project, then run [`kscript make auth`](auth.md#the-pages-of-kscript-make-auth) in it.
+- MySQL and MariaDB have no driver yet.
+- `--database none` has no sign-in: there is nowhere to keep the accounts.
 
 ### PostgreSQL on your machine
 

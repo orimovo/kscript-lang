@@ -1,0 +1,9 @@
+import "kscript/orm" as orm
+
+// Every note has an owner: the person who wrote it. Each query of the
+// controllers asks for that owner's rows and no others.
+export orm Note(exposed) {
+    id: orm.Id
+    text: string
+    owner: string
+}

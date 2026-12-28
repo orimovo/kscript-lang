@@ -345,7 +345,7 @@ Example
   kscript make app DIR [--web|--desktop|--issues|--defaults]
   kscript make component NAME --for window|terminal|document [--dry-run]
   kscript make app DIR --api|--fullstack [--database sqlite|postgres|none]
-              [--cache] [--port N] [--docker] [--deploy TARGET] [--dry-run]
+              [--no-auth] [--cache] [--port N] [--docker] [--deploy TARGET] [--dry-run]
   kscript make docker [--dry-run] [--add]
   kscript make deploy [--to server|fly|kubernetes|systemd] [--dry-run] [--add]
   kscript make auth [--api] [--passkeys] [--dry-run] [--add]

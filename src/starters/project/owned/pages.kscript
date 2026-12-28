@@ -1,0 +1,28 @@
+import "kscript/auth" as auth
+import "kscript/http" as http
+import "kscript/orm" as orm
+import "kscript/routes" as routes
+import "kscript/web" as web
+import "../models/note.kscript" { Note }
+import "../views/notes-page.kscript" { NotesPage }
+import "./notes.kscript" { NoteInput }
+
+// The page with the person's own notes, or the sign-in page.
+fn shown(form: web.Form, request: http.Request): web.Response {
+    let who = auth.browser(request)
+    let user = who.identity.user
+    if user == null => return routes.redirect(signInPage)->asResponse()
+    let notes = Note->where(.owner == user.subject)->latest()->rows(20)
+    let page = routes.html(NotesPage(form, notes, who.csrf))
+    return who.setCookie == "" ? page : page->withSession(who.setCookie)
+}
+
+export fn index(request: http.Request): web.Response => shown(web.fill({ }), request)
+
+// The same page again when something in its form is wrong.
+export fn again(form: web.Form, request: http.Request): web.Response => shown(form, request)
+
+export fn store(user: auth.User, input: NoteInput): routes.Redirect {
+    Note->create(text: input.text, owner: user.subject)
+    return routes.redirect(home)
+}

@@ -1,0 +1,26 @@
+import "kscript/auth" as auth
+import "kscript/database" as database
+import "kscript/test" as test
+import "kscript/test-app" as app
+
+// A token stands for a person, so each request says who sends it.
+fn signedIn(address: email): map {
+    let password = "correct horse battery"
+    auth.register(address, password)
+    let made = auth.token(address, password, "test", 3600)
+    if made == null => throw Unexpected "No token"
+    return {Authorization: "Bearer {made.token}"}
+}
+
+fn testNotesBelongToTheirOwner() {
+    database.migrate()
+    let ada = signedIn("ada@example.com")
+    let bob = signedIn("bob@example.com")
+    test.equal(app.get("/api/notes").status, 401)
+    test.equal(app.post("/api/notes", json: {text: "Milk"}, headers: ada).status, 201)
+    test.equal(app.get("/api/notes/1", headers: ada).status, 200)
+    test.equal(app.get("/api/notes/1", headers: bob).status, 404)
+    test.equal(app.put("/api/notes/1", json: {text: "Tea"}, headers: bob).status, 404)
+    test.equal(app.delete("/api/notes/1", headers: bob).status, 404)
+    test.equal(app.delete("/api/notes/1", headers: ada).status, 204)
+}

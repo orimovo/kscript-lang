@@ -169,7 +169,7 @@ fn a_model_gets_the_seeder_that_the_database_library_runs() {
     let manifest = catalogue["files"]["kscript-database/kscript.json"].as_str();
     let blocks = manifest.is_some_and(|m| m.contains("database/seeders"));
     let outer = Work::empty();
-    outer.make(&["app", "shop", "--api"]);
+    outer.make(&["app", "shop", "--api", "--no-auth"]);
     let work = Work(outer.0.join("shop"));
     let made = work.make(&["model", "Book", "title:string", "--all", "--add"]);
     let seeder = work.read("database/seeders/books.kscript");
