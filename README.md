@@ -152,7 +152,7 @@ The development build on main also accepts `kscript serve --read data --port 808
 
 Visit [localhost on port 8080](http://127.0.0.1:8080). The [web starter](docs/packages.md#web-starter) explains the routes and permissions. The [package guide](docs/packages.md#choose-libraries-by-label) covers dependency labels and omitting developer tools from deployment.
 
-With the development CLI and matching catalogue, [choose a named environment](docs/packages.md#named-run-environments) with `kscript run --env test`. Preview it first with `kscript run --env test --plan`. Also try [text routes](docs/packages.md#text-routes) or [registered deployment targets](docs/packages.md#environment-and-deployment-commands). Both use [typed library blocks](docs/language.md#typed-blocks-from-libraries). The CLI can list targets and preview a plan offline.
+With the development CLI and matching catalogue, [choose a named environment](docs/packages.md#named-run-environments) with `kscript run --env test`. Preview it first with `kscript run --env test --plan`. Also try [text routes](docs/packages.md#text-routes) or [registered deployment targets](docs/packages.md#environment-and-deployment-commands). Both use [typed library blocks](docs/blocks.md#typed-blocks-from-libraries). The CLI can list targets and preview a plan offline.
 
 Libraries define blocks that read declaratively. `bootstrap {}` lists a project's route and policy files, handlers declare only what they use (no `ctx`), and `interface` composes with `with [A, B]`. See [typed blocks](docs/language.md#library-block-features), [grouped routes](docs/packages.md#grouped-routes) and the runnable [schema example](examples/blocks/main.kscript) (`kscript examples/blocks/main.kscript`).
 
@@ -184,7 +184,8 @@ Start with the [implementation sequence](plans/plan-index.md) for the proposed c
 | [First application](docs/guide.md) | How do I write, test and ship a program with multiple files? |
 | [Projects and generators](docs/scaffolding.md) | How do I set a main function, scaffold an API or generate a component? |
 | [Documentation site](site/README.md) | How do I build and publish the documentation? |
-| [Language and calls](docs/language.md) | What is the call grammar, and how do typed library blocks work? |
+| [Language and calls](docs/language.md) | What is the call grammar? |
+| [Library blocks](docs/blocks.md) | How do typed library blocks work? |
 | [Native types](docs/native-types.md) | How do values, operators, editor hints and extensions agree? |
 | [Web pages](docs/web.md) | How do I use web pages? |
 | [Routes and APIs](docs/http.md) | How do I use routes and APIs? |

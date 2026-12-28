@@ -68,7 +68,7 @@ echo page
 | `<k:raw>` | Copied as written, for braces |
 | `title={note}` | An allowed attribute. Left out when `null` |
 
-The full rules are in [typed views](language.md#typed-views).
+The full rules are in [typed views](blocks.md#typed-views).
 
 ## Layouts and the document
 

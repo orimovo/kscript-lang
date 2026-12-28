@@ -76,10 +76,10 @@ User->with([.posts])->find(id)
 
 | Part | State (22 December) |
 | --- | --- |
-| Exposure | Built: `model X(exposed)`, untyped results refused, nested unexposed models left out with `KS_SKIPPED`, composing an unexposed model into an exposed one refused ([rules](../docs/language.md#exposed-models)) |
+| Exposure | Built: `model X(exposed)`, untyped results refused, nested unexposed models left out with `KS_SKIPPED`, composing an unexposed model into an exposed one refused ([rules](../docs/blocks.md#exposed-models)) |
 | Library handle types | Decided by the user: a block library's own `handle` type, such as `web.Response`, stays trusted. Its `map` and `any` fields are not checked |
 | Ids | Built in the compiler: `Post.Id` from the library's `Id`. Two models' IDs do not mix |
-| One to one, one to many | Built in the compiler ([rules](../docs/language.md#model-ids-and-relations)). `with` is a `kscript/orm` change: one query per named relation, however many rows |
+| One to one, one to many | Built in the compiler ([rules](../docs/blocks.md#model-ids-and-relations)). `with` is a `kscript/orm` change: one query per named relation, however many rows |
 | Two linking fields | Built in the compiler: `orm.HasMany<Post>(by: .author)`, required only when the choice is ambiguous |
 | Many to many | Built in the compiler: `orm.ManyToMany<Tag>` over a hidden table, or `(through: PostTag)`. The hidden table is `post_tag` with columns `post` and `tag`. `kscript/orm` creates it from `linkSchema` in an ordinary migration |
 | Account defaults | Already in `kscript/auth`: 15 characters unless `passwordMinimum` lowers it (8 at least), checked by the provider, and `SameSite=Lax` with `Strict` by parameter or `http.sessionSameSite` |
@@ -93,7 +93,7 @@ Decided by the user (22 December):
 
 | Part | State (22 December) |
 | --- | --- |
-| Polymorphic | Built in the compiler: `target: Post.Id \| Video.Id` holds `{type, id}`, and `HasMany<Comment>` matches both ([rules](../docs/language.md#the-id-of-one-of-several-models)). Storage is a `kscript/orm` change |
+| Polymorphic | Built in the compiler: `target: Post.Id \| Video.Id` holds `{type, id}`, and `HasMany<Comment>` matches both ([rules](../docs/blocks.md#the-id-of-one-of-several-models)). Storage is a `kscript/orm` change |
 | Rows | A library result `list<Self>` is a list of the model. `where` and `findBy` are a `kscript/orm` change |
 
 The value's shape was not decided in this plan. `{type, id}` with a required `match` is the strict choice and is open to the owner's review.
