@@ -455,7 +455,12 @@ impl Walk<'_, '_> {
             }
             E::Fn(f) => self.function(f, (e.start, e.end)),
             // The compiler reads these three itself, unless they are an alias.
-            E::Fence { label, start, .. } => {
+            E::Fence {
+                label,
+                start,
+                shape: None,
+                ..
+            } => {
                 if !matches!(label.as_str(), "html" | "css" | "javascript") {
                     let (from, to) = (*start, *start + label.len());
                     self.head(label, from, to);
@@ -467,6 +472,7 @@ impl Walk<'_, '_> {
             | E::Float(_)
             | E::Str(_)
             | E::Route(..)
+            | E::Fence { .. }
             | E::Handle(_)
             | E::Duration(_)
             | E::Money(_)
