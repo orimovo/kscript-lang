@@ -3,6 +3,7 @@
 use crate::json::json;
 use serde_json::Value;
 use std::io::IsTerminal;
+use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
 
 pub fn interactive(args: &[String]) -> bool {
     std::io::stdout().is_terminal() && args.last().is_none_or(|a| a != "--json")
@@ -21,10 +22,21 @@ pub fn clean(s: &str) -> String {
         .collect()
 }
 
+// What `--ansi` or `--no-ansi` asked for, which the variables do not change.
+static CHOSEN: AtomicU8 = AtomicU8::new(0);
+
+pub fn choose(ansi: bool) {
+    CHOSEN.store(if ansi { 1 } else { 2 }, Relaxed);
+}
+
 /// Whether to colour what goes to a stream. `NO_COLOR` turns it off,
 /// `FORCE_COLOR` turns it on, and else only a terminal that can has it.
 pub fn colour(terminal: bool) -> bool {
-    wanted(terminal, |name| std::env::var(name).ok())
+    match CHOSEN.load(Relaxed) {
+        1 => true,
+        2 => false,
+        _ => wanted(terminal, |name| std::env::var(name).ok()),
+    }
 }
 
 fn wanted(terminal: bool, variable: impl Fn(&str) -> Option<String>) -> bool {

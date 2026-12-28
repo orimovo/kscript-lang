@@ -357,6 +357,16 @@ impl Module {
             .collect()
     }
 
+    /// The function that `log.send` names: the chosen environment's, else the
+    /// project's. Only the application's own file is read.
+    #[cfg(feature = "host")]
+    pub(crate) fn log_send(&self, environment: Option<&str>) -> Option<&str> {
+        let manifest = self.manifest.as_deref()?;
+        let own =
+            environment.and_then(|name| manifest["environments"][name]["log"]["send"].as_str());
+        own.or_else(|| manifest["log"]["send"].as_str())
+    }
+
     /// The port kscript.json gives the chosen environment, or the project.
     #[cfg(feature = "host")]
     pub(crate) fn port(&self, environment: Option<&str>) -> Option<u64> {

@@ -122,6 +122,22 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertNotIn("secrets.", watch)
         self.assertIn("gh workflow run compatibility.yml --ref main -f catalogue_only=true", watch)
 
+    def test_publish_compares_every_platform_digest_before_publishing(self):
+        text = (TOOLS.parent / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        built = text[text.index("\n  package:"):text.index("\n  macos-binaries:")]
+        platforms = re.findall(r"platform: ([a-z0-9-]+) }", built)
+        publish = text[text.index("\n  publish:"):]
+        for platform in platforms:
+            self.assertIn(f"needs.package.outputs.{platform} }}}}", publish)
+        self.assertIn("needs.package-macos.outputs.macos-arm64 }}", publish)
+        self.assertLess(publish.index("sha256sum --strict --check"), publish.index("tools/publish_release.sh"))
+
+    def test_the_macos_binaries_are_compared_before_they_are_packaged(self):
+        text = (TOOLS.parent / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        job = text[text.index("\n  package-macos:"):text.index("\n  publish:")]
+        self.assertIn("needs.macos-binaries.outputs.files }}", job)
+        self.assertLess(job.index("--strict --check"), job.index("chmod +x"))
+
     def test_publish_downloads_every_built_artifact_by_name(self):
         text = (TOOLS.parent / ".github/workflows/release.yml").read_text(encoding="utf-8")
         built = text[text.index("\n  package:"):text.index("\n  package-macos:")]
