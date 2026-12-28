@@ -60,3 +60,32 @@ fn a_librarys_line_rules_report_the_line() {
     let silent = "export fn docblock(source: string): string => source\n";
     assert_eq!(warnings(silent, "c ->"), Vec::<Value>::new());
 }
+
+// One limit of work covers all the blocks of a check, and each library is read
+// once, so neither many blocks nor many rows that are no rules add up.
+#[test]
+fn many_blocks_and_many_rows_stay_quick() {
+    let rows = "k /(/\n".repeat(40_000);
+    let broken = format!(
+        "fn docblockLines(): string => ```text\n{rows}```\nexport fn docblock(source: string): string => source\n"
+    );
+    let wide: String = (0..16)
+        .map(|i| format!("k{i} /(?:a?){{300}}b{i}/\n"))
+        .collect();
+    let wide = format!(
+        "fn docblockLines(): string => ```text\n{wide}```\nexport fn docblock(source: string): string => source\n"
+    );
+    let long = "a".repeat(4_000);
+    for (library, body) in [
+        (&broken, "x\n```\necho ```roads\n".repeat(500) + "x"),
+        (&wide, format!("{long}\n").repeat(15)),
+        (
+            &wide,
+            format!("{}```\necho ```roads\n", format!("{long}\n").repeat(15)).repeat(20) + "x",
+        ),
+    ] {
+        let started = std::time::Instant::now();
+        assert_eq!(warnings(library, &body), Vec::<Value>::new());
+        assert!(started.elapsed().as_secs() < 30, "{:?}", started.elapsed());
+    }
+}

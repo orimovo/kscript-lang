@@ -2,7 +2,7 @@
 //! the braces, and in `total // count` the `//` starts a comment.
 use crate::{
     json::json,
-    maps::BTreeSet,
+    maps::{BTreeMap, BTreeSet},
     modules::Module,
     naming::{Item, visit},
     syntax::{self, E, S},
@@ -163,19 +163,23 @@ fn line_rules(module: &Module) -> Vec<LineRule> {
             problem,
         })
     };
-    let rows = text.into_iter().flat_map(str::lines);
-    rows.filter_map(rule).take(MOST_RULES).collect()
+    // A row that is no rule counts too, so no list of them is read at length.
+    let rows = text.into_iter().flat_map(str::lines).take(MOST_RULES);
+    rows.filter_map(rule).collect()
 }
 
 const MOST_RULES: usize = 16;
-/// A longer block or line is left to the library.
-const LONGEST_BLOCK: usize = 1 << 16;
+/// A longer line is left to the library.
 const LONGEST_LINE: usize = 4096;
+
+/// What one check spends on the line rules of all its blocks together, as the
+/// matcher counts its work. Lines past it are left to the library.
+const BLOCK_WORK: usize = 1 << 25;
 
 /// The first line that the rules call a mistake, or that is of another kind
 /// than a line before it. A line that no rule matches is left alone.
-fn broken_line(rules: &[LineRule], body: &str) -> Option<(usize, String)> {
-    if body.len() > LONGEST_BLOCK {
+fn broken_line(rules: &[LineRule], body: &str, left: &mut usize) -> Option<(usize, String)> {
+    if rules.is_empty() {
         return None;
     }
     let mut first: Option<&str> = None;
@@ -183,9 +187,19 @@ fn broken_line(rules: &[LineRule], body: &str) -> Option<(usize, String)> {
         if text.len() > LONGEST_LINE {
             continue;
         }
-        let found = rules
-            .iter()
-            .find(|rule| rule.line.is_match(text, true) == Ok(true));
+        let found = rules.iter().find(|rule| {
+            if *left == 0 {
+                return false;
+            }
+            let matched = rule.line.is_match(text, true) == Ok(true);
+            // A call costs something however short the line is.
+            let cost = crate::regex::owe(0).saturating_add(64);
+            *left = left.saturating_sub(cost);
+            matched
+        });
+        if *left == 0 && found.is_none() {
+            return None;
+        }
         let Some(rule) = found else { continue };
         if let Some(problem) = &rule.problem {
             return Some((at + 1, problem.clone()));
@@ -215,6 +229,10 @@ fn broken_blocks(graph: &[Module]) -> Vec<Value> {
     if !entry.source.contains("```") {
         return found;
     }
+    // Each library is read once, and all blocks share one limit of work.
+    let mut read = BTreeMap::new();
+    let mut left = BLOCK_WORK;
+    let owed = crate::regex::owe(0);
     visit(&entry.stmts, &mut |item| {
         let Item::Expr(expr) = item else { return };
         let E::Fence { label, body, .. } = &expr.kind else {
@@ -223,7 +241,8 @@ fn broken_blocks(graph: &[Module]) -> Vec<Value> {
         let Some(&id) = entry.imports.get(label.as_str()) else {
             return;
         };
-        if let Some((line, message)) = broken_line(&line_rules(&graph[id]), body) {
+        let rules = read.entry(id).or_insert_with(|| line_rules(&graph[id]));
+        if let Some((line, message)) = broken_line(rules, body, &mut left) {
             found.push(json!({
                 "code":"KS_BAD_BLOCK","severity":"warning",
                 "message":format!("Line {line} of this {label} block: {message}"),
@@ -231,6 +250,7 @@ fn broken_blocks(graph: &[Module]) -> Vec<Value> {
             }));
         }
     });
+    crate::regex::owe(owed);
     found
 }
 

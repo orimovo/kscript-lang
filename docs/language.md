@@ -3283,7 +3283,7 @@ two-way /\s*\w+\s*--\s*\w+/
 ```
 ````
 
-Each rule is a line: words, a space and a pattern. Each line of a block is matched whole against the patterns in turn, and the first that matches decides. Words after `!` are a problem, reported with the line number (`KS_BAD_BLOCK`). Lines of two different kinds in one block are reported too. A line that no rule matches is left alone, so the rules need not cover everything. They cannot see across lines beyond the kind, such as a name used twice. The first 16 rules count, and a block over 64 KiB or a line over 4,096 bytes is not tried.
+Each rule is a line: words, a space and a pattern. Each line of a block is matched whole against the patterns in turn, and the first that matches decides. Words after `!` are a problem, reported with the line number (`KS_BAD_BLOCK`). Lines of two different kinds in one block are reported too. A line that no rule matches is left alone, so the rules need not cover everything. They cannot see across lines beyond the kind, such as a name used twice. The first 16 rows count, whether or not each is a rule. A line over 4,096 bytes is not tried, and one check spends a limited amount of work on all its blocks together; what is past it is left to the library.
 
 ## Stylesheets: `kscript css`
 
