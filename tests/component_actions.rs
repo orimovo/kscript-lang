@@ -94,7 +94,7 @@ impl Project {
     fn refused(&self, source: &str) -> (String, String) {
         self.put("main.test.kscript", source);
         let (status, data) = self.run(&["check", "main.test.kscript"]);
-        assert_eq!(status, Some(3), "{source}\n{data}");
+        assert_eq!(status, Some(1), "{source}\n{data}");
         let d = &data["diagnostics"][0];
         let at = |key: &str| d[key].as_u64().unwrap() as usize;
         (

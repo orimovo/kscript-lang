@@ -101,7 +101,7 @@ fn invalid_uuid_literals_highlight_the_exact_value() {
     ] {
         let prefix = "// 🧭\nlet id: uuid = ";
         let source = format!("{prefix}'{text}'");
-        let error = Script::new(&source).invoke("check", &[], 3);
+        let error = Script::new(&source).invoke("check", &[], 1);
         assert_eq!(error["code"], code, "{text}: {error}");
         assert_eq!(error["start"], prefix.len());
         assert_eq!(error["end"], source.len());
@@ -150,7 +150,7 @@ fn uuid_members_use_the_same_catalogue_for_checking_and_completion() {
         ("->lower()", "KS_METHOD"),
         (" + 1", "KS_OPERATOR"),
     ] {
-        let error = Script::new(&format!("{prefix}{tail}")).invoke("check", &[], 3);
+        let error = Script::new(&format!("{prefix}{tail}")).invoke("check", &[], 1);
         assert_eq!(error["code"], code);
     }
 }

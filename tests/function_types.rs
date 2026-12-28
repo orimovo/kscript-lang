@@ -65,7 +65,7 @@ fn output(script: &Script, expected: &str) {
 
 // The first `marked` in the source is where the diagnostic starts.
 fn rejected(script: &Script, source: &str, action: &str, code: &str, marked: &str) {
-    let error = script.invoke(action, &[], 3);
+    let error = script.invoke(action, &[], if action == "check" { 1 } else { 3 });
     assert_eq!(error["code"], code, "{source}\n{error}");
     let start = error["start"].as_u64().unwrap() as usize;
     assert_eq!(start, source.find(marked).unwrap(), "{source}\n{error}");

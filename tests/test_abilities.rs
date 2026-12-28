@@ -12,12 +12,18 @@ use std::{
 };
 
 const TEST: &str = r#"export struct Ran { code: int, output: string, errors: string, built: string }
+export fn replace(target: function, with: function) { hostTestReplace(target, with) }
+export fn calls(target: function): list<any> => hostTestCalls(target)
+export fn listen(replies: list<string>): string => hostTestListen(false, replies)
+export fn mailServer(): string => hostTestListen(true, [])
+export fn heard(): list<string> => hostTestHeard()
+export fn server(file: string): string => hostTestServer(file)
 export fn run(file: string): map => hostTestRun(file, "", [])
 export fn build(file: string): Ran => hostTestBuild(file)
 export fn exec(built: string, input: string = "", args: list<string> = []): Ran => hostTestExec(built, input, args)
 export fn cli(words: list<string>, folder: string? = null, env: map? = null): Ran => hostTestCli(words, "", {folder: folder, env: env})
 "#;
-const CLOCK: &str = "export fn sleep(time: duration) { hostSleep(time) }\n";
+const CLOCK: &str = "export fn sleep(time: duration) { hostSleep(time) }\nexport fn millis(): int => hostClock()\nexport fn freeze(at: int?) { hostSetClock(at) }\n";
 const SNEAKY: &str = "export fn nothing() {}\n";
 const STARTER: &str = r#"import "kscript/process" as process
 export fn start(args: list<string>): any => process.run(args)
@@ -1006,4 +1012,296 @@ fn a_signal_to_the_group_leaves_nothing_running() {
             fs::read_dir(&temp).unwrap().next().is_none()
         });
     }
+}
+
+#[test]
+fn a_case_replaces_a_function_of_the_project_and_reads_its_calls() {
+    let test = r#"import "kscript/test" as test
+
+fn rate(from: string, to: string): int => throw Unexpected "the network"
+fn price(amount: int): int => amount * rate("EUR", "NOK")
+fn other(): int => 1
+
+fn testTheRateIsReplaced() {
+    test.replace(rate, fn(from: string, to: string): int => from == "EUR" ? 11 : 0)
+    assert(price(2) == 22)
+    assert(test.calls(rate) == [["EUR", "NOK"]])
+}
+
+fn testAValueOfTheFunctionIsReplacedToo() {
+    test.replace(rate, fn(from: string, to: string): int => 7)
+    let held = rate
+    assert(held("a", "b") == 7)
+    assert(test.calls(rate) == [["a", "b"]])
+}
+
+fn testTheNextCaseHasTheRealOne() {
+    assert(price(1) == 0)
+}
+
+fn testAnotherResultTypeIsRefused() {
+    test.replace(rate, fn(from: string, to: string): string => "eleven")
+}
+
+fn testAnotherNumberOfParametersIsRefused() {
+    test.replace(rate, other)
+}
+"#;
+    let p = Project::new(test);
+    let report = p.test(&[]);
+    let cases = report["result"]["cases"].as_array().unwrap();
+    let failed: Vec<_> = cases
+        .iter()
+        .filter(|case| case["passed"] == false)
+        .map(|case| case["name"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(
+        failed,
+        [
+            "testTheNextCaseHasTheRealOne",
+            "testAnotherResultTypeIsRefused",
+            "testAnotherNumberOfParametersIsRefused"
+        ],
+        "{report}"
+    );
+}
+
+#[test]
+fn a_script_that_a_case_starts_has_the_time_that_the_case_holds() {
+    let test = r#"import "kscript/test" as test
+import "kscript/clock" as clock
+
+fn testHeldTime() {
+    clock.freeze(1000000)
+    let first = test.run("now.kscript")
+    echo first->toJson()
+    assert(first.output == "1000000\n")
+    clock.freeze(clock.millis() + 3600000)
+    assert(test.run("now.kscript").output == "4600000\n")
+}
+
+fn testRealTimeAgain() {
+    assert(test.run("now.kscript").output != "4600000\n")
+}
+"#;
+    let p = Project::new(test);
+    p.write(
+        "app/now.kscript",
+        "import \"kscript/clock\" as clock\necho clock.millis()\n",
+    );
+    let out = p.command(&["lock", "now.kscript"]).output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let report = p.test(&[]);
+    assert_eq!(report["result"]["failed"], 0, "{report}");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn what_a_case_runs_ends_when_the_runner_is_killed() {
+    let p = Project::new("");
+    let test = format!(
+        "import \"kscript/process\" as process\nfn testStays() {{ assert(process.run([\"-c\", \"echo $$ > {}; exec sleep 30\"], timeout: 60s).code == 0) }}\n",
+        p.0.join("work/pid").display()
+    );
+    p.write("app/a.test.kscript", &test);
+    let shell = format!("sh={}", fs::canonicalize("/bin/sh").unwrap().display());
+    let mut run = p
+        .command(&["test", "a.test.kscript", "--exec", &shell])
+        .stdout(std::fs::File::create(p.0.join("work/report")).unwrap())
+        .spawn()
+        .unwrap();
+    let file = p.0.join("work/pid");
+    let wait = || std::thread::sleep(std::time::Duration::from_millis(20));
+    let mut id = String::new();
+    for _ in 0..500 {
+        id = fs::read_to_string(&file)
+            .unwrap_or_default()
+            .trim()
+            .to_owned();
+        if !id.is_empty() {
+            break;
+        }
+        wait();
+    }
+    let report = || fs::read_to_string(p.0.join("work/report")).unwrap_or_default();
+    assert!(!id.is_empty(), "{}", report());
+    run.kill().unwrap();
+    let _ = run.wait();
+    let alive = || {
+        let stat = fs::read_to_string(format!("/proc/{id}/stat")).unwrap_or_default();
+        !stat.is_empty() && !stat.contains(") Z")
+    };
+    for _ in 0..500 {
+        if !alive() {
+            return;
+        }
+        wait();
+    }
+    panic!("{id} is still there");
+}
+
+#[test]
+fn a_case_listens_takes_mail_and_serves_only_with_the_flag() {
+    let test = r#"import "kscript/test" as test
+
+fn testListener() {
+    let at = test.listen(["pong"])
+    assert(at->startsWith("127.0.0.1:"))
+}
+
+fn testSite() {
+    assert(test.server("site.kscript")->startsWith("127.0.0.1:"))
+}
+"#;
+    let p = Project::new(test);
+    p.write(
+        "app/site.kscript",
+        "import \"acme/web\" as web\nlet head = web.head()\n",
+    );
+    assert_eq!(p.failures(&[]), ["KS_GRANT", "KS_GRANT"]);
+}
+
+#[test]
+fn with_the_flag_a_case_hears_a_client_takes_mail_and_serves_its_site() {
+    use std::io::{Read, Write};
+    use std::net::{TcpListener, TcpStream};
+    let port = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let address = format!("127.0.0.1:{port}");
+    let test = r#"import "kscript/test" as test
+import "kscript/clock" as clock
+
+fn testListener() {
+    let at = test.listen(["pong"])
+    clock.sleep(1s)
+    assert(test.heard()[0] == "ping")
+}
+
+fn testMail() {
+    let at = test.mailServer()
+    clock.sleep(1s)
+    let mail = test.heard()
+    assert(mail.length >= 1 and mail[0]->contains("Subject: Hi") and mail[0]->contains("RCPT TO:<b@example.com>"))
+}
+
+fn testSite() {
+    let at = test.server("site.kscript")
+    clock.sleep(1s)
+}
+"#;
+    let p = Project::new(test);
+    p.write(
+        "app/site.kscript",
+        "import \"acme/web\" as web\nlet head = web.head()\necho web.reply(\"from the site\")\n",
+    );
+    let manifest = fs::read_to_string(p.0.join("app/kscript.json")).unwrap();
+    p.write(
+        "app/kscript.json",
+        &manifest.replace(
+            "\"acme/sneaky\":",
+            "\"acme/web\":{\"path\":\"libs/web\",\"host\":[\"listen\"]},\"acme/sneaky\":",
+        ),
+    );
+    p.write(
+        "app/libs/web/kscript.json",
+        r#"{"schemaVersion":1,"name":"acme/web","kind":"library","version":"1.0.0",
+        "exports":{".":"index.kscript"},"dependencies":{}}"#,
+    );
+    p.write(
+        "app/libs/web/index.kscript",
+        &format!("{WEB}export fn reply(body: string): bool => hostSend(\"HTTP/1.1 200 OK\\r\\nContent-Length: {{hostByteLength(body)}}\\r\\nConnection: close\\r\\n\\r\\n{{body}}\")\n"),
+    );
+    let out = p
+        .command(&["lock", "site.kscript", "--env", "dev"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let client = std::thread::spawn({
+        let address = address.clone();
+        move || {
+            // Each case opens its listener when the one before has ended.
+            let talk = |words: &[&str], wanted: &str| {
+                for _ in 0..2000 {
+                    if let Ok(mut to) = TcpStream::connect(&address) {
+                        let mut said = String::new();
+                        // A mail server speaks first, so wait for that one.
+                        if wanted.starts_with("221") {
+                            let mut greeting = [0; 3];
+                            let _ = to.set_read_timeout(Some(std::time::Duration::from_millis(50)));
+                            if to.read_exact(&mut greeting).is_err() || greeting != *b"220" {
+                                drop(to);
+                                std::thread::sleep(std::time::Duration::from_millis(100));
+                                continue;
+                            }
+                            let _ = to.set_read_timeout(None);
+                        }
+                        for word in words {
+                            let _ = to.write_all(word.as_bytes());
+                        }
+                        let _ = to.shutdown(std::net::Shutdown::Write);
+                        let _ = to.read_to_string(&mut said);
+                        if said.contains(wanted) {
+                            return said;
+                        }
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+                panic!("no answer with {wanted}");
+            };
+            talk(&["ping"], "pong");
+            talk(
+                &[
+                    "EHLO x\r\n",
+                    "MAIL FROM:<a@example.com>\r\n",
+                    "RCPT TO:<b@example.com>\r\n",
+                    "DATA\r\n",
+                    "Subject: Hi\r\n\r\nHello\r\n.\r\n",
+                    "QUIT\r\n",
+                ],
+                "221 bye",
+            );
+            talk(
+                &["GET / HTTP/1.1\r\nHost: localhost\r\n\r\n"],
+                "from the site",
+            );
+        }
+    });
+    let report = p.test(&["--listen", &address]);
+    assert_eq!(report["result"]["failed"], 0, "{report}");
+    client.join().unwrap();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_program_of_a_case_gets_no_variable_of_the_runner() {
+    let test = "import \"kscript/process\" as process\nfn testBare() { assert(process.run([\"-c\", \"env | grep -c KSCRIPT; true\"]).output == \"0\\n\") }\n";
+    let p = Project::new(test);
+    let shell = format!("sh={}", fs::canonicalize("/bin/sh").unwrap().display());
+    assert_eq!(p.failures(&["--exec", &shell]), [""; 0]);
+}
+
+#[test]
+fn a_taken_port_is_not_taken_for_the_served_site() {
+    let other = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = other.local_addr().unwrap().to_string();
+    let test = r#"import "kscript/test" as test
+
+fn testSite() {
+    let at = test.server("site.kscript")
+}
+"#;
+    let p = Project::new(test);
+    p.write("app/site.kscript", "echo 1\n");
+    assert_eq!(p.failures(&["--listen", &address]), ["KS_LISTEN"]);
 }

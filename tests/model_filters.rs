@@ -347,7 +347,7 @@ fn a_verb_without_its_import_names_the_library() {
         "import \"./safes.kscript\" as safes\necho safes.Safe()->where(id: 1)\n",
     );
     let (status, data) = p.invoke(&["check", "main.kscript"]);
-    assert_eq!(status, Some(3), "{data}");
+    assert_eq!(status, Some(1), "{data}");
     let error = &data["diagnostics"][0];
     assert_eq!(error["code"], "KS_METHOD", "{data}");
     assert_eq!(error["import"], "orm.kscript", "{data}");
@@ -449,7 +449,7 @@ export fn create(self: Model, values: Self.New): Model => self"
         p.put("orm.kscript", &lib);
         p.main("echo 1");
         let (status, data) = p.invoke(&["check", "main.kscript"]);
-        assert_eq!(status, Some(3), "{data}");
+        assert_eq!(status, Some(1), "{data}");
         assert_eq!(data["diagnostics"][0]["code"], code, "{data}");
     }
     // They stand for what a caller writes, so no result is one.
@@ -461,7 +461,7 @@ export fn create(self: Model): {ty} => self"
         p.put("orm.kscript", &lib);
         p.main("echo 1");
         let (status, data) = p.invoke(&["check", "main.kscript"]);
-        assert_eq!(status, Some(3), "{data}");
+        assert_eq!(status, Some(1), "{data}");
         assert_eq!(data["diagnostics"][0]["code"], "KS_TYPE", "{data}");
     }
 }

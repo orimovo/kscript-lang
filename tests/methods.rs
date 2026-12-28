@@ -297,7 +297,7 @@ fn signatures_and_caret_edits_follow_the_receiver_and_arity() {
         "{}->chunk(1)",
         "'x'->before('a',false,true)",
     ] {
-        let error = Script::new(&format!("echo {expr}")).invoke("check", &[], 3);
+        let error = Script::new(&format!("echo {expr}")).invoke("check", &[], 1);
         assert_eq!(error["code"], "KS_METHOD");
     }
 }
@@ -480,7 +480,7 @@ fn wrong_flags_and_rethrows_fail_at_the_source() {
         ),
         ("throw", "KS_THROW"),
     ] {
-        let result = Script::new(source).invoke("check", &[], 3);
+        let result = Script::new(source).invoke("check", &[], 1);
         assert_eq!(result["code"], code);
         assert!(result["end"].as_u64().unwrap() > result["start"].as_u64().unwrap());
     }
@@ -500,7 +500,8 @@ try => fail() catch Network => note(err.message) finally => note("done")
 
 // Language rules fixed after the contradictions audit. Each case keeps one rule.
 fn code(source: &str, action: &str) -> Value {
-    Script::new(source).invoke(action, &[], 3)["code"].clone()
+    let status = if action == "check" { 1 } else { 3 };
+    Script::new(source).invoke(action, &[], status)["code"].clone()
 }
 
 #[test]
@@ -710,7 +711,7 @@ echo v->bump(minor)
         ("v->bump(wibble)", "wibble"),
     ] {
         let source = format!("{prefix}{call}");
-        let error = Script::new(&source).invoke("check", &[], 3);
+        let error = Script::new(&source).invoke("check", &[], 1);
         assert_eq!(error["code"], "KS_ARGUMENT", "{source}");
         let start = prefix.len() + "v->bump(".len();
         assert_eq!(error["start"], start);

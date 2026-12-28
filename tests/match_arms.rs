@@ -3,7 +3,7 @@ use crate::support::program::{Program, rejects};
 
 /// `check` reports `code`.
 fn refuses(source: &str, code: &str) {
-    let found = Program::new(source).invoke("check", &[], 3);
+    let found = Program::new(source).invoke("check", &[], 1);
     assert_eq!(found["code"], code, "{source}\n{found}");
 }
 

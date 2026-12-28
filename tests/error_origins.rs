@@ -108,7 +108,7 @@ fn only_the_name_of_a_catch_can_be_asked() {
         "try { echo 1 } catch err {\n    let other = {a: 1}\n    echo other->where()\n}",
         "try { echo 1 } catch err {\n    echo [1]->map(fn(err: map) => err->where())\n}",
     ] {
-        let failed = Program::new(source).invoke("check", &[], 3);
+        let failed = Program::new(source).invoke("check", &[], 1);
         assert_eq!(failed["code"], "KS_METHOD", "{failed}");
     }
 }

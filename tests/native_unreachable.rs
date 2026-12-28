@@ -218,14 +218,7 @@ fn main(n: int = 2) {
             for lines in [printed(&built), run["output"].as_str().unwrap()] {
                 assert_eq!(
                     lines.lines().collect::<Vec<_>>(),
-                    [
-                        "4",
-                        "0.5",
-                        "1.4142135623730951",
-                        "4.0",
-                        "4",
-                        "4398046511104"
-                    ],
+                    ["4", "0.5", "1.4142135623731", "4.0", "4", "4398046511104"],
                 );
             }
             // 2 to the power of 63 does not fit a whole number.

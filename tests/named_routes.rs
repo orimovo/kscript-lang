@@ -81,7 +81,7 @@ impl Project {
     fn reject(&self, main: &str, code: &str, (line, offending): (&str, &str), file: &str) {
         self.put("main.kscript", main);
         let (status, data, _) = self.invoke(&["check", "main.kscript"]);
-        assert_eq!(status, Some(3), "{data}");
+        assert_eq!(status, Some(1), "{data}");
         let d = &data["diagnostics"][0];
         assert_eq!(d["code"], code, "{data}");
         assert!(d["file"].as_str().unwrap().ends_with(file), "{data}");

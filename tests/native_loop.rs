@@ -167,7 +167,7 @@ fn probe() {
     assert_eq!(s.location, (7, 17));
     let mut s = state(3000);
     s.locals[0] = Val::Bool(true);
-    s.depth = 256;
+    s.depth = 1000;
     assert_eq!(f7(&mut s, 0).unwrap_err(), LIMIT);
     assert_eq!(s.location, (7, 18));
 }

@@ -20,6 +20,7 @@ mod bodies;
 mod built_files;
 #[cfg(any(feature = "lsp", feature = "mcp", feature = "host"))]
 mod catalogue;
+mod check_many;
 mod checked;
 #[cfg(feature = "ide")]
 mod chrome;
@@ -177,6 +178,19 @@ use kscript_meter as meter;
 use serde_json::Value;
 use std::{env, fs, path::Path, process::ExitCode};
 use syntax::read;
+
+/// Whether the command is `check`.
+static CHECKING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// How a command that found mistakes ends: `check` with 1, so that a build can
+/// tell them from a script that failed, which is 3.
+fn found_status() -> u8 {
+    if CHECKING.load(std::sync::atomic::Ordering::Relaxed) {
+        1
+    } else {
+        3
+    }
+}
 
 #[cfg(not(feature = "stats_alloc"))]
 #[global_allocator]
@@ -1412,6 +1426,7 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         terminal::result(&args, &result, human);
         return Ok(ExitCode::SUCCESS);
     }
+    let many = check_many::targets(&mut args)?;
     #[cfg(feature = "host")]
     entry::expand(&mut args)?;
     // The library knows what its command takes.
@@ -1947,6 +1962,7 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
     }
     let (mut fix, mut strict) = (false, false);
     if args.first().is_some_and(|action| action == "check") {
+        CHECKING.store(true, std::sync::atomic::Ordering::Relaxed);
         let mut taken = |wanted: &str| {
             let count = args.len();
             args.retain(|flag| flag != wanted);
@@ -1962,27 +1978,39 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         ));
     }
     #[allow(unused_mut)] // Without tools there is nothing to take.
-    let mut run = || {
+    let mut run = |args: &[String]| {
         command(
-            &args,
+            args,
             environment,
             script && !json_mode || human,
             #[cfg(all(feature = "host", feature = "ide"))]
             lifecycle.take(),
         )
     };
-    #[cfg(feature = "lsp")]
-    let data = match args.get(1) {
-        Some(file) if fix => mend::run(Path::new(file), &mut run),
-        _ => run(),
-    }?;
-    #[cfg(not(feature = "lsp"))]
-    let data = match fix {
-        true => Err(diagnostic(
-            "KS_FIX_UNAVAILABLE",
-            "Fix mistakes with the developer CLI. This one lists them.",
-        )),
-        false => run(),
+    #[allow(unused_mut)] // As for `run`.
+    let mut one = |args: &[String]| -> Result<Value> {
+        #[cfg(feature = "lsp")]
+        let data = match args.get(1) {
+            Some(file) if fix => mend::run(Path::new(file), &mut || run(args)),
+            _ => run(args),
+        };
+        #[cfg(not(feature = "lsp"))]
+        let data = match fix {
+            true => Err(diagnostic(
+                "KS_FIX_UNAVAILABLE",
+                "Fix mistakes with the developer CLI. This one lists them.",
+            )),
+            false => run(args),
+        };
+        data
+    };
+    let data = match &many {
+        Some(files) => check_many::run(files, environment != "prod", &mut |file| {
+            let mut words = args.clone();
+            words[1] = file.to_owned();
+            one(&words)
+        }),
+        None => one(&args),
     }?;
     if let Value::String(output) = &data {
         // With nothing to add it does not wait for whoever reads the rest.
@@ -2000,7 +2028,7 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
     };
     Ok(ExitCode::from(
         if has("error") || strict && has("warning") {
-            3
+            found_status()
         } else {
             runtime::exit_code()
         },
@@ -2343,7 +2371,17 @@ fn main() -> ExitCode {
                 {
                     schedule::RAN_OUT
                 }
-                _ => 3,
+                // A limit, or a check that was not done at all, is no mistake of
+                // the source.
+                Some(
+                    "KS_MEMORY"
+                    | "KS_STEP_LIMIT"
+                    | "KS_TIMEOUT"
+                    | "KS_TOOL_ENVIRONMENT"
+                    | "KS_FIX_UNAVAILABLE"
+                    | "KS_JOBS_NOW",
+                ) => 3,
+                _ => found_status(),
             };
             let report = report(error);
             if human {

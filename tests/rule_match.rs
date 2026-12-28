@@ -84,7 +84,7 @@ impl Project {
 
 // The error, whose span must start at `at` and cover it.
 fn fails(source: &str, code: &str, at: &str) -> Value {
-    let error = Project::new(source).invoke("check", &[], 3);
+    let error = Project::new(source).invoke("check", &[], 1);
     assert_eq!(error["code"], code, "{source}\n{error}");
     let start = error["start"].as_u64().unwrap() as usize;
     let end = error["end"].as_u64().unwrap() as usize;
@@ -312,7 +312,7 @@ fn a_malformed_rule_match_fails_at_its_span() {
         "enum E {{ {} }}\nstruct R {{\n{fields}    rule match ({names}) {{\n{lines}any => [] }}\n}}\n",
         members.join(", ")
     );
-    let error = Project::new(&source).invoke("check", &[], 3);
+    let error = Project::new(&source).invoke("check", &[], 1);
     assert_eq!(error["code"], "KS_LIMIT");
 }
 
@@ -401,7 +401,7 @@ echo e(Filter.shut)
     let app = Project::new(
         "enum Look { found(id: int), gone }\nfn f(r: Look) => match r { Look.found(any) => any, Look.gone => 1 }\n",
     );
-    app.invoke("check", &[], 3);
+    app.invoke("check", &[], 1);
 }
 
 #[test]
@@ -419,7 +419,7 @@ fn an_arm_that_skips_with_any_cannot_read_an_outer_any() {
             let source = format!(
                 "{LOOK}{outer}let r = Look.found(id: 9)\necho match r {{ {arm}, _ => 0 }}\n"
             );
-            let error = Project::new(&source).invoke("check", &[], 3);
+            let error = Project::new(&source).invoke("check", &[], 1);
             assert_eq!(error["code"], "KS_NAME", "{source}");
             let start = error["start"].as_u64().unwrap() as usize;
             assert!(source[start..].starts_with(at), "{source}\n{error}");

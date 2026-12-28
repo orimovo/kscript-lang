@@ -4,6 +4,7 @@
 //! An entry is rejected unless that is proved from its instructions and those
 //! of every function it can call.
 use super::*;
+use crate::syntax::{S, Stmt};
 use std::fmt::Write as _;
 
 const MUTABLE: &str = "A parallel entry cannot use a var binding. Copy it into a let first";
@@ -33,6 +34,15 @@ const DYNAMIC: &str = "A parallel entry cannot call a function value or a contra
 /// A result's type name is for diagnostics. A nested result is abbreviated
 /// and the whole name capped, or each level of nesting would double it.
 const NAME_LIMIT: usize = 120;
+
+/// Whether the work reads what another `spawn` gave.
+fn waits(work: &Expr) -> bool {
+    let mut found = false;
+    crate::naming::expr(work, &mut |item| {
+        found |= matches!(item, crate::naming::Item::Expr(e) if matches!(e.kind, E::Await(_)));
+    });
+    found
+}
 
 /// The instructions of one entry, checked once every function has a body.
 pub(super) struct Entry {
@@ -87,6 +97,81 @@ impl Compiler<'_, '_> {
             });
         }
         Ok(format!("#{}", self.cx.record(fields)))
+    }
+
+    /// The `spawn`s that stand one after another at the start of `body`, as
+    /// one `parallel` block: their reads are started together. Gives how many
+    /// statements that took. One whose work waits for another starts anew.
+    pub(super) fn spawn(&mut self, body: &[Stmt]) -> Result<usize> {
+        let mut taken = Vec::new();
+        for stmt in body {
+            let S::Bind {
+                mode,
+                name,
+                ty,
+                value,
+            } = &stmt.kind
+            else {
+                break;
+            };
+            let E::Spawn(work) = &value.kind else {
+                break;
+            };
+            if mode != "let" || !taken.is_empty() && waits(work) {
+                break;
+            }
+            taken.push((stmt, name, ty, work));
+        }
+        let entries = taken
+            .iter()
+            .map(|(_, name, _, work)| ((*name).clone(), (***work).clone()))
+            .collect();
+        let entries = Expr {
+            kind: E::Map(entries, vec![]),
+            ..(**taken[0].3).clone()
+        };
+        let made = self.parallel(&entries)?;
+        let all = self.slot()?;
+        self.emit(Op::Store(all));
+        let rules = &self.cx.program.rules;
+        let id = rule_id(&made).ok_or_else(|| err("KS_TYPE", self.at, "Not a record"))?;
+        let kinds = rules[id].fields.clone();
+        for (stmt, name, ty, work) in &taken {
+            self.at = (stmt.start, stmt.end);
+            let mut kind = kinds[*name].clone();
+            self.emit(Op::Load(all));
+            let key = self.key(name);
+            self.emit(Op::String(key));
+            self.emit(Op::Index);
+            if let Some(declared) = ty {
+                let expected = self.cx.checked_type(self.module, declared, self.at)?;
+                self.cast(&kind, &expected, Some(&***work))?;
+                kind = expected;
+            }
+            let slot = self.bind(name, kind, false)?;
+            self.emit(Op::Store(slot));
+            let scope = self.scopes.last_mut().unwrap();
+            if let Some(binding) = scope.get_mut(*name) {
+                binding.task = true;
+            }
+        }
+        Ok(taken.len())
+    }
+
+    /// `await name`: the value that `spawn` gave. The work is done, since a
+    /// `spawn` ends no later than the statements it stands with.
+    pub(super) fn awaited(&mut self, name: &Expr) -> Result<String> {
+        let E::Name(name) = &name.kind else {
+            unreachable!("the parser gives a name")
+        };
+        let found = self.scopes.iter().rev().find_map(|scope| scope.get(name));
+        let Some(binding) = found.filter(|binding| binding.task) else {
+            let message = "await takes a name that spawn gave";
+            return Err(err("KS_PARALLEL", self.at, message));
+        };
+        let (slot, kind) = (binding.slot, binding.kind.clone());
+        self.emit(Op::Load(slot));
+        Ok(kind)
     }
 
     // The rules only the enclosing frame can decide.

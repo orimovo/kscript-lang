@@ -93,14 +93,23 @@ impl State {
     }
 
     // The failure `code` as a value, when its name can be caught.
-    fn mistake(&mut self, code: &str) -> Option<Val> {
+    fn mistake(&mut self, code: &str) -> Result<Option<Val>, &'static str> {
         let null = self.null == self.location;
+        let said = memory::mark().filter(|_| code == LIMIT);
+        // A stop of the whole run comes before a limit of one call.
+        if said.is_some() {
+            let owed = runtime::may_catch()?;
+            self.remaining = self.remaining.saturating_sub(owed);
+        }
         // Any other failure keeps the callers that were noted for it.
-        if !faults::known(code, null) {
-            return None;
+        if said.is_none() && !faults::known(code, null) {
+            return Ok(None);
         }
         let (_, places) = runtime::uncaught("", Some(self.location));
-        faults::caught(code, null, places)
+        Ok(match said {
+            Some(said) => Some(faults::limit(said, places)),
+            None => faults::caught(code, null, places),
+        })
     }
 
     fn tick(&mut self, function: usize, offset: usize) -> Result<(), &'static str> {
@@ -130,9 +139,27 @@ impl State {
         Ok(())
     }
 
-    fn check_frame(&self, slots: usize) -> Result<(), &'static str> {
-        if self.depth >= 256 || runtime::stack() < self.floor || self.locals.len() + slots > 65_536 { return Err(LIMIT) }
+    // Asks and changes nothing, for code that has another way if it does not.
+    fn frame_fits(&self, slots: usize) -> bool {
+        self.depth < runtime::FRAMES && runtime::stack() >= self.floor && self.locals.len() + slots <= 65_536
+    }
+
+    fn check_frame(&mut self, slots: usize) -> Result<(), &'static str> {
+        if self.depth >= runtime::FRAMES { return Err(self.too_deep()?) }
+        if !self.frame_fits(slots) { return Err(LIMIT) }
         Ok(())
+    }
+
+    // A call too deep, which `catch Limit` takes. Its value is made here,
+    // where the call is refused, so no other failure can pass for it.
+    #[cold]
+    fn too_deep(&mut self) -> Result<&'static str, &'static str> {
+        let owed = runtime::may_catch()?;
+        self.remaining = self.remaining.saturating_sub(owed + self.depth);
+        let (_, places) = runtime::uncaught("", Some(self.location));
+        self.thrown = Some(faults::limit("Too much recursion", places));
+        memory::deep();
+        Ok(LIMIT)
     }
 
     fn store_int(&mut self, slot: usize, value: i64) {

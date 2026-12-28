@@ -36,7 +36,11 @@ impl Project {
             .unwrap();
         let mut result: Value = serde_json::from_slice(&output.stdout).unwrap();
         if let Some(code) = failure {
-            assert_eq!(output.status.code(), Some(3), "{result}");
+            assert_eq!(
+                output.status.code(),
+                Some(crate::support::stopped(action)),
+                "{result}"
+            );
             assert_eq!(result["diagnostics"][0]["code"], code, "{result}");
             result["diagnostics"][0].take()
         } else {

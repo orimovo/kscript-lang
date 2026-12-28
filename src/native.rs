@@ -1186,7 +1186,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             };
             // A mistake in a value becomes one only for a handler that names it.
             let made = if body.ops.iter().any(|op| matches!(op, Op::Guard(_, true))) {
-                "if let Err(code)=&result && s.thrown.is_none() && guards.iter().any(|(_,all)|*all) {s.thrown=s.mistake(code);}"
+                "if let Err(code)=&result && s.thrown.is_none() && guards.iter().any(|(_,all)|*all) {match s.mistake(code){Ok(value)=>s.thrown=value,Err(stop)=>return Err(stop.into())}}"
             } else {
                 ""
             };
@@ -1364,7 +1364,7 @@ fn range_batch(
 
     let mut out = format!("if s.stack.len() + {} <= 65536", batch.peak);
     if let Some(slots) = batch.frame {
-        write!(out, " && s.check_frame({slots}).is_ok()").unwrap();
+        write!(out, " && s.frame_fits({slots})").unwrap();
     }
     // Recent literal stores are candidates only. Guard *every* input in
     // case a branch or slot reuse changed it. Host code must keep polling.

@@ -541,6 +541,7 @@ fn a_drawing_offers_its_symbols() {
 }
 
 /// 07-079
+#[cfg(feature = "css")]
 #[test]
 fn a_stylesheet_is_checked_while_it_is_typed() {
     let Some(mut c) = Client::editor() else {

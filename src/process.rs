@@ -274,7 +274,10 @@ fn collect(
     child: &mut Child,
     deadline: Instant,
     permit: &Arc<Permit>,
-    input: Option<String>,
+    input: Option<Vec<u8>>,
+    // Given under a guard: the input stays open until this sender is dropped,
+    // as the guard reads its end as the runner being gone.
+    held: Option<mpsc::Receiver<()>>,
 ) -> Checked<Val> {
     // Drain both streams concurrently. Waiting for one to close before
     // draining the other can deadlock a child writing more than a pipeful.
@@ -309,14 +312,18 @@ fn collect(
         let hold = Arc::clone(permit);
         thread::Builder::new()
             .spawn(move || {
-                let result = match stdin.write_all(input.as_bytes()) {
+                let result = match stdin.write_all(&input) {
                     // It has read as much as it wanted.
                     Err(error) if error.kind() != ErrorKind::BrokenPipe => Err("KS_IO"),
                     _ => Ok(String::new()),
                 };
-                drop(stdin);
+                let stdin = held.map(|held| (held, stdin));
                 drop(hold);
                 let _ = tx.send(result.map(|value| (2, value)));
+                if let Some((held, stdin)) = stdin {
+                    let _ = held.recv();
+                    drop(stdin);
+                }
             })
             .map_err(|_| "KS_IO")?;
         count += 1;
@@ -418,7 +425,7 @@ fn command(
 /// Starts it and waits for its end. With `show` it writes to the streams of
 /// this process, and its texts are empty.
 fn finish(
-    mut command: Command,
+    #[cfg_attr(feature = "testing", allow(unused_mut))] mut command: Command,
     deadline: Instant,
     input: Option<String>,
     show: bool,
@@ -428,6 +435,20 @@ fn finish(
     }
     let permit = Permit::acquire()?;
     remaining(deadline)?;
+    let input = input.map(String::into_bytes);
+    // A program that a case starts ends with the run, however that is stopped.
+    #[cfg(feature = "testing")]
+    let (mut command, input, guarded) = match !show && crate::test_runner::calls::running() {
+        true => {
+            let (guard, framed) = crate::test_runner::calls::guarded(&command, input)?;
+            (guard, Some(framed), true)
+        }
+        false => (command, input, false),
+    };
+    #[cfg(not(feature = "testing"))]
+    let guarded = false;
+    let (keep, held) = mpsc::channel();
+    let held = guarded.then_some(held);
     let output = || {
         if show {
             Stdio::inherit()
@@ -444,8 +465,18 @@ fn finish(
         .stdout(output())
         .stderr(output());
     let mut child = start(&mut command).map_err(|_| "KS_IO")?;
-    let result = collect(&mut child, deadline, &permit, input);
+    let result = collect(&mut child, deadline, &permit, input, held);
+    drop(keep);
     if result.is_err() {
+        // A guard ends its program once the input closes.
+        if guarded {
+            for _ in 0..500 {
+                if !matches!(child.try_wait(), Ok(None)) {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+        }
         terminate(child, permit);
     }
     result

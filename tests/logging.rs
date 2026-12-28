@@ -371,7 +371,7 @@ fn testEachCaseStartsEmpty() { assert(read.entries().length == 0) }
 fn only_a_test_reads_the_entries() {
     let source = "import \"acme/entries\" as read\necho read.entries().length";
     let project = libraries(Program::new(source));
-    assert_eq!(project.invoke("check", &[], 3)["code"], "KS_TEST_ONLY");
+    assert_eq!(project.invoke("check", &[], 1)["code"], "KS_TEST_ONLY");
     // The calls belong to a library, not to a script.
     rejects("hostLog(\"info\", \"m\", null, {})", "KS_CALL", "hostLog");
 }

@@ -463,15 +463,15 @@ mod tests {
         for (block, code) in [
             // The later entry fails first in time.
             (
-                "let r = parallel { a: outside(200000), b: down(300) }",
+                "let r = parallel { a: outside(200000), b: down(1100) }",
                 "KS_INDEX",
             ),
             (
-                "let r = parallel { a: down(300), b: outside(200000) }",
+                "let r = parallel { a: down(1100), b: outside(200000) }",
                 "KS_RESOURCE_LIMIT",
             ),
             (
-                "let r = parallel { a: work(20000), b: down(300), c: work(20000) }",
+                "let r = parallel { a: work(20000), b: down(1100), c: work(20000) }",
                 "KS_RESOURCE_LIMIT",
             ),
             // Each entry fits the step budget alone.

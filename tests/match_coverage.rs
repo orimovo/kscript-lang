@@ -63,7 +63,7 @@ impl Project {
 // Multibyte text and CRLF line ends sit before every failure.
 fn fails(body: &str, code: &str, bad: &str) -> Value {
     let source = format!("// 🧭 π\r\n{body}\r\n");
-    let diagnostic = Project::new(&source).invoke("check", &[], 3);
+    let diagnostic = Project::new(&source).invoke("check", &[], 1);
     let start = source.rfind(bad).unwrap();
     assert_eq!(diagnostic["code"], code, "{body}: {diagnostic}");
     assert_eq!(diagnostic["start"], start, "{body}: {diagnostic}");
@@ -215,7 +215,7 @@ fn open_inputs_still_need_a_wildcard_and_a_wildcard_after_gaps_is_fine() {
     ] {
         fails(body, "KS_SYNTAX", "}");
     }
-    let error = Project::new("fn f(x: int) => match x {}").invoke("check", &[], 3);
+    let error = Project::new("fn f(x: int) => match x {}").invoke("check", &[], 1);
     assert_eq!(error["code"], "KS_SYNTAX");
     let app = Project::new(&format!(
         "{AUTH}fn f(a: Auth): int => match a {{ Auth.guest => 0, _ => 1 }}\necho f(Auth.guest)\necho f(Auth.user(id: 1))"
@@ -228,7 +228,7 @@ fn describe_and_diagnostics_carry_the_arms_to_add() {
     let app = Project::new(&format!(
         "{AUTH}fn f(a: Auth) => match a {{ Auth.guest => 1 }}"
     ));
-    let error = app.invoke("check", &[], 3);
+    let error = app.invoke("check", &[], 1);
     assert_eq!(error["explain"], "kscript explain KS_MATCH");
     assert_eq!(error["arms"], json!(["Auth.admin(id)", "Auth.user(id)"]));
 }

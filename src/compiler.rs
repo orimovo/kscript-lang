@@ -59,6 +59,7 @@ mod instances;
 mod iteration;
 mod literals;
 mod mappings;
+mod schema;
 mod written;
 use literals::CIRCLE;
 pub(crate) use literals::near_miss;
@@ -370,10 +371,23 @@ pub struct Compiled {
     sources: Vec<(String, Vec<Span>)>,
     // Whether each body belongs to the application rather than a package.
     own: Vec<bool>,
+    // The body that stands for a declared function used as a value, and the
+    // body of that function. `test.replace` is given the first.
+    #[cfg(feature = "testing")]
+    wraps: Vec<(usize, usize)>,
     // The function that starts a script.
     entry: Option<usize>,
 }
 impl Compiled {
+    /// Whether each body is the application's rather than a package's.
+    #[cfg(feature = "testing")]
+    pub(crate) fn own(&self) -> &[bool] {
+        &self.own
+    }
+    #[cfg(feature = "testing")]
+    pub(crate) fn wraps(&self) -> &[(usize, usize)] {
+        &self.wraps
+    }
     pub fn disassemble(&self) -> Value {
         let bodies:Vec<_>=self.program.bodies.iter().enumerate().map(|(id,body)|{
             let (file,spans)=&self.sources[id];
@@ -435,6 +449,8 @@ struct Binding {
     model: Option<queries::Model>,
     // A `let` or `const` of texts that are written in the program.
     written: bool,
+    // `spawn` gave it, so only `await` reads it.
+    task: bool,
     #[cfg(feature = "debug")]
     start_pc: usize,
 }
@@ -617,12 +633,34 @@ fn rule_literal(e: &Expr, blocks: &Blocks<'_>) -> Option<std::result::Result<Val
     literal(e, blocks)
 }
 
+/// The text of a number written where a decimal goes, so that it is exact and
+/// never a binary fraction first, and how many instructions the number built.
+fn written_decimal(e: &Expr) -> Option<(Expr, usize)> {
+    let number = |e: &Expr| match &e.kind {
+        E::Int(n) => Some(n.to_string()),
+        E::Float(n) if n.is_finite() => Some(format!("{n}")),
+        _ => None,
+    };
+    let (text, built) = match &e.kind {
+        E::Unary(sign, of) if sign == "-" => (format!("-{}", number(of)?), 2),
+        _ => (number(e)?, 1),
+    };
+    let written = Expr {
+        kind: E::Str(text),
+        start: e.start,
+        end: e.end,
+    };
+    Some((written, built))
+}
+
 // The declared type a `#id[]` list holds.
 pub(crate) fn item_rule(t: &str) -> Option<usize> {
     rule_id(t.trim_end_matches('?').strip_suffix("[]")?)
 }
 
 pub(crate) const REFINEMENT_BASES: &[&str] = &["int", "handle", "string"];
+// Made only by a setting where a type is used, as `uuid(version: 4)`.
+const SET_BASES: &[&str] = &["email", "uuid"];
 
 // Add the fields of the interfaces `decl` composes with `with [..]`.
 #[inline(never)]
@@ -742,8 +780,10 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
         "enum" if !decl.members.is_empty() => "string",
         // Only a component has no field at all.
         "interface" => "map",
+        "set" if decl.name.contains('#') => "set",
         other => REFINEMENT_BASES
             .iter()
+            .chain(SET_BASES.iter().filter(|_| decl.name.contains('#')))
             .copied()
             .find(|&name| name == other)
             .ok_or_else(|| err("KS_TYPE", at, "Expected int, handle or string"))?,
@@ -757,7 +797,7 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
         return Err(err("KS_REFINEMENT", at, "Mapping flags need a string base"));
     }
     let pattern = match decl.pattern.as_deref() {
-        Some((text, flags, start, end)) if base == "string" => {
+        Some((text, flags, start, end)) if base == "string" || SET_BASES.contains(&base) => {
             // A quoted pattern with an escape has no place in the source for
             // each of its characters.
             let plain = end - start == text.len() + 2 + flags.len();
@@ -852,6 +892,9 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
         }
     }
     compose(cx, owner, decl, at, &mut rule)?;
+    if let Some(item) = rule.fields.get("#item") {
+        rule.name = format!("set<{item}>");
+    }
     maps::sort(&mut rule.variants);
     // An error has its status there, see `answers`.
     for item in decl.choices.iter().filter(|_| !decl.error) {
@@ -1894,8 +1937,19 @@ impl<'a> Context<'a> {
         }
         Ok(Some(id))
     }
+    /// What the items of the set type `id` are.
+    fn set_item(&self, id: usize) -> Option<&str> {
+        let rule = &self.program.rules[id];
+        let item = rule.fields.get("#item").filter(|_| rule.base == "set");
+        item.map(String::as_str)
+    }
+
     fn underlying<'s>(&self, t: &'s str) -> std::borrow::Cow<'s, str> {
         if let Some(id) = rule_id(t) {
+            if let Some(item) = self.set_item(id) {
+                let optional = if t.ends_with('?') { "?" } else { "" };
+                return format!("{item}[]{optional}").into();
+            }
             let base = self.program.rules[id].base;
             return if t.ends_with('?') {
                 format!("{base}?").into()
@@ -2821,6 +2875,12 @@ fn compile_with_root(
         notes: cx.notes,
         sources,
         own,
+        #[cfg(feature = "testing")]
+        wraps: cx
+            .closures
+            .iter()
+            .filter_map(closures::Compiled::wraps)
+            .collect(),
         symbols: json!(symbols),
         // Inline rules and payload records have no descriptor of their own.
         types: json!(
@@ -3141,6 +3201,7 @@ impl Compiler<'_, '_> {
                     name.into(),
                     Binding {
                         written: false,
+                        task: false,
                         slot,
                         kind,
                         mutable,
@@ -3195,6 +3256,7 @@ impl Compiler<'_, '_> {
             "any".into(),
             Binding {
                 written: false,
+                task: false,
                 slot,
                 kind: SKIPPED.into(),
                 mutable: false,
@@ -3217,14 +3279,29 @@ impl Compiler<'_, '_> {
                 "This arm skips a field with any. Name the field to read it",
             ));
         }
-        self.scopes
-            .iter()
-            .rev()
-            .find_map(|scope| scope.get(name))
-            .cloned()
-            .ok_or_else(|| self.unknown_name(name))
+        match self.scopes.iter().rev().find_map(|scope| scope.get(name)) {
+            Some(binding) if binding.task => Err(err(
+                "KS_PARALLEL",
+                self.at,
+                "spawn gave this: read it with await",
+            )),
+            Some(binding) => Ok(binding.clone()),
+            None => Err(self.unknown_name(name)),
+        }
     }
     fn cast(&mut self, actual: &str, expected: &str, value: Option<&Expr>) -> Result<()> {
+        // A number written where a decimal goes is read from its digits, so
+        // the binary fraction that was just built is taken back.
+        if expected.trim_end_matches('?') == "decimal"
+            && matches!(actual, "int" | "float")
+            && let Some((written, built)) = value.and_then(written_decimal)
+        {
+            let kept = self.body.ops.len().saturating_sub(built);
+            self.body.ops.truncate(kept);
+            self.spans.truncate(kept);
+            let actual = self.expr(&written)?;
+            return self.cast(&actual, expected, Some(&written));
+        }
         let start = self.body.ops.len();
         self.cast_argument(actual, expected, value, false)?;
         if let Some(value) = value {
@@ -3389,7 +3466,33 @@ impl Compiler<'_, '_> {
             self.same_model_id(id, rule_id(actual), where_)?;
             let nullable = expected.ends_with('?');
             let rule = &self.cx.program.rules[id];
-            let literal = if let Some(e) = value
+            // A set is made by the check below, whatever builds its list.
+            let set = self.cx.set_item(id).map(str::to_owned);
+            // Its items are put in order, which only these have.
+            if let Some(item) = &set
+                && !matches!(
+                    self.cx.underlying(item).as_ref(),
+                    "string" | "int" | "bool" | "email" | "uuid" | "filePath" | "handle"
+                )
+            {
+                return Err(err("KS_TYPE", where_, "A set holds text or whole numbers"));
+            }
+            if let Some(item) = &set
+                && let Some(Expr {
+                    kind: E::List(items),
+                    ..
+                }) = value
+            {
+                for e in items {
+                    if let Some(lit) = literal(e, self.blocks()) {
+                        lit.and_then(|v| v.coerce(item))
+                            .map_err(|code| err(&code, span(e), "Invalid set item"))?;
+                    }
+                }
+            }
+            let literal = if set.is_some() {
+                None
+            } else if let Some(e) = value
                 && let E::Property(_, member, _, _) = &e.kind
                 && self.enum_member(e)?.is_some()
             {
@@ -3406,7 +3509,11 @@ impl Compiler<'_, '_> {
                     .map_err(|code| refused(rule, &lit, &code, where_, text))?;
                 // Store the validated representation, including conversions
                 // where the source literal has a different base type.
-                if let Some(checked) = checked {
+                // An email or uuid has no constant of its own, so the check
+                // below converts the text when it runs.
+                if let Some(checked) =
+                    checked.filter(|c| !matches!(c, Val::Email(_) | Val::Uuid(_)))
+                {
                     let op = match checked {
                         Val::Handle(s) => Op::Handle(self.key(&s)),
                         Val::Str(s) => Op::String(self.key(&s)),
@@ -3419,10 +3526,11 @@ impl Compiler<'_, '_> {
             let actual_base = self.cx.underlying(actual);
             let base = actual_base.trim_end_matches('?');
             let compatible = base == rule.base
+                || set.is_some() && receiver(base) == "list"
                 || matches!(base, "any" | "null")
                 || base.contains('|')
                 || (choice && base == "bool")
-                || (base == "string" && rule.base == "handle")
+                || (base == "string" && matches!(rule.base, "handle" | "email" | "uuid"))
                 || (text_native(base) && rule.base == "string");
             if !compatible {
                 // An exported block of another file is a function that builds it.
@@ -3753,7 +3861,10 @@ impl Compiler<'_, '_> {
         Ok(())
     }
     fn each_statement(&mut self, body: &[Stmt]) -> Result<()> {
-        for stmt in body {
+        let mut rest = body;
+        while let Some((stmt, after)) = rest.split_first() {
+            let here = rest;
+            rest = after;
             self.at = (stmt.start, stmt.end);
             #[cfg(feature = "debug")]
             if let Some(info) = &mut self.debug
@@ -3803,6 +3914,10 @@ impl Compiler<'_, '_> {
                     ty: declared,
                     value,
                 } => {
+                    if mode == "let" && matches!(value.kind, E::Spawn(_)) {
+                        rest = &here[self.spawn(here)?..];
+                        continue;
+                    }
                     // `let g = fn(x) => ...`, `let g = double` or `let g = lib.double`
                     // name a function. Calls expand or call it, as for a local function.
                     if mode == "let"
@@ -3861,6 +3976,7 @@ impl Compiler<'_, '_> {
                     let model = self.declared_model(name, value).or(self.model.take());
                     // Read before the name is declared, which may hide one.
                     let written = mode != "var" && self.holds_sql() && self.is_written(value);
+                    self.note_kept_old(name, value, &kind);
                     let slot = self.declare(name, kind, mode == "var")?;
                     if let Some(b) = self.scopes.last_mut().unwrap().get_mut(name.as_str()) {
                         b.model = model;
@@ -3899,8 +4015,19 @@ impl Compiler<'_, '_> {
                     } else {
                         self.emit(Op::Load(b.slot));
                         let kind = self.narrowed(Some((b.slot, String::new())), b.kind.clone());
-                        let rhs = self.expr(value)?;
-                        self.binary(&kind, op.trim_end_matches('='), &rhs)?
+                        let op = op.trim_end_matches('=');
+                        let held = Expr {
+                            kind: E::Name(name.clone()),
+                            start: value.start,
+                            end: value.end,
+                        };
+                        match self.struct_operator(&kind, op, &held, value)? {
+                            Some(kind) => kind,
+                            None => {
+                                let rhs = self.expr(value)?;
+                                self.binary(&kind, op, &rhs)?
+                            }
+                        }
                     };
                     let value = (op == "=").then_some(value);
                     self.assign_binding(name, &b, &actual, value)?;
@@ -4012,6 +4139,77 @@ impl Compiler<'_, '_> {
         }
         Ok(())
     }
+    /// `a + b` of a struct with a method `plus`, and `-` and `*` with `minus`
+    /// and `times`. `a` is on the stack already, as for `a->plus(b)`.
+    fn struct_operator(
+        &mut self,
+        left: &str,
+        op: &str,
+        a: &Expr,
+        b: &Expr,
+    ) -> Result<Option<String>> {
+        let name = match op {
+            "+" => "plus",
+            "-" => "minus",
+            "*" => "times",
+            _ => return Ok(None),
+        };
+        let found = rule_id(left)
+            .filter(|_| !left.ends_with('?'))
+            .and_then(|id| self.cx.method_of(self.module, id, name));
+        let Some((owner, method)) = found else {
+            return Ok(None);
+        };
+        #[cfg(feature = "host")]
+        if owner != self.module {
+            self.cx.check_grants(self.module, owner, self.at)?;
+        }
+        let other = Arg {
+            label: None,
+            value: b.clone(),
+            start: b.start,
+            end: b.end,
+        };
+        self.bind_call(owner, method, &[other], Some((left, a)))
+            .map(Some)
+    }
+
+    /// `let top = stack->pop()` where `pop` gives an answer and the changed
+    /// stack in a struct. The lint tells it when that field is never read.
+    fn note_kept_old(&mut self, name: &str, value: &Expr, kind: &str) {
+        let E::Method(receiver, method, ..) = &value.kind else {
+            return;
+        };
+        let E::Name(local) = &receiver.kind else {
+            return;
+        };
+        let Some(held) = self.find(local).ok().filter(|b| b.mutable) else {
+            return;
+        };
+        let Some((id, answer)) = rule_id(&held.kind).zip(rule_id(kind)) else {
+            return;
+        };
+        // The method is the struct's own, and its answer is another struct.
+        if id == answer || self.cx.method_of(self.module, id, method).is_none() {
+            return;
+        }
+        let fields = &self.cx.program.rules[answer].fields;
+        let Some((field, _)) = fields.iter().find(|(_, kind)| rule_id(kind) == Some(id)) else {
+            return;
+        };
+        let message = format!(
+            "{method} gives the changed {local} back in {name}.{field}. Store it: {local} = {name}.{field}"
+        );
+        let mut note = err("KS_KEPT_OLD", span(value), &message);
+        note["severity"] = "warning".into();
+        note["file"] = json!(self.cx.modules[self.module].path.to_string_lossy());
+        note["binding"] = json!(name);
+        note["field"] = json!(field);
+        if !self.cx.notes.contains(&note) {
+            self.cx.notes.push(note);
+        }
+    }
+
     fn binary(&mut self, left: &str, op: &str, right: &str) -> Result<String> {
         let l = self.cx.underlying(left);
         let r = self.cx.underlying(right);
@@ -4082,6 +4280,8 @@ impl Compiler<'_, '_> {
             ("money", "/", "money") | ("duration", "/", "duration") => "float",
             ("duration" | "money", "*" | "/", "int" | "float") => left,
             ("int" | "float", "*", "duration" | "money") => right,
+            ("decimal", "+" | "-" | "*" | "/" | "%", "decimal" | "int")
+            | ("int", "+" | "-" | "*" | "/" | "%", "decimal") => "decimal",
             _ if left.contains('|') || right.contains('|') => "any",
             _ => {
                 return Err(err(
@@ -5115,6 +5315,11 @@ impl Compiler<'_, '_> {
                 }
             }
             E::Parallel(entries) => return self.parallel(entries),
+            E::Spawn(_) => {
+                let message = "spawn starts the value of a let, as in let t = spawn work()";
+                return Err(err("KS_PARALLEL", span(e), message));
+            }
+            E::Await(name) => return self.awaited(name),
             E::Map(items, spans) => {
                 self.untyped_map(items, spans, None, span(e))?;
                 "map"
@@ -5191,10 +5396,17 @@ impl Compiler<'_, '_> {
             }
             E::Binary(a, op, b) => {
                 let l = self.expr(a)?;
+                if let Some(kind) = self.struct_operator(&l, op, a, b)? {
+                    return Ok(kind);
+                }
                 if matches!(op.as_str(), "==" | "!=" | "===" | "!==") {
                     self.refuse_listed_member(b, &l)?;
                 }
-                let r = if matches!(op.as_str(), "==" | "!=" | "===" | "!==")
+                let r = if l == "decimal" && written_decimal(b).is_some() {
+                    let written = self.expr(b)?;
+                    self.cast(&written, "decimal", Some(b))?;
+                    "decimal".into()
+                } else if matches!(op.as_str(), "==" | "!=" | "===" | "!==")
                     && let Some(t) = self.contextual(b, &l)
                 {
                     t
@@ -5241,6 +5453,20 @@ impl Compiler<'_, '_> {
                 let key = self.key(name);
                 if !*optional && let Some((id, record)) = self.tagged_variant(v, name, span(e))? {
                     return self.construct_variant(id, record, name, &[], e);
+                }
+                if name == "schema"
+                    && !*optional
+                    && let Some(written) = self.schema(v, e)
+                {
+                    self.expr(&written)?;
+                    return Ok("map".into());
+                }
+                if name == "groups"
+                    && !*optional
+                    && let Some(parts) = self.pattern_groups(v, e)
+                {
+                    let kind = self.expr(&parts)?;
+                    return Ok(kind.trim_end_matches('?').to_owned());
                 }
                 if name == "values"
                     && !*optional
@@ -5385,6 +5611,18 @@ impl Compiler<'_, '_> {
                     return self.mapped_json(v, name, mapping, &arg.value, e);
                 }
                 if name == "toJson"
+                    && let [flag] = args.as_slice()
+                    && flag.label.as_deref() == Some("pretty")
+                {
+                    let t = self.expr(v)?;
+                    present(&t, span(v))?;
+                    let given = self.expr(&flag.value)?;
+                    self.cast(&given, "bool", Some(&flag.value))?;
+                    let k = self.key(name);
+                    self.emit(Op::Method(k as u32, 1));
+                    return Ok("string".into());
+                }
+                if name == "toJson"
                     && let [shape] | [shape, _] = args.as_slice()
                     && shape.label.is_none()
                     && let Some(target) = self.named_struct(&shape.value)
@@ -5432,6 +5670,9 @@ impl Compiler<'_, '_> {
                 {
                     self.cx.plain_json(id, self.at)?;
                     base = "map".into();
+                }
+                if let Some(kind) = self.set_method(e, &t, &base, name, args)? {
+                    return Ok(kind);
                 }
                 if let Some(id) = rule_id(&t) {
                     if let Some((owner, signature, required)) = self.deferred_signature(&t, name)? {
@@ -5591,6 +5832,11 @@ impl Compiler<'_, '_> {
                     return Ok("bool".into());
                 }
                 self.unimported_method(&t, &base, name)?;
+                // A call whose result is dropped is refused for that, which
+                // for a security verb says more.
+                if !self.dropped.contains_key(&updates::node(e)) {
+                    self.untyped_library_method(&base, name)?;
+                }
                 let given = self.builtin_args(&base, name, args)?;
                 let arity = given.count;
                 if let Some(kind) = given.kind {
@@ -5641,6 +5887,42 @@ impl Compiler<'_, '_> {
             _ => unreachable!(),
         };
         Ok(kind.into())
+    }
+    /// The methods that give a set back. The others are those of its list,
+    /// and none of those that add to a list can change a set.
+    fn set_method(
+        &mut self,
+        call: &Expr,
+        t: &str,
+        base: &str,
+        name: &str,
+        args: &[Arg],
+    ) -> Result<Option<String>> {
+        let Some(id) = rule_id(t.trim_end_matches('?')) else {
+            return Ok(None);
+        };
+        let Some(item) = self.cx.set_item(id).map(str::to_owned) else {
+            return Ok(None);
+        };
+        if matches!(name, "push" | "prepend" | "insert" | "replaceAt") {
+            let message = "A set takes ->add(item)";
+            return Err(err("KS_METHOD", self.at, message));
+        }
+        let (method, wanted) = match name {
+            "add" => ("push", item.as_str()),
+            "union" | "intersect" | "difference" => (name, base),
+            _ => return Ok(None),
+        };
+        let [arg] = args else {
+            return Err(err("KS_ARGUMENT", self.at, "Expected one argument"));
+        };
+        let given = self.expr(&arg.value)?;
+        self.cast(&given, wanted, Some(&arg.value))?;
+        let k = self.key(method);
+        self.emit(Op::Method(k as u32, 1));
+        let pc = self.emit(Op::Refine(id, false, false));
+        self.spans[pc] = span(call);
+        Ok(Some(format!("#{id}")))
     }
     fn check_access(&self, owner: usize, id: usize, at: Span) -> Result<()> {
         #[cfg(feature = "host")]
@@ -5886,6 +6168,11 @@ impl Compiler<'_, '_> {
                     "hostTestBudget" if self.cx.modules[self.module].tests() => (1, "int"),
                     "hostTestRelease" if self.cx.modules[self.module].tests() => (1, "bool"),
                     "hostTestRun" if self.cx.modules[self.module].tests() => (3, "map"),
+                    "hostTestReplace" if self.cx.modules[self.module].tests() => (2, "bool"),
+                    "hostTestCalls" if self.cx.modules[self.module].tests() => (1, "any"),
+                    "hostTestListen" if self.cx.modules[self.module].tests() => (2, "any"),
+                    "hostTestHeard" if self.cx.modules[self.module].tests() => (0, "any"),
+                    "hostTestServer" if self.cx.modules[self.module].tests() => (1, "any"),
                     "hostTestCheck" if self.cx.modules[self.module].tests() => (1, "any"),
                     "hostTestBuild" if self.cx.modules[self.module].tests() => (1, "map"),
                     "hostTestExec" | "hostTestCli" if self.cx.modules[self.module].tests() => {

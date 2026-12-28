@@ -1650,10 +1650,11 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         "hostLogged" => 0,
         #[cfg(feature = "testing")]
         crate::test_app::CALL => 1,
-        "hostTestSent" | "hostTestSteps" | "hostTestMark" => 0,
+        "hostTestSent" | "hostTestSteps" | "hostTestMark" | "hostTestHeard" => 0,
         "hostTestCheck" | "hostTestFake" | "hostTestPrinted" | "hostTestBudget"
         | "hostTestRelease" => 1,
-        "hostTestBuild" => 1,
+        "hostTestBuild" | "hostTestCalls" | "hostTestServer" => 1,
+        "hostTestReplace" | "hostTestListen" => 2,
         "hostTestRun" | "hostTestExec" | "hostTestCli" => 3,
         _ => return Err(DENIED.into()),
     };
@@ -2229,9 +2230,23 @@ fn sleep(millis: i64, end: Option<Instant>) -> Result<Val, &'static str> {
     }
 }
 
+/// The time that a case holds, for the programs that it starts.
+#[cfg(feature = "testing")]
+pub(crate) const HELD_TIME: &str = "KSCRIPT_TEST_CLOCK";
+
+#[cfg(feature = "testing")]
+pub(crate) fn held_time() -> Option<i64> {
+    if let Some(Some(at)) = *test_clock() {
+        return Some(at);
+    }
+    // A program that a test started, at the time of the case that started it.
+    std::env::var_os("KSCRIPT_TEST_CHILD").or_else(|| std::env::var_os("KSCRIPT_TEST_WORKER"))?;
+    std::env::var(HELD_TIME).ok()?.parse().ok()
+}
+
 fn clock() -> Result<Val, &'static str> {
     #[cfg(feature = "testing")]
-    if let Some(Some(at)) = *test_clock() {
+    if let Some(at) = held_time() {
         return Ok(Val::Int(at));
     }
     SystemTime::now()

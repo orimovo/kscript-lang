@@ -44,7 +44,16 @@ fn invoke(cmd: &mut Command, error: Option<&str>) -> Value {
     let mut result: Value =
         serde_json::from_slice(&output.stdout).unwrap_or_else(|_| panic!("{cmd:?}: {output:?}"));
     if let Some(code) = error {
-        assert_eq!(output.status.code(), Some(3), "{cmd:?}: {output:?}");
+        assert_eq!(
+            output.status.code(),
+            Some(crate::support::stopped(
+                cmd.get_args()
+                    .next()
+                    .and_then(|a| a.to_str())
+                    .unwrap_or_default()
+            )),
+            "{cmd:?}: {output:?}"
+        );
         assert_eq!(result["diagnostics"][0]["code"], code, "{cmd:?}: {result}");
     } else {
         assert!(output.status.success(), "{cmd:?}: {result}");

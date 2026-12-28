@@ -101,7 +101,7 @@ fn what_a_default_reads_keeps_its_type_and_secret() {
     )
     .prints("3");
     let leak = "fn f(key: hidden string, copy: string = key): string => copy\necho f(\"abc\")";
-    let found = Program::new(leak).invoke("check", &[], 3);
+    let found = Program::new(leak).invoke("check", &[], 1);
     assert!(
         ["KS_HIDDEN", "KS_TYPE"].contains(&found["code"].as_str().unwrap()),
         "{found}"
@@ -186,7 +186,7 @@ fn what_a_default_cannot_do_is_refused_where_it_is_written() {
     ];
     for (source, code, offending) in refused {
         let program = Program::new(&format!("{source}\necho 1"));
-        let found = program.invoke("check", &[], 3);
+        let found = program.invoke("check", &[], 1);
         assert_eq!(found["code"], code, "{source}\n{found}");
         let place = |key: &str| found[key].as_u64().unwrap() as usize;
         assert_eq!(&source[place("start")..place("end")], offending, "{found}");

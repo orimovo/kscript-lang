@@ -61,7 +61,7 @@ fn parity(source: &str, expected: &str) {
 }
 
 fn fails(source: &str, code: &str) -> Value {
-    let error = Script::new(source).invoke("check", &[], 3);
+    let error = Script::new(source).invoke("check", &[], 1);
     assert_eq!(error["code"], code, "{error}");
     error
 }
@@ -236,7 +236,7 @@ fn deeply_nested_list_types_are_a_syntax_error_not_a_crash() {
         ">".repeat(10_000)
     );
     let script = Script::new(&source);
-    let out = script.invoke("check", &[], 3);
+    let out = script.invoke("check", &[], 1);
     assert!(
         out["code"].as_str().is_some_and(|c| c.starts_with("KS_")),
         "{out}"
@@ -346,12 +346,12 @@ fn a_typed_page_search_yields_the_item_or_null() {
     // The result is an Issue?, never a Tag?.
     let wrong = with_lib(&source.replace("let hit: Issue?", "let hit: int"));
     assert!(matches!(
-        wrong.invoke("check", &[], 3)["code"].as_str(),
+        wrong.invoke("check", &[], 1)["code"].as_str(),
         Some("KS_TYPE" | "KS_NULLABLE")
     ));
     // An unrelated callback fails at the callback.
     let source = source.replace("fn(i) => i.closed", "fn(t: Tag) => t.pinned");
-    let error = with_lib(&source).invoke("check", &[], 3);
+    let error = with_lib(&source).invoke("check", &[], 1);
     assert_eq!(error["code"], "KS_TYPE");
     let shown = format!("import \"./lib.kscript\" as lib\n{source}");
     assert!(text_at(&shown, &error).contains("fn(t: Tag)"), "{error}");

@@ -1,19 +1,19 @@
 # Types and values: old KScript against native
 
-[All areas](README.md). 106 of 122 work.
+[All areas](README.md). 111 of 122 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
 | 02-001 | Reference page headings | ✅ Works, written differently |  | page heading |  |  |
 | 02-002 | Text, whole number, fraction, true/false, list, map, any and function values | ✅ Works |  | built in (docs/native-types.md:1, docs/language.md:42) Test: tests/language.rs |  |  |
 | 02-003 | One number type that takes whole numbers and fractions | ✅ Works |  | `int\|float`; text becomes a number with toNumber and toInt, a value of any type becomes text with toString Test: tests/methods.rs |  |  |
-| 02-004 | Set type: a list without repeats, with union, overlap and difference | ✅ Works |  | No set type; lists do it with unique, union, intersect and difference (area 03 covers the details) Test: tests/methods.rs |  |  |
+| 02-004 | Set type: a list without repeats, with union, overlap and difference | ✅ Works |  | `set<T>` with `->add`, union, intersect and difference (tests/language.rs) | | |
 | 02-005 | Graph type | ✅ Works |  | kscript/graph and ```graph fences (area 04 covers the details) |  |  |
 | 02-006 | Markdown and LaTeX values | ✅ Works |  | kscript/markdown and kscript/latex, with fences (areas 04 and 12 cover the details) |  |  |
 | 02-007 | Fenced file text such as ```ps1 or ```yaml kept as text | ✅ Works |  | A fence with any other word is plain text |  |  |
 | 02-008 | Document type: a value built from parts, Markdown or LaTeX, saved as PDF or Word | ✅ Works, written differently | high | `kscript/document` 0.2.0: one value built with calls, `->markdown` or `->latex`, saved with `pdf.bytes` and `word.bytes`. Old KScript never opened docx or PDF files and had no slides (C# KScript.Document/DocumentValue.cs, docs/methods/document.md), so a reader would be a new feature. Test: tests/documents-latex.test.kscript (run by tests/documents.py) in kscript-libraries |  |  |
 | 02-009 | Whole numbers of any size | ❌ Missing | low | int is 64 bits and stops with KS_OVERFLOW (docs/language.md:15) | 2 \*\* 100 and a 20-digit id in JSON stop the program; the old version kept every digit | docs/language.md:15 says a whole number keeps every digit or fails. Open: is a type for bigger numbers wanted, or are text ids enough? |
-| 02-010 | Exact decimal answers for everyday sums (0.1 + 0.2 is 0.3) | 🔨 Partly | medium | floats print every digit; round first with (x \* 1000)->round() / 1000. `decimal` is planned with bounded base-10 sums (docs/native-types.md:195, plans/plan-language.md:68). Money is exact today | Plain fractions print noise such as 0.30000000000000004 and there is no decimal type | The type is decided (plans/plan-language.md:68). Open: should a plain float print 15 digits until then? |
+| 02-010 | Exact decimal answers for everyday sums (0.1 + 0.2 is 0.3) | ✅ Works | medium | A `decimal` type adds, multiplies and compares exactly; a float prints 15 significant digits (tests/language.rs) | | |
 | 02-011 | Absolute value, round up, round down, square root | ✅ Works |  | abs, ceil and floor (ceil and floor on fractions only, as a whole number has nothing to round); `** 0.5` for the root Test: tests/methods.rs |  |  |
 | 02-012 | Keep a number between limits, larger and smaller of two | ✅ Works |  | min and max; clamp is `->max(low)->min(high)` Test: tests/seeded_random.rs |  |  |
 | 02-013 | Add one, take one away, even, odd, repeat n times | ✅ Works |  | Operators and a range: `n + 1`, `n % 2 == 0`, `(0..n)->map(...)` Test: tests/language.rs |  |  |
@@ -72,7 +72,7 @@
 | 02-066 | Media types such as text/html; charset=utf-8 | ✅ Works |  | A string type with trim, lower and a pattern checks and tidies it; before, after and split read the parts. `mime` is planned (docs/native-types.md:194) |  |  |
 | 02-067 | Paths inside a site or store: depth, parent, segments, within, join | ✅ Works, written differently |  | `url.tidy`, `under`, `within`, `parent`, `segments`, `depth` of `kscript/url`. Test: kscript-libraries libraries/kscript-url/src/url.test.kscript `testPaths` |  |  |
 | 02-068 | Email addresses: tidy, name, domain, text methods | ✅ Works |  | email; other text methods through ->toString() Test: tests/extensions.rs |  |  |
-| 02-069 | Email addresses with unicode domains | ❌ Missing | low | Refused with its own code | joan@bücher.example is refused; the old version took it |  |
+| 02-069 | Email addresses with unicode domains | ✅ Works, written differently | low | A domain in any language, kept in its `xn--` form; mixed look-alike alphabets are refused (src/email.rs tests) | | |
 | 02-070 | Handles such as @joan | ✅ Works |  | handle, with @joan as a literal Test: tests/refinements.rs |  |  |
 | 02-071 | Slugs and their words | ✅ Works |  | slug Test: tests/native.rs |  |  |
 | 02-072 | Unique ids: check, tidy, version, time inside | ✅ Works |  | uuid; the time in a version 7 id is its first 12 digits as a number of milliseconds Test: tests/native_types.rs |  |  |
@@ -92,20 +92,20 @@
 | 02-086 | Your own checked types on text, whole numbers and handles | ✅ Works |  | type X with [...] (docs/native-types.md:41) Test: tests/refinements.rs |  |  |
 | 02-087 | Checked types on money, fractions, emails, lists, durations and other types | 🔨 Partly | medium | The base must be int, string or handle. A struct rule checks a fraction, and money, lists and the rest go through a function that returns null | A price above zero, a list with 1 to 5 items or a type built on your own type cannot be declared, so typed form and JSON input does not check them |  |
 | 02-088 | Your own check with your own message, and your own tidying step | ✅ Works |  | tidy: and check: on a type run pure functions of your own on typed input, each with a message of its own (docs/language.md#your-own-tidying-and-check) Test: tests/type_checks.rs::a_tidied_value_is_the_value_everywhere |  |  |
-| 02-089 | Rule limits from a constant | ❌ Missing | low | Limits are written out in the type | A limit shared by a type, a form and a message is written several times |  |
+| 02-089 | Rule limits from a constant | ✅ Works | low | `min:` and `max:` take a top-level `const` of the same file, declared above (docs/native-types.md). A constant of another file is not read. Test: tests/refinements.rs::a_bound_can_be_a_constant_of_the_file | | |
 | 02-090 | Read text into parts: 12x4 as width and height | ✅ Works |  | A function that returns the struct or null |  |  |
 | 02-091 | One type of several kinds chosen by what is given (factories) | ✅ Works, written differently |  | Struct unions and tagged enums with match, which must cover every kind (docs/language.md:424) Test: tests/struct_unions.rs |  |  |
 | 02-092 | Combine types (joined types) | ✅ Works |  | struct X with [A, B] (docs/language.md:1339) Test: tests/records.rs::composed_interfaces_gain_fields_and_methods_across_modules |  |  |
 | 02-093 | Constructors, defaults and worked-out fields | ✅ Works |  | Struct defaults, plus a function that builds the value Test: tests/records.rs |  |  |
 | 02-094 | Private fields and methods | ✅ Works |  | private and private set fields (docs/language.md:309); a private method is a function the file does not export Test: tests/private_fields.rs |  |  |
-| 02-095 | Operators on your own types: point + point | 🔨 Partly | medium | A method instead: total->plus(point) | +, - and \* cannot be given a meaning for your own type, and ->sum() does not work on a list of them | Allow a fixed set of operators on structs? |
+| 02-095 | Operators on your own types: point + point | 🔨 Partly | medium | `+`, `-` and `*` on a struct with `plus`, `minus` or `times` (tests/language.rs) | `->sum()` does not take a list of such a struct, and `+=` on a field is refused | Allow a fixed set of operators on structs? |
 | 02-096 | Your own methods on existing types, for one file or a whole project | ✅ Works |  | An exported function with `self`, imported where it is used. There is no natives/ folder that makes a type known without an import |  |  |
 | 02-097 | Types that packages bring | ✅ Works |  | Libraries export refinements, structs and sealed types (docs/native-types.md:125) Test: tests/refinements.rs::imported_calls_use_the_defining_modules_rules |  |  |
-| 02-098 | Settings on a type where it is used: uuid(v: 4), email(domains: [...]) | 🔨 Partly | low | A string type with a pattern holds an email domain, a url host, a scheme or an id version, and forms check it. Struct fields take rules in place: `name: string with { min: 1 }` | The checked value is text until you assign it to email or uuid, and rules cannot be written in place on a parameter or variable |  |
+| 02-098 | Settings on a type where it is used: uuid(v: 4), email(domains: [...]) | ✅ Works, written differently | low | `email(domains: [..])` and `uuid(version: 4)` where the type is used (tests/language.rs) | | |
 | 02-099 | Project-wide defaults for types in kscript.json | ✅ Works, written differently |  | Export one type and use it in every file; kscript.json refuses a types section (main KS_MANIFEST). Same as 15-073 (docs/native-types.md) |  |  |
 | 02-100 | The value before and after this one in a list (neighbours) | ✅ Works |  | Loop with an index over a typed list and read keys[i + 1] |  |  |
 | 02-101 | Checked conversion of a value, and asking what type it is | ✅ Works |  | A typed `let`, with `catch Type => null` to test; ->type() names it Test: tests/refinements.rs::dynamic_inputs_and_transformations_are_checked_again |  |  |
-| 02-102 | Values without quotes: web addresses, emails, ids, versions, paths, patterns | 🔨 Partly | low | Money, durations, handles and `/…/` patterns need no quotes. Test: tests/regex.rs | Addresses, emails, ids, versions and paths need quotes and a type | Is this wanted at all, given that quotes and a type work? |
+| 02-102 | Values without quotes: web addresses, emails, ids, versions, paths, patterns | 🔨 Partly | low | After a written type, a web address, email, version, IP, CIDR, UUID or date needs no quotes (tests/language.rs) | A path keeps its quotes, and so does a value anywhere but after a written type | Is this wanted at all, given that quotes and a type work? |
 | 02-103 | Types written in XML | ➖ Dropped |  | No XML script dialect (AGENTS.md:20, docs/docs-parity.md:195). This covers formatting .ks.xml files too |  |  |
 | 02-104 | Tidy the layout of a script: spaces, one statement a line, } else { | ✅ Works |  | kscript fmt FILE --env dev, and Format Document in the editor (src/lsp/features.rs:647) Test: tests/formatter.rs |  |  |
 | 02-105 | kscript fmt writes the files: whole project, folders, several files | ✅ Works |  | kscript fmt [FILE or FOLDER ...] writes in place, or the whole project without a path. Same as 14-092 Test: tests/formatter.rs::a_project_is_formatted_in_place_and_checked |  |  |
@@ -114,7 +114,7 @@
 | 02-108 | Break lines longer than 80 columns | ✅ Works | medium | `kscript fmt` breaks lines over 100 characters and long comments ([rule](../../docs/formatting.md#long-lines)). Text is not split. Test: tests/formatter.rs | | |
 | 02-109 | Formatter settings, switching rules off, leaving part of a file alone, project style and lint rules | ✅ Works, written differently | low | `// kscript-fmt: off`, and `indent`, `width`, `lineEndings` and `exclude` in `fmt` of kscript.json. Lint levels are `check`. There are no lint rules written in KScript. Test: tests/formatter.rs | | |
 | 02-110 | Format HTML pages and HTML inside a component | ✅ Works | medium | The extension formats a block with the editor's own formatter for its language (kscript-libraries). `kscript fmt` keeps blocks as written. Not tried in a VS Code host | | |
-| 02-111 | Read the parts a type's pattern captured: .group(1), .group('unit') | 🔨 Partly | low | A match has `.groups.name` and `.captures`. Test: tests/regex.rs::a_match_has_its_place_and_groups | A type's own pattern is written a second time to read its parts |  |
+| 02-111 | Read the parts a type's pattern captured: .group(1), .group('unit') | ✅ Works, written differently | low | `.groups.name` on a value of a type with a pattern (tests/regex.rs::a_pattern_type_gives_what_its_pattern_captured) | | |
 | 02-112 | A type whose value reads as something else: x11 is the number 11 | ✅ Works |  | A checked text type and a one-line function that returns the number Test: tests/refinements.rs |  |  |
 | 02-113 | Your own methods on your own checked type | ✅ Works |  | A function that takes the type. Called with -> only when another file exports it (02-096); in the same file write wide(s) Test: tests/extensions.rs |  |  |
 | 02-114 | A list of your own checked type, every item checked and tidied | ✅ Works |  | list&lt;Tag>, in a variable or a field (docs/native-types.md:99 still calls it planned) |  |  |

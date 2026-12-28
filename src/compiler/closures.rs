@@ -700,6 +700,17 @@ pub(super) enum Key {
     Local(usize, usize),
 }
 
+impl Compiled {
+    /// The body of a value of a declared function, and that function's.
+    #[cfg(feature = "testing")]
+    pub(super) fn wraps(&self) -> Option<(usize, usize)> {
+        match self.key {
+            Key::Declared(_, _, id) => Some((self.body, id)),
+            Key::Local(..) => None,
+        }
+    }
+}
+
 pub(super) struct Compiled {
     key: Key,
     _lambda: Rc<Lambda>,

@@ -186,7 +186,7 @@ fn bad_literals_and_unknown_members_fail_at_the_source_bytes() {
         ),
     ] {
         let body = format!("// 🧭\n{body}");
-        let diagnostic = Project::new(&body).invoke("check", &[], 3);
+        let diagnostic = Project::new(&body).invoke("check", &[], 1);
         let start = IMPORT.len() + body.rfind(bad).unwrap();
         assert_eq!(diagnostic["code"], code, "{body}: {diagnostic}");
         assert_eq!(diagnostic["start"], start, "{body}: {diagnostic}");
@@ -249,10 +249,10 @@ fn reject_private_unqualified_and_unknown_type_names_even_in_unused_signatures()
         "type Empty with [enum] {}",
         "type Empty with [interface] {}",
     ] {
-        let diagnostic = Project::new(body).invoke("check", &[], 3);
+        let diagnostic = Project::new(body).invoke("check", &[], 1);
         assert_eq!(diagnostic["code"], "KS_TYPE", "{body}: {diagnostic}");
     }
-    let diagnostic = Project::new("echo api.Private.Secret").invoke("check", &[], 3);
+    let diagnostic = Project::new("echo api.Private.Secret").invoke("check", &[], 1);
     assert_eq!(diagnostic["code"], "KS_PRIVATE");
 }
 
@@ -273,7 +273,7 @@ fn invalid_producer_values_report_the_declaration_file() {
     ] {
         let source = format!("{SERVICE}{declaration}");
         fs::write(app.0.join("service.kscript"), &source).unwrap();
-        let diagnostic = app.invoke("check", &[], 3);
+        let diagnostic = app.invoke("check", &[], 1);
         assert_eq!(diagnostic["code"], code);
         assert!(
             diagnostic["file"]

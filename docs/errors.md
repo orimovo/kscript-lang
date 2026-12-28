@@ -82,6 +82,7 @@ for text in ["4", "0", "x"] {
 | --- | --- |
 | `Index` | No item at this position |
 | `Key` | No entry with this key |
+| `Limit` | Calls nested more than 1,000 deep. Only that call is refused: the steps, the memory and the deadline of the run go on counting, and a `catch` never takes those |
 | `Math` | Division by zero, or a number too large for `int` |
 | `Null` | A field, a method or an operator on null |
 
@@ -102,6 +103,7 @@ These come from files and programs. A `catch` without a name takes them too.
 | --- | --- | --- |
 | `FileNotFound` | No such file or folder | `KS_FILE_MISSING` |
 | `FileExists` | The file is there already, or the folder is not empty | `KS_EXISTS`, `KS_NOT_EMPTY` |
+| `Conflict` | The file changed while it was being used | `KS_FILE_CHANGED` |
 | `IO` | The system refused, or the disk is full. `catch IO` also takes `FileNotFound` and `FileExists` | `KS_IO` |
 | `Timeout` | A program ran longer than its `timeout:` | `KS_PROCESS_TIMEOUT` |
 

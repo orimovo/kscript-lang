@@ -61,12 +61,14 @@ impl Project {
     }
 
     pub(crate) fn cli(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_kscript"))
+        let output = Command::new(env!("CARGO_BIN_EXE_kscript"))
             .current_dir(&self.0)
             .env_remove("KSCRIPT_ENV")
             .args(args)
             .output()
-            .unwrap()
+            .unwrap();
+        crate::support::ended(args, &output);
+        output
     }
 
     pub(crate) fn ok(&self, args: &[&str]) {
@@ -147,7 +149,7 @@ pub(crate) fn result(output: &Output, vm: bool) -> Result<Vec<String>, String> {
         };
         return Ok(text.lines().map(str::to_owned).collect());
     }
-    assert_eq!(output.status.code(), Some(3), "{output:?}");
+    assert!(matches!(output.status.code(), Some(1 | 3)), "{output:?}");
     Err(if vm {
         let result: Value = serde_json::from_slice(&output.stdout).unwrap();
         result["diagnostics"][0]["code"].as_str().unwrap().into()

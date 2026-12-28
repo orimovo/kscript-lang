@@ -134,7 +134,7 @@ struct Pages {{
 }}
 for row in Pages() {{ echo row }}"
         );
-        let failure = Script::with(&[], &source).cli("check", &[], 3);
+        let failure = Script::with(&[], &source).cli("check", &[], 1);
         assert_eq!(failure["code"], "KS_TYPE", "{kind}: {failure}");
         assert_eq!(
             failure["start"],
@@ -149,7 +149,7 @@ for row in Pages() {{ echo row }}"
             "let pages: Pages? = Pages()\nfn maybe(): Pages? => null\nfor row in maybe() { echo row }",
         ),
     ] {
-        let failure = Script::with(&[], &format!("{PAGES}{source}")).cli("check", &[], 3);
+        let failure = Script::with(&[], &format!("{PAGES}{source}")).cli("check", &[], 1);
         assert_eq!(failure["code"], code, "{failure}");
     }
 }

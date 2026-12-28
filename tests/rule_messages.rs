@@ -148,7 +148,7 @@ fn a_literal_that_breaks_a_rule_fails_check_with_the_message() {
         "type Code with [string] { min: 3 else \"Use 3 letters or more\" }\nconst A: Code = \"ab\"",
         "struct Form { a: string with { min: 3 else \"Use 3 letters or more\" } }\necho Form(a: \"ab\").a",
     ] {
-        let found = Script::new(source).invoke("check", &[], 3);
+        let found = Script::new(source).invoke("check", &[], 1);
         assert_eq!(found["code"], "KS_REFINEMENT", "{found}");
         assert_eq!(found["message"], "Use 3 letters or more", "{found}");
     }
@@ -165,14 +165,14 @@ fn a_message_is_quoted_text_after_a_check() {
         "else \"short\"",
     ] {
         let script = Script::new(&format!("type Code with [string] {{ {rules} }}\n"));
-        let found = script.invoke("check", &[], 3);
+        let found = script.invoke("check", &[], 1);
         assert_eq!(found["code"], "KS_SYNTAX", "{rules}: {found}");
     }
     let long = "a".repeat(257);
     let script = Script::new(&format!(
         "type Code with [string] {{ min: 3 else \"{long}\" }}\n"
     ));
-    assert_eq!(script.invoke("check", &[], 3)["code"], "KS_SYNTAX");
+    assert_eq!(script.invoke("check", &[], 1)["code"], "KS_SYNTAX");
 }
 
 #[test]

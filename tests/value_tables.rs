@@ -93,7 +93,7 @@ fn money() {
             ("fee - price", "-GBP14.98"),
             ("price + fee", "GBP25.00"),
             ("price - refund", "GBP25.00"),
-            ("price / fee", "3.9900199600798403"),
+            ("price / fee", "3.99001996007984"),
             ("-price", "-GBP19.99"),
             // Halves round away from zero.
             ("price * 1.5", "GBP29.99"),
@@ -127,7 +127,7 @@ fn duration() {
             ("slot - film", "30m"),
             ("film - slot", "-30m"),
             ("slot % film", "30m"),
-            ("slot / film", "1.3333333333333333"),
+            ("slot / film", "1.33333333333333"),
             ("film * 2", "3h"),
             ("film / 4", "22m30s"),
             ("-film", "-1h30m"),
