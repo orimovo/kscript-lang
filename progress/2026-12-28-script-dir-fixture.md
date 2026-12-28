@@ -9,3 +9,7 @@ Passed rustfmt --edition 2024 --check tests/language.rs and git diff --check.
 Recheck language::the_system_and_the_scripts_folder_need_no_grant on both hosted systems.
 
 Local host test passed with KSCRIPT_TEST_NO_OPT=1 cargo test --locked --features host,ide --test it language::the_system_and_the_scripts_folder_need_no_grant -- --exact.
+
+After #578 landed, the runtime resolves the standalone folder itself.
+Restored the original test unchanged to exercise the alias path on both
+platforms. Run the same local test above and check both hosted platforms.

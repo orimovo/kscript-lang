@@ -1540,14 +1540,12 @@ fn timings_name_each_function_with_its_calls() {
 #[cfg(feature = "host")]
 #[test]
 fn the_system_and_the_scripts_folder_need_no_grant() {
-    let mut s = Script::new("fn here(): string => script.dir\necho \"{os.name} {here()}\"\n");
-    let canonical = s.0.canonicalize().unwrap();
-    let folder = canonical.to_str().unwrap().trim_start_matches(r"\\?\");
+    let s = Script::new("fn here(): string => script.dir\necho \"{os.name} {here()}\"\n");
+    let folder = s.0.canonicalize().unwrap();
+    let folder = folder.to_str().unwrap().trim_start_matches(r"\\?\");
     let shown = format!("{} {folder}", std::env::consts::OS);
     assert_eq!(s.run(), shown);
-    // Temp paths may use a Windows short name or the macOS /var symlink.
-    // Launch the standalone program via the same path that the VM reports.
-    s.0 = canonical;
+    // A built program is in the folder that it was built into.
     s.native(&s.0.join("main.test.kscript"), &format!("{shown}\n"), 0);
     // A name of the file's own wins.
     assert_eq!(
