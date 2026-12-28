@@ -131,17 +131,42 @@ class Profiles(unittest.TestCase):
         workflows = ROOT / ".github/workflows"
         prebuild = (workflows / "prebuild.yml").read_text()
         ci = (workflows / "ci.yml").read_text()
+        package = (workflows / "prebuild-package.yml").read_text()
         # The pinned rust-cache action appends GITHUB_JOB to key. shared-key
         # instead takes the complete prefix, including the original job name.
         for suffix, job in (("", "package"), ("-minimal", "package"), ("-static", "package"),
                             ("", "package-linux-dev"), ("-minimal", "package-linux-minimal"),
                             ("", "package-linux-arm64"), ("", "package-native")):
             self.assertIn(f"\n  {job}:\n", ci)
-            self.assertIn(f"'package-debian-12{suffix}-{job}'", prebuild)
+            self.assertIn(f"'package-debian-12{suffix}-{job}'", package)
         self.assertIn("shared-key: soak-soak-build", prebuild)
         self.assertIn("shared-key: docs-build", prebuild)
-        self.assertEqual(prebuild.count("Swatinem/rust-cache@"), prebuild.count("save-if: false"))
+        for workflow in (package, prebuild):
+            self.assertEqual(workflow.count("Swatinem/rust-cache@"), workflow.count("save-if: false"))
         self.assertIn("shared-key: intel-${{ matrix.profile }}-cross", (workflows / "intel.yml").read_text())
+
+    def test_native_preflight_runs_the_same_nine_jobs_in_four_groups(self):
+        workflows = ROOT / ".github/workflows"
+        prebuild = (workflows / "prebuild.yml").read_text()
+        package = (workflows / "prebuild-package.yml").read_text()
+        call = "uses: ./.github/workflows/prebuild-package.yml"
+        self.assertEqual(prebuild.count(call), 4)
+        for group, runner in (("linux-x64", "ubuntu-24.04"), ("linux-arm64", "ubuntu-24.04-arm"),
+                              ("windows-x64", "windows-2022"), ("windows-arm64", "windows-11-arm")):
+            job = prebuild.split(f"\n  package-{group}:\n")[1].split("\n\n")[0]
+            self.assertIn("github.event.pull_request.head.repo.id == github.event.repository.id", job)
+            self.assertIn(call, job)
+            self.assertIn(f"os: {runner}", job)
+            self.assertNotIn("needs:", job)
+        self.assertIn("runs-on: ${{ inputs.os }}", package)
+        self.assertIn("fail-fast: false", package)
+        self.assertIn("""inputs.os == 'ubuntu-24.04' && '["minimal","dev","static"]' || '["minimal","dev"]'""", package)
+        self.assertIn("ref: ${{ github.event.pull_request.head.sha }}", package)
+        self.assertIn("RUSTFLAGS: -D warnings", package)
+        self.assertIn("KSCRIPT_TEST_DENY_WARNINGS: '1'", package)
+        self.assertIn("if: inputs.os == 'windows-11-arm'", package)
+        self.assertLess(package.index("tools/dist.py"), package.index("mode: save"))
+        self.assertIn("profile: ${{ matrix.profile }}", package)
 
     def test_ci_fallback_and_release_isolation(self):
         ci = (ROOT / ".github/workflows/ci.yml").read_text()

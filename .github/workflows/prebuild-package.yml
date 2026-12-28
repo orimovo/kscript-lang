@@ -1,0 +1,64 @@
+name: Native package profiles
+on:
+  workflow_call:
+    inputs:
+      os:
+        description: GitHub-hosted runner for the native profile builds
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+# Caller env does not propagate into a reusable workflow. Match CI and the
+# archive producers for compiler warnings and the dependency cache key.
+env:
+  RUSTFLAGS: -D warnings
+  KSCRIPT_TEST_DENY_WARNINGS: '1'
+
+jobs:
+  profile:
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.id == github.event.repository.id &&
+      contains(fromJSON('["ubuntu-24.04","ubuntu-24.04-arm","windows-2022","windows-11-arm"]'), inputs.os)
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: ${{ fromJSON(inputs.os == 'ubuntu-24.04' && '["minimal","dev","static"]' || '["minimal","dev"]') }}
+    runs-on: ${{ inputs.os }}
+    timeout-minutes: 25
+    env:
+      KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
+      KSCRIPT_FAST_TARGET: ${{ inputs.os == 'ubuntu-24.04' && 'x86_64-unknown-linux-musl' || '' }}
+      KSCRIPT_TEST_NO_OPT: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - if: inputs.os == 'ubuntu-24.04'
+        run: rustup target add x86_64-unknown-linux-musl
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          cache-bin: 'false'
+          # Main writes key + job ID. A plain key here would append "profile".
+          shared-key: >-
+            ${{ inputs.os == 'ubuntu-24.04-arm' && 'package-debian-12-package-linux-arm64' ||
+                inputs.os == 'windows-11-arm' && 'package-debian-12-package-native' ||
+                matrix.profile == 'static' && 'package-debian-12-static-package' ||
+                inputs.os == 'ubuntu-24.04' && matrix.profile == 'minimal' && 'package-debian-12-minimal-package-linux-minimal' ||
+                inputs.os == 'ubuntu-24.04' && 'package-debian-12-package-linux-dev' ||
+                matrix.profile == 'minimal' && 'package-debian-12-minimal-package' ||
+                'package-debian-12-package' }}
+          save-if: false
+      - run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/catalogue.py fetch --output target
+      - name: Compile the CI profile
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -I tools/ci_profile.py build ${{ matrix.profile }}
+      - name: Check native Windows ARM packages
+        if: inputs.os == 'windows-11-arm'
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/dist.py --bin-dir target/release --output dist ${{ matrix.profile == 'minimal' && '--production' || '' }}
+      - uses: ./.github/actions/ci-profile
+        with:
+          mode: save
+          profile: ${{ matrix.profile }}
