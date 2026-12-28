@@ -31,6 +31,8 @@ struct Options {
     out: Option<PathBuf>,
     /// The one file for the ```css blocks of the views.
     components: Option<PathBuf>,
+    /// What `kscript serve` asks for: write only over a file that it made.
+    keep: bool,
     vars: css::Vars,
 }
 
@@ -47,6 +49,7 @@ fn options(args: Vec<std::ffi::OsString>) -> Result<Options, Value> {
         inputs: Vec::new(),
         out: None,
         components: None,
+        keep: false,
         vars: css::Vars::new(),
     };
     while let Some(arg) = args.next() {
@@ -57,6 +60,8 @@ fn options(args: Vec<std::ffi::OsString>) -> Result<Options, Value> {
             {
                 return Err(usage());
             }
+        } else if arg == "--keep-others" {
+            options.keep = true;
         } else if arg == "--components" {
             let file = args.next().filter(|s| !s.is_empty()).ok_or_else(usage)?;
             if file.to_string_lossy().starts_with("--")
@@ -343,6 +348,16 @@ fn components(options: &Options, target: &Path) -> Result<Vec<Value>, Value> {
     if source.is_empty() && !target.exists() {
         return Ok(vec![]);
     }
+    let css = if options.keep {
+        // Without a block there is nothing to say of a file of somebody else.
+        let silent = source.is_empty() && !made(target);
+        if silent || !ours(target) {
+            return Ok(vec![]);
+        }
+        format!("{MADE}{css}")
+    } else {
+        css
+    };
     let job = Job {
         source: PathBuf::new(),
         root: None,
@@ -353,6 +368,33 @@ fn components(options: &Options, target: &Path) -> Result<Vec<Value>, Value> {
     Ok(vec![
         json!({"source":"```css blocks","target":shown(target)}),
     ])
+}
+
+/// The first line of a file that `kscript serve` writes. Without it a file is
+/// somebody's own.
+const MADE: &str = "/* Made by kscript serve. Changes here are lost. */\n";
+
+/// Whether `target` is a file that starts with [`MADE`].
+fn made(target: &Path) -> bool {
+    let mut start = [0; MADE.len()];
+    fs::File::open(target)
+        .is_ok_and(|mut file| file.read_exact(&mut start).is_ok() && start == MADE.as_bytes())
+}
+
+/// Whether `target` may be written: it is absent or [`made`] here. Any other
+/// file is left alone, and this says so.
+fn ours(target: &Path) -> bool {
+    let free = target
+        .symlink_metadata()
+        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
+    let ours = free || made(target);
+    if !ours {
+        eprintln!(
+            "{} was not made by kscript serve and is left alone",
+            printable(&shown(target))
+        );
+    }
+    ours
 }
 
 fn output_error(path: &Path) -> Value {
@@ -464,12 +506,20 @@ fn run(args: Vec<std::ffi::OsString>) -> Result<Vec<Value>, Value> {
     if let Some(target) = &options.components {
         return components(&options, target);
     }
-    let jobs = jobs(&options)?;
+    let mut jobs = jobs(&options)?;
+    if options.keep {
+        jobs.retain(|job| ours(&job.target));
+    }
     // Every stylesheet compiles and every target is allowed before any write.
     let mut built = Vec::with_capacity(jobs.len());
     for job in &jobs {
         check_target(job)?;
-        built.push(compile(job, &options.vars)?);
+        let css = compile(job, &options.vars)?;
+        built.push(if options.keep {
+            format!("{MADE}{css}")
+        } else {
+            css
+        });
     }
     write(&jobs, &built)?;
     Ok(jobs

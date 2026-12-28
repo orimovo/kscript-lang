@@ -164,5 +164,5 @@ See [`kscript css`](language.md#stylesheets-kscript-css), [kscript/style](https:
 
 A view or component may hold a ```` ```css ```` block beside its markup. The program ignores it. `kscript css --components public/components.css` writes the blocks of all `.kscript` files to one file, which the page links. The rules are not scoped to the view.
 
-`kscript serve --public public` compiles the stylesheets of that folder, and the blocks into `components.css`, again on each change. It does so only in development and without `--locked`.
+`kscript serve --public public` compiles the stylesheets of that folder, and the blocks into `components.css`, again on each change. It does so only in development, without `--locked` and not for a public site. It writes only new files and files that it made, which start with a comment that says so. A file of your own, such as a hand-written `theme.css` beside `theme.ks.css`, is left alone: delete it to have it compiled.
 

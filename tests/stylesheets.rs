@@ -555,3 +555,45 @@ $x: {$gap};
         assert_eq!(response["diagnostics"][0]["code"], "KS_CSS_UNAVAILABLE");
     }
 }
+
+/// What `kscript serve` runs writes only new files and files that it made.
+#[cfg(feature = "css")]
+#[test]
+fn serving_leaves_a_stylesheet_of_your_own_alone() {
+    const OWN: &str = "p { color: black }\n";
+    const BLOCK: &str = "view V() {\n    ```css\n    a { color: red }\n    ```\n}\n";
+    let project = Project::new();
+    let put = |name: &str, text: &str| fs::write(project.0.join(name), text).unwrap();
+    let read = |name: &str| fs::read_to_string(project.0.join(name)).unwrap();
+    let run = |args: &[&str]| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_kscript-css"));
+        cmd.env_remove("KSCRIPT_ENV")
+            .current_dir(&project.0)
+            .arg("--keep-others")
+            .args(args);
+        invoke(&mut cmd, 0)
+    };
+    let components = ["--components", "components.css", "."];
+    put("components.css", OWN);
+    run(&components);
+    assert_eq!(read("components.css"), OWN, "no block");
+    put("v.kscript", BLOCK);
+    run(&components);
+    assert_eq!(read("components.css"), OWN, "a block");
+    put("theme.css", OWN);
+    put("theme.ks.css", "p { color: red }\n");
+    put("new.ks.css", "p { color: red }\n");
+    run(&["."]);
+    assert_eq!(read("theme.css"), OWN);
+    // A file that it made is written again, also when the last block has gone.
+    assert!(read("new.css").starts_with("/* Made by kscript serve."));
+    put("new.ks.css", "p { color: blue }\n");
+    run(&["."]);
+    assert!(read("new.css").contains("blue"));
+    fs::remove_file(project.0.join("components.css")).unwrap();
+    run(&components);
+    assert!(read("components.css").contains("red"));
+    fs::remove_file(project.0.join("v.kscript")).unwrap();
+    run(&components);
+    assert!(!read("components.css").contains("red"));
+}

@@ -800,6 +800,7 @@ fn command(
             }
             #[cfg(feature = "ide")]
             if !locked
+                && system::local()
                 && modules::environment::developing(modules[0].root())
                 && let Some(public) = placed.windows(2).find(|w| w[0] == "--public")
             {
@@ -1237,19 +1238,28 @@ fn stylesheet_watch(root: std::path::PathBuf, public: std::path::PathBuf) {
             }
         }
     }
-    let run = |args: &[&std::ffi::OsStr]| {
+    // What the command said last, so that one file is named once.
+    let mut told = String::new();
+    let mut run = move |args: &[&std::ffi::OsStr]| {
         if let Ok(mut command) = this_program(false) {
             // What is wrong in a stylesheet is printed by the command itself.
             let done = command
-                .arg("css")
+                .args(["css", "--keep-others"])
                 .args(args)
                 .stdin(std::process::Stdio::null())
                 .output();
-            if let Ok(done) = done
-                && !done.status.success()
-            {
-                let said = String::from_utf8_lossy(&done.stdout);
-                runtime::report(format_args!("{}", said.trim()));
+            if let Ok(done) = done {
+                let mut said = String::from_utf8_lossy(&done.stderr).into_owned();
+                if !done.status.success() {
+                    said.push_str(&String::from_utf8_lossy(&done.stdout));
+                }
+                for line in said.lines() {
+                    if !line.is_empty() && !told.contains(line) {
+                        runtime::report(format_args!("{line}"));
+                        told.push_str(line);
+                        told.push('\n');
+                    }
+                }
             }
         }
     };
