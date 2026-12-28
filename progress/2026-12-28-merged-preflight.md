@@ -9,3 +9,7 @@ without removing feature sets. Read cache records portably on the macOS shell.
 Local checks passed with actionlint and python3 -B tools/check.py (366 tests,
 36 skipped). The gate rejects an absent Intel result outside release candidates.
 Hosted archive hits, cross linking and elapsed times need a matching main run.
+
+The first dispatch lost one frontend worker to an HTTP 504 fetching nextest.
+Retry 502, 503 and 504 twice before the same digest check. Other HTTP errors
+remain fatal. All four tests passed with python3 -B tools/test_nextest.py.
