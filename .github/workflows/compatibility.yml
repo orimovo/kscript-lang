@@ -188,6 +188,7 @@ jobs:
         # Independent stores for the expensive checks in tools/ecosystem.py.
         include:
           - {os: ubuntu-24.04, part: packages, lane: documents}
+          - {os: ubuntu-24.04, part: packages, lane: interfaces}
           - {os: ubuntu-24.04, part: rest, lane: database}
           - {os: ubuntu-24.04, part: rest, lane: storage}
           - {os: ubuntu-24.04, part: rest, lane: mail}
