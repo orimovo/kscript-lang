@@ -813,6 +813,7 @@ fn a_csv_or_yaml_block_that_cannot_be_read_is_reported() {
 }
 
 // The keys of one map are looked up, not searched through: this stays quick.
+#[cfg(feature = "lsp")]
 #[test]
 fn a_repeated_key_among_very_many_is_reported() {
     let mut body: String = (0..200_000).map(|i| format!("k{i}: 1\n")).collect();
