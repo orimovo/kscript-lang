@@ -14,6 +14,8 @@ A way round does not close a row (decided 24 December). When a library cannot do
 
 ## Where it stands on 28 December
 
+Do not count by hand: `python3 -B tools/parity_counts.py --write` recounts this table and the area headers from the rows. In a merge, resolve the rows first and then run it; it also replaces a conflict made only of these totals.
+
 | Area | Features | Works | Partly | Missing | Dropped | High priority left |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | [Language](language.md) | 129 | 123 | 4 | 0 | 2 | 0 |
