@@ -365,6 +365,10 @@ pub(crate) const SETTINGS: &[(&str, &str)] = &[
         "The levels of the warnings of `kscript check`, and the standard they start from.",
     ),
     (
+        "agents",
+        "Markdown files whose text kscript agents puts in the assistants' guide.",
+    ),
+    (
         "fmt",
         "How kscript fmt lays out the files: indent, width, lineEndings and exclude.",
     ),

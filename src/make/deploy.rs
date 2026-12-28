@@ -38,6 +38,10 @@ struct Facts {
     health: Option<String>,
     /// Files that let everybody change the data.
     open: Vec<String>,
+    /// `redis` or `valkey` beside the application, for jobs and shared values.
+    cache: Option<&'static str>,
+    /// RustFS beside the application, for files.
+    storage: bool,
 }
 
 fn text(root: &Path, file: &str) -> String {
@@ -63,17 +67,23 @@ fn ignored(root: &Path) -> bool {
 /// database reads the file as a user of its own. The result has the file in
 /// its list, or says what to do.
 pub(super) fn secret(root: &Path, result: &mut Value) {
-    let path = root.join(SECRET);
+    make_secret(root, SECRET, result);
+}
+
+fn make_secret(root: &Path, name: &str, result: &mut Value) {
+    let path = root.join(name);
     if path.symlink_metadata().is_ok() {
         return;
     }
     let dry = result["dryRun"] == true;
     let (list, entry) = if ignored(root) && (dry || written(root, &path).is_some()) {
-        ("files", SECRET)
+        ("files", name.to_owned())
     } else {
         (
             "notes",
-            "Add .secrets/ to .gitignore and make the password: mkdir -p .secrets; chmod 700 .secrets; openssl rand -hex 32 > .secrets/DATABASE_PASSWORD; chmod 444 .secrets/DATABASE_PASSWORD",
+            format!(
+                "Add .secrets/ to .gitignore and make the password: mkdir -p .secrets; chmod 700 .secrets; openssl rand -hex 32 > {name}; chmod 444 {name}"
+            ),
         )
     };
     if let Some(list) = result[list].as_array_mut() {
@@ -225,6 +235,8 @@ impl Facts {
                 .filter(|(name, _)| has(name))
                 .map(|(_, store)| *store)
                 .collect(),
+            cache: None,
+            storage: false,
             postgres: text(root, ".env.example")
                 .lines()
                 .any(|line| line.starts_with("DATABASE_URL=postgres")),
@@ -247,6 +259,7 @@ impl Facts {
         self.stores
             .iter()
             .filter(move |store| Some(**store) != beside)
+            .filter(move |store| self.cache.is_none() || **store == "database")
     }
 
     fn base(&self) -> String {
@@ -271,14 +284,25 @@ impl Facts {
                 &check(&|path| format!(", health: \"{path}\"")),
             )
             .replace("{{none}}", NONE)
-            .replace(
-                "{{beside}}",
-                &if self.postgres {
-                    format!("\n    provide(postgres, database: \"{}\")", self.base())
-                } else {
-                    String::new()
-                },
-            )
+            .replace("{{beside}}", &self.beside())
+    }
+
+    /// What runs beside the application.
+    fn beside(&self) -> String {
+        let mut text = String::new();
+        if self.postgres {
+            text.push_str(&format!(
+                "\n    provide(postgres, database: \"{}\")",
+                self.base()
+            ));
+        }
+        if let Some(cache) = self.cache {
+            text.push_str(&format!("\n    provide({cache})"));
+        }
+        if self.storage {
+            text.push_str("\n    provide(rustFs)");
+        }
+        text
     }
 
     /// The part that every image has in common.
@@ -294,6 +318,11 @@ impl Facts {
             let kept: Vec<_> = self.kept().map(|store| format!("\"{store}\"")).collect();
             if !kept.is_empty() {
                 words.push_str(&format!(", stores: [{}]", kept.join(", ")));
+            }
+            if let Some(cache) = self.cache
+                && docker
+            {
+                words.push_str(&format!(",\n            redis: \"redis://{cache}:6379\""));
             }
             if self.postgres && docker {
                 let base = self.base();
@@ -369,11 +398,25 @@ fn word(slug: &str) -> String {
 }
 
 /// The files of one target. The caller checks and writes them.
-pub(super) fn plan(root: &Path, slug: String, target: &str) -> Result<Plan> {
-    let facts = Facts::of(root, slug)?;
+pub(super) fn plan(
+    root: &Path,
+    slug: String,
+    target: &str,
+    cache: Option<&'static str>,
+    storage: bool,
+) -> Result<Plan> {
+    let mut facts = Facts::of(root, slug)?;
+    facts.cache = cache;
+    facts.storage = storage;
     let mut plan = Plan::default();
     let docker = target == "docker";
     let built = docker || target == "server";
+    if !built && (cache.is_some() || storage) {
+        return Err(refused(
+            "Only docker and server run services beside the application",
+            "Leave out --redis, --valkey and --storage, or use --to server",
+        ));
+    }
     let file = format!(
         "environments/{}.kscript",
         if docker { "docker" } else { "production" }
@@ -477,6 +520,12 @@ pub(super) fn plan(root: &Path, slug: String, target: &str) -> Result<Plan> {
             }
         }
     }
+    if storage {
+        plan.notes.push(
+            "Set RUSTFS_ACCESS_KEY and RUSTFS_SECRET_KEY before you deploy, and add privateNetwork or TLS as docs/packages.md says"
+                .to_owned(),
+        );
+    }
     if facts.health.is_none() {
         plan.notes
             .push("Add a route /health and check(\"/health\") to see that it runs".to_owned());
@@ -511,12 +560,25 @@ pub(super) fn run(root: &Path, kind: &str, args: &[String], human: bool) -> Resu
         None if human && attended() && !words.dry => app::pick("Deploy it to", &TARGETS)?,
         None => TARGETS[0].to_owned(),
     };
+    words.one_of(&["--redis", "--valkey"])?;
+    let cache = ["redis", "valkey"]
+        .into_iter()
+        .find(|name| words.has(&format!("--{name}")));
     let full = root.canonicalize().map_err(|_| conflict())?;
-    let plan = plan(root, app::slug(&full), &target)?;
+    let plan = plan(
+        root,
+        app::slug(&full),
+        &target,
+        cache,
+        words.has("--storage"),
+    )?;
     let password = plan.password;
     let mut result = plan.finish(root, &words, human)?;
     if password {
         secret(root, &mut result);
+    }
+    if cache.is_some() && target == "docker" {
+        make_secret(root, ".secrets/REDIS_PASSWORD", &mut result);
     }
     Ok(result)
 }

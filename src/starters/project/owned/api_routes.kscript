@@ -1,0 +1,16 @@
+import "kscript/auth" as auth
+import "kscript/orm" as orm
+import "kscript/routes" as routes
+import "kscript/web" as web
+import "../controllers/notes.kscript" as notes
+
+fn health(): string => "ok"
+
+routes {
+    get("/health", health)->name(health)
+    get("/notes", notes.index)
+    get("/notes/:note", notes.show)
+    post("/notes", notes.store)
+    put("/notes/:note", notes.update)
+    delete("/notes/:note", notes.destroy)
+}

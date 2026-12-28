@@ -246,6 +246,7 @@ impl Module {
             if !self.package {
                 fields.remove("check");
                 fields.remove("fmt");
+                fields.remove("agents");
             }
         }
         Some(manifest)
@@ -1065,7 +1066,9 @@ type Result<T> = std::result::Result<T, Value>;
 pub(crate) const MANIFEST: &str = "kscript.json";
 const TOOL_VERSION: &str = "0.1.0";
 const LSP: &str = "kscript/lsp";
-const LSP_VERSION: &str = "0.3.2";
+/// The releases of the language server library that this compiler works with,
+/// the oldest first. A catalogue holds one of them.
+const LSP_VERSIONS: [&str; 2] = ["0.3.2", "0.3.3"];
 #[path = "inventory.rs"]
 mod inventory;
 pub use inventory::lib_list;
@@ -1636,8 +1639,11 @@ impl Dependency {
                 && matches!(id, LSP | "kscript/debug")
                 && fields.contains_key("version"))
         {
-            let version = if id == LSP { LSP_VERSION } else { TOOL_VERSION };
-            if !application || value["version"] != version {
+            let known = value["version"].as_str().is_some_and(|version| match id {
+                LSP => LSP_VERSIONS.contains(&version),
+                _ => version == TOOL_VERSION,
+            });
+            if !application || !known {
                 return Err(manifest_error());
             }
             if explicit.is_none() {
@@ -2028,6 +2034,13 @@ impl Package {
             .get("fmt")
             .is_some_and(|fmt| crate::fmt_settings::read(fmt).is_none())
         {
+            return Err(manifest_error());
+        }
+        if fields.get("agents").is_some_and(|list| {
+            !list
+                .as_array()
+                .is_some_and(|list| list.iter().all(Value::is_string))
+        }) {
             return Err(manifest_error());
         }
         // A build without `host` refuses `http` above as an unknown field.

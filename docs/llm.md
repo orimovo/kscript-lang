@@ -18,6 +18,8 @@ kscript agents --check
 
 Use `kscript agents --check` in CI to detect drift. It exits with status 1 if the generated text is missing or stale. Use the same environment for generation and verification. Passing `--env dev`, `local` or `ci` selects the development graph. An explicit production profile rejects this command. Use `--json` for a machine-readable report.
 
+Markdown of your own goes into the block too: list the files in `kscript.json`, such as `"agents": ["docs/rules.md"]`. They are plain files below the project, 64 KiB together at most.
+
 Keep the project tree stable during a refresh. Files are staged together and renamed individually. After a filesystem error, rerun the generator and check for drift. The [tests](../tests/agents.rs) cover malformed markers, symlinks, stale locks and preservation of local instructions.
 
 ## Use the offline catalogue

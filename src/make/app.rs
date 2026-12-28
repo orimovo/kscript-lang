@@ -16,9 +16,10 @@ const KINDS: [(&str, &str); 5] = [
 ];
 const DATABASES: [&str; 3] = ["sqlite", "postgres", "none"];
 /// The choices of a project that serves an API.
-const CHOICES: [&str; 6] = [
+const CHOICES: [&str; 7] = [
     "--database",
     "--auth",
+    "--no-auth",
     "--cache",
     "--port",
     "--docker",
@@ -37,6 +38,8 @@ macro_rules! project {
 struct Choices {
     kind: String,
     database: String,
+    /// Sign-in, and notes that belong to whoever wrote them.
+    auth: bool,
     cache: bool,
     port: u16,
     docker: bool,
@@ -70,12 +73,8 @@ fn port(value: &str) -> Result<u16> {
         })
 }
 
-fn no_sign_in() -> Value {
-    refused(
-        "make app has no --auth, so it does not make the sign-in pages",
-        "Leave out --auth, then run kscript make auth in the new project",
-    )
-}
+/// `make auth` comes with the developer command.
+const SIGN_IN: bool = cfg!(feature = "ide");
 
 /// Asks until the answer is one of the list. Enter takes the first one.
 pub(super) fn pick(question: &str, list: &[&str]) -> Result<String> {
@@ -104,6 +103,7 @@ impl Choices {
         let mut choices = Self {
             kind: given.first().unwrap_or(&"app").to_string(),
             database: DATABASES[0].to_owned(),
+            auth: SIGN_IN && !words.has("--no-auth"),
             cache: words.has("--cache"),
             port: words.value("--port").map(port).transpose()?.unwrap_or(PORT),
             docker: words.has("--docker"),
@@ -126,9 +126,14 @@ impl Choices {
                 "Add --api or --fullstack",
             ));
         }
-        if words.has("--auth") {
-            return Err(no_sign_in());
+        words.one_of(&["--auth", "--no-auth"])?;
+        if words.has("--auth") && !(choices.stores() && SIGN_IN) {
+            return Err(refused(
+                "Sign-in needs a database to keep its accounts",
+                "Leave out --database none",
+            ));
         }
+        choices.auth &= choices.stores();
         Ok(choices)
     }
 
@@ -142,6 +147,7 @@ impl Choices {
         let mut choices = Self {
             kind: pick("What do you want to make?", &kinds)?,
             database: DATABASES[0].to_owned(),
+            auth: false,
             cache: false,
             port: PORT,
             docker: false,
@@ -152,6 +158,9 @@ impl Choices {
         }
         let yes = |question: &str| pick(question, &["no", "yes"]).map(|typed| typed == "yes");
         choices.database = pick("Database", &DATABASES)?;
+        if choices.stores() && SIGN_IN {
+            choices.auth = pick("Sign-in, so each person has their own?", &["yes", "no"])? == "yes";
+        }
         choices.cache = yes("A cache that every process shares?")?;
         while let Some(typed) = answer(&format!("Port [{PORT}]: "))? {
             match port(&typed) {
@@ -231,6 +240,16 @@ pub(super) fn run(args: &[String], human: bool) -> Result<Value> {
         ));
     }
     let root = &*crate::starters::located(Path::new(&dir));
+    if let Some(from) = words.value("--template") {
+        if words.flags.len() > 1 {
+            return Err(bad_word(
+                "--template",
+                "A template takes no other flag",
+                "Example: kscript make app shop --template ../skeleton",
+            ));
+        }
+        return copy_of(Path::new(from), root, words.dry);
+    }
     let choices = Choices::from(&words, human)?;
     if !choices.serves() {
         return crate::starters::create(&choices.kind, root, words.dry);
@@ -242,10 +261,123 @@ pub(super) fn run(args: &[String], human: bool) -> Result<Value> {
     make(root, &choices, words.dry)
 }
 
+/// A project made from a folder of the person's own: its files, with the
+/// name of the new folder for `{{Name}}`, `{{name}}` and `{{file}}`. The
+/// files are read and written, and nothing of them runs.
+fn copy_of(from: &Path, root: &Path, dry: bool) -> Result<Value> {
+    let help = "Name a folder of yours that holds a kscript.json";
+    if !from.join("kscript.json").is_file() {
+        return Err(refused("This is no project to copy", help));
+    }
+    let from = from.canonicalize().map_err(|_| conflict())?;
+    modules::directory(root.parent().ok_or_else(crate::usage)?)?;
+    let inside = root
+        .parent()
+        .and_then(|parent| {
+            let parent = if parent.as_os_str().is_empty() {
+                Path::new(".")
+            } else {
+                parent
+            };
+            parent.canonicalize().ok()
+        })
+        .is_some_and(|parent| parent.starts_with(&from));
+    if inside || !crate::starters::free(root) {
+        return Err(crate::starters::occupied());
+    }
+    let file = slug(root);
+    let title: String = file
+        .split('-')
+        .map(|word| {
+            let mut word = word.to_owned();
+            word.get_mut(..1).map(str::make_ascii_uppercase);
+            word
+        })
+        .collect();
+    let mut camel = title.clone();
+    camel.get_mut(..1).map(str::make_ascii_lowercase);
+    let fill = |text: &str| {
+        text.replace("{{Name}}", &title)
+            .replace("{{name}}", &camel)
+            .replace("{{file}}", &file)
+    };
+    let mut files = BTreeMap::new();
+    let mut room = 16 << 20;
+    read_all(&from, &from, &fill, &mut files, &mut room)?;
+    let shown: Vec<_> = files.keys().cloned().collect();
+    if !dry {
+        let files = files.into_iter().map(|(f, text)| (f, Cow::Owned(text)));
+        crate::starters::place(root, files.collect(), |_| Ok(()))?;
+    }
+    Ok(json!({
+        "directory":root,"files":shown,"changed":[],"dryRun":dry,
+        "notes":["Run kscript lock in the new project when its files hold names"],
+        "next":[format!("cd {}", typed(root)), "kscript lock"]
+    }))
+}
+
+/// The text files of a template. Hidden files other than `.gitignore` and
+/// `.env.example`, links and build output are left out, so no secret moves.
+fn read_all(
+    from: &Path,
+    dir: &Path,
+    fill: &dyn Fn(&str) -> String,
+    files: &mut BTreeMap<String, String>,
+    room: &mut u64,
+) -> Result<()> {
+    for entry in fs::read_dir(dir).map_err(|_| conflict())? {
+        let path = entry.map_err(|_| conflict())?.path();
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        let kept = matches!(
+            name,
+            ".gitignore" | ".dockerignore" | ".env.example" | ".vscode"
+        );
+        if name.starts_with('.') && !kept || matches!(name, "target" | "node_modules") {
+            continue;
+        }
+        let Ok(meta) = modules::regular(&path) else {
+            continue;
+        };
+        if meta.is_dir() {
+            read_all(from, &path, fill, files, room)?;
+            continue;
+        }
+        let too_much = || {
+            refused(
+                "The template is too large",
+                "At most 2,000 files and 16 MiB",
+            )
+        };
+        *room = room.checked_sub(meta.len()).ok_or_else(too_much)?;
+        if files.len() >= 2000 {
+            return Err(too_much());
+        }
+        let text = fs::read_to_string(&path)
+            .map_err(|_| refused("A template holds text files only", name))?;
+        let relative = path.strip_prefix(from).map_err(|_| conflict())?;
+        let parts: Vec<_> = relative.iter().filter_map(|p| p.to_str()).collect();
+        files.insert(fill(&parts.join("/")), fill(&text));
+    }
+    Ok(())
+}
+
 /// Adds files as one step of `kscript make`, with the libraries they import.
 fn add(stage: &Path, files: &[(&str, &str)], main: Option<&str>) -> Result<()> {
+    add_with(stage, files, main, &[], false)
+}
+
+fn add_with(
+    stage: &Path,
+    files: &[(&str, &str)],
+    main: Option<&str>,
+    others: &[(&str, &str)],
+    tables: bool,
+) -> Result<()> {
     let mut plan = Plan {
         together: main.is_some(),
+        migration: tables,
         ..Plan::default()
     };
     for (name, text) in files {
@@ -255,6 +387,12 @@ fn add(stage: &Path, files: &[(&str, &str)], main: Option<&str>) -> Result<()> {
         let old = fs::read_to_string(stage.join("main.kscript")).map_err(|_| conflict())?;
         let texts = (old, main.to_owned());
         plan.changed.insert("main.kscript".to_owned(), texts);
+    }
+    // Files that are there and get a new text.
+    for (name, text) in others {
+        let old = fs::read_to_string(stage.join(name)).map_err(|_| conflict())?;
+        plan.changed
+            .insert((*name).to_owned(), (old, (*text).to_owned()));
     }
     let words = Words::parse("model", &["--add".to_owned()])?;
     plan.finish(stage, &words, false).map(|_| ())
@@ -275,15 +413,22 @@ fn make(root: &Path, choices: &Choices, dry: bool) -> Result<Value> {
     };
     // An older catalogue has no package that asks an application for a page.
     let no_requests = !choices.stores() && old("kscript-test-app/kscript.json")?;
-    let bootstrap = |web: bool| {
+    let bootstrap = |web: bool, auth: bool| {
         let web = if web {
             "    routes(\"routes/web.kscript\")\n"
         } else {
             ""
         };
-        format!("bootstrap {{\n{web}    routes(\"routes/api.kscript\", prefix: \"/api\")\n}}\n")
+        let auth = if auth {
+            "    routes(\"auth.kscript\")\n"
+        } else {
+            ""
+        };
+        format!(
+            "bootstrap {{\n{web}{auth}    routes(\"routes/api.kscript\", prefix: \"/api\")\n}}\n"
+        )
     };
-    let first = bootstrap(false);
+    let first = bootstrap(false, false);
     // Files go in first, because a manifest names no entry that is not there.
     let begin = |files: &[(&str, &str)]| {
         add(&dir, files, None)?;
@@ -297,7 +442,40 @@ fn make(root: &Path, choices: &Choices, dry: bool) -> Result<Value> {
         stage.put("kscript.json", &text)?;
         called(&["lib", "get"])
     };
-    if choices.stores() {
+    if choices.auth {
+        let health = [
+            ("main.kscript", first.as_str()),
+            ("routes/api.kscript", project!("api_routes.kscript")),
+        ];
+        begin(&health)?;
+        // The pages of `make auth` first: the others name its sign-in page.
+        called(&["make", "auth", "--api", "--add"])?;
+        let listed = bootstrap(false, true);
+        stage.put("main.kscript", &listed)?;
+        // The data library calls functions of an application whose others
+        // sign people in, with the application's rights and no more.
+        if called(&["lib", "add", "kscript/orm"]).is_err() {
+            called(&["lib", "add", "kscript/orm@rc"])?;
+        }
+        let mut manifest: Value =
+            serde_json::from_str(&stage.read("kscript.json")?).map_err(|_| conflict())?;
+        for right in ["handlers", "service"] {
+            manifest["dependencies"]["kscript/orm"][right] = json!(true);
+        }
+        let text = serde_json::to_string_pretty(&manifest).map_err(|_| conflict())? + "\n";
+        stage.put("kscript.json", &text)?;
+        called(&["lib", "get"])?;
+        let notes = [
+            ("models/note.kscript", project!("owned/note.kscript")),
+            ("controllers/notes.kscript", project!("owned/notes.kscript")),
+            (
+                "tests/notes.test.kscript",
+                project!("owned/notes.test.kscript"),
+            ),
+        ];
+        let routes = [("routes/api.kscript", project!("owned/api_routes.kscript"))];
+        add_with(&dir, &notes, None, &routes, true)?;
+    } else if choices.stores() {
         let files = [
             ("main.kscript", first.as_str()),
             ("routes/api.kscript", project!("api_routes.kscript")),
@@ -328,7 +506,20 @@ fn make(root: &Path, choices: &Choices, dry: bool) -> Result<Value> {
         begin(&files)?;
     }
     let mut files = vec![];
-    if pages && choices.stores() {
+    if pages && choices.auth {
+        files.extend([
+            ("routes/web.kscript", project!("owned/web.kscript")),
+            ("controllers/pages.kscript", project!("owned/pages.kscript")),
+            (
+                "views/notes-page.kscript",
+                project!("owned/notes-page.kscript"),
+            ),
+            (
+                "tests/pages.test.kscript",
+                project!("owned/pages.test.kscript"),
+            ),
+        ]);
+    } else if pages && choices.stores() {
         files.extend([
             ("routes/web.kscript", project!("web.kscript")),
             ("controllers/pages.kscript", project!("pages.kscript")),
@@ -355,13 +546,13 @@ fn make(root: &Path, choices: &Choices, dry: bool) -> Result<Value> {
         ]);
     }
     if !files.is_empty() {
-        let main = pages.then(|| bootstrap(true));
+        let main = pages.then(|| bootstrap(true, choices.auth));
         add(&dir, &files, main.as_deref())?;
     }
     let docker = choices.docker.then_some("docker").into_iter();
     let targets: Vec<_> = docker.chain(choices.deploy.as_deref()).collect();
     let (mut notes, mut later) = (vec![], vec![]);
-    if choices.stores() {
+    if choices.stores() && !choices.auth {
         notes.push(
             "Nobody can add, change and delete notes yet. Decide who may in policies/note.kscript"
                 .to_owned(),
@@ -374,7 +565,7 @@ fn make(root: &Path, choices: &Choices, dry: bool) -> Result<Value> {
         add(&dir, &[(super::deploy::LOCAL, &text)], None)?;
     }
     for target in &targets {
-        let mut plan = super::deploy::plan(&dir, slug(root), target)?;
+        let mut plan = super::deploy::plan(&dir, slug(root), target, None, false)?;
         plan.notes.retain(|note| !notes.contains(note));
         notes.append(&mut plan.notes);
         later.extend(plan.next.pop());
@@ -514,7 +705,9 @@ fn readme(root: &Path, choices: &Choices) -> String {
     if choices.kind == "fullstack" {
         text.push_str(&format!("Open <{site}/>.\n\n"));
     }
-    let (body, path) = if choices.stores() {
+    let (body, path) = if choices.auth {
+        (project!("owned/notes.md"), "notes")
+    } else if choices.stores() {
         (project!("notes.md"), "notes")
     } else {
         (project!("hello.md"), "hello/Joan")

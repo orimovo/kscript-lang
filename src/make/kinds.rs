@@ -142,7 +142,21 @@ pub(super) fn plan(root: &Path, words: &Words) -> Result<Option<Plan>> {
         return Err(invalid());
     };
     let path = kind == "route" && name.starts_with('/');
-    if words.fields.is_empty() && words.flags.is_empty() && !path {
+    // `--force` and `--dir` say where a file goes, not what is in it.
+    let asked = words.flags.keys().any(|flag| {
+        !matches!(
+            flag.as_str(),
+            "--add"
+                | "--force"
+                | "--dir"
+                | "--title"
+                | "--layout"
+                | "--template"
+                | "--subject"
+                | "--vars"
+        )
+    });
+    if words.fields.is_empty() && !asked && !path && kind != "policy" {
         return Ok(None);
     }
     if !takes_fields(kind)
@@ -167,6 +181,14 @@ pub(super) fn plan(root: &Path, words: &Words) -> Result<Option<Plan>> {
     let (title, camel, file) = names(name)?;
     let fields = parse_all(kind, &words.fields)?;
     build.plan.alone = true;
+    // A policy of a model that is there is a block of its own.
+    if kind == "policy" && !asked && fields.is_empty() {
+        let Ok(model) = build.view.model(&title) else {
+            return Ok(None);
+        };
+        build.policy(&model, &file)?;
+        return Ok(Some(build.plan));
+    }
     if let Some(model) = words.value("--model") {
         if !fields.is_empty() {
             let help = "The fields come from the model. Leave them out, or leave out --model";
@@ -189,6 +211,7 @@ pub(super) fn plan(root: &Path, words: &Words) -> Result<Option<Plan>> {
                 ));
             }
             "seeder" => build.seeder(&model, &file)?,
+            _ if words.has("--form") => build.form(&model, &title, &file)?,
             _ => build.shown(&model, &title, &file)?,
         }
         return Ok(Some(build.plan));
@@ -200,7 +223,10 @@ pub(super) fn plan(root: &Path, words: &Words) -> Result<Option<Plan>> {
             return Err(bad_word("--sample", text, help));
         }
         let made = super::sample::written(root, &title, sample)?;
-        build.plan.new.insert(place(kind, &file)?, made.source);
+        build
+            .plan
+            .new
+            .insert(place(root, kind, &file, words)?, made.source);
         build.plan.notes = made.notes;
         build.plan.sample = Some(made.found);
         return Ok(Some(build.plan));
@@ -233,6 +259,36 @@ pub(super) fn plan(root: &Path, words: &Words) -> Result<Option<Plan>> {
             let text = functions.iter().map(one).collect::<Vec<_>>().join("\n");
             build.put(kind, &file, &title, &camel, text)?;
         }
+        "job" => build.job(&title, &camel, &file, &fields)?,
+        "const" => {
+            let mut text = String::new();
+            for field in &fields {
+                let Some(value) = &field.default else {
+                    let help = format!("Example: {}", example(kind));
+                    return Err(refused("A constant needs a value", &help));
+                };
+                let name = &field.name;
+                text.push_str(&format!("export const {name}: {} = {value}\n", field.ty));
+            }
+            build.put(kind, &file, &title, &camel, text)?;
+        }
+        "native" => {
+            let number = |flag: &str, usual: i64| match words.value(flag) {
+                Some(text) => text
+                    .parse::<i64>()
+                    .map_err(|_| bad_word(text, "This is no number", "Write a whole number")),
+                None => Ok(usual),
+            };
+            let (min, max) = (number("--min", 1)?, number("--max", 80)?);
+            let text = format!(
+                "export type {title} with [string] {{\n    min: {min}\n    max: {max}\n}}\n"
+            );
+            build.put(kind, &file, &title, &camel, text)?;
+        }
+        "mail" | "markdown" | "document" => {
+            let help = format!("Example: {}", example(kind));
+            return Err(refused("This type takes no fields and no model", &help));
+        }
         _ => build.record(kind, &title, &camel, &file, &fields)?,
     }
     Ok(Some(build.plan))
@@ -256,9 +312,11 @@ fn lower(name: &str) -> String {
     name
 }
 
-fn place(kind: &str, file: &str) -> Result<String> {
+fn place(root: &Path, kind: &str, file: &str, words: &Words) -> Result<String> {
     let found = TEMPLATES.iter().find(|t| t.0 == kind).ok_or_else(invalid)?;
-    Ok(found.1.replace("{{file}}", file))
+    // `--dir` is for what was asked for, not for what comes with it.
+    let dir = words.value("--dir").filter(|_| words.kind == kind);
+    placed(root, found.1, file, dir)
 }
 
 /// `kscript db seed` imports every seeder, so a seeder is a block where the
@@ -301,7 +359,7 @@ impl Build<'_> {
         mut text: String,
         fields: &str,
     ) -> Result<String> {
-        let path = place(kind, file)?;
+        let path = place(self.view.root, kind, file, self.words)?;
         if let Some(own) = custom(self.view.root, kind)? {
             if !fields.is_empty() && !own.contains("{{fields}}") {
                 let help =
@@ -312,7 +370,7 @@ impl Build<'_> {
                 .replace("{{fields}}", fields.trim_end().trim_start())
                 .replace("{{Name}}", title)
                 .replace("{{name}}", camel)
-                .replace("{{file}}", file);
+                .replace("{{file}}", leaf(file));
             self.plan.written.push(path.clone());
         }
         self.view.add(&path, text.clone());
@@ -354,7 +412,7 @@ impl Build<'_> {
         file: &str,
         fields: &[Field],
     ) -> Result<()> {
-        let path = place(kind, file)?;
+        let path = place(self.view.root, kind, file, self.words)?;
         let mut imports = Imports::default();
         for field in fields {
             self.types(field, &path, title, &mut imports)?;
@@ -363,10 +421,31 @@ impl Build<'_> {
         let inside = lines(&rows);
         let text = match kind {
             "error" => {
-                let head = match self.words.value("--status") {
-                    Some(text) => format!("{title}(status: {})", status(text)?),
-                    None => title.to_owned(),
+                let mut said = vec![];
+                if let Some(text) = self.words.value("--message") {
+                    if text.len() > 200
+                        || text.chars().any(|c| c.is_control() || "\"\\{}".contains(c))
+                    {
+                        let help = "Write plain text without quotes or braces";
+                        return Err(bad_word(text, "This is no message", help));
+                    }
+                    said.push(format!("message: \"{text}\""));
+                }
+                if let Some(text) = self.words.value("--status") {
+                    said.push(format!("status: {}", status(text)?));
+                }
+                let mut head = match said.is_empty() {
+                    true => title.to_owned(),
+                    false => format!("{title}({})", said.join(", ")),
                 };
+                if let Some(parent) = self.words.value("--extends") {
+                    let parent = names(parent)?.0;
+                    // A built-in error needs no import.
+                    if let Some((found, _)) = self.view.find(&parent)? {
+                        imports.name(relative(&path, &found), &parent);
+                    }
+                    head = format!("{head} extends {parent}");
+                }
                 match inside.is_empty() {
                     true => format!("export error {head}\n"),
                     false => format!("export error {head} {{\n{inside}}}\n"),
@@ -416,7 +495,7 @@ impl Build<'_> {
     }
 
     fn model(&mut self, title: &str, file: &str, fields: Vec<Field>) -> Result<()> {
-        let path = place("model", file)?;
+        let path = place(self.view.root, "model", file, self.words)?;
         let mut imports = Imports::default().package(&["orm"]);
         let mut rows = vec!["id: orm.Id".to_owned()];
         let mut names = vec![];
@@ -480,9 +559,23 @@ impl Build<'_> {
             let help = "The relation writes this column itself. Leave the field out";
             return Err(bad_word(name.1, "This name is used twice", help));
         }
+        if fields.is_empty() {
+            rows.push("name: string".into());
+        }
         let inside = lines(&rows);
+        let mut with = vec![];
+        if self.words.has("--timestamps") {
+            with.push("orm.Timestamps");
+        }
+        if self.words.has("--soft-deletes") {
+            with.push("orm.SoftDeletes");
+        }
+        let with = match with.is_empty() {
+            true => String::new(),
+            false => format!(" with [{}]", with.join(", ")),
+        };
         let text = format!(
-            "{}export orm {title}(exposed) {{\n{inside}}}\n",
+            "{}export orm {title}(exposed){with} {{\n{inside}}}\n",
             imports.text()
         );
         self.put_with("model", file, title, &lower(title), text, &inside)?;
@@ -541,7 +634,7 @@ impl Build<'_> {
     }
 
     fn policy(&mut self, model: &Model, file: &str) -> Result<()> {
-        let path = place("policy", file)?;
+        let path = place(self.view.root, "policy", file, self.words)?;
         let (name, camel) = (&model.name, lower(&model.name));
         let signed = self.signs_in();
         let mut imports = Imports::default().package(&["policy"]);
@@ -582,7 +675,7 @@ impl Build<'_> {
     fn guards(&self, model: &Model) -> Option<Guards> {
         let files = self.view.files().iter();
         files
-            .filter(|f| f.starts_with("policies/"))
+            .filter(|f| f.starts_with(&format!("{}/", folder(self.view.root, "policies"))))
             .find_map(|file| {
                 let text = self.view.read(file)?;
                 let closed = text.contains("fn create(): bool => false");
@@ -616,7 +709,7 @@ impl Build<'_> {
     }
 
     fn controller(&mut self, model: &Model, alias: &str, file: &str) -> Result<()> {
-        let path = place("controller", file)?;
+        let path = place(self.view.root, "controller", file, self.words)?;
         let (name, one) = (model.name.clone(), lower(&model.name));
         let input = format!("{name}Input");
         let mut imports = Imports::default().package(&["http", "orm", "routes", "web"]);
@@ -863,7 +956,7 @@ impl Build<'_> {
     }
 
     fn seeder(&mut self, model: &Model, file: &str) -> Result<()> {
-        let path = place("seeder", file)?;
+        let path = place(self.view.root, "seeder", file, self.words)?;
         let mut rows = Rows::default();
         let name = &model.name;
         let mut imports = Imports::default().package(&["orm"]);
@@ -908,7 +1001,7 @@ impl Build<'_> {
 
     /// The component that shows one row.
     fn shown(&mut self, model: &Model, title: &str, file: &str) -> Result<()> {
-        let path = place("component", file)?;
+        let path = place(self.view.root, "component", file, self.words)?;
         let mut imports = Imports::default().package(&["component", "html", "view"]);
         let mut fields = vec![];
         for field in &model.fields {
@@ -928,15 +1021,88 @@ impl Build<'_> {
         let text = format!(
             "{}export component {title} {{\n{inside}\n{}}}\n",
             imports.text(),
-            markup(file, &fields)
+            markup(leaf(file), &fields)
         );
         self.put_with("component", file, title, &lower(title), text, &inside)?;
         Ok(())
     }
 
+    /// A component that changes one row: a form with each field of the model.
+    fn form(&mut self, model: &Model, title: &str, file: &str) -> Result<()> {
+        let path = place(self.view.root, "component", file, self.words)?;
+        let mut imports = Imports::default().package(&["component", "html", "orm", "view"]);
+        let name = &model.name;
+        imports.name(relative(&path, &model.file), name);
+        let fields: Vec<_> = model
+            .fields
+            .iter()
+            .filter(|f| model.role(f) == Role::Value && !f.hidden && !f.private)
+            .filter(|f| matches!(f.plain(), "string" | "int" | "float" | "email" | "slug"))
+            .collect();
+        if fields.is_empty() {
+            let help = "The form takes text and number fields. Write it by hand";
+            return Err(refused("The model has no field for a form", help));
+        }
+        let mut state = vec![format!("id: {name}.Id")];
+        let (mut takes, mut sets, mut inputs) = (vec![], vec![], String::new());
+        for field in &fields {
+            let (key, ty) = (&field.name, field.plain());
+            let (usual, kind) = match ty {
+                "int" => ("0", "number"),
+                "float" => ("0.0", "number"),
+                _ => ("\"\"", "text"),
+            };
+            let ty = if matches!(ty, "int" | "float") {
+                ty
+            } else {
+                "string"
+            };
+            state.push(format!("{key}: {ty} = {usual}"));
+            takes.push(format!("{key}: {ty}"));
+            sets.push(format!("{key}: {key}"));
+            let mut label = key.replace('_', " ");
+            label[..1].make_ascii_uppercase();
+            inputs.push_str(&format!(
+                "      <label>{label} <input type=\"{kind}\" bind={{{key}}}></label>\n"
+            ));
+        }
+        let back: Vec<_> = sets.clone();
+        let text = format!(
+            "{}// Whoever sees this can change the row. Ask a policy before the update.\nexport component {title} {{\n{}\n    action save({}) {{\n        {name}->update(id, {})\n        return {{{}}}\n    }}\n\n    ```html\n    <form on:submit={{save}}>\n{inputs}      <button>Save</button>\n    </form>\n    ```\n}}\n",
+            imports.text(),
+            lines(&state),
+            takes.join(", "),
+            sets.join(", "),
+            back.join(", "),
+        );
+        self.put("component", file, title, &lower(title), text)?;
+        self.plan
+            .notes
+            .push("The form asks no policy. Add one before others use it".into());
+        Ok(())
+    }
+
+    /// A queue and its job, with the fields that were typed.
+    fn job(&mut self, title: &str, camel: &str, file: &str, fields: &[Field]) -> Result<()> {
+        let mut imports = Imports::default().package(&["job", "queue"]);
+        let path = place(self.view.root, "job", file, self.words)?;
+        for field in fields {
+            self.types(field, &path, title, &mut imports)?;
+        }
+        let rows: Vec<_> = fields.iter().map(Field::line).collect();
+        let inside = lines(&rows);
+        let text = format!(
+            "{}export queue {title}Jobs(retries: 3, backoff: 30s) {{}}\n\nexport job {title}(queues: [{title}Jobs]) {{\n{inside}\n    fn handle(item: {title}): bool {{\n        echo \"{title} {{item}}\"\n        return true\n    }}\n}}\n",
+            imports.text()
+        );
+        self.plan.alone = true;
+        self.put_with("job", file, title, camel, text, &inside)?;
+        Ok(())
+    }
+
     /// A test of the whole controller, on a database of its own.
     fn test(&mut self, model: &Model, file: &str, address: &str, input: &[String]) -> Result<()> {
-        let path = place("test", file)?;
+        let path = place(self.view.root, "test", file, self.words)?;
         let mut rows = Rows::default();
         let mut imports = Imports::default().package(&["database", "test", "test-app"]);
         let mut values = vec![];
@@ -1051,7 +1217,12 @@ impl Build<'_> {
     fn migrated(&self, tables: &[(String, String)]) -> bool {
         let files = self.view.files().iter();
         let texts: Vec<_> = files
-            .filter(|f| f.starts_with("database/migrations/"))
+            .filter(|f| {
+                f.starts_with(&format!(
+                    "{}/",
+                    folder(self.view.root, "database/migrations")
+                ))
+            })
             .filter_map(|f| self.view.read(f))
             .collect();
         tables.iter().all(|(name, _)| {
@@ -1198,7 +1369,7 @@ impl Build<'_> {
             let full = format!("{}{path}", target.prefix);
             let full = full.trim_end_matches('/');
             for (file, route, before) in &there {
-                if route.method != *method {
+                if route.method != *method && route.method != "any" && method != "any" {
                     continue;
                 }
                 if let Some((module, handler)) = &route.needs {
@@ -1282,8 +1453,8 @@ impl Build<'_> {
         };
         let segments = segments(path)?;
         let method = self.words.value("--method").unwrap_or("get").to_lowercase();
-        if !["get", "post", "put", "patch", "delete"].contains(&method.as_str()) {
-            let help = "Use get, post, put, patch or delete";
+        if !["get", "post", "put", "patch", "delete", "options", "any"].contains(&method.as_str()) {
+            let help = "Use get, post, put, patch, delete, options or any";
             return Err(bad_word(&method, "Unknown method", help));
         }
         let name = match self.words.value("--name") {
@@ -1384,10 +1555,9 @@ impl Build<'_> {
             }
             return self.append(&target, &source, &line, &all, &[text]);
         }
-        let Some(to) = self.words.value("--to") else {
-            let help = format!("Write --to, --view or --resource. {help}");
-            return Err(refused("Say what answers this path", &help));
-        };
+        // Without a word about it, the path says who answers.
+        let by_path = action(path, &method);
+        let to = self.words.value("--to").unwrap_or(&by_path);
         let Some((controller, handler)) = to.split_once('.') else {
             return Err(bad_word(to, "Write the controller and its function", &help));
         };
@@ -1419,15 +1589,22 @@ impl Build<'_> {
     }
 
     fn handlers(&self, name: &str) -> Result<String> {
-        if !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') || name.is_empty() {
+        if !name.split('/').all(|part| {
+            !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        }) {
             let help = "Write the name of a file in controllers/, such as books";
             return Err(bad_word(name, "This is no controller", help));
         }
-        let direct = format!("controllers/{name}.kscript");
+        let direct = format!("{}/{name}.kscript", folder(self.view.root, "controllers"));
         if self.view.has(&direct) {
             return Ok(direct);
         }
-        place("controller", &names(&camel(name))?.2)
+        place(
+            self.view.root,
+            "controller",
+            &names(&camel(name))?.2,
+            self.words,
+        )
     }
 
     /// Makes the handler if it is missing. Gives the guard its route needs,
@@ -1542,6 +1719,25 @@ impl Guards {
         e["file"] = json!(self.file);
         Err(e)
     }
+}
+
+/// `/books/:book/cover` is answered by `books.cover`, `GET /books` by
+/// `books.index` and `DELETE /books/:book` by `books.destroy`.
+fn action(path: &str, method: &str) -> String {
+    let parts: Vec<_> = path.split('/').filter(|p| !p.is_empty()).collect();
+    let mut plain = parts.iter().filter(|p| !p.starts_with(':'));
+    let controller = plain.next().copied().unwrap_or("home");
+    let usual = match method {
+        "post" => "store",
+        "put" | "patch" => "update",
+        "delete" => "destroy",
+        _ if parts.last().is_some_and(|p| p.starts_with(':')) => "show",
+        _ => "index",
+    };
+    let handler = plain
+        .next_back()
+        .map_or(usual.to_owned(), |last| camel(last));
+    format!("{controller}.{handler}")
 }
 
 /// The named segments of a path, each with its type if it has one.
