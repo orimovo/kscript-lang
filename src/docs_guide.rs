@@ -378,7 +378,7 @@ pub(crate) const SETTINGS: &[(&str, &str)] = &[
     ),
     (
         "check",
-        "The levels of the warnings of `kscript check`, and the standard they start from.",
+        "The levels of the warnings of `kscript check`, the standard they start from, and imports it warns about under ban.",
     ),
     (
         "log",

@@ -2145,13 +2145,14 @@ echo show(Fake())
 | Meeting | Where a struct value reaches a slot typed as the contract (argument, `let`, field, result, assignment): every contract method must be visible on the struct, composed ones included, with the same parameter names in order, the same parameter types, all required, and an assignable result (`R`, or `R?` in the contract). Anything else is `KS_CONTRACT` at the use, with `related` pointing at the contract line and `requirement` naming the method. ⚠️ A contract method with no result type is met only by a method that returns no value (`=> put(n)` counts when `put` is a function of the same module that returns none), so `item->log(1)` can stand alone on a line |
 | Held value | A dispatch table of function values that call the struct's own methods, the same checked calls as a direct call. The table has only the contract's methods: `->other()` is `KS_METHOD`, there is no field access and no `toJson`. The struct is not exposed or serialized |
 | A method a struct may leave out | `fn label?(): string` in the contract. A call through the contract answers `string?`, null when the struct has no such method: `s->label() ?? "shape"` |
-| Not accepted | A map, `any`, `null` for a non-null slot, or a nullable struct (`KS_TYPE`, `KS_FIELD` or `KS_NULLABLE`). A list of a contract is `KS_CONTRACT` for now |
+| Not accepted | A map, `any`, `null` for a non-null slot, or a nullable struct (`KS_TYPE`, `KS_FIELD` or `KS_NULLABLE`). Another list does not turn into a list of a contract (`KS_CONTRACT`) |
+| [Lists](#behaviour-contracts) | `let all: list<Store> = [Real(prefix: "r:"), Fake()]` holds different structs. Add with `->push` or `->prepend`, and write by index. `for`, `all[i]`, `->filter` and `->sortBy` keep the contract; `->first()` and `->last()` do not yet. `->insert` and `->replaceAt` are `KS_CONTRACT` |
 | Bounds | `fn name<T: Contract>(item: T)` binds the same way. A result of `T` is the contract |
 | Imports | A contract and a struct may come from different modules. Methods follow the visibility they have to a direct call |
 | Grants | Dispatch adds no rights. The table is made in the calling module, and a library that calls it needs the [function value delegations](#function-values-and-callbacks) |
 | Editor | `item->` offers only the contract's methods |
 
-Tests: `contract` in `tests/records.rs`, `tests/generics.rs` and `tests/completion.rs`, and `app_file_grants`. Not built: optional or defaulted contract parameters, a contract inside `list<…>`, a contract composed with `with`.
+Tests: `contract` in `tests/records.rs`, `tests/generics.rs` and `tests/completion.rs`, and `app_file_grants`. Not built: optional or defaulted contract parameters, a contract inside `map<…>`, a contract composed with `with`.
 
 ### Composition with `with [A, B]`
 

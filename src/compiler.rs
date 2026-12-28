@@ -3461,7 +3461,7 @@ impl Compiler<'_, '_> {
             return Err(err(
                 "KS_CONTRACT",
                 where_,
-                "A list of a contract is not supported yet. Pass each struct to a contract parameter instead",
+                "A list of a contract is written as a list: [a, b]. Another list cannot turn into one",
             ));
         }
         if let Some(item) = item_rule(expected) {
@@ -5490,7 +5490,11 @@ impl Compiler<'_, '_> {
                 }
                 self.operand(key, true)?;
                 self.emit(Op::Index);
-                // `split` gives text, so an item is text too.
+                // `split` gives text, so an item is text too. An item of a list
+                // of a contract keeps it, so its methods can be called.
+                if let Some(kind) = self.cx.contract_list(&t) {
+                    return Ok(kind);
+                }
                 if t == "string[]" { "string" } else { "any" }
             }
             E::Property(..) if self.call_key(e)? => "string",
@@ -5878,6 +5882,9 @@ impl Compiler<'_, '_> {
                     for a in args {
                         self.literal(&a.value, &format!("#{item}"), false)?;
                     }
+                }
+                if let Some(kind) = self.contract_item(&base, name, args)? {
+                    return Ok(kind);
                 }
                 if self.beside_now(&base, name, args)? {
                     return Ok("bool".into());
