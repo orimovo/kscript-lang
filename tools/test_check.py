@@ -290,6 +290,11 @@ class CatalogueChecks(unittest.TestCase):
             if name == "package-windows-attacks":
                 self.assertIn("'windows-2022'", job)
                 self.assertIn("steps: *attack-steps", job)
+                self.assertIn("fail-fast: false", job)
+                self.assertIn("programs: [build, vm]", job)
+                shared = jobs["package-attacks"]
+                self.assertIn("runner.os == 'Linux' && 'build,static,vm' || matrix.programs", shared)
+                self.assertIn("--production target/minimal/kscript", shared)
                 continue
             if name != "package-macos":
                 self.assertIn("inputs.docs != 'true'", job)
@@ -322,7 +327,7 @@ class CatalogueChecks(unittest.TestCase):
         self.assertIn("programs: [usual, native-main, native-plain]", ci)
         for entry in ("main", "plain"):
             self.assertIn(f"matrix.programs == 'native-{entry}' && 'native --entry {entry}'", ci)
-        self.assertIn("programs: [usual]", ci)
+        self.assertIn("programs: [build, vm]", ci)
         self.assertEqual(ci.count("name: package-${{ matrix.os }}-production"), 2)
         self.assertEqual(ci.count("name: package-${{ matrix.os }}-minimal"), 2)
         gate = (workflows / "ci.yml").read_text().split("\n  ci-ok:\n")[1]
