@@ -732,7 +732,7 @@ fn forwards(module: &Module, old: &str, new: &str) -> bool {
             _ => None,
         })
     };
-    let (Some((a, text)), Some((b, _))) = (function(old), function(new)) else {
+    let (Some((a, _)), Some((b, _))) = (function(old), function(new)) else {
         return false;
     };
     let ruled = |f: &Function| {
@@ -754,13 +754,11 @@ fn forwards(module: &Module, old: &str, new: &str) -> bool {
     if !same || ruled(a) || ruled(b) || a.result != b.result || a.export && !b.export {
         return false;
     }
-    // The whole body is the one call, with the parameters in their order.
-    let passed: Vec<_> = a.params.iter().map(|p| p.name.as_str()).collect();
-    let call = format!("{new}({})", passed.join(","));
-    let written: String = text.split_whitespace().collect();
-    if a.body.len() != 1
-        || !written.ends_with(&format!("=>{call}"))
-            && !written.ends_with(&format!("{{return{call}}}"))
+    // The whole body is the one call, with the parameters in their order, and
+    // each name is declared once, inner functions included.
+    if !passes_on(a, new)
+        || functions_called(&module.stmts, old) != 1
+        || functions_called(&module.stmts, new) != 1
     {
         return false;
     }
@@ -789,12 +787,49 @@ fn forwards(module: &Module, old: &str, new: &str) -> bool {
     only_called(source, old) && only_called(source, new)
 }
 
-/// Whether `name` is declared once at most and never bound to anything: each
-/// place that has the word calls it or declares the function. Comments and
-/// attribute lines do not count.
+/// Whether the body of `f` is `return new(its parameters)` and nothing else.
+fn passes_on(f: &Function, new: &str) -> bool {
+    let [
+        Stmt {
+            kind: S::Return(Some(value)),
+            ..
+        },
+    ] = f.body.as_slice()
+    else {
+        return false;
+    };
+    let E::Call(callee, args) = &value.kind else {
+        return false;
+    };
+    let named = |e: &Expr, name: &str| matches!(&e.kind, E::Name(found) if found == name);
+    named(callee, new)
+        && args.len() == f.params.len()
+        && args
+            .iter()
+            .zip(&f.params)
+            .all(|(arg, p)| arg.label.is_none() && named(&arg.value, &p.name))
+}
+
+/// How many functions of the program are called `name`, wherever they stand.
+fn functions_called(stmts: &[Stmt], name: &str) -> usize {
+    let mut found = 0;
+    visit(stmts, &mut |item| {
+        if let Item::Stmt(stmt) = item {
+            found += usize::from(match &stmt.kind {
+                S::Fn(f) => f.name == name,
+                S::Lambda(bound, _) => bound == name,
+                _ => false,
+            });
+        }
+    });
+    found
+}
+
+/// Whether `name` is never bound to anything: each place that has the word
+/// calls it or declares the function. Comments and attribute lines do not
+/// count.
 fn only_called(source: &str, name: &str) -> bool {
     let word = |c: char| c.is_alphanumeric() || c == '_';
-    let mut declared = 0;
     source
         .lines()
         .map(str::trim_start)
@@ -806,8 +841,7 @@ fn only_called(source: &str, name: &str) -> bool {
                 if before.chars().next_back().is_some_and(word) || after.starts_with(word) {
                     return true;
                 }
-                declared += usize::from(before.trim_end().ends_with("fn"));
-                declared < 2 && (before.ends_with('.') || after.starts_with('('))
+                before.ends_with('.') || after.starts_with('(')
             })
         })
 }
@@ -834,7 +868,8 @@ pub(crate) fn warnings(graph: &[Module]) -> Vec<Value> {
         }
     }
     let mut found = Vec::new();
-    let mut report = |span: (usize, usize), key: &(usize, String), rewrite: bool| {
+    // `through` is a call as `alias.old(…)`, as the program was parsed.
+    let mut report = |span: (usize, usize), key: &(usize, String), rewrite: bool, through: bool| {
         let (code, target, method) = &flagged[key];
         // A use written by name, or through an import's alias: what stands
         // there can be swapped when the two functions take the same. A bare
@@ -845,11 +880,10 @@ pub(crate) fn warnings(graph: &[Module]) -> Vec<Value> {
             .source
             .get(span.1..)
             .is_some_and(|t| t.starts_with('('));
-        let dotted = entry.source.get(..span.0).is_some_and(|t| t.ends_with('.'));
         let certain = rewrite
             && !method
             && called
-            && dotted == (key.0 != 0)
+            && through == (key.0 != 0)
             && target.as_ref().is_some_and(|new| {
                 !flagged.contains_key(&(key.0, new.clone())) && forwards(&graph[key.0], &key.1, new)
             });
@@ -885,7 +919,8 @@ pub(crate) fn warnings(graph: &[Module]) -> Vec<Value> {
                 {
                     let key = (index, name.clone());
                     if flagged.contains_key(&key) {
-                        report((*at, *at + name.len()), &key, true);
+                        let call = !alias.starts_with('#');
+                        report((*at, *at + name.len()), &key, call, true);
                     }
                 } else if matches!(&e.kind, E::Method(..)) {
                     let hits: Vec<_> = flagged
@@ -894,14 +929,14 @@ pub(crate) fn warnings(graph: &[Module]) -> Vec<Value> {
                         .map(|(k, _)| k.clone())
                         .collect();
                     if let [key] = hits.as_slice() {
-                        report((*at, *at + name.len()), key, false);
+                        report((*at, *at + name.len()), key, false, false);
                     }
                 }
             }
             E::Name(name) => {
                 let key = (0, name.clone());
                 if flagged.contains_key(&key) {
-                    report((e.start, e.end), &key, true);
+                    report((e.start, e.end), &key, true, false);
                 }
             }
             _ => {}

@@ -314,6 +314,17 @@ fn a_deprecated_call_is_rewritten_only_when_the_old_function_just_forwards() {
             "fn plusOne(x: int): int => inc(x)",
             "fn inc(x: int): int => other(x)\nfn other(x: int, y: int = plusOne(1)): int => x + y\n",
         ),
+        // Not the call itself, or the call only in a comment.
+        (
+            "fn plusOne(x: int): any => fn() => inc(x)",
+            "fn inc(x: int): any => x + 1\n",
+        ),
+        ("fn plusOne(x: int): int => x + 1 // was =>inc(x)", new),
+        // A second declaration that a comment or a new line sets apart.
+        (
+            "fn plusOne(x: int): int => inc(x)",
+            "fn inc(x: int): int => x + 1\nfn f(): int {\n    fn // near\n        inc(x: int): int => x\n    return plusOne(1)\n}\necho f()\n",
+        ),
         // The replacement is deprecated too.
         (
             "fn plusOne(x: int): int => inc(x)",
@@ -334,12 +345,15 @@ fn a_deprecated_call_is_rewritten_only_when_the_old_function_just_forwards() {
     fix(&dir);
     let text = fs::read_to_string(dir.0.join("main.kscript")).unwrap();
     assert!(text.ends_with("echo lib.inc(1)\n"), "{text}");
-    // A name from an import list stays, as the list would not follow it.
-    let listed = "import \"./lib.kscript\" { plusOne }\necho plusOne(1)\n";
-    let dir = Dir::new(&[("lib.kscript", lib), ("main.kscript", listed)]);
-    fix(&dir);
-    assert_eq!(
-        fs::read_to_string(dir.0.join("main.kscript")).unwrap(),
-        listed
-    );
+    // A name from an import list stays, as the list would not follow it, also
+    // behind the dots of a range.
+    for listed in [
+        "import \"./lib.kscript\" { plusOne }\necho plusOne(1)\n",
+        "import \"./lib.kscript\" { plusOne }\nfor i in 0..plusOne(1) {\n    echo i\n}\n",
+    ] {
+        let dir = Dir::new(&[("lib.kscript", lib), ("main.kscript", listed)]);
+        fix(&dir);
+        let text = fs::read_to_string(dir.0.join("main.kscript")).unwrap();
+        assert_eq!(text, listed);
+    }
 }
