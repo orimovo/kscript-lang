@@ -113,6 +113,9 @@ impl Context<'_> {
         #[cfg(not(feature = "host"))]
         let (needing, _) = (HashSet::<usize>::new(), sources);
         self.note_names(&needing);
+        // Nothing could take `this` back where the type is not written.
+        let mut needing = needing;
+        needing.extend(self.takes.iter().copied());
         let named = self.program.bodies.len();
         for pick in picks {
             let body = match pick.body.checked_sub(named) {

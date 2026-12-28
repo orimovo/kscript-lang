@@ -339,6 +339,10 @@ pub fn start(bytes: &'static [u8], files: &'static [u8]) {
     #[cfg(feature = "host")]
     site_help(program);
     let options = words::begin::<{ words::ANYTHING }>(&program.rules, cfg!(feature = "host"));
+    // A site ends at once: it has no one run to tidy up after.
+    if program.finishes() && !options.iter().any(|option| option == "--serve") {
+        meter::tidy::watch();
+    }
     #[cfg(not(feature = "host"))]
     launch(&options, &program.places, || {
         memory::arguments(&options).map_err(|code| fault(code.into(), 0))?;
@@ -538,12 +542,17 @@ fn launch(options: &[String], table: &str, run: impl FnOnce() -> Result<String, 
     };
     let code = match result {
         Ok(_) => runtime::exit_code().into(),
+        Err(_) if meter::tidy::came() => meter::tidy::STATUS,
         Err(e) => {
             say(&e, table);
             3
         }
     };
     runtime::at_end();
+    let code = match meter::tidy::came() {
+        true => meter::tidy::STATUS,
+        false => code,
+    };
     runtime::remove_scratch();
     if code != 0 {
         std::process::exit(code)

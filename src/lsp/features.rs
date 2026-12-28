@@ -399,7 +399,8 @@ impl Analysis<'_> {
                 let (language, rest) = t[marks..].split_once('\n')?;
                 let end = i + t.len() - marks;
                 let start = i + t.len() - rest.len();
-                let language = language.trim();
+                // The words after `json` name its type.
+                let language = language.split_whitespace().next().unwrap_or("");
                 // A block whose pieces cannot all be named is left as typed.
                 let holes = super::holes::holes(language, &text[start..end])?;
                 Some(json!({

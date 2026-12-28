@@ -764,6 +764,14 @@ fn command(
     if matches!(action, "run" | "serve") {
         process::end_with_run();
     }
+    // A script with a `finally` tidies up when Ctrl+C stops it.
+    #[cfg(feature = "host")]
+    let site = serves;
+    #[cfg(not(feature = "host"))]
+    let site = false;
+    if action == "run" && !site && compiled.program.finishes() {
+        meter::tidy::watch();
+    }
     // A server starts it once its rights are set.
     #[cfg(feature = "host")]
     if action == "run" {
@@ -2571,8 +2579,13 @@ fn main() -> ExitCode {
     let result = run();
     runtime::at_end();
     runtime::remove_scratch();
+    let stopped = meter::tidy::came().then(|| ExitCode::from(meter::tidy::STATUS as u8));
     match result {
-        Ok(status) => status,
+        Ok(status) => stopped.unwrap_or(status),
+        // Where a person or a script reads the output, Ctrl+C says no more.
+        Err(_) if stopped.is_some() && (human || runtime::printed()) => {
+            ExitCode::from(meter::tidy::STATUS as u8)
+        }
         Err(error) => {
             let status = match error["code"].as_str() {
                 Some("KS_INPUT" | "KS_USAGE") => 2,
@@ -2613,7 +2626,7 @@ fn main() -> ExitCode {
                     std::io::Write::write_all(&mut std::io::stdout(), line.as_bytes())
                 };
             }
-            ExitCode::from(status)
+            stopped.unwrap_or(ExitCode::from(status))
         }
     }
 }

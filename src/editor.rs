@@ -381,6 +381,7 @@ fn literal_type<'a>(value: &E, fence: &impl Fn(&str) -> &'a str) -> &'a str {
         E::Int(_) => "int",
         E::Float(_) => "float",
         E::Str(_) | E::Interpolate(_) => "string",
+        E::Fence { shape: Some(_), .. } => "any",
         E::Fence { label, .. } => fence(label),
         E::Money(_) => "money",
         E::Duration(_) => "duration",
@@ -2203,6 +2204,18 @@ pub(crate) fn complete_with(
         return Ok(answer);
     }
     #[cfg(feature = "lsp")]
+    if let Some((fence, typed)) = written_on_fence(s, pos) {
+        // The type on a `json` fence line is completed as that of a `let`.
+        let code = format!("{}null\nlet typed_block: {}", &s[..fence], &s[typed..pos]);
+        let mut answer = complete_with(&code, code.len(), test_source, project)?;
+        let from = answer["start"].as_u64().unwrap_or_default() as usize;
+        let written = code.len() - (pos - typed);
+        let word = |c: char| c.is_alphanumeric() || c == '_';
+        answer["start"] = json!(from.saturating_sub(written) + typed);
+        answer["end"] = json!(s.len() - s[pos..].trim_start_matches(word).len());
+        return Ok(answer);
+    }
+    #[cfg(feature = "lsp")]
     if s.is_char_boundary(pos)
         && let Some(reading) = bundles::Reading::new(s, pos, &project)
     {
@@ -2214,6 +2227,22 @@ pub(crate) fn complete_with(
     #[cfg(feature = "lsp")]
     let answer = checked_members(answer, s, pos, |tree| project(tree, &[]));
     Ok(answer)
+}
+
+/// Where the fence line that holds the caret opens its `json` block, and
+/// where its type starts.
+#[cfg(feature = "lsp")]
+pub(crate) fn written_on_fence(s: &str, pos: usize) -> Option<(usize, usize)> {
+    let before = s.get(..pos)?;
+    let line = before.rfind('\n').map_or(0, |at| at + 1);
+    let label = line + before[line..].rfind("```json ")?;
+    let typed = label + "```json ".len();
+    let written = |c: char| c.is_alphanumeric() || "_.<> ?".contains(c);
+    let fence = before[..label].trim_end_matches('`').len();
+    before[typed..]
+        .chars()
+        .all(written)
+        .then_some((fence, typed))
 }
 
 /// The quote and the brace of the `{ }` of a text that holds the caret.

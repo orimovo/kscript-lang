@@ -1187,6 +1187,8 @@ impl Compiler<'_, '_> {
             caught: vec![],
             loops: vec![],
             facts: Facts::new(),
+            takes_this: false,
+            direct: false,
             assigned: vec![],
             leaned: vec![],
             held: Default::default(),
@@ -3831,7 +3833,7 @@ impl Compiler<'_, '_> {
             return Err(err("KS_LIMIT", self.at, "Local function expansion limit"));
         }
         // A `var` that the body assigns or updates has no model from here on.
-        for (name, _) in nullability::written(&f.body) {
+        for (name, _) in nullability::written(&f.body, &self.cx.take_names) {
             self.give_model(&name, None)?;
         }
         let bindings = self

@@ -450,20 +450,28 @@ fn quote(text: &str, out: &mut String) -> Result<(), &'static str> {
 }
 
 pub(crate) fn parse(text: &str) -> Option<Val> {
+    parse_or_stop(text).ok()
+}
+
+/// The value, or the byte where reading stopped.
+pub(crate) fn parse_or_stop(text: &str) -> Result<Val, usize> {
     // What a visitor sent stays small, however short its text is.
     let small = room::request();
     if small && text.len() > MAX_BYTES {
-        return None;
+        return Err(0);
     }
     let mut parser = Parser::new(text);
     if !small {
         (parser.most, parser.items) = (usize::MAX, usize::MAX);
     }
-    let value = parser.value(0)?;
+    let value = parser.value(0).ok_or(parser.at)?;
     parser.space();
     // The runtime's aggregate size cap is fatal later, so apply it here where
     // the failure is still catchable.
-    (parser.at == text.len() && value.check_text_limits().is_ok()).then_some(value)
+    match parser.at == text.len() && value.check_text_limits().is_ok() {
+        true => Ok(value),
+        false => Err(parser.at),
+    }
 }
 
 pub(crate) struct Parser<'a> {

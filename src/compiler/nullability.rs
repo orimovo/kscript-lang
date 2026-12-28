@@ -76,9 +76,19 @@ pub(super) fn merge(all: &mut Option<Facts>, facts: &Facts) {
 // binding null, and every field below a writable one is already `any`.
 // A bare `names->push(x)` keeps its binding present, so only the fields under
 // it are in doubt. The flag tells the two apart.
-pub(super) fn written(body: &[Stmt]) -> HashSet<(String, bool)> {
+pub(super) fn written(body: &[Stmt], takers: &HashSet<String>) -> HashSet<(String, bool)> {
     let mut names = HashSet::new();
     visit(body, &mut |item| {
+        // A method that changes `this` also writes where its result is used.
+        if let Item::Expr(Expr {
+            kind: E::Method(receiver, method, ..),
+            ..
+        }) = item
+            && takers.contains(method)
+            && let E::Name(root) = &receiver.kind
+        {
+            names.insert((root.clone(), false));
+        }
         let Item::Stmt(stmt) = item else { return };
         match &stmt.kind {
             S::Assign { name, path, .. } if path.is_empty() => {
@@ -202,9 +212,12 @@ impl Compiler<'_, '_> {
         if self.facts.is_empty() {
             return;
         }
-        let mut names = written(body);
+        let takers = &self.cx.take_names;
+        let mut names = written(body, takers);
         for lambda in self.lambdas.values() {
-            let written = lambda.writes.get_or_init(|| written(&lambda.function.body));
+            let written = lambda
+                .writes
+                .get_or_init(|| written(&lambda.function.body, takers));
             names.extend(written.iter().cloned());
         }
         let mut slots: HashSet<(usize, bool)> = HashSet::new();

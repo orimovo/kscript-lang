@@ -331,3 +331,48 @@ export fn reply(text: string) {
         (&json!("request failed"), &json!("KS_INDEX"))
     );
 }
+
+/// Parity row 17-008: the stop is for the script, also while the function runs.
+#[cfg(unix)]
+#[test]
+fn ctrl_c_reaches_the_script_while_the_function_runs() {
+    let source = r#"
+export fn slow(line: string): bool {
+    try {
+        files.add("busy", "yes")
+        while true { }
+    } finally {
+        files.add("swept", "yes")
+    }
+    return true
+}
+try {
+    log.write("error", "not saved", null)
+    files.nap(1m)
+} finally {
+    files.add("tidied", "yes")
+}
+"#;
+    let nap = "export fn nap(time: duration): bool => hostSleep(time)\n";
+    let program = program(json!({"send": "slow"}), source)
+        .file("files/index.kscript", &format!("{FILES}{nap}"));
+    program.run(&["lock", "main.kscript"]);
+    let mut child = Command::new(env!("CARGO_BIN_EXE_kscript"))
+        .current_dir(&program.0)
+        .args(["main.kscript", "--edit", "."])
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let since = Instant::now();
+    while !program.0.join("busy").exists() {
+        assert!(since.elapsed() < Duration::from_secs(30));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let sent = Command::new("kill")
+        .args(["-INT", &child.id().to_string()])
+        .status()
+        .unwrap();
+    assert!(sent.success());
+    assert_eq!(child.wait().unwrap().code(), Some(130));
+    assert!(program.0.join("tidied").exists());
+}

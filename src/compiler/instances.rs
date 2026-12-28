@@ -465,7 +465,14 @@ pub(super) fn written_instances<'a>(stmts: &'a [Stmt], found: &mut Vec<(Cow<'a, 
             }
         }
         Item::Function(f) => function_instances(f, at, found),
-        Item::Expr(_) => {}
+        Item::Expr(e) => {
+            if let E::Fence {
+                shape: Some(shape), ..
+            } = &e.kind
+            {
+                add(&shape.0, (shape.1, shape.2), found);
+            }
+        }
     });
     fn function_instances<'a>(f: &'a Function, at: Span, found: &mut Vec<(Cow<'a, str>, Span)>) {
         for p in &f.params {

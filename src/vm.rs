@@ -163,6 +163,13 @@ impl std::fmt::Debug for Ahead {
         f.write_str("Ahead")
     }
 }
+impl Program {
+    /// Whether a handler takes mistakes, as each one with a `finally` does.
+    pub fn finishes(&self) -> bool {
+        let mut ops = self.bodies.iter().flat_map(|body| &body.ops);
+        ops.any(|op| matches!(op, Op::Guard(_, true)))
+    }
+}
 #[derive(Debug)]
 pub struct Fault {
     pub code: String,
@@ -1005,6 +1012,11 @@ impl Program {
                 next_check = remaining.saturating_sub(1) / 1024 * 1024;
                 if checking {
                     crate::refinement::left(next_check);
+                } else if crate::meter::tidy::pending() {
+                    // Ctrl+C: each `finally` runs on the way out.
+                    let value = failed!("KS_CANCELLED", false);
+                    stack.push(value);
+                    continue;
                 }
             }
             if stack.len() > 65_536 {

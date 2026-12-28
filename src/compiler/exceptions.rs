@@ -153,7 +153,7 @@ impl Compiler<'_, '_> {
             if self.handler.is_some() {
                 self.handler_exit();
             } else {
-                self.emit(Op::Return);
+                self.emit_return()?;
             }
         } else {
             let active = self
