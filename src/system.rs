@@ -2319,6 +2319,7 @@ fn scratch_folder() -> Checked<PathBuf> {
         return Ok(folder.clone());
     }
     let folder = std::env::temp_dir().join(temporary());
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
