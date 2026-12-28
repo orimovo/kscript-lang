@@ -735,10 +735,11 @@ fn finish(
     // A second Ctrl+C, and the end of the time of the first, kill it too. A
     // guard does that itself once this process is gone, and killing the guard
     // would leave its program running.
-    let tie = !guarded && crate::meter::tidy::watching();
-    let tied = tie.then(|| crate::meter::orphan::tie(child.id()));
-    let result = collect(&mut child, deadline, &permit, input, held);
-    drop(tied);
+    let result = {
+        let tie = !guarded && crate::meter::tidy::watching();
+        let _tied = tie.then(|| crate::meter::orphan::tie(child.id()));
+        collect(&mut child, deadline, &permit, input, held)
+    };
     drop(keep);
     if result.is_err() {
         // A guard ends its program once the input closes.
