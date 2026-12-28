@@ -1,5 +1,7 @@
 # Test abilities, step 1
 
+Later steps, which add to what is below: [mock, time and servers](2026-12-28-test-abilities-mock-time-servers.md) and [started programs and the provider clock](2026-12-28-test-abilities-second.md).
+
 Milestone 0. Owning rules: [rights for a test run](../docs/security.md#rights-for-a-test-run) and [programs that a test starts](../docs/security.md#programs-that-a-test-starts). Acceptance cases: [test_abilities.rs](../tests/test_abilities.rs), one for each refusal.
 
 `kscript test` takes `--exec`, `--listen`, `--connect` and `--downloads`, all off by default. New host operations: `hostSleep`, `hostTestBuild`, `hostTestExec` and `hostTestCli`. The functions of `kscript/clock` and `kscript/test` that call them are a change in kscript-libraries.
