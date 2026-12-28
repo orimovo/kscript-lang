@@ -548,4 +548,14 @@ fn a_project_pin_chooses_no_release_for_user_wide_tools() {
     computer.write("shop/kscript.json", pinned);
     let ran = computer.run(&["lib", "update", "--global", "--json"]);
     assert!(!said(&ran).contains("kept 1.0.0"), "{ran:?}");
+    // A colour switch in front hides no command, and goes to no kept release.
+    for args in [
+        &["--no-ansi", "lib", "update", "--global"][..],
+        &["--ansi", "version"],
+    ] {
+        let ran = computer.run(args);
+        assert!(!said(&ran).contains("kept 1.0.0"), "{ran:?}");
+    }
+    let ran = computer.run(&["--no-ansi", "check"]);
+    assert_eq!(said(&ran), "kept 1.0.0: check");
 }
