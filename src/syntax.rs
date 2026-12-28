@@ -171,6 +171,9 @@ pub struct Refinement {
     pub base: String,
     pub min: Option<i64>,
     pub max: Option<i64>,
+    /// `min` and `max` as written, where one is no whole number: `0.5`, `1s`
+    /// or `GBP1.00`. The bound beside it then says nothing.
+    pub written: [Option<Box<str>>; 2],
     pub one_of: bool,
     /// Mapping flags run before the checks: 1 trim, 2 lower, 4 upper.
     pub fold: u8,
@@ -969,6 +972,7 @@ fn hidden_type(
         base,
         min: None,
         max: None,
+        written: [None, None],
         one_of: false,
         fold: 0,
         with: vec![],
@@ -2770,6 +2774,7 @@ impl<'a> Parser<'a> {
                 base: "interface".into(),
                 min: None,
                 max: None,
+                written: [None, None],
                 one_of: false,
                 fold: 0,
                 with,
@@ -3723,6 +3728,7 @@ impl<'a> Parser<'a> {
                             base: "interface".into(),
                             min: None,
                             max: None,
+                            written: [None, None],
                             one_of: false,
                             fold: 0,
                             with: vec![],
@@ -3756,6 +3762,7 @@ impl<'a> Parser<'a> {
                 optional: vec![],
                 min: None,
                 max: None,
+                written: [None, None],
                 one_of: false,
                 fold: 0,
                 with: vec![],
@@ -3786,7 +3793,17 @@ impl<'a> Parser<'a> {
         self.need("with")?;
         self.need("[")?;
         let written = self.peek();
-        let base = self.name()?;
+        // `list<T>` reads as `T[]`.
+        let base = match self.text() == "list" {
+            true => self.ty()?,
+            false => {
+                let mut base = self.name()?;
+                while self.take(".") {
+                    base = format!("{base}.{}", self.name()?);
+                }
+                base
+            }
+        };
         if base == "interface" {
             return Err(diagnostic_at(
                 "KS_TYPE",
@@ -3823,6 +3840,7 @@ impl<'a> Parser<'a> {
         self.tokens[self.at].block = !inline;
         self.need("{")?;
         let (mut min, mut max, mut choices) = (None, None, None);
+        let mut written = [None, None];
         let mut one_of = false;
         let mut fold = 0u8;
         let mut pattern = None;
@@ -3886,8 +3904,14 @@ impl<'a> Parser<'a> {
                 }
                 "min" | "max" => {
                     self.need(":")?;
-                    let bound = self.integer_bound()?;
-                    if rule.text == "min" {
+                    // A count of the language is a whole number. Another base
+                    // may be written as its own values are.
+                    let whole =
+                        matches!(&*base, "int" | "handle" | "string") || base.ends_with("[]");
+                    let (bound, text) = self.bound(whole)?;
+                    let side = usize::from(rule.text == "max");
+                    written[side] = text;
+                    if side == 0 {
                         min = Some(bound)
                     } else {
                         max = Some(bound)
@@ -3946,6 +3970,7 @@ impl<'a> Parser<'a> {
             base,
             min,
             max,
+            written,
             one_of,
             fold,
             with: vec![],
@@ -4004,6 +4029,28 @@ impl<'a> Parser<'a> {
             }
         }
         found
+    }
+
+    fn bound(&mut self, whole: bool) -> Result<(i64, Option<Box<str>>)> {
+        let sign = usize::from(self.text() == "-");
+        let text = self.ahead(sign);
+        // `1s`, `1.5` or `1e3`, and not the name of a constant.
+        let marked = text.starts_with(|c: char| c.is_ascii_digit())
+            && (text.ends_with(|c: char| c.is_ascii_alphabetic())
+                || text.contains(['.', 'e', 'E']));
+        if whole || !(money_literal(text) || marked) {
+            return Ok((self.integer_bound()?, None));
+        }
+        if sign == 1 {
+            self.bump();
+            self.tokens[self.at - 1].right = true;
+        }
+        let number = self.bump().text;
+        let written = match sign {
+            1 => format!("-{number}"),
+            _ => number.to_owned(),
+        };
+        Ok((0, Some(written.into())))
     }
 
     fn integer_bound(&mut self) -> Result<i64> {
@@ -7253,6 +7300,7 @@ mod tests {
                 base: "int".into(),
                 min: Some(1),
                 max: None,
+                written: [None, None],
                 one_of: false,
                 fold: 0,
                 with: vec![],

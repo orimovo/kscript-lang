@@ -1124,7 +1124,7 @@ echo mode() == Process.site
 
 ### Operators on a struct
 
-A struct with a method `plus`, `minus` or `times` takes `+`, `-` or `*`, and their `+=` forms on a variable. `a + b` is `a->plus(b)`, so the method decides what the right side may be. `==` stays structural.
+A struct with a method `plus`, `minus` or `times` takes `+`, `-` or `*`, and their `+=` forms on a variable or on an item of a typed list, as in `points[0] += step`. `a + b` is `a->plus(b)`, so the method decides what the right side may be. `==` stays structural. `->sum()` of a list of such structs adds them by `plus` from the first one, and is `null` for an empty list; `plus` then returns the struct.
 
 ```kscript
 struct Point {

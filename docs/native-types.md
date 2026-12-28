@@ -24,7 +24,7 @@ echo work.domain
 
 ## Sets
 
-`set<T>` is a list that holds each item once, in order. `T` is text, a whole number, a `bool` or a type of one of those. Two sets of the same items are equal. `->add`, `->union`, `->intersect` and `->difference` give a set back. Every other list method and `in` work as on a list. `->push`, `->insert` and writing by index are refused.
+`set<T>` is a list that holds each item once, in order. `T` is text, a whole number, a `bool`, a type of one of those, or a struct of such values, `float`, `money`, `duration`, lists and other structs; a struct with a `hidden` field or a function is refused. Structs are kept in the order of their fields, taken by name. A form field and a parameter of `main` can be a set, sent or typed as a list is. Two sets of the same items are equal. `->add`, `->union`, `->intersect` and `->difference` give a set back. Every other list method and `in` work as on a list. `->push`, `->insert` and writing by index are refused.
 
 ```kscript
 var tags: set<string> = ["b", "a", "b"]
@@ -445,6 +445,36 @@ type Username with [handle] {
 ```
 
 Test the base normaliser before constraints, including `@ADMIN`. Preserve refinements, joined types, factories and custom methods through interpreted and compiled execution. Validate editor filtering against the same descriptors. Passing a type check grants no file, network or database rights.
+
+### What a type can be made on
+
+A `type` is made on `int`, `float`, `string`, `handle`, `email`, `uuid`, `money`, `duration`, a list or another such type. Every check of the type runs where a value is made: a literal, a typed binding, a parameter, JSON read as the type, `fromForm` and the command line.
+
+```kscript
+type Price with [money] { min: GBP0.01, max: GBP100.00 }
+type Lines with [list<string>] { min: 1, max: 5 }
+type Ratio with [float] { min: -0.5, max: 1.5 }
+type Wait with [duration] { min: 1s, max: 1m }
+type Small with [int] { min: 1, max: 100 }
+type Tiny with [Small] { max: 10 }
+
+struct Order { price: Price, lines: Lines, wait: Wait, tiny: Tiny }
+
+fn read(sent: map): string {
+    let order: Order = Order.fromForm(sent) catch Type => return "{err.path} {err.code}"
+    return "{order.price} {order.wait}"
+}
+
+echo read({price: "GBP2.00", lines: ["a"], wait: "2s", tiny: "5"}) // GBP2.00 2s
+echo read({price: "GBP0.00", lines: ["a"], wait: "2s", tiny: "5"}) // price KS_REFINEMENT
+```
+
+- `min` and `max` are written as values of the base: `0.5` for a `float`, `1s` for a `duration`, `GBP1.00` for `money`. `0` needs no unit. A `money` bound names a currency, and a value in another currency is refused.
+- On a list, `min` and `max` count the items, and each item is checked against the item type.
+- A type made on another type keeps its checks and adds its own. A type made on a hidden type is hidden.
+- A `float` bound and a list length are written to JSON Schema. JSON Schema has no keyword for a bound of `money` or `duration`, so none is written.
+
+A named bound, from a `const`, stays a whole number. A list type cannot be a parameter of `main`.
 
 ## Representation experiments
 

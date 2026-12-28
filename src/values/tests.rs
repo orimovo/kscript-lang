@@ -565,3 +565,45 @@ fn a_list_of_new_values_stops_at_the_limit() {
         }
     }
 }
+
+/// A comparison that the deadline stops answers "equal" from then on, against
+/// what it said before. The sort must end all the same and keep every item.
+#[test]
+fn a_sort_whose_answers_change_ends_and_keeps_every_item() {
+    let count = 2000;
+    for turn in (0..30_000).step_by(97).chain(0..200) {
+        let mut asked = 0;
+        let mut places: Vec<usize> = (0..count).map(|n| n * 7919 % count).collect();
+        arrange(&mut places, &mut |a, b| {
+            asked += 1;
+            if asked > turn {
+                Ordering::Equal
+            } else {
+                a.cmp(&b)
+            }
+        });
+        places.sort_unstable();
+        assert!(places.into_iter().eq(0..count), "{turn}");
+    }
+}
+
+#[test]
+fn a_sort_is_stable_and_stops_where_it_is_told() {
+    for count in [0, 1, 2, 3, 63, 64, 65, 1000] {
+        let keys: Vec<usize> = (0..count).map(|n| n * 7919 % 13).collect();
+        let mut places: Vec<usize> = (0..count).collect();
+        arrange(&mut places, &mut |a, b| keys[a].cmp(&keys[b]));
+        let mut expected: Vec<usize> = (0..count).collect();
+        expected.sort_by_key(|&at| keys[at]);
+        assert_eq!(places, expected, "{count}");
+    }
+    for turn in 0..300 {
+        let mut asked = 0;
+        let mut places: Vec<usize> = (0..200).rev().collect();
+        let done = merge(&mut places, &mut |a, b| {
+            asked += 1;
+            (asked <= turn).then(|| a.cmp(&b))
+        });
+        assert!(!done && asked == turn + 1, "{turn} {asked}");
+    }
+}

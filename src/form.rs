@@ -32,7 +32,8 @@ pub(crate) fn item<'a>(kind: &'a str, rules: &'a [Rule]) -> Option<&'a str> {
     if let Some(item) = kind.strip_suffix("[]") {
         return Some(item);
     }
-    let rule = rule(kind, rules).filter(|rule| rule.base == "list")?;
+    // A set is sent as a list is. Its check puts it in order.
+    let rule = rule(kind, rules).filter(|rule| matches!(rule.base, "list" | "set"))?;
     rule.fields.get("#item").map(Name::as_str)
 }
 
@@ -229,7 +230,10 @@ fn shown(kind: &str, list: bool, rules: &[Rule]) -> bool {
         return list && shown(item, false, rules);
     }
     match rule(kind, rules) {
-        Some(rule) => !rule.hidden && rule.fields.is_empty() && value_type(rule.base),
+        Some(rule) => {
+            let plain = rule.fields.keys().all(|key| key.starts_with('#'));
+            !rule.hidden && plain && value_type(rule.base)
+        }
         None => value_type(kind),
     }
 }
