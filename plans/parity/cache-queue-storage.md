@@ -1,6 +1,6 @@
 # Cache, queues and storage: old KScript against native
 
-[All areas](README.md). 102 of 103 work.
+[All areas](README.md). 103 of 103 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -60,7 +60,7 @@
 | 10-054 | Wrap your own function around every attempt of a job (middleware) | ✅ Works |  | A shared function that takes the work: fn handle(item: Sync): bool => unlessPaused(fn() => sync(item)). One word in each job. An add-on on handle itself is KS_ADDON_TARGET Test: kscript-lang tests/add_ons.rs |  |  |
 | 10-055 | Say that something happened and let several functions and jobs react (events) | ✅ Works | medium | `export event OrderPlaced { .. }`, and a job with `on: events.OrderPlaced`. Each listener gets a job of its own; one in the `listeners` folder is found by itself. Test: tests/events.py in kscript-libraries |  |  |
 | 10-056 | Queued work that comes from a library, such as mail | ✅ Works |  | A library can export its own queue and job blocks and a function that dispatches; the application's worker lists them. kscript/mail turns a message into a payload and back (docs/mail.md#send-in-the-background) Test: kscript-libraries tests/mail-blocks.test.kscript |  |  |
-| 10-057 | Queue kept on one machine, surviving restarts, with nothing to install | 🔨 Partly | high | `--service local` keeps the queue in `.kscript/services` of the project, with no settings file (docs/queues.md#the-local-queue). Test: tests/local_service.rs | It needs the separate `kscript-services` program beside `kscript`, and `--service local` is for development: a server needs a settings file | Whether the CLI should bring or start the provider |
+| 10-057 | Queue kept on one machine, surviving restarts, with nothing to install | ✅ Works, written differently | high | `--service local` keeps the queue in `.kscript/services` of the project, with no settings file (docs/queues.md#the-local-queue). Test: tests/local_service.rs. Chosen 28 December: the `kscript-services` program comes with the developer archive only, and a server has a settings file | | |
 | 10-058 | Queue in PostgreSQL or another project database, shared by several servers | ✅ Works |  | `jobs` in the private configuration takes a file path or postgresql://, with `jobsCa` and `jobsName`. The tables live in a schema of their own. Leases, delays, attempts, failed list, batches, stops, intervals and cron times behave as in SQLite. The program's source does not change. Test: services/src/jobs/tests.rs on both stores, also over TLS on GitHub. tests/workers.py and tests/queue_insight.py with a PostgreSQL address |  |  |
 | 10-059 | Queue in Redis or Valkey | ✅ Works | high | `"jobs": "rediss://…"` in the provider settings. Test: tests/redis.py in kscript-libraries |  |  |
 | 10-060 | Several queue connections in one app, chosen for each job | ✅ Works, written differently | low | `queue Reports(connection: "slow")` uses a store of `jobsNamed`, and a job goes there with `on: Reports`. Test: tests/queue_connections.py in kscript-libraries |  |  |

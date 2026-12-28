@@ -286,8 +286,74 @@ fn serve_keeps_the_scheduler_beside_the_site() {
     std::thread::sleep(Duration::from_secs(2));
     assert_eq!(rounds(), after);
 
+    let mut locked = args.to_vec();
+    locked.push("--locked");
+    let out = run(&project, &locked);
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stdout).contains("--locked"));
+
     let mut args = args.to_vec();
     args.extend(["--env", "prod"]);
     let out = run(&project, &args);
     assert_eq!(out.status.code(), Some(3), "{out:?}");
+}
+
+/// A trace takes the place of an earlier trace and of nothing else.
+#[test]
+fn a_trace_replaces_only_a_trace() {
+    let project = project("replace", "main.kscript", PROGRAM);
+    let root = project.0.to_str().unwrap();
+    let traced = |file: &str| {
+        let args = ["run", "main.kscript", "--trace", file, "--read", root];
+        run(&project, &args)
+    };
+    let first = traced("run.json");
+    assert!(first.status.success(), "{first:?}");
+    let again = traced("run.json");
+    assert!(again.status.success(), "{again:?}");
+    for (file, text) in [("data.json", "{\"a\":1}"), ("empty.json", "")] {
+        project.write(file, text);
+        let out = traced(file);
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        assert_eq!(fs::read_to_string(project.0.join(file)).unwrap(), text);
+    }
+    #[cfg(unix)]
+    {
+        let link = project.0.join("link.json");
+        std::os::unix::fs::symlink("run.json", &link).unwrap();
+        let before = fs::read_to_string(project.0.join("run.json")).unwrap();
+        let out = traced("link.json");
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        assert!(link.symlink_metadata().unwrap().is_symlink());
+        let after = fs::read_to_string(project.0.join("run.json")).unwrap();
+        assert_eq!(after, before);
+    }
+}
+
+/// `child.kill` is SIGKILL, which the watcher cannot act on. Its program ends
+/// all the same: only then is the error stream that both hold closed.
+#[test]
+fn a_killed_watcher_leaves_no_program_behind() {
+    let project = Project::new("dev-killed");
+    web(&project);
+    project.ok(&["lock", "main.kscript"]);
+    let args = ["run", "main.kscript", "--listen", "127.0.0.1:0", "--watch"];
+    let mut child = command(&project, &args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let said = lines(child.stderr.take().unwrap());
+    let mut stop = Stop(child);
+    wait_for(&said, "127.0.0.1:");
+    stop.0.kill().unwrap();
+    stop.0.wait().unwrap();
+    let end = Instant::now() + Duration::from_secs(30);
+    loop {
+        match said.recv_timeout(Duration::from_millis(100)) {
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            _ => assert!(Instant::now() < end, "the program still runs"),
+        }
+    }
 }

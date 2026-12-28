@@ -328,12 +328,20 @@ pub(crate) const ENVIRONMENT: &[(&str, &str)] = &[
         "1 makes `kscript serve` run the migrations that wait, as `--migrate` does. Unset, empty or 0 does not.",
     ),
     (
+        "KSCRIPT_SERVE_PRODUCTION_LOCK",
+        "Internal: the migration of a `serve` in production checks kscript.lock, not the lock of development.",
+    ),
+    (
         "KSCRIPT_SERVE_WORKERS",
         "Internal: how many web workers serve, set for each provider of a site.",
     ),
     (
         "KSCRIPT_USE",
         "Runs one command with this KScript release or series, over the project and the computer. It downloads nothing.",
+    ),
+    (
+        "KSCRIPT_WATCHER",
+        "Internal: the file that `run --watch` keeps locked, so that its program ends when it does.",
     ),
     (
         "KSCRIPT_WITH_SERVE",

@@ -550,6 +550,29 @@ pub mod stop {
     }
 }
 
+/// The name the computer gives itself. Empty when the system does not say.
+pub mod machine {
+    #[cfg(unix)]
+    pub fn name() -> String {
+        unsafe extern "C" {
+            fn gethostname(to: *mut u8, room: usize) -> std::ffi::c_int;
+        }
+        let mut to = [0_u8; 256];
+        // SAFETY: the call writes at most the length it is told, into `to`,
+        // and keeps no pointer to it.
+        if unsafe { gethostname(to.as_mut_ptr(), to.len()) } != 0 {
+            return String::new();
+        }
+        let end = to.iter().position(|byte| *byte == 0).unwrap_or(to.len());
+        String::from_utf8_lossy(&to[..end]).into_owned()
+    }
+
+    #[cfg(not(unix))]
+    pub fn name() -> String {
+        std::env::var("COMPUTERNAME").unwrap_or_default()
+    }
+}
+
 #[cfg(test)]
 mod tests;
 

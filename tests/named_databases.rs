@@ -41,7 +41,8 @@ impl Project {
             (
                 "tool",
                 "acme/tool",
-                "export fn ask(fields: list<string>): any => hostService(fields)\n",
+                "export fn ask(fields: list<string>): any => hostService(fields)\n\
+                 export fn read(fields: list<string>): any => hostServiceRead(fields)\n",
             ),
         ] {
             let manifest = json!({"schemaVersion": 1, "kind": "library", "name": id,
@@ -222,4 +223,32 @@ fn a_built_program_keeps_the_list() {
         said.contains("listed") && said.contains("KS_GRANT"),
         "{said}"
     );
+}
+
+#[test]
+fn a_listed_database_is_read_also_side_by_side() {
+    let project = Project::new("reads");
+    let read = |name: &str, op: &str| format!(r#"tool.read(["sql.on", "{name}", "{op}"])"#);
+    let listed = read("reports", "sql.query");
+    let entries = format!("let found = parallel {{ one: {listed}, two: {listed} }}\necho 1");
+    for body in [listed.as_str(), entries.as_str()] {
+        let (ok, said) = project.run(body);
+        assert!(ok && project.asked(), "{body}: {said}");
+    }
+    for (body, code) in [
+        (read("secret", "sql.query"), "KS_GRANT"),
+        (
+            format!(
+                "let found = parallel {{ one: {listed}, two: {} }}",
+                read("secret", "sql.query")
+            ),
+            "KS_GRANT",
+        ),
+        // A read sends nothing that writes.
+        (read("reports", "sql.execute"), "KS_READ_ONLY"),
+        (read("reports", "sql.executeReturning"), "KS_READ_ONLY"),
+    ] {
+        let (ok, said) = project.run(&body);
+        assert!(!ok && said.contains(code), "{body}: {said}");
+    }
 }

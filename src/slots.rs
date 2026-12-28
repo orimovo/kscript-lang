@@ -206,7 +206,8 @@ pub fn call(receiver: &Val, name: &str, args: &[Val]) -> Result<Val, String> {
                 [Val::Str(key)] => Some(&**key),
                 _ => return Err("KS_TYPE".into()),
             };
-            store().drop_function(id, key);
+            // What goes is credited to no run, as what is kept is charged to none.
+            crate::memory::aside(|| store().drop_function(id, key));
             Ok(Val::Null)
         }
         ("#slotGet", [Val::Str(key)]) => {

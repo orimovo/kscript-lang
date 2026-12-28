@@ -8,6 +8,7 @@ use crate::runtime::Output;
 use crate::vm::{Fault, Live, Moment, Program};
 use serde_json::Value;
 use std::collections::HashMap;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -60,6 +61,10 @@ pub fn switches(args: &mut Vec<String>) -> crate::Result<()> {
             return Err(json!({"code":"KS_USAGE",
                 "message":"--trace needs a .json file to write, such as run.json"}));
         };
+        if !replaceable(Path::new(file)) {
+            return Err(json!({"code":"KS_USAGE",
+                "message":"--trace writes over a trace only, not over a link or another file"}));
+        }
         trace = Some(PathBuf::from(file));
         args.drain(at..at + 2);
     }
@@ -74,6 +79,41 @@ pub fn switches(args: &mut Vec<String>) -> crate::Result<()> {
         });
     }
     Ok(())
+}
+
+/// How a trace begins.
+const HEAD: &str = "{\"traceEvents\":";
+
+/// Whether nothing is there, or an earlier trace. A link is neither.
+fn replaceable(path: &Path) -> bool {
+    match path.symlink_metadata() {
+        Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+        Ok(found) if found.is_file() => {
+            let mut head = [0; HEAD.len()];
+            let read = std::fs::File::open(path).and_then(|mut file| file.read_exact(&mut head));
+            read.is_ok() && head == HEAD.as_bytes()
+        }
+        Ok(_) => false,
+    }
+}
+
+/// Puts the trace in place. The program ran in between and may have made a link
+/// there, so it is checked again, and a new file takes the name: nothing is
+/// written through what is there.
+fn keep(path: &Path, text: &str) -> std::io::Result<()> {
+    if !replaceable(path) {
+        return Err(std::io::ErrorKind::AlreadyExists.into());
+    }
+    let mut new = path.as_os_str().to_owned();
+    new.push(format!(".{}.tmp", std::process::id()));
+    let mut file = std::fs::File::create_new(&new)?;
+    let written = file
+        .write_all(text.as_bytes())
+        .and_then(|()| std::fs::rename(&new, path));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&new);
+    }
+    written
 }
 
 /// Whether a run is measured.
@@ -247,7 +287,7 @@ pub fn run(program: &Program, symbols: &Value) -> Result<(String, usize), Fault>
         if let Some(path) = asked.as_ref().and_then(|a| a.trace.as_ref()) {
             let phases = asked.as_ref().map_or(&[][..], |a| &a.phases);
             let text = traced(&trace.events, phases, symbols);
-            if std::fs::write(path, text).is_err() {
+            if keep(path, &text).is_err() {
                 crate::runtime::report(format_args!("NOTE Cannot write the trace file"));
             }
         }

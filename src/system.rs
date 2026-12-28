@@ -117,6 +117,7 @@ pub(crate) struct Lent {
     until: Option<Instant>,
     workers: usize,
     steps: usize,
+    computer: bool,
 }
 
 /// `None` where the caller itself may not read: a worker before its first
@@ -132,6 +133,7 @@ pub(crate) fn lend(steps: usize) -> Option<Lent> {
             provider: host.provider.clone(),
             read: host.read.clone(),
             further: host.further.clone(),
+            computer: host.computer,
             deadline: host.deadline,
             until: host.until,
             workers: host.workers.unwrap_or(1),
@@ -152,6 +154,7 @@ pub(crate) fn borrow(lent: Lent) {
             provider: lent.provider,
             read: lent.read,
             further: lent.further,
+            computer: lent.computer,
             deadline: lent.deadline,
             until: lent.until,
             steps: Some(lent.steps),
@@ -233,6 +236,8 @@ struct Host {
     further: Vec<Further>,
     // Standard input belongs to a person or a pipe, not to a service.
     ask: bool,
+    // `--read-computer`: the temporary folder and the names of account and machine.
+    computer: bool,
     // The folders of the application itself, and where a test has them.
     apps: Option<Option<PathBuf>>,
     // Static files the HTTP adapter may serve, and their remembered hashes.
@@ -638,6 +643,7 @@ pub fn sink<F: Fn() -> Result<(), String>>(make: impl FnOnce() -> F + Send + 'st
         edit: host.edit.clone(),
         further: host.further.clone(),
         apps: host.apps.clone(),
+        computer: host.computer,
         steps: host.steps,
         until: host.until,
         budget: host.budget,
@@ -770,6 +776,7 @@ pub fn run<T, E, F: Fn() -> Result<T, E>>(
                 edit: host.edit.clone(),
                 further: host.further.clone(),
                 apps: host.apps.clone(),
+                computer: host.computer,
                 assets: host.assets.clone(),
                 listen: host.listen,
                 listener: host.listener.clone(),
@@ -923,6 +930,22 @@ pub(crate) fn may_ask() {
     HOST.with_borrow_mut(|host| host.ask = true);
 }
 
+/// Whether the tests that run now were given `--read-computer`. A site of a
+/// test is configured on a thread of its own, so it is kept for every thread.
+#[cfg(feature = "testing")]
+static TEST_COMPUTER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(feature = "testing")]
+pub(crate) fn test_computer(given: bool) {
+    TEST_COMPUTER.store(given, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether a program that a test starts gets `--read-computer` too.
+#[cfg(feature = "testing")]
+pub(crate) fn test_has_computer() -> bool {
+    TEST_COMPUTER.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// The rights a person gives to the tests of one file. Nobody is there to ask.
 #[cfg(feature = "testing")]
 pub fn configure_test(flags: &[String]) -> Result<(), String> {
@@ -935,6 +958,7 @@ pub fn configure_test(flags: &[String]) -> Result<(), String> {
     HOST.with_borrow_mut(|host| {
         host.ask = false;
         host.apps = apps.map(Some);
+        host.computer = test_has_computer();
     });
     Ok(())
 }
@@ -1298,6 +1322,10 @@ fn configure_host(flags: &[String], serve_command: bool) -> Result<(), String> {
         }
         if flag == "--app-data" && host.apps.is_none() {
             host.apps = Some(None);
+            continue;
+        }
+        if flag == "--read-computer" && !host.computer {
+            host.computer = true;
             continue;
         }
         let value = args
@@ -1814,7 +1842,7 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         "hostSeal" => 3,
         "hostReadLines" | "hostApp" => 4,
         "hostClock" | "hostTerminal" | "hostNear" | "hostInRequest" | "hostCookies" | "hostOs"
-        | "hostScript" | "hostSinkLine" => 0,
+        | "hostScript" | "hostSinkLine" | "hostTemp" | "hostUser" | "hostMachine" => 0,
         "hostSleep" => 1,
         "hostLogs" | "hostPeer" => 1,
         "hostRunning" => 2,
@@ -1914,6 +1942,9 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
                 | "hostClock"
                 | "hostOs"
                 | "hostScript"
+                | "hostTemp"
+                | "hostUser"
+                | "hostMachine"
                 | "hostRandom"
                 | "hostEnv"
                 | "hostTerminal"
@@ -1954,7 +1985,8 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
     }
     // A helper thread is lent reads only. The compiler admits nothing else in
     // an entry, and this holds even if it did.
-    if crate::ahead::helping() && !matches!(name, "hostByteLength" | "hostInRequest") {
+    if crate::ahead::helping() && !matches!(name, "hostByteLength" | "hostInRequest" | "hostNamed")
+    {
         return Err(DENIED.into());
     }
     // Taken by value: a request that nothing else holds is not copied.
@@ -2077,6 +2109,10 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         ("hostClock", []) => clock(),
         ("hostOs", []) => Ok(Val::Str(std::env::consts::OS.into())),
         ("hostScript", []) => script_folder().map(|folder| Val::Str(folder.into())),
+        ("hostTemp" | "hostUser" | "hostMachine", []) if !host.computer => Err(DENIED),
+        ("hostTemp", []) => temporary_folder().map(|folder| Val::Str(folder.into())),
+        ("hostUser", []) => Ok(Val::Str(account().into())),
+        ("hostMachine", []) => Ok(Val::Str(crate::meter::machine::name().into())),
         ("hostSleep", [Val::Duration(time)]) => {
             sleep(*time, host.deadline.into_iter().chain(host.until).min())
         }
@@ -2766,6 +2802,24 @@ fn script_folder() -> Checked<String> {
     };
     let folder = folder.to_str().ok_or("KS_UTF8")?;
     Ok(without_long_prefix(folder))
+}
+
+fn temporary_folder() -> Checked<String> {
+    let folder = std::env::temp_dir();
+    let folder = folder.canonicalize().unwrap_or(folder);
+    Ok(without_long_prefix(folder.to_str().ok_or("KS_UTF8")?))
+}
+
+/// The name of the account as the system told the program when it started.
+/// Empty when it did not.
+fn account() -> String {
+    let named = if cfg!(windows) {
+        &["USERNAME"][..]
+    } else {
+        &["USER", "LOGNAME"][..]
+    };
+    let found = named.iter().find_map(|name| std::env::var(name).ok());
+    found.unwrap_or_default()
 }
 
 /// A canonical Windows path without its long form prefix. A network share has
