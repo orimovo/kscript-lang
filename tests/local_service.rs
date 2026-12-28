@@ -418,7 +418,12 @@ fn only_a_private_file_names_a_database_and_only_on_this_machine() {
         "postgresql://app@127.0.0.1:5432/shop?hostaddr=10.0.0.1&sslmode=disable",
         "postgresql://app@127.0.0.1:5432/shop?sslmode=disable&password=a%22b",
         "postgresql://app@127.0.0.1:5432/shop?user=a%22b",
-        "mysql://app@127.0.0.1:3306/shop",
+        "mysql://app@db.example.org:3306/shop",
+        "mariadb://app@10.0.0.1:3306/shop",
+        "mysql://app@127.0.0.1/shop",
+        "mysql://app@127.0.0.1:3306/shop?ssl-mode=disabled",
+        "mysql://app:own@127.0.0.1:3306/shop",
+        "redis://app@127.0.0.1:6379/shop",
         "\"postgresql://app@127.0.0.1:5432/shop",
     ] {
         refused(&format!("DATABASE_URL={address}\n{password}"), 0o600);

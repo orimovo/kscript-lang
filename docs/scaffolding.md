@@ -54,6 +54,7 @@ With only a directory, a terminal asks for each part. Enter takes the first answ
 | `--database sqlite` | This one | A model, its migration and a controller, with sign-in or a policy |
 | `--no-auth` | Sign-in | No accounts. A policy says who may change the notes |
 | `--database postgres` | | The same, and `.env` with a new password that only you can read |
+| `--database mysql`, `mariadb` | | As PostgreSQL, with [MySQL or MariaDB](https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-sql#mysql-and-mariadb) beside the project and a second password for its administrator |
 | `--database none` | | One route that needs no database |
 | `--cache` | No cache | `lib/cache.kscript`, a [cache](cache.md) that every process shares |
 | `--port 8123` | 8000 | [`http.port`](settings.md#the-port-of-a-site) in `kscript.json` |
@@ -62,7 +63,7 @@ With only a directory, a terminal asks for each part. Enter takes the first answ
 
 - These flags need `--api` or `--fullstack`. A value that does not exist is an error with the list.
 - The directory must be new or empty. If one file cannot be written, none is left. A new directory gets its name when all files are in it, so a command that is killed leaves no half project there.
-- MySQL and MariaDB have no driver yet.
+- MySQL and MariaDB need a library catalogue with `kscript/orm` and `kscript/server` for them.
 - `--database none` has no sign-in: there is nowhere to keep the accounts.
 
 ### PostgreSQL on your machine
@@ -77,7 +78,9 @@ kscript serve --service local \
   --docker "$(realpath "$(command -v docker)")" --pass-env DATABASE_PASSWORD
 ```
 
-This starts [PostgreSQL in Docker](packages.md#databases-and-other-services) with the password in `.env`, runs new migrations and starts the project. With a server of your own, write its address in `.env` and `external: true` in `environments/local.kscript`. `--service local` uses the database that `DATABASE_URL` names, and says so when that changes.
+This starts [PostgreSQL in Docker](packages.md#databases-and-other-services) with the password in `.env`, runs new migrations and starts the project. With a server of your own, write its address in `.env` and `external: true` in `environments/local.kscript`. `--service local` uses the database that `DATABASE_URL` names, and says so when that changes. It takes a PostgreSQL, MySQL or MariaDB server on this machine only, and a `mysql://` or `mariadb://` address without options.
+
+A MySQL or MariaDB project is the same, with `mySql` or `mariaDb` in its environment and a second password, `DATABASE_ROOT_PASSWORD`, for the administrator of the server.
 
 | Refused | Why |
 | --- | --- |
@@ -384,8 +387,8 @@ Next:
 
 | Target | What runs | The database |
 | --- | --- | --- |
-| `kscript make docker` | [Compose](https://github.com/orimovo/kscript-libraries/blob/main/providers/kscript-docker/README.md) builds the image on this machine and starts it | SQLite in a volume, or PostgreSQL beside it |
-| `--to server` | Builds and pushes the image, then your [server](https://github.com/orimovo/kscript-libraries/blob/main/providers/kscript-server/README.md) starts it over SSH | SQLite in a volume, or PostgreSQL beside it |
+| `kscript make docker` | [Compose](https://github.com/orimovo/kscript-libraries/blob/main/providers/kscript-docker/README.md) builds the image on this machine and starts it | SQLite in a volume, or the database server beside it |
+| `--to server` | Builds and pushes the image, then your [server](https://github.com/orimovo/kscript-libraries/blob/main/providers/kscript-server/README.md) starts it over SSH | SQLite in a volume, or the database server beside it |
 | `--to fly` | An image that you pushed, on Fly | Not a part of it |
 | `--to kubernetes` | An image that you pushed, in a cluster | Not a part of it |
 | `--to systemd` | A release that lies on your server | Not a part of it |
@@ -400,7 +403,7 @@ Next:
 - ⚠️ Fill in the two SHA-256 sums that the command names. A build stops at a sum that does not fit.
 - ⚠️ The command names each policy that still lets anyone change the data, and each file in `routes/` with a changing route that asks no policy. It reads the text and tries nothing, so a rule that is wrong in another way is not seen.
 - The first of these commands also writes `environments/local.kscript`, so that `kscript serve` still knows which environment you mean.
-- PostgreSQL beside the application has a password that nobody types. A server makes its own. For Docker on this machine `make docker` writes `.secrets/DATABASE_PASSWORD`, if `.gitignore` names `.secrets/` and only you can open that folder. Otherwise it says what to type.
+- A database server beside the application has passwords that nobody types. A server makes its own. For Docker on this machine `make docker` writes `.secrets/DATABASE_PASSWORD`, and for MySQL and MariaDB `.secrets/DATABASE_ROOT_PASSWORD`, if `.gitignore` names `.secrets/` and only you can open that folder. Otherwise it says what to type.
 - Not written yet: backups, and Caddy as a container. The server file shows the lines for a Caddy of your own.
 
 ## Generate settings
