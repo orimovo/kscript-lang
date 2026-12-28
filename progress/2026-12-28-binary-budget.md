@@ -12,7 +12,11 @@ succeeded. Growth in the same test: about 5,900 KiB before, 172 to 236 after.
 Checked on Linux x64: the memory tests (26 passed) and clippy. Not checked:
 CI, other systems (the trim does nothing there).
 
-## Open
+## The size budget
 
-The production command is still over its 3,000,000 byte budget: 3,109,960 bytes
-for glibc and 3,063,808 for static musl on main. This change does not reduce it.
+The Linux x64 production builds now ask for less inlining
+([numbers and cost](../docs/performance.md#less-inlining-in-the-linux-x64-production-command)):
+static musl 3,063,808 to 2,890,240 bytes, glibc 3,109,960 to 2,938,136. No
+budget or test is edited. Checked locally: `tools/performance.py` for both
+targets and `tools/check.py`. `imported / local VM`, a ratio of two times near a
+microsecond, went over once in four glibc runs with the setting.
