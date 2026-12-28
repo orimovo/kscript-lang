@@ -1951,7 +1951,35 @@ The function's own guards run on every call, kept or not. Pass whatever decides 
 
 An add-on's body is checked where it is declared, used or not. It keeps its library's grants and the wrapped body keeps its own ([security](security.md#function-add-ons)).
 
-Not built: clearing a kept value, keys of your own, add-ons on methods, `->alias.name()`, and hover, definition and rename on an add-on's name ([design](../plans/plan-web.md#library-add-ons)). Check: `cargo test --locked --all-features --test it -- add_ons:: add_on_slots::`.
+#### Forget a kept result
+
+`forget(rates)` drops every result that the add-ons of `rates` keep, so the next call works it out again. `forget(rates, "EUR")` drops the one for these arguments.
+
+```kscript
+modifier cache<T>(age: duration = 5m) on fn(..): T {
+    let kept = slot.get(call.key)
+    if kept != null { return kept }
+    let value = next()
+    slot.put(call.key, value, age)
+    return value
+}
+
+fn rates(currency: string): int->cache(1h) => currency.length
+
+echo rates("EUR")
+forget(rates, "EUR")
+forget(rates)
+```
+
+| Rule | Detail |
+| --- | --- |
+| Name | A function with an add-on, written as its name or `file.name`. Anything else is `KS_ADDON_SLOT` |
+| Arguments | None, or one for every parameter |
+| Reach | This process only. Other servers and workers keep theirs until the age runs out: keep a version in `kscript/shared` for those |
+| A call in hand | One that already runs may keep what it worked out before |
+| Your own `forget` | A function or binding of that name is called, and not this |
+
+Not built: keys of your own, add-ons on methods, `->alias.name()`, and hover, definition and rename on an add-on's name ([design](../plans/plan-web.md#library-add-ons)). Check: `cargo test --locked --all-features --test it -- add_ons:: add_on_slots::`.
 
 ## Typed route literals
 

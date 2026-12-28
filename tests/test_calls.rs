@@ -884,3 +884,35 @@ fn a_script_of_a_project_test_keeps_the_flags_of_the_run() {
     assert!(out.status.success(), "{out:?}");
     p.passes(&["--read-env", "SECRET"], 1);
 }
+
+// Forgetting frees what the whole program kept, so it pays nothing back to the
+// run that asks for it: the run's memory limit holds after it.
+#[test]
+fn forgetting_gives_a_run_no_more_memory() {
+    let p = Project::new(
+        r#"modifier cache<T> on fn(..): T {
+    let kept = slot.get(call.key)
+    if kept != null { return kept }
+    let value = next()
+    slot.put(call.key, value, 1h)
+    return value
+}
+fn big(n: int): string->cache() => "x"->repeat(500000)
+fn hold() {
+    var held: list<string> = []
+    for i in 0..50 { held->push("y"->repeat(500000) + "{i}") }
+}
+fn rounds() {
+    for i in 0..60 {
+        let kept = big(i)
+        forget(big)
+    }
+    hold()
+}
+fn testForgetPaysNothingBack() { test.within(rounds, memory: 20000000) }"#,
+    );
+    each(
+        p.codes(),
+        &[("testForgetPaysNothingBack", Some("KS_MEMORY"))],
+    );
+}

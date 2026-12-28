@@ -683,7 +683,8 @@ impl<'a> Context<'a> {
             if let Some(&(_, at)) = uses.iter().find(|(used, _)| *used == place) {
                 // The place tells two uses of one add-on apart.
                 let name = format!("{function} {place} {owner} {}", add_on.name);
-                slot = crate::modules::digest(&name);
+                // It begins with the function, so `forget` finds its slots.
+                slot = format!("{function}.{}", crate::modules::digest(&name));
                 self.keyed.push(Keyed {
                     module,
                     at,
@@ -1004,6 +1005,53 @@ impl Compiler<'_, '_> {
         let name = self.key("#slotKey");
         self.emit(Op::Method(name as u32, params as u32));
         Ok(true)
+    }
+
+    /// `forget(rates)` drops every result that the add-ons of `rates` keep in
+    /// this process, and `forget(rates, "EUR")` the one for these arguments.
+    pub(super) fn forget_kept(&mut self, args: &[Arg], at: Span) -> Result<String> {
+        const SHAPE: &str = "Expected forget(name) or forget(name, every, argument), where name is a function with an add-on that keeps results";
+        let Some(first) = args.first() else {
+            return Err(slot_error(at, SHAPE));
+        };
+        if args.iter().any(|a| a.label.is_some()) {
+            return Err(slot_error(at, SHAPE));
+        }
+        let declared = match &first.value.kind {
+            E::Name(_) | E::Property(..) => self
+                .function_value(&first.value)?
+                .and_then(|lambda| lambda.declared),
+            _ => None,
+        };
+        let Some((owner, id)) = declared else {
+            return Err(slot_error(at, SHAPE));
+        };
+        self.check_access(owner, id, at)?;
+        let f = self.cx.functions[id - 1].1;
+        if !self.cx.wrapped.contains_key(&std::ptr::from_ref(f)) {
+            return Err(slot_error(at, SHAPE));
+        }
+        let function = self.cx.identity(owner, &f.name);
+        let function = self.key(&function);
+        self.emit(Op::String(function));
+        let given = &args[1..];
+        if !given.is_empty() {
+            // The key is the one that the call with these arguments has.
+            if given.len() != f.params.len() {
+                return Err(slot_error(at, SHAPE));
+            }
+            self.emit(Op::String(function));
+            for (arg, param) in given.iter().zip(&f.params) {
+                let expected = self.cx.resolve(owner, &param.ty);
+                let actual = self.expr_for(&arg.value, &expected)?;
+                self.cast(&actual, &expected, Some(&arg.value))?;
+            }
+            let name = self.key("#slotKey");
+            self.emit(Op::Method(name as u32, given.len() as u32));
+        }
+        let name = self.key("#slotDrop");
+        self.emit(Op::Method(name as u32, u32::from(!given.is_empty())));
+        Ok("null".into())
     }
 
     /// `slot.get(call.key)` and `slot.put(call.key, value, age)`.
