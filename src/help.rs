@@ -231,6 +231,10 @@ Examples
   kscript lib why PACKAGE
   kscript lib get [--global] [--omit=LABEL,...]
 
+  owner/repository@VERSION takes a package from GitHub: a commit, a tag, a
+  version such as 1.2.0, a series such as 1 or 1.2, or latest. The line keeps
+  the commit and the digest, and the package gets no right
+
   list, ls  Show project libraries or global tools without changing selection
   add       Add a package from the installed catalogue or a local directory,
             with the packages it needs. Lists the rights they need and gives
@@ -246,6 +250,7 @@ Examples
 Examples
   kscript lib add kscript/html
   kscript lib add kscript/worker --allow service
+  kscript lib add acme/slugs@1.2
   kscript lib update --dry-run
   kscript lib update --global
   kscript lib list --global

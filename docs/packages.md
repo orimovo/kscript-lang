@@ -165,9 +165,22 @@ The compiler reads such a line and checks the folder against it.
 
 ```sh
 kscript lib add acme/slugs@1f0c2b7e9d4a4c3b8a6f5e4d3c2b1a0987654321
+kscript lib add acme/slugs@1.2
 ```
 
-`lib add` takes a whole commit. It fetches `kscript.json`, `src/index.kscript`, the `parts` and `LICENSE` of it from `raw.githubusercontent.com` over HTTPS, writes them to the folder and adds the line with the digest of what came. Nothing of the package runs, no hook exists, and the line gets no right: read the code, then write the rights beside the line yourself. The digest is of the first download, so it says that the bytes stayed the same and nothing about who wrote them. GitHub also serves a commit of a fork under the name of the repository it was forked from, so take the commit from a place that you trust, such as a release of the author. An update replaces the `LICENSE` of the folder, also one that you changed. Commit the folder with the project.
+After `@` comes what names one commit:
+
+| You write | It takes |
+| --- | --- |
+| 40 characters | That commit |
+| `1.2.0` | The tag `1.2.0` or `v1.2.0` |
+| `1` or `1.2` | The newest such tag of that series, never a release candidate |
+| `latest` | The newest version tag, never a release candidate |
+| Another word | The tag of that name. A branch is never followed |
+
+A name is looked up once, in the list of tags that GitHub serves for the repository. The line keeps the commit and the digest, never the name, so a tag that moves later changes nothing that is installed. The `version` of `kscript.json` at a version tag has to be that version. `lib add` stops with `KS_LOCK_DRIFT` when a version that your line already has now points to another commit, and refuses two tags of one version that disagree. Run it again for a newer version.
+
+`lib add` fetches `kscript.json`, `src/index.kscript`, the `parts` and `LICENSE` of it from `raw.githubusercontent.com` over HTTPS, writes them to the folder and adds the line with the digest of what came. Nothing of the package runs, no hook exists, and the line gets no right: read the code, then write the rights beside the line yourself. The digest is of the first download, so it says that the bytes stayed the same and nothing about who wrote them. GitHub also serves a commit of a fork under the name of the repository it was forked from, so take the commit from a place that you trust, such as a release of the author. An update replaces the `LICENSE` of the folder, also one that you changed. Commit the folder with the project.
 
 `lib add` of the line's own commit brings back a folder that is gone, and stops when the bytes differ. `lib add` of another commit moves the line to it, only while the line holds no right and the folder is as it was added: with rights, remove it, add the new commit, read the code and write them again.
 

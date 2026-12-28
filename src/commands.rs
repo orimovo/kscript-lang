@@ -196,15 +196,20 @@ pub(crate) fn add(spec: &str, global: bool, allow: &[String]) -> Result<Value> {
         e
     };
     let unasked = || error("KS_USAGE", "--allow is for libraries of a project");
-    if let Some(commit) = selector.filter(|s| s.len() == 40)
+    // `owner/repository@..` is a package from GitHub.
+    if let Some(wanted) = selector
+        && !matches!(name, MCP | FMT | LSP | "kscript/debug")
         && !name.starts_with("kscript/")
+        && !name.starts_with('.')
+        && !Path::new(name).is_absolute()
+        && name.matches('/').count() == 1
     {
         if global || !allow.is_empty() {
             let message = "A package from GitHub goes into one project and gets no right by itself";
             return Err(error("KS_USAGE", message));
         }
         #[cfg(feature = "ide")]
-        return published::add(Path::new("."), name, commit, &|url, limit| {
+        return published::add(Path::new("."), name, wanted, &|url, limit| {
             crate::releases::fetch(url, limit)
         });
     }
