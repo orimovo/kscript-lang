@@ -2453,6 +2453,14 @@ fn main() -> ExitCode {
         modules::take_at_once(&mut args);
         args
     });
+    // Only before the command: later words belong to it or to the program.
+    let args = args.map(|mut args| {
+        if let Some(ansi @ ("--ansi" | "--no-ansi")) = args.first().map(String::as_str) {
+            terminal::choose(ansi == "--ansi");
+            args.remove(0);
+        }
+        args
+    });
     let run = || {
         #[cfg(all(feature = "host", feature = "ide"))]
         let args = args.map(modules::shell::from_command_line);
