@@ -157,6 +157,7 @@ Serve the project entry or a .kscript file that calls http.receive().
 The default URL is http://127.0.0.1:8000/ and no certificate is required.
 
   --port PORT                Choose a loopback port (0 for an available port)
+  --with-docs                Also serve kscript docs, at --docs-port (4180)
   --listen 127.0.0.1:PORT    Specify the loopback address and port
   --listen-public IPV4:PORT  Expose plain HTTP on an IPv4 address, 0.0.0.0 or NAME:PORT
   --workers 1..32            Set the number of workers (default 1)
@@ -533,10 +534,11 @@ Options
   kscript docs --quickstart
   kscript docs --print [chapter | kscript/NAME]
   kscript docs --search WORDS
+  kscript docs --project
   kscript docs --reference
 
 Serve the offline guide, the reference and the installed library pages on
-127.0.0.1. The default port is 4180. Use --export for a static copy in a
+127.0.0.1. In a project, /project lists its routes, functions and types. The default port is 4180. Use --export for a static copy in a
 new or empty directory, --quickstart for a compact guide, --print for one
 page as text and --reference for the generated reference as JSON. Site
 options come from --config or their own flags. Each LIST entry names a page,

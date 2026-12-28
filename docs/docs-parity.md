@@ -30,13 +30,13 @@ C# source: `DocsCommand.cs` and `CliReference.cs:246-269`.
 | `--versions URL` | Version picker JSON | library | ✅ done. `https:` or a local path |
 | `--stylesheet URL` | Extra stylesheet link | library | ✅ done. `https:` or a local path |
 | `--syntax kscript\|xml` | Example format | — | ➖ n/a. No XML dialect ([AGENTS.md](../AGENTS.md)) |
-| `--project` | Write `.kscript/docs/project.md` | core | ⛔ gap. Follow-up (decided 17 December) |
+| `--project` | Write `.kscript/docs/project.md` | core | ✅ done. Also the page `/project/` while serving |
 | `--translate`, `--locales`, `--langs`, `--missing`, `--import`, `--prune`, `--check` | Translated copies | — | ⛔ gap. Follow-up (decided 17 December) |
 | `-h`, `--help` | Usage | core | ✅ done |
 | Global flags | `--env`, `--ansi`, … | core | ✅ shared CLI handling. `--env prod` refuses docs |
 | Running-server reuse | Probe `/api/about`, reuse a matching server | core | ⛔ gap. A port clash reports `KS_DOCS_PORT`; reuse needs a probe endpoint and saves little |
 | Old temp-site cleanup | Delete stale temp folders | — | ➖ n/a. Rust serves from memory, no temp folder |
-| `serve --with-docs`, `--docs-port` | Docs beside a project server | core | ⛔ gap. Follow-up (decided 17 December) |
+| `serve --with-docs`, `--docs-port` | Docs beside a project server | core | ✅ done |
 
 ## Deploy prerequisites for the website host
 

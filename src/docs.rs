@@ -969,6 +969,16 @@ pub(crate) fn run(args: &[String], json_mode: bool, human: bool) -> Result<ExitC
         print_result(&search(&words.join(" ")), json_mode, "matches");
         return Ok(ExitCode::SUCCESS);
     }
+    if let [flag] = args
+        && flag == "--project"
+    {
+        let page = crate::project_docs::markdown(Path::new("."));
+        let failed = |_| diagnostic("KS_DOCS_EXPORT", "Cannot write .kscript/docs/project.md");
+        fs::create_dir_all(".kscript/docs").map_err(failed)?;
+        fs::write(".kscript/docs/project.md", page).map_err(failed)?;
+        crate::terminal::result(&[], &json!({"file":".kscript/docs/project.md"}), human);
+        return Ok(ExitCode::SUCCESS);
+    }
     let mut rest = args.iter().map(String::as_str).peekable();
     while let Some(flag) = rest.next() {
         match flag {
@@ -1037,7 +1047,17 @@ pub(crate) fn run(args: &[String], json_mode: bool, human: bool) -> Result<ExitC
         let value = Site::render(&options, None)?.export(Path::new(out))?;
         crate::terminal::result(&[], &value, human);
     } else {
-        Site::render(&options, None)?.serve(port)?;
+        let mut site = Site::render(&options, None)?;
+        // Read when the docs start: restart them to see a change.
+        if Path::new("kscript.json").is_file() {
+            let page = escape(&crate::project_docs::markdown(Path::new(".")));
+            let page = format!(
+                "<!doctype html><meta charset=\"utf-8\"><title>This project</title>\
+                 <p><a href=\"/\">Docs</a></p><pre>{page}</pre>"
+            );
+            site.pages.insert("/project/".into(), page.into_bytes());
+        }
+        site.serve(port)?;
     }
     Ok(ExitCode::SUCCESS)
 }
@@ -1091,6 +1111,10 @@ fn search(words: &str) -> String {
         "{}\nRead a page with: kscript docs --print NAME\n",
         all.join("\n")
     )
+}
+
+fn escape(text: &str) -> String {
+    text.replace('&', "&amp;").replace('<', "&lt;")
 }
 
 #[cfg(test)]

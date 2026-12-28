@@ -69,6 +69,8 @@ mod host;
 mod image;
 #[cfg(feature = "fast-build")]
 mod image_codec;
+#[cfg(feature = "docs")]
+mod project_docs;
 mod room;
 // Plan step 11 prototype. No build can read or write one yet.
 #[cfg(feature = "lsp")]
@@ -1339,6 +1341,12 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
     if script {
         args.insert(0, "run".to_owned());
     }
+    // The docs run beside the server, as a process of their own.
+    #[cfg(feature = "docs")]
+    let _docs = match args.first().map(String::as_str) {
+        Some("serve") => docs_beside(&mut args)?,
+        _ => None,
+    };
     // Each command looks for `--locked` at the end, and it counts wherever it stands.
     if let Some("run" | "serve" | "build" | "deploy") = args.first().map(String::as_str)
         && let Some(at) = args
@@ -2100,6 +2108,39 @@ pub(crate) fn this_program(clear: bool) -> std::io::Result<std::process::Command
     }
     command.env("KSCRIPT_USE", env!("CARGO_PKG_VERSION"));
     Ok(command)
+}
+
+#[cfg(feature = "docs")]
+struct Beside(std::process::Child);
+
+#[cfg(feature = "docs")]
+impl Drop for Beside {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// Takes `--with-docs` and `--docs-port N` out of the arguments of `serve`.
+#[cfg(feature = "docs")]
+fn docs_beside(args: &mut Vec<String>) -> Result<Option<Beside>> {
+    let own = args.iter().take_while(|arg| *arg != "--").count();
+    let Some(at) = args[..own].iter().position(|arg| arg == "--with-docs") else {
+        return Ok(None);
+    };
+    args.remove(at);
+    let mut port = "4180".to_owned();
+    if let Some(at) = args.iter().position(|arg| arg == "--docs-port") {
+        args.remove(at);
+        if at >= args.len() {
+            return Err(usage());
+        }
+        port = args.remove(at);
+    }
+    let child = this_program(false)
+        .and_then(|mut command| command.args(["docs", "--port", &port]).spawn())
+        .map_err(|_| diagnostic("KS_DOCS_IO", "The docs could not be started"))?;
+    Ok(Some(Beside(child)))
 }
 
 fn main() -> ExitCode {
