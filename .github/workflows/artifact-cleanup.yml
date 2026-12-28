@@ -9,13 +9,15 @@ jobs:
     permissions:
       actions: write
       pull-requests: read
-    uses: orimovo/scurry/.github/workflows/cleanup.yml@v0.3.0-beta.3
+    uses: orimovo/scurry/.github/workflows/cleanup.yml@v0.3.0-beta.6
     with:
       dry-run: false
+      merged-workflow: ci.yml
       preflight-workflow: prebuild.yml
       closed-workflow: cancel-closed.yml
       groups: 'ci.yml: linux-host macos-host'
       artifacts: |
+        ci.yml: intel-minimal-{n} intel-dev-{n}
         ci.yml: nextest-ubuntu-24.04-default-{n} nextest-macos-15-default-{n} nextest-windows-2022-default-{n} nextest-windows-2022-host-{n}
         ci.yml: soak-compiler-{n} library-service-{n} macos-binaries-prod macos-binaries-dev
         ci.yml: package-ubuntu-24.04-dev package-ubuntu-24.04-production package-ubuntu-24.04-minimal

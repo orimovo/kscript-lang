@@ -169,7 +169,7 @@ fn a_model_gets_the_seeder_that_the_database_library_runs() {
     let manifest = catalogue["files"]["kscript-database/kscript.json"].as_str();
     let blocks = manifest.is_some_and(|m| m.contains("database/seeders"));
     let outer = Work::empty();
-    outer.make(&["app", "shop", "--api", "--no-auth"]);
+    outer.make(&["app", "shop", "--api"]);
     let work = Work(outer.0.join("shop"));
     let made = work.make(&["model", "Book", "title:string", "--all", "--add"]);
     let seeder = work.read("database/seeders/books.kscript");
@@ -886,4 +886,39 @@ fn a_project_is_copied_from_a_template_folder_with_its_name_filled_in() {
     assert!(!work.0.join("my-shop/.env").exists());
     work.refuse(&["app", "skeleton/inner", "--template", "skeleton"]);
     work.refuse(&["app", "other", "--template", "nowhere"]);
+}
+
+/// A strict policy leaves out the signed-in user that acts, so the pages of
+/// sign-in need no ability of another model. Its own routes stay refused.
+#[test]
+fn a_strict_model_covers_its_routes_and_not_the_sign_in_pages() {
+    crate::support::needs_released_catalogue!();
+    let outer = Work::empty();
+    outer.make(&["app", "shop", "--api"]);
+    let work = Work(outer.0.join("shop"));
+    work.make(&["model", "Book", "title:string", "--all", "--add"]);
+    let lock = || {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_kscript"))
+            .current_dir(&work.0)
+            .args(["lock", "main.kscript", "--json"])
+            .output()
+            .unwrap();
+        String::from_utf8(out.stdout).unwrap()
+    };
+    // `auth.kscript` has routes that take the user and no book.
+    let found = lock();
+    assert!(!found.contains("KS_POLICY"), "{found}");
+    let routes = work.read("routes/api.kscript");
+    for takes in ["book: Book", "user: auth.User, book: Book"] {
+        let peek = format!(
+            "fn peek({takes}): string => \"seen\"\n\nroutes {{\n    get(\"/peek/:book\", peek)\n"
+        );
+        let text = format!(
+            "import \"../models/book.kscript\" {{ Book }}\n{}",
+            routes.replacen("routes {\n", &peek, 1)
+        );
+        std::fs::write(work.0.join("routes/api.kscript"), text).unwrap();
+        let found = lock();
+        assert!(found.contains("KS_POLICY"), "{takes}: {found}");
+    }
 }

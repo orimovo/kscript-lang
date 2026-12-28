@@ -20,6 +20,14 @@ def counts(power):
 
 
 class Growth(unittest.TestCase):
+    def test_workers_cover_all_growth_cases_once(self):
+        for names in (cases.CASES, compiling.CASES):
+            expected = growth.selected(names, "", None)
+            lanes = [growth.selected(names, "", i) for i in (0, 1)]
+            self.assertTrue(all(lanes))
+            self.assertCountEqual(expected, lanes[0] + lanes[1])
+            self.assertFalse(set(lanes[0]).intersection(lanes[1]))
+
     def test_order_leaves_startup_out(self):
         self.assertAlmostEqual(growth.order(counts(1), 0), 1, places=3)
         self.assertAlmostEqual(growth.order(counts(2), 0), 2, places=3)

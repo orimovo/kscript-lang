@@ -6,6 +6,8 @@ import os
 import pathlib
 import sys
 import tarfile
+import time
+import urllib.error
 import urllib.request
 
 VERSION = "0.9.154"
@@ -26,14 +28,26 @@ PINS = {
 }
 
 
+def download(url):
+    """Retry transient release CDN errors before checking the pinned digest."""
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(url, timeout=60) as response:
+                return response.read()
+        except urllib.error.HTTPError as error:
+            error.close()
+            if attempt == 2 or error.code not in (502, 503, 504):
+                raise
+            time.sleep(2 ** attempt)
+
+
 def main():
     target, digest = PINS[sys.platform]
     url = (
         "https://github.com/nextest-rs/nextest/releases/download/"
         f"cargo-nextest-{VERSION}/cargo-nextest-{VERSION}-{target}.tar.gz"
     )
-    with urllib.request.urlopen(url, timeout=60) as response:
-        data = response.read()
+    data = download(url)
     if hashlib.sha256(data).hexdigest() != digest:
         sys.exit("cargo-nextest archive does not match its pinned digest")
     name = "cargo-nextest.exe" if sys.platform == "win32" else "cargo-nextest"

@@ -475,6 +475,59 @@ fn a_program_without_an_address_carries_no_code_for_localhost() {
         p.result(&["lock", "main.kscript"]);
         p.rust()
     };
-    assert!(!built("").contains(marker));
+    let no_policy = built("");
+    assert!(!no_policy.contains(marker));
+    // A literal policy lookup is gone only when there is no policy.
+    // Even an environment-specific header keeps these lookups.
+    let key = r#"literal("corsOrigins")"#;
+    assert!(!no_policy.contains(key));
+    assert!(built(r#""environments":{"dev":{"headers":{"X-App":"test"}}},"#).contains(key));
     assert!(built(r#""http":{"origin":"https://shop.example"},"#).contains(marker));
+    if catalogue["files"]["kscript-http/src/index.kscript"]
+        .as_str()
+        .is_some_and(|source| source.contains("fn errorPage()"))
+    {
+        let error = r#"literal("errorPage")"#;
+        p.write("errors/500.html", "Our error page");
+        assert!(!no_policy.contains(error));
+        assert!(built(r#""http":{"errorPage":"errors/500.html"},"#).contains(error));
+    }
+}
+
+#[cfg(feature = "host")]
+#[test]
+fn other_libraries_keep_their_own_policy_functions() {
+    let p = Project::new(
+        "listed",
+        &[
+            (
+                "main.kscript",
+                "import \"acme/lib\" as lib\necho lib.answer()\n",
+            ),
+            (
+                "kscript.json",
+                r#"{"schemaVersion":1,"dependencies":{"acme/lib":{"path":"lib"}}}"#,
+            ),
+            (
+                "lib/kscript.json",
+                r#"{"schemaVersion":1,"name":"acme/lib","kind":"library","version":"1.0.0","exports":{".":"index.kscript"},"capabilities":[],"dependencies":{}}"#,
+            ),
+            (
+                "lib/index.kscript",
+                r#"
+fn listed(key: string): list<string> => [key]
+fn errorPage(): string => "page"
+export fn answer(): string => listed("own")[0] + errorPage()
+"#,
+            ),
+        ],
+    );
+    p.result(&["lock", "main.kscript"]);
+    assert_eq!(
+        p.result(&["run", "main.kscript"])["output"]
+            .as_str()
+            .unwrap()
+            .trim(),
+        "ownpage"
+    );
 }

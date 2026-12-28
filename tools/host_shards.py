@@ -3,6 +3,7 @@ from collections import Counter
 import csv
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 from xml.etree import ElementTree
@@ -93,6 +94,19 @@ def batches(names, platform=sys.platform):
         yield names
 
 
+def priorities(names, times):
+    """Give the next free nextest slot a long case first, without changing selection."""
+    # Unknown or unusual names keep their normal priority. Only literal Rust
+    # paths belong in the generated filter. Project isolation rules take precedence.
+    lines = []
+    for name in names:
+        if times.get(name, 0) > 0 and re.fullmatch(r"[a-zA-Z0-9_:]+", name):
+            level = min(100, (times[name] + 999) // 1000)
+            lines.extend(["[[profile.default.overrides]]", f"filter = 'test(={name})'",
+                          f"priority = {level}", ""])
+    return "\n".join(lines)
+
+
 def inventory(suites):
     cases = []
     for binary, suite in suites.items():
@@ -113,9 +127,14 @@ def main(shard, count, *build, default=False):
     expected = partition(cases, times, int(shard), int(count), default=default)
     names = sorted({name for _, name in expected})
     report = Path("target/nextest/default/junit.xml")
+    config = Path("target/shard-priority.toml").resolve()
+    config.write_text(priorities(names, times), encoding="utf-8")
+    # On Windows front-load heavy names even across command-length batches.
+    names.sort(key=lambda name: -times.get(name, 0))
     for batch in batches(names):
         report.unlink(missing_ok=True)
-        subprocess.run(["cargo", "nextest", "run", *build, "--no-fail-fast", "--", "--exact", *batch], check=True)
+        subprocess.run(["cargo", "nextest", "run", *build, "--no-fail-fast",
+                        "--tool-config-file", f"scurry:{config}", "--", "--exact", *batch], check=True)
         selected = set(batch)
         verify([case for case in expected if case[1] in selected], report)
     suite = "Default" if default else "Host"

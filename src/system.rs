@@ -2432,6 +2432,8 @@ fn script_folder() -> Checked<String> {
         Some(folder) => folder,
         None => {
             let program = std::env::current_exe().map_err(|_| "KS_IO")?;
+            // As for a script: Windows may start a program by a short name.
+            let program = program.canonicalize().unwrap_or(program);
             program.parent().ok_or("KS_IO")?.to_owned()
         }
     };

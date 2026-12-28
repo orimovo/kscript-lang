@@ -93,6 +93,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      pull-requests: read
     uses: ./.github/workflows/tests.yml
     with:
       candidate: ${{ inputs.candidate }}
@@ -110,6 +111,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      pull-requests: read
     if: needs.platforms.outputs.docs != 'true'
     env: &package-env
       KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
@@ -141,7 +143,7 @@ jobs:
       - if: runner.os == 'Linux'
         run: rustup target add x86_64-unknown-linux-musl
       - id: profile
-        if: &profile-event ${{ !inputs.candidate && ((github.event_name == 'push' && startsWith(github.ref, 'refs/heads/mergify/merge-queue/')) || (github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && github.ref != 'refs/heads/main')) }}
+        if: &profile-event ${{ !inputs.candidate && ((github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/mergify/merge-queue/'))) || (github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && github.ref != 'refs/heads/main')) }}
         continue-on-error: true
         uses: ./.github/actions/ci-profile
         with:
@@ -210,6 +212,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      pull-requests: read
     if: needs.platforms.outputs.docs != 'true'
     strategy:
       matrix:
@@ -226,6 +229,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      pull-requests: read
     if: needs.platforms.outputs.docs != 'true'
     strategy:
       matrix:
@@ -340,6 +344,10 @@ jobs:
   # Linux only: the instruction profiler counts what built applications run.
   package-growth:
     needs: platforms
+    strategy:
+      fail-fast: false
+      matrix:
+        half: [0, 1]
     if: needs.platforms.outputs.docs != 'true'
     permissions:
       contents: read
@@ -376,15 +384,15 @@ jobs:
       - name: Check how the cost of each operation grows in built applications
         run: |
           mkdir -p target/growth
-          python3 -B tools/growth.py --kscript target/release/kscript --backends fast --json target/growth/growth.json
+          python3 -B tools/growth.py --kscript target/release/kscript --backends fast --half ${{ matrix.half }} --json target/growth/growth.json
       - name: Compare deployed web applications with their baseline
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.half == 0 }}
         run: python3 -B tools/deployed.py --kscript target/release/kscript --backends fast --json target/growth/deployed.json
       - name: Save the growth figures including failed comparisons
         if: ${{ !cancelled() && hashFiles('target/growth/*.json') != '' }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
-          name: growth
+          name: growth-${{ matrix.half }}
           path: target/growth/
           if-no-files-found: error
           retention-days: 14
@@ -468,6 +476,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      pull-requests: read
     if: contains(fromJSON(needs.platforms.outputs.os), 'windows-2022')
     runs-on: ubuntu-24.04-arm
     env:
@@ -482,7 +491,7 @@ jobs:
         with:
           cache-bin: 'false'
           key: package-debian-12
-          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          save-if: false
       # After rust-cache: a partial cache restore empties target/.
       - name: Fetch the catalogue named by catalogue.json
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/catalogue.py fetch --output target
@@ -498,7 +507,8 @@ jobs:
       - name: Package production
         run: ${{ env.BUILD }} ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/dist.py --bin-dir target/release --output dist --production
       - id: dev
-        if: *profile-event
+        # Main retains the fully optimised Linux ARM developer build.
+        if: steps.minimal.outcome != 'skipped' && !(runner.os == 'Linux' && github.ref == 'refs/heads/main')
         continue-on-error: true
         uses: ./.github/actions/ci-profile
         with:
@@ -518,10 +528,11 @@ jobs:
     permissions:
       contents: read
       actions: read
+      pull-requests: read
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15-intel, windows-11-arm]
+        os: [windows-11-arm]
     runs-on: ${{ matrix.os }}
     env:
       KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
@@ -531,6 +542,16 @@ jobs:
     timeout-minutes: 25
     steps: *native-steps
 
+  package-intel:
+    if: inputs.candidate == ''
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    uses: ./.github/workflows/intel.yml
+    with:
+      restore: *profile-event
+
   # The Apple Silicon release binaries, built on Linux: optimised builds are the
   # Mac's slowest work. package-macos installs and runs them natively.
   macos-binaries:
@@ -538,6 +559,7 @@ jobs:
     if: contains(fromJSON(needs.platforms.outputs.os), 'macos-15')
     permissions:
       actions: read
+      pull-requests: read
       contents: read
     strategy:
       fail-fast: false
@@ -684,6 +706,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      pull-requests: read
     outputs:
       attempt: ${{ github.run_attempt }}
     needs: platforms
@@ -701,13 +724,14 @@ jobs:
       - id: soak
         if: >-
           !inputs.candidate &&
-          ((github.event_name == 'push' && startsWith(github.ref, 'refs/heads/mergify/merge-queue/')) ||
+          ((github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/mergify/merge-queue/'))) ||
            (github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && github.ref != 'refs/heads/main'))
-        uses: orimovo/scurry@v0.3.0-beta.5
+        uses: orimovo/scurry@v0.3.0-beta.6
         with:
           role: preflight
           preflight: restore
           preflight-early: true
+          preflight-merged: true
           preflight-key: soak-host-fast-build-musl
           preflight-path: target/release/kscript
       - if: steps.soak.outputs.preflight-hit != 'true'
@@ -833,7 +857,7 @@ jobs:
   # report this name (tools/check.py).
   ci-ok:
     if: always()
-    needs: [platforms, tests, package, package-linux-minimal, package-linux-dev, package-windows-attacks, library-service, libraries, package-install, package-growth, package-attacks, package-linux-arm64, package-native, macos-binaries, package-macos, performance, soak-build, soak, profile, site]
+    needs: [platforms, tests, package, package-linux-minimal, package-linux-dev, package-windows-attacks, library-service, libraries, package-install, package-growth, package-attacks, package-linux-arm64, package-native, package-intel, macos-binaries, package-macos, performance, soak-build, soak, profile, site]
     permissions:
       actions: read
     runs-on: ubuntu-24.04
@@ -848,6 +872,7 @@ jobs:
         env:
           EVENT: ${{ startsWith(github.ref, 'refs/heads/mergify/merge-queue/') && 'queue' || github.event_name }}
           NATIVE: *profile-event
+          CANDIDATE: ${{ inputs.candidate }}
           NEEDS: ${{ toJSON(needs) }}
         run: |
           refused=$(jq -r --arg event "$EVENT" '
@@ -860,9 +885,10 @@ jobs:
                then ["package", "package-linux-minimal", "package-linux-dev", "package-windows-attacks", "package-install", "package-growth", "package-attacks", "performance", "soak-build", "soak", "profile"]
                else [] end) as $docs
             | (if env.NATIVE == "false" then ["package-native"] else [] end) as $native
+            | (if (env.CANDIDATE // "") != "" then ["package-intel"] else [] end) as $intel
             | to_entries[]
             | select(.value.result != "success" or .key == "libraries" and (.value.outputs.passed // "" | IN("", "0")))
-            | select((.value.result == "skipped" and (.key | IN(($platforms + $site + $libraries + $docs + $native)[]))) | not)
+            | select((.value.result == "skipped" and (.key | IN(($platforms + $site + $libraries + $docs + $native + $intel)[]))) | not)
             | "::error::\(.key): \(.value.result)\(if .value.result == "success" then ", but no check ran" else "" end)"' <<< "$NEEDS")
           if [ -n "$refused" ]; then echo "$refused"; exit 1; fi
       - uses: orimovo/mergify-config/ci-ok@eed808d357fdbbe002093b094559f65c8a9fa9c0 # v1
