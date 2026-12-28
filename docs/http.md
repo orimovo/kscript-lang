@@ -667,6 +667,7 @@ A page of another site cannot change anything here. A `POST`, `PUT`, `PATCH` or 
 ## Behind a proxy
 
 ```sh
+./shop --serve                 # 127.0.0.1:8080; --help and no words say what it needs
 ./shop --serve --listen 127.0.0.1:8080 --trust-proxy 127.0.0.1
 ```
 

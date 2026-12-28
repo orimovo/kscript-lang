@@ -1223,6 +1223,10 @@ fn configure_host(flags: &[String], serve_command: bool) -> Result<(), String> {
             _ => return Err(DENIED.into()),
         }
     }
+    // A built site started with `--serve` alone: its own computer only.
+    if host.serve && !serve_command && host.listen.is_none() {
+        host.listen = Some(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 8080));
+    }
     // A file created in one folder and changed in another would be two files.
     if let Some(edit) = &host.edit {
         if host.write.get_or_insert_with(|| edit.clone()) != edit {
