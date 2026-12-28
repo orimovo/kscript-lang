@@ -147,6 +147,16 @@ impl Compiler<'_, '_> {
         }
     }
 
+    /// The `database:` of the header of the model `name`, declared in `module`.
+    pub(super) fn database_of(&self, module: usize, name: &str) -> Option<String> {
+        let (_, args, _) = exposure::declared(&self.cx.modules[module], name)?;
+        let named = args.iter().find(|a| a.label.as_deref() == Some("database"));
+        match &named?.value.kind {
+            E::Str(text) => Some(text.clone()),
+            _ => None,
+        }
+    }
+
     /// The `table:` argument to add to a model that leaves it out, after
     /// refusing a table that two would share by accident.
     #[inline(never)]
