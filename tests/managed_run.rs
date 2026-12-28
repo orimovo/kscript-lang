@@ -330,3 +330,57 @@ fn the_words_of_a_setup_reach_the_entry() {
     let typed = project.run(&["run", "main.kscript", "cake"]).unwrap();
     assert_eq!(typed["output"], "cake 1");
 }
+
+// A service or a script that says `restart:` is started again when it ends with
+// an error, after a pause that grows. Ctrl+C and a limit end it for good.
+#[test]
+fn a_setup_that_says_restart_starts_the_program_again() {
+    support::needs_released_catalogue!();
+    // `signal` is sent after that many milliseconds, to a run that goes on.
+    let run = |label: &str, setup: &str, source: &str, signal: Option<u64>| {
+        let project = Project::new(label, setup);
+        fs::write(project.0.join("main.kscript"), source).unwrap();
+        let mut child = Command::new(env!("CARGO_BIN_EXE_kscript"))
+            .current_dir(&project.0)
+            .env_remove("KSCRIPT_ENV")
+            .env("KSCRIPT_HOME", project.0.join("home"))
+            .args(["run", "--steps", "1000000"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        if let Some(after) = signal {
+            std::thread::sleep(Duration::from_millis(after));
+            assert!(
+                child.try_wait().unwrap().is_none(),
+                "{label} ended by itself"
+            );
+            Command::new("kill")
+                .args(["-INT", &child.id().to_string()])
+                .status()
+                .unwrap();
+        }
+        let end = Instant::now() + Duration::from_secs(20);
+        while child.try_wait().unwrap().is_none() {
+            assert!(Instant::now() < end, "{label} did not end");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let output = child.wait_with_output().unwrap();
+        let said = String::from_utf8_lossy(&output.stderr).into_owned();
+        (said.matches("Restarting in").count(), said)
+    };
+    let failing = "throw Error \"no\"\n";
+    let on_failure = "setup->run(restart: \"on-failure\")";
+    let (_, said) = run("again", on_failure, failing, Some(2000));
+    assert!(said.contains("Restarting in 1 s"), "{said}");
+    assert!(said.contains("Restarting in 2 s"), "{said}");
+    let service = "setup->run(as: service, restart: \"always\")";
+    let (times, said) = run("ever", service, "echo 'done'\n", Some(2000));
+    assert!(times >= 2, "{said}");
+    // A script that does not say it, one that ends well and one that a limit
+    // stops are left ended.
+    assert_eq!(run("once", "setup", failing, None).0, 0);
+    assert_eq!(run("done", on_failure, "echo 'done'\n", None).0, 0);
+    let endless = "var n = 0\nwhile true { n = (n + 1) % 1000 }\n";
+    assert_eq!(run("limit", on_failure, endless, None).0, 0);
+}

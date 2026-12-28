@@ -147,7 +147,14 @@ pub(crate) struct Lifecycle {
     /// Runs when the services are there, before the first step.
     pub(crate) migrate: Option<crate::local_service::Migration>,
     pub(crate) reload: bool,
+    /// The program is started again after it ends: with an error, or with
+    /// `true` also without one. A site is left to reload.
+    again: Option<bool>,
 }
+/// The longest wait before a program is started again, and how long one has
+/// to run for the waits to begin anew.
+const LONGEST_PAUSE: Duration = Duration::from_secs(30);
+const SETTLED: Duration = Duration::from_secs(60);
 fn call(
     path: &Path,
     dir: &Path,
@@ -367,7 +374,12 @@ impl Lifecycle {
         if reload && setup["kind"] != "site" {
             return Err(invalid());
         }
-        if !reload && programs.is_empty() && services.is_empty() {
+        let again = match (setup["kind"].as_str(), setup["restart"].as_str()) {
+            (Some("service" | "script"), Some("always" | "unless-stopped")) => Some(true),
+            (Some("service" | "script"), Some("on-failure")) => Some(false),
+            _ => None,
+        };
+        if !reload && again.is_none() && programs.is_empty() && services.is_empty() {
             return Ok(None);
         }
         if args.iter().any(|s| s == "--serve") || (args[0] == "serve" && setup["kind"] != "site") {
@@ -383,6 +395,7 @@ impl Lifecycle {
             files: files.into(),
             migrate: None,
             reload,
+            again,
         }))
     }
     fn steps(&self, steps: &[Step]) -> Result<()> {
@@ -401,7 +414,48 @@ impl Lifecycle {
     pub(crate) fn stopped() -> bool {
         STOP.load(Ordering::Relaxed)
     }
-    pub(crate) fn execute<T>(&self, run: impl FnOnce() -> Result<T>) -> Result<T> {
+    /// Runs until the program ends for good. Ctrl+C, a limit and words that do
+    /// not fit end it, and so does the deadline of the whole run.
+    fn kept<T>(&self, run: impl Fn() -> Result<T>) -> Result<T> {
+        let Some(always) = self.again else {
+            return run();
+        };
+        let mut pause = Duration::from_secs(1);
+        loop {
+            let began = Instant::now();
+            let ended = run();
+            let why = match &ended {
+                Ok(_) if crate::runtime::exit_code() != 0 => "an error exit",
+                Ok(_) if always => "no error",
+                Ok(_) => return ended,
+                Err(error) => match error["code"].as_str() {
+                    Some("KS_CANCELLED" | "KS_USAGE") => return ended,
+                    Some(code) if crate::runtime::stops(code) => return ended,
+                    code => code.unwrap_or("an error"),
+                },
+            };
+            let gone = || Self::stopped() || system::check_deadline().is_err();
+            if gone() {
+                return ended;
+            }
+            if began.elapsed() >= SETTLED {
+                pause = Duration::from_secs(1);
+            }
+            crate::runtime::report(format_args!(
+                "Restarting in {} s: the program ended with {why}",
+                pause.as_secs()
+            ));
+            let next = Instant::now() + pause;
+            while Instant::now() < next {
+                std::thread::sleep(Duration::from_millis(50));
+                if gone() {
+                    return ended;
+                }
+            }
+            pause = (pause * 2).min(LONGEST_PAUSE);
+        }
+    }
+    pub(crate) fn execute<T>(&self, run: impl Fn() -> Result<T>) -> Result<T> {
         ctrlc::set_handler(|| {
             STOP.store(true, Ordering::Relaxed);
             system::interrupt();
@@ -487,7 +541,7 @@ impl Lifecycle {
                 let _endable = system::endable();
                 match Self::stopped() {
                     true => Err(failed()),
-                    false => run(),
+                    false => self.kept(run),
                 }
             };
             let cleanup = self.steps(&self.after);
