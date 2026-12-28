@@ -97,7 +97,7 @@ jobs:
           ref: ${{ inputs.candidate || github.sha }}
           persist-credentials: false
       - name: Fetch the catalogue named by catalogue.json
-        run: python3 -B tools/catalogue.py fetch --output target
+        run: python3 -B tools/catalogue.py fetch --services --output target
       - uses: orimovo/scurry/wait-artifacts@v0.3.0-beta.5
         with:
           names: |

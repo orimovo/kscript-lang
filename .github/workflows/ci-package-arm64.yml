@@ -53,7 +53,7 @@ jobs:
           save-if: false
       # After rust-cache: a partial cache restore empties target/.
       - name: Fetch the catalogue named by catalogue.json
-        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/catalogue.py fetch --output target
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/catalogue.py fetch --services --output target
       - id: minimal
         if: inputs.restore
         continue-on-error: true

@@ -22,12 +22,15 @@ CLI = "kscript" + EXE
 FORMATTER = "kscript-fmt" + EXE
 STYLES = "kscript-css" + EXE
 VSIX = "kscript-ide.vsix"
+SERVICES = "kscript-services" + EXE
 CATALOG = ROOT / "target" / "kscript-libraries-v1.json"
 EXTENSION = ROOT / "target" / VSIX
 # A signed catalogue release adds its index and signature (tools/catalogue.py).
 INDEX = ROOT / "target" / "kscript-registry-v1.json"
 SIGNATURE = ROOT / "target" / "kscript-registry-v1.sig"
-MAX_BYTES = 32 * 1024 * 1024
+# Programs of one catalogue release, so fetched beside it and not built here.
+PROGRAM = ROOT / "target" / SERVICES
+MAX_BYTES = 64 * 1024 * 1024
 
 
 def archive_name(production):
@@ -45,7 +48,8 @@ def binaries(production):
     if production:
         return (CLI,)
     check_release_catalogue()
-    signed = (INDEX.name, SIGNATURE.name) if signed_catalogue() else ()
+    # Only a signed index says which program belongs to the catalogue.
+    signed = (SERVICES, INDEX.name, SIGNATURE.name) if signed_catalogue() else ()
     return (CLI, FORMATTER, STYLES, VSIX, CATALOG.name, *signed)
 
 
@@ -55,6 +59,20 @@ def check_release_catalogue():
         raise ValueError("Refusing to package the test fixture catalogue")
 
 
+def services_asset():
+    system, cpu = archive_name(False).split("-")[1:3]
+    return f"kscript-services-{system}-{cpu}{EXE}"
+
+
+def check_services(path):
+    index = json.loads(INDEX.read_bytes())["sha256"]
+    asset = services_asset()
+    if not path.is_file():
+        raise ValueError(f"Expected {path}: tools/catalogue.py fetch --services --output target")
+    if index.get(asset) != sha256(path.read_bytes()).hexdigest():
+        raise ValueError(f"{path} is not the {asset} of this catalogue")
+
+
 def signed_catalogue():
     present = [path.is_file() and not path.is_symlink() for path in (INDEX, SIGNATURE)]
     if any(present) and not all(present):
@@ -62,6 +80,7 @@ def signed_catalogue():
     return all(present)
 
 
+PROGRAMS = {SERVICES: PROGRAM}
 DATA = {VSIX: EXTENSION, CATALOG.name: CATALOG, INDEX.name: INDEX, SIGNATURE.name: SIGNATURE}
 
 
@@ -135,7 +154,9 @@ def package(bin_dir, production):
     buffer = BytesIO()
     with ZipFile(buffer, "w") as archive:
         for name in binaries(production):
-            path = DATA.get(name, bin_dir / name)
+            path = DATA.get(name) or PROGRAMS.get(name) or bin_dir / name
+            if name == SERVICES:
+                check_services(path)
             if path.is_symlink() or not path.is_file():
                 raise ValueError(f"Expected a regular executable at {path}")
             # Fixed order, timestamp and permissions across builders.

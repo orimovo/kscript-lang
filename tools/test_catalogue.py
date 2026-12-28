@@ -15,7 +15,7 @@ import catalogue as c  # noqa: E402
 TAG = "catalog/45.1"
 
 
-def release(tag=TAG, signed=False, index_tag=None):
+def release(tag=TAG, signed=False, index_tag=None, listed=()):
     editor = b"vsix"
     data = {"schemaVersion": 1, "ideSha256": sha256(editor).hexdigest(), "files": {"a": "b"},
             "artifacts": {"chrome": {"tag": tag}}}
@@ -23,7 +23,8 @@ def release(tag=TAG, signed=False, index_tag=None):
     files = {c.CATALOG: payload, c.EDITOR: editor}
     if signed:
         index = {"schemaVersion": 1, "registry": c.REGISTRY, "channel": "stable", "tag": index_tag or tag,
-                 "sha256": {c.CATALOG: sha256(payload).hexdigest()}}
+                 "sha256": {c.CATALOG: sha256(payload).hexdigest(),
+                            **{k: sha256(v).hexdigest() for k, v in listed}}}
         files[c.INDEX] = json.dumps(index).encode()
         files[c.SIGNATURE] = bytes(64)
     files["SHA256SUMS"] = "".join(
@@ -53,6 +54,24 @@ class CatalogueTest(unittest.TestCase):
         for signed in (False, True):
             pin, files = release(signed=signed)
             self.assertEqual(set(c.verify(pin, files)) >= {c.CATALOG, c.EDITOR}, True)
+
+    def test_services_are_only_what_the_signed_index_names(self):
+        name = c.services_asset()
+        pin, files = release(signed=True, listed=((name, b"program"),))
+        for data, wanted in ((b"program", True), (b"another", False)):
+            def opener(request, **_):
+                asset = request.full_url.rsplit("/", 1)[1]
+                return Response({**files, name: data}[asset])
+            with tempfile.TemporaryDirectory() as d:
+                if wanted:
+                    c.fetch(pin, Path(d), opener, with_services=True)
+                    self.assertEqual((Path(d) / c.SERVICES).read_bytes(), b"program")
+                    c.fetch(pin, Path(d), opener)
+                    self.assertFalse((Path(d) / c.SERVICES).exists())
+                else:
+                    with self.assertRaises(ValueError):
+                        c.fetch(pin, Path(d), opener, with_services=True)
+                    self.assertEqual(list(Path(d).iterdir()), [])
 
     def test_refuses_mismatches(self):
         pin, files = release()

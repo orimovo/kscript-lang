@@ -34,6 +34,11 @@ const STYLES: &str = if cfg!(windows) {
 } else {
     "kscript-css"
 };
+const SERVICES: &str = if cfg!(windows) {
+    "kscript-services.exe"
+} else {
+    "kscript-services"
+};
 const CATALOG: &str = "kscript-libraries-v1.json";
 const EXTENSION: &str = "kscript-ide.vsix";
 // A signed catalogue release adds its index and signature beside it.
@@ -41,9 +46,17 @@ const INDEX: &str = "kscript-registry-v1.json";
 const SIGNATURE: &str = "kscript-registry-v1.sig";
 const MARKER: &str = ".kscript-install";
 // The names that setup installs. A file of any other name is not ours.
-const OURS: [&str; 8] = [
-    MARKER, CLI, FORMATTER, STYLES, EXTENSION, CATALOG, INDEX, SIGNATURE,
-];
+const OURS: &[&str] = if cfg!(production) {
+    &[
+        MARKER, CLI, FORMATTER, STYLES, EXTENSION, CATALOG, INDEX, SIGNATURE,
+    ]
+} else {
+    // Only a developer setup installs the services. A production one keeps a
+    // copy that the user put there.
+    &[
+        MARKER, CLI, FORMATTER, STYLES, EXTENSION, CATALOG, INDEX, SIGNATURE, SERVICES,
+    ]
+};
 const PRODUCTION: bool = cfg!(production);
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -147,7 +160,7 @@ fn carry(from: &Path, to: &Path, moved: &mut Vec<OsString>) -> io::Result<()> {
 /// by one, and then the folder. Anything else stays on disk, also what arrives
 /// meanwhile, because nothing here deletes a folder with what is in it.
 fn remove_previous(previous: &Path) -> io::Result<()> {
-    for name in OURS {
+    for name in OURS.iter() {
         let file = previous.join(name);
         match waiting(&file, || fs::remove_file(&file)) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
@@ -534,6 +547,31 @@ fn write_catalogue(stage: &Path) -> Result<()> {
     Ok(())
 }
 
+/// `kscript-services` comes from the bootstrap, which downloaded and verified
+/// it, or else stays as installed. The CLI checks its digest against the signed
+/// catalogue before each start. It is not in this setup: `kscript update` of
+/// the releases so far refuses a setup over 32 MiB.
+#[cfg(not(production))]
+fn place_services(stage: &Path, downloaded: Option<PathBuf>, installed: &Path) -> Result<()> {
+    let kept = || {
+        let there = installed.symlink_metadata();
+        there.is_ok_and(|m| m.is_file() && !linked(&m))
+    };
+    let Some(source) = downloaded.or_else(|| kept().then(|| installed.to_owned())) else {
+        return Ok(());
+    };
+    let meta = source.symlink_metadata()?;
+    if linked(&meta) || !meta.is_file() || meta.len() == 0 || meta.len() > 128 * 1024 * 1024 {
+        return Err("Expected a bounded, regular kscript-services".into());
+    }
+    let bytes = fs::read(source)?;
+    executable(&stage.join(SERVICES), &bytes)?;
+    if kept() && fs::read(installed)? != bytes {
+        println!("Replaced the kscript-services beside kscript with the one of this release");
+    }
+    Ok(())
+}
+
 /// Whether the staged CLI refuses the staged catalogue for its signature.
 /// `verify` reports every other fault, which must stop the installation.
 #[cfg(signed_catalogue)]
@@ -614,6 +652,12 @@ fn install_with(
         write_catalogue(&stage)?;
         println!("Replaced the library catalogue: this publisher did not sign the installed one");
     }
+    #[cfg(not(production))]
+    place_services(
+        &stage,
+        env::var_os("KSCRIPT_SETUP_SERVICES").map(PathBuf::from),
+        &bin.join(SERVICES),
+    )?;
     let tag = verify(&stage)?;
     // Production installs no catalogue, so there is nothing to roll back.
     if !PRODUCTION {
@@ -1079,6 +1123,25 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(not(production))]
+    #[test]
+    fn a_downloaded_service_replaces_the_installed_one() -> Result<()> {
+        let root = Root::new();
+        let (stage, installed) = (root.0.join("stage"), root.0.join(SERVICES));
+        fs::create_dir(&stage)?;
+        place_services(&stage, None, &installed)?;
+        assert!(!stage.join(SERVICES).exists());
+        fs::write(&installed, "installed")?;
+        place_services(&stage, None, &installed)?;
+        assert_eq!(fs::read(stage.join(SERVICES))?, b"installed");
+        fs::remove_file(stage.join(SERVICES))?;
+        let downloaded = root.0.join("downloaded");
+        fs::write(&downloaded, "downloaded")?;
+        place_services(&stage, Some(downloaded), &installed)?;
+        assert_eq!(fs::read(stage.join(SERVICES))?, b"downloaded");
+        Ok(())
+    }
+
     #[test]
     fn signed_catalogue_tags_never_move_backwards() -> Result<()> {
         let root = Root::new();
@@ -1119,10 +1182,15 @@ mod tests {
         Ok(())
     }
 
-    const FOREIGN: &str = if cfg!(windows) {
-        "kscript-services.exe"
+    // A developer setup manages `kscript-services`; a production one does not.
+    const FOREIGN: &str = if cfg!(production) {
+        if cfg!(windows) {
+            "kscript-services.exe"
+        } else {
+            "kscript-services"
+        }
     } else {
-        "kscript-services"
+        "my-tool"
     };
 
     /// Put files of others beside a managed installation.
