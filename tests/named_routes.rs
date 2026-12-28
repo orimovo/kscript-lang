@@ -240,3 +240,53 @@ fn a_wildcard_route_name_takes_its_parameter() {
     let (status, data, _) = p.invoke(&["check", "main.kscript"]);
     assert_eq!(status, Some(0), "{data}");
 }
+
+/// A library with `tableJson` gets every route with the types of its handler,
+/// and `kscript routes` lists the same.
+#[test]
+fn a_program_lists_its_routes_with_types() {
+    let p = Project::new("table");
+    p.put(
+        "routes.kscript",
+        &format!(
+            "{}\nexport fn tableJson(): string => \"[]\"\n\
+             export fn table(): list => tableJson()->parseJson() ?? []\n",
+            ROUTES.replace("handle(self: State, value: string): string => value", "handle(self: State, value: any): string => \"ok\"")
+        ),
+    );
+    p.put(
+        "main.kscript",
+        r#"import "./routes.kscript" as routes
+struct Book { title: string, pages?: int, key: hidden string }
+fn show(id: int = 0, page: int = 1): Book => {title: "a", key: "k"}
+fn serve(path: string): string {
+    return routes(path) {
+        group("/shop") {
+            get("/:id", show)->name(bookPage)
+        }
+    }
+}
+echo routes.table()->toJson()
+"#,
+    );
+    let (status, data, _) = p.invoke(&["run", "main.kscript"]);
+    assert_eq!(status, Some(0), "{data}");
+    let rows: Value = serde_json::from_str(data["result"]["output"].as_str().unwrap()).unwrap();
+    let row = &rows[0];
+    assert_eq!(row["method"], "GET", "{rows}");
+    assert_eq!(row["path"], "/shop/:id", "{rows}");
+    assert_eq!(row["name"], "bookPage", "{rows}");
+    assert_eq!(row["handler"], "show", "{rows}");
+    assert_eq!(row["params"][0]["schema"]["type"], "integer", "{rows}");
+    assert_eq!(row["params"][1]["name"], "page", "{rows}");
+    assert_eq!(row["params"][1]["required"], false, "{rows}");
+    let properties = &row["response"]["schema"]["properties"];
+    assert_eq!(properties["title"]["type"], "string", "{rows}");
+    assert!(properties["key"].is_null(), "{rows}");
+    #[cfg(feature = "ide")]
+    {
+        let (status, data, _) = p.invoke(&["routes", "main.kscript"]);
+        assert_eq!(status, Some(0), "{data}");
+        assert_eq!(data["result"]["lines"][0], "GET /shop/:id  show  name bookPage");
+    }
+}

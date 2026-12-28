@@ -228,6 +228,8 @@ const COMMANDS: &[&str] = &[
     "build",
     "bench",
     "tree",
+    #[cfg(feature = "ide")]
+    "routes",
     "lock",
     "lib",
     "make",
@@ -478,6 +480,28 @@ fn command(
     };
     if action == "tree" {
         return Ok(json!({"modules":module_info()}));
+    }
+    #[cfg(feature = "ide")]
+    if action == "routes" {
+        modules::mistakes::of(compiler::compile(&modules), path, dev)?;
+        let routes = modules::route_table::all(&modules);
+        let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+        let line = |route: &Value| {
+            let guards = route["guards"].as_array().into_iter().flatten();
+            let guards = guards.map(text).collect::<Vec<_>>().join(", ");
+            let mut line = format!("{} {}", text(&route["method"]), text(&route["path"]));
+            for (mark, value) in [("", &route["handler"]), ("name ", &route["name"])] {
+                if value.is_string() {
+                    line = format!("{line}  {mark}{}", text(value));
+                }
+            }
+            if !guards.is_empty() {
+                line = format!("{line}  guards {guards}");
+            }
+            line
+        };
+        let lines: Vec<String> = routes.iter().map(line).collect();
+        return Ok(json!({"lines":lines,"routes":routes}));
     }
     #[cfg(feature = "host")]
     if action == "env" {

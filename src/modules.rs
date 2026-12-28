@@ -28,6 +28,7 @@ mod grants;
 #[cfg(feature = "host")]
 pub(crate) mod http;
 pub(crate) mod index;
+pub(crate) mod route_table;
 #[cfg(all(feature = "host", feature = "ide"))]
 mod jobs;
 #[cfg(feature = "host")]
@@ -3471,6 +3472,7 @@ pub(crate) fn link_factories(graph: &mut [Module]) -> Result<()> {
     blocks::none(graph);
     link_builders(graph)?;
     index::link(graph)?;
+    route_table::link(graph)?;
     link_block_types(graph);
     link_views(graph)?;
     #[cfg(feature = "host")]
