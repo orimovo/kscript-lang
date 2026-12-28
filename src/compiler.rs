@@ -765,6 +765,7 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
         "enum" if !decl.members.is_empty() => "string",
         // Only a component has no field at all.
         "interface" => "map",
+        "set" if decl.name.contains('#') => "set",
         other => REFINEMENT_BASES
             .iter()
             .chain(SET_BASES.iter().filter(|_| decl.name.contains('#')))
@@ -876,6 +877,9 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
         }
     }
     compose(cx, owner, decl, at, &mut rule)?;
+    if let Some(item) = rule.fields.get("#item") {
+        rule.name = format!("set<{item}>");
+    }
     maps::sort(&mut rule.variants);
     // An error has its status there, see `answers`.
     for item in decl.choices.iter().filter(|_| !decl.error) {
@@ -1918,8 +1922,19 @@ impl<'a> Context<'a> {
         }
         Ok(Some(id))
     }
+    /// What the items of the set type `id` are.
+    fn set_item(&self, id: usize) -> Option<&str> {
+        let rule = &self.program.rules[id];
+        let item = rule.fields.get("#item").filter(|_| rule.base == "set");
+        item.map(String::as_str)
+    }
+
     fn underlying<'s>(&self, t: &'s str) -> std::borrow::Cow<'s, str> {
         if let Some(id) = rule_id(t) {
+            if let Some(item) = self.set_item(id) {
+                let optional = if t.ends_with('?') { "?" } else { "" };
+                return format!("{item}[]{optional}").into();
+            }
             let base = self.program.rules[id].base;
             return if t.ends_with('?') {
                 format!("{base}?").into()
@@ -3425,7 +3440,33 @@ impl Compiler<'_, '_> {
             self.same_model_id(id, rule_id(actual), where_)?;
             let nullable = expected.ends_with('?');
             let rule = &self.cx.program.rules[id];
-            let literal = if let Some(e) = value
+            // A set is made by the check below, whatever builds its list.
+            let set = self.cx.set_item(id).map(str::to_owned);
+            // Its items are put in order, which only these have.
+            if let Some(item) = &set
+                && !matches!(
+                    self.cx.underlying(item).as_ref(),
+                    "string" | "int" | "bool" | "email" | "uuid" | "filePath" | "handle"
+                )
+            {
+                return Err(err("KS_TYPE", where_, "A set holds text or whole numbers"));
+            }
+            if let Some(item) = &set
+                && let Some(Expr {
+                    kind: E::List(items),
+                    ..
+                }) = value
+            {
+                for e in items {
+                    if let Some(lit) = literal(e, self.blocks()) {
+                        lit.and_then(|v| v.coerce(item))
+                            .map_err(|code| err(&code, span(e), "Invalid set item"))?;
+                    }
+                }
+            }
+            let literal = if set.is_some() {
+                None
+            } else if let Some(e) = value
                 && let E::Property(_, member, _, _) = &e.kind
                 && self.enum_member(e)?.is_some()
             {
@@ -3459,6 +3500,7 @@ impl Compiler<'_, '_> {
             let actual_base = self.cx.underlying(actual);
             let base = actual_base.trim_end_matches('?');
             let compatible = base == rule.base
+                || set.is_some() && receiver(base) == "list"
                 || matches!(base, "any" | "null")
                 || base.contains('|')
                 || (choice && base == "bool")
@@ -5591,6 +5633,9 @@ impl Compiler<'_, '_> {
                     self.cx.plain_json(id, self.at)?;
                     base = "map".into();
                 }
+                if let Some(kind) = self.set_method(e, &t, &base, name, args)? {
+                    return Ok(kind);
+                }
                 if let Some(id) = rule_id(&t) {
                     if let Some((owner, signature, required)) = self.deferred_signature(&t, name)? {
                         self.check_access(owner, signature, self.at)?;
@@ -5804,6 +5849,42 @@ impl Compiler<'_, '_> {
             _ => unreachable!(),
         };
         Ok(kind.into())
+    }
+    /// The methods that give a set back. The others are those of its list,
+    /// and none of those that add to a list can change a set.
+    fn set_method(
+        &mut self,
+        call: &Expr,
+        t: &str,
+        base: &str,
+        name: &str,
+        args: &[Arg],
+    ) -> Result<Option<String>> {
+        let Some(id) = rule_id(t.trim_end_matches('?')) else {
+            return Ok(None);
+        };
+        let Some(item) = self.cx.set_item(id).map(str::to_owned) else {
+            return Ok(None);
+        };
+        if matches!(name, "push" | "prepend" | "insert" | "replaceAt") {
+            let message = "A set takes ->add(item)";
+            return Err(err("KS_METHOD", self.at, message));
+        }
+        let (method, wanted) = match name {
+            "add" => ("push", item.as_str()),
+            "union" | "intersect" | "difference" => (name, base),
+            _ => return Ok(None),
+        };
+        let [arg] = args else {
+            return Err(err("KS_ARGUMENT", self.at, "Expected one argument"));
+        };
+        let given = self.expr(&arg.value)?;
+        self.cast(&given, wanted, Some(&arg.value))?;
+        let k = self.key(method);
+        self.emit(Op::Method(k as u32, 1));
+        let pc = self.emit(Op::Refine(id, false, false));
+        self.spans[pc] = span(call);
+        Ok(Some(format!("#{id}")))
     }
     fn check_access(&self, owner: usize, id: usize, at: Span) -> Result<()> {
         #[cfg(feature = "host")]

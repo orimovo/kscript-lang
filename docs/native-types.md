@@ -22,6 +22,16 @@ let work: email(domains: ["example.com"]) = "joan@example.com"
 echo work.domain
 ```
 
+## Sets
+
+`set<T>` is a list that holds each item once, in order. `T` is text, a whole number, a `bool` or a type of one of those. Two sets of the same items are equal. `->add`, `->union`, `->intersect` and `->difference` give a set back. Every other list method and `in` work as on a list. `->push`, `->insert` and writing by index are refused.
+
+```kscript
+var tags: set<string> = ["b", "a", "b"]
+tags->add("c")
+echo tags
+```
+
 ## Decimal
 
 A `decimal` is an exact number of base 10, for sums that a `float` gets wrong: `let tax: decimal = 0.1`. A number written where a decimal goes is read from its digits.

@@ -1000,8 +1000,10 @@ fn types_in_documentation_examples_exist() {
                         .take_while(|c| c.is_ascii_alphanumeric() || *c == '.')
                         .collect();
                     // A qualified name such as http.Request belongs to a package.
-                    // `fn` starts a function signature.
+                    // `fn` starts a function signature. `set` is written only
+                    // with its item, as `set<int>`, so it is no type alone.
                     if word != "fn"
+                        && word != "set"
                         && word.starts_with(|c: char| c.is_ascii_lowercase())
                         && !word.contains('.')
                     {
@@ -1401,4 +1403,31 @@ fn an_email_or_uuid_takes_a_setting_where_it_is_used() {
     Script::new("fn f(t: string) {\n    let a: email(domains: [\"example.com\"]) = t\n    echo a\n}\nf('a@other.com')\n")
         .fails("run", "KS_REFINEMENT");
     Script::new("let a: uuid(domains: 4) = \"x\"\n").fails("check", "KS_SYNTAX");
+}
+
+#[test]
+fn a_set_holds_each_item_once_and_two_of_the_same_items_are_equal() {
+    let source = r#"var tags: set<string> = ["b", "a", "b"]
+tags->add("c")
+tags->add("a")
+let other: set<string> = ["c", "b", "a"]
+struct Post { numbers: set<int> }
+let post: Post = {numbers: [3, 1, 3]}
+var none: set<int> = []
+none->add(2)
+echo "{tags} {tags.length} {"a" in tags} {tags == other} {tags == ["a", "b", "c"]}"
+echo "{tags->union(["z", "a"])} {tags->difference(["a"])} {tags->intersect(["c", "q"])}"
+echo "{post.numbers} {none}"
+"#;
+    let shown = "[a, b, c] 3 true true true\n[a, b, c, z] [b, c] [c]\n[1, 3] [2]";
+    let s = Script::new(source);
+    assert_eq!(s.run(), shown);
+    s.native(&s.0.join("main.test.kscript"), &format!("{shown}\n"), 0);
+    // Nothing that adds to a list changes a set.
+    Script::new("var t: set<int> = []\nt->push(1)\n").fails("check", "KS_METHOD");
+    Script::new("var t: set<int> = [1]\nt[0] = 2\n").fails("check", "KS_TYPE");
+    Script::new("var t: set<int> = []\nt->add(\"a\")\n").fails("check", "KS_TYPE");
+    Script::new("let t: set<int> = [\"a\"]\n").fails("check", "KS_TYPE");
+    Script::new("let t: set<int> = []\nt->add(1)\n").fails("check", "KS_IMMUTABLE");
+    Script::new("struct A { x: int }\nlet t: set<A> = []\necho t\n").fails("check", "KS_TYPE");
 }

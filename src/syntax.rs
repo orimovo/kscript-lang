@@ -947,8 +947,13 @@ struct Token<'a> {
     bare: bool,
 }
 
-/// A type made where it is written: a base and a pattern, and nothing else.
-fn pattern_type(name: String, base: String, pattern: String, at: (usize, usize)) -> Refinement {
+/// A type made where it is written: a base and perhaps a pattern or members.
+fn hidden_type(
+    name: String,
+    base: String,
+    pattern: Option<String>,
+    at: (usize, usize),
+) -> Refinement {
     Refinement {
         sealed: false,
         export: false,
@@ -965,7 +970,7 @@ fn pattern_type(name: String, base: String, pattern: String, at: (usize, usize))
         params: vec![],
         contract: vec![],
         error: false,
-        pattern: Some(Box::new((pattern, String::new(), at.0, at.1))),
+        pattern: pattern.map(|p| Box::new((p, String::new(), at.0, at.1))),
         choices: vec![],
         hidden: false,
         private: vec![],
@@ -4132,7 +4137,7 @@ impl<'a> Parser<'a> {
         self.need(")")?;
         let end = self.end();
         let name = format!("{base}#{start}");
-        let rules = pattern_type(name.clone(), base, pattern, (start, end));
+        let rules = hidden_type(name.clone(), base, Some(pattern), (start, end));
         self.variants.push(Stmt {
             start,
             end,
@@ -4180,7 +4185,32 @@ impl<'a> Parser<'a> {
                     break;
                 }
             }
-            if self.text() == "<" && !self.peek().newline && &ty[from..] == "list" {
+            if self.text() == "<" && !self.peek().newline && &ty[from..] == "set" {
+                let start = self.peek().start;
+                self.join();
+                let at = self.peek();
+                self.enter()?;
+                let item = self.ty();
+                self.depth -= 1;
+                let item = item?;
+                if item.contains(['|', '?', '[', '(', ' ']) {
+                    return Err(at.error("Expected one plain element type"));
+                }
+                self.tokens[self.at].left = true;
+                let end = self.peek().end;
+                self.need(">")?;
+                // A type of its own, over the list it holds.
+                let name = format!("set#{start}");
+                let mut made = hidden_type(name.clone(), "set".into(), None, (start, end));
+                made.members = vec![("#item".into(), item)];
+                self.variants.push(Stmt {
+                    start,
+                    end,
+                    kind: S::Type(made),
+                });
+                ty.truncate(from);
+                ty += &name;
+            } else if self.text() == "<" && !self.peek().newline && &ty[from..] == "list" {
                 // `list<T>` is the canonical spelling; the checker keeps the
                 // element-first form `T[]` internally.
                 self.join();

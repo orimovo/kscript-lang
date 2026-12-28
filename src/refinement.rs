@@ -609,6 +609,16 @@ impl Rule {
             let item = self.fields.get("#item").ok_or("KS_TYPE")?;
             return Self::list(item, input, rules, depth, decode);
         }
+        // A set is a list in order without repeats, so two of the same items
+        // are equal wherever they are compared.
+        if self.base == "set" {
+            let item = self.fields.get("#item").ok_or("KS_TYPE")?;
+            let listed = match input {
+                Val::List(_) => input,
+                _ => return Err("KS_TYPE".into()),
+            };
+            return set(item, listed, rules, depth, decode);
+        }
         // A tagged enum's fields map each variant to the record of its payload.
         if self.base == "tagged" {
             let Val::Map(items) = &input else {
@@ -785,6 +795,45 @@ impl Rule {
             Some(_) => Err("KS_TYPE".into()),
         }
     }
+}
+
+#[inline(never)]
+fn set(item: &str, input: Val, rules: &[Rule], depth: usize, decode: bool) -> Result<Val, String> {
+    fn key(v: &Val) -> Option<(i64, &str)> {
+        match v {
+            Val::Int(n) => Some((*n, "")),
+            Val::Bool(b) => Some((i64::from(*b), "")),
+            Val::Str(s) | Val::Email(s) | Val::Uuid(s) | Val::Path(s) | Val::Handle(s) => {
+                Some((0, s))
+            }
+            _ => None,
+        }
+    }
+    let Val::List(items) = input else {
+        return Err("KS_TYPE".into());
+    };
+    crate::room::items(items.len())?;
+    let mut checked = Vec::with_capacity(items.len());
+    for v in items.iter() {
+        checked.push(Rule::kind(item, v.clone(), rules, depth + 1, decode)?);
+    }
+    let mut places: Vec<usize> = (0..checked.len()).collect();
+    if checked.iter().any(|v| key(v).is_none()) {
+        return Err("KS_TYPE".into());
+    }
+    crate::values::arrange(&mut places, &mut |a, b| {
+        key(&checked[a]).cmp(&key(&checked[b]))
+    });
+    places.dedup_by(|a, b| key(&checked[*a]) == key(&checked[*b]));
+    // A set that is one already is passed on as it is.
+    if places.len() == items.len() && places.iter().enumerate().all(|(i, &p)| i == p) {
+        let same = items.iter().zip(&checked).all(|(a, b)| b.unchanged(a));
+        if same {
+            return Ok(Val::List(items));
+        }
+    }
+    let made = places.into_iter().map(|p| checked[p].clone()).collect();
+    Ok(Val::List(Shared::new(made)))
 }
 
 /// One failing field of a rejected value: its path, the declared type it

@@ -7,7 +7,7 @@
 | 02-001 | Reference page headings | ✅ Works, written differently |  | page heading |  |  |
 | 02-002 | Text, whole number, fraction, true/false, list, map, any and function values | ✅ Works |  | built in (docs/native-types.md:1, docs/language.md:42) Test: tests/language.rs |  |  |
 | 02-003 | One number type that takes whole numbers and fractions | ✅ Works |  | `int\|float`; text becomes a number with toNumber and toInt, a value of any type becomes text with toString Test: tests/methods.rs |  |  |
-| 02-004 | Set type: a list without repeats, with union, overlap and difference | ✅ Works |  | No set type; lists do it with unique, union, intersect and difference (area 03 covers the details) Test: tests/methods.rs |  |  |
+| 02-004 | Set type: a list without repeats, with union, overlap and difference | ✅ Works |  | `set<T>` with `->add`, union, intersect and difference (tests/language.rs) | | |
 | 02-005 | Graph type | ✅ Works |  | kscript/graph and ```graph fences (area 04 covers the details) |  |  |
 | 02-006 | Markdown and LaTeX values | ✅ Works |  | kscript/markdown and kscript/latex, with fences (areas 04 and 12 cover the details) |  |  |
 | 02-007 | Fenced file text such as ```ps1 or ```yaml kept as text | ✅ Works |  | A fence with any other word is plain text |  |  |

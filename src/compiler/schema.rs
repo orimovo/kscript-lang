@@ -67,7 +67,7 @@ impl Compiler<'_, '_> {
         };
         let rule = &self.cx.program.rules[id];
         match rule.base {
-            "list" => match rule.fields.get("#item") {
+            "list" | "set" => match rule.fields.get("#item") {
                 Some(item) => list(at, self.of_kind(item, at, seen)),
                 None => map(at, vec![("type", text(at, "array"))]),
             },
