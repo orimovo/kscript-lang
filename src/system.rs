@@ -1779,6 +1779,15 @@ pub(crate) fn own_gone() -> bool {
     HOST.with_borrow_mut(|host| host.own.gone())
 }
 
+/// Whether the frame of a program starts with a mark that only the host
+/// writes, in front of a frame of its own.
+fn marked(fields: Option<&Val>) -> bool {
+    let Some(Val::List(fields)) = fields else {
+        return false;
+    };
+    matches!(fields.first(), Some(Val::Str(word)) if matches!(&**word, "read" | "held" | "within" | "stream"))
+}
+
 pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
     // The compiler proves that a `check:` of a type reaches no host call. This
     // holds if that proof is ever wrong.
@@ -1843,6 +1852,13 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
     // Nothing hidden leaves the program: reveal it where it is sent.
     if args.as_slice().iter().any(Val::holds_hidden) {
         return Err("KS_HIDDEN".into());
+    }
+    // `hostServiceRead` sends listed reads only, so it refuses them itself.
+    if name.starts_with("hostService")
+        && name != "hostServiceRead"
+        && marked(args.as_slice().first())
+    {
+        return Err(DENIED.into());
     }
     if crate::own::HERE {
         if let ("hostOwn" | "hostOwnWait", [Val::Str(program), fields]) = (name, args.as_slice()) {
