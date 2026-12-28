@@ -451,7 +451,13 @@ fn templates(
     };
     for (name, base) in deltas {
         let read = |name: &str| fs::read(out.join(name)).unwrap();
-        let delta = template_delta::encode(&read(base), &read(name));
+        let (base, made) = (read(base), read(name));
+        let delta = template_delta::encode(&base, &made);
+        // The unit test sees only its own build. This covers the one shipped.
+        assert!(
+            template_delta::apply(&base, &delta) == made,
+            "{name}.delta does not give back the template"
+        );
         fs::write(out.join(format!("{name}.delta")), delta).unwrap();
     }
 }
