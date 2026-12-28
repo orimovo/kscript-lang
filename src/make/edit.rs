@@ -34,7 +34,7 @@ pub(super) const RESOURCE: [(&str, &str, &str); 8] = [
     ("update", "patch", "/:key"),
     ("destroy", "delete", "/:key"),
 ];
-const METHODS: [&str; 5] = ["get", "post", "put", "patch", "delete"];
+const METHODS: [&str; 7] = ["get", "post", "put", "patch", "delete", "options", "any"];
 
 /// A source file, read by the parser.
 pub(super) struct Source {

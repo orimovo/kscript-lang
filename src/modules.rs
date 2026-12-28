@@ -245,6 +245,7 @@ impl Module {
             if !self.package {
                 fields.remove("check");
                 fields.remove("fmt");
+                fields.remove("agents");
             }
         }
         Some(manifest)
@@ -2001,6 +2002,13 @@ impl Package {
             .get("fmt")
             .is_some_and(|fmt| crate::fmt_settings::read(fmt).is_none())
         {
+            return Err(manifest_error());
+        }
+        if fields.get("agents").is_some_and(|list| {
+            !list
+                .as_array()
+                .is_some_and(|list| list.iter().all(Value::is_string))
+        }) {
             return Err(manifest_error());
         }
         // A build without `host` refuses `http` above as an unknown field.

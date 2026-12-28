@@ -10,7 +10,7 @@ use serde_json::Value;
 // The keys of each object: the type of the value, who may set it (`a` an
 // application, `l` a library, `*` both), then the name. One text each, because
 // a table of texts costs every program that carries it an address per name.
-const KEYS: &str = "n*schemaVersion s*name s*version s*kind o*check o*fmt samain oapaths llfolders olexports \
+const KEYS: &str = "n*schemaVersion s*name s*version s*kind o*check o*fmt laagents samain oapaths llfolders olexports \
     llparts o*dependencies oadevDependencies l*capabilities olcommands oahttp oasettings \
     oaenvironments oaapp oabuild s*kscript olmenu olbundle";
 const DEPENDENCY: &str = "s*path s*version l*labels o*pin b*service b*listen \
@@ -143,7 +143,7 @@ pub(super) fn pinned(text: &str, data: &Value, application: bool) -> String {
     // change nothing in the packages that the lock covers.
     cut.extend(
         application
-            .then_some(["/check", "/fmt", "/kscript"])
+            .then_some(["/agents", "/check", "/fmt", "/kscript"])
             .into_iter()
             .flatten(),
     );
@@ -155,7 +155,7 @@ pub(super) fn pinned(text: &str, data: &Value, application: bool) -> String {
 #[cfg(not(feature = "host"))]
 pub(super) fn pinned(text: &str, _: &Value, application: bool) -> String {
     let cut: &[&str] = if application {
-        &["/check", "/fmt", "/kscript"]
+        &["/agents", "/check", "/fmt", "/kscript"]
     } else {
         &[]
     };
