@@ -7,3 +7,10 @@ Release and Windows settings are unchanged.
 Run python3 -B -m unittest discover -s tools -p test_ci_profile.py. Seven tests
 passed locally. Verify the Linux developer archive and the install, upgrade
 and rollback checks on the hosted package-install job.
+
+Windows host job 161397133170 failed the positive control for a tool outside
+the application. Its extensionless file failed Windows executable validation.
+Use the system executable suffix and set Unix executable bits on both inert
+fixtures before checking locations. Neither file runs. No production grants
+changed. All ten tests passed on macOS with
+`cargo test --locked --features ide --test it test_permit::`.
