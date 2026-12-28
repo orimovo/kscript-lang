@@ -237,6 +237,8 @@ impl Compiler<'_, '_> {
             // A function value is compiled once, so no check carries into it.
             facts: Facts::new(),
             assigned: vec![],
+            leaned: vec![],
+            held: Default::default(),
             expanding: 0,
             next: None,
             checked: Default::default(),
