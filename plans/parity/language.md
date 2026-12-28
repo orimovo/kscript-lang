@@ -1,6 +1,6 @@
 # Language: old KScript against native
 
-[All areas](README.md). 121 of 129 work.
+[All areas](README.md). 122 of 129 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -57,7 +57,7 @@
 | 01-051 | Catch a bad index, missing key or division by zero | ✅ Works |  | `catch Index`, `Key`, `Math` and `Null`, by name only, and `finally` runs. Test: tests/caught_mistakes.rs::a_catch_that_names_a_mistake_takes_it |  |  |
 | 01-052 | An uncaught error says what went wrong | ✅ Works |  | The person who runs the script sees the message, the file, the line and the calls (docs/errors.md#uncaught-errors). The type is not shown Test: tests/script_arguments.rs::an_uncaught_throw_tells_its_message_place_and_callers |  |  |
 | 01-053 | Stack trace switch and crash reports | ✅ Works, written differently | low | every failure lists its calls; a fault of KScript writes a crash report (`KS_CRASH`). No switch for traces | | |
-| 01-054 | retry: try work again | 🔨 Partly | medium | An add-on of a few lines: modifier retry&lt;T>(times: int) on fn(..): T, used as fn load(): T->retry(3) (docs/language.md:1145), with `wait(duration)` between tries (lang #565). `client.retry` of `kscript/client` does it for HTTP calls | No library exports a general one. Add-ons do not fit methods, closures or nested functions (docs/language.md:1170) | Ship retry in a library? |
+| 01-054 | retry: try work again | ✅ Works | medium | `import "kscript/retry" { retry }`, then `fn load(): T->retry(3)`, with a wait that doubles and `only:` for the failures to try again. `client.retry` of `kscript/client` does it for HTTP calls. Add-ons do not fit methods, closures or nested functions (docs/language.md#function-add-ons). Test: kscript-libraries libraries/kscript-retry/src/retry.test.kscript | | |
 | 01-055 | Error types as values | ✅ Works, written differently | low | An error is told by its name; its fields are listed by `kscript describe` | | |
 | 01-056 | Error codes with help | ✅ Works |  | kscript explain CODE and a why and help line in each report Test: tests/diagnostics.rs |  |  |
 | 01-057 | type with fields, defaults and methods | ✅ Works | low | struct fields with defaults, optional fields and methods, called with an arrow (docs/language.md:1239). Test: tests/own_methods.rs | | |

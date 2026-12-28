@@ -1189,8 +1189,9 @@ pub(crate) fn keep_beside(
     command: impl Fn() -> Result<std::process::Command>,
     name: &str,
     roots: &[PathBuf],
+    again: bool,
 ) {
-    spawn::keep(command, name, roots);
+    spawn::keep(command, name, roots, again);
 }
 
 fn run(asked: &Run, human: bool, environment: &str) -> Result<std::process::ExitCode> {

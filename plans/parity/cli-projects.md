@@ -1,6 +1,6 @@
 # Commands and projects: old KScript against native
 
-[All areas](README.md). 185 of 198 work.
+[All areas](README.md). 187 of 198 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -34,7 +34,7 @@
 | 15-028 | Services beside the project: a database, Redis, mail, search and storage server, started and checked | ✅ Works, written differently |  | provide(postgres) and seven others start a checked image, pinned by digest and fetched when it is missing. Secrets are files (docs/packages.md#databases-and-other-services) Test: kscript-libraries tests/real_images.py and tests/images.py |  |  |
 | 15-029 | Take a provider out again: without() | ✅ Works |  | without(mailpit) Test: tests/environments.rs |  |  |
 | 15-030 | Write your own provider: a service with its image, ports and settings, shared by environments | ✅ Works |  | An exported function that takes and returns a Setup: five lines of KScript, imported by path |  |  |
-| 15-031 | Provider hooks: deploying() before a deploy, serving() while the site runs | 🔨 Partly | medium | `steps(deploy: [..])` in kscript/run names programs that `kscript deploy` runs before anything is deployed, each with its own `--step-exec` grant (lang #603, kscript-libraries #397). `steps(before:, after:)` surround a local run. Test: tests/deploy_steps.rs | Nothing looks after the running site, such as renewing a certificate or writing robots.txt: there is no `serving()` hook |  |
+| 15-031 | Provider hooks: deploying() before a deploy, serving() while the site runs | ✅ Works, written differently | medium | `steps(deploy: [..])` in kscript/run names programs that `kscript deploy` runs before anything is deployed, each with its own `--step-exec` grant (lang #603, kscript-libraries #397). `steps(before:, after:)` surround a local run. Test: tests/deploy_steps.rs. Chosen 28 December: no `serving()` hook | | |
 | 15-032 | Values of .env and .env.NAME reach the script | ✅ Works |  | A declared setting takes its value from .env.NAME, then .env. No flag, and nothing else of the file reaches the script Test: tests/settings.rs |  |  |
 | 15-033 | env(set:) gives values to the running project | ✅ Works |  | env(set:) comes before every file and the shell Test: tests/settings.rs |  |  |
 | 15-034 | env(require:) stops the start and names the missing variable | ✅ Works |  | KS_ENV_MISSING with the name Test: tests/environments.rs |  |  |
@@ -138,7 +138,7 @@
 | 15-132 | Move installed libraries to newer versions (lib update) | ✅ Works |  | `kscript lib update` moves the libraries up, also the copies that `make app` made. After a newer release, `kscript update` names it (developer kscript, from the release after 0.17.0). Test: tests/library_updates.rs::a_copy_without_a_pin_moves_up_while_it_holds_what_a_release_had, tests/update.rs::an_update_to_a_newer_release_names_the_command_that_moves_the_libraries |  |  |
 | 15-133 | Put a project's libraries back in a fresh copy (lib restore) | ✅ Works |  | Commit kscript.json; `kscript lib update` puts libraries/ back at the pinned versions, or moves them up after a newer release. Test: tests/library_updates.rs::a_fresh_copy_gets_its_libraries_back_with_one_command |  |  |
 | 15-134 | Remove a library | ✅ Works | medium | `kscript lib remove`. Test: tests/library_bundles.rs::a_removed_package_takes_its_permissions_along |  |  |
-| 15-135 | Install a library or provider that someone else published, from a repository | 🔨 Partly | high | kscript lib add owner/repository@VERSION takes a commit, a version, a series, `latest` or a tag, installs a package of it with no rights, restores a missing folder, and moves a line without rights (docs/packages.md, A package from GitHub). Test: src/published.rs | Providers of others. A line with rights is removed and added by hand | |
+| 15-135 | Install a library or provider that someone else published, from a repository | ✅ Works, written differently | high | kscript lib add owner/repository@VERSION takes a commit, a version, a series, `latest` or a tag, installs a package of it with no rights, restores a missing folder, and moves a line without rights (docs/packages.md, A package from GitHub). Test: src/published.rs. Chosen 28 December: no providers of others, and a line with rights stays a change made by hand | | |
 | 15-136 | Use a library from a folder of your own | ✅ Works |  | `kscript lib add ./DIR` for a folder inside the project (docs/packages.md#build-a-local-library-today). Test: tests/library_updates.rs::a_folder_of_your_own_is_added_by_its_path |  |  |
 | 15-137 | Make a library: name, version, entry, needed release | ✅ Works |  | kscript make lib acme/slugs DIR; kind library with exports and a kscript range Test: tests/packages.rs |  |  |
 | 15-138 | Libraries that add their own commands to kscript | ✅ Works |  | "commands": {"greet": "run"} in the library Test: tests/commands.rs |  |  |
