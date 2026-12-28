@@ -17,6 +17,21 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class Profiles(unittest.TestCase):
+    def test_preflight_input_policies_match_the_artifact(self):
+        # A test-only merge can reuse binaries, never stale test executables.
+        for path, count, roots in [
+            ("actions/ci-profile/action", 1, "progress site tests"),
+            ("workflows/prebuild-linux", 2, "progress site tests"),
+            ("workflows/ci-benchmarks", 1, "progress site tests"),
+            ("workflows/docs-site", 1, "progress site tests"),
+            ("workflows/prebuild-archive", 1, "progress site"),
+            ("workflows/tests", 3, "progress site"),
+        ]:
+            lines = (ROOT / ".github" / (path + ".yml")).read_text().splitlines()
+            policies = [lines[i + 1].strip() for i, line in enumerate(lines)
+                        if line.strip().startswith("preflight-key:")]
+            self.assertEqual(policies, ["preflight-noninputs: " + roots] * count, path)
+
     def test_scurry_channel_in_workflows_and_nested_actions(self):
         uses = [line.split("uses: ", 1)[1].split()[0]
                 for path in (ROOT / ".github").rglob("*.y*ml")
