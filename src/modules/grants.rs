@@ -121,12 +121,12 @@ impl Grants {
     fn rights(primitive: &str) -> &'static [&'static str] {
         match primitive {
             "hostRead" | "hostReadBytes" | "hostReadLines" | "hostReadOrNull" | "hostStat"
-            | "hostList" => &["read"],
+            | "hostCreated" | "hostList" => &["read"],
             "hostWrite" | "hostCreateFolder" => &["write"],
             // What it creates is a copy of what it reads.
             "hostCopy" => &["read", "write"],
             "hostReplace" | "hostAppend" | "hostMove" | "hostDelete" => &["edit"],
-            "hostAsk" | "hostAskHidden" => &["ask"],
+            "hostAsk" | "hostAskHidden" | "hostAskKey" => &["ask"],
             "hostExchange" | "hostRedisRead" => &["connect"],
             "hostReceive" | "hostReceiveBytes" | "hostSend" | "hostSocket" => &["listen"],
             "hostProcess" => &["exec"],

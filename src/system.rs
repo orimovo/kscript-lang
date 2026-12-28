@@ -610,7 +610,7 @@ fn unavailable<T, E>(result: &Result<T, E>, error_code: fn(&E) -> &str) {
 
 /// The longest that one line may take, within the run's own `--deadline`.
 const SINK_TIME: Duration = Duration::from_secs(10);
-/// What a run that is out of time still waits for the thread to end.
+/// How long after the deadline a run still waits for the thread to end.
 const SINK_LAST: Duration = Duration::from_millis(200);
 /// How many lines wait at the most.
 const SINK_LINES: usize = 100;
@@ -688,9 +688,9 @@ pub fn sink_end() {
     let ended = SINK_END.lock().ok().and_then(|mut held| held.take());
     if let Some((ended, run_ends)) = ended {
         let rest = run_ends.map(|end| end.saturating_duration_since(Instant::now()));
-        // A moment more than is left, so a line that the deadline ended is
-        // still told of.
-        let wait = rest.map_or(SINK_TIME, |rest| rest.min(SINK_TIME).max(SINK_LAST));
+        // A moment past what is left: the thread stops at the deadline itself,
+        // and then has its failure to tell.
+        let wait = rest.map_or(SINK_TIME, |rest| rest.min(SINK_TIME) + SINK_LAST);
         let _ = ended.recv_timeout(wait);
     }
 }
@@ -1779,6 +1779,15 @@ pub(crate) fn own_gone() -> bool {
     HOST.with_borrow_mut(|host| host.own.gone())
 }
 
+/// Whether the frame of a program starts with a mark that only the host
+/// writes, in front of a frame of its own.
+fn marked(fields: Option<&Val>) -> bool {
+    let Some(Val::List(fields)) = fields else {
+        return false;
+    };
+    matches!(fields.first(), Some(Val::Str(word)) if matches!(&**word, "read" | "held" | "within" | "stream"))
+}
+
 pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
     // The compiler proves that a `check:` of a type reaches no host call. This
     // holds if that proof is ever wrong.
@@ -1797,9 +1806,9 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         "hostReceiveRaw" | "hostBodyParts" => 1,
         "hostExchange" | "hostWrite" | "hostSend" | "hostBodyAccept" | "hostBodySave"
         | "hostServiceBytes" => 2,
-        "hostNamed" | "hostEnv" | "hostStat" | "hostCreateFolder" | "hostAsk" | "hostAskHidden"
-        | "hostPrintError" | "hostRoute" | "hostDigest" | "hostRandom" | "hostSetClock"
-        | "hostErrorPage" | "hostExtend" => 1,
+        "hostNamed" | "hostEnv" | "hostStat" | "hostCreated" | "hostCreateFolder" | "hostAsk"
+        | "hostAskHidden" | "hostAskKey" | "hostPrintError" | "hostRoute" | "hostDigest"
+        | "hostRandom" | "hostSetClock" | "hostErrorPage" | "hostExtend" => 1,
         "hostList" | "hostCopy" | "hostReplace" | "hostAppend" | "hostMove" | "hostDelete"
         | "hostNote" | "hostTell" | "hostCookie" | "hostReadOrNull" => 2,
         "hostSeal" => 3,
@@ -1844,6 +1853,13 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
     if args.as_slice().iter().any(Val::holds_hidden) {
         return Err("KS_HIDDEN".into());
     }
+    // `hostServiceRead` sends listed reads only, so it refuses them itself.
+    if name.starts_with("hostService")
+        && name != "hostServiceRead"
+        && marked(args.as_slice().first())
+    {
+        return Err(DENIED.into());
+    }
     if crate::own::HERE {
         if let ("hostOwn" | "hostOwnWait", [Val::Str(program), fields]) = (name, args.as_slice()) {
             return own(program, fields, name == "hostOwnWait").map_err(str::to_owned);
@@ -1853,8 +1869,10 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
             return Err("KS_SERVICE".into());
         }
     }
-    if let ("hostAsk" | "hostAskHidden", [Val::Str(question)]) = (name, args.as_slice()) {
-        return ask(question, name == "hostAskHidden").map_err(str::to_owned);
+    if let ("hostAsk" | "hostAskHidden" | "hostAskKey", [Val::Str(question)]) =
+        (name, args.as_slice())
+    {
+        return ask(question, name).map_err(str::to_owned);
     }
     #[cfg(feature = "testing")]
     if name == crate::test_app::CALL {
@@ -2029,6 +2047,12 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         }
         ("hostStat", [Val::Str(name)]) if host.read.is_none() && carried_stat(name).is_some() => {
             carried_stat(name).ok_or(DENIED)
+        }
+        // A carried file has no time of its own.
+        ("hostCreated", [Val::Str(name)])
+            if host.read.is_none() && carried_stat(name).is_some() =>
+        {
+            Ok(Val::Null)
         }
         ("hostList", [Val::Str(name), Val::Bool(deep)])
             if host.read.is_none() && carried_list(name, *deep).is_some() =>
@@ -2493,7 +2517,7 @@ pub(crate) struct Folders<'a> {
 }
 
 /// The time a person takes to answer is not the script's.
-fn ask(question: &str, hidden: bool) -> Checked<Val> {
+fn ask(question: &str, call: &str) -> Checked<Val> {
     if !HOST.with_borrow(|host| host.ask) {
         return Err("KS_ASK");
     }
@@ -2501,7 +2525,10 @@ fn ask(question: &str, hidden: bool) -> Checked<Val> {
     // A scheduler's task has its lease, which goes on while a person thinks.
     let stop = HOST.with_borrow(|host| host.limited.map(|(.., end)| end));
     let asked = Instant::now();
-    let answer = crate::asking::ask(question, hidden, stop);
+    let answer = match call {
+        "hostAskKey" => crate::asking::key(question, stop),
+        _ => crate::asking::ask(question, call == "hostAskHidden", stop),
+    };
     HOST.with_borrow_mut(|host| {
         if let Some(until) = &mut host.until
             && stop.is_none()
@@ -2690,8 +2717,8 @@ fn scratch_or<'a>(
 fn scratch_args(name: &str, args: &[Val]) -> Checked<Option<Vec<Val>>> {
     let names = match name {
         "hostCopy" | "hostMove" => 2,
-        "hostReadOrNull" | "hostReadLines" | "hostStat" | "hostList" | "hostWrite"
-        | "hostAppend" | "hostReplace" | "hostDelete" | "hostCreateFolder" => 1,
+        "hostReadOrNull" | "hostReadLines" | "hostStat" | "hostCreated" | "hostList"
+        | "hostWrite" | "hostAppend" | "hostReplace" | "hostDelete" | "hostCreateFolder" => 1,
         _ => return Ok(None),
     };
     let bare = |arg: &Val| match arg {
