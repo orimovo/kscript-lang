@@ -869,7 +869,7 @@ const HTTP_ADAPTERS: [&str; 8] = [
     // 0.3.0-rc.17: the own 500 page, `assetUrl` and `servePage`.
     "1515dccb288502c9fce460adc749b4a359bc4ba9bb24f12050c3f60a03ca5af4",
     // 0.3.0-rc.18: the browser holds the sign-in cookie under `http.sessionCookie`.
-    "8947a63becdb7d5e9e9a946b18799e4f5e5c9f4c2c85c713fdd2f96e602d75a7",
+    "4bccaf658f47f76d7b91e048c0232626c0e61b135445ff15f2207eeec5319546",
 ];
 
 /// The adapters that tell the program which site a request came to:
