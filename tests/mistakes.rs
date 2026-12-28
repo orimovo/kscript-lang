@@ -711,3 +711,20 @@ fn the_small_command_leaves_the_source_alone() {
     let left = fs::read_to_string(project.0.join("main.kscript")).unwrap();
     assert_eq!(left, source);
 }
+
+// Warnings are the developer command's. This one lists mistakes, and says so
+// where a warning was to fail the check, so nothing passes that should not.
+#[cfg(not(feature = "lsp"))]
+#[test]
+fn the_small_command_never_passes_where_a_warning_was_to_fail() {
+    let source = "let unused = 1\necho \"a\"\n";
+    let project = Project::new(&[("main.kscript", source)]);
+    let report = project.json(&["check", "main.kscript"]);
+    assert_eq!(report["result"]["diagnostics"], json!([]), "{report}");
+    let report = project.json(&["check", "main.kscript", "--warnings-as-errors"]);
+    assert_eq!(report["diagnostics"][0]["code"], "KS_LINT_UNAVAILABLE");
+    let manifest = r#"{"schemaVersion":1,"main":"main.kscript","check":{"KS_UNUSED":"error"}}"#;
+    let project = Project::new(&[("main.kscript", source), ("kscript.json", manifest)]);
+    let report = project.json(&["check", "main.kscript"]);
+    assert_eq!(report["diagnostics"][0]["code"], "KS_LINT_UNAVAILABLE");
+}

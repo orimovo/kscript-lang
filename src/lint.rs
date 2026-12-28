@@ -1,21 +1,28 @@
 //! What `kscript check` warns about, at the levels that `check` in kscript.json
 //! sets. Only warnings pass here, so no setting lowers a compile error.
-use crate::syntax::{E, Expr};
 use crate::{
     Result,
     json::json,
-    maps::{BTreeMap, BTreeSet},
     modules::{self, Module},
+};
+#[cfg(feature = "lsp")]
+use crate::{
+    maps::{BTreeMap, BTreeSet},
     naming,
+    syntax::{E, Expr},
 };
 use serde_json::Value;
 
+#[cfg(feature = "lsp")]
 #[path = "lint/lookalike.rs"]
 mod lookalike;
+#[cfg(feature = "lsp")]
 #[path = "lint/mask.rs"]
 mod mask;
+#[cfg(feature = "lsp")]
 #[path = "lint/uncaught.rs"]
 mod uncaught;
+#[cfg(feature = "lsp")]
 #[path = "lint/unused.rs"]
 mod unused;
 
@@ -122,7 +129,22 @@ pub(crate) fn config(entry: &Module) -> Result<Value> {
     Ok(json!({"standard": levels.named, "rules": rules}))
 }
 
+/// Whether kscript.json asks for a warning to fail the check, which only the
+/// developer build can tell. A standard of a package may do so too.
+#[cfg(not(feature = "lsp"))]
+pub(crate) fn asks_to_fail(entry: &Module) -> bool {
+    entry.check_settings().is_some_and(|own| {
+        own.as_object().is_some_and(|own| {
+            own.iter().any(|(key, value)| match key.as_str() {
+                "standard" => !matches!(value.as_str(), Some(RECOMMENDED | STRICT)),
+                _ => value == "error",
+            })
+        })
+    })
+}
+
 /// Every warning of the file that was checked. `notes` are the compiler's.
+#[cfg(feature = "lsp")]
 pub(crate) fn warnings(graph: &[Module], notes: &[Value]) -> Result<Vec<Value>> {
     let Some(entry) = graph.first() else {
         return Ok(vec![]);
@@ -135,7 +157,6 @@ pub(crate) fn warnings(graph: &[Module], notes: &[Value]) -> Result<Vec<Value>> 
             .filter(|note| !read_later(graph, note))
             .cloned(),
     );
-    #[cfg(feature = "lsp")]
     found.extend(crate::doc::warnings(graph));
     found.extend(unused::warnings(graph));
     found.extend(lookalike::warnings(graph));
@@ -162,6 +183,7 @@ pub(crate) fn warnings(graph: &[Module], notes: &[Value]) -> Result<Vec<Value>> 
     Ok(found)
 }
 
+#[cfg(feature = "lsp")]
 /// Whether the field that a `KS_KEPT_OLD` note names is read after all, or the
 /// whole value goes somewhere.
 fn read_later(graph: &[Module], note: &Value) -> bool {
@@ -189,6 +211,7 @@ fn read_later(graph: &[Module], note: &Value) -> bool {
     read || uses > fields
 }
 
+#[cfg(feature = "lsp")]
 /// One code of a `// kscript: allow` comment.
 struct Allow<'a> {
     /// The line that it is about, counted from zero.
@@ -197,16 +220,19 @@ struct Allow<'a> {
     at: usize,
 }
 
+#[cfg(feature = "lsp")]
 /// Where each line after the first one starts.
 fn starts(source: &str) -> Vec<usize> {
     source.match_indices('\n').map(|(at, _)| at + 1).collect()
 }
 
+#[cfg(feature = "lsp")]
 /// The line of a place, counted from zero.
 fn line_of(starts: &[usize], at: usize) -> usize {
     starts.partition_point(|&from| from <= at)
 }
 
+#[cfg(feature = "lsp")]
 /// The comments that allow a warning on the next line of code, in the order of
 /// those lines.
 fn allows<'a>(source: &'a str, starts: &[usize]) -> Vec<Allow<'a>> {
@@ -248,6 +274,7 @@ fn allows<'a>(source: &'a str, starts: &[usize]) -> Vec<Allow<'a>> {
     found
 }
 
+#[cfg(feature = "lsp")]
 /// Takes out what a comment allows, and warns about a comment that nothing
 /// needs.
 fn allowed(graph: &[Module], levels: &Levels, mut found: Vec<Value>) -> Vec<Value> {

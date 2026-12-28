@@ -367,6 +367,8 @@ pub struct Compiled {
     pub program: Program,
     pub symbols: Value,
     pub types: Value,
+    /// Warnings that only the developer build tells.
+    #[cfg_attr(not(feature = "lsp"), allow(dead_code))]
     pub notes: Vec<Value>,
     sources: Vec<(String, Vec<Span>)>,
     // Whether each body belongs to the application rather than a package.

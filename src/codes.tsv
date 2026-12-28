@@ -110,6 +110,7 @@ KS_FIELD	Missing or invalid field	A value of a refined type must provide every r
 KS_FILE_CHANGED	File changed while it was used	The name belongs to another file now, or the file became shorter, since the loop over its lines began. Or other programs change it without a pause.	Try again, or use a copy that nobody changes.
 KS_FILE_MISSING	No such file or folder	Nothing in the granted folder has this name.	Check the name. For a file that may be missing write catch FileNotFound => "", or use readTextOrNull or exists of kscript/io.
 KS_FIX_UNAVAILABLE	This CLI does not change source	kscript check --fix writes to your files, which only the development CLI does.	Run it with the development CLI, or make the changes that the report names.
+KS_LINT_UNAVAILABLE	This CLI does not look for warnings	Warnings help whoever writes a program, so only the development CLI looks for them.	Run the check with the development CLI, or leave out --warnings-as-errors and the error levels in kscript.json.
 KS_FMT_ENVIRONMENT	Formatter is not available in this environment	The formatter is a developer tool and is disabled in prod.	Run kscript fmt without --env prod.
 KS_FMT_OMITTED	Formatter library is omitted	The fmt command needs the kscript/fmt library, and the current library selection excludes it.	Remove kscript/fmt from the omitted libraries, or add it with kscript lib add kscript/fmt.
 KS_FMT_UNAVAILABLE	Formatter not installed	Formatting needs the separate kscript-fmt executable built with the fmt feature.	Install the CLI together with kscript-fmt and the fmt feature.
