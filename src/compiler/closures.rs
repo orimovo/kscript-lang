@@ -376,16 +376,26 @@ impl Compiler<'_, '_> {
         // function on.
         let recur = child.recur.take();
         // Of the outer `var`s it may write, those it does: a `var` of its own
-        // can have the name of one.
+        // can have the name of one. A call of a function declared here writes
+        // what that one gives back. Where the body calls itself, what it
+        // gives back is not filled in yet.
         let written: Vec<usize> = lambda
             .outer
             .iter()
             .filter_map(|name| child.scopes[0].get(name))
             .map(|binding| binding.slot)
             .filter(|&slot| {
-                child.body.ops.iter().any(|op| match *op {
+                let own = |at| {
+                    recur
+                        .as_ref()
+                        .is_some_and(|r| r.sites.iter().any(|&(_, gives)| gives == at))
+                };
+                child.body.ops.iter().enumerate().any(|(at, op)| match *op {
                     Op::Store(to) => to == slot,
                     Op::SetPath(to, _) => to as usize == slot,
+                    Op::Back(layout) if !own(at) => child.cx.program.slots[layout]
+                        .chunks_exact(2)
+                        .any(|pair| pair[1] == slot),
                     _ => false,
                 })
             })

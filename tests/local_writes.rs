@@ -227,3 +227,32 @@ fn a_var_of_its_own_with_an_outer_name_writes_nothing_outside() {
     );
     assert_eq!(folder.everywhere(), "true\n[1, 0]\n7");
 }
+
+/// A write that a function makes only through one that it declares reaches the
+/// outer `var` too.
+const NESTED: &str = r#"fn main() {
+    var total = 0
+    fn outer(x: int): int {
+        fn inner(y: int): int {
+            total += y
+            return y == 0 ? 0 : inner(y - 1)
+        }
+        return x == 0 ? inner(3) : outer(x - 1)
+    }
+    let done = outer(0)
+    echo total
+    total = 0
+    let again = outer(2)
+    echo total
+}
+"#;
+
+#[test]
+fn a_write_through_a_nested_function_reaches_the_outer_var() {
+    assert_eq!(Folder::new(NESTED).everywhere(), "6\n6");
+    let passed = NESTED.replace("let done = outer(0)", "let done = [0]->filter(outer)");
+    let folder = Folder::new(&passed);
+    let (status, data) = folder.kscript(&["check", "main.kscript"]);
+    assert_eq!(status, Some(1), "{data}");
+    assert_eq!(data["diagnostics"][0]["code"], "KS_IMMUTABLE", "{data}");
+}
