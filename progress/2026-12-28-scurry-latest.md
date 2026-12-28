@@ -1,0 +1,1 @@
+Scurry runners use the moving latest tag for published beta and stable releases. Other action pins and artifact checks are unchanged. Run actionlint and python3 -B tools/check.py. Verify the resolved Scurry revision in the job setup log after each release.
