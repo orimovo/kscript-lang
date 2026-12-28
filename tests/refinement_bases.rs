@@ -74,8 +74,7 @@ type Picks with [list<Tiny>] { max: 2 }
 const READS: &str = r#"
 struct Order {
     price: Price, lines: Lines, ratio: Ratio, wait: Wait, tiny: Tiny,
-    picks: Picks, mail: Mail, id: Id,
-    fee: money with { min: GBP1.00 }, share: float with { max: 1.0 }
+    picks: Picks, mail: Mail, id: Id
 }
 fn json(sent: string): string {
     let order: Order = sent->parseJson() catch Type => return "{err.code} {err.path} {err.expected}"
@@ -87,11 +86,10 @@ fn form(sent: map): string {
 }
 const GOOD = {
     price: "GBP2.00", lines: ["a"], ratio: "-0.5", wait: "2s", tiny: "10",
-    picks: ["1"], mail: "a@example.com", id: "67e55044-10b1-426f-9247-bb680e5fe0c8",
-    fee: "GBP1.00", share: "1.0"
+    picks: ["1"], mail: "a@example.com", id: "67e55044-10b1-426f-9247-bb680e5fe0c8"
 }
 echo form(GOOD)
-for field in ["price", "ratio", "wait", "tiny", "mail", "id", "fee", "share"] {
+for field in ["price", "ratio", "wait", "tiny", "mail", "id"] {
     var bad = {}
     bad["price"] = "GBP0.00"
     bad["ratio"] = "1.6"
@@ -99,8 +97,6 @@ for field in ["price", "ratio", "wait", "tiny", "mail", "id", "fee", "share"] {
     bad["tiny"] = "11"
     bad["mail"] = "no"
     bad["id"] = "no"
-    bad["fee"] = "GBP0.99"
-    bad["share"] = "1.1"
     var sent = GOOD
     sent[field] = bad[field]
     echo form(sent)
@@ -137,8 +133,6 @@ fn a_form_and_json_are_checked_against_every_base() {
         "KS_REFINEMENT tiny Tiny",
         "mail Mail",
         "id Id",
-        "KS_REFINEMENT fee money",
-        "KS_REFINEMENT share float",
         "KS_REFINEMENT price Price",
         "KS_REFINEMENT tiny Tiny",
         "KS_REFINEMENT lines Lines",

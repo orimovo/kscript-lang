@@ -2650,13 +2650,10 @@ impl<'a> Parser<'a> {
                     let with = self.bump();
                     let plain = ty.strip_prefix("hidden ").unwrap_or(&ty);
                     let base = plain.strip_suffix('?').unwrap_or(plain);
-                    if !matches!(
-                        base,
-                        "int" | "handle" | "string" | "float" | "money" | "duration"
-                    ) {
+                    if !matches!(base, "int" | "handle" | "string") {
                         return Err(diagnostic_at(
                             "KS_TYPE",
-                            "Field rules need an int, float, string, handle, money or duration field",
+                            "Field rules need an int, handle or string field",
                             with.start,
                             with.end,
                         ));

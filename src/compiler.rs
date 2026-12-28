@@ -686,8 +686,7 @@ pub(crate) fn item_rule(t: &str) -> Option<usize> {
     rule_id(t.trim_end_matches('?').strip_suffix("[]")?)
 }
 
-pub(crate) const REFINEMENT_BASES: &[&str] =
-    &["int", "handle", "string", "float", "money", "duration"];
+pub(crate) const REFINEMENT_BASES: &[&str] = &["int", "handle", "string"];
 // Made only by a setting where a type is used, as `uuid(version: 4)`.
 const SET_BASES: &[&str] = &["email", "uuid"];
 
