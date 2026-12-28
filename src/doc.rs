@@ -6,7 +6,7 @@ use crate::json::json;
 use crate::{
     modules::Module,
     naming::{Item, visit},
-    syntax::{self, E, S, Stmt, diagnostic_at},
+    syntax::{self, E, Expr, Function, S, Stmt, diagnostic_at},
 };
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -719,6 +719,136 @@ fn warning(
     item
 }
 
+/// Whether a call of `old` is, as written, a call of `new`: `old` does nothing
+/// but pass what it was given on to `new`, both take and give the same, neither
+/// has a guard or an add-on, and nothing in the file makes either name mean
+/// something else. Whatever cannot be told stays a suggestion.
+fn forwards(module: &Module, old: &str, new: &str) -> bool {
+    let source = module.source.as_str();
+    let statements = module.own_statements();
+    let function = |name: &str| {
+        statements.iter().find_map(|s| match &s.kind {
+            S::Fn(f) if f.name == name => source.get(s.start..s.end).map(|text| (f, text)),
+            _ => None,
+        })
+    };
+    let (Some((a, _)), Some((b, _))) = (function(old), function(new)) else {
+        return false;
+    };
+    let ruled = |f: &Function| {
+        f.generic.is_some()
+            || f.builder.is_some()
+            || f.body
+                .iter()
+                .any(|s| matches!(s.kind, S::Guard(..) | S::Apply(..)))
+    };
+    let value = |e: &Option<Expr>| e.as_ref().map(|e| source.get(e.start..e.end));
+    let same = a.params.len() == b.params.len()
+        && a.params.iter().zip(&b.params).all(|(x, y)| {
+            (&x.name, &x.ty, x.optional, x.group, x.written)
+                == (&y.name, &y.ty, y.optional, y.group, y.written)
+                && value(&x.default) == value(&y.default)
+                && x.group.is_none()
+                && x.name != new
+        });
+    if !same || ruled(a) || ruled(b) || a.result != b.result || a.export && !b.export {
+        return false;
+    }
+    // The whole body is the one call, with the parameters in their order, and
+    // each name is declared once, inner functions included.
+    if !passes_on(a, new)
+        || functions_called(&module.stmts, old) != 1
+        || functions_called(&module.stmts, new) != 1
+    {
+        return false;
+    }
+    // `new` must not come back to `old`: every function of the file that its
+    // text names is read, defaults and method calls with it.
+    let words = |text: &str| -> Vec<String> {
+        text.split(|c: char| !c.is_alphanumeric() && c != '_')
+            .map(str::to_owned)
+            .collect()
+    };
+    let mut reached = vec![new.to_owned()];
+    let mut at = 0;
+    while let Some(name) = reached.get(at).cloned() {
+        at += 1;
+        if let Some((_, text)) = function(&name) {
+            for word in words(text) {
+                if word == old {
+                    return false;
+                }
+                if function(&word).is_some() && !reached.contains(&word) {
+                    reached.push(word);
+                }
+            }
+        }
+    }
+    only_called(source, old) && only_called(source, new)
+}
+
+/// Whether the body of `f` is `return new(its parameters)` and nothing else.
+fn passes_on(f: &Function, new: &str) -> bool {
+    let [
+        Stmt {
+            kind: S::Return(Some(value)),
+            ..
+        },
+    ] = f.body.as_slice()
+    else {
+        return false;
+    };
+    let E::Call(callee, args) = &value.kind else {
+        return false;
+    };
+    let named = |e: &Expr, name: &str| matches!(&e.kind, E::Name(found) if found == name);
+    named(callee, new)
+        && args.len() == f.params.len()
+        && args
+            .iter()
+            .zip(&f.params)
+            .all(|(arg, p)| arg.label.is_none() && named(&arg.value, &p.name))
+}
+
+/// How many functions of the program are called `name`, wherever they stand.
+fn functions_called(stmts: &[Stmt], name: &str) -> usize {
+    let mut found = 0;
+    visit(stmts, &mut |item| {
+        if let Item::Stmt(stmt) = item {
+            found += usize::from(match &stmt.kind {
+                S::Fn(f) => f.name == name,
+                S::Lambda(bound, _) => bound == name,
+                _ => false,
+            });
+        }
+    });
+    found
+}
+
+/// Whether `name` is never bound to anything: each place that has the word
+/// calls it or declares the function. Comment lines and the `use:` of an
+/// attribute do not count.
+fn only_called(source: &str, name: &str) -> bool {
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    source
+        .lines()
+        .map(str::trim_start)
+        .filter(|line| !line.starts_with("//"))
+        .all(|line| {
+            line.match_indices(name).all(|(at, _)| {
+                let before = &line[..at];
+                let after = &line[at + name.len()..];
+                if before.chars().next_back().is_some_and(word)
+                    || after.starts_with(word)
+                    || line.starts_with('@') && before.trim_end().ends_with("use:")
+                {
+                    return true;
+                }
+                before.ends_with('.') || after.starts_with('(')
+            })
+        })
+}
+
 /// Deprecation and experimental use sites, and thrown types missing from
 /// `@throws`, in the entry module. Only qualified imports, local names and
 /// arrow methods whose name no other candidate shares are resolved.
@@ -741,21 +871,42 @@ pub(crate) fn warnings(graph: &[Module]) -> Vec<Value> {
         }
     }
     let mut found = Vec::new();
-    let mut report = |span: (usize, usize), key: &(usize, String)| {
-        let (code, target, _) = &flagged[key];
+    // `through` is a call as `alias.old(…)`, as the program was parsed.
+    let mut report = |span: (usize, usize), key: &(usize, String), rewrite: bool, through: bool| {
+        let (code, target, method) = &flagged[key];
+        // A use written by name, or through an import's alias: what stands
+        // there can be swapped when the two functions take the same. A bare
+        // name must not be a binding of this file, old or new.
+        // Called where it stands, and, from an import, as `alias.old(…)`: a
+        // name from an import list would be left in the list.
+        let called = entry
+            .source
+            .get(span.1..)
+            .is_some_and(|t| t.starts_with('('));
+        let certain = rewrite
+            && !method
+            && called
+            && through == (key.0 != 0)
+            && target.as_ref().is_some_and(|new| {
+                !flagged.contains_key(&(key.0, new.clone())) && forwards(&graph[key.0], &key.1, new)
+            });
         let (severity, message) = if *code == "KS_DEPRECATED" {
             ("warning", "This is deprecated")
         } else {
             ("information", "This is experimental and may change")
         };
-        found.push(warning(
+        let mut item = warning(
             code,
             severity,
             message,
             span.0,
             span.1,
             json!({"use": target, "file": entry.path.to_string_lossy()}),
-        ));
+        );
+        if certain {
+            item["certain"] = json!(true);
+        }
+        found.push(item);
     };
     let imports: BTreeMap<&str, usize> = entry
         .imports
@@ -771,7 +922,11 @@ pub(crate) fn warnings(graph: &[Module]) -> Vec<Value> {
                 {
                     let key = (index, name.clone());
                     if flagged.contains_key(&key) {
-                        report((*at, *at + name.len()), &key);
+                        // Only where the alias stands at the call: a listed name
+                        // is a member of the alias too.
+                        let call =
+                            recv.end < *at && entry.source.get(recv.start..recv.end) == Some(alias);
+                        report((*at, *at + name.len()), &key, call, true);
                     }
                 } else if matches!(&e.kind, E::Method(..)) {
                     let hits: Vec<_> = flagged
@@ -780,14 +935,14 @@ pub(crate) fn warnings(graph: &[Module]) -> Vec<Value> {
                         .map(|(k, _)| k.clone())
                         .collect();
                     if let [key] = hits.as_slice() {
-                        report((*at, *at + name.len()), key);
+                        report((*at, *at + name.len()), key, false, false);
                     }
                 }
             }
             E::Name(name) => {
                 let key = (0, name.clone());
                 if flagged.contains_key(&key) {
-                    report((e.start, e.end), &key);
+                    report((e.start, e.end), &key, true, false);
                 }
             }
             _ => {}
