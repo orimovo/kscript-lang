@@ -202,3 +202,16 @@ fn own_methods_and_both_arrows_are_completed() {
         assert_eq!(complete(source)["items"], items, "{source}");
     }
 }
+
+#[test]
+fn a_set_offers_add_and_not_push() {
+    let names = |source: &str| complete(source)["items"].clone();
+    let own = names("var tags: set<string> = []\ntags->ad▏");
+    assert_eq!(own, json!(["add()"]));
+    assert_eq!(names("var tags: set<string> = []\ntags->pus▏"), json!([]));
+    assert_eq!(
+        names("var tags: set<string> = []\ntags->unio▏"),
+        json!(["union()"])
+    );
+    assert_eq!(names("fn f(tags: set<int>) => tags->ad▏"), json!(["add()"]));
+}

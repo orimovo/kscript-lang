@@ -134,6 +134,21 @@ pub fn tasked(ran: bool) -> bool {
     TASKED.swap(ran, Ordering::Relaxed)
 }
 
+/// The job that a worker stopped because its time was over, as its library
+/// named it, until the worker takes it to settle that attempt.
+static EXPIRED: Mutex<String> = Mutex::new(String::new());
+
+#[allow(dead_code)]
+pub fn expire(task: &str) {
+    task.clone_into(&mut EXPIRED.lock().unwrap_or_else(PoisonError::into_inner));
+}
+
+#[allow(dead_code)]
+pub fn expired() -> Option<String> {
+    let task = std::mem::take(&mut *EXPIRED.lock().unwrap_or_else(PoisonError::into_inner));
+    (!task.is_empty()).then_some(task)
+}
+
 /// Gives each execution from here on a step budget: a job, a line of the shell
 /// or one event of a window. Nobody can stop one of them and keep the others.
 #[allow(dead_code)]

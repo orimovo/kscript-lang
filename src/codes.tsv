@@ -13,7 +13,9 @@ KS_ASK	Nobody here can answer a question	Only a script that a person runs may re
 KS_ASSERT	Assertion failed	An assert statement must evaluate to true.	Fix the condition or the value under test so the asserted expression is true.
 KS_ATTRIBUTE	Misplaced or invalid attribute	Attributes are a closed set and must sit directly in front of the declaration they describe.	Move the attribute line to directly above its declaration, and use only a supported attribute name and arguments.
 KS_BANNED	A banned import or function	The check settings of the project, or the standard it takes from a package, ask not to use it.	Use what the message names in its place, or allow this line with a comment that says why.
+KS_BAD_CSV	Broken csv block	A block labelled csv has a quote with no partner, so reading it fails when the program runs.	Quote the whole field and double each quote inside it.
 KS_BAD_JSON	Broken json block	A block labelled json does not hold JSON, so parsing it fails when the program runs.	Fix the block, or label it text if it is a template.
+KS_BAD_YAML	Broken yaml block	A block labelled yaml indents a line with a tab, which YAML does not allow.	Indent with spaces.
 KS_BLOCK_METHOD	Block method not available here	A method called on a block value must be one registered by the surrounding block scope.	Call the method only inside the block that declares it, or declare it there.
 KS_BOOTSTRAP	Invalid bootstrap block	A bootstrap block may appear once, directly in an app file, and name each target once.	Keep a single well-formed bootstrap block in the app file and remove any extra or repeated ones.
 KS_BUILD	Native build failed	Building a standalone executable requires a valid program, a usable build template and a writable output path.	Fix the reported cause, then rerun the build with a new output path that is not an existing file.

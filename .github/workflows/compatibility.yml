@@ -1,7 +1,7 @@
 name: Catalogue compatibility
 # compatibility-publish.yml reads this title: a run with `optimised-native` has
 # its own issue. Keep the condition the same as that job's.
-run-name: ${{ (github.event.schedule == '17 3 * * 0' || github.event_name == 'workflow_dispatch') && 'Catalogue compatibility with optimised-native' || 'Catalogue compatibility' }}
+run-name: ${{ (github.event.schedule == '17 3 * * 0' || github.event_name == 'workflow_dispatch' && !inputs.catalogue_only) && 'Catalogue compatibility with optimised-native' || 'Catalogue compatibility' }}
 # Tests this compiler against library catalogues it does not pin:
 # - pinned: the release named by catalogue.json (the release gate)
 # - newest: the newest catalog/* release of kscript-libraries
@@ -19,6 +19,11 @@ on:
     - cron: "17 3 * * 1-6"
     - cron: "17 3 * * 0"
   workflow_dispatch:
+    inputs:
+      catalogue_only:
+        description: Run the regular nightly suite without the extra Sunday optimised tests
+        type: boolean
+        default: true
   workflow_call:
     inputs:
       ref:
@@ -83,6 +88,16 @@ jobs:
           newest=$(python3 -B tools/catalogue.py newest $tags)
           echo "newest=$newest" >> "$GITHUB_OUTPUT"
           echo 'matrix=["pinned","newest","main"]' >> "$GITHUB_OUTPUT"
+          echo "$newest" > tested-catalogue
+      # The results workflow raises the pin to this tag and no other: a newer
+      # release may be out by the time this run ends.
+      - if: inputs.pinned-only != true
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: tested-catalogue
+          path: tested-catalogue
+          if-no-files-found: error
+          overwrite: true
 
   test:
     needs: sources
@@ -154,12 +169,42 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - run: cargo build --locked --release --features host,debug,ide,mcp,fast-build --bins
+      # Standalone test host only. Keep the embedded image profile and
+      # generated native programs optimised independently of the CLI.
+      - &compat-host
+        run: cargo build --locked --release --features host,debug,ide,mcp,fast-build --bins
+        env:
+          CARGO_PROFILE_RELEASE_LTO: 'off'
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '64'
+          CARGO_PROFILE_RELEASE_OPT_LEVEL: '1'
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
           name: ecosystem-host-${{ github.run_attempt }}
           path: target/release/kscript*
           if-no-files-found: error
+
+  # Start standalone hosts alongside Linux. Each OS consumes only its own
+  # same-run binaries. CI callers supply a Linux CLI and skip these jobs.
+  platform-host:
+    if: inputs.ref == '' && !inputs.cli && !inputs.pinned-only && github.event_name != 'push'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - *compat-host
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: compatibility-host-${{ runner.os }}
+          path: target/release/kscript*
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
 
   # Every libraries test and example against this compiler, run to the end so
   # the report is complete. ci.yml: ubuntu only. Nightly and manual: all three.
@@ -170,21 +215,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON((inputs.cli || github.event_name == 'push') && '["ubuntu-24.04"]' || '["ubuntu-24.04","macos-15","windows-2022"]') }}
-        # The tests take too long for one job. `packages` is the packages list.
-        # The others are parts of the list with a database, which only Linux runs.
+        os: [ubuntu-24.04]
         part: [packages, rest, queues, deaths]
         lane: [default, long]
-        exclude:
-          # Non-Linux jobs run all package tests once with their native host.
-          - {os: macos-15, lane: long}
-          - {os: windows-2022, lane: long}
-          - {os: macos-15, part: rest}
-          - {os: macos-15, part: queues}
-          - {os: macos-15, part: deaths}
-          - {os: windows-2022, part: rest}
-          - {os: windows-2022, part: queues}
-          - {os: windows-2022, part: deaths}
         # Independent stores for the expensive checks in tools/ecosystem.py.
         include:
           - {os: ubuntu-24.04, part: packages, lane: documents}
@@ -207,13 +240,13 @@ jobs:
       # The lanes share one output, which keeps the last value given to it. A lane
       # where nothing passed gives none, so it hides no count of the others.
       passed: ${{ steps.libraries.outputs.passed != '0' && steps.libraries.outputs.passed || '' }}
-    defaults:
+    defaults: &ecosystem-defaults
       run:
         shell: bash
-    env:
+    env: &ecosystem-env
       KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
       PYTHONUTF8: "1"
-    steps:
+    steps: &ecosystem-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ inputs.ref || github.sha }}
@@ -264,9 +297,11 @@ jobs:
           $py -B "$tools/catalog.py" --editor "$RUNNER_TEMP/editor/kscript-ide.vsix" \
             --compiler "$compiler" --output "$RUNNER_TEMP/catalog"
           cp "$RUNNER_TEMP/catalog/kscript-libraries-v1.json" "$RUNNER_TEMP/catalog/kscript-ide.vsix" target/
-      - name: Build the host from this commit
-        if: runner.os != 'Linux'
-        run: cargo build --locked --release --features host,debug,ide,mcp,fast-build --bins
+      - if: runner.os != 'Linux'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: compatibility-host-${{ runner.os }}
+          path: target/release
       - name: Take the Linux host from this run
         if: runner.os == 'Linux'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
@@ -274,7 +309,7 @@ jobs:
           name: ${{ inputs.cli || format('ecosystem-host-{0}', needs.ecosystem-host.outputs.attempt) }}
           path: target/release
       # Artifacts drop the executable bit.
-      - if: runner.os == 'Linux'
+      - if: runner.os != 'Windows'
         run: chmod +x target/release/*
       # Most comparison commits arrived with the shallow checkout.
       - id: local-base
@@ -303,9 +338,10 @@ jobs:
           package: redis-server
       - name: Run every library test and example
         id: libraries
+        if: matrix.part != 'integration'
         env:
           PART: ${{ matrix.part }}
-          LANE: ${{ runner.os == 'Linux' && matrix.lane || 'all' }}
+          LANE: ${{ matrix.lane }}
           BASE: ${{ inputs.base }}
         run: |
           set -euo pipefail
@@ -316,57 +352,181 @@ jobs:
           $py -B tools/ecosystem.py run "${args[@]}"
       # ci.yml has a job of its own for this, without the database.
       - name: Send hostile traffic to a built application with a database and sign-in
-        if: always() && runner.os == 'Linux' && !inputs.cli && matrix.part == 'rest' && matrix.lane == 'default'
+        if: matrix.part == 'integration'
         run: >-
           python3 -B tests/attacks/attacks.py target/release/kscript --targets build,native,vm
           --service target/native/release/kscript-services
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
-        if: always()
+        if: always() && matrix.part != 'integration'
         with:
           name: ecosystem-${{ runner.os }}-${{ matrix.part }}-${{ matrix.lane }}
           path: target/ecosystem
           if-no-files-found: ignore
 
-  # CI builds test programs without rustc -O. This is the optimised run of the
-  # same tests. Weekly, on Sunday, and by hand only.
-  optimised-native:
-    if: (github.event.schedule == '17 3 * * 0' || github.event_name == 'workflow_dispatch') && inputs.ref == ''
+  # Keep the three-way comparison intact and off the library test path.
+  integration:
+    needs: [library-service, ecosystem-host]
+    if: inputs.ref == '' && !inputs.cli && !inputs.pinned-only
+    strategy:
+      matrix:
+        os: [ubuntu-24.04]
+        part: [integration]
+        lane: [default]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults: *ecosystem-defaults
+    env: *ecosystem-env
+    steps: *ecosystem-steps
+
+  platform-packages:
+    needs: [library-service, platform-host, ecosystem-host]
+    if: inputs.ref == '' && !inputs.cli && !inputs.pinned-only && github.event_name != 'push'
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2022, macos-15]
-        # rustc -O for every program a test builds is CPU-bound and takes about an
-        # hour on one runner, so shards each run a part of both steps. Windows is
-        # the slowest and takes twelve; the others take eight. `count` deals the
-        # tests out in turn, which spreads the slow ones better than `hash`.
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
-        exclude:
-          - {os: ubuntu-24.04, shard: 9}
-          - {os: ubuntu-24.04, shard: 10}
-          - {os: ubuntu-24.04, shard: 11}
-          - {os: ubuntu-24.04, shard: 12}
-          - {os: macos-15, shard: 9}
-          - {os: macos-15, shard: 10}
-          - {os: macos-15, shard: 11}
-          - {os: macos-15, shard: 12}
+        os: [macos-15, windows-2022]
+        part: [packages]
+        lane: [default, long, documents, interfaces]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
-    env:
+    timeout-minutes: 60
+    defaults: *ecosystem-defaults
+    env: *ecosystem-env
+    steps: *ecosystem-steps
+
+  # Keep real rustc -O. Scurry's CLI runs under the runner's native Python
+  # (including PowerShell on Windows) so child processes keep the native PATH.
+  optimised-native:
+    if: &native-run (github.event.schedule == '17 3 * * 0' || github.event_name == 'workflow_dispatch' && !inputs.catalogue_only) && inputs.ref == ''
+    strategy:
+      fail-fast: false
+      matrix: &native-matrix
+        os: &native-platforms [ubuntu-24.04, windows-2022, macos-15]
+        suite: &native-suites [default, host]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    env: &native-env
       KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
       KSCRIPT_FAST_TARGET: ${{ matrix.os == 'ubuntu-24.04' && 'x86_64-unknown-linux-musl' || '' }}
+      PY: ${{ matrix.os == 'windows-2022' && 'python' || 'python3' }}
+      GROUP: native-${{ matrix.os }}-${{ matrix.suite }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - &native-checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Fetch the catalogue named by catalogue.json
-        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/catalogue.py fetch --output target
-      - if: runner.os == 'Linux'
+      # Read the ordinary frontend dependency cache before writing target/.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          cache-bin: 'false'
+          shared-key: frontend-frontend
+          save-if: false
+      - &native-scurry
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: orimovo/scurry
+          ref: latest
+          path: target/scurry
+          persist-credentials: false
+      - &native-catalogue
+        run: ${{ env.PY }} -B tools/catalogue.py fetch --output target
+      - &native-musl
+        if: runner.os == 'Linux'
         run: rustup target add x86_64-unknown-linux-musl
-      - name: Install cargo-nextest by digest
-        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/nextest.py
-      # nextest, as in CI: under `cargo test` every test shares one process and
-      # the timed ones compete with all the rest.
-      - run: cargo nextest run --locked --no-fail-fast --partition count:${{ matrix.shard }}/${{ matrix.os == 'windows-2022' && 12 || 8 }}
-      - env:
+      - &native-nextest
+        run: ${{ env.PY }} -B tools/nextest.py
+      - if: matrix.suite == 'default'
+        run: cargo nextest archive --locked --archive-file tests.tar.zst
+      - if: matrix.suite == 'host'
+        env:
           KSCRIPT_REQUIRE_RELEASED_CATALOGUE: "1"
-        run: cargo nextest run --locked --no-fail-fast --partition count:${{ matrix.shard }}/${{ matrix.os == 'windows-2022' && 12 || 8 }} --features host,lsp,mcp,fmt,debug,ide,fast-build --bins --tests
+        run: cargo nextest archive --locked --archive-file tests.tar.zst --features host,lsp,mcp,fmt,debug,ide,fast-build --bins --tests
+      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: target/native/history.json
+          key: ${{ env.GROUP }}-times-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ${{ env.GROUP }}-times-v1-
+      - run: ${{ env.PY }} -I tools/optimised_native.py plan ${{ matrix.suite }} ${{ matrix.suite == 'default' && 12 || 8 }}
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: ${{ env.GROUP }}-plan
+          overwrite: true
+          path: target/native/bundle
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: ${{ env.GROUP }}-archive
+          path: tests.tar.zst
+          overwrite: true
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+
+  native-worker:
+    if: *native-run
+    needs: optimised-native
+    strategy:
+      fail-fast: false
+      matrix:
+        os: *native-platforms
+        suite: *native-suites
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+        exclude:
+          - {suite: host, shard: 8}
+          - {suite: host, shard: 9}
+          - {suite: host, shard: 10}
+          - {suite: host, shard: 11}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env: *native-env
+    steps:
+      - *native-checkout
+      - *native-scurry
+      - *native-catalogue
+      - *native-musl
+      - *native-nextest
+      - &native-plan
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: ${{ env.GROUP }}-plan
+          path: target/native/bundle
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: ${{ env.GROUP }}-archive
+      - if: matrix.suite == 'default'
+        run: &native-test ${{ env.PY }} target/scurry/nextest.py run tests.tar.zst target/native/bundle/plan.json ${{ matrix.shard }} ${{ matrix.shard }}.json
+      - if: matrix.suite == 'host'
+        env:
+          KSCRIPT_REQUIRE_RELEASED_CATALOGUE: "1"
+        run: *native-test
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: ${{ env.GROUP }}-result-${{ matrix.shard }}
+          overwrite: true
+          path: ${{ matrix.shard }}.json
+          if-no-files-found: error
+          retention-days: 1
+
+  native-verify:
+    if: *native-run
+    needs: [optimised-native, native-worker]
+    strategy:
+      fail-fast: false
+      matrix: *native-matrix
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    env: *native-env
+    steps:
+      - *native-checkout
+      - *native-scurry
+      - *native-plan
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: ${{ env.GROUP }}-result-*
+          path: target/native/results
+          merge-multiple: true
+      - run: ${{ env.PY }} -I tools/optimised_native.py verify
+      - uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: target/native/history.json
+          key: ${{ env.GROUP }}-times-v1-${{ github.run_id }}-${{ github.run_attempt }}

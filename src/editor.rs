@@ -562,7 +562,10 @@ fn site_at<'a>(
     let mut chain = Vec::new();
     let mut member = member;
     loop {
-        let (before, rest) = block.split_at(block.partition_point(|s| s.end <= at));
+        // Not a binary search: the parser adds the types it makes, such as the
+        // one of a `set<int>`, after the statements that are in order.
+        let split = block.iter().position(|s| s.end > at);
+        let (before, rest) = block.split_at(split.unwrap_or(block.len()));
         for stmt in before {
             if let S::Bind {
                 name, ty, value, ..
@@ -2776,8 +2779,18 @@ fn complete_in(
                     .as_deref()
                     .map(|g| extensions(g, kind, rule))
                     .unwrap_or_default();
+                // A set has the methods of its list, except those that add to
+                // one, and four of its own.
+                let set = kind == "set" || kind.starts_with("set<");
+                if set {
+                    for name in ["add", "union", "intersect", "difference"] {
+                        offer(name, parens)
+                    }
+                }
                 for (recv, n, _, _) in crate::domain::methods() {
-                    if compiler::accepts_receiver(recv, kind) && !methods.contains_key(n) {
+                    let adds = matches!(n, "push" | "prepend" | "insert" | "replaceAt");
+                    let fits = compiler::accepts_receiver(recv, if set { "list" } else { kind });
+                    if fits && !(set && adds) && !methods.contains_key(n) {
                         offer(n, parens)
                     }
                 }

@@ -203,6 +203,9 @@ fn execute(graph: &[modules::Module], broken: &mut dyn FnMut(Value) -> Value) ->
         crate::log::kept::clear();
     }
     crate::checked::thrown();
+    // Read before the limit is set, so a test that reached it never counts as
+    // shorter than it.
+    let limited = std::time::Instant::now();
     #[cfg(all(feature = "testing", feature = "host"))]
     let before = settings().timeout.map(crate::system::within);
     #[cfg(feature = "host")]
@@ -227,7 +230,7 @@ fn execute(graph: &[modules::Module], broken: &mut dyn FnMut(Value) -> Value) ->
     // It is the test's own limit that ended it, not one of the whole run.
     if let (Some(e), Some(time)) = (&mut failure, settings().timeout)
         && e["code"] == "KS_TIMEOUT"
-        && took >= time
+        && limited.elapsed() >= time
     {
         e["message"] = json!("This test took longer than test.timeout in kscript.json");
         e["help"] = json!("Make it faster, or raise test.timeout.");

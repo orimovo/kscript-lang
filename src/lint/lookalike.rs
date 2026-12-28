@@ -69,6 +69,7 @@ pub(super) fn warnings(graph: &[Module]) -> Vec<Value> {
     };
     let source: &str = &entry.source;
     let mut found = broken_json(entry);
+    found.extend(broken_tables(entry));
     if !source.contains('\'') && !source.contains("//") {
         return found;
     }
@@ -132,4 +133,64 @@ fn broken_json(entry: &Module) -> Vec<Value> {
         }
     });
     found
+}
+
+/// The two mistakes of a ```` ```csv ```` or ```` ```yaml ```` block that no
+/// reader accepts. The rest is the library's to find, when the program runs.
+fn broken_tables(entry: &Module) -> Vec<Value> {
+    let mut found = vec![];
+    let source: &str = &entry.source;
+    if !source.contains("```csv") && !source.contains("```yaml") {
+        return found;
+    }
+    visit(&entry.stmts, &mut |item| {
+        let Item::Expr(expr) = item else { return };
+        let E::Fence { label, body, .. } = &expr.kind else {
+            return;
+        };
+        if entry.imports.contains_key(label.as_str()) {
+            return;
+        }
+        let (code, message) = match label.as_str() {
+            // Quotes come in pairs: around a field, and doubled inside one.
+            "csv" if body.matches('"').count() % 2 == 1 => (
+                "KS_BAD_CSV",
+                "This csv block has a quote with no partner".to_owned(),
+            ),
+            "yaml" => match tab_indented(body) {
+                Some(line) => (
+                    "KS_BAD_YAML",
+                    format!("Line {line} of this yaml block is indented with a tab"),
+                ),
+                None => return,
+            },
+            _ => return,
+        };
+        found.push(json!({
+            "code":code,"severity":"warning","message":message,
+            "start":expr.start,"end":expr.end
+        }));
+    });
+    found
+}
+
+/// The first line that opens an entry after a tab. Quoted text, brackets and
+/// block text can hold such a line rightly, so a block with any is left alone.
+fn tab_indented(body: &str) -> Option<usize> {
+    if body.contains(['"', '\'', '[', '{', '|', '>']) {
+        return None;
+    }
+    let entry = |text: &str| text.starts_with("- ") || text.contains(": ") || text.ends_with(':');
+    let first = body
+        .lines()
+        .map(str::trim)
+        .find(|text| !text.is_empty() && !text.starts_with('#') && *text != "---")?;
+    if !entry(first) {
+        return None;
+    }
+    body.lines().enumerate().find_map(|(at, line)| {
+        let text = line.trim_start();
+        let indent = &line[..line.len() - text.len()];
+        (indent.contains('\t') && entry(text.trim_end())).then_some(at + 1)
+    })
 }

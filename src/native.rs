@@ -564,6 +564,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
                 pub fn notices(_:&std::path::Path)->Option<Vec<String>>{Some(Vec::new())}
                 pub fn printable(_:&str)->String{String::new()}
                 pub fn serving(_:usize){}
+                pub static APART: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
                 pub fn allow_plain(_:Option<String>){}
                 impl Service {
                     pub fn help(&mut self,_:usize){}
@@ -786,7 +787,10 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             .iter()
             .any(|r| r.name == crate::words::TURNS || r.base == crate::words::ROUNDS);
         let once = if turns {
-            format!("words::turns(RULES.get_or_init(rules), || {{ system::renew(); {once} }})")
+            let worker = "words::Worker { watch: || { service::APART.store(true, std::sync::atomic::Ordering::Relaxed); meter::stop::watch(); }, stopped: meter::stop::asked, code: |e: &Stopped| &e.0, say: |e: &Stopped| runtime::last(format_args!(\"{}\", words::stopped::<CALLS, LISTS>(&e.0, e.1.as_deref(), &e.2, PLACES, &e.3))) }";
+            format!(
+                "words::turns(RULES.get_or_init(rules), {worker}, || {{ system::renew(); {once} }})"
+            )
         } else {
             once.to_owned()
         };

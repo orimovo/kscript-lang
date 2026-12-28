@@ -288,6 +288,8 @@ fn it_is_for_development_and_out_of_reach_of_an_edit() {
     assert!(production(Some("production"), &local));
     assert!(!production(Some("staging"), &local) && !production(None, &with("staging")));
     place.put("app/kscript.json", &plain);
+    // `queue` takes no `--env`, and says so before it makes a file.
+    place.refused(&["queue", "failed", "--env", "dev", "--service", "local"]);
     // Before anything is prepared, and also for a program that another one starts.
     for name in ["prod", "production"] {
         fs::write(place.at("app/.env"), format!("KSCRIPT_ENV={name}\n")).unwrap();
@@ -650,4 +652,15 @@ environment theirs { run(as: script); config({jobs: "kscript-services-state"}) }
         let errors = String::from_utf8_lossy(&output.stderr);
         assert_eq!(errors.contains(note), said, "{name} {output:?}");
     }
+    // `schedule` starts its program again for each round, and says it once.
+    place.put("app/schedule.kscript", "echo 1\n");
+    let output = Command::new(place.at("bin/kscript"))
+        .current_dir(place.at("app"))
+        .env_remove("KSCRIPT_ENV")
+        .args(["schedule", "--env", "mail", "--service"])
+        .arg(place.at("bin/kscript-services"))
+        .output()
+        .unwrap();
+    let errors = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(errors.matches(note).count(), 1, "{output:?}");
 }

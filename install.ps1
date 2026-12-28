@@ -10,7 +10,7 @@ if ($PSBoundParameters.ContainsKey('LibrariesTag')) {
         throw 'Expected -LibrariesTag catalog/NUMBER.NUMBER'
     }
 }
-$version = '0.18.0'
+$version = '0.19.0'
 # The newest release candidate that no final release has ended, or nothing.
 $candidate = ''
 $release = $version
@@ -151,7 +151,8 @@ try {
     Get-VerifiedAsset $asset 33554432
     $exe = Join-Path $temp $asset
     if ($Update) {
-        & $exe --root $Root --no-modify-path --upgrade-from $current $target $profileName | Out-Null
+        $again = @(if ($env:KSCRIPT_UPDATE_AGAIN) { '--again' })
+        & $exe --root $Root --no-modify-path --upgrade-from $current $target $profileName @again | Out-Null
         if ($LASTEXITCODE -ne 0) { throw "KScript installer exited with $LASTEXITCODE" }
         Remove-RunningImage
         return
@@ -165,8 +166,8 @@ try {
         $libraries = 'https://github.com/orimovo/kscript-libraries/releases'
         # The catalogue that each release was tested with, the final one and then
         # the newest candidate. cut_release.py copies them from catalogue.json.
-        $pinnedTag = 'catalog/1071.1'
-        $pinnedSha256 = '413de09cd130423de5e0e54bf49731a748fa2ecdc02ac7f8a013471db1bb446f'
+        $pinnedTag = 'catalog/1231.1'
+        $pinnedSha256 = 'df03cf691c397a3b072ce6e5ccd580d8f4f7578f4aadf909945e9dc9764b01b4'
         $candidateTag = 'catalog/1023.4'
         $candidateSha256 = '3cedd58e3d3e6dc40b08122b61719cb6032ab478b732ad9c4bb5f9234d0ef411'
         if ($Rc -and $candidate) {

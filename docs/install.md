@@ -84,6 +84,7 @@ kscript update --rc       # join the newest release candidate
 kscript update --stable   # the newest final release, up or down
 kscript update --check    # only ask: status 1 when there is one, 0 when not
 kscript update 0.18.0     # exactly this release, up or down
+kscript update --force    # install the one in use again when none is newer
 ```
 
 `update X` replaces the installed one; [`version use X`](#switching-versions) keeps both side by side.
