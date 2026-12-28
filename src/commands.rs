@@ -18,6 +18,8 @@ pub(crate) use project::{program, programs};
 mod lifecycle;
 #[cfg(feature = "host")]
 pub(crate) use lifecycle::Lifecycle;
+#[cfg(feature = "host")]
+use lifecycle::service_files;
 
 #[path = "tool_commands.rs"]
 mod tools_registry;

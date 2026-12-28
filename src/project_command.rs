@@ -1091,7 +1091,16 @@ fn prepare(
             });
             named.collect()
         };
+        for (name, spec) in services {
+            super::service_files(name, spec)?;
+        }
         let (copies, entrypoints) = (field("files"), field("entrypoint"));
+        // Beside what goes into a service stands the image that gets it.
+        let images: serde_json::Map<String, Value> = services
+            .iter()
+            .filter(|(name, _)| copies.contains_key(*name) || entrypoints.contains_key(*name))
+            .map(|(name, spec)| (name.clone(), spec["image"].clone()))
+            .collect();
         let mut plan = json!({
             "name":name,"reason":reason,"entry":entry,"kind":setup["kind"],"runtime":setup["runtime"],
             "port":setup["port"],"providers":setup["providers"],"required":keys,
@@ -1099,7 +1108,12 @@ fn prepare(
             "args":setup["args"],
             "services":services.keys().collect::<Vec<_>>(),"pull":pull
         });
-        for (key, found) in [("copies", copies), ("entrypoints", entrypoints)] {
+        let found = [
+            ("copies", copies),
+            ("entrypoints", entrypoints),
+            ("images", images),
+        ];
+        for (key, found) in found {
             if !found.is_empty() {
                 plan[key] = Value::Object(found);
             }

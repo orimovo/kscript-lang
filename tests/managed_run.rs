@@ -509,6 +509,8 @@ fn a_service_gets_read_only_copies_of_project_files() {
     assert_eq!(plan["copies"], copies);
     let entrypoints = serde_json::json!({"web": ["/bin/web", "-c"]});
     assert_eq!(plan["entrypoints"], entrypoints);
+    let image = plan["images"]["web"].as_str().unwrap();
+    assert!(image.contains("@sha256:"), "{plan}");
 
     project.managed(("--docker", "docker"), &[]).unwrap();
     let trace = project.trace();
@@ -555,6 +557,7 @@ fn a_file_a_service_may_not_get_starts_nothing() {
         "conf",
         "linked.conf",
         "linked/web.conf",
+        "twice.conf",
         "large.conf",
         "absent.conf",
     ];
@@ -574,6 +577,11 @@ fn a_file_a_service_may_not_get_starts_nothing() {
             fs::write(project.0.join(kept), "A=fixture\n").unwrap();
         }
         fs::write(project.0.join("large.conf"), "x".repeat(65537)).unwrap();
+        fs::hard_link(
+            project.0.join("conf/web.conf"),
+            project.0.join("twice.conf"),
+        )
+        .unwrap();
         std::os::unix::fs::symlink(&outside, project.0.join("linked.conf")).unwrap();
         std::os::unix::fs::symlink(project.0.join("conf"), project.0.join("linked")).unwrap();
         assert_eq!(
@@ -582,5 +590,27 @@ fn a_file_a_service_may_not_get_starts_nothing() {
             "{name}"
         );
         assert!(project.trace().is_empty(), "{name}");
+    }
+}
+
+// A setup written by hand gets no further than the plan with a name that a run
+// refuses.
+#[test]
+fn the_plan_refuses_the_names_that_a_run_refuses() {
+    support::needs_released_catalogue!();
+    let cases = [
+        ("/etc/web.conf", ".env", "KS_LAUNCH"),
+        ("/etc/web.conf", "../web.conf", "KS_LAUNCH"),
+        ("web.conf", "web.conf", "KS_ENVIRONMENT"),
+        ("/run/secrets", "web.conf", "KS_ENVIRONMENT"),
+        ("/run/secrets/x", "web.conf", "KS_ENVIRONMENT"),
+        ("/var/run/secrets/x", "web.conf", "KS_ENVIRONMENT"),
+    ];
+    for (index, (target, source, code)) in cases.into_iter().enumerate() {
+        let files = format!("{{\"{target}\": \"{source}\"}}");
+        let project = Project::new(&format!("plan-names-{index}"), &with_files(&files));
+        let plan = project.run(&["run", "--plan"]);
+        assert_eq!(plan, Err(code.to_owned()), "{target} {source}");
+        assert!(project.trace().is_empty(), "{target} {source}");
     }
 }
