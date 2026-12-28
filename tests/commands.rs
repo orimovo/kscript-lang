@@ -296,7 +296,11 @@ fn developer_tool_declarations_use_the_installed_host_and_respect_labels() {
     );
     let lsp = p.invoke(&["lib", "add", "kscript/lsp"], true);
     // The stand-in, or the release that the catalogue under test holds.
-    assert!(["0.3.2", "0.3.3"].map(Value::from).contains(&lsp["version"]));
+    assert!(
+        ["0.3.2", "0.3.3"]
+            .map(Value::from)
+            .contains(&lsp["version"])
+    );
     for id in ["fmt", "debug", "mcp"] {
         let spec = format!("kscript/{id}@^0.1.0");
         assert_eq!(p.invoke(&["lib", "add", &spec], true)["version"], "0.1.0");
