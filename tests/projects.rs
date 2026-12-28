@@ -242,7 +242,12 @@ fn exercise_server(root: &Path, kind: &str, cmd: &mut Command, vm: bool) {
         let mut stream = TcpStream::connect_timeout(&address, timeout).unwrap();
         stream.set_read_timeout(Some(timeout)).unwrap();
         stream.set_write_timeout(Some(timeout)).unwrap();
-        write!(stream, "{target} HTTP/1.1\r\nHost: localhost\r\n\r\n").unwrap();
+        // Say so: the server keeps a connection open otherwise, and this reads to its end.
+        write!(
+            stream,
+            "{target} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+        )
+        .unwrap();
         let mut text = String::new();
         stream.read_to_string(&mut text).unwrap();
         let (headers, body) = text.split_once("\r\n\r\n").expect(&text);

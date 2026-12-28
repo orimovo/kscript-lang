@@ -80,7 +80,7 @@ struct Contract<'a> {
     typed: bool,
     /// Its named blocks are components: typed fields and any methods.
     component: bool,
-    id: Option<syntax::Refinement>,
+    id: [Option<syntax::Refinement>; 2],
     selection: bool,
 }
 
@@ -108,7 +108,7 @@ impl<'a> Contract<'a> {
         };
         let (_, block) = functions().find(|(_, f)| f.name == "block")?;
         let mut result = Self {
-            id: crate::modules::id_type(&tree),
+            id: crate::modules::id_types(&tree),
             ..Self::default()
         };
         let member = |f: &syntax::Function| {
@@ -312,9 +312,11 @@ impl<'a> Analysis<'a> {
             this.contracts = contracts;
             // `model Book { … }` also declares the type `Book`.
             let typed = |alias: &str| this.contracts.get(alias).is_some_and(|c| c.typed);
-            let id = |alias: &str| {
-                let decl = this.contracts.get(alias)?.id.as_ref()?;
-                Some((decl, this.listed.get("Id").is_some_and(|a| &**a == alias)))
+            let id = |alias: &str, word: &str| {
+                let words = crate::modules::KEY_TYPES;
+                let at = words.iter().position(|known| *known == word)?;
+                let decl = this.contracts.get(alias)?.id[at].as_ref()?;
+                Some((decl, this.listed.get(word).is_some_and(|a| &**a == alias)))
             };
             let mut declared: Vec<_> = tree
                 .iter()

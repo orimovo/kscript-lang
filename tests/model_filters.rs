@@ -119,6 +119,175 @@ echo Author->where(.chief == .id)"
     );
 }
 
+// A left side that is worked out is a tree with no `field` of its own, so a
+// library that knows nothing of it cannot test another thing.
+#[test]
+fn a_worked_out_side_reaches_the_library_as_a_tree() {
+    let leaf =
+        |calc: &str, op: &str, value: &str| format!("{{calc: {calc}, op: {op}, value: {value}}}");
+    let title = "{field: title}";
+    let lower = format!("{{lower: {title}}}");
+    let both = format!("{{lower: {{trim: {title}}}}}");
+    let price = "{else: [{field: price}, {value: 0.0}]}";
+    let sum = "{add: [{mul: [{field: pages}, {value: 2}]}, {value: 3}]}";
+    project().parity(
+        &format!(
+            "{MODELS}let n = 3
+echo Book->where(.title->lower() == \"sea\")
+echo Book->where(.title->trim()->lower()->contains(\"sea\", ignoreCase))
+echo Book->where((.price ?? 0.0) < 3.5)
+echo Book->where(.pages * 2 + n > 10)
+echo Book->where((.pages ?? 1) in [1, 2])"
+        ),
+        &[
+            &leaf(&lower, "eq", "sea"),
+            &format!("{{calc: {both}, op: contains, value: sea, fold: true}}"),
+            &leaf(price, "lt", "3.5"),
+            &leaf(sum, "gt", "10"),
+            &leaf("{else: [{field: pages}, {value: 1}]}", "in", "[1, 2]"),
+        ],
+    );
+    for (call, code, at) in [
+        ("Book->where(.code->lower() == \"a\")", "KS_TYPE", "code"),
+        ("Book->where((.code ?? \"\") == \"a\")", "KS_TYPE", "code"),
+        ("Book->where(.pages->lower() == \"a\")", "KS_TYPE", "lower"),
+        (
+            "Book->where((.title + \"a\") == \"a\")",
+            "KS_TYPE",
+            "(.title + \"a\")",
+        ),
+        ("Book->where((.pages + .title) > 1)", "KS_TYPE", ".title"),
+        (
+            "Book->where((.genre ?? Genre.novel) == Genre.novel)",
+            "KS_TYPE",
+            "(.genre ?? Genre.novel)",
+        ),
+        ("Book->where((.pages + \"a\") > 1)", "KS_TYPE", "\"a\""),
+        ("Book->where(.pages / 2 > 1)", "KS_ARGUMENT", ".pages / 2"),
+        ("Book->where(1 + .pages > 1)", "KS_ARGUMENT", "1 + .pages"),
+    ] {
+        project().refused(&format!("{MODELS}echo {call}"), code, at);
+    }
+}
+
+// A library's `Uuid` gives a model its own ID as `Id` does, and no database
+// numbers it, so a new row has to bring it.
+#[test]
+fn a_uuid_key_is_an_id_of_its_model_that_is_given() {
+    let p = project();
+    p.put(
+        "orm.kscript",
+        &format!("{LIB}export type Uuid with [string] {{ min: 36, max: 36 }}\n"),
+    );
+    let models = "orm Country { id: orm.Uuid, name: string }
+orm City { id: orm.Id, country_id: Country.Id, name: string }
+let at: Country.Id = \"7f2c0b54-6a0e-4a3b-9a1e-0d3c5b6a7f10\"
+let city: City.Id = 1
+";
+    p.parity(
+        &format!("{models}echo City->where(.country_id == at)"),
+        &["{field: country_id, op: eq, value: 7f2c0b54-6a0e-4a3b-9a1e-0d3c5b6a7f10}"],
+    );
+    for (call, code, at) in [
+        ("City->where(.country_id == city)", "KS_TYPE", "city"),
+        (
+            "Country->create(name: \"France\")",
+            "KS_FIELD",
+            "Country->create(name: \"France\")",
+        ),
+    ] {
+        p.refused(&format!("{models}echo {call}"), code, at);
+    }
+}
+
+// An application names steps of its own on the rows of one model. They keep
+// the model, so the library's verbs and checked conditions follow them.
+#[test]
+fn a_step_that_takes_a_models_query_keeps_the_model() {
+    let p = project();
+    p.put(
+        "orm.kscript",
+        &format!(
+            "{LIB}export fn noted(self: Model, text: string): Model => self->set(\"notes\", \"{{self.notes}}{{text}};\")\n"
+        ),
+    );
+    let steps = "orm Film { id: orm.Id, title: string }
+fn long(self: Book.Query, least: int): Book.Query => self->noted(\"long {least}\")
+fn sold(self: Book.Query): Book.Query => self->noted(\"sold\")
+fn plain(books: Book.Query): Book.Query => books
+";
+    p.parity(
+        &format!(
+            "{MODELS}{steps}echo Book->long(3)->sold()->told()
+echo Book->sold()->where(.pages > 1)
+echo plain(Book->sold())->where(.sold)"
+        ),
+        &[
+            "id: filled\nauthor_id: authors.id \nlong 3;sold;",
+            "{field: pages, op: gt, value: 1}",
+            "{field: sold, op: eq, value: true}",
+        ],
+    );
+    for (call, code, at) in [
+        ("echo Film->sold()", "KS_TYPE", "Film->sold()"),
+        ("echo plain(Film)", "KS_TYPE", "plain(Film)"),
+        ("echo Book->sold()->where(.pagez > 1)", "KS_ENUM", "pagez"),
+        (
+            "fn other(self: Book.Query): Book.Query => Film->noted(\"x\")",
+            "KS_TYPE",
+            "Film->noted(\"x\")",
+        ),
+    ] {
+        p.refused(&format!("{MODELS}{steps}{call}"), code, at);
+    }
+}
+
+// The model a condition is checked against is the one of the value it is asked
+// of, never one that an earlier call gave.
+#[test]
+fn a_condition_takes_no_model_from_an_earlier_call() {
+    let p = project();
+    p.put(
+        "safes.kscript",
+        "import \"./orm.kscript\" as orm
+export struct Lock { code: private string }
+export orm Safe with [Lock] { id: orm.Id }
+export orm Memo { id: orm.Id, code: hidden string = \"h\" }
+export fn safes(x: int): orm.Model => Safe
+export fn notes(x: int): orm.Model => Memo
+",
+    );
+    let shelf = "import \"./safes.kscript\" as safes
+orm Pad { id: orm.Id, code: string }
+struct Shelf {
+    n: int
+    fn pads(): Pad.Query => Pad()
+}
+";
+    for make in ["safes.safes", "safes.notes"] {
+        for test in [".code == \"x\"", ".code->contains(\"x\")"] {
+            let program = format!(
+                "{MODELS}{shelf}fn go(pick: fn(int): orm.Model): string {{
+    let a = Shelf(n: 1)->pads()
+    return pick(1)->where({test})
+}}
+echo go({make})"
+            );
+            p.refused(&program, "KS_TYPE", &format!("pick(1)->where({test})"));
+        }
+    }
+    // A method of a struct that returns a model's rows keeps the model.
+    p.parity(
+        &format!("{MODELS}{shelf}echo Shelf(n: 1)->pads()->where(.code == \"x\")"),
+        &["{field: code, op: eq, value: x}"],
+    );
+    // A function type may name the rows of a model.
+    p.parity(
+        &format!("{MODELS}fn run(f: fn(Book.Query): string): string => \"ran\"\necho 1"),
+        &["1"],
+    );
+}
+
 #[test]
 fn a_condition_that_does_not_fit_the_model_is_refused() {
     let p = project();
@@ -147,9 +316,9 @@ fn a_condition_that_does_not_fit_the_model_is_refused() {
             "contains",
         ),
         (
-            "Book->where(.title->lower() == \"x\")",
+            "Book->where(.title->upper() == \"x\")",
             "KS_ARGUMENT",
-            ".title->lower()",
+            ".title->upper()",
         ),
         ("Book->where(.title->trim())", "KS_METHOD", "trim"),
         (
