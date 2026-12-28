@@ -1,5 +1,6 @@
 //! `allowPlainHttp` of the application: the lock records it, `--locked` refuses
 //! a change of it, and no package can set it.
+#![cfg(feature = "host")]
 use std::{fs, path::Path, process::Command};
 
 fn kscript(root: &Path, args: &[&str]) -> String {
