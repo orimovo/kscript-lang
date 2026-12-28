@@ -2,7 +2,7 @@
 // declared type lacks is a mistake there. Values that are already typed, maps
 // and parsed text keep projecting onto the declared fields at run time.
 use super::*;
-use crate::syntax::Child;
+use crate::{refinement::Rule, syntax::Child};
 
 pub(super) const CIRCLE: &str =
     "This default leads back to itself. Write the field that closes the circle";
@@ -12,6 +12,76 @@ impl<'a> Compiler<'a, '_> {
     /// each one's record, whose defaults code generation adds.
     pub(super) fn strict_literal(&self, e: &Expr, expected: &str) -> Result<()> {
         self.literal(e, expected, true)
+    }
+
+    /// ```` ```json Repo ```` is `text->parseJson()` checked as `Repo`, and
+    /// the block is held to that type here already.
+    pub(super) fn typed_block(
+        &mut self,
+        block: &Expr,
+        (body, from): (&str, usize),
+        shape: &(String, usize, usize),
+    ) -> Result<String> {
+        let (written, start, end) = shape;
+        let at = (*start, *end);
+        if self.blocks().contains_key("json") {
+            let text = "A block that a library reads takes no type";
+            return Err(err("KS_TYPE", at, text));
+        }
+        let kind = self.cx.checked_type(self.module, written, at)?;
+        self.check_block(body, from, &kind, at)?;
+        let text = self.key(body);
+        self.emit(Op::String(text));
+        let method = self.key("parseJson");
+        self.emit(Op::Method(method as u32, 0));
+        self.spans[self.body.ops.len() - 1] = (block.start, block.end);
+        self.cast("any", &kind, None)?;
+        Ok(kind)
+    }
+
+    /// The check that the program runs, run while building. A type with a
+    /// `check:` is held to its other rules. One with a `tidy:` changes what
+    /// it takes first, so only the JSON is read here.
+    fn check_block(&self, body: &str, from: usize, kind: &str, at: Span) -> Result<()> {
+        let value = crate::codec::parse_or_stop(body).map_err(|stop| {
+            let stop = from + stop;
+            err(
+                "KS_BAD_JSON",
+                (stop, stop + 1),
+                "This json block is not JSON",
+            )
+        })?;
+        let rules = &self.cx.program.rules;
+        let hooked = self.cx.kind_runs_code(kind);
+        if hooked && self.cx.kind_tidies(kind) {
+            return Ok(());
+        }
+        let bare: Vec<Rule>;
+        let rules = match hooked {
+            true => {
+                let bare_of = |rule: &Rule| Rule {
+                    hooks: vec![],
+                    ..rule.clone()
+                };
+                bare = rules.iter().map(bare_of).collect();
+                &bare[..]
+            }
+            false => &rules[..],
+        };
+        let Err(code) = Rule::kind(kind, value.clone(), rules, 0, false) else {
+            return Ok(());
+        };
+        let failure = crate::refinement::locate(value, kind, rules, false).remove(0);
+        let (path, expected) = (&failure.path, &failure.expected);
+        let place = match &*failure.code {
+            _ if path.is_empty() => String::new(),
+            "KS_FIELD" => format!(": {path} is missing"),
+            "KS_REFINEMENT" => format!(": {path} breaks a rule of its type"),
+            _ => format!(": {path} must be {expected}"),
+        };
+        let name = crate::refinement::name(kind, rules);
+        let text = format!("This block does not fit {name}{place}");
+        Err(err(&code, at, &text))
     }
 
     /// Checks each plain value in a literal that is built as untyped data, so a

@@ -11,6 +11,7 @@ use std::{
 
 const LIBRARY: &str = r#"
 export fn info(name: string): map? => hostStat(name)
+export fn made(name: string): int? => hostCreated(name)
 export fn list(folder: string, deep: bool): map => hostList(folder, deep)
 export fn text(name: string): string => hostRead(name)
 export fn create(name: string, text: string): bool => hostWrite(name, text)
@@ -383,6 +384,25 @@ show("sub", true)"#;
                 "sub/a=0 sub/deep/ sub/deep/c.txt=0 false 0".to_owned(),
             ]
         );
+    });
+}
+
+#[test]
+fn a_time_of_creation_needs_the_read_grant_and_follows_no_link() {
+    let project = Project::new("made");
+    let before = |data: &Path| {
+        fs::write(data.join("a.txt"), "a").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("a.txt", data.join("link")).unwrap();
+    };
+    let main = r#"echo files.made("nothing") == null"#;
+    project.both(main, &READ, before, |result, _| {
+        assert_eq!(result, Ok(vec!["true".to_owned()]));
+    });
+    project.refused(main, &["--write", "data"], "KS_GRANT");
+    #[cfg(unix)]
+    project.both(r#"echo files.made("link")"#, &READ, before, |result, _| {
+        assert_eq!(result, Err("KS_GRANT".into()));
     });
 }
 

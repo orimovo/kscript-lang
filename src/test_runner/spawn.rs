@@ -212,24 +212,36 @@ pub(super) fn restart(
     }
 }
 
-/// Keeps one process of `serve` running: started again after each saved file,
-/// with the code of now. One that ended waits for the next save.
+/// Keeps one process of `serve` running. One that ended is started again after
+/// a saved file, and with `again` one that runs is too.
 #[cfg(feature = "ide")]
-pub(super) fn keep(command: impl Fn() -> Result<Command>, name: &str, roots: &[PathBuf]) {
+pub(super) fn keep(
+    command: impl Fn() -> Result<Command>,
+    name: &str,
+    roots: &[PathBuf],
+    again: bool,
+) {
     loop {
-        let before = seen(roots);
+        let mut before = seen(roots);
         // Its input stays open as long as this process lives.
         let started = command().and_then(|mut command| start(&mut command));
         let mut started = started.ok();
         if started.is_none() {
             eprintln!("NOTE Cannot start kscript {name}");
         }
-        while seen(roots) == before {
+        loop {
             if let Some(one) = &mut started
                 && let Ok(Some(status)) = one.child.try_wait()
             {
                 eprintln!("NOTE kscript {name} ended ({status}). It starts again after a save");
                 started = None;
+            }
+            let now = seen(roots);
+            if now != before {
+                if again || started.is_none() {
+                    break;
+                }
+                before = now;
             }
             std::thread::sleep(LOOK);
         }

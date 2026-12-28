@@ -791,3 +791,55 @@ fn serve_keeps_a_worker_beside_the_site() {
     child.kill().unwrap();
     child.wait().unwrap();
 }
+
+/// The worker takes up a saved change itself, so `serve` does not start it
+/// again: one that does not load leaves it running as before.
+#[cfg(all(unix, feature = "debug"))]
+#[test]
+fn serve_leaves_a_saved_change_to_the_worker() {
+    use std::io::{BufRead, BufReader};
+    let jobs = Jobs::new("saved");
+    let project = &jobs.0;
+    let manifest = fs::read_to_string(project.0.join("kscript.json")).unwrap();
+    crate::dev_run::web(project);
+    let mut manifest: Value = serde_json::from_str(&manifest).unwrap();
+    manifest["dependencies"]["acme/web"] = json!({"path":"web","host":["listen"]});
+    project.write("kscript.json", &manifest.to_string());
+    let main = "import \"./jobs.kscript\" as jobs\nimport \"acme/web\" { next }\nlet _ = next()\n";
+    project.write("main.kscript", main);
+    project.ok(&["lock", "main.kscript"]);
+    project.ok(&["lock", "main.kscript", "--env", "dev"]);
+    project.write("done", "");
+    project.write("most", &"x".repeat(1_000_000));
+    let root = project.0.to_str().unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_kscript"));
+    let mut child = command
+        .current_dir(&project.0)
+        .env_remove("KSCRIPT_ENV")
+        .args(["serve", "main.kscript", "--listen", "127.0.0.1:0"])
+        .args(["--with-worker", "--read", root, "--edit", root])
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let (tell, told) = std::sync::mpsc::channel();
+    let log = BufReader::new(child.stderr.take().unwrap());
+    std::thread::spawn(move || {
+        for line in log.lines().map_while(Result::ok) {
+            let _ = tell.send(line);
+        }
+    });
+    until(|| jobs.turns() > 1);
+    project.write("jobs.kscript", "not a program (\n");
+    let wait = Duration::from_secs(30);
+    let mut said = std::iter::from_fn(|| told.recv_timeout(wait).ok());
+    let kept = said.any(|line| {
+        assert!(!line.contains("kscript worker ended"), "{line}");
+        line.contains("The worker goes on as before")
+    });
+    child.kill().unwrap();
+    child.wait().unwrap();
+    // The worker goes on writing until it ends, a little after the site.
+    std::thread::sleep(Duration::from_secs(8));
+    assert!(kept);
+}

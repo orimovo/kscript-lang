@@ -61,7 +61,10 @@ pub(super) fn complete(
 ) -> Option<crate::Result<Value>> {
     let found = site(s.get(..pos)?)?;
     let code = if found.values {
-        format!("{}fn typedBlock(edge: {}) {{ edge.", found.head, found.kind)
+        format!(
+            "{}fn genericBlock(edge: {}) {{ edge.",
+            found.head, found.kind
+        )
     } else {
         format!("{}{}.", found.head, found.kind)
     };

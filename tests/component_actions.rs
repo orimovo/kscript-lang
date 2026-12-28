@@ -785,6 +785,18 @@ fn a_computed_value_is_a_pure_read() {
         p.refused(&kept),
         ("KS_COMPUTED".into(), "slow(count)".into())
     );
+    // Nor is forgetting it.
+    let forgets = format!(
+        "{}fn clearing(): string {{ forget(slow)\n return \"\" }}\n",
+        kept.replace(
+            "computed mark(): string => slow(count)",
+            "computed mark(): string => clearing()"
+        )
+    );
+    assert_eq!(
+        p.refused(&forgets),
+        ("KS_COMPUTED".into(), "clearing()".into())
+    );
     // Many reads in a long page stay within the expansion limit.
     let many = format!(
         "</form><p>{}{}</p>",

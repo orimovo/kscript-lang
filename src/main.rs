@@ -764,6 +764,14 @@ fn command(
     if matches!(action, "run" | "serve") {
         process::end_with_run();
     }
+    // A script with a `finally` tidies up when Ctrl+C stops it.
+    #[cfg(feature = "host")]
+    let site = serves;
+    #[cfg(not(feature = "host"))]
+    let site = false;
+    if action == "run" && !site && compiled.program.finishes() {
+        meter::tidy::watch();
+    }
     // A server starts it once its rights are set.
     #[cfg(feature = "host")]
     if action == "run" {
@@ -897,9 +905,15 @@ fn command(
             }
             // Checked and locked, and nothing listens yet.
             #[cfg(feature = "ide")]
-            local_service::migrate_as_asked(modules[0].root(), locked)?;
+            local_service::migrate_as_asked(modules[0].root(), locked, dev)?;
             #[cfg(feature = "ide")]
-            dev_run::beside(modules[0].root(), extra)?;
+            {
+                dev_run::beside(modules[0].root(), extra, locked)?;
+                // An environment starts it after its services.
+                if lifecycle.is_none() {
+                    dev_run::start();
+                }
+            }
             // The page shows lines of the project. `--locked` is how a site in
             // use starts, so it never has one.
             #[cfg(feature = "ide")]
@@ -2532,7 +2546,7 @@ fn main() -> ExitCode {
         #[cfg(all(feature = "host", feature = "ide"))]
         let args = match args {
             Ok(mut args) => {
-                dev_run::end_with_serve();
+                dev_run::end_with_starter();
                 if let Some(ran) = dev_run::switches(&mut args)? {
                     return Ok(ran);
                 }
@@ -2565,8 +2579,13 @@ fn main() -> ExitCode {
     let result = run();
     runtime::at_end();
     runtime::remove_scratch();
+    let stopped = meter::tidy::came().then(|| ExitCode::from(meter::tidy::STATUS as u8));
     match result {
-        Ok(status) => status,
+        Ok(status) => stopped.unwrap_or(status),
+        // Where a person or a script reads the output, Ctrl+C says no more.
+        Err(_) if stopped.is_some() && (human || runtime::printed()) => {
+            ExitCode::from(meter::tidy::STATUS as u8)
+        }
         Err(error) => {
             let status = match error["code"].as_str() {
                 Some("KS_INPUT" | "KS_USAGE") => 2,
@@ -2607,7 +2626,7 @@ fn main() -> ExitCode {
                     std::io::Write::write_all(&mut std::io::stdout(), line.as_bytes())
                 };
             }
-            ExitCode::from(status)
+            stopped.unwrap_or(ExitCode::from(status))
         }
     }
 }

@@ -575,7 +575,14 @@ impl Analysis<'_> {
                     &self.source[brace + 1..start]
                 )
             }
-            None => self.source[..start].to_owned(),
+            None => match crate::editor::written_on_fence(self.source, start) {
+                Some((fence, typed)) => format!(
+                    "{}null\nlet typed_block: {}",
+                    &self.source[..fence],
+                    &self.source[typed..start]
+                ),
+                None => self.source[..start].to_owned(),
+            },
         };
         let Some((_, tokens)) = syntax::cursor(&code) else {
             data["items"] = json!([]);

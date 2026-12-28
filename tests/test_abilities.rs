@@ -424,6 +424,50 @@ fn a_child_checks_and_runs_with_the_rights_of_the_run() {
 }
 
 #[test]
+fn what_a_test_starts_reads_the_computer_only_when_the_run_may() {
+    let p = Project::new("");
+    p.write(
+        "app/who.kscript",
+        "echo os.machine != \"\" ? \"known\" : \"unknown\"\n",
+    );
+    locked(&p, "who.kscript");
+    cases(
+        &p,
+        &[
+            "assert(os.machine != \"\")",
+            "assert(test.run(\"who.kscript\")->get(\"output\") == \"known\\n\")",
+            "assert(test.cli([\"run\", \"who.kscript\"]).output->contains(\"known\"))",
+            "let built = test.build(\"who.kscript\")\nassert(test.exec(built.built).output == \"known\\n\")",
+        ],
+    );
+    assert_eq!(p.failures(&[]).len(), 4, "{}", p.test(&[]));
+    // Also beside `--app-data`, whose folder the runner names last.
+    for rights in [
+        &["--read-computer"][..],
+        &["--read-computer", "--app-data"][..],
+    ] {
+        assert!(p.failures(rights).is_empty(), "{}", p.test(rights));
+    }
+
+    // A test of a library has none, in its cases and in what it starts.
+    let manifest = fs::read_to_string(p.0.join("app/kscript.json")).unwrap();
+    let manifest: Value = serde_json::from_str(&manifest).unwrap();
+    let test = manifest["dependencies"]["kscript/test"].clone();
+    let manifest = json!({"schemaVersion":1,"name":"acme/app","kind":"library","version":"1.0.0",
+        "exports":{".":"hello.kscript"},"dependencies":{"kscript/test":test}});
+    p.write("app/kscript.json", &manifest.to_string());
+    cases(
+        &p,
+        &[
+            "assert(os.machine != \"\")",
+            "assert(test.run(\"who.kscript\")->get(\"output\") == \"known\\n\")",
+        ],
+    );
+    let refused = p.failures(&["--read-computer"]);
+    assert_eq!(refused.len(), 2, "{refused:?}");
+}
+
+#[test]
 fn a_started_program_downloads_only_with_the_flag() {
     let p = Project::new(
         "import \"kscript/test\" as test\nfn testSays() { echo test.run(\"env.kscript\")->get(\"output\") }\n",

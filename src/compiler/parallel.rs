@@ -16,12 +16,14 @@ const HOST: &str = "A parallel entry can only read through the host";
 /// operation or Redis command the host itself knows is a read. Anything not listed is refused,
 /// so a new operation stays out until it is added here.
 #[cfg(feature = "host")]
-const READS: [&str; 10] = [
+const READS: [&str; 11] = [
     "hostRead",
     "hostReadBytes",
     "hostByteLength",
     "hostInRequest",
     "hostServiceRead",
+    // What goes before it: the databases that the program lists.
+    "hostNamed",
     "hostRedisRead",
     // Every thread finds the values the program started with.
     "hostSetting",
@@ -308,7 +310,7 @@ impl Context<'_> {
                         Op::Method(k, _)
                             if matches!(
                                 &*self.program.strings[k as usize],
-                                "#slotGet" | "#slotPut"
+                                "#slotGet" | "#slotPut" | "#slotDrop"
                             ) =>
                         {
                             SLOT

@@ -696,6 +696,33 @@ mod protocol {
     }
 
     #[test]
+    fn the_type_of_a_json_block_is_renamed_and_completed() {
+        let Some(mut c) = Client::editor() else {
+            return;
+        };
+        let uri = "untitled:typed-block";
+        let source = "struct Repo { name: string }\nlet r = ```json Repo\n{\"name\": \"k\"}\n```\necho r.name";
+        assert_eq!(c.open(uri, source), json!([]));
+        assert_eq!(
+            c.request("textDocument/definition", point(uri, 1, 17))["range"],
+            span(0, 7, 11)
+        );
+        let mut p = point(uri, 0, 8);
+        p["newName"] = json!("Project");
+        let edit = c.request("textDocument/rename", p);
+        let edits = edit["changes"][uri].as_array().unwrap();
+        assert!(
+            edits.iter().any(|e| e["range"] == span(1, 16, 20)),
+            "{edit}"
+        );
+        let typed = "struct Repo { name: string }\nlet r = ```json Re";
+        c.open("untitled:typing", typed);
+        let answer = c.request("textDocument/completion", point("untitled:typing", 1, 18));
+        let items = answer["items"].as_array().unwrap();
+        assert!(items.iter().any(|item| item["label"] == "Repo"), "{answer}");
+    }
+
+    #[test]
     fn renaming_a_struct_reaches_derived_fields() {
         let Some(mut c) = Client::editor() else {
             return;

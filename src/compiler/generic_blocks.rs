@@ -142,7 +142,7 @@ fn line(text: &str) -> Option<Line> {
 impl<'a> Compiler<'a, '_> {
     /// Turns the block on the stack into `kind<node, edge>`. `false` when the
     /// value is no block of a library that can.
-    pub(super) fn typed_block(
+    pub(super) fn generic_block(
         &mut self,
         value: Option<&Expr>,
         kinds: &[String],
@@ -166,7 +166,7 @@ impl<'a> Compiler<'a, '_> {
         };
         self.check_access(owner, parts, at)?;
         self.check_access(owner, of, at)?;
-        self.check_block(body, *from, [node, edge])?;
+        self.check_lines(body, *from, [node, edge])?;
         let parsed = self.slot()?;
         self.emit(Op::Store(parsed));
         let held = self.slot()?;
@@ -190,7 +190,7 @@ impl<'a> Compiler<'a, '_> {
         Ok(true)
     }
 
-    fn check_block(&self, body: &str, from: usize, [node, edge]: [&String; 2]) -> Result<()> {
+    fn check_lines(&self, body: &str, from: usize, [node, edge]: [&String; 2]) -> Result<()> {
         // A flag is false on the edges that do not have it.
         let mut read = vec![];
         let mut flags: Vec<String> = vec![];

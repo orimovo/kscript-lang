@@ -52,6 +52,7 @@ pub(crate) use settings::{is_settings, settings_lock, settings_report};
 mod exposure;
 mod filters;
 pub(crate) use exposure::library as model_library;
+mod generic_blocks;
 mod index;
 #[cfg(feature = "debug")]
 pub(crate) mod inspect;
@@ -60,7 +61,6 @@ mod iteration;
 mod literals;
 mod mappings;
 mod schema;
-mod typed_blocks;
 mod written;
 use literals::CIRCLE;
 pub(crate) use literals::near_miss;
@@ -76,6 +76,7 @@ mod scoped;
 pub(crate) mod shell;
 mod suggest;
 mod tables;
+mod takes;
 #[cfg(feature = "lsp")]
 pub(crate) use tables::declared_table;
 mod unions;
@@ -359,9 +360,12 @@ fn literal(e: &Expr, blocks: &Blocks<'_>) -> Option<std::result::Result<Val, Str
         E::Float(n) => Ok(Val::Float(*n)),
         E::Null => Ok(Val::Null),
         E::Str(s) => Ok(Val::Str(s.as_str().into())),
-        E::Fence { label, body, .. } if !blocks.contains_key(label.as_str()) => {
-            Ok(Val::Str(body.as_str().into()))
-        }
+        E::Fence {
+            label,
+            body,
+            shape: None,
+            ..
+        } if !blocks.contains_key(label.as_str()) => Ok(Val::Str(body.as_str().into())),
         E::Money(s) | E::Duration(s) | E::Handle(s) => Val::literal(s),
         _ => Val::literal(patterns::pattern_text(e)?),
     })
@@ -572,6 +576,11 @@ struct Context<'a> {
     // Methods of a composed interface that read fields only a composing type
     // has. They are callable on the composing types, not on the interface.
     self_only: Vec<usize>,
+    /// The methods that change `this`, and their names. `wrote_this` is set
+    /// while one is probed.
+    takes: HashSet<usize>,
+    take_names: HashSet<String>,
+    wrote_this: bool,
     names: Vec<HashMap<&'a str, usize>>,
     type_ids: Vec<HashMap<&'a str, usize>>,
     declarations: Vec<&'a Refinement>,
@@ -1032,6 +1041,9 @@ impl<'a> Context<'a> {
             pick_copies: 0,
             twins: vec![],
             self_only: vec![],
+            takes: HashSet::new(),
+            take_names: HashSet::new(),
+            wrote_this: false,
             blocks: vec![],
             names: vec![],
             type_ids: vec![HashMap::new(); modules.len()],
@@ -2788,6 +2800,7 @@ fn compile_with_root(
             cx.self_only.push(fid);
         }
     }
+    cx.find_takers();
     let mut sources = vec![];
     let mut own = vec![];
     for id in 0..=cx.functions.len() {
@@ -2800,6 +2813,7 @@ fn compile_with_root(
         let copied = cx.stamped.values().any(|&(_, stamp)| stamp == id);
         let mut c = Compiler::blank(&mut cx, m, function);
         c.copied = copied;
+        c.takes_this = c.cx.takes.contains(&id);
         c.next = c.cx.next.get(&id).cloned();
         #[cfg(feature = "lsp")]
         {
@@ -2993,6 +3007,10 @@ struct Compiler<'a, 'b> {
     // What null checks currently prove, the slots assigned so far and the
     // depth of inline local functions.
     facts: Facts,
+    /// This body is a method that changes `this`, or is probed for that.
+    takes_this: bool,
+    /// The next call is written as a method call, so it may take `this` back.
+    direct: bool,
     assigned: Vec<usize>,
     // Record literals already held to their type: module, span and rule, in
     // order. A literal compiled for a second type keeps the last one.
@@ -3073,6 +3091,8 @@ impl<'a, 'b> Compiler<'a, 'b> {
             caught: vec![],
             loops: vec![],
             facts: Facts::new(),
+            takes_this: false,
+            direct: false,
             assigned: vec![],
             expanding: 0,
             next: None,
@@ -3217,7 +3237,8 @@ impl Compiler<'_, '_> {
             if f.result.as_deref() == Some(f.name.as_str()) {
                 self.bind(&p.name, kind, false)?;
             } else {
-                self.declare(&p.name, kind, false)?;
+                let mutable = i == 0 && self.takes_this && p.name == "this";
+                self.declare(&p.name, kind, mutable)?;
             }
             if let Some((model, _)) = self.cx.query_of(self.module, &p.ty)
                 && let Some(b) = self
@@ -3250,7 +3271,7 @@ impl Compiler<'_, '_> {
             ));
         }
         self.emit(Op::Null);
-        self.emit(Op::Return);
+        self.emit_return()?;
         Ok(())
     }
     fn layout(&mut self, slots: Vec<usize>) -> usize {
@@ -3515,7 +3536,7 @@ impl Compiler<'_, '_> {
             if wanted.iter().all(|a| a == "any") {
                 return Ok(());
             }
-            if self.typed_block(value, &wanted, where_)? {
+            if self.generic_block(value, &wanted, where_)? {
                 return Ok(());
             }
             if !given.iter().all(|a| a == "any") {
@@ -4129,6 +4150,7 @@ impl Compiler<'_, '_> {
                             "Use var for a mutable binding",
                         ));
                     }
+                    self.note_write(name);
                     if !path.is_empty() {
                         self.assign_path(&b, path, op, value)?;
                         continue;
@@ -5170,9 +5192,16 @@ impl Compiler<'_, '_> {
             return Err(err("KS_SYNTAX", span(e), message));
         }
         if let E::Fence {
-            label, start, body, ..
+            label,
+            start,
+            from,
+            body,
+            shape,
         } = &e.kind
         {
+            if let Some(shape) = shape {
+                return self.typed_block(e, (body, *from), shape);
+            }
             let key = self.key(body);
             self.emit(Op::String(key));
             let Some(&owner) = self.blocks().get(label.as_str()) else {
@@ -5870,6 +5899,7 @@ impl Compiler<'_, '_> {
                         if owner != self.module {
                             self.cx.check_grants(self.module, owner, self.at)?;
                         }
+                        self.direct = true;
                         return self.bind_call(owner, method, args, Some((&t, v)));
                     }
                 }
@@ -6466,7 +6496,7 @@ impl Compiler<'_, '_> {
                 }
                 // The host opens no database that the program does not list.
                 // Sent also without one, so that no earlier list stays.
-                if n == "hostService" {
+                if n == "hostService" || n == "hostServiceRead" {
                     let names = self.cx.databases.join(",");
                     let names = self.key(&names);
                     self.emit(Op::String(names));
@@ -6496,6 +6526,15 @@ impl Compiler<'_, '_> {
                 let key = self.key(&format!("|{ty}"));
                 self.emit(Op::Boundary(key));
                 return Ok("bool".into());
+            }
+            // A name of the program's own stands before this one.
+            E::Name(n)
+                if n == "forget"
+                    && !self.scopes.iter().any(|s| s.contains_key("forget"))
+                    && !self.cx.names[self.module].contains_key("forget")
+                    && !self.cx.modules[self.module].imports.contains_key("forget") =>
+            {
+                return self.forget_kept(args, span(target));
             }
             E::Name(n) if n == "assert" => {
                 // Synthetic trees and editor overlays can bypass file parsing.
@@ -6605,8 +6644,9 @@ impl Compiler<'_, '_> {
         }
         self.bind_call(owner, id, args, None)
     }
-    /// `os.name` and `script.dir`, where the file gives `os` or `script` no
-    /// meaning of its own. Neither needs a grant.
+    /// `os.name`, `script.dir` and the computer's own facts, where the file
+    /// gives `os` or `script` no meaning of its own. The first two need no
+    /// grant, the others `--read-computer` when they run.
     #[cfg(feature = "host")]
     fn computer_fact(&self, v: &Expr, name: &str, at: Span) -> Result<Option<&'static str>> {
         let E::Name(word) = &v.kind else {
@@ -6614,6 +6654,9 @@ impl Compiler<'_, '_> {
         };
         let op = match (word.as_str(), name) {
             ("os", "name") => "hostOs",
+            ("os", "temp") => "hostTemp",
+            ("os", "user") => "hostUser",
+            ("os", "machine") => "hostMachine",
             ("script", "dir") => "hostScript",
             _ => return Ok(None),
         };
@@ -6628,8 +6671,15 @@ impl Compiler<'_, '_> {
             return Ok(None);
         }
         // Where the program is on this computer is not for a package to know.
-        if op == "hostScript" && !module.own() {
-            let message = "script.dir is for the application's own files. Pass it to the package";
+        if op != "hostOs" && !module.own() {
+            let message = match op {
+                "hostScript" => {
+                    "script.dir is for the application's own files. Pass it to the package"
+                }
+                _ => {
+                    "os.temp, os.user and os.machine are for the application's own files. Pass the value to the package"
+                }
+            };
             return Err(err("KS_GRANT", at, message));
         }
         Ok(Some(op))
@@ -6768,8 +6818,10 @@ impl Compiler<'_, '_> {
         args: &[Arg],
         receiver: Option<(&str, &Expr)>,
     ) -> Result<String> {
+        let direct = std::mem::take(&mut self.direct);
         let at = self.at;
-        let kind = self.bind_parts(owner, id, args, receiver)?;
+        let written = receiver.filter(|_| direct);
+        let kind = self.bind_parts(owner, id, args, receiver, written)?;
         // Set after the arguments, whose own calls set it too.
         let f = self.cx.functions[id - 1].1;
         let result = f.result.as_deref();
@@ -6777,10 +6829,20 @@ impl Compiler<'_, '_> {
         Ok(kind)
     }
 
-    /// `sql.on("reports")` names a database that the application lists. A name
-    /// that only the run can tell is for the host.
-    fn listed_database(&self, args: &[Arg]) -> Result<()> {
-        let Some(value) = args.first().map(|arg| &arg.value) else {
+    /// `sql.on("reports")`, `orm Sale(database: "reports")` and a migration
+    /// header like it name a database that the application lists. A name that
+    /// only the run can tell is for the host.
+    fn listed_database(&self, owner: usize, called: &str, args: &[Arg]) -> Result<()> {
+        let package = || self.cx.modules[owner].package();
+        let (value, header) = match called {
+            "on" if package() == Some(crate::modules::SQL) => (args.first(), false),
+            "block" if matches!(package(), Some("kscript/orm" | "kscript/migration")) => {
+                let named = args.iter().find(|a| a.label.as_deref() == Some("database"));
+                (named, true)
+            }
+            _ => return Ok(()),
+        };
+        let Some(value) = value.map(|arg| &arg.value) else {
             return Ok(());
         };
         match &value.kind {
@@ -6789,6 +6851,13 @@ impl Compiler<'_, '_> {
                 span(value),
                 "The application does not list this database. Add its name under \"databases\" of \"kscript/sql\" in kscript.json",
             )),
+            E::Str(_) => Ok(()),
+            // Text that data built is refused as such, by the parameter. A
+            // constant would hide the database from a model that refers to
+            // this one.
+            _ if header && self.is_written(value) => {
+                Err(err("KS_CONST", span(value), "database: is written as text"))
+            }
             _ => Ok(()),
         }
     }
@@ -6799,11 +6868,10 @@ impl Compiler<'_, '_> {
         id: usize,
         args: &[Arg],
         receiver: Option<(&str, &Expr)>,
+        written: Option<(&str, &Expr)>,
     ) -> Result<String> {
         let f = self.cx.functions[id - 1].1;
-        if f.name == "on" && self.cx.modules[owner].package() == Some(crate::modules::SQL) {
-            self.listed_database(args)?;
-        }
+        self.listed_database(owner, &f.name, args)?;
         let model = self.receiver_model.take();
         // A picked call may add no run-time check of its own.
         let picked = std::mem::take(&mut self.picked_call);
@@ -7203,8 +7271,14 @@ impl Compiler<'_, '_> {
             self.emit(Op::Unwritten(id as u32, PICKED_CALL));
         }
         self.emit(Op::Call(id as u32, key as u32));
+        // A pick is refused when it runs, so nothing is taken back there.
+        let back = if !picked && self.cx.takes.contains(&id) {
+            self.take_back(owner, f, written.map(|(_, value)| value))?;
+            updates::Back::Nothing
+        } else {
+            updates::Back::of(f, |f| self.cx.gives_value(owner, f))
+        };
         let called = self.body.ops.len();
-        let back = updates::Back::of(f, |f| self.cx.gives_value(owner, f));
         if let Some(g) = generic {
             // A variable no argument fixed is `any`.
             self.hold_contracts(owner, g, &mut inferred);

@@ -447,9 +447,11 @@ pub(super) fn serve_command(
     };
     let mut command = crate::this_program(false).map_err(|_| "KS_TEST_PROCESS")?;
     command.current_dir(folder).arg("serve").arg(path);
-    let rights = rights()?;
-    let own = rights.chunks_exact(2).filter(|pair| pair[0] != "--listen");
-    command.args(own.flatten());
+    let mut rights = rights()?;
+    if let Some(at) = rights.iter().position(|flag| flag == "--listen") {
+        rights.drain(at..at + 2);
+    }
+    command.args(rights);
     command.args(["--listen", &address.to_string()]);
     if locked {
         command.arg("--locked");
@@ -552,6 +554,8 @@ fn run(file: &str, input: &str, words: Vec<String>) -> std::result::Result<Val, 
             let pairs = test.grants.chunks_exact(2);
             command.args(pairs.filter(|pair| pair[0] == "--read-env").map(|p| &p[1]));
         } else {
+            // Before the grants: the folder of `--app-data` stays last.
+            command.args(system::test_has_computer().then_some("--read-computer"));
             command.args(&test.grants);
         }
         (command, test.library)
@@ -668,11 +672,14 @@ fn rights() -> std::result::Result<Vec<String>, String> {
     }
     // A program that was built would use the person's own folders.
     let pairs = test.grants.chunks_exact(2);
-    Ok(pairs
+    let mut rights: Vec<String> = pairs
         .filter(|pair| pair[0] != "--app-data")
         .flatten()
         .cloned()
-        .collect())
+        .collect();
+    // It has no value, so it is not among the pairs.
+    rights.extend(system::test_has_computer().then(|| "--read-computer".to_owned()));
+    Ok(rights)
 }
 
 /// A home of its own, so that a program finds no settings of the person.
