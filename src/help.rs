@@ -59,7 +59,7 @@ const FOOTER: &str = "\nTry 'kscript help build' or 'kscript lib --help'.\n";
 
 macro_rules! run_usage {
     () => {
-        r#"kscript run FILE [WORDS] [--gc-stats] [--locked]
+        r#"kscript run FILE [WORDS] [--gc-stats] [--timings] [--locked]
   kscript FILE.kscript [WORDS]
   kscript -r 'CODE' [WORDS]     Run code as a file of this folder would
 

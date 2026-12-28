@@ -1507,3 +1507,31 @@ fn wait_pauses_with_no_grant_and_the_deadline_ends_it() {
         "2"
     );
 }
+
+/// Parity rows 14-111 and 15-011.
+#[cfg(feature = "debug")]
+#[test]
+fn timings_name_each_function_with_its_calls() {
+    let s = Script::new(
+        "fn twice(n: int): int => n * 2\nfn both(): int => twice(1) + twice(2)\necho both()\n",
+    );
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_kscript"))
+        .arg("run")
+        .arg(s.0.join("main.test.kscript"))
+        .arg("--timings")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains("\"output\":\"6\""),
+        "{out:?}"
+    );
+    let report = String::from_utf8_lossy(&out.stderr);
+    let calls = |name: &str| {
+        let line = report.lines().find(|line| line.ends_with(name));
+        line.and_then(|line| line.split_whitespace().nth(2))
+            .map(str::to_owned)
+    };
+    assert_eq!(calls("twice").as_deref(), Some("2"), "{report}");
+    assert_eq!(calls("both").as_deref(), Some("1"), "{report}");
+}

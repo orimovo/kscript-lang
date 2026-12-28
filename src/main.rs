@@ -155,6 +155,8 @@ mod test_app;
 mod test_data;
 #[cfg(feature = "testing")]
 mod test_runner;
+#[cfg(feature = "debug")]
+mod timings;
 mod title;
 #[cfg(all(feature = "host", feature = "ide"))]
 mod tls;
@@ -648,7 +650,9 @@ fn command(
         && !test_child()
         && !extra
             .iter()
-            .any(|s| s == "--serve" || s.starts_with("--listen") || s == "--gc-stats")
+            .any(|s| {
+            s == "--serve" || s.starts_with("--listen") || s == "--gc-stats" || s == "--timings"
+        })
         && service
         && web_entry(&modules);
     #[cfg(all(feature = "host", feature = "ide"))]
@@ -674,6 +678,7 @@ fn command(
     #[cfg(feature = "host")]
     let extra = if action == "run"
         && extra != ["--gc-stats"]
+        && extra != ["--timings"]
         && (extra.iter().any(|flag| system::budget_flag(flag))
             || compiled
                 .program
@@ -716,8 +721,16 @@ fn command(
         process::end_with_run();
     }
     let omitted = std::cell::Cell::new(0);
+    #[cfg(feature = "debug")]
+    let timed = action == "run" && extra == ["--timings"];
     let run = || {
         let execute = || {
+            #[cfg(feature = "debug")]
+            if timed {
+                let (text, missing) = timings::run(&compiled.program, &compiled.symbols)?;
+                omitted.set(missing);
+                return Ok(text);
+            }
             #[cfg(all(feature = "host", feature = "ide"))]
             if let Some(ran) = reload::run() {
                 return ran;
@@ -874,6 +887,8 @@ fn command(
                 "The entry did not listen. Use an HTTP handler that calls http.receive().",
             ))
         }
+        #[cfg(feature = "debug")]
+        "run" if extra == ["--timings"] => Ok(printed(run()?)),
         "run" if extra == ["--gc-stats"] => {
             let (result, stats) = gc::measure(run);
             let gc = json!({
