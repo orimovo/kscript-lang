@@ -68,7 +68,7 @@ def accepted(cli, source):
     if run.returncode == 0 and reply == {"schemaVersion": 1, "result": {"diagnostics": []}}:
         return True
     errors = reply.get("diagnostics")
-    if (run.returncode == 3 and "result" not in reply and isinstance(errors, list)
+    if (run.returncode == 1 and "result" not in reply and isinstance(errors, list)
             and errors and all(isinstance(e, dict) and isinstance(e.get("code"), str)
                                and e["code"].startswith("KS_") for e in errors)):
         return False
