@@ -580,6 +580,15 @@ fn serving_leaves_a_stylesheet_of_your_own_alone() {
     put("v.kscript", BLOCK);
     run(&components);
     assert_eq!(read("components.css"), OWN, "a block");
+    // By hand the file stays as well, and the command says that it did nothing.
+    let by_hand = Command::new(env!("CARGO_BIN_EXE_kscript-css"))
+        .env_remove("KSCRIPT_ENV")
+        .current_dir(&project.0)
+        .args(components)
+        .output()
+        .unwrap();
+    assert!(!by_hand.status.success(), "{by_hand:?}");
+    assert_eq!(read("components.css"), OWN, "by hand");
     put("theme.css", OWN);
     put("theme.ks.css", "p { color: red }\n");
     put("new.ks.css", "p { color: red }\n");
