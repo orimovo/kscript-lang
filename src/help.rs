@@ -456,7 +456,9 @@ FILE             This program only
 --tests          The tests, in the development lock only"#
         }
         "tree" => "kscript tree FILE [--why PACKAGE] [--locked]",
-        "routes" => "kscript routes [FILE] [--locked]\n\nList every route with its method, handler, name, guards and types.",
+        "routes" => {
+            "kscript routes [FILE] [--locked]\n\nList every route with its method, handler, name, guards and types."
+        }
         #[cfg(feature = "host")]
         "env" => {
             "kscript env [FILE] [--env NAME] [--read-env NAME]\n\nList the environments of the project, the one that runs and why, and where each\nsetting has its value from. A value from a .env file or the shell is never shown."

@@ -197,9 +197,7 @@ fn typed(graph: &[Module], at: usize, f: &Function, path: &str, row: &mut Value)
             Some("object") => row["body"] = value,
             Some(_) => {
                 let required = p.default.is_none() && !p.optional && !p.ty.ends_with('?');
-                params.push(
-                    json!({"name":p.name,"in":"query","required":required,"schema":value}),
-                );
+                params.push(json!({"name":p.name,"in":"query","required":required,"schema":value}));
             }
             None => {}
         }

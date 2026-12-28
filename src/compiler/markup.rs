@@ -224,7 +224,10 @@ impl Compiler<'_, '_> {
                     format!("data-refused={quote}"),
                     format!("An unsafe {attribute} value was left out"),
                 ));
-                ("openUrl", vec![opening.clone(), attribute.clone(), next.clone()])
+                (
+                    "openUrl",
+                    vec![opening.clone(), attribute.clone(), next.clone()],
+                )
             }
             Markup::Url(url) => ("escapeUrl", vec![url.0.clone(), url.1.clone()]),
             Markup::Path => ("escapePath", vec![]),
@@ -249,7 +252,12 @@ impl Compiler<'_, '_> {
         let mut params = function.params.iter();
         let typed = function.params.len() == literals.len() + 1
             && function.generic.is_none()
-            && function.result.as_deref() == Some(if refused.is_some() { "string?" } else { "string" })
+            && function.result.as_deref()
+                == Some(if refused.is_some() {
+                    "string?"
+                } else {
+                    "string"
+                })
             && params.next().is_some_and(|p| p.ty == "any")
             && params.all(|p| p.ty == "string");
         if !typed {

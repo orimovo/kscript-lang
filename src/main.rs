@@ -152,10 +152,10 @@ mod test_data;
 #[cfg(feature = "testing")]
 mod test_runner;
 mod title;
+#[cfg(all(feature = "host", feature = "ide"))]
+mod tls;
 mod update;
 mod values;
-#[cfg(all(feature = "host", feature = "tls"))]
-mod tls;
 mod version;
 #[cfg(all(feature = "host", feature = "ide"))]
 mod versions;
@@ -776,7 +776,7 @@ fn command(
         "bytecode" => Ok(compiled.disassemble()),
         #[cfg(feature = "host")]
         "serve" => {
-            #[cfg(feature = "tls")]
+            #[cfg(feature = "ide")]
             let (placed, front) = {
                 let mut placed = placed.to_vec();
                 let developing = modules::environment::developing(modules[0].root());
@@ -793,7 +793,7 @@ fn command(
                     "Check the listener and permissions with 'kscript help serve'.",
                 )
             })?;
-            #[cfg(feature = "tls")]
+            #[cfg(feature = "ide")]
             if front {
                 system::behind_front();
             }

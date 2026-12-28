@@ -28,12 +28,12 @@ mod grants;
 #[cfg(feature = "host")]
 pub(crate) mod http;
 pub(crate) mod index;
-pub(crate) mod route_table;
 #[cfg(all(feature = "host", feature = "ide"))]
 mod jobs;
 #[cfg(feature = "host")]
 mod live;
 mod locks;
+pub(crate) mod route_table;
 mod source;
 pub use source::Source;
 mod manifest;
@@ -712,7 +712,9 @@ pub(crate) fn policy_lines(root: &Module) -> std::result::Result<String, &'stati
             continue;
         }
         for value in values.as_array().into_iter().flatten() {
-            let Some(value) = value.as_str() else { continue };
+            let Some(value) = value.as_str() else {
+                continue;
+            };
             if key == "errorPage" {
                 lines.push(format!("{key}\t{}", error_page(root.root(), value)?));
             } else {
@@ -725,6 +727,7 @@ pub(crate) fn policy_lines(root: &Module) -> std::result::Result<String, &'stati
 
 /// The page of `errorPage` as one line, with `\x01` for each line feed. It may
 /// not lead out of the project.
+#[cfg(feature = "host")]
 fn error_page(root: &Path, file: &str) -> std::result::Result<String, &'static str> {
     const MOST: u64 = 64 * 1024;
     let why = "http.errorPage names a UTF-8 file of up to 64KB inside the project";

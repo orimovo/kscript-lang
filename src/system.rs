@@ -1117,7 +1117,7 @@ pub(crate) fn asked<E>(
 // delegates listen, grants the default loopback listener.
 // A run or standalone program still needs both --serve and a listener.
 /// The front of HTTPS has said the address that visitors use.
-#[cfg(feature = "tls")]
+#[cfg(feature = "ide")]
 pub(crate) fn behind_front() {
     HOST.with_borrow_mut(|host| host.announce_http = false);
 }
@@ -1589,8 +1589,7 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         | "hostServiceBytes" => 2,
         "hostEnv" | "hostStat" | "hostCreateFolder" | "hostAsk" | "hostAskHidden"
         | "hostPrintError" | "hostRoute" | "hostDigest" | "hostRandom" | "hostSetClock"
-        | "hostErrorPage"
-        | "hostExtend" => 1,
+        | "hostErrorPage" | "hostExtend" => 1,
         "hostList" | "hostCopy" | "hostReplace" | "hostAppend" | "hostMove" | "hostDelete"
         | "hostNote" | "hostTell" | "hostCookie" | "hostReadOrNull" => 2,
         "hostSeal" => 3,

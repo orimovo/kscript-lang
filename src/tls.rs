@@ -8,7 +8,9 @@ use rustls::{
 };
 use std::{
     io::{self, Read, Write},
-    net::{IpAddr, Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs, UdpSocket},
+    net::{
+        IpAddr, Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs, UdpSocket,
+    },
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, MutexGuard,
@@ -113,7 +115,9 @@ fn read(flags: &mut Vec<String>) -> Result<Asked, String> {
                 let found = value.to_socket_addrs().ok().and_then(|mut all| all.next());
                 asked.listen = found.ok_or("The address to listen on is not known")?;
             }
-            "--trust-proxy" => return Err("HTTPS here and a proxy in front do not go together".into()),
+            "--trust-proxy" => {
+                return Err("HTTPS here and a proxy in front do not go together".into());
+            }
             _ => kept.push(flag),
         }
     }
@@ -156,12 +160,18 @@ fn development(listen: IpAddr) -> Result<Pair, String> {
         .ok_or("No home folder for the development certificate")?;
     let folder = PathBuf::from(home).join(".kscript").join("tls");
     let mut names = vec!["localhost".to_owned(), "127.0.0.1".into(), "::1".into()];
-    let other = if listen.is_unspecified() { local() } else { listen };
+    let other = if listen.is_unspecified() {
+        local()
+    } else {
+        listen
+    };
     if !other.is_loopback() {
         names.push(other.to_string());
     }
     // One for each address of this computer that it names.
-    let file = names.get(3).map_or("localhost".into(), |n| n.replace(':', "-"));
+    let file = names
+        .get(3)
+        .map_or("localhost".into(), |n| n.replace(':', "-"));
     let cert = folder.join(format!("dev-{file}.pem"));
     let key = cert.with_extension("key");
     // A year, well inside what a certificate here lasts.
@@ -171,7 +181,9 @@ fn development(listen: IpAddr) -> Result<Pair, String> {
     };
     if !fresh(&cert) || !key.is_file() {
         let fail = |e: rcgen::Error| e.to_string();
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default();
         let year = 1970 + (now.as_secs() / 31_556_952) as i32;
         let mut params = rcgen::CertificateParams::new(names).map_err(fail)?;
         params.not_before = rcgen::date_time_ymd(year, 1, 1);
@@ -223,7 +235,8 @@ fn accept(listener: TcpListener, each: impl Fn(TcpStream) + Send + Sync + 'stati
 }
 
 fn lock(tls: &Mutex<ServerConnection>) -> MutexGuard<'_, ServerConnection> {
-    tls.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    tls.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 fn flush(tls: &mut ServerConnection, mut to: &TcpStream) -> io::Result<()> {
@@ -273,7 +286,9 @@ fn head(head: &[u8], visitor: IpAddr) -> Option<Vec<u8>> {
     for (at, line) in head.split_inclusive(|&b| b == b'\n').enumerate() {
         let name = line.split(|&b| b == b':').next().unwrap_or_default();
         let name = name.to_ascii_lowercase();
-        if at > 0 && (name.trim_ascii().starts_with(b"x-forwarded-") || name.trim_ascii() == b"forwarded") {
+        if at > 0
+            && (name.trim_ascii().starts_with(b"x-forwarded-") || name.trim_ascii() == b"forwarded")
+        {
             continue;
         }
         out.extend_from_slice(line);
@@ -402,6 +417,12 @@ mod tests {
             sent.unwrap(),
             b"GET / HTTP/1.1\r\nX-Forwarded-For: 192.0.2.7\r\nX-Forwarded-Proto: https\r\nHost: a\r\n\r\n"
         );
-        assert!(head(b"GET / HTTP/1.1\r\nA: 1\nX-Forwarded-For: 1\r\n\r\n", visitor).is_none());
+        assert!(
+            head(
+                b"GET / HTTP/1.1\r\nA: 1\nX-Forwarded-For: 1\r\n\r\n",
+                visitor
+            )
+            .is_none()
+        );
     }
 }

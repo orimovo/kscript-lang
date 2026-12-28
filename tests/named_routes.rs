@@ -251,7 +251,10 @@ fn a_program_lists_its_routes_with_types() {
         &format!(
             "{}\nexport fn tableJson(): string => \"[]\"\n\
              export fn table(): list => tableJson()->parseJson() ?? []\n",
-            ROUTES.replace("handle(self: State, value: string): string => value", "handle(self: State, value: any): string => \"ok\"")
+            ROUTES.replace(
+                "handle(self: State, value: string): string => value",
+                "handle(self: State, value: any): string => \"ok\""
+            )
         ),
     );
     p.put(
@@ -287,6 +290,9 @@ echo routes.table()->toJson()
     {
         let (status, data, _) = p.invoke(&["routes", "main.kscript"]);
         assert_eq!(status, Some(0), "{data}");
-        assert_eq!(data["result"]["lines"][0], "GET /shop/:id  show  name bookPage");
+        assert_eq!(
+            data["result"]["lines"][0],
+            "GET /shop/:id  show  name bookPage"
+        );
     }
 }

@@ -66,7 +66,11 @@ pub(super) fn policy(policy: &Value) -> Result<Value, Wrong> {
             // A file of the project, read into the program when it is compiled.
             "errorPage" => match value.as_str() {
                 Some(path) if page_path(path) => vec![path.into()],
-                _ => return Err(wrong("Give a file of the project, such as \"errors/500.html\"")),
+                _ => {
+                    return Err(wrong(
+                        "Give a file of the project, such as \"errors/500.html\"",
+                    ));
+                }
             },
             "log" if value == "requests" => vec!["requests".into()],
             "log" => return Err(wrong("Give \"requests\" for a line for every request")),
