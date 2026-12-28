@@ -492,8 +492,9 @@ pub mod stop {
         use super::{ASKED, INTERRUPTED, SeqCst};
 
         unsafe extern "system" {
+            // As `terminal` declares it.
             fn SetConsoleCtrlHandler(
-                handler: unsafe extern "system" fn(u32) -> i32,
+                handler: Option<unsafe extern "system" fn(u32) -> i32>,
                 add: i32,
             ) -> i32;
         }
@@ -508,7 +509,7 @@ pub mod stop {
 
         pub fn watch() {
             // SAFETY: `ask` stays valid for as long as the process runs.
-            unsafe { SetConsoleCtrlHandler(ask, 1) };
+            unsafe { SetConsoleCtrlHandler(Some(ask), 1) };
         }
     }
 
