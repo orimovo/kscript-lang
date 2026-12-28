@@ -54,6 +54,7 @@ mod deep_input;
 mod default_tables;
 mod deploy_steps;
 mod derived_types;
+mod dev_run;
 mod diagnostics;
 mod discovery;
 mod doc_attributes;

@@ -79,6 +79,13 @@ jobs:
           - { os: windows-11-arm, platform: windows-arm64 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
+    # One output for each platform: a matrix leg sets only its own.
+    outputs:
+      linux-x64: ${{ steps.digests.outputs.linux-x64 }}
+      linux-arm64: ${{ steps.digests.outputs.linux-arm64 }}
+      macos-x64: ${{ steps.digests.outputs.macos-x64 }}
+      windows-x64: ${{ steps.digests.outputs.windows-x64 }}
+      windows-arm64: ${{ steps.digests.outputs.windows-arm64 }}
     env:
       # Linux programs must start on Debian 12.
       BUILD: ${{ startsWith(matrix.os, 'ubuntu') && 'bash tools/debian12.sh' || '' }}
@@ -136,6 +143,18 @@ jobs:
         env:
           PLATFORM: ${{ matrix.platform }}
         run: target/release/kscript build runtime.kscript --app --runtime "dist/kscript-runtime-$PLATFORM"
+      # publish compares these with what it downloads.
+      - id: digests
+        shell: bash
+        working-directory: dist
+        run: |
+          set -euo pipefail
+          if command -v sha256sum >/dev/null; then sum=(sha256sum); else sum=(shasum -a 256); fi
+          {
+            echo "${{ matrix.platform }}<<END"
+            "${sum[@]}" kscript-*
+            echo END
+          } >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
           name: kscript-${{ matrix.os }}
@@ -148,6 +167,8 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    outputs:
+      files: ${{ steps.digests.outputs.files }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -167,6 +188,16 @@ jobs:
           cp "$out/kscript" macos/prod/
           cargo build --locked --release --features host,mcp,fmt,lsp,debug,ide,fast-build --bins --target aarch64-apple-darwin
           cp "$out/kscript" "$out/kscript-fmt" "$out/kscript-css" macos/dev/
+      # package-macos compares these with what it downloads.
+      - id: digests
+        working-directory: macos
+        run: |
+          set -euo pipefail
+          {
+            echo "files<<END"
+            sha256sum */*
+            echo END
+          } >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
           name: release-macos-binaries # ci.yml runs in this run too, with its own
@@ -178,6 +209,8 @@ jobs:
     needs: macos-binaries
     runs-on: macos-15
     timeout-minutes: 20
+    outputs:
+      macos-arm64: ${{ steps.digests.outputs.macos-arm64 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -187,6 +220,16 @@ jobs:
         with:
           name: release-macos-binaries
           path: macos
+      - name: Require each file to be the one macos-binaries built
+        working-directory: macos
+        env:
+          DIGESTS: ${{ needs.macos-binaries.outputs.files }}
+        run: |
+          set -euo pipefail
+          printf '%s\n' "$DIGESTS" > "$RUNNER_TEMP/digests"
+          shasum -a 256 --strict --check "$RUNNER_TEMP/digests"
+          # And nothing besides.
+          diff <(find . -type f | sed 's|^\./||' | sort) <(sed 's/^[0-9a-f]* [ *]//' "$RUNNER_TEMP/digests" | sort)
       # Artifacts drop the executable bit.
       - run: chmod +x macos/*/*
       - name: Fetch and verify the catalogue named by catalogue.json
@@ -205,6 +248,18 @@ jobs:
         run: python3 -B tests/installer/smoke.py --dist dist
       - name: Write the runtime of packaged apps
         run: macos/dev/kscript build runtime.kscript --app --runtime dist/kscript-runtime-macos-arm64
+      # publish compares these with what it downloads.
+      - id: digests
+        shell: bash
+        working-directory: dist
+        run: |
+          set -euo pipefail
+          if command -v sha256sum >/dev/null; then sum=(sha256sum); else sum=(shasum -a 256); fi
+          {
+            echo "macos-arm64<<END"
+            "${sum[@]}" kscript-*
+            echo END
+          } >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
           name: kscript-macos-15
@@ -280,6 +335,22 @@ jobs:
         with:
           name: kscript-macos-15
           path: dist
+      - name: Require each file to be the one its job built
+        working-directory: dist
+        env:
+          DIGESTS: |
+            ${{ needs.package.outputs.linux-x64 }}
+            ${{ needs.package.outputs.linux-arm64 }}
+            ${{ needs.package.outputs.macos-x64 }}
+            ${{ needs.package.outputs.windows-x64 }}
+            ${{ needs.package.outputs.windows-arm64 }}
+            ${{ needs.package-macos.outputs.macos-arm64 }}
+        run: |
+          set -euo pipefail
+          printf '%s\n' "$DIGESTS" | grep . > "$RUNNER_TEMP/digests"
+          sha256sum --strict --check "$RUNNER_TEMP/digests"
+          # And nothing besides.
+          diff <(ls -A | sort) <(sed 's/^[0-9a-f]* [ *]//' "$RUNNER_TEMP/digests" | sort)
       - name: Publish a new preview after verifying all platform pairs
         env:
           GH_TOKEN: ${{ github.token }}

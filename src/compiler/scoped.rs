@@ -3841,9 +3841,29 @@ impl Compiler<'_, '_> {
             .iter()
             .flat_map(|s| s.iter().map(|(k, v)| (k.clone(), v.clone())))
             .collect();
-        let modelled = self.scopes.iter().flat_map(HashMap::values);
-        self.held
-            .extend(modelled.filter(|b| b.model.is_some()).map(|b| b.slot));
+        // Only what the body names: its text is read for names, and a word in a
+        // string counts too, as one there may be read.
+        let start = f.body.iter().map(|stmt| stmt.start).min();
+        let end = f.body.iter().map(|stmt| stmt.end).max();
+        let text = self.cx.modules[self.module]
+            .source
+            .get(start.unwrap_or(0)..end.unwrap_or(0));
+        let named: Option<HashSet<&str>> = text.filter(|text| !text.is_empty()).map(|text| {
+            text.split(|c: char| !c.is_alphanumeric() && c != '_')
+                .collect()
+        });
+        let modelled = self.scopes.iter().flat_map(HashMap::iter);
+        self.held.extend(
+            modelled
+                // Without the text every one is held.
+                .filter(|(name, b)| {
+                    b.model.is_some()
+                        && named
+                            .as_ref()
+                            .is_none_or(|named| named.contains(name.as_str()))
+                })
+                .map(|(_, b)| b.slot),
+        );
         Ok(Lambda {
             function: f.clone(),
             bindings,

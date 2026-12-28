@@ -1,6 +1,6 @@
 # Tests, debugging and errors: old KScript against native
 
-[All areas](README.md). 142 of 150 work.
+[All areas](README.md). 145 of 150 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -113,9 +113,9 @@
 | 14-108 | Read a text block straight into a type | ✅ Works |  | A type on the fence line: ```` ```json Repo ````, also `list<Repo>` and `Page<Repo>`. `check` reports a block that does not fit, with the path. Test: tests/json_types.rs | | |
 | 14-109 | Split a long line of text over several lines | ✅ Works |  | Join pieces with + at the end of each line. A text block keeps its line breaks. A backslash at the end of a line is refused |  |  |
 | 14-110 | The XML way of writing scripts, and kscript convert | ➖ Dropped |  | AGENTS.md: 'Do not introduce an XML script dialect'. docs/docs-parity.md:32 and :101: 'No XML dialect' |  |  |
-| 14-111 | See where a run spends its time | 🔨 Partly | medium | `kscript run FILE --timings` lists the functions by their own time, with total time and calls (developer CLI; tests/language.rs). `console.stopwatch()` times the phases that a script marks and `->timed(name)` each call of a function (kscript-libraries #276) | No time of each phase without marks, and no speedscope file | docs/compiler.md:127 proposes a profile command. Count time per function in the developer build? (15-011) |
-| 14-112 | Save timings for a trace viewer | 🔨 Partly | low | `console.stopwatch()` of `kscript/console` writes its laps with `trace()` in the trace event format that Perfetto opens (kscript-libraries #276). Test: tests/console.test.kscript in kscript-libraries | Only the parts that the script marks as laps. `--timings` writes no trace file |  |
-| 14-113 | Time tests, checks and a running site | 🔨 Partly | medium | each test case says how long it ran: `ms` in JSON, `time` in JUnit (docs/testing.md) | No timing of a check or of a running site |  |
+| 14-111 | See where a run spends its time | ✅ Works | medium | `kscript run FILE --timings` says how long load, compile and run took and lists the functions by their own time, with total time and calls. `console.stopwatch()` times parts that a script marks and `->timed(name)` each call of a function. `--trace FILE.json` opens in speedscope (developer CLI). Test: tests/dev_run.rs, tests/language.rs | | |
+| 14-112 | Save timings for a trace viewer | ✅ Works | low | `kscript run FILE --trace run.json` writes load, compile and each call in the trace event format that Perfetto and speedscope open, up to 100,000 calls. `console.stopwatch()` writes its laps the same way (kscript-libraries #276). Test: tests/dev_run.rs | | |
+| 14-113 | Time tests, checks and a running site | ✅ Works | medium | Each test case says its `ms` in JSON and `time` in JUnit; `kscript check FILE --timings` says load and compile; a developed site writes a line with the time of each local request, and `"log": "requests"` one for every other. Test: tests/dev_run.rs, docs/testing.md | | |
 | 14-114 | Measure how fast a script is | ✅ Works |  | kscript bench FILE runs nine times and checks the output agrees Test: tests/cli.rs |  |  |
 | 14-115 | Throw, catch, rethrow and wrap an error, and always tidy up with finally | ✅ Works |  | throw Name "message", catch A \| B as e, catch word => value, finally, a bare throw and cause: (docs/language.md#exceptions). A lowercase word after catch takes every catchable error Test: tests/methods.rs, tests/typed_errors.rs |  |  |
 | 14-116 | Declare your own error with fields | ✅ Works |  | error OutOfStock { product: string, left: int } Test: tests/typed_errors.rs |  |  |

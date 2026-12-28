@@ -37,6 +37,8 @@ mod currencies;
 mod debug;
 #[cfg(all(feature = "host", feature = "ide"))]
 mod details;
+#[cfg(all(feature = "host", feature = "ide"))]
+mod dev_run;
 #[cfg(feature = "host")]
 mod disk;
 #[cfg_attr(not(feature = "lsp"), allow(dead_code))]
@@ -484,6 +486,8 @@ fn command(
     #[cfg(not(all(feature = "host", feature = "ide")))]
     let loaded = modules::load(path, dev);
     let modules = modules::mistakes::of(loaded, path, dev)?;
+    #[cfg(feature = "debug")]
+    timings::phase("load");
     if print_config {
         return Ok(json!({"config": lint::config(&modules[0])?}));
     }
@@ -567,6 +571,8 @@ fn command(
         };
     }
     let mut compiled = modules::mistakes::of(compiler::compile(&modules), path, dev)?;
+    #[cfg(feature = "debug")]
+    timings::phase("compile");
     #[cfg(feature = "host")]
     system::script_at(&modules[0].path);
     #[cfg(all(feature = "host", feature = "ide"))]
@@ -596,6 +602,10 @@ fn command(
         && let Some(error) = modules::mistakes::joined(doc::errors(&modules[0], &modules))
     {
         return Err(error);
+    }
+    #[cfg(feature = "debug")]
+    if action == "check" {
+        timings::checked(path);
     }
     #[cfg(feature = "host")]
     let still = action == "serve" && extra.iter().any(|flag| flag == "--no-reload");
@@ -681,6 +691,11 @@ fn command(
         })
         && service
         && web_entry(&modules);
+    #[cfg(feature = "debug")]
+    let timed = action == "run" && timings::asked();
+    // A measured run ends by itself.
+    #[cfg(all(feature = "host", feature = "debug"))]
+    let serves = serves && !timed;
     #[cfg(all(feature = "host", feature = "ide"))]
     if serves && modules::at_once() {
         return Err(diagnostic(
@@ -724,6 +739,9 @@ fn command(
     };
     // A person or a script reads it as it comes. JSON is one document.
     let live = action == "run" && plain && extra.is_empty();
+    // The report of a measured run comes with its result.
+    #[cfg(feature = "debug")]
+    let live = live && !timed;
     #[cfg(feature = "host")]
     if (live || plain && action == "serve") && std::io::IsTerminal::is_terminal(&std::io::stderr())
     {
@@ -755,8 +773,6 @@ fn command(
         meter::tidy::watch();
     }
     let omitted = std::cell::Cell::new(0);
-    #[cfg(feature = "debug")]
-    let timed = action == "run" && extra == ["--timings"];
     let run = || {
         let execute = || {
             #[cfg(feature = "debug")]
@@ -877,6 +893,8 @@ fn command(
             // Checked and locked, and nothing listens yet.
             #[cfg(feature = "ide")]
             local_service::migrate_as_asked(modules[0].root(), locked)?;
+            #[cfg(feature = "ide")]
+            dev_run::beside(modules[0].root(), extra)?;
             // The page shows lines of the project. `--locked` is how a site in
             // use starts, so it never has one.
             #[cfg(feature = "ide")]
@@ -925,6 +943,8 @@ fn command(
             ))
         }
         #[cfg(feature = "debug")]
+        #[cfg(feature = "debug")]
+        "run" if timed && extra.is_empty() => Ok(printed(run()?)),
         "run" if extra == ["--timings"] => Ok(printed(run()?)),
         "run" if extra == ["--gc-stats"] => {
             let (result, stats) = gc::measure(run);
@@ -2441,9 +2461,36 @@ fn main() -> ExitCode {
         modules::take_at_once(&mut args);
         args
     });
+    // Only before the command: later words belong to it or to the program.
+    let args = args.map(|mut args| {
+        if let Some(ansi @ ("--ansi" | "--no-ansi")) = args.first().map(String::as_str) {
+            terminal::choose(ansi == "--ansi");
+            args.remove(0);
+        }
+        args
+    });
     let run = || {
         #[cfg(all(feature = "host", feature = "ide"))]
         let args = args.map(modules::shell::from_command_line);
+        #[cfg(all(feature = "host", feature = "ide"))]
+        let args = match args {
+            Ok(mut args) => {
+                dev_run::end_with_serve();
+                if let Some(ran) = dev_run::switches(&mut args)? {
+                    return Ok(ran);
+                }
+                Ok(args)
+            }
+            other => other,
+        };
+        #[cfg(feature = "debug")]
+        let args = match args {
+            Ok(mut args) => {
+                timings::switches(&mut args)?;
+                Ok(args)
+            }
+            other => other,
+        };
         let args = args.and_then(script_words).map_err(misfit);
         #[cfg(all(feature = "host", feature = "ide"))]
         let _round = env::var_os(schedule::ROUND)
