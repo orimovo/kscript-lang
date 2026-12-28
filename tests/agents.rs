@@ -102,16 +102,16 @@ mod developer {
         let p = Project::new();
         p.write(
             "kscript.json",
-            r#"{"schemaVersion":1,"main":"start.kscript","agents":["docs/rules.md"]}"#,
+            r#"{"schemaVersion":1,"main":"start.kscript","agents":["team/rules.md"]}"#,
         );
-        p.write("docs/rules.md", "## Team rules\n\nUse pounds.\n");
+        p.write("team/rules.md", "## Team rules\n\nUse pounds.\n");
         let block = p.agents(&["--print"], 0)["section"].clone();
         let block = block.as_str().unwrap();
         assert!(
             block.contains("Use pounds.\n<!-- kscript agents: end -->"),
             "{block}"
         );
-        p.write("docs/rules.md", "<!-- kscript agents: end -->");
+        p.write("team/rules.md", "<!-- kscript agents: end -->");
         p.agents(&["--print"], 3);
     }
 
