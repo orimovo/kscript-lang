@@ -167,6 +167,8 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    outputs:
+      files: ${{ steps.digests.outputs.files }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -186,6 +188,16 @@ jobs:
           cp "$out/kscript" macos/prod/
           cargo build --locked --release --features host,mcp,fmt,lsp,debug,ide,fast-build --bins --target aarch64-apple-darwin
           cp "$out/kscript" "$out/kscript-fmt" "$out/kscript-css" macos/dev/
+      # package-macos compares these with what it downloads.
+      - id: digests
+        working-directory: macos
+        run: |
+          set -euo pipefail
+          {
+            echo "files<<END"
+            sha256sum */*
+            echo END
+          } >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
           name: release-macos-binaries # ci.yml runs in this run too, with its own
@@ -208,6 +220,16 @@ jobs:
         with:
           name: release-macos-binaries
           path: macos
+      - name: Require each file to be the one macos-binaries built
+        working-directory: macos
+        env:
+          DIGESTS: ${{ needs.macos-binaries.outputs.files }}
+        run: |
+          set -euo pipefail
+          printf '%s\n' "$DIGESTS" > "$RUNNER_TEMP/digests"
+          shasum -a 256 --strict --check "$RUNNER_TEMP/digests"
+          # And nothing besides.
+          diff <(find . -type f | sed 's|^\./||' | sort) <(sed 's/^[0-9a-f]* [ *]//' "$RUNNER_TEMP/digests" | sort)
       # Artifacts drop the executable bit.
       - run: chmod +x macos/*/*
       - name: Fetch and verify the catalogue named by catalogue.json
