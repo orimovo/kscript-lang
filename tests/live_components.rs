@@ -634,7 +634,7 @@ fn a_default_that_leads_back_to_itself_is_named() {
         &format!("{IMPORTS}import \"./cards.kscript\" as cards\nlet b: cards.Board = {{}}\n"),
     );
     let (code, data) = p.run(&["check", "main.kscript"]);
-    assert_eq!(code, Some(3), "{data}");
+    assert_eq!(code, Some(1), "{data}");
     // The file that wrote the default is named, not the one that used it.
     let told = &data["diagnostics"][0];
     assert_eq!(told["code"], "KS_DEFAULT", "{data}");

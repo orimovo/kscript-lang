@@ -799,6 +799,7 @@ impl Program {
     ) -> Result<Option<Val>, String> {
         use Op::*;
         let mut guards: Vec<((usize, usize, usize), bool)> = Vec::new();
+        crate::memory::mark();
         #[cfg(feature = "debug")]
         let mut locals = Kept {
             locals,
@@ -848,7 +849,7 @@ impl Program {
         macro_rules! visit_range {
             ($start:expr, $end:expr) => {
                 if !observed {
-                    let allowed = frames.len() < 256
+                    let allowed = frames.len() < crate::runtime::FRAMES
                         && locals.len() <= 65_536 - reduction::MAX_VALUES
                         && stack.len() <= 65_536 - reduction::MAX_VALUES;
                     ranges.visit(
@@ -911,15 +912,42 @@ impl Program {
         macro_rules! failed {
             ($code:expr, $null:expr) => {{
                 let code: std::string::String = $code.into();
+                let said = crate::memory::mark().filter(|_| code == LIMIT);
                 if !guards.iter().any(|(_, all)| *all) {
                     return Err(code);
                 }
+                // A stop of the whole run comes before a limit of one call.
+                if said.is_some() {
+                    remaining = remaining.saturating_sub(crate::runtime::may_catch()?);
+                    #[cfg(feature = "parallel-exec")]
+                    if state.cancelled() {
+                        return Err("KS_CANCELLED".into());
+                    }
+                    output.late()?;
+                }
                 let places = places(f, frames).collect();
-                match crate::faults::caught(&code, $null, places) {
+                let value = match said {
+                    Some(said) => Some(crate::faults::limit(said, places)),
+                    None => crate::faults::caught(&code, $null, places),
+                };
+                match value {
                     Some(value) => raise!(value, code),
                     None => return Err(code),
                 }
             }};
+        }
+        // An operation whose only catchable failure is a limit of one call.
+        macro_rules! limited {
+            ($result:expr) => {
+                match $result {
+                    Ok(value) => value,
+                    Err(code) => {
+                        let value = failed!(code, false);
+                        stack.push(value);
+                        continue;
+                    }
+                }
+            };
         }
         // Copying captures checks every captured value. Charge that work
         // as steps, so creating values in a loop stays within the budget.
@@ -942,6 +970,25 @@ impl Program {
                 let value = $value;
                 charge!(crate::regex::spent());
                 value
+            }};
+        }
+        // A call too deep is a limit of that call alone, so `catch Limit` takes
+        // it. It is made here, where the call is refused, and nowhere else.
+        macro_rules! too_deep {
+            () => {{
+                let owed = crate::runtime::may_catch()? + frames.len();
+                remaining = remaining.saturating_sub(owed);
+                #[cfg(feature = "parallel-exec")]
+                if state.cancelled() {
+                    return Err("KS_CANCELLED".into());
+                }
+                output.late()?;
+                let code = crate::memory::deep();
+                if !guards.iter().any(|(_, all)| *all) {
+                    return Err(code);
+                }
+                let places = places(f, frames).collect();
+                raise!(crate::faults::limit("Too much recursion", places), code)
             }};
         }
         while remaining > 0 {
@@ -1281,15 +1328,19 @@ impl Program {
                 }
                 Handle(k) => Val::Handle((&strings[k]).into()),
                 Refine(k, nullable, choice) => {
-                    matched!(crate::refinement::refine(
+                    let value = pop!();
+                    matched!(limited!(crate::refinement::refine(
                         &self.rules,
                         k,
-                        pop!(),
+                        value,
                         nullable,
                         choice
-                    )?)
+                    )))
                 }
-                Boundary(k) => match runtime::boundary(pop!(), &strings[k], &self.rules)? {
+                Boundary(k) => match limited!({
+                    let value = pop!();
+                    runtime::boundary(value, &strings[k], &self.rules)
+                }) {
                     Ok(value) => matched!(value),
                     Err(failure) => {
                         let code = runtime::failure_code(&failure);
@@ -1298,9 +1349,15 @@ impl Program {
                     }
                 },
                 CastChoice(k) => runtime::choice(pop!(), &strings[k])?,
-                Parse(k) => matched!(runtime::parse_op(pop!(), &strings[k], &self.rules)?),
+                Parse(k) => {
+                    let value = pop!();
+                    matched!(limited!(runtime::parse_op(value, &strings[k], &self.rules)))
+                }
                 OptionalField(k) => runtime::optional_field(pop!(), &strings[k])?,
-                Cast(k) => matched!(runtime::cast(pop!(), &strings[k], &self.rules)?),
+                Cast(k) => {
+                    let value = pop!();
+                    matched!(limited!(runtime::cast(value, &strings[k], &self.rules)))
+                }
                 CastOwn(k, words) => {
                     let (kind, words) = (&strings[k as usize], &strings[words as usize]);
                     matched!(runtime::cast_own(pop!(), kind, &self.rules, words)?)
@@ -1412,35 +1469,39 @@ impl Program {
                     }
                     let base = locals.len();
                     let count = self.bodies.get(id as usize).ok_or("KS_INSTRUCTION")?.slots;
-                    if frames.len() >= 256 || count > 65_536 - base {
+                    if count > 65_536 - base {
                         return Err(LIMIT.into());
                     }
-                    locals.resize(base + count, Val::Null);
-                    for &slot in args.iter().rev() {
-                        *locals[base..].get_mut(slot).ok_or("KS_STACK")? = pop!();
+                    if frames.len() >= crate::runtime::FRAMES {
+                        too_deep!()
+                    } else {
+                        locals.resize(base + count, Val::Null);
+                        for &slot in args.iter().rev() {
+                            *locals[base..].get_mut(slot).ok_or("KS_STACK")? = pop!();
+                        }
+                        if let Some(method) = method {
+                            method.restore(&mut locals[base..])?;
+                        }
+                        frames.push(std::mem::replace(
+                            f,
+                            Frame {
+                                body: id as usize,
+                                pc: 0,
+                                base,
+                            },
+                        ));
+                        ops = &self.bodies[id as usize].ops;
+                        continue;
                     }
-                    if let Some(method) = method {
-                        method.restore(&mut locals[base..])?;
-                    }
-                    frames.push(std::mem::replace(
-                        f,
-                        Frame {
-                            body: id as usize,
-                            pc: 0,
-                            base,
-                        },
-                    ));
-                    ops = &self.bodies[id as usize].ops;
-                    continue;
                 }
                 Closure(body, layout, signature) => {
-                    let (value, cost) = methods.closure(
+                    let (value, cost) = limited!(methods.closure(
                         body as usize,
                         signature as usize,
                         self.rules.get(signature as usize).ok_or("KS_INSTRUCTION")?,
                         &locals[f.base..],
                         self.slots.get(layout as usize).ok_or("KS_STACK")?,
-                    )?;
+                    ));
                     charge!(cost);
                     value
                 }
@@ -1449,25 +1510,29 @@ impl Program {
                     let id = callee.body;
                     let base = locals.len();
                     let slots = self.bodies.get(id).ok_or("KS_INSTRUCTION")?.slots;
-                    if frames.len() >= 256 || slots < count || slots > 65_536 - base {
+                    if slots < count || slots > 65_536 - base {
                         return Err(LIMIT.into());
                     }
-                    locals.resize(base + slots, Val::Null);
-                    for slot in (0..count).rev() {
-                        locals[base + slot] = pop!();
+                    if frames.len() >= crate::runtime::FRAMES {
+                        too_deep!()
+                    } else {
+                        locals.resize(base + slots, Val::Null);
+                        for slot in (0..count).rev() {
+                            locals[base + slot] = pop!();
+                        }
+                        pop!();
+                        callee.restore(&mut locals[base..])?;
+                        frames.push(std::mem::replace(
+                            f,
+                            Frame {
+                                body: id,
+                                pc: 0,
+                                base,
+                            },
+                        ));
+                        ops = &self.bodies[id].ops;
+                        continue;
                     }
-                    pop!();
-                    callee.restore(&mut locals[base..])?;
-                    frames.push(std::mem::replace(
-                        f,
-                        Frame {
-                            body: id,
-                            pc: 0,
-                            base,
-                        },
-                    ));
-                    ops = &self.bodies[id].ops;
-                    continue;
                 }
                 Group(layout, required) => {
                     runtime::group(&mut locals[f.base..], &self.slots[layout], required)?;

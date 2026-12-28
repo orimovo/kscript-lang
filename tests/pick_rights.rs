@@ -164,7 +164,7 @@ fn arguments_that_do_not_fit_the_method_get_the_built_in() {
 #[test]
 fn a_function_that_uses_a_right_is_still_refused() {
     let program = project(&main("echo help.run(fn(k: string) => net.ping(k))\n"));
-    let found = program.invoke("check", &[], 3);
+    let found = program.invoke("check", &[], 1);
     assert_eq!(found["code"], "KS_GRANT", "{found}");
 }
 
@@ -555,7 +555,7 @@ fn calls_nested_too_deep_on_no_written_type_stop_the_build() {
         for depth in [fits + 1, 20] {
             let program = project_with(types, &nest(depth, wrap));
             let started = std::time::Instant::now();
-            let failed = program.invoke("check", &[], 3);
+            let failed = program.invoke("check", &[], 1);
             assert!(started.elapsed().as_secs() < 60, "{:?}", started.elapsed());
             assert_eq!(failed["code"], "KS_LIMIT", "{failed}");
             assert!(failed.to_string().contains("nest.kscript"), "{failed}");

@@ -75,10 +75,13 @@ impl Project {
     }
 
     fn cli(&self, args: &[&str]) -> Output {
-        self.command(env!("CARGO_BIN_EXE_kscript"))
+        let output = self
+            .command(env!("CARGO_BIN_EXE_kscript"))
             .args(args)
             .output()
-            .unwrap()
+            .unwrap();
+        crate::support::ended(args, &output);
+        output
     }
 
     /// How to start the application on each backend: a program and its first
@@ -120,7 +123,7 @@ fn outcome(output: &Output) -> Result<String, String> {
         };
         return Ok(text.trim_end().to_owned());
     }
-    assert_eq!(output.status.code(), Some(3), "{output:?}");
+    assert!(matches!(output.status.code(), Some(1 | 3)), "{output:?}");
     let printed = String::from_utf8_lossy(&output.stderr);
     let code = reply["diagnostics"][0]["code"].as_str();
     let code = code.or_else(|| printed.split_whitespace().next());

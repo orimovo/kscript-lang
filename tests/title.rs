@@ -36,12 +36,12 @@ fn its_type_completion_and_other_names_are_known() {
     assert_eq!(found["items"], json!(["title()"]));
     for name in ["titleCase", "title_case", "ucwords"] {
         let source = format!("echo 'a b'->{name}()");
-        let error = Program::new(&source).invoke("check", &[], 3);
+        let error = Program::new(&source).invoke("check", &[], 1);
         assert_eq!(error["code"], "KS_METHOD");
         assert!(error["suggestion"].to_string().contains("title"), "{error}");
     }
-    let number = Program::new("let n: int = 'a'->title()").invoke("check", &[], 3);
+    let number = Program::new("let n: int = 'a'->title()").invoke("check", &[], 1);
     assert_eq!(number["code"], "KS_TYPE");
-    let email = Program::new("let a: email = 'a@b.co'\necho a->title()").invoke("check", &[], 3);
+    let email = Program::new("let a: email = 'a@b.co'\necho a->title()").invoke("check", &[], 1);
     assert_eq!(email["code"], "KS_METHOD");
 }

@@ -172,11 +172,11 @@ fn burn(n: int): int {
 fn call_depth_is_per_entry_and_bounded() {
     let down = "fn down(n: int): int => n == 0 ? 0 : down(n - 1) // recurse\n";
     succeeds(
-        &format!("{down}let a = down(250)\nlet b = down(250)\necho a + b"),
+        &format!("{down}let a = down(900)\nlet b = down(900)\necho a + b"),
         "0",
     );
     stops(
-        &format!("{down}let a = down(10)\nlet b = down(300)\necho a + b"),
+        &format!("{down}let a = down(10)\nlet b = down(1100)\necho a + b"),
         "KS_RESOURCE_LIMIT",
         "// recurse",
     );
@@ -241,7 +241,7 @@ fn a_block_reports_the_first_failure_and_shares_the_step_budget() {
 }
 
 fn refused(source: &str, code: &str) {
-    let error = Script::new(source).invoke("check", &[], 3);
+    let error = Script::new(source).invoke("check", &[], 1);
     assert_eq!(error["code"], code, "{source}: {error}");
 }
 
@@ -333,7 +333,7 @@ fn a_deeply_shared_result_type_stays_small() {
         );
     }
     source.push_str("let x: int = r199\n");
-    let error = Script::new(&source).invoke("check", &[], 3);
+    let error = Script::new(&source).invoke("check", &[], 1);
     assert_eq!(error["code"], "KS_TYPE");
     assert!(error["message"].as_str().unwrap().len() < 400, "{error}");
 }

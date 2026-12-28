@@ -52,7 +52,7 @@ fn deep_nesting_is_an_error_and_no_crash() {
     }
     for (name, source) in nested(5000) {
         let (code, codes) = check(&file, &source);
-        assert_eq!(code, Some(3), "{name}: {codes:?}");
+        assert_eq!(code, Some(1), "{name}: {codes:?}");
         assert!(codes.iter().any(|c| c == "KS_SYNTAX"), "{name}: {codes:?}");
     }
     fs::remove_dir_all(&root).unwrap();

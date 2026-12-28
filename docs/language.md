@@ -21,7 +21,7 @@ Use `text->utf8Bytes()` for a `list<int>` of UTF-8 bytes. It has one item for ea
 
 A file larger than 1 MiB is never read at once. It is read in parts, or the host moves it ([rules](security.md#files-from-outside)). See the [tests](../tests/bytes.rs).
 
-JSON and base64url are built in. A type that declares its own method with one of these names keeps it. A type's own method is chosen from the static type, so an interface with its own `toJson` writes whatever that method writes. An imported extension function with one of these names on the same receiver is `KS_METHOD_AMBIGUOUS`. `text->parseJson()` reads strict RFC 8259 JSON into `null`, `bool`, `int`, `float`, text, lists and maps. Integers keep every digit or fail. Malformed input, a repeated key, a lone surrogate, more than 48 levels or an integer outside `int` all throw `Type`. In a request, so do more than 10,000 items in one container, more than 100,000 values in all and more than 1 MiB of text, so `text->parseJson() catch Type => null` handles a hostile body. `value->toJson()` writes text, numbers, booleans, lists and maps with keys in the order they were written; a function throws `Type`. A library decides how one of its maps is written with `map->jsonAs(field)`: it returns the same map, and JSON writes only that entry, or with `null` leaves the value out (an entry disappears, a list item or a lone value is `null`). `hidden` and `private` values stay out as before. A field the map does not hold is `Type`. A type check keeps the choice, unless it drops the named field. Writing to the map drops it, and so does `sortKeys`. `values()` of a record from a visitor comes in the visitor's order, so read its fields by name. `withHidden([..])` uncovers the fields you name and never an entry below them. `text->toBase64Url()` encodes the UTF-8 bytes without padding. `text->fromBase64Url()` returns `string?`: null for padding, other characters, a non-canonical ending or bytes that are not UTF-8. See the [codec tests](../tests/codec.rs).
+JSON and base64url are built in. A type that declares its own method with one of these names keeps it. A type's own method is chosen from the static type, so an interface with its own `toJson` writes whatever that method writes. An imported extension function with one of these names on the same receiver is `KS_METHOD_AMBIGUOUS`. `text->parseJson()` reads strict RFC 8259 JSON into `null`, `bool`, `int`, `float`, text, lists and maps. Integers keep every digit or fail. Malformed input, a repeated key, a lone surrogate, more than 48 levels or an integer outside `int` all throw `Type`. In a request, so do more than 10,000 items in one container, more than 100,000 values in all and more than 1 MiB of text, so `text->parseJson() catch Type => null` handles a hostile body. `value->toJson()` writes text, numbers, booleans, lists and maps with keys in the order they were written; a function throws `Type`. A library decides how one of its maps is written with `map->jsonAs(field)`: it returns the same map, and JSON writes only that entry, or with `null` leaves the value out (an entry disappears, a list item or a lone value is `null`). `hidden` and `private` values stay out as before. A field the map does not hold is `Type`. A type check keeps the choice, unless it drops the named field. Writing to the map drops it, and so does `sortKeys`. `values()` of a record from a visitor comes in the visitor's order, so read its fields by name. `withHidden([..])` uncovers the fields you name and never an entry below them. `text->toBase64Url()` encodes the UTF-8 bytes without padding. `text->fromBase64Url()` returns `string?`: null for padding, other characters, a non-canonical ending or bytes that are not UTF-8. See the [codec tests](../tests/codec.rs). `toJson(pretty: true)` on a list, map or struct puts each item on a line of its own, two spaces a level, for reading.
 
 Every build also gives a seeded generator that matches C# `KScript.Math` bit for bit. `seed->randomGenerator()` takes at least 32 hex characters and returns the generator as a string. A generator never changes: `randomNext()`, `randomFloat()`, `randomInt(low, high)`, `randomPick(list)` and `randomShuffle(list)` each return `{value, next}`, and `next` is the generator for the following draw. The same hosts add `exp()`, `atan2(x)`, `min(other)` and `max(other)` on numbers. Bad input throws `Type`. These are not cryptographic: never use them for secrets or tokens.
 
@@ -1088,6 +1088,27 @@ echo mode(site) == Process.script
 echo mode() == Process.site
 ```
 
+### Operators on a struct
+
+A struct with a method `plus`, `minus` or `times` takes `+`, `-` or `*`, and their `+=` forms on a variable. `a + b` is `a->plus(b)`, so the method decides what the right side may be. `==` stays structural.
+
+```kscript
+struct Point {
+    x: int
+    fn plus(other: Point): Point => Point(x: this.x + other.x)
+}
+echo (Point(x: 1) + Point(x: 2)).x
+```
+
+### A struct's schema
+
+`User.schema` is the JSON Schema of the struct, as a map: its `title`, a `type` for each field, limits and listed values of its types, and the `required` fields. A `private` field is left out; a `hidden` one is described and listed in `required` like any other. A struct inside itself, 8 levels down or after the 256th struct is only `{"type": "object"}`. It is written when the program is built, so no type is read while it runs.
+
+```kscript
+struct User { name: string, age?: int }
+echo User.schema->toJson(pretty: true)
+```
+
 ### Tagged enums
 
 A variant may carry a checked payload, so one type names the expected alternatives of a call. An enum with no payload stays string-backed and unchanged.
@@ -1240,6 +1261,26 @@ echo "{summary.heading} ({summary.estimate})"
 | Limits | All entries spend the same request budget |
 
 The check is conservative: what it cannot prove, it refuses. A callback written in place, such as `items->map(fn(x) => x + 1)`, is allowed. `parallel` is contextual: it stays an ordinary name elsewhere, and an import named `parallel` keeps its library block.
+
+## Spawn and await
+
+`let t = spawn work()` starts a value, and `await t` reads it. The work follows the rules of a [parallel entry](#parallel-blocks): pure work and reads only. `spawn`s on lines one after another start their reads together. Calculations do not run at the same time.
+
+```kscript
+fn total(rows: list<int>): int => rows->sum()
+
+let a = spawn total([1, 2])
+let b = spawn total([3])
+echo await a + await b
+```
+
+| Rule | Detail |
+| --- | --- |
+| Reading | Only `await` reads what `spawn` gave. `spawn` stands only as the value of a `let` |
+| Ending | The work ends where it is spawned, so nothing is left running at the end of a scope |
+| Failures | A failure of the work comes out at the `spawn`. Write `catch` there, as in `spawn work() catch Math => 0` |
+
+Both words are contextual and stay ordinary names elsewhere.
 
 ## Script arguments
 
@@ -1599,8 +1640,9 @@ The output is `1`. The function-level handler returns its value.
 | --- | --- |
 | A `throw` of text, or of a value with text `type` and `message` | Any |
 | `KS_TYPE` from a method call such as `"x"->toInt()`, a value checked in front of a `catch`: [a typed binding or a record for a model library](#catchable-typed-boundary), and [the result of a `fn` with a written result type](#a-result-that-its-caller-can-catch) | Any, as `Type` |
-| [A file that is missing, taken or refused, and a program that ran too long](errors.md#catch-what-goes-wrong-outside): `KS_FILE_MISSING`, `KS_EXISTS`, `KS_NOT_EMPTY`, `KS_IO`, `KS_PROCESS_TIMEOUT` | Any, as `FileNotFound`, `FileExists`, `IO` or `Timeout` |
+| [A file that is missing, taken or refused, and a program that ran too long](errors.md#catch-what-goes-wrong-outside): `KS_FILE_MISSING`, `KS_EXISTS`, `KS_NOT_EMPTY`, `KS_IO`, `KS_FILE_CHANGED`, `KS_PROCESS_TIMEOUT` | Any, as `FileNotFound`, `FileExists`, `IO`, `Conflict` or `Timeout` |
 | [A mistake in a value](errors.md#catch-a-mistake-in-a-value): `KS_INDEX`, `KS_KEY`, `KS_DIV_ZERO`, `KS_OVERFLOW`, and a field, method or operator on null | Only one that names `Index`, `Key`, `Math` or `Null` |
+| Calls nested more than 1,000 deep, a value nested too deeply to check, a pattern with too much work: `KS_RESOURCE_LIMIT` | Only one that names `Limit`. The same code from any other limit is fatal |
 
 Every other runtime diagnostic is fatal. No `catch` or `finally` runs, and the program stops with that code. When nothing takes one of the failures above, the program stops with the code in the table. For example `echo (1 / 0) catch => 5` fails with `KS_DIV_ZERO`, and `echo (1 / 0) catch Math => 5` prints 5. The [language tests](../tests/language.rs) check that this list covers every code the VM and host services return.
 
@@ -1724,6 +1766,20 @@ echo delete({admin: false}, 1) catch Forbidden => "403"
 | Overrides | A composing type's own method replaces the composed one, guard included |
 | Contracts | A bodyless method takes no guard (`KS_SYNTAX`). The struct that meets it guards its own method |
 
+In a `policy` block, a method named `before` that returns `bool?` runs before every ability of the block: `true` allows, `false` refuses and `null` lets the ability decide. Its parameters are the first ones of each ability, such as the person, with the same names and types. A block with `before` has abilities and no `allowed`, which `before` would not be asked for. Anything else is `KS_SIGNATURE`. It holds for `->can`, a direct call of an ability and a resource route alike. Tests: `policy_block::before_decides_for_every_ability_unless_it_answers_null` and `before_is_refused_where_nothing_asks_it`.
+
+```kscript
+import "kscript/policy" as policy
+struct User { admin: bool, name: string }
+struct Post { owner: string }
+policy Post {
+    fn before(user: User): bool? => user.admin ? true : null
+    fn edit(user: User, post: Post): bool => post.owner == user.name
+}
+
+echo Post.edit({admin: true, name: "Ann"}, {owner: "Bo"})
+```
+
 Take the person from a provider or another trusted source. A path segment is the client's choice. Arguments are evaluated by the caller before the policy runs. Keep policies free of effects. Check: `cargo test --locked --all-features --test it function_guards::`.
 
 ## Add-ons
@@ -1757,7 +1813,7 @@ fn rates(day: string): string->retry(5) => load(day)
 | Listings | After a function's header, `->` completes the add-ons in the file or listed in its imports that fit it. `describe FILE` lists every add-on in `addOns` and, on each function of the application, their names in `fits`. `describe kscript/NAME` lists the exported ones. One without a body is never listed. A `- name: text` line in the doc comment documents an argument, and one that names none is `KS_DOC`. ⚠️ An add-on that keeps results is still listed for a function whose body reads the request or runs a `->can` further in, and is refused when it is used |
 | Wrong target | `KS_ADDON_TARGET` at the `->`. Methods, block members, `fn` expressions and nested functions take none |
 | No body | The add-on only declares. Using it is `KS_ADDON_PENDING` |
-| Cost | Each use compiles its own copy, called directly. A call uses one frame for the function, one per add-on and one for the body, out of 256. At most 2,048 made functions 1 MiB of copied source and 1,048,576 forwarded arguments a program (`KS_LIMIT`) |
+| Cost | Each use compiles its own copy, called directly. A call uses one frame for the function, one per add-on and one for the body, out of 1,000. At most 2,048 made functions 1 MiB of copied source and 1,048,576 forwarded arguments a program (`KS_LIMIT`) |
 
 ### Keep a result
 
@@ -2069,6 +2125,7 @@ echo show(Fake())
 | Declaring | Only `fn name(a: T): R` lines, no bodies, fields, defaults, `with` or `requires`. A contract has no constructor. `struct` with a bodyless method is `KS_SYNTAX`. |
 | Meeting | Where a struct value reaches a slot typed as the contract (argument, `let`, field, result, assignment): every contract method must be visible on the struct, composed ones included, with the same parameter names in order, the same parameter types, all required, and an assignable result (`R`, or `R?` in the contract). Anything else is `KS_CONTRACT` at the use, with `related` pointing at the contract line and `requirement` naming the method. ⚠️ A contract method with no result type is met only by a method that returns no value (`=> put(n)` counts when `put` is a function of the same module that returns none), so `item->log(1)` can stand alone on a line |
 | Held value | A dispatch table of function values that call the struct's own methods, the same checked calls as a direct call. The table has only the contract's methods: `->other()` is `KS_METHOD`, there is no field access and no `toJson`. The struct is not exposed or serialized |
+| A method a struct may leave out | `fn label?(): string` in the contract. A call through the contract answers `string?`, null when the struct has no such method: `s->label() ?? "shape"` |
 | Not accepted | A map, `any`, `null` for a non-null slot, or a nullable struct (`KS_TYPE`, `KS_FIELD` or `KS_NULLABLE`). A list of a contract is `KS_CONTRACT` for now |
 | Bounds | `fn name<T: Contract>(item: T)` binds the same way. A result of `T` is the contract |
 | Imports | A contract and a struct may come from different modules. Methods follow the visibility they have to a direct call |

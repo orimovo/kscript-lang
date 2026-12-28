@@ -130,7 +130,7 @@ try { throw Late(message: "now") } catch Late as e { echo "{e.minutes} {e.messag
         ("error Late(exposed, message: \"a\")\n", "KS_MISSING"),
     ] {
         assert_eq!(
-            Script::new(source).invoke("check", &[], 3)["code"],
+            Script::new(source).invoke("check", &[], 1)["code"],
             code,
             "{source}"
         );
@@ -192,7 +192,7 @@ try { fail(1) } catch Gone { echo "no" } catch Missing { echo "child first" } ca
         ),
     ] {
         assert_eq!(
-            Script::new(source).invoke("check", &[], 3)["code"],
+            Script::new(source).invoke("check", &[], 1)["code"],
             code,
             "{source}"
         );
@@ -225,7 +225,7 @@ echo 1
     // What an exposed parent sends, a child sends too.
     let hidden = "error Taken(status: 409, exposed) { seat: string }\nerror Held extends Taken { by: any }\n";
     assert_eq!(
-        Script::new(hidden).invoke("check", &[], 3)["code"],
+        Script::new(hidden).invoke("check", &[], 1)["code"],
         "KS_EXPOSE"
     );
 }

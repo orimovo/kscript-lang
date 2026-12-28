@@ -442,11 +442,13 @@ kscript lock --tests."#
         }
         "check" => {
             r#"kscript check FILE [--fix] [--warnings-as-errors] [--print-config] [--locked]
+kscript check DIR | FILE FILE...
 
-List every mistake in a program and its imports without executing it.
+List every mistake in a program and its imports without executing it. A folder,
+or several files, checks each script, also one that nothing imports.
 
 --fix                    Correct what is certain in the files of the project first
---warnings-as-errors     End with exit code 3 when there is a warning"#
+--warnings-as-errors     End with exit code 1 when there is a warning"#
         }
         "lock" => {
             r#"kscript lock [FILE] [--env dev|local|ci|prod]

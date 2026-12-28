@@ -29,6 +29,6 @@ fn main() {
 #[test]
 fn a_written_result_is_still_given_on_every_path() {
     let program = Program::new("let f = fn(x: int): int { echo x }\necho f(1)");
-    let found = program.invoke("check", &[], 3);
+    let found = program.invoke("check", &[], 1);
     assert_eq!(found["code"], "KS_RETURN", "{found}");
 }

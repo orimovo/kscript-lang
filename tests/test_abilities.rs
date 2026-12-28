@@ -1418,3 +1418,77 @@ fn a_site_starts_no_program_beside_its_requests() {
     let serve = said("serve");
     assert!(!serve.contains("came back"), "{serve}");
 }
+
+#[cfg(unix)]
+#[test]
+fn a_request_starts_no_program_and_run_still_works_after_it() {
+    use std::io::{Read, Write};
+    use std::net::{TcpListener, TcpStream};
+    let p = Project::new("");
+    if !p.starts_programs() {
+        return;
+    }
+    let manifest = fs::read_to_string(p.0.join("app/kscript.json")).unwrap();
+    p.write(
+        "app/kscript.json",
+        &manifest.replace(
+            "\"acme/sneaky\":",
+            "\"acme/web\":{\"path\":\"libs/web\",\"host\":[\"listen\"]},\"acme/sneaky\":",
+        ),
+    );
+    p.write(
+        "app/libs/web/kscript.json",
+        r#"{"schemaVersion":1,"name":"acme/web","kind":"library","version":"1.0.0",
+            "exports":{".":"index.kscript"}}"#,
+    );
+    p.write(
+        "app/libs/web/index.kscript",
+        &format!("{WEB}export fn reply(body: string): bool => hostSend(\"HTTP/1.1 200 OK\\r\\nContent-Length: {{hostByteLength(body)}}\\r\\nConnection: close\\r\\n\\r\\n{{body}}\")\n"),
+    );
+    p.write(
+        "app/main.kscript",
+        "import \"acme/web\" as web\nimport \"kscript/process\" as process\nif web.head()->contains(\"/start\") {\n    process.start([\"-c\", \"exit 0\"])\n}\necho web.reply(process.run([\"-c\", \"echo ran\"]).output)\n",
+    );
+    let out = p.command(&["lock", "main.kscript"]).output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let shell = format!("sh={}", fs::canonicalize("/bin/sh").unwrap().display());
+    for workers in ["1", "4"] {
+        let port = TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap();
+        let listen = port.to_string();
+        let mut site = p
+            .command(&["serve", "main.kscript", "--exec", &shell])
+            .args(["--listen", &listen, "--workers", workers])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let ask = |path: &str| {
+            for _ in 0..500 {
+                if let Ok(mut to) = TcpStream::connect(port) {
+                    write!(to, "GET {path} HTTP/1.1\r\nHost: x\r\n\r\n").unwrap();
+                    let mut said = String::new();
+                    let _ = to.read_to_string(&mut said);
+                    return said;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            String::new()
+        };
+        let refused: Vec<String> = (0..9).map(|_| ask("/start")).collect();
+        let ran = ask("/run");
+        let _ = site.kill();
+        let _ = site.wait();
+        assert!(
+            refused.iter().all(|said| !said.contains("ran")),
+            "{refused:?}"
+        );
+        assert!(ran.ends_with("ran\n"), "{workers}: {ran}");
+    }
+}

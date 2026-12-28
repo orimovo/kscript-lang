@@ -97,7 +97,7 @@ impl Project {
     pub(crate) fn refuses(&self, source: &str, code: &str, at: &str) {
         self.put("main.test.kscript", source);
         let (status, data) = self.run(&["check", "main.test.kscript"]);
-        assert_eq!(status, Some(3), "{data}\n{source}");
+        assert_eq!(status, Some(1), "{data}\n{source}");
         let found = &data["diagnostics"][0];
         assert_eq!(found["code"], code, "{data}\n{source}");
         let start = source.rfind(at).unwrap();
@@ -414,7 +414,7 @@ fn reading_a_form_is_refused_where_it_cannot_work() {
         "main.test.kscript",
         &format!("{head}echo Page.fromForm({{}})"),
     );
-    assert_eq!(p.run(&["check", "main.test.kscript"]).0, Some(3));
+    assert_eq!(p.run(&["check", "main.test.kscript"]).0, Some(1));
     // A local binding of the same name is what the call is on.
     p.put(
         "main.test.kscript",

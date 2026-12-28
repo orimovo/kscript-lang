@@ -119,7 +119,11 @@ impl Project {
     pub(crate) fn refused(&self, body: &str, code: &str, offending: &str) -> Value {
         let source = self.main(body);
         let (status, mut data) = self.invoke(&["check", "main.kscript"]);
-        assert_eq!(status, Some(3), "{body}\n{data}");
+        assert_eq!(
+            status,
+            Some(1),
+            "the model records case that expects {code}"
+        );
         let found = data["diagnostics"][0].take();
         Self::found(&source, &found, code, offending);
         found

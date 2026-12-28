@@ -1,6 +1,6 @@
 # Text and lists: old KScript against native
 
-[All areas](README.md). 99 of 109 work.
+[All areas](README.md). 102 of 109 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -9,7 +9,7 @@
 | 03-003 | Ignore case for letters outside A to Z | ✅ Works |  | `ignoreCase` compares the small letters that `lower()` gives, letter by letter. Test: tests/everyday_values.rs::ignore_case_folds_letters_outside_a_to_z |  |  |
 | 03-004 | Number of characters in a text | ✅ Works, written differently |  | `.length`, the only size spelling (docs/language.md:48) Test: tests/methods.rs::length_is_the_only_size_spelling |  |  |
 | 03-005 | Characters of a text: list, first, last, backwards, part of it | ✅ Works |  | src/values.rs:91,87,88,86,89, and `text[0]` Test: tests/methods.rs::text_and_collection_helpers |  |  |
-| 03-006 | Emoji with a skin tone, flags and accents built from two parts count as one character | 🔨 Partly | low | docs/language.md:38: offsets count Unicode scalar values, so one-part emoji are right | first, last, slice, reverse, chars, mask and .length split 👍🏽 and 🇬🇧 into parts, so cutting a name short can leave a broken character. The old ones kept them whole | docs/language.md:38 records offsets as Unicode scalars. Should `chars` and `slice` get a whole-character form? |
+| 03-006 | Emoji with a skin tone, flags and accents built from two parts count as one character | ✅ Works, written differently | low | `text->graphemes()` of kscript/collections 0.3.0 keeps accents, skin tones, joined emoji and flags whole; `length` and `slice` still count Unicode scalars | | |
 | 03-007 | Split text into lines, blank-line blocks and words | ✅ Works |  | src/values.rs:93,94,98 Test: tests/methods.rs::text_and_collection_helpers |  |  |
 | 03-008 | Read a picture of characters as rows of cells | ✅ Works |  | src/values.rs:95 Test: tests/methods.rs::text_and_collection_helpers |  |  |
 | 03-009 | Every number in a text or a list of texts | ✅ Works |  | src/values.rs:99. For a list: `map` then `flatten` Test: tests/methods.rs::text_and_collection_helpers |  |  |
@@ -23,7 +23,7 @@
 | 03-017 | Pad to a width, and remove a known prefix or suffix | ✅ Works |  | library:collections padStart, padEnd, stripPrefix, stripSuffix (kscript-collections/src/index.kscript:102-116) Test: kscript-collections/src/collections.test.kscript |  |  |
 | 03-018 | Shorten text with an ellipsis, capital first letter, title case | ✅ Works |  | No method. One line each with `slice` and `upper` |  |  |
 | 03-019 | Turn a name into snake, kebab, camel or pascal case | ✅ Works |  | `name->snakeCase()`, `kebabCase()`, `camelCase()`, `pascalCase()` of kscript/collections. Test: libraries/kscript-collections/src/collections.test.kscript in kscript-libraries |  |  |
-| 03-020 | Normalise Unicode text (NFC, NFD, NFKC, NFKD) | ❌ Missing | low | none | Two spellings of é cannot be made equal | Unicode tables cost binary size. Put it behind a provider or a library? |
+| 03-020 | Normalise Unicode text (NFC, NFD, NFKC, NFKD) | 🔨 Partly | low | `text->nfc()` of kscript/url 0.2.0 | No NFD, NFKC or NFKD | Unicode tables cost binary size. Put it behind a provider or a library? |
 | 03-021 | Escape text for HTML | ✅ Works |  | library:html escape (kscript-html/src/index.kscript:1). Typed views escape by themselves Test: kscript-html/src/html.test.kscript |  |  |
 | 03-022 | Percent-encode text for an address | ✅ Works |  | library:collections urlEncode (kscript-collections/src/index.kscript:124) Test: kscript-collections/src/collections.test.kscript |  |  |
 | 03-023 | Decode percent-encoded text | ✅ Works |  | library:query, one line: `query.decode("v=" + text).pairs[0][1]` (kscript-query/src/index.kscript:81). No method of its own, and a bad escape gives an error code instead of the text unchanged Test: kscript-query/src/query.test.kscript |  |  |
@@ -65,7 +65,7 @@
 | 03-059 | Most and least common items, also by a field | ✅ Works |  | src/values.rs:163. Rarest first: `xs->unique()->sortBy(fn(x) => xs->countOf(x))`. By a field: `common()` on the mapped keys, then the first item of each Test: tests/methods.rs::list_transformations_and_map_updates_leave_sources_unchanged |  |  |
 | 03-060 | Keep or drop items of one type | ✅ Works |  | `filter(fn(x) => x->type() in ["int", "float"])` |  |  |
 | 03-061 | Every way to pick some items | ✅ Works |  | `items->combinations(2)` of kscript/collections; `pick[0]` is the first of a pick. Test: libraries/kscript-collections/src/collections.test.kscript in kscript-libraries |  |  |
-| 03-062 | Every order of the items | 🔨 Partly | low | `items->permutations()` of kscript/collections (libraries/kscript-collections/src/collections.test.kscript) | Eight items (40,320 orders) pass the 10,000 item limit until the memory budget is the limit (PR 464) |  |
+| 03-062 | Every order of the items | ✅ Works | low | `items->permutations()` of kscript/collections; eight items give all 40,320 orders (run on 27 December) | | |
 | 03-063 | Median and standard deviation of a list | ✅ Works |  | No method. Two or three lines each with `sortBy`, `average` and `** 0.5` (statistics as a whole: area 04) |  |  |
 | 03-064 | Rows and columns of a grid, turning and flipping it | ✅ Works |  | `g[r][c]`, and one line for the columns. For lines of different lengths, filter the rows long enough first |  |  |
 | 03-065 | Where a value is in a grid | ✅ Works |  | No method. A two-line loop |  |  |
@@ -102,7 +102,7 @@
 | 03-096 | Write rows as CSV, with the columns picked and ordered | ✅ Works |  | library:csv `encode(rows)` for lists of text (kscript-csv/src/index.kscript:71). Two lines turn maps into rows: `rows->map(fn(r) => headers->map(fn(h) => "{r[h] ?? ""}"))->prepend(headers)`. The header is always named by you. Size limits are 03-095 Test: kscript-csv/src/csv.test.kscript |  |  |
 | 03-097 | Save a CSV to a file, and read one back | ✅ Works |  | library:io writeText and readText. writeText only makes new files (KS_EXISTS), so saving the same report twice is area 05 (05-024) |  |  |
 | 03-098 | Convert from one format to another in one call | ✅ Works |  | Two calls: `text->convert(from: yaml)->toJson()` |  |  |
-| 03-099 | A broken csv, json or yaml text block, or a variable declared csv, reported before running | ❌ Missing | low | A fence is plain text until it is converted | A missing quote in a ```csv block shows only when the script runs |  |
+| 03-099 | A broken csv, json or yaml text block, or a variable declared csv, reported before running | 🔨 Partly | low | `check` warns (`KS_BAD_JSON`) about a ```` ```json ```` block that is not JSON (tests/lint.rs) | csv and yaml blocks are read only when the program runs |  |
 | 03-100 | Find a drawn shape in text or a grid | ✅ Works |  | library:mask define and find (kscript-mask/src/index.kscript:111,406). Each match has kind, points and captures Test: kscript-mask/src/mask.test.kscript |  |  |
 | 03-101 | Symbols that stand for a list of values or anything, cells that must agree, several masks at once | ✅ Works |  | library:mask `mask.any()`, a list of values, `mask.capture()`, a list of masks (kscript-mask/src/index.kscript:67,75,406). A regex or function as a symbol is 03-104 Test: kscript-mask/src/mask.test.kscript |  |  |
 | 03-102 | Turned shapes, 3D layers and a repeated stamp | ✅ Works |  | library:mask `rotated`, `repeated`, `rotate`, `mirror`, layers (kscript-mask/src/index.kscript:146,154,406) Test: kscript-mask/src/mask.test.kscript |  |  |
@@ -112,4 +112,4 @@
 | 03-106 | Masks over a large or ragged grid | ✅ Works |  | `mask.find(grid, shape, most: 40000, pad: " ")`. Test: libraries/kscript-mask/src/mask.test.kscript in kscript-libraries |  |  |
 | 03-107 | Mask mistakes and completion in the editor | ✅ Works | low | `kscript check` warns (`KS_MASK`) about an empty drawing and a rule for a symbol it does not have, when both are literals, and completion offers the symbols. Tests: tests/lint.rs, tests/lsp/protocol/editor_rows.rs | | |
 | 03-108 | Change a mask's symbols where it is used, and take a mask or a list of masks as a typed parameter | ✅ Works |  | library:mask `define(kind, mask, symbols)` changes a mask, and `mask.Mask` and `list<mask.Mask>` are parameter types (kscript-mask/src/index.kscript:2,111) Test: kscript-mask/src/mask.test.kscript |  |  |
-| 03-109 | List and text helpers on a value whose type is not written, such as a field of parsed JSON or a callback's item | 🔨 Partly | medium | Core methods such as `filter` work. Library ones (find, any, all, reduce, flatMap, padStart, urlEncode, convert) need `collections.find(data.items, …)` or a typed `let` first | `data.items->find(…)` passes `kscript check` and then stops with KS_METHOD, as if the method did not exist. In the old one `->filter` and `->find` worked alike | Look up imported library methods at run time when the type is unknown, or report the call in `check` with the spelling to use? |
+| 03-109 | List and text helpers on a value whose type is not written, such as a field of parsed JSON or a callback's item | ✅ Works, written differently | medium | `check` tells an imported library method on a value of no written type, with the spelling to use (tests/regex.rs) | | |

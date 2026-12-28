@@ -363,7 +363,7 @@ pub fn planned(input: Val, spec: &str, rules: &[Rule]) -> Result<Val, String> {
         let value = body.get(field)?.clone();
         match checked {
             true => Some(value),
-            false => Rule::kind(kind, value, rules, 0, true).ok(),
+            false => crate::refinement::dropped(Rule::kind(kind, value, rules, 0, true)),
         }
     };
     let mut wrong: Vec<Failure> = vec![];

@@ -55,7 +55,15 @@ impl Project {
             cmd.env("KSCRIPT_ENV", env);
         }
         let out = cmd.output().unwrap();
-        assert_eq!(out.status.code(), Some(status), "{out:?}");
+        assert_eq!(
+            out.status.code(),
+            Some(if status == 3 {
+                crate::support::stopped(args[0])
+            } else {
+                status
+            }),
+            "{out:?}"
+        );
         let answer: Value = serde_json::from_slice(&out.stdout).unwrap();
         if status == 0 {
             answer["result"].clone()

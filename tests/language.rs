@@ -36,7 +36,7 @@ impl Script {
         self.call("run", &[], 0)["output"].clone()
     }
     fn fails(&self, act: &str, code: &str) -> Value {
-        let err = self.call(act, &[], 3);
+        let err = self.call(act, &[], if act == "check" { 1 } else { 3 });
         assert_eq!(err["code"], code, "{err}");
         err
     }
@@ -153,6 +153,26 @@ fn checked_failures() {
             s.native(&s.0.join("main.test.kscript"), code, 3);
         }
     }
+}
+
+/// Parity row 01-123.
+#[test]
+fn a_function_that_never_ends_is_told_of_recursion() {
+    let s = Script::new("fn down(n: int): int => down(n + 1)\necho down(0)\n");
+    let err = s.fails("run", "KS_RESOURCE_LIMIT");
+    assert_eq!(
+        err["message"],
+        "Too much recursion: at most 1000 calls can be inside each other"
+    );
+}
+
+#[test]
+fn a_thousand_calls_can_be_inside_each_other() {
+    let s = Script::new(
+        "fn down(n: int): int => n == 0 ? 0 : 1 + down(n - 1)\necho down(999)\necho [1]->map(fn(x) => down(900))\n",
+    );
+    assert_eq!(s.run(), "999\n[900]");
+    s.native(&s.0.join("main.test.kscript"), "999\n[900]\n", 0);
 }
 
 #[test]
@@ -933,7 +953,7 @@ fn types_in_documentation_examples_exist() {
         .iter()
         .map(|t| t.as_str().unwrap())
         .collect();
-    let planned = ["decimal", "url", "password", "color"];
+    let planned = ["url", "password", "color"];
     for name in planned {
         assert!(
             !known.contains(&name),
@@ -980,8 +1000,10 @@ fn types_in_documentation_examples_exist() {
                         .take_while(|c| c.is_ascii_alphanumeric() || *c == '.')
                         .collect();
                     // A qualified name such as http.Request belongs to a package.
-                    // `fn` starts a function signature.
+                    // `fn` starts a function signature. `set` is written only
+                    // with its item, as `set<int>`, so it is no type alone.
                     if word != "fn"
+                        && word != "set"
                         && word.starts_with(|c: char| c.is_ascii_lowercase())
                         && !word.contains('.')
                     {
@@ -1211,4 +1233,257 @@ fn locals_count_live_slots_not_declarations() {
     Script::new(&live).fails("check", "KS_LIMIT");
     let inner: String = (0..4097).map(|i| format!("let a{i} = {i}\n")).collect();
     Script::new(&format!("if true {{\n{inner}}}")).fails("check", "KS_LIMIT");
+}
+
+/// Parity row 01-007.
+#[test]
+fn pretty_json_puts_one_item_on_a_line() {
+    let s = Script::new(
+        "struct A { name: string, tags: list<string> }\necho A(name: 'x, {', tags: [])->toJson(pretty: true)\necho [1, {}]->toJson(pretty: true)\necho [1]->toJson(pretty: false)\n",
+    );
+    let shown = "{\n  \"name\": \"x, {\",\n  \"tags\": []\n}\n[\n  1,\n  {}\n]\n[1]";
+    assert_eq!(s.run(), shown);
+    s.native(&s.0.join("main.test.kscript"), &format!("{shown}\n"), 0);
+    Script::new("echo [1]->toJson(pretty: 1)\n").fails("check", "KS_TYPE");
+}
+
+/// Parity row 02-095.
+#[test]
+fn a_struct_with_plus_minus_and_times_takes_the_operators() {
+    let source = "struct Point {\n    x: int\n    y: int\n\n    fn plus(other: Point): Point => Point(x: this.x + other.x, y: this.y + other.y)\n    fn minus(other: Point): Point => Point(x: this.x - other.x, y: this.y - other.y)\n    fn times(by: int): Point => Point(x: this.x * by, y: this.y * by)\n}\nlet a = Point(x: 1, y: 2)\nvar b = a + a + a - Point(x: 1, y: 1)\nb += a\nb *= 2\necho b->toJson()\n";
+    let s = Script::new(source);
+    assert_eq!(s.run(), r#"{"x":6,"y":14}"#);
+    s.native(&s.0.join("main.test.kscript"), "{\"x\":6,\"y\":14}\n", 0);
+    // Without the method the operator stays refused, and it takes that type.
+    Script::new("struct A { x: int }\necho A(x: 1) + A(x: 2)\n").fails("check", "KS_OPERATOR");
+    Script::new("struct A {\n    x: int\n    fn plus(other: A): A => other\n}\necho A(x: 1) + 1\n")
+        .fails("check", "KS_TYPE");
+}
+
+/// Parity row 01-127.
+#[test]
+fn a_contract_method_with_a_question_mark_may_be_left_out() {
+    let source = "interface Shape {\n    fn area(): int\n    fn label?(): string\n}\nstruct Square {\n    side: int\n    fn area(): int => this.side * this.side\n}\nstruct Named {\n    fn area(): int => 1\n    fn label(): string => 'dot'\n}\nfn show(s: Shape) => echo \"{s->label() ?? 'shape'} {s->area()}\"\nshow(Square(side: 3))\nshow(Named())\n";
+    let s = Script::new(source);
+    assert_eq!(s.run(), "shape 9\ndot 1");
+    s.native(&s.0.join("main.test.kscript"), "shape 9\ndot 1\n", 0);
+    // The answer can be null, and a method without the mark is still needed.
+    Script::new("interface S { fn label?(): string }\nstruct A { x: int }\nfn f(s: S): string => s->label()\necho f(A(x: 1))\n")
+        .fails("check", "KS_NULLABLE");
+    Script::new("interface S { fn label(): string }\nstruct A { x: int }\nfn f(s: S) => echo s->label()\nf(A(x: 1))\n")
+        .fails("check", "KS_CONTRACT");
+}
+
+/// Parity row 14-131.
+#[test]
+fn only_a_catch_that_names_limit_takes_too_much_recursion() {
+    let down = "fn down(n: int): int => down(n + 1)\n";
+    let s = Script::new(&format!(
+        "{down}echo down(0) catch Limit => -1\nfn twice(): int {{\n    for i in 0..3 {{ let x = down(0) catch Limit => i }}\n    return 1\n}}\necho twice()\ntry {{ echo down(0) }} catch Limit as e {{ echo \"{{e.type}} {{e.code}}\" }} finally {{ echo 'done' }}\n"
+    ));
+    let shown = "-1\n1\nLimit KS_RESOURCE_LIMIT\ndone";
+    assert_eq!(s.run(), shown);
+    s.native(&s.0.join("main.test.kscript"), &format!("{shown}\n"), 0);
+    // Not a bare catch, not one of a type, and no finally runs.
+    for source in [
+        format!("{down}echo down(0) catch => -1\n"),
+        format!("{down}echo down(0) catch Type => -1\n"),
+        format!("{down}echo down(0) catch Math => -1\n"),
+        format!("{down}try {{ echo down(0) }} finally {{ echo 'no' }}\n"),
+    ] {
+        Script::new(&source).fails("run", "KS_RESOURCE_LIMIT");
+    }
+    // It does not buy more steps.
+    let s = Script::new(&format!(
+        "{down}while true {{ let x = down(0) catch Limit => 0 }}\n"
+    ));
+    let out = s.call("run", &["--steps", "1000000"], 3);
+    assert_eq!(out["code"], "KS_STEP_LIMIT", "{out}");
+    // A build without the host has neither flag.
+    if !cfg!(feature = "host") {
+        return;
+    }
+    let out = s.call("run", &["--deadline", "1"], 3);
+    assert_eq!(out["code"], "KS_TIMEOUT", "{out}");
+    // The memory of the whole run is another limit, which `Limit` never takes.
+    let s = Script::new(
+        "fn grow(): int {\n    var all = []\n    while true { all->push('x'->repeat(1000000)) }\n    return 0\n}\ntry { echo grow() catch Limit => -1 } finally { echo 'no' }\n",
+    );
+    let out = s.call("run", &["--memory", "16MB"], 3);
+    assert_eq!(out["code"], "KS_MEMORY", "{out}");
+}
+
+/// Parity rows 01-055 and 01-061.
+#[test]
+fn a_struct_gives_its_json_schema() {
+    let source = "type Age with [int] { min: 0, max: 150 }\nenum Role { admin, member }\nstruct Team { name: string }\nstruct User {\n    name: string\n    age: Age\n    role: Role\n    email?: email\n    teams: list<Team>\n}\necho User.schema->toJson()\n";
+    let shown = r#"{"title":"User","type":"object","properties":{"name":{"type":"string"},"age":{"type":"integer","minimum":0,"maximum":150},"role":{"type":"string","enum":["admin","member"]},"email":{"type":"string","format":"email"},"teams":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string"}},"required":["name"],"additionalProperties":false}}},"required":["name","age","role","teams"],"additionalProperties":false}"#;
+    let s = Script::new(source);
+    assert_eq!(s.run(), shown);
+    s.native(&s.0.join("main.test.kscript"), &format!("{shown}\n"), 0);
+}
+
+/// The other limits of one call: a value too deep to check, and a pattern with
+/// too much work.
+#[test]
+fn catch_limit_takes_a_check_too_deep_and_a_pattern_too_costly() {
+    let chain = "struct Node { next: Node? }\nvar chain: any = null\nfor _i in 0..60 { chain = {next: chain} }\nfn deep(chain: any): string {\n    let _node: Node = chain\n    return 'checked'\n} catch Limit as e => e.message\n";
+    let pattern = format!("{}b", "a?".repeat(200));
+    let s = Script::new(&format!(
+        "{chain}var text = 'a'\nfor _i in 0..21 {{ text = text + text }}\necho deep(chain)\nfn costs(text: string): string {{\n    return \"{{text->matches(/{pattern}/)}}\"\n}} catch Limit as e => e.message\necho costs(text)\n"
+    ));
+    let shown = "The value is nested too deeply to check\nThe pattern took too much work";
+    assert_eq!(s.run(), shown);
+    s.native(&s.0.join("main.test.kscript"), &format!("{shown}\n"), 0);
+    let bare = chain.replace(" catch Limit as e => e.message", "");
+    for source in [
+        format!("{bare}echo deep(chain) catch => 'bare'\n"),
+        format!("{bare}echo deep(chain) catch Type => 'type'\n"),
+    ] {
+        Script::new(&source).fails("run", "KS_RESOURCE_LIMIT");
+    }
+    let s = Script::new(&format!("{chain}while true {{ let _x = deep(chain) }}\n"));
+    let out = s.call("run", &["--steps", "100000"], 3);
+    assert_eq!(out["code"], "KS_STEP_LIMIT", "{out}");
+}
+
+/// A limit of the whole run, or another limit with the same code, never passes
+/// for a call too deep, also after one was caught.
+#[test]
+fn a_caught_limit_marks_no_later_failure() {
+    let mut names: Vec<String> = (0..100).map(|i| format!("let a{i} = n + {i}\n")).collect();
+    names.push("return wide(n + 1) + a0 + a99\n".to_owned());
+    let source = format!(
+        "fn down(n: int): int => down(n + 1)\nfn wide(n: int): int {{\n{}}}\nlet first = down(0) catch Limit => -1\necho first\necho wide(0) catch Limit => -2\n",
+        names.concat()
+    );
+    let s = Script::new(&source);
+    let error = s.fails("run", "KS_RESOURCE_LIMIT");
+    assert_ne!(
+        error["message"],
+        "Too much recursion: at most 1000 calls can be inside each other"
+    );
+    s.native(&s.0.join("main.test.kscript"), "KS_RESOURCE_LIMIT", 3);
+}
+
+/// Parity row 02-102.
+#[test]
+fn a_value_of_a_written_type_needs_no_quotes_when_its_shape_is_clear() {
+    let source = "let site: string = https://example.com/a?b=1&c=2#d // the site\nlet who: email = joan@example.com\nlet v: semver = 1.2.3-rc.1\nlet host: ip = 10.0.0.1\nlet net: cidr = 10.0.0.0/8\nlet day: date = 2026-12-28\nlet id: uuid? = 123e4567-e89b-12d3-a456-426614174000\nfn at(v: semver = 2.0.0): semver => v\nstruct S { v: semver }\nlet s = S(v: v)\nlet copy: semver = s.v\nlet note: string = // not a value\n    'x'\nlet sum: int = 10-2-1\necho \"{site} {who} {v} {host} {net} {day} {id} {at()} {copy} {note} {sum}\"\n";
+    let shown = "https://example.com/a?b=1&c=2#d joan@example.com 1.2.3-rc.1 10.0.0.1 10.0.0.0/8 2026-12-28 123e4567-e89b-12d3-a456-426614174000 2.0.0 1.2.3-rc.1 x 7";
+    let s = Script::new(source);
+    assert_eq!(s.run(), shown);
+    s.native(&s.0.join("main.test.kscript"), &format!("{shown}\n"), 0);
+    // Without a written type, and elsewhere, `//` starts a comment as before.
+    Script::new("let site = https://example.com\n").fails("check", "KS_SYNTAX");
+    assert_eq!(
+        Script::new("let n: int = 6 // https://example.com\necho n // 2\n").run(),
+        "6"
+    );
+}
+
+/// Parity row 02-010.
+#[test]
+fn a_decimal_adds_and_compares_exactly() {
+    let source = "let a: decimal = 0.1\nlet b: decimal = \"0.20\"\nlet c = a + b\necho \"{c} {c == 0.3} {a * 3} {1 - a} {b > a}\"\nlet d: decimal = 10\necho \"{d / 3} {(d / 3)->round(2)} {d % 3} {c->toFloat()}\"\nstruct Line { net: decimal }\nlet l = Line(net: -19.99)\nlet xs: list<decimal> = [0.1, 0.1, 0.1]\necho \"{l.net * 3} {xs->sum()} {l->toJson()} {0.1 + 0.2}\"\n";
+    let shown = "0.3 true 0.3 0.9 true\n3.333333333333333333 3.33 1 0.3\n-59.97 0.3 {\"net\":\"-19.99\"} 0.3";
+    let s = Script::new(source);
+    assert_eq!(s.run(), shown);
+    s.native(&s.0.join("main.test.kscript"), &format!("{shown}\n"), 0);
+    // A float that the program computed is not exact, so it takes no part.
+    Script::new("let a: decimal = 1\nlet f = 0.5 + 1.0\necho a + f\n")
+        .fails("check", "KS_OPERATOR");
+    Script::new("let a: decimal = \"1,5\"\n").fails("check", "KS_DECIMAL");
+    Script::new("let a: decimal = 1\nlet z: decimal = 0\necho a / z\n").fails("run", "KS_DIV_ZERO");
+}
+
+/// Structs that name each other are not written out without end.
+#[test]
+fn a_schema_of_structs_that_name_each_other_is_bounded() {
+    let mut source = String::new();
+    for i in 0..10 {
+        source.push_str(&format!("struct S{i} {{\n"));
+        for j in (0..10).filter(|&j| j != i) {
+            source.push_str(&format!("    f{j}?: S{j}\n"));
+        }
+        source.push_str("}\n");
+    }
+    source.push_str("echo S0.schema->toJson().length < 200000\n");
+    assert_eq!(Script::new(&source).run(), "true");
+}
+
+/// Parity row 02-098.
+#[test]
+fn an_email_or_uuid_takes_a_setting_where_it_is_used() {
+    let source = "let work: email(domains: [\"example.com\", \"example.org\"]) = \"joan@Example.ORG\"\nlet id: uuid(version: 4)? = \"123e4567-e89b-42d3-a456-426614174000\"\nstruct User { mail: email(domains: [\"example.com\"]) }\nfn show(to: email(domains: [\"example.com\"])): string => to.domain\nlet u = User(mail: \"a@example.com\")\necho \"{work} {id} {u.mail.local} {show(u.mail)}\"\n";
+    let shown = "joan@example.org 123e4567-e89b-42d3-a456-426614174000 a example.com";
+    let s = Script::new(source);
+    assert_eq!(s.run(), shown);
+    s.native(&s.0.join("main.test.kscript"), &format!("{shown}\n"), 0);
+    Script::new("let a: email(domains: [\"example.com\"]) = \"a@other.com\"\n")
+        .fails("check", "KS_REFINEMENT");
+    Script::new("let a: uuid(version: 4) = \"123e4567-e89b-12d3-a456-426614174000\"\n")
+        .fails("check", "KS_REFINEMENT");
+    Script::new("fn f(t: string) {\n    let a: email(domains: [\"example.com\"]) = t\n    echo a\n}\nf('a@other.com')\n")
+        .fails("run", "KS_REFINEMENT");
+    Script::new("let a: uuid(domains: 4) = \"x\"\n").fails("check", "KS_SYNTAX");
+}
+
+#[test]
+fn a_set_holds_each_item_once_and_two_of_the_same_items_are_equal() {
+    let source = r#"var tags: set<string> = ["b", "a", "b"]
+tags->add("c")
+tags->add("a")
+let other: set<string> = ["c", "b", "a"]
+struct Post { numbers: set<int> }
+let post: Post = {numbers: [3, 1, 3]}
+var none: set<int> = []
+none->add(2)
+echo "{tags} {tags.length} {"a" in tags} {tags == other} {tags == ["a", "b", "c"]}"
+echo "{tags->union(["z", "a"])} {tags->difference(["a"])} {tags->intersect(["c", "q"])}"
+echo "{post.numbers} {none}"
+"#;
+    let shown = "[a, b, c] 3 true true true\n[a, b, c, z] [b, c] [c]\n[1, 3] [2]";
+    let s = Script::new(source);
+    assert_eq!(s.run(), shown);
+    s.native(&s.0.join("main.test.kscript"), &format!("{shown}\n"), 0);
+    // Nothing that adds to a list changes a set.
+    Script::new("var t: set<int> = []\nt->push(1)\n").fails("check", "KS_METHOD");
+    Script::new("var t: set<int> = [1]\nt[0] = 2\n").fails("check", "KS_TYPE");
+    Script::new("var t: set<int> = []\nt->add(\"a\")\n").fails("check", "KS_TYPE");
+    Script::new("let t: set<int> = [\"a\"]\n").fails("check", "KS_TYPE");
+    Script::new("let t: set<int> = []\nt->add(1)\n").fails("check", "KS_IMMUTABLE");
+    Script::new("struct A { x: int }\nlet t: set<A> = []\necho t\n").fails("check", "KS_TYPE");
+}
+
+#[test]
+fn spawn_gives_a_value_that_only_await_reads() {
+    let source = "fn double(n: int): int => n * 2\nlet a = spawn double(1)\nlet b = spawn double(2)\nlet c = spawn double(await a) + await b\necho await a + await b + await c\nlet spawn = 3\nlet await = 4\necho spawn + await\n";
+    let s = Script::new(source);
+    assert_eq!(s.run(), "14\n7");
+    s.native(&s.0.join("main.test.kscript"), "14\n7\n", 0);
+    let d = "fn d(n: int): int => n\n";
+    for (rest, code) in [
+        ("let a = spawn d(1)\necho a\n", "KS_PARALLEL"),
+        ("let a = 1\necho await a\n", "KS_PARALLEL"),
+        ("var a = spawn d(1)\n", "KS_PARALLEL"),
+        ("echo spawn d(1)\n", "KS_PARALLEL"),
+        (
+            "var v = 1\nlet a = spawn d(v)\necho await a\n",
+            "KS_PARALLEL",
+        ),
+        (
+            "fn p(): int {\n    echo 1\n    return 1\n}\nlet a = spawn p()\necho await a\n",
+            "KS_PARALLEL",
+        ),
+        ("let a: string = spawn d(1)\n", "KS_TYPE"),
+        ("let a = spawn d(1)\nlet a = 2\n", "KS_DUPLICATE"),
+    ] {
+        Script::new(&format!("{d}{rest}")).fails("check", code);
+    }
+    // A failure of the work comes out where it is spawned.
+    let s = Script::new(
+        "fn f(n: int): float => 1 / n\nlet a = spawn f(0) catch Math => -1\necho await a\nlet b = spawn f(0)\necho 'not reached'\n",
+    );
+    s.fails("run", "KS_DIV_ZERO");
 }

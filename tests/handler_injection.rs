@@ -143,7 +143,7 @@ impl Project {
     fn reject(&self, source: &str, code: &str, offending: &str) {
         self.put("main.test.kscript", source);
         let (status, data) = self.run(&["check", "main.test.kscript"]);
-        assert_eq!(status, Some(3), "{data}");
+        assert_eq!(status, Some(1), "{data}");
         let d = &data["diagnostics"][0];
         assert_eq!(d["code"], code, "{data}");
         let start = source.rfind(offending).unwrap();
@@ -394,7 +394,7 @@ fn a_policy_parameter_never_comes_from_the_request_body() {
     let guarded = "fn titled(input: NewBook): bool => true\nfn save(user: auth.User, input: NewBook): string->can(titled) => user.name\n";
     p.put("main.test.kscript", &format!("{app}{guarded}{serve}"));
     let (status, data) = p.run(&["check", "main.test.kscript"]);
-    assert_eq!(status, Some(3), "{data}");
+    assert_eq!(status, Some(1), "{data}");
     assert_eq!(data["diagnostics"][0]["code"], "KS_ROUTE_PARAM", "{data}");
 }
 
@@ -517,7 +517,7 @@ echo serve("/fail", 0)"#
         let body = format!("if id == 0 {{ return {first} }}\n return {last}");
         p.put("main.test.kscript", &app(&body));
         let (status, data) = p.run(&["check", "main.test.kscript"]);
-        assert_eq!(status, Some(3), "{body}: {data}");
+        assert_eq!(status, Some(1), "{body}: {data}");
         assert_eq!(data["diagnostics"][0]["code"], "KS_TYPE", "{body}: {data}");
     }
 }

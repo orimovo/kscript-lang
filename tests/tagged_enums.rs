@@ -207,7 +207,7 @@ fn malformed_variants_fail_at_their_source_bytes() {
     ] {
         // Multibyte text and CRLF line ends sit before the failure.
         let source = format!("{HEADER}// 🧭 π\r\n{body}\r\n").replace("\n// ", "\n// ");
-        let diagnostic = Project::new(&source).invoke("check", &[], 3);
+        let diagnostic = Project::new(&source).invoke("check", &[], 1);
         let start = source.rfind(bad).unwrap();
         assert_eq!(diagnostic["code"], code, "{body}: {diagnostic}");
         assert_eq!(diagnostic["start"], start, "{body}: {diagnostic}");
@@ -445,7 +445,7 @@ fn decode_and_index_assignment_are_compile_errors_with_spans() {
         ("let x = Lookup.decode(raw: 1)", "KS_ARGUMENT", "raw: 1"),
     ] {
         let source = format!("{HEADER}// 🧭 π\r\n{body}\r\n");
-        let diagnostic = Project::new(&source).invoke("check", &[], 3);
+        let diagnostic = Project::new(&source).invoke("check", &[], 1);
         let start = source.rfind(bad).unwrap();
         assert_eq!(diagnostic["code"], code, "{body}: {diagnostic}");
         assert_eq!(diagnostic["start"], start, "{body}: {diagnostic}");

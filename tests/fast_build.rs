@@ -189,7 +189,7 @@ echo cost.total(ship, row: {qty: 3, unit: "pc"})"#,
         "main.test.kscript",
         "import './cost.kscript' as cost\necho cost.total(unknown: 1)",
     );
-    let diagnostic = project.invoke("check", &["--locked"], 3);
+    let diagnostic = project.invoke("check", &["--locked"], 1);
     assert_eq!(request(&second)["diagnostics"][0], diagnostic);
     assert!(!project.0.join(&second).exists());
     project.write(

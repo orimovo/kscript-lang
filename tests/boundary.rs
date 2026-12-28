@@ -228,13 +228,13 @@ fn return_is_only_allowed_as_the_recovery_of_a_binding() {
         ("fn g(): int => raw(1) catch => return 2\n", "return 2"),
     ] {
         let script = Script::new(source);
-        let diag = script.invoke("check", &[], 3);
+        let diag = script.invoke("check", &[], 1);
         assert_eq!(diag["code"], "KS_RETURN", "{diag}");
         let start = BOOK.len() + source.find(at).unwrap();
         assert_eq!(diag["start"], start, "{diag}");
         assert_eq!(diag["end"], start + at.len(), "{diag}");
     }
-    let diag = Script::new("let x: int = raw(1) catch => return 2\n").invoke("check", &[], 3);
+    let diag = Script::new("let x: int = raw(1) catch => return 2\n").invoke("check", &[], 1);
     assert_eq!(diag["code"], "KS_RETURN", "{diag}");
 }
 
@@ -243,7 +243,7 @@ fn a_return_value_must_match_the_function_result() {
     let script = Script::new(
         "fn f(): int {\n    let p: Pages = raw(0) catch => return \"text\"\n    return p\n}\necho f()\n",
     );
-    let diag = script.invoke("check", &[], 3);
+    let diag = script.invoke("check", &[], 1);
     assert_eq!(diag["code"], "KS_TYPE", "{diag}");
 }
 

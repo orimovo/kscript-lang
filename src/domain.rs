@@ -13,7 +13,7 @@ use std::{
 };
 
 pub const TYPES: &[&str] = &[
-    "ip", "cidr", "mac", "port", "semver", "hex", "slug", "regex", "date", "datetime",
+    "ip", "cidr", "mac", "port", "semver", "hex", "slug", "regex", "date", "datetime", "decimal",
 ];
 pub const METHODS: &[(&str, &str, usize, &str)] = &[
     ("ip", "in", 1, "bool"),
@@ -21,6 +21,8 @@ pub const METHODS: &[(&str, &str, usize, &str)] = &[
     ("hex", "toNumber", 0, "int"),
     ("semver", "bump", 1, "semver"),
     ("semver", "compare", 1, "int"),
+    ("decimal", "round", 1, "decimal"),
+    ("decimal", "toFloat", 0, "float"),
     ("semver", "satisfies", 1, "bool"),
     ("date", "isPast", 0, "bool"),
     ("date", "isToday", 0, "bool"),
@@ -44,6 +46,157 @@ pub enum Domain {
     Date(Rc<str>),
     /// A moment in UTC, `2026-12-25T10:00:00Z`. Both are one width, so text order is time order.
     DateTime(Rc<str>),
+    /// An exact number of base 10. Behind a pointer, so no value grows.
+    Decimal(Rc<Decimal>),
+}
+
+/// `units` divided by ten `scale` times. No zero ends the digits after the
+/// point, so two equal numbers are written alike.
+#[derive(Debug, PartialEq)]
+pub struct Decimal {
+    units: i128,
+    scale: u32,
+}
+
+/// The most digits after the point, and the largest number of units.
+const PLACES: u32 = 18;
+const UNITS: i128 = 10_i128.pow(34);
+
+impl Decimal {
+    fn pow(n: u32) -> Result<i128, &'static str> {
+        10_i128.checked_pow(n).ok_or("KS_OVERFLOW")
+    }
+
+    /// `units` at `scale`, rounded to `places` digits, half away from zero.
+    fn at(mut units: i128, mut scale: u32, places: u32) -> Result<Self, &'static str> {
+        if scale > places {
+            let by = Self::pow(scale - places)?;
+            let rest = (units % by).unsigned_abs();
+            let up = rest >= by.unsigned_abs().div_ceil(2);
+            units = units / by + if up { units.signum() } else { 0 };
+            scale = places;
+        }
+        while scale > 0 && units % 10 == 0 {
+            units /= 10;
+            scale -= 1;
+        }
+        if units.unsigned_abs() >= UNITS.unsigned_abs() {
+            return Err("KS_OVERFLOW");
+        }
+        Ok(Self { units, scale })
+    }
+
+    /// `-12.50`: digits, with a point between them or none.
+    fn parse(text: &str) -> Result<Self, &'static str> {
+        let (sign, digits) = match text.strip_prefix('-') {
+            Some(digits) => (-1, digits),
+            None => (1, text),
+        };
+        let (whole, part) = match digits.split_once('.') {
+            Some((_, "")) => return Err("KS_DECIMAL"),
+            Some(parts) => parts,
+            None => (digits, ""),
+        };
+        let all = |part: &str| part.bytes().all(|c| c.is_ascii_digit());
+        if whole.is_empty() || !all(whole) || !all(part) {
+            return Err("KS_DECIMAL");
+        }
+        if part.len() > PLACES as usize || whole.len() + part.len() > 34 {
+            return Err("KS_OVERFLOW");
+        }
+        let mut units: i128 = 0;
+        for c in whole.bytes().chain(part.bytes()) {
+            units = units * 10 + i128::from(c - b'0');
+        }
+        Self::at(sign * units, part.len() as u32, PLACES)
+    }
+
+    /// Both as units of the finer scale.
+    fn level(&self, other: &Self) -> Result<(i128, i128, u32), &'static str> {
+        let scale = self.scale.max(other.scale);
+        let of = |n: &Self| {
+            n.units
+                .checked_mul(Self::pow(scale - n.scale)?)
+                .ok_or("KS_OVERFLOW")
+        };
+        Ok((of(self)?, of(other)?, scale))
+    }
+
+    /// Exact, but for a quotient that does not end, which is rounded at the
+    /// last place.
+    fn apply(&self, op: &str, other: &Self) -> Result<Self, &'static str> {
+        match op {
+            "+" | "-" | "%" => {
+                let (a, b, scale) = self.level(other)?;
+                let units = match op {
+                    "+" => a.checked_add(b),
+                    "-" => a.checked_sub(b),
+                    _ if b == 0 => return Err("KS_DIV_ZERO"),
+                    _ => a.checked_rem(b),
+                };
+                Self::at(units.ok_or("KS_OVERFLOW")?, scale, PLACES)
+            }
+            "*" => {
+                let units = self.units.checked_mul(other.units).ok_or("KS_OVERFLOW")?;
+                Self::at(units, self.scale + other.scale, PLACES)
+            }
+            "/" => {
+                let (a, b, _) = self.level(other)?;
+                if b == 0 {
+                    return Err("KS_DIV_ZERO");
+                }
+                let (mut units, mut rest, mut scale) = (a / b, a % b, 0);
+                while rest != 0
+                    && scale <= PLACES
+                    && units.unsigned_abs() < UNITS.unsigned_abs() / 10
+                {
+                    // A divisor near the widest number leaves no room for
+                    // the next digit.
+                    rest = rest.checked_mul(10).ok_or("KS_OVERFLOW")?;
+                    units = units * 10 + rest / b;
+                    rest %= b;
+                    scale += 1;
+                }
+                Self::at(units, scale, PLACES)
+            }
+            _ => Err("KS_OPERATOR"),
+        }
+    }
+}
+
+impl fmt::Display for Decimal {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let scale = self.scale as usize;
+        let digits = format!("{:0width$}", self.units.unsigned_abs(), width = scale + 1);
+        let (whole, part) = digits.split_at(digits.len() - scale);
+        let sign = if self.units < 0 { "-" } else { "" };
+        let point = if scale > 0 { "." } else { "" };
+        write!(out, "{sign}{whole}{point}{part}")
+    }
+}
+
+/// The sum, product and so on of two decimals, or of a decimal and a whole
+/// number. A `float` is not exact, so it takes part in none.
+pub(crate) fn decimal_arithmetic(left: &Val, op: &str, right: &Val) -> Option<ValueResult> {
+    let of = |value: &Val| match value {
+        Native(Domain::Decimal(n)) => Some((**n).level(n).map(|_| (n.units, n.scale))),
+        Int(n) => Some(Ok((i128::from(*n), 0))),
+        _ => None,
+    };
+    if !matches!(left, Native(Domain::Decimal(_))) && !matches!(right, Native(Domain::Decimal(_))) {
+        return None;
+    }
+    let (a, b) = (of(left)?, of(right)?);
+    let made = a.and_then(|(units, scale)| {
+        let (other, places) = b?;
+        let other = Decimal {
+            units: other,
+            scale: places,
+        };
+        Decimal { units, scale }.apply(op, &other)
+    });
+    let made = made.map(|n| Native(Domain::Decimal(Rc::new(n))));
+    Some(made.map_err(String::from))
 }
 
 use Domain::*;
@@ -292,6 +445,7 @@ impl fmt::Display for Domain {
             Hex(text) | Slug(text) | Date(text) | DateTime(text) => out.write_str(text),
             Semver(version) => out.write_str(&version.text),
             Self::Regex(regex) => out.write_str(&regex.text()),
+            Self::Decimal(n) => n.fmt(out),
         }
     }
 }
@@ -300,6 +454,7 @@ impl Domain {
     pub fn parse(kind: &str, input: &str) -> Result<Self, &'static str> {
         let s = input.trim();
         match kind {
+            "decimal" => Ok(Self::Decimal(Rc::new(Decimal::parse(s)?))),
             "ip" => Ok(Ip(ip(s)?)),
             "cidr" => {
                 let (raw, n) = s.split_once('/').ok_or("KS_CIDR")?;
@@ -385,6 +540,7 @@ impl Domain {
             Slug(_) => "slug",
             Date(_) => "date",
             DateTime(_) => "datetime",
+            Self::Decimal(_) => "decimal",
             Semver(_) => "semver",
             Self::Regex(_) => "regex",
         }
@@ -409,6 +565,10 @@ impl Domain {
             | (Date(a), Date(b))
             | (DateTime(a), DateTime(b)) => a.cmp(b),
             (Semver(a), Semver(b)) => a.compare(b),
+            (Self::Decimal(a), Self::Decimal(b)) => {
+                let (a, b, _) = a.level(b).ok()?;
+                a.cmp(&b)
+            }
             _ => return None,
         })
     }
@@ -504,6 +664,14 @@ impl Domain {
             }
             (Hex(text), "toNumber", []) => {
                 Int(i64::from_str_radix(&text, 16).map_err(|_| "KS_OVERFLOW")?)
+            }
+            (Self::Decimal(n), "round", [Int(places)]) => {
+                let places = u32::try_from(*places).map_err(|_| "KS_DECIMAL")?;
+                let rounded = Decimal::at(n.units, n.scale, places.min(PLACES))?;
+                Native(Self::Decimal(Rc::new(rounded)))
+            }
+            (Self::Decimal(n), "toFloat", []) => {
+                Val::Float(n.units as f64 / 10_f64.powi(n.scale as i32))
             }
             (Semver(v), "compare", [_]) => {
                 let Semver(other) = argument("semver")? else {
@@ -602,4 +770,43 @@ pub fn call(receiver: Val, name: &str, args: &[Val]) -> ValueResult {
         result.check_text_limits()?;
     }
     Ok(result)
+}
+
+#[cfg(test)]
+mod decimal_tests {
+    use super::Decimal;
+
+    // Release builds stop the process on an overflow, so every one has to be
+    // an error here.
+    #[test]
+    fn no_operation_on_wide_decimals_overflows() {
+        let wide = Decimal::parse("123456789012345678901234.56789").unwrap();
+        let small = Decimal::parse("1000000000000000000000000000000000").unwrap();
+        assert_eq!(wide.apply("/", &small).err(), Some("KS_OVERFLOW"));
+        let mut seed: u64 = 0x2545_f491_4f6c_dd1d;
+        let mut next = move |below: u64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed % below
+        };
+        let mut any = move || {
+            let digits = 1 + next(34) as usize;
+            let after = next(19).min(digits as u64 - 1) as usize;
+            let mut text = String::from(if next(2) == 0 { "-" } else { "" });
+            for i in 0..digits {
+                if i == digits - after {
+                    text.push('.');
+                }
+                text.push(char::from(b'0' + next(10) as u8));
+            }
+            Decimal::parse(&text).unwrap()
+        };
+        for _ in 0..100_000 {
+            let (a, b) = (any(), any());
+            for op in ["+", "-", "*", "/", "%"] {
+                let _ = a.apply(op, &b);
+            }
+        }
+    }
 }

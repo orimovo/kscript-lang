@@ -335,7 +335,9 @@ Not built. Each gets its own change.
 
 | Ability | Shape |
 | --- | --- |
-| A terminal for a started program | `process.start(.., terminal: true)`. `process.start` itself, with `->wait`, `->stop` and `->kill`, is built: in `kscript run` without `--listen` and in tests, elsewhere `KS_START` |
+| A terminal for a started program | `process.start(.., terminal: true)`. `process.start` itself, with `->wait`, `->stop` and `->kill`, is built: in `kscript run` without `--listen` and in tests, elsewhere `KS_START`. `->stop` and `->kill` give code 130 |
+
+A built program has no `process.start`. A signal to a built program leaves what its `process.run` started running.
 
 ## What a part prints, and its budget
 

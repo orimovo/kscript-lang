@@ -130,7 +130,7 @@ fn a_column_of_a_model_has_no_empty_default() {
         let source = format!("import './rows.kscript' as model\n{source}\necho 1");
         let found = Program::new(&source)
             .file("rows.kscript", FIELDS)
-            .invoke("check", &[], 3);
+            .invoke("check", &[], 1);
         assert_eq!(found["code"], "KS_CONST", "{found}");
     }
 }

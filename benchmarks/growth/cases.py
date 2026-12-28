@@ -91,6 +91,7 @@ CASES = {
     "list.map value": once("let f = [fn(x) => x + 1]\n" + INTS, "xs->map(f[0])"),
     "list.toString/0": once(INTS, "xs->toString()"),
     "list.toJson/0": once(INTS, "xs->toJson()"),
+    "list.toJson/1": once(INTS, "xs->toJson(pretty: true)"),
     "list.toJson rows": once(ROWS, "xs->toJson()"),
     "list.utf8Text/0": once("var xs = []\nfor i in 0..n { xs[i] = 65 }", "xs->utf8Text()"),
     "list.range": once("", "0..n"),
@@ -136,6 +137,7 @@ CASES = {
     "map.entries/0": once(MAP, "m->entries()"),
     "map.toString/0": once(MAP, "m->toString()"),
     "map.toJson/0": once(MAP, "m->toJson()"),
+    "map.toJson/1": once(MAP, "m->toJson(pretty: true)"),
     "map.equals": once(MAP + "\nlet o = table(n)", "m == o"),
     "map.merge/1": once(MAP, "m->merge({k0: 5})->merge(m)"),
     "map.sortKeys/0": once(MAP, "m->sortKeys()"),
@@ -258,7 +260,7 @@ SIZES = {name: 2000 for name in ("string.append", "string.append text", "string.
 # A receiver of these types has a fixed or small maximum size, so its cost cannot grow.
 BOUNDED = {"int", "float", "bool", "null", "duration", "handle", "email", "uuid", "ip", "cidr",
            "mac", "port", "hex", "slug", "semver", "date", "datetime", "function", "any", "money",
-           "filePath"}
+           "filePath", "decimal"}
 # The receiver is a generator state of fixed length, or a pattern of limited length.
 FIXED = {"string.toRegex/0", "string.toRegex/1",
          "string.randomGenerator/0", "string.randomNext/0", "string.randomFloat/0",

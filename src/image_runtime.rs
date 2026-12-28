@@ -300,9 +300,12 @@ impl Input {
             })
         })?;
         let places = self.text()?;
-        // A mapping flag needs a string base and normalised rule values.
+        // A mapping flag needs a string base and normalised rule values. A
+        // pattern is also a setting of an email or a uuid.
         let mapped = rules.iter().all(|r: &Rule| {
+            let set = r.fold == 0 && matches!(r.base, "email" | "uuid");
             r.fold == 0 && r.pattern.is_none()
+                || set
                 || r.base == "string" && r.text.iter().all(|t| refinement::fold(r.fold, t) == **t)
         });
         (mapped && self.end() && !bodies.is_empty()).then(|| {
