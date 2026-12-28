@@ -169,7 +169,7 @@ kscript lib add acme/slugs@1f0c2b7e9d4a4c3b8a6f5e4d3c2b1a0987654321
 
 `lib add` takes a whole commit. It fetches `kscript.json`, `src/index.kscript`, the `parts` and `LICENSE` of it from `raw.githubusercontent.com` over HTTPS, writes them to the folder and adds the line with the digest of what came. Nothing of the package runs, no hook exists, and the line gets no right: read the code, then write the rights beside the line yourself. The digest is of the first download, so it says that the bytes stayed the same and nothing about who wrote them. GitHub also serves a commit of a fork under the name of the repository it was forked from, so take the commit from a place that you trust, such as a release of the author. Commit the folder with the project.
 
-`lib add` of the line's own commit brings back a folder that is gone, and stops when the bytes differ. `lib add` of another commit moves the line to it, only while the line holds no right: with rights, remove it, add the new commit, read the code and write them again.
+`lib add` of the line's own commit brings back a folder that is gone, and stops when the bytes differ. `lib add` of another commit moves the line to it, only while the line holds no right and the folder is as it was added: with rights, remove it, add the new commit, read the code and write them again.
 
 ```text
 "acme/slugs": {"version": "1.2.0", "commit": "<40 hex>", "sha256": "<64 hex>", "host": ["env:API_KEY"]}
