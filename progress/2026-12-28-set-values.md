@@ -4,3 +4,5 @@ A form field and a parameter of `main` can be a `set<T>`, sent or typed as a lis
 
 Checks: `cargo test --all-features --test it -- set_values::`.
 Gaps: a struct with a `hidden` field, a function, a `map` field or a date field is refused as an item.
+
+Size of the three rows together (02-087, 02-095, 03-074), Linux x64 musl, local build against main: the production command grows from 3,079,992 to 3,099,096 bytes (+19,104); a built program that reads an int type and a set from its words grows from 807,064 to 809,800 bytes (+2,736).
