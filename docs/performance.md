@@ -154,7 +154,8 @@ Pull requests measure the default `--fast` build. The [nightly run](../.github/w
 
 For x86-64 Linux GNU release templates the build uses the same identical
 code folding as the CLI when Rust supplies LLD and no custom linker was
-selected. The deployed check measures the resulting standalone program.
+selected. Those release templates also use four-byte function alignment for
+the image crate. The deployed check measures the resulting standalone program.
 Keep the baseline and its 10% limit unchanged when testing linker changes.
 
 

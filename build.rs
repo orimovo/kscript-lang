@@ -305,9 +305,14 @@ fn templates(
         if windows {
             command.env("CARGO_PROFILE_IMAGE_OPT_LEVEL", "s");
         }
-        let status = command
+        // Keep the optimiser and overflow checks. Use four-byte function
+        // alignment for the GNU host runtime to reduce padding between functions.
+        let compact =
+            target == "x86_64-unknown-linux-gnu" && env::var("PROFILE").as_deref() == Ok("release");
+        command
             .args([
-                "build",
+                if compact { "rustc" } else { "build" },
+                "--lib",
                 "--package",
                 "kscript-image",
                 "--frozen",
@@ -319,9 +324,11 @@ fn templates(
                 target,
                 "--target-dir",
             ])
-            .arg(&dir)
-            .status()
-            .expect("Cannot build the KScript host");
+            .arg(&dir);
+        if compact {
+            command.args(["--", "-Cllvm-args=-align-all-functions=2"]);
+        }
+        let status = command.status().expect("Cannot build the KScript host");
         assert!(status.success(), "Failed to build the KScript host");
         dir.join(target).join("image")
     } else {

@@ -19,3 +19,11 @@ GNU host programs used 2,213,296 bytes against 2,005,864. Try the CLI's
 existing identical code folding when linking release GNU x86-64 templates
 using bundled LLD. Keep the original linker on custom toolchains. Recheck
 the deployed gate and Debian application test on hosted Linux.
+
+Identical code folding alone reduced both GNU programs to 2,207,560 bytes in
+run 52255189508, still 1,110 bytes over budget. A paired local x86-64 musl
+host template build with Rust 1.95 measured 2,421,112 bytes normally and
+2,417,048 bytes when passing -Cllvm-args=-align-all-functions=2 to
+cargo rustc --lib -p kscript-image --profile image --features host.
+Apply the alignment only to Linux x86-64 GNU release templates. Verify
+the actual GNU bytes and instruction costs with the unchanged hosted gate.
