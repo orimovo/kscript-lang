@@ -51,6 +51,7 @@ jobs:
           preflight: restore
           preflight-early: true
           preflight-key: docs-debug-ide-level-one
+          preflight-noninputs: progress site tests
           preflight-path: target/debug/kscript
       - if: steps.site-cli.outputs.preflight-hit == 'true'
         run: chmod +x target/debug/kscript

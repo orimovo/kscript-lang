@@ -50,7 +50,11 @@ fn ask(address: &str, path: &str) -> String {
     let mut stream = TcpStream::connect(address).unwrap();
     let most = Some(Duration::from_secs(20));
     stream.set_read_timeout(most).unwrap();
-    write!(stream, "GET {path} HTTP/1.1\r\nHost: local\r\n\r\n").unwrap();
+    write!(
+        stream,
+        "GET {path} HTTP/1.1\r\nHost: local\r\nConnection: close\r\n\r\n"
+    )
+    .unwrap();
     let mut text = String::new();
     stream.read_to_string(&mut text).unwrap();
     text

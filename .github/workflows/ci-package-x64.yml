@@ -377,7 +377,7 @@ jobs:
           ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tests/attacks/attacks.py
           target/release/kscript${{ runner.os == 'Windows' && '.exe' || '' }}
           --production target/minimal/kscript${{ runner.os == 'Windows' && '.exe' || '' }}
-          --targets ${{ matrix.programs == 'native-main' && 'native --entry main' || matrix.programs == 'native-plain' && 'native --entry plain' || runner.os == 'Linux' && 'build,static,vm' || 'build,vm' }}
+          --targets ${{ matrix.programs == 'native-main' && 'native --entry main' || matrix.programs == 'native-plain' && 'native --entry plain' || runner.os == 'Linux' && 'build,static,vm' || matrix.programs }}
 
   package-windows-attacks:
     if: contains(fromJSON(inputs.os), 'windows-2022') && inputs.docs != 'true'
@@ -386,9 +386,11 @@ jobs:
       actions: read
     env: *attack-env
     strategy:
+      fail-fast: false
       matrix:
         os: [windows-2022]
-        programs: [usual]
+        # Both workers use the same binaries. Isolate the timing checks.
+        programs: [build, vm]
     runs-on: *attack-runner
     timeout-minutes: 45
     steps: *attack-steps
