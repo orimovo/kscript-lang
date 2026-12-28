@@ -9,7 +9,8 @@ without options, under the rules that a PostgreSQL address has.
 
 It needs a catalogue with libs #362 (`kscript/orm`, catalog/1159.1) and, for
 Docker and deployment, kscript-libraries #367 (`kscript/server`). The compiler
-still pins catalog/1128.1, so this waits for the pin to be raised.
+pins catalog/1159.1, which has #362 but kscript/server 0.6.3, so Docker and server
+deployment wait for the next raise (catalog/1205.1 or newer).
 
 Checked on Linux with a catalogue built from libs `01d466b2` and MariaDB 10.11:
 the tests of the new project pass, `--service local` ran the migration, and sign
