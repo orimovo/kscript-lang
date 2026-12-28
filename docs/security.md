@@ -1434,6 +1434,7 @@ Built in plan step 22 (unreleased, `host` builds only; the production CLI has no
 | Failure | An error anywhere in the upgrading request after the upgrade (including `open`) closes the socket with 1011 and delivers none of its messages. The header check refuses a bare CR, LF or NUL in any line | `sockets::tests`, `tests/sockets.rs` |
 | Order | Events for one socket run one at a time, in order. The first event waits for the upgrading request to end. An app `close`, `closeAll` or replaced name drops the messages that no run has yet, so only the close event follows; after a peer's close they run first | `sockets::tests` |
 | Revocation | Authority is checked at upgrade only, so the app closes sockets when it revokes a credential (`closeAll` by a label such as `user:7`) | by design |
+| Close reason | `close` and `closeAll` take a `reason` of up to 123 bytes of text (`KS_ARGUMENT` past that), which the peer gets with the code | `sockets::tests` |
 | Untrusted input | Headers, path, message text and close codes are data. The host never evaluates them. The adapter lowercases header names and refuses repeats | `tests/sockets.rs` |
 
 **Test client.** `sockets::tests::client` is an in-process peer for the real host: the same handshake, frame rules, limits and timers over an in-memory pipe, with a clock the test advances by hand, so a five minute idle close takes no real time. It is compiled for `cargo test` only. A binding that lets a KScript test drive it (a host call for `kscript test`, with a `kscript/test` wrapper in kscript-libraries) is not built.

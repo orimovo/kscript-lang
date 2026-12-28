@@ -928,6 +928,17 @@ fn valid_close_code(code: u16) -> bool {
 }
 
 /// Codes an app may close with.
+/// A close frame holds 125 bytes, two of them the code.
+const MAX_REASON: usize = 123;
+
+fn app_reason(options: &crate::values::Entries) -> Checked<&str> {
+    let reason = text(options, "reason")?.unwrap_or_default();
+    match reason.len() > MAX_REASON {
+        true => Err(ARGUMENT),
+        false => Ok(reason),
+    }
+}
+
 fn app_close_code(code: i64) -> Checked<u16> {
     match code {
         1000 | 1008 | 1009 | 4000..=4999 => Ok(code as u16),
@@ -989,21 +1000,28 @@ impl Sock {
 
 impl Table {
     /// A close that the app asked for: `close`, `closeAll` or a replaced name.
-    fn end(&mut self, id: u64, code: u16) {
+    fn end(&mut self, id: u64, code: u16, reason: &str) {
         if let Some(sock) = self.sockets.get_mut(&id) {
             sock.drop_messages(&mut self.queued);
         }
-        self.begin_close(id, code, false);
+        self.closing(id, code, false, reason);
     }
 
     fn begin_close(&mut self, id: u64, code: u16, peer: bool) {
+        self.closing(id, code, peer, "");
+    }
+
+    /// Sends the close frame. `reason` is what the app says to the peer.
+    fn closing(&mut self, id: u64, code: u16, peer: bool, reason: &str) {
         let Some(sock) = self.sockets.get_mut(&id) else {
             return;
         };
         if sock.state != State::Open {
             return;
         }
-        let bytes = frame(8, &code.to_be_bytes());
+        let mut payload = code.to_be_bytes().to_vec();
+        payload.extend_from_slice(reason.as_bytes());
+        let bytes = frame(8, &payload);
         let mut total = self.out_total;
         sock.queue(bytes, &mut total, self.now);
         self.out_total = total;
@@ -2925,7 +2943,7 @@ impl Sockets {
         }
         self.start(&mut table)?;
         if let Some(old) = taken {
-            table.end(old, POLICY);
+            table.end(old, POLICY, "");
             if let Some(name) = &name {
                 table.names.remove(name);
             }
@@ -3018,6 +3036,7 @@ impl Sockets {
         if op == "closeAll" {
             let label = text(options, "label")?.ok_or(ARGUMENT)?;
             let code = app_close_code(number(options, "code")?.unwrap_or(1000))?;
+            let reason = app_reason(options)?;
             let ids: Vec<u64> = table
                 .sockets
                 .iter()
@@ -3025,7 +3044,7 @@ impl Sockets {
                 .map(|(id, _)| *id)
                 .collect();
             for id in &ids {
-                table.end(*id, code);
+                table.end(*id, code, reason);
             }
             drop(table);
             self.0.wake.notify_all();
@@ -3104,7 +3123,8 @@ impl Sockets {
             }
             "close" => {
                 let code = app_close_code(number(options, "code")?.unwrap_or(1000))?;
-                table.end(id, code);
+                let reason = app_reason(options)?;
+                table.end(id, code, reason);
                 drop(table);
                 self.0.wake.notify_all();
                 Ok(Val::Bool(true))
