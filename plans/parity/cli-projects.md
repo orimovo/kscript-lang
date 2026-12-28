@@ -1,6 +1,6 @@
 # Commands and projects: old KScript against native
 
-[All areas](README.md). 187 of 198 work.
+[All areas](README.md). 188 of 198 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -166,7 +166,7 @@
 | 15-160 | Your own kinds of file, with options, conditions and loops in templates | ✅ Works, written differently | medium | `_templates/KIND.kscript` with a `// make:` line is a kind of its own, with `{{word}}` placeholders and no conditions or loops | | |
 | 15-161 | Start a project: a site, an API, both, or bare | ✅ Works |  | kscript make app DIR [--web\|--api\|--fullstack\|--issues], or make project Test: tests/profiles.rs |  |  |
 | 15-162 | New API and full-stack projects come with a model in a database, sign-in, cache and tests of the API | ✅ Works | high | `make app --api` and `--fullstack` come with sign-in and notes that belong to their owner. `--no-auth` leaves it out | | |
-| 15-163 | Choose database, sign-in, cache, port, Docker and deployment when starting | 🔨 Partly | high | Database, sign-in, cache, port, Docker and deployment. MySQL follows with its driver | `make app --database` takes sqlite, postgres or none. The MySQL driver is built (09-018), but `make app` does not offer it | |
+| 15-163 | Choose database, sign-in, cache, port, Docker and deployment when starting | ✅ Works | high | `make app` takes the database (sqlite, postgres, mysql, mariadb or none), sign-in, cache, port, Docker and deployment. Test: tests/commands.rs |  | |
 | 15-164 | Set up the current folder as a project (make project .) | ✅ Works | low | kscript make app . makes the project in the current folder, which may hold .git (docs/scaffolding.md) Test: tests/make.rs |  |  |
 | 15-165 | Setup questions when starting a project | ✅ Works, written differently |  | kscript make app DIR with only a name asks at a terminal: kind, database, cache, port, Docker and deployment. A script never waits for an answer Test: kscript-libraries tests/new_projects.py |  |  |
 | 15-166 | New projects come with .gitignore, editor advice, agent files and a Makefile | ✅ Works | medium | kscript make app writes .gitignore, .vscode/extensions.json, Makefile, AGENTS.md, CLAUDE.md, .mcp.json and a test (docs/scaffolding.md) Test: tests/make.rs, tests/issues_starter.rs |  |  |
