@@ -95,9 +95,9 @@ jobs:
       ONLY: ${{ inputs.only }}
       # Both the local fallback and archive runs use the same partition count.
       PARTITIONS: >-
-        ${{ inputs.of == 4 && matrix.os == 'windows-2022' && matrix.suite == 'default' && 12 ||
-            inputs.of == 4 && matrix.os == 'macos-15' && matrix.suite == 'default' && 10 ||
-            inputs.of == 4 && matrix.os == 'ubuntu-24.04' && matrix.suite == 'default' && 8 ||
+        ${{ inputs.of == 4 && matrix.os == 'windows-2022' && matrix.suite == 'default' && 16 ||
+            inputs.of == 4 && matrix.os == 'macos-15' && matrix.suite == 'default' && 13 ||
+            inputs.of == 4 && matrix.os == 'ubuntu-24.04' && matrix.suite == 'default' && 11 ||
             inputs.of == 4 && matrix.os == 'windows-2022' && matrix.suite == 'host' && 8 ||
             inputs.of == 4 && matrix.os == 'macos-15' && matrix.suite == 'host' && 3 ||
             inputs.of == 4 && matrix.os == 'ubuntu-24.04' && matrix.suite == 'host' && 2 || inputs.of }}
@@ -461,7 +461,7 @@ jobs:
       matrix:
         os: [ubuntu-24.04]
         suite: [default]
-        shard: ${{ fromJSON(inputs.of == 4 && '[1, 2, 3, 4, 5, 6, 7, 8]' || inputs.shards) }}
+        shard: ${{ fromJSON(inputs.of == 4 && '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]' || inputs.shards) }}
     runs-on: *test-runner
     timeout-minutes: 25
     steps: *frontend-steps
@@ -474,7 +474,7 @@ jobs:
       matrix:
         os: [macos-15]
         suite: [default]
-        shard: ${{ fromJSON(inputs.of == 4 && '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]' || inputs.shards) }}
+        shard: ${{ fromJSON(inputs.of == 4 && '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]' || inputs.shards) }}
     runs-on: *test-runner
     timeout-minutes: 25
     steps: *frontend-steps
@@ -487,7 +487,7 @@ jobs:
       matrix:
         os: [windows-2022]
         suite: [default]
-        shard: ${{ fromJSON(inputs.of == 4 && '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]' || inputs.shards) }}
+        shard: ${{ fromJSON(inputs.of == 4 && '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]' || inputs.shards) }}
     runs-on: *test-runner
     timeout-minutes: 25
     steps: *frontend-steps
@@ -587,7 +587,7 @@ jobs:
     strategy: &scurry-pool
       fail-fast: false
       matrix:
-        worker: [0, 1, 2, 3, 4, 5, 6, 7]
+        worker: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
     env:
       KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
       KSCRIPT_FAST_TARGET: x86_64-unknown-linux-musl

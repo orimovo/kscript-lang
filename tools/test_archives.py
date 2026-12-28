@@ -134,8 +134,8 @@ class TestArchives(unittest.TestCase):
         self.assertEqual(WORKFLOW.count("env.PARTITIONS != 8 && inputs.only == '' && steps.archive.outputs.ready"), 2)
 
     def test_extra_partitions_cover_each_default_suite_once(self):
-        for suffix, os_name, count in (("", "ubuntu-24.04", 8), ("-macos", "macos-15", 10),
-                                       ("-windows", "windows-2022", 12)):
+        for suffix, os_name, count in (("", "ubuntu-24.04", 11), ("-macos", "macos-15", 13),
+                                       ("-windows", "windows-2022", 16)):
             self.assertIn(f"inputs.of == 4 && matrix.os == '{os_name}' && matrix.suite == 'default' && {count} ||",
                           WORKFLOW)
             default = WORKFLOW.split(f"\n  frontend-default{suffix}:\n")[1].split("\n\n")[0]
@@ -183,10 +183,10 @@ class TestArchives(unittest.TestCase):
         config = (Path(__file__).parents[1] / ".config/scurry.yml").read_text()
         self.assertIn('archive --locked --archive-file "$SCURRY_ARCHIVE" --features '
                       'host,lsp,mcp,fmt,debug,ide,fast-build --bins --tests', config)
-        self.assertIn("workers: 8", config)
+        self.assertIn("workers: 10", config)
         workers = WORKFLOW.split("\n  scurry-host:\n")[1].split("\n  scurry-coverage:")[0]
         self.assertNotIn("needs:", workers)
-        self.assertIn("worker: [0, 1, 2, 3, 4, 5, 6, 7]", workers)
+        self.assertIn("worker: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]", workers)
         self.assertIn("KSCRIPT_REQUIRE_RELEASED_CATALOGUE: '1'", workers)
         self.assertIn("KSCRIPT_TEST_BATCH_NATIVE: '0'", workers)
         self.assertIn("needs: [archives, scurry-host]", WORKFLOW)

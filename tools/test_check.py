@@ -293,7 +293,7 @@ class CatalogueChecks(unittest.TestCase):
                 self.assertIn("fail-fast: false", job)
                 self.assertIn("programs: [build, vm]", job)
                 shared = jobs["package-attacks"]
-                self.assertIn("runner.os == 'Linux' && 'build,static,vm' || matrix.programs", shared)
+                self.assertIn("programs: [build, static, vm, native-main, native-plain]", shared)
                 self.assertIn("--production target/minimal/kscript", shared)
                 continue
             if name != "package-macos":
@@ -324,7 +324,7 @@ class CatalogueChecks(unittest.TestCase):
         self.assertIn("- {os: ubuntu-24.04, profile: minimal}", ci)
         self.assertIn("- {os: windows-2022, profile: static}", ci)
         self.assertIn("os: [ubuntu-24.04]\n        profile: [minimal]", ci)
-        self.assertIn("programs: [usual, native-main, native-plain]", ci)
+        self.assertIn("programs: [build, static, vm, native-main, native-plain]", ci)
         for entry in ("main", "plain"):
             self.assertIn(f"matrix.programs == 'native-{entry}' && 'native --entry {entry}'", ci)
         self.assertIn("programs: [build, vm]", ci)

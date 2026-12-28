@@ -337,7 +337,7 @@ jobs:
         os: [ubuntu-24.04]
         # `build --native` programs have a runner of their own, on Linux: the
         # compiler takes about a minute for them.
-        programs: [usual, native-main, native-plain]
+        programs: [build, static, vm, native-main, native-plain]
     # runner-warden (home-ci) when the repo variable for that OS is set, never for
     # fork pull requests: their code always runs on GitHub's runners.
     runs-on: &attack-runner ${{ !startsWith(github.ref, 'refs/heads/mergify/merge-queue/') && !startsWith(github.head_ref, 'mergify/') && github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (matrix.os == 'ubuntu-24.04' && vars.WARDEN_LINUX || matrix.os == 'windows-2022' && vars.WARDEN_WINDOWS) || matrix.os }}
@@ -377,7 +377,7 @@ jobs:
           ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tests/attacks/attacks.py
           target/release/kscript${{ runner.os == 'Windows' && '.exe' || '' }}
           --production target/minimal/kscript${{ runner.os == 'Windows' && '.exe' || '' }}
-          --targets ${{ matrix.programs == 'native-main' && 'native --entry main' || matrix.programs == 'native-plain' && 'native --entry plain' || runner.os == 'Linux' && 'build,static,vm' || matrix.programs }}
+          --targets ${{ matrix.programs == 'native-main' && 'native --entry main' || matrix.programs == 'native-plain' && 'native --entry plain' || matrix.programs }}
 
   package-windows-attacks:
     if: contains(fromJSON(inputs.os), 'windows-2022') && inputs.docs != 'true'
