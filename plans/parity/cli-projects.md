@@ -179,7 +179,7 @@
 | 15-173 | Downloads are checked before they are used | ✅ Works |  | SHA256SUMS in the installer and in update Test: tests/update.rs |  |  |
 | 15-174 | Remove KScript from a computer | ✅ Works |  | uninstall.sh and uninstall.ps1 (new) |  |  |
 | 15-175 | Update to the newest release | ✅ Works |  | kscript update keeps folder and profile Test: tests/update.rs |  |  |
-| 15-176 | Ask whether there is an update, without installing it (update --check, --force) | ❌ Missing | medium | None | No way to look first, for a person or a CI job |  |
+| 15-176 | Ask whether there is an update, without installing it (update --check, --force) | 🔨 Partly | medium | kscript update --check says whether a newer release is there, installs nothing and ends with status 1 when there is one | No --force | |
 | 15-177 | The editor extension is updated with kscript | ✅ Works, written differently | medium | After an update that changed the release, `kscript update` names `kscript ide install` when an editor that takes the extension is installed. Test: src/update.rs::an_update_names_the_command_that_renews_the_editor_extension | | |
 | 15-178 | Install the editor extension | ✅ Works, written differently | medium | `kscript ide install` and `--vsix FILE`. There is no `--version`: the catalogue holds one checked extension. Test: tests/commands.rs | | |
 | 15-179 | Settings for Neovim, Helix, Sublime and Emacs (ide config) | ✅ Works | low | `kscript ide config nvim\|helix\|sublime\|emacs`. Test: tests/commands.rs | | |

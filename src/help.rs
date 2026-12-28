@@ -100,6 +100,7 @@ pub(crate) fn topic(name: &str) -> Result<&'static str> {
   kscript update --rc       Join the newest release candidate
   kscript update --stable   The newest final release, up or down
   kscript update X          Exactly this release, such as 0.18.0
+  kscript update --check    Only ask. Status 1 when there is one, 0 when not
 
 A release is checked and installed in the same directory and profile. An older
 one is kept beside the installed one. A candidate ends with its final release."#
