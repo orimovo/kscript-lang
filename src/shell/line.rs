@@ -5,7 +5,7 @@ use crate::meter::terminal;
 use std::{
     fs,
     io::{self, Read, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
 
 /// The most lines the history keeps.
@@ -28,17 +28,49 @@ fn file() -> Option<PathBuf> {
     home.is_absolute().then(|| home.join("shell_history"))
 }
 
-/// Only its owner reads it: people type secrets.
-fn open(file: &PathBuf, append: bool) -> io::Result<fs::File> {
+/// A plain file that only its owner reads: people type secrets. A link or a
+/// pipe in its place is left alone.
+fn open(file: &Path, options: &mut fs::OpenOptions) -> io::Result<fs::File> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600).custom_flags(crate::system::flags::FILE);
+    }
+    let file = options.open(file)?;
+    if !file.metadata()?.is_file() {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    // One that was there already keeps its own mode otherwise.
+    #[cfg(unix)]
+    file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
+    Ok(file)
+}
+
+fn write(file: &Path, append: bool, text: &str) -> io::Result<()> {
     if let Some(folder) = file.parent() {
         fs::create_dir_all(folder)?;
     }
     let mut options = fs::OpenOptions::new();
     options.create(true).write(true);
     options.append(append).truncate(!append);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    options.open(file)
+    open(file, &mut options)?.write_all(text.as_bytes())
+}
+
+/// The lines of earlier sessions, without what would steer the terminal.
+fn load(file: &Path) -> Vec<String> {
+    let mut text = String::new();
+    let read = open(file, fs::OpenOptions::new().read(true))
+        .and_then(|mut file| file.read_to_string(&mut text));
+    if read.is_err() {
+        return vec![];
+    }
+    text.lines()
+        .map(|line| {
+            line.chars()
+                .filter(|c| *c == '\t' || !c.is_control())
+                .collect()
+        })
+        .collect()
 }
 
 fn byte() -> io::Result<Option<u8>> {
@@ -102,13 +134,18 @@ fn key() -> io::Result<Key> {
             for _ in 1..first.leading_ones() {
                 bytes.extend(byte()?);
             }
-            match std::str::from_utf8(&bytes).map(|text| text.chars().next()) {
-                Ok(Some(c)) => Key::Text(c),
-                // The line is refused, as one from a pipe is.
-                _ => return Err(io::ErrorKind::InvalidData.into()),
-            }
+            typed(&bytes)?
         }
     })
+}
+
+fn typed(bytes: &[u8]) -> io::Result<Key> {
+    match std::str::from_utf8(bytes).map(|text| text.chars().next()) {
+        Ok(Some(c)) if c.is_control() => Ok(Key::Other),
+        Ok(Some(c)) => Ok(Key::Text(c)),
+        // The line is refused, as one from a pipe is.
+        _ => Err(io::ErrorKind::InvalidData.into()),
+    }
 }
 
 /// Draws the line again. One that is wider than the terminal shows the part
@@ -134,16 +171,11 @@ impl Editor {
             return None;
         }
         let file = file();
-        let text = file.as_ref().and_then(|file| fs::read_to_string(file).ok());
-        let mut history: Vec<String> = text
-            .unwrap_or_default()
-            .lines()
-            .map(str::to_owned)
-            .collect();
+        let mut history = file.as_deref().map(load).unwrap_or_default();
         if history.len() > 2 * KEPT {
             history.drain(..history.len() - KEPT);
-            if let Some(Ok(mut out)) = file.as_ref().map(|file| open(file, false)) {
-                let _ = out.write_all(format!("{}\n", history.join("\n")).as_bytes());
+            if let Some(file) = &file {
+                let _ = write(file, false, &format!("{}\n", history.join("\n")));
             }
         }
         Some(Self { history, file })
@@ -159,8 +191,8 @@ impl Editor {
             return;
         }
         self.history.push(line.to_owned());
-        if let Some(Ok(mut out)) = self.file.as_ref().map(|file| open(file, true)) {
-            let _ = writeln!(out, "{line}");
+        if let Some(file) = &self.file {
+            let _ = write(file, true, &format!("{line}\n"));
         }
     }
 
@@ -255,4 +287,47 @@ fn shared(found: &[String]) -> String {
         end = end.min(same.map_or(0, |((at, a), _)| at + a.len_utf8()));
     }
     first[..end].to_owned()
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    #[test]
+    fn history_is_a_private_plain_file() {
+        let folder = std::env::temp_dir().join(format!("kscript-line-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("shell_history");
+        fs::write(&file, "a\u{1b}b\u{9b}c\n").unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(load(&file), ["abc"]);
+        assert_eq!(
+            fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+
+        let other = folder.join("other");
+        fs::write(&other, "kept\n").unwrap();
+        let link = folder.join("link");
+        symlink(&other, &link).unwrap();
+        assert!(load(&link).is_empty());
+        for append in [true, false] {
+            assert!(write(&link, append, "x\n").is_err());
+        }
+        assert_eq!(fs::read_to_string(&other).unwrap(), "kept\n");
+
+        let pipe = folder.join("pipe");
+        let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+        assert!(made.unwrap().success());
+        assert!(load(&pipe).is_empty());
+        assert!(write(&pipe, true, "x\n").is_err());
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_typed_control_character_is_dropped() {
+        assert!(matches!(typed("\u{9b}".as_bytes()), Ok(Key::Other)));
+        assert!(matches!(typed("é".as_bytes()), Ok(Key::Text('é'))));
+    }
 }
