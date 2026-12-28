@@ -660,3 +660,18 @@ fn a_target_the_lock_cannot_check_is_named() {
         assert!(said.contains(&line), "{said}");
     }
 }
+
+// The note of a target prints a diagnostic code and nothing else.
+#[test]
+fn a_code_of_other_words_is_not_printed() {
+    let p = Project::new(
+        "worded-code",
+        "fail()\nfn fail(): map {\n  throw {type: \"Type\", code: \"KS_X\\nzq9marker\", message: \"m\"}\n  return {}\n}",
+    );
+    let out = p.run(&["deploy", "--lock"], &[]);
+    assert!(out.status.success(), "{out:?}");
+    let said = String::from_utf8_lossy(&out.stderr);
+    let line = "Could not check the deploy programs of live (KS_THROW)";
+    assert!(said.contains(line), "{said}");
+    assert!(!said.contains("zq9marker"), "{said}");
+}

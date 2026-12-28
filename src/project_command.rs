@@ -327,12 +327,26 @@ fn listed_programs(registry: &registry::Registry) -> Result<()> {
                 programs_first(&found["deploying"])?;
             }
             Err(failed) => crate::runtime::report(format_args!(
-                "Could not check the deploy programs of {name} ({})",
-                failed["code"].as_str().unwrap_or("KS_PROJECT")
+                "Could not check the deploy programs of {} ({})",
+                crate::terminal::clean(name),
+                plain_code(&failed)
             )),
         }
     }
     Ok(())
+}
+
+/// A block can throw a failure with a code of its own words. Only a diagnostic
+/// code is printed.
+fn plain_code(failed: &Value) -> &str {
+    let plain = |byte: u8| byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'_';
+    failed["code"]
+        .as_str()
+        .filter(|code| {
+            code.strip_prefix("KS_")
+                .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(plain))
+        })
+        .unwrap_or("KS_THROW")
 }
 
 /// The programs of `steps(deploy:)`: a command line, or a list of its words.
