@@ -49,6 +49,7 @@ pub fn call(name: &str, args: &[Val], folders: &Folders, deadline: Instant) -> C
     };
     // A folder the run was granted stays where it is.
     let granted = [folders.read, folders.write, folders.edit, folders.public];
+    let granted: Vec<&Root> = granted.into_iter().chain(folders.others).collect();
     match (name, args) {
         ("hostStat", [Val::Str(name)]) => stat(read, name, deadline),
         ("hostList", [Val::Str(name), Val::Bool(deep)]) => list(read, name, *deep, deadline),

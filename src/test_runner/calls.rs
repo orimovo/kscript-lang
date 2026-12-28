@@ -641,13 +641,21 @@ fn scratch(built: &mut Option<Built>) -> std::result::Result<&mut Built, String>
     built.as_mut().ok_or_else(|| "KS_TEST_PROCESS".into())
 }
 
+/// The folder of one right of the run. `--app-data` has a path only.
+fn granted(flag: &str, value: &str) -> Option<PathBuf> {
+    match flag {
+        "--app-data" => Path::new(value).canonicalize().ok(),
+        _ => crate::system::flag_folder(value),
+    }
+}
+
 /// The folders that this run may write in.
 fn written() -> Vec<PathBuf> {
     let test = lock(&FILE);
     let pairs = test.iter().flat_map(|test| test.grants.chunks_exact(2));
     pairs
         .filter(|pair| matches!(pair[0].as_str(), "--write" | "--edit" | "--app-data"))
-        .filter_map(|pair| Path::new(&pair[1]).canonicalize().ok())
+        .filter_map(|pair| granted(&pair[0], &pair[1]))
         .collect()
 }
 
@@ -868,7 +876,7 @@ fn editable() -> Vec<PathBuf> {
     let pairs = test.iter().flat_map(|test| test.grants.chunks_exact(2));
     pairs
         .filter(|pair| matches!(pair[0].as_str(), "--edit" | "--app-data"))
-        .filter_map(|pair| Path::new(&pair[1]).canonicalize().ok())
+        .filter_map(|pair| granted(&pair[0], &pair[1]))
         .collect()
 }
 
@@ -1044,6 +1052,21 @@ mod limits {
         let all = shell("head -c 2000000 /dev/zero");
         let found = finished_within(all, Vec::new(), false, LONGEST);
         assert_eq!(found, Err("KS_VALUE_LIMIT".to_owned()));
+    }
+
+    #[test]
+    fn a_folder_with_a_name_is_guarded_as_one_without() {
+        let folder = std::env::temp_dir().canonicalize().unwrap();
+        let named = format!("out={}", folder.display());
+        let here = std::path::Path::new("/project/a.test.kscript");
+        for flag in ["--write", "--edit"] {
+            let grants = [flag.to_owned(), named.clone()];
+            super::offer(here, here, &grants, false, false, false);
+            let (written, editable) = (super::written(), super::editable());
+            super::withdraw();
+            assert_eq!(written, std::slice::from_ref(&folder), "{flag}");
+            assert_eq!(editable.contains(&folder), flag == "--edit", "{flag}");
+        }
     }
 
     #[test]

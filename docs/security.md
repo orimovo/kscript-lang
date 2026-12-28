@@ -169,6 +169,27 @@ A name that starts with `temp:`, as `temp:work/a.csv`, is a file in a folder of 
 
 In place of `DIR`, `--read`, `--write` and `--edit` take `known:home`, `known:desktop`, `known:documents`, `known:downloads`, `known:music`, `known:pictures` or `known:videos`: your own folder of that name. Linux reads where you moved it from `user-dirs.dirs`. On Windows a moved folder is not followed. A folder that is a link, such as a `Downloads` that leads to another disk, is followed to where it leads.
 
+**Several folders.** Each flag also takes `NAME=DIR`, once for each name, and a file of that folder is written `NAME:file`. Every folder is typed on the command line and is a grant of its own.
+
+```sh
+kscript run sync.kscript --read data --read photos=/srv/photos --write out=build
+```
+
+```kscript fragment
+let picture = io.readBytes("photos:a.jpg")
+io.writeBytes("out:a.jpg", picture)
+```
+
+| Rule | Detail |
+| --- | --- |
+| Which name | 2 to 32 lower-case letters, digits and `-`, starting with a letter. Not `temp` or `known`. Up to 16 names. A path that looks like `name=dir` is written `./name=dir` |
+| No search | `a.jpg` is only in the folder without a name, `photos:a.jpg` only in `photos`. A right of one name opens nothing under another: `KS_GRANT` |
+| Between folders | A copy reads from one and creates in another. A move stays in one |
+| Protection | No granted folder, of any name, can be moved or deleted from a folder that holds it. `--public` may not overlap any `--write` or `--edit` |
+| Answers of a site | A public file below any `--read` folder is sent only by a route |
+
+`NAME:file` works wherever a name below `--read`, `--write` or `--edit` does, also for `kscript test` and built programs. An application that is packaged with `app.rights` has its one folder as before. Test: [named_folders.rs](../tests/named_folders.rs).
+
 | Rule | Detail |
 | --- | --- |
 | Names | One relative grammar for every operation and for both ends of a move or copy. No `..`, absolute path, drive, stream, device name or trailing dot, and no name of the host's own files (`.kscript-*.tmp` for an unfinished one, `.kscript-app`), in no spelling that a disk of Linux or macOS takes for one of them. A listing leaves them out too. The whole name is checked before the disk, so a name outside the folder gives `KS_GRANT` whether or not something is there |
@@ -176,7 +197,7 @@ In place of `DIR`, `--read`, `--write` and `--edit` take `known:home`, `known:de
 | Swapped at that moment | On Linux and macOS a file is opened without following a link and without waiting for a pipe. A folder below the granted one is opened too, and what follows starts from the opened folder: a link that takes its place later leads nowhere |
 | Nothing there | `KS_FILE_MISSING`, only for a name inside a granted folder |
 | Granted folders | Neither they nor a folder that holds one can be moved or deleted |
-| One folder | `--write` beside `--edit` must name the same folder. The program of `--exec` or `--service` may not be inside it, because replacing that program would grant any other. `--public` may not overlap it |
+| One folder | For each name, and for the folders without one, `--write` beside `--edit` must name the same folder. The program of `--exec` or `--service` may not be inside it, because replacing that program would grant any other. `--public` may not overlap it |
 | Replacing | The text goes to a new file beside the old one, to the disk, and then takes the name in one step. A crash can leave a `.kscript-*.tmp` file behind, never half a file. The new file keeps the permissions, not the owner or extended attributes. A file you may not write is refused |
 | Creating and copying | Also in one step: the name appears when all of the file is there, and never takes the place of another. Reading a name while it is written gives `KS_FILE_MISSING`, not half a file. ⚠️ A disk that gives a file one name only, such as exFAT, shows it empty for a moment |
 | Appending | One write at the end of the file, wherever that is by then, so two texts never mix. Not one step: a full disk can keep the first part, and a reader can see it |
@@ -534,7 +555,7 @@ Each web worker has its own provider, which answers one request at a time. A pro
 
 ### Variables that a provider gets
 
-A provider starts with an empty environment. A platform that hands an address over in a variable, such as `REDIS_URL`, needs one way through, and only the person who runs the provider opens it: `"passVariables": ["REDIS_URL"]` in the `kscript-services.json` beside it.
+A provider starts with an empty environment. A platform that hands an address over in a variable, such as `REDIS_URL`, needs one way through, and only the person who runs the provider opens it: `"passVariables": ["REDIS_URL"]` in the `kscript-services.json` beside it. Passing a variable makes nothing read it: a setting of the provider has to [name it](https://github.com/orimovo/kscript-libraries/blob/main/services/README.md#an-address-from-a-variable).
 
 | Boundary | Rule |
 | --- | --- |
@@ -559,7 +580,8 @@ A migration can make what a program may not, such as a view. So the database pro
 | Another command | Only `db migrate`, `db rollback` and `db fresh` of the package the application lists as `kscript/database` set it |
 | Seeders and other code in the same command | The mark is for one change of the tables. That provider ends with it, and also before anything that is no question about the migrations, such as the first row a seeder saves. The next one has none |
 | A person who wants no mark | Set `KSCRIPT_NO_OPERATOR_MARK`: no command gives the mark back, `serve` included |
-| `kscript serve` | It runs `db migrate` with the mark only with `--service local`, and only on the data of the local service or on a database that this command started. A server that runs already (`external: true`) gets none, and nor does another `--service` |
+| `kscript serve` | By itself it runs `db migrate` with the mark only with `--service local`, and only on the data of the local service or on a database that this command started. A server that runs already (`external: true`) gets none, and another `--service` runs no migration |
+| `kscript serve --migrate` | With a `--service FILE` that the person names, or with `KSCRIPT_SERVE_MIGRATE=1`, it runs `db migrate --production` first, with the mark, so on a database of another machine too and in production. Off by default. No `.env` file, `kscript.json` or program sets the flag or the variable. It runs after the program and its lock are checked and before anything listens, with the `--read-env` names of `serve` and none of its file rights. With `--locked`, the migration too checks the project's main program against the lock and writes none. ⚠️ `kscript.lock` records what programs import: the migration files, and a package that only `kscript db` uses, are not in it, so `--locked` does not check them. What would lose data stops the start, as `--lose` is not passed. Test: [serve_migrate.rs](../tests/serve_migrate.rs) |
 | A program that calls `database.migrate()` | No mark. The same holds for a built program, a worker and `kscript test`, also with a fresh database for each file |
 
 ⚠️ The migrations are those of the project's own folder. When nothing waits, a `migrate --seed` whose first database call is a migration of its own still has the mark.
@@ -1280,6 +1302,22 @@ flowchart LR
 A service grant covers **every enabled operation** in the provider. Enable only the operations the application needs. Every trusted wrapper can use those operations. The provider runs with the OS privileges of the invoking account. Keep its executable, private configuration and data outside application write grants and untrusted directories. Never point the grant at a program supplied by a project you have not reviewed. The process starts with no arguments and none of your variables, only `KSCRIPT_STDIN=frames`. It receives length-prefixed UTF-8 fields on a dedicated pipe, up to 8,192 fields and 1 MiB per frame. The last field may be bytes, marked in its length, and then the frame may have 64 KiB more. The host asks a provider for its `features` first and sends bytes, or asks for an answer in parts, only if it lists `bytes` and `stream`. A feature that starts with `say:` is a line for the operator: when a site starts with `--serve`, the host prints it, such as `Service  passwordMinimum is 8. The default is 15.` At most 8 lines of 200 printable ASCII characters. The site serves while the host waits, and stopping the site does not wait for it. A provider that gives no answer gets one warning line with its file name, as silence would look like no lowered setting. What a provider prints by itself is still never shown. The host starts at most one provider per active worker, up to 32 per process. A site that starts runs one more, only once, to ask for those lines, and ends it when it has answered, after 30 seconds, or when the site stops. On Windows, and after a kill that cannot be caught, a provider that ignores the end of its input can stay. A program that a provider leaves behind on its pipe counts until it ends. Size the pool for its database connections and password hashing memory.
 
 A protocol failure or timeout discards the channel without replaying a request. A write may already have committed. Check its outcome before retrying. Use a supervisor or container to bound OS resources and to clean up descendants. Service permissions are independent of file, network and process grants. The provider has its own policy for external resources.
+
+**Further databases.** A service grant does not open the provider's further [`databases`](https://github.com/orimovo/kscript-libraries/blob/main/services/README.md#further-connections). The application lists each one that its program may reach, beside `kscript/sql`:
+
+```json
+{ "dependencies": { "kscript/sql": { "path": "libraries/sql", "service": true, "databases": ["reports"] } } }
+```
+
+| Rule | Kept by |
+| --- | --- |
+| Only the application writes the list, only on `kscript/sql` beside `"service": true`: 1 to 16 names | The manifest check |
+| Each name is a right in the lock. A new one stops with `KS_LOCK_DRIFT` until `kscript lock` | The lock |
+| `sql.on("other")` written in the source | The compiler: `KS_GRANT` |
+| A name that only the run knows, or a `sql.on` frame that a program or package sends itself | The host, before the provider gets anything: `KS_GRANT`. Also in a built program |
+| A frame that only the host may write | The host: `KS_GRANT` |
+
+⚠️ The list is for the whole program, not for one package: every package that may call the service reaches every listed database. ⚠️ `redisNamed` and `jobsNamed` need no list. Test: [named_databases.rs](../tests/named_databases.rs).
 
 **Plain HTTP.** A provider asks another machine over TLS, and a server beside the program by name only where its settings turn `privateNetwork` on and the name leads to private addresses. An application can take both rules away for what it names, in the `kscript.json` of the project: `"allowPlainHttp": ["files", "http://search:7700"]`, up to 32 bucket names or exact origins, with no wildcard. ⚠️ For those, anything sent and received can be read and changed by anybody on the way, keys in headers included, and the address is not checked: a name may lead to any machine. `kscript lock` records the list and shows it for review, `--locked` refuses a change of it, a package that declares it is refused, and the host says a warning for each entry when it starts the provider. No program and no environment variable of yours can set it. Buckets that share one origin share the permission: naming one of them lets the provider reach that origin without TLS. `kscript test --service` does not pass the list, so tests keep the strict rules. In a setup of `kscript/run` for Docker, Meilisearch and RustFS turn `privateNetwork` on, which also lets Redis and PostgreSQL be reached without TLS on that network.
 
