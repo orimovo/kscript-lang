@@ -53,6 +53,7 @@ pub(crate) use settings::{is_settings, settings_lock, settings_report};
 mod exposure;
 mod filters;
 pub(crate) use exposure::library as model_library;
+mod generic_blocks;
 mod index;
 #[cfg(feature = "debug")]
 pub(crate) mod inspect;
@@ -3585,6 +3586,9 @@ impl Compiler<'_, '_> {
             && wanted != given
         {
             if wanted.iter().all(|a| a == "any") {
+                return Ok(());
+            }
+            if self.generic_block(value, declared, &wanted, expected, where_)? {
                 return Ok(());
             }
             if !given.iter().all(|a| a == "any") {

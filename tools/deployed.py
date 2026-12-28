@@ -27,6 +27,9 @@ WARM, TIMED, STARTS = 200, 1000, 7
 # Requests of each kind in the two counted runs. Their difference leaves startup out.
 FEW, MANY = 5, 25
 BODIES = (65536, 131072, 262144)
+# One count of a body can be far off the rest, which alone moves `bodyOrder` past its
+# limit. The middle of this many counts drops one such count at each size.
+BODY_COUNTS = 3
 # A server must not keep memory for every request it has answered.
 KEPT_KIB = 512
 APPS = {
@@ -140,6 +143,14 @@ def percentile(values, share):
     return sorted(values)[min(len(values) - 1, int(len(values) * share))]
 
 
+def body_instructions(command, folder, flags):
+    """The instructions to echo a few bodies of each size, the middle of `BODY_COUNTS` runs."""
+    return [statistics.median(
+                counted(command, folder, flags, [("POST", "/echo", b"a" * size, b"a" * size)] * FEW)
+                for _ in range(BODY_COUNTS))
+            for size in BODIES]
+
+
 def measure(command, folder, app):
     flags, requests = app["flags"], app["requests"]
     first = next(iter(requests.values()))
@@ -187,9 +198,7 @@ def measure(command, folder, app):
               "keptKiB": after - before, "latency": timings,
               "startupInstructions": startup, "requestInstructions": counts}
     if "health" in requests:
-        result["bodyInstructions"] = [
-            counted(command, folder, flags, [("POST", "/echo", b"a" * size, b"a" * size)] * FEW)
-            for size in BODIES]
+        result["bodyInstructions"] = body_instructions(command, folder, flags)
         result["bodyOrder"] = round(order(result["bodyInstructions"]), 2)
     if len(command) == 1:
         result["bytes"] = Path(command[0]).stat().st_size

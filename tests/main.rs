@@ -3,6 +3,7 @@
 // fails when a file in this folder is not declared here.
 mod date_sums;
 mod error_origins;
+mod generic_graph_blocks;
 mod scratch_folder;
 mod support;
 
