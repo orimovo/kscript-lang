@@ -712,8 +712,9 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             use crate::values::Val;
             #[derive(Clone, Default)] pub struct Sockets;
             pub struct Claim;
-            pub struct Unsent { pub stream: TcpStream, pub claim: Option<Claim>, pub bytes: Vec<u8>, pub rest: Option<crate::files::Rest> }
-            pub struct Ready { pub stream: TcpStream, pub head: String, pub remainder: Vec<u8>, pub claim: Option<Claim>, pub unread: bool, pub body: Option<crate::bodies::Spool>, pub seen: Option<crate::proxy::Seen> }
+            #[derive(Clone, Copy)] pub struct Kept;
+            pub struct Unsent { pub again: Option<Kept>, pub stream: TcpStream, pub claim: Option<Claim>, pub bytes: Vec<u8>, pub rest: Option<crate::files::Rest> }
+            pub struct Ready { pub keep: Option<Kept>, pub stream: TcpStream, pub head: String, pub remainder: Vec<u8>, pub claim: Option<Claim>, pub unread: bool, pub body: Option<crate::bodies::Spool>, pub seen: Option<crate::proxy::Seen> }
             pub struct Upload { pub stream: TcpStream, pub head: String, pub claim: Option<Claim>, pub incoming: crate::bodies::Incoming, pub seen: Option<crate::proxy::Seen> }
             pub enum Next { Socket(u64, Val), Http(Ready) }
             pub fn http(head: Val) -> Val { head }
@@ -728,6 +729,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
                 pub fn reply(&self, unsent: Unsent) -> Option<Unsent> { Some(unsent) }
                 pub fn receive(&self, _: Upload) -> Result<Option<Upload>, &'static str> { Err("KS_GRANT") }
                 pub fn linger(&self, _: TcpStream) {}
+                pub fn again(&self, _: TcpStream, _: Option<Claim>, _: Kept) {}
                 pub fn configure(&self, _: Option<u64>, _: Option<u64>, _: Option<u64>) {}
                 pub fn trust(&self, _: crate::proxy::Trust) {}
                 pub fn release(&self, _: u64) {}
