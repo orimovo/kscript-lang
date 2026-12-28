@@ -522,6 +522,8 @@ pub(crate) struct TestSettings {
     pub workers: Option<usize>,
     /// How long one test may take.
     pub timeout: Option<std::time::Duration>,
+    /// Each case has data of its own with `--temp-data`, not each file.
+    pub data_each_case: bool,
 }
 
 /// Nothing when a part is unknown or wrong. A path stays below the project.
@@ -554,6 +556,13 @@ pub(crate) fn test_settings(value: &Value) -> Option<TestSettings> {
                 };
                 let ms = u64::try_from(ms).ok().filter(|&ms| ms > 0)?;
                 settings.timeout = Some(std::time::Duration::from_millis(ms));
+            }
+            "data" => {
+                settings.data_each_case = match value.as_str()? {
+                    "case" => true,
+                    "file" => false,
+                    _ => return None,
+                };
             }
             _ => return None,
         }

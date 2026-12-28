@@ -517,7 +517,7 @@ fn suite(
     file: &Path,
     run: &Run,
     pick: &Pick,
-    give: impl FnOnce() -> Result<Vec<String>>,
+    mut give: impl FnMut() -> Result<Vec<String>>,
     mut report: impl FnMut(&str, Option<&str>, Outcome),
 ) -> Result<()> {
     let strict = run.locked;
@@ -550,27 +550,35 @@ fn suite(
         false => all(first),
     };
     locked(&graph, strict, false)?;
-    let mut grants = give()?;
     let library =
         graph[0].project.library || under_library(file, &run.paths) || spawn::told_library();
-    if library {
-        grants = without(&grants, &OUTSIDE);
-    }
-    grant(&grants)?;
-    #[cfg(feature = "host")]
-    crate::test_app::offer(
-        (!graph[0].project.library).then_some(&*graph[0].project.root),
-        &grants,
-        strict,
-    );
-    #[cfg(feature = "host")]
-    {
-        // A test of a library reaches the files of that library only.
-        let project = &graph[0].project;
-        let root = project.folder.as_ref().unwrap_or(&project.root);
-        let root = root.canonicalize().unwrap_or_else(|_| root.clone());
-        calls::offer(file, &root, &grants, strict, library, run.downloads);
-    }
+    // Gives the next cases their rights, and with `--temp-data` their data.
+    let mut arm = |graph: &[modules::Module]| -> Result<()> {
+        let mut grants = give()?;
+        if library {
+            grants = without(&grants, &OUTSIDE);
+        }
+        grant(&grants)?;
+        #[cfg(feature = "host")]
+        crate::test_app::offer(
+            (!graph[0].project.library).then_some(&*graph[0].project.root),
+            &grants,
+            strict,
+        );
+        #[cfg(feature = "host")]
+        {
+            // A test of a library reaches the files of that library only.
+            let project = &graph[0].project;
+            let root = project.folder.as_ref().unwrap_or(&project.root);
+            let root = root.canonicalize().unwrap_or_else(|_| root.clone());
+            calls::offer(file, &root, &grants, strict, library, run.downloads);
+        }
+        Ok(())
+    };
+    arm(&graph)?;
+    // The first case takes what was just given.
+    #[cfg_attr(not(feature = "host"), allow(unused_mut, unused_variables))]
+    let mut used = false;
     let takes_none = |f: &crate::syntax::Function| f.params.is_empty();
     let setup = graph[0].stmts.iter().find_map(|stmt| match &stmt.kind {
         S::Fn(f) if f.name == "beforeEach" => Some(takes_none(f)),
@@ -732,6 +740,10 @@ fn suite(
             }
         };
         for (name, stmts) in runs {
+            #[cfg(feature = "host")]
+            if std::mem::replace(&mut used, true) && settings().data_each_case {
+                arm(&graph)?;
+            }
             graph[0].stmts.extend(stmts);
             let mut outcome = execute(&graph, &mut broken);
             graph[0].stmts.truncate(length);

@@ -449,6 +449,7 @@ kscript test --junit report.xml      # also a report for a build server
 | `paths` | Folders and files below the project, run when the command names none |
 | `workers` | How many processes `--parallel` starts at most, 1 to 64 |
 | `timeout` | How long one test may take. It fails with `KS_TIMEOUT` |
+| `data` | `file` (the default) or `case`: what `--temp-data` and `--app-data` give fresh |
 
 Choices go after the paths and before the rights. Folder search skips hidden folders, `target`, `node_modules` and the folders of the project's dependencies. To test a library, name its folder: `kscript test libraries/text`.
 
@@ -493,7 +494,7 @@ With `--temp-data` each test file starts with an empty database, and the next on
 | --- | --- |
 | Fresh for each file | `database`, `identity`, `jobs` and `shared`, all SQLite. `crypto` is on |
 | Never there | Your own configuration and data, PostgreSQL, outside addresses (`origins`), `oidc`, `desktop` and `recoveryOutbox` |
-| Cases of one file | Share the data. Nothing is rolled back between them |
+| Cases of one file | Share the data, and nothing is rolled back between them. With `"test": {"data": "case"}` in `kscript.json` each case and each row of a table starts with empty data of its own, and pays for its own migration |
 | Where | A folder in the temporary folder of the system that only you can open, with a copy of the program |
 | Afterwards | The program is stopped and the data deleted after each file. A folder that cannot be deleted is named in a `KS_TEST_CLEANUP` notice. Ctrl-C and an ordinary `kill` delete it too. ⚠️ Nothing can after `kill -9` |
 | Without `--service` | `KS_USAGE`. The [releases](https://github.com/orimovo/kscript-libraries/releases) have the program. Nothing is downloaded or searched for |
