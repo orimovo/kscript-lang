@@ -1370,3 +1370,18 @@ fn a_decimal_adds_and_compares_exactly() {
     Script::new("let a: decimal = \"1,5\"\n").fails("check", "KS_DECIMAL");
     Script::new("let a: decimal = 1\nlet z: decimal = 0\necho a / z\n").fails("run", "KS_DIV_ZERO");
 }
+
+/// Structs that name each other are not written out without end.
+#[test]
+fn a_schema_of_structs_that_name_each_other_is_bounded() {
+    let mut source = String::new();
+    for i in 0..10 {
+        source.push_str(&format!("struct S{i} {{\n"));
+        for j in (0..10).filter(|&j| j != i) {
+            source.push_str(&format!("    f{j}?: S{j}\n"));
+        }
+        source.push_str("}\n");
+    }
+    source.push_str("echo S0.schema->toJson().length < 200000\n");
+    assert_eq!(Script::new(&source).run(), "true");
+}

@@ -4,12 +4,15 @@ use super::*;
 
 /// A struct inside itself, or deeper than this, is only an object.
 const DEEPEST: usize = 8;
+/// So is each one after this many in one schema: structs that name each other
+/// would else be written out without end.
+const MOST: usize = 256;
 
 impl Compiler<'_, '_> {
     /// The expression that `of.schema` stands for, when `of` names a struct.
     pub(super) fn schema(&self, of: &Expr, at: &Expr) -> Option<Expr> {
         let id = self.named_struct(of)?;
-        let mut kind = self.object(id, at, &mut vec![]);
+        let mut kind = self.object(id, at, &mut Seen::default());
         if let E::Map(entries, _) = &mut kind.kind {
             let name = &self.cx.declarations[id].name;
             let name = part(at, E::Str(name.clone()));
@@ -18,12 +21,13 @@ impl Compiler<'_, '_> {
         Some(kind)
     }
 
-    fn object(&self, id: usize, at: &Expr, seen: &mut Vec<usize>) -> Expr {
+    fn object(&self, id: usize, at: &Expr, seen: &mut Seen) -> Expr {
         let decl = self.cx.declarations[id];
-        if seen.contains(&id) || seen.len() >= DEEPEST {
+        if seen.inside.contains(&id) || seen.inside.len() >= DEEPEST || seen.written >= MOST {
             return map(at, vec![("type", text(at, "object"))]);
         }
-        seen.push(id);
+        seen.inside.push(id);
+        seen.written += 1;
         let rule = &self.cx.program.rules[id];
         let mut fields = vec![];
         let mut required = vec![];
@@ -40,7 +44,7 @@ impl Compiler<'_, '_> {
             }
             fields.push((name.as_str(), self.of_kind(kind, at, seen)));
         }
-        seen.pop();
+        seen.inside.pop();
         map(
             at,
             vec![
@@ -52,7 +56,7 @@ impl Compiler<'_, '_> {
         )
     }
 
-    fn of_kind(&self, kind: &str, at: &Expr, seen: &mut Vec<usize>) -> Expr {
+    fn of_kind(&self, kind: &str, at: &Expr, seen: &mut Seen) -> Expr {
         let kind = kind.strip_prefix("hidden ").unwrap_or(kind);
         let kind = kind.trim_end_matches('?');
         if let Some(item) = kind.strip_suffix("[]") {
@@ -105,6 +109,14 @@ impl Compiler<'_, '_> {
             }
         }
     }
+}
+
+/// The structs that the one being written is inside of, and how many are
+/// written so far.
+#[derive(Default)]
+struct Seen {
+    inside: Vec<usize>,
+    written: usize,
 }
 
 fn json_type(base: &str) -> &'static str {

@@ -1169,9 +1169,11 @@ impl<'a> Lexer<'a> {
             slash: self.slash,
             chain: self.chain,
             tag: self.tag,
-            recent: self
-                .recent
-                .map(|text| &source[..text.len().min(source.len())]),
+            // Each token stands at the same place in the longer text.
+            recent: self.recent.map(|text| {
+                let at = (text.as_ptr() as usize).wrapping_sub(self.source.as_ptr() as usize);
+                source.get(at..at.saturating_add(text.len())).unwrap_or("")
+            }),
         }
     }
     fn rest(&self) -> &'a str {
