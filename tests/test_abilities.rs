@@ -42,6 +42,7 @@ impl Drop for Project {
 impl Project {
     /// Whether the adapter of the catalogue in use has `process.start`, which
     /// came after the released one.
+    #[cfg(unix)]
     fn starts_programs(&self) -> bool {
         let source = self.0.join("app/libs/process/src/index.kscript");
         fs::read_to_string(source).is_ok_and(|source| source.contains("fn start("))
