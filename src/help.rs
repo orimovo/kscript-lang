@@ -73,7 +73,7 @@ Named environments (developer CLI with kscript/run)
   --pass-env KEY              Grant a declared variable by name
 
 Permissions for host programs
-  --read DIR           Allow reads below a directory
+  --read DIR           Allow reads below a directory, or known:downloads and the like
   --write DIR          Allow new files below a directory
   --edit DIR           Also allow replacing, moving and deleting there
   --app-data           The program's own folders for settings, data and logs

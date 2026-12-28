@@ -44,6 +44,45 @@ pub fn folder(app: &str, kind: &str, given: Option<&Path>) -> Checked<PathBuf> {
     path.canonicalize().map_err(|_| TAKEN)
 }
 
+/// A folder of the person's own that a flag names, such as
+/// `--read known:downloads`. Only the person who types the flag gives it.
+pub fn known(name: &str) -> Option<PathBuf> {
+    let home = variable(if cfg!(windows) { "USERPROFILE" } else { "HOME" })?;
+    let (setting, usual) = match name {
+        "home" => return Some(home),
+        "desktop" => ("XDG_DESKTOP_DIR", "Desktop"),
+        "documents" => ("XDG_DOCUMENTS_DIR", "Documents"),
+        "downloads" => ("XDG_DOWNLOAD_DIR", "Downloads"),
+        "music" => ("XDG_MUSIC_DIR", "Music"),
+        "pictures" => ("XDG_PICTURES_DIR", "Pictures"),
+        "videos" => ("XDG_VIDEOS_DIR", "Videos"),
+        _ => return None,
+    };
+    // macOS calls the folder of videos Movies.
+    let usual = match usual {
+        "Videos" if cfg!(target_os = "macos") => "Movies",
+        other => other,
+    };
+    // Linux lets a person move and rename these, and says so in this file.
+    let moved = (!cfg!(any(windows, target_os = "macos")))
+        .then(|| {
+            let config = variable("XDG_CONFIG_HOME").unwrap_or_else(|| home.join(".config"));
+            let text = fs::read_to_string(config.join("user-dirs.dirs")).ok()?;
+            let line = text
+                .lines()
+                .find_map(|line| line.trim().strip_prefix(setting)?.strip_prefix("=\""))?;
+            let path = line.strip_suffix('"')?;
+            let path = match path.strip_prefix("$HOME/") {
+                Some(below) => home.join(below),
+                None => PathBuf::from(path),
+            };
+            // The home folder stands for "none" there.
+            (path.is_absolute() && path != home).then_some(path)
+        })
+        .flatten();
+    Some(moved.unwrap_or_else(|| home.join(usual)))
+}
+
 fn variable(name: &str) -> Option<PathBuf> {
     let value = std::env::var_os(name).filter(|value| !value.is_empty());
     value.map(PathBuf::from)

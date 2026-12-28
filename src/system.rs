@@ -1193,9 +1193,9 @@ fn configure_host(flags: &[String], serve_command: bool) -> Result<(), String> {
             {
                 host.env.push(value.clone())
             }
-            "--read" if host.read.is_none() => host.read = Some(root(value)?),
-            "--write" if host.write.is_none() => host.write = Some(root(value)?),
-            "--edit" if host.edit.is_none() => host.edit = Some(root(value)?),
+            "--read" if host.read.is_none() => host.read = Some(folder(value)?),
+            "--write" if host.write.is_none() => host.write = Some(folder(value)?),
+            "--edit" if host.edit.is_none() => host.edit = Some(folder(value)?),
             "--public" if host.assets.is_none() => host.assets = Some(root(value)?),
             "--port" if serve_command && host.listen.is_none() => {
                 let port = value
@@ -2530,6 +2530,18 @@ thread_local! {
     pub(crate) static ENTERED: std::cell::Cell<fn(&Path)> = const { std::cell::Cell::new(|_| {}) };
     /// What the next looks find, in place of what is there.
     pub(crate) static SEEN: std::cell::RefCell<Vec<fs::Metadata>> = const { std::cell::RefCell::new(vec![]) };
+}
+
+/// The folder of `--read`, `--write` and `--edit`: a path, or `known:` and the
+/// name of a folder of the person's own.
+fn folder(value: &str) -> Checked<PathBuf> {
+    let Some(name) = value.strip_prefix("known:") else {
+        return root(value);
+    };
+    let path = crate::app_folders::known(name).ok_or(DENIED)?;
+    // A home folder reached by a link is still the person's home folder.
+    let path = path.canonicalize().map_err(|_| DENIED)?;
+    root(path.to_str().ok_or(DENIED)?)
 }
 
 pub(crate) fn root(value: &str) -> Checked<PathBuf> {
