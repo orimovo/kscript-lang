@@ -4,6 +4,7 @@ from pathlib import Path
 import re
 import sys
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import deployed  # noqa: E402
@@ -88,6 +89,19 @@ class Deployed(unittest.TestCase):
         for change in ({"startupInstructions": 111}, {"ownKiB": 120}, {"bytes": 111}, {"keptKiB": 5000},
                        {"requestInstructions": {"page": 111}}, {"bodyOrder": 2.0}):
             self.assertEqual(len(self.failures(**change)), 1, change)
+
+    def test_one_stray_count_of_a_body_does_not_decide_its_figure(self):
+        # One run of the middle size counts far fewer instructions than the other two.
+        counts = iter([1000, 1000, 1000, 1500, 2000, 2000, 4000, 4000, 4000])
+        sizes = []
+
+        def counted(command, folder, flags, requests):
+            sizes.append(len(requests[0][2]))
+            return next(counts)
+
+        with mock.patch.object(deployed, "counted", counted):
+            self.assertEqual(deployed.body_instructions(["app"], None, []), [1000, 2000, 4000])
+        self.assertEqual(sizes, [size for size in deployed.BODIES for _ in range(3)])
 
     def test_pages_of_files_are_no_memory_of_the_program(self):
         status = "Name:\tapp\nVmHWM:\t    4180 kB\nVmRSS:\t    4000 kB\nRssAnon:\t 380 kB\nRssFile:\t    3616 kB\n"
