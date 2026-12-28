@@ -130,7 +130,7 @@ class Profiles(unittest.TestCase):
     def test_pr_dependencies_use_the_main_producers_job_names(self):
         workflows = ROOT / ".github/workflows"
         prebuild = (workflows / "prebuild-linux.yml").read_text()
-        ci = (workflows / "ci.yml").read_text()
+        ci = (workflows / "ci-package-x64.yml").read_text() + (workflows / "ci-package-arm64.yml").read_text()
         package = (workflows / "prebuild-package.yml").read_text()
         # The pinned rust-cache action appends GITHUB_JOB to key. shared-key
         # instead takes the complete prefix, including the original job name.
@@ -173,9 +173,10 @@ class Profiles(unittest.TestCase):
         self.assertIn("profile: ${{ matrix.profile }}", package)
 
     def test_ci_fallback_and_release_isolation(self):
-        ci = (ROOT / ".github/workflows/ci.yml").read_text()
+        ci = "".join((ROOT / ".github/workflows" / file).read_text()
+                     for file in ("ci-package-x64.yml", "ci-package-arm64.yml", "ci.yml"))
         prebuild = (ROOT / ".github/workflows/prebuild.yml").read_text()
-        self.assertIn("if: &profile-event ${{ !inputs.candidate", ci)
+        self.assertIn("restore: &profile-event ${{ !inputs.candidate", ci)
         self.assertIn("github.ref_type == 'branch' && github.ref != 'refs/heads/main'", ci)
         for step in ("minimal", "dev", "profile"):
             block = ci.split("      - id: " + step + "\n")[1]
@@ -183,7 +184,7 @@ class Profiles(unittest.TestCase):
             self.assertIn(f"if: steps.{step}.outputs.hit != 'true'", block)
         self.assertIn("CARGO_PROFILE_RELEASE_LTO: 'fat'", ci)
         self.assertIn("bash tests/installer/debian12.sh dist", ci)
-        self.assertIn("package-native", ci.split("  ci-ok:\n")[1].split("permissions:")[0])
+        self.assertIn("package-native", ci.split("  ci-ok:\n")[1])
         self.assertIn("env.NATIVE", ci)
         self.assertIn("steps.dev.outcome == 'skipped' && 'build-full' || 'build'", ci)
         intel = (ROOT / ".github/workflows/intel.yml").read_text()

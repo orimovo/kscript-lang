@@ -1,0 +1,101 @@
+name: Linux and Windows ARM64 packages
+on:
+  workflow_call:
+    inputs:
+      candidate:
+        type: string
+        required: true
+      restore:
+        type: boolean
+        required: true
+      os:
+        type: string
+        required: true
+    outputs:
+      checks:
+        description: Child results for the required CI check
+        value: ${{ toJSON(jobs) }}
+
+permissions:
+  contents: read
+
+# A warning stops the build. Every workflow that shares a cache or a prebuilt
+# archive sets the same, as both are keyed on it.
+env:
+  RUSTFLAGS: -D warnings
+  KSCRIPT_TEST_DENY_WARNINGS: '1'
+
+jobs:
+  # Each profile must be packaged before the next build replaces its CLI.
+  package-linux-arm64:
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    if: contains(fromJSON(inputs.os), 'windows-2022')
+    runs-on: ubuntu-24.04-arm
+    env:
+      KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
+      KSCRIPT_FAST_TARGET: ''
+      KSCRIPT_TEST_NO_OPT: '1'
+      BUILD: bash tools/debian12.sh
+    timeout-minutes: 25
+    steps: &native-steps
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.candidate || github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-bin: 'false'
+          key: package-debian-12
+          save-if: false
+      # After rust-cache: a partial cache restore empties target/.
+      - name: Fetch the catalogue named by catalogue.json
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/catalogue.py fetch --services --output target
+      - id: minimal
+        if: inputs.restore
+        continue-on-error: true
+        uses: ./.github/actions/ci-profile
+        with:
+          mode: restore
+          profile: minimal
+      - if: steps.minimal.outputs.hit != 'true'
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -I tools/ci_profile.py build minimal
+      - name: Package production
+        run: ${{ env.BUILD }} ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/dist.py --bin-dir target/release --output dist --production
+      - id: dev
+        # Main retains the fully optimised Linux ARM developer build.
+        if: steps.minimal.outcome != 'skipped' && !(runner.os == 'Linux' && github.ref == 'refs/heads/main')
+        continue-on-error: true
+        uses: ./.github/actions/ci-profile
+        with:
+          mode: restore
+          profile: dev
+      - if: steps.dev.outputs.hit != 'true'
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -I tools/ci_profile.py ${{ steps.dev.outcome == 'skipped' && 'build-full' || 'build' }} dev
+      - name: Package developer tools
+        run: ${{ env.BUILD }} ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/dist.py --bin-dir target/release --output dist
+      - name: Install and run both archives on Debian 12
+        if: runner.os == 'Linux'
+        run: bash tests/installer/debian12.sh dist
+
+  package-native:
+    if: inputs.restore
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    env:
+      KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
+      KSCRIPT_FAST_TARGET: ''
+      KSCRIPT_TEST_NO_OPT: '1'
+      BUILD: ''
+    timeout-minutes: 25
+    steps: *native-steps
