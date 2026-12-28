@@ -190,7 +190,10 @@ pub(crate) fn warnings(graph: &[Module], notes: &[Value]) -> Result<Vec<Value>> 
     found.extend(crate::doc::warnings(graph));
     found.extend(unused::warnings(graph));
     found.extend(lookalike::warnings(graph));
-    found.extend(uncaught::warnings(graph));
+    // Its search covers every function, so it is not made for a rule that is off.
+    if levels.level("KS_UNCAUGHT").0 != "off" {
+        found.extend(uncaught::warnings(graph));
+    }
     found.extend(mask::warnings(graph));
     let file = entry.path.to_string_lossy();
     for warning in &mut found {

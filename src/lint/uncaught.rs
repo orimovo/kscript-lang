@@ -9,6 +9,9 @@ use crate::{
 };
 use serde_json::Value;
 
+/// The most errors that one warning names.
+const MOST: usize = 20;
+
 /// A function, by the file it is in and its name.
 type Key<'a> = (usize, &'a str);
 
@@ -87,28 +90,37 @@ pub(super) fn warnings(graph: &[Module]) -> Vec<Value> {
         })
         .collect();
     // A function that calls one which throws lets the error through, with its
-    // name. Round after round until nothing more gets through.
+    // name. Only the callers of one that changed are looked at again, and a list
+    // stops growing at `MOST`, so the work grows with the calls.
+    let mut callers: BTreeMap<Key, Vec<Key>> = BTreeMap::new();
     let mut throwing: BTreeMap<Key, BTreeSet<&str>> = BTreeMap::new();
-    loop {
-        let mut more = false;
-        for (key, open) in &functions {
-            let called: Vec<_> = open
-                .calls
-                .iter()
-                .filter_map(|(c, _)| throwing.get(c))
-                .collect();
-            if !open.throws && called.is_empty() {
-                continue;
-            }
-            let mut names = open.names.clone();
-            names.extend(called.into_iter().flatten().copied());
-            if throwing.get(key) != Some(&names) {
-                throwing.insert(*key, names);
-                more = true;
-            }
+    let mut changed = vec![];
+    for (key, open) in &functions {
+        for (called, _) in &open.calls {
+            callers.entry(*called).or_default().push(*key);
         }
-        if !more {
-            break;
+        if open.throws {
+            throwing.insert(*key, open.names.iter().take(MOST).copied().collect());
+            changed.push(*key);
+        }
+    }
+    while let Some(key) = changed.pop() {
+        let Some(from) = throwing.get(&key).cloned() else {
+            continue;
+        };
+        for &caller in callers.get(&key).map_or(&[][..], Vec::as_slice) {
+            let new = !throwing.contains_key(&caller);
+            let names = throwing.entry(caller).or_default();
+            let before = names.len();
+            for name in &from {
+                if names.len() == MOST {
+                    break;
+                }
+                names.insert(*name);
+            }
+            if new || names.len() > before {
+                changed.push(caller);
+            }
         }
     }
     let mut found = vec![];
