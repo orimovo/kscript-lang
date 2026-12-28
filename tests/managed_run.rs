@@ -386,6 +386,8 @@ fn a_setup_that_says_restart_starts_the_program_again() {
     // stops are left ended.
     assert_eq!(run("once", "setup", failing, None).0, 0);
     assert_eq!(run("done", on_failure, "echo 'done'\n", None).0, 0);
+    let grows = "var x = \"a\"\nwhile true { x = x + x }\n";
+    assert_eq!(run("memory", on_failure, grows, None).0, 0);
     let endless = "var n = 0\nwhile true { n = (n + 1) % 1000 }\n";
     assert_eq!(run("limit", on_failure, endless, None).0, 0);
 }
@@ -434,4 +436,54 @@ fn the_words_of_a_setup_grant_nothing() {
         .output()
         .unwrap();
     assert!(String::from_utf8_lossy(&output.stdout).contains("run(args:)"));
+}
+
+// Each start has its own `temp:` folder, and a right that is missing is not
+// asked for again.
+#[test]
+fn a_restarted_program_starts_anew_and_a_missing_right_ends_it() {
+    support::needs_released_catalogue!();
+    let project = Project::new("anew", "setup->run(restart: \"on-failure\")");
+    project.run(&["lib", "add", "kscript/io"]).unwrap();
+    let source = "import \"kscript/io\" as io\nif io.exists(\"temp:left\") { throw Error \"kept\" }\nio.writeText(\"temp:left\", \"x\")\nthrow Error \"fresh\"\n";
+    fs::write(project.0.join("main.kscript"), source).unwrap();
+    project.run(&["lock"]).unwrap();
+    project.run(&["deploy", "--lock"]).unwrap();
+    let start = |source: Option<&str>| {
+        if let Some(source) = source {
+            fs::write(project.0.join("main.kscript"), source).unwrap();
+        }
+        Command::new(env!("CARGO_BIN_EXE_kscript"))
+            .current_dir(&project.0)
+            .env_remove("KSCRIPT_ENV")
+            .env("KSCRIPT_HOME", project.0.join("home"))
+            .arg("run")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    let mut child = start(None);
+    std::thread::sleep(Duration::from_millis(2000));
+    assert!(child.try_wait().unwrap().is_none(), "it ended by itself");
+    Command::new("kill")
+        .args(["-INT", &child.id().to_string()])
+        .status()
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    let said = String::from_utf8_lossy(&output.stderr).into_owned()
+        + &String::from_utf8_lossy(&output.stdout);
+    assert!(said.matches("Restarting in").count() >= 1, "{said}");
+    assert!(said.contains("fresh") && !said.contains("kept"), "{said}");
+    let denied = start(Some(
+        "import \"kscript/io\" as io\necho io.readText(\"main.kscript\")\n",
+    ))
+    .wait_with_output()
+    .unwrap();
+    let said = String::from_utf8_lossy(&denied.stderr).into_owned()
+        + &String::from_utf8_lossy(&denied.stdout);
+    assert!(
+        said.contains("KS_GRANT") && !said.contains("Restarting"),
+        "{said}"
+    );
 }

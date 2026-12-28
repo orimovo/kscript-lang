@@ -419,8 +419,9 @@ impl Lifecycle {
     pub(crate) fn stopped() -> bool {
         STOP.load(Ordering::Relaxed)
     }
-    /// Runs until the program ends for good. Ctrl+C, a limit and words that do
-    /// not fit end it, and so does the deadline of the whole run.
+    /// Runs until the program ends for good. Ctrl+C, a limit, a right that is
+    /// missing and words that do not fit end it, and so does the deadline of
+    /// the whole run.
     fn kept<T>(&self, run: impl Fn() -> Result<T>) -> Result<T> {
         let Some(always) = self.again else {
             return run();
@@ -434,7 +435,8 @@ impl Lifecycle {
                 Ok(_) if always => "no error",
                 Ok(_) => return ended,
                 Err(error) => match error["code"].as_str() {
-                    Some("KS_CANCELLED" | "KS_USAGE") => return ended,
+                    // None of these is another the next time.
+                    Some("KS_CANCELLED" | "KS_GRANT" | "KS_MEMORY" | "KS_USAGE") => return ended,
                     Some(code) if crate::runtime::stops(code) => return ended,
                     code => code.unwrap_or("an error"),
                 },
@@ -458,6 +460,8 @@ impl Lifecycle {
                 }
             }
             pause = (pause * 2).min(LONGEST_PAUSE);
+            // It starts with no `temp:` files, as a program that is run anew does.
+            system::new_scratch();
         }
     }
     pub(crate) fn execute<T>(&self, run: impl Fn() -> Result<T>) -> Result<T> {
