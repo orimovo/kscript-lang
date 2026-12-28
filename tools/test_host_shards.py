@@ -3,10 +3,19 @@ import io
 import subprocess
 import unittest
 
-from host_shards import SITE_TESTS, batches, default_durations, durations, inventory, partition, verify
+from host_shards import SITE_TESTS, batches, default_durations, durations, inventory, partition, priorities, verify
 
 
 class HostShards(unittest.TestCase):
+    def test_priorities_change_order_only_and_ignore_stale_or_unsafe_names(self):
+        config = priorities(["slow::test", "medium", "new", "odd')"], {
+            "slow::test": 12000, "medium": 2000, "removed": 60000, "odd')": 8000,
+        })
+        self.assertIn("test(=slow::test)'\npriority = 12", config)
+        self.assertIn("test(=medium)'\npriority = 2", config)
+        self.assertEqual(config.count("priority ="), 2)
+        self.assertNotIn("threads-required", config)
+
     def test_default_shards_cover_every_name_and_reserve_extra_suite_time(self):
         for platform, count in (("linux", 8), ("darwin", 10), ("win32", 12)):
             times = default_durations(platform)

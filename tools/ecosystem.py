@@ -21,6 +21,7 @@ ends early is never excused: the checks after that did not run.
     python3 -B tools/ecosystem.py run --libraries DIR --kscript BIN --output DIR [--part NAME] [--base DIR]
 """
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -32,6 +33,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 PASS, FAIL, SKIP = "pass", "fail", "skip"
@@ -153,11 +155,13 @@ LANES = {
         "database": {"tests/database_command.py", "tests/accounts.py", "tests/delivery.py"},
         "storage": {"tests/storage.py", "tests/redis.py", "tests/atomic.py", "tests/orm_queries.py"},
         # Run 52163113557: rooms took 42 s, the three mail checks together 44 s.
-        "rooms": {"tests/rooms.py"},
-        "mail": {"tests/mail_smtp.py", "tests/mail.py", "tests/mail_modes.py"},
+        "rooms": {"tests/rooms.py", "tests/library_examples.py", "tests/application.py",
+                  "tests/job_blocks.py", "tests/issues_web.py"},
+        "mail": {"tests/mail_smtp.py", "tests/mail.py", "tests/mail_modes.py",
+                 "tests/provider_dispatch.py", "libraries/kscript-convert/tests/check.py",
+                 "libraries/kscript-routes/tests/plans.py", "tests/destinations.py"},
         "examples": {"tests/readme_examples.py", "tests/ai.py", "tests/ai_errors.py", "tests/ai_config.py",
-                     "tests/make_auth.py", "tests/signed_in.py", "tests/application.py", "tests/issues_web.py",
-                     "tests/job_blocks.py", "tests/client_files.py"},
+                     "tests/make_auth.py", "tests/signed_in.py", "tests/client_files.py"},
     },
     "queues": {
         # Both tests use the same downloaded Meilisearch image.
@@ -190,12 +194,42 @@ def check(args, output, seconds=SECONDS):
     lane = os.environ.get("ECOSYSTEM_LANE", "all")
     if lane != "all" and lane != lane_for(args, os.environ["KSCRIPT_TEST_PART"] or LISTED):
         return 0
+    kept = output / "results.jsonl"
+    earlier = [json.loads(line) for line in kept.read_text(encoding="utf-8").splitlines()] if kept.exists() else []
+    lock = threading.Lock()
+
+    def execute(command):
+        with lock:
+            failures = len(broken(earlier))
+        row = run_check(command, output, seconds, failures)
+        with lock:
+            earlier.append(row)
+            with kept.open("a", encoding="utf-8") as file:
+                file.write(json.dumps(row) + "\n")
+
+    # Only the two generator scripts have independent temporary projects and
+    # named subdivisions for every check. Keep the death-count assertion whole.
+    split = (lane, args[1]) in {("generators", "tests/make_files.py"), ("projects", "tests/new_projects.py")}
+    if split and not any(arg.split("=", 1)[0] == "--only" for arg in args):
+        parts = subprocess.check_output([sys.executable, *args[:2], "--list"], timeout=30, text=True).split()
+        if not parts or len(parts) != len(set(parts)) or any(not re.fullmatch(r"[\w-]+", p) for p in parts):
+            raise ValueError(f"Invalid case list from {args[1]}")
+        # Start the model matrix's many short cases last. Each free slot takes
+        # the next case, including new ones, with the original service and DB.
+        parts.sort(key=lambda name: name.startswith("models-"))
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            list(pool.map(execute, ([*args, f"--only={part}"] for part in parts)))
+    else:
+        execute(args)
+    return 0
+
+
+def run_check(args, output, seconds, failures):
     path = args[1]
     # Without the paths that differ from one machine to the next.
     name = " ".join([path, *(a for a in args[2:] if not os.path.isabs(a))])
     log = output / "logs" / (re.sub(r"[^\w.-]+", "_", name) + ".log")
-    kept = output / "results.jsonl"
-    earlier = [json.loads(line) for line in kept.read_text(encoding="utf-8").splitlines()] if kept.exists() else []
+
     def say(*words):
         with open(output / "progress.txt", "a", encoding="utf-8") as progress:
             print(*words, sep="  ", file=progress)
@@ -222,7 +256,7 @@ def check(args, output, seconds=SECONDS):
                     raise
         status, detail = PASS, once()
         if detail:
-            if detail == TIMEOUT or len(broken(earlier)) >= REPEATS:
+            if detail == TIMEOUT or failures >= REPEATS:
                 status = FAIL
             else:
                 say("again", f"{time.monotonic() - started:.0f} s", name)
@@ -235,10 +269,8 @@ def check(args, output, seconds=SECONDS):
     if status == PASS and detail:
         detail = UNSTABLE
     row = {**result(*describe(path), name, status, found, detail, time.monotonic() - started), **reason}
-    with open(kept, "a", encoding="utf-8") as file:
-        file.write(json.dumps({**row, "log": log.name}) + "\n")
     say(row["status"], f"{row['seconds']:.0f} s", name)
-    return 0
+    return {**row, "log": log.name}
 
 
 def follow(process, progress, started):

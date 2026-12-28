@@ -1,0 +1,91 @@
+name: Intel package checks
+on:
+  workflow_call:
+    inputs:
+      save:
+        type: boolean
+        default: false
+      restore:
+        type: boolean
+        default: false
+
+env:
+  RUSTFLAGS: -D warnings
+  KSCRIPT_TEST_DENY_WARNINGS: '1'
+  KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
+  KSCRIPT_FAST_TARGET: ''
+  KSCRIPT_TEST_NO_OPT: '1'
+
+jobs:
+  cross:
+    runs-on: macos-15
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [minimal, dev]
+    steps:
+      - &source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.save && github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - id: profile
+        if: inputs.restore
+        continue-on-error: true
+        uses: ./.github/actions/ci-profile
+        with:
+          mode: restore
+          profile: intel-${{ matrix.profile }}
+      - if: steps.profile.outputs.hit != 'true'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          cache-bin: 'false'
+          key: intel-${{ matrix.profile }}
+          save-if: ${{ !inputs.save && github.ref == 'refs/heads/main' }}
+      - if: steps.profile.outputs.hit != 'true'
+        run: |
+          rustup target add x86_64-apple-darwin
+          python3 -B tools/catalogue.py fetch --output target
+          python3 -I tools/ci_profile.py build intel-${{ matrix.profile }}
+      - if: inputs.save
+        uses: ./.github/actions/ci-profile
+        with:
+          mode: save
+          profile: intel-${{ matrix.profile }}
+      - if: ${{ !inputs.save && steps.profile.outputs.hit != 'true' }}
+        run: python3 -I tools/ci_profile.py save intel-${{ matrix.profile }}
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: intel-${{ matrix.profile }}-${{ github.run_attempt }}
+          path: target/preflight-intel-${{ matrix.profile }}.zip
+          if-no-files-found: error
+          retention-days: 1
+
+  # Run both archives on Intel, including formatter, CSS and library discovery.
+  verify:
+    needs: cross
+    runs-on: macos-15-intel
+    timeout-minutes: 25
+    steps:
+      - *source
+      - run: python3 -B tools/catalogue.py fetch --output target
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        continue-on-error: true
+        with:
+          pattern: intel-*-${{ github.run_attempt }}
+          path: target
+          merge-multiple: true
+      - run: |
+          for profile in minimal dev; do
+            # A partial retry can be missing one or both producers.
+            if ! python3 -I tools/ci_profile.py install "intel-$profile"; then
+              python3 -I tools/ci_profile.py build "$profile"
+            fi
+            if [[ "$profile" == minimal ]]; then
+              python3 -B tools/dist.py --bin-dir target/release --output dist --production
+            else
+              python3 -B tools/dist.py --bin-dir target/release --output dist
+            fi
+          done

@@ -220,6 +220,36 @@ python3 -B tests/good.py --entry tests/worker_deaths.py
         self.assertEqual(set(short), {"tests/future.py", "tests/good.py --entry tests/worker_deaths.py"})
         self.assertEqual(short | long, both)
 
+    def test_generators_pull_every_named_case_and_retain_failed_results(self):
+        self.put(e.SERVICES, 'set -eu\npython3 -B tests/make_files.py "$1" "$2" fixture\n')
+        self.put("tests/make_files.py", """import sys
+if sys.argv[1:] == ["--list"]:
+    print("part-one future part-two")
+else:
+    assert sys.argv[3] == "fixture"
+    if sys.argv[4] == "--only=future":
+        print("KS_FIELD")
+        sys.exit(3)
+""")
+        results = self.run_it("--service", self.root / "service", "--part", "deaths", "--lane", "generators")
+        self.assertEqual(results, {
+            "tests/make_files.py fixture --only=part-one": (e.PASS, None),
+            "tests/make_files.py fixture --only=part-two": (e.PASS, None),
+            "tests/make_files.py fixture --only=future": (e.FAIL, "KS_FIELD"),
+        })
+
+    def test_a_preselected_generator_is_not_expanded_twice(self):
+        self.put(e.SERVICES, 'set -eu\npython3 -B tests/new_projects.py "$1" "$2" --only=matrix-1\n')
+        self.put("tests/new_projects.py", 'import sys\nassert sys.argv[3:] == ["--only=matrix-1"]')
+        results = self.run_it("--service", self.root / "service", "--part", "queues", "--lane", "projects")
+        self.assertEqual(results, {"tests/new_projects.py --only=matrix-1": (e.PASS, None)})
+
+    def test_broken_generator_listing_fails_the_list(self):
+        self.put(e.SERVICES, 'set -eu\npython3 -B tests/new_projects.py "$1" "$2"\n')
+        self.put("tests/new_projects.py", 'print("dup dup")')
+        results = self.run_it("--service", self.root / "service", "--part", "queues", "--lane", "projects")
+        self.assertEqual(results[e.SERVICES][0], e.FAIL)
+
     def test_rest_lanes_cover_the_list_once_even_for_new_checks(self):
         self.put(e.SERVICES, """set -eu
 for script in good portable database_command rooms storage mail readme_examples; do

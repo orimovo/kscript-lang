@@ -35,6 +35,7 @@ on:
 permissions:
   contents: read
   actions: read
+  pull-requests: read
 
 # A warning stops the build. Every workflow that shares a cache or a prebuilt
 # archive sets the same, as both are keyed on it.
@@ -108,7 +109,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ inputs.candidate || github.sha }}
-          fetch-depth: ${{ startsWith(github.ref, 'refs/heads/mergify/merge-queue/') && 2 || 1 }}
+          fetch-depth: ${{ github.event_name == 'push' && 2 || 1 }}
           persist-credentials: false
       - if: runner.os == 'Linux'
         run: rustup target add x86_64-unknown-linux-musl
@@ -118,18 +119,19 @@ jobs:
       - id: identity
         if: >-
           !inputs.candidate &&
-          ((github.event_name == 'push' && startsWith(github.ref, 'refs/heads/mergify/merge-queue/')) ||
+          ((github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/mergify/merge-queue/'))) ||
            (github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && github.ref != 'refs/heads/main'))
         continue-on-error: true
         shell: bash
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -I tools/archive_key.py ${{ matrix.suite }} >> "$GITHUB_OUTPUT"
       - id: preflight
         if: steps.identity.outputs.key && (matrix.suite == 'default' || runner.os == 'Windows')
-        uses: orimovo/scurry@v0.3.0-beta.5
+        uses: orimovo/scurry@v0.3.0-beta.6
         with:
           role: preflight
           preflight: restore
           preflight-early: true
+          preflight-merged: ${{ runner.environment == 'github-hosted' }}
           preflight-path: target/tests.tar.zst
           preflight-key: ${{ steps.identity.outputs.key }}
           preflight-exclude: site/locales
@@ -161,13 +163,14 @@ jobs:
           rustc -vV >> target/layout.txt
           cargo metadata --locked --no-deps --format-version 1 >> target/layout.txt
       - if: matrix.suite == 'host' && runner.os != 'Windows'
-        uses: orimovo/scurry@v0.3.0-beta.5
+        uses: orimovo/scurry@v0.3.0-beta.6
         env:
           SCURRY_BUILD: '1'
         with:
           role: producer
           preflight: ${{ steps.identity.outputs.key && 'restore' || 'off' }}
           preflight-early: true
+          preflight-merged: ${{ runner.environment == 'github-hosted' }}
           preflight-key: ${{ steps.identity.outputs.key }}
           preflight-exclude: site/locales
           group: ${{ runner.os == 'macOS' && 'macos-host' || 'linux-host' }}
@@ -488,7 +491,6 @@ jobs:
             suite: parallel
             check: signed
           - {os: ubuntu-24.04, suite: parallel, check: lint-fast}
-          - {os: ubuntu-24.04, suite: parallel, check: lint-host}
           - {os: ubuntu-24.04, suite: parallel, check: lint-tools}
     runs-on: *test-runner
     timeout-minutes: 25
@@ -502,18 +504,19 @@ jobs:
       - id: identity
         if: >-
           startsWith(matrix.check, 'tests') && runner.os != 'Linux' && inputs.archives && !inputs.candidate &&
-          ((github.event_name == 'push' && startsWith(github.ref, 'refs/heads/mergify/merge-queue/')) ||
+          ((github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/mergify/merge-queue/'))) ||
            (github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && github.ref != 'refs/heads/main'))
         continue-on-error: true
         shell: bash
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -I tools/archive_key.py parallel >> "$GITHUB_OUTPUT"
       - id: preflight
         if: steps.identity.outputs.key
-        uses: orimovo/scurry@v0.3.0-beta.5
+        uses: orimovo/scurry@v0.3.0-beta.6
         with:
           role: preflight
           preflight: restore
           preflight-early: true
+          preflight-merged: ${{ runner.environment == 'github-hosted' }}
           preflight-path: target/tests.tar.zst
           preflight-key: ${{ steps.identity.outputs.key }}
           preflight-exclude: site/locales
@@ -536,8 +539,7 @@ jobs:
         shell: bash
         run: |
           case "$GROUP" in
-            lint-fast) sets=('' fast-build fmt) ;;
-            lint-host) sets=("host,fast-build") ;;
+            lint-fast) sets=('' fast-build fmt "host,fast-build") ;;
             lint-tools) sets=("parallel-exec,host" stats_alloc ide "host,mcp,lsp,debug") ;;
             *) exit 1 ;;
           esac
