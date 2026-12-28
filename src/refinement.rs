@@ -126,6 +126,18 @@ pub(crate) fn owned(text: &str) -> String {
     text.to_owned()
 }
 
+/// A number that orders as the float does, so that a bound of a float is kept
+/// as one of an int is. `-0.0` is `0.0`.
+pub fn ordered(n: f64) -> i64 {
+    ordered_bits((n + 0.0).to_bits() as i64) as i64
+}
+
+/// The bits of a float as a number that orders as floats do, and back: the
+/// change is its own reverse.
+pub fn ordered_bits(bits: i64) -> u64 {
+    (bits ^ ((bits >> 63) as u64 >> 1) as i64) as u64
+}
+
 /// Mapping flags in fixed order: trim, then lower or upper.
 pub fn fold(flags: u8, text: &str) -> String {
     let text = if flags & 1 != 0 { text.trim() } else { text };
@@ -341,7 +353,7 @@ impl Rule {
     /// message or an empty one. A sealed type has no rule to name.
     #[cold]
     pub(crate) fn broke(&self, input: &Val) -> Option<(&'static str, &str)> {
-        if !self.fields.is_empty() || !self.variants.is_empty() {
+        if self.fields.keys().any(|key| !key.starts_with('#')) || !self.variants.is_empty() {
             return None;
         }
         let value = input.clone().reveal().coerce(self.base).ok()?;
@@ -398,6 +410,10 @@ impl Rule {
     fn sized(&self, value: &Val) -> Option<(i64, bool)> {
         Some(match value {
             Val::Int(n) => (*n, self.numbers.binary_search(n).is_ok()),
+            Val::Float(n) => (ordered(*n), false),
+            Val::Duration(ms) => (*ms, false),
+            Val::Money(_, units) => (*units, false),
+            Val::List(items) => (items.len() as i64, false),
             Val::Str(s) | Val::Email(s) | Val::Uuid(s) => (
                 s.chars().count() as i64,
                 self.text.binary_search_by(|t| t.as_str().cmp(s)).is_ok(),
@@ -587,6 +603,11 @@ impl Rule {
     }
 
     fn shape(&self, input: Val, rules: &[Rule], depth: usize, decode: bool) -> Result<Val, String> {
+        // A type made on another passes that one's rules first.
+        let input = match self.fields.get("#of") {
+            Some(of) => Self::kind(of, input, rules, depth, decode)?.reveal(),
+            None => input,
+        };
         // A union is checked as exactly one of its structs, then marked as it.
         if self.base == "union" {
             let Val::Map(items) = &input else {
@@ -603,12 +624,15 @@ impl Rule {
                 _ => Err("KS_TYPE".into()),
             };
         }
-        // A list of a declared type is a rule of its own: its one field names
-        // the element type.
-        if self.base == "list" {
-            let item = self.fields.get("#item").ok_or("KS_TYPE")?;
-            return Self::list(item, input, rules, depth, decode);
-        }
+        // A list of a declared type is a rule of its own: `#item` names the
+        // element type. Rules about the whole list follow.
+        let input = match self.base {
+            "list" => {
+                let item = self.fields.get("#item").ok_or("KS_TYPE")?;
+                Self::list(item, input, rules, depth, decode)?
+            }
+            _ => input,
+        };
         // A set is a list in order without repeats, so two of the same items
         // are equal wherever they are compared.
         if self.base == "set" {
@@ -779,6 +803,11 @@ impl Rule {
         {
             return Err("KS_REFINEMENT".into());
         }
+        if let Val::Money(code, _) = &value
+            && self.fields.get("#currency").is_some_and(|only| only[..] != code[..])
+        {
+            return Err("KS_REFINEMENT".into());
+        }
         let (n, listed) = self.sized(&value).ok_or("KS_TYPE")?;
         if listed != self.one_of
             || self.min.is_some_and(|min| n < min)
@@ -886,7 +915,7 @@ pub(crate) fn name(ty: &str, rules: &[Rule]) -> String {
     }
     match rule_id(ty) {
         Some(id) => match rules[id].fields.get("#item") {
-            Some(item) if rules[id].base == "list" => crate::form::list_name(item, rules),
+            Some(item) if &*rules[id].name == "list" => crate::form::list_name(item, rules),
             _ => owned(&rules[id].name),
         },
         None => ty.to_owned(),
@@ -968,8 +997,12 @@ fn fault(
         && depth < 48
         && let (Val::List(items), Some(item)) = (&input, rule.fields.get("#item"))
     {
+        let before = found.len();
         elements(items, item, found);
-        return;
+        // With every element good, the list breaks its own rule or none.
+        if found.len() > before {
+            return;
+        }
     }
     // A union fails as the member the value is, or at the field naming it.
     if rule.base == "union"
@@ -1001,7 +1034,10 @@ fn fault(
         return;
     }
     // A tagged enum's fields are its variants, so it fails as a whole.
-    if rule.fields.is_empty() || matches!(rule.base, "tagged" | "union") || depth >= 48 {
+    if rule.fields.keys().all(|key| key.starts_with('#'))
+        || matches!(rule.base, "tagged" | "union")
+        || depth >= 48
+    {
         if let Err(code) = rule.validate(input.clone(), rules, depth, decode) {
             let broke = rule.broke(&input).filter(|_| code == "KS_REFINEMENT");
             // Asking which part broke drops failures of its own.

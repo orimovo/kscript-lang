@@ -177,6 +177,7 @@ mod queries;
 mod recent_syntax_tooling;
 mod records;
 mod refinements;
+mod refinement_bases;
 mod regex;
 mod request_log;
 mod resource_routes;

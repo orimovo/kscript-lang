@@ -18,6 +18,7 @@ mod add_ons;
 mod answers;
 mod arguments;
 mod arms;
+mod bounds;
 mod asks;
 mod defaults;
 mod derived;
@@ -676,7 +677,8 @@ pub(crate) fn item_rule(t: &str) -> Option<usize> {
     rule_id(t.trim_end_matches('?').strip_suffix("[]")?)
 }
 
-pub(crate) const REFINEMENT_BASES: &[&str] = &["int", "handle", "string"];
+pub(crate) const REFINEMENT_BASES: &[&str] =
+    &["int", "handle", "string", "float", "money", "duration"];
 // Made only by a setting where a type is used, as `uuid(version: 4)`.
 const SET_BASES: &[&str] = &["email", "uuid"];
 
@@ -748,6 +750,7 @@ static SIGNATURE: Refinement = Refinement {
     base: String::new(),
     min: None,
     max: None,
+    written: [None, None],
     one_of: false,
     fold: 0,
     with: Vec::new(),
@@ -790,6 +793,12 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
     let blocks = &cx.blocks[owner];
     // A tagged enum's members name the record holding each variant's payload.
     let tagged = decl.base == "enum" && decl.members.iter().any(|(_, kind)| kind.contains('#'));
+    let mut made = bounds::Made {
+        base: "",
+        of: None,
+        item: None,
+        hidden: decl.hidden,
+    };
     // A `json` mapping's rule is filled once every struct has its own.
     let base = match decl.base.as_str() {
         "json" => "map",
@@ -799,18 +808,12 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
         // Only a component has no field at all.
         "interface" => "map",
         "set" if decl.name.contains('#') => "set",
-        other => REFINEMENT_BASES
-            .iter()
-            .chain(SET_BASES.iter().filter(|_| decl.name.contains('#')))
-            .copied()
-            .find(|&name| name == other)
-            .ok_or_else(|| err("KS_TYPE", at, "Expected int, handle or string"))?,
+        _ => {
+            made = cx.made_on(owner, decl, at)?;
+            made.base
+        }
     };
-    if decl.min.zip(decl.max).is_some_and(|(min, max)| min > max)
-        || base != "int" && [decl.min, decl.max].into_iter().flatten().any(|n| n < 0)
-    {
-        return Err(err("KS_REFINEMENT", at, "Invalid bounds"));
-    }
+    let ([min, max], currency) = bounds::bounds(decl, base, at)?;
     if decl.fold != 0 && base != "string" {
         return Err(err("KS_REFINEMENT", at, "Mapping flags need a string base"));
     }
@@ -855,8 +858,8 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
     let mut rule = Rule {
         shape: 0,
         base,
-        min: decl.min,
-        max: decl.max,
+        min,
+        max,
         one_of: decl.one_of || decl.sealed,
         fold: decl.fold,
         pattern,
@@ -883,8 +886,14 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
             true => base.to_owned(),
             false => decl.name.clone(),
         },
-        hidden: decl.hidden,
+        hidden: made.hidden,
     };
+    let of = made.of.map(|id| ("#of", format!("#{id}")));
+    let item = made.item.map(|item| ("#item", item));
+    let currency = currency.map(|code| ("#currency", code));
+    for (key, value) in [of, item, currency].into_iter().flatten() {
+        rule.fields.insert(key.into(), value.into());
+    }
     for (i, (key, kind)) in decl.members.iter().enumerate() {
         if tagged {
             let id = cx.type_ids[owner]
@@ -910,7 +919,7 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
         }
     }
     compose(cx, owner, decl, at, &mut rule)?;
-    if let Some(item) = rule.fields.get("#item") {
+    if let Some(item) = rule.fields.get("#item").filter(|_| base == "set") {
         rule.name = format!("set<{item}>");
     }
     maps::sort(&mut rule.variants);
@@ -1663,7 +1672,7 @@ impl<'a> Context<'a> {
             return format!("#{id}[]{}", &t[plain.len()..]);
         }
         if let Some(id) = self.lookup(owner, t) {
-            let mark = match self.declarations[id].hidden {
+            let mark = match self.covered(id) {
                 true => "hidden ",
                 false => "",
             };
@@ -1991,7 +2000,14 @@ impl<'a> Context<'a> {
 
     fn underlying<'s>(&self, t: &'s str) -> std::borrow::Cow<'s, str> {
         if let Some(id) = rule_id(t) {
-            if let Some(item) = self.set_item(id) {
+            let listed = || {
+                let rule = &self.program.rules[id];
+                let declared = self.declarations.get(id);
+                let named = declared.is_some_and(|d| !d.name.is_empty());
+                let item = rule.fields.get("#item").filter(|_| rule.base == "list");
+                item.filter(|_| named).map(|item| &**item)
+            };
+            if let Some(item) = self.set_item(id).or_else(listed) {
                 let optional = if t.ends_with('?') { "?" } else { "" };
                 return format!("{item}[]{optional}").into();
             }
@@ -2630,8 +2646,8 @@ fn compile_with_root(
                             continue;
                         }
                         let rule = &cx.program.rules[id];
-                        descriptor["rules"][key]["min"] = json!(rule.min);
-                        descriptor["rules"][key]["max"] = json!(rule.max);
+                        descriptor["rules"][key]["min"] = bounds::described(rule, rule.min);
+                        descriptor["rules"][key]["max"] = bounds::described(rule, rule.max);
                         if !rule.text.is_empty() || !rule.numbers.is_empty() {
                             let list = if rule.base == "int" {
                                 json!(rule.numbers)
@@ -2678,8 +2694,8 @@ fn compile_with_root(
                     if decl.hidden {
                         descriptor["hidden"] = json!(true);
                     }
-                    descriptor["min"] = json!(rule.min);
-                    descriptor["max"] = json!(rule.max);
+                    descriptor["min"] = bounds::described(rule, rule.min);
+                    descriptor["max"] = bounds::described(rule, rule.max);
                     describe_messages(&mut descriptor, &decl.messages);
                     if let Some(named) = &decl.tidy {
                         descriptor["tidy"] = json!(checks::written(named));
@@ -3636,6 +3652,7 @@ impl Compiler<'_, '_> {
                     let op = match checked {
                         Val::Handle(s) => Op::Handle(self.key(&s)),
                         Val::Str(s) => Op::String(self.key(&s)),
+                        Val::Float(n) => Op::Float(n),
                         _ => return Ok(()),
                     };
                     *self.body.ops.last_mut().unwrap() = op;
@@ -3645,7 +3662,8 @@ impl Compiler<'_, '_> {
             let actual_base = self.cx.underlying(actual);
             let base = actual_base.trim_end_matches('?');
             let compatible = base == rule.base
-                || set.is_some() && receiver(base) == "list"
+                || (set.is_some() || rule.base == "list") && receiver(base) == "list"
+                || base == "int" && rule.base == "float"
                 || matches!(base, "any" | "null")
                 || base.contains('|')
                 || (choice && base == "bool")

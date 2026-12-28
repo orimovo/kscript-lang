@@ -113,16 +113,25 @@ fn schema(types: &mut Types, at: usize, ty: &str, output: bool) -> Value {
         types.inside.push(place);
         let mut base = schema(types, owner, &declared.base, output);
         types.inside.pop();
-        let text = base["type"] == "string";
-        for (key, given) in [("min", declared.min), ("max", declared.max)] {
-            if let Some(given) = given {
-                let key = match (text, key) {
-                    (true, "min") => "minLength",
-                    (true, _) => "maxLength",
-                    (false, "min") => "minimum",
-                    (false, _) => "maximum",
-                };
-                base[key] = json!(given);
+        let [low, high] = match base["type"].as_str() {
+            Some("string") => ["minLength", "maxLength"],
+            Some("array") => ["minItems", "maxItems"],
+            _ => ["minimum", "maximum"],
+        };
+        // JSON Schema has no keyword for the bounds of money or time.
+        let bounds = [(low, declared.min, 0), (high, declared.max, 1)];
+        for (key, given, side) in bounds {
+            match &declared.written[side] {
+                Some(written) => {
+                    if let Ok(number) = written.parse::<f64>() {
+                        base[key] = json!(number);
+                    }
+                }
+                None => {
+                    if let Some(given) = given {
+                        base[key] = json!(given);
+                    }
+                }
             }
         }
         return base;

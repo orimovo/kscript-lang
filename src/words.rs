@@ -636,8 +636,12 @@ fn needs<const WANTS: u8>(p: &Param, rules: &[Rule]) -> String {
     if named || rule.one_of && !p.hidden {
         return format!("one of {listed}");
     }
-    let unit = if base == "int" { "" } else { " characters" };
-    text += &match (rule.min, rule.max) {
+    let unit = match base {
+        "int" | "float" | "money" | "duration" => "",
+        _ => " characters",
+    };
+    let bound = |n: Option<i64>| n.map(|n| bound_text(rule, n));
+    text += &match (bound(rule.min), bound(rule.max)) {
         (Some(min), Some(max)) => format!(" from {min} to {max}{unit}"),
         (Some(min), None) => format!(" of at least {min}{unit}"),
         (None, Some(max)) => format!(" of at most {max}{unit}"),
@@ -650,6 +654,20 @@ fn needs<const WANTS: u8>(p: &Param, rules: &[Rule]) -> String {
         text = format!("{text}, but not {listed}");
     }
     text
+}
+
+/// A bound of a rule, written as a value of its base.
+pub(crate) fn bound_text(rule: &Rule, n: i64) -> String {
+    match rule.base {
+        // `ordered` is its own reverse.
+        "float" => Val::Float(f64::from_bits(crate::refinement::ordered_bits(n))).text(),
+        "duration" => Val::Duration(n).text(),
+        "money" => match rule.fields.get("#currency") {
+            Some(code) => Val::Money(code.to_string().into(), n).text(),
+            None => n.to_string(),
+        },
+        _ => n.to_string(),
+    }
 }
 
 /// The help of a script, from the signature of its `main`.
