@@ -157,6 +157,180 @@ pub(crate) fn allow_plain(listed: Option<String>) {
         .unwrap_or_else(std::sync::PoisonError::into_inner) = listed;
 }
 
+/// The key of a provider's settings that names variables of the person who
+/// runs it, such as `REDIS_URL` of a platform that hands an address over so.
+const PASSED: &str = "passVariables";
+const SETTINGS: &str = "kscript-services.json";
+const MOST_PASSED: usize = 8;
+static REFUSED_SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// What the settings beside `program` name, with the values that this process
+/// has. A provider starts with no other variable of its caller. `.env` files
+/// and the settings of a project set nothing here.
+fn passed(program: &Path) -> Vec<(OsString, OsString)> {
+    let names = match names(program) {
+        Ok(names) => names,
+        Err(why) => {
+            if !REFUSED_SAID.swap(true, Ordering::Relaxed) {
+                crate::runtime::report(format_args!("Warning: {PASSED} is not followed: {why}."));
+            }
+            return Vec::new();
+        }
+    };
+    names
+        .into_iter()
+        .filter_map(|name| Some((OsString::from(&name), std::env::var_os(&name)?)))
+        .collect()
+}
+
+/// An error says why a list that is there counts for nothing. What is wrong
+/// with the file itself is for the provider to say.
+fn names(program: &Path) -> Result<Vec<String>, &'static str> {
+    // The provider reads the file beside the program that a link leads to.
+    let Ok(program) = std::fs::canonicalize(program) else {
+        return Ok(Vec::new());
+    };
+    let settings = program.with_file_name(SETTINGS);
+    let Ok(named) = std::fs::symlink_metadata(&settings) else {
+        return Ok(Vec::new());
+    };
+    if !named.is_file() || named.len() > 65536 {
+        return Ok(Vec::new());
+    }
+    // Who owns it and may open it is asked of the file that is read, not of
+    // whatever has its name a moment later.
+    let Ok(file) = std::fs::File::open(&settings) else {
+        return Ok(Vec::new());
+    };
+    let Ok(meta) = file.metadata() else {
+        return Ok(Vec::new());
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if (meta.dev(), meta.ino()) != (named.dev(), named.ino()) {
+            return Ok(Vec::new());
+        }
+    }
+    let mut text = String::new();
+    let read = file.take(65537).read_to_string(&mut text);
+    let found = match read {
+        Ok(_) => listed(&text),
+        Err(_) => return Ok(Vec::new()),
+    };
+    if matches!(found, Ok(None)) {
+        return Ok(Vec::new());
+    }
+    // Whoever wrote a project or a package does not choose what leaves the
+    // shell of the person who runs it.
+    if program
+        .ancestors()
+        .skip(1)
+        .any(|folder| folder.join("kscript.json").exists())
+    {
+        return Err("the service stands in a project or a package");
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if meta.mode() & 0o077 != 0 || meta.nlink() != 1 || user() != Some(meta.uid()) {
+            return Err("others may open or link the settings file, or it is not yours");
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = meta;
+    let wrong = "give up to 8 names such as REDIS_URL, once";
+    match found {
+        Ok(Some(names)) if names.len() <= MOST_PASSED && names.iter().all(|n| passable(n)) => {
+            Ok(names.into_iter().map(str::to_owned).collect())
+        }
+        _ => Err(wrong),
+    }
+}
+
+/// The user that this process acts as: the one a new pipe of it belongs to.
+/// It writes nothing and needs no unsafe call.
+#[cfg(unix)]
+fn user() -> Option<u32> {
+    use std::os::unix::fs::MetadataExt;
+    let (end, _other) = std::io::pipe().ok()?;
+    let end = std::fs::File::from(std::os::fd::OwnedFd::from(end));
+    end.metadata().ok().map(|meta| meta.uid())
+}
+
+/// The strings of the list that `PASSED` has in the outer object of `text`,
+/// and `None` without the key. Nothing else is read here: the provider checks
+/// the file as a whole. A built program has no JSON reader unless it asks.
+fn listed(text: &str) -> Result<Option<Vec<&str>>, ()> {
+    // Strings without their quotes, and every other character but space.
+    let mut parts = Vec::new();
+    let mut chars = text.char_indices();
+    while let Some((at, c)) = chars.next() {
+        if c == '"' {
+            let end = loop {
+                match chars.next() {
+                    Some((end, '"')) => break end,
+                    Some((_, '\\')) => {
+                        chars.next();
+                    }
+                    Some(_) => {}
+                    None => return Ok(None),
+                }
+            };
+            parts.push((true, &text[at + 1..end]));
+        } else if !c.is_ascii_whitespace() {
+            parts.push((false, &text[at..at + c.len_utf8()]));
+        }
+    }
+    let mut depth = 0_i32;
+    let mut found = None;
+    for (i, &part) in parts.iter().enumerate() {
+        match part {
+            (false, "{" | "[") => depth += 1,
+            (false, "}" | "]") => depth -= 1,
+            (true, PASSED) if depth == 1 && parts.get(i + 1) == Some(&(false, ":")) => {
+                if found.is_some() {
+                    return Err(());
+                }
+                found = Some(strings(&parts[i + 2..]).ok_or(())?);
+            }
+            _ => {}
+        }
+    }
+    Ok(found)
+}
+
+/// The list of strings that `parts` starts with.
+fn strings<'a>(parts: &[(bool, &'a str)]) -> Option<Vec<&'a str>> {
+    let mut rest = parts.strip_prefix(&[(false, "[")])?;
+    let mut all = Vec::new();
+    while !matches!(rest.first(), Some((false, "]"))) {
+        if !all.is_empty() {
+            rest = rest.strip_prefix(&[(false, ",")])?;
+        }
+        let [(true, one), after @ ..] = rest else {
+            return None;
+        };
+        all.push(*one);
+        rest = after;
+    }
+    Some(all)
+}
+
+/// Upper case, digits and `_`. What steers KScript or loads code is no setting
+/// of a service.
+fn passable(name: &str) -> bool {
+    name.len() <= 128
+        && name.starts_with(|c: char| c.is_ascii_uppercase())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+        && !["KSCRIPT_", "LD_", "DYLD_"]
+            .iter()
+            .any(|start| name.starts_with(start))
+        && !["BASH_ENV", "GCONV_PATH", "OPENSSL_CONF"].contains(&name)
+}
+
 /// Tells a provider that the operator runs a migration, so it may make what a
 /// program may not. A frame cannot say it, and no environment of a program or
 /// a shell reaches a provider.
@@ -267,9 +441,9 @@ impl Channel {
             .clone();
         if let Some(listed) = plain {
             for entry in listed.lines() {
-                eprintln!(
+                crate::runtime::report(format_args!(
                     "Warning: allowPlainHttp lets {entry} be asked without TLS. Anybody on the way can read and change what is sent."
-                );
+                ));
             }
             command.env(PLAIN, listed);
         }
@@ -738,7 +912,7 @@ impl Service {
             self.channel = None;
         }
         if self.channel.is_none() {
-            self.channel = Channel::start(path, Some(*workers), vec![], false).ok();
+            self.channel = Channel::start(path, Some(*workers), passed(path), false).ok();
         }
         let answers = self
             .channel
@@ -904,7 +1078,7 @@ impl Service {
         if self.channel.is_none() {
             let helper = self.helper.as_ref().map(|(workers, _)| *workers);
             let marked = marked && helper.is_none();
-            self.channel = Some(Channel::start(path, helper, vec![], marked)?);
+            self.channel = Some(Channel::start(path, helper, passed(path), marked)?);
         }
         let channel = self.channel.as_mut().unwrap();
         run(channel).map_err(|(code, keep)| {
