@@ -6,7 +6,7 @@ use crate::json::json;
 use crate::{
     modules::Module,
     naming::{Item, visit},
-    syntax::{self, E, S, Stmt, diagnostic_at},
+    syntax::{self, E, Expr, Function, S, Stmt, diagnostic_at},
 };
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -719,6 +719,70 @@ fn warning(
     item
 }
 
+/// Whether a call of `old` can be written as one of `new` without a look: two
+/// functions of one module that take and give the same, where `new` does not
+/// come back to `old`.
+fn interchangeable(module: &Module, old: &str, new: &str) -> bool {
+    let function = |name: &str| {
+        module.own_statements().iter().find_map(|s| match &s.kind {
+            S::Fn(f) if f.name == name => Some(f),
+            _ => None,
+        })
+    };
+    let (Some(a), Some(b)) = (function(old), function(new)) else {
+        return false;
+    };
+    let plain = |f: &Function| f.generic.is_none() && f.builder.is_none();
+    let text = |e: &Option<Expr>| e.as_ref().map(|e| module.source.get(e.start..e.end));
+    let same = a.params.len() == b.params.len()
+        && a.params.iter().zip(&b.params).all(|(x, y)| {
+            (&x.name, &x.ty, x.optional, x.group, x.written)
+                == (&y.name, &y.ty, y.optional, y.group, y.written)
+                && text(&x.default) == text(&y.default)
+        });
+    if !same || !plain(a) || !plain(b) || a.result != b.result || a.export && !b.export {
+        return false;
+    }
+    let mut reached = vec![new.to_owned()];
+    let mut at = 0;
+    while let Some(name) = reached.get(at).cloned() {
+        at += 1;
+        if let Some(f) = function(&name) {
+            visit(&f.body, &mut |item| {
+                if let Item::Expr(Expr {
+                    kind: E::Name(found),
+                    ..
+                }) = item
+                    && !reached.contains(found)
+                {
+                    reached.push(found.clone());
+                }
+            });
+        }
+    }
+    !reached.iter().any(|name| name == old)
+}
+
+/// Whether `name` is never bound to anything in `source`: each place that has
+/// the word calls it or declares the function. Comments and attribute lines do
+/// not count.
+fn only_called(source: &str, name: &str) -> bool {
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    source
+        .lines()
+        .map(str::trim_start)
+        .filter(|line| !line.starts_with("//") && !line.starts_with('@'))
+        .all(|line| {
+            line.match_indices(name).all(|(at, _)| {
+                let before = line[..at].chars().next_back();
+                let after = &line[at + name.len()..];
+                before.is_some_and(|c| word(c) || c == '.')
+                    || after.starts_with(word)
+                    || after.starts_with('(')
+            })
+        })
+}
+
 /// Deprecation and experimental use sites, and thrown types missing from
 /// `@throws`, in the entry module. Only qualified imports, local names and
 /// arrow methods whose name no other candidate shares are resolved.
@@ -741,21 +805,35 @@ pub(crate) fn warnings(graph: &[Module]) -> Vec<Value> {
         }
     }
     let mut found = Vec::new();
-    let mut report = |span: (usize, usize), key: &(usize, String)| {
-        let (code, target, _) = &flagged[key];
+    let mut report = |span: (usize, usize), key: &(usize, String), rewrite: bool| {
+        let (code, target, method) = &flagged[key];
+        // A use written by name, or through an import's alias: what stands
+        // there can be swapped when the two functions take the same. A bare
+        // name must not be a binding of this file, old or new.
+        let certain = rewrite
+            && !method
+            && target.as_ref().is_some_and(|new| {
+                interchangeable(&graph[key.0], &key.1, new)
+                    && (key.0 != 0
+                        || only_called(&entry.source, new) && only_called(&entry.source, &key.1))
+            });
         let (severity, message) = if *code == "KS_DEPRECATED" {
             ("warning", "This is deprecated")
         } else {
             ("information", "This is experimental and may change")
         };
-        found.push(warning(
+        let mut item = warning(
             code,
             severity,
             message,
             span.0,
             span.1,
             json!({"use": target, "file": entry.path.to_string_lossy()}),
-        ));
+        );
+        if certain {
+            item["certain"] = json!(true);
+        }
+        found.push(item);
     };
     let imports: BTreeMap<&str, usize> = entry
         .imports
@@ -771,7 +849,7 @@ pub(crate) fn warnings(graph: &[Module]) -> Vec<Value> {
                 {
                     let key = (index, name.clone());
                     if flagged.contains_key(&key) {
-                        report((*at, *at + name.len()), &key);
+                        report((*at, *at + name.len()), &key, true);
                     }
                 } else if matches!(&e.kind, E::Method(..)) {
                     let hits: Vec<_> = flagged
@@ -780,14 +858,14 @@ pub(crate) fn warnings(graph: &[Module]) -> Vec<Value> {
                         .map(|(k, _)| k.clone())
                         .collect();
                     if let [key] = hits.as_slice() {
-                        report((*at, *at + name.len()), key);
+                        report((*at, *at + name.len()), key, false);
                     }
                 }
             }
             E::Name(name) => {
                 let key = (0, name.clone());
                 if flagged.contains_key(&key) {
-                    report((e.start, e.end), &key);
+                    report((e.start, e.end), &key, true);
                 }
             }
             _ => {}

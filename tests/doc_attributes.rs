@@ -256,3 +256,52 @@ fn an_example_file_that_does_not_parse_fails_the_suite() {
     let out = dir.run(&["test"], "broken.kscript");
     assert_eq!(out["result"]["failed"], 1, "{out}");
 }
+
+// `--fix` writes the replacement only where nothing can be meant by it but the
+// other function: both take and give the same, and neither name is a binding.
+#[test]
+fn a_deprecated_call_is_rewritten_only_when_nothing_can_change() {
+    let old = "@deprecated(use: inc)\nfn plusOne(x: int): int => x + 1\n";
+    let new = "fn inc(x: int): int => x + 1\n";
+    let fix = |dir: &Dir| {
+        let out = Command::new(env!("CARGO_BIN_EXE_kscript"))
+            .env_remove("KSCRIPT_ENV")
+            .current_dir(&dir.0)
+            .args(["check", "main.kscript", "--fix"])
+            .output()
+            .unwrap();
+        assert!(!out.stdout.is_empty(), "{out:?}");
+    };
+    let fixed = |rest: &str| {
+        let source = format!("{old}{rest}");
+        let dir = Dir::new(&[("main.kscript", &source)]);
+        fix(&dir);
+        fs::read_to_string(dir.0.join("main.kscript")).unwrap() != source
+    };
+    assert!(fixed(&format!("{new}echo plusOne(1)\n")));
+    for rest in [
+        // Other arguments, another result.
+        "fn inc(x: int, by: int = 1): int => x + by\necho plusOne(1)\n",
+        "fn inc(x: int): float => x + 1.5\necho plusOne(1)\n",
+        // The new name is a binding, so it would mean something else.
+        "fn inc(x: int): int => x + 1\nfn f(inc: int): int => plusOne(inc)\necho f(1)\n",
+        // The new function is made with the old one.
+        "fn inc(x: int): int => plusOne(x)\necho plusOne(1)\n",
+        "fn inc(x: int): int => other(x)\nfn other(x: int): int => plusOne(x)\necho plusOne(1)\n",
+    ] {
+        assert!(!fixed(rest), "{rest}");
+    }
+    let dir = Dir::new(&[
+        (
+            "lib.kscript",
+            "@deprecated(use: inc)\nexport fn plusOne(x: int): int => x + 1\nexport fn inc(x: int): int => x + 1\n",
+        ),
+        (
+            "main.kscript",
+            "import \"./lib.kscript\" as lib\necho lib.plusOne(1)\n",
+        ),
+    ]);
+    fix(&dir);
+    let text = fs::read_to_string(dir.0.join("main.kscript")).unwrap();
+    assert!(text.ends_with("echo lib.inc(1)\n"), "{text}");
+}
