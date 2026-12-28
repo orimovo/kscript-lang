@@ -764,6 +764,11 @@ fn command(
     if matches!(action, "run" | "serve") {
         process::end_with_run();
     }
+    // A server starts it once its rights are set.
+    #[cfg(feature = "host")]
+    if action == "run" {
+        log_sink(&compiled.program);
+    }
     let omitted = std::cell::Cell::new(0);
     let run = || {
         let execute = || {
@@ -869,6 +874,14 @@ fn command(
                     "Check the listener and permissions with 'kscript help serve'.",
                 )
             })?;
+            // A name that is nowhere would leave a server telling nobody.
+            if sends(&modules) && !calls_log_send(&compiled.program) {
+                return Err(diagnostic(
+                    "KS_MANIFEST",
+                    "log.send in kscript.json names no function of the entry file",
+                ));
+            }
+            log_sink(&compiled.program);
             #[cfg(feature = "ide")]
             if let Some(front) = front {
                 system::behind_front(front.secret, front.public)
@@ -2433,6 +2446,58 @@ fn docs_beside(args: &mut Vec<String>) -> Result<Option<Beside>> {
 #[cfg(not(feature = "lsp"))]
 const NO_WARNINGS: &str = "Warnings need the developer CLI. This one lists mistakes.";
 
+/// Whether kscript.json names a `log.send` function.
+#[cfg(feature = "host")]
+fn sends(modules: &[modules::Module]) -> bool {
+    let chosen = modules::environment::chosen();
+    let chosen = chosen.as_ref().map(|(name, _)| name.as_str());
+    modules[0].log_send(chosen).is_some()
+}
+
+/// Whether the program has the function, which its first instructions call.
+#[cfg(feature = "host")]
+fn calls_log_send(program: &vm::Program) -> bool {
+    let mut ops = program.bodies.iter().flat_map(|body| &body.ops);
+    ops.any(|op| matches!(op, vm::Op::Host(name) if &*program.strings[*name] == "hostSinkLine"))
+}
+
+/// Starts the thread that gives the function of `log.send` its lines.
+#[cfg(feature = "host")]
+fn log_sink(program: &vm::Program) {
+    if !calls_log_send(program) {
+        return;
+    }
+    let vm::Program {
+        bodies,
+        strings,
+        slots,
+        rules,
+        places,
+        ahead,
+        ..
+    } = program;
+    let (bodies, slots, rules) = (bodies.clone(), slots.clone(), rules.clone());
+    let (places, ahead) = (places.clone(), ahead.clone());
+    // Each thread has texts of its own.
+    let literals: Vec<String> = strings.iter().map(|s| s.to_string()).collect();
+    system::sink(move || {
+        let program = vm::Program {
+            bodies,
+            slots,
+            rules,
+            places,
+            strings: literals.iter().map(|s| s.as_str().into()).collect(),
+            ahead,
+        };
+        move || {
+            program
+                .run()
+                .map(|_| ())
+                .map_err(|fault| fault.code.to_string())
+        }
+    });
+}
+
 fn main() -> ExitCode {
     runtime::watch_crashes();
     // Before anything reads the words: they are those of another program.
@@ -2498,6 +2563,7 @@ fn main() -> ExitCode {
     let result = versions::switch().and_then(|ran| ran.map_or_else(run, Ok));
     #[cfg(not(all(feature = "host", feature = "ide")))]
     let result = run();
+    runtime::at_end();
     runtime::remove_scratch();
     match result {
         Ok(status) => status,

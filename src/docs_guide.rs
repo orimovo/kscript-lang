@@ -482,7 +482,14 @@ fn flags() -> Vec<String> {
             }
         }
     }
-    for word in ["--env", "--json", "--help", "--version"] {
+    for word in [
+        "--ansi",
+        "--no-ansi",
+        "--env",
+        "--json",
+        "--help",
+        "--version",
+    ] {
         found.insert(word.to_owned());
     }
     found.into_iter().collect()

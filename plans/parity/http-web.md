@@ -1,6 +1,6 @@
 # Web server and pages: old KScript against native
 
-[All areas](README.md). 132 of 134 work.
+[All areas](README.md). 133 of 134 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -77,7 +77,7 @@
 | 06-071 | See why a request failed: message, file and line while developing, and in the server log | ✅ Works | high | While developing, the page of an unexpected error shows the message, the source lines and each call. A service logs one line with the error type, file, line and calls (pull request 380) Test: tests/request_log.rs |  |  |
 | 06-072 | Your own page for addresses that do not exist | ✅ Works |  | any("/:rest\*", notFound) as the last route. It then also answers a wrong method with 404 instead of 405 |  |  |
 | 06-073 | Your own page when something fails | ✅ Works | medium | http.errorPage names one HTML file of the project, shown to a browser for any 500. It holds nothing of the failure |  |  |
-| 06-074 | Send each failure to Sentry, a webhook, mail or a file | 🔨 Partly | medium | `report.to(setting)` of `kscript/report` picks Sentry, a web address, mail or the log, and so the file of `--log-file` (kscript-libraries #417), for a caught failure with `errors->send(report.failure(err))` or `->watched(setting)`. `report.fromLog(line)` sends on the lines of that file from a program of the application. Test: tests/report.py and tests/report.test.kscript in kscript-libraries, also the line of a failed request that no `catch` saw | Nothing is sent by itself: each handler names it, or a program reads the log. A script outside a server writes no line for the failure that stops it |  |
+| 06-074 | Send each failure to Sentry, a webhook, mail or a file | ✅ Works, written differently | medium | `report.to(setting)` of `kscript/report` picks Sentry, a web address, mail or the log, and so the file of `--log-file` (kscript-libraries #417), for a caught failure with `errors->send(report.failure(err))` or `->watched(setting)`. `report.fromLog(line)` sends on the lines of that file from a program of the application. Test: tests/report.py and tests/report.test.kscript in kscript-libraries, also the line of a failed request that no `catch` saw . `log.send` in kscript.json gives each error line to a function of the application, under `run`, `serve` and in a built program (tests/log_send.rs) | |  |
 | 06-075 | Stay inside a memory budget and answer 503 when it is short | ✅ Works |  | --memory SIZE on serve. A request that needs more than all of it gets a 500 and the log says KS_MEMORY. One that waits too long for others gets a 503 with Retry-After (docs/security.md, Memory budget; tests/memory.rs) Test: tests/memory.rs |  |  |
 | 06-076 | Start again after a crash | ✅ Works, written differently |  | kscript-http/README.md (Deploy behind a reverse proxy) says to use a process supervisor that restarts failed processes. kscript/run writes restart: "on-failure" or "unless-stopped" into a Docker plan |  |  |
 | 06-077 | Health check address | ✅ Works |  | get("/health") { return "ok" }. make app --api writes one. There is no built-in /_health |  |  |

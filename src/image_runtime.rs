@@ -351,6 +351,16 @@ pub fn start(bytes: &'static [u8], files: &'static [u8]) {
         }
         failures::watch(&*program.places, &program.rules);
         system::at_start(program.ahead.1);
+        if calls_log_send(program) {
+            system::sink(move || {
+                move || {
+                    program
+                        .run()
+                        .map(|_| ())
+                        .map_err(|fault| fault.code.to_string())
+                }
+            });
+        }
         let worker = words::Worker {
             watch: || {
                 // A signal to the whole group would end the provider too.
@@ -368,6 +378,13 @@ pub fn start(bytes: &'static [u8], files: &'static [u8]) {
             })
         });
     }
+}
+
+/// Whether the program asks for a line of `log.send`.
+#[cfg(feature = "host")]
+fn calls_log_send(program: &Program) -> bool {
+    let mut ops = program.bodies.iter().flat_map(|body| &body.ops);
+    ops.any(|op| matches!(op, Op::Host(name) if &*program.strings[*name] == "hostSinkLine"))
 }
 
 /// A site started without a word, or with `--help`, says what it needs.
@@ -526,6 +543,7 @@ fn launch(options: &[String], table: &str, run: impl FnOnce() -> Result<String, 
             3
         }
     };
+    runtime::at_end();
     runtime::remove_scratch();
     if code != 0 {
         std::process::exit(code)
