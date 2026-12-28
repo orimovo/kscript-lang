@@ -533,3 +533,80 @@ export fn now(): int => hostClock()"#;
     }
     assert_eq!(files(), before);
 }
+
+// `steps(deploy:)`: each program has its own grant, and runs before the plan.
+// One that fails stops the deployment.
+#[test]
+fn programs_before_a_deployment_run_first_and_can_stop_it() {
+    let plan = |first: &str| {
+        format!(
+            "{{deploying: [[\"check\", \"{first}\"], \"check again\"], then: {{program: \"remote\", args: [\"ship\"], input: \"\", required: []}}}}"
+        )
+    };
+    let p = Project::new("deploying", &plan("one"));
+    support::copy_program(fake(), p.exe("check"));
+    p.reply(p.run(&["deploy", "--lock"], &[]));
+    let log = p.0.join("bin/log");
+    let ran = || fs::read_to_string(&log).unwrap_or_default();
+    let preview = p.reply(p.run(&["deploy", "--env", "live", "--plan"], &[]));
+    assert_eq!(preview["program"], "remote");
+    assert_eq!(
+        preview["deploying"],
+        json!([["check", "one"], "check again"])
+    );
+    let remote = p.exe("remote").to_string_lossy().into_owned();
+    let check = p.exe("check").to_string_lossy().into_owned();
+    let deploy = |extra: &[&str]| {
+        let mut args = vec!["deploy", "--env", "live", "--exec", remote.as_str()];
+        args.extend(extra);
+        let out = p.run(&args, &[]);
+        let reply: Value = serde_json::from_slice(&out.stdout).unwrap();
+        reply["diagnostics"][0]["code"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned()
+    };
+    // Without the grant, or with one that nothing asks for, nothing starts.
+    assert_eq!(deploy(&[]), "KS_GRANT");
+    let builder = p.exe("builder").to_string_lossy().into_owned();
+    assert_eq!(
+        deploy(&["--step-exec", &check, "--step-exec", &builder]),
+        "KS_GRANT"
+    );
+    assert_eq!(ran(), "");
+    assert_eq!(deploy(&["--step-exec", &check]), "");
+    let started: Vec<String> = ran()
+        .lines()
+        .map(|line| line.split('|').take(2).collect::<Vec<_>>().join(" "))
+        .collect();
+    assert_eq!(
+        started,
+        [
+            "\"check\" [\"one\"]",
+            "\"check\" [\"again\"]",
+            "\"remote\" [\"ship\"]"
+        ]
+    );
+    // A program that fails ends it before the plan.
+    let failing = Project::new("deploying-fails", &plan("fail"));
+    support::copy_program(fake(), failing.exe("check"));
+    failing.reply(failing.run(&["deploy", "--lock"], &[]));
+    let remote = failing.exe("remote").to_string_lossy().into_owned();
+    let check = failing.exe("check").to_string_lossy().into_owned();
+    let args = [
+        "deploy",
+        "--env",
+        "live",
+        "--exec",
+        &remote,
+        "--step-exec",
+        &check,
+    ];
+    let out = failing.run(&args, &[]);
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains("KS_COMMAND_EXIT"),
+        "{out:?}"
+    );
+    let ran = fs::read_to_string(failing.0.join("bin/log")).unwrap();
+    assert!(!ran.contains("remote"), "{ran}");
+}
