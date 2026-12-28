@@ -1,6 +1,7 @@
 """Keep downloaded .debs only. APT owns dependency resolution and installation."""
 import hashlib
 import os
+import platform
 from pathlib import Path
 import re
 import subprocess
@@ -25,15 +26,21 @@ def restore(cache, name, metadata):
                    stdout=subprocess.DEVNULL, check=True)
 
 
-def download(package, cache):
-    args = ["apt-get", "install", "--download-only", "--no-install-recommends", "-y", package]
+def download(package, cache, *, refreshed=False, options=()):
+    args = ["apt-get", *options, "install", "--download-only", "--no-install-recommends", "-y", package]
     plan = subprocess.check_output([*args, "--print-uris"], text=True)
     names = re.findall(r"^'[^']+' ([a-z0-9+.-]+_[^/\s_]+_[a-z0-9-]+\.deb) ", plan, re.M)
+    # An updated download alongside an old image index often means the
+    # mirror removed the planned version. A cache can only prompt a refresh.
+    if not refreshed:
+        for name in names:
+            if not (cache / name).is_file() and any(cache.glob(name.split("_")[0] + "_*.deb")):
+                raise OSError("Refresh the signed package indexes before downloading")
     for name in names:
         if (cache / name).is_file():
             pkg, version, arch = unquote(name[:-4]).split("_")
             spec = pkg if arch == "all" else f"{pkg}:{arch}"
-            metadata = subprocess.check_output(["apt-cache", "show", f"{spec}={version}"], text=True)
+            metadata = subprocess.check_output(["apt-cache", *options, "show", f"{spec}={version}"], text=True)
             restore(cache, name, metadata)
     subprocess.run(["sudo", *args], check=True)
     cache.mkdir(exist_ok=True)
@@ -44,6 +51,42 @@ def download(package, cache):
                 copy.write(source.read_bytes())
 
 
+def noble_x64():
+    return (platform.machine() == "x86_64" and platform.system() == "Linux"
+            and platform.freedesktop_os_release().get("VERSION_CODENAME") == "noble")
+
+
+def direct_redis(cache):
+    # Hosted images may point at a slow mirror list. Use only the pockets
+    # Redis needs and keep the runner's original sources and lists intact.
+    path = subprocess.check_output(["sudo", "mktemp", "/run/redis-XXXXXXXX.list"], text=True).strip()
+    try:
+        sources = "".join(
+            f"deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] "
+            f"https://{host}.ubuntu.com/ubuntu {suite} main universe\n"
+            for host, suite in (("archive", "noble"), ("archive", "noble-updates"),
+                                ("security", "noble-security"))
+        )
+        subprocess.run(["sudo", "tee", path], input=sources, text=True, stdout=subprocess.DEVNULL, check=True)
+        subprocess.run(["sudo", "chmod", "644", path], check=True)
+        options = ["-o", f"Dir::Etc::sourcelist={path}", "-o", "Dir::Etc::sourceparts=-"]
+        try:
+            subprocess.run(["sudo", "apt-get", *options, "-o", "Acquire::Languages=none",
+                            "-o", "Acquire::IndexTargets::deb::DEP-11::DefaultEnabled=false",
+                            "-o", "Acquire::IndexTargets::deb::CNF::DefaultEnabled=false",
+                            "-o", "Acquire::https::Timeout=8", "--no-list-cleanup",
+                            "--error-on=any", "update", "-qq"], check=True)
+            download("redis-server", cache, refreshed=True, options=options)
+        except (OSError, subprocess.CalledProcessError):
+            print("Direct Ubuntu fetch unavailable. Retrying with runner mirrors.")
+            return False
+        subprocess.run(["sudo", "apt-get", *options, "install", "-y",
+                        "--no-install-recommends", "redis-server"], check=True)
+        return True
+    finally:
+        subprocess.run(["sudo", "unlink", path], check=True)
+
+
 def install(package):
     if package not in ("valgrind", "redis-server"):
         raise ValueError("Unexpected CI dependency")
@@ -52,12 +95,14 @@ def install(package):
         # Prefer the authenticated indexes shipped with the hosted image.
         download(package, cache)
     except (OSError, subprocess.CalledProcessError):
+        if package == "redis-server" and noble_x64() and direct_redis(cache):
+            return
         # Missing or stale indexes. Only refresh Ubuntu on hosted Noble.
         sources = Path("/etc/apt/sources.list.d/ubuntu.sources")
         options = ["-o", f"Dir::Etc::sourcelist={sources}", "-o", "Dir::Etc::sourceparts=-"] if sources.is_file() else []
         subprocess.run(["sudo", "apt-get", *options, "-o", "Acquire::Languages=none", "update", "-qq"], check=True)
         try:
-            download(package, cache)
+            download(package, cache, refreshed=True)
         except (OSError, subprocess.CalledProcessError):
             print("Download cache unavailable. Installing directly with APT.")
     subprocess.run(["sudo", "apt-get", "install", "-y", "--no-install-recommends", package], check=True)

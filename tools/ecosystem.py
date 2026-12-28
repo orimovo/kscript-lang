@@ -144,20 +144,21 @@ def said(text, paths):
 
 # The library list chooses the part. Keep each script with all its arguments,
 # Redis launcher and stores. New scripts and scripts that change part fall back
-# to default. Balance by the measured times in Actions run 52125228980.
+# to default. Balance by the measured times in Actions run 52284308063.
 LANES = {
     "packages": {
         "long": {"tests/failure_log.py", "tests/reload.py"},
+        "interfaces": {"tests/console.py", "tests/library_examples.py", "tests/office.py", "tests/live.py"},
         "documents": {"tests/documents.py", "tests/docs.py", "tests/file_uploads.py"},
     },
     "rest": {
         "long": {"tests/portable.py", "tests/client_web.py", "tests/report.py"},
-        "database": {"tests/database_command.py", "tests/accounts.py", "tests/delivery.py"},
-        "storage": {"tests/storage.py", "tests/redis.py", "tests/atomic.py", "tests/orm_queries.py"},
+        "database": {"tests/database_command.py"},
+        "storage": {"tests/storage.py"},
         # Run 52163113557: rooms took 42 s, the three mail checks together 44 s.
         "rooms": {"tests/rooms.py", "tests/library_examples.py", "tests/application.py",
                   "tests/job_blocks.py", "tests/issues_web.py"},
-        "mail": {"tests/mail_smtp.py", "tests/mail.py", "tests/mail_modes.py",
+        "mail": {"tests/redis.py", "tests/atomic.py", "tests/mail_smtp.py", "tests/mail.py", "tests/mail_modes.py",
                  "tests/provider_dispatch.py", "libraries/kscript-convert/tests/check.py",
                  "libraries/kscript-routes/tests/plans.py", "tests/destinations.py"},
         "examples": {"tests/readme_examples.py", "tests/ai.py", "tests/ai_errors.py", "tests/ai_config.py",
@@ -192,7 +193,12 @@ def check(args, output, seconds=SECONDS):
     if args[:1] != ["-B"] or not args[1:2] or not args[1].endswith(".py"):
         return subprocess.run([sys.executable, *args]).returncode
     lane = os.environ.get("ECOSYSTEM_LANE", "all")
-    if lane != "all" and lane != lane_for(args, os.environ["KSCRIPT_TEST_PART"] or LISTED):
+    part = os.environ.get("KSCRIPT_TEST_PART") or LISTED
+    # The state worker had 12 s of checks beside 144 s on projects. Share
+    # the independent project cases, keeping explicitly selected calls intact.
+    selected = any(arg.split("=", 1)[0] == "--only" for arg in args)
+    projects = part == "queues" and args[1] == "tests/new_projects.py" and not selected
+    if lane != "all" and lane != lane_for(args, part) and not (projects and lane == "state"):
         return 0
     kept = output / "results.jsonl"
     earlier = [json.loads(line) for line in kept.read_text(encoding="utf-8").splitlines()] if kept.exists() else []
@@ -209,14 +215,16 @@ def check(args, output, seconds=SECONDS):
 
     # Only the two generator scripts have independent temporary projects and
     # named subdivisions for every check. Keep the death-count assertion whole.
-    split = (lane, args[1]) in {("generators", "tests/make_files.py"), ("projects", "tests/new_projects.py")}
-    if split and not any(arg.split("=", 1)[0] == "--only" for arg in args):
+    generators = lane == "generators" and args[1] == "tests/make_files.py" and not selected
+    if generators or (projects and lane in ("projects", "state")):
         parts = subprocess.check_output([sys.executable, *args[:2], "--list"], timeout=30, text=True).split()
         if not parts or len(parts) != len(set(parts)) or any(not re.fullmatch(r"[\w-]+", p) for p in parts):
             raise ValueError(f"Invalid case list from {args[1]}")
+        if projects:
+            parts = [name for name in parts if name.startswith("matrix-") == (lane == "state")]
         # Start the model matrix's many short cases last. Each free slot takes
         # the next case, including new ones, with the original service and DB.
-        parts.sort(key=lambda name: name.startswith("models-"))
+        parts.sort(key=lambda name: (name != "deployments-sqlite", name.startswith("models-")))
         with ThreadPoolExecutor(max_workers=4) as pool:
             list(pool.map(execute, ([*args, f"--only={part}"] for part in parts)))
     else:

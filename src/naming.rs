@@ -120,6 +120,8 @@ fn handlers(
     }
 }
 
+// Only the developer build warns, and only it compiles what nothing else calls.
+#[cfg_attr(not(feature = "lsp"), allow(dead_code))]
 /// Warnings for the entry module. Imported packages keep their own spelling.
 pub fn warnings(graph: &[Module]) -> Vec<Value> {
     let Some(entry) = graph.first() else {

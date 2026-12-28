@@ -50,10 +50,10 @@ class QueueTests(unittest.TestCase):
     def test_queue_push_uses_the_merge_base_and_hosted_runners(self):
         workflows = ROOT / ".github/workflows"
         ci = (workflows / "ci.yml").read_text()
-        self.assertIn("github.ref == 'refs/heads/main' && github.event.before", ci)
+        self.assertIn("github.ref == 'refs/heads/main' && github.event.before", (workflows / "ci-benchmarks.yml").read_text())
         self.assertIn("fork=$(git merge-base origin/main HEAD)", ci)
         self.assertIn("libraries=true", ci)
-        for path in (workflows / "ci.yml", workflows / "tests.yml"):
+        for path in (workflows / "ci.yml", workflows / "tests.yml", *workflows.glob("ci-package-*.yml")):
             for line in path.read_text().splitlines():
                 if "vars.WARDEN_" in line:
                     self.assertIn("!startsWith(github.ref, 'refs/heads/mergify/merge-queue/')", line)

@@ -38,7 +38,7 @@ class Chosen(unittest.TestCase):
             self.assertTrue(stopped.exception.code)
 
     def test_one_compiler_per_run_even_on_a_partial_retry(self):
-        workflow = (Path(soak.ROOT) / ".github/workflows/ci.yml").read_text()
+        workflow = (Path(soak.ROOT) / ".github/workflows/ci-benchmarks.yml").read_text()
         build = workflow.split("\n  soak-build:\n", 1)[1].split("\n\n", 1)[0]
         job = workflow.split("\n  soak:\n", 1)[1].split("\n\n", 1)[0]
         self.assertNotIn("matrix:", build)
@@ -48,10 +48,11 @@ class Chosen(unittest.TestCase):
         self.assertIn("name: soak-compiler-${{ needs.soak-build.outputs.attempt }}", job)
         self.assertNotIn("cargo build", job)
         self.assertIn("chmod +x target/release/kscript", job)
-        self.assertIn("soak-build, soak,", workflow.split("\n  ci-ok:\n", 1)[1])
+        gate = (Path(soak.ROOT) / ".github/workflows/ci.yml").read_text().split("\n  ci-ok:\n")[1]
+        self.assertIn('"soak-build", "soak"', gate)
 
     def test_ci_runs_every_check_once(self):
-        workflow = (Path(soak.ROOT) / ".github/workflows/ci.yml").read_text()
+        workflow = (Path(soak.ROOT) / ".github/workflows/ci-benchmarks.yml").read_text()
         job = workflow.split("\n  soak:\n", 1)[1].split("\n\n", 1)[0]
         listed = re.search(r"^ +check: \[(.*)\]$", job, re.MULTILINE)[1].split(", ")
         self.assertEqual(sorted(one.strip("'") for one in listed),

@@ -1,6 +1,6 @@
 # Types and values: old KScript against native
 
-[All areas](README.md). 111 of 122 work.
+[All areas](README.md). 117 of 122 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -12,7 +12,7 @@
 | 02-006 | Markdown and LaTeX values | ✅ Works |  | kscript/markdown and kscript/latex, with fences (areas 04 and 12 cover the details) |  |  |
 | 02-007 | Fenced file text such as ```ps1 or ```yaml kept as text | ✅ Works |  | A fence with any other word is plain text |  |  |
 | 02-008 | Document type: a value built from parts, Markdown or LaTeX, saved as PDF or Word | ✅ Works, written differently | high | `kscript/document` 0.2.0: one value built with calls, `->markdown` or `->latex`, saved with `pdf.bytes` and `word.bytes`. Old KScript never opened docx or PDF files and had no slides (C# KScript.Document/DocumentValue.cs, docs/methods/document.md), so a reader would be a new feature. Test: tests/documents-latex.test.kscript (run by tests/documents.py) in kscript-libraries |  |  |
-| 02-009 | Whole numbers of any size | ❌ Missing | low | int is 64 bits and stops with KS_OVERFLOW (docs/language.md:15) | 2 \*\* 100 and a 20-digit id in JSON stop the program; the old version kept every digit | docs/language.md:15 says a whole number keeps every digit or fails. Open: is a type for bigger numbers wanted, or are text ids enough? |
+| 02-009 | Whole numbers of any size | 🔨 Partly | low | `math.Big` of `kscript/math` holds a whole number of up to 1,000 digits, from text or a field of loaded data (kscript-libraries #273). int stays 64 bits and stops with KS_OVERFLOW (docs/language.md:15) | A bare JSON number past `int` does not load, and `2 ** 100` on plain ints stops the program | docs/language.md:15 says a whole number keeps every digit or fails. Open: is a type for bigger numbers wanted, or are text ids enough? |
 | 02-010 | Exact decimal answers for everyday sums (0.1 + 0.2 is 0.3) | ✅ Works | medium | A `decimal` type adds, multiplies and compares exactly; a float prints 15 significant digits (tests/language.rs) | | |
 | 02-011 | Absolute value, round up, round down, square root | ✅ Works |  | abs, ceil and floor (ceil and floor on fractions only, as a whole number has nothing to round); `** 0.5` for the root Test: tests/methods.rs |  |  |
 | 02-012 | Keep a number between limits, larger and smaller of two | ✅ Works |  | min and max; clamp is `->max(low)->min(high)` Test: tests/seeded_random.rs |  |  |

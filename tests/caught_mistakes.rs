@@ -173,6 +173,7 @@ fn an_exception_of_a_program_is_no_mistake() {
     );
 }
 
+#[cfg(feature = "lsp")]
 #[test]
 fn a_catch_that_can_never_run_is_a_warning() {
     let notes = |source: &str| {

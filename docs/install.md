@@ -32,7 +32,7 @@ The default root is `~/.kscript`. Pass `--root DIR` or `-Root DIR` to override i
 
 | In the bin directory of an installation | Upgrade | Uninstall |
 | --- | --- | --- |
-| Your own file, such as `kscript-services` and its settings | Kept, with the same content and rights | Left and named. Move it out before you install there again |
+| Your own file, such as `kscript-services.json` | Kept, with the same content and rights | Left and named. Move it out before you install there again |
 | A file with a name that the installer uses | Replaced | Removed |
 | A link, junction or folder of your own | Refused, with its name. Move it out | Left and named |
 
@@ -68,7 +68,7 @@ Run the command again after updating your library catalogue. An identical instal
 
 ## FlowIDE desktop
 
-Use the installer above without `--developer` or `-Developer`. The default developer profile includes the language server. The extra flag installs the extension in VS Code.
+Use the installer above without `--developer` or `-Developer`. The default developer profile includes the language server and `kscript-services`, the program behind `--service local`, from the same catalogue release as the libraries. ⚠️ `kscript update` and a setup program run by hand add none. On Windows an update or a direct setup without a new service keeps the existing executable and its permissions, even when the service is running. Run the installer again to get a new service. ⚠️ Stop a running site first: the installer refuses to replace a service that is in use, and changes nothing. The extra flag installs the extension in VS Code.
 
 1. In FlowIDE, open **Extensions**. If the bundled KScript pack is active, disable it so only one extension handles KScript files.
 2. Choose **+ → From a file** and select `kscript-ide.vsix` from [the library releases](https://github.com/orimovo/kscript-libraries/releases). You can also use the copy in `~/.kscript/bin/` from a matching developer installation. On macOS press **Cmd+Shift+G** in the file chooser to enter that directory.

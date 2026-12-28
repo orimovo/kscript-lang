@@ -1032,3 +1032,14 @@ fn a_host_call_while_a_check_runs_is_refused() {
         Err("KS_CHECK".into())
     );
 }
+
+#[test]
+fn a_folder_of_a_network_share_loses_its_long_prefix() {
+    for (long, short) in [
+        (r"\\?\C:\app", r"C:\app"),
+        (r"\\?\UNC\server\share\app", r"\\server\share\app"),
+        ("/srv/app", "/srv/app"),
+    ] {
+        assert_eq!(without_long_prefix(long), short);
+    }
+}

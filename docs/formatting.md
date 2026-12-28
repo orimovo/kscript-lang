@@ -1,6 +1,6 @@
 # Format and lint your code
 
-`kscript fmt` puts your files in the standard KScript style. `kscript check` lists every mistake and also warns about naming and deprecated calls.
+`kscript fmt` puts your files in the standard KScript style. `kscript check` lists every mistake. The developer command also warns about naming and deprecated calls.
 
 ## Format your files
 
@@ -166,7 +166,7 @@ It writes what is certain, checks again, and lists what is left. The exit code i
 | Another word for the same thing: `len(x)`, `->size()`, `->toUpperCase()`, `->str()` | A name that looks alike: `totl` for `total`, `->tirm()` for `->trim()` |
 | Brackets after a property: `user.tags->length()` | A method that works differently: `->sort()` for `->sortBy(..)`, or takes other arguments: `->strip("/")` |
 | `int[]`, which is `list<int>` | The arms that a `match` leaves out, and anything with a comment inside its brackets |
-| `html.page(..)` where the import `web` offers `html`, as `web.html.page(..)` | The replacement of a deprecated function |
+| `html.page(..)` where the import `web` offers `html`, as `web.html.page(..)` | The replacement of a deprecated function that does more than pass its parameters on to the new one |
 
 | It changes | It never changes |
 | --- | --- |
@@ -182,7 +182,7 @@ With `--json`, a mistake with a known correction has `edits` and `certain`, with
 
 ## Lint
 
-There is no separate lint command: `kscript check` warns too. Errors fail the command. Warnings do not: they appear in `diagnostics` and the exit code is 0. The editor shows the same ones and fades unused code.
+There is no separate lint command: `kscript check` of the developer command warns too. The production command lists mistakes, and two warnings about what a request does: `KS_SKIPPED` and `KS_BUILT_IN_NAME`. Errors fail the command. Warnings do not: they appear in `diagnostics` and the exit code is 0. The editor shows the same ones and fades unused code.
 
 | Warning | Meaning |
 | --- | --- |
@@ -193,7 +193,7 @@ There is no separate lint command: `kscript check` warns too. Errors fail the co
 | `KS_PLAIN_BRACES` | A name of the file in braces in text with single quotes, which prints the braces |
 | `KS_COMMENT_DIVIDE` | `let h = minutes // 60`: `//` starts a comment, so nothing is divided |
 | `KS_ELSE_RETURN` | An `else` after branches that all leave. Only in the `strict` standard |
-| `KS_UNCAUGHT` | A script calls a function that throws, with no `catch` around the call. Only in the `strict` standard |
+| `KS_UNCAUGHT` | A script calls a function that throws, of this file or an imported one, with no `catch` around the call. It names the errors that can come out, up to 20. Only in the `strict` standard |
 | `KS_BAD_JSON` | A ` ```json ` block that is not JSON |
 | `KS_KEPT_OLD` | `let top = stack->pop()` where the answer holds the changed stack and nothing reads it |
 | `KS_MASK` | A drawing of `kscript/mask` is empty, or a rule names a symbol it does not have |
@@ -253,6 +253,8 @@ A compile error cannot be lowered. `KS_SKIPPED` guards what a response sends, so
 kscript check main.kscript --warnings-as-errors
 ```
 
-The report is the same, with each warning in it. The exit code is 3 when there is one. `KS_EXPERIMENTAL` is information and does not count.
+The report is the same, with each warning in it. The exit code is 1 when there is one. `KS_EXPERIMENTAL` is information and does not count.
+
+Run this with the developer command. The production command looks for no warnings but `KS_SKIPPED` and `KS_BUILT_IN_NAME`, so it refuses `--warnings-as-errors`, a rule that `kscript.json` sets to `error` and a standard of a package, each with `KS_LINT_UNAVAILABLE`. It never passes where a warning was to fail.
 
 See the [formatter reference](https://kscript.orimovo.co.uk/docs/lib/fmt/).

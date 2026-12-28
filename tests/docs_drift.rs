@@ -347,7 +347,8 @@ const NEWER: &[(&str, &str)] = &[
 /// the other examples of that library are still checked.
 const NEWER_SPELLING: &[(&str, &str, &str)] = &[
     ("->timeout(", "routes", "0.6.0-rc.25"),
-    ("test.replace(", "test", "0.2.0"),
+    // The published 0.2.0 has no `replace`.
+    ("test.replace(", "test", "0.2.1"),
 ];
 
 /// `0.6.0-rc.10` in the order of versions. The catalogue has no other form.

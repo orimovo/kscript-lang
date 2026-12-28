@@ -273,6 +273,24 @@ fn failure(code: &str) -> Value {
     json!({ "code": code })
 }
 
+/// Says what is wrong with a `--deadline` or a `--steps` value, such as `3s`.
+/// The code stays the one of a right that was not granted.
+#[cfg(feature = "host")]
+#[cold]
+fn bad_budget(flags: &[String]) -> Option<Value> {
+    let number =
+        |value: &String| matches!(value.parse::<u64>(), Ok(n) if n > 0 && n.to_string() == *value);
+    flags.windows(2).find_map(|pair| {
+        let takes = match pair[0].as_str() {
+            "--deadline" => "whole seconds, such as --deadline 3",
+            "--steps" => "a whole number, such as --steps 1000000",
+            _ => return None,
+        };
+        let message = format!("{} takes {takes}", pair[0]);
+        (!number(&pair[1])).then(|| diagnostic("KS_GRANT", &message))
+    })
+}
+
 #[cold]
 fn usage() -> Value {
     json!({"code":"KS_USAGE","commands":COMMANDS,"message":"Run 'kscript help' or 'kscript help COMMAND' for usage."})
@@ -693,7 +711,7 @@ fn command(
         } else {
             system::configure(extra)
         }
-        .map_err(|code| failure(&code))?;
+        .map_err(|code| bad_budget(extra).unwrap_or_else(|| failure(&code)))?;
         &extra[..0]
     } else {
         extra
@@ -913,7 +931,15 @@ fn command(
         "run" if live => Ok(Value::String(run()?)),
         "run" if extra.is_empty() => Ok(printed(run()?)),
         "check" => {
+            #[cfg(feature = "lsp")]
             let found = lint::warnings(&modules, &compiled.notes)?;
+            // Warnings are for whoever writes the program: this build lists
+            // mistakes, and never passes where a warning was to fail.
+            #[cfg(not(feature = "lsp"))]
+            let found: Vec<Value> = match lint::asks_to_fail(&modules[0]) {
+                true => return Err(diagnostic("KS_LINT_UNAVAILABLE", NO_WARNINGS)),
+                false => lint::guarding(&modules, &compiled.notes),
+            };
             // F23: the files folders and the bootstrap block loaded.
             let loaded: Vec<_> = modules[0]
                 .imports
@@ -1581,6 +1607,12 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
             );
         }
         if name == "agents" {
+            #[cfg(feature = "testing")]
+            if let Some(at) = args.iter().position(|flag| flag == "--watch") {
+                let mut args = args.clone();
+                args.remove(at);
+                return test_runner::watch_check(&args, human, environment);
+            }
             return agents::run(rest, environment != "prod", json_mode, human);
         }
         #[cfg(feature = "ide")]
@@ -1767,6 +1799,12 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         // As make and test: only a chosen production environment is refused.
         if environment == "prod" && !implicit {
             return Err(failure("KS_TOOL_ENVIRONMENT"));
+        }
+        #[cfg(feature = "testing")]
+        if let Some(at) = args.iter().position(|flag| flag == "--watch") {
+            let mut args = args.clone();
+            args.remove(at);
+            return test_runner::watch_check(&args, human, environment);
         }
         return stylesheets(rest, json_mode);
     }
@@ -1999,6 +2037,10 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         fix = taken("--fix");
         strict = taken("--warnings-as-errors");
     }
+    #[cfg(not(feature = "lsp"))]
+    if strict {
+        return Err(diagnostic("KS_LINT_UNAVAILABLE", NO_WARNINGS));
+    }
     if fix && !implicit && environment == "prod" {
         return Err(diagnostic(
             "KS_TOOL_ENVIRONMENT",
@@ -2119,6 +2161,12 @@ fn omit_hidden(descriptor: &mut Value) {
 #[cold]
 fn misfit(problem: words::Problem) -> Value {
     let mut error = json!({"code":"KS_USAGE","message":problem.to_string(),"reason":problem.reason,"help":"Add --help after the file's name to see what the script takes."});
+    #[cfg(feature = "host")]
+    if words::from_setup() {
+        error["help"] = json!(
+            "These words come from run(args:) of the environment, not from the command line: change them there. A right such as --read is typed on the command line."
+        );
+    }
     for (key, text) in [("argument", problem.argument), ("needs", problem.needs)] {
         if !text.is_empty() {
             error[key] = json!(text);
@@ -2346,6 +2394,9 @@ fn docs_beside(args: &mut Vec<String>) -> Result<Option<Beside>> {
     Ok(Some(Beside(child)))
 }
 
+#[cfg(not(feature = "lsp"))]
+const NO_WARNINGS: &str = "Warnings need the developer CLI. This one lists mistakes.";
+
 fn main() -> ExitCode {
     runtime::watch_crashes();
     // Before anything reads the words: they are those of another program.
@@ -2409,6 +2460,7 @@ fn main() -> ExitCode {
                     | "KS_TIMEOUT"
                     | "KS_TOOL_ENVIRONMENT"
                     | "KS_FIX_UNAVAILABLE"
+                    | "KS_LINT_UNAVAILABLE"
                     | "KS_JOBS_NOW",
                 ) => 3,
                 _ => found_status(),

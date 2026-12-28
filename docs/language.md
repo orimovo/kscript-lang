@@ -1934,7 +1934,7 @@ for value in [Box(size: 1), {size: 2}] {
 
 This prints `own` and `2`.
 
-A call picks only a method of a type that the calling file could write, and never one that needs a right: there it stops with `KS_UNTYPED_CALL`, so give the variable its type. A package cannot name a type of your application, so it gets the built-in, and private fields stay hidden from it.
+A call picks only a method of a type that the calling file could write, and never one that needs a right: there it stops with `KS_UNTYPED_CALL`, so give the variable its type. A build without the host features has no rights to guard, so it never stops this way. A package cannot name a type of your application, so it gets the built-in, and private fields stay hidden from it.
 
 | The value | What runs |
 | --- | --- |
@@ -3109,7 +3109,7 @@ export fn plusOne(x: int): int => x + 1
 | Attribute | Meaning | Check |
 | --- | --- | --- |
 | `@example { … }`, `@example("title") { … }` | Code written as a consumer would, with the declaring file imported under its package name. It may `import` and `assert` | `kscript test` runs each one. In a library, an example resolves imports as the library's source does: its own package, the libraries it declares and what those declare, from the nearest enclosing project that lists them. Other libraries in that project stay denied. An example has no host access and needs no lock |
-| `@deprecated`, `@deprecated(use: name)` | Use sites warn `KS_DEPRECATED` and carry `use` for the quick fix | `use:` must resolve, else `KS_DOC_LINK` |
+| `@deprecated`, `@deprecated(use: name)` | Use sites warn `KS_DEPRECATED` and carry `use` for the quick fix. `check --fix` writes it only for a call, `old(…)` in the same file or `alias.old(…)`, of a function whose whole body passes its parameters on to the new one, where both take and give the same, neither has a guard or an add-on, and the new one does not come back to the old. Everything else stays a suggestion | `use:` must resolve, else `KS_DOC_LINK` |
 | `@see(name, …)` | Cross-links | Each name must resolve, else `KS_DOC_LINK` |
 | `@category("Routing")` | Docs grouping | One string |
 | `@experimental` | Use sites report `KS_EXPERIMENTAL` as information | No arguments |

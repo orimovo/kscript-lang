@@ -68,6 +68,9 @@ class InstallSmoke(unittest.TestCase):
         self.assertEqual(self.invoke(self.cli, "--version"), f"kscript {dist.VERSION}")
         self.assertIn("kscript update", self.invoke(self.cli, "help", "update"))
         expected = set(dist.binaries(prod))
+        # Setup alone brings no services: the bootstrap downloads them.
+        if not (self.bin / dist.SERVICES).exists():
+            expected.discard(dist.SERVICES)
         # Setup keeps a signed index only when the CLI has a publisher key to
         # check it with. A build from source has none.
         if not prod and not self.invoke(self.cli, "--verify-libraries"):
@@ -255,6 +258,33 @@ class InstallSmoke(unittest.TestCase):
         result = json.loads(self.invoke(self.cli, "test", cwd=demo))["result"]
         self.assertEqual((result["passed"], result["failed"]), (2, 0))
 
+    def test_another_service_over_a_running_one(self):
+        """The installer brings a service that differs from the one that runs."""
+        self.invoke(self.asset(False), "--root", self.root)
+        running_one = self.bin / ("kscript-services" + dist.EXE)
+        shutil.copy(self.cli, running_one)
+        brought = self.home / "brought"
+        brought.write_bytes(b"another release")
+        before = {p.name: p.read_bytes() for p in self.bin.iterdir()}
+        env = dict(self.env, KSCRIPT_SETUP_SERVICES=str(brought))
+        with subprocess.Popen([running_one, "build", "example.kscript", "--session"], cwd=self.home,
+                              env=self.env, stdin=subprocess.PIPE,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as running:
+            time.sleep(1)
+            self.assertIsNone(running.poll())
+            result = subprocess.run([self.asset(False), "--root", self.root], cwd=self.home, env=env,
+                                    capture_output=True, timeout=60)
+            running.kill()
+        self.assertFalse((self.root / ".kscript-setup").exists())
+        if os.name == "nt":
+            self.assertNotEqual(result.returncode, 0, result)
+            self.assertIn(b"Stop the running site first", result.stderr)
+            self.assertEqual({p.name: p.read_bytes() for p in self.bin.iterdir()}, before)
+        else:
+            self.assertEqual(result.returncode, 0, result)
+            self.assertIn(b"Replaced the kscript-services", result.stdout)
+            self.assertEqual(running_one.read_bytes(), b"another release")
+
     def test_refuse_unmanaged(self):
         self.bin.mkdir(parents=True)
         self.cli.write_bytes(b"existing")
@@ -409,10 +439,12 @@ function Get-KScriptAsset($Name, $Limit) {
             text = text.replace(pinned, digest)
         return text
 
-    @staticmethod
-    def libraries():
-        signed = (dist.INDEX, dist.SIGNATURE) if dist.signed_catalogue() else ()
-        return (dist.CATALOG, dist.EXTENSION, *signed)
+    def libraries(self):
+        if not dist.signed_catalogue():
+            return (dist.CATALOG, dist.EXTENSION)
+        services = self.home / dist.services_asset()
+        shutil.copyfile(dist.PROGRAM, services)
+        return (dist.CATALOG, dist.EXTENSION, dist.INDEX, dist.SIGNATURE, services)
 
     def release(self, directory, *assets):
         folder = self.home / directory
@@ -657,13 +689,15 @@ if ($key.Writes -ne 1) { throw 'Duplicate expanded entry' }
         default = "download/" + pinned
 
         def expected(channel, signed=False):
-            index = (("kscript-registry-v1.json", 16384), ("kscript-registry-v1.sig", 64))
+            index = (("kscript-registry-v1.json", 16384), ("kscript-registry-v1.sig", 64),
+                     (dist.services_asset(), 33554432))
             return [f"{base}/{channel}/{name} {limit}" for name, limit in
                     (("SHA256SUMS", 65536), ("kscript-libraries-v1.json", 4194304),
                      ("kscript-ide.vsix", 131072), *(index if signed else ()))]
 
         self.assertEqual(self.bootstrap()[2:], expected(default, signed=dist.signed_catalogue()))
         self.verify(False)
+        self.assertEqual((self.bin / dist.SERVICES).exists(), dist.signed_catalogue())
 
         # --rc takes the catalogue that the candidate was tested with.
         script = (REPO / "install.sh").read_text()

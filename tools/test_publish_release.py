@@ -117,7 +117,9 @@ class ReleaseWorkflowTests(unittest.TestCase):
             text = (TOOLS.parent / ".github/workflows" / name).read_text()
             names = re.findall(r"upload-artifact@.*\n(?:.*\n)??        with:\n          name: ([^\n]+)", text)
             return {name.split(" #", 1)[0].strip() for name in names}
-        tests, ci, release = uploads("tests.yml"), uploads("ci.yml"), uploads("release.yml")
+        tests, release = uploads("tests.yml"), uploads("release.yml")
+        ci = set().union(*(uploads(file) for file in ("ci.yml", "ci-package-x64.yml", "ci-package-arm64.yml",
+                                                       "ci-package-macos.yml", "ci-benchmarks.yml")))
         self.assertIn("example-comparison", tests)
         self.assertFalse(tests & (ci | release))
         self.assertIn("macos-binaries-${{ matrix.profile }}", ci)
@@ -129,8 +131,8 @@ class ReleaseWorkflowTests(unittest.TestCase):
     def test_linux_releases_are_built_and_tested_on_debian_12(self):
         workflows = TOOLS.parent / ".github/workflows"
         release = (workflows / "release.yml").read_text().split("\n  package:\n")[1].split("\n  macos-binaries:\n")[0]
-        ci = (workflows / "ci.yml").read_text()
-        for job in (release, ci.split("\n  package:\n")[1].split("\n  macos-binaries:\n")[0]):
+        for job in (release, (workflows / "ci-package-x64.yml").read_text(),
+                    (workflows / "ci-package-arm64.yml").read_text()):
             built = [line for line in job.splitlines() if "cargo build" in line or "tools/dist.py" in line]
             self.assertTrue(built)
             for line in built:

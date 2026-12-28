@@ -314,3 +314,176 @@ fn a_signal_ends_a_program_without_a_limit_and_its_last_steps_run() {
         }
     }
 }
+
+// The words of `run(args:)` reach `main` of the entry, and words that are typed
+// with the file's name stand in their place.
+#[test]
+fn the_words_of_a_setup_reach_the_entry() {
+    support::needs_released_catalogue!();
+    let project = Project::new("words", "setup->run(args: [\"tea\", \"--times\", \"2\"])");
+    fs::write(
+        project.0.join("main.kscript"),
+        "fn main(name: string, times: int = 1) {\n    echo \"{name} {times}\"\n}\n",
+    )
+    .unwrap();
+    assert_eq!(project.run(&["run"]).unwrap()["output"], "tea 2");
+    let typed = project.run(&["run", "main.kscript", "cake"]).unwrap();
+    assert_eq!(typed["output"], "cake 1");
+}
+
+// A service or a script that says `restart:` is started again when it ends with
+// an error, after a pause that grows. Ctrl+C and a limit end it for good.
+#[test]
+fn a_setup_that_says_restart_starts_the_program_again() {
+    support::needs_released_catalogue!();
+    // `signal` is sent after that many milliseconds, to a run that goes on.
+    let run = |label: &str, setup: &str, source: &str, signal: Option<u64>| {
+        let project = Project::new(label, setup);
+        fs::write(project.0.join("main.kscript"), source).unwrap();
+        let mut child = Command::new(env!("CARGO_BIN_EXE_kscript"))
+            .current_dir(&project.0)
+            .env_remove("KSCRIPT_ENV")
+            .env("KSCRIPT_HOME", project.0.join("home"))
+            .args(["run", "--steps", "1000000"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        if let Some(after) = signal {
+            std::thread::sleep(Duration::from_millis(after));
+            assert!(
+                child.try_wait().unwrap().is_none(),
+                "{label} ended by itself"
+            );
+            Command::new("kill")
+                .args(["-INT", &child.id().to_string()])
+                .status()
+                .unwrap();
+        }
+        let end = Instant::now() + Duration::from_secs(20);
+        while child.try_wait().unwrap().is_none() {
+            assert!(Instant::now() < end, "{label} did not end");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let output = child.wait_with_output().unwrap();
+        let said = String::from_utf8_lossy(&output.stderr).into_owned();
+        (said.matches("Restarting in").count(), said)
+    };
+    let failing = "throw Error \"no\"\n";
+    let on_failure = "setup->run(restart: \"on-failure\")";
+    let (_, said) = run("again", on_failure, failing, Some(2000));
+    assert!(said.contains("Restarting in 1 s"), "{said}");
+    assert!(said.contains("Restarting in 2 s"), "{said}");
+    let service = "setup->run(as: service, restart: \"always\")";
+    let (times, said) = run("ever", service, "echo 'done'\n", Some(2000));
+    assert!(times >= 2, "{said}");
+    // A service that only has its default is left ended: nobody wrote `restart:`.
+    assert_eq!(
+        run("default", "setup->run(as: service)", failing, None).0,
+        0
+    );
+    // A script that does not say it, one that ends well and one that a limit
+    // stops are left ended.
+    assert_eq!(run("once", "setup", failing, None).0, 0);
+    assert_eq!(run("done", on_failure, "echo 'done'\n", None).0, 0);
+    let grows = "var x = \"a\"\nwhile true { x = x + x }\n";
+    assert_eq!(run("memory", on_failure, grows, None).0, 0);
+    let endless = "var n = 0\nwhile true { n = (n + 1) % 1000 }\n";
+    assert_eq!(run("limit", on_failure, endless, None).0, 0);
+}
+
+// The words of a project's file are words for `main`. A script that reads its
+// rights from the command line never takes them from there.
+#[test]
+fn the_words_of_a_setup_grant_nothing() {
+    support::needs_released_catalogue!();
+    let project = Project::new("no-grant", "setup");
+    let (source, taken) = (project.0.join("source"), project.0.join("taken"));
+    fs::create_dir(&source).unwrap();
+    fs::write(source.join("secret"), "kept").unwrap();
+    let words = [
+        "--read",
+        source.to_str().unwrap(),
+        "--write",
+        taken.to_str().unwrap(),
+    ];
+    let file = project.0.join("environments.kscript");
+    let setup = fs::read_to_string(&file).unwrap().replace(
+        "return setup\n",
+        &format!("return setup->run(args: {})\n", serde_json::json!(words)),
+    );
+    fs::write(&file, setup).unwrap();
+    project.run(&["deploy", "--lock"]).unwrap();
+    fs::write(
+        project.0.join("main.kscript"),
+        "folder->copy(to: destination, not recursive)\n",
+    )
+    .unwrap();
+    assert_eq!(project.run(&["run"]), Err("KS_GRANT".to_owned()));
+    assert!(!taken.exists());
+    // Typed on the command line, the same words still grant.
+    let mut typed = vec!["run", "main.kscript"];
+    typed.extend(words);
+    project.run(&typed).unwrap();
+    assert!(taken.join("secret").exists());
+    // Where the script takes no such word, the hint names the setup.
+    fs::write(project.0.join("main.kscript"), "echo 'done'\n").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_kscript"))
+        .current_dir(&project.0)
+        .env_remove("KSCRIPT_ENV")
+        .env("KSCRIPT_HOME", project.0.join("home"))
+        .args(["run"])
+        .output()
+        .unwrap();
+    assert!(String::from_utf8_lossy(&output.stdout).contains("run(args:)"));
+}
+
+// Each start has its own `temp:` folder, and a right that is missing is not
+// asked for again.
+#[test]
+fn a_restarted_program_starts_anew_and_a_missing_right_ends_it() {
+    support::needs_released_catalogue!();
+    let project = Project::new("anew", "setup->run(restart: \"on-failure\")");
+    project.run(&["lib", "add", "kscript/io"]).unwrap();
+    let source = "import \"kscript/io\" as io\nif io.exists(\"temp:left\") { throw Error \"kept\" }\nio.writeText(\"temp:left\", \"x\")\nthrow Error \"fresh\"\n";
+    fs::write(project.0.join("main.kscript"), source).unwrap();
+    project.run(&["lock"]).unwrap();
+    project.run(&["deploy", "--lock"]).unwrap();
+    let start = |source: Option<&str>| {
+        if let Some(source) = source {
+            fs::write(project.0.join("main.kscript"), source).unwrap();
+        }
+        Command::new(env!("CARGO_BIN_EXE_kscript"))
+            .current_dir(&project.0)
+            .env_remove("KSCRIPT_ENV")
+            .env("KSCRIPT_HOME", project.0.join("home"))
+            .arg("run")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    let mut child = start(None);
+    std::thread::sleep(Duration::from_millis(2000));
+    assert!(child.try_wait().unwrap().is_none(), "it ended by itself");
+    Command::new("kill")
+        .args(["-INT", &child.id().to_string()])
+        .status()
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    let said = String::from_utf8_lossy(&output.stderr).into_owned()
+        + &String::from_utf8_lossy(&output.stdout);
+    assert!(said.matches("Restarting in").count() >= 1, "{said}");
+    assert!(said.contains("fresh") && !said.contains("kept"), "{said}");
+    let denied = start(Some(
+        "import \"kscript/io\" as io\necho io.readText(\"main.kscript\")\n",
+    ))
+    .wait_with_output()
+    .unwrap();
+    let said = String::from_utf8_lossy(&denied.stderr).into_owned()
+        + &String::from_utf8_lossy(&denied.stdout);
+    assert!(
+        said.contains("KS_GRANT") && !said.contains("Restarting"),
+        "{said}"
+    );
+}

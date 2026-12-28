@@ -17,6 +17,9 @@ use std::{
 
 /// Up to this many entries are compared one by one, without a hash.
 const FEW: usize = 8;
+/// A written map compares up to this many keys one by one, also with an index:
+/// a key of a running program is short, and hashing one costs more.
+const SCAN: usize = 12;
 const FREE: u64 = u64::MAX;
 
 /// Where the entries of a `HashMap` stand: the upper half of a slot is the
@@ -533,6 +536,13 @@ impl<V> Written<V> {
 
     /// Positions are for comparing order. Deleted keys leave gaps.
     pub fn position(&self, key: &str) -> Option<usize> {
+        // Most maps are small. Compare in place, with no call per entry.
+        if self.items.len() <= SCAN {
+            return self
+                .items
+                .iter()
+                .position(|item| matches!(item, Some((k, _)) if k == key));
+        }
         self.slots.find(self.items.len(), &|| hash(key), &|i| {
             self.items[i].as_ref().is_some_and(|(k, _)| k == key)
         })

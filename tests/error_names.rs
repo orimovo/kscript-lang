@@ -16,6 +16,7 @@ fn warned(source: &str) -> Vec<(String, String)> {
         .collect()
 }
 
+#[cfg(feature = "lsp")]
 #[test]
 fn a_slip_in_an_error_name_is_a_warning() {
     for (source, wrong, right) in [

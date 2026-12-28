@@ -1,0 +1,40 @@
+name: Preflight Apple Silicon
+on:
+  workflow_call:
+permissions:
+  contents: read
+
+env:
+  RUSTFLAGS: -D warnings
+  KSCRIPT_TEST_DENY_WARNINGS: '1'
+
+jobs:
+  tests:
+    uses: ./.github/workflows/prebuild-archive.yml
+    with:
+      os: macos-15
+
+  macos-binaries:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.id == github.event.repository.id
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [prod, dev]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          cache-bin: 'false'
+          key: ${{ matrix.profile == 'dev' && 'macos-binaries' || 'macos-production' }}
+          save-if: false
+      - run: python3 -B tools/macos_cross.py --env "$GITHUB_ENV"
+      - run: python3 -I tools/ci_profile.py build macos-${{ matrix.profile }}
+      - uses: ./.github/actions/ci-profile
+        with:
+          mode: save
+          profile: macos-${{ matrix.profile }}
