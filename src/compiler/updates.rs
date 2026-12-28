@@ -680,6 +680,15 @@ impl Compiler<'_, '_> {
         }
         b.model = None;
         let slot = b.slot;
+        if self.held.contains(&slot) {
+            return Err(err(
+                "KS_TYPE",
+                self.at,
+                &format!(
+                    "A function was made while {name} held these rows. Give other rows a new name"
+                ),
+            ));
+        }
         // A loop that already read it would do so again after this.
         let read = |l: &Loop| slot < l.first_local && self.leaned[l.mark..].contains(&slot);
         if self.loops.iter().any(read) {

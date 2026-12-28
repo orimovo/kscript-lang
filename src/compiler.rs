@@ -2948,6 +2948,8 @@ struct Compiler<'a, 'b> {
     query_result: Option<((usize, usize), queries::Model)>,
     /// The slots of bindings that were read as the rows of a model, in order.
     leaned: Vec<usize>,
+    /// The slots whose model a function made here may rely on.
+    held: HashSet<usize>,
     // Nested scopes use the live prefix of a frame. The locals budget
     // limits this peak, so slots of ended blocks are reused.
     live: usize,
@@ -3026,6 +3028,7 @@ impl<'a, 'b> Compiler<'a, 'b> {
             result_model: None,
             query_result: None,
             leaned: vec![],
+            held: Default::default(),
             live: 0,
             body: Body {
                 slots: 0,
@@ -3230,6 +3233,7 @@ impl Compiler<'_, '_> {
     fn bind(&mut self, name: &str, kind: String, mutable: bool) -> Result<usize> {
         let slot = self.slot()?;
         self.forget(slot);
+        self.held.remove(&slot);
         self.no_address.take_if(|held| *held == slot);
         if self.cx.modules[self.module].imports.contains_key(name)
             || (self.function.is_none()

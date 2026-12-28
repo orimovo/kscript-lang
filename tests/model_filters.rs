@@ -758,6 +758,7 @@ const ONE_MODEL: &str = "orm Writer { id: orm.Id, name: string }
 orm Work { id: orm.Id, name: string }
 fn noted(self: Writer.Query, text: string): Writer.Query => self
 fn toWork(self: Writer.Query): Work.Query => Work
+fn bare(self: Writer.Query): orm.Model => Work
 ";
 
 fn holding(middle: &str, result: &str) -> String {
@@ -813,6 +814,30 @@ fn a_variable_keeps_one_model() {
             "  fn f() {\n    q = Book\n  }\n  f()\n",
             "q->where(.name == 'a')",
         ),
+        (
+            "  let f = fn(): string => q->where(.name == 'a')\n  q->toWork()\n",
+            "f()",
+        ),
+        (
+            "  fn f() {\n    q->toWork()\n  }\n  f()\n",
+            "q->where(.name == 'a')",
+        ),
+        (
+            "  var out = \"\"\n  for i in 0..2 {\n    let f = fn(): string => q->where(.name == 'a')\n    out = out + f()\n    q = Work\n  }\n",
+            "out",
+        ),
+        (
+            "  var out = \"\"\n  for i in 0..3 {\n    if i > 0 {\n      out = out + q->where(.name == 'a')\n      continue\n    }\n    q = Work\n  }\n",
+            "out",
+        ),
+        (
+            "  var out = \"\"\n  for i in 0..2 {\n    out = out + q->where(.name == 'a')\n    q->bare()\n  }\n",
+            "out",
+        ),
+        (
+            "  let f = fn(): string => \"{q->where(.name == 'a')}\"\n  q = Work\n",
+            "f()",
+        ),
     ] {
         let middle = middle.replace("Book", "Work");
         p.main(&holding(&middle, result));
@@ -827,6 +852,7 @@ fn a_variable_keeps_one_model() {
         "  for i in 0..2 {\n    q->noted(\"x\")\n    q->where(.name == 'a')\n  }\n",
         "  for i in 0..2 {\n    q = q->noted(\"x\")\n  }\n",
         "  if b {\n    q->noted(\"x\")\n  }\n  q = q->noted(\"y\")\n",
+        "  let f = fn(): string => q->where(.name == 'a')\n  let n = f()\n  q = q->noted(\"x\")\n",
         "  for i in 0..2 {\n    var r = Author->noted(\"a\")\n    let n = r->where(.name == 'a')\n    r = Book\n  }\n",
     ] {
         let middle = middle.replace("Book", "Work").replace("Author", "Writer");
