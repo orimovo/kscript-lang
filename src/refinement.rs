@@ -845,6 +845,7 @@ fn set(item: &str, input: Val, rules: &[Rule], depth: usize, decode: bool) -> Re
     }
     crate::values::arrange(&mut places, &mut |a, b| order(&checked[a], &checked[b]));
     places.dedup_by(|a, b| order(&checked[*a], &checked[*b]).is_eq());
+    crate::room::late()?;
     // A set that is one already is passed on as it is.
     if places.len() == items.len() && places.iter().enumerate().all(|(i, &p)| i == p) {
         let same = items.iter().zip(&checked).all(|(a, b)| b.unchanged(a));
@@ -856,8 +857,14 @@ fn set(item: &str, input: Val, rules: &[Rule], depth: usize, decode: bool) -> Re
     Ok(Val::List(Shared::new(made)))
 }
 
-/// Whether a set can hold `value`: its parts all have an order.
+/// Whether a set can hold `value`: its parts all have an order. A value that
+/// holds one list many times takes little memory and long to walk, so each
+/// part is a step of a walk, which the deadline stops.
 fn orderable(value: &Val) -> bool {
+    if !crate::room::walk() {
+        // [`crate::room::late`] says why, and nothing reads the answer.
+        return true;
+    }
     match value {
         Val::List(items) => items.iter().all(orderable),
         Val::Map(items) => items.iter().all(|(_, value)| orderable(value)),
@@ -868,10 +875,15 @@ fn orderable(value: &Val) -> bool {
     }
 }
 
-/// The order that a set keeps its items in. A struct is compared field by
-/// field in the order of the names, so that equal ones come out equal.
+/// The order that a set keeps its items in. A struct is compared by the field
+/// whose name comes first among those that differ, so that equal ones come out
+/// equal.
 fn order(a: &Val, b: &Val) -> std::cmp::Ordering {
     use Val::{Bool, Duration, Email, Float, Handle, Int, List, Map, Money, Null, Path, Str, Uuid};
+    use std::cmp::Ordering::{Equal, Greater, Less};
+    if !crate::room::walk() {
+        return Equal;
+    }
     match (a, b) {
         (Int(a), Int(b)) | (Duration(a), Duration(b)) => a.cmp(b),
         (Float(a), Float(b)) => ordered(*a).cmp(&ordered(*b)),
@@ -886,28 +898,29 @@ fn order(a: &Val, b: &Val) -> std::cmp::Ordering {
             let first = pairs.find(|found| found.is_ne());
             first.unwrap_or_else(|| a.len().cmp(&b.len()))
         }
+        // No field is sorted: each is looked up, and only one whose name
+        // comes before the first difference found yet is compared.
         (Map(a), Map(b)) => {
-            let sorted = |map: &crate::values::Entries| {
-                let entries: Vec<_> = map.iter().collect();
-                let mut places: Vec<usize> = (0..entries.len()).collect();
-                crate::values::arrange(&mut places, &mut |a, b| entries[a].0.cmp(entries[b].0));
-                places
-                    .into_iter()
-                    .map(|at| (entries[at].0.to_string(), entries[at].1.clone()))
-                    .collect::<Vec<_>>()
-            };
-            let (a, b) = (sorted(a), sorted(b));
-            let mut pairs = a
-                .iter()
-                .zip(&b)
-                .map(|(a, b)| a.0.cmp(&b.0).then_with(|| order(&a.1, &b.1)));
-            let first = pairs.find(|found| found.is_ne());
-            first.unwrap_or_else(|| a.len().cmp(&b.len()))
+            let mut first: Option<(&str, std::cmp::Ordering)> = None;
+            for (key, value) in a.iter() {
+                if first.is_none_or(|(least, _)| key.as_str() < least) {
+                    let found = b.get(key).map_or(Greater, |other| order(value, other));
+                    if found.is_ne() {
+                        first = Some((key, found));
+                    }
+                }
+            }
+            for (key, _) in b.iter() {
+                if a.get(key).is_none() && first.is_none_or(|(least, _)| key.as_str() < least) {
+                    first = Some((key, Less));
+                }
+            }
+            first.map_or(Equal, |(_, found)| found)
         }
         // Items of one set are of one type, so only `null` is left to place.
-        (Null, Null) => std::cmp::Ordering::Equal,
-        (Null, _) => std::cmp::Ordering::Less,
-        _ => std::cmp::Ordering::Greater,
+        (Null, Null) => Equal,
+        (Null, _) => Less,
+        _ => Greater,
     }
 }
 

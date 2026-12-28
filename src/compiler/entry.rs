@@ -126,8 +126,11 @@ impl Compiler<'_, '_> {
             let open = ty.strip_prefix("hidden ").unwrap_or(&ty);
             let set =
                 rule_id(open.trim_end_matches('?')).filter(|&id| self.cx.set_item(id).is_some());
-            if let Some(id) = set {
-                self.emit(Op::Refine(id, open.ends_with('?') || p.optional, false));
+            if set.is_some() {
+                // As for any value of the type, so that a cover stays on.
+                let empty = p.optional && !ty.ends_with('?');
+                let mark = if empty { "?" } else { "" };
+                self.cast("any", &format!("{ty}{mark}"), None)?;
             }
             if read.contains(&p.name) {
                 self.keep(&p.name, &mut kept)?;

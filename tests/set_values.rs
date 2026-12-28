@@ -113,3 +113,37 @@ fn a_struct_without_an_order_is_no_item_of_a_set() {
         assert_eq!(data["diagnostics"][0]["code"], "KS_TYPE", "{data}");
     }
 }
+
+#[test]
+fn a_hidden_set_from_the_command_line_stays_covered() {
+    let folder = Folder::new("fn main(a: hidden set<string>) {\n    echo a\n}\n");
+    assert_eq!(folder.everywhere(&["x", "y", "x"]), "<hidden>");
+}
+
+#[test]
+fn the_deadline_stops_the_sorting_of_a_set_of_structs() {
+    let folder = Folder::new(
+        r#"struct P { big: list<int>, z: int }
+var big: list<int> = []
+var n = 0
+while n < 20000 {
+    big->push(n)
+    n += 1
+}
+var all: list<P> = []
+n = 0
+while n < 4000 {
+    all->push(P(big: big, z: n * 7919 % 4001))
+    n += 1
+}
+let kept: set<P> = all
+echo kept.length
+"#,
+    );
+    let began = std::time::Instant::now();
+    let (status, data) = folder.kscript(&["run", "main.kscript", "--deadline", "1"]);
+    assert_eq!(status, Some(3), "{data}");
+    assert_eq!(data["diagnostics"][0]["code"], "KS_TIMEOUT", "{data}");
+    let took = began.elapsed();
+    assert!(took < std::time::Duration::from_secs(6), "{took:?}");
+}

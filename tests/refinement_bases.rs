@@ -283,3 +283,26 @@ fn a_bound_of_the_wrong_kind_and_an_unfit_base_are_refused_at_the_type() {
         assert!(source[start..].starts_with("type P"), "{source}: {data}");
     }
 }
+
+#[test]
+fn describe_lists_no_value_of_a_type_made_on_a_hidden_type() {
+    let folder = Folder::new(
+        r#"type Secret with [string] { hidden: true }
+type Known with [Secret] { oneOf: ["tok1"] }
+type Banned with [Secret] { not: ["tok2"] }
+type Further with [Banned] { not: ["tok3"] }
+"#,
+    );
+    let (status, data) = folder.kscript(&["describe", "main.kscript"]);
+    assert_eq!(status, Some(0), "{data}");
+    let types = data["result"]["types"].as_array().unwrap();
+    assert_eq!(types.len(), 4, "{data}");
+    for found in types {
+        assert_eq!(found["hidden"], true, "{data}");
+        assert!(
+            found.get("oneOf").is_none() && found.get("not").is_none(),
+            "{data}"
+        );
+    }
+    assert!(!data.to_string().contains("tok"), "{data}");
+}

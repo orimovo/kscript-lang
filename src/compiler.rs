@@ -2737,7 +2737,9 @@ fn compile_with_root(
                 }
                 _ => {
                     descriptor["kind"] = json!("type");
-                    if decl.hidden {
+                    // One made on a hidden type covers its values too, and
+                    // then no list of them is told.
+                    if cx.covered(id) {
                         descriptor["hidden"] = json!(true);
                     }
                     descriptor["min"] = bounds::described(rule, rule.min);
