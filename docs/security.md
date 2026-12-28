@@ -600,7 +600,7 @@ kscript run worker.kscript --steps 200000000 --deadline 900
 
 See the [regressions](../tests/budgets.rs).
 
-Use `--listen 127.0.0.1:PORT`, or `--listen [::1]:PORT`, behind a reverse proxy. The separate `--listen-public ADDRESS:PORT` grant permits binding one explicit unicast address, IPv4 or IPv6 in brackets, or `0.0.0.0` or `[::]` for every interface, including any added later. Whether `[::]` also takes IPv4 connections is up to the system. Without the HTTPS flags it serves plain HTTP, so use `0.0.0.0` or `[::]` only where the network limits who can connect, such as a container with no published port. It also accepts `NAME:PORT`, such as a Docker network alias: the name is resolved once at startup and must point at exactly one unicast IPv4 address of this machine, otherwise the server does not start. A name that resolves on two local networks is refused, so use an alias that exists on one. A handler receives an HTTP/1.1 request with bounded UTF-8 headers and a length-delimited body. A connection closes after its response. With `--serve`, idle time waiting for clients does not consume the five-second request deadline. A route with `->timeout` has up to 15 minutes instead, under [its own rules](http.md#a-route-that-takes-longer): its guards run inside the five seconds, the program serves with two workers or more, a long request never takes the last one, and it ends when its client closes the connection. Only a `->timeout` that the application's own files write on `kscript/routes` gives a request more time. A package cannot. Each connection gets fresh VM state and limits. One worker is the default. With `--serve --workers N`, 1 to 32 workers share one listener. Each worker has its own state, the same explicit grants and a separate per-request budget. With multiple workers, file, network and process effects require an accepted connection. All workers share one [memory budget](#memory-budget) and can exercise the same grants at once. Limit worker count, terminate TLS and throttle clients at the proxy. Grant only a directory containing intended public data.
+Use `--listen 127.0.0.1:PORT`, or `--listen [::1]:PORT`, behind a reverse proxy. The separate `--listen-public ADDRESS:PORT` grant permits binding one explicit unicast address, IPv4 or IPv6 in brackets, or `0.0.0.0` or `[::]` for every interface, including any added later. Whether `[::]` also takes IPv4 connections is up to the system. Without the HTTPS flags it serves plain HTTP, so use `0.0.0.0` or `[::]` only where the network limits who can connect, such as a container with no published port. It also accepts `NAME:PORT`, such as a Docker network alias: the name is resolved once at startup and must point at exactly one unicast IPv4 address of this machine, otherwise the server does not start. A name that resolves on two local networks is refused, so use an alias that exists on one. A handler receives an HTTP/1.1 request with bounded UTF-8 headers and a length-delimited body. A connection can [carry more requests](#connections-that-stay-open). With `--serve`, idle time waiting for clients does not consume the five-second request deadline. A route with `->timeout` has up to 15 minutes instead, under [its own rules](http.md#a-route-that-takes-longer): its guards run inside the five seconds, the program serves with two workers or more, a long request never takes the last one, and it ends when its client closes the connection. Only a `->timeout` that the application's own files write on `kscript/routes` gives a request more time. A package cannot. Each connection gets fresh VM state and limits. One worker is the default. With `--serve --workers N`, 1 to 32 workers share one listener. Each worker has its own state, the same explicit grants and a separate per-request budget. With multiple workers, file, network and process effects require an accepted connection. All workers share one [memory budget](#memory-budget) and can exercise the same grants at once. Limit worker count, terminate TLS and throttle clients at the proxy. Grant only a directory containing intended public data.
 
 ### Memory budget
 
@@ -1482,6 +1482,24 @@ Not covered: TLS (use a TLS proxy and list its public origin) and per-message co
 | Limits | 1 MiB of data (413), then `bodyLimit`. The same 5 s as a body with a length |
 
 Tests: `sockets::tests::heads`, `tests/attacks`.
+
+#### Connections that stay open
+
+The server takes the next request from a connection only when the ends of this request and of its answer are both certain. Otherwise it closes the connection after the answer, as it says with the `Connection: close` that the program wrote.
+
+| Needed | Rule |
+| --- | --- |
+| Request | HTTP/1.1, not `CONNECT`, one `name: value` to a line, at most one `Content-Length`, no `Transfer-Encoding`, `Upgrade`, `Trailer` or `Connection: close`, and nothing read behind the body |
+| Program | It did not read from the connection, take a posted file or run a [route that takes longer](http.md#a-route-that-takes-longer) |
+| Answer | HTTP/1.1, a 2xx, 3xx or 4xx status other than 400, 408, 413 or 431, and a `Content-Length` that matches its body. The host takes out its `Connection` lines |
+| Limits | 100 requests, none taken after 60 s, and 3 s of silence between two. The head, body and request limits of each request are unchanged |
+| Room | A waiting connection counts for its address. It can end before 3 s, when another of that address needs the place or the server is full. A kept answer says `Keep-Alive: timeout=3` |
+| Never | Through the `--https` front |
+
+A proxy that reuses its connections to the server must do two things:
+
+* Give up an idle one before 3 s, such as `keepalive 2s` in Caddy or `keepalive_timeout 2s` in an nginx `upstream`. Otherwise it can send a request on a connection that the server has just closed, and it may not send a `POST` again.
+* Open a new one when the server closes, which it can after any answer.
 
 **Repeated headers.** The host accepts a repeated list field (`X-Forwarded-For`, `Cookie`, `Connection`), joined with commas, because a proxy may add one. A repeat of `Host`, `Origin`, `Upgrade`, `Content-Length`, `Transfer-Encoding` or `Sec-WebSocket-*` is still a 400. The library that parses the head for the app is separate and stricter: the pinned `kscript/socket` (`catalog/473.1`) joins a repeated `Connection`, `Cookie` or `X-Forwarded-For` and returns null for any other repeated name.
 
