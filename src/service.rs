@@ -172,7 +172,7 @@ fn passed(program: &Path) -> Vec<(OsString, OsString)> {
         Ok(names) => names,
         Err(why) => {
             if !REFUSED_SAID.swap(true, Ordering::Relaxed) {
-                eprintln!("Warning: {PASSED} is not followed: {why}.");
+                crate::runtime::report(format_args!("Warning: {PASSED} is not followed: {why}."));
             }
             return Vec::new();
         }
@@ -191,15 +191,29 @@ fn names(program: &Path) -> Result<Vec<String>, &'static str> {
         return Ok(Vec::new());
     };
     let settings = program.with_file_name(SETTINGS);
-    let Ok(meta) = std::fs::symlink_metadata(&settings) else {
+    let Ok(named) = std::fs::symlink_metadata(&settings) else {
         return Ok(Vec::new());
     };
-    if !meta.is_file() || meta.len() > 65536 {
+    if !named.is_file() || named.len() > 65536 {
         return Ok(Vec::new());
     }
+    // Who owns it and may open it is asked of the file that is read, not of
+    // whatever has its name a moment later.
+    let Ok(file) = std::fs::File::open(&settings) else {
+        return Ok(Vec::new());
+    };
+    let Ok(meta) = file.metadata() else {
+        return Ok(Vec::new());
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if (meta.dev(), meta.ino()) != (named.dev(), named.ino()) {
+            return Ok(Vec::new());
+        }
+    }
     let mut text = String::new();
-    let read =
-        std::fs::File::open(&settings).and_then(|file| file.take(65537).read_to_string(&mut text));
+    let read = file.take(65537).read_to_string(&mut text);
     let found = match read {
         Ok(_) => listed(&text),
         Err(_) => return Ok(Vec::new()),
@@ -219,10 +233,12 @@ fn names(program: &Path) -> Result<Vec<String>, &'static str> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        if meta.mode() & 0o077 != 0 || meta.nlink() != 1 {
-            return Err("others may open or link the settings file");
+        if meta.mode() & 0o077 != 0 || meta.nlink() != 1 || user() != Some(meta.uid()) {
+            return Err("others may open or link the settings file, or it is not yours");
         }
     }
+    #[cfg(not(unix))]
+    let _ = meta;
     let wrong = "give up to 8 names such as REDIS_URL, once";
     match found {
         Ok(Some(names)) if names.len() <= MOST_PASSED && names.iter().all(|n| passable(n)) => {
@@ -230,6 +246,16 @@ fn names(program: &Path) -> Result<Vec<String>, &'static str> {
         }
         _ => Err(wrong),
     }
+}
+
+/// The user that this process acts as: the one a new pipe of it belongs to.
+/// It writes nothing and needs no unsafe call.
+#[cfg(unix)]
+fn user() -> Option<u32> {
+    use std::os::unix::fs::MetadataExt;
+    let (end, _other) = std::io::pipe().ok()?;
+    let end = std::fs::File::from(std::os::fd::OwnedFd::from(end));
+    end.metadata().ok().map(|meta| meta.uid())
 }
 
 /// The strings of the list that `PASSED` has in the outer object of `text`,
@@ -302,6 +328,7 @@ fn passable(name: &str) -> bool {
         && !["KSCRIPT_", "LD_", "DYLD_"]
             .iter()
             .any(|start| name.starts_with(start))
+        && !["BASH_ENV", "GCONV_PATH", "OPENSSL_CONF"].contains(&name)
 }
 
 /// Tells a provider that the operator runs a migration, so it may make what a
@@ -414,9 +441,9 @@ impl Channel {
             .clone();
         if let Some(listed) = plain {
             for entry in listed.lines() {
-                eprintln!(
+                crate::runtime::report(format_args!(
                     "Warning: allowPlainHttp lets {entry} be asked without TLS. Anybody on the way can read and change what is sent."
-                );
+                ));
             }
             command.env(PLAIN, listed);
         }

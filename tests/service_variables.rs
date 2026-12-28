@@ -190,6 +190,12 @@ fn nothing_is_passed_where_the_list_may_not_count() {
             0o600,
             "up to 8 names",
         ),
+        (
+            "shell",
+            r#"{"passVariables": ["REDIS_URL", "BASH_ENV"]}"#,
+            0o600,
+            "up to 8 names",
+        ),
         // One name that may not pass refuses the whole list.
         (
             "steers",
@@ -230,4 +236,24 @@ fn nothing_is_passed_where_the_list_may_not_count() {
             why => assert!(said.contains(why), "{folder} {said}"),
         }
     }
+}
+
+#[test]
+fn a_settings_file_by_another_name_counts_for_nothing() {
+    let place = Place::new("linked");
+    // A second name of the file, and a link in its place.
+    let twice = place.service("twice", NAMES, 0o600);
+    fs::hard_link(
+        twice.with_file_name("kscript-services.json"),
+        place.0.join("other-name"),
+    )
+    .unwrap();
+    let (seen, said) = place.run(&twice);
+    assert_eq!(seen, Vec::<String>::new());
+    assert!(said.contains("others may open or link"), "{said}");
+    let linked = place.service("linked", NAMES, 0o600);
+    let settings = linked.with_file_name("kscript-services.json");
+    fs::rename(&settings, place.0.join("kept.json")).unwrap();
+    std::os::unix::fs::symlink(place.0.join("kept.json"), &settings).unwrap();
+    assert_eq!(place.run(&linked).0, Vec::<String>::new());
 }
