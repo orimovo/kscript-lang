@@ -79,9 +79,12 @@ fn expect(found: &[(u64, String)], wanted: &[(u64, &str)]) {
     assert_eq!(found, wanted);
 }
 
+#[cfg(feature = "lsp")]
 const HELPERS: &str = "export fn twice(n: int): int => n * 2\n";
+#[cfg(feature = "lsp")]
 const OTHERS: &str = "export fn more(n: int): int => n\nexport fn less(n: int): int => n\n";
 
+#[cfg(feature = "lsp")]
 #[test]
 fn what_nothing_uses_is_warned_about() {
     let main = r#"import "./helpers.kscript" as helpers
@@ -121,6 +124,7 @@ let spare = 3
     );
 }
 
+#[cfg(feature = "lsp")]
 #[test]
 fn a_name_that_something_can_use_stays_quiet() {
     let main = r#"import "./helpers.kscript" as helpers
@@ -157,6 +161,7 @@ for _ in 0..2 {
     expect(&project.codes("sums.test.kscript"), &[(4, "KS_UNUSED")]);
 }
 
+#[cfg(feature = "lsp")]
 #[test]
 fn code_that_never_runs_and_answers_that_are_dropped_are_warned_about() {
     let main = r#"fn name(): string => "Ada"
@@ -273,6 +278,7 @@ echo deck.found()
 }
 
 /// The warning is at the `else` of the code, not at the word in a comment.
+#[cfg(feature = "lsp")]
 #[test]
 fn an_else_that_a_doc_comment_mentions_is_not_the_one_warned_about() {
     let main = "fn sign(x: int): int {\n    if x > 0 {\n        /// or else nothing\n        return 1\n    } else {\n        return 2\n    }\n}\necho sign(1)\n";
@@ -300,6 +306,7 @@ fn check_fix_takes_unused_imports_out_and_nothing_else() {
     expect(&project.codes("main.kscript"), &[(1, "KS_UNUSED")]);
 }
 
+#[cfg(feature = "lsp")]
 #[test]
 fn a_comment_allows_a_warning_on_the_next_line_only() {
     let main = "// kscript: allow KS_UNUSED the host reads it\nlet first = 1\nlet second = 2\n// kscript: allow KS_NAMING, KS_UNUSED\nlet Third = 3\n// kscript: allow KS_NAMING\necho 1\n";
@@ -311,6 +318,7 @@ fn a_comment_allows_a_warning_on_the_next_line_only() {
     );
 }
 
+#[cfg(feature = "lsp")]
 #[test]
 fn kscript_json_sets_the_level_of_a_warning() {
     let main = "fn f(a: int): int {\n    if a > 0 {\n        return 1\n    } else {\n        return 2\n    }\n}\nlet spare = f(1)\nlet Total = 2\necho Total\n";
@@ -366,6 +374,7 @@ fn a_compile_error_and_a_guard_of_secrets_cannot_be_switched_off() {
     }
 }
 
+#[cfg(feature = "lsp")]
 #[test]
 fn a_package_offers_a_standard_as_data() {
     let library = json!({
@@ -421,6 +430,7 @@ fn a_change_of_the_levels_leaves_the_lock_as_it_is() {
 }
 
 /// Parity row 17-007.
+#[cfg(feature = "lsp")]
 #[test]
 fn text_and_comments_that_do_not_do_what_they_look_like_are_warned_about() {
     let project = Project::new(&[(
@@ -450,6 +460,7 @@ fn text_and_comments_that_do_not_do_what_they_look_like_are_warned_about() {
 }
 
 /// Parity rows 14-099, 14-101 and 15-105.
+#[cfg(feature = "lsp")]
 #[test]
 fn a_folder_is_checked_with_the_files_that_nothing_imports() {
     let project = Project::new(&[
@@ -505,6 +516,7 @@ fn a_folder_is_checked_with_the_files_that_nothing_imports() {
     assert_eq!(project.read("lib/unused.kscript"), "echo 1\n");
 }
 
+#[cfg(feature = "lsp")]
 #[test]
 fn a_drawing_that_define_refuses_is_warned_about() {
     let library = "export interface Mask { kind: string }\nexport fn define(kind: string, layout: string, symbols: map? = null): Mask => {kind: kind}\nexport fn docblock(source: string): string => source";
@@ -534,6 +546,7 @@ fn a_drawing_that_define_refuses_is_warned_about() {
 }
 
 /// Parity rows 14-144 and 17-005.
+#[cfg(feature = "lsp")]
 #[test]
 fn the_strict_standard_warns_of_an_error_nothing_catches() {
     let source = "fn fail() => throw 'no'\nfn through() => fail()\nfn safe(): int => fail() catch => 1\nthrough()\nlet a = fail() catch => 2\ntry { through() } catch { echo 'y' }\necho safe() + a\n";
@@ -556,6 +569,7 @@ fn the_strict_standard_warns_of_an_error_nothing_catches() {
 }
 
 /// Parity row 03-099.
+#[cfg(feature = "lsp")]
 #[test]
 fn a_broken_json_block_is_warned_about() {
     let project = Project::new(&[(
@@ -566,6 +580,7 @@ fn a_broken_json_block_is_warned_about() {
 }
 
 /// Parity row 17-003.
+#[cfg(feature = "lsp")]
 #[test]
 fn a_changed_record_that_nothing_reads_is_warned_about() {
     let source = "struct Popped {\n    stack: Stack\n    value: int\n}\nstruct Stack {\n    items: list<int>\n    fn pop(): Popped => Popped(stack: Stack(items: this.items->slice(1)), value: this.items[0])\n}\nvar a = Stack(items: [1, 2])\nlet first = a->pop()\necho first.value\nvar b = Stack(items: [1, 2])\nlet second = b->pop()\nb = second.stack\necho second.value\n";

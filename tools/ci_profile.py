@@ -3,6 +3,8 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -39,7 +41,7 @@ def recipe(profile, system, arch, *, native_ci=True):
             if system == "Linux":
                 flags["CARGO_PROFILE_RELEASE_OPT_LEVEL"] = "z"
                 flags["CARGO_PROFILE_RELEASE_CODEGEN_UNITS"] = "4"
-        elif native_ci and (system, arch) in (("Linux", "ARM64"), ("Windows", "ARM64"), ("macOS", "X64")):
+        elif native_ci and (system, arch) in (("Windows", "ARM64"), ("macOS", "X64")):
             # Package checks exercise all developer tools without size optimisation.
             flags = {"CARGO_PROFILE_RELEASE_LTO": "off", "CARGO_PROFILE_RELEASE_CODEGEN_UNITS": "64",
                      "CARGO_PROFILE_RELEASE_OPT_LEVEL": "1"}
@@ -112,6 +114,92 @@ def install(path, folder, expected):
             (Path(stage) / name).replace(folder / name)
 
 
+def arm_name(command, flags):
+    # Include embedded docs, fixtures and catalogue pins as well as Cargo inputs.
+    # Only progress notes and site translations are outside the build.
+    image = os.environ["ImageVersion"]
+    if not image:
+        raise ValueError("Missing image version")
+    files = subprocess.check_output(["git", "ls-tree", "-rz", "HEAD"])
+    key = hashlib.sha256(json.dumps([identity(command, flags), image]).encode())
+    for entry in files.split(b"\0"):
+        if entry and not entry.split(b"\t", 1)[1].startswith((b"site/locales/", b"progress/")):
+            key.update(entry + b"\0")
+    return "linux-arm64-dev-" + key.hexdigest()
+
+
+def request(endpoint, *, stream=subprocess.PIPE):
+    return subprocess.run(["gh", "api", "--hostname", "github.com", "--allow-escape-sequences",
+                           f"repos/{os.environ['GITHUB_REPOSITORY']}/{endpoint}"],
+                          stdout=stream, stderr=subprocess.DEVNULL, timeout=15, check=True).stdout
+
+
+MAX_SIZE = 3 * LIMIT + 1024 * 1024  # Three executables and two zip containers
+
+
+def arm_artifact(name, repo, get=request):
+    page = json.loads(get(f"actions/artifacts?name={name}&per_page=10"))
+    item = next(a for a in page["artifacts"] if a["name"] == name and not a["expired"]
+                and a["workflow_run"]["head_branch"] == "main")
+    source = item["workflow_run"]
+    run = json.loads(get(f"actions/runs/{int(source['id'])}"))
+    if not (source["repository_id"] == source["head_repository_id"] == repo
+            and run["repository"]["id"] == run["head_repository"]["id"] == repo
+            and run["id"] == source["id"] and run["head_sha"] == source["head_sha"]
+            and run["path"] == ".github/workflows/ci.yml" and run["event"] == "push"
+            and run["head_branch"] == "main" and run["status"] == "completed"
+            and run["conclusion"] == "success" and 0 < item["size_in_bytes"] <= MAX_SIZE):
+        raise ValueError("Untrusted ARM64 producer")
+    # A tag named main is not proof that the source was accepted on main.
+    revision = run["head_sha"]
+    if (not re.fullmatch("[0-9a-f]{40}", revision)
+            or json.loads(get(f"compare/{revision}...refs%2Fheads%2Fmain?per_page=1"))["merge_base_commit"]["sha"] != revision):
+        raise ValueError("ARM64 producer outside main")
+    # A producer outside the first page simply costs a local rebuild.
+    jobs = json.loads(get(f"actions/runs/{run['id']}/attempts/{int(run['run_attempt'])}/jobs?per_page=100"))
+    job, = [j for j in jobs["jobs"] if j["name"] == "package-arm64 / package-linux-arm64"]
+    if not (job["run_id"] == run["id"]
+            and job["run_attempt"] == run["run_attempt"] and job["head_sha"] == run["head_sha"]
+            and job["conclusion"] == "success" and job["runner_group_id"] == 0
+            and job["runner_group_name"] == "GitHub Actions"):
+        raise ValueError("Unverified ARM64 job")
+    log = get(f"actions/jobs/{int(job['id'])}/logs")
+    receipt = f"Uploaded {name} artifact {int(item['id'])}".encode()
+    if not re.search(rb"(?m)^\d{4}-\d{2}-\d{2}T[0-9:.]+Z " + re.escape(receipt) + rb"\r?$", log):
+        raise ValueError("Missing ARM64 upload receipt")
+    return item
+
+
+def unpack_arm(path, item, folder):
+    with path.open("rb") as stream:
+        if (path.stat().st_size != item["size_in_bytes"]
+                or "sha256:" + hashlib.file_digest(stream, "sha256").hexdigest() != item["digest"]):
+            raise ValueError("ARM64 archive digest mismatch")
+    payload = path.with_name("preflight-dev.zip")
+    with zipfile.ZipFile(path) as archive:
+        entry, = archive.infolist()
+        if entry.filename != payload.name or not 0 < entry.file_size <= MAX_SIZE:
+            raise ValueError("Unexpected ARM64 archive member")
+        with archive.open(entry) as src, payload.open("xb") as out:
+            shutil.copyfileobj(src, out)
+    install(payload, folder, names("dev", "Linux"))
+
+
+def warm_arm(name, folder):
+    try:
+        item = arm_artifact(name, int(os.environ["GITHUB_REPOSITORY_ID"]))
+        with tempfile.TemporaryDirectory(dir=folder.parent) as tmp:
+            path = Path(tmp) / "archive.zip"
+            with path.open("xb") as stream:
+                request(f"actions/artifacts/{int(item['id'])}/zip", stream=stream)
+            unpack_arm(path, item, folder)
+    except (OSError, ValueError, KeyError, TypeError, StopIteration, subprocess.SubprocessError,
+            zipfile.BadZipFile) as error:
+        print(f"ARM64 host miss ({type(error).__name__}). Building locally.", file=sys.stderr)
+    else:
+        print("hit=true")
+
+
 def main(mode, profile):
     system = os.environ["RUNNER_OS"]
     arch = os.environ["RUNNER_ARCH"]
@@ -122,7 +210,15 @@ def main(mode, profile):
     command, flags = recipe(profile, system, arch, native_ci=mode != "build-full")
     target = command[command.index("--target") + 1] if "--target" in command else ""
     folder = Path("target") / target / "release"
-    if mode in ("build", "build-full"):
+    if mode in ("warm", "seed"):
+        if (system, arch, profile) != ("Linux", "ARM64", "dev"):
+            raise ValueError("Expected Linux ARM64 developer build")
+        name = arm_name(command, flags)
+        if mode == "warm":
+            return warm_arm(name, folder)
+        pack(path, folder, names(profile, system))
+        print("name=" + name)
+    elif mode in ("build", "build-full"):
         subprocess.run(command, env=dict(os.environ, **flags), check=True)
     elif mode in ("save", "restore"):
         if mode == "save":

@@ -96,7 +96,7 @@ jobs:
       # A partial retry may have no producer in this attempt. Try the exact
       # download immediately on retries, then rebuild any missing profile.
       - if: github.run_attempt == '1'
-        uses: orimovo/scurry/wait-artifacts@v0.3.0-beta.7
+        uses: orimovo/scurry/wait-artifacts@v0.3.0-beta.8
         continue-on-error: true
         with:
           names: intel-dev-${{ github.run_attempt }}

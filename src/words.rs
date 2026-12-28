@@ -218,12 +218,32 @@ fn held() -> MutexGuard<'static, Vec<String>> {
 }
 
 pub fn give(words: Vec<String>) {
+    FROM_SETUP.store(false, Ordering::Relaxed);
     *held() = words;
 }
 
-/// The words as they were typed, for a program that reads its own options.
+/// The words of `run(args:)` in a project's file. `main` gets them as it gets
+/// typed words, but nobody typed them, so they are never read as options.
+#[allow(dead_code)]
+pub fn give_from_setup(words: Vec<String>) {
+    give(words);
+    FROM_SETUP.store(true, Ordering::Relaxed);
+}
+
+static FROM_SETUP: AtomicBool = AtomicBool::new(false);
+
+#[allow(dead_code)]
+pub fn from_setup() -> bool {
+    FROM_SETUP.load(Ordering::Relaxed)
+}
+
+/// The words as they were typed, for a program that reads its own options:
+/// what is read here can grant a right, so a project's words are not in it.
 #[allow(dead_code)]
 pub fn given() -> Vec<String> {
+    if FROM_SETUP.load(Ordering::Relaxed) {
+        return Vec::new();
+    }
     held().clone()
 }
 

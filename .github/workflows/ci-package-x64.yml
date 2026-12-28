@@ -226,7 +226,7 @@ jobs:
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/catalogue.py fetch --services --output target
       - if: runner.os == 'Linux'
         run: bash tools/debian12.sh true
-      - uses: orimovo/scurry/wait-artifacts@v0.3.0-beta.5
+      - uses: orimovo/scurry/wait-artifacts@v0.3.0-beta.8
         with:
           names: package-${{ matrix.os }}-dev
           producers: ${{ runner.os == 'Linux' && 'package-linux-dev (ubuntu-24.04, dev)' || 'package (windows-2022, dev)' }}
@@ -243,7 +243,7 @@ jobs:
         run: python3 -B tests/compatibility/migration.py --kscript target/release/kscript
       - name: Package developer tools
         run: ${{ env.BUILD }} ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/dist.py --bin-dir target/release --output dist
-      - uses: orimovo/scurry/wait-artifacts@v0.3.0-beta.5
+      - uses: orimovo/scurry/wait-artifacts@v0.3.0-beta.8
         with:
           names: package-${{ matrix.os }}-production
           producers: ${{ runner.os == 'Linux' && 'package (ubuntu-24.04, static)' || 'package (windows-2022, minimal)' }}
@@ -295,7 +295,7 @@ jobs:
         uses: ./.github/actions/apt
         with:
           package: valgrind
-      - uses: orimovo/scurry/wait-artifacts@v0.3.0-beta.5
+      - uses: orimovo/scurry/wait-artifacts@v0.3.0-beta.8
         with:
           names: package-ubuntu-24.04-dev
           producers: package-linux-dev (ubuntu-24.04, dev)
@@ -351,7 +351,7 @@ jobs:
         run: rustup target add x86_64-unknown-linux-musl
       - name: Fetch the catalogue named by catalogue.json
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/catalogue.py fetch --output target
-      - uses: orimovo/scurry/wait-artifacts@v0.3.0-beta.5
+      - uses: orimovo/scurry/wait-artifacts@v0.3.0-beta.8
         with:
           names: |
             package-${{ matrix.os }}-minimal
