@@ -105,10 +105,12 @@ The line is JSON, whatever `--log-format` says.
 | Replies | None waits for the function, and none is changed by it. It runs on a thread of its own, one line at a time |
 | Limits | 10 seconds for a line, 100 lines in wait and 60 in a minute. What is more is not given to it, and stays in the log |
 | Its own lines | What the function logs is written, and not given to it again |
-| A failure in it | One `NOTE` on standard error, with the code. It cannot `echo` |
+| A failure in it | One `NOTE` on standard error, with the code |
 | `kscript serve` | Needs the function. It keeps the one it started with: restart after you change it |
 | `kscript run` | Gives the lines of a script that has the function. The failure that stops a script is no log line |
-| `kscript build` | Refused: a built program cannot run it yet |
+| Start | The function's thread runs the program again for each line and goes to the function at once, so it sees no `var` of your script |
+| A built program | Does the same, fast or `--native`, with the name of the environment it was built for. Give it the rights as for any run |
+| Cost | A `--native` build grew by about 110 KB for a small program with no other right. A fast build did not grow |
 
 | About | Rule |
 | --- | --- |

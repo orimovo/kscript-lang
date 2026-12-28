@@ -592,32 +592,21 @@ fn unavailable<T, E>(result: &Result<T, E>, error_code: fn(&E) -> &str) {
     }
 }
 
-#[cfg(feature = "host")]
-/// What a program's own `log.send` function runs on. Dropping it lets the
-/// lines that wait be sent, for a short time.
-pub struct Sink(mpsc::Receiver<()>);
-
-#[cfg(feature = "host")]
-impl Drop for Sink {
-    fn drop(&mut self) {
-        crate::log::send_to(None);
-        let _ = self.0.recv_timeout(SINK_TIME);
-    }
-}
-
-#[cfg(feature = "host")]
 /// The longest that one line may take.
 const SINK_TIME: Duration = Duration::from_secs(10);
-#[cfg(feature = "host")]
 /// How many lines wait at the most.
 const SINK_LINES: usize = 100;
+/// Ends when the thread of `sink` has had every line that waits.
+static SINK_END: std::sync::Mutex<Option<mpsc::Receiver<()>>> = std::sync::Mutex::new(None);
+thread_local! {
+    /// The line that the program on this thread is to give its function.
+    static SINK_LINE: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
 
-#[cfg(feature = "host")]
-/// Runs the function that `make` builds for each error line, on a thread of its
-/// own with the rights of this run, so no reply waits for it.
-pub fn sink<F: Fn(String) -> Result<(), String>>(
-    make: impl FnOnce() -> F + Send + 'static,
-) -> Option<Sink> {
+/// Runs the program that `make` builds once for each error line, on a thread of
+/// its own with the rights of this run, so no reply waits for it. Its first
+/// instructions call the function of `log.send` and end there.
+pub fn sink<F: Fn() -> Result<(), String>>(make: impl FnOnce() -> F + Send + 'static) {
     let host = HOST.with_borrow(|host| Host {
         connect: host.connect,
         exec: host.exec.clone(),
@@ -631,7 +620,7 @@ pub fn sink<F: Fn(String) -> Result<(), String>>(
     });
     let (send, lines) = mpsc::sync_channel::<String>(SINK_LINES);
     let (end, ended) = mpsc::channel();
-    std::thread::Builder::new()
+    let started = std::thread::Builder::new()
         .stack_size(crate::runtime::STACK)
         .spawn(move || {
             HOST.set(host);
@@ -640,7 +629,8 @@ pub fn sink<F: Fn(String) -> Result<(), String>>(
             let mut told = false;
             for line in lines {
                 HOST.with_borrow_mut(|host| host.until = Instant::now().checked_add(SINK_TIME));
-                let done = call(line);
+                SINK_LINE.set(Some(line));
+                let done = call();
                 crate::ahead::finish();
                 HOST.with_borrow_mut(|host| host.service.done());
                 // Once, and never as a log line, which would come back here.
@@ -653,10 +643,24 @@ pub fn sink<F: Fn(String) -> Result<(), String>>(
                 }
             }
             let _ = end.send(());
-        })
-        .ok()?;
+        });
+    if started.is_err() {
+        return;
+    }
+    if let Ok(mut held) = SINK_END.lock() {
+        *held = Some(ended);
+    }
+    let _ = crate::runtime::AT_END.set(sink_end);
     crate::log::send_to(Some(send));
-    Some(Sink(ended))
+}
+
+/// Lets the lines that wait be given, for a short time. Called as a run ends.
+pub fn sink_end() {
+    crate::log::send_to(None);
+    let ended = SINK_END.lock().ok().and_then(|mut held| held.take());
+    if let Some(ended) = ended {
+        let _ = ended.recv_timeout(SINK_TIME);
+    }
 }
 
 // The calling thread counts towards the worker budget. Each extra thread
@@ -1746,7 +1750,7 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         "hostSeal" => 3,
         "hostReadLines" | "hostApp" => 4,
         "hostClock" | "hostTerminal" | "hostNear" | "hostInRequest" | "hostCookies" | "hostOs"
-        | "hostScript" => 0,
+        | "hostScript" | "hostSinkLine" => 0,
         "hostSleep" => 1,
         "hostLogs" | "hostPeer" => 1,
         "hostRunning" => 2,
@@ -1766,6 +1770,11 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
     };
     let start = stack.len().checked_sub(count).ok_or("KS_STACK")?;
     let mut args = stack.drain(start..);
+    // The first instructions of a program with a `log.send` function ask.
+    if name == "hostSinkLine" {
+        let line = SINK_LINE.with_borrow(Clone::clone);
+        return Ok(line.map_or(Val::Null, |line| Val::Str(line.as_str().into())));
+    }
     // Every program can log, also before a request, and nothing hidden is in it.
     if name.starts_with("hostLog") {
         return crate::log::call(name, args.as_slice()).map_err(str::to_owned);

@@ -117,22 +117,38 @@ fn a_minute_takes_sixty_lines() {
 }
 
 #[test]
-fn check_wants_one_line_in_and_build_refuses() {
-    let program_ = program(json!({"send": "report"}), "");
-    let refused = program_.invoke(
-        "build",
-        &["--out", program_.0.join("app").to_str().unwrap()],
-        3,
-    );
-    assert_eq!(refused["code"], "KS_MANIFEST", "{refused}");
+fn check_wants_one_line_in() {
     let wrong = HEAD.replace("line: string)", "line: string, more: string)");
-    let program_ = program_.file("main.kscript", &wrong.replace("line + \"\\n\"", "more"));
-    program_.run(&["lock", "main.kscript"]);
-    let refused = program_.invoke("check", &[], 1);
-    assert_eq!(refused["code"], "KS_MANIFEST", "{refused}");
+    let wrong = wrong.replace("line + \"\\n\"", "more");
+    let made = program(json!({"send": "report"}), "").file("main.kscript", &wrong);
+    made.run(&["lock", "main.kscript"]);
+    let refused = made.invoke("check", &[], 1);
+    assert_eq!(refused["code"], "KS_SIGNATURE", "{refused}");
     // Another script of the project has no such function, and runs.
     let other = program(json!({"send": "elsewhere"}), "echo 1\n");
     assert_eq!(other.invoke("run", &[], 0)["output"], "1");
+}
+
+/// A program built either way sends its lines as a run does.
+#[test]
+fn a_built_program_gives_its_lines_too() {
+    let program = program(json!({"send": "report"}), ENTRIES);
+    for flags in [&[][..], &["--native"]] {
+        let name = format!("app{}{}", flags.concat(), std::env::consts::EXE_SUFFIX);
+        let app = program.0.join(name).to_str().unwrap().to_owned();
+        let made = program.run(&[&["build", "main.kscript", "--out", &app], flags].concat());
+        assert!(made["result"].is_object(), "{made}");
+        let _ = fs::remove_file(program.0.join("got.jsonl"));
+        let output = Command::new(app)
+            .current_dir(&program.0)
+            .args(["--edit", "."])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let got = got(&program);
+        assert_eq!(got.len(), 1, "{flags:?} {got:?} {output:?}");
+        assert_eq!(got[0]["message"], "not saved");
+    }
 }
 
 struct Server(Child);

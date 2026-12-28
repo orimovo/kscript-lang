@@ -706,7 +706,6 @@ fn command(
         && extra != ["--gc-stats"]
         && extra != ["--timings"]
         && (extra.iter().any(|flag| system::budget_flag(flag))
-            || sends(&modules)
             || compiled
                 .program
                 .bodies
@@ -749,10 +748,9 @@ fn command(
     }
     // A server starts it once its rights are set.
     #[cfg(feature = "host")]
-    let _sink = match action {
-        "serve" => None,
-        _ => log_sink(&modules, action)?,
-    };
+    if action == "run" {
+        log_sink(&compiled.program);
+    }
     let omitted = std::cell::Cell::new(0);
     #[cfg(feature = "debug")]
     let timed = action == "run" && extra == ["--timings"];
@@ -860,7 +858,14 @@ fn command(
                     "Check the listener and permissions with 'kscript help serve'.",
                 )
             })?;
-            let _sink = log_sink(&modules, action)?;
+            // A name that is nowhere would leave a server telling nobody.
+            if sends(&modules) && !calls_log_send(&compiled.program) {
+                return Err(diagnostic(
+                    "KS_MANIFEST",
+                    "log.send in kscript.json names no function of the entry file",
+                ));
+            }
+            log_sink(&compiled.program);
             #[cfg(feature = "ide")]
             if let Some(front) = front {
                 system::behind_front(front.secret, front.public)
@@ -1656,12 +1661,6 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         });
         #[cfg(feature = "host")]
         modules::environment::mode(modules::environment::Mode::Build);
-        // What a built program cannot do is said before one is made. A project
-        // that does not load is told of by the build itself.
-        #[cfg(feature = "host")]
-        if let Ok(loaded) = modules::load(Path::new(file), environment != "prod") {
-            log_sink(&loaded, "build")?;
-        }
         #[cfg(all(feature = "host", feature = "fast-build"))]
         if options.iter().any(|option| option == "--app") {
             app_build::run(file, &options, environment != "prod", human)?;
@@ -2425,44 +2424,18 @@ fn sends(modules: &[modules::Module]) -> bool {
     modules[0].log_send(chosen).is_some()
 }
 
-/// The function that `log.send` in kscript.json names, checked and, for a run or
-/// a server, started. A built program cannot run one, so `build` refuses it.
+/// Whether the program has the function, which its first instructions call.
 #[cfg(feature = "host")]
-fn log_sink(modules: &[modules::Module], action: &str) -> Result<Option<system::Sink>> {
-    let chosen = modules::environment::chosen();
-    let chosen = chosen.as_ref().map(|(name, _)| name.as_str());
-    let Some(name) = modules[0].log_send(chosen) else {
-        return Ok(None);
-    };
-    if !matches!(action, "check" | "run" | "serve" | "build") {
-        return Ok(None);
-    }
-    if action == "build" {
-        return Err(diagnostic(
-            "KS_MANIFEST",
-            "log.send in kscript.json works with run and serve, and not yet in a built program",
-        ));
-    }
-    // Another script of the project need not have it. A server must.
-    let written = modules[0]
-        .stmts
-        .iter()
-        .any(|stmt| matches!(&stmt.kind, syntax::S::Fn(function) if function.name == name));
-    if !written && action != "serve" {
-        return Ok(None);
-    }
-    let wrong = || {
-        diagnostic(
-            "KS_MANIFEST",
-            "log.send in kscript.json names an exported function of the entry file, such as export fn report(line: string): bool",
-        )
-    };
-    let program = compiler::compile_export(modules, name).map_err(|_| wrong())?;
-    if program.bodies[0].slots != 1 {
-        return Err(wrong());
-    }
-    if action == "check" {
-        return Ok(None);
+fn calls_log_send(program: &vm::Program) -> bool {
+    let mut ops = program.bodies.iter().flat_map(|body| &body.ops);
+    ops.any(|op| matches!(op, vm::Op::Host(name) if &*program.strings[*name] == "hostSinkLine"))
+}
+
+/// Starts the thread that gives the function of `log.send` its lines.
+#[cfg(feature = "host")]
+fn log_sink(program: &vm::Program) {
+    if !calls_log_send(program) {
+        return;
     }
     let vm::Program {
         bodies,
@@ -2473,8 +2446,11 @@ fn log_sink(modules: &[modules::Module], action: &str) -> Result<Option<system::
         ahead,
         ..
     } = program;
+    let (bodies, slots, rules) = (bodies.clone(), slots.clone(), rules.clone());
+    let (places, ahead) = (places.clone(), ahead.clone());
+    // Each thread has texts of its own.
     let literals: Vec<String> = strings.iter().map(|s| s.to_string()).collect();
-    Ok(system::sink(move || {
+    system::sink(move || {
         let program = vm::Program {
             bodies,
             slots,
@@ -2483,11 +2459,13 @@ fn log_sink(modules: &[modules::Module], action: &str) -> Result<Option<system::
             strings: literals.iter().map(|s| s.as_str().into()).collect(),
             ahead,
         };
-        move |line: String| {
-            let line = values::Val::Str(line.as_str().into());
-            program.call_export(vec![line]).map(|_| ())
+        move || {
+            program
+                .run()
+                .map(|_| ())
+                .map_err(|fault| fault.code.to_string())
         }
-    }))
+    });
 }
 
 fn main() -> ExitCode {
@@ -2528,6 +2506,7 @@ fn main() -> ExitCode {
     let result = versions::switch().and_then(|ran| ran.map_or_else(run, Ok));
     #[cfg(not(all(feature = "host", feature = "ide")))]
     let result = run();
+    runtime::at_end();
     runtime::remove_scratch();
     match result {
         Ok(status) => status,

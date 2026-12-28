@@ -1,6 +1,6 @@
 # Mail, AI and MCP: old KScript against native
 
-[All areas](README.md). 52 of 56 work.
+[All areas](README.md). 54 of 56 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -24,7 +24,7 @@
 | 11-018 | Queue a normal HTML email of more than a few thousand characters | ✅ Works |  | queue.enqueue(name, note->toJson()), then let note: mail.Message = job.payload->parseJson(): checked types, up to 64 KiB. The documented note->payload() stops at 8,192 characters and does not say why |  |  |
 | 11-019 | Fake mailbox: what was sent, to one address, queued, counts, has it been sent, start again | ✅ Works |  | mail.fake(), ->record, ->hasSent, and the lists .sent and .queued with ->filter, ->count(fn) and .length (kscript-mail/src/index.kscript:36). Letter case before the @ counts in the fake mailbox Test: kscript-libraries/tests/mail-blocks.test.kscript |  |  |
 | 11-020 | In a test, the fake catches the mail that the code under test sends, also from routes and queued | ✅ Works | high | `mail.fake()`, `mail.hasSent`, `mail.sent()` and `mail.queued()` catch the mail of the program and of a site on the same provider. Test: tests/mail-people.test.kscript, tests/mail_modes.py in kscript-libraries |  |  |
-| 11-021 | Emails error log entries to an address, grouped, at most once every 5 minutes | 🔨 Partly | medium | `report.to("mail")` mails the people of `mail.errors`, grouped, once every 5 minutes. `report.fromLog(line)` sends on the lines of that file from a program of the application. Test: tests/report.py and tests/report.test.kscript in kscript-libraries . `log.send` in kscript.json gives each error line to a function of the application, under `run` and `serve` (tests/log_send.rs) | A built program cannot run `log.send` yet |  |
+| 11-021 | Emails error log entries to an address, grouped, at most once every 5 minutes | ✅ Works, written differently | medium | `report.to("mail")` mails the people of `mail.errors`, grouped, once every 5 minutes. `report.fromLog(line)` sends on the lines of that file from a program of the application. Test: tests/report.py and tests/report.test.kscript in kscript-libraries . `log.send` in kscript.json gives each error line to a function of the application, under `run`, `serve` and in a built program (tests/log_send.rs) | |  |
 | 11-022 | The editor suggests the mail calls and the checks of the fake | ✅ Works |  | kscript complete and the language server list compose, send, hasSent and record from the library Test: tests/completion.rs |  |  |
 | 11-023 | Ask a language model a question and use the answer | ✅ Works |  | ai.chat(endpoint, model, messages, token:, limit:) returns ok, text and code (kscript-ai/src/index.kscript:32). A long prompt is a multi-line text Test: kscript-libraries/tests/ai.py |  |  |
 | 11-024 | Wait for an answer that takes more than a few seconds | ✅ Works | high | `ai.ask` waits 2 minutes, and `timeout:` up to 15 minutes. Test: tests/ai_slow.py in kscript-libraries |  |  |

@@ -2188,7 +2188,7 @@ pub(crate) fn compile_debug(modules: &[Module], debugging: &mut Debugging<'_>) -
 
 /// Compile an entry frame for a host call. Its locals are positional arguments
 /// supplied as data. Use the same dynamic casts and layout as a script caller.
-#[cfg(any(feature = "host", feature = "mcp", feature = "lsp"))]
+#[cfg(any(feature = "mcp", feature = "lsp"))]
 pub(crate) fn compile_export(modules: &[Module], name: &str) -> Result<Program> {
     let entry = |c: &mut Compiler<'_, '_>| {
         let id = *c.cx.names[0]
@@ -3095,6 +3095,8 @@ impl Compiler<'_, '_> {
         }
         #[cfg(feature = "host")]
         self.check_settings()?;
+        #[cfg(feature = "host")]
+        self.log_prologue(root)?;
         self.whole_body(&root.stmts)?;
         if let Some(id) = self.cx.entry {
             let stmt = root
@@ -3112,6 +3114,47 @@ impl Compiler<'_, '_> {
             self.call_main(id)?;
         }
         self.emit(Op::Halt);
+        Ok(())
+    }
+
+    /// Where `log.send` names a function of the entry file: on the thread that
+    /// gives it a line, the program calls it with that line and does no more.
+    /// So a run, a server and a built program need nothing else to have one.
+    #[cfg(feature = "host")]
+    fn log_prologue(&mut self, root: &Module) -> Result<()> {
+        let chosen = crate::modules::environment::chosen();
+        let chosen = chosen.as_ref().map(|(name, _)| name.as_str());
+        let Some(name) = root.log_send(chosen) else {
+            return Ok(());
+        };
+        let Some(&id) = self.cx.names[0].get(name) else {
+            // Another script of the project need not have it.
+            return Ok(());
+        };
+        let f = self.cx.functions[id - 1].1;
+        let one = matches!(f.params.as_slice(), [p] if p.ty == "string" && !p.optional && p.default.is_none() && p.group.is_none());
+        if !f.export || f.result.is_none() || !one {
+            self.at = (0, 0);
+            return Err(err(
+                "KS_SIGNATURE",
+                self.at,
+                "log.send in kscript.json names an exported function such as export fn report(line: string): bool",
+            ));
+        }
+        let asked = self.key("hostSinkLine");
+        self.emit(Op::Host(asked));
+        let line = self.slot()?;
+        self.emit(Op::Store(line));
+        self.emit(Op::Load(line));
+        self.emit(Op::Null);
+        let other = self.key("!=");
+        self.emit(Op::Binary(other));
+        let none = self.emit(Op::BranchFalse(0));
+        self.emit(Op::Load(line));
+        let layout = self.layout(vec![0]);
+        self.emit(Op::Call(id as u32, layout as u32));
+        self.emit(Op::Halt);
+        self.patch(none);
         Ok(())
     }
 

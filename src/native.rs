@@ -444,7 +444,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
     // A service writes a line for a request that fails.
     #[cfg(feature = "host")]
     let logs = crate::receives(program)
-        || ["hostLog", "hostLogs", "hostRunning"]
+        || ["hostLog", "hostLogs", "hostRunning", "hostSinkLine"]
             .iter()
             .any(|name| calls(program, name));
     #[cfg(feature = "host")]
@@ -687,6 +687,8 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         } else {
             r#"use crate::values::Val;
             pub fn set(_:&str,_:&str)->Option<()>{None}
+            pub fn sending(){}
+            pub fn send_to(_:Option<std::sync::mpsc::SyncSender<String>>){}
             pub fn file(_:&str)->Option<()>{None}
             pub fn call(_:&str,_:&[Val])->Result<Val,&'static str>{Err("KS_TYPE")}
             #[derive(Default)]
@@ -1213,6 +1215,21 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
     let setup = match program.ahead.1 {
         0 => setup.to_owned(),
         seen => format!("system::at_start({seen}); {setup}"),
+    };
+    // The function of `log.send` has a thread that runs the program again.
+    #[cfg(feature = "host")]
+    let sends = program
+        .bodies
+        .iter()
+        .flat_map(|b| &b.ops)
+        .any(|op| matches!(*op, Op::Host(k) if program.strings[k].as_ref() == "hostSinkLine"));
+    #[cfg(feature = "host")]
+    let setup = match sends {
+        true => format!(
+            "{setup} system::sink(|| || dispatch({}, &[]).map_err(|e| e.0.to_string()));",
+            program.bodies[0].slots
+        ),
+        false => setup.to_string(),
     };
     // Without a call that can fail nothing has a caller to name.
     let calls = source[start..].contains("runtime::called(");
