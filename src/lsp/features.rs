@@ -602,6 +602,7 @@ impl Server {
                 ));
             }
             // The pieces of a block's new text, as for the block as typed.
+            #[cfg(feature = "fmt")]
             "kscript/holes" => {
                 let language = params["language"].as_str()?;
                 let text = params["text"].as_str()?;
