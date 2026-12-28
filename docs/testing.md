@@ -437,6 +437,18 @@ kscript test --junit report.xml      # also a report for a build server
 | `--watch` | Watches the `.kscript` and `kscript.json` files of the project of each path, or of its folder. Ctrl+C stops |
 | `--parallel` | As many processes as there are cores. The report is in the order of the files. ⚠️ Files that write the same folder can get in each other's way |
 
+`kscript.json` can hold what a project always wants:
+
+```json
+{"schemaVersion": 1, "test": {"paths": ["tests"], "workers": 4, "timeout": "30s"}}
+```
+
+| Setting | Rule |
+| --- | --- |
+| `paths` | Folders and files below the project, run when the command names none |
+| `workers` | How many processes `--parallel` starts at most, 1 to 64 |
+| `timeout` | How long one test may take. It fails with `KS_TIMEOUT` |
+
 Choices go after the paths and before the rights. Folder search skips hidden folders, `target`, `node_modules` and the folders of the project's dependencies. To test a library, name its folder: `kscript test libraries/text`.
 
 ## Use files, variables or a service

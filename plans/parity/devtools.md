@@ -1,6 +1,6 @@
 # Tests, debugging and errors: old KScript against native
 
-[All areas](README.md). 117 of 150 work.
+[All areas](README.md). 118 of 150 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -16,7 +16,7 @@
 | 14-010 | Make one test for each row of data | ✅ Works, written differently | medium | `@cases(trims)` above `fn testTrims(row: Trim)`: one test for each row, `testTrims[leading spaces]`. Test: `tests/test_runner.rs`, same test |  |  |
 | 14-011 | Skip a test with a reason | ✅ Works, written differently | medium | `test.skip("needs mail")` of kscript/test 0.1.5 counts as skipped, with the reason. Test: `tests/test_runner.rs`, `a_skipped_test_is_counted_and_only_runs_alone_outside_ci` |  |  |
 | 14-012 | Run only the test you are working on, marked in the file | ✅ Works, written differently | low | `@only` above a test runs just the marked ones. `--env ci` and `--locked` refuse it. Test: `tests/test_runner.rs`, same test |  |  |
-| 14-013 | Stop a test that takes too long | 🔨 Partly | low | A fixed step limit ends an endless loop with KS_STEP_LIMIT | The limit cannot be set for one test or one run, and it counts steps, not seconds |  |
+| 14-013 | Stop a test that takes too long | ✅ Works | low | `test.timeout` in `kscript.json` ends a slow test (tests/test_runner.rs) | | |
 | 14-014 | Fail a test that is too slow or uses too much memory | ✅ Works, written differently | low | `test.within(fn() => load(), steps: 10000, memory: 1000000)`. Steps and bytes, so no scaling by machine. Test: `tests/test_calls.rs` | | |
 | 14-015 | Check that code throws the right error | ✅ Works |  | `catch Index => value` or try and catch in a test, then assert on the type, message and fields, also for a mistake in a value. Test: tests/caught_mistakes.rs::a_loop_goes_on_after_every_mistake |  |  |
 | 14-016 | Check what a script prints and give it typed input | ✅ Works | medium | `test.run(file, input: "Ann\n")` gives `code`, `output` and `errors`, and `test.output(fn)` what a part printed. Test: `tests/test_calls.rs` | | |
@@ -40,7 +40,7 @@
 | 14-034 | Rerun tests when a file is saved | ✅ Works | medium | `kscript test --watch`, also with `--changed`. Test: `tests/test_runner.rs`, `watch_runs_again_after_a_saved_file` |  |  |
 | 14-035 | Run test files at the same time | ✅ Works | low | `--parallel`: one process for each file, as many as there are cores. Test: `tests/test_runner.rs`, `files_run_at_the_same_time_give_one_report_in_order` |  |  |
 | 14-036 | Write a report a build server can read (JUnit) | ✅ Works | medium | `--junit report.xml`. Test: `tests/test_runner.rs`, `a_junit_file_holds_each_case_and_no_markup_of_a_test` |  |  |
-| 14-037 | Choose test settings and an environment in kscript.json | 🔨 Partly | low | --env dev, local or ci | No test block in kscript.json (paths, workers, timeout) and no environment of your own |  |
+| 14-037 | Choose test settings and an environment in kscript.json | 🔨 Partly | low | `test` in `kscript.json` holds `paths`, `workers` and `timeout`; `--env` picks dev, local or ci. No environment of your own | No environment of your own for tests |  |
 | 14-038 | Examples in doc comments run as tests | ✅ Works |  | @example { ... } blocks are tests called example:name (docs/language.md#doc-comments-and-attributes) Test: tests/doc_attributes.rs |  |  |
 | 14-039 | Create a test file from a template | ✅ Works |  | kscript make test Invoice writes tests/invoice.test.kscript (docs/scaffolding.md:82), which can import any file of the project (14-145) Test: tests/make.rs |  |  |
 | 14-040 | Practise with a page of language tests | ❌ Missing | low | The guide has runnable examples (kscript docs) | No built-in set of example tests to read and run |  |

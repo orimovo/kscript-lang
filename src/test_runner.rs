@@ -126,6 +126,29 @@ impl From<Value> for Outcome {
     }
 }
 
+/// What `kscript.json` says under `test`, once the run has read it.
+static SETTINGS: std::sync::OnceLock<modules::TestSettings> = std::sync::OnceLock::new();
+
+fn settings() -> &'static modules::TestSettings {
+    SETTINGS.get_or_init(Default::default)
+}
+
+/// Reads them from the project of `path`. A file that does not read, or says it
+/// wrongly, is told when the project is loaded.
+fn read_settings(path: &str) {
+    let Ok((Some(root), _)) = project(path) else {
+        return;
+    };
+    let file = root.join("kscript.json");
+    let small = std::fs::metadata(&file).is_ok_and(|m| m.is_file() && m.len() <= 65_536);
+    let text = small.then(|| std::fs::read_to_string(file).ok()).flatten();
+    let data = text.and_then(|text| serde_json::from_str::<Value>(&text).ok());
+    let found = data.and_then(|data| modules::test_settings(data.get("test")?));
+    if let Some(found) = found {
+        let _ = SETTINGS.set(found);
+    }
+}
+
 /// Runs a program. `broken` tells more of one that does not compile.
 fn execute(graph: &[modules::Module], broken: &mut dyn FnMut(Value) -> Value) -> Outcome {
     let code = match compiler::compile(graph) {
@@ -146,6 +169,8 @@ fn execute(graph: &[modules::Module], broken: &mut dyn FnMut(Value) -> Value) ->
         crate::log::kept::clear();
     }
     crate::checked::thrown();
+    #[cfg(all(feature = "testing", feature = "host"))]
+    let before = settings().timeout.map(crate::system::within);
     let mut output = Output::held();
     let started = std::time::Instant::now();
     let result = code.program.run_to(
@@ -156,7 +181,19 @@ fn execute(graph: &[modules::Module], broken: &mut dyn FnMut(Value) -> Value) ->
     #[cfg(feature = "host")]
     crate::ahead::finish();
     let took = started.elapsed();
+    #[cfg(all(feature = "testing", feature = "host"))]
+    if let Some(before) = before {
+        crate::system::until(before);
+    }
     let mut failure = result.err().map(|fault| code.report(fault));
+    // It is the test's own limit that ended it, not one of the whole run.
+    if let (Some(e), Some(time)) = (&mut failure, settings().timeout)
+        && e["code"] == "KS_TIMEOUT"
+        && took >= time
+    {
+        e["message"] = json!("This test took longer than test.timeout in kscript.json");
+        e["help"] = json!("Make it faster, or raise test.timeout.");
+    }
     let (mut skipped, mut rows) = (None, None);
     if let (Some(e), Some(thrown)) = (&mut failure, crate::checked::thrown())
         && e["code"] == "KS_THROW"
@@ -730,6 +767,18 @@ impl<'a> Run<'a> {
             run.paths.push(path);
             args = rest;
         }
+        let unnamed = run.paths.is_empty();
+        read_settings(run.paths.first().copied().unwrap_or("."));
+        if unnamed {
+            // The paths are of the project, wherever below it this runs.
+            let root = project(".").ok().and_then(|(root, _)| root);
+            for path in &settings().paths {
+                if let Some(path) = root.as_ref().map(|root| root.join(path)) {
+                    let path = path.to_string_lossy().into_owned();
+                    run.paths.push(Box::leak(path.into_boxed_str()));
+                }
+            }
+        }
         if run.paths.is_empty() {
             run.paths.push(".");
         }
@@ -1269,7 +1318,8 @@ fn in_parallel(
     environment: &str,
     exact: bool,
 ) -> Vec<Result<Vec<Value>>> {
-    let workers = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let workers = settings().workers.unwrap_or(cores);
     // A worker sees only its file, so the run says what encloses it.
     let jobs: Vec<(Vec<String>, bool)> = picked
         .iter()

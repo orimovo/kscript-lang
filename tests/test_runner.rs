@@ -606,3 +606,46 @@ fn processes_of_a_run_end_with_it() {
             .unwrap_or_else(|_| panic!("{choice} left a process running"));
     }
 }
+
+#[cfg(feature = "host")]
+#[test]
+fn kscript_json_says_where_tests_are_and_how_long_one_may_take() {
+    let p = Project::new("settings");
+    p.write(
+        "kscript.json",
+        r#"{"schemaVersion":1,"test":{"paths":["checks"],"workers":1,"timeout":"200ms"}}"#,
+    );
+    fs::create_dir(p.0.join("checks")).unwrap();
+    p.write(
+        "checks/a.test.kscript",
+        "fn testSlow() { wait(5s) }\nfn testQuick() {}\n",
+    );
+    p.write("other.test.kscript", "fn testOther() {}");
+    for flags in [&[][..], &["--parallel"]] {
+        let report = p.test(flags);
+        assert_eq!(report["result"]["failed"], 1, "{report}");
+        assert_eq!(report["result"]["passed"], 1, "{report}");
+        let slow = &report["result"]["cases"][0]["diagnostic"];
+        assert_eq!(slow["code"], "KS_TIMEOUT");
+        assert!(slow["message"].as_str().unwrap().contains("test.timeout"));
+    }
+    // A path that is given is the one that runs.
+    assert_eq!(p.names(&["other.test.kscript"]), ["testOther"]);
+    for wrong in [
+        r#"{"paths":["../x"]}"#,
+        r#"{"paths":["/tmp"]}"#,
+        r#"{"workers":0}"#,
+        r#"{"timeout":"soon"}"#,
+        r#"{"retries":1}"#,
+    ] {
+        p.write(
+            "kscript.json",
+            &format!(r#"{{"schemaVersion":1,"test":{wrong}}}"#),
+        );
+        let report = p.test(&["other.test.kscript"]);
+        assert!(
+            report.to_string().contains("KS_MANIFEST"),
+            "{wrong} {report}"
+        );
+    }
+}

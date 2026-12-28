@@ -488,6 +488,24 @@ pub fn renew() {
     });
 }
 
+/// Gives one test no longer than `time`, within what the run has. Gives what
+/// there was, for `until` to put back.
+#[cfg(feature = "testing")]
+pub(crate) fn within(time: Duration) -> Option<Instant> {
+    HOST.with_borrow_mut(|host| {
+        let before = host.until;
+        let end = Instant::now().checked_add(time);
+        host.until = before.into_iter().chain(end).min();
+        before
+    })
+}
+
+/// Puts back what `within` took.
+#[cfg(feature = "testing")]
+pub(crate) fn until(before: Option<Instant>) {
+    HOST.with_borrow_mut(|host| host.until = before);
+}
+
 /// A person started this command and can stop it, so one call may take as long
 /// as the whole run.
 #[cfg(feature = "ide")]
