@@ -1,4 +1,4 @@
-name: Apple Silicon packages
+name: Reusable - Apple Silicon packages
 on:
   workflow_call:
     inputs:

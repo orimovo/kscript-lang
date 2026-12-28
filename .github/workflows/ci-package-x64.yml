@@ -1,4 +1,4 @@
-name: Linux and Windows x64 packages and libraries
+name: Reusable - x64 packages and libraries
 on:
   workflow_call:
     inputs:

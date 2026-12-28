@@ -48,7 +48,7 @@ fn error_table(out: &std::path::Path) {
                     };
                     let code = &text[start..start + end];
                     i = start + end + 1;
-                    if code.is_empty()
+                    if code.len() <= "KS_".len()
                         || !code
                             .bytes()
                             .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')

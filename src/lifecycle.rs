@@ -152,7 +152,7 @@ fn unreadable(name: &str) -> Value {
     broke(
         name,
         "Cannot give a file of the project to a service",
-        "Name a text file of at most 64 KiB inside the project, with no link or hidden name on the way to it",
+        "Name a text file of at most 64 KiB inside the project, with no link or hidden name on the way to it, and no second name",
     )
 }
 /// Reads a file of the project, opened without following a link and checked as
