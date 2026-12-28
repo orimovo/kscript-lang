@@ -281,7 +281,8 @@ references in .kscript/agents from the application entry and its imports.
 
   --print    Print the generated section without writing files
   --check    Report missing or stale files without writing (exit 1 on drift)
-  --watch    Write them again after each saved file"#
+  --watch    Write them again after each saved .kscript file or kscript.json. It
+             does not follow the files that kscript.json lists for agents"#
         }
         #[cfg(all(feature = "host", feature = "ide"))]
         "schedule" => {
@@ -487,8 +488,11 @@ FILE             This program only
         "env" => {
             "kscript env [FILE] [--env NAME] [--read-env NAME]\n\nList the environments of the project, the one that runs and why, and where each\nsetting has its value from. A value from a .env file or the shell is never shown."
         }
+        "css" if cfg!(feature = "testing") => {
+            "kscript css [FILE|DIR]... [--out DIR] [--var name=value] [--watch]\nkscript css --components FILE [DIR]...\n\nFill the {$name} slots of .ks.css, .ks.scss and .ks.sass files and write the CSS.\n--components writes the ```css blocks of the views to one file. kscript serve runs\nboth for --public while you develop.\n\n--watch runs the command again after each saved .kscript, .ks.css, .ks.scss or\n.ks.sass file, or kscript.json. It does not follow the plain .css and .scss files\nthat one imports. It waits for a file that is not there yet."
+        }
         "css" => {
-            "kscript css [FILE|DIR]... [--out DIR] [--var name=value] [--watch]\nkscript css --components FILE [DIR]...\n\nFill the {$name} slots of .ks.css, .ks.scss and .ks.sass files and write the CSS.\n--components writes the ```css blocks of the views to one file. kscript serve runs\nboth for --public while you develop. With --watch the command runs again after\neach saved source."
+            "kscript css [FILE|DIR]... [--out DIR] [--var name=value]\nkscript css --components FILE [DIR]...\n\nFill the {$name} slots of .ks.css, .ks.scss and .ks.sass files and write the CSS.\n--components writes the ```css blocks of the views to one file. kscript serve runs\nboth for --public while you develop."
         }
         "fmt" => {
             r#"kscript fmt [--check | --stdout] [FILE or FOLDER ...]
