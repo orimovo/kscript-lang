@@ -14,3 +14,11 @@ Use the system executable suffix and set Unix executable bits on both inert
 fixtures before checking locations. Neither file runs. No production grants
 changed. All ten tests passed on macOS with
 `cargo test --locked --features ide --test it test_permit::`.
+
+With the same Linux CI profile as job 161404238421, all installer checks passed.
+The three binary sizes totalled 25,969,048 bytes in Preflight 161399408427.
+The program size changed the instruction mix. Job 161404238470 measured
+check.enum at 1.16 (3,628,601, 6,601,608 and 13,250,385 instructions). It
+reported FIXED under the existing 1.2 rule. Retire its exemption and retain
+the original 60, 120 and 240 member workloads and the ordinary 1.35 gate.
+This is a stricter CI check, not evidence of a compiler algorithm change.
