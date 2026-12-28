@@ -1,0 +1,16 @@
+name: Preflight Windows x64
+on:
+  workflow_call:
+permissions:
+  contents: read
+
+jobs:
+  package:
+    uses: ./.github/workflows/prebuild-package.yml
+    with:
+      os: windows-2022
+
+  tests:
+    uses: ./.github/workflows/prebuild-archive.yml
+    with:
+      os: windows-2022

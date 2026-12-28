@@ -23,8 +23,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        profile: [minimal, dev]
-    steps:
+        profile: [dev]
+    steps: &cross-steps
       - &source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -42,7 +42,7 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           cache-bin: 'false'
-          key: intel-${{ matrix.profile }}
+          shared-key: intel-${{ matrix.profile }}-cross
           save-if: ${{ !inputs.save && github.ref == 'refs/heads/main' }}
       - if: steps.profile.outputs.hit != 'true'
         run: |
@@ -63,29 +63,51 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # Run both archives on Intel, including formatter, CSS and library discovery.
+  # Start the native verifier as soon as the smaller profile is ready.
+  production:
+    runs-on: macos-15
+    timeout-minutes: 25
+    strategy:
+      matrix:
+        profile: [minimal]
+    steps: *cross-steps
+
   verify:
-    needs: cross
+    needs: production
+    permissions:
+      contents: read
+      actions: read
     runs-on: macos-15-intel
     timeout-minutes: 25
     steps:
       - *source
-      - run: python3 -B tools/catalogue.py fetch --output target
+      - run: python3 -B tools/catalogue.py fetch --services --output target
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         continue-on-error: true
         with:
-          pattern: intel-*-${{ github.run_attempt }}
+          name: intel-minimal-${{ github.run_attempt }}
           path: target
-          merge-multiple: true
-      - run: |
-          for profile in minimal dev; do
-            # A partial retry can be missing one or both producers.
-            if ! python3 -I tools/ci_profile.py install "intel-$profile"; then
-              python3 -I tools/ci_profile.py build "$profile"
-            fi
-            if [[ "$profile" == minimal ]]; then
-              python3 -B tools/dist.py --bin-dir target/release --output dist --production
-            else
-              python3 -B tools/dist.py --bin-dir target/release --output dist
-            fi
-          done
+      - name: Check the production package while developer tools compile
+        run: |
+          if ! python3 -I tools/ci_profile.py install intel-minimal; then
+            python3 -I tools/ci_profile.py build minimal
+          fi
+          python3 -B tools/dist.py --bin-dir target/release --output dist --production
+      # A partial retry may have no producer in this attempt. Try the exact
+      # download immediately on retries, then rebuild any missing profile.
+      - if: github.run_attempt == '1'
+        uses: orimovo/scurry/wait-artifacts@v0.3.0-beta.8
+        continue-on-error: true
+        with:
+          names: intel-dev-${{ github.run_attempt }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        continue-on-error: true
+        with:
+          name: intel-dev-${{ github.run_attempt }}
+          path: target
+      - name: Check the developer package
+        run: |
+          if ! python3 -I tools/ci_profile.py install intel-dev; then
+            python3 -I tools/ci_profile.py build dev
+          fi
+          python3 -B tools/dist.py --bin-dir target/release --output dist

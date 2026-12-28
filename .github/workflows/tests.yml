@@ -126,7 +126,7 @@ jobs:
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -I tools/archive_key.py ${{ matrix.suite }} >> "$GITHUB_OUTPUT"
       - id: preflight
         if: steps.identity.outputs.key && (matrix.suite == 'default' || runner.os == 'Windows')
-        uses: orimovo/scurry@v0.3.0-beta.6
+        uses: orimovo/scurry@v0.3.0-beta.8
         with:
           role: preflight
           preflight: restore
@@ -294,7 +294,7 @@ jobs:
       # Try the current attempt directly then fall back to local compilation.
       - if: inputs.archives && inputs.only == '' && github.run_attempt == 1
         continue-on-error: true
-        uses: orimovo/scurry/wait-artifacts@v0.3.0-beta.5
+        uses: orimovo/scurry/wait-artifacts@v0.3.0-beta.8
         with:
           names: &archive-name ${{ matrix.os != 'windows-2022' && matrix.suite == 'host' && format('scurry-{0}-host-{1}', runner.os == 'macOS' && 'macos' || 'linux', github.run_attempt) || format('nextest-{0}-{1}-{2}', matrix.os, matrix.suite, github.run_attempt) }}
       - id: download
@@ -511,7 +511,7 @@ jobs:
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -I tools/archive_key.py parallel >> "$GITHUB_OUTPUT"
       - id: preflight
         if: steps.identity.outputs.key
-        uses: orimovo/scurry@v0.3.0-beta.6
+        uses: orimovo/scurry@v0.3.0-beta.8
         with:
           role: preflight
           preflight: restore

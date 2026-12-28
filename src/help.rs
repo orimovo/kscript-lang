@@ -274,12 +274,15 @@ Set KSCRIPT_CODE to the absolute launcher path of another editor if needed."#
         #[cfg(feature = "host")]
         "agents" => {
             r#"kscript agents [DIR] [--print | --check] [--env dev|local|ci]
+kscript agents [DIR] --watch
 
 Generate the managed section of AGENTS.md and offline project and language
 references in .kscript/agents from the application entry and its imports.
 
   --print    Print the generated section without writing files
-  --check    Report missing or stale files without writing (exit 1 on drift)"#
+  --check    Report missing or stale files without writing (exit 1 on drift)
+  --watch    Write them again after each saved .kscript file or kscript.json. It
+             does not follow the files that kscript.json lists for agents"#
         }
         #[cfg(all(feature = "host", feature = "ide"))]
         "schedule" => {
@@ -443,7 +446,10 @@ kscript lock --tests."#
             "kscript test [FILE|DIR] [--env dev|local|ci]\n\nDiscover and run .test.kscript files."
         }
         "check" => {
-            r#"kscript check FILE [--fix] [--warnings-as-errors] [--print-config] [--locked]
+            macro_rules! check {
+                ($strict:literal) => {
+                    concat!(
+                        r#"kscript check FILE [--fix] [--warnings-as-errors] [--print-config] [--locked]
 kscript check FILE --watch
 kscript check DIR | FILE FILE...
 
@@ -451,7 +457,18 @@ List every mistake in a program and its imports without executing it. A folder,
 or several files, checks each script, also one that nothing imports.
 
 --fix                    Correct what is certain in the files of the project first
---warnings-as-errors     End with exit code 1 when there is a warning"#
+"#,
+                        $strict
+                    )
+                };
+            }
+            if cfg!(feature = "lsp") {
+                check!("--warnings-as-errors     End with exit code 1 when there is a warning")
+            } else {
+                check!(
+                    "--warnings-as-errors     Needs the developer command, which looks for warnings"
+                )
+            }
         }
         "lock" => {
             r#"kscript lock [FILE] [--env dev|local|ci|prod]
@@ -470,6 +487,9 @@ FILE             This program only
         #[cfg(feature = "host")]
         "env" => {
             "kscript env [FILE] [--env NAME] [--read-env NAME]\n\nList the environments of the project, the one that runs and why, and where each\nsetting has its value from. A value from a .env file or the shell is never shown."
+        }
+        "css" if cfg!(feature = "testing") => {
+            "kscript css [FILE|DIR]... [--out DIR] [--var name=value] [--watch]\nkscript css --components FILE [DIR]...\n\nFill the {$name} slots of .ks.css, .ks.scss and .ks.sass files and write the CSS.\n--components writes the ```css blocks of the views to one file. kscript serve runs\nboth for --public while you develop.\n\n--watch runs the command again after each saved .kscript, .ks.css, .ks.scss or\n.ks.sass file, or kscript.json. It does not follow the plain .css and .scss files\nthat one imports. It waits for a file that is not there yet."
         }
         "css" => {
             "kscript css [FILE|DIR]... [--out DIR] [--var name=value]\nkscript css --components FILE [DIR]...\n\nFill the {$name} slots of .ks.css, .ks.scss and .ks.sass files and write the CSS.\n--components writes the ```css blocks of the views to one file. kscript serve runs\nboth for --public while you develop."

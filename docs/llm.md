@@ -16,6 +16,8 @@ kscript agents --check
 
 `--print` previews the managed section without writing. The second command preserves notes outside its markers in `AGENTS.md`. It writes an application index, imported package signatures, a language reference and CLI examples under `.kscript/agents/`. The generator reads the selected graph without running the application. It leaves comments and literal values out of declaration summaries.
 
+While you work, `kscript agents --watch` writes the files again after each saved `.kscript` file or `kscript.json`, and `kscript css --watch` does the same for stylesheets, also after a saved `.ks.css`, `.ks.scss` or `.ks.sass` file. Neither follows the plain `.css` and `.scss` files that a stylesheet imports, or the files listed for agents.
+
 Use `kscript agents --check` in CI to detect drift. It exits with status 1 if the generated text is missing or stale. Use the same environment for generation and verification. Passing `--env dev`, `local` or `ci` selects the development graph. An explicit production profile rejects this command. Use `--json` for a machine-readable report.
 
 Markdown of your own goes into the block too: list the files in `kscript.json`, such as `"agents": ["docs/rules.md"]`. They are plain files below the project, 64 KiB together at most.

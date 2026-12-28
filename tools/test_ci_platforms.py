@@ -46,7 +46,8 @@ class LibraryTests(unittest.TestCase):
     def test_the_command_and_its_settings_reach_the_libraries(self):
         for path in ("src/vm.rs", "src/compiler/scoped/inject.rs", "src/starters/app/README.md", "src/latests.rs",
                      "build.rs", "Cargo.lock", "image/Cargo.toml", "meter/src/lib.rs", "rust-toolchain.toml",
-                     "examples/copy.kscript", "catalogue.json", "a-new-folder/x", ".github/workflows/compatibility.yml"):
+                     "examples/copy.kscript", "catalogue.json", "a-new-folder/x", ".github/workflows/ci-package-x64.yml",
+                     ".github/workflows/compatibility.yml"):
             with self.subTest(path):
                 self.assertTrue(ci_platforms.felt(["docs/ci-cd.md", path]))
 
@@ -149,12 +150,37 @@ class GateTests(unittest.TestCase):
         self.step = textwrap.dedent(gate.split("        run: |\n")[1].split("\n      - ")[0])
         self.jobs = gate.split("needs: [")[1].split("]")[0].split(", ")
 
+        self.groups = {}
+        for group in ("package-x64", "package-arm64", "package-apple-silicon", "benchmarks"):
+            call = CI.read_text().split(f"\n  {group}:\n")[1].split("\n\n")[0]
+            self.assertIn("needs: platforms", call)
+            self.assertIn("candidate: ${{ inputs.candidate }}", call)
+            workflow = (CI.parent / call.split("uses: ./.github/workflows/")[1].splitlines()[0]).read_text()
+            self.assertIn("RUSTFLAGS: -D warnings", workflow)
+            self.assertIn("KSCRIPT_TEST_DENY_WARNINGS: '1'", workflow)
+            self.assertIn("value: ${{ toJSON(jobs) }}", workflow)
+            self.groups[group] = re.findall(r"(?m)^  ([\w-]+):$", workflow.split("\njobs:\n")[1])
+
+    def test_each_group_checks_every_child_even_on_aggregate_success(self):
+        for group, jobs in self.groups.items():
+            self.assertFalse(self.passes(**{group.replace("-", "_"): "missing"}))
+            for job in jobs:
+                for result in ("failure", "cancelled", "skipped", "missing"):
+                    with self.subTest(group=group, job=job, result=result):
+                        self.assertFalse(self.passes(**{job.replace("-", "_"): result}))
+
     def passes(self, os=ci_platforms.FULL, event="pull_request", catalogue="true", felt="true", passed="90", docs="false",
                native="true", candidate="", **results):
         needs = {job: {"result": results.get(job.replace("-", "_"), "success"), "outputs": {}} for job in self.jobs}
         needs["platforms"]["outputs"] = {
             "os": json.dumps(os), "catalogue": catalogue, "libraries": felt, "docs": docs} if os else {}
-        needs["libraries"]["outputs"] = {} if passed is None else {"passed": passed}
+        for group, jobs in self.groups.items():
+            checks = {job: {"result": results.get(job.replace("-", "_"), "success"), "outputs": {}}
+                      for job in jobs if results.get(job.replace("-", "_")) != "missing"}
+            if "libraries" in checks and passed is not None:
+                checks["libraries"]["outputs"]["passed"] = passed
+            if results.get(group.replace("-", "_")) != "missing":
+                needs[group]["outputs"]["checks"] = json.dumps(checks)
         run = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", self.step],
                              env={"PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin", "EVENT": event,
                                   "CANDIDATE": candidate, "NATIVE": native, "NEEDS": json.dumps(needs)}, capture_output=True, text=True)
@@ -181,11 +207,11 @@ class GateTests(unittest.TestCase):
         self.assertFalse(self.passes(event="queue", package_native="skipped"))
 
     def test_a_job_may_be_skipped_only_for_its_reason(self):
-        platforms = dict(package_linux_arm64="skipped", macos_binaries="skipped", package_macos="skipped")
+        platforms = dict(package_linux_arm64="skipped", package_apple_silicon="skipped")
         self.assertTrue(self.passes(os=ci_platforms.LINUX, **platforms))
         self.assertFalse(self.passes(os=ci_platforms.FULL, **platforms))
         self.assertFalse(self.passes(os=None, **platforms))
-        self.assertFalse(self.passes(os=ci_platforms.LINUX, **{**platforms, "package_macos": "failure"}))
+        self.assertFalse(self.passes(os=ci_platforms.LINUX, **{**platforms, "package_apple_silicon": "failure"}))
         self.assertFalse(self.passes(os=ci_platforms.LINUX, tests="skipped", **platforms))
         self.assertTrue(self.passes(catalogue="false", site="skipped"))
         self.assertTrue(self.passes(event="push", site="skipped"))
@@ -197,16 +223,16 @@ class GateTests(unittest.TestCase):
     def test_documents_alone_skip_what_builds_a_release(self):
         skipped = {name: "skipped" for name in (
             "package", "package_linux_dev", "package_install", "package_growth", "package_attacks", "package_linux_arm64",
-            "macos_binaries", "package_macos", "performance", "soak", "profile", "site", "libraries")}
+            "package_apple_silicon", "benchmarks", "site", "libraries")}
         given = dict(os=ci_platforms.LINUX, catalogue="false", felt="false", passed=None, **skipped)
         self.assertTrue(self.passes(docs="true", **given))
         self.assertFalse(self.passes(docs="false", **given))
         self.assertFalse(self.passes(docs="", **given))
         self.assertFalse(self.passes(docs="true", **{**given, "tests": "skipped"}))
-        self.assertFalse(self.passes(docs="true", **{**given, "soak": "failure"}))
+        self.assertFalse(self.passes(docs="true", **{**given, "benchmarks": "failure"}))
 
     def test_library_tests_that_ran_nothing_do_not_pass(self):
-        for passed in (None, "", "0"):
+        for passed in (None, "", "0", "unknown", "-1"):
             with self.subTest(passed):
                 self.assertFalse(self.passes(passed=passed))
 

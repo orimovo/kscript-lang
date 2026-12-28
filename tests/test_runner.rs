@@ -694,3 +694,56 @@ fn after_each_runs_after_every_case_also_a_failed_one() {
     p.write("a.test.kscript", "fn afterEach(n: int) {}\nfn testA() {}\n");
     assert!(p.test(&[]).to_string().contains("KS_TEST_ARGUMENT"));
 }
+
+/// Parity row 15-194.
+#[cfg(feature = "ide")]
+#[test]
+fn agents_and_css_run_again_after_a_saved_file() {
+    use std::time::{Duration, Instant};
+    let p = Project::new("generated-watch");
+    p.write(
+        "kscript.json",
+        r#"{"schemaVersion":1,"main":"main.kscript"}"#,
+    );
+    p.write("main.kscript", "fn first(): int => 1\necho first()\n");
+    p.write("app.ks.css", "a { width: 1px }\n");
+    for (args, file, saved, made) in [
+        (
+            &["agents", "--env", "dev", "--watch"][..],
+            "main.kscript",
+            "fn second(): int => 2\necho second()\n",
+            (".kscript/agents/index.md", "second"),
+        ),
+        (
+            &["css", "app.ks.css", "--out", "public", "--watch"][..],
+            "app.ks.css",
+            "a { width: 2px }\n",
+            ("public/app.css", "2px"),
+        ),
+    ] {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_kscript"))
+            .current_dir(&p.0)
+            .args(args)
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let shown = |wanted: &str| {
+            let until = Instant::now() + Duration::from_secs(30);
+            while Instant::now() < until {
+                let text = std::fs::read_to_string(p.0.join(made.0)).unwrap_or_default();
+                if text.contains(wanted) {
+                    return true;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            false
+        };
+        let first = shown("");
+        std::thread::sleep(Duration::from_millis(500));
+        p.write(file, saved);
+        let second = shown(made.1);
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert!(first && second, "{args:?}");
+    }
+}

@@ -83,7 +83,8 @@ class Uninstall(unittest.TestCase):
         if not production:
             formatter = "kscript-fmt.exe" if POWERSHELL else "kscript-fmt"
             styles = "kscript-css.exe" if POWERSHELL else "kscript-css"
-            for name in (formatter, styles, dist.CATALOG.name, dist.VSIX):
+            services = "kscript-services.exe" if POWERSHELL else "kscript-services"
+            for name in (formatter, styles, services, dist.CATALOG.name, dist.VSIX):
                 (self.bin / name).write_bytes(b"managed asset")
 
     def test_both_profiles_and_repeat_removal(self):
@@ -164,7 +165,7 @@ class Uninstall(unittest.TestCase):
 
     def test_removal_names_what_it_leaves(self):
         self.install()
-        foreign = self.bin / "kscript-services"
+        foreign = self.bin / "my-tool"
         foreign.write_bytes(b"not ours")
         other = self.home / "outside"
         other.mkdir()
@@ -182,6 +183,13 @@ class Uninstall(unittest.TestCase):
         # With the marker gone the folder is not ours, so nothing is listed or touched.
         self.assertNotIn(foreign.name.encode(), self.remove())
         self.assertTrue(foreign.exists())
+
+    def test_production_removal_keeps_services_of_their_own(self):
+        self.install(production=True)
+        own = self.bin / ("kscript-services.exe" if POWERSHELL else "kscript-services")
+        own.write_bytes(b"not ours")
+        self.remove()
+        self.assertEqual(own.read_bytes(), b"not ours")
 
     def test_custom_root_and_path_opt_out(self):
         profile = self.home / ".profile"

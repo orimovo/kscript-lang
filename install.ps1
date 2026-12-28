@@ -186,11 +186,20 @@ try {
             Get-VerifiedAsset kscript-registry-v1.json 16384
             Get-VerifiedAsset kscript-registry-v1.sig 64
         }
+        # The developer profile has the services of its catalogue. Setup takes
+        # them by a variable, which the setup of an earlier release ignores.
+        Remove-Item Env:KSCRIPT_SETUP_SERVICES -ErrorAction SilentlyContinue
+        $services = "kscript-services-windows-$cpu.exe"
+        if (Select-String -LiteralPath (Join-Path $temp 'SHA256SUMS') -Pattern "  $([regex]::Escape($services))`$" -Quiet) {
+            Get-VerifiedAsset $services 33554432
+            $env:KSCRIPT_SETUP_SERVICES = Join-Path $temp $services
+        }
         $options += @('--catalog', (Join-Path $temp 'kscript-libraries-v1.json'),
                       '--editor', (Join-Path $temp 'kscript-ide.vsix'))
         if ($Developer) { $options += '--developer' }
     }
-    & $exe @options
+    try { & $exe @options }
+    finally { Remove-Item Env:KSCRIPT_SETUP_SERVICES -ErrorAction SilentlyContinue }
     if ($LASTEXITCODE -ne 0) { throw "KScript installer exited with $LASTEXITCODE" }
     if (-not $Root -and -not $NoModifyPath) {
         $bin = Join-Path $env:USERPROFILE '.kscript\bin'

@@ -1087,17 +1087,19 @@ pub(crate) fn dispatch(
     Run::parse(args)?.start(human, environment)
 }
 
-/// `kscript check --watch`: the check again after each saved file of the
-/// projects that it names. `args` starts with `check` and has no `--watch`.
+/// `kscript check --watch`, and the same for `agents` and `css`: the command
+/// again after each saved file of the projects that it names. `args` starts
+/// with the command and has no `--watch`.
 pub(crate) fn watch_check(
     args: &[String],
     human: bool,
     environment: &str,
 ) -> Result<std::process::ExitCode> {
-    let mut paths: Vec<&str> = args[1..]
-        .iter()
-        .map(String::as_str)
-        .filter(|a| !a.starts_with("--"))
+    // The word behind `--out` or `--var` names no source.
+    let mut paths: Vec<&str> = args
+        .windows(2)
+        .filter(|pair| !pair[1].starts_with("--") && !matches!(&*pair[0], "--out" | "--var"))
+        .map(|pair| pair[1].as_str())
         .collect();
     if paths.is_empty() {
         paths.push(".");

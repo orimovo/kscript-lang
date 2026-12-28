@@ -503,3 +503,18 @@ fn a_task_of_a_scheduler_has_its_own_time_and_is_named() {
         }
     }
 }
+
+// `3s` is refused as before, and the answer says what the flag takes.
+#[test]
+fn a_bad_budget_value_says_what_the_flag_takes() {
+    let project = Project::new("worded", "echo 'zq9marker'\n");
+    for (flags, says) in [
+        (["--deadline", "3s"], "--deadline takes whole seconds"),
+        (["--steps", "1e6"], "--steps takes a whole number"),
+    ] {
+        let output = project.run(&flags);
+        assert!(reports(&output, "KS_GRANT"), "{output:?}");
+        assert!(reports(&output, says), "{output:?}");
+        assert!(!reports(&output, "zq9marker"), "{output:?}");
+    }
+}

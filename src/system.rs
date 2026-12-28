@@ -1521,9 +1521,7 @@ impl Host {
         {
             return Err(DENIED);
         }
-        let shown = folder
-            .to_str()
-            .map(|path| path.trim_start_matches(r"\\?\").into());
+        let shown = folder.to_str().map(|path| without_long_prefix(path).into());
         match (name, args) {
             ("path", []) => shown.map(Val::Str).ok_or("KS_UTF8"),
             (name, args) => Self::within(&Some(folder), name, args, deadline),
@@ -2365,8 +2363,9 @@ pub(crate) fn case_end() -> Option<Instant> {
     HOST.with_borrow(|host| host.deadline.into_iter().chain(host.until).min())
 }
 
-/// Gives the next test case a folder of its own.
-#[cfg(feature = "testing")]
+/// Gives the next test case, or a program that is started again, a folder of
+/// its own for `temp:` names.
+#[cfg(any(feature = "testing", feature = "ide"))]
 pub(crate) fn new_scratch() {
     let old = HOST.with_borrow_mut(|host| std::mem::take(&mut host.scratch));
     drop(old);
@@ -2438,7 +2437,16 @@ fn script_folder() -> Checked<String> {
         }
     };
     let folder = folder.to_str().ok_or("KS_UTF8")?;
-    Ok(folder.trim_start_matches(r"\\?\").to_owned())
+    Ok(without_long_prefix(folder))
+}
+
+/// A canonical Windows path without its long form prefix. A network share has
+/// one of its own, which stands for `\\`.
+pub(crate) fn without_long_prefix(folder: &str) -> String {
+    match folder.strip_prefix(r"\\?\UNC\") {
+        Some(share) => format!(r"\\{share}"),
+        None => folder.trim_start_matches(r"\\?\").to_owned(),
+    }
 }
 
 /// The longest that one `sleep` may ask for, in milliseconds.

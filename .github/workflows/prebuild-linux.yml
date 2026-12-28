@@ -1,0 +1,82 @@
+name: Preflight Linux x64
+on:
+  workflow_call:
+permissions:
+  contents: read
+
+env:
+  RUSTFLAGS: -D warnings
+  KSCRIPT_TEST_DENY_WARNINGS: '1'
+
+jobs:
+  package:
+    uses: ./.github/workflows/prebuild-package.yml
+    with:
+      os: ubuntu-24.04
+
+  tests:
+    uses: ./.github/workflows/prebuild-archive.yml
+    with:
+      os: ubuntu-24.04
+
+  library-service:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.id == github.event.repository.id
+    uses: ./.github/workflows/library-service.yml
+    with:
+      preflight: save
+
+  soak:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.id == github.event.repository.id
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      KSCRIPT_FAST_TARGET: x86_64-unknown-linux-musl
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          cache-bin: 'false'
+          shared-key: soak-soak-build
+          save-if: false
+      - run: rustup target add x86_64-unknown-linux-musl
+      - run: cargo build --locked --release --features host,fast-build --bin kscript
+      - uses: orimovo/scurry@latest
+        with:
+          role: preflight
+          preflight: save
+          preflight-early: true
+          preflight-key: soak-host-fast-build-musl
+          preflight-path: target/release/kscript
+
+  site-cli:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.id == github.event.repository.id
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          cache-bin: 'false'
+          shared-key: docs-build
+          save-if: false
+      - run: python3 -B tools/catalogue.py fetch --output target
+      - name: Build the site CLI with debug checks and level-one optimisation
+        run: |
+          rustc --edition=2024 tools/host_test_rustc.rs -o target/site-rustc
+          RUSTC_WORKSPACE_WRAPPER="$PWD/target/site-rustc" cargo build --locked --features ide --bin kscript
+      - name: Save site compiler
+        uses: orimovo/scurry@latest
+        with:
+          role: preflight
+          preflight: save
+          preflight-early: true
+          preflight-key: docs-debug-ide-level-one
+          preflight-path: target/debug/kscript
