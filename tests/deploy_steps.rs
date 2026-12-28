@@ -630,3 +630,48 @@ fn a_program_that_cannot_be_granted_is_refused_at_the_lock() {
         );
     }
 }
+
+// A block that fails or never ends does not stop the lock. Each such target is
+// named, and they share one time limit.
+#[test]
+fn a_target_the_lock_cannot_check_is_named() {
+    let p = Project::new(
+        "unchecked",
+        "spin()\nfn spin(): map {\n  while true {}\n  return {}\n}",
+    );
+    let names = ["one", "two", "three", "four"];
+    let blocks: String = names
+        .iter()
+        .map(|name| format!("environment {{ name: \"{name}\" }}\n"))
+        .collect();
+    fs::write(
+        p.0.join("environments.kscript"),
+        format!("import \"acme/planner\" as environment\n{blocks}"),
+    )
+    .unwrap();
+    let started = std::time::Instant::now();
+    let out = p.run(&["deploy", "--lock"], &[]);
+    // One limit of 5 seconds, not one for each of the four.
+    assert!(started.elapsed().as_secs() < 15, "{:?}", started.elapsed());
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{out:?}");
+    for name in names {
+        let line = format!("Could not check the deploy programs of {name} (KS_");
+        assert!(said.contains(&line), "{said}");
+    }
+}
+
+// The note of a target prints a diagnostic code and nothing else.
+#[test]
+fn a_code_of_other_words_is_not_printed() {
+    let p = Project::new(
+        "worded-code",
+        "fail()\nfn fail(): map {\n  throw {type: \"Type\", code: \"KS_X\\nzq9marker\", message: \"m\"}\n  return {}\n}",
+    );
+    let out = p.run(&["deploy", "--lock"], &[]);
+    assert!(out.status.success(), "{out:?}");
+    let said = String::from_utf8_lossy(&out.stderr);
+    let line = "Could not check the deploy programs of live (KS_THROW)";
+    assert!(said.contains(line), "{said}");
+    assert!(!said.contains("zq9marker"), "{said}");
+}
