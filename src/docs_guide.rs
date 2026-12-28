@@ -312,6 +312,10 @@ pub(crate) const ENVIRONMENT: &[(&str, &str)] = &[
         "Internal: the updater passes the running version to its helper.",
     ),
     (
+        "KSCRIPT_ALLOW_PLAIN_HTTP",
+        "Internal: allowPlainHttp of the application, one entry a line, set for its provider.",
+    ),
+    (
         "KSCRIPT_SERVE_WORKERS",
         "Internal: how many web workers serve, set for each provider of a site.",
     ),
@@ -383,6 +387,10 @@ pub(crate) const SETTINGS: &[(&str, &str)] = &[
     (
         "http",
         "HTTP header, cookie domain and redirect origin values the application allows, its public origin, and the port it listens on.",
+    ),
+    (
+        "allowPlainHttp",
+        "Bucket names or exact origins that the application's provider may ask without TLS. Up to 32, no wildcard. An application only.",
     ),
     (
         "settings",

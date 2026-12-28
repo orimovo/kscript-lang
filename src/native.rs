@@ -564,6 +564,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
                 pub fn notices(_:&std::path::Path)->Option<Vec<String>>{Some(Vec::new())}
                 pub fn printable(_:&str)->String{String::new()}
                 pub fn serving(_:usize){}
+                pub fn allow_plain(_:Option<String>){}
                 impl Service {
                     pub fn help(&mut self,_:usize){}
                     pub fn done(&mut self){}

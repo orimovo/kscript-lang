@@ -249,7 +249,105 @@ pub fn result(args: &[String], value: &Value, human: bool) {
         name if args.get(1).is_some_and(|arg| arg == "--lock") && value["locked"] == true => {
             println!("Locked inputs for {}", clean(name))
         }
+        #[cfg(feature = "host")]
+        "deploy"
+            if args.iter().any(|arg| arg == "--plan")
+                && (value["steps"].is_array() || value["program"].is_string()) =>
+        {
+            print!("{}", planned(value))
+        }
         _ => println!("{}", escaped(&format!("{value:#}"))),
+    }
+}
+
+/// `kscript deploy --plan` for a person: each step with its number, and what a
+/// program is fed over several lines, so that it can be reviewed.
+#[cfg(feature = "host")]
+fn planned(plan: &Value) -> String {
+    // The lines of a value: JSON that is fed as text is laid out too.
+    let lines = |value: &Value| {
+        let held = value.as_str().map(|text| {
+            serde_json::from_str::<Value>(text)
+                .ok()
+                .filter(|held| held.is_object() || held.is_array())
+                .map_or_else(|| text.to_owned(), |held| format!("{held:#}"))
+        });
+        let text = held.unwrap_or_else(|| format!("{value:#}"));
+        text.lines()
+            .map(|line| format!("    {}\n", clean(line)))
+            .collect::<String>()
+    };
+    let words = |value: &Value| {
+        value
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(clean)
+            .collect::<Vec<_>>()
+    };
+    let steps = plan["steps"]
+        .as_array()
+        .map_or_else(|| vec![plan], |steps| steps.iter().collect());
+    let mut out = String::new();
+    for (at, step) in steps.iter().enumerate() {
+        out += &format!("Step {} of {}\n", at + 1, steps.len());
+        let mut command = vec![clean(step["program"].as_str().unwrap_or_default())];
+        command.extend(words(&step["args"]));
+        out += &format!("  {}\n", command.join(" "));
+        for (key, value) in step.as_object().into_iter().flatten() {
+            // `passEnv`, `exec` and `settings` stand once, after the steps.
+            let other = matches!(
+                key.as_str(),
+                "program" | "args" | "steps" | "passEnv" | "exec" | "settings"
+            );
+            if other || value.is_null() {
+                continue;
+            }
+            if key == "required" {
+                if !words(value).is_empty() {
+                    out += &format!("  required  {}\n", words(value).join(", "));
+                }
+            } else {
+                out += &format!("  {}\n{}", clean(key), lines(value));
+            }
+        }
+    }
+    for (key, label) in [("exec", "Programs"), ("passEnv", "Variables to pass")] {
+        if !words(&plan[key]).is_empty() {
+            out += &format!("{label}  {}\n", words(&plan[key]).join(", "));
+        }
+    }
+    if !plan["settings"].is_null() {
+        out += &format!("Settings\n{}", lines(&plan["settings"]));
+    }
+    out
+}
+
+#[cfg(all(test, feature = "host"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_plan_is_numbered_and_its_input_is_laid_out() {
+        let plan = json!({"steps": [
+            {"program": "docker", "args": ["compose", "up"], "required": ["KEY"],
+             "input": "{\"services\":{\"web\":{\"image\":\"a\"}}}"},
+            {"program": "ssh", "args": ["host"], "input": "first\nsecond\u{1b}[2J", "required": []}
+        ], "exec": ["docker", "ssh"], "passEnv": ["KEY"]});
+        let shown = planned(&plan);
+        for line in [
+            "Step 1 of 2\n  docker compose up\n",
+            "  required  KEY\n",
+            "      \"web\": {\n",
+            "Step 2 of 2\n  ssh host\n  input\n    first\n    second\u{fffd}[2J\n",
+            "Programs  docker, ssh\nVariables to pass  KEY\n",
+        ] {
+            assert!(shown.contains(line), "{line:?} in {shown}");
+        }
+        assert!(!shown.contains('\u{1b}'));
+        let one = planned(&json!({"program": "docker", "args": [], "input": "x", "required": []}));
+        assert!(one.starts_with("Step 1 of 1\n  docker\n"), "{one}");
     }
 }
 
