@@ -16,7 +16,7 @@ const KEYS: &str = "n*schemaVersion s*name s*version s*kind o*check o*fmt o*test
 const DEPENDENCY: &str = "s*path s*version l*labels o*pin b*service b*listen \
     b*write b*edit b*handlers l*host blshared sacommit sasha256";
 const HTTP: &str = "l*contentSecurityPolicy l*cacheControl l*referrerPolicy l*openerPolicy \
-    l*permissionsPolicy l*cookieDomains l*redirectOrigins l*sessionSameSite n*port \
+    l*permissionsPolicy l*cookieDomains l*redirectOrigins l*sessionSameSite l*sessionCookie n*port \
     s*origin o*headers l*corsOrigins l*corsHeaders l*corsPaths b*corsCredentials s*bodyLimit s*uploadLimit s*log";
 const ENVIRONMENT: &str = "o*settings n*port s*origin b*default";
 /// How often a wrong part is looked for by leaving some out.

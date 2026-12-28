@@ -130,13 +130,18 @@ fn list(key: &str, value: &Value) -> Result<Vec<String>, Wrong> {
         "cookieDomains" => domain_name,
         "redirectOrigins" => https_origin,
         "sessionSameSite" => same_site,
+        "sessionCookie" => cookie_name,
         "corsOrigins" => |value| value == "*" || origin(value),
         "corsHeaders" => token,
         "corsPaths" => path,
         _ => return Err((format!("/http/{key}"), String::new())),
     };
     // One answer only, so a manifest can never hold both.
-    let limit = if key == "sessionSameSite" { 1 } else { 16 };
+    let limit = if matches!(key, "sessionSameSite" | "sessionCookie") {
+        1
+    } else {
+        16
+    };
     let items = value.as_array().filter(|l| (1..=limit).contains(&l.len()));
     let Some(items) = items else {
         let help = format!("Give a list of 1 to {limit}");
@@ -285,6 +290,10 @@ fn advice(key: &str, value: &str) -> String {
             [here, secure].into_iter().find(ok)
         }
         "corsPaths" => Some(format!("/{}", fixed.trim_matches('/'))).filter(|text| path(text)),
+        "sessionCookie" => {
+            let name = fixed.strip_prefix("__host-").unwrap_or(&fixed);
+            Some(name.to_owned()).filter(|name| cookie_name(name))
+        }
         _ => None,
     };
     match (near, key) {
@@ -307,6 +316,18 @@ fn size(text: &str) -> Option<u64> {
     let count: u64 = number.parse().ok()?;
     (count.to_string() == number).then_some(())?;
     count.checked_mul(unit)
+}
+
+// What follows `__Host-` in the name of the sign-in cookie. The names of the
+// other cookies that libraries keep are taken.
+fn cookie_name(value: &str) -> bool {
+    (1..=32).contains(&value.len())
+        && value.starts_with(|c: char| c.is_ascii_lowercase())
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        && !matches!(value, "guest" | "visit")
+        && !value.starts_with("oidc")
 }
 
 // The sign-in cookies' SameSite. `None` and other spellings are never accepted.
