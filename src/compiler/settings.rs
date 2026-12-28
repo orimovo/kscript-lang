@@ -636,7 +636,10 @@ impl<'a> Context<'a> {
                         .filter_map(|(_, name)| name[path.len()..].split('.').next())
                         .collect();
                     let near = crate::modules::nearest(key, names.into_iter());
-                    if layer.shared && near.is_none() {
+                    // `jobs` in `config({..})` names the queue of the local
+                    // service, so it needs no setting of the application.
+                    let queue = layer.pointer.is_none() && full == "jobs";
+                    if queue || layer.shared && near.is_none() {
                         continue;
                     }
                     let text = format!("No setting is named {full}");

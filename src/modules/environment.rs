@@ -145,6 +145,16 @@ fn real(root: &Path) -> PathBuf {
     root.canonicalize().unwrap_or_else(|_| root.to_owned())
 }
 
+/// The `config({..})` of the environment chosen for the project at `root`, or
+/// nothing while none is chosen.
+#[cfg(all(feature = "host", feature = "ide"))]
+pub(crate) fn decided_config(root: &Path) -> Option<Option<Value>> {
+    STATE.with_borrow(|s| {
+        let (at, chosen) = s.chosen.as_ref()?;
+        (*at == real(root)).then(|| chosen.config.clone())
+    })
+}
+
 /// `launch` evaluated a declared run environment.
 pub(crate) fn decided(root: &Path, chosen: Chosen) {
     STATE.with_borrow_mut(|s| s.chosen = Some((real(root), chosen)));

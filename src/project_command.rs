@@ -821,6 +821,47 @@ pub(crate) fn launch_setups(root: &Path) -> Result<(Value, Option<String>)> {
     Ok((registry.list("run"), first))
 }
 
+/// The `config({..})` of the launch setup that a command runs in, for one that
+/// `launch` does not start: `worker`, `queue` and `schedule`. The environment is
+/// chosen as a run chooses it.
+#[cfg(all(feature = "host", feature = "ide"))]
+pub(crate) fn launch_config(root: &Path, args: &[String]) -> Result<Option<Value>> {
+    if let Some(known) = environment::decided_config(root) {
+        return Ok(known);
+    }
+    let Some((app, omit, specs)) = launches(root.to_owned())? else {
+        return Ok(None);
+    };
+    let mut options = args.iter().take_while(|word| *word != "--");
+    let flag = options.find(|word| *word == "--env").and(options.next());
+    let mut selected = flag.cloned().or_else(|| env::var("KSCRIPT_ENV").ok());
+    if selected.as_deref() == Some("none") {
+        return Ok(None);
+    }
+    let registry = registry::Registry::discover(&app, &omit, &specs)?;
+    if selected.is_none() {
+        let (mut base, broken) = environment::lines(&app.root, ".env", &BTreeMap::new())?;
+        selected = environment::noted(&mut base, &broken)?;
+    }
+    if selected.is_none() {
+        selected = registry.dotenv_target()?;
+    }
+    if let Some(name) = &selected
+        && !registry.targets.contains_key(name)
+    {
+        return Ok(None);
+    }
+    let Ok((name, target)) = registry.select(selected.as_deref(), "--env") else {
+        return Ok(None);
+    };
+    if selected.is_none() && environment::guarded(name) || target.provider != "kscript/run" {
+        return Ok(None);
+    }
+    registry.verify("deploy", false, true)?;
+    let setup = registry.evaluate(name, target, false)?;
+    Ok(setup.get("overrides").cloned())
+}
+
 /// The words of `run(args:)`, none when the setup has none.
 #[cfg(feature = "host")]
 fn entry_words(given: &Value) -> Option<Vec<String>> {
