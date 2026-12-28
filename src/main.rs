@@ -1014,6 +1014,31 @@ fn fast_build(
         .map_err(|message| diagnostic("KS_BUILD", &message))
 }
 
+/// `--out PATH --target SYSTEM [--parts DIR]`, for one of the systems that have
+/// a runtime in each release.
+#[cfg(all(feature = "host", feature = "fast-build"))]
+fn cross_target(args: &[String]) -> Option<(&str, &str, Option<std::path::PathBuf>)> {
+    let (args, parts) = match args {
+        [rest @ .., flag, folder] if flag == "--parts" => {
+            (rest, Some(std::path::PathBuf::from(folder)))
+        }
+        _ => (args, None),
+    };
+    let [out_flag, out, flag, system] = args else {
+        return None;
+    };
+    let known = [
+        "macos-arm64",
+        "macos-x64",
+        "windows-x64",
+        "windows-arm64",
+        "linux-x64",
+        "linux-arm64",
+    ];
+    (out_flag == "--out" && flag == "--target" && known.contains(&system.as_str()))
+        .then_some((out, system, parts))
+}
+
 fn build_target(args: &[String]) -> (&[String], bool) {
     if let [rest @ .., flag, target] = args
         && flag == "--target"
@@ -1408,6 +1433,32 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
             return Ok(ExitCode::SUCCESS);
         }
         let locked = options.last().is_some_and(|s| s == "--locked");
+        #[cfg(all(feature = "host", feature = "fast-build"))]
+        if let Some((out, system, parts)) =
+            cross_target(&options[..options.len() - usize::from(locked)])
+        {
+            let dev = environment != "prod";
+            let all = |first| modules::mistakes::program(first, Path::new(file), dev);
+            let loaded = modules::load(Path::new(file), dev).map_err(all)?;
+            modules::lock_auto(&loaded, locked)?;
+            let carried = built_files::carried(&loaded[0].project.root)?;
+            // The runtime reads one form of a program, and no shortcut of it.
+            let mut compiled = compiler::compile(&loaded).map_err(all)?;
+            compiled.trace(&loaded[0].path, true);
+            let mut program = compiled.program;
+            program.prune();
+            program.arm_reads();
+            let program = image::whole(&program)?;
+            app_build::cross(&program, &carried.pack, Path::new(out), system, parts)?;
+            let mut result = json!({"executable":out,"target":system});
+            carried.tell(&mut result);
+            // Apple silicon starts no program whose signature does not fit it.
+            if system.starts_with("macos-") {
+                result["next"] = json!(format!("On the Mac: codesign --force --sign - {out}"));
+            }
+            terminal::result(&args, &result, human);
+            return Ok(ExitCode::SUCCESS);
+        }
         let (flags, musl) = build_target(&options[..options.len() - usize::from(locked)]);
         // Only the final executable of a one-shot native build.
         let (flags, release) = match flags {

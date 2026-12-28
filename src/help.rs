@@ -182,6 +182,7 @@ Examples
         "build" if cfg!(feature = "fast-build") => {
             r#"kscript build FILE (--out PATH | --session) [--fast | --native [--release]]
               [--target x86_64-unknown-linux-musl] [--no-places] [--locked]
+  kscript build [FILE] --out PATH --target SYSTEM [--parts DIR] [--locked]
   kscript build [FILE] --app [--out DIR] [--target NAME,...] [--service PATH]
               [--parts DIR] [--locked]
 

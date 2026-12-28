@@ -137,6 +137,8 @@ A correct program compiles once, and stops at its first mistake if it has one. [
 
 The [current release matrix](https://github.com/orimovo/kscript/blob/master/.github/workflows/release.yml) describes build targets. Confirm actual hardware, minimum OS versions, SDK licences, linker availability and native smoke coverage for each. Track compiler host and executable target separately. Add ARM32 and RISC-V only when toolchains, test hardware and support ownership exist. Do not promise every CPU.
 
+`kscript build main.kscript --out app.exe --target windows-x64` makes a program for another system: `macos-arm64`, `macos-x64`, `windows-x64`, `windows-arm64`, `linux-x64` or `linux-arm64`. It takes that system's runtime from the release of this version, checked against its `SHA256SUMS`, or from `--parts DIR`. A program for macOS has to be signed on a Mac before Apple silicon starts it: `codesign --force --sign - app`.
+
 Proposed commands include `kscript run`, `check`, `test`, `build --release`, `build --target linux-arm64`, `serve`, `fmt`, `lint`, `bench`, `profile`, `docs`, `agents` and `mcp`. Bundle no external KScript or .NET installation requirement for native outputs. Document OS libraries, certificates, assets and desktop resources explicitly.
 
 ## The application experience

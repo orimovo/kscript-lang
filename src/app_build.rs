@@ -354,6 +354,39 @@ impl Parts<'_> {
     }
 }
 
+/// `kscript build FILE --out PATH --target SYSTEM`: a program for another
+/// system, put into that system's runtime of this release. Nothing of the
+/// runtime runs here.
+pub fn cross(
+    image: &[u8],
+    files: &[u8],
+    out: &Path,
+    system: &str,
+    folder: Option<PathBuf>,
+) -> Result<()> {
+    let asked = Asked {
+        parts: folder,
+        ..Default::default()
+    };
+    let work = std::env::temp_dir();
+    let parts = Parts {
+        asked: &asked,
+        work: &work,
+        home: global_root()?,
+    };
+    let program = parts.program(image, files, system)?;
+    let lost = |_| failed("The program could not be written");
+    // A file of this name is not written over.
+    let mut file = fs::File::create_new(out).map_err(lost)?;
+    std::io::Write::write_all(&mut file, &program).map_err(lost)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(out, fs::Permissions::from_mode(0o755)).map_err(lost)?;
+    }
+    Ok(())
+}
+
 /// The digest of one file, which a list names once.
 fn listed<'a>(sums: &'a str, name: &str) -> Option<&'a str> {
     let mut found = sums.lines().filter_map(|line| {
