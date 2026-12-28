@@ -53,7 +53,8 @@ class AptChecks(unittest.TestCase):
                 apt.install("invalid")
 
     def test_both_profiler_jobs_use_their_checkout(self):
-        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+        workflow = "".join((ROOT / ".github/workflows" / file).read_text()
+                           for file in ("ci-package-x64.yml", "ci-benchmarks.yml"))
         for directory in (".", "./candidate"):
             self.assertIn(f"uses: {directory}/.github/actions/apt\n        with:\n          package: valgrind", workflow)
 
