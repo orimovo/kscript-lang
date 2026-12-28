@@ -6122,6 +6122,10 @@ impl Compiler<'_, '_> {
             }
             _ => return self.value_call(target, args),
         };
+        #[cfg(feature = "host")]
+        if name == "wait" && owner == self.module && !self.cx.names[owner].contains_key("wait") {
+            return self.wait(args);
+        }
         let id = *self.cx.names[owner]
             .get(name.as_str())
             .ok_or_else(|| self.unknown_call(owner, target, name, args))?;
@@ -6141,6 +6145,23 @@ impl Compiler<'_, '_> {
             return result;
         }
         self.bind_call(owner, id, args, None)
+    }
+    /// `wait(2s)`: the script does nothing for that long. It takes nothing
+    /// from outside, so it needs no grant, and `--deadline` still ends it.
+    #[cfg(feature = "host")]
+    fn wait(&mut self, args: &[Arg]) -> Result<String> {
+        let [time] = args else {
+            let message = "wait takes one duration, as in wait(2s)";
+            return Err(err("KS_ARGUMENT", self.at, message));
+        };
+        if time.label.is_some() {
+            return Err(err("KS_ARGUMENT", self.at, "wait takes no names"));
+        }
+        let given = self.expr_for(&time.value, "duration")?;
+        self.cast(&given, "duration", Some(&time.value))?;
+        let key = self.key("hostSleep");
+        self.emit(Op::Host(key));
+        Ok("bool".into())
     }
     /// Every default that is filled in comes through here, whatever it holds:
     /// a literal anywhere in it can leave out a field, which fills another.

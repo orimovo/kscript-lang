@@ -1212,3 +1212,23 @@ fn locals_count_live_slots_not_declarations() {
     let inner: String = (0..4097).map(|i| format!("let a{i} = {i}\n")).collect();
     Script::new(&format!("if true {{\n{inner}}}")).fails("check", "KS_LIMIT");
 }
+
+/// Parity row 01-028.
+#[cfg(feature = "host")]
+#[test]
+fn wait_pauses_with_no_grant_and_the_deadline_ends_it() {
+    let s = Script::new("fn nap() => wait(1ms)\nwait(20ms)\nnap()\necho 'done'\n");
+    let started = std::time::Instant::now();
+    assert_eq!(s.run(), "done");
+    assert!(started.elapsed() >= std::time::Duration::from_millis(20));
+    s.native(&s.0.join("main.test.kscript"), "done\n", 0);
+    let out = Script::new("wait(1m)\n").call("run", &["--deadline", "1"], 3);
+    assert_eq!(out["code"], "KS_TIMEOUT", "{out}");
+    Script::new("wait(2)\n").fails("check", "KS_TYPE");
+    Script::new("let a = parallel { a: wait(1ms) }\n").fails("check", "KS_PARALLEL");
+    // A function of the file keeps the name.
+    assert_eq!(
+        Script::new("fn wait(n: int): int => n\necho wait(2)\n").run(),
+        "2"
+    );
+}

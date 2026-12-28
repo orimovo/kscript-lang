@@ -1214,6 +1214,15 @@ for n in 0..10 {
 }
 ```
 
+## Wait
+
+`wait(2s)` pauses the script. It takes a [duration](native-types.md) of at most 15 minutes and needs no permission. A request's time limit and `--deadline` still end it, with `KS_TIMEOUT`. A function of the file with the same name is used instead.
+
+```kscript
+echo "Trying again in a moment"
+wait(100ms)
+```
+
 ## Parallel blocks
 
 `parallel { name: value, ... }` evaluates independent values and returns one record. **Its reads can run at the same time.** Entries are still evaluated in the order written, and in `host` builds the file, provider and Redis reads of later ones are started early ([limits](security.md#reading-ahead)). Calculations are not sped up: only the experimental `parallel-exec` build feature joins those, in `kscript run` ([plan](../plans/plan-runtime.md#1-join-independent-expressions-within-one-scope)). Use a block for two or more slow reads. For small local files it costs slightly more than it saves.
