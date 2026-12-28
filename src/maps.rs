@@ -19,7 +19,7 @@ use std::{
 const FEW: usize = 8;
 /// A written map compares up to this many keys one by one, also with an index:
 /// a key of a running program is short, and hashing one costs more.
-const SCAN: usize = 16;
+const SCAN: usize = 12;
 const FREE: u64 = u64::MAX;
 
 /// Where the entries of a `HashMap` stand: the upper half of a slot is the

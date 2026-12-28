@@ -8,7 +8,7 @@ programs and on the health request of the starter. No budget or baseline changed
 | Cut | Gain | Cost |
 | --- | --- | --- |
 | The GNU template packs its relocations (`-z pack-relative-relocs`), as musl does | 58,784 bytes, and 66,704 with the other changes | None measured. It needs glibc 2.36, which [built programs](../docs/install.md) need already |
-| A written map compares up to 32 keys one by one, also with an index (`SCAN` in `src/maps.rs`) | 5,620 instructions for a health request | A missed key in a map of 9 to 32 keys is compared with each |
+| A written map compares up to 32 keys one by one, also with an index (`SCAN` in `src/maps.rs`, 12 since the follow-up) | 5,620 instructions for a health request | A missed key in a map of 9 to 32 keys is compared with each |
 
 ## Before and after
 

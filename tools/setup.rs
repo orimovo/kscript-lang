@@ -586,9 +586,6 @@ fn place_services(
         return Err("Stop the running site first: kscript-services is in use. Nothing was changed.".into());
     }
     executable(&stage.join(SERVICES), &bytes)?;
-    if kept() && !same {
-        println!("Replaced the kscript-services beside kscript with the one of this release");
-    }
     Ok(WITH_SERVICES)
 }
 
@@ -680,6 +677,12 @@ fn install_with(
     )?;
     #[cfg(production)]
     let ours = OURS;
+    // What was there and what goes there, to say so once it is installed.
+    #[cfg(not(production))]
+    let replaced = matches!(
+        (fs::read(bin.join(SERVICES)), fs::read(stage.join(SERVICES))),
+        (Ok(old), Ok(new)) if old != new
+    );
     let tag = verify(&stage)?;
     // Production installs no catalogue, so there is nothing to roll back.
     if !PRODUCTION {
@@ -710,6 +713,11 @@ fn install_with(
         "developer"
     };
     println!("Installed KScript {VERSION} ({profile})");
+    // Said only now: a setup that fails puts the old one back.
+    #[cfg(not(production))]
+    if replaced {
+        println!("Replaced the kscript-services beside kscript with the one of this release");
+    }
     println!("  CLI      {}", bin.join(CLI).display());
     #[cfg(not(production))]
     if !Command::new(bin.join(CLI))
