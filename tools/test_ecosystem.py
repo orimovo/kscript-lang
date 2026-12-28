@@ -48,6 +48,11 @@ class Classify(unittest.TestCase):
                     self.assertEqual(e.lane_for(args, part), lane)
             self.assertEqual(e.lane_for(["-B", "tests/future.py"], part), "default")
 
+    def test_a_lane_where_nothing_passed_hides_no_count_of_the_others(self):
+        workflow = (Path(e.__file__).parents[1] / ".github/workflows/compatibility.yml").read_text()
+        job = workflow.split("\n  ecosystem:\n", 1)[1].split("    steps:", 1)[0]
+        self.assertIn("passed: ${{ steps.libraries.outputs.passed != '0' && steps.libraries.outputs.passed || '' }}", job)
+
     def test_service_lanes_prepare_redis_before_running_the_list(self):
         workflow = (Path(e.__file__).parents[1] / ".github/workflows/compatibility.yml").read_text()
         setup = workflow.split("\n  ecosystem:\n", 1)[1].split("      - name: Run every library test", 1)[0]
