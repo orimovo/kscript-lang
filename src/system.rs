@@ -2198,13 +2198,75 @@ fn test_clock() -> std::sync::MutexGuard<'static, Option<Option<i64>>> {
 #[cfg(feature = "testing")]
 pub(crate) fn real_clock() {
     *test_clock() = Some(None);
+    publish_clock();
+}
+
+/// Where a provider of a test reads the held time: a file in a folder of this
+/// run that only this user can open. Only a `kscript-services` built with
+/// `test-clock` looks at it.
+#[cfg(feature = "testing")]
+static CLOCK_FILE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+#[cfg(feature = "testing")]
+pub(crate) fn clock_file() -> Option<&'static PathBuf> {
+    let in_test = test_clock().is_some()
+        || std::env::var_os("KSCRIPT_TEST_CHILD").is_some()
+        || std::env::var_os("KSCRIPT_TEST_WORKER").is_some();
+    if !in_test {
+        return None;
+    }
+    let file = CLOCK_FILE.get_or_init(|| {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH);
+        let name = format!(
+            "kscript-clock-{}-{}",
+            std::process::id(),
+            now.map_or(0, |time| time.as_nanos())
+        );
+        std::env::temp_dir().join(name).join("clock")
+    });
+    publish_clock();
+    Some(file)
+}
+
+#[cfg(feature = "testing")]
+fn publish_clock() {
+    let Some(file) = CLOCK_FILE.get() else {
+        return;
+    };
+    let Some(folder) = file.parent() else {
+        return;
+    };
+    #[cfg_attr(not(unix), allow(unused_mut))]
+    let mut builder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    // A folder that another made is never written into.
+    if builder.create(folder).is_err() && !file.exists() {
+        return;
+    }
+    let new = folder.join("new");
+    let text = held_time().map_or_else(String::new, |at| at.to_string());
+    if std::fs::write(&new, text).is_ok() {
+        let _ = std::fs::rename(&new, file);
+    }
+}
+
+/// Removes the folder of the clock file when a test file is done.
+#[cfg(feature = "testing")]
+pub(crate) fn drop_clock_file() {
+    if let Some(folder) = CLOCK_FILE.get().and_then(|file| file.parent()) {
+        let _ = std::fs::remove_dir_all(folder);
+    }
 }
 
 fn set_clock(_at: Option<i64>) -> Result<Val, &'static str> {
     #[cfg(feature = "testing")]
-    if let Some(held) = test_clock().as_mut() {
-        *held = _at;
-        return Ok(Val::Bool(true));
+    {
+        let set = test_clock().as_mut().map(|held| *held = _at).is_some();
+        if set {
+            publish_clock();
+            return Ok(Val::Bool(true));
+        }
     }
     Err("KS_TEST_ONLY")
 }

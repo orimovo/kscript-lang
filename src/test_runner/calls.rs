@@ -103,6 +103,7 @@ pub(super) fn offer(
 }
 
 pub(super) fn withdraw() {
+    system::drop_clock_file();
     super::servers::end();
     crate::process::end_all();
     *lock(&FILE) = None;

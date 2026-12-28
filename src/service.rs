@@ -255,6 +255,11 @@ impl Channel {
         if workers > 0 {
             command.env(WORKERS, workers.to_string());
         }
+        // A provider that a test build made reads the held time there.
+        #[cfg(feature = "testing")]
+        if let Some(file) = crate::system::clock_file() {
+            command.env("KSCRIPT_TEST_CLOCK_FILE", file);
+        }
         #[cfg(feature = "ide")]
         apart(&mut command);
         let mut child = crate::process::start(&mut command).map_err(|_| IO)?;

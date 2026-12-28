@@ -260,6 +260,10 @@ pub(crate) const ENVIRONMENT: &[(&str, &str)] = &[
         "Internal: the time that a test holds, for the commands and scripts that it starts.",
     ),
     (
+        "KSCRIPT_TEST_CLOCK_FILE",
+        "Internal: the file where a test run writes the time it holds, for a `kscript-services` built with `test-clock`.",
+    ),
+    (
         "KSCRIPT_TEST_CHILD",
         "Internal: set for a program of this command that a test starts. It runs in no production environment and takes no listener by itself.",
     ),
