@@ -155,7 +155,7 @@ Pull requests measure the default `--fast` build. The [nightly run](../.github/w
 For x86-64 Linux GNU release templates the build uses the same identical
 code folding as the CLI when Rust supplies LLD and no custom linker was
 selected. Those release templates also use four-byte function alignment for
-the image crate and an LLVM inlining threshold of 160. Keep the image at
+the image crate and an LLVM inlining threshold of 200. Keep the image at
 optimisation level 2 with overflow checks. The deployed check measures the
 resulting standalone program, including its request instruction counts.
 Keep the baseline and its 10% limit unchanged when testing linker changes.

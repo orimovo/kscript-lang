@@ -330,7 +330,7 @@ fn templates(
             command.args([
                 "--",
                 "-Cllvm-args=-align-all-functions=2",
-                "-Cllvm-args=-inline-threshold=160",
+                "-Cllvm-args=-inline-threshold=200",
             ]);
         }
         let status = command.status().expect("Cannot build the KScript host");
