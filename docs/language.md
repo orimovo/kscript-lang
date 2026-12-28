@@ -1244,6 +1244,14 @@ echo "Trying again in a moment"
 wait(100ms)
 ```
 
+## The computer
+
+`os.name` is `linux`, `macos` or `windows`. `script.dir` is the folder of the file that was started; in a built program it is the folder of the program. Neither needs a permission, and a variable or import of your own named `os` or `script` is used instead. `script.dir` is for your application's files: a package gets it as an argument (`KS_GRANT`).
+
+```kscript
+echo "Running on {os.name}"
+```
+
 ## Parallel blocks
 
 `parallel { name: value, ... }` evaluates independent values and returns one record. **Its reads can run at the same time.** Entries are still evaluated in the order written, and in `host` builds the file, provider and Redis reads of later ones are started early ([limits](security.md#reading-ahead)). Calculations are not sped up: only the experimental `parallel-exec` build feature joins those, in `kscript run` ([plan](../plans/plan-runtime.md#1-join-independent-expressions-within-one-scope)). Use a block for two or more slow reads. For small local files it costs slightly more than it saves.

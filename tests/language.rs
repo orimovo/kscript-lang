@@ -1535,3 +1535,47 @@ fn timings_name_each_function_with_its_calls() {
     assert_eq!(calls("twice").as_deref(), Some("2"), "{report}");
     assert_eq!(calls("both").as_deref(), Some("1"), "{report}");
 }
+
+/// Parity rows 01-097 and 01-098.
+#[cfg(feature = "host")]
+#[test]
+fn the_system_and_the_scripts_folder_need_no_grant() {
+    let s = Script::new("fn here(): string => script.dir\necho \"{os.name} {here()}\"\n");
+    let folder = s.0.canonicalize().unwrap();
+    let folder = folder.to_str().unwrap().trim_start_matches(r"\\?\");
+    let shown = format!("{} {folder}", std::env::consts::OS);
+    assert_eq!(s.run(), shown);
+    // A built program is in the folder that it was built into.
+    s.native(&s.0.join("main.test.kscript"), &format!("{shown}\n"), 0);
+    // A name of the file's own wins.
+    assert_eq!(
+        Script::new("let os = {name: 'mine'}\necho os.name\n").run(),
+        "mine"
+    );
+    Script::new("echo os.arch\n").fails("check", "KS_NAME");
+    // A package does not learn where the application is.
+    let library = serde_json::json!({"schemaVersion": 1, "name": "acme/where", "kind": "library",
+        "version": "1.0.0", "exports": {".": "index.kscript"}, "capabilities": [],
+        "dependencies": {}});
+    let p = crate::support::program::Program::new(
+        "import \"acme/where\" as where\necho where.folder()\n",
+    )
+    .file(
+        "kscript.json",
+        r#"{"schemaVersion":1,"dependencies":{"acme/where":{"path":"where"}}}"#,
+    )
+    .file("where/kscript.json", &library.to_string())
+    .file(
+        "where/index.kscript",
+        "export fn folder(): string => script.dir\n",
+    );
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_kscript"))
+        .current_dir(&p.0)
+        .args(["check", "main.kscript", "--json"])
+        .output()
+        .unwrap();
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains("KS_GRANT"),
+        "{out:?}"
+    );
+}

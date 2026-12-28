@@ -175,6 +175,10 @@ fn execute(graph: &[modules::Module], broken: &mut dyn FnMut(Value) -> Value) ->
     crate::checked::thrown();
     #[cfg(all(feature = "testing", feature = "host"))]
     let before = settings().timeout.map(crate::system::within);
+    #[cfg(feature = "host")]
+    if let Some(entry) = graph.first() {
+        crate::system::script_at(&entry.path);
+    }
     let mut output = Output::held();
     let started = std::time::Instant::now();
     let result = code.program.run_to(

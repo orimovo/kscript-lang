@@ -1677,7 +1677,8 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         | "hostNote" | "hostTell" | "hostCookie" | "hostReadOrNull" => 2,
         "hostSeal" => 3,
         "hostReadLines" | "hostApp" => 4,
-        "hostClock" | "hostTerminal" | "hostNear" | "hostInRequest" | "hostCookies" => 0,
+        "hostClock" | "hostTerminal" | "hostNear" | "hostInRequest" | "hostCookies" | "hostOs"
+        | "hostScript" => 0,
         "hostSleep" => 1,
         "hostLogs" | "hostPeer" => 1,
         "hostRunning" => 2,
@@ -1761,6 +1762,8 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
                 | "hostByteLength"
                 | "hostInRequest"
                 | "hostClock"
+                | "hostOs"
+                | "hostScript"
                 | "hostRandom"
                 | "hostEnv"
                 | "hostTerminal"
@@ -1905,6 +1908,8 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
             ],
         ) => host.app(app, kind, name, args, deadline),
         ("hostClock", []) => clock(),
+        ("hostOs", []) => Ok(Val::Str(std::env::consts::OS.into())),
+        ("hostScript", []) => script_folder().map(|folder| Val::Str(folder.into())),
         ("hostSleep", [Val::Duration(time)]) => {
             sleep(*time, host.deadline.into_iter().chain(host.until).min())
         }
@@ -2403,6 +2408,32 @@ fn scratch_args(name: &str, args: &[Val]) -> Checked<Option<Vec<Val>>> {
             .chain(args.iter().skip(names).cloned())
             .collect(),
     ))
+}
+
+/// The folder of the script that runs. A built program has none, and then it
+/// is the folder of the program itself.
+static SCRIPT_FOLDER: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+
+/// Tells what `script.dir` is, from the file that a command starts with.
+#[cfg_attr(not(feature = "ide"), allow(dead_code))]
+pub fn script_at(file: &std::path::Path) {
+    let file = file.canonicalize().unwrap_or_else(|_| file.to_owned());
+    if let Ok(mut script) = SCRIPT_FOLDER.lock() {
+        *script = file.parent().map(std::path::Path::to_owned);
+    }
+}
+
+fn script_folder() -> Checked<String> {
+    let told = SCRIPT_FOLDER.lock().map_err(|_| "KS_IO")?.clone();
+    let folder = match told {
+        Some(folder) => folder,
+        None => {
+            let program = std::env::current_exe().map_err(|_| "KS_IO")?;
+            program.parent().ok_or("KS_IO")?.to_owned()
+        }
+    };
+    let folder = folder.to_str().ok_or("KS_UTF8")?;
+    Ok(folder.trim_start_matches(r"\\?\").to_owned())
 }
 
 /// The longest that one `sleep` may ask for, in milliseconds.

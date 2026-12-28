@@ -1,6 +1,6 @@
 # Language: old KScript against native
 
-[All areas](README.md). 110 of 129 work.
+[All areas](README.md). 111 of 129 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -100,8 +100,8 @@
 | 01-094 | Record from the route: inject | ✅ Works |  | fn show(book: Book) for /books/:book, with ->can(policy) for 403 (docs/language.md:1582) Test: tests/model_binding.rs |  |  |
 | 01-095 | Convert money with an exchange rate | ✅ Works, written differently |  | `kscript/money`: `price->convert("GBP", fx)` with rates set once by `money.rates`. Test: kscript-libraries libraries/kscript-money/src/money.test.kscript `testRates` |  |  |
 | 01-096 | Built-in variables e, pi, tau and vars | ✅ Works, written differently |  | No built-in variables. Write const pi = 3.141592653589793 Test: tests/language.rs |  |  |
-| 01-097 | Computer facts: $os | 🔨 Partly | low | System name: process.run(["-s"]).output with kscript/process and --exec /usr/bin/uname. User and home: hostEnv in an own package with --read-env HOME | No system name, home, temp folder, user or machine name without a program or an own package, and no way that works on every system |  |
-| 01-098 | This script's path and folder: $script | ❌ Missing | low | paths are relative to the --read folder | No path of the running script |  |
+| 01-097 | Computer facts: $os | 🔨 Partly | low | `os.name` and `script.dir` with no grant; user and home through `--pass-env` (tests/language.rs) | No temp folder path, user or machine name |  |
+| 01-098 | This script's path and folder: $script | ✅ Works | low | `script.dir`, the folder of the script (tests/language.rs). No `script.path` | | |
 | 01-099 | Data of the current request, database, cache and session | ✅ Works, written differently |  | A handler asks for request: http.Request; kscript/sql, kscript/shared and kscript/auth are imported Test: kscript-libraries tests/web.py |  |  |
 | 01-100 | Free session values, such as a cart | 🔨 Partly | high | `auth.session(request)` keeps typed values for a visitor: numbers, lists, maps, structs and enums. Test: kscript-libraries tests/session-values.test.kscript | It needs the provider |  |
 | 01-101 | The event a handler runs for: $event | ✅ Works, written differently |  | A component action takes typed parameters, a socket gives an Event Test: tests/component_dispatch.rs |  |  |
