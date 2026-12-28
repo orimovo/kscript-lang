@@ -62,7 +62,7 @@ impl Peer {
         }
         request.push_str("\r\n");
         let wait = Duration::from_millis(WAIT);
-        let stream = TcpStream::connect_timeout(&site, wait).map_err(|_| "KS_CONNECT")?;
+        let stream = TcpStream::connect_timeout(&site, wait).map_err(|_| "KS_IO")?;
         let _ = stream.set_write_timeout(Some(wait));
         let mut peer = Self {
             stream,
@@ -75,12 +75,12 @@ impl Peer {
                 break at + 4;
             }
             if !peer.more(until)? {
-                return Err("KS_CONNECT");
+                return Err("KS_IO");
             }
         };
         let head = String::from_utf8_lossy(&peer.input[..end]).into_owned();
         let status = head.split(' ').nth(1).and_then(|word| word.parse().ok());
-        let status: i64 = status.ok_or("KS_CONNECT")?;
+        let status: i64 = status.ok_or("KS_IO")?;
         if status != 101 {
             return Ok(Err(status));
         }
@@ -89,7 +89,7 @@ impl Peer {
     }
 
     fn write(&mut self, bytes: &[u8]) -> Result<(), &'static str> {
-        self.stream.write_all(bytes).map_err(|_| "KS_CONNECT")
+        self.stream.write_all(bytes).map_err(|_| "KS_IO")
     }
 
     /// Reads what there is. False when the time is up or the site closed.
