@@ -1,6 +1,6 @@
 # Follow-ups to make and new (K5)
 
-- `make docker` and `make deploy` count a changing route as protected when its handler takes `auth.User` or uses `auth.browser`.
+- `make docker` and `make deploy` count a changing route as protected when its handler takes `auth.User`.
 - The server recipe of a project with sign-in keeps the accounts (`identity` store), with a server library that knows that store. With an older one a note says so.
 - A folder of `paths` in kscript.json that leads outside the project counts for nothing when `make` reads.
 - `agents` in kscript.json refuses a name with `:`.
