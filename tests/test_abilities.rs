@@ -12,12 +12,14 @@ use std::{
 };
 
 const TEST: &str = r#"export struct Ran { code: int, output: string, errors: string, built: string }
+export fn replace(target: function, with: function) { hostTestReplace(target, with) }
+export fn calls(target: function): list<any> => hostTestCalls(target)
 export fn run(file: string): map => hostTestRun(file, "", [])
 export fn build(file: string): Ran => hostTestBuild(file)
 export fn exec(built: string, input: string = "", args: list<string> = []): Ran => hostTestExec(built, input, args)
 export fn cli(words: list<string>, folder: string? = null, env: map? = null): Ran => hostTestCli(words, "", {folder: folder, env: env})
 "#;
-const CLOCK: &str = "export fn sleep(time: duration) { hostSleep(time) }\n";
+const CLOCK: &str = "export fn sleep(time: duration) { hostSleep(time) }\nexport fn millis(): int => hostClock()\nexport fn freeze(at: int?) { hostSetClock(at) }\n";
 const SNEAKY: &str = "export fn nothing() {}\n";
 const STARTER: &str = r#"import "kscript/process" as process
 export fn start(args: list<string>): any => process.run(args)
@@ -1006,4 +1008,84 @@ fn a_signal_to_the_group_leaves_nothing_running() {
             fs::read_dir(&temp).unwrap().next().is_none()
         });
     }
+}
+
+#[test]
+fn a_case_replaces_a_function_of_the_project_and_reads_its_calls() {
+    let test = r#"import "kscript/test" as test
+
+fn rate(from: string, to: string): int => throw Unexpected "the network"
+fn price(amount: int): int => amount * rate("EUR", "NOK")
+fn other(): int => 1
+
+fn testTheRateIsReplaced() {
+    test.replace(rate, fn(from: string, to: string): int => from == "EUR" ? 11 : 0)
+    assert(price(2) == 22)
+    assert(test.calls(rate) == [["EUR", "NOK"]])
+}
+
+fn testAValueOfTheFunctionIsReplacedToo() {
+    test.replace(rate, fn(from: string, to: string): int => 7)
+    let held = rate
+    assert(held("a", "b") == 7)
+    assert(test.calls(rate) == [["a", "b"]])
+}
+
+fn testTheNextCaseHasTheRealOne() {
+    assert(price(1) == 0)
+}
+
+fn testAnotherNumberOfParametersIsRefused() {
+    test.replace(rate, other)
+}
+"#;
+    let p = Project::new(test);
+    let report = p.test(&[]);
+    let cases = report["result"]["cases"].as_array().unwrap();
+    let failed: Vec<_> = cases
+        .iter()
+        .filter(|case| case["passed"] == false)
+        .map(|case| case["name"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(
+        failed,
+        [
+            "testTheNextCaseHasTheRealOne",
+            "testAnotherNumberOfParametersIsRefused"
+        ],
+        "{report}"
+    );
+}
+
+#[test]
+fn a_script_that_a_case_starts_has_the_time_that_the_case_holds() {
+    let test = r#"import "kscript/test" as test
+import "kscript/clock" as clock
+
+fn testHeldTime() {
+    clock.freeze(1000000)
+    let first = test.run("now.kscript")
+    echo first->toJson()
+    assert(first.output == "1000000\n")
+    clock.freeze(clock.millis() + 3600000)
+    assert(test.run("now.kscript").output == "4600000\n")
+}
+
+fn testRealTimeAgain() {
+    assert(test.run("now.kscript").output != "4600000\n")
+}
+"#;
+    let p = Project::new(test);
+    p.write(
+        "app/now.kscript",
+        "import \"kscript/clock\" as clock\necho clock.millis()\n",
+    );
+    let out = p.command(&["lock", "now.kscript"]).output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let report = p.test(&[]);
+    assert_eq!(report["result"]["failed"], 0, "{report}");
 }

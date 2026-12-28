@@ -1373,6 +1373,43 @@ impl Program {
                         _ => None,
                     };
                     let id = method.as_ref().map_or(id, |m| m.body as u32);
+                    #[cfg(feature = "testing")]
+                    if runtime::replaced::any()
+                        && matches!(op, Call(..))
+                        && let Some(with) = {
+                            // The arguments in the order of the parameters.
+                            let first = stack.len().checked_sub(args.len()).ok_or("KS_STACK")?;
+                            let mut ordered = vec![Val::Null; args.len()];
+                            for (&slot, value) in args.iter().zip(&stack[first..]) {
+                                *ordered.get_mut(slot).ok_or("KS_STACK")? = value.clone();
+                            }
+                            runtime::replaced::find(id as usize, &ordered)
+                                .map(|with| (with, ordered))
+                        }
+                    {
+                        let (with, ordered) = with;
+                        let base = locals.len();
+                        let count = self.bodies.get(with.body).ok_or("KS_INSTRUCTION")?.slots;
+                        if frames.len() >= 256 || count < ordered.len() || count > 65_536 - base {
+                            return Err(LIMIT.into());
+                        }
+                        stack.truncate(stack.len() - ordered.len());
+                        locals.resize(base + count, Val::Null);
+                        for (slot, value) in ordered.into_iter().enumerate() {
+                            locals[base + slot] = value;
+                        }
+                        with.restore(&mut locals[base..])?;
+                        frames.push(std::mem::replace(
+                            f,
+                            Frame {
+                                body: with.body,
+                                pc: 0,
+                                base,
+                            },
+                        ));
+                        ops = &self.bodies[with.body].ops;
+                        continue;
+                    }
                     let base = locals.len();
                     let count = self.bodies.get(id as usize).ok_or("KS_INSTRUCTION")?.slots;
                     if frames.len() >= 256 || count > 65_536 - base {

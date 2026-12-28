@@ -188,6 +188,11 @@ pub(crate) fn call(name: &str, args: &[Val]) -> std::result::Result<Val, String>
             lock(&FAKE).get_or_insert_default().replies = Some(replies);
             Ok(Val::Bool(true))
         }
+        ("hostTestReplace", [target, with]) => {
+            crate::runtime::replaced::set(target, with)?;
+            Ok(Val::Bool(true))
+        }
+        ("hostTestCalls", [target]) => Ok(crate::runtime::replaced::calls(target)?),
         ("hostTestSent", []) => {
             let fake = lock(&FAKE);
             let sent = fake.iter().flat_map(|fake| &fake.sent);
@@ -376,7 +381,14 @@ fn restrict(command: &mut Command) {
 }
 
 /// The exit code of that process and what it printed, within the limits.
-fn finished(command: Command, given: String) -> std::result::Result<(i32, String, String), String> {
+fn finished(
+    mut command: Command,
+    given: String,
+) -> std::result::Result<(i32, String, String), String> {
+    // A program that a case starts while it holds the clock sees that time.
+    if let Some(at) = system::held_time() {
+        command.env(system::HELD_TIME, at.to_string());
+    }
     let folder = lock(&BUILT).as_ref().map(|built| built.folder.clone());
     let guard = guard::over(&command, folder).map_err(|_| "KS_TEST_PROCESS")?;
     finished_within(guard, guard::framed(&given), true, LONGEST)

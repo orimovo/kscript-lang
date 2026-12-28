@@ -131,6 +131,8 @@ fn execute(graph: &[modules::Module], broken: &mut dyn FnMut(Value) -> Value) ->
     crate::slots::clear();
     #[cfg(feature = "host")]
     calls::next_case();
+    #[cfg(all(feature = "testing", feature = "host"))]
+    crate::runtime::replaced::start(code.own(), code.wraps());
     #[cfg(feature = "host")]
     crate::settings::clear();
     #[cfg(feature = "host")]
