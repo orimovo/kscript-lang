@@ -1212,6 +1212,9 @@ impl Compiler<'_, '_> {
             own_result: None,
             returned: (usize::MAX, updates::Back::Other),
             kept: None,
+            recur: None,
+            pending: None,
+            by_name: false,
         };
         child.declare("self", c.state.clone(), false)?;
         let mut checked = vec![];
@@ -3791,6 +3794,9 @@ pub(super) struct Lambda {
     /// The name it calls itself by. Such a function is not expanded where it
     /// is called, which would never end, but made into a value there.
     pub(super) own: Option<String>,
+    /// The outer `var`s that such a function changes. Each call gives them
+    /// back, so it is called by its name and is no value to pass on.
+    pub(super) outer: Vec<String>,
 }
 
 impl Lambda {
@@ -3811,6 +3817,7 @@ impl Lambda {
             declared: Some((owner, id)),
             typed: false,
             own: None,
+            outer: vec![],
         }
     }
 }
@@ -3872,6 +3879,7 @@ impl Compiler<'_, '_> {
             declared: None,
             typed: f.result.is_some(),
             own: None,
+            outer: vec![],
         })
     }
 
@@ -3886,8 +3894,28 @@ impl Compiler<'_, '_> {
                 ));
             }
             lambda.own = Some(name.to_owned());
+            lambda.outer = self.changed_outside(f);
         }
         self.bind_function(name, std::rc::Rc::new(lambda))
+    }
+
+    /// The `var`s around `f` that its body changes, by name.
+    fn changed_outside(&self, f: &Function) -> Vec<String> {
+        let written = nullability::written(&f.body, &self.cx.take_names);
+        let mut names: Vec<String> = written.into_iter().map(|(name, _)| name).collect();
+        crate::naming::visit(&f.body, &mut |item| {
+            if let crate::naming::Item::Stmt(stmt) = item
+                && let S::Assign { name, .. } = &stmt.kind
+            {
+                names.push(name.clone());
+            }
+        });
+        names.retain(|name| {
+            !f.params.iter().any(|p| &p.name == name) && self.find(name).is_ok_and(|b| b.mutable)
+        });
+        names.sort();
+        names.dedup();
+        names
     }
 
     pub(super) fn bind_function(&mut self, name: &str, lambda: std::rc::Rc<Lambda>) -> Result<()> {
@@ -3916,8 +3944,13 @@ impl Compiler<'_, '_> {
         }
         if lambda.own.is_some() && args.iter().all(|a| a.label.is_none()) {
             let called = self.at;
+            self.by_name = true;
             let kind = self.own_value(&lambda)?;
-            return self.apply_typed(&kind, args, called, called);
+            let result = self.apply_typed(&kind, args, called, called)?;
+            if !lambda.outer.is_empty() {
+                self.forget_assigned(&lambda.function.body);
+            }
+            return Ok(result);
         }
         let f = &lambda.function;
         if args.len() != f.params.len() || args.iter().any(|a| a.label.is_some()) {

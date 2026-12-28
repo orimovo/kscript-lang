@@ -1832,7 +1832,7 @@ echo reader->read("news")
 
 The method returns `missing` for the empty key. The type handler returns `cached: offline` for the network failure. With an empty fallback it rethrows the failure to the caller.
 
-A `fn` declaration inside a block is sugar for a local function value. It keeps the declared form's typed parameters and can use enclosing bindings. A local function that calls itself needs a written result type. It reads enclosing bindings as they are where it is called from outside, and cannot change them (`KS_IMMUTABLE`). It can be passed on, as in `->filter(even)`.
+A `fn` declaration inside a block is sugar for a local function value. It keeps the declared form's typed parameters and can use enclosing bindings. A local function that calls itself needs a written result type. It reads enclosing bindings as they are where it is called from outside. It can change an enclosing `var`, and the change stays also when the call raises. Such a function is called by its name and is no value to pass on (`KS_IMMUTABLE`). One that changes nothing can be passed on, as in `->filter(even)`. Two local functions cannot call each other.
 
 A local function or an `fn` value with no written result may end without one, or `return` alone, and then gives `null`: `xs->map(fn(x) { echo x })`. A written result is given on every path.
 

@@ -1673,8 +1673,9 @@ fn a_local_function_that_calls_itself_is_checked_like_any() {
         ("fn f(n: int) => f(n)", "KS_SIGNATURE"),
         ("fn f(n: int): int => f(\"a\")\n    echo f(1)", "KS_TYPE"),
         ("fn f(n: int): int => f(n, 2)\n    echo f(1)", "KS_ARGUMENT"),
+        // It may change `total` (tests/local_writes.rs), and is then no value.
         (
-            "fn f(n: int): int {\n        total += n\n        return f(n - 1)\n    }\n    echo f(1)",
+            "fn f(n: int): int {\n        total += n\n        return f(n - 1)\n    }\n    let held: list<function> = [f]",
             "KS_IMMUTABLE",
         ),
     ] {

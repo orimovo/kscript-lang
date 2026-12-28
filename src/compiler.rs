@@ -3056,6 +3056,12 @@ struct Compiler<'a, 'b> {
     /// Where the last call to a declared function ended, and what it gives.
     returned: (usize, updates::Back),
     /// The other mistakes of this body, when all of them are wanted.
+    /// Set in the body of a function that calls itself and changes outer `var`s.
+    recur: Option<closures::Recur>,
+    /// What the next call of a function value gives back.
+    pending: Option<closures::Back>,
+    /// The next function value is made to be called where it is named.
+    by_name: bool,
     kept: Option<Vec<Value>>,
 }
 
@@ -3114,6 +3120,9 @@ impl<'a, 'b> Compiler<'a, 'b> {
             own_result: None,
             returned: (usize::MAX, updates::Back::Other),
             kept: None,
+            recur: None,
+            pending: None,
+            by_name: false,
             function,
             copied: false,
         }

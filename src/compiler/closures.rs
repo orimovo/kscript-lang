@@ -11,10 +11,36 @@ use std::rc::Rc;
 /// The kind of every function value.
 pub(super) const FUNCTION: &str = "function";
 
+/// What the next call gives back to its caller.
+pub(super) enum Back {
+    /// These slots, as a layout of pairs.
+    Layout(usize),
+    /// What the function calling itself changes. Its value was made by the
+    /// instruction named, which is filled in once its body is known.
+    Own(usize),
+}
+
+/// A function that calls itself and changes outer `var`s, in its own body.
+pub(super) struct Recur {
+    slot: usize,
+    signature: u32,
+    /// Where each call of it makes its value and says what it gives back.
+    sites: Vec<(usize, usize)>,
+}
+
+fn passed_on(at: Span) -> Value {
+    let message = "A local function that changes an outer var is called by its name, not passed on";
+    err("KS_IMMUTABLE", at, message)
+}
+
 impl Compiler<'_, '_> {
     // Emit a function value for a resolved `fn`, local or declared function.
     // Each use of the same function shares one body, so `f == f` holds.
     pub(super) fn closure(&mut self, lambda: &Rc<Lambda>) -> Result<String> {
+        let by_name = std::mem::take(&mut self.by_name);
+        if !by_name && !lambda.outer.is_empty() {
+            return Err(passed_on(self.at));
+        }
         self.lambda_work += lambda.size + lambda.bindings.len() * 64;
         if self.lambda_depth >= 12 || self.lambda_work > 1_048_576 {
             return Err(err("KS_LIMIT", self.at, "Function value limit"));
@@ -59,7 +85,17 @@ impl Compiler<'_, '_> {
         // first, built in a temporary slot.
         let first = self.live;
         let mut layout = vec![];
+        let given: Vec<usize> = lambda
+            .outer
+            .iter()
+            .filter_map(|name| lambda.bindings.get(name))
+            .map(|binding| binding.slot)
+            .collect();
+        let mut back = vec![];
         for (binding, dest) in captures {
+            if given.contains(&binding.slot) {
+                back.extend([dest, binding.slot]);
+            }
             let source = if binding.kind == "#lambda" {
                 let inner = self.local_lambda(binding.slot)?.clone();
                 self.closure(&inner)?;
@@ -73,6 +109,9 @@ impl Compiler<'_, '_> {
         }
         let layout = self.layout(layout);
         self.emit(Op::Closure(body as u32, layout as u32, signature as u32));
+        if !lambda.outer.is_empty() {
+            self.pending = Some(Back::Layout(self.layout(back)));
+        }
         if self.live != first {
             self.clear_from(first);
             self.live = first;
@@ -275,6 +314,9 @@ impl Compiler<'_, '_> {
             own_result: None,
             returned: (usize::MAX, updates::Back::Other),
             kept: None,
+            recur: None,
+            pending: None,
+            by_name: false,
         };
         // Arguments arrive unchecked, so the body checks each declared type.
         let mut captures = vec![];
@@ -300,6 +342,11 @@ impl Compiler<'_, '_> {
             }
             // A captured local function becomes a function value of its own.
             captures = child.capture_scope(lambda.bindings.iter().collect(), true)?;
+            for name in &lambda.outer {
+                if let Some(binding) = child.scopes[0].get_mut(name) {
+                    binding.mutable = true;
+                }
+            }
             if let Some(name) = &lambda.own {
                 let kind = child.own_kind(lambda)?;
                 let signature = rule_id(&kind).expect("a signature") as u32;
@@ -309,6 +356,13 @@ impl Compiler<'_, '_> {
                 let empty = child.layout(vec![]) as u32;
                 child.body.ops[own.expect("just set").0] = Op::Closure(0, empty, signature);
                 child.emit(Op::Store(slot));
+                if !lambda.outer.is_empty() {
+                    child.recur = Some(Recur {
+                        slot,
+                        signature,
+                        sites: vec![],
+                    });
+                }
             }
             let result = child.cx.checked_type(
                 self.module,
@@ -322,7 +376,21 @@ impl Compiler<'_, '_> {
             }
         }
         child.emit(Op::Return);
-        let used = child.read_slots();
+        let mut used = child.read_slots();
+        // A call by name makes its own value, so a read of the slot passes the
+        // function on.
+        let recur = child.recur.take();
+        if recur.as_ref().is_some_and(|r| used.contains(&r.slot)) {
+            return Err(passed_on(self.at));
+        }
+        // What is only written is held too, as it is given back.
+        let given: Vec<usize> = lambda
+            .outer
+            .iter()
+            .filter_map(|name| child.scopes[0].get(name))
+            .map(|binding| binding.slot)
+            .collect();
+        used.extend(given.iter().copied());
         child.pop_scope();
         child.pop_scope();
         self.lambda_work = child.lambda_work;
@@ -334,6 +402,17 @@ impl Compiler<'_, '_> {
             let slots = captures.iter().flat_map(|&(_, slot)| [slot, slot]);
             let layout = child.layout(slots.collect());
             child.body.ops[at] = Op::Closure(body as u32, layout as u32, signature);
+            if let Some(recur) = recur {
+                let held = captures
+                    .iter()
+                    .filter(|(_, slot)| given.contains(slot))
+                    .flat_map(|&(_, slot)| [slot, slot]);
+                let back = child.layout(held.collect());
+                for (made, gives) in recur.sites {
+                    child.body.ops[made] = Op::Closure(body as u32, layout as u32, signature);
+                    child.body.ops[gives] = Op::Back(back);
+                }
+            }
         }
         let body = child.defer();
         Ok(Compiled {
@@ -440,7 +519,14 @@ impl Compiler<'_, '_> {
             ));
         }
         let called = self.at;
-        let t = self.expr(target)?;
+        let t = match self.recurs(target) {
+            Some((signature, kind)) => {
+                let made = self.emit(Op::Closure(0, 0, signature));
+                self.pending = Some(Back::Own(made));
+                kind
+            }
+            None => self.expr(target)?,
+        };
         present(&t, span(target))?;
         if !self.callable(&t) {
             return Err(err(
@@ -452,6 +538,35 @@ impl Compiler<'_, '_> {
         self.apply_typed(&t, args, span(target), called)
     }
 
+    /// The signature and kind of the function whose body this is, when `target`
+    /// names it and it gives outer `var`s back.
+    fn recurs(&self, target: &Expr) -> Option<(u32, String)> {
+        let recur = self.recur.as_ref()?;
+        let E::Name(name) = &target.kind else {
+            return None;
+        };
+        let binding = self.find(name).ok().filter(|b| b.slot == recur.slot)?;
+        Some((recur.signature, binding.kind.clone()))
+    }
+
+    /// Before the call itself: says what the call gives back.
+    fn give_back(&mut self, back: Option<Back>) {
+        match back {
+            Some(Back::Layout(layout)) => {
+                self.emit(Op::Back(layout));
+            }
+            Some(Back::Own(made)) => {
+                let gives = self.emit(Op::Back(0));
+                if let Some(recur) = &mut self.recur {
+                    recur.sites.push((made, gives));
+                }
+                // The call may change any `var` that it gives back.
+                self.facts.clear();
+            }
+            None => {}
+        }
+    }
+
     // Call the function value on the stack, whose kind is `t`.
     pub(super) fn apply_typed(
         &mut self,
@@ -460,11 +575,13 @@ impl Compiler<'_, '_> {
         target: Span,
         called: Span,
     ) -> Result<String> {
+        let back = self.pending.take();
         let signature = self.typed(t).map(|id| self.cx.signature_parts(id));
         let Some((params, result)) = signature else {
             for arg in args {
                 self.expr(&arg.value)?;
             }
+            self.give_back(back);
             let pc = self.emit(Op::Apply(args.len()));
             self.spans[pc] = target;
             return Ok("any".into());
@@ -480,6 +597,7 @@ impl Compiler<'_, '_> {
             let actual = self.expr_for(&arg.value, expected)?;
             self.cast(&actual, expected, Some(&arg.value))?;
         }
+        self.give_back(back);
         let pc = self.emit(Op::Apply(args.len()));
         self.spans[pc] = target;
         self.cast_result(&result, called)?;

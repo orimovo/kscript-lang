@@ -980,6 +980,13 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         }\n",
         );
     }
+    let gives = reached().any(|(_, b)| b.ops.iter().any(|op| matches!(op, Op::Back(_))));
+    if gives {
+        // What the next call of a function value gives back to its caller.
+        source.push_str(
+            "thread_local! { static BACK: std::cell::Cell<(usize,&'static [usize])> = Default::default(); }\n",
+        );
+    }
     if guards || reached().any(|(_, b)| b.ops.iter().any(|op| matches!(op, Op::Apply(_)))) {
         // The function value sits below its arguments. Bind the arguments to
         // the first slots, drop the function, then restore its captures.
@@ -1002,7 +1009,22 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             let args:Vec<usize>=(0..count).collect();
             let next=s.enter(slots,&args)?;
             if let Err(e)=s.pop().and_then(|_|callee.restore(&mut s.locals[next..])) { s.leave(next); return Err(e) }
-            let result=run(s,next);s.leave(next);result
+\n",
+        );
+        // Taken before the call runs, so it is this call's own.
+        if gives {
+            source.push_str(
+                "let (at,pairs)=BACK.take();for pair in pairs.chunks_exact(2) { s.locals[next+pair[0]]=s.locals[at+pair[1]].clone(); }\n",
+            );
+        }
+        source.push_str("let result=run(s,next);\n");
+        if gives {
+            source.push_str(
+                "for pair in pairs.chunks_exact(2) { s.locals[at+pair[1]]=std::mem::replace(&mut s.locals[next+pair[0]],Val::Null); }\n",
+            );
+        }
+        source.push_str(
+            "s.leave(next);result
         }\n",
         );
     }
@@ -1774,6 +1796,7 @@ fn instruction(
                     p.slots[layout as usize]
                 ),
                 Apply(count) => format!("apply(s,{count}){passed}?;"),
+                Back(layout) => format!("BACK.set((base,&{:?}));", p.slots[layout]),
                 Invoke(id, layout, required) => {
                     format!("invoke(s,{id},&{:?},{required}){passed}?;", p.slots[layout as usize])
                 }
