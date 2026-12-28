@@ -40,6 +40,14 @@ impl Drop for Project {
 }
 
 impl Project {
+    /// Whether the adapter of the catalogue in use has `process.start`, which
+    /// came after the released one.
+    #[cfg(unix)]
+    fn starts_programs(&self) -> bool {
+        let source = self.0.join("app/libs/process/src/index.kscript");
+        fs::read_to_string(source).is_ok_and(|source| source.contains("fn start("))
+    }
+
     fn new(test: &str) -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let name = format!(
@@ -1304,4 +1312,184 @@ fn testSite() {
     let p = Project::new(test);
     p.write("app/site.kscript", "echo 1\n");
     assert_eq!(p.failures(&["--listen", &address]), ["KS_LISTEN"]);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn what_run_starts_ends_when_run_is_told_to_stop() {
+    for signal in ["-TERM", "-INT"] {
+        let call = "let done = process.run([\"-c\", COMMAND], timeout: 60s)\necho done.code\n";
+        stopped_run(call, signal);
+    }
+    if Project::new("").starts_programs() {
+        let call = "let one = process.start([\"-c\", COMMAND])\necho one->wait(60s).code\n";
+        stopped_run(call, "-TERM");
+    }
+}
+
+/// A shell of the run starts a program of its own, whose id the test reads.
+#[cfg(target_os = "linux")]
+fn stopped_run(call: &str, signal: &str) {
+    let p = Project::new("");
+    let pid = p.0.join("work/pid");
+    let command = format!("\"sleep 30 & echo $! > {}; wait\"", pid.display());
+    let call = call.replace("COMMAND", &command);
+    p.write(
+        "app/main.kscript",
+        &format!("import \"kscript/process\" as process\n{call}"),
+    );
+    let out = p.command(&["lock", "main.kscript"]).output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let shell = format!("sh={}", fs::canonicalize("/bin/sh").unwrap().display());
+    let mut run = p
+        .command(&["run", "main.kscript", "--exec", &shell])
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let wait = || std::thread::sleep(std::time::Duration::from_millis(20));
+    let mut id = String::new();
+    for _ in 0..500 {
+        id = fs::read_to_string(&pid)
+            .unwrap_or_default()
+            .trim()
+            .to_owned();
+        if !id.is_empty() {
+            break;
+        }
+        wait();
+    }
+    assert!(!id.is_empty());
+    let told = Command::new("/bin/kill")
+        .args([signal, &run.id().to_string()])
+        .status()
+        .unwrap();
+    assert!(told.success());
+    let _ = run.wait();
+    let alive = || {
+        let stat = fs::read_to_string(format!("/proc/{id}/stat")).unwrap_or_default();
+        !stat.is_empty() && !stat.contains(") Z")
+    };
+    for _ in 0..500 {
+        if !alive() {
+            return;
+        }
+        wait();
+    }
+    panic!("{id} is still there");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_site_starts_no_program_beside_its_requests() {
+    let p = Project::new("");
+    if !p.starts_programs() {
+        return;
+    }
+    p.write(
+        "app/main.kscript",
+        "import \"kscript/process\" as process\nprocess.start([\"-c\", \"exit 0\"])\necho \"came back\"\n",
+    );
+    let out = p.command(&["lock", "main.kscript"]).output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let shell = format!("sh={}", fs::canonicalize("/bin/sh").unwrap().display());
+    let said = |command: &str| {
+        let words = [
+            command,
+            "main.kscript",
+            "--exec",
+            &shell,
+            "--listen",
+            "127.0.0.1:0",
+        ];
+        let out = p.command(&words).output().unwrap();
+        assert!(!out.status.success());
+        String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr)
+    };
+    let run = said("run");
+    assert!(run.contains("KS_START"), "{run}");
+    // `serve` names no error of the entry, but the line after the call must not run.
+    let serve = said("serve");
+    assert!(!serve.contains("came back"), "{serve}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_request_starts_no_program_and_run_still_works_after_it() {
+    use std::io::{Read, Write};
+    use std::net::{TcpListener, TcpStream};
+    let p = Project::new("");
+    if !p.starts_programs() {
+        return;
+    }
+    let manifest = fs::read_to_string(p.0.join("app/kscript.json")).unwrap();
+    p.write(
+        "app/kscript.json",
+        &manifest.replace(
+            "\"acme/sneaky\":",
+            "\"acme/web\":{\"path\":\"libs/web\",\"host\":[\"listen\"]},\"acme/sneaky\":",
+        ),
+    );
+    p.write(
+        "app/libs/web/kscript.json",
+        r#"{"schemaVersion":1,"name":"acme/web","kind":"library","version":"1.0.0",
+            "exports":{".":"index.kscript"}}"#,
+    );
+    p.write(
+        "app/libs/web/index.kscript",
+        &format!("{WEB}export fn reply(body: string): bool => hostSend(\"HTTP/1.1 200 OK\\r\\nContent-Length: {{hostByteLength(body)}}\\r\\nConnection: close\\r\\n\\r\\n{{body}}\")\n"),
+    );
+    p.write(
+        "app/main.kscript",
+        "import \"acme/web\" as web\nimport \"kscript/process\" as process\nif web.head()->contains(\"/start\") {\n    process.start([\"-c\", \"exit 0\"])\n}\necho web.reply(process.run([\"-c\", \"echo ran\"]).output)\n",
+    );
+    let out = p.command(&["lock", "main.kscript"]).output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let shell = format!("sh={}", fs::canonicalize("/bin/sh").unwrap().display());
+    for workers in ["1", "4"] {
+        let port = TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap();
+        let listen = port.to_string();
+        let mut site = p
+            .command(&["serve", "main.kscript", "--exec", &shell])
+            .args(["--listen", &listen, "--workers", workers])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let ask = |path: &str| {
+            for _ in 0..500 {
+                if let Ok(mut to) = TcpStream::connect(port) {
+                    write!(to, "GET {path} HTTP/1.1\r\nHost: x\r\n\r\n").unwrap();
+                    let mut said = String::new();
+                    let _ = to.read_to_string(&mut said);
+                    return said;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            String::new()
+        };
+        let refused: Vec<String> = (0..9).map(|_| ask("/start")).collect();
+        let ran = ask("/run");
+        let _ = site.kill();
+        let _ = site.wait();
+        assert!(
+            refused.iter().all(|said| !said.contains("ran")),
+            "{refused:?}"
+        );
+        assert!(ran.ends_with("ran\n"), "{workers}: {ran}");
+    }
 }

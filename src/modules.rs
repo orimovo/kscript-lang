@@ -956,7 +956,7 @@ type Adapter = (
 // change validation just as an implementation can.
 #[cfg(feature = "host")]
 #[rustfmt::skip]
-const REVIEWED: [Adapter; 28] = [
+const REVIEWED: [Adapter; 29] = [
     ("kscript/http", "7466ddc79a76831433660b58df0bc5bd6712b7b98f5b53f03dcfd7b3957fe505", &[
         ("status.kscript", "bbb7c91035bce9f97499f597d43d7f065f2e081ff375121b80e80bdf2112aa50"),
         ("types.kscript", "adad1408254bd6bd9f74cfdb959345c57a262e72c9502fe8845bb8527e9f246d"),
@@ -1041,6 +1041,8 @@ const REVIEWED: [Adapter; 28] = [
     ("kscript/process", "df80f6b458eb16cee1dae7370df23c15d037e4f7cd8f0c07aca186e754028f66", &[]),
     // 0.2.0 names the program and says how it runs.
     ("kscript/process", "952f05875ed3e0da3cd54ee7649c388dd0d06f2ab43ec4e1d1887368a6d4935e", &[]),
+    // 0.3.0 starts a program beside the script.
+    ("kscript/process", "af738092f36f616d29c014de7e5047d3232275849e55aeb07fd1406e47ce387c", &[]),
 ];
 
 /// Whether this is a reviewed adapter. `parts` holds the digest of each file
