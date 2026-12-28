@@ -377,7 +377,7 @@ fn main() {
     pinned = None
 
     def bootstrap(self, *args, ok=True, error=None, default_root=False, update=None, to="",
-                  lines=lambda text: text):
+                  again=False, lines=lambda text: text):
         # Mock only the transfer. Record the release URL and requested bound
         # while exercising the real checksum, option and promotion paths.
         requests = self.home / "requests"
@@ -408,13 +408,17 @@ function Get-KScriptAsset($Name, $Limit) {
                 self.env.update(KSCRIPT_UPDATE_CLI=str(self.cli),
                                 KSCRIPT_UPDATE_VERSION=update[0], KSCRIPT_UPDATE_TARGET=to,
                                 KSCRIPT_UPDATE_CPU=update[2], KSCRIPT_UPDATE_PROFILE=update[3])
+                self.env.pop("KSCRIPT_UPDATE_AGAIN", None)
+                if again:
+                    self.env["KSCRIPT_UPDATE_AGAIN"] = "1"
         elif update:
             text = (REPO / "src/update.sh").read_text()
             text = text[:text.index("    curl -q")] + """
     echo "$3 $2" >> "$root/../requests"
     cp "$root/../lang/${3##*/}" "$1"
 """ + text[text.index('    [ "$(wc -c'):]
-            command = ["/bin/sh", "-es", "--", self.cli, *update, to]
+            command = ["/bin/sh", "-es", "--", self.cli, *update, to,
+                       *(["--again"] if again else [])]
         else:
             text = lines(self.repin((REPO / "install.sh").read_text()))
             text = text[:text.index("        if command -v curl")] + """
@@ -510,6 +514,20 @@ function Get-KScriptAsset($Name, $Limit) {
             marker.write_bytes(f"{dist.VERSION}\n".encode())
             self.invoke(asset, "--root", self.root, "--upgrade-from", dist.VERSION, dist.VERSION,
                         target[2], "--again", update=True)
+            # What `kscript update --force` runs: the release in use, fetched and
+            # checked as any other. A damaged command is what a person repairs so.
+            current = (dist.VERSION, *target)
+            self.cli.unlink()
+            self.cli.write_bytes(b"damaged")
+            requests = self.bootstrap(update=current, to=dist.VERSION, again=True)
+            self.assertEqual(len(requests), 2)
+            self.assertEqual(self.invoke(self.cli, "--version"), f"kscript {dist.VERSION}")
+            # A download that does not match its sum is refused, again or not.
+            sums = manifest.read_bytes()
+            manifest.write_bytes(b"0" * 64 + sums[64:])
+            self.bootstrap(update=current, to=dist.VERSION, again=True, ok=False,
+                           error="SHA-256 mismatch")
+            manifest.write_bytes(sums)
 
             old = ("0.0.1", *target)
             marker.write_bytes(b"0.0.1\n")
