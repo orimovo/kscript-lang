@@ -60,6 +60,7 @@ mod iteration;
 mod literals;
 mod mappings;
 mod schema;
+mod typed_blocks;
 mod written;
 use literals::CIRCLE;
 pub(crate) use literals::near_miss;
@@ -3512,6 +3513,9 @@ impl Compiler<'_, '_> {
             && wanted != given
         {
             if wanted.iter().all(|a| a == "any") {
+                return Ok(());
+            }
+            if self.typed_block(value, &wanted, where_)? {
                 return Ok(());
             }
             if !given.iter().all(|a| a == "any") {

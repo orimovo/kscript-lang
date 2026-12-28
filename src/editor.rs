@@ -19,6 +19,8 @@ mod members;
 #[cfg(feature = "lsp")]
 mod models;
 mod patterns;
+#[cfg(feature = "lsp")]
+mod typed_blocks;
 
 // cursor() can only return finished top-level statements. Give the parser a
 // complete member and close the surrounding expression and blocks so it can
@@ -2189,6 +2191,10 @@ pub(crate) fn complete_with(
     test_source: bool,
     project: impl Fn(&[Stmt], Spelled<'_>) -> Option<Vec<Module>>,
 ) -> crate::Result<Value> {
+    #[cfg(feature = "lsp")]
+    if let Some(answer) = typed_blocks::complete(s, pos, test_source, &project) {
+        return answer;
+    }
     #[cfg(feature = "lsp")]
     if let Some((quote, brace)) = written_in_text(s, pos) {
         // What stands in `{ }` of a text is completed as code of its own,
