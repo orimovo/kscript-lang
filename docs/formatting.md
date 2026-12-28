@@ -1,6 +1,6 @@
 # Format and lint your code
 
-`kscript fmt` puts your files in the standard KScript style. `kscript check` lists every mistake and also warns about naming and deprecated calls.
+`kscript fmt` puts your files in the standard KScript style. `kscript check` lists every mistake. The developer command also warns about naming and deprecated calls.
 
 ## Format your files
 
@@ -182,7 +182,7 @@ With `--json`, a mistake with a known correction has `edits` and `certain`, with
 
 ## Lint
 
-There is no separate lint command: `kscript check` warns too. Errors fail the command. Warnings do not: they appear in `diagnostics` and the exit code is 0. The editor shows the same ones and fades unused code.
+There is no separate lint command: `kscript check` of the developer command warns too. The production command lists mistakes only. Errors fail the command. Warnings do not: they appear in `diagnostics` and the exit code is 0. The editor shows the same ones and fades unused code.
 
 | Warning | Meaning |
 | --- | --- |
@@ -254,5 +254,7 @@ kscript check main.kscript --warnings-as-errors
 ```
 
 The report is the same, with each warning in it. The exit code is 3 when there is one. `KS_EXPERIMENTAL` is information and does not count.
+
+Run this with the developer command. The production command looks for no warnings, so it refuses `--warnings-as-errors`, a rule that `kscript.json` sets to `error` and a standard of a package, each with `KS_LINT_UNAVAILABLE`. It never passes where a warning was to fail.
 
 See the [formatter reference](https://kscript.orimovo.co.uk/docs/lib/fmt/).

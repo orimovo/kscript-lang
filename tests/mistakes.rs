@@ -328,6 +328,7 @@ fn a_long_list_is_cut_and_the_rest_is_counted() {
     assert_eq!(report["more"], 160);
 }
 
+#[cfg(feature = "lsp")]
 #[test]
 fn a_correct_file_is_the_same_program_and_the_exit_code_stays() {
     let project = Project::new(&[
@@ -357,6 +358,7 @@ fn a_correct_file_is_the_same_program_and_the_exit_code_stays() {
     );
 }
 
+#[cfg(feature = "lsp")]
 #[test]
 fn warnings_fail_a_check_only_when_asked() {
     let project = Project::new(&[
