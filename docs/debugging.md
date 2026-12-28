@@ -70,6 +70,14 @@ At a terminal it is text, with the time in UTC. Everywhere else each line is one
 | `--log-format` | `text`, `json` |
 | `--log-file` | A file the lines are added to, in place of standard error. A new one is for its owner alone. JSON unless you ask for text |
 
+A project can set the level and the format for `kscript run` and `kscript serve`, and for one environment:
+
+```json
+{"log": {"level": "warn"}, "environments": {"staging": {"log": {"level": "debug", "format": "json"}}}}
+```
+
+An environment's entry takes the place of the project's, key by key, and a flag wins over both. There is no key for a file: only `--log-file` names one. A built program reads its flags only.
+
 | About | Rule |
 | --- | --- |
 | Hidden values | Written as `<hidden>` |

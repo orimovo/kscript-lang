@@ -492,6 +492,12 @@ fn command(
         use modules::environment;
         environment::mode(environment::Mode::Run);
         modules[0].start_environment()?;
+        // Before the flags, which say it last and so win.
+        let chosen = environment::chosen();
+        let chosen = chosen.as_ref().map(|(name, _)| name.as_str());
+        for (flag, value) in modules[0].log(chosen) {
+            let _ = log::set(flag, value);
+        }
     }
     if action == "lock" {
         if locked {

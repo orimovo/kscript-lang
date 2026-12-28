@@ -242,7 +242,7 @@ impl Module {
     fn pinned_manifest(&self) -> Option<Value> {
         let mut manifest = self.manifest.as_deref()?.clone();
         if let Some(fields) = manifest.as_object_mut() {
-            for key in ["settings", "environments", "port"] {
+            for key in ["settings", "environments", "port", "log"] {
                 fields.remove(key);
             }
             // How an application is checked changes nothing that it runs.
@@ -329,6 +329,25 @@ impl Module {
     /// The `check` of the kscript.json of this file.
     pub(crate) fn check_settings(&self) -> Option<&Value> {
         self.manifest.as_ref()?.get("check")
+    }
+
+    /// What `log` in kscript.json says, as the flags that would say it: the
+    /// project's, then the chosen environment's in its place.
+    #[cfg(feature = "host")]
+    pub(crate) fn log(&self, environment: Option<&str>) -> Vec<(&'static str, &str)> {
+        let Some(manifest) = self.manifest.as_deref() else {
+            return vec![];
+        };
+        let own = environment.map(|name| &manifest["environments"][name]["log"]);
+        [Some(&manifest["log"]), own]
+            .into_iter()
+            .flatten()
+            .flat_map(|log| {
+                [("--log-level", "level"), ("--log-format", "format")]
+                    .into_iter()
+                    .filter_map(|(flag, key)| Some((flag, log[key].as_str()?)))
+            })
+            .collect()
     }
 
     /// The port kscript.json gives the chosen environment, or the project.
@@ -2043,7 +2062,7 @@ impl Package {
         if data["schemaVersion"] != 1
             || !fields.keys().all(|key| manifest::known(key))
             || member_count(text) != member_count(&data.to_string())
-            || ["build", "http", "settings", "environments"]
+            || ["build", "http", "settings", "environments", "log"]
                 .iter()
                 .any(|k| fields.contains_key(*k) && (!cfg!(feature = "host") || expected.is_some()))
             || (expected.is_some()
@@ -2208,7 +2227,8 @@ impl Package {
         }
         #[cfg(feature = "host")]
         for (key, valid) in [
-            ("settings", Value::is_object as fn(&Value) -> bool),
+            ("log", manifest::log_settings as fn(&Value) -> bool),
+            ("settings", Value::is_object),
             ("environments", environment::declared),
         ] {
             if let Some(value) = fields.get(key) {
