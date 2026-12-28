@@ -242,6 +242,52 @@ echo plain(Book->sold())->where(.sold)"
     }
 }
 
+// The model a condition is checked against is the one of the value it is asked
+// of, never one that an earlier call gave.
+#[test]
+fn a_condition_takes_no_model_from_an_earlier_call() {
+    let p = project();
+    p.put(
+        "safes.kscript",
+        "import \"./orm.kscript\" as orm
+export struct Lock { code: private string }
+export orm Safe with [Lock] { id: orm.Id }
+export orm Memo { id: orm.Id, code: hidden string = \"h\" }
+export fn safes(x: int): orm.Model => Safe
+export fn notes(x: int): orm.Model => Memo
+",
+    );
+    let shelf = "import \"./safes.kscript\" as safes
+orm Pad { id: orm.Id, code: string }
+struct Shelf {
+    n: int
+    fn pads(): Pad.Query => Pad()
+}
+";
+    for make in ["safes.safes", "safes.notes"] {
+        for test in [".code == \"x\"", ".code->contains(\"x\")"] {
+            let program = format!(
+                "{MODELS}{shelf}fn go(pick: fn(int): orm.Model): string {{
+    let a = Shelf(n: 1)->pads()
+    return pick(1)->where({test})
+}}
+echo go({make})"
+            );
+            p.refused(&program, "KS_TYPE", &format!("pick(1)->where({test})"));
+        }
+    }
+    // A method of a struct that returns a model's rows keeps the model.
+    p.parity(
+        &format!("{MODELS}{shelf}echo Shelf(n: 1)->pads()->where(.code == \"x\")"),
+        &["{field: code, op: eq, value: x}"],
+    );
+    // A function type may name the rows of a model.
+    p.parity(
+        &format!("{MODELS}fn run(f: fn(Book.Query): string): string => \"ran\"\necho 1"),
+        &["1"],
+    );
+}
+
 #[test]
 fn a_condition_that_does_not_fit_the_model_is_refused() {
     let p = project();

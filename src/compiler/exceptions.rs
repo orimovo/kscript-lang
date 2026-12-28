@@ -376,6 +376,7 @@ impl Compiler<'_, '_> {
             }
         }
         let actual = if let Some(e) = v {
+            self.model = None;
             let actual = self.expr_for(e, expected.as_deref().unwrap_or("any"))?;
             // A step that returns `Book.Query` hands back rows of `Book`.
             if let Some(ty) = &f.result {

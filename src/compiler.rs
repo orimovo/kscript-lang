@@ -1607,9 +1607,7 @@ impl<'a> Context<'a> {
             .filter(|d| !d.spans.is_empty())?;
         let module = self.owner_of(record);
         let fields = *self.type_ids[module].get(format!("{}.Field", decl.name).as_str())?;
-        if self.program.rules[fields].variants.is_empty() {
-            return None;
-        }
+        // A signature is read before the rules of the file are made.
         let library = exposure::library(&self.modules[module], &decl.name)?;
         Some(((record, fields), self.lookup(library, "Model")?))
     }
@@ -2943,8 +2941,9 @@ struct Compiler<'a, 'b> {
     /// record that fails its check goes to it.
     catching: bool,
     result_model: Option<queries::Model>,
-    /// The model of a call whose function returns `Book.Query`.
-    query_result: Option<queries::Model>,
+    /// The model of a call whose function returns `Book.Query`, with where the
+    /// call stands. Only that call takes it.
+    query_result: Option<((usize, usize), queries::Model)>,
     // Nested scopes use the live prefix of a frame. The locals budget
     // limits this peak, so slots of ended blocks are reused.
     live: usize,
@@ -5004,6 +5003,9 @@ impl Compiler<'_, '_> {
         let saved = self.at;
         self.at = span(e);
         self.model = None;
+        // Nothing of an earlier call says what this one gives.
+        self.result_model = None;
+        self.query_result = None;
         let mut t = self.expression(e)?;
         if !self.facts.is_empty() && matches!(e.kind, E::Name(_) | E::Property(..)) {
             t = self.narrowed(self.path(e), t);
@@ -5011,13 +5013,14 @@ impl Compiler<'_, '_> {
         if !self.dropped.is_empty() {
             self.settle(e, &t)?;
         }
+        let step = self.query_result.take();
+        let step = step.filter(|(at, _)| *at == span(e)).map(|(_, m)| m);
         self.model = match &e.kind {
             E::Name(_) => self.model,
-            E::Method(..) => self.result_model.take(),
-            E::Call(callee, args) => self
-                .query_result
-                .take()
-                .or_else(|| args.is_empty().then(|| self.call_model(callee)).flatten()),
+            E::Method(..) => step.or(self.result_model.take()),
+            E::Call(callee, args) => {
+                step.or_else(|| args.is_empty().then(|| self.call_model(callee)).flatten())
+            }
             _ => None,
         };
         #[cfg(feature = "lsp")]
@@ -5833,10 +5836,7 @@ impl Compiler<'_, '_> {
                         let labelled = self.index_values(owner, id, args)?;
                         let args = labelled.as_deref().unwrap_or(args);
                         let result = self.bind_call(owner, id, args, Some((&t, v)))?;
-                        self.result_model = self
-                            .query_result
-                            .take()
-                            .or_else(|| model.filter(|_| self.keeps_model(owner, &result)));
+                        self.result_model = model.filter(|_| self.keeps_model(owner, &result));
                         return Ok(result);
                     }
                     None => {}
@@ -6651,11 +6651,12 @@ impl Compiler<'_, '_> {
         args: &[Arg],
         receiver: Option<(&str, &Expr)>,
     ) -> Result<String> {
+        let at = self.at;
         let kind = self.bind_parts(owner, id, args, receiver)?;
         // Set after the arguments, whose own calls set it too.
         let f = self.cx.functions[id - 1].1;
         let result = f.result.as_deref();
-        self.query_result = result.and_then(|ty| Some(self.cx.query_of(owner, ty)?.0));
+        self.query_result = result.and_then(|ty| Some((at, self.cx.query_of(owner, ty)?.0)));
         Ok(kind)
     }
 
@@ -6947,6 +6948,8 @@ impl Compiler<'_, '_> {
                         kind
                     }
                     None => {
+                        // A value written here has no model of an earlier one.
+                        self.model = None;
                         let actual = self.expr_for(&arg.value, &expected)?;
                         self.query_given(owner, &f.params[i].ty, self.model)?;
                         actual
