@@ -1934,7 +1934,7 @@ for value in [Box(size: 1), {size: 2}] {
 
 This prints `own` and `2`.
 
-A call picks only a method of a type that the calling file could write, and never one that needs a right: there it stops with `KS_UNTYPED_CALL`, so give the variable its type. A package cannot name a type of your application, so it gets the built-in, and private fields stay hidden from it.
+A call picks only a method of a type that the calling file could write, and never one that needs a right: there it stops with `KS_UNTYPED_CALL`, so give the variable its type. A build without the host features has no rights to guard, so it never stops this way. A package cannot name a type of your application, so it gets the built-in, and private fields stay hidden from it.
 
 | The value | What runs |
 | --- | --- |

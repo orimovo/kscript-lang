@@ -568,6 +568,72 @@ fn the_strict_standard_warns_of_an_error_nothing_catches() {
     );
 }
 
+/// Also through imports, with the errors that can come out by name.
+#[cfg(feature = "lsp")]
+#[test]
+fn the_strict_standard_follows_imports_and_names_the_errors() {
+    let lib = "export error Stock { left: int }\nexport error Payment { code: string }\n\
+        fn pay() => throw Payment \"no\" { code: \"x\" }\n\
+        export fn order(n: int) {\n    if n == 0 { throw Stock \"none\" { left: 0 } }\n    pay()\n}\n\
+        export fn quiet(): int {\n    try { pay() } catch { return 0 }\n    return 1\n}\n";
+    let source = "import \"./lib.kscript\" as lib { order }\n\
+        lib.order(1)\norder(2)\necho lib.quiet()\nfn mine() => lib.order(3)\nmine()\n\
+        try { lib.order(4) } catch { echo \"no\" }\n";
+    let strict = r#"{"schemaVersion":1,"check":{"standard":"strict"}}"#;
+    let project = Project::new(&[
+        ("main.kscript", source),
+        ("lib.kscript", lib),
+        ("kscript.json", strict),
+    ]);
+    let (_, report) = project.run(&["check", "main.kscript"]);
+    let all = report["result"]["diagnostics"]
+        .as_array()
+        .expect("a result");
+    let found: Vec<_> = all
+        .iter()
+        .filter(|w| w["code"] == "KS_UNCAUGHT")
+        .map(|w| {
+            let line = w["span"]["line"].as_u64().unwrap();
+            (line, w["message"].as_str().unwrap().to_owned())
+        })
+        .collect();
+    let said = |name: &str| format!("{name} can throw Payment, Stock, and nothing here catches it");
+    assert_eq!(
+        found,
+        [(2, said("order")), (3, said("order")), (6, said("mine"))]
+    );
+}
+
+// The search once went over every function again for each error that moved, so
+// a long ring of calls took minutes.
+#[cfg(feature = "lsp")]
+#[test]
+fn a_long_ring_of_calls_is_checked_in_time() {
+    let count = 1500;
+    let mut source: String = (0..count)
+        .map(|i| {
+            let next = (i + 1) % count;
+            format!("error E{i} {{ n: int }}\nfn f{i}(n: int) {{\n    if n == 0 {{ throw E{i} \"x\" {{ n: n }} }}\n    f{next}(n - 1)\n}}\n")
+        })
+        .collect();
+    source.push_str("f0(1)\n");
+    let strict = r#"{"schemaVersion":1,"check":{"standard":"strict"}}"#;
+    let project = Project::new(&[("main.kscript", &source), ("kscript.json", strict)]);
+    let started = std::time::Instant::now();
+    let (_, report) = project.run(&["check", "main.kscript"]);
+    let took = started.elapsed();
+    let found = report["result"]["diagnostics"]
+        .as_array()
+        .expect("a result");
+    let uncaught = found
+        .iter()
+        .find(|w| w["code"] == "KS_UNCAUGHT")
+        .expect("a warning");
+    let named = uncaught["throws"].as_array().unwrap().len();
+    assert!((1..=20).contains(&named), "{named} names");
+    assert!(took.as_secs() < 30, "{took:?}");
+}
+
 /// Parity row 03-099.
 #[cfg(feature = "lsp")]
 #[test]

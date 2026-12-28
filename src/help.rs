@@ -443,7 +443,10 @@ kscript lock --tests."#
             "kscript test [FILE|DIR] [--env dev|local|ci]\n\nDiscover and run .test.kscript files."
         }
         "check" => {
-            r#"kscript check FILE [--fix] [--warnings-as-errors] [--print-config] [--locked]
+            macro_rules! check {
+                ($strict:literal) => {
+                    concat!(
+                        r#"kscript check FILE [--fix] [--warnings-as-errors] [--print-config] [--locked]
 kscript check FILE --watch
 kscript check DIR | FILE FILE...
 
@@ -451,7 +454,18 @@ List every mistake in a program and its imports without executing it. A folder,
 or several files, checks each script, also one that nothing imports.
 
 --fix                    Correct what is certain in the files of the project first
---warnings-as-errors     End with exit code 1 when there is a warning"#
+"#,
+                        $strict
+                    )
+                };
+            }
+            if cfg!(feature = "lsp") {
+                check!("--warnings-as-errors     End with exit code 1 when there is a warning")
+            } else {
+                check!(
+                    "--warnings-as-errors     Needs the developer command, which looks for warnings"
+                )
+            }
         }
         "lock" => {
             r#"kscript lock [FILE] [--env dev|local|ci|prod]

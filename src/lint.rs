@@ -143,13 +143,19 @@ pub(crate) fn asks_to_fail(entry: &Module) -> bool {
     })
 }
 
-/// The one warning of the production command: what a response leaves out. It
-/// guards what is sent, so only a comment on the line takes it away.
+/// The warnings of the production command: what a response leaves out, and a
+/// method that callers without its type do not get. Both are about what a
+/// request does, so only a comment on the line takes one away.
 #[cfg(not(feature = "lsp"))]
-pub(crate) fn skipped(graph: &[Module], notes: &[Value]) -> Vec<Value> {
+pub(crate) fn guarding(graph: &[Module], notes: &[Value]) -> Vec<Value> {
     let mut found: Vec<_> = notes
         .iter()
-        .filter(|note| note["code"] == "KS_SKIPPED")
+        .filter(|note| {
+            matches!(
+                note["code"].as_str(),
+                Some("KS_SKIPPED" | "KS_BUILT_IN_NAME")
+            )
+        })
         .cloned()
         .collect();
     found.retain(|note| {
@@ -162,7 +168,7 @@ pub(crate) fn skipped(graph: &[Module], notes: &[Value]) -> Vec<Value> {
         let line = line_of(&starts, at);
         !allows(&module.source, &starts)
             .iter()
-            .any(|allow| allow.line == line && allow.code == "KS_SKIPPED")
+            .any(|allow| allow.line == line && note["code"] == allow.code)
     });
     found
 }
@@ -184,7 +190,10 @@ pub(crate) fn warnings(graph: &[Module], notes: &[Value]) -> Result<Vec<Value>> 
     found.extend(crate::doc::warnings(graph));
     found.extend(unused::warnings(graph));
     found.extend(lookalike::warnings(graph));
-    found.extend(uncaught::warnings(graph));
+    // Its search covers every function, so it is not made for a rule that is off.
+    if levels.level("KS_UNCAUGHT").0 != "off" {
+        found.extend(uncaught::warnings(graph));
+    }
     found.extend(mask::warnings(graph));
     let file = entry.path.to_string_lossy();
     for warning in &mut found {
