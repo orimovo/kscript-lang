@@ -320,6 +320,8 @@ struct Connection {
     seen: Option<crate::proxy::Seen>,
     // Reads and writes wait, unlike those of a connection as the host has it.
     waits: bool,
+    // It may carry another request, and whether this one asks for a head only.
+    keep: Option<(crate::sockets::Kept, bool)>,
 }
 
 fn http(head: &str) -> bool {
@@ -1152,6 +1154,7 @@ pub(crate) fn behind_front(secret: String, public: bool) -> Result<(), String> {
         host.announce_http = false;
         host.public = public;
         host.trust.expect(secret)?;
+        host.trust.front = true;
         host.sockets.trust(host.trust.clone());
         Ok::<_, &'static str>(())
     })
@@ -3452,6 +3455,64 @@ fn push_with(bytes: &[u8], write: &mut dyn FnMut(&[u8]) -> io::Result<usize>) ->
     Ok(sent)
 }
 
+/// The first part of a reply as it goes out on a connection that stays open:
+/// without its `Connection` lines. Nothing when the client could not tell
+/// where the reply ends, or when it says that something went wrong enough to
+/// start afresh.
+fn persistent(parts: [&[u8]; 2], more: u64, head_only: bool) -> Option<Vec<u8>> {
+    let end = find(parts[0], b"\r\n\r\n")?;
+    let head = std::str::from_utf8(&parts[0][..end]).ok()?;
+    let inline = &parts[0][end + 4..];
+    let mut lines = head.split("\r\n");
+    let first = lines.next()?;
+    let status = status(first.as_bytes())?;
+    if !(200..500).contains(&status) || matches!(status, 400 | 408 | 413 | 431) {
+        return None;
+    }
+    let plain = |line: &str| !line.chars().any(|c| c.is_control() && c != '\t');
+    let mut out = first.to_owned();
+    let mut length = None;
+    if !plain(first) {
+        return None;
+    }
+    for line in lines {
+        let (name, value) = line.split_once(':')?;
+        if name.is_empty() || !name.bytes().all(|b| b.is_ascii_graphic()) || !plain(value) {
+            return None;
+        }
+        let is = |other: &str| name.eq_ignore_ascii_case(other);
+        if is("connection") {
+            continue;
+        }
+        if is("transfer-encoding") || is("upgrade") || is("trailer") {
+            return None;
+        }
+        if is("content-length") {
+            let value = value.trim();
+            let digits = !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit());
+            if length.is_some() || !digits {
+                return None;
+            }
+            length = Some(value.parse::<u64>().ok()?);
+        }
+        out.push_str("\r\n");
+        out.push_str(line);
+    }
+    let body = inline.len() as u64 + parts[1].len() as u64 + more;
+    let ends = if head_only || matches!(status, 204 | 304) {
+        body == 0
+    } else {
+        length == Some(body)
+    };
+    if !ends {
+        return None;
+    }
+    let mut out = out.into_bytes();
+    out.extend_from_slice(b"\r\n\r\n");
+    out.extend_from_slice(inline);
+    Some(out)
+}
+
 /// The same for a part of a reply, of which another part or the end follows.
 /// Linux can join the last one and the FIN in one TCP segment.
 #[cfg(all(target_os = "linux", feature = "host"))]
@@ -3506,8 +3567,19 @@ impl Host {
             claim,
             unread,
             waits,
+            keep,
             ..
         } = connection;
+        // A long request reads what its client sends behind it, to see it leave.
+        let keep = keep.filter(|_| self.sockets.attached() && !unread && self.long.is_none());
+        let more = rest.as_ref().map_or(0, crate::files::Rest::left);
+        let lasting = keep.and_then(|(kept, head_only)| {
+            persistent(parts, more, head_only).map(|head| (kept, head))
+        });
+        let (again, parts) = match &lasting {
+            Some((kept, head)) => (Some(*kept), [head.as_slice(), parts[1]]),
+            None => (None, parts),
+        };
         if !self.sockets.attached() {
             for bytes in parts {
                 send(TimedSocket(&stream, deadline), bytes, deadline)?;
@@ -3536,7 +3608,12 @@ impl Host {
             left.extend_from_slice(&bytes[sent..]);
         }
         let sockets = self.sockets.clone();
-        let done = |stream: TcpStream| {
+        let done = |stream: TcpStream, claim: Option<crate::sockets::Claim>| {
+            if let Some(kept) = again {
+                flush(&stream);
+                sockets.again(stream, claim, kept);
+                return Ok(());
+            }
             hang_up(&stream)?;
             // This place among the replies is free while the rest goes by.
             if unread {
@@ -3550,10 +3627,10 @@ impl Host {
                 break;
             }
             let Some(file) = &mut rest else {
-                return done(stream);
+                return done(stream, claim);
             };
             if !file.next(&mut left)? {
-                return done(stream);
+                return done(stream, claim);
             }
             let sent = push_part(&stream, &left)?;
             left.drain(..sent);
@@ -3563,6 +3640,7 @@ impl Host {
         // all keep up this one is cut, so its worker serves others again.
         let until = Instant::now() + ROOM;
         let mut unsent = crate::sockets::Unsent {
+            again,
             stream,
             claim,
             bytes: left,
@@ -3579,7 +3657,7 @@ impl Host {
             unsent.bytes.drain(..sent);
             // Its client took it all meanwhile.
             if unsent.bytes.is_empty() && unsent.rest.is_none() {
-                return done(unsent.stream);
+                return done(unsent.stream, unsent.claim);
             }
         }
         Ok(())
@@ -3836,6 +3914,7 @@ impl Host {
         };
         let whole = matches!(&value, Val::Str(head) if all_in(head, remainder.len()));
         self.stream = Some(Connection {
+            keep: None,
             socket: stream,
             remainder: Some(remainder),
             http: matches!(&value, Val::Str(head) if http(head)),
@@ -3962,8 +4041,10 @@ impl Host {
             unread,
             body,
             seen,
+            keep,
             ..
         } = ready;
+        let keep = keep.map(|kept| (kept, head.starts_with("HEAD ")));
         self.meet(seen, &head);
         self.begin();
         // A body in a file is one that the host waited for to its end.
@@ -3971,6 +4052,7 @@ impl Host {
         BODY.set(body.map(Into::into));
         let again = next.then(|| head.clone());
         self.stream = Some(Connection {
+            keep,
             socket: stream,
             remainder: Some(remainder),
             http: http(&head),
@@ -4163,6 +4245,8 @@ impl Host {
             // One that the host accepted never waits by itself.
             socket.set_nonblocking(false).map_err(|_| "KS_IO")?;
             stream.waits = true;
+            // What is read here could be the start of the next request.
+            stream.keep = None;
             let input = pending
                 .as_slice()
                 .chain(TimedSocket(&stream.socket, deadline));
@@ -4221,6 +4305,7 @@ impl Host {
             return Err(STOPPED);
         };
         self.stream = Some(Connection {
+            keep: None,
             socket: back.stream,
             remainder: Some(back.incoming.begun),
             replay: None,

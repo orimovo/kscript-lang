@@ -351,9 +351,75 @@ impl Default for Limits {
     }
 }
 
+/// The most requests that one connection carries, and how long it may go on
+/// taking them, and how long it waits between two.
+const MAX_REQUESTS: u16 = 100;
+const MAX_AGE: Duration = Duration::from_secs(60);
+const IDLE: Duration = Duration::from_secs(3);
+
+/// A connection that may carry another request.
+#[derive(Clone, Copy)]
+pub struct Kept {
+    /// The requests it has carried before this one.
+    count: u16,
+    born: Time,
+    /// The address it connected from, whoever a request of it says it is for.
+    peer: IpAddr,
+}
+
+/// Whether the end of this request is beyond doubt, so that what follows it
+/// starts another one. `body` is all that was read behind the head.
+fn reusable(head: &str, body: &[u8]) -> bool {
+    let Some(lines) = head.strip_suffix("\r\n\r\n") else {
+        return false;
+    };
+    let mut lines = lines.split("\r\n");
+    let first = lines.next().unwrap_or_default();
+    let plain = |line: &str| !line.chars().any(|c| c.is_control() && c != '\t');
+    if !first.ends_with(" HTTP/1.1") || first.starts_with("CONNECT ") || !plain(first) {
+        return false;
+    }
+    let mut length = None;
+    for line in lines {
+        // No folded line, and no space where a name could be read two ways.
+        let Some((name, value)) = line.split_once(':') else {
+            return false;
+        };
+        if name.is_empty() || !name.bytes().all(|b| b.is_ascii_graphic()) || !plain(value) {
+            return false;
+        }
+        let is = |other: &str| name.eq_ignore_ascii_case(other);
+        if is("transfer-encoding") || is("upgrade") || is("trailer") {
+            return false;
+        }
+        if is("connection") {
+            let close = |word: &str| word.trim().eq_ignore_ascii_case("close");
+            if value.split(',').any(close) {
+                return false;
+            }
+        }
+        if is("content-length") {
+            let value = value.trim_matches([' ', '\t']);
+            let digits = !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit());
+            if length.is_some() || !digits {
+                return false;
+            }
+            length = value.parse::<usize>().ok();
+            if length.is_none() {
+                return false;
+            }
+        }
+    }
+    body.len() == length.unwrap_or(0)
+}
+
 /// A connection that has not sent its whole request. `since` starts again
 /// with the body.
 struct Head {
+    /// The address it connected from.
+    peer: IpAddr,
+    /// It has answered a request already.
+    kept: Option<Kept>,
     stream: TcpStream,
     ip: IpAddr,
     since: Time,
@@ -391,6 +457,8 @@ impl Head {
 
 /// A connection whose request is read and that waits for a worker.
 pub struct Ready {
+    /// The connection may carry another request after this one.
+    pub keep: Option<Kept>,
     pub stream: TcpStream,
     pub head: String,
     pub remainder: Vec<u8>,
@@ -436,6 +504,8 @@ impl Drop for Claim {
 
 /// A reply as far as its worker got with it.
 pub struct Unsent {
+    /// It takes another request once all is out.
+    pub again: Option<Kept>,
     pub stream: TcpStream,
     pub claim: Option<Claim>,
     pub bytes: Vec<u8>,
@@ -444,6 +514,7 @@ pub struct Unsent {
 
 /// What a client has not taken yet, so no worker waits for it.
 struct Reply {
+    again: Option<Kept>,
     stream: TcpStream,
     ip: Option<IpAddr>,
     bytes: Vec<u8>,
@@ -1347,6 +1418,10 @@ impl Table {
             crate::proxy::network(ip)
         };
         let limit = self.per_ip(ip);
+        // A connection that only waits to be used again gives way to a new one.
+        if self.ips.get(&ip).copied().unwrap_or(0) >= limit {
+            self.drop_idle(Some(ip));
+        }
         if !self.closed() && self.ips.get(&ip).copied().unwrap_or(0) < limit {
             return self.start_head(stream, ip);
         }
@@ -1359,8 +1434,41 @@ impl Table {
     }
 
     fn start_head(&mut self, stream: TcpStream, ip: IpAddr) {
+        self.wait_for_head(stream, ip, None);
+    }
+
+    /// Takes the next request of a connection that answered one, when its
+    /// address still has a place. Else it closes.
+    fn again(&mut self, stream: TcpStream, kept: Kept) {
+        let ip = kept.peer;
+        if !self.closed() && self.ips.get(&ip).copied().unwrap_or(0) < self.per_ip(ip) {
+            let count = kept.count + 1;
+            self.wait_for_head(stream, ip, Some(Kept { count, ..kept }));
+        }
+    }
+
+    /// Drops a kept connection that sends nothing, of `ip` when one is named,
+    /// to make room for one that does.
+    fn drop_idle(&mut self, ip: Option<IpAddr>) -> bool {
+        let idle = |head: &Head| {
+            head.kept.is_some()
+                && head.bytes.is_empty()
+                && head.head.is_none()
+                && ip.is_none_or(|ip| head.ip == ip)
+        };
+        let Some(at) = self.heads.iter().position(idle) else {
+            return false;
+        };
+        let head = self.heads.swap_remove(at);
+        self.release_ip(head.ip);
+        true
+    }
+
+    fn wait_for_head(&mut self, stream: TcpStream, ip: IpAddr, kept: Option<Kept>) {
         *self.ips.entry(ip).or_default() += 1;
         let head = Head {
+            peer: ip,
+            kept,
             stream,
             ip,
             since: self.now,
@@ -1409,6 +1517,7 @@ impl Table {
     /// The same for a request body, and for the oldest unfinished request when
     /// no other has a place.
     fn shed(&mut self) {
+        while (self.short() || self.full()) && self.drop_idle(None) {}
         let now = self.now;
         let late = |head: &Head| {
             if self.full() {
@@ -1518,6 +1627,17 @@ impl Table {
             None => self.limits.head,
             Some(_) => DEFAULT_HEAD,
         };
+        // A kept connection that sends no more, or that is old, just ends.
+        let idle = head
+            .kept
+            .filter(|_| head.bytes.is_empty() && head.head.is_none());
+        if let Some(kept) = idle
+            && (self.now.saturating_sub(head.since) > limit.min(IDLE)
+                || self.now.saturating_sub(kept.born) > MAX_AGE)
+        {
+            self.release_ip(head.ip);
+            return (true, None);
+        }
         if self.now.saturating_sub(head.since) > limit {
             self.turn_away(&head.stream, "408 Request Timeout");
             self.release_ip(head.ip);
@@ -1577,8 +1697,21 @@ impl Table {
         };
         let length = head.bytes.len();
         let sent = head.chunked.is_some();
+        let kept = head.kept.unwrap_or(Kept {
+            count: 0,
+            born: self.now,
+            peer: head.peer,
+        });
+        // The front of this process reads only the first head of a connection.
+        let may_keep = self.http()
+            && !self.trust.front
+            && !head.unread
+            && !sent
+            && kept.count + 1 < MAX_REQUESTS
+            && self.now.saturating_sub(kept.born) < MAX_AGE;
         match head.head.filter(|_| whole) {
             Some(text) => self.ready.push_back(Ready {
+                keep: (may_keep && reusable(&text, &head.bytes)).then_some(kept),
                 stream: head.stream,
                 head: if sent { sized(&text, length) } else { text },
                 remainder: head.bytes,
@@ -1701,6 +1834,14 @@ impl Table {
                             self.due.push_back(reply);
                             continue 'replies;
                         }
+                    }
+                    if let Some(kept) = reply.again {
+                        if let Some(ip) = reply.ip {
+                            self.release_ip(ip);
+                        }
+                        self.again(reply.stream, kept);
+                        active = true;
+                        continue 'replies;
                     }
                     let _ = crate::system::end(&reply.stream);
                     ended = true;
@@ -2652,6 +2793,7 @@ impl Sockets {
             return Some(unsent);
         }
         let Unsent {
+            again,
             stream,
             claim,
             bytes,
@@ -2670,6 +2812,7 @@ impl Sockets {
         }
         let now = table.now;
         table.replies.push(Reply {
+            again,
             stream,
             ip,
             bytes,
@@ -2718,6 +2861,7 @@ impl Sockets {
                     *table.ips.entry(ip).or_default() += 1;
                     let since = table.now;
                     table.ready.push_back(Ready {
+                        keep: None,
                         stream,
                         head,
                         remainder: Vec::new(),
@@ -2744,6 +2888,20 @@ impl Sockets {
         let thread = thread::Builder::new().name("kscript-upload".into());
         thread.spawn(read).map_err(|_| "KS_IO")?;
         Ok(None)
+    }
+
+    /// Takes back a connection whose reply is out, for its next request.
+    pub fn again(&self, stream: TcpStream, claim: Option<Claim>, kept: Kept) {
+        // Its own place first, or it would count twice.
+        drop(claim);
+        if stream.set_nonblocking(true).is_err() {
+            return;
+        }
+        let mut table = self.lock();
+        table.refresh();
+        table.again(stream, kept);
+        drop(table);
+        self.0.wake.notify_all();
     }
 
     /// Reads and drops what a client still sends after its reply, for a

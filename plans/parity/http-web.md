@@ -1,6 +1,6 @@
 # Web server and pages: old KScript against native
 
-[All areas](README.md). 107 of 134 work.
+[All areas](README.md). 108 of 134 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -82,7 +82,7 @@
 | 06-076 | Start again after a crash | ✅ Works, written differently |  | kscript-http/README.md (Deploy behind a reverse proxy) says to use a process supervisor that restarts failed processes. kscript/run writes restart: "on-failure" or "unless-stopped" into a Docker plan |  |  |
 | 06-077 | Health check address | ✅ Works |  | get("/health") { return "ok" }. make app --api writes one. There is no built-in /_health |  |  |
 | 06-078 | Several requests at once | ✅ Works |  | --workers 1..32. The default is 1, so one slow request holds up the others until you set it Test: tests/service_workers.rs |  |  |
-| 06-079 | Keep a connection open for more requests | 🔨 Partly | low | Connection: close on each answer. A proxy in front hides it from browsers | A new connection for every file and request when no proxy is in front. |  |
+| 06-079 | Keep a connection open for more requests | ✅ Works | low | The server takes further requests from a connection when the ends of request and answer are certain: 100 requests, 60 s, 3 s idle | | |
 | 06-080 | HTTPS from kscript serve, also for development | ✅ Works | medium | kscript serve --https, or --tls-cert and --tls-key, in the developer CLI |  |  |
 | 06-081 | See a saved change without restarting, and reload the browser | ✅ Works, written differently | high | `kscript serve` takes over a saved change and the page in the browser reloads. `--no-reload` keeps the version that started (pull request 380) Test: src/reload/page.rs |  |  |
 | 06-082 | The docs next to the site while you work, with a page about the project | ✅ Works |  | kscript serve --with-docs, and the page /project/ with the project's routes and functions |  | |

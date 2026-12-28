@@ -15,6 +15,8 @@ const KEY: &str = "x-proxy-secret";
 pub struct Trust {
     networks: Vec<(IpAddr, u32)>,
     secret: Option<Box<[u8]>>,
+    /// The secret is that of the front in this process.
+    pub(crate) front: bool,
 }
 
 /// Who sent a request, as far as the host believes it.
