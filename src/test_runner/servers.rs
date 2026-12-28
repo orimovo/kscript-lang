@@ -65,9 +65,9 @@ fn address() -> Result<SocketAddr, &'static str> {
 /// Starts a listener that answers each connection with the next of `replies`,
 /// or with `mail` speaks as a mail server. Gives the address it listens on.
 pub(super) fn listen(mail: bool, replies: Vec<String>) -> Result<Val, &'static str> {
-    let listener = TcpListener::bind(address()?).map_err(|_| "KS_IO")?;
-    let address = listener.local_addr().map_err(|_| "KS_IO")?;
-    listener.set_nonblocking(true).map_err(|_| "KS_IO")?;
+    let listener = TcpListener::bind(address()?).map_err(|_| "KS_LISTEN")?;
+    let address = listener.local_addr().map_err(|_| "KS_LISTEN")?;
+    listener.set_nonblocking(true).map_err(|_| "KS_LISTEN")?;
     let mut running = held(&RUNNING);
     let running = running.get_or_insert_default();
     let stop = running.stop.clone();
@@ -111,16 +111,47 @@ fn answer(mut stream: TcpStream, reply: Option<String>) -> std::io::Result<()> {
     stream.write_all(reply.unwrap_or_default().as_bytes())
 }
 
+/// A connection that stops waiting when the case ends or its own time is up,
+/// however slowly the other side sends.
+struct Watched<'a> {
+    stream: TcpStream,
+    stop: &'a AtomicBool,
+    until: Instant,
+}
+
+impl Read for Watched<'_> {
+    fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
+        loop {
+            if self.stop.load(Ordering::Relaxed) || Instant::now() >= self.until {
+                return Ok(0);
+            }
+            match self.stream.read(into) {
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                    ) => {}
+                found => return found,
+            }
+        }
+    }
+}
+
 /// Enough of SMTP for a client that uses no encryption: every command is
 /// taken, and each message is kept as it was sent.
 fn mail_session(stream: TcpStream, stop: &AtomicBool) -> std::io::Result<()> {
-    stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+    stream.set_read_timeout(Some(Duration::from_millis(50)))?;
     let mut to = stream.try_clone()?;
-    let mut from = BufReader::new(stream).take(MOST as u64);
+    let watched = Watched {
+        stream,
+        stop,
+        until: Instant::now() + Duration::from_secs(10),
+    };
+    let mut from = BufReader::new(watched).take(MOST as u64);
     to.write_all(b"220 test ESMTP\r\n")?;
     let mut line = String::new();
     let mut envelope = String::new();
-    while !stop.load(Ordering::Relaxed) {
+    loop {
         line.clear();
         if from.read_line(&mut line)? == 0 {
             break;
@@ -168,13 +199,11 @@ pub(super) fn heard() -> Val {
 /// waits until it listens.
 pub(super) fn site(file: &str) -> Result<Val, String> {
     let wanted = address()?;
-    // Port 0 means any free one, and the test has to be told which.
-    let address = match wanted.port() {
-        0 => TcpListener::bind(wanted)
-            .and_then(|free| free.local_addr())
-            .map_err(|_| "KS_IO")?,
-        _ => wanted,
-    };
+    // Bound and let go: port 0 means any free one, and the test has to be told
+    // which. A port that another has would answer in the site's place.
+    let address = TcpListener::bind(wanted)
+        .and_then(|free| free.local_addr())
+        .map_err(|_| "KS_LISTEN")?;
     let mut command = calls::serve_command(file, address)?;
     let mut child = command
         .stdin(Stdio::piped())
@@ -191,7 +220,9 @@ pub(super) fn site(file: &str) -> Result<Val, String> {
     let listening = sent.is_some_and(|sent| sent.is_ok())
         && loop {
             if TcpStream::connect(address).is_ok() {
-                break true;
+                // A site that could not listen ends at once.
+                thread::sleep(Duration::from_millis(100));
+                break matches!(child.try_wait(), Ok(None));
             }
             if Instant::now() > end || !matches!(child.try_wait(), Ok(None)) {
                 break false;
