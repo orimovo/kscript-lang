@@ -91,7 +91,7 @@ fn errors_carry_registry_text_and_a_resolved_position() {
     fs::create_dir_all(&dir).unwrap();
     fs::write(dir.join("main.kscript"), "let a = 1\nlet b = 2 +\n").unwrap();
     let (status, v) = cli(&["check", "main.kscript", "--json"], &dir);
-    assert_eq!(status, 3);
+    assert_eq!(status, 1);
     let d = &v["diagnostics"][0];
     assert!(d["code"].as_str().unwrap().starts_with("KS_"));
     assert_eq!(

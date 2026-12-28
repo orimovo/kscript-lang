@@ -180,7 +180,7 @@ fn a_clash_with_a_local_or_another_import_fails() {
     Script::new("import \"./lib.kscript\" as lib\nimport \"./lib.kscript\" { double }\n").invoke(
         "check",
         &[],
-        3,
+        1,
     );
 }
 

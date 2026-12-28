@@ -371,7 +371,7 @@ fn warnings_fail_a_check_only_when_asked() {
     assert_eq!(checked("main.kscript", &[]).0, Some(0));
     // The same report, so that the log of a build names the warning.
     let (code, report) = checked("main.kscript", &["--warnings-as-errors"]);
-    assert_eq!(code, Some(3), "{report}");
+    assert_eq!(code, Some(1), "{report}");
     assert_eq!(report["result"]["diagnostics"][0]["code"], "KS_NAMING");
     assert_eq!(
         checked("clean.kscript", &["--warnings-as-errors"]).0,
@@ -616,7 +616,7 @@ mod fix {
         let source = "let total = 1\necho totl\necho \"a\"->tirm()\necho \"a\"->uppercase()\n";
         let project = Project::new(&[("main.kscript", source)]);
         let (status, report) = project.fix(&["main.kscript"]);
-        assert_eq!(status, Some(3));
+        assert_eq!(status, Some(1));
         assert_eq!(report["fixed"].as_array().unwrap().len(), 1);
         assert_eq!(
             listed(&report)
@@ -646,7 +646,7 @@ mod fix {
             ("shared.kscript", bad),
         ]);
         let (status, report) = project.fix(&["app/main.kscript"]);
-        assert_eq!(status, Some(3), "{report}");
+        assert_eq!(status, Some(1), "{report}");
         assert_eq!(project.text("shared.kscript"), bad);
         // Released code is not changed.
         let project = Project::new(&[("main.kscript", bad)]);
@@ -667,7 +667,7 @@ mod fix {
             fs::Permissions::from_mode(0o444),
         )
         .unwrap();
-        assert_eq!(project.fix(&["main.kscript"]).0, Some(3));
+        assert_eq!(project.fix(&["main.kscript"]).0, Some(1));
         assert_eq!(project.text("main.kscript"), bad);
         symlink("real/other.kscript", project.0.join("link.kscript")).unwrap();
         // What a link leads to can be any file.
@@ -693,7 +693,7 @@ mod fix {
             let (status, report) = project.fix(&["main.kscript"]);
             assert_eq!(
                 (status, &report["fixed"]),
-                (Some(3), &json!([])),
+                (Some(1), &json!([])),
                 "{report}"
             );
             assert_eq!(project.text("main.kscript"), source);

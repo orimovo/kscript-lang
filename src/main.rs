@@ -2131,8 +2131,15 @@ fn main() -> ExitCode {
                 {
                     schedule::RAN_OUT
                 }
-                // A limit is no mistake of the source.
-                Some("KS_MEMORY" | "KS_STEP_LIMIT" | "KS_TIMEOUT") => 3,
+                // A limit, or a check that was not done at all, is no mistake of
+                // the source.
+                Some(
+                    "KS_MEMORY"
+                    | "KS_STEP_LIMIT"
+                    | "KS_TIMEOUT"
+                    | "KS_TOOL_ENVIRONMENT"
+                    | "KS_FIX_UNAVAILABLE",
+                ) => 3,
                 _ => found_status(),
             };
             let report = report(error);
