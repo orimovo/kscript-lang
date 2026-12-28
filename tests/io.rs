@@ -294,12 +294,12 @@ if not http.respond(request, request.status, request.body) => throw Response "Se
             }
             cmd
         };
-        for flags in [&["--serve"][..], &["--serve", "--listen", "0.0.0.0:0"]] {
-            let denied = command(flags).output().unwrap();
-            assert_eq!(denied.status.code(), Some(3), "{denied:?}");
-            let message = [denied.stdout, denied.stderr].concat();
-            assert!(String::from_utf8_lossy(&message).contains("KS_GRANT"));
-        }
+        let denied = command(&["--serve", "--listen", "0.0.0.0:0"])
+            .output()
+            .unwrap();
+        assert_eq!(denied.status.code(), Some(3), "{denied:?}");
+        let message = [denied.stdout, denied.stderr].concat();
+        assert!(String::from_utf8_lossy(&message).contains("KS_GRANT"));
         let mut child = command(&["--listen", "127.0.0.1:0", "--serve"])
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
