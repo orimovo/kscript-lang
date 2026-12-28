@@ -1708,7 +1708,7 @@ fn parse_labels(value: &Value) -> Option<Labels> {
 
 // serde_json keeps the last occurrence of a repeated key. Count object
 // members before and after decoding to catch even differently escaped keys.
-fn member_count(text: &str) -> usize {
+pub(crate) fn member_count(text: &str) -> usize {
     let mut quoted = false;
     let mut bytes = text.bytes();
     let mut count = 0;

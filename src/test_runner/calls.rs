@@ -675,7 +675,7 @@ const COMMANDS: [Allowed; 9] = [
     allowed("explain", false, &["--locked", "--json"]),
     allowed("describe", false, &["--json"]),
     allowed("run", false, &["--locked", "--gc-stats", "--json"]),
-    allowed("lock", true, &["--tests", "--json"]),
+    allowed("lock", true, &["--json"]),
     allowed("fmt", true, &["--check", "--stdout", "--json"]),
     allowed(
         "make",

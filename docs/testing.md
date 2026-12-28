@@ -466,7 +466,7 @@ In CI, run `kscript test --env ci --locked`. `--locked` stops when `kscript.dev.
 
 ## Keep the rights in a file
 
-`tests.json`, beside `kscript.json`, says which rights the tests of a project need, so that you do not type them each time. It gives nothing by itself: you take them with `--permit`.
+`tests.json`, beside `kscript.json`, says which rights the tests of a project need, so that you do not type them each time. It gives nothing by itself: you take them with `--permit`. ⚠️ Never use `--permit` on a branch that you have not read, such as a pull request from outside on a build server. ⚠️ A shell, an interpreter or `kscript` under `exec` is every right you have.
 
 ```json
 {

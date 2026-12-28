@@ -242,3 +242,78 @@ fn the_flag_needs_the_file_and_one_project() {
         "{report}"
     );
 }
+
+#[test]
+fn a_program_is_read_as_the_flag_reads_it() {
+    let p = Project::new("fn testNothing() {}\n");
+    // A folder and a file whose names hold the sign that ends a name.
+    p.write("app/x=y/tool", "x");
+    p.write("outside/a=b/tool", "x");
+    let inside = p.0.join("app/x=y/tool");
+    #[cfg(unix)]
+    for tool in [&inside, &p.0.join("outside/a=b/tool")] {
+        fs::set_permissions(tool, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    }
+    for value in [
+        inside.display().to_string(),
+        format!("t={}", inside.display()),
+    ] {
+        p.permit(json!({"permit":{"exec":[value.clone()]}}));
+        assert_eq!(p.failures(&["--permit"]), ["KS_TEST_PERMIT"], "{value}");
+    }
+    p.permit(json!({"permit":{"service":inside}}));
+    assert_eq!(p.failures(&["--permit"]), ["KS_TEST_PERMIT"]);
+    #[cfg(unix)]
+    {
+        let outside = p.0.join("outside/a=b/tool");
+        p.permit(json!({"permit":{"exec":[outside.display().to_string()]}}));
+        assert!(p.failures(&["--permit"]).is_empty());
+    }
+}
+
+#[test]
+fn no_folder_of_a_tool_is_written() {
+    let p = Project::new("fn testNothing() {}\n");
+    p.write("app/.git/config", "");
+    p.write("app/.tools/out/a", "");
+    p.write("app/vendor/lib/.git/config", "");
+    for permit in [
+        json!({"edit":".git"}),
+        json!({"write":".tools/out"}),
+        json!({"edit":"vendor"}),
+    ] {
+        p.permit(json!({"permit":permit.clone()}));
+        assert_eq!(p.failures(&["--permit"]), ["KS_TEST_PERMIT"], "{permit}");
+    }
+}
+
+#[test]
+fn a_repeated_key_is_refused() {
+    let p = Project::new("fn testNothing() {}\n");
+    p.write(
+        "app/tests.json",
+        r#"{"permit":{"read":"fixtures","read":"out"}}"#,
+    );
+    p.kscript(&["lock", "--tests"]);
+    assert_eq!(p.failures(&["--permit"]), ["KS_TEST_PERMIT"]);
+}
+
+#[test]
+fn the_rights_are_said_before_the_tests_run() {
+    let p = Project::new("fn testSays() { echo \"ran\" }\n");
+    p.permit(json!({"permit":{"read":"fixtures","env":["A\u{1b}[2J"],"appData":true}}));
+    let out = Command::new(env!("CARGO_BIN_EXE_kscript"))
+        .current_dir(p.0.join("app"))
+        .env_remove("KSCRIPT_ENV")
+        .args(["test", "a.test.kscript", "--permit", "--json"])
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        said.starts_with("tests.json gives this run:\n  --read "),
+        "{said}"
+    );
+    assert!(said.contains("\n  --read-env A\\u{1b}[2J\n"), "{said}");
+    assert!(said.contains("\n  --app-data"), "{said}");
+    assert!(!said.contains('\u{1b}'));
+}

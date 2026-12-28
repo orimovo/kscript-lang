@@ -817,6 +817,7 @@ impl<'a> Run<'a> {
             named => named,
         };
         let found = permit::take(root, environment, &self.grants)?;
+        found.shown();
         self.grants.extend(found.grants);
         self.app_data |= found.app_data && cfg!(feature = "host");
         self.temp_data |= found.temp_data;

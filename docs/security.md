@@ -285,12 +285,15 @@ Tests: [test_grants.rs](../tests/test_grants.rs) and [test_abilities.rs](../test
 | Rule | Detail |
 | --- | --- |
 | Who gives | The person, with `kscript test --permit`. Without the flag the file is not read |
-| Review | `kscript lock --tests` records the digest of the file in `kscript.dev.lock`. Any other content is `KS_TEST_PERMIT`, and no other command records it |
+| Review | `kscript lock --tests` records the digest of the file in `kscript.dev.lock`. Any other content is `KS_TEST_PERMIT`, and no other command records it. A test cannot run it: `test.cli` refuses `--tests` |
 | Which file | The one beside `kscript.json` of the project of every path. Paths of two projects are refused |
-| Folders | Inside the project, links resolved. A folder to write in holds no `kscript.json`, lock or `tests.json`, at any depth |
+| Folders | Inside the project, links resolved. A folder to write in is not and is not in a folder whose name starts with a dot, and holds no `.git`, `kscript.json`, lock or `tests.json`, at any depth. It holds at most 20,000 files and folders |
 | Programs | An absolute path that leads neither into the project nor into a folder that the run may write, links resolved. Otherwise a test could write a program and run it |
 | The rest | The checks of the flags: loopback listener, one local or private connection, no production. A test of a library gets no program, listener or connection |
-| Shown | The report lists every right, and `permit` |
+| Shown | Before the first test, one line on the error stream for each right that the file gives, written as its flag. The report lists every right, and `permit` |
+| Keys | A key that is written twice is `KS_TEST_PERMIT` |
+
+⚠️ Never use `--permit` on a branch that you have not read. The lock comes with the branch, so whoever wrote it chose both. This matters most on a build server that tests pull requests from outside: give such a run its flags on the command line. ⚠️ A shell, an interpreter or `kscript` itself under `exec` gives the tests every right of the person who runs them, whatever else the file says.
 
 Tests: [test_permit.rs](../tests/test_permit.rs).
 

@@ -37,6 +37,41 @@ pub(super) struct Permit {
     pub(super) downloads: bool,
 }
 
+impl Permit {
+    /// Says on the error stream what the file gives, before any test runs.
+    pub(super) fn shown(&self) {
+        let mut lines = vec![format!("{FILE} gives this run:")];
+        for pair in self.grants.chunks_exact(2) {
+            lines.push(format!("  {} {}", pair[0], plain(&pair[1])));
+        }
+        for (given, flag) in [
+            (self.app_data, "--app-data"),
+            (self.temp_data, "--temp-data"),
+            (self.downloads, "--downloads"),
+        ] {
+            if given {
+                lines.push(format!("  {flag}"));
+            }
+        }
+        crate::runtime::report(format_args!("{}", lines.join("\n")));
+    }
+}
+
+/// A value on one line, with nothing that a terminal obeys or does not show.
+fn plain(value: &str) -> String {
+    let unseen = |c: char| {
+        c.is_control()
+            || matches!(c, '\u{61c}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}')
+    };
+    value
+        .chars()
+        .map(|c| match unseen(c) {
+            true => c.escape_unicode().to_string(),
+            false => c.to_string(),
+        })
+        .collect()
+}
+
 fn wrong(message: &str) -> Value {
     let mut error = crate::diagnostic("KS_TEST_PERMIT", message);
     error["file"] = json!(FILE);
@@ -102,10 +137,23 @@ fn keys(value: &Value, into: &mut Map<String, Value>) -> Result<()> {
     Ok(())
 }
 
+/// The members of every object in it.
+fn members(value: &Value) -> usize {
+    match value {
+        Value::Object(all) => all.len() + all.values().map(members).sum::<usize>(),
+        Value::Array(all) => all.iter().map(members).sum(),
+        _ => 0,
+    }
+}
+
 /// The permit for one environment: the top one, with the keys of the
 /// environment in the place of its own.
 fn chosen(text: &str, environment: &str) -> Result<Map<String, Value>> {
     let data: Value = serde_json::from_str(text).map_err(|_| wrong("tests.json is not JSON"))?;
+    // A reader of the file would see a value that is not the one taken.
+    if members(&data) != modules::member_count(text) {
+        return Err(wrong("tests.json repeats a key"));
+    }
     let only = |value: &Value, keys: &[&str]| {
         value
             .as_object()
@@ -139,31 +187,35 @@ fn chosen(text: &str, environment: &str) -> Result<Map<String, Value>> {
     Ok(found)
 }
 
-/// Whether the folder holds a file that decides what may run.
-fn holds_project_files(folder: &Path) -> bool {
+/// Refuses a folder that holds what decides what may run.
+fn closed(folder: &Path) -> Result<()> {
+    let unread = || wrong("A folder to write in cannot be read in full");
     let mut left = vec![folder.to_owned()];
     let mut seen = 0;
     while let Some(folder) = left.pop() {
-        let Ok(entries) = std::fs::read_dir(folder) else {
-            return true;
-        };
-        for entry in entries {
+        for entry in std::fs::read_dir(folder).map_err(|_| unread())? {
             seen += 1;
-            let Ok(entry) = entry else { return true };
+            if seen > ENTRIES {
+                return Err(wrong(
+                    "A folder to write in holds more than 20,000 files and folders. Name a smaller one",
+                ));
+            }
+            let entry = entry.map_err(|_| unread())?;
             let name = entry.file_name();
             let name = name.to_string_lossy().to_ascii_lowercase();
-            if seen > ENTRIES
-                || matches!(name.as_str(), "kscript.json" | "tests.json")
+            if matches!(name.as_str(), "kscript.json" | "tests.json" | ".git")
                 || name.starts_with("kscript.") && name.ends_with(".lock")
             {
-                return true;
+                return Err(wrong(
+                    "A folder to write in holds no .git, kscript.json, lock or tests.json",
+                ));
             }
-            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            if entry.file_type().map_err(|_| unread())?.is_dir() {
                 left.push(entry.path());
             }
         }
     }
-    false
+    Ok(())
 }
 
 /// A folder of the project that the file names, with its links resolved.
@@ -172,6 +224,31 @@ fn folder(root: &Path, named: &str) -> Result<PathBuf> {
     found
         .filter(|path| path.is_dir() && path.starts_with(root))
         .ok_or_else(|| wrong("A folder in tests.json is one that exists inside the project"))
+}
+
+/// Whether a folder of the project is or lies in one whose name starts with a
+/// dot. Tools keep there what they later run.
+fn hidden(root: &Path, folder: &Path) -> bool {
+    folder.strip_prefix(root).map_or(true, |inside| {
+        inside
+            .components()
+            .any(|part| part.as_os_str().to_string_lossy().starts_with('.'))
+    })
+}
+
+/// The program that a flag with this value would start, read as the flag is.
+#[cfg(feature = "host")]
+fn program(key: &str, value: &str) -> Result<PathBuf> {
+    let found = match key {
+        "exec" => crate::process::named(value).map(|(_, path)| path),
+        _ => crate::process::grant(value),
+    };
+    found.map_err(|_| wrong("A program in tests.json is the absolute path of one that is here"))
+}
+
+#[cfg(not(feature = "host"))]
+fn program(_: &str, _: &str) -> Result<PathBuf> {
+    Err(wrong("This build starts no program"))
 }
 
 /// The rights that the file of the project at `root` gives a run that asked
@@ -218,23 +295,20 @@ pub(super) fn take(root: &Path, environment: &str, given: &[String]) -> Result<P
                 "read" | "write" | "edit" => {
                     let path = folder(&root, value)?;
                     if key != "read" {
-                        if holds_project_files(&path) {
+                        if hidden(&root, &path) {
                             return Err(wrong(
-                                "A folder to write in holds no kscript.json, lock or tests.json",
+                                "A folder to write in is not and is not in one whose name starts with a dot",
                             ));
                         }
+                        closed(&path)?;
                         changed.push(path.clone());
                     }
                     path.to_string_lossy().into_owned()
                 }
                 "exec" | "service" => {
-                    let program = match value.split_once('=') {
-                        Some((_, file)) if key == "exec" => file,
-                        _ => value,
-                    };
                     // `local` is a queue that the run makes itself.
-                    if !(key == "service" && program == "local") {
-                        programs.push(PathBuf::from(program));
+                    if !(key == "service" && value == "local") {
+                        programs.push(program(key, value)?);
                     }
                     value.to_owned()
                 }
@@ -247,13 +321,11 @@ pub(super) fn take(root: &Path, environment: &str, given: &[String]) -> Result<P
     for program in programs {
         let real = program.canonicalize().ok();
         let outside = real.filter(|real| {
-            program.is_absolute()
-                && !real.starts_with(&root)
-                && !changed.iter().any(|folder| real.starts_with(folder))
+            !real.starts_with(&root) && !changed.iter().any(|folder| real.starts_with(folder))
         });
         if outside.is_none() {
             return Err(wrong(
-                "A program in tests.json is an absolute path outside the project and every folder to write in",
+                "A program in tests.json lies outside the project and every folder to write in",
             ));
         }
     }

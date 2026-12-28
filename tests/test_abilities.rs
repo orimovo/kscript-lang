@@ -353,6 +353,8 @@ fn a_child_takes_no_right_and_names_nothing_outside_its_folder() {
             // Only a script has words after this.
             "[\"check\", \"--\", \"hello.kscript\"]",
             "[\"lock\", \"--\", \"--env\"]",
+            // What records the rights of a file is for a person.
+            "[\"lock\", \"--tests\"]",
             "[]",
         ],
         "KS_ARGUMENT",
