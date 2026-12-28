@@ -614,3 +614,20 @@ fn kscript_blocks_are_coloured_from_the_editor_grammar() {
     assert!(blocks > 10, "{blocks}");
     fs::remove_dir_all(local).unwrap();
 }
+
+/// The docs library refuses a chapter over 262,144 characters, and a checkout
+/// with CRLF once put the language chapter over it on Windows alone.
+#[test]
+fn every_document_fits_the_docs_library() {
+    let docs = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("docs");
+    for entry in std::fs::read_dir(docs).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_none_or(|extension| extension != "md") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(!text.contains('\r'), "{} has CRLF", path.display());
+        let length = text.chars().count();
+        assert!(length <= 262_144, "{}: {length} characters", path.display());
+    }
+}
