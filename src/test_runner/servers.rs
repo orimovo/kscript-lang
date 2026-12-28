@@ -65,9 +65,9 @@ fn address() -> Result<SocketAddr, &'static str> {
 /// Starts a listener that answers each connection with the next of `replies`,
 /// or with `mail` speaks as a mail server. Gives the address it listens on.
 pub(super) fn listen(mail: bool, replies: Vec<String>) -> Result<Val, &'static str> {
-    let listener = TcpListener::bind(address()?).map_err(|_| "KS_LISTEN")?;
-    let address = listener.local_addr().map_err(|_| "KS_LISTEN")?;
-    listener.set_nonblocking(true).map_err(|_| "KS_LISTEN")?;
+    let listener = TcpListener::bind(address()?).map_err(|_| "KS_IO")?;
+    let address = listener.local_addr().map_err(|_| "KS_IO")?;
+    listener.set_nonblocking(true).map_err(|_| "KS_IO")?;
     let mut running = held(&RUNNING);
     let running = running.get_or_insert_default();
     let stop = running.stop.clone();
@@ -172,7 +172,7 @@ pub(super) fn site(file: &str) -> Result<Val, String> {
     let address = match wanted.port() {
         0 => TcpListener::bind(wanted)
             .and_then(|free| free.local_addr())
-            .map_err(|_| "KS_LISTEN")?,
+            .map_err(|_| "KS_IO")?,
         _ => wanted,
     };
     let mut command = calls::serve_command(file, address)?;
