@@ -3281,7 +3281,7 @@ London -- Bath (115)
 ```
 ````
 
-The library takes part by exporting two ordinary functions, `docblockParts(parsed): list`, which gives the nodes and the edges, and `docblockOf(parsed, nodes: list<N>, edges: list<E>)`, which builds the typed value. The checks are those a parsed value gets: an unknown key is dropped, text never becomes a number, and every field of the edge type must be there, a default or a `?` included.
+The library takes part by exporting two ordinary functions, `docblockParts(parsed): list`, which gives the nodes and the edges, and `docblockOf(parsed, nodes: list<N>, edges: list<E>)`, which builds the typed value. Both take what `docblock` gives, and `docblockOf` declares `alias.Name<N, E>`, its own two type variables in order, as its result (`KS_SIGNATURE`). The checks are those a parsed value gets: an unknown key is dropped, text never becomes a number, and every field of the edge type must be there, a default or a `?` included.
 
 `kscript check` reports a node or edge that fails on its own line. It reads the plain graph spellings `a -- b (2): name value, flag`, with names and values written bare or in quotes without a backslash. Any other line, and rules that run code (`tidy:`, `check:`), are checked when the program runs. Completion offers the members of `Node` where a node goes and the fields of `Edge` where the name of a value goes. Only a block written at that place is converted, not one kept in a variable first.
 

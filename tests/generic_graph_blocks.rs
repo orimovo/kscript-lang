@@ -127,6 +127,64 @@ fn what_is_not_read_while_checking_is_checked_while_running() {
     assert_eq!(answer["diagnostics"][0]["code"], "KS_ENUM", "{answer}");
 }
 
+// The compiler calls the two functions itself, so what they declare is held.
+#[test]
+fn a_library_function_of_another_shape_is_refused() {
+    let p = Project::new();
+    let of = "export fn docblockOf<N, E>(parsed: Net<any, map>, nodes: list<N>, edges: list<E>): Net<N, E> => Net(nodes: nodes, edges: edges)";
+    let parts =
+        "export fn docblockParts(parsed: Net<any, map>): list => [parsed.nodes, parsed.edges]";
+    assert!(LIB.contains(of) && LIB.contains(parts));
+    let source = format!("{HEAD}let net: roads.Net<City, Road> = ```roads\n  London\n```\n");
+    for (from, to) in [
+        (
+            of,
+            "export fn docblockOf(parsed: Net<any, map>, nodes: list, edges: list): any => parsed",
+        ),
+        (
+            of,
+            "export fn docblockOf<N, E>(parsed: Net<any, map>, nodes: list<N>, edges: list<E>): any => parsed",
+        ),
+        (
+            of,
+            "export fn docblockOf<N, E>(parsed: Net<any, map>, nodes: list<N>): Net<N, E> => Net(nodes: nodes, edges: [])",
+        ),
+        (
+            of,
+            "export fn docblockOf<N, E>(parsed: City, nodes: list<N>, edges: list<E>): Net<N, E> => Net(nodes: nodes, edges: edges)",
+        ),
+        (
+            parts,
+            "export fn docblockParts(parsed: Net<any, map>, more: int): list => [parsed.nodes, parsed.edges]",
+        ),
+    ] {
+        let library = LIB.replace(from, to).replace(
+            "export struct Net",
+            "export enum City { X }\nexport struct Net",
+        );
+        fs::write(p.0.join("roads.kscript"), library).unwrap();
+        let answer = p.run(&["check", "main.kscript"], &source);
+        assert_eq!(
+            answer["diagnostics"][0]["code"], "KS_SIGNATURE",
+            "{to}: {answer}"
+        );
+    }
+}
+
+// Flags are given to every edge, so a block with very many stays quick.
+#[test]
+fn a_block_of_very_many_flags_is_checked_quickly() {
+    let p = Project::new();
+    let lines: String = (0..1500)
+        .map(|i| format!("  London -> Bath: f{i}\n"))
+        .collect();
+    let source = format!("{HEAD}let net: roads.Net<City, Road> = ```roads\n{lines}  Paris\n```\n");
+    let started = std::time::Instant::now();
+    let answer = p.run(&["check", "main.kscript"], &source);
+    assert_eq!(answer["diagnostics"][0]["code"], "KS_ENUM", "{answer}");
+    assert!(started.elapsed().as_secs() < 10);
+}
+
 #[cfg(feature = "lsp")]
 #[test]
 fn a_block_completes_nodes_and_value_names() {

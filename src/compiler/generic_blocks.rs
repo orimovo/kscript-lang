@@ -10,11 +10,15 @@
 //! what the program checks as it runs is what holds.
 use super::*;
 use crate::gc::Shared;
+use crate::maps::BTreeSet;
 use crate::values::Entries;
 
 fn err(code: &str, span: Span, message: &str) -> Value {
     crate::syntax::diagnostic_at(code, message, span.0, span.1)
 }
+
+const LONGEST_BLOCK: usize = 1 << 16;
+const MOST_FLAGS: usize = 16;
 
 /// A line of a graph block, in the plain spellings.
 struct Line {
@@ -145,6 +149,7 @@ impl<'a> Compiler<'a, '_> {
     pub(super) fn generic_block(
         &mut self,
         value: Option<&Expr>,
+        made: usize,
         kinds: &[String],
         at: Span,
     ) -> Result<bool> {
@@ -160,12 +165,14 @@ impl<'a> Compiler<'a, '_> {
         let (Some(&owner), [node, edge]) = (self.blocks().get(label.as_str()), kinds) else {
             return Ok(false);
         };
-        let hooks = ["docblockParts", "docblockOf"].map(|name| self.cx.names[owner].get(name));
-        let [Some(&parts), Some(&of)] = hooks else {
+        let hooks =
+            ["docblock", "docblockParts", "docblockOf"].map(|n| self.cx.names[owner].get(n));
+        let [Some(&read), Some(&parts), Some(&of)] = hooks else {
             return Ok(false);
         };
         self.check_access(owner, parts, at)?;
         self.check_access(owner, of, at)?;
+        self.check_hooks(owner, [read, parts, of], made, at)?;
         self.check_lines(body, *from, [node, edge])?;
         let parsed = self.slot()?;
         self.emit(Op::Store(parsed));
@@ -180,9 +187,11 @@ impl<'a> Compiler<'a, '_> {
             self.emit(Op::Int(index as i64));
             let pc = self.emit(Op::Index);
             self.spans[pc] = at;
-            if !matches!(kind.as_str(), "any" | "map") {
-                self.cast_argument("any", &format!("{kind}[]"), None, false)?;
-            }
+            let list = match kind.as_str() {
+                "any" => "list".to_owned(),
+                kind => format!("{kind}[]"),
+            };
+            self.cast_argument("any", &list, None, false)?;
         }
         let layout = self.layout(vec![0, 1, 2]);
         let pc = self.emit(Op::Call(of as u32, layout as u32));
@@ -190,10 +199,67 @@ impl<'a> Compiler<'a, '_> {
         Ok(true)
     }
 
+    /// The compiler calls the two functions itself, so what they declare is
+    /// held here: each takes what it is given, and `docblockOf` gives the
+    /// wanted type, its own two type variables in order.
+    fn check_hooks(
+        &self,
+        owner: usize,
+        [read, parts, of]: [usize; 3],
+        made: usize,
+        at: Span,
+    ) -> Result<()> {
+        let [read, parts, of] = [read, parts, of].map(|id| self.cx.functions[id - 1].1);
+        let parsed = block_result(read).map(|kind| self.cx.resolve(owner, kind));
+        let given = |kind: &str| Some(self.cx.resolve(owner, kind)) == parsed;
+        let plain = |f: &Function, count: usize| {
+            f.export
+                && f.params.len() == count
+                && f.params
+                    .iter()
+                    .all(|p| !p.optional && p.default.is_none() && p.group.is_none())
+        };
+        let parts_fit = plain(parts, 1)
+            && parts.generic.is_none()
+            && given(&parts.params[0].ty)
+            && parts.result.as_deref() == Some("list");
+        if !parts_fit {
+            let text = "Expected export fn docblockParts(parsed): list, taking what docblock gives";
+            return Err(err("KS_SIGNATURE", at, text));
+        }
+        let of_fits = plain(of, 3)
+            && of.generic.as_deref().is_some_and(|g| {
+                let [a, b] = g.vars.as_slice() else {
+                    return false;
+                };
+                let list = |kind: &str, var: &str| {
+                    kind == format!("list<{var}>") || kind == format!("{var}[]")
+                };
+                let head = g.result.as_deref().and_then(|r| {
+                    let (head, args) = r.strip_suffix('>')?.split_once('<')?;
+                    let named: Vec<&str> = args.split(',').map(str::trim).collect();
+                    (named == [a, b]).then_some(head)
+                });
+                matches!(g.params.as_slice(), [first, nodes, edges]
+                    if given(first) && list(nodes, a) && list(edges, b))
+                    && head.is_some_and(|head| self.cx.lookup(owner, head) == Some(made))
+            });
+        if !of_fits {
+            let text = "Expected export fn docblockOf<N, E>(parsed, nodes: list<N>, edges: list<E>) \
+                        with the wanted type of <N, E> as its result";
+            return Err(err("KS_SIGNATURE", at, text));
+        }
+        Ok(())
+    }
+
     fn check_lines(&self, body: &str, from: usize, [node, edge]: [&String; 2]) -> Result<()> {
         // A flag is false on the edges that do not have it.
         let mut read = vec![];
-        let mut flags: Vec<String> = vec![];
+        let mut flags: BTreeSet<String> = BTreeSet::new();
+        // Lines past these sizes are checked when the program runs.
+        if body.len() > LONGEST_BLOCK {
+            return Ok(());
+        }
         let mut at = from;
         for text in body.split_inclusive('\n') {
             let start = at + text.len() - text.trim_start().len();
@@ -203,8 +269,8 @@ impl<'a> Compiler<'a, '_> {
                 continue;
             };
             for (name, value) in found.values.iter().flatten() {
-                if matches!(value, Val::Bool(_)) && !flags.contains(name) {
-                    flags.push(name.clone());
+                if matches!(value, Val::Bool(_)) && flags.len() <= MOST_FLAGS {
+                    flags.insert(name.clone());
                 }
             }
             read.push((span, found));
@@ -225,6 +291,10 @@ impl<'a> Compiler<'a, '_> {
                         &format!("The node {name} does not satisfy {kind}"),
                     ));
                 }
+            }
+            // Every edge gets every flag, so with many the edges wait.
+            if flags.len() > MOST_FLAGS {
+                continue;
             }
             let (Some(values), [start, end]) = (found.values, found.nodes.as_slice()) else {
                 continue;

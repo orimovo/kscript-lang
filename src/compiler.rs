@@ -3536,7 +3536,7 @@ impl Compiler<'_, '_> {
             if wanted.iter().all(|a| a == "any") {
                 return Ok(());
             }
-            if self.generic_block(value, &wanted, where_)? {
+            if self.generic_block(value, declared, &wanted, where_)? {
                 return Ok(());
             }
             if !given.iter().all(|a| a == "any") {
