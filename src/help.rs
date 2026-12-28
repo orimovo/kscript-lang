@@ -442,6 +442,7 @@ kscript lock --tests."#
         }
         "check" => {
             r#"kscript check FILE [--fix] [--warnings-as-errors] [--print-config] [--locked]
+kscript check FILE --watch
 kscript check DIR | FILE FILE...
 
 List every mistake in a program and its imports without executing it. A folder,

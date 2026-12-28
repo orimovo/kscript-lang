@@ -142,9 +142,23 @@ pub(super) fn watch(
     environment: &str,
     human: bool,
 ) -> Result<std::process::ExitCode> {
+    let command = || {
+        let mut command = again(args, environment, human)?;
+        command.env(PARENT, "watch");
+        Ok(command)
+    };
+    rerun(command, roots, human)
+}
+
+/// Runs what `command` gives now, and again after each saved file below `roots`.
+pub(super) fn rerun(
+    command: impl Fn() -> Result<Command>,
+    roots: &[PathBuf],
+    human: bool,
+) -> Result<std::process::ExitCode> {
     loop {
         let before = seen(roots);
-        start(again(args, environment, human)?.env(PARENT, "watch"))?
+        start(&mut command()?)?
             .wait()
             .map_err(|_| json!({"code":"KS_TEST_PROCESS"}))?;
         if human {

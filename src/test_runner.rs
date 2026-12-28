@@ -1049,6 +1049,40 @@ pub(crate) fn dispatch(
     Run::parse(args)?.start(human, environment)
 }
 
+/// `kscript check --watch`: the check again after each saved file of the
+/// projects that it names. `args` starts with `check` and has no `--watch`.
+pub(crate) fn watch_check(
+    args: &[String],
+    human: bool,
+    environment: &str,
+) -> Result<std::process::ExitCode> {
+    let mut paths: Vec<&str> = args[1..]
+        .iter()
+        .map(String::as_str)
+        .filter(|a| !a.starts_with("--"))
+        .collect();
+    if paths.is_empty() {
+        paths.push(".");
+    }
+    let mut roots = Vec::new();
+    for path in paths {
+        roots.push(project(path)?.1);
+    }
+    let command = || {
+        let mut command =
+            crate::this_program(false).map_err(|_| json!({"code":"KS_TEST_PROCESS"}))?;
+        command.args(args);
+        if !human {
+            command.arg("--json");
+        }
+        if environment != "prod" {
+            command.env("KSCRIPT_ENV", environment);
+        }
+        Ok(command)
+    };
+    spawn::rerun(command, &roots, human)
+}
+
 fn run(asked: &Run, human: bool, environment: &str) -> Result<std::process::ExitCode> {
     #[cfg(feature = "host")]
     calls::environment(environment);

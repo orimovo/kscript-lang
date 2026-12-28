@@ -1960,6 +1960,13 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
             runtime::Printing::Live
         });
     }
+    #[cfg(feature = "testing")]
+    if args.first().is_some_and(|action| action == "check")
+        && let Some(at) = args.iter().position(|flag| flag == "--watch")
+    {
+        args.remove(at);
+        return test_runner::watch_check(&args, human, environment);
+    }
     let (mut fix, mut strict) = (false, false);
     if args.first().is_some_and(|action| action == "check") {
         CHECKING.store(true, std::sync::atomic::Ordering::Relaxed);

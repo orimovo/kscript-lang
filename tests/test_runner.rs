@@ -649,3 +649,25 @@ fn kscript_json_says_where_tests_are_and_how_long_one_may_take() {
         );
     }
 }
+
+/// Parity row 05-041.
+#[test]
+fn check_watch_checks_again_after_a_saved_file() {
+    use std::io::{BufRead, BufReader};
+    let p = Project::new("check-watch");
+    p.write("a.kscript", "echo 1\n");
+    let file = p.0.join("a.kscript");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_kscript"))
+        .args(["check", file.to_str().unwrap(), "--watch"])
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let first = lines.next().unwrap().unwrap();
+    p.write("a.kscript", "echo nope\n");
+    let second = lines.next().unwrap().unwrap();
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert!(!first.contains("KS_NAME"), "{first}");
+    assert!(second.contains("KS_NAME"), "{second}");
+}
