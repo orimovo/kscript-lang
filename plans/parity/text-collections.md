@@ -1,6 +1,6 @@
 # Text and lists: old KScript against native
 
-[All areas](README.md). 101 of 109 work.
+[All areas](README.md). 102 of 109 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -9,7 +9,7 @@
 | 03-003 | Ignore case for letters outside A to Z | ✅ Works |  | `ignoreCase` compares the small letters that `lower()` gives, letter by letter. Test: tests/everyday_values.rs::ignore_case_folds_letters_outside_a_to_z |  |  |
 | 03-004 | Number of characters in a text | ✅ Works, written differently |  | `.length`, the only size spelling (docs/language.md:48) Test: tests/methods.rs::length_is_the_only_size_spelling |  |  |
 | 03-005 | Characters of a text: list, first, last, backwards, part of it | ✅ Works |  | src/values.rs:91,87,88,86,89, and `text[0]` Test: tests/methods.rs::text_and_collection_helpers |  |  |
-| 03-006 | Emoji with a skin tone, flags and accents built from two parts count as one character | 🔨 Partly | low | docs/language.md:38: offsets count Unicode scalar values, so one-part emoji are right | first, last, slice, reverse, chars, mask and .length split 👍🏽 and 🇬🇧 into parts, so cutting a name short can leave a broken character. The old ones kept them whole | docs/language.md:38 records offsets as Unicode scalars. Should `chars` and `slice` get a whole-character form? |
+| 03-006 | Emoji with a skin tone, flags and accents built from two parts count as one character | ✅ Works, written differently | low | `text->graphemes()` of kscript/collections 0.3.0 keeps accents, skin tones, joined emoji and flags whole; `length` and `slice` still count Unicode scalars | | |
 | 03-007 | Split text into lines, blank-line blocks and words | ✅ Works |  | src/values.rs:93,94,98 Test: tests/methods.rs::text_and_collection_helpers |  |  |
 | 03-008 | Read a picture of characters as rows of cells | ✅ Works |  | src/values.rs:95 Test: tests/methods.rs::text_and_collection_helpers |  |  |
 | 03-009 | Every number in a text or a list of texts | ✅ Works |  | src/values.rs:99. For a list: `map` then `flatten` Test: tests/methods.rs::text_and_collection_helpers |  |  |
