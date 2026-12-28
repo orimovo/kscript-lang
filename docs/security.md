@@ -1282,6 +1282,22 @@ A service grant covers **every enabled operation** in the provider. Enable only 
 
 A protocol failure or timeout discards the channel without replaying a request. A write may already have committed. Check its outcome before retrying. Use a supervisor or container to bound OS resources and to clean up descendants. Service permissions are independent of file, network and process grants. The provider has its own policy for external resources.
 
+**Further databases.** A service grant does not open the provider's further [`databases`](https://github.com/orimovo/kscript-libraries/blob/main/services/README.md#further-connections). The application lists each one that its program may reach, beside `kscript/sql`:
+
+```json
+{ "dependencies": { "kscript/sql": { "path": "libraries/sql", "service": true, "databases": ["reports"] } } }
+```
+
+| Rule | Kept by |
+| --- | --- |
+| Only the application writes the list, only on `kscript/sql` beside `"service": true`: 1 to 16 names | The manifest check |
+| Each name is a right in the lock. A new one stops with `KS_LOCK_DRIFT` until `kscript lock` | The lock |
+| `sql.on("other")` written in the source | The compiler: `KS_GRANT` |
+| A name that only the run knows, or a `sql.on` frame that a program or package sends itself | The host, before the provider gets anything: `KS_GRANT`. Also in a built program |
+| A frame that starts with `within` or `stream`, which only the host writes | The host: `KS_GRANT` |
+
+⚠️ The list is for the whole program, not for one package: every package that may call the service reaches every listed database. ⚠️ `redisNamed` and `jobsNamed` need no list. Test: [named_databases.rs](../tests/named_databases.rs).
+
 **Plain HTTP.** A provider asks another machine over TLS, and a server beside the program by name only where its settings turn `privateNetwork` on and the name leads to private addresses. An application can take both rules away for what it names, in the `kscript.json` of the project: `"allowPlainHttp": ["files", "http://search:7700"]`, up to 32 bucket names or exact origins, with no wildcard. ⚠️ For those, anything sent and received can be read and changed by anybody on the way, keys in headers included, and the address is not checked: a name may lead to any machine. `kscript lock` records the list and shows it for review, `--locked` refuses a change of it, a package that declares it is refused, and the host says a warning for each entry when it starts the provider. No program and no environment variable of yours can set it. Buckets that share one origin share the permission: naming one of them lets the provider reach that origin without TLS. `kscript test --service` does not pass the list, so tests keep the strict rules. In a setup of `kscript/run` for Docker, Meilisearch and RustFS turn `privateNetwork` on, which also lets Redis and PostgreSQL be reached without TLS on that network.
 
 **Shared state.** A connection has a fresh VM, so a cache, a lock or a rate limit needs state outside it. The `kscript/shared` package in kscript-libraries keeps it in the provider's `shared` store, under the same `--service` and `"service": true` grants. It adds no runtime primitive. The provider owns the clock. Lock leases expire, because a fatal limit skips `finally`, and a write fenced by a lease is refused once another holder could have it. Waits and database timeouts stay inside the request deadline. Full lock and limit tables refuse new keys. Keys and lease tokens are stored as digests, values as plain text. Every service-enabled library shares the key space. The [provider documentation](https://github.com/orimovo/kscript-libraries/blob/main/services/README.md) owns the limits.

@@ -1671,7 +1671,7 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         "hostReceiveRaw" | "hostBodyParts" => 1,
         "hostExchange" | "hostWrite" | "hostSend" | "hostBodyAccept" | "hostBodySave"
         | "hostServiceBytes" => 2,
-        "hostEnv" | "hostStat" | "hostCreateFolder" | "hostAsk" | "hostAskHidden"
+        "hostNamed" | "hostEnv" | "hostStat" | "hostCreateFolder" | "hostAsk" | "hostAskHidden"
         | "hostPrintError" | "hostRoute" | "hostDigest" | "hostRandom" | "hostSetClock"
         | "hostErrorPage" | "hostExtend" => 1,
         "hostList" | "hostCopy" | "hostReplace" | "hostAppend" | "hostMove" | "hostDelete"
@@ -1820,6 +1820,11 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         return Host::within(&root, name, &inside, deadline).map_err(str::to_owned);
     }
     HOST.with_borrow_mut(|host| match (name, args.as_slice()) {
+        // Before each call of the service: see `service::frame_allowed`.
+        ("hostNamed", [Val::Str(names)]) => {
+            host.service.list(names);
+            Ok(Val::Null)
+        }
         ("hostExtend", [Val::Int(time)]) => host.extend(*time),
         ("hostExchange", [Val::Str(data), Val::Str(delimiter)]) => {
             crate::connect::exchange(host.connect.ok_or(DENIED)?, data, delimiter, deadline)
