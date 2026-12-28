@@ -326,11 +326,11 @@ fn templates(
             ])
             .arg(&dir);
         if compact {
-            // Keep service code from expanding the template at each call site.
+            // Limit loop padding without changing the inliner.
             command.args([
                 "--",
                 "-Cllvm-args=-align-all-functions=2",
-                "-Cllvm-args=-inline-threshold=200",
+                "-Cllvm-args=-align-loops=4",
             ]);
         }
         let status = command.status().expect("Cannot build the KScript host");

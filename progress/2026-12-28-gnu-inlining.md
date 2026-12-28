@@ -19,3 +19,10 @@ Threshold 160 in 52263154295 reduced GNU bytes to 2,156,904 but failed
 the health gate at 225,935 instructions. Health p95 was 143.8 microseconds
 against 139.7 previously, on different machines. Try 200 to retain more of
 the original inlining. Compare with the same unchanged gates.
+
+Run 52264626026 passed at threshold 200. Libraries run 52263864683
+with the newer HTTP adapter measured 226,307 instructions per health
+request. Keep the normal inlining policy instead. Four-byte loop alignment
+(-Cllvm-args=-align-loops=4) with the original four-byte function alignment
+produced a 2,403,752 byte local proxy. This changes padding without a
+different inlining threshold. Repeat the full hosted checks for both adapters.
