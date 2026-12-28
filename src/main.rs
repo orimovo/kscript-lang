@@ -2345,6 +2345,7 @@ fn docs_beside(args: &mut Vec<String>) -> Result<Option<Beside>> {
 }
 
 fn main() -> ExitCode {
+    runtime::watch_crashes();
     // Before anything reads the words: they are those of another program.
     #[cfg(all(feature = "testing", feature = "host"))]
     if let Some(folder) = env::var_os(test_runner::guard::GUARD) {

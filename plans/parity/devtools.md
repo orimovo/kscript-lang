@@ -1,6 +1,6 @@
 # Tests, debugging and errors: old KScript against native
 
-[All areas](README.md). 118 of 150 work.
+[All areas](README.md). 119 of 150 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -143,7 +143,7 @@
 | 14-138 | A stopped script, input that cannot be read, or an unsupported system | 🔨 Partly | low | Fatal codes KS_CANCELLED, KS_INPUT and KS_UNSUPPORTED | None of these can be caught |  |
 | 14-139 | A document that refers to something it does not have | ✅ Works, written differently | low | `kscript/document` refuses a reference with no target: `nothing has the id` (its `aimed` function; read in the source, not run here) | | |
 | 14-140 | A failed check in a test | ✅ Works, written differently |  | KS_ASSERT for assert, TestFailure for kscript/test (docs/language.md#test-assertions). assert is refused outside tests Test: tests/test_runner.rs::discovers_sorted_suites_isolates_cases_and_rejects_empty_discovery |  |  |
-| 14-141 | A clear report when KScript itself fails | 🔨 Partly | low | KS_STACK is the code for a fault in the VM, and its help says to report it | No crash file and no version, script or trace to send in. Any other fault ends the process without a KS_ code (docs/performance.md:312) |  |
+| 14-141 | A clear report when KScript itself fails | ✅ Works, written differently | low | a fault of KScript itself prints `KS_CRASH` with its place and writes a report with version and system (src/runtime.rs). No source or trace in it | | |
 | 14-142 | Try something again a few times | ✅ Works |  | A retry add-on of a few lines, used as fn rates()->retry(times: 3) (docs/language.md#add-ons) Test: tests/add_ons.rs |  |  |
 | 14-143 | A ready-made retry with a growing wait and a condition | 🔨 Partly | medium | None in the libraries | You write the add-on yourself, and there is no waiting between tries: the language has no sleep (01-028, 01-054) | Which library should ship a retry add-on? Same question as 01-054 |
 | 14-144 | Warn when an error can reach the top with nothing to catch it | ✅ Works, written differently | low | The strict standard warns (`KS_UNCAUGHT`) when a script calls a function that throws with no catch (tests/lint.rs) | | |

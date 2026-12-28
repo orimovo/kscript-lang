@@ -407,6 +407,43 @@ pub fn told(kind: &'static str, text: &str) -> bool {
     listener.as_ref().inspect(|to| to(kind, text)).is_some()
 }
 
+/// Says what to send in when KScript itself fails. What the fault said is left
+/// out, since it can hold a value of the program.
+pub fn watch_crashes() {
+    std::panic::set_hook(Box::new(|info| {
+        let at = info.location();
+        let at = at.map_or_else(String::new, |at| format!("{}:{}", at.file(), at.line()));
+        let kept = keep_crash(&std::env::temp_dir(), &at);
+        let kept = kept.map_or_else(String::new, |file| format!("\n  report: {file}"));
+        report(format_args!(
+            "error[KS_CRASH]: KScript itself failed at {at}. This is not a mistake in your program.{kept}"
+        ));
+    }));
+}
+
+/// Writes the report into a new file of its owner alone, and gives its path.
+fn keep_crash(folder: &std::path::Path, at: &str) -> Option<String> {
+    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    let name = format!(
+        "kscript-crash-{}-{}.txt",
+        std::process::id(),
+        since.map_or(0, |since| since.as_nanos())
+    );
+    let path = folder.join(name);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let text = format!(
+        "KS_CRASH\nKScript {} on {} {}\nfailed at {at}\n",
+        option_env!("CARGO_PKG_VERSION").unwrap_or("of a built program"),
+        std::env::consts::OS,
+        std::env::consts::ARCH
+    );
+    std::io::Write::write_all(&mut options.open(&path).ok()?, text.as_bytes()).ok()?;
+    Some(path.to_string_lossy().into_owned())
+}
+
 /// Folders of the run's own, which go when it ends.
 static SCRATCH: std::sync::Mutex<Vec<std::path::PathBuf>> = std::sync::Mutex::new(Vec::new());
 
@@ -1882,5 +1919,28 @@ mod tests {
         }
         let mut stack = vec![full, Int(1), Money("BAD".into(), 1)];
         assert_eq!(join(&mut stack, 3), Err(LIMIT.into()));
+    }
+}
+
+#[cfg(test)]
+mod crash_tests {
+    #[test]
+    fn a_crash_report_holds_the_version_and_the_place_and_no_more() {
+        let folder = std::env::temp_dir().join(format!("ks-crash-test-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = super::keep_crash(&folder, "src/vm.rs:7").unwrap();
+        let text = std::fs::read_to_string(&file).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), 3, "{text}");
+        assert_eq!(lines[0], "KS_CRASH");
+        assert!(lines[1].starts_with(concat!("KScript ", env!("CARGO_PKG_VERSION"), " on ")));
+        assert_eq!(lines[2], "failed at src/vm.rs:7");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+            assert_eq!(mode & 0o077, 0);
+        }
+        std::fs::remove_dir_all(folder).unwrap();
     }
 }

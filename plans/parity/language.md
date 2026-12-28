@@ -1,6 +1,6 @@
 # Language: old KScript against native
 
-[All areas](README.md). 109 of 129 work.
+[All areas](README.md). 110 of 129 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -56,7 +56,7 @@
 | 01-050 | Built-in error types | ✅ Works, written differently | medium | `catch` takes `FileNotFound`, `FileExists`, `IO`, `Conflict` and `Timeout`; limits and grants stay fatal | | |
 | 01-051 | Catch a bad index, missing key or division by zero | ✅ Works |  | `catch Index`, `Key`, `Math` and `Null`, by name only, and `finally` runs. Test: tests/caught_mistakes.rs::a_catch_that_names_a_mistake_takes_it |  |  |
 | 01-052 | An uncaught error says what went wrong | ✅ Works |  | The person who runs the script sees the message, the file, the line and the calls (docs/errors.md#uncaught-errors). The type is not shown Test: tests/script_arguments.rs::an_uncaught_throw_tells_its_message_place_and_callers |  |  |
-| 01-053 | Stack trace switch and crash reports | 🔨 Partly | low | Every failure lists the calls it came up through, with no switch. Test: tests/script_arguments.rs::every_failure_names_what_called_the_function | No crash report file |  |
+| 01-053 | Stack trace switch and crash reports | ✅ Works, written differently | low | every failure lists its calls; a fault of KScript writes a crash report (`KS_CRASH`). No switch for traces | | |
 | 01-054 | retry: try work again | 🔨 Partly | medium | An add-on of a few lines: modifier retry&lt;T>(times: int) on fn(..): T, used as fn load(): T->retry(3) (docs/language.md:1145) | No library exports one, and a wait between tries needs the sleep program (01-028). Add-ons do not fit methods, closures or nested functions (docs/language.md:1170) | Ship retry in a library? |
 | 01-055 | Error types as values | ✅ Works, written differently | low | An error is told by its name; its fields are listed by `kscript describe` | | |
 | 01-056 | Error codes with help | ✅ Works |  | kscript explain CODE and a why and help line in each report Test: tests/diagnostics.rs |  |  |

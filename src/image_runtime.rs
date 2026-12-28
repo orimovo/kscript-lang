@@ -485,6 +485,7 @@ pub fn print_scalars(bytes: &'static [u8]) {
 }
 
 fn launch(options: &[String], table: &str, run: impl FnOnce() -> Result<String, vm::Fault>) {
+    runtime::watch_crashes();
     runtime::printing(runtime::Printing::Live);
     // Match standalone.in, including collection telemetry on failed runs.
     let result = if options.first().is_some_and(|flag| flag == "--gc-stats") {
