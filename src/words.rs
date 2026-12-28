@@ -167,8 +167,12 @@ fn among(options: &str, name: &str) -> bool {
 #[allow(dead_code)]
 pub fn reserved(name: &str) -> bool {
     let name = plain::<ANYTHING>(name);
-    let mut own = TAKES.split(' ').chain(PLAIN.split(' '));
-    own.any(|option| plain::<ANYTHING>(option) == name)
+    let same = |option: &str| plain::<ANYTHING>(option) == name;
+    let taken = TAKES.split(' ').chain(PLAIN.split(' ')).any(same);
+    // The switches of `run` that only a developer build takes.
+    #[cfg(all(feature = "host", feature = "ide"))]
+    let taken = taken || "trace".split(' ').any(same);
+    taken
 }
 
 /// The arguments of this process.

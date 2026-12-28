@@ -637,6 +637,17 @@ fn kind_help(kind: &str, json_mode: bool) -> Result<bool> {
     Ok(true)
 }
 
+#[cfg(all(feature = "host", feature = "ide"))]
+const DEVELOPER_RUN: &str = r#"
+While you develop
+  --timings          Say how long loading, compiling and each function took
+  --trace FILE.json  Write the same as a trace for Perfetto or speedscope
+"#;
+#[cfg(all(feature = "host", feature = "ide"))]
+const DEVELOPER_CHECK: &str = r#"
+  --timings          Say how long loading and compiling took
+"#;
+
 #[cold]
 fn print_help(name: Option<&str>, json_mode: bool) -> Result<bool> {
     let version = env!("CARGO_PKG_VERSION");
@@ -647,6 +658,12 @@ fn print_help(name: Option<&str>, json_mode: bool) -> Result<bool> {
             topic(name)?
         ),
     };
+    #[cfg(all(feature = "host", feature = "ide"))]
+    match name {
+        Some("run") => text += DEVELOPER_RUN,
+        Some("check") => text += DEVELOPER_CHECK,
+        _ => {}
+    }
     // Each command belongs to its section, never after the footer.
     #[cfg(feature = "host")]
     if name.is_none() {

@@ -484,6 +484,8 @@ fn command(
     #[cfg(not(all(feature = "host", feature = "ide")))]
     let loaded = modules::load(path, dev);
     let modules = modules::mistakes::of(loaded, path, dev)?;
+    #[cfg(feature = "debug")]
+    timings::phase("load");
     if print_config {
         return Ok(json!({"config": lint::config(&modules[0])?}));
     }
@@ -567,6 +569,8 @@ fn command(
         };
     }
     let mut compiled = modules::mistakes::of(compiler::compile(&modules), path, dev)?;
+    #[cfg(feature = "debug")]
+    timings::phase("compile");
     #[cfg(feature = "host")]
     system::script_at(&modules[0].path);
     #[cfg(all(feature = "host", feature = "ide"))]
@@ -596,6 +600,10 @@ fn command(
         && let Some(error) = modules::mistakes::joined(doc::errors(&modules[0], &modules))
     {
         return Err(error);
+    }
+    #[cfg(feature = "debug")]
+    if action == "check" {
+        timings::checked(path);
     }
     #[cfg(feature = "host")]
     let still = action == "serve" && extra.iter().any(|flag| flag == "--no-reload");
@@ -681,6 +689,11 @@ fn command(
         })
         && service
         && web_entry(&modules);
+    #[cfg(feature = "debug")]
+    let timed = action == "run" && timings::asked();
+    // A measured run ends by itself.
+    #[cfg(all(feature = "host", feature = "debug"))]
+    let serves = serves && !timed;
     #[cfg(all(feature = "host", feature = "ide"))]
     if serves && modules::at_once() {
         return Err(diagnostic(
@@ -724,6 +737,9 @@ fn command(
     };
     // A person or a script reads it as it comes. JSON is one document.
     let live = action == "run" && plain && extra.is_empty();
+    // The report of a measured run comes with its result.
+    #[cfg(feature = "debug")]
+    let live = live && !timed;
     #[cfg(feature = "host")]
     if (live || plain && action == "serve") && std::io::IsTerminal::is_terminal(&std::io::stderr())
     {
@@ -747,8 +763,6 @@ fn command(
         process::end_with_run();
     }
     let omitted = std::cell::Cell::new(0);
-    #[cfg(feature = "debug")]
-    let timed = action == "run" && extra == ["--timings"];
     let run = || {
         let execute = || {
             #[cfg(feature = "debug")]
@@ -914,6 +928,8 @@ fn command(
             ))
         }
         #[cfg(feature = "debug")]
+        #[cfg(feature = "debug")]
+        "run" if timed && extra.is_empty() => Ok(printed(run()?)),
         "run" if extra == ["--timings"] => Ok(printed(run()?)),
         "run" if extra == ["--gc-stats"] => {
             let (result, stats) = gc::measure(run);
@@ -2426,6 +2442,14 @@ fn main() -> ExitCode {
     let run = || {
         #[cfg(all(feature = "host", feature = "ide"))]
         let args = args.map(modules::shell::from_command_line);
+        #[cfg(feature = "debug")]
+        let args = match args {
+            Ok(mut args) => {
+                timings::switches(&mut args)?;
+                Ok(args)
+            }
+            other => other,
+        };
         let args = args.and_then(script_words).map_err(misfit);
         #[cfg(all(feature = "host", feature = "ide"))]
         let _round = env::var_os(schedule::ROUND)
