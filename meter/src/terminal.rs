@@ -90,15 +90,20 @@ mod system {
     pub struct Quiet([usize; SIGNALS.len()]);
 
     pub fn quiet() -> Option<Quiet> {
-        without(ECHO)
+        without(ECHO, FLUSH)
     }
 
     /// Also gives each key as it is pressed, without waiting for its line.
     pub fn one_key() -> Option<Quiet> {
-        without(ECHO | LINES)
+        without(ECHO | LINES, FLUSH)
     }
 
-    fn without(flags: Flag) -> Option<Quiet> {
+    /// The same for a line the program edits itself. What was typed ahead stays.
+    pub fn editing() -> Option<Quiet> {
+        without(ECHO | LINES, NOW)
+    }
+
+    fn without(flags: Flag, when: c_int) -> Option<Quiet> {
         if BUSY.swap(true, SeqCst) {
             return None;
         }
@@ -129,7 +134,7 @@ mod system {
         // Typing from before the question is thrown away: it was shown.
         // SAFETY: `silent` is what the system gave, with one flag cleared.
         // Dropping `quiet` undoes the rest when this fails.
-        (unsafe { tcsetattr(0, FLUSH, &silent) } == 0).then_some(quiet)
+        (unsafe { tcsetattr(0, when, &silent) } == 0).then_some(quiet)
     }
 
     impl Drop for Quiet {
@@ -216,6 +221,10 @@ mod system {
         without(ECHO | LINES)
     }
 
+    pub fn editing() -> Option<Quiet> {
+        None
+    }
+
     fn without(flags: u32) -> Option<Quiet> {
         let mut mode = 0;
         // SAFETY: a handle that is no console fails here.
@@ -270,9 +279,12 @@ mod system {
     pub fn one_key() -> Option<Quiet> {
         None
     }
+    pub fn editing() -> Option<Quiet> {
+        None
+    }
     pub fn columns() -> Option<u16> {
         None
     }
 }
 
-pub use system::{Quiet, columns, one_key, quiet};
+pub use system::{Quiet, columns, editing, one_key, quiet};

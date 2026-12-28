@@ -22,6 +22,14 @@ use std::{
     process::ExitCode,
 };
 
+mod line;
+
+/// What starts a statement, and what a person types first.
+const WORDS: [&str; 22] = [
+    "break", "catch", "const", "continue", "echo", "else", "enum", "exit", "false", "for", "fn",
+    "if", "import", "let", "match", "null", "return", "struct", "throw", "true", "var", "while",
+];
+
 /// The options of `kscript run` that make sense here.
 const OPTIONS: [&str; 10] = [
     "--read",
@@ -130,6 +138,29 @@ impl Session {
             kept: vec![],
             variables: vec![],
         })
+    }
+
+    /// What the word at the end of `before` can become: after `.` or `->` what
+    /// the editor offers there, else a name of this session or a keyword.
+    fn completions(&self, before: &str) -> line::Found {
+        let word = |c: char| c.is_alphanumeric() || c == '_';
+        let start = before.trim_end_matches(word).len();
+        let (head, word) = before.split_at(start);
+        let mut found: BTreeSet<String> = BTreeSet::new();
+        if head.ends_with('.') || head.ends_with("->") {
+            let code = format!("{}{before}", self.text);
+            let answer = crate::editor::complete(self.typed.entry(), &code, code.len(), self.dev);
+            if let Ok(answer) = answer {
+                let items = answer["items"].as_array().into_iter().flatten();
+                found.extend(items.filter_map(Value::as_str).map(str::to_owned));
+            }
+        } else if !word.is_empty() {
+            found.extend(self.variables.iter().map(|var| var.name.clone()));
+            found.extend(self.kept.iter().filter_map(declared).map(str::to_owned));
+            found.extend(WORDS.iter().map(|word| (*word).to_owned()));
+        }
+        found.retain(|name| name.starts_with(word));
+        (word.to_owned(), found.into_iter().collect())
     }
 
     /// Runs what was typed and shows the value of its last expression.
@@ -365,19 +396,31 @@ fn say(mut error: Value, entry: &Path, human: bool) {
 
 /// Reads what belongs together: a line, or a block up to its closing bracket.
 /// More than `modules::MAX_BYTES` is one that never ends, and is not kept.
-fn read(asks: bool) -> std::io::Result<Option<String>> {
+fn read(
+    asks: bool,
+    editor: Option<&mut line::Editor>,
+    session: &Session,
+) -> std::io::Result<Option<String>> {
+    let mut editor = editor;
     let mut text = String::new();
     let mut typing = syntax::Typing::default();
     loop {
-        if asks {
-            print!("{}", if text.is_empty() { "ks> " } else { "... " });
-            let _ = std::io::stdout().flush();
-        }
+        let prompt = if text.is_empty() { "ks> " } else { "... " };
         let start = text.len();
-        let room = (modules::MAX_BYTES + 1).saturating_sub(start as u64);
-        let mut line = vec![];
-        let mut input = std::io::stdin().lock().take(room);
-        input.read_until(b'\n', &mut line)?;
+        let line = match editor.as_deref_mut() {
+            Some(editor) => editor.read(prompt, &|before| session.completions(before))?,
+            None => {
+                if asks {
+                    print!("{prompt}");
+                    let _ = std::io::stdout().flush();
+                }
+                let room = (modules::MAX_BYTES + 1).saturating_sub(start as u64);
+                let mut line = vec![];
+                let mut input = std::io::stdin().lock().take(room);
+                input.read_until(b'\n', &mut line)?;
+                line
+            }
+        };
         if (start + line.len()) as u64 > modules::MAX_BYTES {
             return Err(ErrorKind::FileTooLarge.into());
         }
@@ -419,8 +462,9 @@ pub(crate) fn run(args: &[String], human: bool) -> Result<ExitCode> {
         );
     }
     let mut failed = false;
+    let mut editor = asks.then(line::Editor::new).flatten();
     loop {
-        let done = match read(asks) {
+        let done = match read(asks, editor.as_mut(), &session) {
             Ok(None) => break,
             Ok(Some(text)) if text.trim() == "exit" => break,
             Ok(Some(text)) => session.line(&text),
