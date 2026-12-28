@@ -1,6 +1,6 @@
 # Tests, debugging and errors: old KScript against native
 
-[All areas](README.md). 146 of 150 work.
+[All areas](README.md). 147 of 150 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -28,7 +28,7 @@
 | 14-022 | Give each test file its own database that is rolled back | ✅ Works |  | kscript test --service FILE --temp-data: a fresh database, account store, queue and shared state for each file, deleted afterwards. The cases of one file share it Test: tests/test_grants.rs |  |  |
 | 14-023 | Test a web page or API route without starting a server | ✅ Works | high | `kscript/test-app` asks the routes of the project with no listener. Test: tests/test_app.rs, tests/test_app.py in kscript-libraries |  |  |
 | 14-024 | Click, fill in and submit a page in a test | ✅ Works, written differently | medium | `press` fills and sends a form by the button's text and the input's name or label, keeps cookies and follows redirects. A wrong input name fails and lists the names. Test: tests/test_app.py in kscript-libraries |  |  |
-| 14-025 | Test a socket | 🔨 Partly | low | `hostTestSocket` talks to the socket routes of the site `test.server` started (tests/test_abilities.rs). `kscript/test` has no wrapper yet | `kscript/test` needs `test.socket`, then a release | Answered: docs/security.md:648 plans a host call for kscript test with a wrapper in kscript/test. Not built |
+| 14-025 | Test a socket | ✅ Works | low | `test.socket` of `kscript/test` talks to a socket route of the site that `test.server` started. Test: tests/test_abilities.rs (from the next catalogue) | | |
 | 14-026 | Answer calls to other services from a test | ✅ Works | medium | `client.fake` answers the calls of `kscript/client` without a change to the code, also those of the app under `kscript/test-app`. Test: `tests/test_calls.rs` | | |
 | 14-027 | Swap a real store or service for a stand-in object | ✅ Works |  | An interface with methods accepts any struct that has them (docs/language.md#behaviour-contracts) Test: kscript-libraries tests/issue-contract.test.kscript |  |  |
 | 14-028 | Stand in for a language model, mail or a queue | ✅ Works | medium | `ai.fake` with `ai.asked()`, `mail.fake()`, `job.fake()`, and `collect` for a real `->dispatch` in a test. Test: tests/ai-fake.test.kscript, tests/mail-people.test.kscript, tests/test_app.py (check_dispatch) in kscript-libraries |  |  |
@@ -40,7 +40,7 @@
 | 14-034 | Rerun tests when a file is saved | ✅ Works | medium | `kscript test --watch`, also with `--changed`. Test: `tests/test_runner.rs`, `watch_runs_again_after_a_saved_file` |  |  |
 | 14-035 | Run test files at the same time | ✅ Works | low | `--parallel`: one process for each file, as many as there are cores. Test: `tests/test_runner.rs`, `files_run_at_the_same_time_give_one_report_in_order` |  |  |
 | 14-036 | Write a report a build server can read (JUnit) | ✅ Works | medium | `--junit report.xml`. Test: `tests/test_runner.rs`, `a_junit_file_holds_each_case_and_no_markup_of_a_test` |  |  |
-| 14-037 | Choose test settings and an environment in kscript.json | 🔨 Partly | low | `test` in `kscript.json` holds `paths`, `workers` and `timeout`; `--env` picks dev, local or ci. No environment of your own | No environment of your own for tests |  |
+| 14-037 | Choose test settings and an environment in kscript.json | 🔨 Partly | low | `test` in `kscript.json` holds `paths`, `workers` and `timeout`; `--env` picks dev, local or ci. No environment of your own | No environment of your own for tests | Open: tests cannot have an environment of their own. |
 | 14-038 | Examples in doc comments run as tests | ✅ Works |  | @example { ... } blocks are tests called example:name (docs/blocks.md#doc-comments-and-attributes) Test: tests/doc_attributes.rs |  |  |
 | 14-039 | Create a test file from a template | ✅ Works |  | kscript make test Invoice writes tests/invoice.test.kscript (docs/scaffolding.md:82), which can import any file of the project (14-145) Test: tests/make.rs |  |  |
 | 14-040 | Practise with a page of language tests | ✅ Works | low | a page of example tests to run, in docs/testing.md and `kscript docs` | | |
