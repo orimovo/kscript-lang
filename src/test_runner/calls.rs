@@ -380,6 +380,30 @@ fn restrict(command: &mut Command) {
     }
 }
 
+/// A program of `process.run` under a guard, and what to write to the guard.
+/// The program gets the variables of `command` and no other of this process.
+pub(crate) fn guarded(
+    command: &Command,
+    input: Option<Vec<u8>>,
+) -> std::result::Result<(Command, Vec<u8>), &'static str> {
+    let mut guard = crate::this_program(true).map_err(|_| "KS_IO")?;
+    guard.arg(command.get_program()).args(command.get_args());
+    for (name, value) in command.get_envs() {
+        if let Some(value) = value {
+            guard.env(name, value);
+        }
+    }
+    if let Some(at) = command.get_current_dir() {
+        guard.current_dir(at);
+    }
+    guard
+        .env(guard::GUARD, "")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    Ok((guard, guard::framed_bytes(&input.unwrap_or_default())))
+}
+
 /// The exit code of that process and what it printed, within the limits.
 fn finished(
     mut command: Command,

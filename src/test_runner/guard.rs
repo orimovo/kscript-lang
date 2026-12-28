@@ -52,8 +52,12 @@ pub(super) fn over(command: &Command, folder: Option<PathBuf>) -> std::io::Resul
 /// What the runner writes to the guard: the input of the program, with its
 /// length before it. The pipe then stays open.
 pub(super) fn framed(input: &str) -> Vec<u8> {
+    framed_bytes(input.as_bytes())
+}
+
+pub(super) fn framed_bytes(input: &[u8]) -> Vec<u8> {
     let mut all = (input.len() as u64).to_le_bytes().to_vec();
-    all.extend_from_slice(input.as_bytes());
+    all.extend_from_slice(input);
     all
 }
 

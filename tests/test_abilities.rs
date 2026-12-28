@@ -1089,3 +1089,48 @@ fn testRealTimeAgain() {
     let report = p.test(&[]);
     assert_eq!(report["result"]["failed"], 0, "{report}");
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn what_a_case_runs_ends_when_the_runner_is_killed() {
+    let p = Project::new("");
+    let test = format!(
+        "import \"kscript/process\" as process\nfn testStays() {{ assert(process.run([\"-c\", \"echo $$ > {}; exec sleep 30\"], timeout: 60s).code == 0) }}\n",
+        p.0.join("work/pid").display()
+    );
+    p.write("app/a.test.kscript", &test);
+    let shell = format!("sh={}", fs::canonicalize("/bin/sh").unwrap().display());
+    let mut run = p
+        .command(&["test", "a.test.kscript", "--exec", &shell])
+        .stdout(std::fs::File::create(p.0.join("work/report")).unwrap())
+        .spawn()
+        .unwrap();
+    let file = p.0.join("work/pid");
+    let wait = || std::thread::sleep(std::time::Duration::from_millis(20));
+    let mut id = String::new();
+    for _ in 0..500 {
+        id = fs::read_to_string(&file)
+            .unwrap_or_default()
+            .trim()
+            .to_owned();
+        if !id.is_empty() {
+            break;
+        }
+        wait();
+    }
+    let report = || fs::read_to_string(p.0.join("work/report")).unwrap_or_default();
+    assert!(!id.is_empty(), "{}", report());
+    run.kill().unwrap();
+    let _ = run.wait();
+    let alive = || {
+        let stat = fs::read_to_string(format!("/proc/{id}/stat")).unwrap_or_default();
+        !stat.is_empty() && !stat.contains(") Z")
+    };
+    for _ in 0..500 {
+        if !alive() {
+            return;
+        }
+        wait();
+    }
+    panic!("{id} is still there");
+}
