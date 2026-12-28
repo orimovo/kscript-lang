@@ -170,6 +170,36 @@ echo Book->where((.pages ?? 1) in [1, 2])"
     }
 }
 
+// A library's `Uuid` gives a model its own ID as `Id` does, and no database
+// numbers it, so a new row has to bring it.
+#[test]
+fn a_uuid_key_is_an_id_of_its_model_that_is_given() {
+    let p = project();
+    p.put(
+        "orm.kscript",
+        &format!("{LIB}export type Uuid with [string] {{ min: 36, max: 36 }}\n"),
+    );
+    let models = "orm Country { id: orm.Uuid, name: string }
+orm City { id: orm.Id, country_id: Country.Id, name: string }
+let at: Country.Id = \"7f2c0b54-6a0e-4a3b-9a1e-0d3c5b6a7f10\"
+let city: City.Id = 1
+";
+    p.parity(
+        &format!("{models}echo City->where(.country_id == at)"),
+        &["{field: country_id, op: eq, value: 7f2c0b54-6a0e-4a3b-9a1e-0d3c5b6a7f10}"],
+    );
+    for (call, code, at) in [
+        ("City->where(.country_id == city)", "KS_TYPE", "city"),
+        (
+            "Country->create(name: \"France\")",
+            "KS_FIELD",
+            "Country->create(name: \"France\")",
+        ),
+    ] {
+        p.refused(&format!("{models}echo {call}"), code, at);
+    }
+}
+
 #[test]
 fn a_condition_that_does_not_fit_the_model_is_refused() {
     let p = project();

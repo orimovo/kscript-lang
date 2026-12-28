@@ -138,6 +138,8 @@ The left side of a test can be worked out from the row: `->lower()` and `->trim(
 
 ## Relations
 
+A model whose key is a uuid that you give is written `id: orm.Uuid`, and `Country.Id` then links to it as it does for `orm.Id`. Its value is a uuid in small letters, and `create` needs it, since no database numbers it. This needs a `kscript/orm` that has `orm.Uuid`.
+
 ```kscript service
 import "kscript/orm" as orm
 

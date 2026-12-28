@@ -161,7 +161,10 @@ impl Context<'_> {
             return vec![];
         };
         let names = &self.program.rules[types].variants;
-        let key = exposure::key_field(module, decl).filter(|_| names.iter().any(|n| n == "Id"));
+        // Only an `Id` key is filled in. A `Uuid` key is given with the row.
+        let key = exposure::written_key(module, decl)
+            .filter(|&(_, word)| word == "Id" && names.iter().any(|n| n == "Id"))
+            .map(|(field, _)| field);
         let filled = |(name, kind): &(&String, &String)| {
             let id = rule_id(kind.trim_end_matches('?'));
             key == Some(name)

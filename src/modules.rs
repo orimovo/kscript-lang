@@ -3734,23 +3734,26 @@ fn link_block_types(graph: &mut [Module]) {
                 .any(|s| matches!(&s.kind, S::Fn(f) if f.typed_field()))
         })
         .collect();
-    let ids: Vec<Option<syntax::Refinement>> = graph.iter().map(|m| id_type(&m.stmts)).collect();
+    let ids: Vec<_> = graph.iter().map(|m| id_types(&m.stmts)).collect();
     let targets = relation_targets(graph);
     // Exported zero-argument block factories: `export q Reading(...) {}`.
     let factories: Vec<Vec<String>> = graph.iter().map(block_factories).collect();
     for (index, module) in graph.iter_mut().enumerate() {
         let imports = module.imports.clone();
         // Listed names bind after this pass, so read the import itself.
-        let listed = module.stmts.iter().find_map(|stmt| match &stmt.kind {
-            S::Import { alias, names, .. } if names.iter().any(|n| n.0 == "Id") => {
-                Some(alias.clone())
-            }
-            _ => None,
+        let listed = KEY_TYPES.map(|word| {
+            module.stmts.iter().find_map(|stmt| match &stmt.kind {
+                S::Import { alias, names, .. } if names.iter().any(|n| n.0 == word) => {
+                    Some(alias.clone())
+                }
+                _ => None,
+            })
         });
         let typed = |alias: &str| imports.get(alias).is_some_and(|&owner| typed[owner]);
-        let id = |alias: &str| {
-            let decl = ids[*imports.get(alias)?].as_ref()?;
-            Some((decl, listed.as_deref() == Some(alias)))
+        let id = |alias: &str, word: &str| {
+            let at = KEY_TYPES.iter().position(|known| *known == word)?;
+            let decl = ids[*imports.get(alias)?][at].as_ref()?;
+            Some((decl, listed[at].as_deref() == Some(alias)))
         };
         let refs = BlockRefs::new(&module.stmts, &imports, &factories);
         // An exported block is a function: it rebuilds what it references.
@@ -6012,25 +6015,30 @@ pub(crate) fn named_block(stmt: &Stmt) -> Option<(bool, &String, &syntax::Expr)>
     }
 }
 
-/// The type a library exports as `Id`, for its models' own ID types.
-pub(crate) fn id_type(stmts: &[Stmt]) -> Option<syntax::Refinement> {
-    stmts.iter().find_map(|stmt| match &stmt.kind {
-        S::Type(d)
-            if d.export
-                && d.name == "Id"
-                && !d.sealed
-                && !d.hidden
-                && matches!(d.base.as_str(), "int" | "string") =>
-        {
-            Some(d.clone())
-        }
-        _ => None,
+/// The types of a model's own ID that a library can export: `Id`, and `Uuid`
+/// for a key that whoever makes the row gives.
+pub(crate) const KEY_TYPES: [&str; 2] = ["Id", "Uuid"];
+
+/// Those of `KEY_TYPES` that these statements export.
+pub(crate) fn id_types(stmts: &[Stmt]) -> [Option<syntax::Refinement>; 2] {
+    KEY_TYPES.map(|word| {
+        stmts.iter().find_map(|stmt| match &stmt.kind {
+            S::Type(d) if d.export && d.name == word && !d.sealed && !d.hidden => {
+                let base = d.base.as_str();
+                let fits = match word {
+                    "Id" => matches!(base, "int" | "string"),
+                    _ => base == "string",
+                };
+                fits.then(|| d.clone())
+            }
+            _ => None,
+        })
     })
 }
 
-/// The library's `Id` declaration behind an alias, and whether the module's
-/// import lists it, so that a bare `Id` means it.
-pub(crate) type IdOf<'a> = dyn Fn(&str) -> Option<(&'a syntax::Refinement, bool)> + 'a;
+/// The library's declaration of one of `KEY_TYPES` behind an alias, and whether
+/// the module's import lists it, so that the bare word means it.
+pub(crate) type IdOf<'a> = dyn Fn(&str, &str) -> Option<(&'a syntax::Refinement, bool)> + 'a;
 
 /// `target: Post.Id | Video.Id` holds the ID of one of several models. It
 /// declares the union `Comment.target` of a struct for each model, `{type:
@@ -6169,9 +6177,13 @@ pub(crate) fn block_type(
     record.rules.extend(rules);
     // `id: orm.Id` gives the model its own ID type. The first such field is
     // the model's; the library's rules carry over.
-    let own = id(alias).and_then(|(decl, listed)| {
+    let own = KEY_TYPES.iter().find_map(|word| {
+        let (decl, listed) = id(alias, word)?;
         let (_, ty) = record.members.iter_mut().find(|(_, ty)| {
-            ty.strip_prefix(alias.as_str()) == Some(".Id") || listed && ty == "Id"
+            let qualified = ty
+                .strip_prefix(alias.as_str())
+                .and_then(|rest| rest.strip_prefix('.'));
+            qualified == Some(word) || listed && ty == word
         })?;
         *ty = format!("{name}.Id");
         let mut own = decl.clone();
