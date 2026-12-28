@@ -70,7 +70,7 @@ This prints `2  int`, without a prompt. A line that fails does not stop the ones
 | Production | The shell is a developer command. It does not run in `prod` or `production`, however that is chosen, and the production `kscript` does not have it |
 | Size | A line, or a block over more lines, of more than 4 MB ends the shell with `KS_MODULE_LIMIT` |
 
-It writes no history file. For arrow keys and history use a tool of your system, such as `rlwrap kscript shell`. That tool keeps what you type, secrets too.
+At a terminal on macOS and Linux the arrows move in the line and recall earlier ones, and Tab finishes a name, or lists what it can be. Lines are kept in `shell_history` in `KSCRIPT_HOME`, else `~/.kscript`, readable by you alone. ⚠️ It keeps secrets that you type. A line that starts with a space is not kept. Delete the file to forget the rest. On Windows the console edits and recalls lines itself, and nothing is kept.
 
 ## Code on the command line
 
