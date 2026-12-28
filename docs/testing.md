@@ -464,6 +464,33 @@ A failed case has `output` and a `diagnostic` with `code`, `file`, `start`, `end
 
 In CI, run `kscript test --env ci --locked`. `--locked` stops when `kscript.dev.lock` does not list exactly what the tests use. Write that list with [`kscript lock --tests`](packages.md#one-lock-for-a-project).
 
+## Keep the rights in a file
+
+`tests.json`, beside `kscript.json`, says which rights the tests of a project need, so that you do not type them each time. It gives nothing by itself: you take them with `--permit`. ⚠️ Never use `--permit` on a branch that you have not read, such as a pull request from outside on a build server. ⚠️ A shell, an interpreter or `kscript` under `exec` is every right you have.
+
+```json
+{
+  "permit": {"read": "fixtures", "env": ["API_URL"], "connect": "127.0.0.1:5432"},
+  "environments": {"ci": {"permit": {"connect": []}}}
+}
+```
+
+```sh
+kscript lock --tests      # after you reviewed the file
+kscript test --permit
+```
+
+| Key | Flag | Value |
+| --- | --- | --- |
+| `read`, `write`, `edit` | `--read`, `--write`, `--edit` | One folder inside the project |
+| `env` | `--read-env` | A list of names |
+| `exec` | `--exec` | A list of `NAME=ABSOLUTE_FILE` |
+| `service` | `--service` | A program, or `local` |
+| `listen`, `connect` | `--listen`, `--connect` | One address |
+| `appData`, `tempData`, `downloads` | `--app-data`, `--temp-data`, `--downloads` | `true` |
+
+The `permit` of the environment you name with `--env`, or of `test`, is laid over the top one key by key: a list or a value replaces it, and `[]` takes the right away. A flag that you type for a right that has one value stands in the place of the file's. The values of variables stay in your [environments](language.md) and `.env` files. [What is refused](security.md#the-file-of-rights).
+
 ## Limits and permissions
 
 - Without a flag a case that reads a file or a variable fails with `KS_GRANT`. A connection, a listener or another program always does. One that asks a question fails with `KS_ASK`. Test the logic around it with [fakes](#answer-calls-to-other-services).

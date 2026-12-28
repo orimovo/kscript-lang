@@ -49,6 +49,9 @@ pub(crate) struct Reached {
     settings: Value,
     /// Every one of the application's own files.
     local: Names,
+    /// The digest of `tests.json`, or none without the file. Only
+    /// `kscript lock --tests` sets it: nothing else takes the file as it is.
+    permit: Option<Option<String>>,
 }
 
 #[cfg(feature = "ide")]
@@ -63,6 +66,8 @@ struct Lock {
     entry: String,
     programs: BTreeMap<String, Names>,
     tests: Option<Names>,
+    /// The digest of the `tests.json` that was reviewed with the tests.
+    permit: Option<String>,
     /// The settings each program declares, if any.
     settings: BTreeMap<String, Value>,
     files: Files,
@@ -214,6 +219,7 @@ impl Lock {
             entry,
             programs: BTreeMap::new(),
             tests: None,
+            permit: None,
             settings: BTreeMap::new(),
             files,
             dev,
@@ -230,6 +236,9 @@ impl Lock {
             if let Some(list) = data.get("tests") {
                 lock.tests = Some(names(list)?);
             }
+            if let Some(digest) = data.get("permit") {
+                lock.permit = Some(digest.as_str()?.to_owned());
+            }
             for (program, settings) in data["settings"].as_object().into_iter().flatten() {
                 lock.set(program, settings);
             }
@@ -240,14 +249,17 @@ impl Lock {
             && lock.programs.contains_key(&lock.entry) == lock.files.contains_key(&lock.entry)
             && lock.settings.keys().all(|program| lock.programs.contains_key(program))
             // Production holds nothing that only development may load.
-            && (dev || lock.tests.is_none() && !project.dev.iter().any(|n| listed.contains(&**n)));
+            && (dev
+                || lock.tests.is_none()
+                    && lock.permit.is_none()
+                    && !project.dev.iter().any(|n| listed.contains(&**n)));
         (sound && lock.text() == text).then_some(lock)
     }
 
     /// One program alone is schema version 1, which older commands read. They
     /// refuse version 2 and never rewrite it on a run.
     fn text(&self) -> String {
-        if self.tests.is_none() && self.programs.len() == 1 {
+        if self.tests.is_none() && self.permit.is_none() && self.programs.len() == 1 {
             let settings = self.declares(&self.entry);
             return canonical(&version_one(
                 &self.entry,
@@ -261,6 +273,9 @@ impl Lock {
         data["programs"] = json!(self.programs);
         if let Some(tests) = &self.tests {
             data["tests"] = json!(tests);
+        }
+        if let Some(permit) = &self.permit {
+            data["permit"] = json!(permit);
         }
         if !self.settings.is_empty() {
             data["settings"] = json!(self.settings);
@@ -938,6 +953,7 @@ fn relock(
         entry: old.as_ref().map_or(program, |lock| &lock.entry).to_owned(),
         programs: BTreeMap::new(),
         tests: None,
+        permit: None,
         settings: BTreeMap::new(),
         files: Files::new(),
         dev,
@@ -958,6 +974,7 @@ fn relock(
             }
         }
         lock.tests.clone_from(&old.tests);
+        lock.permit.clone_from(&old.permit);
         lock.files.clone_from(&old.files);
         if !leads {
             for name in &found.names {
@@ -977,6 +994,9 @@ fn relock(
     }
     if test {
         lock.tests = Some(found.names.clone());
+        if let Some(permit) = &found.permit {
+            lock.permit.clone_from(permit);
+        }
     } else {
         lock.programs
             .insert(program.to_owned(), found.names.clone());
@@ -1173,6 +1193,7 @@ impl Lock {
             entry: self.entry.clone(),
             programs: BTreeMap::new(),
             tests: None,
+            permit: self.permit.clone(),
             settings: BTreeMap::new(),
             files: Files::new(),
             dev: self.dev,
@@ -1292,13 +1313,22 @@ fn renew_development(project: &Project, main: &str) -> Result<Option<Value>> {
     kept("It does not list the main program")
 }
 
+/// The digest of `tests.json` that the lock of the tests records.
+#[cfg(feature = "testing")]
+pub(crate) fn permitted(root: &Path) -> Option<String> {
+    let text = read(&root.join(file_name(true)), &mut (LIMIT as u64)).ok()?;
+    let data: Value = serde_json::from_str(&text).ok()?;
+    data["permit"].as_str().map(str::to_owned)
+}
+
 /// `kscript lock --tests`: what every test file and example of the project
 /// reaches, in kscript.dev.lock.
 #[cfg(feature = "testing")]
 pub fn lock_tests(dir: &Path) -> Result<Value> {
     let dir = dir.canonicalize().map_err(|_| denied())?;
     let root = project_root(&dir)?.unwrap_or(&dir).to_owned();
-    let found = crate::test_runner::reached(&root)?;
+    let mut found = crate::test_runner::reached(&root)?;
+    found.permit = Some(crate::test_runner::permit_digest(&root)?);
     let app = Package::load(root, None, PathBuf::new())?;
     let lines = relock(&Project::of(&app), true, "", true, &found)?;
     Ok(json!({"tests":found.names,"programs":lines}))

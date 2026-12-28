@@ -566,3 +566,12 @@ fn a_whole_message_does_not_wait_for_an_unfinished_one() {
     held.expect_quiet();
     whole.expect_quiet();
 }
+
+#[test]
+fn external_clock_steps_are_absolute_bounded_and_forward_only() {
+    assert_eq!(clock_step(0, [0, 0, 0, 1]), Some(1));
+    assert_eq!(clock_step(1, [0, 0, 0, 1]), None);
+    assert_eq!(clock_step(2, [0, 0, 0, 1]), None);
+    assert_eq!(clock_step(0, 86_400_000u32.to_be_bytes()), Some(86_400_000));
+    assert_eq!(clock_step(0, 86_400_001u32.to_be_bytes()), None);
+}

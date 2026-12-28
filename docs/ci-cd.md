@@ -116,7 +116,7 @@ In each host shard the two documentation checks share one site export. The first
 
 `KSCRIPT_TEST_NO_OPT=1` makes a debug build of `kscript` compile native programs without `rustc -O`. A release build ignores it. CI sets it for every run, release candidates included. Only the `optimised-native` job in [compatibility](../.github/workflows/compatibility.yml) runs the tests optimised, weekly (Sunday) and on manual dispatch. It runs Windows in twelve `--partition count:N/12` shards and the other OSes in eight, and each OS's shards together run every test once.
 
-CI fails on a compiler or Clippy warning. `KSCRIPT_TEST_DENY_WARNINGS` makes a debug build of `kscript` compile native programs with `rustc -D warnings`, so the tests stop at one. A release build ignores it.
+CI fails on a compiler or Clippy warning. Three Linux workers share eight partial feature checks while each platform runs formatting and all-feature Clippy. `KSCRIPT_TEST_DENY_WARNINGS` makes a debug build of `kscript` compile native programs with `rustc -D warnings`, so the tests stop at one. A release build ignores it.
 
 ⚠️ A fault that appears only in an optimised native program can reach a release if it lands after the last weekly run. That job does not block a release. Before a cut that changes native code generation, dispatch Catalogue compatibility on `main` and check `optimised-native`. A failed run that includes these tests has [its own issue](../.github/workflows/compatibility-publish.yml), which only a passing run that includes them closes. A weeknight pass does not.
 

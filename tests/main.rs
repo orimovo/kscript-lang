@@ -196,6 +196,7 @@ mod test_abilities;
 mod test_app;
 mod test_calls;
 mod test_grants;
+mod test_permit;
 mod test_reports;
 mod test_runner;
 mod title;

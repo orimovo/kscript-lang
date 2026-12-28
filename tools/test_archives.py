@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import shlex
 from pathlib import Path
 import subprocess
 import sys
@@ -148,7 +149,14 @@ class TestArchives(unittest.TestCase):
         self.assertEqual(WORKFLOW.count("cargo clippy"), 2)
         partial = parallel.split("name: Clippy without all features")[1]
         self.assertIn('--features "$features" -- -D warnings', partial)
-        self.assertIn("if: matrix.check == 'lint' && runner.os == 'Linux'\n        name: Clippy without", parallel)
+        self.assertIn("if: startsWith(matrix.check, 'lint-')", parallel)
+        self.assertIn('for features in "${sets[@]}"', partial)
+        groups = re.findall(r"(lint-\w+)\) sets=\((.*?)\)", partial)
+        self.assertCountEqual([key for key, _ in groups],
+                              re.findall(r"os: ubuntu-24.04, suite: parallel, check: (lint-\w+)", parallel))
+        self.assertCountEqual([feature for _, names in groups for feature in shlex.split(names)],
+                              ["", "fast-build", "fmt", "parallel-exec,host", "host,fast-build",
+                               "stats_alloc", "ide", "host,mcp,lsp,debug"])
         self.assertIn("fail-fast: false", parallel)
 
     def test_scurry_covers_all_host_targets_and_keeps_the_offline_leg(self):

@@ -487,6 +487,9 @@ jobs:
           - os: ubuntu-24.04
             suite: parallel
             check: signed
+          - {os: ubuntu-24.04, suite: parallel, check: lint-fast}
+          - {os: ubuntu-24.04, suite: parallel, check: lint-host}
+          - {os: ubuntu-24.04, suite: parallel, check: lint-tools}
     runs-on: *test-runner
     timeout-minutes: 25
     env: *test-environment
@@ -526,11 +529,19 @@ jobs:
       - if: matrix.check == 'lint'
         run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
       # What only a build that leaves a feature out warns about.
-      - if: matrix.check == 'lint' && runner.os == 'Linux'
+      - if: startsWith(matrix.check, 'lint-')
         name: Clippy without all features
+        env:
+          GROUP: ${{ matrix.check }}
         shell: bash
         run: |
-          for features in '' fast-build fmt parallel-exec,host host,fast-build stats_alloc ide host,mcp,lsp,debug; do
+          case "$GROUP" in
+            lint-fast) sets=('' fast-build fmt) ;;
+            lint-host) sets=("host,fast-build") ;;
+            lint-tools) sets=("parallel-exec,host" stats_alloc ide "host,mcp,lsp,debug") ;;
+            *) exit 1 ;;
+          esac
+          for features in "${sets[@]}"; do
             cargo clippy --locked --workspace --all-targets --features "$features" -- -D warnings
           done
       # Use the native runner shell. Windows ACL tests must run in the same

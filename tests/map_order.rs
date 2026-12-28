@@ -133,3 +133,43 @@ fn json_that_is_hashed_and_locked_still_sorts_its_keys() {
     let written = serde_json::json!({"b": 1, "a": {"d": 2, "c": 3}}).to_string();
     assert_eq!(written, r#"{"a":{"c":3,"d":2},"b":1}"#);
 }
+
+#[test]
+fn deleting_and_reinserting_across_compactions_keeps_values_and_order() {
+    Program::new(
+        r#"
+fn must(ok: bool) { if not ok => throw "incorrect map after removal" }
+var m = {}
+for i in 0..256 { m["k{i}"] = i }
+let original = m
+for i in 0..256 {
+    if i % 2 == 0 { m->remove("k{i}") }
+}
+let odds = m
+for i in 0..256 {
+    if i % 2 == 0 { m["k{i}"] = i + 1000 }
+}
+m->remove("absent")
+var expected: list<string> = []
+for i in 0..256 {
+    if i % 2 == 1 { expected->push("k{i}") }
+}
+must(odds->keys() == expected)
+for i in 0..256 {
+    if i % 2 == 0 { expected->push("k{i}") }
+}
+must(m->keys() == expected)
+for i in 0..256 {
+    must(original["k{i}"] == i)
+    if i % 2 == 0 { must(m["k{i}"] == i + 1000) }
+    else { must(m["k{i}"] == i) }
+}
+for key in expected { m->remove(key) }
+must(m == {})
+m["first"] = 1
+must(m->keys() == ["first"])
+echo "done"
+"#,
+    )
+    .prints("done");
+}

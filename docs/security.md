@@ -278,6 +278,25 @@ Tests: [bodies](../src/bodies.rs), [host rules](../src/system/tests.rs), [provid
 
 Tests: [test_grants.rs](../tests/test_grants.rs) and [test_abilities.rs](../tests/test_abilities.rs).
 
+#### The file of rights
+
+`tests.json` is part of the project, so whoever can change the project can change it. It is therefore only a request.
+
+| Rule | Detail |
+| --- | --- |
+| Who gives | The person, with `kscript test --permit`. Without the flag the file is not read |
+| Review | `kscript lock --tests` records the digest of the file in `kscript.dev.lock`. Any other content is `KS_TEST_PERMIT`, and no other command records it. A test cannot run it: `test.cli` refuses `--tests` |
+| Which file | The one beside `kscript.json` of the project of every path. Paths of two projects are refused |
+| Folders | Inside the project, links resolved. A folder to write in is not and is not in a folder whose name starts with a dot, and holds no `.git`, `kscript.json`, lock or `tests.json`, at any depth. It holds at most 20,000 files and folders |
+| Programs | An absolute path that leads neither into the project nor into a folder that the run may write, links resolved. Otherwise a test could write a program and run it |
+| The rest | The checks of the flags: loopback listener, one local or private connection, no production. A test of a library gets no program, listener or connection |
+| Shown | Before the first test, one line on the error stream for each right that the file gives, written as its flag. The report lists every right, and `permit` |
+| Keys | A key that is written twice is `KS_TEST_PERMIT` |
+
+⚠️ Never use `--permit` on a branch that you have not read. The lock comes with the branch, so whoever wrote it chose both. This matters most on a build server that tests pull requests from outside: give such a run its flags on the command line. ⚠️ A shell, an interpreter or `kscript` itself under `exec` gives the tests every right of the person who runs them, whatever else the file says.
+
+Tests: [test_permit.rs](../tests/test_permit.rs).
+
 #### Scripts, budgets and web calls of a test
 
 The calls `hostTest*` are for `kscript/test` and `kscript/client`. Production builds do not contain them.
@@ -301,7 +320,7 @@ The calls `hostTest*` are for `kscript/test` and `kscript/client`. Production bu
 | Rule | Detail |
 | --- | --- |
 | Downloads | Refused unless the run has `--downloads`. It covers the downloads that KScript itself makes. A program granted with `--exec` is not held by it |
-| Limits | 60 s (`KS_TIMEOUT`), when what the program started ends too, and 1 MiB on each stream (`KS_VALUE_LIMIT`) |
+| Limits | 60 s (`KS_TIMEOUT`), when what the program started ends too, and 1 MiB on each stream (`KS_VALUE_LIMIT`). After an `exec` that ran out of time, the same number is `KS_ARGUMENT` in that case: build it again |
 | When the run ends | A program that `run`, `check`, `build`, `exec` or `cli` of `kscript/test` started ends with the run, however it was stopped, and so does what it started. A program granted with `--exec` that detaches itself is not found. `process.run` in the test itself has its own limits and is not covered |
 | Environment | `KSCRIPT_ENV` is that of the run if it is `dev`, `local` or `ci`, else `dev`. A `.env` file does not change it |
 | Built programs | `build` needs the script's lock as `kscript build` does, and writes none in the project. It puts the program in a folder that only this user can open, named at random, and removes it with the case. `exec` takes the number that `build` gave in this case, never a path (`KS_ARGUMENT`). A run that may write in that folder is refused (`KS_GRANT`): otherwise a test could replace the program and run anything it wrote |
@@ -1387,6 +1406,7 @@ Built in plan step 22 (unreleased, `host` builds only; the production CLI has no
 | Frames | Text unless the route asked for binary. Client frames must be masked, minimal length, no reserved bit, no extension. A binary frame on a text route closes 1003, bad UTF-8 1007, any other violation 1002, a message over the app limit 1009. The length is checked from the header, before the payload is buffered. Fragments count towards one message. Ping gets a pong, also between fragments. A close frame is echoed | `sockets::tests` |
 | Limits | 256 sockets per host, and per peer address as many as connections (below; 503 past either). App message size up to 1 MiB (default 64 KiB). At most 8 messages for each socket wait for a worker, then the host stops reading it. Unsent bytes: 2 MiB per socket, then `send` fails with `KS_VALUE_LIMIT`. All sockets together stay inside their part of the [memory budget](#memory-budget): `send` waits up to 2 s while clients that take too little are closed with 1013. An idle socket keeps no buffer | `sockets::tests` |
 | Timeouts | A peer that does not read for 10 s loses its socket (1008). A frame that starts and does not finish in 30 s closes 1002. A close not answered in 2 s drops the connection, and a closing socket is dropped after 30 s whatever is still unsent. Each event is one request with the usual 5 s deadline. | `sockets::tests`, `tests/attacks` |
+| Test clock | Only a dedicated build with `RUSTFLAGS="--cfg kscript_socket_test_clock"` can opt in with `KSCRIPT_TEST_SOCKET_CLOCK=stdin`. In a disposable server process with private pipes, the entire socket reactor clock starts at zero. Each four-byte big-endian absolute millisecond step must advance and stay within one day. The reactor acknowledges a scan on stderr. EOF or an invalid step stops advances. Give the harness a real timeout and terminate the child afterwards. This freezes socket transport deadlines too. Never ship these binaries. Normal builds, including all Cargo features, have no control channel. |
 | Idle | A socket that sends no complete frame (data, ping, pong or close) for more than 300 s is closed with 1008. Bytes of an unfinished frame do not count. An app may shorten this for its own sockets (`idle` in milliseconds, 100 to the host limit), never lengthen it. The operator sets the host limit with `--socket-idle SECONDS` (1 to 3600) | `sockets::tests::clock`, `tests/sockets.rs` |
 | Requests | The host accepts connections and reads each request before a worker is taken, for plain HTTP programs too: the head within 5 s (`--socket-head` can only shorten this), under 64 KiB and UTF-8, then a body of the declared length within 5 s more. Otherwise 408, 431 or 400, and nothing in the log, since the program has not seen it. A length that is missing, repeated or malformed, a body over 1 MiB, `Upgrade`, any `Expect` but `100-continue` and any `Transfer-Encoding` that the host does not read go to the program with what has arrived, and it judges them. The host alone reads [chunked bodies](#chunked-bodies). To `Expect: 100-continue` the host writes `100 Continue` once the head is in, only for a declared body that it will read, so the same limits and times hold. A program that takes a [form with files](#files-from-outside) leaves its worker until the form is there, and then begins again | `sockets::tests::heads`, `tests/attacks` |
 | Replies | The worker sends what the client takes at once and goes on. The host sends the rest and gives a client 5 s without progress, and in all 5 s and one more for each 128 KiB, at most 30 s | `sockets::tests::heads`, `tests/attacks` |
