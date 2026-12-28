@@ -136,6 +136,28 @@ fn target<'a>(request: Request<'a>, using: &str, pins: &'a Pins) -> Option<&'a s
 
 /// Takes the computer to what was asked for. `apply` replaces the installed
 /// release with a newer one through that release's own installer.
+/// `update`, and with `force` and nothing newer than the installed release,
+/// which is in use, setup installs it again. `setup` is told whether it does.
+fn install(
+    request: Request,
+    force: bool,
+    installed: &str,
+    computer: &impl Computer,
+    pins: &Pins,
+    setup: impl Fn(&str, bool) -> bool,
+) -> Result<Value> {
+    if force
+        && computer.in_use() == installed
+        && target(request, installed, pins).is_none()
+        && !setup(installed, true)
+    {
+        return Err(failure());
+    }
+    update(request, installed, computer, pins, |version| {
+        setup(version, false)
+    })
+}
+
 fn update(
     request: Request,
     installed: &str,
@@ -391,22 +413,14 @@ pub fn run(words: &[String], human: bool) -> Result<ExitCode> {
         // So that a job can tell without reading the text.
         return Ok(ExitCode::from(u8::from(next.is_some())));
     }
-    let run_setup = |version: &str, again: bool| {
+    let setup = |version: &str, again: bool| {
         let status =
             bootstrap(&exe, version, again).and_then(|mut c| c.status().map_err(|_| failure()));
         status.is_ok_and(|status| status.success())
     };
-    let apply = |version: &str| run_setup(version, false);
     let current = env!("CARGO_PKG_VERSION");
-    if force
-        && computer.in_use() == current
-        && target(request, current, &pins).is_none()
-        && !run_setup(current, true)
-    {
-        return Err(failure());
-    }
     #[cfg_attr(not(all(feature = "host", feature = "ide")), allow(unused_mut))]
-    let mut reply = update(request, current, &computer, &pins, apply)?;
+    let mut reply = install(request, force, current, &computer, &pins, setup)?;
     // The extension is its own install, so an update says to renew it.
     #[cfg(all(feature = "host", feature = "ide"))]
     if reply["version"] != current && crate::modules::commands::editor_present() {
@@ -489,6 +503,56 @@ mod tests {
         fn still_here(&self, _: &str) -> Option<Value> {
             self.elsewhere.clone()
         }
+    }
+
+    #[test]
+    fn force_installs_the_release_in_use_again_only_when_none_is_newer() {
+        // What setup was asked to do, and whether it then did it.
+        let forced = |using, force, stable: &str, works: bool| {
+            let computer = Fake::new(using);
+            let asked = RefCell::new(Vec::new());
+            let pins = named(stable, &[]);
+            let setup = |version: &str, again: bool| {
+                let how = if again { " again" } else { "" };
+                asked.borrow_mut().push(format!("{version}{how}"));
+                works
+            };
+            let reply = install(Request::Newer, force, "1.0.0", &computer, &pins, setup);
+            (reply.is_ok(), asked.into_inner(), computer.did())
+        };
+        let nothing = Vec::<String>::new();
+        let again = vec!["1.0.0 again".to_owned()];
+        assert_eq!(
+            forced("1.0.0", true, "1.0.0", true),
+            (true, again.clone(), nothing.clone())
+        );
+        // Without the flag nothing is installed.
+        assert_eq!(forced("1.0.0", false, "1.0.0", true).1, nothing);
+        // A newer release is installed once, as without the flag.
+        let newer = forced("1.0.0", true, "2.0.0", true);
+        assert_eq!((newer.0, newer.1), (true, vec!["2.0.0".to_owned()]));
+        // Another release is in use: the installed one is not put back over it.
+        assert_eq!(forced("0.9.0", true, "0.9.0", true).1, nothing);
+        // A setup that fails is told, and nothing is forgotten or chosen.
+        assert_eq!(
+            forced("1.0.0", true, "1.0.0", false),
+            (false, again, nothing)
+        );
+    }
+
+    /// The release transfer is the script's, which the installer test runs.
+    #[cfg(unix)]
+    #[test]
+    fn only_an_install_again_tells_setup_so() {
+        let words = |again| {
+            let command = bootstrap(Path::new("/x/bin/kscript"), "1.0.0", again).unwrap();
+            let words = command
+                .get_args()
+                .map(|word| word.to_string_lossy().into_owned());
+            words.collect::<Vec<_>>()
+        };
+        assert_eq!(words(true).last().unwrap(), "--again");
+        assert_eq!(words(false).last().unwrap(), "1.0.0");
     }
 
     #[test]
