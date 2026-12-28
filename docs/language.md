@@ -3271,6 +3271,20 @@ echo routes.url(bookPage, id: 7)     // /books/7
 
 The [tests](../tests/named_routes.rs) cover both backends, diagnostics with spans and offline completion.
 
+### Rules for the lines of a block
+
+A library can say what the lines of its fenced block look like, so that `kscript check` and the editor report a mistake before the block is read. The rules are data: the text that a private function `docblockLines` beside `docblock` returns as a fence. It is read from the source and never called:
+
+````kscript fragment
+fn docblockLines(): string => ```text
+! An edge needs a node on each side /\s*\w+\s*->\s*/
+one-way /\s*\w+\s*->\s*\w+/
+two-way /\s*\w+\s*--\s*\w+/
+```
+````
+
+Each rule is a line: words, a space and a pattern. Each line of a block is matched whole against the patterns in turn, and the first that matches decides. Words after `!` are a problem, reported with the line number (`KS_BAD_BLOCK`). Lines of two different kinds in one block are reported too. A line that no rule matches is left alone, so the rules need not cover everything. They cannot see across lines beyond the kind, such as a name used twice. The first 16 rules count, and a block over 64 KiB or a line over 4,096 bytes is not tried.
+
 ## Stylesheets: `kscript css`
 
 A `.ks.css` or `.ks.scss` file is CSS or Sass with `{$name}` slots. `kscript css` fills them from `--var` and writes `theme.css` or `theme.scss`.

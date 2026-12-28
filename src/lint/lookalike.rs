@@ -70,6 +70,7 @@ pub(super) fn warnings(graph: &[Module]) -> Vec<Value> {
     let source: &str = &entry.source;
     let mut found = broken_json(entry);
     found.extend(broken_tables(entry));
+    found.extend(broken_blocks(graph));
     if !source.contains('\'') && !source.contains("//") {
         return found;
     }
@@ -128,6 +129,104 @@ fn broken_json(entry: &Module) -> Vec<Value> {
             found.push(json!({
                 "code":"KS_BAD_JSON","severity":"warning",
                 "message":format!("This json block is not JSON: see line {} of the block", fault.line()),
+                "start":expr.start,"end":expr.end
+            }));
+        }
+    });
+    found
+}
+
+/// One rule of a library's `docblockLines`: a line that matches `line` is of a
+/// `kind`, or is the mistake that `problem` words.
+struct LineRule {
+    line: std::rc::Rc<crate::regex::Regex>,
+    kind: Option<String>,
+    problem: Option<String>,
+}
+
+/// What a library declares about the lines of its block, as data: the fence
+/// that `fn docblockLines(): string` returns, a rule a line. It is read from the
+/// source and never called. `! words /pattern/` is a mistake and
+/// `kind /pattern/` a line of a kind.
+fn line_rules(module: &Module) -> Vec<LineRule> {
+    let text = module.stmts.iter().find_map(|s| match &s.kind {
+        S::Fn(f) if f.name == "docblockLines" => syntax::returned_fence(f).map(|(_, _, text)| text),
+        _ => None,
+    });
+    let rule = |row: &str| {
+        let (words, pattern) = row.split_once(" /")?;
+        let words = words.trim();
+        let problem = words.strip_prefix('!').map(|p| p.trim().to_owned());
+        Some(LineRule {
+            line: crate::regex::literal(&format!("/{}", pattern.trim_end()))?,
+            kind: problem.is_none().then(|| words.to_owned()),
+            problem,
+        })
+    };
+    let rows = text.into_iter().flat_map(str::lines);
+    rows.filter_map(rule).take(MOST_RULES).collect()
+}
+
+const MOST_RULES: usize = 16;
+/// A longer block or line is left to the library.
+const LONGEST_BLOCK: usize = 1 << 16;
+const LONGEST_LINE: usize = 4096;
+
+/// The first line that the rules call a mistake, or that is of another kind
+/// than a line before it. A line that no rule matches is left alone.
+fn broken_line(rules: &[LineRule], body: &str) -> Option<(usize, String)> {
+    if body.len() > LONGEST_BLOCK {
+        return None;
+    }
+    let mut first: Option<&str> = None;
+    for (at, text) in body.lines().enumerate() {
+        if text.len() > LONGEST_LINE {
+            continue;
+        }
+        let found = rules
+            .iter()
+            .find(|rule| rule.line.is_match(text, true) == Ok(true));
+        let Some(rule) = found else { continue };
+        if let Some(problem) = &rule.problem {
+            return Some((at + 1, problem.clone()));
+        }
+        let Some(kind) = &rule.kind else { continue };
+        match first {
+            None => first = Some(kind),
+            Some(other) if other != kind => {
+                return Some((
+                    at + 1,
+                    format!("A block does not mix {other} and {kind} lines"),
+                ));
+            }
+            Some(_) => {}
+        }
+    }
+    None
+}
+
+/// The blocks of a library that declares what a line of one looks like. Only
+/// the data is read, so no code of the library runs.
+fn broken_blocks(graph: &[Module]) -> Vec<Value> {
+    let mut found = vec![];
+    let Some(entry) = graph.first() else {
+        return found;
+    };
+    if !entry.source.contains("```") {
+        return found;
+    }
+    visit(&entry.stmts, &mut |item| {
+        let Item::Expr(expr) = item else { return };
+        let E::Fence { label, body, .. } = &expr.kind else {
+            return;
+        };
+        let Some(&id) = entry.imports.get(label.as_str()) else {
+            return;
+        };
+        if let Some((line, message)) = broken_line(&line_rules(&graph[id]), body) {
+            found.push(json!({
+                "code":"KS_BAD_BLOCK","severity":"warning",
+                "message":format!("Line {line} of this {label} block: {message}"),
                 "start":expr.start,"end":expr.end
             }));
         }
