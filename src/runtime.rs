@@ -742,7 +742,11 @@ pub fn parse(value: Val, ty: &str, rules: &[crate::refinement::Rule]) -> Val {
     let base = rule.map_or(ty, |r| r.base);
     let parsed = scalar(&text, base).unwrap_or_else(|| Val::Str(text).coerce(base).ok());
     parsed
-        .and_then(|v| rule.map_or(Some(v.clone()), |r| r.check(v, false, false, rules).ok()))
+        .and_then(|v| {
+            rule.map_or(Some(v.clone()), |r| {
+                crate::refinement::dropped(r.check(v, false, false, rules))
+            })
+        })
         .unwrap_or(Val::Null)
 }
 /// The number or bool that a text is, or nothing for any other type.

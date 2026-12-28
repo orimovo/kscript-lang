@@ -150,7 +150,9 @@ impl Decimal {
                     && scale <= PLACES
                     && units.unsigned_abs() < UNITS.unsigned_abs() / 10
                 {
-                    rest *= 10;
+                    // A divisor near the widest number leaves no room for
+                    // the next digit.
+                    rest = rest.checked_mul(10).ok_or("KS_OVERFLOW")?;
                     units = units * 10 + rest / b;
                     rest %= b;
                     scale += 1;
@@ -768,4 +770,43 @@ pub fn call(receiver: Val, name: &str, args: &[Val]) -> ValueResult {
         result.check_text_limits()?;
     }
     Ok(result)
+}
+
+#[cfg(test)]
+mod decimal_tests {
+    use super::Decimal;
+
+    // Release builds stop the process on an overflow, so every one has to be
+    // an error here.
+    #[test]
+    fn no_operation_on_wide_decimals_overflows() {
+        let wide = Decimal::parse("123456789012345678901234.56789").unwrap();
+        let small = Decimal::parse("1000000000000000000000000000000000").unwrap();
+        assert_eq!(wide.apply("/", &small).err(), Some("KS_OVERFLOW"));
+        let mut seed: u64 = 0x2545_f491_4f6c_dd1d;
+        let mut next = move |below: u64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed % below
+        };
+        let mut any = move || {
+            let digits = 1 + next(34) as usize;
+            let after = next(19).min(digits as u64 - 1) as usize;
+            let mut text = String::from(if next(2) == 0 { "-" } else { "" });
+            for i in 0..digits {
+                if i == digits - after {
+                    text.push('.');
+                }
+                text.push(char::from(b'0' + next(10) as u8));
+            }
+            Decimal::parse(&text).unwrap()
+        };
+        for _ in 0..100_000 {
+            let (a, b) = (any(), any());
+            for op in ["+", "-", "*", "/", "%"] {
+                let _ = a.apply(op, &b);
+            }
+        }
+    }
 }

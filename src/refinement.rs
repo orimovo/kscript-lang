@@ -148,11 +148,7 @@ impl Rule {
             && items
                 .keys()
                 .all(|key| self.fields.contains_key(key.as_str()))
-            && {
-                let held = self.check(value.clone(), false, false, rules).is_ok();
-                crate::memory::mark();
-                held
-            }
+            && dropped(self.check(value.clone(), false, false, rules)).is_some()
     }
 
     pub fn check(
@@ -1081,7 +1077,7 @@ fn fault(
                 let null = matches!(raw, Val::Null) && kind.ends_with('?');
                 match null {
                     true => Some(Val::Null),
-                    false => Rule::kind(kind, raw.clone(), rules, depth, decode).ok(),
+                    false => dropped(Rule::kind(kind, raw.clone(), rules, depth, decode)),
                 }
             }
         }
@@ -1099,6 +1095,14 @@ fn fault(
             message: owned(message),
         });
     }
+}
+
+/// What a check gave, where a failure only says no. It takes the mark that a
+/// limit of one call may have left, so that no later limit passes for it.
+pub(crate) fn dropped<T>(checked: Result<T, String>) -> Option<T> {
+    let value = checked.ok();
+    crate::memory::mark();
+    value
 }
 
 /// The `Refine` instruction. A checked variant record is what a variant's
