@@ -86,7 +86,7 @@ The compiler checks each dispatch. A wrong type is `KS_TYPE`, an unknown field i
 | `kscript worker list` | Shows the jobs and their queues. Asks no service |
 | `--queue Mail,Reading` | Only these queues. The first one goes first |
 | `--workers 4` | Up to 16 jobs at once, each worker in a process of its own |
-| `--max-time 3600` | Ends after that many seconds, between two jobs, with exit code 0 |
+| `--max-time 3600` | Ends after that many seconds, at least 1, between two jobs, with exit code 0 |
 | `--json` | One JSON line for each job on standard output. Everything else goes to standard error. With `list`, one document |
 
 | About | Rule |
@@ -223,6 +223,7 @@ job Fetch(queues: [Reading], timeout: 30s) {
 | --- | --- |
 | `timeout` | `kscript worker` and a built worker stop an attempt that takes longer, also one that only waits. It counts as a failed try with the reason `timeout`, so the next one comes after the `backoff`. It is shorter than the `lease` of each queue of the job, so no other worker starts the job meanwhile |
 | `failed` | Runs once when the job has failed for good, whatever the reason. The job is already settled, so a `failed` that throws is only reported, and one that never ran is not run again |
+| Time of `failed` | It has no time limit, only a [step budget](security.md). A worker that waits in it waits |
 | Not covered | A `worker` block and `--jobs now` have no time limit and call no `failed`. Nor does a job whose worker was killed in its last attempt |
 | Versions | Needs the KScript release after 0.18.0, `kscript/job` 0.2.0-rc.16, `kscript/queue` 0.2.0-rc.14 and `kscript/worker` 0.2.0-rc.11. An older KScript does neither, without an error |
 

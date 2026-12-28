@@ -275,7 +275,9 @@ pub(crate) fn run(args: &[String], json: bool, human: bool) -> Result<ExitCode> 
     }
     words::give(given);
     words::check::<{ words::ANYTHING }>(&compiled.program.rules).map_err(misfit)?;
-    let until = words::max_time().and_then(|span| Instant::now().checked_add(span));
+    let span =
+        words::max_time(&compiled.program.rules).map_err(|why| diagnostic("KS_USAGE", why))?;
+    let until = span.and_then(|span| Instant::now().checked_add(span));
     let over = || stopped() || until.is_some_and(|at| Instant::now() >= at);
     system::configure(&options).map_err(|code| failure(&code))?;
     let helper = env::var_os(HELPER).is_some();

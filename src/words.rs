@@ -44,22 +44,22 @@ pub const FAILED: u8 = 76;
 #[allow(dead_code)]
 pub const MAX_TIME: &str = "max-time";
 
-/// How long `--max-time` lets a worker run.
+/// How long `--max-time` lets a worker run, given by its name or in its place
+/// behind the queues. `Err` for a time that is not more than none.
 #[allow(dead_code)]
-pub fn max_time() -> Option<std::time::Duration> {
-    let words = held();
-    let mut words = words.iter();
-    let value = loop {
-        let word = words.next()?;
-        if word == "--max-time" {
-            break words.next()?.clone();
-        }
-        if let Some(value) = word.strip_prefix("--max-time=") {
-            break value.to_owned();
-        }
-    };
-    let seconds = value.parse().ok().filter(|seconds| *seconds > 0)?;
-    Some(std::time::Duration::from_secs(seconds))
+pub fn max_time(rules: &[Rule]) -> Result<Option<std::time::Duration>, &'static str> {
+    const REFUSED: &str = "Use --max-time with a number of seconds of at least 1";
+    let main = rules.iter().find(|rule| rule.base == MAIN);
+    let place = main.and_then(|rule| rule.text.iter().position(|name| name == MAX_TIME));
+    let values = read::<{ ANYTHING }>(rules, &held()).map_err(|_| REFUSED)?;
+    match place.and_then(|place| values.get(place)) {
+        Some(Val::Int(seconds)) => u64::try_from(*seconds)
+            .ok()
+            .filter(|seconds| *seconds > 0)
+            .map(|seconds| Some(std::time::Duration::from_secs(seconds)))
+            .ok_or(REFUSED),
+        _ => Ok(None),
+    }
 }
 
 /// Puts the word that settles a job which ran out of time in the place of the
@@ -115,7 +115,12 @@ pub fn turns<T: Default, E, S: Fn(&E)>(
     let rounds = rules.iter().any(|r| r.base == ROUNDS);
     let _each = (jobs || rounds).then(crate::runtime::bounded);
     let listing = held().first().is_some_and(|word| word == "list");
-    let until = max_time().and_then(|span| std::time::Instant::now().checked_add(span));
+    let span = match jobs {
+        true => max_time(rules)
+            .unwrap_or_else(|why| crate::runtime::refuse(false, 2, format_args!("KS_USAGE {why}"))),
+        false => None,
+    };
+    let until = span.and_then(|span| std::time::Instant::now().checked_add(span));
     if jobs && !listing {
         (worker.watch)();
     }

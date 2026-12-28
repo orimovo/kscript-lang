@@ -465,6 +465,20 @@ pub mod stop {
             fn signal(number: c_int, action: usize) -> usize;
             fn write(file: c_int, from: *const std::ffi::c_void, length: usize) -> isize;
             fn _exit(code: c_int) -> !;
+            /// Where this thread's `errno` is.
+            #[cfg_attr(
+                any(target_os = "linux", target_os = "emscripten"),
+                link_name = "__errno_location"
+            )]
+            #[cfg_attr(
+                any(target_vendor = "apple", target_os = "freebsd"),
+                link_name = "__error"
+            )]
+            #[cfg_attr(
+                any(target_os = "android", target_os = "netbsd", target_os = "openbsd"),
+                link_name = "__errno"
+            )]
+            fn errno() -> *mut c_int;
         }
 
         extern "C" fn ask(_: c_int) {
@@ -474,8 +488,13 @@ pub mod stop {
             }
             let said = b"Finishing the job that runs. Send the signal again to stop now.\n";
             // SAFETY: may be called from a signal handler, on text that lives
-            // as long as the program.
-            unsafe { write(2, said.as_ptr().cast(), said.len()) };
+            // as long as the program. What was interrupted may be about to
+            // read `errno`, so it gets back what it had.
+            unsafe {
+                let before = *errno();
+                write(2, said.as_ptr().cast(), said.len());
+                *errno() = before;
+            }
         }
 
         pub fn watch() {
@@ -490,6 +509,7 @@ pub mod stop {
     #[cfg(windows)]
     mod system {
         use super::{ASKED, INTERRUPTED, SeqCst};
+        use std::io::Write;
 
         unsafe extern "system" {
             // As `terminal` declares it.
@@ -503,7 +523,11 @@ pub mod stop {
             if ASKED.swap(true, SeqCst) {
                 std::process::exit(INTERRUPTED);
             }
-            eprintln!("Finishing the job that runs. Press Ctrl-C again to stop now.");
+            // A panic here would end the job: a closed stream is no reason.
+            let _ = writeln!(
+                std::io::stderr(),
+                "Finishing the job that runs. Press Ctrl-C again to stop now."
+            );
             1
         }
 
