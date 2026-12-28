@@ -75,6 +75,12 @@ pub(crate) const CHAPTERS: &[Chapter] = &[
         "docs/language.md"
     ),
     chapter!(
+        "blocks",
+        "Language and tools",
+        "Library blocks",
+        "docs/blocks.md"
+    ),
+    chapter!(
         "native-types",
         "Language and tools",
         "Native types",

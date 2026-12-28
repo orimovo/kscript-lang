@@ -962,7 +962,7 @@ fn types_in_documentation_examples_exist() {
             "{name} is implemented; move it out of the planned table"
         );
     }
-    for doc in ["docs/native-types.md", "docs/language.md"] {
+    for doc in ["docs/native-types.md", "docs/language.md", "docs/blocks.md"] {
         let text = fs::read_to_string(doc).unwrap();
         // The planned table names each unimplemented type.
         if doc.ends_with("native-types.md") {

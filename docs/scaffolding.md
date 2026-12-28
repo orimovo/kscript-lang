@@ -156,7 +156,7 @@ kscript test
 | `kscript make component NoteCard --for terminal` | Draws itself in a terminal |
 | `kscript make component NoteCard --for document` | Draws itself in a document |
 
-`make page`, `layout`, `view` and `partial` write [typed views](language.md#typed-views), which escape every value. Each command names the packages that the project still needs.
+`make page`, `layout`, `view` and `partial` write [typed views](blocks.md#typed-views), which escape every value. Each command names the packages that the project still needs.
 
 Open `_components/invoice-card.kscript` and import the component in a page as needed. Generators leave permissions and dependencies unchanged, unless you say yes to [libraries that are missing](#missing-libraries). The deployment command discovers generated environment files automatically. Inspect each file before use. The generators produce source code. For example, generating a job creates its data and state transitions. It does not start a background worker. `kscript make schedule` takes no name: it writes the one `schedule.kscript` that [`kscript schedule`](scheduling.md) runs.
 
