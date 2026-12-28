@@ -435,7 +435,8 @@ pub fn persistent(parts: [&[u8]; 2], more: u64, head_only: bool) -> Option<Vec<u
     } else {
         length == Some(body)
     };
-    ends.then(|| [first.as_bytes(), rest.as_bytes(), b"\r\n\r\n", inline].concat())
+    let said: &[u8] = b"\r\nKeep-Alive: timeout=3\r\n\r\n";
+    ends.then(|| [first.as_bytes(), rest.as_bytes(), said, inline].concat())
 }
 
 /// A connection that has not sent its whole request. `since` starts again
@@ -1463,10 +1464,14 @@ impl Table {
     }
 
     /// Takes the next request of a connection that answered one, when its
-    /// address still has a place. Else it closes.
+    /// address still has a place that no new connection waits for. Else it
+    /// closes.
     fn again(&mut self, stream: TcpStream, kept: Kept) {
         let ip = kept.peer;
-        if !self.closed() && self.ips.get(&ip).copied().unwrap_or(0) < self.per_ip(ip) {
+        if !self.closed()
+            && self.parked.iter().all(|(_, other, _)| *other != ip)
+            && self.ips.get(&ip).copied().unwrap_or(0) < self.per_ip(ip)
+        {
             let count = kept.count + 1;
             self.wait_for_head(stream, ip, Some(Kept { count, ..kept }));
         }

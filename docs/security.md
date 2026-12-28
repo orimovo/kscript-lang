@@ -1493,7 +1493,7 @@ The server takes the next request from a connection only when the ends of this r
 | Program | It did not read from the connection, take a posted file or run a [route that takes longer](http.md#a-route-that-takes-longer) |
 | Answer | HTTP/1.1, a 2xx, 3xx or 4xx status other than 400, 408, 413 or 431, and a `Content-Length` that matches its body. The host takes out its `Connection` lines |
 | Limits | 100 requests, none taken after 60 s, and 3 s of silence between two. The head, body and request limits of each request are unchanged |
-| Room | A waiting connection counts for its address until another of that address needs the place, or the server is full |
+| Room | A waiting connection counts for its address. It can end before 3 s, when another of that address needs the place or the server is full. A kept answer says `Keep-Alive: timeout=3` |
 | Never | Through the `--https` front |
 
 A proxy that reuses its connections to the server must do two things:

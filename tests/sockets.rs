@@ -818,3 +818,44 @@ fn a_connection_through_the_https_front_carries_one_request() {
     assert!(told.contains("Connection: close"), "{told}");
     assert!(!told.to_lowercase().contains("re-using"), "{told}");
 }
+
+// A connection that waits for a place gets the next one that is free, and not
+// the client that just had its answer.
+#[test]
+fn a_kept_connection_leaves_its_place_to_one_that_waits() {
+    let project = project("keep-room", json!(["listen"]));
+    let locked = kscript(&project.0, &["lock", "main.kscript"]);
+    assert!(locked.status.success(), "{locked:?}");
+    let server = start(
+        Path::new(env!("CARGO_BIN_EXE_kscript")),
+        &project.0,
+        &[
+            "serve",
+            "main.kscript",
+            "--port",
+            "0",
+            "--locked",
+            "--socket-per-ip",
+            "2",
+        ],
+    );
+    let (begun, rest) = ("GET /a HTTP/1.1\r\n", "Host: a.test\r\n\r\n");
+    let mut busy: Vec<_> = (0..2)
+        .map(|_| {
+            let mut stream = connect(server.1);
+            write!(stream, "{begun}{rest}").unwrap();
+            assert_eq!(answer(&mut stream).1, "plain");
+            stream.write_all(begun.as_bytes()).unwrap();
+            stream
+        })
+        .collect();
+    let mut new = connect(server.1);
+    write!(new, "{begun}{rest}").unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    busy[0].write_all(rest.as_bytes()).unwrap();
+    let (head, body) = answer(&mut busy[0]);
+    assert!(head.contains("Keep-Alive: timeout=3"), "{head}");
+    assert_eq!(body, "plain");
+    assert!(ended(&mut busy[0]));
+    assert_eq!(answer(&mut new).1, "plain");
+}
