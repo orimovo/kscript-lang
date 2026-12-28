@@ -243,7 +243,7 @@ Examples
             "kscript chrome extension\n\nDownload and verify the KScript Chrome extension. Open chrome://extensions, enable Developer mode and choose Load unpacked with the printed directory."
         }
         "ide" => {
-            r#"kscript ide install [--editor NAME]
+            r#"kscript ide install [--editor NAME] [--vsix FILE]
 kscript ide list
 kscript ide uninstall [--editor NAME]
 kscript ide config nvim|helix|sublime|emacs
@@ -409,6 +409,11 @@ Rights, for every test of this run
   --edit DIR        Create and change files in DIR
   --read-env NAME   Read one variable. Repeat it for more
   --service FILE    Use the service program FILE, or 'local' for a fresh queue
+  --exec [NAME=]ABSOLUTE_FILE
+                    Allow one program. Repeat it for more
+  --listen 127.0.0.1:PORT
+  --connect IP:PORT Allow one local or private connection
+  --downloads       Let programs that a test starts download
   --jobs now        Run each job where it is dispatched, without a service
   --temp-data       With fresh data for each test file, deleted afterwards
   --app-data        The program's own folders, fresh for each test file

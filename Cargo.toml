@@ -92,5 +92,5 @@ host = ["dep:socket2", "dep:ed25519-dalek", "dep:getrandom"]
 debug = ["lsp"]
 # Describes every library, also the one that only tests may use.
 docs = ["lsp", "host", "testing"]
-testing = []
+testing = ["dep:ctrlc"]
 ide = ["lsp", "docs", "fmt", "css", "testing", "dep:ctrlc", "dep:rawzip"]

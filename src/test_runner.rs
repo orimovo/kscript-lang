@@ -1,6 +1,7 @@
 //! Test discovery is a developer tool. Discovery and the compiler use the same test suffix.
 #[cfg(feature = "host")]
 pub(crate) mod calls;
+pub(crate) mod guard;
 mod history;
 mod report;
 mod select;
@@ -26,8 +27,19 @@ use std::{
 pub(crate) const PRINTED: usize = 64 * 1024;
 
 /// The rights of a run that a test may get, in the words of `kscript run`.
-/// None opens a listener or starts another program.
-const GRANTS: [&str; 5] = ["--read", "--write", "--edit", "--read-env", "--service"];
+const GRANTS: [&str; 8] = [
+    "--read",
+    "--write",
+    "--edit",
+    "--read-env",
+    "--service",
+    "--exec",
+    "--listen",
+    "--connect",
+];
+/// Those that start a program or open a connection. A test of a library gets
+/// none of them.
+const OUTSIDE: [&str; 3] = ["--exec", "--listen", "--connect"];
 
 /// What a person asked of `kscript test`.
 pub(crate) struct Run<'a> {
@@ -39,6 +51,8 @@ pub(crate) struct Run<'a> {
     temp_data: bool,
     /// Each test file gets the folders of the application, fresh.
     app_data: bool,
+    /// A program that a test starts may download.
+    downloads: bool,
     locked: bool,
     /// Only what failed the last time it ran.
     failed: bool,
@@ -195,7 +209,7 @@ fn execute(graph: &[modules::Module], broken: &mut dyn FnMut(Value) -> Value) ->
 fn rights(e: &mut Value) {
     if e["code"] == "KS_GRANT" {
         e["help"] = json!(
-            "Give the right when you start the tests: --read DIR, --write DIR, --edit DIR, --read-env NAME, --app-data or --service FILE. A test gets no listener, connection or other program."
+            "Give the right when you start the tests: --read DIR, --write DIR, --edit DIR, --read-env NAME, --app-data, --service FILE, --exec NAME=FILE, --listen 127.0.0.1:PORT or --connect IP:PORT. A test of a library gets no program, listener or connection."
         );
     }
 }
@@ -210,6 +224,36 @@ fn grant(flags: &[String]) -> Result<()> {
         return Err(crate::usage());
     }
     Ok(())
+}
+
+/// Whether a project around the file is a library: one between it and the path
+/// that was given, or the folder that the run started in.
+fn under_library(file: &Path, given: &[&str]) -> bool {
+    let real = |path: &Path| path.canonicalize().ok();
+    let Some(folder) = real(file).and_then(|file| file.parent().map(Path::to_owned)) else {
+        return true;
+    };
+    let tops = given.iter().map(Path::new).chain([Path::new(".")]);
+    let top = tops
+        .filter_map(real)
+        .filter(|top| folder.starts_with(top))
+        .map(|top| top.components().count())
+        .min();
+    let top = top.unwrap_or_else(|| folder.components().count());
+    folder
+        .ancestors()
+        .take_while(|at| at.components().count() >= top)
+        .any(calls::is_library)
+}
+
+/// The rights without these flags and their values.
+fn without(grants: &[String], flags: &[&str]) -> Vec<String> {
+    grants
+        .chunks(2)
+        .filter(|pair| !flags.contains(&pair[0].as_str()))
+        .flatten()
+        .cloned()
+        .collect()
 }
 
 /// The end of a long text, which is nearest the failure, from the start of a
@@ -447,7 +491,12 @@ fn suite(
         false => all(first),
     };
     locked(&graph, strict, false)?;
-    let grants = give()?;
+    let mut grants = give()?;
+    let library =
+        graph[0].project.library || under_library(file, &run.paths) || spawn::told_library();
+    if library {
+        grants = without(&grants, &OUTSIDE);
+    }
     grant(&grants)?;
     #[cfg(feature = "host")]
     crate::test_app::offer(
@@ -461,7 +510,7 @@ fn suite(
         let project = &graph[0].project;
         let root = project.folder.as_ref().unwrap_or(&project.root);
         let root = root.canonicalize().unwrap_or_else(|_| root.clone());
-        calls::offer(file, &root, &grants, strict, project.library);
+        calls::offer(file, &root, &grants, strict, library, run.downloads);
     }
     let takes_none = |f: &crate::syntax::Function| f.params.is_empty();
     let setup = graph[0].stmts.iter().find_map(|stmt| match &stmt.kind {
@@ -651,6 +700,7 @@ impl<'a> Run<'a> {
             grants: Vec::new(),
             temp_data: false,
             app_data: false,
+            downloads: false,
             locked,
             failed: false,
             changed: false,
@@ -711,6 +761,10 @@ impl<'a> Run<'a> {
                 run.app_data = true;
                 continue;
             }
+            if flag == "--downloads" && !run.downloads {
+                run.downloads = true;
+                continue;
+            }
             let value = flags.next().filter(|value| {
                 GRANTS.contains(&flag.as_str()) && !value.is_empty() && !value.starts_with('-')
             });
@@ -745,6 +799,11 @@ impl<'a> Run<'a> {
                     given["env"] = json!([]);
                 }
                 given["env"].as_array_mut().unwrap().push(json!(pair[1]));
+            } else if kind == "exec" {
+                if given["exec"].is_null() {
+                    given["exec"] = json!([]);
+                }
+                given["exec"].as_array_mut().unwrap().push(json!(pair[1]));
             } else {
                 given[kind] = json!(pair[1]);
             }
@@ -754,6 +813,9 @@ impl<'a> Run<'a> {
         }
         if self.app_data {
             given["appData"] = json!(true);
+        }
+        if self.downloads {
+            given["downloads"] = json!(true);
         }
         given
     }
@@ -772,6 +834,7 @@ impl<'a> Run<'a> {
         for (given, flag) in [
             (self.temp_data, "--temp-data"),
             (self.app_data, "--app-data"),
+            (self.downloads, "--downloads"),
             (self.locked, "--locked"),
         ] {
             if given {
@@ -895,9 +958,9 @@ fn run(asked: &Run, human: bool, environment: &str) -> Result<std::process::Exit
     if parent.is_some() {
         spawn::end_with_parent();
     }
-    let worker = parent
-        .as_ref()
-        .is_some_and(|said| said == "exact" || said == "part");
+    let told = parent.as_ref().and_then(|said| said.to_str());
+    let told = told.map(|said| said.trim_end_matches(spawn::LIBRARY));
+    let worker = matches!(told, Some("exact" | "part"));
     let mut files = Vec::new();
     for path in &asked.paths {
         let found = Discovery::of(Path::new(path))?;
@@ -922,7 +985,7 @@ fn run(asked: &Run, human: bool, environment: &str) -> Result<std::process::Exit
     }
     let filter = Filter {
         text: asked.filter,
-        exact: scan.exact || parent.is_some_and(|said| said == "exact"),
+        exact: scan.exact || told == Some("exact"),
     };
     let mut history = root.as_deref().and_then(history::History::open);
     if (asked.failed || asked.changed) && history.is_none() {
@@ -1139,9 +1202,13 @@ fn in_parallel(
     exact: bool,
 ) -> Vec<Result<Vec<Value>>> {
     let workers = std::thread::available_parallelism().map_or(1, |n| n.get());
-    let jobs: Vec<Vec<String>> = picked
+    // A worker sees only its file, so the run says what encloses it.
+    let jobs: Vec<(Vec<String>, bool)> = picked
         .iter()
-        .map(|(file, again)| asked.for_file(file, again.is_some()))
+        .map(|(file, again)| {
+            let library = under_library(file, &asked.paths);
+            (asked.for_file(file, again.is_some()), library)
+        })
         .collect();
     let answers: Vec<Mutex<Option<Result<Vec<Value>>>>> =
         jobs.iter().map(|_| Mutex::new(None)).collect();
@@ -1154,7 +1221,7 @@ fn in_parallel(
                     let Some(job) = jobs.get(at) else {
                         break;
                     };
-                    let answer = spawn::one(job, environment, exact);
+                    let answer = spawn::one(&job.0, environment, exact, job.1);
                     if let Ok(mut slot) = answers[at].lock() {
                         *slot = Some(answer);
                     }

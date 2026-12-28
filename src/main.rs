@@ -28,6 +28,9 @@ mod codes;
 mod compiler;
 #[cfg(feature = "host")]
 mod connect;
+#[cfg(all(feature = "lsp", feature = "css"))]
+#[allow(dead_code)] // The command that compiles them is `kscript-css`.
+mod css;
 mod currencies;
 #[cfg(feature = "debug")]
 mod debug;
@@ -54,6 +57,7 @@ mod faults;
 #[cfg(feature = "host")]
 mod files;
 mod fixes;
+mod fmt_settings;
 mod form;
 mod frontend;
 mod gc;
@@ -247,6 +251,15 @@ fn failure(code: &str) -> Value {
 #[cold]
 fn usage() -> Value {
     json!({"code":"KS_USAGE","commands":COMMANDS,"message":"Run 'kscript help' or 'kscript help COMMAND' for usage."})
+}
+
+/// Whether a test started this program with words of its own.
+#[cfg(feature = "host")]
+fn test_child() -> bool {
+    #[cfg(feature = "testing")]
+    return env::var_os(test_runner::calls::CHILD).is_some();
+    #[cfg(not(feature = "testing"))]
+    false
 }
 
 /// A plain run may listen only for the project's own web entry: the file is
@@ -566,6 +579,8 @@ fn command(
     }
     #[cfg(feature = "host")]
     let serves = action == "run"
+        // A program that a test started takes no listener by itself.
+        && !test_child()
         && !extra
             .iter()
             .any(|s| s == "--serve" || s.starts_with("--listen") || s == "--gc-stats")
@@ -1174,6 +1189,11 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
     {
         let at = args.len() - 3;
         args[at..].rotate_left(1);
+    }
+    // What a test starts with its own words is never a command of production.
+    #[cfg(all(feature = "host", feature = "ide"))]
+    if test_child() && modules::environment::heads_for_production(&args)? {
+        return Err(failure("KS_TEST_ENVIRONMENT"));
     }
     let human = terminal::interactive(&args);
     let json_mode = args.last().is_some_and(|s| s == "--json");
@@ -2031,6 +2051,11 @@ pub(crate) fn this_program(clear: bool) -> std::io::Result<std::process::Command
 }
 
 fn main() -> ExitCode {
+    // Before anything reads the words: they are those of another program.
+    #[cfg(all(feature = "testing", feature = "host"))]
+    if let Some(folder) = env::var_os(test_runner::guard::GUARD) {
+        test_runner::guard::watch_over(folder);
+    }
     let mut human = env::args_os()
         .next_back()
         .is_none_or(|last| last != "--json")

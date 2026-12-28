@@ -244,6 +244,18 @@ pub(crate) const ENVIRONMENT: &[(&str, &str)] = &[
         "Set by `kscript schedule` for each round it starts. Leave it alone.",
     ),
     (
+        "KSCRIPT_NO_DOWNLOADS",
+        "Internal: set for the programs that a test starts, unless the run has `--downloads`.",
+    ),
+    (
+        "KSCRIPT_TEST_GUARD",
+        "Internal: set for the process that ends a program of a test when the run is gone.",
+    ),
+    (
+        "KSCRIPT_TEST_CHILD",
+        "Internal: set for a program of this command that a test starts. It runs in no production environment and takes no listener by itself.",
+    ),
+    (
         "KSCRIPT_NO_OPERATOR_MARK",
         "Set it and `kscript db migrate` gets no operator mark. `kscript serve` sets it for a database that it did not start.",
     ),
@@ -305,6 +317,11 @@ pub(crate) const ENVIRONMENT: &[(&str, &str)] = &[
     ),
     #[cfg(debug_assertions)]
     (
+        "KSCRIPT_TEST_DENY_WARNINGS",
+        "Debug builds only: fails a native build at a warning, for tests.",
+    ),
+    #[cfg(debug_assertions)]
+    (
         "KSCRIPT_TEST_NO_OPT",
         "Debug builds only: 1 builds native programs without rustc optimisation, for tests.",
     ),
@@ -341,6 +358,10 @@ pub(crate) const SETTINGS: &[(&str, &str)] = &[
     (
         "check",
         "The levels of the warnings of `kscript check`, and the standard they start from.",
+    ),
+    (
+        "fmt",
+        "How kscript fmt lays out the files: indent, width, lineEndings and exclude.",
     ),
     (
         "http",
