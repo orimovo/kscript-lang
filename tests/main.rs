@@ -86,6 +86,7 @@ mod handler_params;
 mod help;
 mod hidden;
 mod host_guards;
+mod host_marks;
 mod http_policy;
 mod in_place_updates;
 mod index_assignment;
