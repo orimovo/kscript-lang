@@ -99,6 +99,8 @@ jobs:
         uses: orimovo/scurry/wait-artifacts@latest
         continue-on-error: true
         with:
+          # Every job shares the repository's GitHub API allowance.
+          interval: '30'
           names: intel-dev-${{ github.run_attempt }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         continue-on-error: true
