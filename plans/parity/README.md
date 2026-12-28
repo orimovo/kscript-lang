@@ -30,7 +30,7 @@ A way round does not close a row (decided 24 December). When a library cannot do
 | [Documents](documents.md) | 81 | 80 | 0 | 0 | 1 | 0 |
 | [Desktop](desktop.md) | 74 | 69 | 4 | 1 | 0 | 1 |
 | [Tests, debugging and errors](devtools.md) | 150 | 144 | 4 | 0 | 2 | 0 |
-| [Commands and projects](cli-projects.md) | 198 | 184 | 9 | 1 | 4 | 2 |
+| [Commands and projects](cli-projects.md) | 198 | 185 | 8 | 1 | 4 | 2 |
 | [Found at the end](critic.md) | 23 | 21 | 1 | 1 | 0 | 0 |
 | **Total** | **1627** | **1563** | **42** | **8** | **14** | **5** |
 

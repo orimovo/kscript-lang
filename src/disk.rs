@@ -52,6 +52,7 @@ pub fn call(name: &str, args: &[Val], folders: &Folders, deadline: Instant) -> C
     let granted: Vec<&Root> = granted.into_iter().chain(folders.others).collect();
     match (name, args) {
         ("hostStat", [Val::Str(name)]) => stat(read, name, deadline),
+        ("hostCreated", [Val::Str(name)]) => created(read, name, deadline),
         ("hostList", [Val::Str(name), Val::Bool(deep)]) => list(read, name, *deep, deadline),
         ("hostCreateFolder", [Val::Str(name)]) => create_folder(write, name, deadline),
         ("hostCopy", [Val::Str(from), Val::Str(to)]) => copy(read, from, write, to, deadline),
@@ -85,6 +86,24 @@ fn entry(name: &str, meta: &fs::Metadata) -> Val {
         ),
         ("changed".into(), Val::Int(changed(meta))),
     ])))
+}
+
+/// When what has this name was made, in milliseconds. Null for a free name and
+/// where the disk does not keep that time.
+fn created(root: &Root, name: &str, deadline: Instant) -> Checked<Val> {
+    match settled(|| look(&resolve(root, name, deadline)?)) {
+        Err(MISSING) => Ok(Val::Null),
+        Ok(meta) if usable(&meta) => {
+            let since = meta
+                .created()
+                .ok()
+                .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok());
+            let millis = since.and_then(|since| i64::try_from(since.as_millis()).ok());
+            Ok(millis.map_or(Val::Null, Val::Int))
+        }
+        Ok(_) => Err(DENIED),
+        Err(code) => Err(code),
+    }
 }
 
 /// What is there under this name, or null.
