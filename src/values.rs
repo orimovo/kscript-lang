@@ -2202,10 +2202,43 @@ fn made(items: &mut dyn Iterator<Item = Val>) -> ValueResult {
 }
 
 /// Sorts the numbers of items. Equal ones stay as they stand. The one stable sort
-/// of the program: another costs 5 KB for each kind of item.
-#[inline(never)]
+/// of the program: another costs 5 KB for each kind of item. Whatever `order`
+/// answers, also against what it said before, it ends and keeps every number:
+/// the standard sort panics then, which in a built program ends the process.
 pub(crate) fn arrange(places: &mut [usize], order: &mut dyn FnMut(usize, usize) -> Ordering) {
-    places.sort_by(|&a, &b| order(a, b));
+    merge(places, &mut |a, b| Some(order(a, b)));
+}
+
+/// As [`arrange`], but stops as soon as `order` has no answer, and says so with
+/// `false`. The numbers are then in no order and some may stand twice.
+#[inline(never)]
+pub(crate) fn merge(
+    places: &mut [usize],
+    order: &mut dyn FnMut(usize, usize) -> Option<Ordering>,
+) -> bool {
+    let mut from = places.to_vec();
+    let mut width = 1;
+    while width < from.len() {
+        for (out, runs) in places.chunks_mut(2 * width).zip(from.chunks(2 * width)) {
+            let (mut left, mut right) = runs.split_at(width.min(runs.len()));
+            for slot in out {
+                let run = match (left.first(), right.first()) {
+                    (Some(&a), Some(&b)) => match order(a, b) {
+                        None => return false,
+                        Some(Ordering::Greater) => &mut right,
+                        Some(_) => &mut left,
+                    },
+                    (Some(_), None) => &mut left,
+                    _ => &mut right,
+                };
+                *slot = run[0];
+                *run = &run[1..];
+            }
+        }
+        from.copy_from_slice(places);
+        width *= 2;
+    }
+    true
 }
 
 fn number(s: &str, whole: bool, fallback: Option<&Val>) -> ValueResult {

@@ -7,6 +7,8 @@ use std::{env, path::PathBuf, process::Command};
 mod image_codec;
 #[path = "src/pack_codec.rs"]
 mod pack_codec;
+#[path = "src/template_delta.rs"]
+mod template_delta;
 
 // Keep the standalone emitter's Rust sources out of the CLI's read-only
 // data in plain text. Only the compiler build creates this stream: comments
@@ -440,6 +442,18 @@ fn templates(
             scope.spawn(move || template(name, cap));
         }
     });
+    // The compiler carries these as what differs from a template of the same
+    // program, which has only a smaller slot.
+    let deltas: &[(&str, &str)] = match feature {
+        "own" => &[],
+        "host" => &[("host-large", "host")],
+        _ => &[("medium", "small"), ("large", "small")],
+    };
+    for (name, base) in deltas {
+        let read = |name: &str| fs::read(out.join(name)).unwrap();
+        let delta = template_delta::encode(&read(base), &read(name));
+        fs::write(out.join(format!("{name}.delta")), delta).unwrap();
+    }
 }
 
 // The runtime forbids unsafe code. Only the allocator it links is compiled

@@ -57,6 +57,8 @@ impl Compiler<'_, '_> {
     }
 
     fn of_kind(&self, kind: &str, at: &Expr, seen: &mut Seen) -> Expr {
+        // What is covered tells none of its values, as `describe` tells none.
+        let covered = kind.starts_with("hidden ");
         let kind = kind.strip_prefix("hidden ").unwrap_or(kind);
         let kind = kind.trim_end_matches('?');
         if let Some(item) = kind.strip_suffix("[]") {
@@ -68,7 +70,17 @@ impl Compiler<'_, '_> {
         let rule = &self.cx.program.rules[id];
         match rule.base {
             "list" | "set" => match rule.fields.get("#item") {
-                Some(item) => list(at, self.of_kind(item, at, seen)),
+                Some(item) => {
+                    let items = self.of_kind(item, at, seen);
+                    let mut entries = vec![("type", text(at, "array")), ("items", items)];
+                    let bounds = [("minItems", rule.min), ("maxItems", rule.max)];
+                    for (key, bound) in bounds {
+                        if let Some(bound) = bound.filter(|_| rule.base == "list") {
+                            entries.push((key, part(at, E::Int(bound))));
+                        }
+                    }
+                    map(at, entries)
+                }
                 None => map(at, vec![("type", text(at, "array"))]),
             },
             "map"
@@ -82,15 +94,21 @@ impl Compiler<'_, '_> {
             }
             base => {
                 let mut entries = vec![("type", text(at, json_type(base)))];
+                // JSON Schema has no keyword for the bounds of money or time.
                 let (low, high) = match base {
-                    "int" => ("minimum", "maximum"),
+                    "int" | "float" => ("minimum", "maximum"),
                     _ => ("minLength", "maxLength"),
                 };
-                if let Some(min) = rule.min {
-                    entries.push((low, part(at, E::Int(min))));
+                let bound = |n: i64| match base {
+                    "float" => E::Float(f64::from_bits(crate::refinement::ordered_bits(n))),
+                    _ => E::Int(n),
+                };
+                let counted = !matches!(base, "money" | "duration");
+                if let Some(min) = rule.min.filter(|_| counted) {
+                    entries.push((low, part(at, bound(min))));
                 }
-                if let Some(max) = rule.max {
-                    entries.push((high, part(at, E::Int(max))));
+                if let Some(max) = rule.max.filter(|_| counted) {
+                    entries.push((high, part(at, bound(max))));
                 }
                 let names = if rule.variants.is_empty() {
                     &rule.text
@@ -99,7 +117,8 @@ impl Compiler<'_, '_> {
                 };
                 let mut listed: Vec<Expr> = names.iter().map(|v| text(at, v)).collect();
                 listed.extend(rule.numbers.iter().map(|&n| part(at, E::Int(n))));
-                if rule.one_of && !listed.is_empty() || !rule.variants.is_empty() {
+                let told = !covered && !rule.hidden;
+                if told && rule.one_of && !listed.is_empty() || !rule.variants.is_empty() {
                     entries.push(("enum", part(at, E::List(listed))));
                 }
                 if let Some(pattern) = &rule.pattern {

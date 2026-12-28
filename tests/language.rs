@@ -962,7 +962,7 @@ fn types_in_documentation_examples_exist() {
             "{name} is implemented; move it out of the planned table"
         );
     }
-    for doc in ["docs/native-types.md", "docs/language.md"] {
+    for doc in ["docs/native-types.md", "docs/language.md", "docs/blocks.md"] {
         let text = fs::read_to_string(doc).unwrap();
         // The planned table names each unimplemented type.
         if doc.ends_with("native-types.md") {
@@ -1457,7 +1457,8 @@ echo "{post.numbers} {none}"
     Script::new("var t: set<int> = []\nt->add(\"a\")\n").fails("check", "KS_TYPE");
     Script::new("let t: set<int> = [\"a\"]\n").fails("check", "KS_TYPE");
     Script::new("let t: set<int> = []\nt->add(1)\n").fails("check", "KS_IMMUTABLE");
-    Script::new("struct A { x: int }\nlet t: set<A> = []\necho t\n").fails("check", "KS_TYPE");
+    // A struct is an item when its fields have an order (tests/set_values.rs).
+    Script::new("struct A { x: map }\nlet t: set<A> = []\necho t\n").fails("check", "KS_TYPE");
 }
 
 #[test]
@@ -1683,4 +1684,25 @@ fn a_local_function_that_calls_itself_is_checked_like_any() {
     }
     Script::new(&inside("fn f(n: int): int => f(n + 1)\n    echo f(1)"))
         .fails("run", "KS_RESOURCE_LIMIT");
+}
+
+#[test]
+fn a_schema_lists_no_value_of_what_is_hidden() {
+    let source = r#"type Secret with [string] { hidden: true, oneOf: ["tok1"] }
+type Plain with [string] { oneOf: ["shown"] }
+struct Kept {
+    a: Secret
+    many: list<Secret>
+    own: hidden string with { oneOf: ["tok2"] }
+    covered: hidden Plain
+    open: Plain
+}
+echo Kept.schema->toJson()
+"#;
+    let s = Script::new(source);
+    let out = s.run();
+    let out = out.as_str().unwrap();
+    assert!(!out.contains("tok"), "{out}");
+    assert_eq!(out.matches(r#""enum":["shown"]"#).count(), 1, "{out}");
+    s.native(&s.0.join("main.test.kscript"), &format!("{out}\n"), 0);
 }

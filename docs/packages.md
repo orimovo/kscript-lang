@@ -57,7 +57,7 @@ Handlers run only after selection and a successful guard. Keep work inside the h
 
 ### Grouped routes
 
-With routes 0.1.2 and middleware 0.1.0-rc.2, use [library-defined blocks](language.md#library-defined-contracts) to share a prefix and guard. These sample decisions stand in for checks the application makes for the current request.
+With routes 0.1.2 and middleware 0.1.0-rc.2, use [library-defined blocks](blocks.md#library-defined-contracts) to share a prefix and guard. These sample decisions stand in for checks the application makes for the current request.
 
 ```kscript fragment
 import "kscript/middleware" as gate
@@ -81,7 +81,7 @@ routes(middleware) {
 
 For `GET /challenge/7/input` the handler receives `"7"`. Only the PUT route checks ownership. Nested groups inherit outer guards. The first rejection on a matching route prevents a later handler from answering the same request. Keep guard expressions free of side effects. First-match ordering applies, so put specific paths before parameterised paths. The [Outcoded fixture](../tests/compatibility/outcoded.test.kscript) retains the lower-level pipeline to test validation, status codes and rejected responses without a listener.
 
-To defer a decision until a route matches, import [the policy file](language.md#library-defined-contracts) as `policies` and use `put("/answer", submit)->require(policies.HasAnswer())`. The routes library passes the current request to `allowed` only after earlier guards pass. An empty answer fails the check. The [route example](https://github.com/orimovo/kscript-libraries/tree/main/examples/route-groups) sets the failure status to 422. This is a payload check. Authentication requires a verified identity.
+To defer a decision until a route matches, import [the policy file](blocks.md#library-defined-contracts) as `policies` and use `put("/answer", submit)->require(policies.HasAnswer())`. The routes library passes the current request to `allowed` only after earlier guards pass. An empty answer fails the check. The [route example](https://github.com/orimovo/kscript-libraries/tree/main/examples/route-groups) sets the failure status to 422. This is a payload check. Authentication requires a verified identity.
 
 ## Build a local library today
 

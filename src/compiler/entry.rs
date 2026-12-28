@@ -46,7 +46,11 @@ impl Compiler<'_, '_> {
             let ty = self.cx.inline_rule(self.module, "main", &p.name, ty);
             let open = ty.strip_prefix("hidden ").unwrap_or(&ty);
             let open = open.trim_end_matches('?');
-            let item = open.strip_suffix("[]").unwrap_or(open);
+            // A set is given as a list is, and made one before `main` runs.
+            let set = rule_id(open).and_then(|id| self.cx.set_item(id).map(str::to_owned));
+            let listed = set.is_some() || open.ends_with("[]");
+            let item = set.as_deref().unwrap_or(open);
+            let item = item.strip_suffix("[]").unwrap_or(item);
             let id = rule_id(item).filter(|_| item.starts_with('#') && !item.ends_with('?'));
             let kind = id.map_or(item, |id| self.cx.program.rules[id].base);
             if !(matches!(kind, "int" | "float" | "bool" | "string") || text_native(kind))
@@ -74,7 +78,7 @@ impl Compiler<'_, '_> {
                     "Put the list after the other parameters, or give those a default.",
                 ));
             }
-            if item.len() < open.len() && ordered {
+            if listed && ordered {
                 *list = Some(p);
             }
             let mut flags = p.group.map_or(0, |g| (g as i64 + 1) * words::GROUP);
@@ -91,7 +95,12 @@ impl Compiler<'_, '_> {
                 flags |= words::OPTIONAL;
             }
             rule.text.push(p.name.clone());
-            rule.variants.push(ty.trim_end_matches('?').to_owned());
+            let given = match &set {
+                Some(item) if is_hidden(&ty) => format!("hidden {item}[]"),
+                Some(item) => format!("{item}[]"),
+                None => ty.trim_end_matches('?').to_owned(),
+            };
+            rule.variants.push(given);
             rule.numbers.push(flags);
         }
         if !rule.text.is_empty() {
@@ -112,6 +121,16 @@ impl Compiler<'_, '_> {
                 self.load_kept(self.module, default, &kept);
                 self.default_argument(self.module, &p.ty, default)?;
                 self.patch(given);
+            }
+            let ty = self.cx.resolve(self.module, &p.ty);
+            let open = ty.strip_prefix("hidden ").unwrap_or(&ty);
+            let set =
+                rule_id(open.trim_end_matches('?')).filter(|&id| self.cx.set_item(id).is_some());
+            if set.is_some() {
+                // As for any value of the type, so that a cover stays on.
+                let empty = p.optional && !ty.ends_with('?');
+                let mark = if empty { "?" } else { "" };
+                self.cast("any", &format!("{ty}{mark}"), None)?;
             }
             if read.contains(&p.name) {
                 self.keep(&p.name, &mut kept)?;

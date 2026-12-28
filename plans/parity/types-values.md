@@ -1,6 +1,6 @@
 # Types and values: old KScript against native
 
-[All areas](README.md). 119 of 122 work.
+[All areas](README.md). 121 of 122 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -90,7 +90,7 @@
 | 02-084 | Signing keys: sign and verify | ✅ Works | medium | `crypto.sign` and `verify` with ES256 keys, and with RSA keys made elsewhere (RS256). Ed25519 and HMAC as before. Test: tests/crypto.test.kscript, and tests/crypto.py against openssl, in kscript-libraries |  |  |
 | 02-085 | Keys as PEM or JWK, thumbprint, certificate request | ✅ Works | low | Keys are PEM text. `crypto.jwk`, `publicKeyFromJwk`, `thumbprint` and `certificateRequest(privateKey, names)`. Test: tests/crypto.test.kscript and tests/crypto.py in kscript-libraries |  |  |
 | 02-086 | Your own checked types on text, whole numbers and handles | ✅ Works |  | type X with [...] (docs/native-types.md:41) Test: tests/refinements.rs |  |  |
-| 02-087 | Checked types on money, fractions, emails, lists, durations and other types | 🔨 Partly | medium | The base must be int, string or handle. A struct rule checks a fraction, and money, lists and the rest go through a function that returns null | A price above zero, a list with 1 to 5 items or a type built on your own type cannot be declared, so typed form and JSON input does not check them |  |
+| 02-087 | Checked types on money, fractions, emails, lists, durations and other types | ✅ Works | medium | A `type` is made on int, float, string, handle, email, uuid, money, duration, a list or another such type; `min` and `max` are written as values of the base; forms, JSON, parameters and the command line check them (docs/native-types.md, tests/refinement_bases.rs) | |  |
 | 02-088 | Your own check with your own message, and your own tidying step | ✅ Works |  | tidy: and check: on a type run pure functions of your own on typed input, each with a message of its own (docs/language.md#your-own-tidying-and-check) Test: tests/type_checks.rs::a_tidied_value_is_the_value_everywhere |  |  |
 | 02-089 | Rule limits from a constant | ✅ Works | low | `min:` and `max:` take a top-level `const` of the same file, declared above (docs/native-types.md). A constant of another file is not read. Test: tests/refinements.rs::a_bound_can_be_a_constant_of_the_file | | |
 | 02-090 | Read text into parts: 12x4 as width and height | ✅ Works |  | A function that returns the struct or null |  |  |
@@ -98,7 +98,7 @@
 | 02-092 | Combine types (joined types) | ✅ Works |  | struct X with [A, B] (docs/language.md:1339) Test: tests/records.rs::composed_interfaces_gain_fields_and_methods_across_modules |  |  |
 | 02-093 | Constructors, defaults and worked-out fields | ✅ Works |  | Struct defaults, plus a function that builds the value Test: tests/records.rs |  |  |
 | 02-094 | Private fields and methods | ✅ Works |  | private and private set fields (docs/language.md:309); a private method is a function the file does not export Test: tests/private_fields.rs |  |  |
-| 02-095 | Operators on your own types: point + point | 🔨 Partly | medium | `+`, `-` and `*` on a struct with `plus`, `minus` or `times` (tests/language.rs) | `->sum()` does not take a list of such a struct, and `+=` on a field is refused | Allow a fixed set of operators on structs? |
+| 02-095 | Operators on your own types: point + point | ✅ Works | medium | `+`, `-` and `*` on a struct with `plus`, `minus` or `times`, their `+=` forms on a variable or a typed list item, and `->sum()` by `plus`; a struct field is never patched (tests/struct_operators.rs) | | Decided: a fixed set |
 | 02-096 | Your own methods on existing types, for one file or a whole project | ✅ Works |  | An exported function with `self`, imported where it is used. There is no natives/ folder that makes a type known without an import |  |  |
 | 02-097 | Types that packages bring | ✅ Works |  | Libraries export refinements, structs and sealed types (docs/native-types.md:125) Test: tests/refinements.rs::imported_calls_use_the_defining_modules_rules |  |  |
 | 02-098 | Settings on a type where it is used: uuid(v: 4), email(domains: [...]) | ✅ Works, written differently | low | `email(domains: [..])` and `uuid(version: 4)` where the type is used (tests/language.rs) | | |

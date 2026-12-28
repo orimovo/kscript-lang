@@ -200,7 +200,9 @@ impl Context<'_> {
     /// two models and two enums never fit.
     fn column_takes(&self, given: &str, held: &str) -> bool {
         let base = |kind: &str| match rule_id(kind).map(|id| &self.program.rules[id]) {
-            Some(rule) if rule.fields.is_empty() => Some(rule.base.to_owned()),
+            Some(rule) if rule.fields.keys().all(|key| key.starts_with('#')) => {
+                Some(rule.base.to_owned())
+            }
             Some(_) => None,
             None => Some(kind.to_owned()),
         };

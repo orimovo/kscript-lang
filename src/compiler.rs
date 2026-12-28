@@ -19,6 +19,7 @@ mod answers;
 mod arguments;
 mod arms;
 mod asks;
+mod bounds;
 mod defaults;
 mod derived;
 mod empties;
@@ -758,6 +759,7 @@ static SIGNATURE: Refinement = Refinement {
     base: String::new(),
     min: None,
     max: None,
+    written: [None, None],
     one_of: false,
     fold: 0,
     with: Vec::new(),
@@ -800,6 +802,12 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
     let blocks = &cx.blocks[owner];
     // A tagged enum's members name the record holding each variant's payload.
     let tagged = decl.base == "enum" && decl.members.iter().any(|(_, kind)| kind.contains('#'));
+    let mut made = bounds::Made {
+        base: "",
+        of: None,
+        item: None,
+        hidden: decl.hidden,
+    };
     // A `json` mapping's rule is filled once every struct has its own.
     let base = match decl.base.as_str() {
         "json" => "map",
@@ -809,18 +817,12 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
         // Only a component has no field at all.
         "interface" => "map",
         "set" if decl.name.contains('#') => "set",
-        other => REFINEMENT_BASES
-            .iter()
-            .chain(SET_BASES.iter().filter(|_| decl.name.contains('#')))
-            .copied()
-            .find(|&name| name == other)
-            .ok_or_else(|| err("KS_TYPE", at, "Expected int, handle or string"))?,
+        _ => {
+            made = cx.made_on(owner, decl, at)?;
+            made.base
+        }
     };
-    if decl.min.zip(decl.max).is_some_and(|(min, max)| min > max)
-        || base != "int" && [decl.min, decl.max].into_iter().flatten().any(|n| n < 0)
-    {
-        return Err(err("KS_REFINEMENT", at, "Invalid bounds"));
-    }
+    let ([min, max], currency) = bounds::bounds(decl, base, at)?;
     if decl.fold != 0 && base != "string" {
         return Err(err("KS_REFINEMENT", at, "Mapping flags need a string base"));
     }
@@ -865,8 +867,8 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
     let mut rule = Rule {
         shape: 0,
         base,
-        min: decl.min,
-        max: decl.max,
+        min,
+        max,
         one_of: decl.one_of || decl.sealed,
         fold: decl.fold,
         pattern,
@@ -893,8 +895,14 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
             true => base.to_owned(),
             false => decl.name.clone(),
         },
-        hidden: decl.hidden,
+        hidden: made.hidden,
     };
+    let of = made.of.map(|id| ("#of", format!("#{id}")));
+    let item = made.item.map(|item| ("#item", item));
+    let currency = currency.map(|code| ("#currency", code));
+    for (key, value) in [of, item, currency].into_iter().flatten() {
+        rule.fields.insert(key.into(), value);
+    }
     for (i, (key, kind)) in decl.members.iter().enumerate() {
         if tagged {
             let id = cx.type_ids[owner]
@@ -920,7 +928,7 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
         }
     }
     compose(cx, owner, decl, at, &mut rule)?;
-    if let Some(item) = rule.fields.get("#item") {
+    if let Some(item) = rule.fields.get("#item").filter(|_| base == "set") {
         rule.name = format!("set<{item}>");
     }
     maps::sort(&mut rule.variants);
@@ -1676,7 +1684,7 @@ impl<'a> Context<'a> {
             return format!("#{id}[]{}", &t[plain.len()..]);
         }
         if let Some(id) = self.lookup(owner, t) {
-            let mark = match self.declarations[id].hidden {
+            let mark = match self.covered(id) {
                 true => "hidden ",
                 false => "",
             };
@@ -1996,6 +2004,41 @@ impl<'a> Context<'a> {
         Ok(Some(id))
     }
     /// What the items of the set type `id` are.
+    /// Whether values of `kind` have the order that a set keeps them in.
+    fn ordered_items(&self, kind: &str, depth: usize) -> bool {
+        let plain = kind.strip_prefix("hidden ").unwrap_or(kind);
+        let plain = plain.trim_end_matches('?');
+        if depth >= 8 || plain != kind.trim_end_matches('?') {
+            return false;
+        }
+        if let Some(item) = plain.strip_suffix("[]") {
+            return depth > 0 && self.ordered_items(item, depth + 1);
+        }
+        let Some(rule) = rule_id(plain).map(|id| &self.program.rules[id]) else {
+            return matches!(
+                plain,
+                "string" | "int" | "bool" | "email" | "uuid" | "filePath" | "handle"
+            ) || depth > 0 && matches!(plain, "float" | "money" | "duration");
+        };
+        match rule.base {
+            "string" | "int" | "email" | "uuid" | "handle" => true,
+            "float" | "money" | "duration" => depth > 0,
+            "enum" => true,
+            "list" | "set" => {
+                let item = rule.fields.get("#item");
+                depth > 0 && item.is_some_and(|item| self.ordered_items(item, depth + 1))
+            }
+            "map" => {
+                let mut fields = rule
+                    .fields
+                    .iter()
+                    .filter(|(name, _)| !name.starts_with('#'));
+                !rule.fields.is_empty()
+                    && fields.all(|(_, kind)| self.ordered_items(kind, depth + 1))
+            }
+            _ => false,
+        }
+    }
     fn set_item(&self, id: usize) -> Option<&str> {
         let rule = &self.program.rules[id];
         let item = rule.fields.get("#item").filter(|_| rule.base == "set");
@@ -2004,7 +2047,14 @@ impl<'a> Context<'a> {
 
     fn underlying<'s>(&self, t: &'s str) -> std::borrow::Cow<'s, str> {
         if let Some(id) = rule_id(t) {
-            if let Some(item) = self.set_item(id) {
+            let listed = || {
+                let rule = &self.program.rules[id];
+                let declared = self.declarations.get(id);
+                let named = declared.is_some_and(|d| !d.name.is_empty());
+                let item = rule.fields.get("#item").filter(|_| rule.base == "list");
+                item.filter(|_| named).map(|item| &**item)
+            };
+            if let Some(item) = self.set_item(id).or_else(listed) {
                 let optional = if t.ends_with('?') { "?" } else { "" };
                 return format!("{item}[]{optional}").into();
             }
@@ -2643,8 +2693,8 @@ fn compile_with_root(
                             continue;
                         }
                         let rule = &cx.program.rules[id];
-                        descriptor["rules"][key]["min"] = json!(rule.min);
-                        descriptor["rules"][key]["max"] = json!(rule.max);
+                        descriptor["rules"][key]["min"] = bounds::described(rule, rule.min);
+                        descriptor["rules"][key]["max"] = bounds::described(rule, rule.max);
                         if !rule.text.is_empty() || !rule.numbers.is_empty() {
                             let list = if rule.base == "int" {
                                 json!(rule.numbers)
@@ -2688,11 +2738,13 @@ fn compile_with_root(
                 }
                 _ => {
                     descriptor["kind"] = json!("type");
-                    if decl.hidden {
+                    // One made on a hidden type covers its values too, and
+                    // then no list of them is told.
+                    if cx.covered(id) {
                         descriptor["hidden"] = json!(true);
                     }
-                    descriptor["min"] = json!(rule.min);
-                    descriptor["max"] = json!(rule.max);
+                    descriptor["min"] = bounds::described(rule, rule.min);
+                    descriptor["max"] = bounds::described(rule, rule.max);
                     describe_messages(&mut descriptor, &decl.messages);
                     if let Some(named) = &decl.tidy {
                         descriptor["tidy"] = json!(checks::written(named));
@@ -3623,12 +3675,10 @@ impl Compiler<'_, '_> {
             let set = self.cx.set_item(id).map(str::to_owned);
             // Its items are put in order, which only these have.
             if let Some(item) = &set
-                && !matches!(
-                    self.cx.underlying(item).as_ref(),
-                    "string" | "int" | "bool" | "email" | "uuid" | "filePath" | "handle"
-                )
+                && !self.cx.ordered_items(item, 0)
             {
-                return Err(err("KS_TYPE", where_, "A set holds text or whole numbers"));
+                let message = "A set holds text, numbers, or structs made of them";
+                return Err(err("KS_TYPE", where_, message));
             }
             if let Some(item) = &set
                 && let Some(Expr {
@@ -3670,6 +3720,7 @@ impl Compiler<'_, '_> {
                     let op = match checked {
                         Val::Handle(s) => Op::Handle(self.key(&s)),
                         Val::Str(s) => Op::String(self.key(&s)),
+                        Val::Float(n) => Op::Float(n),
                         _ => return Ok(()),
                     };
                     *self.body.ops.last_mut().unwrap() = op;
@@ -3679,7 +3730,8 @@ impl Compiler<'_, '_> {
             let actual_base = self.cx.underlying(actual);
             let base = actual_base.trim_end_matches('?');
             let compatible = base == rule.base
-                || set.is_some() && receiver(base) == "list"
+                || (set.is_some() || rule.base == "list") && receiver(base) == "list"
+                || base == "int" && rule.base == "float"
                 || matches!(base, "any" | "null")
                 || base.contains('|')
                 || (choice && base == "bool")
@@ -3976,8 +4028,20 @@ impl Compiler<'_, '_> {
                 self.emit(Op::Load(slot));
                 self.emit(Op::Index);
             }
-            let rhs = self.expr(value)?;
-            self.binary(&kind, op.trim_end_matches('='), &rhs)?
+            let op = op.trim_end_matches('=');
+            // The held value is on the stack, so only the other is written.
+            let held = Expr {
+                kind: E::Null,
+                start: value.start,
+                end: value.end,
+            };
+            match self.struct_operator(&kind, op, &held, value)? {
+                Some(kind) => kind,
+                None => {
+                    let rhs = self.expr(value)?;
+                    self.binary(&kind, op, &rhs)?
+                }
+            }
         };
         if kind != "any" {
             self.cast(&actual, &kind, (op == "=").then_some(value))?;
@@ -5986,6 +6050,12 @@ impl Compiler<'_, '_> {
                     && let Some(kind) = self.builtin_update(e, &t, &mark)?
                 {
                     return Ok(kind);
+                }
+                if name == "sum"
+                    && args.is_empty()
+                    && let Some(item) = self.summed(&base)
+                {
+                    return self.struct_sum(&t, &item, e);
                 }
                 if matches!(name.as_str(), "map" | "filter" | "count" | "sortBy")
                     && matches!(receiver(&base), "list" | "any")
