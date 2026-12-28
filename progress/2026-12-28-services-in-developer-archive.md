@@ -13,6 +13,12 @@ setup carry the `kscript-services` of the pinned catalogue release, so
   43 MB on Linux x64.
 - The developer archive is about 45 MB unpacked, so `dist.py` allows 64 MiB.
 
+## For the release notes
+
+The developer installer now installs `kscript-services` beside `kscript`. A
+copy that you saved there yourself is replaced by the one of the release, and
+setup says so.
+
 ## Follow up
 
 - `kscript update` and a setup run by hand add no services. They keep the

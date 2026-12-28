@@ -564,7 +564,12 @@ fn place_services(stage: &Path, downloaded: Option<PathBuf>, installed: &Path) -
     if linked(&meta) || !meta.is_file() || meta.len() == 0 || meta.len() > 128 * 1024 * 1024 {
         return Err("Expected a bounded, regular kscript-services".into());
     }
-    executable(&stage.join(SERVICES), &fs::read(source)?)
+    let bytes = fs::read(source)?;
+    executable(&stage.join(SERVICES), &bytes)?;
+    if kept() && fs::read(installed)? != bytes {
+        println!("Replaced the kscript-services beside kscript with the one of this release");
+    }
+    Ok(())
 }
 
 /// Whether the staged CLI refuses the staged catalogue for its signature.
