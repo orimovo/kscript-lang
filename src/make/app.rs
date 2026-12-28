@@ -14,7 +14,7 @@ const KINDS: [(&str, &str); 5] = [
     ("web", "one page and a data file"),
     ("desktop", "a program with a window"),
 ];
-const DATABASES: [&str; 3] = ["sqlite", "postgres", "none"];
+const DATABASES: [&str; 5] = ["sqlite", "postgres", "mysql", "mariadb", "none"];
 /// The choices of a project that serves an API.
 const CHOICES: [&str; 7] = [
     "--database",
@@ -51,11 +51,7 @@ pub(super) fn one(flag: &str, value: &str, list: &[&str]) -> Result<String> {
     if list.contains(&value) {
         return Ok(value.to_owned());
     }
-    let help = if flag == "--database" && matches!(value, "mysql" | "mariadb") {
-        "There is no driver for MySQL and MariaDB yet. Use sqlite, postgres or none".to_owned()
-    } else {
-        format!("Use one of {}", list.join(", "))
-    };
+    let help = format!("Use one of {}", list.join(", "));
     let mut e = bad_word(value, &format!("{flag} does not take this value"), &help);
     e["values"] = json!(list);
     Err(e)
@@ -187,6 +183,11 @@ impl Choices {
         self.database != "none"
     }
 
+    /// The database that runs beside the project, when it is no file of it.
+    fn beside(&self) -> Option<Server> {
+        Server::named(&self.database)
+    }
+
     /// The command that starts the project.
     fn serve(&self) -> String {
         format!("kscript serve{}", self.service())
@@ -202,9 +203,93 @@ impl Choices {
     }
 }
 
-/// Starts PostgreSQL and then the project. Docker is given by its real path,
-/// because a link could lead to another program tomorrow.
-const SERVE: &str = "kscript serve --service local --docker \"$(realpath \"$(command -v docker)\")\" --pass-env DATABASE_PASSWORD";
+/// A database that is a server of its own.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Server {
+    Postgres,
+    MySql,
+    MariaDb,
+}
+
+impl Server {
+    fn named(name: &str) -> Option<Self> {
+        match name {
+            "postgres" => Some(Self::Postgres),
+            "mysql" => Some(Self::MySql),
+            "mariadb" => Some(Self::MariaDb),
+            _ => None,
+        }
+    }
+
+    /// The one that `DATABASE_URL` in `.env.example` names.
+    pub(super) fn of(settings: &str) -> Option<Self> {
+        let url = settings
+            .lines()
+            .find_map(|line| line.strip_prefix("DATABASE_URL="))?;
+        match url.split_once("://")?.0 {
+            "postgres" | "postgresql" => Some(Self::Postgres),
+            "mysql" => Some(Self::MySql),
+            "mariadb" => Some(Self::MariaDb),
+            _ => None,
+        }
+    }
+
+    pub(super) fn title(self) -> &'static str {
+        match self {
+            Self::Postgres => "PostgreSQL",
+            Self::MySql => "MySQL",
+            Self::MariaDb => "MariaDB",
+        }
+    }
+
+    /// What `provide` calls it in an environment.
+    pub(super) fn provider(self) -> &'static str {
+        match self {
+            Self::Postgres => "postgres",
+            Self::MySql => "mySql",
+            Self::MariaDb => "mariaDb",
+        }
+    }
+
+    /// Its address at `host`, without a password.
+    pub(super) fn address(self, host: &str, base: &str) -> String {
+        match self {
+            Self::Postgres => format!("postgresql://app@{host}:5432/{base}"),
+            Self::MySql => format!("mysql://app@{host}:3306/{base}"),
+            Self::MariaDb => format!("mariadb://app@{host}:3306/{base}"),
+        }
+    }
+
+    /// Its name among the containers.
+    pub(super) fn host(self) -> &'static str {
+        match self {
+            Self::Postgres => "postgres",
+            Self::MySql => "mysql",
+            Self::MariaDb => "mariadb",
+        }
+    }
+
+    /// The passwords that it starts with.
+    pub(super) fn passwords(self) -> &'static [&'static str] {
+        match self {
+            Self::Postgres => &["DATABASE_PASSWORD"],
+            _ => &["DATABASE_PASSWORD", "DATABASE_ROOT_PASSWORD"],
+        }
+    }
+
+    /// Starts it and then the project. Docker is given by its real path,
+    /// because a link could lead to another program tomorrow.
+    fn serve(self) -> String {
+        let pass: String = self
+            .passwords()
+            .iter()
+            .map(|name| format!(" --pass-env {name}"))
+            .collect();
+        format!(
+            "kscript serve --service local --docker \"$(realpath \"$(command -v docker)\")\"{pass}"
+        )
+    }
+}
 
 /// The name of the project in a container, a database and a server: its
 /// folder, in the letters that all of them take.
@@ -558,10 +643,10 @@ fn make(root: &Path, choices: &Choices, dry: bool) -> Result<Value> {
                 .to_owned(),
         );
     }
-    if choices.database == "postgres" {
-        stage.put(".env.example", &values(root, None))?;
+    if let Some(server) = choices.beside() {
+        stage.put(".env.example", &values(root, server, None))?;
         let base = slug(root).replace('-', "_");
-        let text = super::deploy::local("main.kscript", choices.port.into(), Some(&base));
+        let text = super::deploy::local("main.kscript", choices.port.into(), Some((server, &base)));
         add(&dir, &[(super::deploy::LOCAL, &text)], None)?;
     }
     for target in &targets {
@@ -577,11 +662,9 @@ fn make(root: &Path, choices: &Choices, dry: bool) -> Result<Value> {
     for (name, text) in crate::agents::starter(&manifest) {
         stage.put(&name, &text)?;
     }
-    let serve = if choices.database == "postgres" {
-        SERVE.to_owned()
-    } else {
-        choices.serve()
-    };
+    let serve = choices
+        .beside()
+        .map_or_else(|| choices.serve(), Server::serve);
     let test = format!("kscript test{}", choices.service());
     for (name, text) in crate::starters::around(&[
         ("check", "kscript check"),
@@ -602,7 +685,7 @@ fn make(root: &Path, choices: &Choices, dry: bool) -> Result<Value> {
     if !targets.is_empty() && dir.join(super::deploy::MIGRATE).is_file() {
         called(&["lock", super::deploy::MIGRATE])?;
     }
-    if !targets.is_empty() || choices.database == "postgres" {
+    if !targets.is_empty() || choices.beside().is_some() {
         called(&["deploy", "--lock"])?;
     }
     let mut files = BTreeMap::new();
@@ -613,11 +696,11 @@ fn make(root: &Path, choices: &Choices, dry: bool) -> Result<Value> {
         .filter(|f| !f.starts_with("libraries/"))
         .cloned()
         .collect();
-    let postgres = choices.database == "postgres";
-    if postgres {
-        if let Some(password) = password() {
+    let server = choices.beside();
+    if let Some(server) = server {
+        if let Some(text) = written_values(root, server) {
             shown.push(".env".to_owned());
-            files.insert(".env".to_owned(), values(root, Some(&password)));
+            files.insert(".env".to_owned(), text);
             notes.push("Wrote a new database password to .env, which Git ignores".to_owned());
         } else {
             notes.push("Copy .env.example to .env and write a password in it".to_owned());
@@ -636,18 +719,22 @@ fn make(root: &Path, choices: &Choices, dry: bool) -> Result<Value> {
             .filter(|(f, _)| shown.contains(f) && !f.ends_with(".lock") && *f != ".env")
             .collect();
         result["preview"] = json!(texts);
-        if postgres
-            && choices.docker
+        if let Some(server) = server.filter(|_| choices.docker)
             && let Some(files) = result["files"].as_array_mut()
         {
-            files.push(json!(super::deploy::SECRET));
+            files.extend(
+                server
+                    .passwords()
+                    .iter()
+                    .map(|name| json!(format!(".secrets/{name}"))),
+            );
         }
         return Ok(result);
     }
     let files = files.into_iter().map(|(f, text)| (f, Cow::Owned(text)));
     crate::starters::place(root, files.collect(), |_| Ok(()))?;
-    if postgres && choices.docker {
-        super::deploy::secret(root, &mut result);
+    if let Some(server) = server.filter(|_| choices.docker) {
+        super::deploy::secrets(root, server, &mut result);
     }
     Ok(result)
 }
@@ -666,12 +753,27 @@ fn typed(path: &Path) -> String {
     }
 }
 
-/// The settings of the database, with a password or with none to share.
-fn values(root: &Path, password: Option<&str>) -> String {
+/// The settings of the database, with these passwords or with none to share.
+fn values(root: &Path, server: Server, passwords: Option<&[String]>) -> String {
     let base = slug(root).replace('-', "_");
+    let mut address = server.address("127.0.0.1", &base);
+    if server == Server::Postgres {
+        address.push_str("?sslmode=disable");
+    }
+    let mut lines = String::new();
+    for (at, name) in server.passwords().iter().enumerate() {
+        let password = passwords.and_then(|all| all.get(at));
+        lines.push_str(&format!("{name}={}\n", password.map_or("", String::as_str)));
+    }
     project!("env")
-        .replace("{{base}}", &base)
-        .replace("{{password}}", password.unwrap_or_default())
+        .replace("{{address}}", &address)
+        .replace("{{passwords}}", &lines)
+}
+
+/// The settings with a new password for each name, where the system gives one.
+fn written_values(root: &Path, server: Server) -> Option<String> {
+    let new: Option<Vec<_>> = server.passwords().iter().map(|_| password()).collect();
+    Some(values(root, server, Some(&new?)))
 }
 
 /// A new secret from the system, where it can be read as a file.
@@ -693,8 +795,16 @@ fn readme(root: &Path, choices: &Choices) -> String {
     };
     let site = format!("http://127.0.0.1:{}", choices.port);
     let mut text = format!("# {name}\n\n");
-    if choices.database == "postgres" {
-        text.push_str(project!("postgres.md"));
+    if let Some(server) = choices.beside() {
+        let pass = server
+            .passwords()
+            .iter()
+            .map(|name| format!(" --pass-env {name}"));
+        text.push_str(
+            &project!("server.md")
+                .replace("{{pass}}", &pass.collect::<String>())
+                .replace("{{title}}", server.title()),
+        );
     } else {
         text.push_str(&format!(
             "```sh\nkscript test{}\n{}\n```\n\n",
@@ -712,7 +822,7 @@ fn readme(root: &Path, choices: &Choices) -> String {
     } else {
         (project!("hello.md"), "hello/Joan")
     };
-    let place = if choices.database == "postgres" {
+    let place = if choices.beside().is_some() {
         "in the database that `.env` names"
     } else {
         "in `.kscript/services`"

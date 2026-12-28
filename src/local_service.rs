@@ -252,7 +252,7 @@ fn once(path: &Path) -> std::io::Result<Option<(fs::Metadata, String)>> {
     Ok(Some((meta, text)))
 }
 
-/// The PostgreSQL database that `.env` names, on this machine only. The file
+/// The database server that `.env` names, on this machine only. The file
 /// has to be private, as no copy from somebody else's repository is.
 fn chosen(root: &Path, user: u32) -> Result<Option<String>> {
     let wrong = |help: &str| refused("Cannot use DATABASE_URL of .env", help.into());
@@ -285,10 +285,12 @@ fn chosen(root: &Path, user: u32) -> Result<Option<String>> {
             "Name a kscript-services with a configuration of your own: --service FILE"
         }));
     }
-    let form = "Write postgresql://USER@127.0.0.1:5432/NAME?sslmode=disable, and the password as DATABASE_PASSWORD.";
-    let rest = url
-        .strip_prefix("postgresql://")
-        .ok_or_else(|| wrong(form))?;
+    let form = "Write postgresql://USER@127.0.0.1:5432/NAME?sslmode=disable, or mysql:// or mariadb://USER@127.0.0.1:3306/NAME, and the password as DATABASE_PASSWORD.";
+    let (scheme, rest) = url.split_once("://").ok_or_else(|| wrong(form))?;
+    let postgres = scheme == "postgresql";
+    if !postgres && scheme != "mysql" && scheme != "mariadb" {
+        return Err(wrong(form));
+    }
     let (who, place) = rest.split_once('@').ok_or_else(|| wrong(form))?;
     let (at, options) = place.split_once('?').unwrap_or((place, ""));
     let host = at.split('/').next().unwrap_or_default();
@@ -298,6 +300,8 @@ fn chosen(root: &Path, user: u32) -> Result<Option<String>> {
         ["", "sslmode", "connect_timeout", "application_name"].contains(&name)
     };
     if place.contains(['@', '#'])
+        // MySQL and MariaDB take no option at all.
+        || !postgres && place.contains('?')
         || !options.split('&').all(known)
         || !host
             .parse::<std::net::SocketAddr>()
@@ -319,7 +323,7 @@ fn chosen(root: &Path, user: u32) -> Result<Option<String>> {
             written.push_str(&format!("%{byte:02X}"));
         }
     }
-    Ok(Some(format!("postgresql://{who}:{written}@{place}")))
+    Ok(Some(format!("{scheme}://{who}:{written}@{place}")))
 }
 
 fn text(path: &Path) -> Result<String> {

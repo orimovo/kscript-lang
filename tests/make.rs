@@ -294,8 +294,7 @@ fn project_commands_are_discoverable_and_reject_invalid_options() {
 fn a_choice_that_does_not_exist_writes_nothing() {
     let work = Work::new();
     for args in [
-        &["--api", "--database", "mysql"][..],
-        &["--api", "--database", "mariadb"],
+        &["--api", "--database", "oracle"][..],
         &["--api", "--database"],
         &["--api", "--deploy", "heroku"],
         &["--api", "--port", "0"],
