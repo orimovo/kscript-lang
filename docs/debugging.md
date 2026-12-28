@@ -23,7 +23,7 @@ Piped output is JSON with `file`, `span` and, for some failures, `callSite`: the
 
 `kscript run FILE --timings` runs the file and then lists up to 20 functions on standard error: the time in each, the time in it and what it called, and how often it was called. The line above the list says how long it took to load, compile and run. It takes the options of a run, such as `--read`. A timed run is slower than a plain one.
 
-`--trace run.json` writes the load, the compile and each call to a file that [Perfetto](https://ui.perfetto.dev) and [speedscope](https://www.speedscope.app) open. It keeps the first 100,000 calls. The file must end in `.json`.
+`--trace run.json` writes the load, the compile and each call to a file that [Perfetto](https://ui.perfetto.dev) and [speedscope](https://www.speedscope.app) open. It keeps the first 100,000 calls. The file must end in `.json`. An earlier trace is replaced; a link or any other file is refused.
 
 | To time | Do this |
 | --- | --- |
@@ -100,13 +100,12 @@ An environment's entry takes the place of the project's, key by key, and a flag 
 {"log": {"send": "reportError"}}
 ```
 
-```kscript
-import "kscript/report" as report
+```kscript service
+import "kscript/mail" as mail
 
 export fn reportError(line: string): bool {
-    let entry = report.fromLog(line)
-    if entry != null { let sent = report.to("mail")->send(entry) }
-    return true
+    let sent = mail.compose(to: "ops@example.com", subject: "An error", text: line)->send()
+    return sent.accepted
 }
 ```
 

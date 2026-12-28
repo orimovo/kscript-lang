@@ -6372,6 +6372,7 @@ impl Compiler<'_, '_> {
                     "hostProcess" => (3, "map"),
                     "hostWrite" => (2, "bool"),
                     "hostStat" => (1, "map?"),
+                    "hostCreated" => (1, "int?"),
                     "hostList" => (2, "map"),
                     "hostReadOrNull" => (2, "any"),
                     "hostReadLines" => (4, "map?"),
@@ -6379,7 +6380,7 @@ impl Compiler<'_, '_> {
                     "hostCopy" | "hostReplace" | "hostAppend" | "hostMove" | "hostDelete" => {
                         (2, "bool")
                     }
-                    "hostAsk" => (1, "string?"),
+                    "hostAsk" | "hostAskKey" => (1, "string?"),
                     "hostAskHidden" => (1, "hidden string?"),
                     "hostTerminal" => (0, "map"),
                     "hostPrintError" => (1, "bool"),
@@ -6405,6 +6406,7 @@ impl Compiler<'_, '_> {
                             | "hostSendRange"
                             | "hostSendPublic"
                             | "hostStat"
+                            | "hostCreated"
                             | "hostNear"
                             | "hostReceiveRaw"
                             | "hostBodyAccept"
