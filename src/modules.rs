@@ -1007,7 +1007,7 @@ const REVIEWED: [Adapter; 29] = [
     // 0.2.0 names the program and says how it runs.
     ("kscript/process", "952f05875ed3e0da3cd54ee7649c388dd0d06f2ab43ec4e1d1887368a6d4935e", &[]),
     // 0.3.0 starts a program beside the script.
-    ("kscript/process", "9e79f279d3c9cc4b8210922cc294b922e23e69f6d59e52ec6d8d57f21f083429", &[]),
+    ("kscript/process", "af738092f36f616d29c014de7e5047d3232275849e55aeb07fd1406e47ce387c", &[]),
 ];
 
 /// Whether this is a reviewed adapter. `parts` holds the digest of each file
