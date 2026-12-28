@@ -10,3 +10,6 @@
 - Every place that showed a long Windows path without `\\?\` now turns a network
   share into `\\server\share\...`, as `script.dir` does.
 - Setup says that it replaced `kscript-services` only after it installed.
+- Setup waits 2 seconds, not 10, before it says to stop the running site. It
+  also refuses to replace a read-only `kscript-services` on Windows, which would
+  hide whether it runs. The installer test now replaces one that runs.

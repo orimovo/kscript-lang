@@ -545,11 +545,22 @@ fn write_catalogue(stage: &Path) -> Result<()> {
 }
 
 /// Windows gives no write access to the file of a running program. A scanner
-/// holds one only briefly.
+/// holds one only briefly, so this waits less than a swap does: nothing has
+/// moved yet, and the answer is to run setup again.
 #[cfg(not(production))]
 fn in_use(path: &Path) -> bool {
-    let open = || fs::OpenOptions::new().write(true).open(path).map(drop);
-    cfg!(windows) && waiting(path, open).is_err_and(|e| e.raw_os_error() == Some(32))
+    let start = Instant::now();
+    let held = || {
+        let open = fs::OpenOptions::new().write(true).open(path);
+        cfg!(windows) && open.is_err_and(|e| e.raw_os_error() == Some(32))
+    };
+    while held() {
+        if start.elapsed() > Duration::from_secs(2) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    false
 }
 
 /// `kscript-services` comes from the bootstrap, which downloaded and verified
@@ -581,7 +592,11 @@ fn place_services(
     if carrying || cfg!(windows) && same {
         return Ok(OURS);
     }
-    // Before anything moves: afterwards the old one could not be deleted.
+    // Before anything moves: afterwards the old one could not be deleted. A
+    // read-only file also hides whether it runs.
+    if cfg!(windows) && kept() && !same && installed.metadata()?.permissions().readonly() {
+        return Err("kscript-services is read-only. Make it writable, then run setup again. Nothing was changed.".into());
+    }
     if kept() && !same && in_use(installed) {
         return Err("Stop the running site first: kscript-services is in use. Nothing was changed.".into());
     }
@@ -1235,8 +1250,15 @@ mod tests {
         assert!(!stage.join(SERVICES).exists());
         // The same program needs no replacing.
         fs::write(&downloaded, "installed")?;
+        let downloaded_again = downloaded.clone();
         assert_eq!(place_services(&stage, Some(downloaded), &installed)?, OURS);
         drop(running);
+        fs::write(&downloaded_again, "downloaded")?;
+        let mut rights = installed.metadata()?.permissions();
+        rights.set_readonly(true);
+        fs::set_permissions(&installed, rights)?;
+        let refused = place_services(&stage, Some(downloaded_again), &installed);
+        assert!(refused.is_err_and(|e| e.to_string().contains("read-only")));
         Ok(())
     }
 
