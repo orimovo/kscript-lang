@@ -304,7 +304,8 @@ mod background {
             })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        let mut child = super::start(&mut command).map_err(|_| "KS_IO")?;
+        let mut child =
+            crate::system::starting(|| super::start(&mut command).map_err(|_| "KS_IO"))?;
         let mut streams = Vec::new();
         if let (Some(out), Some(errors)) = (child.stdout.take(), child.stderr.take()) {
             streams = vec![drain(out), drain(errors)];
@@ -606,6 +607,9 @@ fn collect(
     let waits = Instant::now();
     let status = loop {
         remaining(deadline)?;
+        if crate::system::over() {
+            return Err("KS_TIMEOUT");
+        }
         if let Some(status) = child.try_wait().map_err(|_| "KS_IO")? {
             break status;
         }
@@ -731,7 +735,7 @@ fn finish(
         })
         .stdout(output())
         .stderr(output());
-    let mut child = start(&mut command).map_err(|_| "KS_IO")?;
+    let mut child = crate::system::starting(|| start(&mut command).map_err(|_| "KS_IO"))?;
     // A second Ctrl+C, and the end of the time of the first, kill it too. A
     // guard does that itself once this process is gone, and killing the guard
     // would leave its program running.
