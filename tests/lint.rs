@@ -562,7 +562,7 @@ fn the_strict_standard_follows_imports_and_names_the_errors() {
         fn pay() => throw Payment \"no\" { code: \"x\" }\n\
         export fn order(n: int) {\n    if n == 0 { throw Stock \"none\" { left: 0 } }\n    pay()\n}\n\
         export fn quiet(): int {\n    try { pay() } catch { return 0 }\n    return 1\n}\n";
-    let source = "import \"./lib.kscript\" as lib\nimport \"./lib.kscript\" { order }\n\
+    let source = "import \"./lib.kscript\" as lib { order }\n\
         lib.order(1)\norder(2)\necho lib.quiet()\nfn mine() => lib.order(3)\nmine()\n\
         try { lib.order(4) } catch { echo \"no\" }\n";
     let strict = r#"{"schemaVersion":1,"check":{"standard":"strict"}}"#;
@@ -571,16 +571,22 @@ fn the_strict_standard_follows_imports_and_names_the_errors() {
         ("lib.kscript", lib),
         ("kscript.json", strict),
     ]);
-    let found: Vec<_> = project
-        .warnings("main.kscript")
-        .into_iter()
-        .filter(|(_, code, _)| code == "KS_UNCAUGHT")
-        .map(|(line, _, message)| (line, message))
+    let (_, report) = project.run(&["check", "main.kscript"]);
+    let all = report["result"]["diagnostics"]
+        .as_array()
+        .expect("a result");
+    let found: Vec<_> = all
+        .iter()
+        .filter(|w| w["code"] == "KS_UNCAUGHT")
+        .map(|w| {
+            let line = w["span"]["line"].as_u64().unwrap();
+            (line, w["message"].as_str().unwrap().to_owned())
+        })
         .collect();
     let said = |name: &str| format!("{name} can throw Payment, Stock, and nothing here catches it");
     assert_eq!(
         found,
-        [(3, said("order")), (4, said("order")), (7, said("mine"))]
+        [(2, said("order")), (3, said("order")), (6, said("mine"))]
     );
 }
 
