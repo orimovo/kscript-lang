@@ -2343,7 +2343,9 @@ fn repeat(rules: &mut [refinement::Rule]) {
         rule.name = words::TURNS.into();
         let kinds = std::mem::take(&mut rule.fields).into_values();
         rule.fields = kinds.map(|kind| ("log".into(), kind)).collect();
-        rule.text = ["command", "queue", "log"].map(Into::into).to_vec();
+        rule.text = ["command", "queue", "log", words::MAX_TIME]
+            .map(Into::into)
+            .to_vec();
     }
 }
 

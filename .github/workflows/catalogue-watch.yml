@@ -1,0 +1,50 @@
+name: New library catalogue
+# Starts the Catalogue compatibility run when kscript-libraries has published a
+# catalog/* release newer than catalogue.json. The results workflow raises the
+# pin. A release that a run has already seen is not started again: run
+# Catalogue compatibility by hand to retry it.
+on:
+  schedule:
+    - cron: "7,22,37,52 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: catalogue-watch
+  cancel-in-progress: false
+
+jobs:
+  start:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      actions: write
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Start a run for a release that none has tested
+        run: |
+          set -euo pipefail
+          tags=$(gh release list --repo orimovo/kscript-libraries --limit 100 --json tagName --jq '.[].tagName')
+          # shellcheck disable=SC2086
+          newest=$(python3 -B tools/catalogue.py newest $tags)
+          current=$(python3 -B tools/catalogue.py check | cut -d' ' -f1)
+          if [[ "$(python3 -B tools/catalogue.py newest "$current" "$newest")" == "$current" ]]; then
+            exit 0
+          fi
+          published=$(gh release view "$newest" --repo orimovo/kscript-libraries --json publishedAt --jq .publishedAt)
+          last=$(gh run list --workflow compatibility.yml --branch main --limit 1 --json createdAt --jq '.[0].createdAt // ""')
+          # Both are UTC times of one shape, so they sort as text.
+          if [[ "$last" > "$published" ]]; then
+            echo "A run since $published has seen $newest."
+            exit 0
+          fi
+          gh workflow run compatibility.yml --ref main -f catalogue_only=true

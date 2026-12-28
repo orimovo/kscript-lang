@@ -23,7 +23,7 @@ on:
       catalogue_only:
         description: Run the regular nightly suite without the extra Sunday optimised tests
         type: boolean
-        default: false
+        default: true
   workflow_call:
     inputs:
       ref:
@@ -88,6 +88,16 @@ jobs:
           newest=$(python3 -B tools/catalogue.py newest $tags)
           echo "newest=$newest" >> "$GITHUB_OUTPUT"
           echo 'matrix=["pinned","newest","main"]' >> "$GITHUB_OUTPUT"
+          echo "$newest" > tested-catalogue
+      # The results workflow raises the pin to this tag and no other: a newer
+      # release may be out by the time this run ends.
+      - if: inputs.pinned-only != true
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: tested-catalogue
+          path: tested-catalogue
+          if-no-files-found: error
+          overwrite: true
 
   test:
     needs: sources
@@ -159,7 +169,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - run: cargo build --locked --release --features host,debug,ide,mcp,fast-build --bins
+      # Standalone test host only. Keep the embedded image profile and
+      # generated native programs optimised independently of the CLI.
+      - &compat-host
+        run: cargo build --locked --release --features host,debug,ide,mcp,fast-build --bins
+        env:
+          CARGO_PROFILE_RELEASE_LTO: 'off'
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '64'
+          CARGO_PROFILE_RELEASE_OPT_LEVEL: '1'
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
           name: ecosystem-host-${{ github.run_attempt }}
@@ -180,7 +197,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - run: cargo build --locked --release --features host,debug,ide,mcp,fast-build --bins
+      - *compat-host
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
           name: compatibility-host-${{ runner.os }}
