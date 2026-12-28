@@ -1119,7 +1119,7 @@ const REVIEWED: [Adapter; 34] = [
     // 0.1.0-rc.6 draws a progress bar.
     ("kscript/terminal", "214f1a939f03bcd71d95a778565acd947d859dc40135454f26c55b11483eecbb", &[]),
     // 0.1.0-rc.7 waits for a key.
-    ("kscript/terminal", "a1c24c65f895be03924db6f6cbb30bc0e0958a1d4d8507d59e02d333be0d60a5", &[]),
+    ("kscript/terminal", "a4c7eb419137f5bec977423d5145fa02dbdb2f8d88dc3432b11d6d3480a66758", &[]),
     ("kscript/settings", "7f29634129d5e2abe2e5de7cad678dc7b3d1f8d5150f5b976a2b382bdaa1cde9", &[]),
     ("kscript/net", "0432916e55530f2d2fcbc4442c4181127078f38b9290ee9f2e4805757afed7af", &[]),
     ("kscript/redis", "e2e5e7ed7ba490f4d2b95e693228fdc33195f29ef5ee02f02c44c0194eb83a60", &[]),
