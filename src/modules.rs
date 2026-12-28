@@ -1098,6 +1098,8 @@ const REVIEWED: [Adapter; 31] = [
     ("kscript/net", "0432916e55530f2d2fcbc4442c4181127078f38b9290ee9f2e4805757afed7af", &[]),
     ("kscript/redis", "e2e5e7ed7ba490f4d2b95e693228fdc33195f29ef5ee02f02c44c0194eb83a60", &[]),
     ("kscript/socket", "26786860ef6b66c6463d46deebadad5a978ed8c378c073e71bf926ecfe5001ca", &[]),
+    // 0.1.0-rc.4 gives a reason with a close.
+    ("kscript/socket", "a6e1f1b99a34010cb3349b47edcf5cc0efb7573987b4351ea1212e19b8588f37", &[]),
     ("kscript/process", "df80f6b458eb16cee1dae7370df23c15d037e4f7cd8f0c07aca186e754028f66", &[]),
     // 0.2.0 names the program and says how it runs.
     ("kscript/process", "952f05875ed3e0da3cd54ee7649c388dd0d06f2ab43ec4e1d1887368a6d4935e", &[]),
