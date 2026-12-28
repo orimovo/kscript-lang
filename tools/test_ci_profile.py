@@ -17,6 +17,14 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class Profiles(unittest.TestCase):
+    def test_scurry_channel_in_workflows_and_nested_actions(self):
+        uses = [line.split("uses: ", 1)[1].split()[0]
+                for path in (ROOT / ".github").rglob("*.y*ml")
+                for line in path.read_text(encoding="utf-8").splitlines()
+                if "uses: orimovo/scurry" in line]
+        self.assertIn("orimovo/scurry@latest", uses)
+        self.assertEqual([ref for ref in uses if not ref.endswith("@latest")], [])
+
     def test_ci_targets_and_link_settings(self):
         for system, arch in (("Linux", "X64"), ("Windows", "X64"), ("Linux", "ARM64"),
                              ("Windows", "ARM64"), ("macOS", "X64")):
