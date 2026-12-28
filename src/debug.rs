@@ -576,7 +576,10 @@ impl Session {
         for index in 0..self.points.at(module, byte).len() {
             let point = self.points.at(module, byte)[index].clone();
             if let Some(condition) = &point.condition {
-                match self.asker.ask(&code, place, &[condition], Wants::Truth) {
+                match self
+                    .asker
+                    .ask(&code, place, &[condition], Wants::Truth, false)
+                {
                     Ok(Val::Bool(true)) => {}
                     Ok(_) => continue,
                     // Going on would hide that it was never asked.
@@ -614,7 +617,7 @@ impl Session {
             return;
         }
         let line = ask::message(message).and_then(|(around, asked)| {
-            let values = match self.asker.ask(code, place, &asked, Wants::All)? {
+            let values = match self.asker.ask(code, place, &asked, Wants::All, false)? {
                 Val::List(values) => values,
                 _ => return Err(ask::known("KS_TYPE")),
             };
@@ -778,6 +781,8 @@ impl Session {
         if args["context"] == "hover" && !ask::names(text) {
             return self.wire.fail(req, UNSUPPORTED, None);
         }
+        // Only what a person types calls a function value.
+        let typed = args["context"] == "repl";
         let mut ask = |frame: usize| {
             let (at, pc) = pause.frames[frame];
             let place = Place {
@@ -785,7 +790,7 @@ impl Session {
                 pc,
                 values: pause.values(frame),
             };
-            self.asker.ask(code, place, &[text], Wants::Value)
+            self.asker.ask(code, place, &[text], Wants::Value, typed)
         };
         let mut answer = ask(frame);
         // A function sees no variable of its script. Whoever asks does: they

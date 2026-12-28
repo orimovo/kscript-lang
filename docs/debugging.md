@@ -220,6 +220,8 @@ A question reads and never acts, so asking twice gives the same answer.
 | A function that only reads, such as `tax(price)` | A function that prints, asks the host, keeps values between calls or runs in parallel (`KS_DEBUG_EFFECT`) |
 | Lambdas inside such a call | Comparing, measuring or revealing a hidden value (`KS_DEBUG_HIDDEN`) |
 
+**The debug console also calls function values**, and the functions written inside the paused one. Only what you type there does, never a watch or a hover that runs by itself. It still only reads: a function value that prints, asks the host, keeps values or reveals a hidden one is stopped when it gets there, within the same limits.
+
 The compiler looks at everything a function can reach, and refuses it before it runs. The message says why:
 
 ```text
@@ -229,7 +231,7 @@ KS_DEBUG_EFFECT  save calls log, which prints. Only functions that just read are
 
 | Also refused | What to do |
 | --- | --- |
-| A function inside another one, and a function value of the program such as a parameter `f` | Step into it, or look at its arguments |
+| In a watch, a hover, a condition or a log line: a function inside another one, and a function value of the program such as a parameter `f` | Type it in the debug console, which may call both |
 | A variable of the script together with one of the function you are in | Ask for each by itself |
 
 Hidden values print as `<hidden>` in every panel and log message, and bytes as `bytes (3)`. A question has up to 1,024 bytes, 100,000 steps, one second and 32 MB of its own.
