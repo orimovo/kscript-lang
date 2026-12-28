@@ -171,6 +171,53 @@ fn a_library_function_of_another_shape_is_refused() {
     }
 }
 
+// The body of a generic function proves nothing about `N` and `E`, so the whole
+// result is checked, as after any call of one.
+#[test]
+fn what_the_library_builds_is_checked_against_the_wanted_type() {
+    let p = Project::new();
+    let of = "Net<N, E> => Net(nodes: nodes, edges: edges)";
+    assert!(LIB.contains(of));
+    let lock = "struct Road { code: string with { min: 3 }, note: private set string = 'own' }\n";
+    let source = format!(
+        "import './roads.kscript' as roads\n{lock}let net: roads.Net<string, Road> = ```roads\n  a\n```\necho net\n"
+    );
+    for (body, code) in [
+        (
+            "Net<N, E> {\n    let other: any = [{code: \"x\"}]\n    return Net(nodes: nodes, edges: other)\n}",
+            "KS_REFINEMENT",
+        ),
+        (
+            "Net<N, E> {\n    let other: any = [{code: \"abcd\", note: \"forged\"}]\n    return Net(nodes: nodes, edges: other)\n}",
+            "KS_PRIVATE",
+        ),
+        (
+            "Net<N, E> {\n    let other: any = [1]\n    return Net(nodes: other, edges: edges)\n}",
+            "KS_TYPE",
+        ),
+    ] {
+        fs::write(p.0.join("roads.kscript"), LIB.replace(of, body)).unwrap();
+        let answer = p.run(&["run", "main.kscript"], &source);
+        assert_eq!(answer["diagnostics"][0]["code"], code, "{body}: {answer}");
+        // A built program holds the same check.
+        let binary = p.0.join(format!(
+            "app-{code}-{}{}",
+            body.len(),
+            std::env::consts::EXE_SUFFIX
+        ));
+        let out = binary.to_str().unwrap();
+        let answer = p.run(&["build", "main.kscript", "--out", out], &source);
+        assert!(answer["diagnostics"].is_null(), "{body}: {answer}");
+        let built = Command::new(&binary).output().unwrap();
+        let said = [built.stdout, built.stderr].concat();
+        let said = String::from_utf8_lossy(&said);
+        assert!(
+            !built.status.success() && said.contains(code),
+            "{body}: {said}"
+        );
+    }
+}
+
 // Flags are given to every edge, so a block with very many stays quick.
 #[test]
 fn a_block_of_very_many_flags_is_checked_quickly() {

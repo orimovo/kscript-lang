@@ -151,6 +151,7 @@ impl<'a> Compiler<'a, '_> {
         value: Option<&Expr>,
         made: usize,
         kinds: &[String],
+        expected: &str,
         at: Span,
     ) -> Result<bool> {
         let Some(Expr {
@@ -172,7 +173,7 @@ impl<'a> Compiler<'a, '_> {
         };
         self.check_access(owner, parts, at)?;
         self.check_access(owner, of, at)?;
-        self.check_hooks(owner, [read, parts, of], made, at)?;
+        let erased = self.check_hooks(owner, [read, parts, of], made, at)?;
         self.check_lines(body, *from, [node, edge])?;
         let parsed = self.slot()?;
         self.emit(Op::Store(parsed));
@@ -196,6 +197,10 @@ impl<'a> Compiler<'a, '_> {
         let layout = self.layout(vec![0, 1, 2]);
         let pc = self.emit(Op::Call(of as u32, layout as u32));
         self.spans[pc] = at;
+        // As for any call of a generic function: its body only proved the
+        // erased result, so the whole value is checked against the wanted type.
+        let erased = self.bound_type(owner, None, &erased)?;
+        self.cast(&erased, expected, None)?;
         Ok(true)
     }
 
@@ -208,7 +213,7 @@ impl<'a> Compiler<'a, '_> {
         [read, parts, of]: [usize; 3],
         made: usize,
         at: Span,
-    ) -> Result<()> {
+    ) -> Result<String> {
         let [read, parts, of] = [read, parts, of].map(|id| self.cx.functions[id - 1].1);
         let parsed = block_result(read).map(|kind| self.cx.resolve(owner, kind));
         let given = |kind: &str| Some(self.cx.resolve(owner, kind)) == parsed;
@@ -249,7 +254,7 @@ impl<'a> Compiler<'a, '_> {
                         with the wanted type of <N, E> as its result";
             return Err(err("KS_SIGNATURE", at, text));
         }
-        Ok(())
+        Ok(of.result.clone().unwrap_or_default())
     }
 
     fn check_lines(&self, body: &str, from: usize, [node, edge]: [&String; 2]) -> Result<()> {
