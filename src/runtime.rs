@@ -407,6 +407,27 @@ pub fn told(kind: &'static str, text: &str) -> bool {
     listener.as_ref().inspect(|to| to(kind, text)).is_some()
 }
 
+/// Folders of the run's own, which go when it ends.
+static SCRATCH: std::sync::Mutex<Vec<std::path::PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+/// Has `folder` removed when the run ends.
+#[allow(dead_code)]
+pub fn scratch(folder: std::path::PathBuf) {
+    if let Ok(mut folders) = SCRATCH.lock() {
+        folders.push(folder);
+    }
+}
+
+/// Ends the folders of the run. Called where a command or a built program ends;
+/// one that a signal stops leaves them for the system's own cleaning.
+pub fn remove_scratch() {
+    let folders = SCRATCH.lock().map(|mut held| std::mem::take(&mut *held));
+    for folder in folders.unwrap_or_default() {
+        // It follows no link out of the folder.
+        let _ = std::fs::remove_dir_all(folder);
+    }
+}
+
 /// A line for whoever runs the service. Nobody has to read it.
 #[allow(dead_code)]
 pub fn report(line: std::fmt::Arguments) {
@@ -436,6 +457,7 @@ pub fn refuse(serves: bool, status: i32, line: std::fmt::Arguments) -> ! {
         serving();
     }
     last(line);
+    remove_scratch();
     std::process::exit(status)
 }
 

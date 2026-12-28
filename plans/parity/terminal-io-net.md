@@ -1,6 +1,6 @@
 # Terminal, files and network: old KScript against native
 
-[All areas](README.md). 60 of 76 work.
+[All areas](README.md). 61 of 76 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -41,7 +41,7 @@
 | 05-035 | Copy a file or a folder | ✅ Works |  | `io.copy(from, to)` for any file and for a whole folder Test: tests/io_files.py in kscript-libraries, in the VM and a built program |  |  |
 | 05-036 | Make a link that is replaced in one step | 🔨 Partly | low | ln -sfn through --exec /bin/ln. kscript/io refuses links for reading and writing (docs/security.md:148) | No link call. ln -sfn removes the old link before it makes the new one, so it is not one step, and a file reached through the link cannot be read with kscript/io. macOS and Linux only. It takes the one --exec program a run may have, with absolute paths. | The host refuses links on purpose (docs/security.md:148). Leave this out for good? |
 | 05-037 | Home, desktop, documents, downloads and other standard folders, the current folder and full paths | ✅ Works |  | --read, --write and --edit take known:home, desktop, documents, downloads, music, pictures and videos; only the person who types the flag gives it (docs/security.md) |  | |
-| 05-038 | Temporary files and folders that clean up after themselves | 🔨 Partly | medium | mktemp -d and rmdir through --exec /bin/sh inside try/finally. Deployment plans already have ${temp:NAME}, a private folder without a grant (docs/packages.md:419) | No scratch space. kscript/io cannot use the folder that mktemp makes, because its path is not known when --read and --write are given. macOS and Linux only. It takes the one --exec program a run may have, with absolute paths. | A private folder per run without a grant, as deployment steps have? |
+| 05-038 | Temporary files and folders that clean up after themselves | ✅ Works, written differently | medium | `temp:` names are files in a private folder of the run, removed when it ends, with no grant (tests/scratch_folder.rs). Programs cannot be given its path, and Ctrl+C leaves it | | |
 | 05-039 | SHA-256 of a file | 🔨 Partly | low | crypto.sha256(io.readText(name)) with kscript/crypto and its service provider. Any file: shasum through --exec /usr/bin/shasum | With KScript alone: text files up to 1 MiB only, and it needs the separate provider program. Binary files need a system program |  |
 | 05-040 | Use files in more than one folder in one script | 🔨 Partly | medium | One --read folder and one --write folder per run (docs/security.md#third-party-host-operations). They may be the same folder | A second --read or --write is refused, so input from two places needs a shared parent folder. Grants themselves are a recorded decision, the limit of one is not explained | Allow several folders, named or tried in order? |
 | 05-041 | Rebuild or run again when a file is saved | 🔨 Partly | medium | `kscript check --watch` and `kscript test --watch` run again after each saved file (tests/test_runner.rs). No `css --watch`, no rerun of a script | No css --watch and no rerun of a script on save | Same as 06-081, 14 and 15 for sites and tests. The old kscript watch rebuilt project outputs and never ran a script again |

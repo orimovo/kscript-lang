@@ -2366,6 +2366,7 @@ fn main() -> ExitCode {
     let result = versions::switch().and_then(|ran| ran.map_or_else(run, Ok));
     #[cfg(not(all(feature = "host", feature = "ide")))]
     let result = run();
+    runtime::remove_scratch();
     match result {
         Ok(status) => status,
         Err(error) => {

@@ -516,6 +516,7 @@ fn launch(options: &[String], table: &str, run: impl FnOnce() -> Result<String, 
             3
         }
     };
+    runtime::remove_scratch();
     if code != 0 {
         std::process::exit(code)
     }

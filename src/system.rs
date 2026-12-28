@@ -1516,27 +1516,33 @@ impl Host {
         let shown = folder
             .to_str()
             .map(|path| path.trim_start_matches(r"\\?\").into());
-        let root = Some(folder);
+        match (name, args) {
+            ("path", []) => shown.map(Val::Str).ok_or("KS_UTF8"),
+            (name, args) => Self::within(&Some(folder), name, args, deadline),
+        }
+    }
+
+    /// A file operation whose names are all below `root`.
+    fn within(root: &Option<PathBuf>, name: &str, args: &[Val], deadline: Instant) -> Checked<Val> {
         let folders = Folders {
-            read: &root,
-            write: &root,
-            edit: &root,
+            read: root,
+            write: root,
+            edit: root,
             public: &None,
         };
         match (name, args) {
-            ("path", []) => shown.map(Val::Str).ok_or("KS_UTF8"),
             ("hostRead", [Val::Str(file)]) => {
-                let file = open_text(&root, file, deadline)?;
+                let file = open_text(root, file, deadline)?;
                 read_string(file, None, deadline).map(|(text, _)| Val::Str(text.into()))
             }
             ("hostReadBytes", [Val::Str(file), Val::Int(from), length]) => {
-                part(&root, file, *from, length, deadline).map(|bytes| Val::Bytes(bytes.into()))
+                part(root, file, *from, length, deadline).map(|bytes| Val::Bytes(bytes.into()))
             }
             ("hostReadOrNull", [Val::Str(file), Val::Bool(bytes)]) => {
-                read_or_null(&root, file, *bytes, deadline)
+                read_or_null(root, file, *bytes, deadline)
             }
-            ("hostReadLines", args) => crate::lines::call(&root, args, deadline),
-            ("hostWrite", [Val::Str(file), data]) => create(&root, file, data, deadline),
+            ("hostReadLines", args) => crate::lines::call(root, args, deadline),
+            ("hostWrite", [Val::Str(file), data]) => create(root, file, data, deadline),
             (name, args) => crate::disk::call(name, args, &folders, deadline),
         }
     }
@@ -1574,11 +1580,13 @@ impl Host {
                 Ok(Reply::Bytes(part.to_vec()))
             }
             ("hostRead", [Val::Str(file)]) => {
-                let file = open_text(&self.read, file, deadline)?;
+                let (root, file) = scratch_or(&self.read, file)?;
+                let file = open_text(&root, file, deadline)?;
                 read_string(file, None, deadline).map(|(text, _)| Reply::Text(text))
             }
             ("hostReadBytes", [Val::Str(file), Val::Int(from), length]) => {
-                part(&self.read, file, *from, length, deadline).map(Reply::Bytes)
+                let (root, file) = scratch_or(&self.read, file)?;
+                part(&root, file, *from, length, deadline).map(Reply::Bytes)
             }
             ("hostRedisRead", [args]) => {
                 crate::connect::read(self.connect.ok_or(DENIED)?, args, deadline).map(Reply::Text)
@@ -1795,6 +1803,11 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
     if name == "hostPeer" {
         let seen = HOST.with_borrow(|host| host.seen);
         return Ok(with_peer(seen, args.next().unwrap_or(Val::Null)));
+    }
+    // A name of the run's own folder takes no part in what was granted.
+    if let Some(inside) = scratch_args(name, args.as_slice())? {
+        let root = Some(scratch_folder()?);
+        return Host::within(&root, name, &inside, deadline).map_err(str::to_owned);
     }
     HOST.with_borrow_mut(|host| match (name, args.as_slice()) {
         ("hostExtend", [Val::Int(time)]) => host.extend(*time),
@@ -2292,6 +2305,66 @@ fn set_clock(_at: Option<i64>) -> Result<Val, &'static str> {
         }
     }
     Err("KS_TEST_ONLY")
+}
+
+/// A name that starts so is of the run's own folder, which needs no grant.
+const SCRATCH: &str = "temp:";
+
+/// The run's own folder, made when first asked for. It is new, for its owner
+/// alone, and goes when the run ends.
+fn scratch_folder() -> Checked<PathBuf> {
+    static MADE: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+    let mut made = MADE.lock().map_err(|_| "KS_IO")?;
+    if let Some(folder) = made.as_ref() {
+        return Ok(folder.clone());
+    }
+    let folder = std::env::temp_dir().join(temporary());
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    // Fails when the name is taken, so nothing prepared there is used.
+    builder.create(&folder).map_err(|_| "KS_IO")?;
+    let folder = folder.canonicalize().map_err(|_| "KS_IO")?;
+    crate::runtime::scratch(folder.clone());
+    *made = Some(folder.clone());
+    Ok(folder)
+}
+
+/// The folder and the name in it that `name` means: the run's own for a
+/// `temp:` name, else `root`.
+fn scratch_or<'a>(root: &Option<PathBuf>, name: &'a str) -> Checked<(Option<PathBuf>, &'a str)> {
+    match name.strip_prefix(SCRATCH) {
+        Some(rest) => Ok((Some(scratch_folder()?), rest)),
+        None => Ok((root.clone(), name)),
+    }
+}
+
+/// The arguments of a file operation on `temp:` names, without the prefix. One
+/// operation stays in one folder, so it cannot move a file out of a granted one.
+fn scratch_args(name: &str, args: &[Val]) -> Checked<Option<Vec<Val>>> {
+    let names = match name {
+        "hostCopy" | "hostMove" => 2,
+        "hostReadOrNull" | "hostReadLines" | "hostStat" | "hostList" | "hostWrite"
+        | "hostAppend" | "hostReplace" | "hostDelete" | "hostCreateFolder" => 1,
+        _ => return Ok(None),
+    };
+    let bare = |arg: &Val| match arg {
+        Val::Str(name) => name.strip_prefix(SCRATCH).map(|rest| Val::Str(rest.into())),
+        _ => None,
+    };
+    let inside: Vec<Val> = args.iter().take(names).filter_map(bare).collect();
+    if inside.is_empty() {
+        return Ok(None);
+    }
+    if inside.len() != names {
+        return Err(DENIED);
+    }
+    Ok(Some(
+        inside
+            .into_iter()
+            .chain(args.iter().skip(names).cloned())
+            .collect(),
+    ))
 }
 
 /// The longest that one `sleep` may ask for, in milliseconds.
