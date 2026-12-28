@@ -154,6 +154,8 @@ mod test_runner;
 mod title;
 mod update;
 mod values;
+#[cfg(all(feature = "host", feature = "tls"))]
+mod tls;
 mod version;
 #[cfg(all(feature = "host", feature = "ide"))]
 mod versions;
@@ -774,6 +776,14 @@ fn command(
         "bytecode" => Ok(compiled.disassemble()),
         #[cfg(feature = "host")]
         "serve" => {
+            #[cfg(feature = "tls")]
+            let (placed, front) = {
+                let mut placed = placed.to_vec();
+                let developing = modules::environment::developing(modules[0].root());
+                let front = tls::start(&mut placed, developing)
+                    .map_err(|why| diagnostic("KS_USAGE", &why))?;
+                (placed, front)
+            };
             system::configure_serve(&placed).map_err(|code| {
                 if code == memory::SETTING {
                     return failure(&code);
@@ -783,6 +793,10 @@ fn command(
                     "Check the listener and permissions with 'kscript help serve'.",
                 )
             })?;
+            #[cfg(feature = "tls")]
+            if front {
+                system::behind_front();
+            }
             // The page shows lines of the project. `--locked` is how a site in
             // use starts, so it never has one.
             #[cfg(feature = "ide")]

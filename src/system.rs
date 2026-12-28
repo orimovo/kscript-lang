@@ -1116,6 +1116,12 @@ pub(crate) fn asked<E>(
 // The serve subcommand, or a plain run of an entry whose locked manifest
 // delegates listen, grants the default loopback listener.
 // A run or standalone program still needs both --serve and a listener.
+/// The front of HTTPS has said the address that visitors use.
+#[cfg(feature = "tls")]
+pub(crate) fn behind_front() {
+    HOST.with_borrow_mut(|host| host.announce_http = false);
+}
+
 pub fn configure_serve(flags: &[String]) -> Result<(), String> {
     configure_host(flags, true)
 }

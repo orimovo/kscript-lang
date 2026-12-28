@@ -156,6 +156,9 @@ What kscript/log writes, on standard error
 Serve the project entry or a .kscript file that calls http.receive().
 The default URL is http://127.0.0.1:8000/ and no certificate is required.
 
+  --https                    HTTPS with a development certificate
+  --tls-cert FILE            HTTPS with your certificate, with --tls-key FILE
+  --redirect-http PORT       With HTTPS, send plain requests on PORT there
   --port PORT                Choose a loopback port (0 for an available port)
   --listen 127.0.0.1:PORT    Specify the loopback address and port
   --listen-public ADDR:PORT  Expose plain HTTP on an IPv4 or [IPv6] address or NAME:PORT
@@ -173,7 +176,8 @@ The default URL is http://127.0.0.1:8000/ and no certificate is required.
   --open-browser             Open the address in your browser, in development
   --locked                   Require the matching dependency lock (give it last)
 
-Choose at most one listener option. Use a TLS reverse proxy for public HTTPS.
+Choose at most one listener option. --https or --tls-cert serve HTTPS from the
+developer CLI. A TLS proxy in front stays the better choice for a public site.
 File, process, service and outbound grants are explicit, as in 'kscript help run'.
 
 Examples
