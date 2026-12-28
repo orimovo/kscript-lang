@@ -58,8 +58,37 @@ pub(super) fn add(
     let app = Package::load(root.to_owned(), None, PathBuf::new())?;
     let mut data = install::manifest(root, &app)?;
     let at = root.join(publisher::folder(id));
-    if app.dependencies.contains_key(id) || at.exists() {
+    let old = data["dependencies"][id].clone();
+    if app.dependencies.contains_key(id) {
+        if old["commit"] == commit {
+            // The folder went: the same bytes come back, or none do.
+            if at.exists() {
+                return Err(install::conflict(id, install::CHANGED));
+            }
+            if old["sha256"] != line["sha256"] {
+                return Err(error(
+                    "KS_LOCK_DRIFT",
+                    "That commit no longer has the bytes of the line",
+                ));
+            }
+        } else if old.as_object().is_none_or(|line| {
+            !line
+                .keys()
+                .all(|key| matches!(key.as_str(), "version" | "commit" | "sha256"))
+        }) {
+            // New code would run under rights given to the old.
+            return Err(error(
+                "KS_PACKAGE_CONFLICT",
+                "This line holds rights. Remove it, add the new commit, read the code and write them again",
+            ));
+        }
+    } else if at.exists() {
         return Err(install::conflict(id, install::CHANGED));
+    }
+    let kept = at.with_extension("old");
+    if at.exists() {
+        regular(&at)?;
+        fs::rename(&at, &kept).map_err(|_| denied())?;
     }
     let mut written = || -> Result<()> {
         let libraries = root.join("libraries");
@@ -75,12 +104,17 @@ pub(super) fn add(
                 .and_then(|mut file| file.write_all(text.as_bytes()))
                 .map_err(|_| denied())?;
         }
-        data["dependencies"][id] = line.clone();
+        // A restored line stays as it is, with its rights.
+        if old["commit"] != commit {
+            data["dependencies"][id] = line.clone();
+        }
         install::publish(root, &data, &[])
     };
     written().inspect_err(|_| {
         let _ = fs::remove_dir_all(&at);
+        let _ = fs::rename(&kept, &at);
     })?;
+    let _ = fs::remove_dir_all(&kept);
     Ok(json!({"package":id,"version":info["version"],"commit":commit,"sha256":line["sha256"]}))
 }
 
@@ -99,7 +133,7 @@ mod tests {
         .unwrap();
         let commit = "a".repeat(40);
         let files = |url: &str, _: usize| {
-            assert!(url.starts_with("https://raw.githubusercontent.com/acme/slugs/aaaa"));
+            assert!(url.starts_with("https://raw.githubusercontent.com/acme/slugs/"));
             let text = match url.rsplit_once(&"a".repeat(40))?.1 {
                 "/kscript.json" => {
                     r#"{"schemaVersion":1,"name":"acme/slugs","kind":"library","version":"1.2.0",
@@ -111,14 +145,23 @@ mod tests {
             Some(text.as_bytes().to_vec())
         };
         let added = add(&root, "acme/slugs", &commit, &files);
+        fs::remove_dir_all(root.join("libraries/acme.slugs")).unwrap();
+        let restored = add(&root, "acme/slugs", &commit, &files);
+        let newer = "b".repeat(40);
+        let changed = |url: &str, limit: usize| files(&url.replace(&newer, &commit), limit);
+        let updated = add(&root, "acme/slugs", &newer, &changed);
         let manifest = fs::read_to_string(root.join("kscript.json")).unwrap();
-        let again = add(&root, "acme/slugs", &commit, &files);
+        let again = add(&root, "acme/slugs", &newer, &changed);
         let other = add(&root, "kscript/slugs", &commit, &|_, _| {
             panic!("no request")
         });
         fs::remove_dir_all(&root).unwrap();
         assert_eq!(added.unwrap()["version"], "1.2.0");
-        assert!(manifest.contains(&commit) && !manifest.contains("\"host\""));
+        assert!(
+            restored.is_ok() && updated.is_ok(),
+            "{restored:?} {updated:?}"
+        );
+        assert!(manifest.contains(&newer) && !manifest.contains("\"host\""));
         assert!(again.is_err() && other.is_err());
     }
 }
