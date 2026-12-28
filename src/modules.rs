@@ -63,7 +63,7 @@ pub(crate) use locks::file_name as lock_name;
 pub(crate) use locks::recorded;
 pub(crate) use locks::{Demand, Mode, lock_auto, lock_program, verify, why};
 #[cfg(feature = "testing")]
-pub(crate) use locks::{Reached, lock_tests};
+pub(crate) use locks::{Reached, lock_tests, permitted};
 use members::Loader;
 pub(crate) use members::{Member, word};
 use mistakes::Mistakes;
@@ -1708,7 +1708,7 @@ fn parse_labels(value: &Value) -> Option<Labels> {
 
 // serde_json keeps the last occurrence of a repeated key. Count object
 // members before and after decoding to catch even differently escaped keys.
-fn member_count(text: &str) -> usize {
+pub(crate) fn member_count(text: &str) -> usize {
     let mut quoted = false;
     let mut bytes = text.bytes();
     let mut count = 0;

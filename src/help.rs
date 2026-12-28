@@ -417,8 +417,11 @@ Rights, for every test of this run
   --jobs now        Run each job where it is dispatched, without a service
   --temp-data       With fresh data for each test file, deleted afterwards
   --app-data        The program's own folders, fresh for each test file
+  --permit          Take the rights that tests.json beside kscript.json asks
+                    for, when kscript lock --tests recorded it
 
-Nothing in a project gives a test a right. Examples in the code get none.
+Nothing in a project gives a test a right without --permit. Examples in the
+code get none.
 --locked stops when the lock of the tests is missing or old. Write it with
 kscript lock --tests."#
         }

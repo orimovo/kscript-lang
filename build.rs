@@ -427,6 +427,12 @@ fn compile_runtime(out: &std::path::Path, target: &str, feature: &str) {
     for name in features {
         flags.extend(["--cfg".into(), format!("feature=\"{name}\"").into()]);
     }
+    // Bare rustc does not inherit Cargo's RUSTFLAGS. Include the test
+    // clock in standalone host images only in the dedicated test build.
+    #[cfg(kscript_socket_test_clock)]
+    if !feature.is_empty() {
+        flags.extend(["--cfg".into(), "kscript_socket_test_clock".into()]);
+    }
     let runtime = out.join("libks_image.rlib");
     library(target, "ks_image", "src/image_runtime.rs", &runtime, &flags);
 }
