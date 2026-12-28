@@ -11,7 +11,7 @@ const IGNORED: &str = "# What an image never needs, and what nobody should send 
 pub(super) const LOCAL: &str = "environments/local.kscript";
 /// The folder with a file for each secret of a container.
 const SECRETS: &str = ".secrets";
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(super) const SECRET: &str = ".secrets/DATABASE_PASSWORD";
 /// Shown where only you know the digest. A build and a pull stop at it.
 const NONE: &str = "0000000000000000000000000000000000000000000000000000000000000000";
@@ -76,7 +76,7 @@ fn ignored(root: &Path) -> bool {
 /// the data that was made with it. The folder keeps other people out, and the
 /// database reads the file as a user of its own. The result has the file in
 /// its list, or says what to do.
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(super) fn secret(root: &Path, result: &mut Value) {
     make_secret(root, SECRET, result);
 }
