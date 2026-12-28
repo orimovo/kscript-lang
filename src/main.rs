@@ -1589,6 +1589,12 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
             );
         }
         if name == "agents" {
+            #[cfg(feature = "testing")]
+            if let Some(at) = args.iter().position(|flag| flag == "--watch") {
+                let mut args = args.clone();
+                args.remove(at);
+                return test_runner::watch_check(&args, human, environment);
+            }
             return agents::run(rest, environment != "prod", json_mode, human);
         }
         #[cfg(feature = "ide")]
@@ -1775,6 +1781,12 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         // As make and test: only a chosen production environment is refused.
         if environment == "prod" && !implicit {
             return Err(failure("KS_TOOL_ENVIRONMENT"));
+        }
+        #[cfg(feature = "testing")]
+        if let Some(at) = args.iter().position(|flag| flag == "--watch") {
+            let mut args = args.clone();
+            args.remove(at);
+            return test_runner::watch_check(&args, human, environment);
         }
         return stylesheets(rest, json_mode);
     }
