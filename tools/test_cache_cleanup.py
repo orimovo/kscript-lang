@@ -1,7 +1,11 @@
 import datetime
+import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
+import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -57,6 +61,37 @@ class Stale(unittest.TestCase):
             cache(2, "x-1234567", 2, "refs/pull/2/merge"),
         ]
         self.assertEqual(stale(caches, NOW), [2])
+
+
+# `gh api`: the list goes through jq with the filter given, a delete is noted.
+GH = """#!{python}
+import os, pathlib, subprocess, sys
+folder = pathlib.Path(__file__).parent
+if "DELETE" in sys.argv:
+    with open(folder / "deleted", "a") as log:
+        log.write(sys.argv[-1] + "\\n")
+else:
+    subprocess.run(["jq", "-r", sys.argv[sys.argv.index("--jq") + 1], folder / "list.json"], check=True)
+"""
+
+
+@unittest.skipUnless(os.name == "posix" and shutil.which("jq"), "Needs a shell stand-in and jq")
+class Script(unittest.TestCase):
+    def test_a_key_with_line_breaks_and_tabs_chooses_no_path(self):
+        old = "2000-01-01T00:00:00Z"
+        forged = "x\n../../../issues/1\trefs/pull/1/merge\tk\tv\t" + old + "\t" + old
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            (folder / "gh").write_text(GH.replace("{python}", sys.executable))
+            (folder / "gh").chmod(0o755)
+            one = {"id": 7, "ref": "refs/pull/2/merge", "key": forged, "version": "v\r\n",
+                   "created_at": old, "last_accessed_at": old}
+            (folder / "list.json").write_text(json.dumps({"actions_caches": [one]}))
+            env = dict(os.environ, PATH=f"{folder}{os.pathsep}{os.environ['PATH']}", REPO="a/b")
+            done = subprocess.run(["bash", "tools/cache_cleanup.sh"], cwd=ROOT, env=env, check=True,
+                                  capture_output=True, text=True)
+            self.assertEqual((folder / "deleted").read_text().split(), ["repos/a/b/actions/caches/7"])
+            self.assertIn("listed=1 stale=1 failed=0", done.stdout)
 
 
 if __name__ == "__main__":
