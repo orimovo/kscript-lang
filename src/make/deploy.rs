@@ -39,6 +39,8 @@ struct Facts {
     health: Option<String>,
     /// Files that let everybody change the data.
     open: Vec<String>,
+    /// Route files that let everybody signed in change it.
+    shared: Vec<String>,
     /// `redis` or `valkey` beside the application, for jobs and shared values.
     cache: Option<&'static str>,
     /// RustFS beside the application, for files.
@@ -180,9 +182,9 @@ fn everybody(text: &str) -> bool {
         })
 }
 
-/// The functions of a route file that only somebody signed in reaches: they
-/// take `auth.User`, or ask `auth.browser` who is there.
-fn signed(root: &Path, file: &str) -> Vec<String> {
+/// The functions of a route file that take `auth.User`, so only somebody signed
+/// in reaches them, and whether each one looks at who that is.
+fn signed(root: &Path, file: &str) -> Vec<(String, bool)> {
     let mut found = vec![];
     for line in text(root, file).lines() {
         let import = line.trim().strip_prefix("import \"../");
@@ -198,18 +200,21 @@ fn signed(root: &Path, file: &str) -> Vec<String> {
                 continue;
             };
             let (params, body) = rest.split_once(')').unwrap_or((rest, ""));
-            let asks = params.split(',').any(|p| p.ends_with(":auth.User"))
-                || body.contains("auth.browser(");
-            if asks {
-                found.push(format!("{}.{name}", alias.trim()));
-            }
+            let Some(user) = params.split(',').find_map(|p| p.strip_suffix(":auth.User")) else {
+                continue;
+            };
+            let user = user.trim();
+            let looks = body
+                .split(|c: char| !(c.is_alphanumeric() || c == '_'))
+                .any(|word| word == user);
+            found.push((format!("{}.{name}", alias.trim()), looks));
         }
     }
     found
 }
 
-/// Whether a route that changes something asks no policy and no user.
-fn unasked(text: &str, signed: &[String]) -> bool {
+/// The handlers of the routes that change something and ask no policy.
+fn changing(text: &str) -> Vec<&str> {
     let changes = ["post(\"", "put(\"", "patch(\"", "delete(\""];
     let mut starts: Vec<(usize, bool)> = vec![];
     for name in changes.iter().chain(&["get(\"", "group(\""]) {
@@ -221,15 +226,30 @@ fn unasked(text: &str, signed: &[String]) -> bool {
     }
     starts.sort_unstable();
     let ends = starts.iter().skip(1).map(|(at, _)| *at).chain([text.len()]);
-    let mut routes = starts.iter().zip(ends);
-    routes.any(|((at, change), end)| {
-        let route = &text[*at..end];
-        let handler = route
-            .split_once(',')
-            .and_then(|(_, rest)| rest.split_once(')'))
-            .map_or("", |(name, _)| name);
-        *change && !route.contains("->can(") && !signed.iter().any(|name| name == handler)
-    })
+    let routes = starts.iter().zip(ends);
+    routes
+        .filter(|((at, change), end)| *change && !text[*at..*end].contains("->can("))
+        .map(|((at, _), end)| {
+            text[*at..end]
+                .split_once(',')
+                .and_then(|(_, rest)| rest.split_once(')'))
+                .map_or("", |(name, _)| name)
+        })
+        .collect()
+}
+
+/// Whether a route that changes something asks no policy and no user.
+fn unasked(text: &str, signed: &[(String, bool)]) -> bool {
+    changing(text)
+        .iter()
+        .any(|handler| !signed.iter().any(|(name, _)| name == handler))
+}
+
+/// Whether a route lets everybody signed in change something.
+fn shared(text: &str, signed: &[(String, bool)]) -> bool {
+    changing(text)
+        .iter()
+        .any(|handler| signed.iter().any(|(name, looks)| name == handler && !looks))
 }
 
 fn sources(root: &Path, dir: &str) -> Vec<String> {
@@ -288,6 +308,15 @@ impl Facts {
                 let mut routes = sources(root, "routes");
                 routes.retain(|file| unasked(&dense(&text(root, file)), &signed(root, file)));
                 [open, routes].concat()
+            },
+            shared: {
+                let mut routes = sources(root, "routes");
+                routes.retain(|file| {
+                    let signed = signed(root, file);
+                    let text = dense(&text(root, file));
+                    !unasked(&text, &signed) && shared(&text, &signed)
+                });
+                routes
             },
         })
     }
@@ -592,6 +621,11 @@ pub(super) fn plan(
             "Anyone can change the data. Write who may in {file}"
         ));
     }
+    for file in &facts.shared {
+        plan.notes.push(format!(
+            "Everybody signed in can change the data. Check the owner for {file}"
+        ));
+    }
     if built && facts.migrations {
         plan.next.push(format!("kscript lock {MIGRATE}"));
     }
@@ -736,13 +770,14 @@ fn a_password_of_the_database_is_closed_in_or_not_made() {
 #[cfg(test)]
 mod open_routes {
     #[test]
-    fn a_route_that_needs_somebody_signed_in_is_not_open() {
+    fn only_a_user_that_must_be_there_protects_a_route() {
         let root = std::env::temp_dir().join(format!("ks-open-{}", std::process::id()));
         std::fs::create_dir_all(root.join("controllers")).unwrap();
         std::fs::write(
             root.join("controllers/notes.kscript"),
-            "export fn store(\n  request: http.Request,\n  user: auth.User,\n): int => 1\n\
+            "export fn store(\n  request: http.Request,\n  user: auth.User,\n): int => user.id\n\
              export fn form(request: http.Request): any {\n  return auth.browser(request)\n}\n\
+             export fn all(user: auth.User): int => wipe()\n\
              export fn guest(user: auth.User?): int => 1\n",
         )
         .unwrap();
@@ -753,11 +788,14 @@ mod open_routes {
         .unwrap();
         let signed = super::signed(&root, "web.kscript");
         std::fs::remove_dir_all(&root).unwrap();
-        let open = |handler: &str| {
-            let route = super::dense(&format!("get(\"/\", notes.list)\npost(\"/\", {handler})\n"));
-            super::unasked(&route, &signed)
+        let route = |handler: &str| {
+            super::dense(&format!("get(\"/\", notes.list)\npost(\"/\", {handler})\n"))
         };
-        assert!(!open("notes.store") && !open("notes.form"));
-        assert!(open("notes.guest") && open("notes.missing"));
+        let open = |handler: &str| super::unasked(&route(handler), &signed);
+        let shared = |handler: &str| super::shared(&route(handler), &signed);
+        assert!(!open("notes.store") && !open("notes.all"));
+        assert!(open("notes.form") && open("notes.guest") && open("notes.missing"));
+        // `all` never looks at who the user is.
+        assert!(shared("notes.all") && !shared("notes.store"));
     }
 }
