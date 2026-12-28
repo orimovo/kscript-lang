@@ -61,9 +61,29 @@ struct State {
     now: Side,
     before: Option<Side>,
     /// A program that ended before it took a request, and why.
-    broken: Option<String>,
+    broken: Option<(u64, String)>,
     /// What a page shows until the next good change.
     problem: Option<String>,
+}
+
+impl State {
+    // Two workers can fail on the same change. Keep the first reason for
+    // the newest turn, even if a worker of the old one reports later.
+    fn report(&mut self, turn: u64, reason: String) {
+        if self.broken.as_ref().is_none_or(|(at, _)| *at < turn) {
+            self.broken = Some((turn, reason));
+        }
+    }
+
+    fn rollback(&mut self, turn: u64) -> Option<(String, Option<Side>)> {
+        let (at, reason) = self.broken.take()?;
+        // A second report can arrive between taking the first and swapping
+        // back. It must not roll back the restored program or stop the site.
+        if at != turn {
+            return None;
+        }
+        Some((reason, self.before.take()))
+    }
 }
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
@@ -162,7 +182,7 @@ pub fn after(code: Option<&str>) -> After {
         let kind = failed.as_ref().map(|failed| failed.kind.as_str());
         let code = kind.or(code).unwrap_or("KS_SERVE");
         if let Some(state) = state().as_mut() {
-            state.broken.get_or_insert(format!("{at}{code}"));
+            state.report(mine, format!("{at}{code}"));
         }
         while turn() == mine {
             std::thread::sleep(Duration::from_millis(20));
@@ -476,17 +496,11 @@ impl Watch {
 
     /// The changed program compiled and then ended before it took a request.
     fn go_back(&mut self) -> bool {
-        let (broken, before) = {
-            let mut state = state();
-            let Some(state) = state.as_mut() else {
-                return false;
-            };
-            let Some(broken) = state.broken.take() else {
-                return false;
-            };
-            (broken, state.before.take())
+        let current = TURN.load(Ordering::Relaxed);
+        let Some((broken, before)) = state().as_mut().and_then(|s| s.rollback(current)) else {
+            return false;
         };
-        let turn = before.as_ref().map(|_| TURN.load(Ordering::Relaxed) + 1);
+        let turn = before.as_ref().map(|_| current + 1);
         self.swap(turn.unwrap_or(LAST), before);
         if let Some(state) = state().as_mut() {
             state.before = None;
@@ -528,5 +542,41 @@ impl Watch {
         crate::runtime::report(format_args!(
             "{text}\nThe version before this change still answers"
         ));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn two_workers_can_reject_the_same_change_only_once() {
+        let mut state = State {
+            before: Some(Side::default()),
+            ..State::default()
+        };
+        state.report(1, "first".into());
+        state.report(1, "second".into());
+        let (reason, previous) = state.rollback(1).unwrap();
+        assert_eq!(reason, "first");
+        assert!(previous.is_some());
+
+        // The second worker failed before the swap but reported after the
+        // watcher took the first failure. No rollback remains on turn two.
+        state.report(1, "late".into());
+        assert!(state.rollback(2).is_none());
+
+        state.before = Some(Side::default());
+        state.report(1, "late".into());
+        assert!(state.rollback(3).is_none());
+        state.report(1, "late".into());
+        state.report(3, "current".into());
+        state.report(1, "late".into());
+        let (reason, previous) = state.rollback(3).unwrap();
+        assert_eq!(reason, "current");
+        assert!(previous.is_some());
+
+        state.report(4, "no fallback".into());
+        assert!(state.rollback(4).unwrap().1.is_none());
     }
 }

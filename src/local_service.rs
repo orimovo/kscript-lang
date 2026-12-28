@@ -348,7 +348,7 @@ fn program() -> Result<Vec<u8>> {
     let get = |tag: Option<&str>| {
         let from = tag.map_or(RELEASES.into(), |tag| format!("{RELEASES}/tag/{tag}"));
         format!(
-            "Download {} from {from} and save it as {}. Or name one that you have: --service /path/to/kscript-services.",
+            "Run the KScript installer again. Or download {} from {from} and save it as {}. Or name one that you have: --service /path/to/kscript-services.",
             asset(),
             path.display()
         )

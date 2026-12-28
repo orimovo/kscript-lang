@@ -237,8 +237,8 @@ class CatalogueChecks(unittest.TestCase):
     def test_service_and_soak_preflight_keep_local_builds(self):
         root = Path(__file__).resolve().parents[1] / ".github/workflows"
         service = (root / "library-service.yml").read_text()
-        save = (root / "prebuild.yml").read_text()
-        restore = (root / "ci.yml").read_text().split("\n  soak-build:")[1].split("\n  soak:")[0]
+        save = (root / "prebuild-linux.yml").read_text()
+        restore = (root / "ci-benchmarks.yml").read_text().split("\n  soak-build:")[1].split("\n  soak:")[0]
         self.assertIn("service-linux-x64-rust-1.95.0-release-v2-${{ steps.inputs.outputs.key || steps.main.outputs.commit }}", service)
         self.assertIn("preflight-key: *service-key", service)
         self.assertIn("steps.service.outputs.preflight-hit != 'true'", service)
@@ -253,7 +253,7 @@ class CatalogueChecks(unittest.TestCase):
         workflows = Path(__file__).resolve().parents[1] / ".github/workflows"
         build = (workflows / "library-service.yml").read_text(encoding="utf-8")
         tests = (workflows / "compatibility.yml").read_text(encoding="utf-8")
-        ci = (workflows / "ci.yml").read_text(encoding="utf-8")
+        ci = (workflows / "ci-package-x64.yml").read_text(encoding="utf-8")
         self.assertIn("commit: ${{ steps.main.outputs.commit }}", build)
         self.assertIn("id: main", build)
         self.assertIn("ref: refs/heads/main", build)
@@ -263,7 +263,7 @@ class CatalogueChecks(unittest.TestCase):
             self.assertNotIn("services/Cargo.toml", workflow)
         for workflow in (tests, build):
             self.assertNotIn("actions/cache", workflow)
-        self.assertIn("needs: [platforms, package-linux-dev, library-service]", ci)
+        self.assertIn("needs: [package-linux-dev, library-service]", ci)
         self.assertIn("needs.package-linux-dev.result == 'success'", ci)
         matrix, linux = ci.split("\n  package:\n")[1].split("\n  package-linux-dev:\n")
         self.assertIn("- {os: ubuntu-24.04, profile: dev}", matrix)
@@ -276,22 +276,23 @@ class CatalogueChecks(unittest.TestCase):
         self.assertIn("name: library-service-${{ inputs.service-attempt || needs.library-service.outputs.attempt }}", tests)
 
     def test_package_workers_prepare_early_and_require_their_own_producers(self):
-        ci = (Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml").read_text()
-        gate = ci.split("\n  ci-ok:\n")[1].split("permissions:")[0]
+        workflows = Path(__file__).resolve().parents[1] / ".github/workflows"
+        gate = (workflows / "ci.yml").read_text().split("\n  ci-ok:\n")[1]
+        ci = (workflows / "ci-package-x64.yml").read_text() + (workflows / "ci-package-macos.yml").read_text()
         for name in ("package", "package-linux-dev", "package-linux-minimal", "macos-binaries"):
-            self.assertIn(name + ",", gate)
+            self.assertIn(f'"{name}"', gate)
         jobs = {}
         for name in ("package-install", "package-growth", "package-attacks", "package-windows-attacks", "package-macos"):
             job = jobs[name] = ci.split("\n  " + name + ":\n")[1].split("\n\n")[0]
-            self.assertIn(name + ",", gate)
-            self.assertTrue(job.startswith("    needs: platforms\n"))
+            self.assertIn(f'"{name}"', gate)
+            self.assertNotIn("needs:", job)
             self.assertIn("actions: read", job)
             if name == "package-windows-attacks":
                 self.assertIn("'windows-2022'", job)
                 self.assertIn("steps: *attack-steps", job)
                 continue
             if name != "package-macos":
-                self.assertIn("needs.platforms.outputs.docs != 'true'", job)
+                self.assertIn("inputs.docs != 'true'", job)
             self.assertLess(job.index("tools/catalogue.py"), job.index("scurry/wait-artifacts@"))
             self.assertLess(job.index("scurry/wait-artifacts@"), job.index("actions/download-artifact@"))
             self.assertEqual(job.count("producers:"), job.count("scurry/wait-artifacts@"))
@@ -305,10 +306,15 @@ class CatalogueChecks(unittest.TestCase):
                              "package (windows-2022, minimal)"):
                 self.assertIn(producer, job)
         growth = jobs["package-growth"]
+        self.assertIn("half: [0, 1]", growth)
+        self.assertIn("--half ${{ matrix.half }}", growth)
+        self.assertIn("!cancelled() && matrix.half == 0", growth)
+        self.assertIn("name: growth-${{ matrix.half }}", growth)
         self.assertLess(growth.index("package: valgrind"), growth.index("names: package-ubuntu-24.04-dev"))
 
     def test_linux_cli_checks_need_the_two_linux_clis_and_install_uses_the_static_archive(self):
-        ci = (Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        workflows = Path(__file__).resolve().parents[1] / ".github/workflows"
+        ci = (workflows / "ci-package-x64.yml").read_text()
         self.assertIn("profile: [minimal, dev, static]", ci)
         self.assertIn("- {os: ubuntu-24.04, profile: minimal}", ci)
         self.assertIn("- {os: windows-2022, profile: static}", ci)
@@ -319,7 +325,7 @@ class CatalogueChecks(unittest.TestCase):
         self.assertIn("programs: [usual]", ci)
         self.assertEqual(ci.count("name: package-${{ matrix.os }}-production"), 2)
         self.assertEqual(ci.count("name: package-${{ matrix.os }}-minimal"), 2)
-        gate = ci.split("\n  ci-ok:\n")[1].split("permissions:")[0]
+        gate = (workflows / "ci.yml").read_text().split("\n  ci-ok:\n")[1]
         for job in ("package-linux-minimal", "package-linux-dev", "package-attacks", "package-windows-attacks"):
             self.assertIn(job, gate)
 
@@ -400,7 +406,7 @@ class CatalogueChecks(unittest.TestCase):
             pin = root / "catalogue.json"
             pin.write_text('{"tag": "catalog/45.1", "sha256": "' + "a" * 64 + '"}', encoding="utf-8")
             fetch = "      - run: python3 -B tools/catalogue.py fetch --output target\n"
-            for name in ("ci.yml", "release.yml", "docs.yml"):
+            for name in ("ci.yml", "ci-package-x64.yml", "ci-package-arm64.yml", "ci-package-macos.yml", "release.yml", "docs.yml"):
                 (root / name).write_text(fetch, encoding="utf-8")
             (root / "compatibility.yml").write_text(
                 "        with:\n          repository: orimovo/kscript-libraries\n          ref: refs/heads/main\n",
@@ -420,6 +426,7 @@ class CatalogueChecks(unittest.TestCase):
                     ("ci.yml", fetch + "  - uses: orimovo/kscript-libraries/.github/actions/catalog@" + "a" * 40),
                     ("docs.yml", fetch + "repository: orimovo/kscript-libraries\n  ref: " + "a" * 40),
                     ("compatibility.yml", "repository: orimovo/kscript-libraries\n  ref: " + "a" * 40),
+                    ("ci-package-arm64.yml", "no fetch"),
                     ("release.yml", "no fetch")):
                 original = (root / name).read_text(encoding="utf-8")
                 (root / name).write_text(broken, encoding="utf-8")

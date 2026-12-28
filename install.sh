@@ -136,6 +136,14 @@ install_kscript() (
             verified kscript-registry-v1.json 16384
             verified kscript-registry-v1.sig 64
         fi
+        # The developer profile has the services of its catalogue. Setup takes
+        # them by a variable, which the setup of an earlier release ignores.
+        unset KSCRIPT_SETUP_SERVICES
+        services=kscript-services-$os-$cpu
+        if grep -q "  $services\$" "$temp/SHA256SUMS"; then
+            verified "$services" 33554432
+            export KSCRIPT_SETUP_SERVICES="$temp/$services"
+        fi
         set -- --catalog "$temp/kscript-libraries-v1.json" --editor "$temp/kscript-ide.vsix"
         if [ -n "$developer" ]; then set -- "$@" --developer; fi
     fi

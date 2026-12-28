@@ -1244,6 +1244,14 @@ echo "Trying again in a moment"
 wait(100ms)
 ```
 
+## The computer
+
+`os.name` is `linux`, `macos` or `windows`. `script.dir` is the folder of the file that was started; in a built program it is the folder of the program. Neither needs a permission, and a variable or import of your own named `os` or `script` is used instead. `script.dir` is for your application's files: a package gets it as an argument (`KS_GRANT`).
+
+```kscript
+echo "Running on {os.name}"
+```
+
 ## Parallel blocks
 
 `parallel { name: value, ... }` evaluates independent values and returns one record. **Its reads can run at the same time.** Entries are still evaluated in the order written, and in `host` builds the file, provider and Redis reads of later ones are started early ([limits](security.md#reading-ahead)). Calculations are not sped up: only the experimental `parallel-exec` build feature joins those, in `kscript run` ([plan](../plans/plan-runtime.md#1-join-independent-expressions-within-one-scope)). Use a block for two or more slow reads. For small local files it costs slightly more than it saves.
@@ -1788,6 +1796,8 @@ policy Post {
 
 echo Post.edit({admin: true, name: "Ann"}, {owner: "Bo"})
 ```
+
+`policy Post(strict: true)` fails closed: a route whose function takes a `Post` needs one of its abilities, and so does one that takes any other type an ability of a strict policy takes, or it is `KS_POLICY`. One type is left out: the `auth.User` of `kscript/auth` that stands first in an ability, after the context. It is who acts, not what is acted on, so strict asks for nothing on a route whose function takes that user and no covered type. ⚠️ Strict does not check a create route, or any other whose ability takes only the user: guard it yourself. An `auth.User` in a later place, or another `User`, is covered. Test: `make_fields::a_strict_model_covers_its_routes_and_not_the_sign_in_pages`.
 
 Take the person from a provider or another trusted source. A path segment is the client's choice. Arguments are evaluated by the caller before the policy runs. Keep policies free of effects. Check: `cargo test --locked --all-features --test it function_guards::`.
 
@@ -3099,7 +3109,7 @@ export fn plusOne(x: int): int => x + 1
 | Attribute | Meaning | Check |
 | --- | --- | --- |
 | `@example { … }`, `@example("title") { … }` | Code written as a consumer would, with the declaring file imported under its package name. It may `import` and `assert` | `kscript test` runs each one. In a library, an example resolves imports as the library's source does: its own package, the libraries it declares and what those declare, from the nearest enclosing project that lists them. Other libraries in that project stay denied. An example has no host access and needs no lock |
-| `@deprecated`, `@deprecated(use: name)` | Use sites warn `KS_DEPRECATED` and carry `use` for the quick fix | `use:` must resolve, else `KS_DOC_LINK` |
+| `@deprecated`, `@deprecated(use: name)` | Use sites warn `KS_DEPRECATED` and carry `use` for the quick fix. `check --fix` writes it only for a call, `old(…)` in the same file or `alias.old(…)`, of a function whose whole body passes its parameters on to the new one, where both take and give the same, neither has a guard or an add-on, and the new one does not come back to the old. Everything else stays a suggestion | `use:` must resolve, else `KS_DOC_LINK` |
 | `@see(name, …)` | Cross-links | Each name must resolve, else `KS_DOC_LINK` |
 | `@category("Routing")` | Docs grouping | One string |
 | `@experimental` | Use sites report `KS_EXPERIMENTAL` as information | No arguments |

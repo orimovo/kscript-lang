@@ -49,6 +49,7 @@ jobs:
     # A called workflow cannot exceed its caller: ci-ok reads this run's jobs.
     permissions:
       actions: read
+      pull-requests: read
       contents: read
 
   # The pinned catalogue must pass the compatibility tests at this commit.
@@ -88,6 +89,9 @@ jobs:
           persist-credentials: false
       - name: Build and package static Linux x64 production
         if: matrix.os == 'ubuntu-24.04'
+        env:
+          # A smaller command (docs/performance.md). Not for test or developer builds.
+          RUSTFLAGS: -Cllvm-args=--inlinehint-threshold=50
         run: |
           target=x86_64-unknown-linux-musl
           rustup target add "$target"
@@ -117,7 +121,7 @@ jobs:
       - name: Fetch and verify the catalogue named by catalogue.json
         env:
           KSCRIPT_CATALOGUE_PUBLIC_KEY: ${{ vars.KSCRIPT_CATALOGUE_PUBLIC_KEY }}
-        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/catalogue.py fetch --output target
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/catalogue.py fetch --services --output target
       - name: Package developer tools
         run: ${{ env.BUILD }} ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/dist.py --bin-dir target/release --output dist
       - name: Install and run both archives
@@ -188,7 +192,7 @@ jobs:
       - name: Fetch and verify the catalogue named by catalogue.json
         env:
           KSCRIPT_CATALOGUE_PUBLIC_KEY: ${{ vars.KSCRIPT_CATALOGUE_PUBLIC_KEY }}
-        run: python3 -B tools/catalogue.py fetch --output target
+        run: python3 -B tools/catalogue.py fetch --services --output target
       - name: Require the publisher key in the developer CLI
         env:
           KEY: ${{ vars.KSCRIPT_CATALOGUE_PUBLIC_KEY }}

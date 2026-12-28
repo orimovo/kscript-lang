@@ -203,7 +203,9 @@ jobs:
     # compiler without the change and runs the part again.
     timeout-minutes: ${{ inputs.cli && 40 || 60 }}
     outputs:
-      passed: ${{ steps.libraries.outputs.passed }}
+      # The lanes share one output, which keeps the last value given to it. A lane
+      # where nothing passed gives none, so it hides no count of the others.
+      passed: ${{ steps.libraries.outputs.passed != '0' && steps.libraries.outputs.passed || '' }}
     defaults:
       run:
         shell: bash

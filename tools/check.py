@@ -83,7 +83,7 @@ def check_catalogue_pins(workflows, pin=ROOT / "catalogue.json"):
         if (any(ref != "refs/heads/main" for ref in refs)
                 or (refs and path.name not in ("compatibility.yml", "library-service.yml"))):
             raise ValueError(f"{path.name} checks out kscript-libraries outside the compatibility job")
-    for name in ("ci.yml", "release.yml", "docs.yml"):
+    for name in ("ci-package-x64.yml", "ci-package-arm64.yml", "ci-package-macos.yml", "release.yml", "docs.yml"):
         if "tools/catalogue.py" not in (workflows / name).read_text(encoding="utf-8"):
             raise ValueError(f"{name} must fetch the catalogue named by catalogue.json")
 

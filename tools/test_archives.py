@@ -221,17 +221,28 @@ class TestArchives(unittest.TestCase):
 
     def test_preflight_matches_all_suites_on_selected_platforms(self):
         root = Path(__file__).resolve().parents[1]
-        prebuild = (root / ".github/workflows/prebuild.yml").read_text()
+        workflows = root / ".github/workflows"
+        caller = (workflows / "prebuild.yml").read_text()
+        prebuild = (workflows / "prebuild-archive.yml").read_text()
+        self.assertEqual(caller.count("github.event.pull_request.head.repo.id == github.event.repository.id"), 6)
         self.assertIn("github.event.pull_request.head.repo.id == github.event.repository.id", prebuild)
         self.assertIn("ref: ${{ github.event.pull_request.head.sha }}", prebuild)
-        self.assertIn("cancel-in-progress: true", prebuild)
+        self.assertIn("cancel-in-progress: true", caller)
         self.assertIn("save-if: false", prebuild)
+        self.assertIn("run-name: Scurry PR ${{ github.event.pull_request.number }} at ${{ github.sha }}", caller)
+        self.assertEqual(WORKFLOW.count("preflight-merged: ${{ runner.environment == 'github-hosted' }}"), 3)
+        self.assertNotIn("save-if: ${{", prebuild)
         self.assertIn("preflight: save", prebuild)
         self.assertIn("preflight-path: target/tests.tar.zst", prebuild)
-        self.assertIn("os: [ubuntu-24.04, macos-15, windows-2022]", prebuild)
-        self.assertIn("suite: [default, host]", prebuild)
-        for os_name in ("macos-15", "windows-2022"):
-            self.assertIn(f"{{os: {os_name}, suite: parallel}}", prebuild)
+        self.assertIn("""inputs.os == 'ubuntu-24.04' && '["default","host"]' || '["default","host","parallel"]'""", prebuild)
+        self.assertIn("runs-on: ${{ inputs.os }}", prebuild)
+        for platform, runner in (("linux", "ubuntu-24.04"), ("windows", "windows-2022"), ("macos", "macos-15")):
+            file = f"prebuild-{platform}.yml"
+            self.assertIn(f"uses: ./.github/workflows/{file}", caller)
+            group = (workflows / file).read_text()
+            self.assertIn(f"uses: ./.github/workflows/prebuild-archive.yml\n    with:\n      os: {runner}\n", group)
+            self.assertNotIn("needs:", group)
+            self.assertIn(f'"{runner}"', prebuild)
         producer = WORKFLOW.split("      - id: identity\n")[1].split("      - if: matrix.suite !=")[0]
         self.assertIn("!inputs.candidate", producer)
         self.assertIn("refs/heads/mergify/merge-queue/", producer)

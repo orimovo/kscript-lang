@@ -152,6 +152,15 @@ Pull requests measure the default `--fast` build. The [nightly run](../.github/w
 
 [The deployed check](../tools/deployed.py) builds the web starter and the [issues benchmark](../benchmarks/application/issues.kscript), serves them as in production and compares startup instructions, instructions for each request, the peak of the program's own memory and the size of the file with [baseline.json](../benchmarks/growth/baseline.json). Over 10% more of any fails. It also reports resident memory, startup time, p50, p95 and p99 without failing on them. After an intended change, copy the figures the job prints into the baseline.
 
+For x86-64 Linux GNU release templates the build uses the same identical
+code folding as the CLI when Rust supplies LLD and no custom linker was
+selected. Those release templates also use four-byte function alignment for
+the image crate and four-byte loop alignment. Keep the image at
+optimisation level 2 with overflow checks. The deployed check measures the
+resulting standalone program, including its request instruction counts.
+Keep the baseline and its 10% limit unchanged when testing linker changes.
+
+
 The resident peak also counts pages of the program file and of shared libraries that the system has read ahead. One commit had 4,020 KiB on one machine and 4,180 KiB on another. The check therefore leaves the pages of files out, takes the smallest of seven starts and limits the size of the program file by itself. It does not limit a new shared library or a file that the program maps: only the reported resident peak shows those.
 
 | Peak of the `--fast` starter | KiB |
@@ -286,6 +295,17 @@ Timing uses the normal release build with counters disabled. Confirm a first mis
 | 26 December | [Scripts](../progress/2026-12-26-scripts.md): caught mistakes, places of failures, computed defaults, date sums, currencies and the log | 2,799,872 to 2,883,040 (+83,168 bytes), local builds on `6acc4068` | No single part was measured on its own | Unchanged | None needed |
 
 `cli_bytes` is fixed at 3,000,000 (approved by the user, 21 December). Step PRs do not raise it. Step 13 reviews the size before 1.0: duplicate generic code and a `cargo bloat` pass on musl.
+
+#### Less inlining in the Linux x64 production command
+
+28 December. `-Cllvm-args=--inlinehint-threshold=50` in `RUSTFLAGS`, for the static release build, the CI build that rehearses it and the performance job. Test and developer builds and other systems do not have it. It is in the workflows and [ci_profile.py](../tools/ci_profile.py), as the `RUSTFLAGS` of CI would override a Cargo setting. To undo it, take it out of those three files.
+
+| Linux x64 production, main at `85f24e25` | Without | With |
+| --- | ---: | ---: |
+| Static musl, bytes | 3,063,808 | 2,890,240 |
+| glibc, bytes | 3,109,960 | 2,938,136 |
+
+Its cost, in instructions counted by Callgrind on the static build: the run workloads change by −1% to +4%, very small scripts by about +10% and `check benchmarks/types/main.kscript` by +22%. The timed budgets did not show it beyond their spread.
 
 ### What a list of every mistake costs
 

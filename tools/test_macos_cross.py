@@ -9,14 +9,17 @@ import macos_cross
 
 class MacosCross(unittest.TestCase):
     def test_both_mac_suites_receive_the_same_two_builds(self):
-        ci = (Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml").read_text()
-        build, tests = ci.split("\n  macos-binaries:\n")[1].split("\n  performance:\n")[0].split("\n  package-macos:\n")
+        workflows = Path(__file__).resolve().parents[1] / ".github/workflows"
+        ci = (workflows / "ci-package-macos.yml").read_text()
+        caller = (workflows / "ci.yml").read_text().split("\n  package-apple-silicon:\n")[1].split("\n\n")[0]
+        build, tests = ci.split("\n  macos-binaries:\n")[1].split("\n  package-macos:\n")
         self.assertIn("profile: [prod, dev]", build)
         self.assertIn("name: macos-binaries-${{ matrix.profile }}", build)
-        self.assertIn("needs: platforms", tests)
-        self.assertIn("if: contains(fromJSON(needs.platforms.outputs.os), 'macos-15')", tests)
+        self.assertIn("needs: platforms", caller)
+        self.assertNotIn("needs:", tests)
+        self.assertIn("if: contains(fromJSON(needs.platforms.outputs.os), 'macos-15')", caller)
         self.assertIn("macos-binaries (prod)\n            macos-binaries (dev)", tests)
-        self.assertIn("if: *profile-event", build)
+        self.assertIn("if: inputs.restore", build)
         self.assertIn("steps.cross.outputs.hit != 'true'", build)
         self.assertIn("if: matrix.profile == 'dev' && inputs.candidate != ''", build)
         self.assertIn("CARGO_PROFILE_RELEASE_LTO: 'fat'", build)

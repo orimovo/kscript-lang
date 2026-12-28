@@ -8,12 +8,14 @@ KSCRIPT_CATALOGUE_PUBLIC_KEY verifies that signature (dist.py and setup).
 
   catalogue.py check [--not-older-than FILE]   validate catalogue.json
   catalogue.py fetch --output DIR              download and verify the pin
+  catalogue.py fetch --services --output DIR   also kscript-services of this machine
   catalogue.py pin TAG                         download TAG, rewrite the pin
 """
 import argparse
 from hashlib import sha256
 import json
 import os
+import platform
 from pathlib import Path
 import re
 import sys
@@ -30,6 +32,8 @@ EDITOR = "kscript-ide.vsix"
 INDEX = "kscript-registry-v1.json"
 SIGNATURE = "kscript-registry-v1.sig"
 LIMITS = {"SHA256SUMS": 65536, CATALOG: 4 * 1024 * 1024, EDITOR: 131072, INDEX: 16384, SIGNATURE: 64}
+SERVICES_LIMIT = 32 * 1024 * 1024
+SERVICES = "kscript-services" + (".exe" if os.name == "nt" else "")
 TAG = re.compile(r"catalog/([1-9][0-9]*)[.]([1-9][0-9]*)")
 DIGEST = re.compile(r"[0-9a-f]{64}")
 
@@ -79,7 +83,7 @@ def download(tag, name, opener=urllib.request.urlopen):
 
 
 def download_once(tag, name, opener):
-    limit = LIMITS[name]
+    limit = LIMITS.get(name, SERVICES_LIMIT)
     request = urllib.request.Request(f"{RELEASES}/{tag}/{name}", headers={"User-Agent": "kscript-catalogue"})
     with opener(request, timeout=60) as response:
         if not response.geturl().startswith("https://"):
@@ -138,19 +142,46 @@ def verify(pin, files):
     return keep
 
 
-def fetch(pin, output, opener=urllib.request.urlopen):
+def services_asset():
+    """The name of the kscript-services release asset for this machine."""
+    system = {"Linux": "linux", "Darwin": "macos", "Windows": "windows"}.get(platform.system())
+    cpu = {"x86_64": "x64", "amd64": "x64", "x64": "x64",
+           "aarch64": "arm64", "arm64": "arm64"}.get(platform.machine().lower())
+    if not system or not cpu:
+        raise ValueError(f"No kscript-services for {platform.system()} {platform.machine()}")
+    return f"kscript-services-{system}-{cpu}" + (".exe" if system == "windows" else "")
+
+
+def services(pin, files, opener):
+    """The program the signed index of a verified release names, and no other."""
+    if INDEX not in files:
+        return None
+    name = services_asset()
+    listed = json.loads(files[INDEX])["sha256"].get(name)
+    data = download(pin["tag"], name, opener)
+    if sha256(data).hexdigest() != listed:
+        raise ValueError(f"{name} does not match the signed index of {pin['tag']}")
+    return data
+
+
+def fetch(pin, output, opener=urllib.request.urlopen, with_services=False):
     files = {name: download(pin["tag"], name, opener) for name in ("SHA256SUMS", CATALOG, EDITOR)}
     if INDEX in checksums(files["SHA256SUMS"]):
         for name in (INDEX, SIGNATURE):
             files[name] = download(pin["tag"], name, opener)
     keep = verify(pin, files)
+    program = services(pin, keep, opener) if with_services else None
+    if program:
+        keep[SERVICES] = program
     output.mkdir(parents=True, exist_ok=True)
-    for name in (CATALOG, EDITOR, INDEX, SIGNATURE):
+    for name in (CATALOG, EDITOR, INDEX, SIGNATURE, SERVICES):
         path = output / name
         if path.is_symlink():
             raise ValueError(f"Refusing linked {path}")
         if name in keep:
             path.write_bytes(keep[name])
+            if name == SERVICES:
+                path.chmod(0o755)
         elif path.exists():
             path.unlink()  # Never pair a stale signature with this catalogue.
     return keep
@@ -165,6 +196,7 @@ def main(argv=None):
     fetcher.add_argument("--output", type=Path, required=True)
     # The compatibility job tests a newer release before anything pins it.
     fetcher.add_argument("--tag", help="test an unpinned tag, trusting its SHA256SUMS")
+    fetcher.add_argument("--services", action="store_true", help="also kscript-services, for packaging")
     commands.add_parser("newest").add_argument("tags", nargs="*")
     commands.add_parser("pin").add_argument("tag")
     args = parser.parse_args(argv)
@@ -199,7 +231,7 @@ def main(argv=None):
             check_not_older(pin, load_pin(args.not_older_than))
         print(f"{pin['tag']} {pin['sha256']}")
     else:
-        fetch(pin, args.output)
+        fetch(pin, args.output, with_services=args.services)
         print(f"Verified {pin['tag']} into {args.output}")
 
 

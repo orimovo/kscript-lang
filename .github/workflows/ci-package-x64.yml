@@ -1,0 +1,394 @@
+name: Linux and Windows x64 packages and libraries
+on:
+  workflow_call:
+    inputs:
+      candidate:
+        type: string
+        required: true
+      restore:
+        type: boolean
+        required: true
+      os:
+        type: string
+        required: true
+      docs:
+        type: string
+        required: true
+      libraries:
+        type: string
+        required: true
+      base:
+        type: string
+        required: true
+    outputs:
+      checks:
+        description: Child results for the required CI check
+        value: ${{ toJSON(jobs) }}
+
+permissions:
+  contents: read
+
+# A warning stops the build. Every workflow that shares a cache or a prebuilt
+# archive sets the same, as both are keyed on it.
+env:
+  RUSTFLAGS: -D warnings
+  KSCRIPT_TEST_DENY_WARNINGS: '1'
+
+jobs:
+  # Release builds run beside the tests, not after them. The minimal CLI and the
+  # developer tools are separate builds, so each has its own runner, and
+  # package-install, package-growth and package-attacks take them as artifacts.
+  package:
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    if: inputs.docs != 'true'
+    env: &package-env
+      KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
+      KSCRIPT_FAST_TARGET: ${{ matrix.os == 'ubuntu-24.04' && 'x86_64-unknown-linux-musl' || '' }}
+      KSCRIPT_TEST_NO_OPT: '1'
+      # As release.yml: Linux programs must start on Debian 12.
+      BUILD: ${{ matrix.os == 'ubuntu-24.04' && 'bash tools/debian12.sh' || '' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(inputs.os) }}
+        profile: [minimal, dev, static]
+        exclude:
+          - os: macos-15 # package-macos
+          - {os: ubuntu-24.04, profile: dev} # package-linux-dev
+          - {os: ubuntu-24.04, profile: minimal} # package-linux-minimal
+          - {os: windows-2022, profile: static}
+    # runner-warden (home-ci) when the repo variable for that OS is set, never for
+    # fork pull requests: their code always runs on GitHub's runners.
+    runs-on: &package-runner ${{ !startsWith(github.ref, 'refs/heads/mergify/merge-queue/') && !startsWith(github.head_ref, 'mergify/') && github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (matrix.os == 'ubuntu-24.04' && vars.WARDEN_LINUX || matrix.os == 'windows-2022' && vars.WARDEN_WINDOWS) || matrix.os }}
+    timeout-minutes: 25
+    steps: &package-steps
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.candidate || github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - if: runner.os == 'Linux'
+        run: rustup target add x86_64-unknown-linux-musl
+      - id: profile
+        if: inputs.restore
+        continue-on-error: true
+        uses: ./.github/actions/ci-profile
+        with:
+          mode: restore
+          profile: ${{ matrix.profile }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: steps.profile.outputs.hit != 'true'
+        with:
+          cache-bin: 'false'
+          # A cache for each build. The developer tools keep the key both had.
+          key: ${{ matrix.profile == 'dev' && 'package-debian-12' || format('package-debian-12-{0}', matrix.profile) }}
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+      # After rust-cache: a partial cache restore empties target/.
+      - name: Fetch the catalogue named by catalogue.json
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/catalogue.py fetch --output target
+      - if: steps.profile.outputs.hit != 'true' && (matrix.profile != 'dev' || !inputs.candidate)
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -I tools/ci_profile.py build ${{ matrix.profile }}
+      - name: Rehearse unsigned production preview
+        if: matrix.profile == 'minimal'
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/preview.py
+      - if: matrix.profile == 'minimal'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: package-${{ matrix.os }}-minimal
+          path: target/release/kscript${{ runner.os == 'Windows' && '.exe' || '' }}
+          if-no-files-found: error
+          retention-days: 3
+      - name: Build and package static production as a release does
+        if: matrix.profile == 'static'
+        run: |
+          target=x86_64-unknown-linux-musl
+          $BUILD python3 -B tools/dist.py --bin-dir "target/$target/release" --output dist --production --target "$target"
+      - name: Package production
+        if: matrix.profile == 'minimal' && runner.os != 'Linux'
+        run: ${{ env.BUILD }} ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/dist.py --bin-dir target/release --output dist --production
+      # Windows uses one build for both. Linux installs the static archive
+      # and tests the ordinary minimal CLI alongside the developer tools.
+      - if: matrix.profile == 'static' || (matrix.profile == 'minimal' && runner.os == 'Windows')
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: package-${{ matrix.os }}-production
+          path: dist/
+          if-no-files-found: error
+          retention-days: 3
+      # Thin LTO keeps the test installer inside the 32 MiB bootstrap limit.
+      # A release candidate keeps full optimisation.
+      - if: matrix.profile == 'dev' && inputs.candidate != ''
+        env:
+          CARGO_PROFILE_RELEASE_LTO: 'fat'
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '1'
+        run: ${{ env.BUILD }} cargo build --locked --release --features host,mcp,fmt,lsp,debug,ide,fast-build --bins
+      - if: matrix.profile == 'dev'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: package-${{ matrix.os }}-dev
+          path: |
+            target/release/kscript${{ runner.os == 'Windows' && '.exe' || '' }}
+            target/release/kscript-fmt${{ runner.os == 'Windows' && '.exe' || '' }}
+            target/release/kscript-css${{ runner.os == 'Windows' && '.exe' || '' }}
+          if-no-files-found: error
+          retention-days: 3
+
+  # Compile the ordinary Linux CLI at the same time as its static installer.
+  package-linux-minimal:
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    if: inputs.docs != 'true'
+    strategy:
+      matrix:
+        os: [ubuntu-24.04]
+        profile: [minimal]
+    env: *package-env
+    runs-on: *package-runner
+    timeout-minutes: 25
+    steps: *package-steps
+
+  # Compatibility and growth use only the Linux developer artifact.
+  package-linux-dev:
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    if: inputs.docs != 'true'
+    strategy:
+      matrix:
+        os: [ubuntu-24.04]
+        profile: [dev]
+    env: *package-env
+    runs-on: *package-runner
+    timeout-minutes: 25
+    steps: *package-steps
+
+  # Build once alongside the CLI, including on a cold runner.
+  library-service:
+    if: inputs.libraries == 'true'
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/library-service.yml
+    with:
+      preflight: ${{ !inputs.candidate && ((github.event_name == 'push' && startsWith(github.ref, 'refs/heads/mergify/merge-queue/')) || (github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && github.ref != 'refs/heads/main')) && 'restore' || 'off' }}
+
+  # The tests of kscript-libraries on this compiler, with the CLI package built. A
+  # change to the language can break every library while all other jobs pass.
+  libraries:
+    needs: [package-linux-dev, library-service]
+    # A failed service build still leaves the package-only checks runnable.
+    if: >-
+      !cancelled() && inputs.libraries == 'true' &&
+      needs.package-linux-dev.result == 'success' && needs.library-service.outputs.commit != ''
+    uses: ./.github/workflows/compatibility.yml
+    with:
+      ref: ${{ github.sha }}
+      cli: package-ubuntu-24.04-dev
+      service-commit: ${{ needs.library-service.outputs.commit }}
+      service-attempt: ${{ needs.library-service.outputs.attempt }}
+      base: ${{ inputs.base }}
+
+  # Workers start with the producers. Each waits only for its own artifacts.
+  # The caller requires every producer even when an upload precedes other checks.
+  package-install:
+    if: inputs.docs != 'true'
+    permissions:
+      contents: read
+      actions: read
+    env:
+      KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
+      KSCRIPT_FAST_TARGET: ${{ matrix.os == 'ubuntu-24.04' && 'x86_64-unknown-linux-musl' || '' }}
+      KSCRIPT_TEST_NO_OPT: '1'
+      # As release.yml: Linux programs must start on Debian 12.
+      BUILD: ${{ matrix.os == 'ubuntu-24.04' && 'bash tools/debian12.sh' || '' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(inputs.os) }}
+        exclude:
+          - os: macos-15 # package-macos
+    # runner-warden (home-ci) when the repo variable for that OS is set, never for
+    # fork pull requests: their code always runs on GitHub's runners.
+    runs-on: ${{ !startsWith(github.ref, 'refs/heads/mergify/merge-queue/') && !startsWith(github.head_ref, 'mergify/') && github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (matrix.os == 'ubuntu-24.04' && vars.WARDEN_LINUX || matrix.os == 'windows-2022' && vars.WARDEN_WINDOWS) || matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.candidate || github.sha }}
+          persist-credentials: false
+      - name: Fetch the catalogue named by catalogue.json
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/catalogue.py fetch --services --output target
+      - if: runner.os == 'Linux'
+        run: bash tools/debian12.sh true
+      - uses: orimovo/scurry/wait-artifacts@v0.3.0-beta.5
+        with:
+          names: package-${{ matrix.os }}-dev
+          producers: ${{ runner.os == 'Linux' && 'package-linux-dev (ubuntu-24.04, dev)' || 'package (windows-2022, dev)' }}
+          timeout: 1200
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: package-${{ matrix.os }}-dev
+          path: target/release
+      # Artifacts drop the executable bit.
+      - shell: bash
+        run: chmod +x target/release/*
+      - name: Check synthetic site migrations on VM and standalone
+        if: runner.os == 'Linux'
+        run: python3 -B tests/compatibility/migration.py --kscript target/release/kscript
+      - name: Package developer tools
+        run: ${{ env.BUILD }} ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/dist.py --bin-dir target/release --output dist
+      - uses: orimovo/scurry/wait-artifacts@v0.3.0-beta.5
+        with:
+          names: package-${{ matrix.os }}-production
+          producers: ${{ runner.os == 'Linux' && 'package (ubuntu-24.04, static)' || 'package (windows-2022, minimal)' }}
+          timeout: 1200
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: package-${{ matrix.os }}-production
+          path: dist
+      - shell: bash
+        run: chmod +x dist/kscript-setup-*
+      - name: Install prebuilt archives without build tools
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tests/installer/smoke.py --dist dist ${{ runner.os == 'Windows' && '--workers 3' || '' }}
+      - name: Install and run both archives on Debian 12
+        if: runner.os == 'Linux'
+        run: bash tests/installer/debian12.sh dist
+      - name: Run the first application guide without build tools
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tests/installer/guide.py target/release/kscript${{ runner.os == 'Windows' && '.exe' || '' }}
+      - name: Compile and run the samples of the home page
+        if: runner.os == 'Linux'
+        run: KSCRIPT=target/release/kscript python3 -B tools/test_site_samples.py
+      - name: Verify managed uninstall and user file preservation
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tests/installer/uninstall.py --dist dist
+
+  # Linux only: the instruction profiler counts what built applications run.
+  package-growth:
+    strategy:
+      fail-fast: false
+      matrix:
+        half: [0, 1]
+    if: inputs.docs != 'true'
+    permissions:
+      contents: read
+      actions: read
+    env:
+      KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
+      KSCRIPT_FAST_TARGET: x86_64-unknown-linux-musl
+      KSCRIPT_TEST_NO_OPT: '1'
+    runs-on: ${{ !startsWith(github.ref, 'refs/heads/mergify/merge-queue/') && !startsWith(github.head_ref, 'mergify/') && github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.WARDEN_LINUX || 'ubuntu-24.04' }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.candidate || github.sha }}
+          persist-credentials: false
+      - run: rustup target add x86_64-unknown-linux-musl
+      - name: Fetch the catalogue named by catalogue.json
+        run: python3 -B tools/catalogue.py fetch --output target
+      - name: Install the instruction profiler
+        uses: ./.github/actions/apt
+        with:
+          package: valgrind
+      - uses: orimovo/scurry/wait-artifacts@v0.3.0-beta.5
+        with:
+          names: package-ubuntu-24.04-dev
+          producers: package-linux-dev (ubuntu-24.04, dev)
+          timeout: 1200
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: package-ubuntu-24.04-dev
+          path: target/release
+      # Artifacts drop the executable bit.
+      - run: chmod +x target/release/*
+      - name: Check how the cost of each operation grows in built applications
+        run: |
+          mkdir -p target/growth
+          python3 -B tools/growth.py --kscript target/release/kscript --backends fast --half ${{ matrix.half }} --json target/growth/growth.json
+      - name: Compare deployed web applications with their baseline
+        if: ${{ !cancelled() && matrix.half == 0 }}
+        run: python3 -B tools/deployed.py --kscript target/release/kscript --backends fast --json target/growth/deployed.json
+      - name: Save the growth figures including failed comparisons
+        if: ${{ !cancelled() && hashFiles('target/growth/*.json') != '' }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: growth-${{ matrix.half }}
+          path: target/growth/
+          if-no-files-found: error
+          retention-days: 14
+
+  package-attacks:
+    if: inputs.docs != 'true'
+    permissions:
+      contents: read
+      actions: read
+    env: &attack-env
+      KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
+      KSCRIPT_FAST_TARGET: ${{ matrix.os == 'ubuntu-24.04' && 'x86_64-unknown-linux-musl' || '' }}
+      KSCRIPT_TEST_NO_OPT: '1'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04]
+        # `build --native` programs have a runner of their own, on Linux: the
+        # compiler takes about a minute for them.
+        programs: [usual, native-main, native-plain]
+    # runner-warden (home-ci) when the repo variable for that OS is set, never for
+    # fork pull requests: their code always runs on GitHub's runners.
+    runs-on: &attack-runner ${{ !startsWith(github.ref, 'refs/heads/mergify/merge-queue/') && !startsWith(github.head_ref, 'mergify/') && github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (matrix.os == 'ubuntu-24.04' && vars.WARDEN_LINUX || matrix.os == 'windows-2022' && vars.WARDEN_WINDOWS) || matrix.os }}
+    timeout-minutes: 45
+    steps: &attack-steps
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.candidate || github.sha }}
+          persist-credentials: false
+      - if: runner.os == 'Linux'
+        run: rustup target add x86_64-unknown-linux-musl
+      - name: Fetch the catalogue named by catalogue.json
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/catalogue.py fetch --output target
+      - uses: orimovo/scurry/wait-artifacts@v0.3.0-beta.5
+        with:
+          names: |
+            package-${{ matrix.os }}-minimal
+            package-${{ matrix.os }}-dev
+          producers: |
+            ${{ runner.os == 'Linux' && 'package-linux-minimal (ubuntu-24.04, minimal)' || 'package (windows-2022, minimal)' }}
+            ${{ runner.os == 'Linux' && 'package-linux-dev (ubuntu-24.04, dev)' || 'package (windows-2022, dev)' }}
+          timeout: 1200
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: package-${{ matrix.os }}-minimal
+          path: target/minimal
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: package-${{ matrix.os }}-dev
+          path: target/release
+      # Artifacts drop the executable bit.
+      - shell: bash
+        run: chmod +x target/release/* target/minimal/*
+      - name: Send hostile traffic to a built application
+        shell: bash
+        run: >-
+          ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tests/attacks/attacks.py
+          target/release/kscript${{ runner.os == 'Windows' && '.exe' || '' }}
+          --production target/minimal/kscript${{ runner.os == 'Windows' && '.exe' || '' }}
+          --targets ${{ matrix.programs == 'native-main' && 'native --entry main' || matrix.programs == 'native-plain' && 'native --entry plain' || runner.os == 'Linux' && 'build,static,vm' || 'build,vm' }}
+
+  package-windows-attacks:
+    if: contains(fromJSON(inputs.os), 'windows-2022') && inputs.docs != 'true'
+    permissions:
+      contents: read
+      actions: read
+    env: *attack-env
+    strategy:
+      matrix:
+        os: [windows-2022]
+        programs: [usual]
+    runs-on: *attack-runner
+    timeout-minutes: 45
+    steps: *attack-steps

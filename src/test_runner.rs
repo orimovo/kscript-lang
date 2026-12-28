@@ -175,6 +175,10 @@ fn execute(graph: &[modules::Module], broken: &mut dyn FnMut(Value) -> Value) ->
     crate::checked::thrown();
     #[cfg(all(feature = "testing", feature = "host"))]
     let before = settings().timeout.map(crate::system::within);
+    #[cfg(feature = "host")]
+    if let Some(entry) = graph.first() {
+        crate::system::script_at(&entry.path);
+    }
     let mut output = Output::held();
     let started = std::time::Instant::now();
     let result = code.program.run_to(
@@ -513,7 +517,7 @@ fn suite(
     file: &Path,
     run: &Run,
     pick: &Pick,
-    give: impl FnOnce() -> Result<Vec<String>>,
+    mut give: impl FnMut() -> Result<Vec<String>>,
     mut report: impl FnMut(&str, Option<&str>, Outcome),
 ) -> Result<()> {
     let strict = run.locked;
@@ -546,27 +550,35 @@ fn suite(
         false => all(first),
     };
     locked(&graph, strict, false)?;
-    let mut grants = give()?;
     let library =
         graph[0].project.library || under_library(file, &run.paths) || spawn::told_library();
-    if library {
-        grants = without(&grants, &OUTSIDE);
-    }
-    grant(&grants)?;
-    #[cfg(feature = "host")]
-    crate::test_app::offer(
-        (!graph[0].project.library).then_some(&*graph[0].project.root),
-        &grants,
-        strict,
-    );
-    #[cfg(feature = "host")]
-    {
-        // A test of a library reaches the files of that library only.
-        let project = &graph[0].project;
-        let root = project.folder.as_ref().unwrap_or(&project.root);
-        let root = root.canonicalize().unwrap_or_else(|_| root.clone());
-        calls::offer(file, &root, &grants, strict, library, run.downloads);
-    }
+    // Gives the next cases their rights, and with `--temp-data` their data.
+    let mut arm = |graph: &[modules::Module]| -> Result<()> {
+        let mut grants = give()?;
+        if library {
+            grants = without(&grants, &OUTSIDE);
+        }
+        grant(&grants)?;
+        #[cfg(feature = "host")]
+        crate::test_app::offer(
+            (!graph[0].project.library).then_some(&*graph[0].project.root),
+            &grants,
+            strict,
+        );
+        #[cfg(feature = "host")]
+        {
+            // A test of a library reaches the files of that library only.
+            let project = &graph[0].project;
+            let root = project.folder.as_ref().unwrap_or(&project.root);
+            let root = root.canonicalize().unwrap_or_else(|_| root.clone());
+            calls::offer(file, &root, &grants, strict, library, run.downloads);
+        }
+        Ok(())
+    };
+    arm(&graph)?;
+    // The first case takes what was just given.
+    #[cfg_attr(not(feature = "host"), allow(unused_mut, unused_variables))]
+    let mut used = false;
     let takes_none = |f: &crate::syntax::Function| f.params.is_empty();
     let setup = graph[0].stmts.iter().find_map(|stmt| match &stmt.kind {
         S::Fn(f) if f.name == "beforeEach" => Some(takes_none(f)),
@@ -574,6 +586,13 @@ fn suite(
     });
     if setup == Some(false) {
         return Err(json!({"code":"KS_TEST_ARGUMENT","case":"beforeEach"}));
+    }
+    let teardown = graph[0].stmts.iter().find_map(|stmt| match &stmt.kind {
+        S::Fn(f) if f.name == "afterEach" => Some(takes_none(f)),
+        _ => None,
+    });
+    if teardown == Some(false) {
+        return Err(json!({"code":"KS_TEST_ARGUMENT","case":"afterEach"}));
     }
     let source = fs::read_to_string(file).map_err(|_| json!({"code":"KS_INPUT"}))?;
     let mut marks = select::marks(&source);
@@ -728,6 +747,10 @@ fn suite(
             }
         };
         for (name, stmts) in runs {
+            #[cfg(feature = "host")]
+            if std::mem::replace(&mut used, true) && settings().data_each_case {
+                arm(&graph)?;
+            }
             graph[0].stmts.extend(stmts);
             let mut outcome = execute(&graph, &mut broken);
             graph[0].stmts.truncate(length);
@@ -735,6 +758,17 @@ fn suite(
             let calls = outcome.failure.as_mut().and_then(|e| e.get_mut("calls"));
             if let Some(calls) = calls.and_then(Value::as_array_mut) {
                 calls.retain(|c| c["function"] != "" || c["start"] != start || c["end"] != end);
+            }
+            // In a run of its own, so it also follows a case that an `assert`
+            // ended. A case that was left out has nothing to take down.
+            if teardown.is_some() && outcome.skipped.is_none() {
+                graph[0].stmts.push(statement(call("afterEach", vec![])));
+                let after = execute(&graph, &mut broken);
+                graph[0].stmts.truncate(length);
+                outcome.output.push_str(&after.output);
+                outcome.took += after.took;
+                // What ended the case is told before what failed after it.
+                outcome.failure = outcome.failure.or(after.failure);
             }
             report(&name, about, outcome);
         }

@@ -671,3 +671,26 @@ fn check_watch_checks_again_after_a_saved_file() {
     assert!(!first.contains("KS_NAME"), "{first}");
     assert!(second.contains("KS_NAME"), "{second}");
 }
+
+/// Parity row 14-009.
+#[test]
+fn after_each_runs_after_every_case_also_a_failed_one() {
+    let p = Project::new("after");
+    p.write(
+        "a.test.kscript",
+        "fn afterEach() { echo 'down' }\nfn testFails() { assert(1 == 2) }\nfn testPasses() { echo 'up' }\n",
+    );
+    let report = p.test(&[]);
+    let cases = &report["result"]["cases"];
+    assert_eq!(cases[0]["output"], "down\n", "{report}");
+    assert_eq!(cases[0]["diagnostic"]["code"], "KS_ASSERT", "{report}");
+    assert_eq!(cases[1]["passed"], true, "{report}");
+    // A failure of it fails a case that passed.
+    p.write(
+        "a.test.kscript",
+        "fn afterEach() { assert(false) }\nfn testPasses() {}\n",
+    );
+    assert_eq!(p.test(&[])["result"]["failed"], 1);
+    p.write("a.test.kscript", "fn afterEach(n: int) {}\nfn testA() {}\n");
+    assert!(p.test(&[]).to_string().contains("KS_TEST_ARGUMENT"));
+}

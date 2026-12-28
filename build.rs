@@ -143,22 +143,30 @@ fn link_once() {
     if env::var("RUSTC_LINKER").is_ok_and(|linker| linker.ends_with("rust-lld")) {
         return option("--icf=all".into());
     }
-    // The C compiler links. It finds LLD in the toolchain, where there is one.
-    let sysroot = Command::new(env::var_os("RUSTC").unwrap())
+    if let Some(flags) = folding_flags() {
+        for flag in flags {
+            option(flag);
+        }
+    }
+}
+
+// Both Cargo and the fast-build templates use the same bundled linker.
+fn folding_flags() -> Option<[String; 3]> {
+    let found = Command::new(env::var_os("RUSTC")?)
         .args(["--print", "sysroot"])
-        .output();
-    let folder = sysroot.ok().map(|found| {
-        PathBuf::from(String::from_utf8_lossy(&found.stdout).trim())
-            .join("lib/rustlib")
-            .join(env::var("HOST").unwrap())
-            .join("bin/gcc-ld")
-    });
-    let Some(folder) = folder.filter(|f| f.join("ld.lld").exists()) else {
-        return;
-    };
-    option(format!("-B{}", folder.display()));
-    option("-fuse-ld=lld".into());
-    option("-Wl,--icf=all".into());
+        .output()
+        .ok()?;
+    let folder = PathBuf::from(std::str::from_utf8(&found.stdout).ok()?.trim())
+        .join("lib/rustlib")
+        .join(env::var_os("HOST")?)
+        .join("bin/gcc-ld");
+    (found.status.success() && folder.is_absolute() && folder.join("ld.lld").is_file()).then(|| {
+        [
+            format!("-B{}", folder.display()),
+            "-fuse-ld=lld".into(),
+            "-Wl,--icf=all".into(),
+        ]
+    })
 }
 
 // The parser and the checker recurse, and stop at their nesting limit. Linux and
@@ -297,9 +305,14 @@ fn templates(
         if windows {
             command.env("CARGO_PROFILE_IMAGE_OPT_LEVEL", "s");
         }
-        let status = command
+        // Keep the optimiser and overflow checks. Use four-byte function
+        // alignment for the GNU host runtime to reduce padding between functions.
+        let compact =
+            target == "x86_64-unknown-linux-gnu" && env::var("PROFILE").as_deref() == Ok("release");
+        command
             .args([
-                "build",
+                if compact { "rustc" } else { "build" },
+                "--lib",
                 "--package",
                 "kscript-image",
                 "--frozen",
@@ -311,9 +324,16 @@ fn templates(
                 target,
                 "--target-dir",
             ])
-            .arg(&dir)
-            .status()
-            .expect("Cannot build the KScript host");
+            .arg(&dir);
+        if compact {
+            // Limit loop padding without changing the inliner.
+            command.args([
+                "--",
+                "-Cllvm-args=-align-all-functions=2",
+                "-Cllvm-args=-align-loops=4",
+            ]);
+        }
+        let status = command.status().expect("Cannot build the KScript host");
         assert!(status.success(), "Failed to build the KScript host");
         dir.join(target).join("image")
     } else {
@@ -367,6 +387,19 @@ fn templates(
             let mut flag = std::ffi::OsString::from("-Clinker=");
             flag.push(linker);
             command.arg(flag);
+        }
+        if target == "x86_64-unknown-linux-gnu"
+            && env::var_os("RUSTC_LINKER").is_none()
+            && env::var("PROFILE").as_deref() == Ok("release")
+            && let Some(flags) = folding_flags()
+        {
+            for flag in flags {
+                command.arg(format!("-Clink-arg={flag}"));
+            }
+            // Addresses to correct at the start take a bit each and not 24
+            // bytes, as with musl. A built program for GNU needs glibc 2.36,
+            // which reads them; an older one refuses it at the start.
+            command.arg("-Clink-arg=-Wl,-z,pack-relative-relocs");
         }
         // A built program aborts on a panic too.
         command.args(discard);

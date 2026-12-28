@@ -67,6 +67,21 @@ class Profiles(unittest.TestCase):
                 os.environ["SDKROOT"] = "other"
                 self.assertNotEqual(key, profile.identity(cmd, flags))
 
+    def test_intel_profiles_use_the_native_recipe_and_bind_the_sdk(self):
+        for name in ("minimal", "dev"):
+            cmd, flags = profile.recipe("intel-" + name, "macOS", "ARM64")
+            native, settings = profile.recipe(name, "macOS", "X64")
+            self.assertEqual((cmd, flags), (native + ["--target", "x86_64-apple-darwin"], settings))
+            self.assertEqual(profile.names("intel-" + name, "macOS"), profile.names(name, "macOS"))
+            with patch.object(profile.subprocess, "check_output", return_value="compiler") as read:
+                key = profile.identity(cmd, flags)
+                read.side_effect = lambda argv, **kw: "new SDK" if argv[0] == "xcrun" else "compiler"
+                self.assertNotEqual(profile.identity(cmd, flags), key)
+            with patch.dict(os.environ, RUNNER_OS="macOS", RUNNER_ARCH="X64"), patch.object(profile, "install") as stage:
+                profile.main("install", "intel-" + name)
+                stage.assert_called_once_with(Path(f"target/preflight-intel-{name}.zip"), Path("target/release"),
+                                              profile.names(name, "macOS"))
+
     def test_key_includes_profile_and_environment(self):
         with patch.object(profile.subprocess, "check_output", return_value="compiler"):
             command, flags = profile.recipe("dev", "Linux", "X64")
@@ -112,10 +127,56 @@ class Profiles(unittest.TestCase):
                 profile.install(path, root, profile.names("dev", "Linux"))
             self.assertEqual((root / "kscript").read_bytes(), b"previous")
 
+    def test_pr_dependencies_use_the_main_producers_job_names(self):
+        workflows = ROOT / ".github/workflows"
+        prebuild = (workflows / "prebuild-linux.yml").read_text()
+        ci = (workflows / "ci-package-x64.yml").read_text() + (workflows / "ci-package-arm64.yml").read_text()
+        package = (workflows / "prebuild-package.yml").read_text()
+        # The pinned rust-cache action appends GITHUB_JOB to key. shared-key
+        # instead takes the complete prefix, including the original job name.
+        for suffix, job in (("", "package"), ("-minimal", "package"), ("-static", "package"),
+                            ("", "package-linux-dev"), ("-minimal", "package-linux-minimal"),
+                            ("", "package-linux-arm64"), ("", "package-native")):
+            self.assertIn(f"\n  {job}:\n", ci)
+            self.assertIn(f"'package-debian-12{suffix}-{job}'", package)
+        self.assertIn("shared-key: soak-soak-build", prebuild)
+        self.assertIn("shared-key: docs-build", prebuild)
+        for workflow in (package, prebuild):
+            self.assertEqual(workflow.count("Swatinem/rust-cache@"), workflow.count("save-if: false"))
+        self.assertIn("shared-key: intel-${{ matrix.profile }}-cross", (workflows / "intel.yml").read_text())
+
+    def test_native_preflight_runs_the_same_nine_jobs_in_four_groups(self):
+        workflows = ROOT / ".github/workflows"
+        prebuild = (workflows / "prebuild.yml").read_text()
+        package = (workflows / "prebuild-package.yml").read_text()
+        call = "uses: ./.github/workflows/prebuild-package.yml"
+        self.assertEqual(prebuild.count(call), 2)
+        for group, runner in (("linux-x64", "ubuntu-24.04"), ("linux-arm64", "ubuntu-24.04-arm"),
+                              ("windows-x64", "windows-2022"), ("windows-arm64", "windows-11-arm")):
+            job = prebuild.split(f"\n  package-{group}:\n")[1].split("\n\n")[0]
+            self.assertIn("github.event.pull_request.head.repo.id == github.event.repository.id", job)
+            if group.endswith("-x64"):
+                file = f"prebuild-{group.split('-')[0]}.yml"
+                self.assertIn(f"uses: ./.github/workflows/{file}", job)
+                job = (workflows / file).read_text().split("  package:")[1].split("\n\n")[0]
+            self.assertIn(call, job)
+            self.assertIn(f"os: {runner}", job)
+            self.assertNotIn("needs:", job)
+        self.assertIn("runs-on: ${{ inputs.os }}", package)
+        self.assertIn("fail-fast: false", package)
+        self.assertIn("""inputs.os == 'ubuntu-24.04' && '["minimal","dev","static"]' || '["minimal","dev"]'""", package)
+        self.assertIn("ref: ${{ github.event.pull_request.head.sha }}", package)
+        self.assertIn("RUSTFLAGS: -D warnings", package)
+        self.assertIn("KSCRIPT_TEST_DENY_WARNINGS: '1'", package)
+        self.assertIn("if: inputs.os == 'windows-11-arm'", package)
+        self.assertLess(package.index("tools/dist.py"), package.index("mode: save"))
+        self.assertIn("profile: ${{ matrix.profile }}", package)
+
     def test_ci_fallback_and_release_isolation(self):
-        ci = (ROOT / ".github/workflows/ci.yml").read_text()
+        ci = "".join((ROOT / ".github/workflows" / file).read_text()
+                     for file in ("ci-package-x64.yml", "ci-package-arm64.yml", "ci.yml"))
         prebuild = (ROOT / ".github/workflows/prebuild.yml").read_text()
-        self.assertIn("if: &profile-event ${{ !inputs.candidate", ci)
+        self.assertIn("restore: &profile-event ${{ !inputs.candidate", ci)
         self.assertIn("github.ref_type == 'branch' && github.ref != 'refs/heads/main'", ci)
         for step in ("minimal", "dev", "profile"):
             block = ci.split("      - id: " + step + "\n")[1]
@@ -123,10 +184,30 @@ class Profiles(unittest.TestCase):
             self.assertIn(f"if: steps.{step}.outputs.hit != 'true'", block)
         self.assertIn("CARGO_PROFILE_RELEASE_LTO: 'fat'", ci)
         self.assertIn("bash tests/installer/debian12.sh dist", ci)
-        self.assertIn("package-native", ci.split("  ci-ok:\n")[1].split("permissions:")[0])
+        self.assertIn("package-native", ci.split("  ci-ok:\n")[1])
         self.assertIn("env.NATIVE", ci)
         self.assertIn("steps.dev.outcome == 'skipped' && 'build-full' || 'build'", ci)
-        for os_name in ("macos-15-intel", "windows-11-arm", "ubuntu-24.04-arm"):
+        intel = (ROOT / ".github/workflows/intel.yml").read_text()
+        for caller in (ci, prebuild):
+            self.assertIn("uses: ./.github/workflows/intel.yml", caller)
+        self.assertIn("package-intel", ci.split("  ci-ok:\n")[1].split("permissions:")[0])
+        cross, verify = intel.split("\n  verify:\n")
+        self.assertIn("runs-on: macos-15\n", cross)
+        self.assertIn("rustup target add x86_64-apple-darwin", cross)
+        self.assertIn("runs-on: macos-15-intel", verify)
+        self.assertIn("needs: production", verify)
+        self.assertIn("profile: [minimal]", cross.split("  production:")[1])
+        self.assertIn("profile: [dev]", cross.split("  production:")[0])
+        self.assertIn("steps: *cross-steps", cross)
+        self.assertLess(verify.index("--output dist --production"), verify.index("scurry/wait-artifacts@"))
+        self.assertLess(verify.index("scurry/wait-artifacts@"), verify.index("name: intel-dev-"))
+        self.assertIn("if: github.run_attempt == '1'", verify)
+        for name in ("minimal", "dev"):
+            self.assertIn("name: intel-" + name + "-${{ github.run_attempt }}", verify)
+            self.assertIn("if ! python3 -I tools/ci_profile.py install intel-" + name, verify)
+            self.assertIn("python3 -I tools/ci_profile.py build " + name, verify)
+        self.assertEqual(verify.count("tools/dist.py"), 2)
+        for os_name in ("windows-11-arm", "ubuntu-24.04-arm"):
             self.assertIn(os_name, ci)
             self.assertIn(os_name, prebuild)
         self.assertNotIn("preflight", (ROOT / ".github/workflows/release.yml").read_text())

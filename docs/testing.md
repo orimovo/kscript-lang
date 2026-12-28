@@ -80,6 +80,7 @@ fn testTrims(row: Trim) { assert(row.input->trim() == row.want) }
 | Write | It does |
 | --- | --- |
 | `fn beforeEach()` | Runs before every test of the file. A test with one parameter gets what it gives |
+| `fn afterEach()` | Runs after every test that was not skipped, also one that failed, in a run of its own: it takes down files and rows, not values of the test. A passed test whose `afterEach` fails has failed |
 | `@cases(trims)` | One test for each row that `trims()` gives, named `testTrims[leading spaces]` from the row's `name`, else `testTrims[0]` |
 | `/// sentence` above a test | The report shows it, and `--filter` finds it |
 | `test.skip("needs mail")` of `kscript/test` | The test counts as skipped, not as passed |
@@ -329,6 +330,60 @@ With port 0 each gets a free port. To send requests from the test itself, the ru
 
 `clock.sleep(time)` of `kscript/clock` waits. It needs no right, and the end of a request or of `--deadline` stops it.
 
+## A page of tests to practise with
+
+Save this as `practise.test.kscript`, run `kscript test practise.test.kscript`, then break a line and read what the failure says.
+
+```kscript test
+struct Item {
+    name: string
+    price: money
+}
+
+fn total(items: list<Item>): money {
+    var sum = GBP0
+    for item in items { sum += item.price }
+    return sum
+}
+
+fn discounted(amount: money, percent: int): money => amount - amount * percent / 100
+
+fn beforeEach(): list<Item> => [Item(name: "Tea", price: GBP3.50), Item(name: "Cake", price: GBP2.25)]
+
+fn testTotal(items: list<Item>) {
+    assert(total(items) == GBP5.75)
+}
+
+fn testEmptyBasket(_items: list<Item>) {
+    assert(total([]) == GBP0)
+}
+
+fn rates(): list<int> => [0, 10, 100]
+
+/// One case for each row.
+@cases(rates)
+fn testDiscountNeverRaises(rate: int) {
+    assert(discounted(GBP8, rate) <= GBP8)
+}
+
+/// A mistake in a value can be caught and asserted on.
+fn testMissingItem(items: list<Item>) {
+    let name = items[5].name catch Index => "none"
+    assert(name == "none")
+}
+
+/// A thrown failure is caught by its name.
+fn testRefusal(_items: list<Item>) {
+    let answer = refuse(-1) catch TooSmall => "refused"
+    assert(answer == "refused")
+}
+
+fn refuse(n: int): string {
+    if n < 0 => throw TooSmall "No negative amounts"
+    return "ok"
+}
+```
+
 ## Planned
 
 Not built. Each gets its own change.
@@ -449,6 +504,7 @@ kscript test --junit report.xml      # also a report for a build server
 | `paths` | Folders and files below the project, run when the command names none |
 | `workers` | How many processes `--parallel` starts at most, 1 to 64 |
 | `timeout` | How long one test may take. It fails with `KS_TIMEOUT` |
+| `data` | `file` (the default) or `case`: what `--temp-data` and `--app-data` give fresh |
 
 Choices go after the paths and before the rights. Folder search skips hidden folders, `target`, `node_modules` and the folders of the project's dependencies. To test a library, name its folder: `kscript test libraries/text`.
 
@@ -493,7 +549,7 @@ With `--temp-data` each test file starts with an empty database, and the next on
 | --- | --- |
 | Fresh for each file | `database`, `identity`, `jobs` and `shared`, all SQLite. `crypto` is on |
 | Never there | Your own configuration and data, PostgreSQL, outside addresses (`origins`), `oidc`, `desktop` and `recoveryOutbox` |
-| Cases of one file | Share the data. Nothing is rolled back between them |
+| Cases of one file | Share the data, and nothing is rolled back between them. With `"test": {"data": "case"}` in `kscript.json` each case and each row of a table starts with empty data of its own, and pays for its own migration |
 | Where | A folder in the temporary folder of the system that only you can open, with a copy of the program |
 | Afterwards | The program is stopped and the data deleted after each file. A folder that cannot be deleted is named in a `KS_TEST_CLEANUP` notice. Ctrl-C and an ordinary `kill` delete it too. ⚠️ Nothing can after `kill -9` |
 | Without `--service` | `KS_USAGE`. The [releases](https://github.com/orimovo/kscript-libraries/releases) have the program. Nothing is downloaded or searched for |
@@ -545,4 +601,4 @@ The `permit` of the environment you name with `--env`, or of `test`, is laid ove
 - Without a flag a case that reads a file or a variable fails with `KS_GRANT`. A connection, a listener or another program always does. One that asks a question fails with `KS_ASK`. Test the logic around it with [fakes](#answer-calls-to-other-services).
 - `kscript test --env prod` is refused with `KS_TEST_ENVIRONMENT`.
 - A search stops at 32 folder levels or 4,096 test files (`KS_TEST_LIMIT`).
-- There is a setup hook, [`beforeEach`](#set-up-make-a-table-skip), and no teardown hook.
+- There are [`beforeEach` and `afterEach`](#set-up-make-a-table-skip), and no hook for a whole file.

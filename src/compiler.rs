@@ -367,6 +367,7 @@ pub struct Compiled {
     pub program: Program,
     pub symbols: Value,
     pub types: Value,
+    /// Warnings, of which the production command tells `KS_SKIPPED` only.
     pub notes: Vec<Value>,
     sources: Vec<(String, Vec<Span>)>,
     // Whether each body belongs to the application rather than a package.
@@ -5450,6 +5451,12 @@ impl Compiler<'_, '_> {
             }
             E::Property(..) if self.call_key(e)? => "string",
             E::Property(v, name, optional, at) => {
+                #[cfg(feature = "host")]
+                if !*optional && let Some(op) = self.computer_fact(v, name, span(e))? {
+                    let key = self.key(op);
+                    self.emit(Op::Host(key));
+                    return Ok("string".into());
+                }
                 let key = self.key(name);
                 if !*optional && let Some((id, record)) = self.tagged_variant(v, name, span(e))? {
                     return self.construct_variant(id, record, name, &[], e);
@@ -6408,7 +6415,63 @@ impl Compiler<'_, '_> {
         {
             return result;
         }
+        // With no policy the reviewed adapter has no values and no error
+        // page. Bind first so the usual call checks still run.
+        #[cfg(all(feature = "host", feature = "debug"))]
+        let debugging = self.debug.is_some();
+        #[cfg(all(feature = "host", not(feature = "debug")))]
+        let debugging = false;
+        #[cfg(feature = "host")]
+        if owner == self.module
+            && owner != 0
+            && !debugging
+            && matches!(&target.kind, E::Name(_))
+            && ((name == "errorPage" && args.is_empty())
+                || (name == "listed"
+                    && matches!(args, [arg] if arg.label.is_none() && matches!(arg.value.kind, E::Str(_)))))
+            && self.cx.modules[owner].empty_http_policy(&self.cx.modules[0])
+        {
+            let mark = self.mark();
+            let kind = self.bind_call(owner, id, args, None)?;
+            self.rewind(&mark);
+            let value = if name == "listed" {
+                Op::List(0)
+            } else {
+                Op::String(self.key(""))
+            };
+            self.emit(value);
+            return Ok(kind);
+        }
         self.bind_call(owner, id, args, None)
+    }
+    /// `os.name` and `script.dir`, where the file gives `os` or `script` no
+    /// meaning of its own. Neither needs a grant.
+    #[cfg(feature = "host")]
+    fn computer_fact(&self, v: &Expr, name: &str, at: Span) -> Result<Option<&'static str>> {
+        let E::Name(word) = &v.kind else {
+            return Ok(None);
+        };
+        let op = match (word.as_str(), name) {
+            ("os", "name") => "hostOs",
+            ("script", "dir") => "hostScript",
+            _ => return Ok(None),
+        };
+        let module = &self.cx.modules[self.module];
+        if self.find(word).is_ok()
+            || module.imports.contains_key(word)
+            || self.cx.names[self.module].contains_key(word.as_str())
+            || self.cx.constants[self.module].contains_key(word.as_str())
+            || self.cx.local_constants[self.module].contains_key(word.as_str())
+            || self.cx.type_ids[self.module].contains_key(word.as_str())
+        {
+            return Ok(None);
+        }
+        // Where the program is on this computer is not for a package to know.
+        if op == "hostScript" && !module.own() {
+            let message = "script.dir is for the application's own files. Pass it to the package";
+            return Err(err("KS_GRANT", at, message));
+        }
+        Ok(Some(op))
     }
     /// `wait(2s)`: the script does nothing for that long. It takes nothing
     /// from outside, so it needs no grant, and `--deadline` still ends it.

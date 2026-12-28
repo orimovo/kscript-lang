@@ -68,6 +68,9 @@ class InstallSmoke(unittest.TestCase):
         self.assertEqual(self.invoke(self.cli, "--version"), f"kscript {dist.VERSION}")
         self.assertIn("kscript update", self.invoke(self.cli, "help", "update"))
         expected = set(dist.binaries(prod))
+        # Setup alone brings no services: the bootstrap downloads them.
+        if not (self.bin / dist.SERVICES).exists():
+            expected.discard(dist.SERVICES)
         # Setup keeps a signed index only when the CLI has a publisher key to
         # check it with. A build from source has none.
         if not prod and not self.invoke(self.cli, "--verify-libraries"):
@@ -409,10 +412,12 @@ function Get-KScriptAsset($Name, $Limit) {
             text = text.replace(pinned, digest)
         return text
 
-    @staticmethod
-    def libraries():
-        signed = (dist.INDEX, dist.SIGNATURE) if dist.signed_catalogue() else ()
-        return (dist.CATALOG, dist.EXTENSION, *signed)
+    def libraries(self):
+        if not dist.signed_catalogue():
+            return (dist.CATALOG, dist.EXTENSION)
+        services = self.home / dist.services_asset()
+        shutil.copyfile(dist.PROGRAM, services)
+        return (dist.CATALOG, dist.EXTENSION, dist.INDEX, dist.SIGNATURE, services)
 
     def release(self, directory, *assets):
         folder = self.home / directory
@@ -657,13 +662,15 @@ if ($key.Writes -ne 1) { throw 'Duplicate expanded entry' }
         default = "download/" + pinned
 
         def expected(channel, signed=False):
-            index = (("kscript-registry-v1.json", 16384), ("kscript-registry-v1.sig", 64))
+            index = (("kscript-registry-v1.json", 16384), ("kscript-registry-v1.sig", 64),
+                     (dist.services_asset(), 33554432))
             return [f"{base}/{channel}/{name} {limit}" for name, limit in
                     (("SHA256SUMS", 65536), ("kscript-libraries-v1.json", 4194304),
                      ("kscript-ide.vsix", 131072), *(index if signed else ()))]
 
         self.assertEqual(self.bootstrap()[2:], expected(default, signed=dist.signed_catalogue()))
         self.verify(False)
+        self.assertEqual((self.bin / dist.SERVICES).exists(), dist.signed_catalogue())
 
         # --rc takes the catalogue that the candidate was tested with.
         script = (REPO / "install.sh").read_text()

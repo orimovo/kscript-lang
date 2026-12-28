@@ -1,6 +1,6 @@
 # Language: old KScript against native
 
-[All areas](README.md). 110 of 129 work.
+[All areas](README.md). 119 of 129 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -57,7 +57,7 @@
 | 01-051 | Catch a bad index, missing key or division by zero | ✅ Works |  | `catch Index`, `Key`, `Math` and `Null`, by name only, and `finally` runs. Test: tests/caught_mistakes.rs::a_catch_that_names_a_mistake_takes_it |  |  |
 | 01-052 | An uncaught error says what went wrong | ✅ Works |  | The person who runs the script sees the message, the file, the line and the calls (docs/errors.md#uncaught-errors). The type is not shown Test: tests/script_arguments.rs::an_uncaught_throw_tells_its_message_place_and_callers |  |  |
 | 01-053 | Stack trace switch and crash reports | ✅ Works, written differently | low | every failure lists its calls; a fault of KScript writes a crash report (`KS_CRASH`). No switch for traces | | |
-| 01-054 | retry: try work again | 🔨 Partly | medium | An add-on of a few lines: modifier retry&lt;T>(times: int) on fn(..): T, used as fn load(): T->retry(3) (docs/language.md:1145) | No library exports one, and a wait between tries needs the sleep program (01-028). Add-ons do not fit methods, closures or nested functions (docs/language.md:1170) | Ship retry in a library? |
+| 01-054 | retry: try work again | 🔨 Partly | medium | An add-on of a few lines: modifier retry&lt;T>(times: int) on fn(..): T, used as fn load(): T->retry(3) (docs/language.md:1145), with `wait(duration)` between tries (lang #565). `client.retry` of `kscript/client` does it for HTTP calls | No library exports a general one. Add-ons do not fit methods, closures or nested functions (docs/language.md:1170) | Ship retry in a library? |
 | 01-055 | Error types as values | ✅ Works, written differently | low | An error is told by its name; its fields are listed by `kscript describe` | | |
 | 01-056 | Error codes with help | ✅ Works |  | kscript explain CODE and a why and help line in each report Test: tests/diagnostics.rs |  |  |
 | 01-057 | type with fields, defaults and methods | ✅ Works | low | struct fields with defaults, optional fields and methods, called with an arrow (docs/language.md:1239). Test: tests/own_methods.rs | | |
@@ -73,7 +73,7 @@
 | 01-067 | Values of every type: null check, text, type name, not | ✅ Works |  | x == null, ->toString(), ->type(), not x Test: tests/methods.rs |  |  |
 | 01-068 | Is this text an email, a uuid ... | ✅ Works |  | let address: email? = text catch => null, then address != null, which also gives the typed value. For a filter, a two-line function. An `is` test is in progress (docs/roadmap.md:51) Test: tests/boundary.rs |  |  |
 | 01-069 | Fallback for an empty value | ✅ Works |  | ?? for null, or name->isEmpty() ? other : name Test: tests/nullability.rs |  |  |
-| 01-070 | Change a value's format | 🔨 Partly | medium | `convert` writes YAML, CSV and indented JSON | No Markdown or LaTeX |  |
+| 01-070 | Change a value's format | ✅ Works | medium | `convert` writes YAML, CSV, indented JSON, and a table as Markdown or LaTeX with `formats.encode(rows, to: formats.Format.markdown)` (kscript-libraries #380) | | |
 | 01-071 | Settings: $config | ✅ Works, written differently |  | settings App { port: int = 8080 } from kscript/settings, read as App.port. echo App shows all of them, and kscript env shows where each comes from ([settings](../../docs/settings.md)) Test: tests/settings.rs |  |  |
 | 01-072 | Environment variables: env and $env | ✅ Works, written differently |  | A field of a settings block: port: int = 8080 takes PORT from the shell with --read-env PORT, else from a .env file, else the default. No package of your own Test: tests/settings.rs |  |  |
 | 01-073 | .env files | ✅ Works, written differently |  | .env and .env.NAME give a declared setting its value, with quotes, export, comments and ${NAME}. No flag. A default stands in the source, not in ${NAME:-default}, and a line break is \n in quotes. Both old forms are errors with their line Test: tests/settings.rs |  |  |
@@ -81,7 +81,7 @@
 | 01-075 | Values set for an environment reach the program | ✅ Works |  | env(set:) and env(file:) give a declared setting its value, in a run, a built program and kscript serve Test: tests/settings.rs |  |  |
 | 01-076 | Logger: $log and log | ✅ Works |  | `kscript/log`: levels, fields, time, one line on standard error, text or JSON. Test: tests/logging.rs::each_entry_is_one_json_object_on_standard_error and tests/log.py in kscript-libraries |  |  |
 | 01-077 | Logger: categories, fixed fields, level check | ✅ Works |  | `log.named("db")`, `log.with({..})` and the level check of `kscript/log`. Test: libraries/kscript-log in kscript-libraries |  |  |
-| 01-078 | Where logs go: file, HTTP, Sentry, mail, memory | 🔨 Partly | medium | `kscript/log` writes to standard error as text or JSON, or to a file with `--log-file` (tests/logging.rs). No daily files, error reporting service or mail provider | No daily files and no Sentry, mail or HTTP provider | Which targets first: standard error as JSON, file, Sentry? |
+| 01-078 | Where logs go: file, HTTP, Sentry, mail, memory | 🔨 Partly | medium | `kscript/log` writes to standard error as text or JSON, or to a file with `--log-file` (tests/logging.rs). `kscript/report` sends entries to Sentry or a web address, and shows a file for each day (kscript-libraries #276). Test: tests/report.py in kscript-libraries | No mail target. `kscript/log` lines do not reach a target by themselves, and files are not rotated for you | |
 | 01-079 | Print a formatted line as a log | ✅ Works |  | `log.info("...")` prints a formatted line, `--log-format text` or `json`. Test: tests/logging.rs::the_person_who_starts_a_program_chooses_the_level_and_the_format |  |  |
 | 01-080 | Translate a message | ✅ Works, written differently | medium | `i18n.messages(files)` takes one file or map for each language. `->text(key, locale, count:)` reads nested keys and picks the plural form, and `->missing(locale)` lists the keys without a translation. At run time a missing key still gives the key. Test: libraries/kscript-i18n/src/i18n.test.kscript::testMessagesFromFiles in kscript-libraries |  |  |
 | 01-081 | Plural forms and language links | ✅ Works |  | i18n.plural(n, locale) and i18n.localePath(path, code, locales) for nine languages Test: kscript-i18n/src/i18n.test.kscript |  |  |
@@ -100,10 +100,10 @@
 | 01-094 | Record from the route: inject | ✅ Works |  | fn show(book: Book) for /books/:book, with ->can(policy) for 403 (docs/language.md:1582) Test: tests/model_binding.rs |  |  |
 | 01-095 | Convert money with an exchange rate | ✅ Works, written differently |  | `kscript/money`: `price->convert("GBP", fx)` with rates set once by `money.rates`. Test: kscript-libraries libraries/kscript-money/src/money.test.kscript `testRates` |  |  |
 | 01-096 | Built-in variables e, pi, tau and vars | ✅ Works, written differently |  | No built-in variables. Write const pi = 3.141592653589793 Test: tests/language.rs |  |  |
-| 01-097 | Computer facts: $os | 🔨 Partly | low | System name: process.run(["-s"]).output with kscript/process and --exec /usr/bin/uname. User and home: hostEnv in an own package with --read-env HOME | No system name, home, temp folder, user or machine name without a program or an own package, and no way that works on every system |  |
-| 01-098 | This script's path and folder: $script | ❌ Missing | low | paths are relative to the --read folder | No path of the running script |  |
+| 01-097 | Computer facts: $os | 🔨 Partly | low | `os.name` and `script.dir` with no grant; user and home through `--pass-env` (tests/language.rs) | No temp folder path, user or machine name |  |
+| 01-098 | This script's path and folder: $script | ✅ Works | low | `script.dir`, the folder of the script (tests/language.rs). No `script.path` | | |
 | 01-099 | Data of the current request, database, cache and session | ✅ Works, written differently |  | A handler asks for request: http.Request; kscript/sql, kscript/shared and kscript/auth are imported Test: kscript-libraries tests/web.py |  |  |
-| 01-100 | Free session values, such as a cart | 🔨 Partly | high | `auth.session(request)` keeps typed values for a visitor: numbers, lists, maps, structs and enums. Test: kscript-libraries tests/session-values.test.kscript | It needs the provider |  |
+| 01-100 | Free session values, such as a cart | ✅ Works | high | `auth.session(request)` keeps typed values for a visitor: numbers, lists, maps, structs and enums. Test: kscript-libraries tests/session-values.test.kscript | The developer archive brings the provider, `kscript-services`. |  |
 | 01-101 | The event a handler runs for: $event | ✅ Works, written differently |  | A component action takes typed parameters, a socket gives an Event Test: tests/component_dispatch.rs |  |  |
 | 01-102 | Change and read one record | ✅ Works |  | Book->update(id, {..}), Book->findBy(id: 1), book.id == other.id Test: kscript-libraries tests/storage.py |  |  |
 | 01-103 | Delete one record | ✅ Works |  | Book->delete(id) Test: kscript-libraries tests/storage.py |  |  |
