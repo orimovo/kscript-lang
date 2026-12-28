@@ -1,6 +1,6 @@
 # Terminal, files and network: old KScript against native
 
-[All areas](README.md). 67 of 76 work.
+[All areas](README.md). 68 of 76 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -75,7 +75,7 @@
 | 05-069 | Run code piped in | ✅ Works, written differently | low | `echo code \| kscript shell`. Run on main. Test: tests/shell.rs |  |  |
 | 05-070 | Interactive shell: type a line, see its value and type, keep variables, functions and imports | ✅ Works | high | `kscript shell` shows value and type, and keeps variables, functions and imports. Test: tests/shell.rs |  |  |
 | 05-071 | Shell comforts: blocks over several lines, history, Tab completion, project packages and --env, lines piped in with exit code 3 on failure | 🔨 Partly | medium | `kscript shell` takes blocks over several lines, project packages and `--env`; a failed line exits 1. Test: tests/shell.rs::a_block_waits_for_its_end, tests/shell.rs::the_shell_has_the_environment_of_the_project_and_never_production | No history and no Tab completion |  |
-| 05-072 | Send log entries to a web service or Sentry | 🔨 Partly | medium | `report.to(setting)` of `kscript/report` picks Sentry, a web address, mail or the log, and so the file of `--log-file` (kscript-libraries #417). `report.fromLog(line)` sends on the lines of that file from a program of the application. Test: tests/report.py and tests/report.test.kscript in kscript-libraries | `kscript/log` entries are not sent by themselves: a program of your own has to run | |
+| 05-072 | Send log entries to a web service or Sentry | ✅ Works, written differently | medium | `report.to(setting)` of `kscript/report` picks Sentry, a web address, mail or the log, and so the file of `--log-file` (kscript-libraries #417). `report.fromLog(line)` sends on the lines of that file from a program of the application. Test: tests/report.py and tests/report.test.kscript in kscript-libraries . `log.send` in kscript.json gives each error line to a function of the application, under `run`, `serve` and in a built program (tests/log_send.rs) | | |
 | 05-073 | Reference page headings and the methods every value has | ✅ Works, written differently |  | Page heading. path->type() and path->toString() work as on every native value |  |  |
 | 05-074 | Read a text file that starts with a byte order mark or is saved as UTF-16, as Excel and Windows tools do | ✅ Works | medium | `convert.decodeText(bytes)` reads UTF-8 with or without a byte order mark, and UTF-16 that begins with one. Read the file with `io.readBytes`. Test: tests/fixtures/convert/convert.test.kscript::testDecodesAMarkAndUtf16 in kscript-libraries |  |  |
 | 05-075 | A default User-Agent on outgoing web calls | ✅ Works | medium | A request without a `User-Agent` header is sent with `User-Agent: KScript` (kscript-services 0.1.0-rc.19). One of the caller wins Test: tests/client_tls.rs (run by tests/client_tls.py) in kscript-libraries |  |  |

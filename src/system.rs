@@ -608,6 +608,100 @@ fn unavailable<T, E>(result: &Result<T, E>, error_code: fn(&E) -> &str) {
     }
 }
 
+/// The longest that one line may take, within the run's own `--deadline`.
+const SINK_TIME: Duration = Duration::from_secs(10);
+/// What a run that is out of time still waits for the thread to end.
+const SINK_LAST: Duration = Duration::from_millis(200);
+/// How many lines wait at the most.
+const SINK_LINES: usize = 100;
+/// Ends when the thread of `sink` has had every line that waits.
+static SINK_END: std::sync::Mutex<Option<SinkEnd>> = std::sync::Mutex::new(None);
+/// What tells that the lines are given, and the end of the whole run, if it
+/// has one.
+type SinkEnd = (mpsc::Receiver<()>, Option<Instant>);
+thread_local! {
+    /// The line that the program on this thread is to give its function.
+    static SINK_LINE: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Runs the program that `make` builds once for each error line, on a thread of
+/// its own with the rights of this run, so no reply waits for it. Its first
+/// instructions call the function of `log.send` and end there.
+pub fn sink<F: Fn() -> Result<(), String>>(make: impl FnOnce() -> F + Send + 'static) {
+    let host = HOST.with_borrow(|host| Host {
+        connect: host.connect,
+        exec: host.exec.clone(),
+        provider: host.provider.clone(),
+        env: host.env.clone(),
+        read: host.read.clone(),
+        write: host.write.clone(),
+        edit: host.edit.clone(),
+        further: host.further.clone(),
+        apps: host.apps.clone(),
+        steps: host.steps,
+        until: host.until,
+        budget: host.budget,
+        ..Host::default()
+    });
+    let run_ends = host.until;
+    let (send, lines) = mpsc::sync_channel::<String>(SINK_LINES);
+    let (end, ended) = mpsc::channel();
+    let started = std::thread::Builder::new()
+        .stack_size(crate::runtime::STACK)
+        .spawn(move || {
+            HOST.set(host);
+            crate::log::sending();
+            let call = make();
+            let mut told = false;
+            for line in lines {
+                HOST.with_borrow_mut(|host| {
+                    host.until = sooner(Instant::now().checked_add(SINK_TIME), run_ends);
+                });
+                SINK_LINE.set(Some(line));
+                let done = call();
+                crate::ahead::finish();
+                HOST.with_borrow_mut(|host| host.service.done());
+                // Once, and never as a log line, which would come back here.
+                if let Err(code) = done
+                    && !std::mem::replace(&mut told, true)
+                {
+                    crate::runtime::report(format_args!(
+                        "NOTE The log.send function failed: {code}"
+                    ));
+                }
+            }
+            let _ = end.send(());
+        });
+    if started.is_err() {
+        return;
+    }
+    if let Ok(mut held) = SINK_END.lock() {
+        *held = Some((ended, run_ends));
+    }
+    let _ = crate::runtime::AT_END.set(sink_end);
+    crate::log::send_to(Some(send));
+}
+
+/// Lets the lines that wait be given, for a short time. Called as a run ends.
+pub fn sink_end() {
+    crate::log::send_to(None);
+    let ended = SINK_END.lock().ok().and_then(|mut held| held.take());
+    if let Some((ended, run_ends)) = ended {
+        let rest = run_ends.map(|end| end.saturating_duration_since(Instant::now()));
+        // A moment more than is left, so a line that the deadline ended is
+        // still told of.
+        let wait = rest.map_or(SINK_TIME, |rest| rest.min(SINK_TIME).max(SINK_LAST));
+        let _ = ended.recv_timeout(wait);
+    }
+}
+
+fn sooner(line: Option<Instant>, run: Option<Instant>) -> Option<Instant> {
+    match (line, run) {
+        (Some(line), Some(run)) => Some(line.min(run)),
+        (line, run) => line.or(run),
+    }
+}
+
 // The calling thread counts towards the worker budget. Each extra thread
 // builds its own interpreter once. Only the listener crosses request boundaries.
 pub fn run<T, E, F: Fn() -> Result<T, E>>(
@@ -1711,7 +1805,7 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         "hostSeal" => 3,
         "hostReadLines" | "hostApp" => 4,
         "hostClock" | "hostTerminal" | "hostNear" | "hostInRequest" | "hostCookies" | "hostOs"
-        | "hostScript" => 0,
+        | "hostScript" | "hostSinkLine" => 0,
         "hostSleep" => 1,
         "hostLogs" | "hostPeer" => 1,
         "hostRunning" => 2,
@@ -1731,6 +1825,11 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
     };
     let start = stack.len().checked_sub(count).ok_or("KS_STACK")?;
     let mut args = stack.drain(start..);
+    // The first instructions of a program with a `log.send` function ask.
+    if name == "hostSinkLine" {
+        let line = SINK_LINE.with_borrow(Clone::clone);
+        return Ok(line.map_or(Val::Null, |line| Val::Str(line.as_str().into())));
+    }
     // Every program can log, also before a request, and nothing hidden is in it.
     if name.starts_with("hostLog") {
         return crate::log::call(name, args.as_slice()).map_err(str::to_owned);

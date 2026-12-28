@@ -497,6 +497,16 @@ pub fn unscratch(folder: &std::path::Path) {
     let _ = std::fs::remove_dir_all(folder);
 }
 
+/// What the host has to do as a run ends, such as send what waits.
+pub static AT_END: std::sync::OnceLock<fn()> = std::sync::OnceLock::new();
+
+/// Called as a run ends, before anything of it is taken away.
+pub fn at_end() {
+    if let Some(end) = AT_END.get() {
+        end();
+    }
+}
+
 /// Ends the folders of the run. Called where a command or a built program ends;
 /// one that a signal stops leaves them for the system's own cleaning.
 pub fn remove_scratch() {

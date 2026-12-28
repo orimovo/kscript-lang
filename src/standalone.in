@@ -237,6 +237,7 @@ fn launch(slots: usize, options: &[String]) {
             3
         }
     };
+    runtime::at_end();
     runtime::remove_scratch();
     if code != 0 {
         std::process::exit(code)
