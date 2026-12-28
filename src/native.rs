@@ -1185,7 +1185,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             };
             // A mistake in a value becomes one only for a handler that names it.
             let made = if body.ops.iter().any(|op| matches!(op, Op::Guard(_, true))) {
-                "if let Err(code)=&result && s.thrown.is_none() && guards.iter().any(|(_,all)|*all) {match s.mistake(code){{Ok(value)=>s.thrown=value,Err(stop)=>return Err(stop)}}}"
+                "if let Err(code)=&result && s.thrown.is_none() && guards.iter().any(|(_,all)|*all) {match s.mistake(code){Ok(value)=>s.thrown=value,Err(stop)=>return Err(stop.into())}}"
             } else {
                 ""
             };
