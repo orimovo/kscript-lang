@@ -344,20 +344,21 @@ fn components(options: &Options, target: &Path) -> Result<Vec<Value>, Value> {
     let css = css::compile(&source, false, false, &options.vars).map_err(|refused| {
         json!({"code":"KS_CSS","message":refused.message,"file":"the ```css blocks","line":refused.line})
     })?;
-    // A project without style blocks gets no file.
-    if source.is_empty() && !target.exists() {
+    // By hand too, only a new file or one that was made here is written.
+    // Without a block there is nothing to say of a file of somebody else.
+    if source.is_empty() && !made(target) {
         return Ok(vec![]);
     }
-    let css = if options.keep {
-        // Without a block there is nothing to say of a file of somebody else.
-        let silent = source.is_empty() && !made(target);
-        if silent || !ours(target) {
-            return Ok(vec![]);
-        }
-        format!("{MADE}{css}")
-    } else {
-        css
-    };
+    if !ours(target) {
+        return match options.keep {
+            true => Ok(vec![]),
+            false => Err(error(
+                "KS_CSS",
+                format!("Remove {} to have it written", shown(target)),
+            )),
+        };
+    }
+    let css = format!("{MADE}{css}");
     let job = Job {
         source: PathBuf::new(),
         root: None,
@@ -370,8 +371,8 @@ fn components(options: &Options, target: &Path) -> Result<Vec<Value>, Value> {
     ])
 }
 
-/// The first line of a file that `kscript serve` writes. Without it a file is
-/// somebody's own.
+/// The first line of a file of stylesheets that KScript writes by itself or with
+/// `--components`. Without it a file is somebody's own.
 const MADE: &str = "/* Made by kscript serve. Changes here are lost. */\n";
 
 /// Whether `target` is a file that starts with [`MADE`].
@@ -390,7 +391,7 @@ fn ours(target: &Path) -> bool {
     let ours = free || made(target);
     if !ours {
         eprintln!(
-            "{} was not made by kscript serve and is left alone",
+            "{} was not made by KScript and is left alone",
             printable(&shown(target))
         );
     }

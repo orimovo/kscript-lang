@@ -669,7 +669,7 @@ The HTTP adapter sends strict headers, same-origin redirects and no cross-site c
 
 Tests: `tests/http_policy.rs`, `modules::site`, and `tests/signed_in.py` of kscript-libraries.
 
-An environment can also have `headers`, as in `"environments": {"staging": {"headers": {"Server": "shop-staging"}}}`. They follow the rules of `http.headers`, replace a project header of the same name in that environment, and are in the lock as `http.headers.staging:…`. A dependency manifest cannot give them.
+An environment can also have `headers`, as in `"environments": {"staging": {"headers": {"Server": "shop-staging"}}}`. They follow the rules of `http.headers`, replace a project header of the same name in that environment, and are in the lock as `http.headers.staging:…`. A dependency manifest cannot give them. Keep the strict set in `http.headers` and loosen it per environment: `prod` and `production` are two names, so `--env prod` does not take headers that only `production` declares. `kscript test` takes the headers of an environment named `test`.
 
 Each entry is an exact value. A dependency manifest with `http` is `KS_MANIFEST`. A new or widened entry stops with `KS_LOCK_DRIFT` until `kscript lock`, and the values are fixed into a standalone build. A build without the `host` feature, such as the production `kscript`, refuses a manifest with `http` as `KS_MANIFEST`. A library can select a declared value, so declare only values that are safe for every response. A library delegated raw `listen` writes its own responses and is not bound by these entries.
 
