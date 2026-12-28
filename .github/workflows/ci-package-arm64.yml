@@ -66,8 +66,7 @@ jobs:
       - name: Package production
         run: ${{ env.BUILD }} ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/dist.py --bin-dir target/release --output dist --production
       - id: dev
-        # Main retains the fully optimised Linux ARM developer build.
-        if: steps.minimal.outcome != 'skipped' && !(runner.os == 'Linux' && github.ref == 'refs/heads/main')
+        if: inputs.restore
         continue-on-error: true
         uses: ./.github/actions/ci-profile
         with:
@@ -80,6 +79,25 @@ jobs:
       - name: Install and run both archives on Debian 12
         if: runner.os == 'Linux'
         run: bash tests/installer/debian12.sh dist
+      - id: seed
+        if: runner.os == 'Linux' && inputs.restore && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        run: python3 -I tools/ci_profile.py seed dev >> "$GITHUB_OUTPUT"
+      - id: upload
+        if: steps.seed.outcome == 'success'
+        continue-on-error: true
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: ${{ steps.seed.outputs.name }}
+          path: target/preflight-dev.zip
+          retention-days: 2
+          compression-level: 0
+          if-no-files-found: error
+      - if: steps.upload.outcome == 'success'
+        env:
+          SEED_NAME: ${{ steps.seed.outputs.name }}
+          ARTIFACT_ID: ${{ steps.upload.outputs.artifact-id }}
+        run: echo "Uploaded $SEED_NAME artifact $ARTIFACT_ID"
 
   package-native:
     if: inputs.restore
