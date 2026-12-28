@@ -795,8 +795,8 @@ const HTTP_ADAPTERS: [&str; 7] = [
     "0af0613f68c24d35e7ea93788f07c392bab9c94faea705b458f533f3a6fa5c89",
     "2f86a4e2ed5f098e3a3f8908307867cfe15707dbf06b3902a93d9bb166f0ea96",
     "c6a4b7df7f883f55c256762766751c9ecd37e89c9571b85b8ce6ddda58b92f6a",
-    // 0.3.0-rc.17: the own 500 page and `assetUrl`.
-    "33a021b0b0d9fe33cdf525f522e1826c8d2dc6f101e119d916580bd8a587e1d2",
+    // 0.3.0-rc.17: the own 500 page, `assetUrl` and `servePage`.
+    "1515dccb288502c9fce460adc749b4a359bc4ba9bb24f12050c3f60a03ca5af4",
 ];
 
 /// The adapters that tell the program which site a request came to:
