@@ -65,7 +65,7 @@ This prints `2  int`, without a prompt. A line that fails does not stop the ones
 | Function in a variable | Is refused with `KS_SHELL_FUNCTION`, also inside a list or a map. Write it with `fn`, or import it from a file |
 | `T?` that has a value | Counts as `T` in the lines after it |
 | Budget | Each line has a [step budget](security.md) of its own, 50,000,000 or `--steps N`, and `--deadline` of its own. All variables together stay inside `--memory` |
-| Hidden values | Show as `<hidden>`, also inside a list or a struct. A line that you type with a secret stays in your terminal's own history |
+| Hidden values | Show as `<hidden>`, also inside a list or a struct. A line that you type with a secret stays on your screen, and at a terminal in `shell_history` too, unless it starts with a space |
 | Environment | `--env NAME` and [a project's own environments](settings.md) work as for a program |
 | Production | The shell is a developer command. It does not run in `prod` or `production`, however that is chosen, and the production `kscript` does not have it |
 | Size | A line, or a block over more lines, of more than 4 MB ends the shell with `KS_MODULE_LIMIT` |
