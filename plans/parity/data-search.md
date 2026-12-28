@@ -1,6 +1,6 @@
 # Databases and search: old KScript against native
 
-[All areas](README.md). 126 of 131 work.
+[All areas](README.md). 128 of 131 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -16,7 +16,7 @@
 | 09-010 | Methods on a model's records | ✅ Works |  | Compose an interface that has methods, or export `fn excerpt(self: Book)` from another file. A `fn` inside the model block is refused Test: tests/records.rs |  |  |
 | 09-011 | Headings: built-in models, options and tables | ✅ Works, written differently |  | page heading |  |  |
 | 09-012 | Share fields between models by extending bases | ✅ Works |  | `orm Page with [Stamped, Slugged] { .. }` takes the fields and methods of up to 8 interfaces (docs/language.md, Models) Test: tests/records.rs |  |  |
-| 09-013 | Mixins that carry options, rules and scopes | 🔨 Partly | medium | An interface is the mixin: fields, their types' rules, and methods. A verb exported on `orm.Model` works on every model | A shared base cannot carry `unique`, indexes, a key, defaults, hooks or scopes, so each model repeats them |  |
+| 09-013 | Mixins that carry options, rules and scopes | ✅ Works, written differently |  | An interface gives the fields and their defaults, and `orm.Shared(unique: [..], index: [..], saving: ..)` of a function gives the rules, as in `orm Book(shared: slugged()) with [Slugged] { .. }`. A step for every model takes `self: orm.Model`. Test: tests/storage-shared.test.kscript in kscript-libraries | The key stays in the header of each model |  |
 | 09-014 | Create a model's table the first time it is used | ✅ Works |  | One statement at start-up: `sql.migrate([sql.migration(1, [Note->schema(d)], ["DROP TABLE notes"])])`. Repeating it is safe Test: libs/tests/storage.test.kscript |  |  |
 | 09-015 | Name the table yourself, or take the plural | ✅ Works |  | `orm Person(table: "people")`, else the snake case plural (docs/language.md#model-ids-and-relations) Test: tests/default_tables.rs |  |  |
 | 09-016 | Use one of your own fields as the key | ✅ Works |  | `orm Country(key: "code")` (libs/libraries/kscript-orm/src/index.kscript:85). Relations to such a model are row 09-130 Test: libs/tests/storage-model.test.kscript |  |  |
@@ -102,7 +102,7 @@
 | 09-096 | Create a table step | ✅ Works |  | `create("books") { .. }` (libs/libraries/kscript-migration/src/index.kscript:80) Test: libs/libraries/kscript-migration/src/migration.test.kscript |  |  |
 | 09-097 | Describe a column: type, length, optional, default, key, reference | ✅ Works, written differently | medium | Column words `email`, `uuid`, `date`, `datetime`, `json`, `password` and `enum(name, values)` with its check; a key of text is `string(..)` with `primary([..])`; a handle is a `text` column. Test: libraries/kscript-migration/src/migration.test.kscript::testColumnsNamedAfterTheFieldTypes and tests/storage-tables.test.kscript in kscript-libraries |  |  |
 | 09-098 | Index and unique lines in a new table | ✅ Works |  | `index(["author", "title"])` and `unique(["author", "title"])` in `create` or `table`. Test: tests/storage-changes.test.kscript in kscript-libraries, on SQLite and PostgreSQL |  |  |
-| 09-099 | A key made of several columns | 🔨 Partly | low | `primary(["book", "tag"])` in the builder, and link tables get theirs by themselves | A model takes one key field |  |
+| 09-099 | A key made of several columns | ✅ Works, written differently |  | `orm Stock(key: ["shop", "item"]) { .. }` makes a key of 2 to 4 columns, and `find`, `update` and `delete` take them by name. `primary([..])` in the builder. Test: tests/storage-keys.test.kscript in kscript-libraries | No relation leads to such a model, and it has none |  |
 | 09-100 | Add a column | ✅ Works |  | `table("books") { integer("pages")->default(1) }` (libs/libraries/kscript-migration/src/index.kscript:98) Test: libs/libraries/kscript-migration/src/migration.test.kscript |  |  |
 | 09-101 | Rename a column | ✅ Works |  | `renameColumn("note", "summary")` (libs/libraries/kscript-migration/src/index.kscript:126) Test: libs/tests/migration.test.kscript |  |  |
 | 09-102 | Rename a table | ✅ Works |  | `rename("posts", "articles")` (libs/libraries/kscript-migration/src/index.kscript:146) Test: libs/libraries/kscript-migration/src/migration.test.kscript |  |  |
