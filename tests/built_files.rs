@@ -231,6 +231,50 @@ mod carried {
     }
 
     #[test]
+    fn a_carried_file_larger_than_one_value_is_not_read_whole() {
+        let large = "x".repeat(1024 * 1024 + 1);
+        for read in ["lib.text('pages/a.txt')", "lib.maybe('pages/a.txt')"] {
+            let project = Project::new(json!({"files":["pages"]}))
+                .file("pages/a.txt", &large)
+                .file(
+                    "kscript.json",
+                    &json!({"schemaVersion":1,"build":{"files":["pages"]},
+                        "dependencies":{"acme/lib":{"path":"lib","host":["read"]}}})
+                    .to_string(),
+                )
+                .file(
+                    "lib/kscript.json",
+                    r#"{"schemaVersion":1,"name":"acme/lib","kind":"library","version":"1.0.0",
+                    "exports":{".":"index.kscript"},"capabilities":[],"dependencies":{}}"#,
+                )
+                .file(
+                    "lib/index.kscript",
+                    "export fn text(path: string): string => hostRead(path)\n\
+                     export fn maybe(path: string): string? => hostReadOrNull(path, false)\n",
+                )
+                .file(
+                    "main.kscript",
+                    &format!("import 'acme/lib' as lib\nlet found = {read}\necho 'read'\n"),
+                );
+            let lock = Command::new(env!("CARGO_BIN_EXE_kscript"))
+                .args(["lock", "main.kscript"])
+                .current_dir(&project.0)
+                .output()
+                .unwrap();
+            assert!(lock.status.success());
+            assert_eq!(project.build(&[]).0, Some(0));
+            let ran = Command::new(project.out())
+                .current_dir(&project.0)
+                .output()
+                .unwrap();
+            assert!(!ran.status.success());
+            assert_eq!(String::from_utf8_lossy(&ran.stdout), "");
+            let said = String::from_utf8_lossy(&ran.stderr);
+            assert!(said.contains("KS_VALUE_LIMIT"), "{said}");
+        }
+    }
+
+    #[test]
     fn an_empty_list_carries_nothing() {
         for build in [json!({"files":[]}), json!({})] {
             let project = Project::new(build).file("a.txt", OUTSIDE);

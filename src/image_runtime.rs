@@ -363,9 +363,11 @@ fn site_help(program: &Program) {
     let mut words = std::env::args_os().skip(1);
     let first = words.next();
     let help = first.as_ref().is_some_and(|word| word == "--help") && words.next().is_none();
-    let listens = program.bodies.iter().flat_map(|body| &body.ops).any(
-        |op| matches!(op, Op::Host(name) if &*program.strings[*name] == "hostReceive"),
-    );
+    let listens = program
+        .bodies
+        .iter()
+        .flat_map(|body| &body.ops)
+        .any(|op| matches!(op, Op::Host(name) if &*program.strings[*name] == "hostReceive"));
     if !listens || first.is_some() && !help {
         return;
     }

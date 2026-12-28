@@ -900,3 +900,32 @@ fn quickstart_example_runs() {
     assert_eq!(lines, 2);
     fs::remove_dir_all(dir).unwrap();
 }
+
+/// The docs beside a server hold its pipe and end with it, however it ends.
+#[test]
+fn the_docs_beside_a_server_end_when_its_pipe_closes() {
+    use std::io::{BufRead, BufReader};
+    crate::support::needs_released_catalogue!();
+    let mut docs = cli()
+        .args(["docs", "--port", "0"])
+        .env("KSCRIPT_DOCS_BESIDE", "1")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut address = String::new();
+    BufReader::new(docs.stdout.take().unwrap())
+        .read_line(&mut address)
+        .unwrap();
+    assert!(address.starts_with("http://127.0.0.1:"), "{address}");
+    assert!(docs.try_wait().unwrap().is_none());
+    drop(docs.stdin.take());
+    for _ in 0..300 {
+        if docs.try_wait().unwrap().is_some() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    let _ = docs.kill();
+    panic!("the docs did not end");
+}
