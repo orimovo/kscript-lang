@@ -1684,3 +1684,24 @@ fn a_local_function_that_calls_itself_is_checked_like_any() {
     Script::new(&inside("fn f(n: int): int => f(n + 1)\n    echo f(1)"))
         .fails("run", "KS_RESOURCE_LIMIT");
 }
+
+#[test]
+fn a_schema_lists_no_value_of_what_is_hidden() {
+    let source = r#"type Secret with [string] { hidden: true, oneOf: ["tok1"] }
+type Plain with [string] { oneOf: ["shown"] }
+struct Kept {
+    a: Secret
+    many: list<Secret>
+    own: hidden string with { oneOf: ["tok2"] }
+    covered: hidden Plain
+    open: Plain
+}
+echo Kept.schema->toJson()
+"#;
+    let s = Script::new(source);
+    let out = s.run();
+    let out = out.as_str().unwrap();
+    assert!(!out.contains("tok"), "{out}");
+    assert_eq!(out.matches(r#""enum":["shown"]"#).count(), 1, "{out}");
+    s.native(&s.0.join("main.test.kscript"), &format!("{out}\n"), 0);
+}
