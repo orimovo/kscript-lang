@@ -63,8 +63,16 @@ pub(crate) fn dispatch(command: &str, args: &[String]) -> Result<Option<Value>> 
     registry.require(&selector, &settings["server"]);
     let (selector, target) = registry.select(Some(&selector), option)?;
     let mut result = registry.evaluate(selector, target, true)?;
+    // `steps(deploy:)` of a run environment stands around the plan, in a shape
+    // that a CLI which does not know it cannot execute.
+    let mut deploying = Value::Null;
+    if result.get("deploying").is_some() {
+        deploying = result["deploying"].take();
+        result = result["then"].take();
+    }
+    let first = programs_first(&deploying)?;
     if !opts.executables.is_empty() {
-        return execute(&opts.executables, &opts.pass, &result).map(Some);
+        return execute(&opts.executables, &opts.pass, &result, &opts.steps, &first).map(Some);
     }
     #[cfg(feature = "host")]
     if let Some(steps) = steps(&result)
@@ -90,6 +98,9 @@ pub(crate) fn dispatch(command: &str, args: &[String]) -> Result<Option<Value>> 
             result["exec"] = json!(programs);
         }
         result["passEnv"] = json!(all);
+    }
+    if !deploying.is_null() {
+        result["deploying"] = deploying;
     }
     #[cfg(feature = "host")]
     if !settings.is_null() {
@@ -228,6 +239,8 @@ struct Options<'a> {
     write: bool,
     executables: BTreeSet<&'a str>,
     pass: BTreeSet<&'a str>,
+    /// The programs of `steps(deploy:)`.
+    steps: BTreeSet<&'a str>,
 }
 
 impl<'a> Options<'a> {
@@ -250,17 +263,20 @@ impl<'a> Options<'a> {
                 selector: None,
                 executables: BTreeSet::new(),
                 pass: BTreeSet::new(),
+                steps: BTreeSet::new(),
             });
         }
         let mut selector = None;
         let mut plan = false;
         let mut executables = BTreeSet::new();
         let mut pass = BTreeSet::new();
+        let mut steps = BTreeSet::new();
         while let Some(flag) = args.next() {
             match flag {
                 "--plan" if !plan => plan = true,
                 "--exec" if executables.insert(args.next().ok_or_else(usage)?) => {}
                 "--pass-env" if pass.insert(args.next().ok_or_else(usage)?) => {}
+                "--step-exec" if steps.insert(args.next().ok_or_else(usage)?) => {}
                 s if selector.is_none() && s == option => {
                     selector = Some(args.next().ok_or_else(usage)?)
                 }
@@ -275,7 +291,8 @@ impl<'a> Options<'a> {
                 _ => return Err(usage()),
             }
         }
-        if (plan && !executables.is_empty()) || (executables.is_empty() && !pass.is_empty()) {
+        let granted = !pass.is_empty() || !steps.is_empty();
+        if (plan && !executables.is_empty()) || (executables.is_empty() && granted) {
             return Err(usage());
         }
         if selector.is_some_and(|s| s.len() > 128 || !identifier_part(s)) {
@@ -287,12 +304,47 @@ impl<'a> Options<'a> {
             write,
             executables,
             pass,
+            steps,
         })
     }
 }
 
+/// The programs of `steps(deploy:)`: a command line, or a list of its words.
+fn programs_first(listed: &Value) -> Result<Vec<Vec<String>>> {
+    let invalid = || error("KS_GRANT", "Invalid program before the deployment");
+    if listed.is_null() {
+        return Ok(Vec::new());
+    }
+    let listed = listed.as_array().filter(|all| all.len() <= 16);
+    let mut programs = Vec::new();
+    for step in listed.ok_or_else(invalid)? {
+        let words: Vec<String> = match step.as_str() {
+            Some(line) => line.split_whitespace().map(str::to_owned).collect(),
+            None => step
+                .as_array()
+                .ok_or_else(invalid)?
+                .iter()
+                .map(|word| word.as_str().map(str::to_owned).ok_or_else(invalid))
+                .collect::<Result<_>>()?,
+        };
+        let named = words.first().is_some_and(|name| identifier_part(name));
+        let size = words.iter().map(String::len).sum::<usize>();
+        if !named || words.len() > 64 || size > 16384 || words.iter().any(|w| w.contains('\0')) {
+            return Err(invalid());
+        }
+        programs.push(words);
+    }
+    Ok(programs)
+}
+
 #[cfg(not(feature = "host"))]
-fn execute(_: &BTreeSet<&str>, _: &BTreeSet<&str>, _: &Value) -> Result<Value> {
+fn execute(
+    _: &BTreeSet<&str>,
+    _: &BTreeSet<&str>,
+    _: &Value,
+    _: &BTreeSet<&str>,
+    _: &[Vec<String>],
+) -> Result<Value> {
     Err(error(
         "KS_GRANT",
         "Command execution requires a host-enabled CLI",
@@ -350,7 +402,13 @@ struct Step<'a> {
 }
 
 #[cfg(feature = "host")]
-fn execute(executables: &BTreeSet<&str>, pass: &BTreeSet<&str>, plan: &Value) -> Result<Value> {
+fn execute(
+    executables: &BTreeSet<&str>,
+    pass: &BTreeSet<&str>,
+    plan: &Value,
+    granted_steps: &BTreeSet<&str>,
+    first: &[Vec<String>],
+) -> Result<Value> {
     use crate::process;
     use std::time::{Duration, Instant};
     let grant = || {
@@ -506,6 +564,49 @@ fn execute(executables: &BTreeSet<&str>, pass: &BTreeSet<&str>, plan: &Value) ->
                 _ => grant(),
             }
         })?;
+    }
+    // The programs of `steps(deploy:)` have grants of their own, and each one
+    // runs before anything of the plan does.
+    let mut given = BTreeMap::new();
+    for executable in granted_steps {
+        let path = process::grant(executable).map_err(|_| grant())?;
+        let name = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .and_then(|s| s.strip_suffix(env::consts::EXE_SUFFIX))
+            .ok_or_else(grant)?
+            .to_owned();
+        if given.insert(name, path).is_some() {
+            return Err(grant());
+        }
+    }
+    let wanted: BTreeSet<&str> = first.iter().map(|words| words[0].as_str()).collect();
+    if wanted != given.keys().map(String::as_str).collect() {
+        return Err(error(
+            "KS_GRANT",
+            "Grant each program of steps(deploy:) with --step-exec, and no other",
+        ));
+    }
+    for words in first {
+        let name = &words[0];
+        let args = stdio::from_json(json!(words[1..])).map_err(|_| grant())?;
+        let until = Instant::now() + Duration::from_secs(STEP_SECONDS);
+        // In the project's folder, where the command was typed.
+        let here = env::current_dir().map_err(|_| denied())?;
+        let result =
+            process::invoke_in(&here, &given[name], &args, until, None, BTreeMap::new())
+                .map_err(|code| error(code, &format!("{name} failed before the deployment")))?;
+        let result =
+            stdio::to_json(&result).map_err(|code| error(&code, "Invalid command result"))?;
+        if result["code"] != 0 {
+            return Err(error(
+                "KS_COMMAND_EXIT",
+                &format!(
+                    "{name} exited with status {}, so nothing was deployed",
+                    result["code"]
+                ),
+            ));
+        }
     }
     let mut report = Vec::new();
     let total = checked.len();
