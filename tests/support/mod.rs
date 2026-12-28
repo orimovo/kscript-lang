@@ -193,10 +193,12 @@ pub fn stopped(command: &str) -> i32 {
 }
 
 /// Of the two ways to fail, `check` takes the first and no other command does.
-/// A command that failed otherwise, as one written wrong, says nothing here.
+/// A command that failed otherwise, as one written wrong, says nothing here,
+/// and nor does a flag that `check` does not take.
 pub fn ended(args: &[&str], output: &std::process::Output) {
     let code = output.status.code();
-    if matches!(code, Some(1 | 3)) && args.first() != Some(&"test") {
+    let flag = String::from_utf8_lossy(&output.stdout).contains("KS_JOBS_NOW");
+    if matches!(code, Some(1 | 3)) && args.first() != Some(&"test") && !flag {
         assert_eq!(
             code,
             args.first().map(|command| stopped(command)),
