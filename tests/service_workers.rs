@@ -156,7 +156,10 @@ if not http.respond(req, req.status, io.readText("name.txt") + req.path + req.bo
             assert_eq!(crate::support::program::logged(&line()), code);
         }
         check(
-            send(address, "GET /second HTTP/1.1\r\nHost: local\r\nConnection: close\r\n\r\n"),
+            send(
+                address,
+                "GET /second HTTP/1.1\r\nHost: local\r\nConnection: close\r\n\r\n",
+            ),
             "public/second",
         );
         first.write_all(b"b").unwrap();
