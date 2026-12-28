@@ -143,22 +143,30 @@ fn link_once() {
     if env::var("RUSTC_LINKER").is_ok_and(|linker| linker.ends_with("rust-lld")) {
         return option("--icf=all".into());
     }
-    // The C compiler links. It finds LLD in the toolchain, where there is one.
-    let sysroot = Command::new(env::var_os("RUSTC").unwrap())
+    if let Some(flags) = folding_flags() {
+        for flag in flags {
+            option(flag);
+        }
+    }
+}
+
+// Both Cargo and the fast-build templates use the same bundled linker.
+fn folding_flags() -> Option<[String; 3]> {
+    let found = Command::new(env::var_os("RUSTC")?)
         .args(["--print", "sysroot"])
-        .output();
-    let folder = sysroot.ok().map(|found| {
-        PathBuf::from(String::from_utf8_lossy(&found.stdout).trim())
-            .join("lib/rustlib")
-            .join(env::var("HOST").unwrap())
-            .join("bin/gcc-ld")
-    });
-    let Some(folder) = folder.filter(|f| f.join("ld.lld").exists()) else {
-        return;
-    };
-    option(format!("-B{}", folder.display()));
-    option("-fuse-ld=lld".into());
-    option("-Wl,--icf=all".into());
+        .output()
+        .ok()?;
+    let folder = PathBuf::from(std::str::from_utf8(&found.stdout).ok()?.trim())
+        .join("lib/rustlib")
+        .join(env::var_os("HOST")?)
+        .join("bin/gcc-ld");
+    (found.status.success() && folder.is_absolute() && folder.join("ld.lld").is_file()).then(|| {
+        [
+            format!("-B{}", folder.display()),
+            "-fuse-ld=lld".into(),
+            "-Wl,--icf=all".into(),
+        ]
+    })
 }
 
 // The parser and the checker recurse, and stop at their nesting limit. Linux and
@@ -367,6 +375,15 @@ fn templates(
             let mut flag = std::ffi::OsString::from("-Clinker=");
             flag.push(linker);
             command.arg(flag);
+        }
+        if target == "x86_64-unknown-linux-gnu"
+            && env::var_os("RUSTC_LINKER").is_none()
+            && env::var("PROFILE").as_deref() == Ok("release")
+            && let Some(flags) = folding_flags()
+        {
+            for flag in flags {
+                command.arg(format!("-Clink-arg={flag}"));
+            }
         }
         // A built program aborts on a panic too.
         command.args(discard);
