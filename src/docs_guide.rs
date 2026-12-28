@@ -381,6 +381,10 @@ pub(crate) const SETTINGS: &[(&str, &str)] = &[
         "The levels of the warnings of `kscript check`, and the standard they start from.",
     ),
     (
+        "log",
+        "The level and format of the log of kscript run and serve. An environment can set its own.",
+    ),
+    (
         "agents",
         "Markdown files whose text kscript agents puts in the assistants' guide.",
     ),
