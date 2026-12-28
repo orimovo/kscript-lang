@@ -203,6 +203,7 @@ pub(crate) fn call(name: &str, args: &[Val]) -> std::result::Result<Val, String>
         }
         ("hostTestHeard", []) => Ok(super::servers::heard()),
         ("hostTestServer", [file]) => super::servers::site(string(Some(file))?),
+        ("hostTestSocket", [Val::Map(request)]) => Ok(super::servers::socket(request)?),
         ("hostTestSent", []) => {
             let fake = lock(&FAKE);
             let sent = fake.iter().flat_map(|fake| &fake.sent);

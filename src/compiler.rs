@@ -6173,6 +6173,7 @@ impl Compiler<'_, '_> {
                     "hostTestListen" if self.cx.modules[self.module].tests() => (2, "any"),
                     "hostTestHeard" if self.cx.modules[self.module].tests() => (0, "any"),
                     "hostTestServer" if self.cx.modules[self.module].tests() => (1, "any"),
+                    "hostTestSocket" if self.cx.modules[self.module].tests() => (1, "any"),
                     "hostTestCheck" if self.cx.modules[self.module].tests() => (1, "any"),
                     "hostTestBuild" if self.cx.modules[self.module].tests() => (1, "map"),
                     "hostTestExec" | "hostTestCli" if self.cx.modules[self.module].tests() => {

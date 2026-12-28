@@ -3,6 +3,8 @@
 pub(crate) mod calls;
 pub(crate) mod guard;
 mod history;
+#[cfg(feature = "host")]
+mod peer;
 mod permit;
 mod report;
 mod select;
