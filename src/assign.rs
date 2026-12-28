@@ -185,9 +185,12 @@ impl Val {
                 (Map(xs), Str(k)) => {
                     if xs.is_shared() {
                         *cost += xs.len();
-                        room::room(xs.len() * room::ENTRY)?;
+                        crate::values::may_copy_map(xs)?;
                     }
-                    xs.make_mut();
+                    let map = xs.make_mut();
+                    if last && extra != 0 {
+                        crate::values::may_grow(map)?;
+                    }
                     xs.set_measured(size, height);
                     let items = xs.contents();
                     if last {

@@ -794,7 +794,7 @@ mod tests {
 
     impl Drop for Root {
         fn drop(&mut self) {
-            fs::remove_dir_all(&self.0).unwrap();
+            waiting(&self.0, || fs::remove_dir_all(&self.0)).unwrap();
         }
     }
 
@@ -982,6 +982,29 @@ mod tests {
             then();
             drop(held);
         })
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn fixture_cleanup_waits_for_a_brief_sharing_violation() -> Result<()> {
+        use std::os::windows::fs::OpenOptionsExt;
+        let root = Root::new();
+        let path = root.0.clone();
+        let file = path.join(CLI);
+        fs::write(&file, "fixture")?;
+        let held = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&file)?;
+        assert!(fs::remove_file(&file).is_err());
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            drop(held);
+        });
+        drop(root);
+        release.join().unwrap();
+        assert!(!path.try_exists()?);
+        Ok(())
     }
 
     #[cfg(windows)]

@@ -158,3 +158,61 @@ fn a_long_list_sorts_as_with_the_standard_sort_in_any_order() {
         assert!(ours == std);
     }
 }
+
+#[test]
+fn removing_every_written_key_moves_only_a_linear_number_of_entries() {
+    let mut map: Written<_> = (0..2048).map(|n| (n.to_string(), n)).collect();
+    let mut moved = 0;
+    for n in 0..2048 {
+        let key = n.to_string();
+        moved += map.removal_work(&key, 1);
+        assert_eq!(map.remove(&key), Some(n));
+        assert_eq!(map.remove(&key), None);
+        assert!(map.places() <= 2 * map.len());
+    }
+    assert!(moved <= (2 + 4) * 2048 + FEW * FEW);
+    assert!(map.is_empty());
+}
+
+#[test]
+fn repeated_deletions_and_reinsertions_keep_the_written_order() {
+    let mut dice = Dice(83);
+    let mut map = Written::new();
+    let mut keys = vec![];
+    for n in 0..3000 {
+        let key = dice.roll(100).to_string();
+        keys.retain(|(k, _)| k != &key);
+        map.remove(&key);
+        if dice.roll(2) == 1 {
+            map.insert(key.clone(), n);
+            keys.push((key, n));
+        }
+        assert_eq!(map.len(), keys.len());
+        assert!(map.places() <= 2 * map.len());
+        assert!(map.iter().eq(keys.iter().map(pair)));
+        assert!(keys.iter().all(|(k, v)| map.get(k) == Some(v)));
+    }
+    map.sort_keys();
+    keys.sort();
+    assert!(map.into_iter().eq(keys));
+}
+
+#[test]
+fn compacting_a_written_map_counts_the_surviving_keys() {
+    let mut map: Written<_> = (0..17).map(|n| (n.to_string(), n)).collect();
+    map.insert("x".repeat(65536), 17);
+    for n in 0..8 {
+        map.remove(&n.to_string());
+    }
+    let before = map.removal_work("8", 1);
+    assert_eq!(map.removal_work("missing", 1), 0);
+    assert_eq!(map.clone().places(), 10);
+    map.remove("8");
+    assert_eq!(before, 18 + map.key_bytes());
+    map.retain(|_, v| *v < 17);
+    assert_eq!(
+        map.indexing_work(),
+        map.keys().map(String::len).sum::<usize>()
+    );
+    assert!(map.indexing_work() < 65536);
+}
