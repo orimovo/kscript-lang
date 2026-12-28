@@ -5,7 +5,7 @@ use crate::{
     maps::BTreeSet,
     modules::Module,
     naming::{Item, visit},
-    syntax::{self, S},
+    syntax::{self, E, S},
 };
 use serde_json::Value;
 
@@ -68,11 +68,11 @@ pub(super) fn warnings(graph: &[Module]) -> Vec<Value> {
         return vec![];
     };
     let source: &str = &entry.source;
+    let mut found = broken_json(entry);
     if !source.contains('\'') && !source.contains("//") {
-        return vec![];
+        return found;
     }
     let names = declared(entry);
-    let mut found = vec![];
     let mut before: Option<(usize, &str)> = None;
     for (at, token) in syntax::editor_tokens(source) {
         if let Some(text) = token.strip_prefix('\'') {
@@ -102,5 +102,28 @@ pub(super) fn warnings(graph: &[Module]) -> Vec<Value> {
             before = Some((at, token));
         }
     }
+    found
+}
+
+/// A ```` ```json ```` block that is not JSON. A library block of that name
+/// reads its own.
+fn broken_json(entry: &Module) -> Vec<Value> {
+    let mut found = vec![];
+    if !entry.source.contains("```json") || entry.imports.contains_key("json") {
+        return found;
+    }
+    visit(&entry.stmts, &mut |item| {
+        if let Item::Expr(expr) = item
+            && let E::Fence { label, body, .. } = &expr.kind
+            && label == "json"
+            && let Err(fault) = serde_json::from_str::<Value>(body)
+        {
+            found.push(json!({
+                "code":"KS_BAD_JSON","severity":"warning",
+                "message":format!("This json block is not JSON: see line {} of the block", fault.line()),
+                "start":expr.start,"end":expr.end
+            }));
+        }
+    });
     found
 }

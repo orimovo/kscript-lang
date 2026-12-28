@@ -553,3 +553,13 @@ fn the_strict_standard_warns_of_an_error_nothing_catches() {
             .all(|(_, code)| code != "KS_UNCAUGHT")
     );
 }
+
+/// Parity row 03-099.
+#[test]
+fn a_broken_json_block_is_warned_about() {
+    let project = Project::new(&[(
+        "main.kscript",
+        "let good = ```json\n{\"a\": [1, 2]}\n```\nlet bad = ```json\n{\"a\": 1,}\n```\necho good->parseJson()\necho bad->parseJson()\n",
+    )]);
+    expect(&project.codes("main.kscript"), &[(4, "KS_BAD_JSON")]);
+}

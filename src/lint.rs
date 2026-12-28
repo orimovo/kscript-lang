@@ -20,8 +20,9 @@ mod unused;
 
 /// Every warning, and whether it guards permissions or secrets. A project
 /// cannot switch that one off, only the line that has it can.
-pub(crate) const RULES: [(&str, bool); 18] = [
+pub(crate) const RULES: [(&str, bool); 19] = [
     ("KS_ALLOW", false),
+    ("KS_BAD_JSON", false),
     ("KS_CATCH", false),
     ("KS_COMMENT_DIVIDE", false),
     ("KS_DEAD_CODE", false),

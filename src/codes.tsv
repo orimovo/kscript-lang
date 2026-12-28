@@ -12,6 +12,7 @@ KS_ARGUMENT	Wrong arguments	A call must pass exactly the arguments its declarati
 KS_ASK	Nobody here can answer a question	Only a script that a person runs may read standard input. A service, a worker and a test may not.	Pass the value as an argument, a file or a granted variable.
 KS_ASSERT	Assertion failed	An assert statement must evaluate to true.	Fix the condition or the value under test so the asserted expression is true.
 KS_ATTRIBUTE	Misplaced or invalid attribute	Attributes are a closed set and must sit directly in front of the declaration they describe.	Move the attribute line to directly above its declaration, and use only a supported attribute name and arguments.
+KS_BAD_JSON	Broken json block	A block labelled json does not hold JSON, so parsing it fails when the program runs.	Fix the block, or label it text if it is a template.
 KS_BLOCK_METHOD	Block method not available here	A method called on a block value must be one registered by the surrounding block scope.	Call the method only inside the block that declares it, or declare it there.
 KS_BOOTSTRAP	Invalid bootstrap block	A bootstrap block may appear once, directly in an app file, and name each target once.	Keep a single well-formed bootstrap block in the app file and remove any extra or repeated ones.
 KS_BUILD	Native build failed	Building a standalone executable requires a valid program, a usable build template and a writable output path.	Fix the reported cause, then rerun the build with a new output path that is not an existing file.
