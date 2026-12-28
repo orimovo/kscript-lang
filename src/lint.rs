@@ -13,12 +13,14 @@ use serde_json::Value;
 mod lookalike;
 #[path = "lint/mask.rs"]
 mod mask;
+#[path = "lint/uncaught.rs"]
+mod uncaught;
 #[path = "lint/unused.rs"]
 mod unused;
 
 /// Every warning, and whether it guards permissions or secrets. A project
 /// cannot switch that one off, only the line that has it can.
-pub(crate) const RULES: [(&str, bool); 17] = [
+pub(crate) const RULES: [(&str, bool); 18] = [
     ("KS_ALLOW", false),
     ("KS_CATCH", false),
     ("KS_COMMENT_DIVIDE", false),
@@ -35,13 +37,14 @@ pub(crate) const RULES: [(&str, bool); 17] = [
     ("KS_RETURN_TYPE", false),
     ("KS_SKIPPED", true),
     ("KS_THROWS", false),
+    ("KS_UNCAUGHT", false),
     ("KS_UNUSED", false),
 ];
 
 const RECOMMENDED: &str = "recommended";
 const STRICT: &str = "strict";
 /// What only the strict standard warns about.
-const STRICT_ONLY: &str = "KS_ELSE_RETURN";
+const STRICT_ONLY: [&str; 2] = ["KS_ELSE_RETURN", "KS_UNCAUGHT"];
 
 /// Whether this is a `check` of kscript.json. `package` tells which names a
 /// standard of a package can have.
@@ -95,7 +98,7 @@ impl Levels {
             return (level, "kscript.json");
         }
         let level = self.package[code].as_str().unwrap_or(match code {
-            STRICT_ONLY if !self.strict => "off",
+            code if !self.strict && STRICT_ONLY.contains(&code) => "off",
             "KS_EXPERIMENTAL" => "information",
             _ => "warning",
         });
@@ -128,6 +131,7 @@ pub(crate) fn warnings(graph: &[Module], notes: &[Value]) -> Result<Vec<Value>> 
     found.extend(crate::doc::warnings(graph));
     found.extend(unused::warnings(graph));
     found.extend(lookalike::warnings(graph));
+    found.extend(uncaught::warnings(graph));
     found.extend(mask::warnings(graph));
     let file = entry.path.to_string_lossy();
     for warning in &mut found {

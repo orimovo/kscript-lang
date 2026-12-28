@@ -1,6 +1,6 @@
 # Tests, debugging and errors: old KScript against native
 
-[All areas](README.md). 116 of 150 work.
+[All areas](README.md). 117 of 150 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -146,7 +146,7 @@
 | 14-141 | A clear report when KScript itself fails | 🔨 Partly | low | KS_STACK is the code for a fault in the VM, and its help says to report it | No crash file and no version, script or trace to send in. Any other fault ends the process without a KS_ code (docs/performance.md:312) |  |
 | 14-142 | Try something again a few times | ✅ Works |  | A retry add-on of a few lines, used as fn rates()->retry(times: 3) (docs/language.md#add-ons) Test: tests/add_ons.rs |  |  |
 | 14-143 | A ready-made retry with a growing wait and a condition | 🔨 Partly | medium | None in the libraries | You write the add-on yourself, and there is no waiting between tries: the language has no sleep (01-028, 01-054) | Which library should ship a retry add-on? Same question as 01-054 |
-| 14-144 | Warn when an error can reach the top with nothing to catch it | ❌ Missing | low | KS_THROWS compares @throws with direct throws only | A script whose function always throws checks clean |  |
+| 14-144 | Warn when an error can reach the top with nothing to catch it | ✅ Works, written differently | low | The strict standard warns (`KS_UNCAUGHT`) when a script calls a function that throws with no catch (tests/lint.rs) | | |
 | 14-145 | Keep tests in a tests/ folder and import the project's code there | ✅ Works |  | A test in tests/ imports ../lib/text.kscript and every installed package: it belongs to the nearest kscript.json above it (docs/packages.md, The folder of a project) Test: tests/project_root.rs |  |  |
 | 14-146 | Words from other languages are answered with the KScript way: print, function, x++, len() | ✅ Works | medium | print and console.log say Write echo, function, func and def say Write fn, x++ and x-- say Write x += 1, nil, None and undefined say Write null, elif says Write else if, len(x) says Use value.length, && says Use and. Each carries an edit, apart from && and ||  Test: tests/mistakes.rs::words_from_other_languages_are_answered_with_ours |  |  |
 | 14-147 | A problem's code in the editor is a link to its explanation | ✅ Works | low | The code links to the list of codes, the problem carries why and help, and hover over it shows them. Test: tests/lsp/protocol/editor_rows.rs::a_mistake_links_to_its_explanation. The published list is empty until the site is fixed | | |

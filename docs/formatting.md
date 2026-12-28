@@ -193,6 +193,7 @@ There is no separate lint command: `kscript check` warns too. Errors fail the co
 | `KS_PLAIN_BRACES` | A name of the file in braces in text with single quotes, which prints the braces |
 | `KS_COMMENT_DIVIDE` | `let h = minutes // 60`: `//` starts a comment, so nothing is divided |
 | `KS_ELSE_RETURN` | An `else` after branches that all leave. Only in the `strict` standard |
+| `KS_UNCAUGHT` | A script calls a function that throws, with no `catch` around the call. Only in the `strict` standard |
 | `KS_MASK` | A drawing of `kscript/mask` is empty, or a rule names a symbol it does not have |
 | `KS_NAMING` | A name breaks the convention (some type names are errors) |
 | `KS_CATCH` | A lowercase `catch` word that looks like an error name |
@@ -236,7 +237,7 @@ echo Total
 
 | Standard | What it warns about |
 | --- | --- |
-| `recommended` | Everything above except `KS_ELSE_RETURN`. The default |
+| `recommended` | Everything above except `KS_ELSE_RETURN` and `KS_UNCAUGHT`. The default |
 | `strict` | Everything |
 | `owner/name` | The `check` of a dependency's `kscript.json`. It is data: nothing of the package runs |
 

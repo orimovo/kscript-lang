@@ -531,3 +531,25 @@ fn a_drawing_that_define_refuses_is_warned_about() {
         .collect();
     assert_eq!(lines, [3, 4], "{found:?}");
 }
+
+/// Parity rows 14-144 and 17-005.
+#[test]
+fn the_strict_standard_warns_of_an_error_nothing_catches() {
+    let source = "fn fail() => throw 'no'\nfn through() => fail()\nfn safe(): int => fail() catch => 1\nthrough()\nlet a = fail() catch => 2\ntry { through() } catch { echo 'y' }\necho safe() + a\n";
+    let strict = r#"{"schemaVersion":1,"check":{"standard":"strict"}}"#;
+    let project = Project::new(&[("main.kscript", source), ("kscript.json", strict)]);
+    let found: Vec<_> = project
+        .codes("main.kscript")
+        .into_iter()
+        .filter(|(_, code)| code == "KS_UNCAUGHT")
+        .collect();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].0, 4);
+    let project = Project::new(&[("main.kscript", source)]);
+    assert!(
+        project
+            .codes("main.kscript")
+            .iter()
+            .all(|(_, code)| code != "KS_UNCAUGHT")
+    );
+}
