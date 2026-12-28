@@ -3271,6 +3271,34 @@ echo routes.url(bookPage, id: 7)     // /books/7
 
 The [tests](../tests/named_routes.rs) cover both backends, diagnostics with spans and offline completion.
 
+### Blocks of a generic type
+
+A fenced block labelled with a library's alias is read by that library's `docblock`. Given where `alias.Name<Node, Edge>` is written, such as a variable or a parameter, its nodes and edges are also checked and converted to those types:
+
+````text
+let roads: graph.Graph<City, Road> = ```graph
+London -- Bath (115)
+```
+````
+
+The library takes part by exporting two ordinary functions, `docblockParts(parsed): list`, which gives the nodes and the edges, and `docblockOf(parsed, nodes: list<N>, edges: list<E>)`, which builds the typed value. Both take what `docblock` gives, and `docblockOf` declares `alias.Name<N, E>`, its own two type variables in order, as its result (`KS_SIGNATURE`). The whole result is then checked against the wanted type, as after any call of a generic function. The checks are those a parsed value gets: an unknown key is dropped, text never becomes a number, and every field of the edge type must be there, a default or a `?` included.
+
+`kscript check` reports a node or edge that fails on its own line. It reads the plain graph spellings `a -- b (2): name value, flag`, with names and values written bare or in quotes without a backslash. Any other line, and rules that run code (`tidy:`, `check:`), are checked when the program runs. Completion offers the members of `Node` where a node goes and the fields of `Edge` where the name of a value goes. Only a block written at that place is converted, not one kept in a variable first.
+
+### Rules for the lines of a block
+
+A library can say what the lines of its fenced block look like, so that `kscript check` and the editor report a mistake before the block is read. The rules are data: the text that a private function `docblockLines` beside `docblock` returns as a fence. It is read from the source and never called:
+
+````text
+fn docblockLines(): string => ```text
+! An edge needs a node on each side /\s*\w+\s*->\s*/
+one-way /\s*\w+\s*->\s*\w+/
+two-way /\s*\w+\s*--\s*\w+/
+```
+````
+
+Each rule is a line: words, a space and a pattern. Each line of a block is matched whole against the patterns in turn, and the first that matches decides. Words after `!` are a problem, reported with the line number (`KS_BAD_BLOCK`). Lines of two different kinds in one block are reported too. A line that no rule matches is left alone, so the rules need not cover everything. They cannot see across lines beyond the kind, such as a name used twice. The first 16 rows count, whether or not each is a rule. A line over 4,096 bytes is not tried, and one check spends a limited amount of work on all its blocks together; what is past it is left to the library.
+
 ## Stylesheets: `kscript css`
 
 A `.ks.css` or `.ks.scss` file is CSS or Sass with `{$name}` slots. `kscript css` fills them from `--var` and writes `theme.css` or `theme.scss`.
