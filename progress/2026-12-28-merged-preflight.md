@@ -27,3 +27,9 @@ host template build with Rust 1.95 measured 2,421,112 bytes normally and
 cargo rustc --lib -p kscript-image --profile image --features host.
 Apply the alignment only to Linux x86-64 GNU release templates. Verify
 the actual GNU bytes and instruction costs with the unchanged hosted gate.
+
+Hosted run 52256871993 passed at 2,203,560 bytes for both programs.
+The growth job took 204 seconds. Split it into alternating halves, each
+retaining the full cross-backend check for the cases it owns. Verify the
+partition with python3 -B tools/test_growth.py (11 passed) and actionlint.
+The same run started each of 32 generator and 17 new project IDs once.

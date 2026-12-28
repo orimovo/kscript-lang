@@ -6,6 +6,11 @@ Prevent known failures from reaching users and make new failures cheap to diagno
 
 ## Active checks
 
+Two Linux workers measure alternating compiler and runtime growth cases.
+Each runtime case keeps all three backend comparisons together. Worker zero
+also measures deployed applications. Download both growth-0 and growth-1
+artifacts for the complete report. Local runs measure all cases by default.
+
 Run `python3 -B tools/conciseness.py --check --report target/conciseness-ci.md` to reproduce the [application length check](status.md#migration-size-check). The quick job fails when any paired native application exceeds 110% of its original source length. Download the `example-comparison` artifact for the two sources and the excess count. Additions to the library inventory and unpaired applications need separate review.
 
 The [workflow](../.github/workflows/ci.yml) runs on main, queue pushes, changes to the queue policy, merge groups and manual requests. Its `ci-ok` job checks the results of the quick checks, the Rust tests on three operating systems and the Ubuntu 24.04 [release budgets](performance.md). The organization ruleset and the shared Mergify queue (`.mergify.yml`) require `ci-ok`. A failed or cancelled job fails it. So does a skipped one, unless the job was left out for the reason that `ci-ok` names. A check on a direct push reports a failure after the push.
