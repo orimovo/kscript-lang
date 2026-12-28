@@ -261,7 +261,7 @@ class CatalogueChecks(unittest.TestCase):
         for workflow in (ci, tests):
             self.assertIn("uses: ./.github/workflows/library-service.yml", workflow)
             self.assertNotIn("services/Cargo.toml", workflow)
-        for workflow in (tests, build):
+        for workflow in (tests.split("\n  optimised-native:\n")[0], build):
             self.assertNotIn("actions/cache", workflow)
         self.assertIn("needs: [package-linux-dev, library-service]", ci)
         self.assertIn("needs.package-linux-dev.result == 'success'", ci)
@@ -341,13 +341,13 @@ class CatalogueChecks(unittest.TestCase):
         # Together the two schedules run every night, and no night twice.
         self.assertEqual(re.findall(r'- cron: "(.*)"', triggers), ["17 3 * * 1-6", "17 3 * * 0"])
         job = workflow.split("\n  optimised-native:\n")[1].split("strategy:")[0]
-        self.assertIn("github.event.schedule == '17 3 * * 0' || github.event_name == 'workflow_dispatch'", job)
+        self.assertIn("github.event.schedule == '17 3 * * 0' || github.event_name == 'workflow_dispatch' && !inputs.catalogue_only", job)
 
     def test_only_a_run_with_the_optimised_tests_closes_their_issue(self):
         workflows = Path(__file__).resolve().parents[1] / ".github/workflows"
         tested = (workflows / "compatibility.yml").read_text(encoding="utf-8")
         published = (workflows / "compatibility-publish.yml").read_text(encoding="utf-8")
-        condition = "github.event.schedule == '17 3 * * 0' || github.event_name == 'workflow_dispatch'"
+        condition = "github.event.schedule == '17 3 * * 0' || github.event_name == 'workflow_dispatch' && !inputs.catalogue_only"
         marked = "Catalogue compatibility with optimised-native"
         self.assertIn(f"run-name: ${{{{ ({condition}) && '{marked}' || 'Catalogue compatibility' }}}}\n", tested)
         self.assertIn("RUN_TITLE: ${{ github.event.workflow_run.display_title }}\n", published)
