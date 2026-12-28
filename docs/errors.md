@@ -274,7 +274,7 @@ echo parse({title: "Dune", pages: 0})
 | [A mistake in a value](#catch-a-mistake-in-a-value), by its name | A stream or a request that ended, `KS_STREAM`, `KS_CANCELLED` |
 | [A file or a program that failed](#catch-what-goes-wrong-outside) | |
 
-A fatal failure runs no `catch` and no `finally`. The full list is under [fatal failures](language.md#fatal-failures). Often a check says it better than a `catch`:
+[Ctrl+C](language.md#ctrlc) runs `finally` and no `catch`. A fatal failure runs no `catch` and no `finally`. The full list is under [fatal failures](language.md#fatal-failures). Often a check says it better than a `catch`:
 
 ```kscript
 let totals = [10, 20]
