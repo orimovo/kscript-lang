@@ -197,13 +197,16 @@ mod background {
         sync::{Mutex, PoisonError},
     };
 
+    /// A thread that reads a stream, and what it has read.
+    type Stream = (thread::JoinHandle<()>, Arc<Mutex<Vec<u8>>>);
+
     struct Running {
         id: i64,
         child: Child,
         /// Under a guard of a test: the program ends when this closes.
         input: Option<std::process::ChildStdin>,
         guarded: bool,
-        streams: Vec<(thread::JoinHandle<()>, Arc<Mutex<Vec<u8>>>)>,
+        streams: Vec<Stream>,
         _permit: Arc<Permit>,
     }
 
