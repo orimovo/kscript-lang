@@ -57,6 +57,8 @@ impl Compiler<'_, '_> {
     }
 
     fn of_kind(&self, kind: &str, at: &Expr, seen: &mut Seen) -> Expr {
+        // What is covered tells none of its values, as `describe` tells none.
+        let covered = kind.starts_with("hidden ");
         let kind = kind.strip_prefix("hidden ").unwrap_or(kind);
         let kind = kind.trim_end_matches('?');
         if let Some(item) = kind.strip_suffix("[]") {
@@ -99,7 +101,8 @@ impl Compiler<'_, '_> {
                 };
                 let mut listed: Vec<Expr> = names.iter().map(|v| text(at, v)).collect();
                 listed.extend(rule.numbers.iter().map(|&n| part(at, E::Int(n))));
-                if rule.one_of && !listed.is_empty() || !rule.variants.is_empty() {
+                let told = !covered && !rule.hidden;
+                if told && rule.one_of && !listed.is_empty() || !rule.variants.is_empty() {
                     entries.push(("enum", part(at, E::List(listed))));
                 }
                 if let Some(pattern) = &rule.pattern {

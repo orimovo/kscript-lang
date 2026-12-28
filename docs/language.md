@@ -1136,7 +1136,7 @@ echo (Point(x: 1) + Point(x: 2)).x
 
 ### A struct's schema
 
-`User.schema` is the JSON Schema of the struct, as a map: its `title`, a `type` for each field, limits and listed values of its types, and the `required` fields. A `private` field is left out; a `hidden` one is described and listed in `required` like any other. A struct inside itself, 8 levels down or after the 256th struct is only `{"type": "object"}`. It is written when the program is built, so no type is read while it runs.
+`User.schema` is the JSON Schema of the struct, as a map: its `title`, a `type` for each field, limits and listed values of its types, and the `required` fields. A `private` field is left out; a `hidden` one is described and listed in `required` like any other. A hidden field or type lists none of its values. A struct inside itself, 8 levels down or after the 256th struct is only `{"type": "object"}`. It is written when the program is built, so no type is read while it runs.
 
 ```kscript
 struct User { name: string, age?: int }
