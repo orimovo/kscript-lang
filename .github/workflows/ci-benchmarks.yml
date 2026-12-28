@@ -1,0 +1,200 @@
+name: Performance and soak tests
+on:
+  workflow_call:
+    inputs:
+      candidate:
+        type: string
+        required: true
+      base:
+        type: string
+        required: true
+    outputs:
+      checks:
+        description: Child results for the required CI check
+        value: ${{ toJSON(jobs) }}
+
+permissions:
+  contents: read
+
+# A warning stops the build. Every workflow that shares a cache or a prebuilt
+# archive sets the same, as both are keyed on it.
+env:
+  RUSTFLAGS: -D warnings
+  KSCRIPT_TEST_DENY_WARNINGS: '1'
+
+jobs:
+  performance:
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [host, x86_64-unknown-linux-musl]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      # Measured as the release builds it (docs/performance.md).
+      RUSTFLAGS: -D warnings -Cllvm-args=--inlinehint-threshold=50
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.candidate || github.sha }}
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-bin: 'false'
+          key: performance-${{ matrix.target }}
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+      - if: matrix.target == 'host'
+        run: python3 -B tools/performance.py
+      - if: matrix.target == 'x86_64-unknown-linux-musl'
+        run: |
+          rustup target add x86_64-unknown-linux-musl
+          python3 -B tools/performance.py --target x86_64-unknown-linux-musl
+
+  # The six isolated checks start with the same compiler. Save the attempt
+  # with the build so rerunning one failed check can reuse that artifact.
+  soak-build:
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      attempt: ${{ github.run_attempt }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      KSCRIPT_FAST_TARGET: x86_64-unknown-linux-musl
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.candidate || github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - id: soak
+        if: >-
+          !inputs.candidate &&
+          ((github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/mergify/merge-queue/'))) ||
+           (github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && github.ref != 'refs/heads/main'))
+        uses: orimovo/scurry@v0.3.0-beta.6
+        with:
+          role: preflight
+          preflight: restore
+          preflight-early: true
+          preflight-merged: true
+          preflight-key: soak-host-fast-build-musl
+          preflight-path: target/release/kscript
+      - if: steps.soak.outputs.preflight-hit != 'true'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-bin: 'false'
+          key: soak
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+      - if: steps.soak.outputs.preflight-hit != 'true'
+        run: rustup target add x86_64-unknown-linux-musl
+      - if: steps.soak.outputs.preflight-hit != 'true'
+        run: cargo build --locked --release --features host,fast-build --bin kscript
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: soak-compiler-${{ github.run_attempt }}
+          retention-days: 2
+          path: target/release/kscript
+          if-no-files-found: error
+
+  # Built applications in a container of the smallest size, with more asked of
+  # them than it holds: fails when the system ends one or its memory grows.
+  # A runner each: they take minutes one after another, and beside each other
+  # on one runner they would slow the requests that are timed. The list is
+  # CHECKS in tools/soak.py, which tools/test_soak.py holds it to.
+  soak:
+    needs: soak-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        check: ['native:28', 'fast:28', 'static:28', 'fast:128', 'static:128', 'vm:128']
+    env:
+      KSCRIPT_FAST_TARGET: x86_64-unknown-linux-musl
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.candidate || github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: soak-compiler-${{ needs.soak-build.outputs.attempt }}
+          path: target/release
+      - run: chmod +x target/release/kscript
+      - run: rustup target add x86_64-unknown-linux-musl
+      - run: python3 -B tools/soak.py check target/release/kscript --only ${{ matrix.check }}
+
+  profile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: candidate
+    env:
+      # The PR merge commit and its actual target use the same toolchain and fixtures.
+      # A run started by hand on a branch compares it with where it left main.
+      BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.ref == 'refs/heads/main' && github.event.before || inputs.candidate && github.sha || inputs.base }}
+      CANDIDATE: ${{ inputs.candidate || github.sha }}
+      CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
+      CARGO_PROFILE_RELEASE_STRIP: none
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.CANDIDATE }}
+          path: candidate
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.BASE }}
+          path: base
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-bin: 'false'
+          workspaces: |
+            candidate -> target/candidate-build
+            base -> target/base-build
+          key: profile
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+      - name: Install the instruction profiler
+        uses: ./candidate/.github/actions/apt
+        with:
+          package: valgrind
+      - name: Build both optimized CLIs with symbols
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          test "$(git -C ../base rev-parse HEAD)" = "$BASE"
+          toolchain=$(rustup show active-toolchain | cut -d' ' -f1)
+          (cd ../base && cargo +"$toolchain" build --locked --release --no-default-features --bin kscript --target-dir target/base-build) &
+          base_pid=$!
+          status=0
+          cargo build --locked --release --no-default-features --bin kscript --target-dir target/candidate-build || status=$?
+          wait "$base_pid" || status=$?
+          exit "$status"
+      - name: Compare compiler and VM instruction counts
+        run: |
+          set -euo pipefail
+          mkdir -p target/pr-profile
+          {
+            echo "Base $BASE"
+            echo "Candidate $CANDIDATE"
+            rustc --version
+            valgrind --version
+            sha256sum ../base/target/base-build/release/kscript target/candidate-build/release/kscript
+            sha256sum examples/bench/mixed.kscript benchmarks/types/main.kscript
+          } > target/pr-profile/build.txt
+          printf 'Base %s · Candidate %s\n\n' "$BASE" "$CANDIDATE" >> "$GITHUB_STEP_SUMMARY"
+          python3 -B tools/pr_profile.py --base ../base/target/base-build/release/kscript \
+            --candidate target/candidate-build/release/kscript --out target/pr-profile
+      - name: Save profiles including failed comparisons
+        if: always() && hashFiles('candidate/target/pr-profile/build.txt') != ''
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: instruction-profiles
+          path: candidate/target/pr-profile/
+          if-no-files-found: error
+          retention-days: 14

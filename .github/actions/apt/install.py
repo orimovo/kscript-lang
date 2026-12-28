@@ -25,10 +25,16 @@ def restore(cache, name, metadata):
                    stdout=subprocess.DEVNULL, check=True)
 
 
-def download(package, cache):
+def download(package, cache, *, refreshed=False):
     args = ["apt-get", "install", "--download-only", "--no-install-recommends", "-y", package]
     plan = subprocess.check_output([*args, "--print-uris"], text=True)
     names = re.findall(r"^'[^']+' ([a-z0-9+.-]+_[^/\s_]+_[a-z0-9-]+\.deb) ", plan, re.M)
+    # An updated download alongside an old image index often means the
+    # mirror removed the planned version. A cache can only prompt a refresh.
+    if not refreshed:
+        for name in names:
+            if not (cache / name).is_file() and any(cache.glob(name.split("_")[0] + "_*.deb")):
+                raise OSError("Refresh the signed package indexes before downloading")
     for name in names:
         if (cache / name).is_file():
             pkg, version, arch = unquote(name[:-4]).split("_")
@@ -57,7 +63,7 @@ def install(package):
         options = ["-o", f"Dir::Etc::sourcelist={sources}", "-o", "Dir::Etc::sourceparts=-"] if sources.is_file() else []
         subprocess.run(["sudo", "apt-get", *options, "-o", "Acquire::Languages=none", "update", "-qq"], check=True)
         try:
-            download(package, cache)
+            download(package, cache, refreshed=True)
         except (OSError, subprocess.CalledProcessError):
             print("Download cache unavailable. Installing directly with APT.")
     subprocess.run(["sudo", "apt-get", "install", "-y", "--no-install-recommends", package], check=True)

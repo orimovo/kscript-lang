@@ -68,7 +68,7 @@ Run the command again after updating your library catalogue. An identical instal
 
 ## FlowIDE desktop
 
-Use the installer above without `--developer` or `-Developer`. The default developer profile includes the language server and `kscript-services`, the program behind `--service local`, from the same catalogue release as the libraries. ⚠️ `kscript update` and a setup program run by hand add none. Run the installer again to get it. The extra flag installs the extension in VS Code.
+Use the installer above without `--developer` or `-Developer`. The default developer profile includes the language server and `kscript-services`, the program behind `--service local`, from the same catalogue release as the libraries. ⚠️ `kscript update` and a setup program run by hand add none. On Windows an update or a direct setup without a new service keeps the existing executable and its permissions, even when the service is running. Run the installer again to get a new service. The extra flag installs the extension in VS Code.
 
 1. In FlowIDE, open **Extensions**. If the bundled KScript pack is active, disable it so only one extension handles KScript files.
 2. Choose **+ → From a file** and select `kscript-ide.vsix` from [the library releases](https://github.com/orimovo/kscript-libraries/releases). You can also use the copy in `~/.kscript/bin/` from a matching developer installation. On macOS press **Cmd+Shift+G** in the file chooser to enter that directory.

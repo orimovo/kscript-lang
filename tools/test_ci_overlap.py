@@ -18,7 +18,7 @@ class Overlap(unittest.TestCase):
         self.assertIn("python3 -B tools/test_docs_site.py", site)
 
     def test_profiler_waits_for_both_compilers(self):
-        profile = (WORKFLOWS / "ci.yml").read_text().split("\n  profile:\n")[1]
+        profile = (WORKFLOWS / "ci-benchmarks.yml").read_text().split("\n  profile:\n")[1]
         before, after = profile.split('wait "$base_pid"')
         self.assertIn("base_pid=$!", before)
         self.assertIn("--target-dir target/candidate-build", before)
