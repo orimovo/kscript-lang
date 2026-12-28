@@ -377,10 +377,61 @@ fn a_setup_that_says_restart_starts_the_program_again() {
     let service = "setup->run(as: service, restart: \"always\")";
     let (times, said) = run("ever", service, "echo 'done'\n", Some(2000));
     assert!(times >= 2, "{said}");
+    // A service that only has its default is left ended: nobody wrote `restart:`.
+    assert_eq!(
+        run("default", "setup->run(as: service)", failing, None).0,
+        0
+    );
     // A script that does not say it, one that ends well and one that a limit
     // stops are left ended.
     assert_eq!(run("once", "setup", failing, None).0, 0);
     assert_eq!(run("done", on_failure, "echo 'done'\n", None).0, 0);
     let endless = "var n = 0\nwhile true { n = (n + 1) % 1000 }\n";
     assert_eq!(run("limit", on_failure, endless, None).0, 0);
+}
+
+// The words of a project's file are words for `main`. A script that reads its
+// rights from the command line never takes them from there.
+#[test]
+fn the_words_of_a_setup_grant_nothing() {
+    support::needs_released_catalogue!();
+    let project = Project::new("no-grant", "setup");
+    let (source, taken) = (project.0.join("source"), project.0.join("taken"));
+    fs::create_dir(&source).unwrap();
+    fs::write(source.join("secret"), "kept").unwrap();
+    let words = [
+        "--read",
+        source.to_str().unwrap(),
+        "--write",
+        taken.to_str().unwrap(),
+    ];
+    let file = project.0.join("environments.kscript");
+    let setup = fs::read_to_string(&file).unwrap().replace(
+        "return setup\n",
+        &format!("return setup->run(args: {})\n", serde_json::json!(words)),
+    );
+    fs::write(&file, setup).unwrap();
+    project.run(&["deploy", "--lock"]).unwrap();
+    fs::write(
+        project.0.join("main.kscript"),
+        "folder->copy(to: destination, not recursive)\n",
+    )
+    .unwrap();
+    assert_eq!(project.run(&["run"]), Err("KS_GRANT".to_owned()));
+    assert!(!taken.exists());
+    // Typed on the command line, the same words still grant.
+    let mut typed = vec!["run", "main.kscript"];
+    typed.extend(words);
+    project.run(&typed).unwrap();
+    assert!(taken.join("secret").exists());
+    // Where the script takes no such word, the hint names the setup.
+    fs::write(project.0.join("main.kscript"), "echo 'done'\n").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_kscript"))
+        .current_dir(&project.0)
+        .env_remove("KSCRIPT_ENV")
+        .env("KSCRIPT_HOME", project.0.join("home"))
+        .args(["run"])
+        .output()
+        .unwrap();
+    assert!(String::from_utf8_lossy(&output.stdout).contains("run(args:)"));
 }

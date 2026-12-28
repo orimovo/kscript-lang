@@ -2119,6 +2119,12 @@ fn omit_hidden(descriptor: &mut Value) {
 #[cold]
 fn misfit(problem: words::Problem) -> Value {
     let mut error = json!({"code":"KS_USAGE","message":problem.to_string(),"reason":problem.reason,"help":"Add --help after the file's name to see what the script takes."});
+    #[cfg(feature = "host")]
+    if words::from_setup() {
+        error["help"] = json!(
+            "These words come from run(args:) of the environment, not from the command line: change them there. A right such as --read is typed on the command line."
+        );
+    }
     for (key, text) in [("argument", problem.argument), ("needs", problem.needs)] {
         if !text.is_empty() {
             error[key] = json!(text);

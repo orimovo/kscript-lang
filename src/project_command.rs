@@ -839,7 +839,7 @@ fn prepare(
     // `run(args:)` is what the entry gets where nobody names a file and types its words.
     let unnamed = args.get(1).is_none_or(|s| s.starts_with('-'));
     if unnamed && matches!(args[0].as_str(), "" | "run" | "serve") {
-        crate::words::give(entry_words(&setup["args"]).ok_or_else(invalid)?);
+        crate::words::give_from_setup(entry_words(&setup["args"]).ok_or_else(invalid)?);
     }
     if !entry.is_empty() {
         if !local_path(entry) || !entry.ends_with(".kscript") {
@@ -938,6 +938,7 @@ fn prepare(
             "name":name,"reason":reason,"entry":entry,"kind":setup["kind"],"runtime":setup["runtime"],
             "port":setup["port"],"providers":setup["providers"],"required":keys,
             "reload":setup["reload"],"before":before,"after":after,"passEnv":pass,
+            "args":setup["args"],
             "services":services.keys().collect::<Vec<_>>(),"pull":pull
         })));
     }

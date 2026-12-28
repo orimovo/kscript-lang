@@ -374,9 +374,14 @@ impl Lifecycle {
         if reload && setup["kind"] != "site" {
             return Err(invalid());
         }
+        // A script restarts only where `restart:` says so. A service says
+        // "on-failure" by itself, which starts it again on a server, so here
+        // it must have been written.
+        let written = setup["restartSaid"].as_bool() == Some(true);
         let again = match (setup["kind"].as_str(), setup["restart"].as_str()) {
             (Some("service" | "script"), Some("always" | "unless-stopped")) => Some(true),
-            (Some("service" | "script"), Some("on-failure")) => Some(false),
+            (Some("script"), Some("on-failure")) => Some(false),
+            (Some("service"), Some("on-failure")) if written => Some(false),
             _ => None,
         };
         if !reload && again.is_none() && programs.is_empty() && services.is_empty() {
