@@ -473,6 +473,16 @@ pub mod tidy {
     /// the time it took to notice the signal.
     const MARGIN: Duration = Duration::from_millis(500);
     static SINCE: OnceLock<Instant> = OnceLock::new();
+    thread_local! {
+        /// Set on a thread that runs beside the script, which the stop is not for.
+        static ASIDE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    /// This thread is not the script's: it neither takes the stop nor ends a
+    /// wait for it.
+    pub fn aside() {
+        ASIDE.set(true);
+    }
 
     /// After a Ctrl+C, when a program that the script started has to be done:
     /// none may run on once the process has ended.
@@ -486,14 +496,15 @@ pub mod tidy {
 
     /// Whether a Ctrl+C waits for the program to take it.
     pub fn pending() -> bool {
-        STATE.load(std::sync::atomic::Ordering::Relaxed) & PENDING != 0
+        STATE.load(std::sync::atomic::Ordering::Relaxed) & PENDING != 0 && !ASIDE.get()
     }
 
     /// Gives a waiting Ctrl+C to one caller.
     pub fn take() -> bool {
-        STATE
-            .compare_exchange(WATCHED | PENDING, WATCHED | TAKEN, SeqCst, SeqCst)
-            .is_ok()
+        !ASIDE.get()
+            && STATE
+                .compare_exchange(WATCHED | PENDING, WATCHED | TAKEN, SeqCst, SeqCst)
+                .is_ok()
     }
 
     /// Whether the run was stopped.

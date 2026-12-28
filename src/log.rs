@@ -7,6 +7,7 @@ use crate::{
     values::Val::{self, Bool, Float, Hidden, Int, List, Map, Null, Str},
 };
 use std::sync::Mutex;
+use std::sync::mpsc::SyncSender;
 use std::{
     borrow::Cow,
     fmt::Write,
@@ -50,6 +51,43 @@ pub fn set(flag: &str, value: &str) -> Option<()> {
     let found = words.iter().position(|word| *word == value)?;
     at.store(found as u8 + first, Relaxed);
     Some(())
+}
+
+/// Where error lines go beside that, when `log.send` names a function.
+static SINK: Mutex<Option<SyncSender<String>>> = Mutex::new(None);
+/// The most lines that the function gets in one minute.
+const A_MINUTE: usize = 60;
+/// The minute in hand and how many lines it has had.
+static SENT: Mutex<(i64, usize)> = Mutex::new((0, 0));
+
+thread_local! {
+    /// The thread that runs the function: what it logs is not sent again.
+    static SENDING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Gives each error line to `sink` from here on, or to nothing.
+pub(crate) fn send_to(sink: Option<SyncSender<String>>) {
+    if let Ok(mut held) = SINK.lock() {
+        *held = sink;
+    }
+}
+
+pub(crate) fn sending() {
+    SENDING.set(true);
+}
+
+fn sink(ms: i64) -> Option<SyncSender<String>> {
+    if SENDING.get() {
+        return None;
+    }
+    let sink = SINK.lock().ok()?.clone()?;
+    let mut sent = SENT.lock().ok()?;
+    let minute = ms / 60_000;
+    if sent.0 != minute {
+        *sent = (minute, 0);
+    }
+    sent.1 += 1;
+    (sent.1 <= A_MINUTE).then_some(sink)
 }
 
 /// Where `--log-file` puts the lines, in place of standard error.
@@ -229,6 +267,15 @@ fn write<'a>(
     let ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| since.as_millis() as i64);
+    let fields: Vec<_> = fields.collect();
+    if level == 3
+        && let Some(sink) = sink(ms)
+    {
+        let copy = fields.iter().map(|(key, value)| (key.clone(), *value));
+        // A full queue drops the line: nothing waits for the function.
+        let _ = sink.try_send(json(ms, level, from, message, copy));
+    }
+    let fields = fields.into_iter();
     let line = match text() {
         true => plain(ms, level, from, message, fields),
         false => json(ms, level, from, message, fields),

@@ -240,6 +240,7 @@ fn launch(slots: usize, options: &[String]) {
             3
         }
     };
+    runtime::at_end();
     let code = if meter::tidy::came() { meter::tidy::STATUS } else { code };
     runtime::remove_scratch();
     if code != 0 {

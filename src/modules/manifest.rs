@@ -536,6 +536,10 @@ pub(super) fn log_settings(value: &Value) -> bool {
                 .as_str()
                 .is_some_and(|v| crate::log::LEVELS.contains(&v)),
             "format" => matches!(value.as_str(), Some("text" | "json")),
+            // A function of the application, which gets each error line.
+            "send" => value.as_str().is_some_and(|name| {
+                !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric())
+            }),
             _ => false,
         })
     })
