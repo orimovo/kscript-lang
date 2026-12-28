@@ -830,6 +830,32 @@ fn begins(fields: &[Val]) -> bool {
     matches!(fields.first(), Some(Val::Str(op)) if matches!(&**op, "sql.begin" | HELD))
 }
 
+/// Whether a program may send this frame. `sql.on` reaches only a database
+/// that the application lists, and the host refuses its own words.
+fn allowed(args: &Val, databases: &str) -> Checked<()> {
+    let Val::List(fields) = args else {
+        return Ok(());
+    };
+    let text = |at: usize| match fields.get(at) {
+        Some(Val::Str(text)) => Some(&**text),
+        _ => None,
+    };
+    match text(0) {
+        Some("within" | "stream") => Err("KS_GRANT"),
+        Some("sql.on") => match text(1) {
+            Some(name)
+                if databases
+                    .split(',')
+                    .any(|listed| listed == name && !name.is_empty()) =>
+            {
+                Ok(())
+            }
+            _ => Err("KS_GRANT"),
+        },
+        _ => Ok(()),
+    }
+}
+
 /// The text fields of a call, with room for `beside` others in the frame.
 fn encode(args: &Val, beside: usize) -> Checked<(&[Val], Vec<u8>)> {
     let Val::List(fields) = args else {
@@ -867,10 +893,18 @@ pub struct Service {
     helper: Option<(usize, PathBuf)>,
     /// A test has a mark of its own.
     mark: Option<&'static std::sync::atomic::AtomicBool>,
+    /// The further databases that the program lists, with commas between.
+    databases: String,
 }
 impl Service {
     fn mark(&self) -> &'static std::sync::atomic::AtomicBool {
         self.mark.unwrap_or(&MIGRATES)
+    }
+
+    pub fn list(&mut self, databases: &str) {
+        if self.databases != databases {
+            databases.clone_into(&mut self.databases);
+        }
     }
 
     pub fn help(&mut self, workers: usize) {
@@ -947,6 +981,7 @@ impl Service {
         if !changes && op != Some("sql.status") {
             self.mark().store(false, Ordering::Relaxed);
         }
+        allowed(args, &self.databases)?;
         let begins = matches!(args, Val::List(fields) if begins(fields));
         let (fields, encoded) = encode(args, if read { 4 } else { usize::from(begins) })?;
         let bytes = matches!(fields.first(), Some(Val::Str(op)) if &**op == "http.requestBytes");
@@ -983,6 +1018,7 @@ impl Service {
         data: &[u8],
         deadline: Instant,
     ) -> Checked<Reply> {
+        allowed(args, &self.databases)?;
         let (fields, encoded) = encode(args, 1)?;
         self.mark().store(false, Ordering::Relaxed);
         self.with(path, deadline, |channel| {
@@ -1005,6 +1041,7 @@ impl Service {
         deadline: Instant,
         keep: &mut dyn FnMut(&[u8]) -> Checked<()>,
     ) -> Checked<(Reply, bool)> {
+        allowed(args, &self.databases)?;
         let (_, encoded) = encode(args, 3)?;
         self.mark().store(false, Ordering::Relaxed);
         self.with(path, deadline, |channel| {

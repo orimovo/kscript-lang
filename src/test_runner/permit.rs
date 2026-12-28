@@ -277,7 +277,7 @@ pub(super) fn take(root: &Path, environment: &str, given: &[String]) -> Result<P
     let mut changed: Vec<PathBuf> = given
         .chunks_exact(2)
         .filter(|pair| matches!(pair[0].as_str(), "--write" | "--edit"))
-        .filter_map(|pair| Path::new(&pair[1]).canonicalize().ok())
+        .filter_map(|pair| crate::system::flag_folder(&pair[1]))
         .collect();
     let mut programs = Vec::new();
     for (key, flag, many) in KEYS {

@@ -609,6 +609,7 @@ fn programs_that_share_a_folder_do_not_stop_each_other() {
             write: &root,
             edit: &root,
             public: &none,
+            others: &[],
         };
         let mut failed = vec![];
         for round in 0..20 {
@@ -1078,6 +1079,7 @@ fn two_calls_at_once_end_like_one_after_the_other() {
             write: &root,
             edit: &root,
             public: &none,
+            others: &[],
         };
         let deadline = Instant::now() + Duration::from_secs(60);
         let data = second.repeat(SIZE);
@@ -1287,6 +1289,7 @@ fn a_call_past_its_deadline_changes_nothing() {
         write: &root,
         edit: &root,
         public: &none,
+        others: &[],
     };
     let past = Instant::now();
     std::thread::sleep(Duration::from_millis(1));
