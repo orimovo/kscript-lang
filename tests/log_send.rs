@@ -106,6 +106,22 @@ fn the_function_has_the_rights_of_the_run_and_no_more() {
     assert!(got(&program).is_empty());
 }
 
+/// The function runs on a thread of its own, with the rights of the run.
+#[test]
+fn the_function_may_read_the_computer_when_the_run_may() {
+    let named = HEAD.replace("line + \"\\n\"", "\"{os.user != null}\\n\"");
+    let made =
+        program(json!({"send": "report"}), "").file("main.kscript", &format!("{named}{ENTRIES}"));
+    made.run(&["lock", "main.kscript"]);
+    let written = run(&made, &["--edit", ".", "--read-computer"]);
+    assert!(
+        !written.contains("The log.send function failed"),
+        "{written}"
+    );
+    let text = fs::read_to_string(made.0.join("got.jsonl")).unwrap();
+    assert_eq!(text, "true\n");
+}
+
 #[test]
 fn a_minute_takes_sixty_lines() {
     let source = "for i in 0..90 { log.write(\"error\", \"many\", null) }\n";
@@ -158,12 +174,27 @@ fn the_function_ends_with_the_deadline_of_the_run() {
         program(json!({"send": "report"}), "").file("main.kscript", &format!("{endless}{ENTRIES}"));
     made.run(&["lock", "main.kscript"]);
     let began = Instant::now();
-    run(&made, &["--edit", ".", "--deadline", "2"]);
+    let written = run(&made, &["--edit", ".", "--deadline", "2"]);
     assert!(
         began.elapsed() < Duration::from_secs(8),
         "{:?}",
         began.elapsed()
     );
+    let told = "The log.send function failed: KS_TIMEOUT";
+    assert!(written.contains(told), "{written}");
+    for flags in [&[][..], &["--native"]] {
+        let name = format!("end{}{}", flags.concat(), std::env::consts::EXE_SUFFIX);
+        let app = made.0.join(name).to_str().unwrap().to_owned();
+        let built = made.run(&[&["build", "main.kscript", "--out", &app], flags].concat());
+        assert!(built["result"].is_object(), "{built}");
+        let output = Command::new(app)
+            .current_dir(&made.0)
+            .args(["--edit", ".", "--deadline", "2"])
+            .output()
+            .unwrap();
+        let written = String::from_utf8(output.stderr).unwrap();
+        assert!(written.contains(told), "{flags:?} {written}");
+    }
 }
 
 #[test]
@@ -180,6 +211,29 @@ fn the_function_writes_to_a_folder_that_has_a_name() {
     );
     let text = fs::read_to_string(made.0.join("kept/got.jsonl")).unwrap();
     assert!(text.contains("not saved"), "{text}");
+}
+
+#[test]
+fn an_environment_can_name_another_function_or_the_first_one() {
+    let other = r#"
+export fn elsewhere(line: string): bool {
+    files.add("other.jsonl", line + "\n")
+    return true
+}
+"#;
+    let made = program(json!({"send": "report"}), "")
+        .file("main.kscript", &format!("{HEAD}{other}{ENTRIES}"));
+    let text = fs::read_to_string(made.0.join("kscript.json")).unwrap();
+    let mut own: Value = serde_json::from_str(&text).unwrap();
+    own["environments"] = json!({"staging": {"log": {"send": "elsewhere"}}, "quiet": {}});
+    let made = made.file("kscript.json", &own.to_string());
+    made.run(&["lock", "main.kscript"]);
+    run(&made, &["--edit", ".", "--env", "staging"]);
+    assert!(got(&made).is_empty(), "{:?}", got(&made));
+    let there = fs::read_to_string(made.0.join("other.jsonl")).unwrap();
+    assert!(there.contains("not saved"), "{there}");
+    run(&made, &["--edit", ".", "--env", "quiet"]);
+    assert_eq!(got(&made).len(), 1);
 }
 
 struct Server(Child);

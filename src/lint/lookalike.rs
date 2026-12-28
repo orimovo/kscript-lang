@@ -265,7 +265,7 @@ fn repeated(body: &str) -> Option<String> {
         return None;
     }
     // The keys of each map that is open, by the column where they start.
-    let mut maps: Vec<(usize, Vec<&str>)> = vec![];
+    let mut maps: Vec<(usize, BTreeSet<&str>)> = vec![];
     for (at, text) in body.lines().enumerate() {
         let line = at + 1;
         let mut rest = text.trim_start_matches(' ');
@@ -297,15 +297,14 @@ fn repeated(body: &str) -> Option<String> {
         }
         maps.retain(|(start, _)| *start <= column);
         if maps.last().is_none_or(|(start, _)| *start < column) {
-            maps.push((column, vec![]));
+            maps.push((column, BTreeSet::new()));
         }
         let keys = &mut maps.last_mut()?.1;
-        if keys.contains(&key) {
+        if !keys.insert(key) {
             return Some(format!(
                 "Line {line} of this yaml block repeats the key {key}"
             ));
         }
-        keys.push(key);
     }
     None
 }

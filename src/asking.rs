@@ -49,9 +49,20 @@ fn read() -> Checked<Vec<u8>> {
     read.map(|_| line).map_err(|_| "KS_IO")
 }
 
+/// What one key press sends: a character, or the few bytes of an arrow.
+fn pressed() -> Checked<Vec<u8>> {
+    let mut bytes = [0; 16];
+    let read = io::stdin().lock().read(&mut bytes);
+    read.map(|n| bytes[..n].to_vec()).map_err(|_| "KS_IO")
+}
+
+fn line(stop: Option<Instant>) -> Checked<Vec<u8>> {
+    waited(read, stop)
+}
+
 /// A signal that is handled does not end a read. So the read then has a thread
 /// of its own, and nobody waits for that one when the run ends.
-fn line(stop: Option<Instant>) -> Checked<Vec<u8>> {
+fn waited(read: fn() -> Checked<Vec<u8>>, stop: Option<Instant>) -> Checked<Vec<u8>> {
     let ended = ENDED.get();
     if ended.is_none() && stop.is_none() {
         return read();
@@ -97,6 +108,42 @@ pub fn ask(question: &str, hidden: bool, stop: Option<Instant>) -> Checked<Val> 
     let line = String::from_utf8(line).map_err(|_| "KS_UTF8")?;
     let answer = Val::Str(plain(&line).into());
     Ok(if hidden { answer.hide() } else { answer })
+}
+
+/// The next key at a terminal, after the question. Nothing when standard input
+/// is no terminal: what comes through a pipe is not a key and is not read.
+pub fn key(question: &str, stop: Option<Instant>) -> Checked<Val> {
+    if !io::stdin().is_terminal() {
+        return Ok(Val::Null);
+    }
+    let one = terminal::one_key().ok_or("KS_IO")?;
+    show(question)?;
+    let bytes = waited(pressed, stop);
+    drop(one);
+    show("\n")?;
+    let bytes = bytes?;
+    Ok(match bytes.is_empty() {
+        true => Val::Null,
+        false => Val::Str(named(&String::from_utf8_lossy(&bytes)).into()),
+    })
+}
+
+/// A key by name, or the character it typed. "" for one that has neither.
+fn named(sent: &str) -> String {
+    match sent {
+        "\r" | "\n" | "\r\n" => "enter",
+        "\t" => "tab",
+        "\u{1b}" => "escape",
+        "\u{7f}" | "\u{8}" => "backspace",
+        "\u{1b}[A" => "up",
+        "\u{1b}[B" => "down",
+        "\u{1b}[C" => "right",
+        "\u{1b}[D" => "left",
+        // Another key that sends a sequence, such as F5, has no name here.
+        _ if sent.starts_with('\u{1b}') => "",
+        _ => return sent.chars().filter(|c| !c.is_control()).take(1).collect(),
+    }
+    .to_owned()
 }
 
 /// Without control characters, the end of the line among them, and without

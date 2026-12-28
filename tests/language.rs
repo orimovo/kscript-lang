@@ -1584,6 +1584,80 @@ fn the_system_and_the_scripts_folder_need_no_grant() {
     );
 }
 
+/// Parity row 01-097.
+#[cfg(feature = "host")]
+#[test]
+fn the_computers_folder_and_names_need_a_grant() {
+    let s = Script::new("echo os.temp != \"\" and os.machine != \"\"\necho os.user\n");
+    s.fails("run", "KS_GRANT");
+    let run = |program: &Path, args: &[&str]| {
+        let mut command = Command::new(program);
+        command
+            .current_dir(&s.0)
+            .env("USER", "ada")
+            .env("USERNAME", "ada");
+        command.args(args).output().unwrap()
+    };
+    let cli = Path::new(env!("CARGO_BIN_EXE_kscript"));
+    let built = s.0.join(format!("app{}", std::env::consts::EXE_SUFFIX));
+    let out = built.to_str().unwrap();
+    invoke(&s.0.join("main.test.kscript"), "build", &["--out", out], 0);
+    let shown = "true\nada\n";
+    let given = run(cli, &["run", "main.test.kscript", "--read-computer"]);
+    assert!(given.status.success(), "{given:?}");
+    assert!(
+        String::from_utf8_lossy(&given.stdout).contains("ada"),
+        "{given:?}"
+    );
+    let given = run(&built, &["--read-computer"]);
+    assert_eq!(String::from_utf8_lossy(&given.stdout), shown, "{given:?}");
+    let refused = run(&built, &[]);
+    assert!(!refused.status.success(), "{refused:?}");
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("KS_GRANT"));
+    // A test file has it when the tests are given it, and so does a script
+    // and a site that the test starts.
+    s.write(
+        "who.test.kscript",
+        "fn testWho() { assert(os.user == \"ada\") }\n",
+    );
+    let tested = run(cli, &["test", "who.test.kscript", "--read-computer"]);
+    assert!(tested.status.success(), "{tested:?}");
+    let refused = run(cli, &["test", "who.test.kscript"]);
+    assert!(!refused.status.success(), "{refused:?}");
+    assert!(String::from_utf8_lossy(&refused.stdout).contains("KS_GRANT"));
+    // A name of the file's own wins.
+    assert_eq!(
+        Script::new("let os = {user: 'mine'}\necho os.user\n").run(),
+        "mine"
+    );
+    // A package gets no such fact, whatever the run was given.
+    for fact in ["temp", "user", "machine"] {
+        let library = serde_json::json!({"schemaVersion": 1, "name": "acme/who", "kind": "library",
+            "version": "1.0.0", "exports": {".": "index.kscript"}, "capabilities": [],
+            "dependencies": {}});
+        let p =
+            crate::support::program::Program::new("import \"acme/who\" as who\necho who.asked()\n")
+                .file(
+                    "kscript.json",
+                    r#"{"schemaVersion":1,"dependencies":{"acme/who":{"path":"who"}}}"#,
+                )
+                .file("who/kscript.json", &library.to_string())
+                .file(
+                    "who/index.kscript",
+                    &format!("export fn asked(): string => os.{fact}\n"),
+                );
+        let out = Command::new(cli)
+            .current_dir(&p.0)
+            .args(["check", "main.kscript", "--json"])
+            .output()
+            .unwrap();
+        assert!(
+            String::from_utf8_lossy(&out.stdout).contains("KS_GRANT"),
+            "{out:?}"
+        );
+    }
+}
+
 #[test]
 fn a_local_function_can_call_itself() {
     let source = "fn run(): int {\n    var base = 1\n    fn down(n: int): int => n == 0 ? base : down(n - 1)\n    fn walk(node: map): int {\n        var n = 1\n        for child in node[\"kids\"] { n += walk(child) }\n        return n\n    }\n    fn even(n: int): bool => n == 0 ? true : n == 1 ? false : even(n - 2)\n    echo down(3)\n    base = 7\n    echo down(3)\n    echo walk({kids: [{kids: []}, {kids: [{kids: []}]}]})\n    return [1, 2, 3, 4]->filter(even).length\n}\necho run()\n";

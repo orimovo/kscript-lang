@@ -172,8 +172,12 @@ pub(crate) fn ask_to_migrate(args: &[String]) -> Result<()> {
     Ok(())
 }
 
+/// Set for the migration of a `serve` in production, whose lock is not that of
+/// development. The command itself stays one that production refuses.
+pub(crate) const PRODUCTION_LOCK: &str = "KSCRIPT_SERVE_PRODUCTION_LOCK";
+
 /// The migrations that `serve --migrate` asked for, in the project at `root`.
-pub(crate) fn migrate_as_asked(root: &Path, locked: bool) -> Result<()> {
+pub(crate) fn migrate_as_asked(root: &Path, locked: bool, dev: bool) -> Result<()> {
     let Some(options) = ASKED.get() else {
         return Ok(());
     };
@@ -188,7 +192,7 @@ pub(crate) fn migrate_as_asked(root: &Path, locked: bool) -> Result<()> {
         ));
     }
     let help = "Run kscript db migrate --service FILE to see what waits.";
-    migrate_with(root, &options, true, help)
+    migrate_with(root, &options, true, dev, help)
 }
 
 /// Puts the program that starts in the place of `--service local`.
@@ -330,10 +334,16 @@ fn withhold(command: &mut std::process::Command, operator: bool) {
 fn migrate(root: &Path, program: &str, operator: bool) -> Result<()> {
     let options = ["--service".to_owned(), program.to_owned()];
     let help = "Run kscript db migrate --service local";
-    migrate_with(root, &options, operator, help)
+    migrate_with(root, &options, operator, true, help)
 }
 
-fn migrate_with(root: &Path, options: &[String], operator: bool, help: &str) -> Result<()> {
+fn migrate_with(
+    root: &Path,
+    options: &[String],
+    operator: bool,
+    dev: bool,
+    help: &str,
+) -> Result<()> {
     let folder = root.join("database/migrations");
     let is_source = |entry: std::io::Result<fs::DirEntry>| {
         entry.is_ok_and(|e| e.path().extension().is_some_and(|end| end == "kscript"))
@@ -345,6 +355,10 @@ fn migrate_with(root: &Path, options: &[String], operator: bool, help: &str) -> 
     let output = crate::this_program(false)
         .and_then(|mut command| {
             withhold(&mut command, operator);
+            command.env_remove(PRODUCTION_LOCK);
+            if !dev {
+                command.env(PRODUCTION_LOCK, "1");
+            }
             command
                 .current_dir(root)
                 .args(["db", "migrate"])

@@ -214,7 +214,7 @@ fn keep(folder: &Path, path: &Path, bytes: &[u8]) -> std::result::Result<(), ()>
 pub(crate) fn options(call: &str) -> &'static [&'static str] {
     match call {
         "hostRead" | "hostReadBytes" | "hostReadLines" | "hostReadOrNull" | "hostStat"
-        | "hostList" => &["--read FOLDER"],
+        | "hostCreated" | "hostList" => &["--read FOLDER"],
         "hostWrite" | "hostCreateFolder" => &["--write FOLDER"],
         "hostCopy" => &["--read FOLDER", "--write FOLDER"],
         "hostReplace" | "hostAppend" | "hostMove" | "hostDelete" => &["--edit FOLDER"],
@@ -225,6 +225,7 @@ pub(crate) fn options(call: &str) -> &'static [&'static str] {
         "hostProcess" => &["--exec PROGRAM"],
         "hostEnv" => &["--read-env NAME"],
         "hostApp" => &["--app-data"],
+        "hostTemp" | "hostUser" | "hostMachine" => &["--read-computer"],
         _ => &[],
     }
 }

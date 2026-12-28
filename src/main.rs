@@ -897,9 +897,15 @@ fn command(
             }
             // Checked and locked, and nothing listens yet.
             #[cfg(feature = "ide")]
-            local_service::migrate_as_asked(modules[0].root(), locked)?;
+            local_service::migrate_as_asked(modules[0].root(), locked, dev)?;
             #[cfg(feature = "ide")]
-            dev_run::beside(modules[0].root(), extra)?;
+            {
+                dev_run::beside(modules[0].root(), extra, locked)?;
+                // An environment starts it after its services.
+                if lifecycle.is_none() {
+                    dev_run::start();
+                }
+            }
             // The page shows lines of the project. `--locked` is how a site in
             // use starts, so it never has one.
             #[cfg(feature = "ide")]
@@ -2532,7 +2538,7 @@ fn main() -> ExitCode {
         #[cfg(all(feature = "host", feature = "ide"))]
         let args = match args {
             Ok(mut args) => {
-                dev_run::end_with_serve();
+                dev_run::end_with_starter();
                 if let Some(ran) = dev_run::switches(&mut args)? {
                     return Ok(ran);
                 }

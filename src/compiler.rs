@@ -6342,6 +6342,7 @@ impl Compiler<'_, '_> {
                     "hostProcess" => (3, "map"),
                     "hostWrite" => (2, "bool"),
                     "hostStat" => (1, "map?"),
+                    "hostCreated" => (1, "int?"),
                     "hostList" => (2, "map"),
                     "hostReadOrNull" => (2, "any"),
                     "hostReadLines" => (4, "map?"),
@@ -6349,7 +6350,7 @@ impl Compiler<'_, '_> {
                     "hostCopy" | "hostReplace" | "hostAppend" | "hostMove" | "hostDelete" => {
                         (2, "bool")
                     }
-                    "hostAsk" => (1, "string?"),
+                    "hostAsk" | "hostAskKey" => (1, "string?"),
                     "hostAskHidden" => (1, "hidden string?"),
                     "hostTerminal" => (0, "map"),
                     "hostPrintError" => (1, "bool"),
@@ -6375,6 +6376,7 @@ impl Compiler<'_, '_> {
                             | "hostSendRange"
                             | "hostSendPublic"
                             | "hostStat"
+                            | "hostCreated"
                             | "hostNear"
                             | "hostReceiveRaw"
                             | "hostBodyAccept"
@@ -6460,7 +6462,7 @@ impl Compiler<'_, '_> {
                 }
                 // The host opens no database that the program does not list.
                 // Sent also without one, so that no earlier list stays.
-                if n == "hostService" {
+                if n == "hostService" || n == "hostServiceRead" {
                     let names = self.cx.databases.join(",");
                     let names = self.key(&names);
                     self.emit(Op::String(names));
@@ -6599,8 +6601,9 @@ impl Compiler<'_, '_> {
         }
         self.bind_call(owner, id, args, None)
     }
-    /// `os.name` and `script.dir`, where the file gives `os` or `script` no
-    /// meaning of its own. Neither needs a grant.
+    /// `os.name`, `script.dir` and the computer's own facts, where the file
+    /// gives `os` or `script` no meaning of its own. The first two need no
+    /// grant, the others `--read-computer` when they run.
     #[cfg(feature = "host")]
     fn computer_fact(&self, v: &Expr, name: &str, at: Span) -> Result<Option<&'static str>> {
         let E::Name(word) = &v.kind else {
@@ -6608,6 +6611,9 @@ impl Compiler<'_, '_> {
         };
         let op = match (word.as_str(), name) {
             ("os", "name") => "hostOs",
+            ("os", "temp") => "hostTemp",
+            ("os", "user") => "hostUser",
+            ("os", "machine") => "hostMachine",
             ("script", "dir") => "hostScript",
             _ => return Ok(None),
         };
@@ -6622,8 +6628,15 @@ impl Compiler<'_, '_> {
             return Ok(None);
         }
         // Where the program is on this computer is not for a package to know.
-        if op == "hostScript" && !module.own() {
-            let message = "script.dir is for the application's own files. Pass it to the package";
+        if op != "hostOs" && !module.own() {
+            let message = match op {
+                "hostScript" => {
+                    "script.dir is for the application's own files. Pass it to the package"
+                }
+                _ => {
+                    "os.temp, os.user and os.machine are for the application's own files. Pass the value to the package"
+                }
+            };
             return Err(err("KS_GRANT", at, message));
         }
         Ok(Some(op))
@@ -6771,10 +6784,20 @@ impl Compiler<'_, '_> {
         Ok(kind)
     }
 
-    /// `sql.on("reports")` names a database that the application lists. A name
-    /// that only the run can tell is for the host.
-    fn listed_database(&self, args: &[Arg]) -> Result<()> {
-        let Some(value) = args.first().map(|arg| &arg.value) else {
+    /// `sql.on("reports")`, `orm Sale(database: "reports")` and a migration
+    /// header like it name a database that the application lists. A name that
+    /// only the run can tell is for the host.
+    fn listed_database(&self, owner: usize, called: &str, args: &[Arg]) -> Result<()> {
+        let package = || self.cx.modules[owner].package();
+        let (value, header) = match called {
+            "on" if package() == Some(crate::modules::SQL) => (args.first(), false),
+            "block" if matches!(package(), Some("kscript/orm" | "kscript/migration")) => {
+                let named = args.iter().find(|a| a.label.as_deref() == Some("database"));
+                (named, true)
+            }
+            _ => return Ok(()),
+        };
+        let Some(value) = value.map(|arg| &arg.value) else {
             return Ok(());
         };
         match &value.kind {
@@ -6783,6 +6806,13 @@ impl Compiler<'_, '_> {
                 span(value),
                 "The application does not list this database. Add its name under \"databases\" of \"kscript/sql\" in kscript.json",
             )),
+            E::Str(_) => Ok(()),
+            // Text that data built is refused as such, by the parameter. A
+            // constant would hide the database from a model that refers to
+            // this one.
+            _ if header && self.is_written(value) => {
+                Err(err("KS_CONST", span(value), "database: is written as text"))
+            }
             _ => Ok(()),
         }
     }
@@ -6795,9 +6825,7 @@ impl Compiler<'_, '_> {
         receiver: Option<(&str, &Expr)>,
     ) -> Result<String> {
         let f = self.cx.functions[id - 1].1;
-        if f.name == "on" && self.cx.modules[owner].package() == Some(crate::modules::SQL) {
-            self.listed_database(args)?;
-        }
+        self.listed_database(owner, &f.name, args)?;
         let model = self.receiver_model.take();
         // A picked call may add no run-time check of its own.
         let picked = std::mem::take(&mut self.picked_call);

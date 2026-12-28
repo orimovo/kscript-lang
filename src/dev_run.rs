@@ -6,17 +6,31 @@ use crate::{Result, json::json, modules, test_runner};
 use std::{
     path::{Path, PathBuf},
     process::{Command, ExitCode},
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
     thread,
-    time::Duration,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 /// Set for a process that `serve` started. It ends when `serve` is gone.
 const WITH_PARENT: &str = "KSCRIPT_WITH_SERVE";
+/// Set for the program of `run --watch`: a file that the watcher keeps locked
+/// for as long as it lives, however it is stopped.
+const WATCHER: &str = "KSCRIPT_WATCHER";
 /// What a job that runs gets to finish when the site has ended.
 const GRACE: Duration = Duration::from_secs(5);
 static WORKER: AtomicBool = AtomicBool::new(false);
 static SCHEDULER: AtomicBool = AtomicBool::new(false);
+/// What `serve` still has to start beside the site.
+static PENDING: Mutex<Option<Beside>> = Mutex::new(None);
+
+struct Beside {
+    root: PathBuf,
+    names: Vec<&'static str>,
+    given: Vec<String>,
+}
 
 /// Takes `flag` out, unless it stands behind `--`, where words are the script's.
 fn take(args: &mut Vec<String>, flag: &str) -> bool {
@@ -30,17 +44,42 @@ fn take(args: &mut Vec<String>, flag: &str) -> bool {
     }
 }
 
-/// In a process that `serve` started: ends it when that one ends, however it
-/// was stopped. Its input closes then.
-pub(crate) fn end_with_serve() {
-    if std::env::var_os(WITH_PARENT).is_none() {
-        return;
+/// In a process that `serve` or `run --watch` started: ends it when that one
+/// ends, however it was stopped.
+pub(crate) fn end_with_starter() {
+    if std::env::var_os(WITH_PARENT).is_some() {
+        // Its input closes then.
+        thread::spawn(|| {
+            let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
+            thread::sleep(GRACE);
+            std::process::exit(130);
+        });
     }
-    thread::spawn(|| {
-        let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
-        thread::sleep(GRACE);
-        std::process::exit(130);
-    });
+    // The program keeps its input, as it may ask its person, so it waits for
+    // the lock of the watcher.
+    if let Some(path) = std::env::var_os(WATCHER) {
+        thread::spawn(move || {
+            if let Ok(file) = std::fs::File::open(&path)
+                && file.lock_shared().is_err()
+            {
+                return;
+            }
+            let _ = std::fs::remove_file(&path);
+            std::process::exit(130);
+        });
+    }
+}
+
+/// A new file that this process keeps locked until it ends.
+fn held() -> Result<(PathBuf, std::fs::File)> {
+    let failed = |_| json!({"code":"KS_IO","message":"--watch cannot make its file in the temporary folder."});
+    let since = SystemTime::now().duration_since(UNIX_EPOCH);
+    let since = since.map_or(0, |since| since.as_nanos());
+    let name = format!("kscript-watch-{}-{since}", std::process::id());
+    let path = std::env::temp_dir().join(name);
+    let file = std::fs::File::create_new(&path).map_err(failed)?;
+    file.lock().map_err(failed)?;
+    Ok((path, file))
 }
 
 /// Takes the switches out of `args`. With `run --watch` it does the whole run
@@ -61,12 +100,16 @@ pub(crate) fn switches(args: &mut Vec<String>) -> Result<Option<ExitCode>> {
     }
     let file = args.iter().find(|arg| arg.ends_with(".kscript"));
     let file = file.map_or(".", String::as_str);
+    let (held, lock) = held()?;
     let command = || {
         let mut command = own()?;
-        command.args(&*args);
+        command.args(&*args).env(WATCHER, &held);
         Ok(command)
     };
-    test_runner::watch_run(command, file).map(Some)
+    let ran = test_runner::watch_run(command, file).map(Some);
+    drop(lock);
+    let _ = std::fs::remove_file(&held);
+    ran
 }
 
 fn own() -> Result<Command> {
@@ -97,29 +140,34 @@ fn grants(options: &[String]) -> Vec<String> {
         if GRANTS.contains(&word.as_str()) {
             found.push(word.clone());
             found.extend(words.next().cloned());
-        } else if word == "--app-data" {
+        } else if word == "--app-data" || word == "--read-computer" {
             found.push(word.clone());
         }
     }
     found
 }
 
-/// Starts what `serve` was asked to keep beside it, with the rights that
-/// `options` gives the site.
-pub(crate) fn beside(root: &Path, options: &[String]) -> Result<()> {
-    let mut asked = Vec::new();
+/// Notes what `serve` was asked to keep beside the site, with the rights that
+/// `options` gives the site. `start` starts it.
+pub(crate) fn beside(root: &Path, options: &[String], locked: bool) -> Result<()> {
+    let mut names = Vec::new();
     if WORKER.load(Ordering::Relaxed) {
-        asked.push("worker");
+        names.push("worker");
     }
     if SCHEDULER.load(Ordering::Relaxed) {
-        asked.push("schedule");
+        names.push("schedule");
     }
-    if asked.is_empty() {
+    if names.is_empty() {
         return Ok(());
     }
     if !modules::environment::developing(root) {
         return Err(json!({"code":"KS_TOOL_ENVIRONMENT",
             "message":"--with-worker and --with-scheduler are for development."}));
+    }
+    // A worker takes up changes and renews the lock, which `--locked` forbids.
+    if locked {
+        return Err(json!({"code":"KS_USAGE",
+            "message":"--with-worker and --with-scheduler do not go with --locked."}));
     }
     // Both commands take their project from the folder they start in.
     let here = std::env::current_dir().and_then(|here| here.canonicalize());
@@ -131,16 +179,31 @@ pub(crate) fn beside(root: &Path, options: &[String]) -> Result<()> {
     if let Some((name, _)) = modules::environment::chosen() {
         given.extend(["--env".to_owned(), name]);
     }
-    let roots: Vec<PathBuf> = vec![root.to_owned()];
-    for name in asked {
+    let root = root.to_owned();
+    *PENDING.lock().unwrap_or_else(PoisonError::into_inner) = Some(Beside { root, names, given });
+    Ok(())
+}
+
+/// Starts it, once: after the services and the migrations of the environment
+/// that the site runs in.
+pub(crate) fn start() {
+    let pending = PENDING
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take();
+    let Some(Beside { root, names, given }) = pending else {
+        return;
+    };
+    for name in names {
         let given = given.clone();
-        let roots = roots.clone();
+        let roots = vec![root.clone()];
         let command = move || {
             let mut command = own()?;
             command.arg(name).args(&given).env(WITH_PARENT, "1");
             Ok(command)
         };
-        thread::spawn(move || test_runner::keep_beside(command, name, &roots));
+        // A worker takes up a saved change itself, between two jobs.
+        let again = name != "worker";
+        thread::spawn(move || test_runner::keep_beside(command, name, &roots, again));
     }
-    Ok(())
 }

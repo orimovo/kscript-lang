@@ -117,6 +117,7 @@ pub(crate) struct Lent {
     until: Option<Instant>,
     workers: usize,
     steps: usize,
+    computer: bool,
 }
 
 /// `None` where the caller itself may not read: a worker before its first
@@ -132,6 +133,7 @@ pub(crate) fn lend(steps: usize) -> Option<Lent> {
             provider: host.provider.clone(),
             read: host.read.clone(),
             further: host.further.clone(),
+            computer: host.computer,
             deadline: host.deadline,
             until: host.until,
             workers: host.workers.unwrap_or(1),
@@ -152,6 +154,7 @@ pub(crate) fn borrow(lent: Lent) {
             provider: lent.provider,
             read: lent.read,
             further: lent.further,
+            computer: lent.computer,
             deadline: lent.deadline,
             until: lent.until,
             steps: Some(lent.steps),
@@ -233,6 +236,8 @@ struct Host {
     further: Vec<Further>,
     // Standard input belongs to a person or a pipe, not to a service.
     ask: bool,
+    // `--read-computer`: the temporary folder and the names of account and machine.
+    computer: bool,
     // The folders of the application itself, and where a test has them.
     apps: Option<Option<PathBuf>>,
     // Static files the HTTP adapter may serve, and their remembered hashes.
@@ -610,7 +615,7 @@ fn unavailable<T, E>(result: &Result<T, E>, error_code: fn(&E) -> &str) {
 
 /// The longest that one line may take, within the run's own `--deadline`.
 const SINK_TIME: Duration = Duration::from_secs(10);
-/// What a run that is out of time still waits for the thread to end.
+/// How long after the deadline a run still waits for the thread to end.
 const SINK_LAST: Duration = Duration::from_millis(200);
 /// How many lines wait at the most.
 const SINK_LINES: usize = 100;
@@ -638,6 +643,7 @@ pub fn sink<F: Fn() -> Result<(), String>>(make: impl FnOnce() -> F + Send + 'st
         edit: host.edit.clone(),
         further: host.further.clone(),
         apps: host.apps.clone(),
+        computer: host.computer,
         steps: host.steps,
         until: host.until,
         budget: host.budget,
@@ -688,9 +694,9 @@ pub fn sink_end() {
     let ended = SINK_END.lock().ok().and_then(|mut held| held.take());
     if let Some((ended, run_ends)) = ended {
         let rest = run_ends.map(|end| end.saturating_duration_since(Instant::now()));
-        // A moment more than is left, so a line that the deadline ended is
-        // still told of.
-        let wait = rest.map_or(SINK_TIME, |rest| rest.min(SINK_TIME).max(SINK_LAST));
+        // A moment past what is left: the thread stops at the deadline itself,
+        // and then has its failure to tell.
+        let wait = rest.map_or(SINK_TIME, |rest| rest.min(SINK_TIME) + SINK_LAST);
         let _ = ended.recv_timeout(wait);
     }
 }
@@ -770,6 +776,7 @@ pub fn run<T, E, F: Fn() -> Result<T, E>>(
                 edit: host.edit.clone(),
                 further: host.further.clone(),
                 apps: host.apps.clone(),
+                computer: host.computer,
                 assets: host.assets.clone(),
                 listen: host.listen,
                 listener: host.listener.clone(),
@@ -923,6 +930,22 @@ pub(crate) fn may_ask() {
     HOST.with_borrow_mut(|host| host.ask = true);
 }
 
+/// Whether the tests that run now were given `--read-computer`. A site of a
+/// test is configured on a thread of its own, so it is kept for every thread.
+#[cfg(feature = "testing")]
+static TEST_COMPUTER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(feature = "testing")]
+pub(crate) fn test_computer(given: bool) {
+    TEST_COMPUTER.store(given, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether a program that a test starts gets `--read-computer` too.
+#[cfg(feature = "testing")]
+pub(crate) fn test_has_computer() -> bool {
+    TEST_COMPUTER.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// The rights a person gives to the tests of one file. Nobody is there to ask.
 #[cfg(feature = "testing")]
 pub fn configure_test(flags: &[String]) -> Result<(), String> {
@@ -935,6 +958,7 @@ pub fn configure_test(flags: &[String]) -> Result<(), String> {
     HOST.with_borrow_mut(|host| {
         host.ask = false;
         host.apps = apps.map(Some);
+        host.computer = test_has_computer();
     });
     Ok(())
 }
@@ -1298,6 +1322,10 @@ fn configure_host(flags: &[String], serve_command: bool) -> Result<(), String> {
         }
         if flag == "--app-data" && host.apps.is_none() {
             host.apps = Some(None);
+            continue;
+        }
+        if flag == "--read-computer" && !host.computer {
+            host.computer = true;
             continue;
         }
         let value = args
@@ -1779,6 +1807,15 @@ pub(crate) fn own_gone() -> bool {
     HOST.with_borrow_mut(|host| host.own.gone())
 }
 
+/// Whether the frame of a program starts with a mark that only the host
+/// writes, in front of a frame of its own.
+fn marked(fields: Option<&Val>) -> bool {
+    let Some(Val::List(fields)) = fields else {
+        return false;
+    };
+    matches!(fields.first(), Some(Val::Str(word)) if matches!(&**word, "read" | "held" | "within" | "stream"))
+}
+
 pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
     // The compiler proves that a `check:` of a type reaches no host call. This
     // holds if that proof is ever wrong.
@@ -1797,15 +1834,15 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         "hostReceiveRaw" | "hostBodyParts" => 1,
         "hostExchange" | "hostWrite" | "hostSend" | "hostBodyAccept" | "hostBodySave"
         | "hostServiceBytes" => 2,
-        "hostNamed" | "hostEnv" | "hostStat" | "hostCreateFolder" | "hostAsk" | "hostAskHidden"
-        | "hostPrintError" | "hostRoute" | "hostDigest" | "hostRandom" | "hostSetClock"
-        | "hostErrorPage" | "hostExtend" => 1,
+        "hostNamed" | "hostEnv" | "hostStat" | "hostCreated" | "hostCreateFolder" | "hostAsk"
+        | "hostAskHidden" | "hostAskKey" | "hostPrintError" | "hostRoute" | "hostDigest"
+        | "hostRandom" | "hostSetClock" | "hostErrorPage" | "hostExtend" => 1,
         "hostList" | "hostCopy" | "hostReplace" | "hostAppend" | "hostMove" | "hostDelete"
         | "hostNote" | "hostTell" | "hostCookie" | "hostReadOrNull" => 2,
         "hostSeal" => 3,
         "hostReadLines" | "hostApp" => 4,
         "hostClock" | "hostTerminal" | "hostNear" | "hostInRequest" | "hostCookies" | "hostOs"
-        | "hostScript" | "hostSinkLine" => 0,
+        | "hostScript" | "hostSinkLine" | "hostTemp" | "hostUser" | "hostMachine" => 0,
         "hostSleep" => 1,
         "hostLogs" | "hostPeer" => 1,
         "hostRunning" => 2,
@@ -1844,6 +1881,13 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
     if args.as_slice().iter().any(Val::holds_hidden) {
         return Err("KS_HIDDEN".into());
     }
+    // `hostServiceRead` sends listed reads only, so it refuses them itself.
+    if name.starts_with("hostService")
+        && name != "hostServiceRead"
+        && marked(args.as_slice().first())
+    {
+        return Err(DENIED.into());
+    }
     if crate::own::HERE {
         if let ("hostOwn" | "hostOwnWait", [Val::Str(program), fields]) = (name, args.as_slice()) {
             return own(program, fields, name == "hostOwnWait").map_err(str::to_owned);
@@ -1853,8 +1897,10 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
             return Err("KS_SERVICE".into());
         }
     }
-    if let ("hostAsk" | "hostAskHidden", [Val::Str(question)]) = (name, args.as_slice()) {
-        return ask(question, name == "hostAskHidden").map_err(str::to_owned);
+    if let ("hostAsk" | "hostAskHidden" | "hostAskKey", [Val::Str(question)]) =
+        (name, args.as_slice())
+    {
+        return ask(question, name).map_err(str::to_owned);
     }
     #[cfg(feature = "testing")]
     if name == crate::test_app::CALL {
@@ -1896,6 +1942,9 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
                 | "hostClock"
                 | "hostOs"
                 | "hostScript"
+                | "hostTemp"
+                | "hostUser"
+                | "hostMachine"
                 | "hostRandom"
                 | "hostEnv"
                 | "hostTerminal"
@@ -1936,7 +1985,8 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
     }
     // A helper thread is lent reads only. The compiler admits nothing else in
     // an entry, and this holds even if it did.
-    if crate::ahead::helping() && !matches!(name, "hostByteLength" | "hostInRequest") {
+    if crate::ahead::helping() && !matches!(name, "hostByteLength" | "hostInRequest" | "hostNamed")
+    {
         return Err(DENIED.into());
     }
     // Taken by value: a request that nothing else holds is not copied.
@@ -2030,6 +2080,12 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         ("hostStat", [Val::Str(name)]) if host.read.is_none() && carried_stat(name).is_some() => {
             carried_stat(name).ok_or(DENIED)
         }
+        // A carried file has no time of its own.
+        ("hostCreated", [Val::Str(name)])
+            if host.read.is_none() && carried_stat(name).is_some() =>
+        {
+            Ok(Val::Null)
+        }
         ("hostList", [Val::Str(name), Val::Bool(deep)])
             if host.read.is_none() && carried_list(name, *deep).is_some() =>
         {
@@ -2053,6 +2109,10 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         ("hostClock", []) => clock(),
         ("hostOs", []) => Ok(Val::Str(std::env::consts::OS.into())),
         ("hostScript", []) => script_folder().map(|folder| Val::Str(folder.into())),
+        ("hostTemp" | "hostUser" | "hostMachine", []) if !host.computer => Err(DENIED),
+        ("hostTemp", []) => temporary_folder().map(|folder| Val::Str(folder.into())),
+        ("hostUser", []) => Ok(Val::Str(account().into())),
+        ("hostMachine", []) => Ok(Val::Str(crate::meter::machine::name().into())),
         ("hostSleep", [Val::Duration(time)]) => {
             sleep(*time, host.deadline.into_iter().chain(host.until).min())
         }
@@ -2493,7 +2553,7 @@ pub(crate) struct Folders<'a> {
 }
 
 /// The time a person takes to answer is not the script's.
-fn ask(question: &str, hidden: bool) -> Checked<Val> {
+fn ask(question: &str, call: &str) -> Checked<Val> {
     if !HOST.with_borrow(|host| host.ask) {
         return Err("KS_ASK");
     }
@@ -2501,7 +2561,10 @@ fn ask(question: &str, hidden: bool) -> Checked<Val> {
     // A scheduler's task has its lease, which goes on while a person thinks.
     let stop = HOST.with_borrow(|host| host.limited.map(|(.., end)| end));
     let asked = Instant::now();
-    let answer = crate::asking::ask(question, hidden, stop);
+    let answer = match call {
+        "hostAskKey" => crate::asking::key(question, stop),
+        _ => crate::asking::ask(question, call == "hostAskHidden", stop),
+    };
     HOST.with_borrow_mut(|host| {
         if let Some(until) = &mut host.until
             && stop.is_none()
@@ -2690,8 +2753,8 @@ fn scratch_or<'a>(
 fn scratch_args(name: &str, args: &[Val]) -> Checked<Option<Vec<Val>>> {
     let names = match name {
         "hostCopy" | "hostMove" => 2,
-        "hostReadOrNull" | "hostReadLines" | "hostStat" | "hostList" | "hostWrite"
-        | "hostAppend" | "hostReplace" | "hostDelete" | "hostCreateFolder" => 1,
+        "hostReadOrNull" | "hostReadLines" | "hostStat" | "hostCreated" | "hostList"
+        | "hostWrite" | "hostAppend" | "hostReplace" | "hostDelete" | "hostCreateFolder" => 1,
         _ => return Ok(None),
     };
     let bare = |arg: &Val| match arg {
@@ -2739,6 +2802,24 @@ fn script_folder() -> Checked<String> {
     };
     let folder = folder.to_str().ok_or("KS_UTF8")?;
     Ok(without_long_prefix(folder))
+}
+
+fn temporary_folder() -> Checked<String> {
+    let folder = std::env::temp_dir();
+    let folder = folder.canonicalize().unwrap_or(folder);
+    Ok(without_long_prefix(folder.to_str().ok_or("KS_UTF8")?))
+}
+
+/// The name of the account as the system told the program when it started.
+/// Empty when it did not.
+fn account() -> String {
+    let named = if cfg!(windows) {
+        &["USERNAME"][..]
+    } else {
+        &["USER", "LOGNAME"][..]
+    };
+    let found = named.iter().find_map(|name| std::env::var(name).ok());
+    found.unwrap_or_default()
 }
 
 /// A canonical Windows path without its long form prefix. A network share has

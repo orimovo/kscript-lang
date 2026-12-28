@@ -1,6 +1,6 @@
 # Databases and search: old KScript against native
 
-[All areas](README.md). 128 of 131 work.
+[All areas](README.md). 129 of 131 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -20,7 +20,7 @@
 | 09-014 | Create a model's table the first time it is used | ✅ Works |  | One statement at start-up: `sql.migrate([sql.migration(1, [Note->schema(d)], ["DROP TABLE notes"])])`. Repeating it is safe Test: libs/tests/storage.test.kscript |  |  |
 | 09-015 | Name the table yourself, or take the plural | ✅ Works |  | `orm Person(table: "people")`, else the snake case plural (docs/language.md#model-ids-and-relations) Test: tests/default_tables.rs |  |  |
 | 09-016 | Use one of your own fields as the key | ✅ Works |  | `orm Country(key: "code")` (libs/libraries/kscript-orm/src/index.kscript:85). Relations to such a model are row 09-130 Test: libs/tests/storage-model.test.kscript |  |  |
-| 09-017 | Several database connections, and a model on another one | 🔨 Partly | medium | `databases` in kscript-services.json names further ones, and `sql.on("reports")` reaches one. Test: tests/named_database.py in kscript-libraries | No model on another database, and `atomic` and `parallel` refuse a named one | Named databases in the provider configuration, with a grant for each? |
+| 09-017 | Several database connections, and a model on another one | ✅ Works |  | `databases` in kscript-services.json names further ones, which the application lists beside `kscript/sql`. `sql.on("reports")` reaches one, and `orm Sale(database: "reports")` puts a model there, with its migrations under `kscript db --database reports`. Tests: tests/named_databases.rs, and tests/named_database.py and named_model.py in kscript-libraries |  |  |
 | 09-018 | MySQL and MariaDB | ✅ Works | medium | `mysql://` and `mariadb://` in `kscript/sql`, migrations included (libs #353, #362). Run by hand and in CI against MariaDB 11.8 and MySQL 8.4 | | |
 | 09-019 | PostgreSQL: models, relations and raw SQL | ✅ Works |  | The same models and verbs (libs/services/src/storage/pg.rs). A remote host needs TLS with a named authority Test: libs/tests/storage.py with KSCRIPT_TEST_POSTGRES |  |  |
 | 09-020 | Open a SQLite database that already has tables, such as one the C# version made | ✅ Works |  | `kscript db adopt` copies the file, writes `0001_existing.kscript` from its tables and changes no table or row. A table that no step can say keeps its own SQL. Not for PostgreSQL, nor for a file with virtual tables such as full-text search. Test: tests/database_command.py in kscript-libraries |  |  |

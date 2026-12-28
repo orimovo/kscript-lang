@@ -26,6 +26,11 @@ mod system {
     #[cfg(target_os = "macos")]
     const STOP: c_int = 18;
     const ECHO: Flag = 8;
+    /// Input comes a line at a time.
+    #[cfg(target_os = "linux")]
+    const LINES: Flag = 2;
+    #[cfg(target_os = "macos")]
+    const LINES: Flag = 0x100;
     const NOW: c_int = 0;
     const FLUSH: c_int = 2;
     const DEFAULT: usize = 0;
@@ -85,6 +90,15 @@ mod system {
     pub struct Quiet([usize; SIGNALS.len()]);
 
     pub fn quiet() -> Option<Quiet> {
+        without(ECHO)
+    }
+
+    /// Also gives each key as it is pressed, without waiting for its line.
+    pub fn one_key() -> Option<Quiet> {
+        without(ECHO | LINES)
+    }
+
+    fn without(flags: Flag) -> Option<Quiet> {
         if BUSY.swap(true, SeqCst) {
             return None;
         }
@@ -111,7 +125,7 @@ mod system {
             }
         }));
         let mut silent = state;
-        silent.flags[3] &= !ECHO;
+        silent.flags[3] &= !flags;
         // Typing from before the question is thrown away: it was shown.
         // SAFETY: `silent` is what the system gave, with one flag cleared.
         // Dropping `quiet` undoes the rest when this fails.
@@ -153,6 +167,7 @@ mod system {
     const INPUT: u32 = -10i32 as u32;
     const OUTPUT: u32 = -11i32 as u32;
     const ECHO: u32 = 4;
+    const LINES: u32 = 2;
     /// No console has this mode.
     const NONE: u32 = u32::MAX;
 
@@ -193,6 +208,15 @@ mod system {
     pub struct Quiet(u32);
 
     pub fn quiet() -> Option<Quiet> {
+        without(ECHO)
+    }
+
+    /// Also gives each key as it is pressed. An arrow sends nothing here.
+    pub fn one_key() -> Option<Quiet> {
+        without(ECHO | LINES)
+    }
+
+    fn without(flags: u32) -> Option<Quiet> {
         let mut mode = 0;
         // SAFETY: a handle that is no console fails here.
         if unsafe { GetConsoleMode(GetStdHandle(INPUT), &mut mode) } == 0
@@ -204,7 +228,7 @@ mod system {
         // SAFETY: `restore` stays valid. Dropping `quiet` undoes both.
         let done = unsafe {
             SetConsoleCtrlHandler(Some(restore), 1) != 0
-                && SetConsoleMode(GetStdHandle(INPUT), mode & !ECHO) != 0
+                && SetConsoleMode(GetStdHandle(INPUT), mode & !flags) != 0
         };
         done.then_some(quiet)
     }
@@ -243,9 +267,12 @@ mod system {
     pub fn quiet() -> Option<Quiet> {
         None
     }
+    pub fn one_key() -> Option<Quiet> {
+        None
+    }
     pub fn columns() -> Option<u16> {
         None
     }
 }
 
-pub use system::{Quiet, columns, quiet};
+pub use system::{Quiet, columns, one_key, quiet};

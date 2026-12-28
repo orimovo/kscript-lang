@@ -812,6 +812,14 @@ fn a_csv_or_yaml_block_that_cannot_be_read_is_reported() {
     }
 }
 
+// The keys of one map are looked up, not searched through: this stays quick.
+#[test]
+fn a_repeated_key_among_very_many_is_reported() {
+    let mut body: String = (0..200_000).map(|i| format!("k{i}: 1\n")).collect();
+    body.push_str("k0: 2");
+    expect(&of_block("yaml", &body), &[(1, "KS_BAD_YAML")]);
+}
+
 #[cfg(feature = "lsp")]
 #[test]
 fn a_block_that_may_be_right_is_not_reported() {
