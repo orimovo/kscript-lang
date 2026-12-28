@@ -1180,6 +1180,16 @@ pub(crate) fn watch_run(
     spawn::restart(command, &roots, stopped)
 }
 
+/// Keeps a process of `serve` running, started again after each save.
+#[cfg(all(feature = "host", feature = "ide"))]
+pub(crate) fn keep_beside(
+    command: impl Fn() -> Result<std::process::Command>,
+    name: &str,
+    roots: &[PathBuf],
+) {
+    spawn::keep(command, name, roots);
+}
+
 fn run(asked: &Run, human: bool, environment: &str) -> Result<std::process::ExitCode> {
     #[cfg(feature = "host")]
     calls::environment(environment);

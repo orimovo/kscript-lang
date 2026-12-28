@@ -169,9 +169,12 @@ pub fn reserved(name: &str) -> bool {
     let name = plain::<ANYTHING>(name);
     let same = |option: &str| plain::<ANYTHING>(option) == name;
     let taken = TAKES.split(' ').chain(PLAIN.split(' ')).any(same);
-    // The switches of `run` that only a developer build takes.
+    // The switches of `run` and `serve` that only a developer build takes.
     #[cfg(all(feature = "host", feature = "ide"))]
-    let taken = taken || "trace watch".split(' ').any(same);
+    let taken = taken
+        || "trace watch with-worker with-scheduler"
+            .split(' ')
+            .any(same);
     taken
 }
 

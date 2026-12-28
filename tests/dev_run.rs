@@ -1,5 +1,5 @@
 //! The developer switches: `run --watch`, `--timings` and `--trace`, and
-//! timing of a running site.
+//! `serve --with-scheduler`. `--with-worker` is in worker.rs.
 #![cfg(all(feature = "host", feature = "ide", feature = "debug"))]
 use crate::edit_files::Project;
 use serde_json::Value;
@@ -9,7 +9,7 @@ use std::{
     net::TcpStream,
     process::{Child, Command, Output, Stdio},
     sync::mpsc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 const PROGRAM: &str = r#"import "acme/files" as files
@@ -48,6 +48,14 @@ fn command(project: &Project, args: &[&str]) -> Command {
 
 fn run(project: &Project, args: &[&str]) -> Output {
     command(project, args).output().unwrap()
+}
+
+fn until(mut done: impl FnMut() -> bool) {
+    let end = Instant::now() + Duration::from_secs(30);
+    while !done() {
+        assert!(Instant::now() < end);
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
 
 fn lines(stream: impl Read + Send + 'static) -> mpsc::Receiver<String> {
@@ -133,7 +141,7 @@ fn a_trace_is_never_written_over_a_source_or_a_manifest() {
 #[test]
 fn no_parameter_has_the_name_of_a_switch() {
     let project = Project::new("dev-names");
-    for name in ["watch", "trace"] {
+    for name in ["watch", "trace", "withWorker", "withScheduler"] {
         project.write(
             "main.kscript",
             &format!("fn main({name}: bool = false) {{}}\n"),
@@ -200,7 +208,7 @@ fn a_developed_site_says_how_long_each_request_took() {
 }
 
 /// `acme/web` listens and answers every request.
-fn web(project: &Project) {
+pub(crate) fn web(project: &Project) {
     let folder = project.0.join("web");
     fs::create_dir(&folder).unwrap();
     fs::write(
@@ -225,4 +233,61 @@ fn web(project: &Project) {
         "import \"acme/web\" { next, reply }\nlet _ = next()\n\
          let sent = reply(\"HTTP/1.1 200 OK\\r\\nContent-Length: 2\\r\\nConnection: close\\r\\n\\r\\nok\")\n",
     );
+}
+
+/// Parity rows 10-081 and 15-085. The scheduler has the rights of the site,
+/// sees a saved file, and ends with the site.
+#[test]
+fn serve_keeps_the_scheduler_beside_the_site() {
+    let project = Project::new("dev-scheduler");
+    web(&project);
+    let schedule = |letter: &str| {
+        format!(
+            "import \"acme/files\" as files\nfn main(words?: list<string>): int {{\n    let kept = files.append(\"rounds\", \"{letter}\")\n    return 0\n}}\n"
+        )
+    };
+    project.write("schedule.kscript", &schedule("a"));
+    project.write("rounds", "");
+    project.ok(&["lock", "main.kscript"]);
+    project.ok(&["lock", "schedule.kscript"]);
+    let root = project.0.to_str().unwrap();
+    let args = [
+        "serve",
+        "main.kscript",
+        "--listen",
+        "127.0.0.1:0",
+        "--with-scheduler",
+        "--read",
+        root,
+        "--edit",
+        root,
+    ];
+    let mut child = command(&project, &args)
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let said = lines(child.stderr.take().unwrap());
+    let stop = Stop(child);
+    let rounds = || fs::read_to_string(project.0.join("rounds")).unwrap();
+    until(|| rounds() == "a");
+    wait_for(&said, "kscript schedule ended");
+    project.write("schedule.kscript", &schedule("b"));
+    until(|| rounds() == "ab");
+    // A round that never ends by itself shows that nothing outlives the site.
+    project.write(
+        "schedule.kscript",
+        "import \"acme/files\" as files\nfn main(words?: list<string>): int {\n    let kept = files.append(\"rounds\", \"x\")\n    return 75\n}\n",
+    );
+    until(|| rounds().len() > 4);
+    drop(stop);
+    std::thread::sleep(Duration::from_secs(8));
+    let after = rounds();
+    std::thread::sleep(Duration::from_secs(2));
+    assert_eq!(rounds(), after);
+
+    let mut args = args.to_vec();
+    args.extend(["--env", "prod"]);
+    let out = run(&project, &args);
+    assert_eq!(out.status.code(), Some(3), "{out:?}");
 }

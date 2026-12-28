@@ -1,6 +1,6 @@
 # Cache, queues and storage: old KScript against native
 
-[All areas](README.md). 93 of 103 work.
+[All areas](README.md). 95 of 103 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -70,7 +70,7 @@
 | 10-064 | Stop a worker and let the running job finish | 🔨 Partly | medium | Ctrl+C on `kscript worker` lets the running job finish; `queue.stop(name)` stops new ones. Test: tests/worker_command.py in kscript-libraries | A built worker still ends at once, and its job runs again after the lease |  |
 | 10-065 | A job whose worker stopped goes back on the queue and counts as a try | ✅ Works |  | Leases on the queue block, default 60 s Test: kscript-libraries tests/queue_ops.py |  |  |
 | 10-066 | Two workers on one queue never take the same job | ✅ Works |  | Each job is reserved in one step under a lease Test: kscript-libraries tests/queue_ops.py |  |  |
-| 10-067 | Run a worker inside the web server while developing | 🔨 Partly | medium | Put the worker block after http.respond in the page's own file: after each answer it runs what is waiting (two lines). Or start the worker program in a second terminal | No --with-worker. Jobs run only when a page is asked for, so a delayed one waits for the next visit, and every entry file needs the lines |  |
+| 10-067 | Run a worker inside the web server while developing | ✅ Works | medium | `kscript serve --with-worker` runs `kscript worker` beside a developed site, with the rights of the site, and starts it again after a save. Or start the worker program in a second terminal. Test: tests/worker.rs | | |
 | 10-068 | Look at queues from the command line: status, list, failed, retry, delete, clear, JSON | ✅ Works | high | `kscript queue` with `list`, `failed`, `show`, `retry`, `delete` and `clear`, and `--json`. Test: tests/worker_command.py, tests/queue_insight.py in kscript-libraries |  |  |
 | 10-069 | Count and list the waiting jobs of a queue, and empty it | ✅ Works |  | Exports->counts(), size(), waiting(after:, limit:), clear() and queue.inspectWaiting(name, id). Delayed jobs are included. Running and failed jobs and the jobs of a batch are counted but never cleared. An older services program gives a QueueError whose `needs` field holds the version. Test: tests/queue-waiting.test.kscript, run by tests/queue_insight.py on SQLite and PostgreSQL, VM and standalone. services/src/jobs/tests.rs |  |  |
 | 10-070 | List failed jobs, run them again, delete them, one or all | ✅ Works |  | `Orders->failures()`, `rerun(id)`, `rerunAll()`, `forget(id)`, `forgetAll()` Test: tests/queue-insight.test.kscript in kscript-libraries |  |  |
@@ -84,7 +84,7 @@
 | 10-078 | Call a function on a schedule, without a queue | ✅ Works |  | if shared.add('task:feeds', token, ttl: 5m) == token => checkFeeds(), in a loop or a system timer. It holds across processes Test: kscript-libraries tests/shared_state.py |  |  |
 | 10-079 | Keep a scheduler running, or run the due tasks once | ✅ Works | high | `kscript schedule run` keeps the tasks running, and `once` runs the due ones. Test: tests/schedule.rs, tests/schedule.py in kscript-libraries |  |  |
 | 10-080 | List the tasks with their next run, and run one by name now | ✅ Works | medium | `kscript schedule list`, and `kscript schedule run NAME` for one task now. Test: tests/schedule.rs, tests/schedule.py in kscript-libraries |  |  |
-| 10-081 | Run the scheduler inside the web server while developing | 🔨 Partly | low | Name->schedule calls and a worker block after http.respond in the page's own file run what is due after each answer. Or start the scheduler program in a second terminal | No --with-scheduler. Nothing happens while no page is asked for |  |
+| 10-081 | Run the scheduler inside the web server while developing | ✅ Works | low | `kscript serve --with-scheduler` runs `kscript schedule` beside a developed site, with the rights of the site. Or start the scheduler program in a second terminal. Test: tests/dev_run.rs | | |
 | 10-082 | Write the schedule file from the command line | 🔨 Partly | low | `kscript make schedule` writes a `kscript/schedule` program that `kscript schedule` runs. Test: tests/schedule.rs | `make schedule` takes no `--every` |  |
 | 10-083 | The app's own folders for settings, data, cache, state and logs on each system | ✅ Works, written differently | high | `io.app("config")`, also data, cache, state and logs, of `kscript/io` 0.5.0, with the one flag `--app-data` Test: tests/app_folders.py in kscript-libraries |  |  |
 | 10-084 | Read a text file from a named folder | ✅ Works |  | storage.disk('notes')->path(key) with io.readText, and --read DIR. UTF-8 text up to 1 MiB Test: kscript-libraries libraries/kscript-storage/src/storage.test.kscript |  |  |

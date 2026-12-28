@@ -623,3 +623,40 @@ fn a_command_sees_the_blocks_of_its_own_library() {
     let data: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(data["result"]["output"], "", "{output:?}");
 }
+
+/// Parity rows 10-067 and 15-085: `serve --with-worker` has the jobs run while
+/// the site is developed, with the rights of the site.
+#[cfg(all(unix, feature = "debug"))]
+#[test]
+fn serve_keeps_a_worker_beside_the_site() {
+    let jobs = Jobs::new("beside");
+    let project = &jobs.0;
+    let manifest = fs::read_to_string(project.0.join("kscript.json")).unwrap();
+    crate::dev_run::web(project);
+    let mut manifest: Value = serde_json::from_str(&manifest).unwrap();
+    manifest["dependencies"]["acme/web"] = json!({"path":"web","host":["listen"]});
+    project.write("kscript.json", &manifest.to_string());
+    project.write(
+        "main.kscript",
+        "import \"./jobs.kscript\" as jobs\nimport \"acme/web\" { next }\nlet _ = next()\n",
+    );
+    project.ok(&["lock", "main.kscript"]);
+    project.ok(&["lock", "main.kscript", "--env", "dev"]);
+    project.write("done", "");
+    project.write("most", "xx");
+    let root = project.0.to_str().unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_kscript"));
+    let mut child = command
+        .current_dir(&project.0)
+        .env_remove("KSCRIPT_ENV")
+        .args(["serve", "main.kscript", "--listen", "127.0.0.1:0"])
+        .args(["--with-worker", "--read", root, "--edit", root])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    // Two turns do their job, and the third one ends the worker.
+    until(|| jobs.turns() == 3);
+    child.kill().unwrap();
+    child.wait().unwrap();
+}

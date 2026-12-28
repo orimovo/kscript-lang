@@ -645,6 +645,12 @@ While you develop
   --trace FILE.json  Write the same as a trace for Perfetto or speedscope
 "#;
 #[cfg(all(feature = "host", feature = "ide"))]
+const DEVELOPER_SERVE: &str = r#"
+While you develop
+  --with-worker      Run 'kscript worker' beside the site, with its rights
+  --with-scheduler   Run 'kscript schedule' beside the site, with its rights
+"#;
+#[cfg(all(feature = "host", feature = "ide"))]
 const DEVELOPER_CHECK: &str = r#"
   --timings          Say how long loading and compiling took
 "#;
@@ -662,6 +668,7 @@ fn print_help(name: Option<&str>, json_mode: bool) -> Result<bool> {
     #[cfg(all(feature = "host", feature = "ide"))]
     match name {
         Some("run") => text += DEVELOPER_RUN,
+        Some("serve") => text += DEVELOPER_SERVE,
         Some("check") => text += DEVELOPER_CHECK,
         _ => {}
     }

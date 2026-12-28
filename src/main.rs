@@ -882,6 +882,8 @@ fn command(
             {
                 stylesheet_watch(modules[0].root().to_owned(), public[1].clone().into());
             }
+            #[cfg(feature = "ide")]
+            dev_run::beside(modules[0].root(), extra)?;
             // The page shows lines of the project. `--locked` is how a site in
             // use starts, so it never has one.
             #[cfg(feature = "ide")]
@@ -2447,6 +2449,7 @@ fn main() -> ExitCode {
         #[cfg(all(feature = "host", feature = "ide"))]
         let args = match args {
             Ok(mut args) => {
+                dev_run::end_with_serve();
                 if let Some(ran) = dev_run::switches(&mut args)? {
                     return Ok(ran);
                 }

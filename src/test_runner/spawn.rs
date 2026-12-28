@@ -174,7 +174,7 @@ pub(super) fn rerun(
     }
 }
 
-/// How often `run --watch` looks at the files.
+/// How often `--watch` and the processes beside `serve` look at the files.
 #[cfg(feature = "ide")]
 const LOOK: Duration = Duration::from_millis(300);
 
@@ -209,5 +209,33 @@ pub(super) fn restart(
         }
         let _ = child.kill();
         let _ = child.wait();
+    }
+}
+
+/// Keeps one process of `serve` running: started again after each saved file,
+/// with the code of now. One that ended waits for the next save.
+#[cfg(feature = "ide")]
+pub(super) fn keep(command: impl Fn() -> Result<Command>, name: &str, roots: &[PathBuf]) {
+    loop {
+        let before = seen(roots);
+        // Its input stays open as long as this process lives.
+        let started = command().and_then(|mut command| start(&mut command));
+        let mut started = started.ok();
+        if started.is_none() {
+            eprintln!("NOTE Cannot start kscript {name}");
+        }
+        while seen(roots) == before {
+            if let Some(one) = &mut started
+                && let Ok(Some(status)) = one.child.try_wait()
+            {
+                eprintln!("NOTE kscript {name} ended ({status}). It starts again after a save");
+                started = None;
+            }
+            std::thread::sleep(LOOK);
+        }
+        if let Some(mut one) = started {
+            let _ = one.child.kill();
+            let _ = one.child.wait();
+        }
     }
 }
