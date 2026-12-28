@@ -411,13 +411,23 @@ pub fn told(kind: &'static str, text: &str) -> bool {
 /// out, since it can hold a value of the program.
 pub fn watch_crashes() {
     std::panic::set_hook(Box::new(|info| {
+        // Whoever read the output has gone, as `head` does. That is no fault of
+        // KScript: the command ends without a word, as when nothing can be told.
+        let said = info.payload().downcast_ref::<String>();
+        if said.is_some_and(|said| said.starts_with("failed printing to std")) {
+            try_remove_scratch();
+            std::process::exit(3);
+        }
         let at = info.location();
         let at = at.map_or_else(String::new, |at| format!("{}:{}", at.file(), at.line()));
         let kept = keep_crash(&std::env::temp_dir(), &at);
         let kept = kept.map_or_else(String::new, |file| format!("\n  report: {file}"));
-        report(format_args!(
+        // Straight to standard error: `report` takes locks that whoever failed
+        // may hold.
+        let _ = writeln!(
+            std::io::stderr(),
             "error[KS_CRASH]: KScript itself failed at {at}. This is not a mistake in your program.{kept}"
-        ));
+        );
     }));
 }
 
@@ -468,7 +478,19 @@ pub fn unscratch(folder: &std::path::Path) {
 /// one that a signal stops leaves them for the system's own cleaning.
 pub fn remove_scratch() {
     let folders = SCRATCH.lock().map(|mut held| std::mem::take(&mut *held));
-    for folder in folders.unwrap_or_default() {
+    remove_all(folders.unwrap_or_default());
+}
+
+/// As `remove_scratch`, from where a lock may be held already.
+fn try_remove_scratch() {
+    let folders = SCRATCH
+        .try_lock()
+        .map(|mut held| std::mem::take(&mut *held));
+    remove_all(folders.unwrap_or_default());
+}
+
+fn remove_all(folders: Vec<std::path::PathBuf>) {
+    for folder in folders {
         // It follows no link out of the folder.
         let _ = std::fs::remove_dir_all(folder);
     }

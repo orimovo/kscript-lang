@@ -152,3 +152,71 @@ fn several_mistakes_are_a_list_and_one_without_a_place_comes_first() {
     // A place that nobody can open is no place.
     assert!(!text.contains(":0:0"), "{text}");
 }
+
+/// A reader that has gone, as `head` does, is no fault of KScript.
+#[test]
+fn a_closed_output_is_no_crash() {
+    let project = Project::new("closed");
+    fs::write(project.0.join("a.kscript"), "echo 'x'\n").unwrap();
+    let temp = project.0.join("temp");
+    fs::create_dir(&temp).unwrap();
+    for args in [
+        &["version"][..],
+        &["help"],
+        &["explain", "KS_IO"],
+        &["check", "a.kscript"],
+        &["run", "a.kscript"],
+        &["a.kscript"],
+    ] {
+        let (reader, writer) = std::io::pipe().unwrap();
+        drop(reader);
+        let out = project
+            .command(env!("CARGO_BIN_EXE_kscript"))
+            .args(args)
+            .env("TMPDIR", &temp)
+            .env("TMP", &temp)
+            .env("TEMP", &temp)
+            .stdout(writer)
+            .stderr(std::process::Stdio::piped())
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert!(!said.contains("KS_CRASH"), "{args:?} {said}");
+        assert_ne!(out.status.code(), Some(101), "{args:?} {said}");
+    }
+    assert_eq!(fs::read_dir(&temp).unwrap().count(), 0);
+}
+
+/// Colour that is asked for never lets through what a project wrote.
+#[cfg(unix)]
+#[test]
+fn forced_colour_lets_no_control_of_a_project_through() {
+    let project = Project::new("forced");
+    fs::create_dir(project.0.join("tests")).unwrap();
+    let source = format!(
+        "fn testSays() {{\n    echo \"{}\"\n    assert(1 == 2)\n}}\n",
+        "\u{1b}[31mFAIL\u{1b}[0m"
+    );
+    fs::write(project.0.join("tests/a.test.kscript"), source).unwrap();
+    let command = [env!("CARGO_BIN_EXE_kscript"), "test", "tests"];
+    let out = project
+        .command("python3")
+        .env("FORCE_COLOR", "1")
+        .arg("-B")
+        .arg(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/support/person.py"
+        ))
+        .arg(json!({"command":command,"steps":[],"columns":200}).to_string())
+        .output()
+        .unwrap();
+    let seen: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let shown = seen["shown"].as_str().unwrap().replace('\r', "");
+    assert!(shown.contains("\u{1b}[31mFAIL\u{1b}[0m  "), "{shown:?}");
+    // Only the word that starts a line of KScript's own is coloured.
+    for line in shown.lines() {
+        let own = line.strip_prefix("\u{1b}[31mFAIL\u{1b}[0m");
+        let line = own.unwrap_or(line);
+        assert!(!line.contains('\u{1b}'), "{line:?} in {shown:?}");
+    }
+}
