@@ -193,7 +193,7 @@ fn a_record_written_in_the_function_is_still_checked_while_compiling() {
         ("{name: text, age: 20, size: 1}", "KS_FIELD"),
     ] {
         let source = format!("echo own.first([\"x\"], fn(text: string): Guest => {record}).name");
-        let failure = Script::new(&source).cli("check", &[], 3);
+        let failure = Script::new(&source).cli("check", &[], 1);
         assert_eq!(failure["code"], code, "{record}: {failure}");
     }
 }

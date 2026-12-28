@@ -513,6 +513,7 @@ impl Compiler<'_, '_> {
                 scope.insert(
                     name.clone(),
                     Binding {
+                        task: false,
                         written: false,
                         slot,
                         kind,

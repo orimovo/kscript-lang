@@ -67,7 +67,7 @@ impl Project {
     fn code(&self, source: &str) -> String {
         self.put(source);
         let (status, data) = self.run(&["check", "main.test.kscript"]);
-        assert_eq!(status, Some(3), "{source}\n{data}");
+        assert_eq!(status, Some(1), "{source}\n{data}");
         data["diagnostics"][0]["code"].as_str().unwrap().into()
     }
 }

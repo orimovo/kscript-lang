@@ -122,7 +122,7 @@ impl Project {
     // The diagnostic covers the last `offending` text of `source`.
     fn rejects(source: &str, code: &str, offending: &str) {
         let project = Self::new(source);
-        let found = project.invoke("check", &[], 3);
+        let found = project.invoke("check", &[], 1);
         assert_eq!(found["code"], code, "{source}\n{found}");
         let start = source.rfind(offending).unwrap();
         assert_eq!(found["start"], start, "{source}\n{found}");
@@ -384,14 +384,14 @@ fn naming_a_private_field_elsewhere_is_a_compile_error() {
     ] {
         // An assignment has no key expression, so only its code is compared.
         if body.starts_with("var x") {
-            let found = Project::using(body).invoke("check", &[], 3);
+            let found = Project::using(body).invoke("check", &[], 1);
             assert_eq!(found["code"], "KS_PRIVATE", "{found}");
             continue;
         }
         Project::rejects(&format!("{HEAD}{body}\n"), "KS_PRIVATE", offending);
     }
     for body in ["let f = m.User", "let f = [\"a\"]->map(m.User)"] {
-        let found = Project::using(body).invoke("check", &[], 3);
+        let found = Project::using(body).invoke("check", &[], 1);
         assert_eq!(found["code"], "KS_PRIVATE", "{found}");
     }
 }
@@ -401,7 +401,7 @@ fn a_constructor_with_private_fields_is_not_a_value_in_its_own_file() {
     let found = Project::new(
         "struct S { a: private set int = 0, fn get() => this.a }\nlet f = S\necho f(9)\n",
     )
-    .invoke("check", &[], 3);
+    .invoke("check", &[], 1);
     assert_eq!(found["code"], "KS_PRIVATE", "{found}");
 }
 
@@ -438,7 +438,7 @@ fn composed_and_generic_structs_keep_the_marks() {
             "import './b.kscript' as b\nstruct Note with [b.Owned] {{ text: string }}\n{body}\n"
         ));
         app.put("b.kscript", base);
-        let found = app.invoke("check", &[], 3);
+        let found = app.invoke("check", &[], 1);
         assert_eq!(found["code"], "KS_PRIVATE", "{body} {found}");
     }
     let generic = "export struct Box<T> {\n    value: T\n    reads: private set int = 0\n    fn touch(): Box<T> => {value: this.value, reads: this.reads + 1}\n}\n";
@@ -461,7 +461,7 @@ fn private_hidden_is_a_syntax_error() {
         ("hidden private string", "hidden private"),
     ] {
         let source = format!("struct S {{ a: {field} }}\n");
-        let found = Project::new(&source).invoke("check", &[], 3);
+        let found = Project::new(&source).invoke("check", &[], 1);
         assert_eq!(found["code"], "KS_SYNTAX", "{found}");
         assert_eq!(found["start"], source.find(offending).unwrap(), "{found}");
     }
@@ -781,7 +781,7 @@ fn a_private_value_still_serves_its_own_type() {
 fn a_private_field_cannot_be_a_type_parameter() {
     for field in ["private T", "private list<T>"] {
         let found =
-            Project::new(&format!("struct Box<T> {{ value?: {field} }}\n")).invoke("check", &[], 3);
+            Project::new(&format!("struct Box<T> {{ value?: {field} }}\n")).invoke("check", &[], 1);
         assert_eq!(found["code"], "KS_TYPE", "{found}");
     }
     Project::new("struct Box<T> { value: private set T }\necho Box(value: 4).value\n").parity("4");

@@ -44,7 +44,7 @@ impl Project {
 
     fn check_error(&self, code: &str) {
         let output = self.cli("check").output().unwrap();
-        assert_eq!(output.status.code(), Some(3), "{output:?}");
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
         let result: Value = serde_json::from_slice(&output.stdout).unwrap();
         assert_eq!(result["diagnostics"][0]["code"], code, "{result}");
     }

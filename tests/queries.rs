@@ -81,7 +81,7 @@ impl Project {
         let source = format!("{MODEL}{body}");
         fs::write(self.0.join("main.kscript"), &source).unwrap();
         let (status, mut data) = self.invoke(&["check", "main.kscript"]);
-        assert_eq!(status, Some(3), "{data}");
+        assert_eq!(status, Some(1), "{data}");
         let d = data["diagnostics"][0].take();
         assert_eq!(d["code"], code, "{d}: {body}");
         assert!(d["file"].as_str().unwrap().ends_with("main.kscript"), "{d}");
@@ -93,7 +93,7 @@ impl Project {
         fs::write(self.0.join("orm.kscript"), orm).unwrap();
         fs::write(self.0.join("main.kscript"), format!("{MODEL}echo 1\n")).unwrap();
         let (status, data) = self.invoke(&["check", "main.kscript"]);
-        assert_eq!(status, Some(3), "{data}");
+        assert_eq!(status, Some(1), "{data}");
         assert_eq!(data["diagnostics"][0]["code"], code, "{data}");
     }
 }

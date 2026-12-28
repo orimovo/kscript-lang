@@ -111,7 +111,7 @@ impl Project {
         let source = format!("{TOP}{routes}");
         self.put("main.kscript", &source);
         let (status, data) = self.run(&["check", "main.kscript"]);
-        assert_eq!(status, Some(3), "{routes} {data}");
+        assert_eq!(status, Some(1), "{routes} {data}");
         let found = &data["diagnostics"][0];
         assert_eq!(found["code"], code, "{routes} {data}");
         let start = source.rfind(offending).unwrap();

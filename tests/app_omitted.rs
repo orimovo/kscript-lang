@@ -23,7 +23,7 @@ fn an_app_block_is_not_available_in_the_production_build() {
         .output()
         .unwrap();
     let data: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(output.status.code(), Some(3), "{data}");
+    assert_eq!(output.status.code(), Some(1), "{data}");
     assert_eq!(data["diagnostics"][0]["code"], "KS_IMPORT", "{data}");
     let _ = fs::remove_dir_all(&root);
 }

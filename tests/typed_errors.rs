@@ -82,7 +82,7 @@ fn fails(body: &str, code: &str, bad: &str) -> Value {
     let source = format!("// 🧭 π\r\n{HEADER}{body}\r\n")
         .replace('\n', "\r\n")
         .replace("\r\r", "\r");
-    let diagnostic = Project::new(&source).invoke("check", &[], 3);
+    let diagnostic = Project::new(&source).invoke("check", &[], 1);
     let start = source.rfind(bad).unwrap();
     assert_eq!(diagnostic["code"], code, "{body}: {diagnostic}");
     assert_eq!(diagnostic["start"], start, "{body}: {diagnostic}");
@@ -232,7 +232,7 @@ fn declarations_reject_reserved_duplicate_and_lowercase_names() {
     fails("error Bad { a: Nothing }", "KS_TYPE", "Nothing");
     // A type name starts with a capital letter.
     let source = "error bad { a: int }\n";
-    let diagnostic = Project::new(source).invoke("check", &[], 3);
+    let diagnostic = Project::new(source).invoke("check", &[], 1);
     assert_eq!(diagnostic["code"], "KS_NAMING");
 }
 
@@ -379,7 +379,7 @@ fn a_private_error_is_unknown_to_other_modules_like_a_private_type() {
         let source = format!("// 🧭 π\r\nimport './lib.kscript' as a\r\n{main}\r\n");
         let app = Project::new(&source);
         fs::write(app.0.join("lib.kscript"), LIB).unwrap();
-        let error = app.invoke("check", &[], 3);
+        let error = app.invoke("check", &[], 1);
         let start = source.rfind(bad).unwrap();
         assert_eq!(error["code"], "KS_TYPE", "{main}: {error}");
         assert_eq!(error["message"], "Unknown or private type", "{main}");
@@ -421,7 +421,7 @@ fn a_private_error_is_unknown_to_other_modules_like_a_private_type() {
     )
     .unwrap();
     fs::write(app.0.join("errs/index.kscript"), LIB).unwrap();
-    assert_eq!(app.invoke("check", &[], 3)["code"], "KS_TYPE");
+    assert_eq!(app.invoke("check", &[], 1)["code"], "KS_TYPE");
 }
 
 #[test]

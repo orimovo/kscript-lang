@@ -176,7 +176,7 @@ pub fn logged(line: &str) -> String {
 /// `check` reports `code` at the last `offending` text of `source`.
 pub fn rejects(source: &str, code: &str, offending: &str) {
     let program = Program::new(source);
-    let found = program.invoke("check", &[], 3);
+    let found = program.invoke("check", &[], 1);
     assert_eq!(found["code"], code, "{source}\n{found}");
     let start = source.rfind(offending).unwrap();
     assert_eq!(found["start"], start, "{source}\n{found}");

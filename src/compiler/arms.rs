@@ -175,6 +175,7 @@ impl Compiler<'_, '_> {
         self.scopes.last_mut().unwrap().insert(
             crate::syntax::IMPLICIT.into(),
             Binding {
+                task: false,
                 written: false,
                 slot,
                 kind,

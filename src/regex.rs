@@ -972,7 +972,7 @@ impl Work {
     }
     fn check(&self) -> Checked<()> {
         if self.0 > MAX_WORK {
-            return Err("KS_RESOURCE_LIMIT");
+            return Err(crate::memory::marked("The pattern took too much work"));
         }
         crate::memory::check()?;
         crate::check_deadline()

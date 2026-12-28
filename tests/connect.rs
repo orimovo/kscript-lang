@@ -55,7 +55,7 @@ impl Project {
     fn rejected(&self, source: &str, expected: &str) {
         self.write("main.test.kscript", source);
         let output = self.cli("check").output().unwrap();
-        assert_eq!(output.status.code(), Some(3), "{output:?}");
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
         let body: Value = serde_json::from_slice(&output.stdout).unwrap();
         assert_eq!(body["diagnostics"][0]["code"], expected, "{body}");
     }

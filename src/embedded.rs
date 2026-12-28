@@ -225,10 +225,10 @@ mod tests {
         let handler =
             Handler::compile("export fn f(n: int): int => n == 0 ? 0 : f(n - 1)", "f").unwrap();
         assert_eq!(
-            handler.call(vec![Int(256)]),
+            handler.call(vec![Int(1000)]),
             Err("KS_RESOURCE_LIMIT".into())
         );
-        assert_eq!(handler.call(vec![Int(255)]), Ok(Int(0)));
+        assert_eq!(handler.call(vec![Int(999)]), Ok(Int(0)));
         let handler = Handler::compile("export fn f(x: any): any => x", "f").unwrap();
         let mut deep = Null;
         for _ in 0..65 {

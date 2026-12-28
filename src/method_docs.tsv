@@ -129,7 +129,10 @@ toBase64	0		The bytes as base64 text	echo "hi"->toBytes()->toBase64()	aGk=
 fromBase64	0		The bytes that base64 text holds, or null	echo "aGk="->fromBase64()?->utf8Text()	hi
 toBase64Url	0		Base64 text safe in a web address	echo "hi?"->toBase64Url()	aGk_
 fromBase64Url	0		The text a base64url text holds, or null	echo "aGk_"->fromBase64Url()	hi?
+decimal.round	1	places	Rounded to so many digits after the point, half away from zero	let d: decimal = "2.345"; echo d->round(2)	2.35
+decimal.toFloat	0		The nearest float	let d: decimal = "0.5"; echo d->toFloat()	0.5
 toJson	0		Written as JSON	echo {a: 1}->toJson()	{"a":1}
+toJson	1	pretty	The value as JSON, one item a line when `pretty` is true	echo [1]->toJson(pretty: false)	[1]
 jsonAs	1	type	The record written as that type's JSON		
 randomGenerator	0		A repeatable random generator from this text		
 randomNext	0		The next number of a generator		

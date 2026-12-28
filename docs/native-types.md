@@ -13,6 +13,44 @@ let total = price * 3    // GBP59.97
 let timeout = 5m + 30s
 ```
 
+## A setting where a type is used
+
+`email(domains: ["example.com"])` takes only an address of one of those domains, and `uuid(version: 4)` only a UUID of that version. Both are still an `email` or a `uuid`, on a binding, a parameter or a field. A value that breaks the setting is `KS_REFINEMENT`.
+
+```kscript
+let work: email(domains: ["example.com"]) = "joan@example.com"
+echo work.domain
+```
+
+## Sets
+
+`set<T>` is a list that holds each item once, in order. `T` is text, a whole number, a `bool` or a type of one of those. Two sets of the same items are equal. `->add`, `->union`, `->intersect` and `->difference` give a set back. Every other list method and `in` work as on a list. `->push`, `->insert` and writing by index are refused.
+
+```kscript
+var tags: set<string> = ["b", "a", "b"]
+tags->add("c")
+echo tags
+```
+
+## Decimal
+
+A `decimal` is an exact number of base 10, for sums that a `float` gets wrong: `let tax: decimal = 0.1`. A number written where a decimal goes is read from its digits.
+
+| Operation | Result |
+| --- | --- |
+| `+`, `-`, `*`, `%` with a decimal or an `int` | Exact |
+| `/` | Exact when it ends, else rounded at the 18th digit after the point, half away from zero |
+| `==`, `<`, `>` | By value |
+| A `float` that the program computed | `KS_OPERATOR`: convert the decimal with `->toFloat()` |
+| `->round(places)`, `->toFloat()`, `->toString()` | |
+| JSON | Written as text, so no digit is lost. Data may give a number or text |
+
+It holds 34 digits, 18 of them after the point; more is `KS_OVERFLOW`. A plain `float` prints 15 significant digits, so `0.1 + 0.2` reads `0.3`; JSON keeps them all.
+
+A value needs no quotes after a written type when its shape can be nothing else: `let site: string = https://example.com/`, `let who: email = joan@example.com`, `let v: semver = 1.2.3`, and likewise `ip`, `cidr`, `uuid`, `date` and `datetime`. It ends at a space, `,`, `;`, `)` or `}`. Anywhere else `//` starts a comment. A path keeps its quotes, as `/` starts a pattern there.
+
+The domain of an email may be written in any language. It is kept in its ASCII form: `"joan@bücher.example"` is `joan@xn--bcher-kva.example`, so two domains that look alike never print alike. A label that mixes Latin, Greek and Cyrillic letters, or uses full-width or mathematical stand-ins, is refused. The part before `@` takes ASCII only.
+
 Every currency in use has its own decimals: `ISK500`, `TRY12.50`, `KWD1.250`. More decimals are `KS_MONEY_PRECISION`, and a code that is no currency is `KS_CURRENCY`. Gold `XAU`, silver `XAG` and `XDR` count whole units. ⚠️ A known code with a digit after it is money, so a variable cannot be called `ALL1` or `TOP10`.
 
 Money prints in its literal form, so `echo price` prints `GBP19.99` and a negative amount prints `-GBP19.99`. The printed text is valid source and converts back to the same value. A float prints with a decimal point, so `GBP12.amount` prints `12.0`.
@@ -183,6 +221,13 @@ flowchart LR
 
 **Own messages.** `min: 3 else "Use 3 letters or more"` gives a rule your own words. A caught failure then carries `rule: "min"` and the message, see [your own message for a rule](language.md#your-own-message-for-a-rule). It runs no code.
 
+**A bound from a constant.** `min:` and `max:` also take the name of a top-level `const` of the same file, declared above and written as one whole number, so a type, a form and a message can share a limit.
+
+```kscript
+const nameLimit = 40
+type Name with [string] { max: nameLimit }
+```
+
 Use `oneOf` to allow a nonempty set of literals or `not` to exclude literals. Pick one list per refinement. Bounds apply in both cases. Values are checked after conversion to the base type, so `@ADMIN` and `@admin` match the same handle. For example, the [schema builder](../examples/blocks/model.kscript) restricts a block argument with this rule.
 
 ```kscript
@@ -196,6 +241,8 @@ type Username with [string] { trim, lower, min: 5, max: 200 }
 ```
 
 **Pattern (F21b).** `pattern: /[a-z0-9_]+/` on a `string` refinement must match the whole mapped value. It is the literal of a [regular expression](#regular-expressions), with the same flags, engine and errors. `^` and `$` are allowed and change nothing at the ends. Text over 64 KiB fails the rule, whatever `max` says. Quoted text, `pattern: "[a-z]+"`, still works without flags. ⚠️ A pattern is a check only. No `CHECK` constraint is generated from it, because SQL regex dialects differ.
+
+**The captured parts.** `.groups` on a value of such a type is what the pattern captured in the whole of it: with `pattern: /(?<count>\d+)(?<unit>kb|mb)/`, `size.groups.unit` of `"12mb"` is `mb`. It works on a variable and on its fields, not on the result of a call.
 
 Imported libraries can use their own refinements in function signatures without a core change. Each declaration has a module-specific identity. A caller cannot satisfy another module's rules just by using the same name. The current implementation supports individual and nullable refinements. Lists of refinements, unions containing them and custom storage remain planned. Your own steps are [`tidy:` and `check:`](language.md#your-own-tidying-and-check).
 
@@ -384,7 +431,6 @@ None of these exists yet. A binding such as `let u: url = "https://example.com"`
 | `password` | Explicit reveal only, redacted logging, debugger previews, traces, serialisation and validation errors |
 | `url`, `domain` | Canonical round trips, equality and hashing |
 | `slashPath`, `mime`, `base64` | Platform separators, encoding failures and representation stability |
-| `decimal` | Rounding and overflow |
 | `color`, `country` | Normalisation and packed representation |
 
 An expression in the type remains a design example. Write a function and name it with [`check:`](language.md#your-own-tidying-and-check).

@@ -84,7 +84,7 @@ impl Project {
     fn refused(&self, source: &str) -> (String, String) {
         self.put(source);
         let (status, data) = self.run(&["check", "main.kscript"]);
-        assert_eq!(status, Some(3), "{source}\n{data}");
+        assert_eq!(status, Some(1), "{source}\n{data}");
         let d = &data["diagnostics"][0];
         let at = |key: &str| d[key].as_u64().unwrap() as usize;
         let text = source[at("start")..at("end")].to_owned();
@@ -315,7 +315,7 @@ fn only_a_component_has_a_look() {
     let source = "import './component.kscript' as component\nimport './ui.kscript' as ui\nimport './view.kscript' as view\nview Card(title: string) {\n    look ui => ui.button(title, fn() => 1)\n    ```html\n<p>{title}</p>\n    ```\n}\n";
     p.put(source);
     let (status, data) = p.run(&["check", "main.kscript"]);
-    assert_eq!(status, Some(3), "{data}");
+    assert_eq!(status, Some(1), "{data}");
 }
 
 #[test]

@@ -126,6 +126,14 @@ main.kscript:7:6      KS_NAME  Unknown name totl. Did you mean total?
 
 Every command that compiles shows this list: `check`, `run`, `serve`, `build` and `test`. The editor shows the same one.
 
+To check every script, also one that nothing imports, name a folder or several files. `--fix` and `--warnings-as-errors` work the same way.
+
+```sh
+kscript check .
+```
+
+It leaves out hidden folders, `target`, `node_modules` and folders with a `kscript.json` of their own. `kscript check` with no name still checks the main program.
+
 | Rule | Example |
 | --- | --- |
 | What follows from a mistake is not listed | After `let total = totl`, `echo total + 1` is silent |
@@ -182,7 +190,12 @@ There is no separate lint command: `kscript check` warns too. Errors fail the co
 | `KS_DEAD_CODE` | A line after one that always returns, throws, breaks or continues |
 | `KS_DROPPED` | A comparison whose answer nothing uses |
 | `KS_NOT_CALLED` | A function printed where a call was meant |
+| `KS_PLAIN_BRACES` | A name of the file in braces in text with single quotes, which prints the braces |
+| `KS_COMMENT_DIVIDE` | `let h = minutes // 60`: `//` starts a comment, so nothing is divided |
 | `KS_ELSE_RETURN` | An `else` after branches that all leave. Only in the `strict` standard |
+| `KS_UNCAUGHT` | A script calls a function that throws, with no `catch` around the call. Only in the `strict` standard |
+| `KS_BAD_JSON` | A ` ```json ` block that is not JSON |
+| `KS_KEPT_OLD` | `let top = stack->pop()` where the answer holds the changed stack and nothing reads it |
 | `KS_MASK` | A drawing of `kscript/mask` is empty, or a rule names a symbol it does not have |
 | `KS_NAMING` | A name breaks the convention (some type names are errors) |
 | `KS_CATCH` | A lowercase `catch` word that looks like an error name |
@@ -218,7 +231,9 @@ echo Total
 
 ## Levels for a project
 
-`check` in `kscript.json` sets the level of each warning: `off`, `warning` or `error`. An `error` makes `kscript check` exit with code 3.
+`check` in `kscript.json` sets the level of each warning: `off`, `warning` or `error`. An `error` makes `kscript check` exit with code 1.
+
+`kscript check` exits 0 when it finds nothing to stop for, 1 when it finds mistakes, 2 for a command written wrong or a file it cannot read, and 3 when it could not finish, such as for a limit. A lock that is stale under `--locked` is a mistake it found, so it exits 1.
 
 ```json
 {"schemaVersion": 1, "check": {"standard": "strict", "KS_UNUSED": "error"}}
@@ -226,7 +241,7 @@ echo Total
 
 | Standard | What it warns about |
 | --- | --- |
-| `recommended` | Everything above except `KS_ELSE_RETURN`. The default |
+| `recommended` | Everything above except `KS_ELSE_RETURN` and `KS_UNCAUGHT`. The default |
 | `strict` | Everything |
 | `owner/name` | The `check` of a dependency's `kscript.json`. It is data: nothing of the package runs |
 

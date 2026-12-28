@@ -1,6 +1,6 @@
 # Sign-in: old KScript against native
 
-[All areas](README.md). 65 of 85 work.
+[All areas](README.md). 66 of 85 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -40,7 +40,7 @@
 | 08-034 | Turn a guest away from an ability that needs a person, and let others take a guest | ✅ Works |  | user: auth.User gives 401 to a guest. user: auth.User? reaches the ability with null, which decides for itself Test: kscript-libraries tests/fixtures/routes/policy.test.kscript |  |  |
 | 08-035 | Decide before every ability, such as letting an administrator do anything | 🔨 Partly | low | Start each ability with a function of your own: isAdmin(user) or post.owner == user.subject. A fn named before is taken as one more ability and never runs first | No rule for a whole policy: an ability without the words leaves the administrator out. An old before is accepted without a warning and does nothing | A hook named before in kscript/policy, returning bool? |
 | 08-036 | Ask the matching ability for each action of a resource | ✅ Works |  | Put the ability on each action: export fn update(user: auth.User, book: Book): string->can(canUpdate) in the module that resource(...) names. It holds for every way in (kscript-lang docs/language.md#guards-on-functions). The ability must be a plain function: an ability of a policy block is refused there, so ask it in the body with policy.authorize(Book.update(user, book)) Test: kscript-lang tests/function_guards.rs |  |  |
-| 08-037 | Report a misspelled ability and list the ones there are | 🔨 Partly | low | It does not compile, but Book.updat is reported as an unknown import alias | The message points at imports and names no ability |  |
+| 08-037 | Report a misspelled ability and list the ones there are | ✅ Works | low | `->can(Book.updat)` says that Book has no ability updat and lists the ones it has. Test: tests/policy_block.rs::policy_names_are_checked | | |
 | 08-038 | Warn when a record is used without asking its policy | ✅ Works |  | policy Book(strict: true) refuses a route that binds a Book without an ability (KS_POLICY) Test: kscript-lang tests/policy_block.rs |  |  |
 | 08-039 | Take the route's record in a component and ask its policy on the way | ✅ Works, written differently |  | Put the ability on the function that draws the piece: fn card(user: auth.User, book: Book): string->can(mayRead). A refusal throws Forbidden, 403 on a route. The caller passes the record, because a piece takes no route parameters itself (kscript-lang docs/language.md#guards-on-functions) Test: kscript-libraries tests/fixtures/routes/policy.test.kscript |  |  |
 | 08-040 | Generate a policy for a model | ✅ Works | low | `kscript make policy Post` writes a policy block with all four abilities when the model is there | | |

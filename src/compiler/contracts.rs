@@ -58,6 +58,9 @@ impl Context<'_> {
                 )
             };
             let Some((module, method)) = self.method_of(caller, record, name) else {
+                if sig.optional {
+                    continue;
+                }
                 return Err(missing(&format!("it has no method {name}")));
             };
             let function = self.functions[method - 1].1;
@@ -192,12 +195,17 @@ impl Compiler<'_, '_> {
                     end: at.1,
                 })
                 .collect();
-            let call = site(E::Method(
-                Box::new(site(E::Name(hidden.clone()))),
-                sig.name.clone(),
-                args,
-                at.0,
-            ));
+            let call =
+                if sig.optional && self.cx.method_of(self.module, record, &sig.name).is_none() {
+                    site(E::Null)
+                } else {
+                    site(E::Method(
+                        Box::new(site(E::Name(hidden.clone()))),
+                        sig.name.clone(),
+                        args,
+                        at.0,
+                    ))
+                };
             let function = Function {
                 builder: None,
                 generic: None,

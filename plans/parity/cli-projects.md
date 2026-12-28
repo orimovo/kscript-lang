@@ -1,6 +1,6 @@
 # Commands and projects: old KScript against native
 
-[All areas](README.md). 127 of 198 work.
+[All areas](README.md). 129 of 198 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -18,7 +18,7 @@
 | 15-012 | List every call an error came up through (--stack-trace, KSCRIPT_STACK_TRACE) | ✅ Works | high | Every failure lists the calls it came up through. Test: tests/script_arguments.rs::every_failure_names_what_called_the_function |  |  |
 | 15-013 | An uncaught error shows the message the script gave it | ✅ Works |  | throw Validation "no" prints no, with the place and the calls, at a terminal and as JSON. A web visitor never sees it (docs/errors.md#uncaught-errors) Test: tests/script_arguments.rs |  |  |
 | 15-014 | Whole file paths in errors for editors (KSCRIPT_ERROR_PATHS) | ✅ Works |  | Diagnostics always carry the whole path and byte span Test: tests/diagnostics.rs |  |  |
-| 15-015 | Clear exit codes: worked, found problems, wrong command, script failed | 🔨 Partly | low | 0 worked, 1 for failed tests and stale agent files, 2 wrong command, 3 script or source error | kscript check with errors exits 3, the same as a script that stopped, so CI cannot tell them apart |  |
+| 15-015 | Clear exit codes: worked, found problems, wrong command, script failed | ✅ Works | low | 0 worked, 1 failed tests, stale agent files and mistakes that `check` found, 2 wrong command, 3 a script or build that failed | | |
 | 15-016 | Faster engine switches: --jit, KSCRIPT_JIT, jit in kscript.json and the interpreter toggles | ✅ Works, written differently |  | One virtual machine, and kscript build --native --release for optimised programs (docs/compiler.md, execution paths). There is no second runtime to download |  |  |
 | 15-017 | Help for the program and for each command | ✅ Works |  | kscript --help, kscript help COMMAND, kscript COMMAND --help Test: tests/help.rs |  |  |
 | 15-018 | Coloured output that turns itself off: NO_COLOR, FORCE_COLOR, --ansi, --no-ansi, TERM, COLUMNS | 🔨 Partly | medium | `terminal.print` honours `NO_COLOR`. Test: tests/terminal.py in kscript-libraries | Errors and test results have no colour, there is no switch, and tables ignore the width of the terminal |  |
@@ -108,7 +108,7 @@
 | 15-102 | Sign in with another provider: issuer, client, secret, addresses, scopes, time | ✅ Works, written differently |  | kscript/oidc with its client in the private services file, so secrets stay out of the project (docs/security.md, areas 08-058 and 08-059) |  |  |
 | 15-103 | Be a sign-in provider for other apps | ❌ Missing | medium | None (areas 08-065 to 08-068) | No OpenID Connect provider |  |
 | 15-104 | Check a script and everything it imports | ✅ Works |  | kscript check, kscript check FILE Test: tests/diagnostics.rs |  |  |
-| 15-105 | Check a whole project, folder or several files | 🔨 Partly | medium | The entry and what it imports, or one named file | A file that nothing imports is never checked, and kscript check still reports no errors |  |
+| 15-105 | Check a whole project, folder or several files | ✅ Works | medium | `kscript check DIR`, or several files, checks every script, also tests and files that nothing imports, and counts them (docs/formatting.md). Test: tests/lint.rs::a_folder_is_checked_with_the_files_that_nothing_imports | | |
 | 15-106 | Several problems at once, with ready-made fixes and --fix | ✅ Works |  | Every mistake at once (14-058). JSON has the text edits of each that has a known correction, and kscript check --fix writes the certain ones (docs/formatting.md, Correct mistakes) Test: tests/mistakes.rs::what_is_certain_is_written_and_the_rest_is_reported |  |  |
 | 15-107 | Choose how serious each rule is, start from a standard, and fail on warnings | ✅ Works | medium | "check" in kscript.json sets each warning to off, warning or error, from the recommended or strict standard or a dependency's; // kscript: allow CODE silences one line; kscript check --print-config and --warnings-as-errors. Test: tests/lint.rs |  |  |
 | 15-108 | Tidy files in place, and fail in CI when one is not tidy | ✅ Works |  | kscript fmt and kscript fmt --check. Same as 14-092 and 14-093. Format on save works in the editor Test: tests/formatter.rs::a_project_is_formatted_in_place_and_checked |  |  |

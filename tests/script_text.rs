@@ -38,7 +38,7 @@ echo match w { Word.and => 1, Word.or => 2, Word.not => 3, Word.for => 4 }",
 #[test]
 fn a_reserved_word_is_named_as_one() {
     let program = Program::new("let for = 1");
-    let found = program.invoke("check", &[], 3);
+    let found = program.invoke("check", &[], 1);
     assert_eq!(found["reserved"], "for", "{found}");
     assert_eq!(found["code"], "KS_SYNTAX", "{found}");
 }
@@ -61,7 +61,7 @@ fn a_limit_is_named() {
         (format!("enum Code {{ {} }}", members.join(", ")), 4096),
         (format!("struct Row {{ {} }}", fields.join(", ")), 256),
     ] {
-        let found = Program::new(&source).invoke("check", &[], 3);
+        let found = Program::new(&source).invoke("check", &[], 1);
         assert_eq!(found["code"], "KS_SYNTAX", "{found}");
         assert_eq!(found["limit"], most, "{found}");
     }

@@ -115,7 +115,7 @@ impl Project {
     fn reject(&self, source: &str, code: &str, offending: &str) {
         self.put("main.kscript", source);
         let (status, data) = self.run(&["check", "main.kscript"]);
-        assert_eq!(status, Some(3), "{data}");
+        assert_eq!(status, Some(1), "{data}");
         let d = &data["diagnostics"][0];
         assert_eq!(d["code"], code, "{data}");
         assert!(
@@ -193,7 +193,7 @@ fn a_mistake_in_a_routes_file_is_shown_there() {
     let source = API.replace("get(\"/other\", books)", "get(\"/other\", missing)");
     p.put("routes/api.kscript", &source);
     let (status, data) = p.run(&["check", "main.kscript"]);
-    assert_eq!(status, Some(3), "{data}");
+    assert_eq!(status, Some(1), "{data}");
     let d = &data["diagnostics"][0];
     let file = d["file"].as_str().unwrap().replace('\\', "/");
     assert!(file.ends_with("routes/api.kscript"), "{data}");

@@ -126,7 +126,7 @@ fn a_guarded_handler_parameter_without_a_path_segment_is_an_error() {
         );
         p.put("main.test.kscript", &source);
         let (status, data) = p.run(&["check", "main.test.kscript"]);
-        assert_eq!(status, Some(3), "{data}");
+        assert_eq!(status, Some(1), "{data}");
         let d = &data["diagnostics"][0];
         assert_eq!(d["code"], "KS_ROUTE_PARAM", "{data}");
         let start = source.rfind("destroy)").unwrap();
@@ -167,7 +167,7 @@ fn a_wildcard_segment_names_its_parameter_and_must_end_the_route() {
     {
         p.put("main.test.kscript", &serving(route));
         let (status, data) = p.run(&["check", "main.test.kscript"]);
-        assert_eq!(status, Some(3), "{route} {data}");
+        assert_eq!(status, Some(1), "{route} {data}");
         assert_eq!(data["diagnostics"][0]["code"], "KS_ROUTE_PARAM", "{data}");
     }
 }
