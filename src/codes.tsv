@@ -136,6 +136,7 @@ KS_IO	Input or output failed	A host read, write or socket operation failed at th
 KS_IP	Invalid IP address	An IP value must be a valid IPv4 or IPv6 address.	Write a valid address such as 192.168.0.1 or ::1.
 KS_IP_VERSION	IP version mismatch	Operations that combine two IP addresses need both to be the same version, v4 or v6.	Convert or select addresses so both are IPv4 or both are IPv6.
 KS_JOBS_NOW	Jobs cannot run at once here	Only kscript run and kscript test in development call the handler of a job where it is dispatched.	Leave out --jobs now, and give the program a service.
+KS_KEPT_OLD	Changed record is dropped	The method gives a changed copy of the record beside its answer, and nothing reads it, so the next call sees the old one.	Store the changed record back into the variable.
 KS_KEY	Missing map key	Reading a map entry requires that the key exists and that map keys are strings.	Read it with ->get(key, default), or name the mistake: row["city"] catch Key => "". A catch without that name does not take it.
 KS_LABEL	Unknown argument label	A call may only use labels declared by the callee's parameters.	Rename the label to a declared parameter, or add that parameter to the function.
 KS_LAUNCH	Environment step or service failed	Launching an environment requires every setup step and service to start successfully.	Run the failing step or service directly, fix its error, then relaunch.

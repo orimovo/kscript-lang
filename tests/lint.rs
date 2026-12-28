@@ -564,3 +564,17 @@ fn a_broken_json_block_is_warned_about() {
     )]);
     expect(&project.codes("main.kscript"), &[(4, "KS_BAD_JSON")]);
 }
+
+/// Parity row 17-003.
+#[test]
+fn a_changed_record_that_nothing_reads_is_warned_about() {
+    let source = "struct Popped {\n    stack: Stack\n    value: int\n}\nstruct Stack {\n    items: list<int>\n    fn pop(): Popped => Popped(stack: Stack(items: this.items->slice(1)), value: this.items[0])\n}\nvar a = Stack(items: [1, 2])\nlet first = a->pop()\necho first.value\nvar b = Stack(items: [1, 2])\nlet second = b->pop()\nb = second.stack\necho second.value\n";
+    let project = Project::new(&[("main.kscript", source)]);
+    let found: Vec<_> = project
+        .codes("main.kscript")
+        .into_iter()
+        .filter(|(_, code)| code == "KS_KEPT_OLD")
+        .collect();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].0, 10);
+}

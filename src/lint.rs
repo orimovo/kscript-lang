@@ -1,5 +1,6 @@
 //! What `kscript check` warns about, at the levels that `check` in kscript.json
 //! sets. Only warnings pass here, so no setting lowers a compile error.
+use crate::syntax::{E, Expr};
 use crate::{
     Result,
     json::json,
@@ -20,7 +21,7 @@ mod unused;
 
 /// Every warning, and whether it guards permissions or secrets. A project
 /// cannot switch that one off, only the line that has it can.
-pub(crate) const RULES: [(&str, bool); 19] = [
+pub(crate) const RULES: [(&str, bool); 20] = [
     ("KS_ALLOW", false),
     ("KS_BAD_JSON", false),
     ("KS_CATCH", false),
@@ -31,6 +32,7 @@ pub(crate) const RULES: [(&str, bool); 19] = [
     ("KS_ELSE_RETURN", false),
     ("KS_ERROR_NAME", false),
     ("KS_EXPERIMENTAL", false),
+    ("KS_KEPT_OLD", false),
     ("KS_MASK", false),
     ("KS_NAMING", false),
     ("KS_NOT_CALLED", false),
@@ -127,7 +129,12 @@ pub(crate) fn warnings(graph: &[Module], notes: &[Value]) -> Result<Vec<Value>> 
     };
     let levels = Levels::of(entry)?;
     let mut found = naming::warnings(graph);
-    found.extend(notes.iter().cloned());
+    found.extend(
+        notes
+            .iter()
+            .filter(|note| !read_later(graph, note))
+            .cloned(),
+    );
     #[cfg(feature = "lsp")]
     found.extend(crate::doc::warnings(graph));
     found.extend(unused::warnings(graph));
@@ -153,6 +160,33 @@ pub(crate) fn warnings(graph: &[Module], notes: &[Value]) -> Result<Vec<Value>> 
         true
     });
     Ok(found)
+}
+
+/// Whether the field that a `KS_KEPT_OLD` note names is read after all, or the
+/// whole value goes somewhere.
+fn read_later(graph: &[Module], note: &Value) -> bool {
+    let (Some(binding), Some(field)) = (note["binding"].as_str(), note["field"].as_str()) else {
+        return false;
+    };
+    let file = note["file"].as_str().unwrap_or_default();
+    let Some(module) = graph.iter().find(|m| m.path.to_string_lossy() == file) else {
+        return true;
+    };
+    let named = |e: &Expr| matches!(&e.kind, E::Name(name) if name == binding);
+    let (mut uses, mut fields, mut read) = (0, 0, false);
+    naming::visit(&module.stmts, &mut |item| {
+        if let naming::Item::Expr(e) = item {
+            uses += usize::from(named(e));
+            if let E::Property(base, name, ..) = &e.kind
+                && named(base)
+            {
+                fields += 1;
+                read |= name == field;
+            }
+        }
+    });
+    // A use that is not of a field hands the whole value on.
+    read || uses > fields
 }
 
 /// One code of a `// kscript: allow` comment.

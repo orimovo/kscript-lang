@@ -195,6 +195,7 @@ There is no separate lint command: `kscript check` warns too. Errors fail the co
 | `KS_ELSE_RETURN` | An `else` after branches that all leave. Only in the `strict` standard |
 | `KS_UNCAUGHT` | A script calls a function that throws, with no `catch` around the call. Only in the `strict` standard |
 | `KS_BAD_JSON` | A ` ```json ` block that is not JSON |
+| `KS_KEPT_OLD` | `let top = stack->pop()` where the answer holds the changed stack and nothing reads it |
 | `KS_MASK` | A drawing of `kscript/mask` is empty, or a rule names a symbol it does not have |
 | `KS_NAMING` | A name breaks the convention (some type names are errors) |
 | `KS_CATCH` | A lowercase `catch` word that looks like an error name |

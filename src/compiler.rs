@@ -3894,6 +3894,7 @@ impl Compiler<'_, '_> {
                     let model = self.declared_model(name, value).or(self.model.take());
                     // Read before the name is declared, which may hide one.
                     let written = mode != "var" && self.holds_sql() && self.is_written(value);
+                    self.note_kept_old(name, value, &kind);
                     let slot = self.declare(name, kind, mode == "var")?;
                     if let Some(b) = self.scopes.last_mut().unwrap().get_mut(name.as_str()) {
                         b.model = model;
@@ -4089,6 +4090,42 @@ impl Compiler<'_, '_> {
         };
         self.bind_call(owner, method, &[other], Some((left, a)))
             .map(Some)
+    }
+
+    /// `let top = stack->pop()` where `pop` gives an answer and the changed
+    /// stack in a struct. The lint tells it when that field is never read.
+    fn note_kept_old(&mut self, name: &str, value: &Expr, kind: &str) {
+        let E::Method(receiver, method, ..) = &value.kind else {
+            return;
+        };
+        let E::Name(local) = &receiver.kind else {
+            return;
+        };
+        let Some(held) = self.find(local).ok().filter(|b| b.mutable) else {
+            return;
+        };
+        let Some((id, answer)) = rule_id(&held.kind).zip(rule_id(kind)) else {
+            return;
+        };
+        // The method is the struct's own, and its answer is another struct.
+        if id == answer || self.cx.method_of(self.module, id, method).is_none() {
+            return;
+        }
+        let fields = &self.cx.program.rules[answer].fields;
+        let Some((field, _)) = fields.iter().find(|(_, kind)| rule_id(kind) == Some(id)) else {
+            return;
+        };
+        let message = format!(
+            "{method} gives the changed {local} back in {name}.{field}. Store it: {local} = {name}.{field}"
+        );
+        let mut note = err("KS_KEPT_OLD", span(value), &message);
+        note["severity"] = "warning".into();
+        note["file"] = json!(self.cx.modules[self.module].path.to_string_lossy());
+        note["binding"] = json!(name);
+        note["field"] = json!(field);
+        if !self.cx.notes.contains(&note) {
+            self.cx.notes.push(note);
+        }
     }
 
     fn binary(&mut self, left: &str, op: &str, right: &str) -> Result<String> {
