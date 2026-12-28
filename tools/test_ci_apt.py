@@ -42,6 +42,19 @@ class AptChecks(unittest.TestCase):
             self.assertEqual(read.call_count, 2)
             self.assertEqual(read.call_args.args[0], ["apt-cache", "show", "valgrind:amd64=1:3.22"])
 
+    def test_superseded_redis_download_refreshes_before_fetch(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(subprocess, "run") as run, \
+                patch.object(subprocess, "check_output") as read:
+            cache = Path(directory)
+            (cache / "redis-server_5%3a7.0.15-6_amd64.deb").write_bytes(b"untrusted")
+            read.return_value = "'https://mirror/old' redis-server_5%3a7.0.15-5_amd64.deb 5 MD5Sum:ignored\n"
+            with self.assertRaises(OSError):
+                apt.download("redis-server", cache)
+            run.assert_not_called()
+            apt.download("redis-server", cache, refreshed=True)
+            self.assertEqual(run.call_count, 1)
+            self.assertIn("--download-only", run.call_args.args[0])
+
     def test_cold_image_and_broken_cache_install_via_apt(self):
         with patch.dict(os.environ, RUNNER_TEMP="/tmp"), patch.object(apt, "download", side_effect=OSError), \
                 patch.object(subprocess, "run") as run:
