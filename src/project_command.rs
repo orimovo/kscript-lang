@@ -1051,13 +1051,23 @@ fn prepare(
                     .map(String::as_str),
             );
         }
-        return Ok(Some(json!({
+        // The project files that a service gets a copy of.
+        let copies: BTreeSet<_> = services
+            .values()
+            .filter_map(|spec| spec["files"].as_object())
+            .flat_map(|files| files.values().filter_map(Value::as_str))
+            .collect();
+        let mut plan = json!({
             "name":name,"reason":reason,"entry":entry,"kind":setup["kind"],"runtime":setup["runtime"],
             "port":setup["port"],"providers":setup["providers"],"required":keys,
             "reload":setup["reload"],"before":before,"after":after,"passEnv":pass,
             "args":setup["args"],
             "services":services.keys().collect::<Vec<_>>(),"pull":pull
-        })));
+        });
+        if !copies.is_empty() {
+            plan["copies"] = json!(copies);
+        }
+        return Ok(Some(plan));
     }
     if matches!(args[0].as_str(), "build" | "env") {
         return Ok(None);
