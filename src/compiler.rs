@@ -3960,8 +3960,20 @@ impl Compiler<'_, '_> {
                 self.emit(Op::Load(slot));
                 self.emit(Op::Index);
             }
-            let rhs = self.expr(value)?;
-            self.binary(&kind, op.trim_end_matches('='), &rhs)?
+            let op = op.trim_end_matches('=');
+            // The held value is on the stack, so only the other is written.
+            let held = Expr {
+                kind: E::Null,
+                start: value.start,
+                end: value.end,
+            };
+            match self.struct_operator(&kind, op, &held, value)? {
+                Some(kind) => kind,
+                None => {
+                    let rhs = self.expr(value)?;
+                    self.binary(&kind, op, &rhs)?
+                }
+            }
         };
         if kind != "any" {
             self.cast(&actual, &kind, (op == "=").then_some(value))?;
@@ -5961,6 +5973,12 @@ impl Compiler<'_, '_> {
                     && let Some(kind) = self.builtin_update(e, &t, &mark)?
                 {
                     return Ok(kind);
+                }
+                if name == "sum"
+                    && args.is_empty()
+                    && let Some(item) = self.summed(&base)
+                {
+                    return self.struct_sum(&t, &item, e);
                 }
                 if matches!(name.as_str(), "map" | "filter" | "count" | "sortBy")
                     && matches!(receiver(&base), "list" | "any")
