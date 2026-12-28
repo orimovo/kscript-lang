@@ -200,6 +200,7 @@ pub(super) fn declared(value: &Value) -> bool {
                 "origin" => super::site::origin(value),
                 // Checked with `http.headers`, which these replace by name.
                 "headers" => value.is_object(),
+                "log" => super::manifest::log_settings(value),
                 // Nobody lands in production by leaving out a name.
                 "default" => value == true && !guarded(name),
                 _ => false,

@@ -506,6 +506,14 @@ kscript test --junit report.xml      # also a report for a build server
 | `timeout` | How long one test may take. It fails with `KS_TIMEOUT` |
 | `data` | `file` (the default) or `case`: what `--temp-data` and `--app-data` give fresh |
 
+A project can keep sets of these under a name, and `--set NAME` takes one in place of the others, key by key:
+
+```json
+{"test": {"paths": ["tests"], "sets": {"slow": {"paths": ["slow"], "timeout": "5m"}}}}
+```
+
+A set holds `paths`, `workers`, `timeout` and `data` only: no rights, no dependencies and no environment, which `--env` picks as before and which is never `prod` for a test. Its paths stay inside the project, also through a link, else `KS_TEST_PATH`. A name is lower case letters, digits and `-`.
+
 Choices go after the paths and before the rights. Folder search skips hidden folders, `target`, `node_modules` and the folders of the project's dependencies. To test a library, name its folder: `kscript test libraries/text`.
 
 ## Use files, variables or a service

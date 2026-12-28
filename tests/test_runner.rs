@@ -747,3 +747,52 @@ fn agents_and_css_run_again_after_a_saved_file() {
         assert!(first && second, "{args:?}");
     }
 }
+
+/// Parity row 14-037: a named set of test settings, which holds no right and
+/// never leaves the project.
+#[test]
+fn a_named_set_of_test_settings_takes_the_place_of_the_others() {
+    let p = Project::new("sets");
+    let manifest = |test: Value| {
+        let text = serde_json::json!({"schemaVersion": 1, "test": test}).to_string();
+        p.write("kscript.json", &text);
+    };
+    fs::create_dir_all(p.0.join("tests")).unwrap();
+    fs::create_dir_all(p.0.join("slow")).unwrap();
+    p.write("tests/a.test.kscript", "fn testQuick() {}\n");
+    p.write(
+        "slow/b.test.kscript",
+        "fn testSlow() {}\nfn testMore() {}\n",
+    );
+    let sets = serde_json::json!({"slow": {"paths": ["slow"], "timeout": "5m"}});
+    manifest(serde_json::json!({"paths": ["tests"], "sets": sets}));
+    let passed = |args: &[&str]| p.test(args)["result"]["passed"].clone();
+    assert_eq!(passed(&[]), 1);
+    assert_eq!(passed(&["--set", "slow"]), 2);
+    assert_eq!(passed(&["--set", "slow", "--parallel"]), 2);
+    assert!(
+        p.test(&["--set", "fast"])
+            .to_string()
+            .contains("KS_TEST_SET")
+    );
+    // Neither a right nor a way out is part of one.
+    for set in [
+        serde_json::json!({"env": "prod"}),
+        serde_json::json!({"read": "data"}),
+        serde_json::json!({"sets": {}}),
+        serde_json::json!({"paths": ["../elsewhere"]}),
+    ] {
+        manifest(serde_json::json!({"sets": {"bad": set}}));
+        let report = p.test(&["--set", "bad"]);
+        assert!(report.to_string().contains("KS_MANIFEST"), "{set} {report}");
+    }
+    #[cfg(unix)]
+    {
+        let outside = Project::new("sets-outside");
+        outside.write("c.test.kscript", "fn testOutside() {}\n");
+        std::os::unix::fs::symlink(&outside.0, p.0.join("linked")).unwrap();
+        manifest(serde_json::json!({"sets": {"out": {"paths": ["linked"]}}}));
+        let report = p.test(&["--set", "out"]);
+        assert!(report.to_string().contains("KS_TEST_PATH"), "{report}");
+    }
+}

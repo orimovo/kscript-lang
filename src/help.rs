@@ -410,6 +410,8 @@ Run every test. Choices, before the rights
   --changed         Only files that fail, or changed since their last whole run
   --watch           Run again after each saved file
   --parallel        One process for each file, as many as there are cores
+  --set NAME        The paths, workers, timeout and data of test.sets.NAME in
+                    kscript.json, in place of those of test
   --junit FILE      Also write a JUnit report for a build server
 
 In a test file
