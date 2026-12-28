@@ -9,7 +9,7 @@ use crate::{
 };
 use serde_json::Value;
 
-/// The most errors that one warning names.
+/// The most errors that one warning names. One more is kept, to say there are.
 const MOST: usize = 20;
 
 /// A function, by the file it is in and its name.
@@ -100,7 +100,7 @@ pub(super) fn warnings(graph: &[Module]) -> Vec<Value> {
             callers.entry(*called).or_default().push(*key);
         }
         if open.throws {
-            throwing.insert(*key, open.names.iter().take(MOST).copied().collect());
+            throwing.insert(*key, open.names.iter().take(MOST + 1).copied().collect());
             changed.push(*key);
         }
     }
@@ -113,7 +113,7 @@ pub(super) fn warnings(graph: &[Module]) -> Vec<Value> {
             let names = throwing.entry(caller).or_default();
             let before = names.len();
             for name in &from {
-                if names.len() == MOST {
+                if names.len() > MOST {
                     break;
                 }
                 names.insert(*name);
@@ -135,11 +135,12 @@ pub(super) fn warnings(graph: &[Module]) -> Vec<Value> {
             let Some(names) = throwing.get(&key) else {
                 continue;
             };
-            let names: Vec<_> = names.iter().copied().collect();
+            let more = if names.len() > MOST { " and more" } else { "" };
+            let names: Vec<_> = names.iter().copied().take(MOST).collect();
             let what = if names.is_empty() {
                 "".to_owned()
             } else {
-                format!(" {}", names.join(", "))
+                format!(" {}{more}", names.join(", "))
             };
             found.push(json!({
                 "code":"KS_UNCAUGHT","severity":"warning",

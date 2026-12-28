@@ -630,7 +630,9 @@ fn a_long_ring_of_calls_is_checked_in_time() {
         .find(|w| w["code"] == "KS_UNCAUGHT")
         .expect("a warning");
     let named = uncaught["throws"].as_array().unwrap().len();
-    assert!((1..=20).contains(&named), "{named} names");
+    assert_eq!(named, 20);
+    let message = uncaught["message"].as_str().unwrap();
+    assert!(message.contains(" and more, and nothing"), "{message}");
     assert!(took.as_secs() < 30, "{took:?}");
 }
 
