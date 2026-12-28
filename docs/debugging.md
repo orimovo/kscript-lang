@@ -100,13 +100,12 @@ An environment's entry takes the place of the project's, key by key, and a flag 
 {"log": {"send": "reportError"}}
 ```
 
-```kscript
-import "kscript/report" as report
+```kscript service
+import "kscript/mail" as mail
 
 export fn reportError(line: string): bool {
-    let entry = report.fromLog(line)
-    if entry != null { let sent = report.to("mail")->send(entry) }
-    return true
+    let sent = mail.compose(to: "ops@example.com", subject: "An error", text: line)->send()
+    return sent.accepted
 }
 ```
 
