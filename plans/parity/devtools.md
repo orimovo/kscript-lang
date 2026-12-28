@@ -1,6 +1,6 @@
 # Tests, debugging and errors: old KScript against native
 
-[All areas](README.md). 120 of 150 work.
+[All areas](README.md). 121 of 150 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -43,7 +43,7 @@
 | 14-037 | Choose test settings and an environment in kscript.json | 🔨 Partly | low | `test` in `kscript.json` holds `paths`, `workers` and `timeout`; `--env` picks dev, local or ci. No environment of your own | No environment of your own for tests |  |
 | 14-038 | Examples in doc comments run as tests | ✅ Works |  | @example { ... } blocks are tests called example:name (docs/language.md#doc-comments-and-attributes) Test: tests/doc_attributes.rs |  |  |
 | 14-039 | Create a test file from a template | ✅ Works |  | kscript make test Invoice writes tests/invoice.test.kscript (docs/scaffolding.md:82), which can import any file of the project (14-145) Test: tests/make.rs |  |  |
-| 14-040 | Practise with a page of language tests | ❌ Missing | low | The guide has runnable examples (kscript docs) | No built-in set of example tests to read and run |  |
+| 14-040 | Practise with a page of language tests | ✅ Works | low | a page of example tests to run, in docs/testing.md and `kscript docs` | | |
 | 14-041 | Pause on a line and look at the variables | ✅ Works |  | kscript debug --env dev speaks the debug adapter protocol. Lists, maps and records open up. Breakpoints work in imported files too (docs/llm.md:91) Test: tests/debug.rs::break_in_function_inspect_both_frames_and_step_to_completion |  |  |
 | 14-042 | Step over, into and out of functions, and continue | ✅ Works |  | next, stepIn, stepOut and continue in src/debug.rs Test: tests/debug.rs::entry_and_step_into_an_import_then_over_another_call |  |  |
 | 14-043 | Debug a program that reads files, calls the network or serves pages | ✅ Works |  | Rights stand on the command line of kscript debug, and never in a launch request. In VS Code, grants in launch.json asks, and a person allows it once or always. A web page can be paused: the request waits and no clock runs (docs/debugging.md, Debug a program that reads files, connects or serves pages) Test: tests/debug.rs::host, kscript-libraries tests/ide/check.js | A person cannot be asked in a terminal while debugging, and one worker answers |  |

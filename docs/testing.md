@@ -330,6 +330,60 @@ With port 0 each gets a free port. To send requests from the test itself, the ru
 
 `clock.sleep(time)` of `kscript/clock` waits. It needs no right, and the end of a request or of `--deadline` stops it.
 
+## A page of tests to practise with
+
+Save this as `practise.test.kscript`, run `kscript test practise.test.kscript`, then break a line and read what the failure says.
+
+```kscript test
+struct Item {
+    name: string
+    price: money
+}
+
+fn total(items: list<Item>): money {
+    var sum = GBP0
+    for item in items { sum += item.price }
+    return sum
+}
+
+fn discounted(amount: money, percent: int): money => amount - amount * percent / 100
+
+fn beforeEach(): list<Item> => [Item(name: "Tea", price: GBP3.50), Item(name: "Cake", price: GBP2.25)]
+
+fn testTotal(items: list<Item>) {
+    assert(total(items) == GBP5.75)
+}
+
+fn testEmptyBasket(_items: list<Item>) {
+    assert(total([]) == GBP0)
+}
+
+fn rates(): list<int> => [0, 10, 100]
+
+/// One case for each row.
+@cases(rates)
+fn testDiscountNeverRaises(rate: int) {
+    assert(discounted(GBP8, rate) <= GBP8)
+}
+
+/// A mistake in a value can be caught and asserted on.
+fn testMissingItem(items: list<Item>) {
+    let name = items[5].name catch Index => "none"
+    assert(name == "none")
+}
+
+/// A thrown failure is caught by its name.
+fn testRefusal(_items: list<Item>) {
+    let answer = refuse(-1) catch TooSmall => "refused"
+    assert(answer == "refused")
+}
+
+fn refuse(n: int): string {
+    if n < 0 => throw TooSmall "No negative amounts"
+    return "ok"
+}
+```
+
 ## Planned
 
 Not built. Each gets its own change.
