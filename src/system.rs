@@ -8,7 +8,7 @@ use std::{
     cell::RefCell,
     fs,
     io::{self, Read, Seek, SeekFrom, Write},
-    net::{Ipv4Addr, SocketAddrV4, TcpListener, TcpStream, ToSocketAddrs},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs},
     path::{Path, PathBuf},
     sync::{
         Arc, Condvar, Mutex, OnceLock,
@@ -230,7 +230,7 @@ struct Host {
     /// By name and domain, what `hostCookie` keeps for the answer.
     cookies: Vec<(String, String)>,
     files: crate::files::Files,
-    listen: Option<SocketAddrV4>,
+    listen: Option<SocketAddr>,
     listener: Option<Arc<OnceLock<Checked<TcpListener>>>>,
     // Until this worker first waits for a request.
     start: Option<Start>,
@@ -267,6 +267,8 @@ struct Host {
     // Method and address of the request, and the pattern of its route.
     asked: String,
     route: String,
+    /// The project's own page for a request whose program ended.
+    error_page: String,
     // The socket whose event this request runs, held back from other workers.
     current: Option<u64>,
     // The socket this request upgraded. An error after the upgrade closes it.
@@ -334,14 +336,26 @@ fn bare(status: &str, text: &str) -> String {
 
 /// Answers a request whose program ended before it did. Without memory in time
 /// another try is worth it.
-fn failed(stream: &TcpStream, short: bool, page: &str) {
+fn failed(stream: &TcpStream, short: bool, page: &str, own: &str) {
     let until = Instant::now() + Duration::from_secs(1);
     let status = if short {
         "503 Service Unavailable\r\nRetry-After: 5"
     } else {
         "500 Internal Server Error"
     };
-    let reply = bare(status, page);
+    // The page holds nothing about the failure, and runs no script.
+    let reply = if page.is_empty() && !short && !own.is_empty() {
+        format!(
+            "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\n\
+                Content-Length: {}\r\nX-Content-Type-Options: nosniff\r\nCache-Control: no-store\r\n\
+                Cross-Origin-Resource-Policy: same-origin\r\n\
+                Content-Security-Policy: default-src 'none'; style-src 'self'; img-src 'self'\r\n\
+                Connection: close\r\n\r\n{own}",
+            own.len()
+        )
+    } else {
+        bare(status, page)
+    };
     if stream.set_nonblocking(false).is_ok()
         && send(TimedSocket(stream, until), reply.as_bytes(), until).is_ok()
     {
@@ -1081,7 +1095,7 @@ pub(crate) fn asked<E>(
     HOST.with_borrow_mut(|host| {
         host.serve = true;
         host.private = true;
-        host.listen = Some(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0));
+        host.listen = Some(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)));
     });
     let execute = || {
         let Some(stream) = next() else {
@@ -1102,6 +1116,20 @@ pub(crate) fn asked<E>(
 // The serve subcommand, or a plain run of an entry whose locked manifest
 // delegates listen, grants the default loopback listener.
 // A run or standalone program still needs both --serve and a listener.
+/// The front of HTTPS has said the address that visitors use. Only what carries
+/// its secret is believed, and a public front makes the site public: no reload.
+#[cfg(feature = "ide")]
+pub(crate) fn behind_front(secret: String, public: bool) -> Result<(), String> {
+    HOST.with_borrow_mut(|host| {
+        host.announce_http = false;
+        host.public = public;
+        host.trust.expect(secret)?;
+        host.sockets.trust(host.trust.clone());
+        Ok::<_, &'static str>(())
+    })
+    .map_err(str::to_owned)
+}
+
 pub fn configure_serve(flags: &[String]) -> Result<(), String> {
     configure_host(flags, true)
 }
@@ -1203,20 +1231,10 @@ fn configure_host(flags: &[String], serve_command: bool) -> Result<(), String> {
                     .ok()
                     .filter(|p| p.to_string() == *value)
                     .ok_or(DENIED)?;
-                host.listen = Some(SocketAddrV4::new(Ipv4Addr::LOCALHOST, port));
+                host.listen = Some(SocketAddr::from((Ipv4Addr::LOCALHOST, port)));
             }
             "--listen" | "--listen-public" if host.listen.is_none() => {
-                let addr = match value.parse::<SocketAddrV4>() {
-                    Ok(addr) => addr,
-                    Err(_) if flag == "--listen-public" => named(value)?,
-                    Err(_) => return Err(DENIED.into()),
-                };
-                let ip = *addr.ip();
-                if (flag == "--listen" && ip != Ipv4Addr::LOCALHOST)
-                    || !(unicast(ip) || flag == "--listen-public" && ip.is_unspecified())
-                {
-                    return Err(DENIED.into());
-                }
+                let addr = listen_address(flag, value)?;
                 host.listen = Some(addr);
                 host.public = flag == "--listen-public";
             }
@@ -1243,7 +1261,7 @@ fn configure_host(flags: &[String], serve_command: bool) -> Result<(), String> {
     }
     if serve_command {
         host.listen
-            .get_or_insert(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 8000));
+            .get_or_insert(SocketAddr::from((Ipv4Addr::LOCALHOST, 8000)));
     }
     // Socket limits belong to a service.
     if !host.serve
@@ -1288,20 +1306,48 @@ pub fn budget_flag(flag: &str) -> bool {
     matches!(flag, "--deadline" | "--steps" | "--memory")
 }
 
-fn unicast(ip: Ipv4Addr) -> bool {
-    !(ip.is_unspecified() || ip.is_multicast() || ip.is_broadcast())
+/// One address of one machine. An IPv4 address written as IPv6 is refused, so
+/// that each has one spelling.
+fn unicast(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(ip) => !(ip.is_unspecified() || ip.is_multicast() || ip.is_broadcast()),
+        IpAddr::V6(ip) => {
+            !(ip.is_unspecified() || ip.is_multicast() || ip.to_ipv4_mapped().is_some())
+        }
+    }
+}
+
+/// The address of `--listen` or `--listen-public`, when it may be listened on.
+pub(crate) fn listen_address(flag: &str, value: &str) -> Result<SocketAddr, String> {
+    let addr = match value.parse::<SocketAddr>() {
+        Ok(addr) => addr,
+        Err(_) if flag == "--listen-public" => named(value)?,
+        Err(_) => return Err(DENIED.into()),
+    };
+    let ip = addr.ip();
+    let here = ip == IpAddr::V4(Ipv4Addr::LOCALHOST) || ip == IpAddr::V6(Ipv6Addr::LOCALHOST);
+    // A scope or a flow label would say more than the address does.
+    let plain = match addr {
+        SocketAddr::V6(v6) => v6.scope_id() == 0 && v6.flowinfo() == 0,
+        SocketAddr::V4(_) => true,
+    };
+    if (flag == "--listen" && !here)
+        || !plain
+        || !(unicast(ip) || flag == "--listen-public" && ip.is_unspecified())
+    {
+        return Err(DENIED.into());
+    }
+    Ok(addr)
 }
 
 /// Resolves `NAME:PORT` to the one address of this machine that the name points at.
-fn named(value: &str) -> Result<SocketAddrV4, String> {
-    let mut local: Vec<SocketAddrV4> = value
+fn named(value: &str) -> Result<SocketAddr, String> {
+    let mut local: Vec<SocketAddr> = value
         .to_socket_addrs()
         .map_err(|_| DENIED)?
-        .filter_map(|addr| match addr {
-            std::net::SocketAddr::V4(addr) => Some(addr),
-            _ => None,
-        })
-        .filter(|addr| unicast(*addr.ip()) && std::net::UdpSocket::bind((*addr.ip(), 0)).is_ok())
+        // A name stands for an IPv4 address. Write an IPv6 one itself.
+        .filter(SocketAddr::is_ipv4)
+        .filter(|addr| unicast(addr.ip()) && std::net::UdpSocket::bind((addr.ip(), 0)).is_ok())
         .collect();
     local.sort();
     local.dedup();
@@ -1556,7 +1602,7 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         | "hostServiceBytes" => 2,
         "hostEnv" | "hostStat" | "hostCreateFolder" | "hostAsk" | "hostAskHidden"
         | "hostPrintError" | "hostRoute" | "hostDigest" | "hostRandom" | "hostSetClock"
-        | "hostExtend" => 1,
+        | "hostErrorPage" | "hostExtend" => 1,
         "hostList" | "hostCopy" | "hostReplace" | "hostAppend" | "hostMove" | "hostDelete"
         | "hostNote" | "hostTell" | "hostCookie" | "hostReadOrNull" => 2,
         "hostSeal" => 3,
@@ -1650,6 +1696,7 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
                 | "hostPrintError"
                 | "hostTell"
                 | "hostRoute"
+                | "hostErrorPage"
         )
         && !matches!(args.as_slice(), [Val::Map(m)] if name == "hostSocket" && matches!(m.get("op"), Some(Val::Str(op)) if &**op == "next"))
     {
@@ -1810,6 +1857,11 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
                 crate::runtime::report(format_args!("{}", &**text));
             }
             Ok(Val::Bool(host.near))
+        }
+        ("hostErrorPage", [Val::Str(page)]) => {
+            host.error_page.clear();
+            host.error_page.push_str(page);
+            Ok(Val::Bool(true))
         }
         ("hostRoute", [Val::Str(pattern)]) => {
             host.route.clear();
@@ -3085,6 +3137,8 @@ impl Host {
                 listener.set_nonblocking(!serve).map_err(|_| "KS_IO")?;
                 let address = listener.local_addr().map_err(|_| "KS_IO")?;
                 announce(format_args!("LISTENING {address}"));
+                #[cfg(feature = "ide")]
+                crate::open_browser::listening(address);
                 if self.announce_http {
                     let site = format!("http://{address}");
                     // Accounts have one name for this computer.
@@ -3270,7 +3324,7 @@ impl Host {
     /// it, and the run ends here.
     fn full(&mut self) {
         if let Some(connection) = self.stream.take().filter(|c| c.http) {
-            failed(&connection.socket, true, "");
+            failed(&connection.socket, true, "", "");
             if connection.unread {
                 self.sockets.linger(connection.socket);
             }
@@ -3284,7 +3338,7 @@ impl Host {
         &mut self,
         stream: TcpStream,
         peer: std::net::SocketAddr,
-        addr: SocketAddrV4,
+        addr: SocketAddr,
         delimiter: &str,
         deadline: Instant,
         replay: bool,
@@ -3495,7 +3549,7 @@ impl Host {
             if let Some(connection) = stream.filter(|c| c.http) {
                 status = Some(if short { 503 } else { 500 });
                 let page = self.page(status, &failed);
-                self::failed(&connection.socket, short, &page);
+                self::failed(&connection.socket, short, &page, &self.error_page);
                 // A client that still sends its body would not see the reply.
                 if connection.unread {
                     self.sockets.linger(connection.socket);

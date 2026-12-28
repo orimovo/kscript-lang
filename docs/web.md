@@ -103,7 +103,7 @@ echo About()
 | Position | What happens |
 | --- | --- |
 | Element text and quoted attributes | Escaped |
-| `href`, `src`, `action` | `http`, `https`, `mailto`, `tel` or relative. `javascript:` fails |
+| `href`, `src`, `action` | `http`, `https`, `mailto`, `tel` or relative. An unsafe value leaves the attribute out and logs a warning. A form that loses its `action` posts to the current page |
 | `style="--c:{color}"` | One colour, word, number or gradient |
 | `<script type="application/json">{data}</script>` | Written as safe JSON |
 | Event attributes and script bodies | Refused (`KS_VIEW`) |

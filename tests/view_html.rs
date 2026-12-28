@@ -1366,3 +1366,43 @@ fn the_value_of_a_page_is_the_librarys_page() {
         p.refused("x: string", "<k:page x></k:page>", "KS_SIGNATURE", "x");
     }
 }
+
+/// A library with `openUrl` and `tryCss` leaves a refused value out of the
+/// page instead of failing it.
+#[test]
+fn a_refused_value_leaves_its_attribute_out() {
+    let p = Project::new("refused");
+    p.put(
+        "view.kscript",
+        &format!(
+            "{LIB}\n{}",
+            r##"
+export fn openUrl(value: any, opening: string, attribute: string, next: string): string? {
+    let text = escapeUrl(value, attribute, next) catch => null
+    return text == null ? null : opening + text
+}
+export fn tryCss(value: any): string? => escapeCss(value) catch => null
+"##
+        ),
+    );
+    p.put(
+        "main.kscript",
+        r##"import './view.kscript' as view
+
+view Card(url: string, color: string) {
+    ```html
+    <a HREF="{url}?q={color}">a</a><p style="color: {color}">b</p>
+    ```
+}
+
+echo Card("javascript:alert(1)", "red;x:y")
+echo Card("/ok", "red")
+"##,
+    );
+    let out = p.ok(&["run", "main.kscript"]);
+    assert_eq!(
+        out["output"],
+        "<a data-refused=\"?q=red;x%3Ay\">a</a><p style=\"color: !\">b</p>\n\
+         <a HREF=\"/ok?q=red\">a</a><p style=\"color: red\">b</p>",
+    );
+}

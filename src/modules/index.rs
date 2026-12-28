@@ -140,7 +140,7 @@ pub(crate) fn action_path(prefix: &str, suffix: &str, key: &str) -> String {
 }
 
 /// For a child that is a resource, each action it routes and its path.
-fn resource(
+pub(super) fn resource(
     graph: &[Module],
     lib: usize,
     at: usize,

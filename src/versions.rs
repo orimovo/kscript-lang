@@ -145,6 +145,7 @@ const ON_A_FILE: &[&str] = &[
     "describe",
     "complete",
     "tree",
+    "routes",
     "bytecode",
     "emit-rust",
     "fmt",

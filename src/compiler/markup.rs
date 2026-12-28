@@ -105,6 +105,17 @@ impl Compiler<'_, '_> {
         let Some(sealed) = rule_id(&html).filter(|&id| self.cx.sealed(id)) else {
             return Err(sealed_error(at));
         };
+        // What opens an attribute waits below the value, for a library that
+        // does not write it itself.
+        let before = match kind {
+            Markup::Url(url) if !url.2.is_empty() => Some(&url.2),
+            _ => None,
+        };
+        let before = before.filter(|_| !self.drops(alias));
+        if let Some(opening) = before {
+            let key = self.key(opening);
+            self.emit(Op::String(key));
+        }
         let actual = self.expr(value)?;
         // The type itself, so that no map or `any` with other keys passes.
         if matches!(kind, Markup::Page) {
@@ -196,17 +207,40 @@ impl Compiler<'_, '_> {
         if matches!(kind, Markup::Css) && !number && base != "string" {
             return Err(err("KS_TYPE", at, "Expected a number or a string here"));
         }
-        let (name, literals) = match kind {
-            Markup::Url(attribute, next) => ("escapeUrl", vec![attribute, next]),
-            Markup::Path => ("escapePath", vec![]),
-            Markup::Css if !number => ("escapeCss", vec![]),
-            Markup::Asset => ("escapeAsset", vec![]),
-            _ => ("escapeValue", vec![]),
-        };
         let owner = *self.cx.modules[self.module]
             .imports
             .get(alias)
             .ok_or_else(|| sealed_error(at))?;
+        // A library with `openUrl` and `tryCss` gives null for a value that it
+        // refuses, and the page goes on without it. An older one throws.
+        let exports = |name: &str| self.cx.names[owner].contains_key(name);
+        let mut refused = None;
+        let (name, literals) = match kind {
+            Markup::Url(url) if !url.2.is_empty() && self.drops(alias) => {
+                let (attribute, next, opening) = &**url;
+                // The quote that closes the value is the one in the source.
+                let quote = opening.chars().last().unwrap_or('"');
+                refused = Some((
+                    format!("data-refused={quote}"),
+                    format!("An unsafe {attribute} value was left out"),
+                ));
+                (
+                    "openUrl",
+                    vec![opening.clone(), attribute.clone(), next.clone()],
+                )
+            }
+            Markup::Url(url) => ("escapeUrl", vec![url.0.clone(), url.1.clone()]),
+            Markup::Path => ("escapePath", vec![]),
+            Markup::Css if !number && exports("tryCss") => {
+                // No property takes a `!`, also not a custom one, so the browser
+                // drops the whole declaration.
+                refused = Some(("!".into(), "An unsafe style value was left out".into()));
+                ("tryCss", vec![])
+            }
+            Markup::Css if !number => ("escapeCss", vec![]),
+            Markup::Asset => ("escapeAsset", vec![]),
+            _ => ("escapeValue", vec![]),
+        };
         let signature = || {
             err(
                 "KS_SIGNATURE",
@@ -220,7 +254,12 @@ impl Compiler<'_, '_> {
         let mut params = function.params.iter();
         let typed = function.params.len() == literals.len() + 1
             && function.generic.is_none()
-            && function.result.as_deref() == Some("string")
+            && function.result.as_deref()
+                == Some(if refused.is_some() {
+                    "string?"
+                } else {
+                    "string"
+                })
             && params.next().is_some_and(|p| p.ty == "any")
             && params.all(|p| p.ty == "string");
         if !typed {
@@ -232,7 +271,37 @@ impl Compiler<'_, '_> {
         }
         let layout = self.layout((0..=literals.len()).collect());
         self.emit(Op::Call(id as u32, layout as u32));
+        if let Some((instead, warning)) = refused {
+            let given = self.emit(Op::KeepValue(0));
+            #[cfg(feature = "host")]
+            {
+                let level = self.key("warn");
+                self.emit(Op::String(level));
+                let message = self.key(&warning);
+                self.emit(Op::String(message));
+                self.emit(Op::Null);
+                self.emit(Op::Map(0));
+                let log = self.key("hostLog");
+                self.emit(Op::Host(log));
+                self.emit(Op::Pop);
+            }
+            #[cfg(not(feature = "host"))]
+            let _ = warning;
+            let instead = self.key(&instead);
+            self.emit(Op::String(instead));
+            self.patch(given);
+        }
+        if before.is_some() {
+            let plus = self.key("+");
+            self.emit(Op::Binary(plus));
+        }
         Ok("string".into())
+    }
+
+    /// Whether the view library `alias` writes a whole URL attribute itself.
+    fn drops(&self, alias: &str) -> bool {
+        let owner = self.cx.modules[self.module].imports.get(alias);
+        owner.is_some_and(|&owner| self.cx.names[owner].contains_key("openUrl"))
     }
 
     /// The component that `Row` or `parts.Row` names in the markup.
