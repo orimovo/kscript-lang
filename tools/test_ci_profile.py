@@ -67,6 +67,21 @@ class Profiles(unittest.TestCase):
                 os.environ["SDKROOT"] = "other"
                 self.assertNotEqual(key, profile.identity(cmd, flags))
 
+    def test_intel_profiles_use_the_native_recipe_and_bind_the_sdk(self):
+        for name in ("minimal", "dev"):
+            cmd, flags = profile.recipe("intel-" + name, "macOS", "ARM64")
+            native, settings = profile.recipe(name, "macOS", "X64")
+            self.assertEqual((cmd, flags), (native + ["--target", "x86_64-apple-darwin"], settings))
+            self.assertEqual(profile.names("intel-" + name, "macOS"), profile.names(name, "macOS"))
+            with patch.object(profile.subprocess, "check_output", return_value="compiler") as read:
+                key = profile.identity(cmd, flags)
+                read.side_effect = lambda argv, **kw: "new SDK" if argv[0] == "xcrun" else "compiler"
+                self.assertNotEqual(profile.identity(cmd, flags), key)
+            with patch.dict(os.environ, RUNNER_OS="macOS", RUNNER_ARCH="X64"), patch.object(profile, "install") as stage:
+                profile.main("install", "intel-" + name)
+                stage.assert_called_once_with(Path(f"target/preflight-intel-{name}.zip"), Path("target/release"),
+                                              profile.names(name, "macOS"))
+
     def test_key_includes_profile_and_environment(self):
         with patch.object(profile.subprocess, "check_output", return_value="compiler"):
             command, flags = profile.recipe("dev", "Linux", "X64")
@@ -126,7 +141,17 @@ class Profiles(unittest.TestCase):
         self.assertIn("package-native", ci.split("  ci-ok:\n")[1].split("permissions:")[0])
         self.assertIn("env.NATIVE", ci)
         self.assertIn("steps.dev.outcome == 'skipped' && 'build-full' || 'build'", ci)
-        for os_name in ("macos-15-intel", "windows-11-arm", "ubuntu-24.04-arm"):
+        intel = (ROOT / ".github/workflows/intel.yml").read_text()
+        for caller in (ci, prebuild):
+            self.assertIn("uses: ./.github/workflows/intel.yml", caller)
+        self.assertIn("package-intel", ci.split("  ci-ok:\n")[1].split("permissions:")[0])
+        cross, verify = intel.split("\n  verify:\n")
+        self.assertIn("runs-on: macos-15\n", cross)
+        self.assertIn("rustup target add x86_64-apple-darwin", cross)
+        self.assertIn("runs-on: macos-15-intel", verify)
+        self.assertIn("for profile in minimal dev", verify)
+        self.assertEqual(verify.count("tools/dist.py"), 2)
+        for os_name in ("windows-11-arm", "ubuntu-24.04-arm"):
             self.assertIn(os_name, ci)
             self.assertIn(os_name, prebuild)
         self.assertNotIn("preflight", (ROOT / ".github/workflows/release.yml").read_text())

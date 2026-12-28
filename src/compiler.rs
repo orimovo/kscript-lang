@@ -6414,6 +6414,33 @@ impl Compiler<'_, '_> {
         {
             return result;
         }
+        // With no policy the reviewed adapter has no values and no error
+        // page. Bind first so the usual call checks still run.
+        #[cfg(all(feature = "host", feature = "debug"))]
+        let debugging = self.debug.is_some();
+        #[cfg(all(feature = "host", not(feature = "debug")))]
+        let debugging = false;
+        #[cfg(feature = "host")]
+        if owner == self.module
+            && owner != 0
+            && !debugging
+            && matches!(&target.kind, E::Name(_))
+            && ((name == "errorPage" && args.is_empty())
+                || (name == "listed"
+                    && matches!(args, [arg] if arg.label.is_none() && matches!(arg.value.kind, E::Str(_)))))
+            && self.cx.modules[owner].empty_http_policy(&self.cx.modules[0])
+        {
+            let mark = self.mark();
+            let kind = self.bind_call(owner, id, args, None)?;
+            self.rewind(&mark);
+            let value = if name == "listed" {
+                Op::List(0)
+            } else {
+                Op::String(self.key(""))
+            };
+            self.emit(value);
+            return Ok(kind);
+        }
         self.bind_call(owner, id, args, None)
     }
     /// `os.name` and `script.dir`, where the file gives `os` or `script` no

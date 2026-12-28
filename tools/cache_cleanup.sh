@@ -7,7 +7,9 @@ set -euo pipefail
 list=$(gh api --paginate "repos/$REPO/actions/caches?per_page=100" --jq \
   '.actions_caches[] | [.id, .ref, .key, .version, .created_at, .last_accessed_at] | map(tostring | gsub("[[:cntrl:]]"; " ")) | join("\t")')
 caches=()
-if [[ -n "$list" ]]; then mapfile -t caches <<< "$list"; fi
+if [[ -n "$list" ]]; then
+  while IFS= read -r entry; do caches+=("$entry"); done <<< "$list"
+fi
 words=()
 for cache in "${caches[@]}"; do words+=(--caches "$cache"); done
 

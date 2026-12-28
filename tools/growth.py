@@ -154,10 +154,15 @@ def base_size(case, known):
     return size or (SIZE // 2 if known and case.startswith(("list.", "map.")) else SIZE)
 
 
-def survey(cli, backends, pattern, jobs):
+def selected(names, pattern, half):
+    matches = [name for name in names if re.search(pattern, name)]
+    return matches if half is None else matches[half::2]
+
+
+def survey(cli, backends, pattern, jobs, half=None):
     known = load()
-    wanted = [name for name in cases.CASES if re.search(pattern, name)]
-    sources = [name for name in compiling.CASES if re.search(pattern, name)]
+    wanted = selected(cases.CASES, pattern, half)
+    sources = selected(compiling.CASES, pattern, half)
     with tempfile.TemporaryDirectory(prefix="kscript-growth-") as scratch:
         scratch = Path(scratch).resolve()
         app = scratch / "app"
@@ -226,6 +231,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--kscript", type=Path, required=True,
                         help="a release build with the host and fast-build features")
+    parser.add_argument("--half", type=int, choices=(0, 1), help="measure alternating cases in CI")
     parser.add_argument("--only", default="", help="a pattern of case names")
     parser.add_argument("--backends", default="fast,native",
                         help="what to measure. Results are always compared between all three")
@@ -236,7 +242,7 @@ def main():
     if not set(backends) <= set(BACKENDS):
         raise ValueError(f"backends are {', '.join(BACKENDS)}")
     start = time.monotonic()
-    rows, differ, seconds, known = survey(args.kscript.resolve(), backends, args.only, args.jobs)
+    rows, differ, seconds, known = survey(args.kscript.resolve(), backends, args.only, args.jobs, args.half)
     text, failed = report(rows, differ, seconds, known, time.monotonic() - start)
     print(text)
     if os.getenv("GITHUB_STEP_SUMMARY"):

@@ -1,4 +1,5 @@
 name: Preflight test archives
+run-name: Scurry PR ${{ github.event.pull_request.number }} at ${{ github.sha }}
 on:
   pull_request:
     branches: [main]
@@ -61,7 +62,7 @@ jobs:
         env:
           RUSTC_WORKSPACE_WRAPPER: ${{ github.workspace }}/target/host-test-rustc.exe
         run: cargo nextest archive --locked --archive-file target/tests.tar.zst --features host,lsp,mcp,fmt,debug,ide,fast-build --bins --tests
-      - uses: orimovo/scurry@v0.3.0-beta.5
+      - uses: orimovo/scurry@v0.3.0-beta.6
         with:
           role: preflight
           preflight: save
@@ -75,7 +76,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, ubuntu-24.04-arm, windows-2022, windows-11-arm, macos-15-intel]
+        os: [ubuntu-24.04, ubuntu-24.04-arm, windows-2022, windows-11-arm]
         profile: [minimal, dev]
         include:
           - {os: ubuntu-24.04, profile: static}
@@ -95,20 +96,24 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           cache-bin: 'false'
-          key: ${{ matrix.profile == 'dev' && (matrix.os == 'macos-15-intel' || endsWith(matrix.os, '-arm')) && 'native-dev-v2' || matrix.profile == 'dev' && 'package-debian-12' || format('package-debian-12-{0}', matrix.profile) }}
-          # These settings have no main-branch producer. Seed dependencies for
-          # subsequent pushes to this PR, isolated from main and releases.
-          save-if: ${{ matrix.os == 'macos-15-intel' || (matrix.profile == 'dev' && endsWith(matrix.os, '-arm')) }}
+          key: ${{ matrix.profile == 'dev' && endsWith(matrix.os, '-arm') && 'native-dev-v3' || matrix.profile == 'dev' && 'package-debian-12' || format('package-debian-12-{0}', matrix.profile) }}
+          save-if: false
       - run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/catalogue.py fetch --services --output target
       - name: Compile the CI profile
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -I tools/ci_profile.py build ${{ matrix.profile }}
-      - name: Check native Intel and Windows ARM packages
-        if: matrix.os == 'macos-15-intel' || matrix.os == 'windows-11-arm'
+      - name: Check native Windows ARM packages
+        if: matrix.os == 'windows-11-arm'
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/dist.py --bin-dir target/release --output dist ${{ matrix.profile == 'minimal' && '--production' || '' }}
       - uses: ./.github/actions/ci-profile
         with:
           mode: save
           profile: ${{ matrix.profile }}
+
+  package-intel:
+    if: github.event.pull_request.head.repo.id == github.event.repository.id
+    uses: ./.github/workflows/intel.yml
+    with:
+      save: true
 
   macos-binaries:
     if: github.event.pull_request.head.repo.id == github.event.repository.id
@@ -159,7 +164,7 @@ jobs:
           save-if: false
       - run: rustup target add x86_64-unknown-linux-musl
       - run: cargo build --locked --release --features host,fast-build --bin kscript
-      - uses: orimovo/scurry@v0.3.0-beta.5
+      - uses: orimovo/scurry@v0.3.0-beta.6
         with:
           role: preflight
           preflight: save
@@ -184,7 +189,7 @@ jobs:
           rustc --edition=2024 tools/host_test_rustc.rs -o target/site-rustc
           RUSTC_WORKSPACE_WRAPPER="$PWD/target/site-rustc" cargo build --locked --features ide --bin kscript
       - name: Save site compiler
-        uses: orimovo/scurry@v0.3.0-beta.5
+        uses: orimovo/scurry@v0.3.0-beta.6
         with:
           role: preflight
           preflight: save

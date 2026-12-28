@@ -305,6 +305,10 @@ class CatalogueChecks(unittest.TestCase):
                              "package (windows-2022, minimal)"):
                 self.assertIn(producer, job)
         growth = jobs["package-growth"]
+        self.assertIn("half: [0, 1]", growth)
+        self.assertIn("--half ${{ matrix.half }}", growth)
+        self.assertIn("!cancelled() && matrix.half == 0", growth)
+        self.assertIn("name: growth-${{ matrix.half }}", growth)
         self.assertLess(growth.index("package: valgrind"), growth.index("names: package-ubuntu-24.04-dev"))
 
     def test_linux_cli_checks_need_the_two_linux_clis_and_install_uses_the_static_archive(self):
