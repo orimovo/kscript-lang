@@ -1,0 +1,55 @@
+// Which Actions caches no later job will restore. Every cache can be rebuilt.
+// tools/cache_cleanup.sh lists and deletes them. The words are the time now and
+// one cache each: `ID<tab>REF<tab>KEY<tab>VERSION<tab>CREATED<tab>ACCESSED`.
+// Prints the ids to delete.
+
+struct Cache { id: string, ref: string, key: string, version: string, created: string, used: datetime }
+
+fn read(line: string): Cache {
+    let part = line->split("\t")
+    if part.length != 6 => throw "Bad cache: {line}"
+    let used = "{part[5]->slice(0, 19)}Z"->toDateTime()
+    return Cache(id: part[0], ref: part[1], key: part[2], version: part[3], created: part[4], used: used)
+}
+
+// Lockfile and environment hashes, commit ids and run numbers at the end of a key.
+fn family(key: string): string {
+    let part = key->split("-")
+    var kept = part.length
+    while kept > 1 {
+        let word = part[kept - 1]
+        let number = word != "" and word->containsOnly("0123456789")
+        let hash = word.length >= 7 and word->containsOnly("0123456789abcdef")
+        if not number and not hash { break }
+        kept = kept - 1
+    }
+    return part->slice(0, kept)->join("-")
+}
+
+fn main(now: datetime, caches: list<string> = []) {
+    // The newest distinct keys kept per cache family on main.
+    let keep = 2
+    var families: map = {}
+    var kept: map = {}
+    for cache in caches->map(fn(line) => read(line))->sortBy(.created, descending) {
+        if cache.ref->startsWith("refs/pull/") {
+            if now - cache.used > 48h { echo cache.id }
+            continue
+        }
+        let name = "{cache.ref}\t{family(cache.key)}"
+        let newer = name in families
+        families[name] = true
+        // A restore matches the version (paths and compression) as well as the
+        // key, so each version is retained on its own.
+        let slot = "{name}\t{cache.version}"
+        var keys: list<string> = slot in kept ? kept[slot] : []
+        // A version that a newer one may have replaced.
+        let unused = newer and now - cache.used > 72h
+        if cache.key in keys or keys.length >= keep or unused {
+            echo cache.id
+        } else {
+            keys->push(cache.key)
+            kept[slot] = keys
+        }
+    }
+}

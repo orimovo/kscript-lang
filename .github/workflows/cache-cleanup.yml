@@ -26,4 +26,4 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-        run: python3 -B tools/cache_cleanup.py
+        run: bash tools/cache_cleanup.sh
