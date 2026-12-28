@@ -358,6 +358,8 @@ fn a_person_sees_the_place_the_values_and_what_was_printed_in_order() {
     let Ok(out) = command
         .current_dir(&p.0)
         .env_remove("KSCRIPT_ENV")
+        // PASS and FAIL have colour of their own, which is not what is asked here.
+        .env("NO_COLOR", "1")
         .stdin(std::process::Stdio::null())
         .output()
     else {

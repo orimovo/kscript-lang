@@ -64,7 +64,12 @@ impl Project {
             .unwrap();
         assert!(output.status.success(), "{output:?}");
         let seen: Value = serde_json::from_slice(&output.stdout).unwrap();
-        let text = seen["shown"].as_str().unwrap().to_owned();
+        let mut text = seen["shown"].as_str().unwrap().to_owned();
+        // The colour of an error's head is the one control that KScript itself
+        // writes, and only where the output begins. Any other is refused below.
+        if let Some(rest) = text.strip_prefix("\u{1b}[31merror[") {
+            text = format!("error[{}", rest.replacen("\u{1b}[0m", "", 1));
+        }
         for c in text.chars() {
             assert!(!c.is_control() || "\r\n".contains(c), "{c:?} in {text:?}");
         }
