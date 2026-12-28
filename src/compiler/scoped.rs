@@ -2170,6 +2170,16 @@ impl Compiler<'_, '_> {
         Ok(out)
     }
 
+    /// Whether this is the signed-in user of `kscript/auth`, as the module
+    /// `owner` names it.
+    #[cfg(feature = "host")]
+    fn acting(&self, owner: usize, ty: &str) -> bool {
+        ty.trim_end_matches('?')
+            .strip_suffix(".User")
+            .and_then(|alias| self.cx.modules[owner].imports.get(alias))
+            .is_some_and(|&m| self.cx.modules[m].package() == Some("kscript/auth"))
+    }
+
     /// Whether any module declares a strict policy whose abilities take `wanted`.
     /// Keyed by the resolved model type, across the whole program.
     #[cfg(feature = "host")]
@@ -2187,7 +2197,12 @@ impl Compiler<'_, '_> {
                                 .params
                                 .iter()
                                 .skip(lead)
-                                .any(|a| self.cx.resolve(m, &a.ty) == wanted)
+                                .enumerate()
+                                // Who acts is not what is acted on.
+                                .filter(|(i, a)| {
+                                    *i > 0 || model == "User" || !self.acting(m, &a.ty)
+                                })
+                                .any(|(_, a)| self.cx.resolve(m, &a.ty) == wanted)
                     })
                 })
         })
