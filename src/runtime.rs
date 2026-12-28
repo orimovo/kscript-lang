@@ -418,6 +418,15 @@ pub fn scratch(folder: std::path::PathBuf) {
     }
 }
 
+/// Removes `folder` before the run ends.
+#[allow(dead_code)]
+pub fn unscratch(folder: &std::path::Path) {
+    if let Ok(mut folders) = SCRATCH.lock() {
+        folders.retain(|held| held != folder);
+    }
+    let _ = std::fs::remove_dir_all(folder);
+}
+
 /// Ends the folders of the run. Called where a command or a built program ends;
 /// one that a signal stops leaves them for the system's own cleaning.
 pub fn remove_scratch() {

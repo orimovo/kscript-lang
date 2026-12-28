@@ -108,6 +108,7 @@ impl Reply {
 /// The caller's grants for `AHEAD`, and its deadlines. Nothing else is lent.
 #[derive(Clone)]
 pub(crate) struct Lent {
+    scratch: Arc<Scratch>,
     connect: Option<std::net::SocketAddr>,
     provider: Option<PathBuf>,
     read: Option<PathBuf>,
@@ -125,6 +126,7 @@ pub(crate) fn lend(steps: usize) -> Option<Lent> {
     }
     HOST.with_borrow(|host| {
         Some(Lent {
+            scratch: host.scratch.clone(),
             connect: host.connect,
             provider: host.provider.clone(),
             read: host.read.clone(),
@@ -143,6 +145,7 @@ pub(crate) fn borrow(lent: Lent) {
         let mut service = std::mem::take(&mut host.service);
         service.help(lent.workers);
         *host = Host {
+            scratch: lent.scratch,
             connect: lent.connect,
             provider: lent.provider,
             read: lent.read,
@@ -204,6 +207,8 @@ impl Drop for Start {
 
 #[derive(Default)]
 struct Host {
+    /// Where `temp:` names are, for the request or the run.
+    scratch: Arc<Scratch>,
     /// Whether this joined thread helps to answer a request.
     #[cfg(feature = "parallel-exec")]
     helps: bool,
@@ -1580,12 +1585,12 @@ impl Host {
                 Ok(Reply::Bytes(part.to_vec()))
             }
             ("hostRead", [Val::Str(file)]) => {
-                let (root, file) = scratch_or(&self.read, file)?;
+                let (root, file) = scratch_or(&self.scratch, &self.read, file)?;
                 let file = open_text(&root, file, deadline)?;
                 read_string(file, None, deadline).map(|(text, _)| Reply::Text(text))
             }
             ("hostReadBytes", [Val::Str(file), Val::Int(from), length]) => {
-                let (root, file) = scratch_or(&self.read, file)?;
+                let (root, file) = scratch_or(&self.scratch, &self.read, file)?;
                 part(&root, file, *from, length, deadline).map(Reply::Bytes)
             }
             ("hostRedisRead", [args]) => {
@@ -1806,7 +1811,8 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
     }
     // A name of the run's own folder takes no part in what was granted.
     if let Some(inside) = scratch_args(name, args.as_slice())? {
-        let root = Some(scratch_folder()?);
+        let scratch = HOST.with_borrow(|host| host.scratch.clone());
+        let root = Some(scratch.folder()?);
         return Host::within(&root, name, &inside, deadline).map_err(str::to_owned);
     }
     HOST.with_borrow_mut(|host| match (name, args.as_slice()) {
@@ -2310,32 +2316,57 @@ fn set_clock(_at: Option<i64>) -> Result<Val, &'static str> {
 /// A name that starts so is of the run's own folder, which needs no grant.
 const SCRATCH: &str = "temp:";
 
-/// The run's own folder, made when first asked for. It is new, for its owner
-/// alone, and goes when the run ends.
-fn scratch_folder() -> Checked<PathBuf> {
-    static MADE: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
-    let mut made = MADE.lock().map_err(|_| "KS_IO")?;
-    if let Some(folder) = made.as_ref() {
-        return Ok(folder.clone());
+/// The folder behind `temp:` names, made when first asked for. A run has one,
+/// and each request of a site and each test case its own. It goes when the last
+/// holder lets go of it, or else when the run ends.
+#[derive(Default)]
+struct Scratch(std::sync::Mutex<Option<PathBuf>>);
+
+impl Scratch {
+    /// It is new and for its owner alone.
+    fn folder(&self) -> Checked<PathBuf> {
+        let mut made = self.0.lock().map_err(|_| "KS_IO")?;
+        if let Some(folder) = made.as_ref() {
+            return Ok(folder.clone());
+        }
+        let folder = std::env::temp_dir().join(temporary());
+        #[cfg_attr(not(unix), allow(unused_mut))]
+        let mut builder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        // Fails when the name is taken, so nothing prepared there is used.
+        builder.create(&folder).map_err(|_| "KS_IO")?;
+        let folder = folder.canonicalize().map_err(|_| "KS_IO")?;
+        crate::runtime::scratch(folder.clone());
+        *made = Some(folder.clone());
+        Ok(folder)
     }
-    let folder = std::env::temp_dir().join(temporary());
-    #[cfg_attr(not(unix), allow(unused_mut))]
-    let mut builder = fs::DirBuilder::new();
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-    // Fails when the name is taken, so nothing prepared there is used.
-    builder.create(&folder).map_err(|_| "KS_IO")?;
-    let folder = folder.canonicalize().map_err(|_| "KS_IO")?;
-    crate::runtime::scratch(folder.clone());
-    *made = Some(folder.clone());
-    Ok(folder)
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        if let Ok(Some(folder)) = self.0.get_mut().map(Option::take) {
+            crate::runtime::unscratch(&folder);
+        }
+    }
+}
+
+/// Gives the next test case a folder of its own.
+#[cfg(feature = "testing")]
+pub(crate) fn new_scratch() {
+    let old = HOST.with_borrow_mut(|host| std::mem::take(&mut host.scratch));
+    drop(old);
 }
 
 /// The folder and the name in it that `name` means: the run's own for a
 /// `temp:` name, else `root`.
-fn scratch_or<'a>(root: &Option<PathBuf>, name: &'a str) -> Checked<(Option<PathBuf>, &'a str)> {
+fn scratch_or<'a>(
+    scratch: &Scratch,
+    root: &Option<PathBuf>,
+    name: &'a str,
+) -> Checked<(Option<PathBuf>, &'a str)> {
     match name.strip_prefix(SCRATCH) {
-        Some(rest) => Ok((Some(scratch_folder()?), rest)),
+        Some(rest) => Ok((Some(scratch.folder()?), rest)),
         None => Ok((root.clone(), name)),
     }
 }
@@ -4015,6 +4046,8 @@ impl Host {
         self.cookies.clear();
         self.allowed = None;
         self.long = None;
+        // What one visitor's request left is nothing to the next one.
+        self.scratch = Arc::default();
         VISITOR.take();
         BODY.take();
         NOTES.take();

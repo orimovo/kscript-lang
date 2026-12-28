@@ -162,7 +162,10 @@ A name that starts with `temp:`, as `temp:work/a.csv`, is a file in a folder of 
 | Folder | New on first use, under the system's folder for temporary files, for its owner alone (Unix) |
 | Reach | The checks of every name apply below it. One operation stays in one folder, so a copy or move cannot cross between it and a granted folder (`KS_GRANT`). The folder itself cannot be deleted |
 | Calls | Reading, listing, writing, copying, moving and deleting. A library still needs its host operations from the application. Not an answer of a site, a download or `--exec` |
-| End | Removed when the command or built program ends, also after a failure. A run stopped by a signal, Ctrl+C included, leaves it to the system's cleaning |
+| Whose | A run has one folder. Each request of a site and each test case has its own, removed with it |
+| Who shares it | All packages of the program: one can read and replace what another wrote there |
+| Size | ⚠️ No limit on the total. A file has the limits of any file, and the disk is the bound |
+| End | Removed with its request or case, else when the command or built program ends, also after a failure. A signal, Ctrl+C included, leaves what is not yet removed to the system's cleaning |
 
 In place of `DIR`, `--read`, `--write` and `--edit` take `known:home`, `known:desktop`, `known:documents`, `known:downloads`, `known:music`, `known:pictures` or `known:videos`: your own folder of that name. Linux reads where you moved it from `user-dirs.dirs`. On Windows a moved folder is not followed. A folder that is a link, such as a `Downloads` that leads to another disk, is followed to where it leads.
 
