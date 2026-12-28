@@ -345,7 +345,10 @@ const NEWER: &[(&str, &str)] = &[
 
 /// As `NEWER`, for a newer spelling: only an example that writes it waits, and
 /// the other examples of that library are still checked.
-const NEWER_SPELLING: &[(&str, &str, &str)] = &[("->timeout(", "routes", "0.6.0-rc.25")];
+const NEWER_SPELLING: &[(&str, &str, &str)] = &[
+    ("->timeout(", "routes", "0.6.0-rc.25"),
+    ("test.replace(", "test", "0.2.0"),
+];
 
 /// `0.6.0-rc.10` in the order of versions. The catalogue has no other form.
 fn order(version: &str) -> Vec<u64> {

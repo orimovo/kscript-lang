@@ -1276,3 +1276,12 @@ fn testSite() {
     assert_eq!(report["result"]["failed"], 0, "{report}");
     client.join().unwrap();
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_program_of_a_case_gets_no_variable_of_the_runner() {
+    let test = "import \"kscript/process\" as process\nfn testBare() { assert(process.run([\"-c\", \"env | grep -c KSCRIPT; true\"]).output == \"0\\n\") }\n";
+    let p = Project::new(test);
+    let shell = format!("sh={}", fs::canonicalize("/bin/sh").unwrap().display());
+    assert_eq!(p.failures(&["--exec", &shell]), [""; 0]);
+}

@@ -20,6 +20,9 @@ use std::{
 /// Set for such a process. It names the folder of built programs, or nothing.
 pub(crate) const GUARD: &str = "KSCRIPT_TEST_GUARD";
 
+/// The same for a program of `process.run`: it gets only its own variables.
+pub(super) const PLAIN: &str = "process";
+
 /// Whether this is a folder of built programs, the only thing a guard removes:
 /// `kscript-built-` and 32 hex digits, directly among the temporary files.
 fn built(folder: &Path) -> bool {
@@ -65,6 +68,8 @@ pub(super) fn framed_bytes(input: &[u8]) -> Vec<u8> {
 pub(crate) fn watch_over(folder: OsString) -> ! {
     // A handler that does nothing, not an ignored signal: the program would
     // inherit that.
+    let plain = folder == PLAIN;
+    let folder = if plain { OsString::new() } else { folder };
     if ctrlc::set_handler(|| {}).is_err() || !(folder.is_empty() || built(Path::new(&folder))) {
         std::process::exit(3);
     }
@@ -88,6 +93,10 @@ pub(crate) fn watch_over(folder: OsString) -> ! {
     };
     let mut command = Command::new(program);
     command.args(words).env_remove(GUARD).stdin(Stdio::piped());
+    if plain {
+        // The guard was told which version to be. The program was not.
+        command.env_remove("KSCRIPT_USE");
+    }
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
     // CREATE_NEW_PROCESS_GROUP

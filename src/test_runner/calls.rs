@@ -404,7 +404,7 @@ pub(crate) fn guarded(
         guard.current_dir(at);
     }
     guard
-        .env(guard::GUARD, "")
+        .env(guard::GUARD, guard::PLAIN)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
