@@ -15,6 +15,8 @@ mod asks;
 #[cfg(feature = "lsp")]
 mod bundles;
 #[cfg(feature = "lsp")]
+mod generic_blocks;
+#[cfg(feature = "lsp")]
 mod members;
 #[cfg(feature = "lsp")]
 mod models;
@@ -2190,6 +2192,10 @@ pub(crate) fn complete_with(
     test_source: bool,
     project: impl Fn(&[Stmt], Spelled<'_>) -> Option<Vec<Module>>,
 ) -> crate::Result<Value> {
+    #[cfg(feature = "lsp")]
+    if let Some(answer) = generic_blocks::complete(s, pos, test_source, &project) {
+        return answer;
+    }
     #[cfg(feature = "lsp")]
     if let Some((quote, brace)) = written_in_text(s, pos) {
         // What stands in `{ }` of a text is completed as code of its own,

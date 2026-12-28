@@ -3271,6 +3271,20 @@ echo routes.url(bookPage, id: 7)     // /books/7
 
 The [tests](../tests/named_routes.rs) cover both backends, diagnostics with spans and offline completion.
 
+### Blocks of a generic type
+
+A fenced block labelled with a library's alias is read by that library's `docblock`. Given where `alias.Name<Node, Edge>` is written, such as a variable or a parameter, its nodes and edges are also checked and converted to those types:
+
+````text
+let roads: graph.Graph<City, Road> = ```graph
+London -- Bath (115)
+```
+````
+
+The library takes part by exporting two ordinary functions, `docblockParts(parsed): list`, which gives the nodes and the edges, and `docblockOf(parsed, nodes: list<N>, edges: list<E>)`, which builds the typed value. Both take what `docblock` gives, and `docblockOf` declares `alias.Name<N, E>`, its own two type variables in order, as its result (`KS_SIGNATURE`). The whole result is then checked against the wanted type, as after any call of a generic function. The checks are those a parsed value gets: an unknown key is dropped, text never becomes a number, and every field of the edge type must be there, a default or a `?` included.
+
+`kscript check` reports a node or edge that fails on its own line. It reads the plain graph spellings `a -- b (2): name value, flag`, with names and values written bare or in quotes without a backslash. Any other line, and rules that run code (`tidy:`, `check:`), are checked when the program runs. Completion offers the members of `Node` where a node goes and the fields of `Edge` where the name of a value goes. Only a block written at that place is converted, not one kept in a variable first.
+
 ### Rules for the lines of a block
 
 A library can say what the lines of its fenced block look like, so that `kscript check` and the editor report a mistake before the block is read. The rules are data: the text that a private function `docblockLines` beside `docblock` returns as a fence. It is read from the source and never called:
