@@ -12,7 +12,7 @@ import site_parity
 
 OK = subprocess.CompletedProcess([], 0, b'{"schemaVersion":1,"result":{"diagnostics":[]}}', b'')
 REJECT = subprocess.CompletedProcess(
-    [], 3, b'{"schemaVersion":1,"diagnostics":[{"code":"KS_TYPE","message":"private"}]}', b'',
+    [], 1, b'{"schemaVersion":1,"diagnostics":[{"code":"KS_TYPE","message":"private"}]}', b'',
 )
 
 
@@ -84,7 +84,7 @@ class SiteParityTests(unittest.TestCase):
         for result in (
             subprocess.CompletedProcess([], 0, b"private", b""),
             subprocess.CompletedProcess([], 0, OK.stdout, b"private"),
-            subprocess.CompletedProcess([], 3, OK.stdout, b""),
+            subprocess.CompletedProcess([], 1, OK.stdout, b""),
             subprocess.CompletedProcess([], 2, REJECT.stdout, b""),
             subprocess.TimeoutExpired("private", 15),
             OSError("private"),
