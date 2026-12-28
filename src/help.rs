@@ -650,6 +650,35 @@ fn kind_help(kind: &str, json_mode: bool) -> Result<bool> {
     Ok(true)
 }
 
+/// What a developer build says of a command beside its topic.
+#[cfg(all(feature = "host", feature = "ide"))]
+pub(crate) fn developer(command: &str) -> &'static str {
+    match command {
+        "run" => DEVELOPER_RUN,
+        "serve" => DEVELOPER_SERVE,
+        "check" => DEVELOPER_CHECK,
+        _ => "",
+    }
+}
+
+#[cfg(all(feature = "host", feature = "ide"))]
+const DEVELOPER_RUN: &str = r#"
+While you develop
+  --watch            Start the program again after each saved file
+  --timings          Say how long loading, compiling and each function took
+  --trace FILE.json  Write the same as a trace for Perfetto or speedscope
+"#;
+#[cfg(all(feature = "host", feature = "ide"))]
+const DEVELOPER_SERVE: &str = r#"
+While you develop
+  --with-worker      Run 'kscript worker' beside the site, with its rights
+  --with-scheduler   Run 'kscript schedule' beside the site, with its rights
+"#;
+#[cfg(all(feature = "host", feature = "ide"))]
+const DEVELOPER_CHECK: &str = r#"
+  --timings          Say how long loading and compiling took
+"#;
+
 #[cold]
 fn print_help(name: Option<&str>, json_mode: bool) -> Result<bool> {
     let version = env!("CARGO_PKG_VERSION");
@@ -660,6 +689,10 @@ fn print_help(name: Option<&str>, json_mode: bool) -> Result<bool> {
             topic(name)?
         ),
     };
+    #[cfg(all(feature = "host", feature = "ide"))]
+    if let Some(name) = name {
+        text += developer(name);
+    }
     // Each command belongs to its section, never after the footer.
     #[cfg(feature = "host")]
     if name.is_none() {

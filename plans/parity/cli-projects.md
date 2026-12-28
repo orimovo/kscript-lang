@@ -1,6 +1,6 @@
 # Commands and projects: old KScript against native
 
-[All areas](README.md). 169 of 198 work.
+[All areas](README.md). 184 of 198 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -14,7 +14,7 @@
 | 15-008 | Run code written on the command line (-r) or piped in (-) | ✅ Works | medium | kscript -r 'CODE' [WORDS] and kscript run -r run code as a file of this folder would, with the words after it. echo code \| kscript shell runs piped code (docs/shell.md) Test: tests/shell.rs |  |  |
 | 15-009 | Type KScript a line at a time in a shell | ✅ Works | high | `kscript shell` shows each value and its type. Test: tests/shell.rs::a_line_shows_its_value_and_type_and_a_statement_nothing |  |  |
 | 15-010 | Step through a script in the terminal (--debug, --break LINE) | ✅ Works | low | `kscript debug FILE --break LINE`. Test: tests/debug.rs::a_line_to_stop_at_can_come_with_the_command |  |  |
-| 15-011 | Time a run and see which calls took longest (--timings, trace files) | 🔨 Partly | medium | `--timings` names the slowest functions of a run (developer CLI). No speedscope or Perfetto file | No trace file; `bench` still times only pure scripts |  |
+| 15-011 | Time a run and see which calls took longest (--timings, trace files) | ✅ Works | medium | `kscript run FILE --timings` says how long load, compile and run took and names the slowest functions; `--trace FILE.json` writes them as a trace for Perfetto or speedscope (developer CLI). `bench` still times only pure scripts. Test: tests/dev_run.rs | | |
 | 15-012 | List every call an error came up through (--stack-trace, KSCRIPT_STACK_TRACE) | ✅ Works | high | Every failure lists the calls it came up through. Test: tests/script_arguments.rs::every_failure_names_what_called_the_function |  |  |
 | 15-013 | An uncaught error shows the message the script gave it | ✅ Works |  | throw Validation "no" prints no, with the place and the calls, at a terminal and as JSON. A web visitor never sees it (docs/errors.md#uncaught-errors) Test: tests/script_arguments.rs |  |  |
 | 15-014 | Whole file paths in errors for editors (KSCRIPT_ERROR_PATHS) | ✅ Works |  | Diagnostics always carry the whole path and byte span Test: tests/diagnostics.rs |  |  |
@@ -88,7 +88,7 @@
 | 15-082 | Docs beside the site while you work (--with-docs) | ✅ Works |  | kscript serve --with-docs serves the docs beside the site, with the project page /project/ |  | |
 | 15-083 | See a saved change without restarting, with browser reload | ✅ Works, written differently | high | `kscript serve` takes over a saved change and the page in the browser reloads (06-081, pull request 380) Test: src/reload/page.rs |  |  |
 | 15-084 | Apply migrations as the server starts (--migrate, KSCRIPT_SERVE_MIGRATE) | ✅ Works |  | `kscript serve --migrate --service FILE`, or `KSCRIPT_SERVE_MIGRATE=1`, runs the migrations that wait before it listens; off by default (docs/packages.md#migrate-as-the-server-starts). Test: tests/serve_migrate.rs |  |  |
-| 15-085 | Run a worker and the schedule inside the server (--with-worker, --with-scheduler) | 🔨 Partly | medium | Put the worker block after http.respond in the page's file: it runs what is waiting after each answer (area 10-067). Or a second terminal | No switch. Jobs and schedules run only when a page is asked for, and each entry file needs the lines (10-081) |  |
+| 15-085 | Run a worker and the schedule inside the server (--with-worker, --with-scheduler) | ✅ Works | medium | `kscript serve --with-worker --with-scheduler` keeps both beside a developed site, with the rights of the site (developer CLI). Test: tests/worker.rs, tests/dev_run.rs | | |
 | 15-086 | Event loops switch for the server (KSCRIPT_SERVE_LOOPS) | ✅ Works, written differently |  | --workers 1..32 sets handler threads (docs/performance.md) |  |  |
 | 15-087 | Route files, their prefix, middleware and groups | ✅ Works |  | In code: bootstrap { routes("routes/api.kscript", prefix: "/api") }, groups with guards (docs/packages.md#grouped-routes), views imported by path Test: tests/app_bootstrap.rs |  |  |
 | 15-088 | Controllers that may not write files (http.write_files) | ✅ Works |  | Nothing may write without --write DIR and a delegated package Test: tests/boundary.rs |  |  |

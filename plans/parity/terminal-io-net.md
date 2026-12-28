@@ -1,6 +1,6 @@
 # Terminal, files and network: old KScript against native
 
-[All areas](README.md). 67 of 76 work.
+[All areas](README.md). 68 of 76 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -44,7 +44,7 @@
 | 05-038 | Temporary files and folders that clean up after themselves | ✅ Works, written differently | medium | `temp:` names are files in a private folder of the run, removed when it ends, with no grant (tests/scratch_folder.rs). Programs cannot be given its path, and Ctrl+C leaves it | | |
 | 05-039 | SHA-256 of a file | ✅ Works, written differently | low | crypto.sha256(io.readText(name)) with kscript/crypto and its service provider. Any file: shasum through --exec /usr/bin/shasum. Chosen 28 December: no hashing of files over 1 MiB; `crypto.sha256Bytes` takes bytes (libs #401, needs a service release) | | |
 | 05-040 | Use files in more than one folder in one script | ✅ Works |  | `--read`, `--write` and `--edit` also take `NAME=DIR`, once for each name, and `NAME:file` reaches that folder (docs/security.md#changing-files). Test: tests/named_folders.rs |  |  |
-| 05-041 | Rebuild or run again when a file is saved | 🔨 Partly | medium | `kscript check --watch` and `kscript test --watch` run again after each saved file (tests/test_runner.rs). `kscript serve` compiles stylesheets again while developing (lang #534) | No `css --watch`, and no rerun of a script on save | Same as 06-081, 14 and 15 for sites and tests. The old kscript watch rebuilt project outputs and never ran a script again |
+| 05-041 | Rebuild or run again when a file is saved | ✅ Works | medium | `kscript run FILE --watch` starts the program again after each saved file, also while it runs; `check --watch`, `test --watch` and `serve` take over saves too. The old kscript watch rebuilt project outputs and never ran a script again. Test: tests/dev_run.rs, tests/test_runner.rs | | |
 | 05-042 | Edit source code from a text block and save it: find, replace, insert, save | ✅ Works |  | A fence is text: ->indexOf, ->replace, ->slice and io.writeText. The result goes to a new file; saving over the source is row 05-024 |  |  |
 | 05-043 | Ask a text block for its format's file extension | ➖ Dropped | low | The fence label is not kept on the value. Chosen 28 December: name the extension yourself | | |
 | 05-044 | Call a web API with GET, POST, PUT, PATCH, DELETE or HEAD, JSON body, headers and bearer token | ✅ Works |  | kscript/client: get, post, head, request. Setup: the separate kscript-services program, a private JSON file with the allowed origins, "service": true and --service. client.get takes no headers, so a GET with headers is client.request(http.Method.GET, ...). No User-Agent is sent unless the script adds one (row 05-075) Test: libs/tests/webstack.py |  |  |

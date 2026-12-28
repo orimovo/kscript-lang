@@ -189,7 +189,7 @@ pub fn turns<T: Default, E, S: Fn(&E)>(
 /// Options of KScript itself, the first with a value. They mean the same in
 /// every profile and wherever they stand, so no parameter can have their name.
 const TAKES: &str = "read write edit exec read-env service connect listen listen-public workers deadline steps memory log-level log-format log-file env port public socket-idle socket-head socket-per-ip trust-proxy pass-env step-exec docker timeout-ms jobs tls-cert tls-key redirect-http docs-port";
-const PLAIN: &str = "serve app-data dev no-reload open-browser gc-stats timings audit locked json list plan help version stack-trace https with-docs";
+const PLAIN: &str = "serve migrate app-data dev no-reload open-browser gc-stats timings audit locked json list plan help version stack-trace https with-docs";
 
 const MOST: usize = 10_000;
 const CALLS: usize = 16;
@@ -286,8 +286,15 @@ fn among(options: &str, name: &str) -> bool {
 #[allow(dead_code)]
 pub fn reserved(name: &str) -> bool {
     let name = plain::<ANYTHING>(name);
-    let mut own = TAKES.split(' ').chain(PLAIN.split(' '));
-    own.any(|option| plain::<ANYTHING>(option) == name)
+    let same = |option: &str| plain::<ANYTHING>(option) == name;
+    let taken = TAKES.split(' ').chain(PLAIN.split(' ')).any(same);
+    // The switches of `run` and `serve` that only a developer build takes.
+    #[cfg(all(feature = "host", feature = "ide"))]
+    let taken = taken
+        || "trace watch with-worker with-scheduler"
+            .split(' ')
+            .any(same);
+    taken
 }
 
 /// The arguments of this process.

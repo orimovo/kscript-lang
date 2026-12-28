@@ -21,7 +21,21 @@ Piped output is JSON with `file`, `span` and, for some failures, `callSite`: the
 
 ## Find the slow function
 
-`kscript run FILE --timings` runs the file and then lists up to 20 functions on standard error: the time in each, the time in it and what it called, and how often it was called. It is in the developer CLI. A timed run is slower than a plain one, and takes no other option.
+`kscript run FILE --timings` runs the file and then lists up to 20 functions on standard error: the time in each, the time in it and what it called, and how often it was called. The line above the list says how long it took to load, compile and run. It takes the options of a run, such as `--read`. A timed run is slower than a plain one.
+
+`--trace run.json` writes the load, the compile and each call to a file that [Perfetto](https://ui.perfetto.dev) and [speedscope](https://www.speedscope.app) open. It keeps the first 100,000 calls. The file must end in `.json`.
+
+| To time | Do this |
+| --- | --- |
+| A check | `kscript check main.kscript --timings` says how long loading and compiling took |
+| Tests | Each case says its milliseconds in [the JSON and JUnit reports](testing.md) |
+| A running site | While you develop, each request of your own computer gets a line such as `GET /books 200 3 ms`. `"http": {"log": "requests"}` gives [a log line with `ms`](#read-the-log-of-a-server) for every other one |
+
+These switches are in the developer CLI.
+
+## Run again after a save
+
+`kscript run main.kscript --watch` starts the program again after each saved `.kscript` file or `kscript.json` of the project, also while it still runs. Ctrl+C stops. It is for development, so `--env prod` refuses it. A site that [`kscript serve`](http.md) runs needs no switch: it takes over a saved change by itself.
 
 ## Print values
 
