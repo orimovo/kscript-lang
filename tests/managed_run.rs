@@ -487,3 +487,100 @@ fn a_restarted_program_starts_anew_and_a_missing_right_ends_it() {
         "{said}"
     );
 }
+
+/// A container that is given files of the project and another start program.
+fn with_files(files: &str) -> String {
+    format!(
+        "setup->set(\"services\", {{web: {{image: image, files: {files}, entrypoint: [\"/bin/web\", \"-c\"], command: [\"/etc/web.conf\"]}}}})"
+    )
+}
+
+#[test]
+fn a_service_gets_read_only_copies_of_project_files() {
+    support::needs_released_catalogue!();
+    let project = Project::new(
+        "files",
+        &with_files("{\"/etc/web.conf\": \"conf/web.conf\"}"),
+    );
+    fs::create_dir(project.0.join("conf")).unwrap();
+    fs::write(project.0.join("conf/web.conf"), "fixture").unwrap();
+    let plan = project.run(&["run", "--plan"]).unwrap();
+    let copies = serde_json::json!({"web": {"/etc/web.conf": "conf/web.conf"}});
+    assert_eq!(plan["copies"], copies);
+    let entrypoints = serde_json::json!({"web": ["/bin/web", "-c"]});
+    assert_eq!(plan["entrypoints"], entrypoints);
+
+    project.managed(("--docker", "docker"), &[]).unwrap();
+    let trace = project.trace();
+    let start = trace.iter().find(|line| line[3] == "run").unwrap();
+    let image = start
+        .iter()
+        .position(|word| word.contains("@sha256:"))
+        .unwrap();
+    assert_eq!(start[image + 1..], ["-c", "/etc/web.conf"]);
+    let entry = start
+        .iter()
+        .position(|word| word == "--entrypoint")
+        .unwrap();
+    assert_eq!(start[entry + 1], "/bin/web");
+    let files = fs::read_to_string(project.0.join("files")).unwrap();
+    let fields: Vec<_> = files.trim_end().split('\t').collect();
+    assert_eq!(fields[1..], ["fixture", "-r--r--r--", "drwx------"]);
+    assert!(fields[0].ends_with("target=/etc/web.conf,readonly"));
+}
+
+#[test]
+fn a_file_a_service_may_not_get_starts_nothing() {
+    support::needs_released_catalogue!();
+    let outside = Project::new("files-outside", "setup");
+    fs::write(outside.0.join("other.conf"), "fixture").unwrap();
+    let outside = outside.0.join("other.conf");
+    let away = format!(
+        "../{}/other.conf",
+        outside
+            .parent()
+            .unwrap()
+            .file_name()
+            .unwrap()
+            .to_str()
+            .unwrap()
+    );
+    let names = [
+        ".env",
+        ".secrets",
+        "conf/.env.production",
+        ".kscript/kept",
+        away.as_str(),
+        "/etc/hostname",
+        "conf",
+        "linked.conf",
+        "linked/web.conf",
+        "large.conf",
+        "absent.conf",
+    ];
+    for (index, name) in names.into_iter().enumerate() {
+        let files = format!("{{\"/etc/web.conf\": \"{name}\"}}");
+        let project = Project::new(&format!("files-refused-{index}"), &with_files(&files));
+        for folder in ["conf", ".kscript"] {
+            fs::create_dir_all(project.0.join(folder)).unwrap();
+        }
+        for kept in [
+            ".env",
+            ".secrets",
+            "conf/.env.production",
+            ".kscript/kept",
+            "conf/web.conf",
+        ] {
+            fs::write(project.0.join(kept), "A=fixture\n").unwrap();
+        }
+        fs::write(project.0.join("large.conf"), "x".repeat(65537)).unwrap();
+        std::os::unix::fs::symlink(&outside, project.0.join("linked.conf")).unwrap();
+        std::os::unix::fs::symlink(project.0.join("conf"), project.0.join("linked")).unwrap();
+        assert_eq!(
+            project.managed(("--docker", "docker"), &[]),
+            Err("KS_LAUNCH".to_owned()),
+            "{name}"
+        );
+        assert!(project.trace().is_empty(), "{name}");
+    }
+}

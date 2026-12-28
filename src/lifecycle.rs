@@ -106,6 +106,40 @@ fn bound(argv: &[String]) -> Result<()> {
     }
     Ok(())
 }
+/// The largest project file that a service takes a copy of, and all together.
+const LARGEST_FILE: u64 = 64 * 1024;
+const LARGEST_FILES: u64 = 256 * 1024;
+/// A file of the project for a service: named from the project folder, not
+/// hidden, not reached through a link, small and text. Hidden names hold
+/// `.env`, `.secrets` and what kscript itself keeps.
+fn project_file(root: &Path, name: &str) -> Option<String> {
+    use std::io::Read;
+    let mut path = root.to_owned();
+    for part in name.split('/') {
+        let plain = |b: u8| b.is_ascii_alphanumeric() || b"-_.".contains(&b);
+        if part.is_empty()
+            || part.starts_with('.')
+            || part.ends_with('.')
+            || !part.bytes().all(plain)
+        {
+            return None;
+        }
+        path.push(part);
+        if path.symlink_metadata().ok()?.is_symlink() {
+            return None;
+        }
+    }
+    if !path.symlink_metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut text = String::new();
+    std::fs::File::open(&path)
+        .ok()?
+        .take(LARGEST_FILE + 1)
+        .read_to_string(&mut text)
+        .ok()?;
+    (text.len() as u64 <= LARGEST_FILE).then_some(text)
+}
 /// Where a container finds its secrets.
 const SECRETS: &str = "/run/secrets/";
 fn folder(v: &Value) -> Result<&str> {
@@ -298,6 +332,7 @@ impl Lifecycle {
         let mut ports = BTreeSet::from([setup["port"].as_u64().ok_or_else(invalid)? as u16]);
         let mut services = vec![];
         let mut files = Files::none();
+        let mut copied = 0;
         for (name, spec) in specs {
             let mut vars = Vars::new();
             let mut mounts = vec![];
@@ -345,6 +380,51 @@ impl Lifecycle {
                     if !variable(key) || vars.insert(key.clone(), text(val)?.into()).is_some() {
                         return Err(invalid());
                     }
+                }
+            }
+            if let Some(given) = spec.get("files") {
+                let given = given
+                    .as_object()
+                    .filter(|m| m.len() <= 16 && label(name))
+                    .ok_or_else(invalid)?;
+                for (index, (target, source)) in given.iter().enumerate() {
+                    let target = folder(&json!(target))?.to_owned();
+                    if target.starts_with(SECRETS) {
+                        return Err(invalid());
+                    }
+                    let source = text(source)?;
+                    let content = project_file(root, source).ok_or_else(|| {
+                        broke(
+                            name,
+                            "Cannot give a file of the project to a service",
+                            "Name a text file of at most 64 KiB inside the project, with no link or hidden name on the way to it",
+                        )
+                    })?;
+                    copied += content.len() as u64;
+                    if copied > LARGEST_FILES {
+                        return Err(broke(
+                            name,
+                            "The files for the services are too large",
+                            "Together they take at most 256 KiB",
+                        ));
+                    }
+                    let path = files
+                        .mounted(&format!("{name}.file-{index}"), &content)
+                        .ok()
+                        .and_then(|path| path.into_os_string().into_string().ok())
+                        .filter(|path| !path.contains([',', '"']))
+                        .ok_or_else(|| {
+                            broke(
+                                name,
+                                "Cannot copy the files of a service",
+                                "Check that you may write to the temporary folder, and that its path has no comma",
+                            )
+                        })?;
+                    let copy = &crate::system::without_long_prefix(&path);
+                    mounts.extend([
+                        "--mount".to_owned(),
+                        format!("type=bind,source={copy},target={target},readonly"),
+                    ]);
                 }
             }
             services.push(Service::prepare(
@@ -593,6 +673,8 @@ impl Service {
                         | "data"
                         | "memory"
                         | "readOnly"
+                        | "files"
+                        | "entrypoint"
                 )
             })
         {
@@ -672,7 +754,15 @@ impl Service {
             args.extend(["--env-file".into(), "/dev/stdin".into()])
         }
         args.extend(mounts);
+        // Docker takes one word for the program to start. The rest of the
+        // entrypoint goes before the command.
+        let mut after = Vec::new();
+        if let Some(entry) = spec.get("entrypoint") {
+            after = words(entry)?;
+            args.extend(["--entrypoint".into(), after.remove(0)]);
+        }
         args.push(image.into());
+        args.extend(after);
         if let Some(command) = spec.get("command") {
             args.extend(words(command)?)
         }

@@ -1551,6 +1551,7 @@ Tests: [worker.rs](../tests/worker.rs), [local_service.rs](../tests/local_servic
 | A file that is there already | Never changed. All files of one command are written, or none |
 | The password of a database [beside the application](packages.md#databases-and-other-services) | Always a mounted file, never a variable, argument, label, plan line or lock. `kscript run` gives it only with `--pass-env`, in a folder that others cannot open, and removes it at the end. A server makes its own and names it only to the containers that ask |
 | The image of such a service | Pinned by digest. It is fetched only with `--docker`, and the plan shows the command first |
+| A file of the project given to such a service with `files:` | A read-only copy, and only with `--docker`. The plan shows for each service the file and where it goes, as `copies`, and another start program as `entrypoints`. No link, hidden name or path outside the project, and no file over 64 KiB |
 | Rights | `make` gives a library `listen` or `service` only after a yes, `--add` or for a new project. It connects to nothing |
 
 ## Lines typed in the shell

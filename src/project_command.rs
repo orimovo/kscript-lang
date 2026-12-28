@@ -1082,13 +1082,29 @@ fn prepare(
                     .map(String::as_str),
             );
         }
-        return Ok(Some(json!({
+        // What a service is given of the project, and what it starts instead
+        // of the program of its image. `--docker` is granted on this.
+        let field = |key: &str| -> serde_json::Map<String, Value> {
+            let named = services.iter().filter_map(|(name, spec)| {
+                let value = spec.get(key)?;
+                Some((name.clone(), value.clone()))
+            });
+            named.collect()
+        };
+        let (copies, entrypoints) = (field("files"), field("entrypoint"));
+        let mut plan = json!({
             "name":name,"reason":reason,"entry":entry,"kind":setup["kind"],"runtime":setup["runtime"],
             "port":setup["port"],"providers":setup["providers"],"required":keys,
             "reload":setup["reload"],"before":before,"after":after,"passEnv":pass,
             "args":setup["args"],
             "services":services.keys().collect::<Vec<_>>(),"pull":pull
-        })));
+        });
+        for (key, found) in [("copies", copies), ("entrypoints", entrypoints)] {
+            if !found.is_empty() {
+                plan[key] = Value::Object(found);
+            }
+        }
+        return Ok(Some(plan));
     }
     if matches!(args[0].as_str(), "build" | "env") {
         return Ok(None);
