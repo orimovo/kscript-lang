@@ -714,8 +714,11 @@ fn grant_place(modules: &[Module], e: &Value) -> Option<Value> {
 pub(crate) fn policy_lines(root: &Module) -> std::result::Result<String, &'static str> {
     let policy = root.manifest.as_ref().map(|m| &m["httpPolicy"]);
     let mut lines = Vec::new();
+    for header in site_headers(root) {
+        lines.push(format!("headers\t{header}"));
+    }
     for (key, values) in policy.and_then(Value::as_object).into_iter().flatten() {
-        if site::owns(key) {
+        if site::owns(key) || key == "headers" || key.starts_with("headers.") {
             continue;
         }
         for value in values.as_array().into_iter().flatten() {
@@ -750,15 +753,39 @@ fn error_page(root: &Path, file: &str) -> std::result::Result<String, &'static s
     Ok(page.replace(['\r', '\x01'], "").replace('\n', "\x01"))
 }
 
+/// The headers of every answer: those of the project, where the environment
+/// that the program is compiled for does not give one of the same name.
+#[cfg(feature = "host")]
+fn site_headers(root: &Module) -> Vec<String> {
+    let policy = root.manifest.as_ref().map(|m| &m["httpPolicy"]);
+    let of = |key: &str| -> Vec<&str> {
+        let lines = policy.and_then(|m| m[key].as_array());
+        lines
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect()
+    };
+    let own = environment::current().map_or_else(Vec::new, |name| of(&format!("headers.{name}")));
+    let name = |line: &str| {
+        line.split(':')
+            .next()
+            .unwrap_or_default()
+            .to_ascii_lowercase()
+    };
+    let kept = of("headers")
+        .into_iter()
+        .filter(|line| !own.iter().any(|other| name(other) == name(line)));
+    kept.chain(own.iter().copied()).map(str::to_owned).collect()
+}
+
 /// What the policy that kscript.json gives every answer does to the live
 /// components of this program, in the bits of `system::SCRIPT` and
 /// `system::CONNECT`. A handler's own header is its own matter.
 #[cfg(feature = "host")]
 pub(crate) fn live_policy(modules: &[Module]) -> u8 {
-    let policy = modules[0].manifest.as_ref();
-    let lines = policy.and_then(|m| m["httpPolicy"]["headers"].as_array());
-    let line = lines.into_iter().flatten().filter_map(Value::as_str);
-    let mut values = line.filter_map(|line| line.split_once(": "));
+    let lines = site_headers(&modules[0]);
+    let mut values = lines.iter().filter_map(|line| line.split_once(": "));
     let found = values.find(|(name, _)| name.eq_ignore_ascii_case("content-security-policy"));
     // Only a live component brings a function of this name.
     let live = |s: &Stmt| matches!(&s.kind, S::Fn(f) if f.name.ends_with(".@keep"));
@@ -831,7 +858,11 @@ fn session_policy(modules: &[Module]) -> Result<()> {
     let policy = modules[0].manifest.as_ref().map(|m| &m["httpPolicy"]);
     let declared = |key: &str| policy.is_some_and(|p| p.get(key).is_some());
     let across = ["corsOrigins", "headers", "bodyLimit", "uploadLimit"];
-    let newest = across.into_iter().find(|key| declared(key));
+    let own = policy.and_then(Value::as_object);
+    let own = own.is_some_and(|p| p.keys().any(|key| key.starts_with("headers.")));
+    let newest = across
+        .into_iter()
+        .find(|key| declared(key) || own && *key == "headers");
     let ignored = |known: fn(&Module) -> bool| {
         modules.iter().any(|module| {
             let manifest = module.manifest.as_ref();
@@ -2071,7 +2102,7 @@ impl Package {
             let at = |key: &str| manifest::locate(manifest_error(), text, key, true);
             let origins =
                 site::taken(&mut policy, fields.get("environments")).map_err(|key| at(&key))?;
-            let mut policy = http::policy(&policy).map_err(|(key, help)| {
+            let wrong = |(key, help): http::Wrong| {
                 let mut found = manifest::locate(manifest_error(), text, &key, true);
                 if !help.is_empty() {
                     let name = key.trim_start_matches("/http/");
@@ -2082,9 +2113,12 @@ impl Package {
                     found["help"] = json!(help);
                 }
                 found
-            })?;
+            };
+            let own = http::environment_headers(fields.get("environments")).map_err(wrong)?;
+            let mut policy = http::policy(&policy).map_err(wrong)?;
             if let Some(all) = policy.as_object_mut() {
                 all.extend(origins);
+                all.extend(own);
             }
             if policy.as_object().is_some_and(|p| !p.is_empty()) || info.get("port").is_none() {
                 info["httpPolicy"] = policy;
@@ -6754,6 +6788,34 @@ mod tests {
             let policy = format!("1,{policy},");
             project.write(MANIFEST, &app.replacen("1,", &policy, 1));
             project.denied(&import, "KS_MANIFEST");
+        }
+    }
+
+    #[cfg(feature = "host")]
+    #[test]
+    fn an_environment_replaces_a_header_by_its_name() {
+        let project = Project::new();
+        let manifest = |own: &str| {
+            format!(
+                r#"{{"schemaVersion":1,"http":{{"headers":{{"Server":"shop","X-Shop":"1"}}}},"environments":{{"staging":{{"headers":{own}}}}}}}"#
+            )
+        };
+        project.write(MANIFEST, &manifest(r#"{"server":"shop-staging"}"#));
+        let modules = project.parse("echo 1").unwrap();
+        for (name, headers) in [
+            ("prod", ["Server: shop", "X-Shop: 1"]),
+            ("staging", ["X-Shop: 1", "server: shop-staging"]),
+        ] {
+            environment::pretend(environment::Mode::Run, name);
+            assert_eq!(site_headers(&modules[0]), headers, "{name}");
+        }
+        for bad in [
+            r#"{"Set-Cookie":"a=b"}"#,
+            r#"{"Server":"a\r\nX: 1"}"#,
+            r#"[]"#,
+        ] {
+            project.write(MANIFEST, &manifest(bad));
+            project.denied("echo 1", "KS_MANIFEST");
         }
     }
 
