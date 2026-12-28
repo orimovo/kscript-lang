@@ -109,35 +109,60 @@ fn bound(argv: &[String]) -> Result<()> {
 /// The largest project file that a service takes a copy of, and all together.
 const LARGEST_FILE: u64 = 64 * 1024;
 const LARGEST_FILES: u64 = 256 * 1024;
-/// A file of the project for a service: named from the project folder, not
-/// hidden, not reached through a link, small and text. Hidden names hold
-/// `.env`, `.secrets` and what kscript itself keeps.
+/// The name of a file of the project: from its folder, and not hidden. Hidden
+/// names hold `.env`, `.secrets` and what kscript itself keeps.
+fn project_name(name: &str) -> bool {
+    let plain = |b: u8| b.is_ascii_alphanumeric() || b"-_.".contains(&b);
+    name.split('/').all(|part| {
+        !part.is_empty()
+            && !part.starts_with('.')
+            && !part.ends_with('.')
+            && part.bytes().all(plain)
+    })
+}
+/// The files that a service asks for, as where each goes and which file it is.
+/// The plan and the run take the same names.
+pub(crate) fn service_files(name: &str, spec: &Value) -> Result<Vec<(String, String)>> {
+    let Some(given) = spec.get("files") else {
+        return Ok(Vec::new());
+    };
+    let given = given
+        .as_object()
+        .filter(|m| m.len() <= 16 && label(name))
+        .ok_or_else(invalid)?;
+    let file = |(target, source): (&String, &Value)| {
+        let target = folder(&json!(target))?.to_owned();
+        // `/var/run` of an image usually is `/run`.
+        let secrets = ["/run/secrets", "/var/run/secrets"];
+        if secrets
+            .iter()
+            .any(|kept| Path::new(&target).starts_with(kept))
+        {
+            return Err(invalid());
+        }
+        let source = text(source)?;
+        if !project_name(source) {
+            return Err(unreadable(name));
+        }
+        Ok((target, source.to_owned()))
+    };
+    given.iter().map(file).collect()
+}
+fn unreadable(name: &str) -> Value {
+    broke(
+        name,
+        "Cannot give a file of the project to a service",
+        "Name a text file of at most 64 KiB inside the project, with no link or hidden name on the way to it",
+    )
+}
+/// Reads a file of the project, opened without following a link and checked as
+/// it is open. A file with a second name, small or not, is refused too.
 fn project_file(root: &Path, name: &str) -> Option<String> {
     use std::io::Read;
-    let mut path = root.to_owned();
-    for part in name.split('/') {
-        let plain = |b: u8| b.is_ascii_alphanumeric() || b"-_.".contains(&b);
-        if part.is_empty()
-            || part.starts_with('.')
-            || part.ends_with('.')
-            || !part.bytes().all(plain)
-        {
-            return None;
-        }
-        path.push(part);
-        if path.symlink_metadata().ok()?.is_symlink() {
-            return None;
-        }
-    }
-    if !path.symlink_metadata().ok()?.is_file() {
-        return None;
-    }
+    let root = Some(root.to_owned());
+    let file = system::open_text(&root, name, deadline()).ok()?;
     let mut text = String::new();
-    std::fs::File::open(&path)
-        .ok()?
-        .take(LARGEST_FILE + 1)
-        .read_to_string(&mut text)
-        .ok()?;
+    file.take(LARGEST_FILE + 1).read_to_string(&mut text).ok()?;
     (text.len() as u64 <= LARGEST_FILE).then_some(text)
 }
 /// Where a container finds its secrets.
@@ -382,24 +407,10 @@ impl Lifecycle {
                     }
                 }
             }
-            if let Some(given) = spec.get("files") {
-                let given = given
-                    .as_object()
-                    .filter(|m| m.len() <= 16 && label(name))
-                    .ok_or_else(invalid)?;
-                for (index, (target, source)) in given.iter().enumerate() {
-                    let target = folder(&json!(target))?.to_owned();
-                    if target.starts_with(SECRETS) {
-                        return Err(invalid());
-                    }
-                    let source = text(source)?;
-                    let content = project_file(root, source).ok_or_else(|| {
-                        broke(
-                            name,
-                            "Cannot give a file of the project to a service",
-                            "Name a text file of at most 64 KiB inside the project, with no link or hidden name on the way to it",
-                        )
-                    })?;
+            {
+                for (index, (target, source)) in service_files(name, spec)?.into_iter().enumerate()
+                {
+                    let content = project_file(root, &source).ok_or_else(|| unreadable(name))?;
                     copied += content.len() as u64;
                     if copied > LARGEST_FILES {
                         return Err(broke(
