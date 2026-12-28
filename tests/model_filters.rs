@@ -853,6 +853,8 @@ fn a_variable_keeps_one_model() {
         "  for i in 0..2 {\n    q = q->noted(\"x\")\n  }\n",
         "  if b {\n    q->noted(\"x\")\n  }\n  q = q->noted(\"y\")\n",
         "  let f = fn(): string => q->where(.name == 'a')\n  let n = f()\n  q = q->noted(\"x\")\n",
+        "  var other = Author->noted(\"a\")\n  let f = fn(): string => q->where(.name == 'a')\n  let n = f()\n  other = Book\n",
+        "  var other = Author->noted(\"a\")\n  let f = fn(x: int): int => x + 1\n  let n = f(1)\n  other = Book\n",
         "  for i in 0..2 {\n    var r = Author->noted(\"a\")\n    let n = r->where(.name == 'a')\n    r = Book\n  }\n",
     ] {
         let middle = middle.replace("Book", "Work").replace("Author", "Writer");
