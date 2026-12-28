@@ -169,6 +169,27 @@ A name that starts with `temp:`, as `temp:work/a.csv`, is a file in a folder of 
 
 In place of `DIR`, `--read`, `--write` and `--edit` take `known:home`, `known:desktop`, `known:documents`, `known:downloads`, `known:music`, `known:pictures` or `known:videos`: your own folder of that name. Linux reads where you moved it from `user-dirs.dirs`. On Windows a moved folder is not followed. A folder that is a link, such as a `Downloads` that leads to another disk, is followed to where it leads.
 
+**Several folders.** Each flag also takes `NAME=DIR`, once for each name, and a file of that folder is written `NAME:file`. Every folder is typed on the command line and is a grant of its own.
+
+```sh
+kscript run sync.kscript --read data --read photos=/srv/photos --write out=build
+```
+
+```kscript fragment
+let picture = io.readBytes("photos:a.jpg")
+io.writeBytes("out:a.jpg", picture)
+```
+
+| Rule | Detail |
+| --- | --- |
+| Which name | 2 to 32 lower-case letters, digits and `-`, starting with a letter. Not `temp` or `known`. Up to 16 names. A path that looks like `name=dir` is written `./name=dir` |
+| No search | `a.jpg` is only in the folder without a name, `photos:a.jpg` only in `photos`. A right of one name opens nothing under another: `KS_GRANT` |
+| Between folders | A copy reads from one and creates in another. A move stays in one |
+| Protection | No granted folder, of any name, can be moved or deleted from a folder that holds it. `--public` may not overlap any `--write` or `--edit` |
+| Answers of a site | A public file below any `--read` folder is sent only by a route |
+
+`NAME:file` works wherever a name below `--read`, `--write` or `--edit` does, also for `kscript test` and built programs. An application that is packaged with `app.rights` has its one folder as before. Test: [named_folders.rs](../tests/named_folders.rs).
+
 | Rule | Detail |
 | --- | --- |
 | Names | One relative grammar for every operation and for both ends of a move or copy. No `..`, absolute path, drive, stream, device name or trailing dot, and no name of the host's own files (`.kscript-*.tmp` for an unfinished one, `.kscript-app`), in no spelling that a disk of Linux or macOS takes for one of them. A listing leaves them out too. The whole name is checked before the disk, so a name outside the folder gives `KS_GRANT` whether or not something is there |
@@ -176,7 +197,7 @@ In place of `DIR`, `--read`, `--write` and `--edit` take `known:home`, `known:de
 | Swapped at that moment | On Linux and macOS a file is opened without following a link and without waiting for a pipe. A folder below the granted one is opened too, and what follows starts from the opened folder: a link that takes its place later leads nowhere |
 | Nothing there | `KS_FILE_MISSING`, only for a name inside a granted folder |
 | Granted folders | Neither they nor a folder that holds one can be moved or deleted |
-| One folder | `--write` beside `--edit` must name the same folder. The program of `--exec` or `--service` may not be inside it, because replacing that program would grant any other. `--public` may not overlap it |
+| One folder | For each name, and for the folders without one, `--write` beside `--edit` must name the same folder. The program of `--exec` or `--service` may not be inside it, because replacing that program would grant any other. `--public` may not overlap it |
 | Replacing | The text goes to a new file beside the old one, to the disk, and then takes the name in one step. A crash can leave a `.kscript-*.tmp` file behind, never half a file. The new file keeps the permissions, not the owner or extended attributes. A file you may not write is refused |
 | Creating and copying | Also in one step: the name appears when all of the file is there, and never takes the place of another. Reading a name while it is written gives `KS_FILE_MISSING`, not half a file. ⚠️ A disk that gives a file one name only, such as exFAT, shows it empty for a moment |
 | Appending | One write at the end of the file, wherever that is by then, so two texts never mix. Not one step: a full disk can keep the first part, and a reader can see it |

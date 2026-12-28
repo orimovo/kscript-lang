@@ -77,6 +77,7 @@ Permissions for host programs
   --read DIR           Allow reads below a directory, or known:downloads and the like
   --write DIR          Allow new files below a directory
   --edit DIR           Also allow replacing, moving and deleting there
+                       Write NAME=DIR for a further folder, read as NAME:file
   --app-data           The program's own folders for settings, data and logs
   --exec [NAME=]ABSOLUTE_FILE
                        Allow one program (up to 8 times)

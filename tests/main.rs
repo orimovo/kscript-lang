@@ -132,6 +132,7 @@ mod model_paths;
 mod model_records;
 mod model_relations;
 mod named_databases;
+mod named_folders;
 mod named_imports;
 mod named_routes;
 mod native;

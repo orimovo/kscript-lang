@@ -531,10 +531,16 @@ fn folder(args: &[String]) -> Result<PathBuf> {
     let dir = dir.canonicalize().map_err(missing)?;
     let root = modules::project_root(&dir)?.unwrap_or(&dir).to_owned();
     // Whoever may change every file could change the program too.
-    let edit = args.windows(2).find(|pair| pair[0] == "--edit");
-    if let Some(edit) = edit.and_then(|pair| Path::new(&pair[1]).canonicalize().ok())
-        && root.join(FOLDER[0]).join(FOLDER[1]).starts_with(edit)
-    {
+    let mut edits = args.windows(2).filter(|pair| pair[0] == "--edit");
+    let holds = |pair: &[String]| {
+        // `NAME=DIR` as well: a folder of that name may hold it too.
+        let plain = pair[1].split_once('=').map_or(&*pair[1], |(_, dir)| dir);
+        [plain, &pair[1]].iter().any(|dir| {
+            let dir = Path::new(dir).canonicalize();
+            dir.is_ok_and(|dir| root.join(FOLDER[0]).join(FOLDER[1]).starts_with(dir))
+        })
+    };
+    if edits.any(holds) {
         return Err(refused(
             "--edit covers the folder of the local service",
             "Give --edit the folder that the program changes, such as --edit data.".into(),
