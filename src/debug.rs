@@ -325,6 +325,7 @@ pub(crate) fn rights(flags: &[String]) -> Result<(), String> {
 pub(crate) fn right(operation: &str) -> Option<&'static [&'static str]> {
     Some(match operation {
         "hostRead" | "hostReadBytes" | "hostReadLines" | "hostReadOrNull" | "hostStat"
+            | "hostCreated"
         | "hostList" => &["--read", "data"],
         "hostWrite" | "hostCreateFolder" | "hostCopy" => &["--write", "data"],
         "hostReplace" | "hostAppend" | "hostMove" | "hostDelete" => &["--edit", "data"],

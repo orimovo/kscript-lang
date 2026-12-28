@@ -1022,7 +1022,7 @@ type Adapter = (
 // change validation just as an implementation can.
 #[cfg(feature = "host")]
 #[rustfmt::skip]
-const REVIEWED: [Adapter; 32] = [
+const REVIEWED: [Adapter; 34] = [
     ("kscript/http", "7466ddc79a76831433660b58df0bc5bd6712b7b98f5b53f03dcfd7b3957fe505", &[
         ("status.kscript", "bbb7c91035bce9f97499f597d43d7f065f2e081ff375121b80e80bdf2112aa50"),
         ("types.kscript", "adad1408254bd6bd9f74cfdb959345c57a262e72c9502fe8845bb8527e9f246d"),
@@ -1100,12 +1100,16 @@ const REVIEWED: [Adapter; 32] = [
     ("kscript/io", "362b510477b2aac8af86d6901f950da7160c54477b5539fddccaf8a214c61506", &[]),
     // 0.5.0 has the folders of the application.
     ("kscript/io", "feddeff64e79d04d78991f43e1fb2823c6ed84223446f2a6eaaf8e15a7e868e4", &[]),
+    // 0.5.3 tells when a file was made.
+    ("kscript/io", "186c764d47fa27440a3bfa4c7ed6604cc650e8f888dc6326ed2a926a6e47e8d8", &[]),
     // 0.1.0-rc.1 has no host operation, so it needs no review.
     ("kscript/terminal", "09f40e10a387d7dd463f01cb376605c37e03087900b8c36ce104eded51baf8dd", &[]),
     // 0.1.0-rc.3 asks for a type of the script's own.
     ("kscript/terminal", "50f7932911310778dc93c8defff49f3822a41f1517ac6efea3f8eda0ee0843ee", &[]),
     // 0.1.0-rc.6 draws a progress bar.
     ("kscript/terminal", "214f1a939f03bcd71d95a778565acd947d859dc40135454f26c55b11483eecbb", &[]),
+    // 0.1.0-rc.7 waits for a key.
+    ("kscript/terminal", "a1c24c65f895be03924db6f6cbb30bc0e0958a1d4d8507d59e02d333be0d60a5", &[]),
     ("kscript/settings", "7f29634129d5e2abe2e5de7cad678dc7b3d1f8d5150f5b976a2b382bdaa1cde9", &[]),
     ("kscript/net", "0432916e55530f2d2fcbc4442c4181127078f38b9290ee9f2e4805757afed7af", &[]),
     ("kscript/redis", "e2e5e7ed7ba490f4d2b95e693228fdc33195f29ef5ee02f02c44c0194eb83a60", &[]),

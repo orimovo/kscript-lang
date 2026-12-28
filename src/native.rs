@@ -296,8 +296,9 @@ const SERVICE: [&str; 5] = [
 
 /// The operations of disk.rs, and one that writes with it.
 #[cfg(feature = "host")]
-const DISK: [&str; 9] = [
+const DISK: [&str; 10] = [
     "hostStat",
+    "hostCreated",
     "hostList",
     "hostCreateFolder",
     "hostCopy",
@@ -438,7 +439,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
     // the terminal calls for a program that asks a person.
     let meter = runtime_source(meter);
     #[cfg(feature = "host")]
-    let asks = ["hostAsk", "hostAskHidden", "hostTerminal"]
+    let asks = ["hostAsk", "hostAskHidden", "hostAskKey", "hostTerminal"]
         .iter()
         .any(|name| calls(program, name));
     // A service writes a line for a request that fails.
@@ -681,6 +682,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             include_str!("asking.rs")
         } else {
             r#"pub fn ask(_:&str,_:bool,_:Option<std::time::Instant>)->Result<crate::values::Val,&'static str>{Err("KS_ASK")}
+            pub fn key(_:&str,_:Option<std::time::Instant>)->Result<crate::values::Val,&'static str>{Err("KS_ASK")}
             pub fn screen(_:bool)->crate::values::Val{crate::values::Val::Null}"#
         };
         writeln!(source, "mod asking {{\n{asking}\n}}").unwrap();
