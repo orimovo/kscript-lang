@@ -158,12 +158,27 @@ fn the_function_ends_with_the_deadline_of_the_run() {
         program(json!({"send": "report"}), "").file("main.kscript", &format!("{endless}{ENTRIES}"));
     made.run(&["lock", "main.kscript"]);
     let began = Instant::now();
-    run(&made, &["--edit", ".", "--deadline", "2"]);
+    let written = run(&made, &["--edit", ".", "--deadline", "2"]);
     assert!(
         began.elapsed() < Duration::from_secs(8),
         "{:?}",
         began.elapsed()
     );
+    let told = "The log.send function failed: KS_TIMEOUT";
+    assert!(written.contains(told), "{written}");
+    for flags in [&[][..], &["--native"]] {
+        let name = format!("end{}{}", flags.concat(), std::env::consts::EXE_SUFFIX);
+        let app = made.0.join(name).to_str().unwrap().to_owned();
+        let built = made.run(&[&["build", "main.kscript", "--out", &app], flags].concat());
+        assert!(built["result"].is_object(), "{built}");
+        let output = Command::new(app)
+            .current_dir(&made.0)
+            .args(["--edit", ".", "--deadline", "2"])
+            .output()
+            .unwrap();
+        let written = String::from_utf8(output.stderr).unwrap();
+        assert!(written.contains(told), "{flags:?} {written}");
+    }
 }
 
 #[test]

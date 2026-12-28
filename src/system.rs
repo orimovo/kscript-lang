@@ -610,7 +610,7 @@ fn unavailable<T, E>(result: &Result<T, E>, error_code: fn(&E) -> &str) {
 
 /// The longest that one line may take, within the run's own `--deadline`.
 const SINK_TIME: Duration = Duration::from_secs(10);
-/// What a run that is out of time still waits for the thread to end.
+/// How long after the deadline a run still waits for the thread to end.
 const SINK_LAST: Duration = Duration::from_millis(200);
 /// How many lines wait at the most.
 const SINK_LINES: usize = 100;
@@ -688,9 +688,9 @@ pub fn sink_end() {
     let ended = SINK_END.lock().ok().and_then(|mut held| held.take());
     if let Some((ended, run_ends)) = ended {
         let rest = run_ends.map(|end| end.saturating_duration_since(Instant::now()));
-        // A moment more than is left, so a line that the deadline ended is
-        // still told of.
-        let wait = rest.map_or(SINK_TIME, |rest| rest.min(SINK_TIME).max(SINK_LAST));
+        // A moment past what is left: the thread stops at the deadline itself,
+        // and then has its failure to tell.
+        let wait = rest.map_or(SINK_TIME, |rest| rest.min(SINK_TIME) + SINK_LAST);
         let _ = ended.recv_timeout(wait);
     }
 }
