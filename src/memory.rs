@@ -498,8 +498,51 @@ pub fn check() -> Result<(), &'static str> {
     if left() < 0 { more() } else { Ok(()) }
 }
 
-/// What a person who ran out of the budget can do. Nobody else reads it.
+thread_local! {
+    /// Whether the last call that found no room was one too many inside each other.
+    static DEEP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The failure of a call with no frame left for it.
+#[cold]
+pub fn deep() -> String {
+    DEEP.set(true);
+    crate::runtime::LIMIT.into()
+}
+
+/// The failure was taken, so a later one is not told as this.
+pub fn taken() {
+    DEEP.set(false);
+}
+
+thread_local! {
+    /// What the last refusal that `catch Limit` may take said. Only the place
+    /// that refuses sets it: the same code also tells limits of the whole run.
+    static MARK: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
+}
+
+/// The code of a limit of one call, refused here.
+#[cold]
+pub fn marked(said: &'static str) -> &'static str {
+    MARK.set(Some(said));
+    crate::runtime::LIMIT
+}
+
+/// Takes the mark, so that it is never read for a later failure. Called where
+/// a failure is handled or dropped.
+pub fn mark() -> Option<&'static str> {
+    MARK.take()
+}
+
+/// What a person who ran out of the budget, or of calls, can do. Nobody else
+/// reads it.
 pub fn said(code: &str) -> Option<String> {
+    if code == crate::runtime::LIMIT && DEEP.take() {
+        return Some(format!(
+            "Too much recursion: at most {} calls can be inside each other",
+            crate::runtime::FRAMES
+        ));
+    }
     (code == CODE).then(|| {
         let most = pool().budget / MB;
         format!("The program needs more than its {most} MB. Give it more with --memory")

@@ -60,7 +60,11 @@ impl Project {
     /// The code of the first diagnostic of a command that must fail.
     fn refused(&self, args: &[&str]) -> Value {
         let output = self.cli(args);
-        assert_eq!(output.status.code(), Some(3), "{output:?}");
+        assert_eq!(
+            output.status.code(),
+            if args[0] == "check" { Some(1) } else { Some(3) },
+            "{output:?}"
+        );
         let mut result: Value = serde_json::from_slice(&output.stdout).unwrap();
         result["diagnostics"][0].take()
     }

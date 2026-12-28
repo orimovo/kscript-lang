@@ -99,7 +99,7 @@ fn refused(marked: &str, code: &str) {
     let source = marked.replacen('‹', "", 1);
     let end = source.find('›').unwrap();
     let source = source.replacen('›', "", 1);
-    let error = Script::new(&source).invoke("check", &[], 3);
+    let error = Script::new(&source).invoke("check", &[], 1);
     assert_eq!(error["code"], code, "{source} {error}");
     let at = (error["start"].as_u64(), error["end"].as_u64());
     assert_eq!(
@@ -385,7 +385,7 @@ fn a_bad_pattern_is_refused_at_its_place() {
     ] {
         let start = source.find('‹').unwrap();
         let source = source.replace(['‹', '›'], "");
-        let error = Script::new(&source).invoke("check", &[], 3);
+        let error = Script::new(&source).invoke("check", &[], 1);
         assert_eq!(error["code"], "KS_REGEX", "{source} {error}");
         assert_eq!(error["start"], start, "{source} {error}");
         assert_eq!(error["span"]["line"], 1);
@@ -425,11 +425,11 @@ fn a_call_that_mixes_text_and_pattern_is_refused() {
         ("matchAll", "->findAll"),
     ] {
         let source = format!("echo \"x\"->{word}(/x/)");
-        let error = Script::new(&source).invoke("check", &[], 3);
+        let error = Script::new(&source).invoke("check", &[], 1);
         assert_eq!(error["suggestion"], better, "{word}");
     }
     // No other word is taken for one of these.
-    let error = Script::new("echo /x/->upper()").invoke("check", &[], 3);
+    let error = Script::new("echo /x/->upper()").invoke("check", &[], 1);
     assert_eq!(
         (&error["code"], &error["method"]),
         (&"KS_METHOD".into(), &"upper".into())
@@ -444,7 +444,7 @@ fn a_call_that_mixes_text_and_pattern_is_refused() {
         ("echo /x/->test(\"x\")", "KS_METHOD"),
         ("let t: string? = null\necho t->matches(/x/)", "KS_NULLABLE"),
     ] {
-        let error = Script::new(source).invoke("check", &[], 3);
+        let error = Script::new(source).invoke("check", &[], 1);
         assert_eq!(error["code"], code, "{source} {error}");
     }
 }
@@ -462,7 +462,7 @@ fn a_hidden_text_is_not_matched() {
         "escapeRegex()",
     ] {
         let source = format!("fn f(token: hidden string) {{ echo token->{call} }}\nf(\"x\")");
-        let error = Script::new(&source).invoke("check", &[], 3);
+        let error = Script::new(&source).invoke("check", &[], 1);
         assert_eq!(error["code"], "KS_HIDDEN", "{source} {error}");
         // Behind `any`, the run refuses it, before a function sees a match.
         let source = format!(
@@ -598,5 +598,42 @@ fn the_formatter_keeps_a_pattern() {
     assert_eq!(
         script.invoke("fmt", &["--env", "dev"], 0)["formatted"],
         "let p = /a b/i\necho 4 / 2 / 1\n"
+    );
+}
+
+/// Parity row 02-111.
+#[test]
+fn a_pattern_type_gives_what_its_pattern_captured() {
+    let s = crate::support::program::Program::new(
+        r#"type Size with [string] { pattern: /(?<count>\d+)(?<unit>kb|mb)/ }
+type Path with [string] { lower, pattern: "(?<head>a|ab)c" }
+struct File { size: Size }
+let size: Size = "12mb"
+let file = File(size: "3kb")
+let path: Path = "ABC"
+echo "{size.groups.count} {size.groups.unit} {file.size.groups.unit} {path.groups.head}"
+"#,
+    );
+    s.prints("12 mb kb ab");
+    let s = crate::support::program::Program::new(
+        "type Size with [string] { pattern: /(?<count>\\d+)/ }\nlet size: Size = \"1\"\necho size.groups.unit\n",
+    );
+    assert_eq!(s.invoke("check", &[], 1)["code"], "KS_FIELD");
+    let s = crate::support::program::Program::new("let size = \"1\"\necho size.groups\n");
+    assert_eq!(s.invoke("check", &[], 1)["code"], "KS_FIELD");
+}
+
+/// Parity row 03-109.
+#[test]
+fn a_library_method_on_an_untyped_value_is_told_by_check() {
+    let s = crate::support::program::Program::new(
+        "import \"./lib.kscript\" as lib\nlet data = '{}'->parseJson()\necho data.items->second()\n",
+    )
+    .file("lib.kscript", "export fn second(self: list): any => self[1]\n");
+    let error = s.invoke("check", &[], 1);
+    assert_eq!(error["code"], "KS_METHOD", "{error}");
+    assert_eq!(
+        error["message"],
+        "second is a method of list. Give the value that type, or call lib.second(value)"
     );
 }

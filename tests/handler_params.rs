@@ -93,7 +93,7 @@ impl Project {
     fn reject(&self, source: &str, code: &str, offending: &str) {
         self.put("main.test.kscript", source);
         let (status, data) = self.run(&["check", "main.test.kscript"]);
-        assert_eq!(status, Some(3), "{data}");
+        assert_eq!(status, Some(1), "{data}");
         let d = &data["diagnostics"][0];
         assert_eq!(d["code"], code, "{data}");
         let start = source.rfind(offending).unwrap();
@@ -186,7 +186,7 @@ fn param_hooks_and_handler_types_are_checked_at_the_reference() {
     );
     p.put("main.test.kscript", &good);
     let (status, data) = p.run(&["check", "main.test.kscript"]);
-    assert_eq!(status, Some(3), "{data}");
+    assert_eq!(status, Some(1), "{data}");
     assert_eq!(data["diagnostics"][0]["code"], "KS_MISSING", "{data}");
 }
 

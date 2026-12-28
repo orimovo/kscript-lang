@@ -415,7 +415,9 @@ impl Walk<'_, '_> {
                     e.kind = E::Name(member);
                 }
             }
-            E::Unary(_, a) | E::Markup(_, _, a) | E::Parallel(a) => self.expr(a),
+            E::Unary(_, a) | E::Markup(_, _, a) | E::Parallel(a) | E::Spawn(a) | E::Await(a) => {
+                self.expr(a)
+            }
             E::Binary(a, _, b) | E::Index(a, b) | E::Safe(a, b) => {
                 self.expr(a);
                 self.expr(b);

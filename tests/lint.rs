@@ -333,7 +333,7 @@ fn kscript_json_sets_the_level_of_a_warning() {
         [(4, "KS_ELSE_RETURN", "warning"), (8, "KS_UNUSED", "error")]
     );
     // An error of a rule stops a build without the flag.
-    assert_eq!(project.run(&["check", "main.kscript"]).0, Some(3));
+    assert_eq!(project.run(&["check", "main.kscript"]).0, Some(1));
     let (code, report) = project.run(&["check", "main.kscript", "--print-config"]);
     assert_eq!(code, Some(0), "{report}");
     let config = &report["result"]["config"];
@@ -420,6 +420,91 @@ fn a_change_of_the_levels_leaves_the_lock_as_it_is() {
     assert_eq!(project.read("kscript.lock"), lock);
 }
 
+/// Parity row 17-007.
+#[test]
+fn text_and_comments_that_do_not_do_what_they_look_like_are_warned_about() {
+    let project = Project::new(&[(
+        "main.kscript",
+        "let name = 1\n\
+         let count = 2\n\
+         echo 'Hi {name}'\n\
+         let a = count // 60\n\
+         let b = count // name\n\
+         echo \"Hi {name} {a} {b}\"\n\
+         echo '{id} and { name: 1 }'\n\
+         echo count // 2\n\
+         let c = count // the number of them\n\
+         let d = count    // 2\n\
+         echo c + d\n\
+         // 60\n\
+         echo '\\\\begin{name} and \\\\textbf{count}'\n",
+    )]);
+    expect(
+        &project.codes("main.kscript"),
+        &[
+            (3, "KS_PLAIN_BRACES"),
+            (4, "KS_COMMENT_DIVIDE"),
+            (5, "KS_COMMENT_DIVIDE"),
+        ],
+    );
+}
+
+/// Parity rows 14-099, 14-101 and 15-105.
+#[test]
+fn a_folder_is_checked_with_the_files_that_nothing_imports() {
+    let project = Project::new(&[
+        (
+            "main.kscript",
+            "import \"./lib/a.kscript\" { one }\necho one()\n",
+        ),
+        ("lib/a.kscript", "export fn one(): int => 1\n"),
+        ("lib/unused.kscript", "echo nope\n"),
+        ("lib/x.test.kscript", "fn testX() => assert(1 == bad)\n"),
+        // Neither a hidden folder nor another project is part of this one.
+        (".cache/h.kscript", "echo hidden\n"),
+        ("other/kscript.json", "{\"schemaVersion\":1}"),
+        ("other/o.kscript", "echo other\n"),
+    ]);
+    let found = |words: &[&str]| {
+        let (code, report) = project.run(words);
+        let list = report["diagnostics"].as_array();
+        let list = list.or_else(|| report["result"]["diagnostics"].as_array());
+        let found: Vec<String> = list
+            .unwrap_or_else(|| panic!("{report}"))
+            .iter()
+            .map(|one| one["message"].as_str().unwrap().to_owned())
+            .collect();
+        (code, found, report)
+    };
+    let (code, messages, _) = found(&["check", "."]);
+    assert_eq!(code, Some(1));
+    assert_eq!(messages, ["Unknown name nope", "Unknown name bad"]);
+    // Several files can be named, and a program covers what it imports.
+    let (code, messages, _) = found(&["check", "lib/a.kscript", "lib/unused.kscript"]);
+    assert_eq!(
+        (code, messages),
+        (Some(1), vec!["Unknown name nope".to_owned()])
+    );
+    project.write(
+        "lib/unused.kscript",
+        "import \"./a.kscript\" { one }\necho 1\n",
+    );
+    project.write("lib/x.test.kscript", "fn testX() => assert(1 == 1)\n");
+    let (code, _, report) = found(&["check", "."]);
+    assert_eq!(code, Some(0), "{report}");
+    assert_eq!(report["result"]["files"], 4);
+    // A file that nothing imports is warned about, and fixed, like any other.
+    let (code, _, _) = found(&["check", ".", "--warnings-as-errors"]);
+    assert_eq!(code, Some(1));
+    // Only the developer CLI writes to files.
+    if !cfg!(feature = "lsp") {
+        return;
+    }
+    let (code, messages, report) = found(&["check", ".", "--fix"]);
+    assert_eq!((code, messages.len()), (Some(0), 0), "{report}");
+    assert_eq!(project.read("lib/unused.kscript"), "echo 1\n");
+}
+
 #[test]
 fn a_drawing_that_define_refuses_is_warned_about() {
     let library = "export interface Mask { kind: string }\nexport fn define(kind: string, layout: string, symbols: map? = null): Mask => {kind: kind}\nexport fn docblock(source: string): string => source";
@@ -446,4 +531,50 @@ fn a_drawing_that_define_refuses_is_warned_about() {
         .map(|(line, ..)| *line)
         .collect();
     assert_eq!(lines, [3, 4], "{found:?}");
+}
+
+/// Parity rows 14-144 and 17-005.
+#[test]
+fn the_strict_standard_warns_of_an_error_nothing_catches() {
+    let source = "fn fail() => throw 'no'\nfn through() => fail()\nfn safe(): int => fail() catch => 1\nthrough()\nlet a = fail() catch => 2\ntry { through() } catch { echo 'y' }\necho safe() + a\n";
+    let strict = r#"{"schemaVersion":1,"check":{"standard":"strict"}}"#;
+    let project = Project::new(&[("main.kscript", source), ("kscript.json", strict)]);
+    let found: Vec<_> = project
+        .codes("main.kscript")
+        .into_iter()
+        .filter(|(_, code)| code == "KS_UNCAUGHT")
+        .collect();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].0, 4);
+    let project = Project::new(&[("main.kscript", source)]);
+    assert!(
+        project
+            .codes("main.kscript")
+            .iter()
+            .all(|(_, code)| code != "KS_UNCAUGHT")
+    );
+}
+
+/// Parity row 03-099.
+#[test]
+fn a_broken_json_block_is_warned_about() {
+    let project = Project::new(&[(
+        "main.kscript",
+        "let good = ```json\n{\"a\": [1, 2]}\n```\nlet bad = ```json\n{\"a\": 1,}\n```\necho good->parseJson()\necho bad->parseJson()\n",
+    )]);
+    expect(&project.codes("main.kscript"), &[(4, "KS_BAD_JSON")]);
+}
+
+/// Parity row 17-003.
+#[test]
+fn a_changed_record_that_nothing_reads_is_warned_about() {
+    let source = "struct Popped {\n    stack: Stack\n    value: int\n}\nstruct Stack {\n    items: list<int>\n    fn pop(): Popped => Popped(stack: Stack(items: this.items->slice(1)), value: this.items[0])\n}\nvar a = Stack(items: [1, 2])\nlet first = a->pop()\necho first.value\nvar b = Stack(items: [1, 2])\nlet second = b->pop()\nb = second.stack\necho second.value\n";
+    let project = Project::new(&[("main.kscript", source)]);
+    let found: Vec<_> = project
+        .codes("main.kscript")
+        .into_iter()
+        .filter(|(_, code)| code == "KS_KEPT_OLD")
+        .collect();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].0, 10);
 }

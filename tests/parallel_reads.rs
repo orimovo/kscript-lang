@@ -66,7 +66,9 @@ impl Project {
     }
 
     fn cli(&self, args: &[&str]) -> Output {
-        self.run(env!("CARGO_BIN_EXE_kscript"), args)
+        let output = self.run(env!("CARGO_BIN_EXE_kscript"), args);
+        crate::support::ended(args, &output);
+        output
     }
 
     fn lock_code(&self) -> String {
@@ -75,7 +77,7 @@ impl Project {
 }
 
 fn failure(output: &Output) -> String {
-    assert_eq!(output.status.code(), Some(3), "{output:?}");
+    assert!(matches!(output.status.code(), Some(1 | 3)), "{output:?}");
     match serde_json::from_slice::<Value>(&output.stdout) {
         Ok(result) => result["diagnostics"][0]["code"].as_str().unwrap().into(),
         Err(_) => String::from_utf8_lossy(&output.stderr)

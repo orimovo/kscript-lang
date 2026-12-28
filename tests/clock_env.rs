@@ -86,6 +86,7 @@ echo config.now()
 
     fn code(&self, args: &[&str]) -> String {
         let output = self.cli(args).env("APP_TOKEN", CANARY).output().unwrap();
+        crate::support::ended(args, &output);
         failure(&output)
     }
 }
@@ -97,7 +98,7 @@ fn contains(haystack: &[u8], needle: &str) -> bool {
 }
 
 fn failure(output: &Output) -> String {
-    assert_eq!(output.status.code(), Some(3), "{output:?}");
+    assert!(matches!(output.status.code(), Some(1 | 3)), "{output:?}");
     assert!(!contains(&output.stdout, CANARY));
     assert!(!contains(&output.stderr, CANARY));
     match serde_json::from_slice::<Value>(&output.stdout) {

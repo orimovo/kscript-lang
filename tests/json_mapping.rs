@@ -107,7 +107,7 @@ impl Project {
 // The diagnostic covers the last `offending` text of `source`.
 fn rejects(source: &str, code: &str, offending: &str) {
     let project = Project::new(source);
-    let found = project.invoke("check", &[], 3);
+    let found = project.invoke("check", &[], 1);
     assert_eq!(found["code"], code, "{source}\n{found}");
     let start = source.rfind(offending).unwrap();
     assert_eq!(found["start"], start, "{source}\n{found}");
@@ -242,7 +242,7 @@ fn it_is_not_a_type_and_fits_only_its_own_struct() {
         ),
     ] {
         let project = Project::new(&format!("{head}{body}\n"));
-        let found = project.invoke("check", &[], 3);
+        let found = project.invoke("check", &[], 1);
         assert_eq!(found["code"], code, "{body}\n{found}");
     }
     let own = "struct User {\n    name: string\n    fn toJson(): string => \"x\"\n}\njson Api for User { name: \"n\" }\n";
@@ -397,7 +397,7 @@ fn unknown_key_options_are_checked_where_written() {
     }
     let two = format!("{user}json Api for User {{ ...more, ...more }}\n");
     assert_eq!(
-        Project::new(&two).invoke("check", &[], 3)["code"],
+        Project::new(&two).invoke("check", &[], 1)["code"],
         "KS_SYNTAX"
     );
     let described = Project::new(&format!(

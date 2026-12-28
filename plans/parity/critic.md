@@ -1,16 +1,16 @@
 # Found at the end: old KScript against native
 
-[All areas](README.md). 16 of 23 work.
+[All areas](README.md). 17 of 23 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
 | 17-001 | Run a long calculation to its end | ✅ Works |  | A script that a person starts has no step limit. `--steps` and `--deadline` stay as a choice, and Ctrl+C ends it. Test: tests/budgets.rs::only_a_flag_limits_the_steps_of_a_run |  |  |
 | 17-002 | A list, map, record, constant or call as a default value | ✅ Works |  | A default is any value the file can build; a parameter's default may call and read the parameters before it, a field's is made of constants. Test: tests/computed_defaults.rs::a_default_is_any_value_the_file_can_build |  |  |
-| 17-003 | A method that changes its record and also gives an answer (stack, queue, parser) | 🔨 Partly | medium | c->next() alone on a line updates the var when the method returns the changed record. To get an answer too, return a small record with both parts | this cannot be changed, so let top = stack->pop() needs an extra type and a second line that puts the changed record back. Forgetting that line gives the same item for ever, with no warning. Built-in lists do both in one call | Let a method on a var change this, as the built-in ->pop() does? |
+| 17-003 | A method that changes its record and also gives an answer (stack, queue, parser) | 🔨 Partly | medium | A small record with the answer and the changed value; `check` warns (`KS_KEPT_OLD`) when the changed one is never read (tests/lint.rs) | A method still cannot change `this` | Let a method on a var change this, as the built-in ->pop() does? |
 | 17-004 | Warn when a thrown or caught error name is misspelt | ✅ Works | high | `check` warns with `KS_ERROR_NAME` when a thrown or caught name looks like a slip. Test: tests/error_names.rs::a_slip_in_an_error_name_is_a_warning |  |  |
-| 17-005 | Warn when an error can escape without a catch | ❌ Missing | medium | @throws is checked against the body (14-105), callers are not told | A call that can throw NotFound at the top level gives no warning, and nothing lists the errors a call can raise |  |
+| 17-005 | Warn when an error can escape without a catch | 🔨 Partly | medium | `KS_UNCAUGHT` in the strict standard, for functions of the same file | Not for imported functions, and the errors a call can raise are not listed |  |
 | 17-006 | Warn when two values can never be equal | ✅ Works | medium | `==` and `!=` between types that can never be equal are KS_TYPE Test: tests/match_arms.rs::values_that_are_never_equal_are_refused |  |  |
-| 17-007 | Warn about text and comments that do not do what they look like | ❌ Missing | medium | None | 'Hi {name}' prints the braces, and minutes // per is minutes because // starts a comment. Both pass check with no warning |  |
+| 17-007 | Warn about text and comments that do not do what they look like | ✅ Works | medium | `check` warns about a name of the file in braces in single quotes (KS_PLAIN_BRACES) and about `let h = minutes // 60` (KS_COMMENT_DIVIDE). Test: tests/lint.rs | | |
 | 17-008 | Run finally when a script is stopped with Ctrl+C, and end with code 130 | ❌ Missing | medium | None: the process ends at once by the signal | finally does not run, so a temporary folder, a lock file or a started program stays behind. The old version printed tidied and ended with 130 | Which cleanup may still run, and for how long? |
 | 17-009 | Accept a request whose body length is not known first (chunked), and Expect: 100-continue | ✅ Works |  | `Expect: 100-continue` is answered and a plain `Transfer-Encoding: chunked` is read by the server, up to 1 MiB (docs/security.md, Chunked bodies). Tests: `sockets::tests::heads`, kscript-libraries/tests/http_requests.py |  |  |
 | 17-010 | Serve on an IPv6 address | ✅ Works | low | `--listen [::1]:PORT` and `--listen-public [ADDRESS]:PORT`, `[::]` for every interface. `NAME:PORT` stays IPv4. Test: src/system/tests.rs | | |

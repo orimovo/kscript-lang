@@ -185,7 +185,7 @@ fn a_wrong_relation_is_reported_in_its_own_file() {
     );
     p.main("import './books.kscript' as books\norm Shop { id: orm.Id, book: books.Book.Id }\necho books.Book()->load([.notes])");
     let (status, data) = p.invoke(&["check", "main.kscript"]);
-    assert_eq!(status, Some(3), "{data}");
+    assert_eq!(status, Some(1), "{data}");
     let found = &data["diagnostics"][0];
     assert_eq!(found["code"], "KS_RELATION", "{found}");
     let file = found["file"].as_str().unwrap();
@@ -311,7 +311,7 @@ fn self_is_an_argument_only_of_a_generic_result() {
         let source = format!("{LIB}{member}\n");
         p.put("orm.kscript", &source);
         let (status, data) = p.invoke(&["check", "main.kscript"]);
-        assert_eq!(status, Some(3), "{member}\n{data}");
+        assert_eq!(status, Some(1), "{member}\n{data}");
         let found = &data["diagnostics"][0];
         assert_eq!(found["code"], "KS_TYPE", "{member}\n{found}");
         assert!(found["file"].as_str().unwrap().ends_with("orm.kscript"));

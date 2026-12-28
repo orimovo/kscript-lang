@@ -250,6 +250,8 @@ pub struct ContractMethod {
     /// Parameter names and written types, in order.
     pub params: Vec<(String, String)>,
     pub result: Option<String>,
+    /// A struct may leave it out, and a call then answers null.
+    pub optional: bool,
     pub start: usize,
     pub end: usize,
 }
@@ -450,6 +452,10 @@ pub enum E {
     Map(Vec<(String, Expr)>, Vec<(usize, usize)>),
     /// `parallel { name: value }`. The operand is the `Map` of its entries.
     Parallel(Box<Expr>),
+    /// `spawn work()`, the value of a `let`.
+    Spawn(Box<Expr>),
+    /// `await name`, of a name that `spawn` gave.
+    Await(Box<Expr>),
     Unary(String, Box<Expr>),
     Binary(Box<Expr>, String, Box<Expr>),
     Ternary(Box<Expr>, Box<Expr>, Box<Expr>),
@@ -941,6 +947,101 @@ struct Token<'a> {
     route: bool,
     // A regular expression with its flags, such as `/[a-z]+/i`.
     pattern: bool,
+    // A value without quotes after a written type, such as `1.2.3`.
+    bare: bool,
+}
+
+/// A type made where it is written: a base and perhaps a pattern or members.
+fn hidden_type(
+    name: String,
+    base: String,
+    pattern: Option<String>,
+    at: (usize, usize),
+) -> Refinement {
+    Refinement {
+        sealed: false,
+        export: false,
+        members: vec![],
+        optional: vec![],
+        name,
+        base,
+        min: None,
+        max: None,
+        one_of: false,
+        fold: 0,
+        with: vec![],
+        requires: vec![],
+        params: vec![],
+        contract: vec![],
+        error: false,
+        pattern: pattern.map(|p| Box::new((p, String::new(), at.0, at.1))),
+        choices: vec![],
+        hidden: false,
+        private: vec![],
+        mapping: None,
+        rules: vec![],
+        asked: None,
+        messages: vec![],
+        tidy: None,
+        check: None,
+        spans: vec![],
+        defaults: Vec::new(),
+    }
+}
+
+/// How long the value without quotes at the start of `rest` is, when the type
+/// written for it has one of that shape. Its shape must be unmistakable, so
+/// that a name or a sum is never read as text.
+fn bare(kind: &str, rest: &str) -> Option<usize> {
+    if !matches!(
+        kind,
+        "string" | "email" | "semver" | "uuid" | "ip" | "cidr" | "date" | "datetime"
+    ) {
+        return None;
+    }
+    let end = rest
+        .find(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | ')' | '}'))
+        .unwrap_or(rest.len());
+    let run = &rest[..end];
+    // Each `#` of a shape is a digit, and each `x` a hex digit.
+    let starts = |text: &str, shape: &str| {
+        text.len() >= shape.len()
+            && text.bytes().zip(shape.bytes()).all(|(c, s)| match s {
+                b'#' => c.is_ascii_digit(),
+                b'x' => c.is_ascii_hexdigit(),
+                _ => c == s,
+            })
+    };
+    let numbers = |text: &str, count: usize| {
+        text.split('.').count() == count
+            && text
+                .split('.')
+                .all(|part| !part.is_empty() && part.bytes().all(|c| c.is_ascii_digit()))
+    };
+    let fits = match kind {
+        "string" => run.split_once("://").is_some_and(|(scheme, more)| {
+            scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+                && scheme
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b"+.-".contains(&c))
+                && !more.is_empty()
+        }),
+        "email" => run.split_once('@').is_some_and(|(local, domain)| {
+            local.starts_with(char::is_alphanumeric)
+                && !local.contains(['"', '\'', '('])
+                && domain.contains('.')
+                && !domain.contains(['@', '"', '\'', '('])
+        }),
+        "semver" => numbers(run.split(['-', '+']).next().unwrap_or(run), 3),
+        "uuid" => run.len() == 36 && starts(run, "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"),
+        "ip" => numbers(run, 4),
+        "cidr" => run
+            .split_once('/')
+            .is_some_and(|(host, bits)| numbers(host, 4) && numbers(bits, 1)),
+        "date" => run.len() == 10 && starts(run, "####-##-##"),
+        _ => starts(run, "####-##-##T"),
+    };
+    fits.then_some(end)
 }
 
 /// What a `/` is, which the tokens before it decide.
@@ -989,6 +1090,9 @@ struct Lexer<'a> {
     chain: Chain,
     /// Inside a `k:` tag, whose `/>` is not a pattern.
     tag: bool,
+    /// The last four tokens, the latest last: `: T =` or `: T? =` allows a
+    /// value without quotes.
+    recent: [&'a str; 4],
 }
 
 /// The words that a value follows.
@@ -1093,6 +1197,7 @@ impl<'a> Lexer<'a> {
             slash: Slash::Pattern,
             chain: Chain::No,
             tag: false,
+            recent: [""; 4],
         }
     }
     /// The same place in a text that begins with this one.
@@ -1106,6 +1211,11 @@ impl<'a> Lexer<'a> {
             slash: self.slash,
             chain: self.chain,
             tag: self.tag,
+            // Each token stands at the same place in the longer text.
+            recent: self.recent.map(|text| {
+                let at = (text.as_ptr() as usize).wrapping_sub(self.source.as_ptr() as usize);
+                source.get(at..at.saturating_add(text.len())).unwrap_or("")
+            }),
         }
     }
     fn rest(&self) -> &'a str {
@@ -1233,6 +1343,18 @@ impl<'a> Lexer<'a> {
         }
         self.take(char::is_whitespace);
         let start = self.pos;
+        if let Some(length) = self.written_type().and_then(|kind| bare(kind, self.rest())) {
+            self.pos += length;
+            let token = Token {
+                newline: self.source[from..start].contains(['\r', '\n']),
+                bare: true,
+                ..self.token(start)
+            };
+            self.follow(token);
+            self.track(token);
+            self.recent = [""; 4];
+            return Ok(token);
+        }
         let Some(c) = self.advance() else {
             return Ok(self.token(start));
         };
@@ -1372,8 +1494,18 @@ impl<'a> Lexer<'a> {
         if !token.comment() {
             self.follow(token);
             self.track(token);
+            let [_, b, c, d] = self.recent;
+            self.recent = [b, c, d, token.text];
         }
         Ok(token)
+    }
+
+    /// The type that the tokens just read write for the value that comes.
+    fn written_type(&self) -> Option<&'a str> {
+        match self.recent {
+            [_, ":", kind, "="] | [":", kind, "?", "="] => Some(kind),
+            _ => None,
+        }
     }
 
     /// The end of the path that starts here, and whether nothing but the end
@@ -1714,6 +1846,8 @@ struct Parser<'a> {
     // function parsed had none.
     bodyless_ok: bool,
     bodyless: bool,
+    /// The method of a contract being read has `?` after its name.
+    maybe: bool,
     // Payload records a tagged enum lowers to, appended after the enum.
     variants: Vec<Stmt>,
     // Token index just past the braced body of the latest statement or
@@ -1798,6 +1932,7 @@ impl<'a> Parser<'a> {
             plain_records: Vec::new(),
             bodyless_ok: false,
             bodyless: false,
+            maybe: false,
             variants: Vec::new(),
             braced: usize::MAX,
             faults,
@@ -1950,7 +2085,10 @@ impl<'a> Parser<'a> {
                 ));
             }
             result.push(stmt);
-            result.append(&mut self.variants);
+            // Types made inside the statement belong to the file.
+            if top {
+                result.append(&mut self.variants);
+            }
         }
         if !self.take(";") && !self.peek().newline && !matches!(self.text(), "" | "}") {
             return Err(self.peek().error("Expected a newline or ;"));
@@ -2315,6 +2453,7 @@ impl<'a> Parser<'a> {
             } else if self.text() == "fn" {
                 self.bodyless_ok = keyword.text == "interface";
                 self.bodyless = false;
+                self.maybe = false;
                 let method = self.function();
                 self.bodyless_ok = false;
                 let mut method = method?;
@@ -2333,7 +2472,16 @@ impl<'a> Parser<'a> {
                             "A contract method takes required typed parameters and no type parameters",
                         ));
                     }
+                    let optional = std::mem::take(&mut self.maybe);
+                    // Missing, it answers null.
+                    if optional
+                        && let Some(result) = &mut method.result
+                        && !result.ends_with('?')
+                    {
+                        result.push('?');
+                    }
                     contract.push(ContractMethod {
+                        optional,
                         name: method.name.clone(),
                         params: method
                             .params
@@ -3812,7 +3960,55 @@ impl<'a> Parser<'a> {
             defaults: Vec::new(),
         })
     }
+    /// The whole number that a top-level `const` above the current place
+    /// gives `name`, when it is written as one number.
+    fn constant_bound(&self, name: &str) -> Option<i64> {
+        let mut depth = 0usize;
+        let mut found = None;
+        for at in 0..self.at {
+            match self.tokens[at].text {
+                "{" | "(" | "[" => depth += 1,
+                "}" | ")" | "]" => depth = depth.saturating_sub(1),
+                "const" if depth == 0 => {
+                    let rest = &self.tokens[at + 1..self.at];
+                    let [first, rest @ ..] = rest else { continue };
+                    let rest = match rest {
+                        [colon, ty, rest @ ..] if colon.text == ":" && ty.text == "int" => rest,
+                        rest => rest,
+                    };
+                    let [equals, rest @ ..] = rest else { continue };
+                    if first.text != name || equals.text != "=" {
+                        continue;
+                    }
+                    let (sign, rest) = match rest {
+                        [minus, rest @ ..] if minus.text == "-" => ("-", rest),
+                        rest => ("", rest),
+                    };
+                    let [number, rest @ ..] = rest else { continue };
+                    // `5 * 2` is worked out, not written.
+                    let alone = rest.first().is_none_or(|next| {
+                        next.text == ";" || self.source[number.end..next.start].contains('\n')
+                    });
+                    if alone {
+                        found = format!("{sign}{}", number.text).parse().ok();
+                    }
+                }
+                _ => {}
+            }
+        }
+        found
+    }
+
     fn integer_bound(&mut self) -> Result<i64> {
+        if self
+            .text()
+            .starts_with(|c: char| c.is_alphabetic() || c == '_')
+        {
+            let name = self.bump();
+            return self.constant_bound(name.text).ok_or_else(|| {
+                name.error("A named bound is a const above the type, written as one whole number")
+            });
+        }
         let negative = self.take("-");
         if negative {
             self.tokens[self.at - 1].right = true;
@@ -3893,6 +4089,67 @@ impl<'a> Parser<'a> {
             Ok(None)
         }
     }
+    /// `email(domains: ["a.com"])` and `uuid(version: 4)`: a type with a
+    /// setting where it is used. It is written out as a type of its own, with
+    /// the setting as its pattern, and gives that type's hidden name.
+    fn setting(&mut self, base: String) -> Result<String> {
+        let start = self.peek().start;
+        self.join();
+        let wanted = if base == "email" {
+            "domains"
+        } else {
+            "version"
+        };
+        let named = self.bump();
+        if named.text != wanted {
+            return Err(named.error("email takes domains, and uuid takes version"));
+        }
+        self.need(":")?;
+        let pattern = if base == "email" {
+            self.need("[")?;
+            let mut domains = String::new();
+            loop {
+                let t = self.bump();
+                let E::Str(domain) = self.string(t)? else {
+                    return Err(t.error("Expected a domain in quotes"));
+                };
+                if domain.is_empty()
+                    || !domain
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
+                {
+                    return Err(t.error("Expected a domain such as \"example.com\""));
+                }
+                if !domains.is_empty() {
+                    domains.push('|');
+                }
+                domains += &domain.to_ascii_lowercase().replace('.', "\\.");
+                if !self.take(",") || self.text() == "]" {
+                    break;
+                }
+            }
+            self.need("]")?;
+            format!("[^@]+@(?:{domains})")
+        } else {
+            let t = self.bump();
+            match t.text.parse::<u8>() {
+                Ok(version @ 1..=8) => format!(".{{14}}{version}.{{21}}"),
+                _ => return Err(t.error("A uuid has version 1 to 8")),
+            }
+        };
+        self.tokens[self.at].left = true;
+        self.need(")")?;
+        let end = self.end();
+        let name = format!("{base}#{start}");
+        let rules = hidden_type(name.clone(), base, Some(pattern), (start, end));
+        self.variants.push(Stmt {
+            start,
+            end,
+            kind: S::Type(rules),
+        });
+        Ok(name)
+    }
+
     fn ty(&mut self) -> Result<String> {
         // `hidden T` marks the whole type. A repeat changes nothing.
         let mut hidden = false;
@@ -3919,7 +4176,45 @@ impl<'a> Parser<'a> {
                 ty.push('.');
                 ty += &self.name()?;
             }
-            if self.text() == "<" && !self.peek().newline && &ty[from..] == "list" {
+            // Only these two words, so an ORM column's `email(unique)` stays.
+            if self.text() == "("
+                && self.glued()
+                && matches!(&ty[from..], "email" | "uuid")
+                && matches!(self.ahead(1), "domains" | "version")
+                && self.ahead(2) == ":"
+            {
+                let base = ty.split_off(from);
+                ty += &self.setting(base)?;
+                if self.text() != "|" && self.text() != "?" {
+                    break;
+                }
+            }
+            if self.text() == "<" && !self.peek().newline && &ty[from..] == "set" {
+                let start = self.peek().start;
+                self.join();
+                let at = self.peek();
+                self.enter()?;
+                let item = self.ty();
+                self.depth -= 1;
+                let item = item?;
+                if item.contains(['|', '?', '[', '(', ' ']) {
+                    return Err(at.error("Expected one plain element type"));
+                }
+                self.tokens[self.at].left = true;
+                let end = self.peek().end;
+                self.need(">")?;
+                // A type of its own, over the list it holds.
+                let name = format!("set#{start}");
+                let mut made = hidden_type(name.clone(), "set".into(), None, (start, end));
+                made.members = vec![("#item".into(), item)];
+                self.variants.push(Stmt {
+                    start,
+                    end,
+                    kind: S::Type(made),
+                });
+                ty.truncate(from);
+                ty += &name;
+            } else if self.text() == "<" && !self.peek().newline && &ty[from..] == "list" {
                 // `list<T>` is the canonical spelling; the checker keeps the
                 // element-first form `T[]` internally.
                 self.join();
@@ -4380,6 +4675,12 @@ impl<'a> Parser<'a> {
         let lambda = std::mem::take(&mut self.anonymous)
             || self.text() == "(" && self.at >= 4 && self.tokens[self.at - 2].text == "=";
         let name = if lambda { String::new() } else { self.name()? };
+        // `fn label?(): string` of a contract: a struct may leave it out.
+        if self.bodyless_ok && self.text() == "?" {
+            self.tokens[self.at].left = true;
+            self.bump();
+            self.maybe = true;
+        }
         let mut vars: Vec<(String, Option<String>)> = vec![];
         if !lambda && self.text() == "<" {
             self.join();
@@ -5100,6 +5401,19 @@ impl<'a> Parser<'a> {
                 self.match_expression()
             }
             "parallel" if self.parallel_block() => self.parallel(),
+            "spawn" if self.takes_name() => {
+                self.bump();
+                Ok(E::Spawn(Box::new(self.expr(0)?)))
+            }
+            "await" if self.takes_name() => {
+                self.bump();
+                let t = self.bump();
+                Ok(E::Await(Box::new(Expr {
+                    start: t.start,
+                    end: t.end,
+                    kind: E::Name(t.text.into()),
+                })))
+            }
             "throw" => self.thrown(),
             "null" => {
                 self.bump();
@@ -5207,6 +5521,10 @@ impl<'a> Parser<'a> {
                     }
                 })
             }
+            s if t.bare => {
+                self.bump();
+                Ok(E::Str(s.into()))
+            }
             s if s.starts_with('@') => {
                 self.bump();
                 Ok(E::Handle(s.into()))
@@ -5259,6 +5577,16 @@ impl<'a> Parser<'a> {
                 .tokens
                 .windows(2)
                 .any(|pair| pair[0].text == "as" && pair[1].text == "parallel")
+    }
+
+    // Contextual, as `parallel` is: a name stands on the same line.
+    fn takes_name(&self) -> bool {
+        let next = self.ahead(1);
+        self.word_follows()
+            && !matches!(
+                next,
+                "and" | "or" | "in" | "is" | "as" | "if" | "else" | "catch" | "with" | "where"
+            )
     }
 
     fn parallel(&mut self) -> Result<E> {

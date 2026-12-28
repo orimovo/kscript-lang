@@ -742,7 +742,11 @@ pub fn parse(value: Val, ty: &str, rules: &[crate::refinement::Rule]) -> Val {
     let base = rule.map_or(ty, |r| r.base);
     let parsed = scalar(&text, base).unwrap_or_else(|| Val::Str(text).coerce(base).ok());
     parsed
-        .and_then(|v| rule.map_or(Some(v.clone()), |r| r.check(v, false, false, rules).ok()))
+        .and_then(|v| {
+            rule.map_or(Some(v.clone()), |r| {
+                crate::refinement::dropped(r.check(v, false, false, rules))
+            })
+        })
         .unwrap_or(Val::Null)
 }
 /// The number or bool that a text is, or nothing for any other type.
@@ -829,6 +833,9 @@ pub type Place = (usize, usize);
 
 /// How much of a thrown message a person is told.
 const MESSAGE: usize = 1000;
+
+/// How many calls can be inside each other.
+pub const FRAMES: usize = 1000;
 
 /// How many callers an exception remembers, so deep recursion costs no more.
 const CALLERS: usize = 256;
@@ -967,8 +974,20 @@ pub fn came(beyond: usize, table: &str) -> Val {
     })
 }
 
+/// Whether a limit of one call may be handed to a `catch` now. A stop of the
+/// whole run comes first, and its code ends the run. Gives the steps that are
+/// done and not yet counted.
+#[cold]
+pub fn may_catch() -> Result<usize, &'static str> {
+    crate::memory::check()?;
+    crate::room::late()?;
+    crate::check_deadline()?;
+    Ok(crate::room::worked() + crate::regex::spent())
+}
+
 /// A handler has the failure now. What fails next is another one.
 pub fn handled() {
+    crate::memory::taken();
     THROWN.with_borrow_mut(|thrown| {
         if let Some(thrown) = thrown {
             thrown.live = false;
@@ -1682,9 +1701,11 @@ fn theirs() -> bool {
 
 // Hidden capture edges are invisible to normal collection rendering limits.
 // Bound their nesting too, including lists and maps between callbacks.
+const HELD: &str = "A function holds too much";
 fn check_capture(value: &Val, depth: usize, remaining: &mut usize) -> Result<(), String> {
+    let held = || crate::memory::marked(HELD).to_owned();
     if depth > 64 || *remaining == 0 {
-        return Err(LIMIT.into());
+        return Err(held());
     }
     *remaining -= 1;
     let visit = |v, budget: &mut usize| check_capture(v, depth + 1, budget);
@@ -1693,7 +1714,7 @@ fn check_capture(value: &Val, depth: usize, remaining: &mut usize) -> Result<(),
         Val::Map(fields) => {
             fields.values().try_for_each(|v| visit(v, remaining))?;
             if let Some(methods) = &fields.metadata.0 {
-                *remaining = remaining.checked_sub(methods.len()).ok_or(LIMIT)?;
+                *remaining = remaining.checked_sub(methods.len()).ok_or_else(held)?;
                 for method in methods.values() {
                     for (_, v) in &method.captures {
                         visit(v, remaining)?;

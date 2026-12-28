@@ -81,7 +81,7 @@ impl Project {
     fn refused(main: &str) {
         let project = Project::new(main);
         let (status, message) = project.invoke("check", &[]);
-        assert_eq!(status, Some(3), "accepted: {main}\n{message}");
+        assert_eq!(status, Some(1), "accepted: {main}\n{message}");
         let diagnostic = &message["diagnostics"][0];
         assert_eq!(diagnostic["code"], "KS_SEALED", "{main}\n{diagnostic}");
         assert!(diagnostic["end"].as_u64() > diagnostic["start"].as_u64());
@@ -129,7 +129,7 @@ fn other_modules_cannot_create_one() {
     ] {
         let project = Project::new(main);
         let (status, message) = project.invoke("check", &[]);
-        assert_eq!(status, Some(3), "accepted: {main}\n{message}");
+        assert_eq!(status, Some(1), "accepted: {main}\n{message}");
     }
     for main in [
         r#"let x: lib.Html = "<b>""#,
@@ -163,7 +163,7 @@ fn a_sealed_type_wraps_a_string_without_rules() {
         "sealed type X with [string] { trim }",
     ] {
         let (status, message) = Project::new(source).invoke("check", &[]);
-        assert_eq!(status, Some(3), "{source}");
+        assert_eq!(status, Some(1), "{source}");
         assert_eq!(message["diagnostics"][0]["code"], "KS_REFINEMENT");
     }
 }
@@ -189,7 +189,7 @@ fn a_composed_method_cannot_create_one_from_the_composers_fields() {
         let widget = format!("{LIB}export interface Widget {{ {body} }}\n");
         fs::write(project.0.join("lib.kscript"), widget).unwrap();
         let (status, message) = project.invoke("check", &[]);
-        assert_eq!(status, Some(3), "{body}\n{message}");
+        assert_eq!(status, Some(1), "{body}\n{message}");
         assert_eq!(message["diagnostics"][0]["code"], "KS_SEALED", "{message}");
     }
 }

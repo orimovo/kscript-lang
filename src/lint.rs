@@ -1,5 +1,6 @@
 //! What `kscript check` warns about, at the levels that `check` in kscript.json
 //! sets. Only warnings pass here, so no setting lowers a compile error.
+use crate::syntax::{E, Expr};
 use crate::{
     Result,
     json::json,
@@ -9,35 +10,44 @@ use crate::{
 };
 use serde_json::Value;
 
+#[path = "lint/lookalike.rs"]
+mod lookalike;
 #[path = "lint/mask.rs"]
 mod mask;
+#[path = "lint/uncaught.rs"]
+mod uncaught;
 #[path = "lint/unused.rs"]
 mod unused;
 
 /// Every warning, and whether it guards permissions or secrets. A project
 /// cannot switch that one off, only the line that has it can.
-pub(crate) const RULES: [(&str, bool); 15] = [
+pub(crate) const RULES: [(&str, bool); 20] = [
     ("KS_ALLOW", false),
+    ("KS_BAD_JSON", false),
     ("KS_CATCH", false),
+    ("KS_COMMENT_DIVIDE", false),
     ("KS_DEAD_CODE", false),
     ("KS_DEPRECATED", false),
     ("KS_DROPPED", false),
     ("KS_ELSE_RETURN", false),
     ("KS_ERROR_NAME", false),
     ("KS_EXPERIMENTAL", false),
+    ("KS_KEPT_OLD", false),
     ("KS_MASK", false),
     ("KS_NAMING", false),
     ("KS_NOT_CALLED", false),
+    ("KS_PLAIN_BRACES", false),
     ("KS_RETURN_TYPE", false),
     ("KS_SKIPPED", true),
     ("KS_THROWS", false),
+    ("KS_UNCAUGHT", false),
     ("KS_UNUSED", false),
 ];
 
 const RECOMMENDED: &str = "recommended";
 const STRICT: &str = "strict";
 /// What only the strict standard warns about.
-const STRICT_ONLY: &str = "KS_ELSE_RETURN";
+const STRICT_ONLY: [&str; 2] = ["KS_ELSE_RETURN", "KS_UNCAUGHT"];
 
 /// Whether this is a `check` of kscript.json. `package` tells which names a
 /// standard of a package can have.
@@ -91,7 +101,7 @@ impl Levels {
             return (level, "kscript.json");
         }
         let level = self.package[code].as_str().unwrap_or(match code {
-            STRICT_ONLY if !self.strict => "off",
+            code if !self.strict && STRICT_ONLY.contains(&code) => "off",
             "KS_EXPERIMENTAL" => "information",
             _ => "warning",
         });
@@ -119,10 +129,17 @@ pub(crate) fn warnings(graph: &[Module], notes: &[Value]) -> Result<Vec<Value>> 
     };
     let levels = Levels::of(entry)?;
     let mut found = naming::warnings(graph);
-    found.extend(notes.iter().cloned());
+    found.extend(
+        notes
+            .iter()
+            .filter(|note| !read_later(graph, note))
+            .cloned(),
+    );
     #[cfg(feature = "lsp")]
     found.extend(crate::doc::warnings(graph));
     found.extend(unused::warnings(graph));
+    found.extend(lookalike::warnings(graph));
+    found.extend(uncaught::warnings(graph));
     found.extend(mask::warnings(graph));
     let file = entry.path.to_string_lossy();
     for warning in &mut found {
@@ -143,6 +160,33 @@ pub(crate) fn warnings(graph: &[Module], notes: &[Value]) -> Result<Vec<Value>> 
         true
     });
     Ok(found)
+}
+
+/// Whether the field that a `KS_KEPT_OLD` note names is read after all, or the
+/// whole value goes somewhere.
+fn read_later(graph: &[Module], note: &Value) -> bool {
+    let (Some(binding), Some(field)) = (note["binding"].as_str(), note["field"].as_str()) else {
+        return false;
+    };
+    let file = note["file"].as_str().unwrap_or_default();
+    let Some(module) = graph.iter().find(|m| m.path.to_string_lossy() == file) else {
+        return true;
+    };
+    let named = |e: &Expr| matches!(&e.kind, E::Name(name) if name == binding);
+    let (mut uses, mut fields, mut read) = (0, 0, false);
+    naming::visit(&module.stmts, &mut |item| {
+        if let naming::Item::Expr(e) = item {
+            uses += usize::from(named(e));
+            if let E::Property(base, name, ..) = &e.kind
+                && named(base)
+            {
+                fields += 1;
+                read |= name == field;
+            }
+        }
+    });
+    // A use that is not of a field hands the whole value on.
+    read || uses > fields
 }
 
 /// One code of a `// kscript: allow` comment.

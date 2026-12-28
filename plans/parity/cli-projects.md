@@ -1,6 +1,6 @@
 # Commands and projects: old KScript against native
 
-[All areas](README.md). 127 of 198 work.
+[All areas](README.md). 129 of 198 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -18,7 +18,7 @@
 | 15-012 | List every call an error came up through (--stack-trace, KSCRIPT_STACK_TRACE) | ✅ Works | high | Every failure lists the calls it came up through. Test: tests/script_arguments.rs::every_failure_names_what_called_the_function |  |  |
 | 15-013 | An uncaught error shows the message the script gave it | ✅ Works |  | throw Validation "no" prints no, with the place and the calls, at a terminal and as JSON. A web visitor never sees it (docs/errors.md#uncaught-errors) Test: tests/script_arguments.rs |  |  |
 | 15-014 | Whole file paths in errors for editors (KSCRIPT_ERROR_PATHS) | ✅ Works |  | Diagnostics always carry the whole path and byte span Test: tests/diagnostics.rs |  |  |
-| 15-015 | Clear exit codes: worked, found problems, wrong command, script failed | 🔨 Partly | low | 0 worked, 1 for failed tests and stale agent files, 2 wrong command, 3 script or source error | kscript check with errors exits 3, the same as a script that stopped, so CI cannot tell them apart |  |
+| 15-015 | Clear exit codes: worked, found problems, wrong command, script failed | ✅ Works | low | 0 worked, 1 failed tests, stale agent files and mistakes that `check` found, 2 wrong command, 3 a script or build that failed | | |
 | 15-016 | Faster engine switches: --jit, KSCRIPT_JIT, jit in kscript.json and the interpreter toggles | ✅ Works, written differently |  | One virtual machine, and kscript build --native --release for optimised programs (docs/compiler.md, execution paths). There is no second runtime to download |  |  |
 | 15-017 | Help for the program and for each command | ✅ Works |  | kscript --help, kscript help COMMAND, kscript COMMAND --help Test: tests/help.rs |  |  |
 | 15-018 | Coloured output that turns itself off: NO_COLOR, FORCE_COLOR, --ansi, --no-ansi, TERM, COLUMNS | 🔨 Partly | medium | errors and test results are coloured on a terminal, off with `NO_COLOR` or `TERM=dumb`, on with `FORCE_COLOR` (src/terminal.rs). No `--ansi` switch; tables ignore the width | No switch; tables ignore the width of the terminal |  |
@@ -100,7 +100,7 @@
 | 15-094 | Longest time one request may run | ✅ Works, written differently |  | Each route says its own: ->timeout(30s), at most 15m. There is no setting for the whole project (docs/http.md, A route that takes longer). Test: tests/long_routes.rs |  |  |
 | 15-095 | Request limits for each visitor in settings | ✅ Works, written differently |  | One guard on `group("/", ..)` that calls `shared.take` with `request.visitor` limits every route of the site; it needs the services program, as every shared limit does. Test: kscript-libraries tests/shared_state.py |  |  |
 | 15-096 | OpenAPI document served by the site and written by a command | ✅ Works | medium | A route serves openapi.fromRoutes. A test or `kscript routes` writes what a file needs |  |  |
-| 15-097 | Sign-in settings: login and home pages, shared token, account storage | 🔨 Partly | medium | Options in code of kscript/auth and its service; accounts are kept by the auth provider (areas 08-021, 08-026, 08-028, 08-029, 08-048) | No one place for them, sessions cannot be moved to a shared database or Redis |  |
+| 15-097 | Sign-in settings: login and home pages, shared token, account storage | 🔨 Partly | medium | `sessions`, `codes` and `tokens` in the provider, options in code of kscript/auth | Sessions cannot be moved to a shared database or Redis |  |
 | 15-098 | Session cookie: name, lifetime, remember time, Secure, SameSite | 🔨 Partly | low | http.sessionSameSite Lax or Strict in kscript.json (docs/security.md#serving-http); lifetimes in the auth provider | The name __Host-kscript and the idle time are fixed (areas 08-049 and 08-010). SameSite=None is refused on purpose (docs/security.md) |  |
 | 15-099 | Cross-site form protection switch | ✅ Works, written differently |  | On for every `routes` block without a setting. `group("/hook", anySite: true)` turns it off for one group (docs/http.md#forms-of-other-sites). Test: kscript-libraries tests/http_answers.py |  |  |
 | 15-100 | Failed sign-in limits, reset time and guest settings | ✅ Works, written differently | low | authThrottle sets the number of tries and the time, codes sets the reset and other code times (300 to 3600 seconds), auth.guestId gives a guest a lasting id, and handOver moves a guest's rows at sign-in (services/README.md#limit-password-attempts) Test: kscript-libraries tests/sessions.test.kscript, tests/accounts_service.rs | |  |
@@ -108,7 +108,7 @@
 | 15-102 | Sign in with another provider: issuer, client, secret, addresses, scopes, time | ✅ Works, written differently |  | kscript/oidc with its client in the private services file, so secrets stay out of the project (docs/security.md, areas 08-058 and 08-059) |  |  |
 | 15-103 | Be a sign-in provider for other apps | ❌ Missing | medium | None (areas 08-065 to 08-068) | No OpenID Connect provider |  |
 | 15-104 | Check a script and everything it imports | ✅ Works |  | kscript check, kscript check FILE Test: tests/diagnostics.rs |  |  |
-| 15-105 | Check a whole project, folder or several files | 🔨 Partly | medium | The entry and what it imports, or one named file | A file that nothing imports is never checked, and kscript check still reports no errors |  |
+| 15-105 | Check a whole project, folder or several files | ✅ Works | medium | `kscript check DIR`, or several files, checks every script, also tests and files that nothing imports, and counts them (docs/formatting.md). Test: tests/lint.rs::a_folder_is_checked_with_the_files_that_nothing_imports | | |
 | 15-106 | Several problems at once, with ready-made fixes and --fix | ✅ Works |  | Every mistake at once (14-058). JSON has the text edits of each that has a known correction, and kscript check --fix writes the certain ones (docs/formatting.md, Correct mistakes) Test: tests/mistakes.rs::what_is_certain_is_written_and_the_rest_is_reported |  |  |
 | 15-107 | Choose how serious each rule is, start from a standard, and fail on warnings | ✅ Works | medium | "check" in kscript.json sets each warning to off, warning or error, from the recommended or strict standard or a dependency's; // kscript: allow CODE silences one line; kscript check --print-config and --warnings-as-errors. Test: tests/lint.rs |  |  |
 | 15-108 | Tidy files in place, and fail in CI when one is not tidy | ✅ Works |  | kscript fmt and kscript fmt --check. Same as 14-092 and 14-093. Format on save works in the editor Test: tests/formatter.rs::a_project_is_formatted_in_place_and_checked |  |  |

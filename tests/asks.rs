@@ -908,7 +908,7 @@ fn describe_lists_what_a_body_asks() {
 fn mistakes(p: &Project, source: &str) -> Vec<(String, String)> {
     p.put("main.test.kscript", source);
     let (status, data) = p.run(&["check", "main.test.kscript"]);
-    assert_eq!(status, Some(3), "{data}");
+    assert_eq!(status, Some(1), "{data}");
     let mut all = data["diagnostics"].as_array().unwrap().clone();
     all.sort_by_key(|e| e["start"].as_u64());
     let text = |e: &Value| {

@@ -73,7 +73,7 @@ impl Project {
     }
     fn code(&self) -> String {
         let (code, data) = self.check();
-        assert_eq!(code, Some(3), "{data}");
+        assert_eq!(code, Some(1), "{data}");
         data["diagnostics"][0]["code"].as_str().unwrap().to_owned()
     }
 }

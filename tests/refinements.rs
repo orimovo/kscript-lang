@@ -60,7 +60,7 @@ impl Script {
     }
 
     fn invalid_literal(&self, file: &str, literal: &str) {
-        let diag = self.invoke("check", &[], 3);
+        let diag = self.invoke("check", &[], 1);
         let source = fs::read_to_string(self.0.join(file)).unwrap();
         let start = source.rfind(literal).unwrap();
         assert_eq!(diag["code"], "KS_REFINEMENT", "{diag}");
@@ -213,7 +213,7 @@ fn imported_calls_use_the_defining_modules_rules() {
         r#"import "./billing.kscript" as billing
 let privateName: CompanyId = 100"#,
     );
-    assert_eq!(script.invoke("check", &[], 3)["code"], "KS_TYPE");
+    assert_eq!(script.invoke("check", &[], 1)["code"], "KS_TYPE");
 }
 
 #[test]
@@ -301,7 +301,7 @@ fn reject_invalid_declarations_even_when_unused() {
             "KS_DUPLICATE",
         ),
     ] {
-        let error = Script::new(source).invoke("check", &[], 3);
+        let error = Script::new(source).invoke("check", &[], 1);
         assert_eq!(error["code"], code, "{source}");
     }
 }
@@ -395,7 +395,7 @@ export fn first(name: slug = queue): string => name.words[1]"#,
     script.parity(Ok("plan"));
     let invalid = r#"export const queue: slug = "reading plan""#;
     script.write("settings.kscript", invalid);
-    let diagnostic = script.invoke("check", &[], 3);
+    let diagnostic = script.invoke("check", &[], 1);
     assert_eq!(diagnostic["code"], "KS_SLUG");
     assert_eq!(diagnostic["start"], invalid.find('"').unwrap());
     assert_eq!(diagnostic["end"], invalid.len());
@@ -429,7 +429,7 @@ fn invalid_or_ambiguous_constant_exports_are_rejected_even_when_unused() {
         ("const private = 3", "KS_MODULE_BODY"),
     ] {
         script.write("codes.kscript", source);
-        let diag = script.invoke("check", &[], 3);
+        let diag = script.invoke("check", &[], 1);
         assert_eq!(diag["code"], code, "{source}: {diag}");
     }
 }
@@ -464,7 +464,7 @@ fn constants_cannot_read_private_enums_and_unused_text_is_not_linked() {
         "lib.kscript",
         "import './codes.kscript' as codes\nexport const title = codes.Internal.only",
     );
-    assert_eq!(script.invoke("check", &[], 3)["code"], "KS_PRIVATE");
+    assert_eq!(script.invoke("check", &[], 1)["code"], "KS_PRIVATE");
     let text = "a".repeat(64000);
     script.write(
         "lib.kscript",
@@ -498,7 +498,7 @@ fn choose(value: string): Mode => value
         "not: [1], oneOf: [2]",
         "oneOf: [foo()]",
     ] {
-        Script::new(&format!("type Seat with [int] {{ {invalid} }}")).invoke("check", &[], 3);
+        Script::new(&format!("type Seat with [int] {{ {invalid} }}")).invoke("check", &[], 1);
     }
 }
 
@@ -539,12 +539,12 @@ fn invalid_mapping_flags_are_compile_errors_with_spans() {
         ("type A with [string] { upper, not: [\"a\"] }", "\"a\""),
     ] {
         let script = Script::new(source);
-        let diag = script.invoke("check", &[], 3);
+        let diag = script.invoke("check", &[], 1);
         assert_ne!(diag["code"], Value::Null, "{source}");
         let start = source.rfind(at).unwrap();
         assert_eq!(diag["start"], start, "{source}: {diag}");
     }
-    Script::new("type A with [handle] { lower }").invoke("check", &[], 3);
+    Script::new("type A with [handle] { lower }").invoke("check", &[], 1);
 }
 
 #[test]
@@ -634,14 +634,14 @@ fn bad_patterns_are_compile_errors_in_the_literal() {
         "^*a",
     ] {
         let source = format!("type A with [string] {{ pattern: '{pattern}' }}");
-        let error = Script::new(&source).invoke("check", &[], 3);
+        let error = Script::new(&source).invoke("check", &[], 1);
         assert_eq!(error["code"], "KS_REGEX", "{source}");
         let at = source.find('\'').unwrap()..source.len() - 2;
         assert!(at.contains(&(error["start"].as_u64().unwrap() as usize)));
     }
-    Script::new("type A with [int] { pattern: \"a\" }").invoke("check", &[], 3);
-    Script::new("type A with [string] { pattern: \"a\", pattern: \"b\" }").invoke("check", &[], 3);
-    Script::new("let p = \"a\"\ntype A with [string] { pattern: p }").invoke("check", &[], 3);
+    Script::new("type A with [int] { pattern: \"a\" }").invoke("check", &[], 1);
+    Script::new("type A with [string] { pattern: \"a\", pattern: \"b\" }").invoke("check", &[], 1);
+    Script::new("let p = \"a\"\ntype A with [string] { pattern: p }").invoke("check", &[], 1);
 }
 
 #[test]
@@ -677,4 +677,21 @@ fn pattern_matching_stays_linear_on_hostile_input() {
     let big = "a".repeat(70000);
     let any = "type B with [string] { pattern: \"a*\" }\nfn b(v: string): B => v\n";
     Script::new(&format!("{any}echo b(\"{big}\")")).parity(Err("KS_REFINEMENT"));
+}
+
+/// Parity row 02-089.
+#[test]
+fn a_bound_can_be_a_constant_of_the_file() {
+    let script = Script::new(
+        "const limit = 2\ntype Name with [string] { max: limit }\nlet name: Name = \"abc\"\necho name\n",
+    );
+    script.invalid_literal("main.test.kscript", "\"abc\"");
+    for source in [
+        "const limit = 2 * 3\ntype Name with [string] { max: limit }\n",
+        "type Name with [string] { max: limit }\nconst limit = 2\n",
+        "fn f() {\n    const limit = 2\n}\ntype Name with [string] { max: limit }\n",
+    ] {
+        let found = Script::new(source).invoke("check", &[], 1);
+        assert_eq!(found["code"], "KS_SYNTAX", "{source}: {found}");
+    }
 }

@@ -138,7 +138,7 @@ impl Project {
         self.put("pages.kscript", &file);
         self.put("main.test.kscript", "import './pages.kscript' as pages\n");
         let (status, data) = self.run(&["check", "main.test.kscript"]);
-        assert_eq!(status, Some(3), "{body}: {data}");
+        assert_eq!(status, Some(1), "{body}: {data}");
         let diagnostic = &data["diagnostics"][0];
         let at = |key: &str| diagnostic[key].as_u64().unwrap_or(0) as usize;
         (
@@ -808,7 +808,7 @@ echo V({call})
     ] {
         p.put("main.test.kscript", &source(params, slot, call));
         let (status, data) = p.run(&["check", "main.test.kscript"]);
-        assert_eq!(status, Some(3), "{slot}: {data}");
+        assert_eq!(status, Some(1), "{slot}: {data}");
         assert_eq!(data["diagnostics"][0]["code"], code, "{slot}: {data}");
     }
 }

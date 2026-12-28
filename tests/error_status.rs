@@ -61,7 +61,7 @@ fn a_wrong_status_is_refused_where_it_stands() {
     ] {
         let head = format!("const teapot = 418\nlet limit = 409\nerror Bad({head})");
         let source = format!("{head} {{ id: int }}\n");
-        let found = Program::new(&source).invoke("check", &[], 3);
+        let found = Program::new(&source).invoke("check", &[], 1);
         assert_eq!(found["code"], code, "{source}\n{found}");
         assert_eq!(found["start"], head.rfind(at).unwrap(), "{source}\n{found}");
     }

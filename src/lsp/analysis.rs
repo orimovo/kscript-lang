@@ -2131,7 +2131,7 @@ impl<'a> Analysis<'a> {
                 self.thrown_name(item);
                 self.expr(item);
             }
-            E::Unary(_, item) | E::Parallel(item) => {
+            E::Unary(_, item) | E::Parallel(item) | E::Spawn(item) | E::Await(item) => {
                 self.expr(item);
             }
             E::Binary(left, _, right) | E::Index(left, right) | E::Safe(left, right) => {

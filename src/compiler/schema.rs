@@ -1,0 +1,167 @@
+//! `User.schema`: the JSON Schema of a struct, written where the program is
+//! built, so that nothing reads a type while it runs.
+use super::*;
+
+/// A struct inside itself, or deeper than this, is only an object.
+const DEEPEST: usize = 8;
+/// So is each one after this many in one schema: structs that name each other
+/// would else be written out without end.
+const MOST: usize = 256;
+
+impl Compiler<'_, '_> {
+    /// The expression that `of.schema` stands for, when `of` names a struct.
+    pub(super) fn schema(&self, of: &Expr, at: &Expr) -> Option<Expr> {
+        let id = self.named_struct(of)?;
+        let mut kind = self.object(id, at, &mut Seen::default());
+        if let E::Map(entries, _) = &mut kind.kind {
+            let name = &self.cx.declarations[id].name;
+            let name = part(at, E::Str(name.clone()));
+            entries.insert(0, ("title".into(), name));
+        }
+        Some(kind)
+    }
+
+    fn object(&self, id: usize, at: &Expr, seen: &mut Seen) -> Expr {
+        let decl = self.cx.declarations[id];
+        if seen.inside.contains(&id) || seen.inside.len() >= DEEPEST || seen.written >= MOST {
+            return map(at, vec![("type", text(at, "object"))]);
+        }
+        seen.inside.push(id);
+        seen.written += 1;
+        let rule = &self.cx.program.rules[id];
+        let mut fields = vec![];
+        let mut required = vec![];
+        // As written, and without what only the program may see.
+        for (name, _) in &decl.members {
+            let Some(kind) = rule.fields.get(name) else {
+                continue;
+            };
+            if name.starts_with('#') || decl.access(name) == Some(true) {
+                continue;
+            }
+            if !rule.optional.contains(name) && !kind.ends_with('?') {
+                required.push(text(at, name));
+            }
+            fields.push((name.as_str(), self.of_kind(kind, at, seen)));
+        }
+        seen.inside.pop();
+        map(
+            at,
+            vec![
+                ("type", text(at, "object")),
+                ("properties", map(at, fields)),
+                ("required", part(at, E::List(required))),
+                ("additionalProperties", part(at, E::Bool(false))),
+            ],
+        )
+    }
+
+    fn of_kind(&self, kind: &str, at: &Expr, seen: &mut Seen) -> Expr {
+        let kind = kind.strip_prefix("hidden ").unwrap_or(kind);
+        let kind = kind.trim_end_matches('?');
+        if let Some(item) = kind.strip_suffix("[]") {
+            return list(at, self.of_kind(item, at, seen));
+        }
+        let Some(id) = rule_id(kind) else {
+            return scalar(at, kind);
+        };
+        let rule = &self.cx.program.rules[id];
+        match rule.base {
+            "list" | "set" => match rule.fields.get("#item") {
+                Some(item) => list(at, self.of_kind(item, at, seen)),
+                None => map(at, vec![("type", text(at, "array"))]),
+            },
+            "map"
+                if self
+                    .cx
+                    .declarations
+                    .get(id)
+                    .is_some_and(|d| d.base == "interface") =>
+            {
+                self.object(id, at, seen)
+            }
+            base => {
+                let mut entries = vec![("type", text(at, json_type(base)))];
+                let (low, high) = match base {
+                    "int" => ("minimum", "maximum"),
+                    _ => ("minLength", "maxLength"),
+                };
+                if let Some(min) = rule.min {
+                    entries.push((low, part(at, E::Int(min))));
+                }
+                if let Some(max) = rule.max {
+                    entries.push((high, part(at, E::Int(max))));
+                }
+                let names = if rule.variants.is_empty() {
+                    &rule.text
+                } else {
+                    &rule.variants
+                };
+                let mut listed: Vec<Expr> = names.iter().map(|v| text(at, v)).collect();
+                listed.extend(rule.numbers.iter().map(|&n| part(at, E::Int(n))));
+                if rule.one_of && !listed.is_empty() || !rule.variants.is_empty() {
+                    entries.push(("enum", part(at, E::List(listed))));
+                }
+                if let Some(pattern) = &rule.pattern {
+                    entries.push(("pattern", text(at, &pattern.pattern)));
+                }
+                map(at, entries)
+            }
+        }
+    }
+}
+
+/// The structs that the one being written is inside of, and how many are
+/// written so far.
+#[derive(Default)]
+struct Seen {
+    inside: Vec<usize>,
+    written: usize,
+}
+
+fn json_type(base: &str) -> &'static str {
+    match base {
+        "int" => "integer",
+        "float" => "number",
+        "bool" => "boolean",
+        "map" => "object",
+        "list" => "array",
+        _ => "string",
+    }
+}
+
+/// A built-in type: what JSON calls it, and its own name as the format.
+fn scalar(at: &Expr, kind: &str) -> Expr {
+    if matches!(kind, "any" | "") || kind.contains(['|', '(', '<']) {
+        return map(at, vec![]);
+    }
+    let mut entries = vec![("type", text(at, json_type(kind)))];
+    if !matches!(
+        kind,
+        "int" | "float" | "bool" | "string" | "map" | "list" | "null"
+    ) {
+        entries.push(("format", text(at, kind)));
+    }
+    map(at, entries)
+}
+
+fn list(at: &Expr, items: Expr) -> Expr {
+    map(at, vec![("type", text(at, "array")), ("items", items)])
+}
+
+fn part(at: &Expr, kind: E) -> Expr {
+    Expr {
+        kind,
+        start: at.start,
+        end: at.end,
+    }
+}
+
+fn text(at: &Expr, value: &str) -> Expr {
+    part(at, E::Str(value.into()))
+}
+
+fn map(at: &Expr, entries: Vec<(&str, Expr)>) -> Expr {
+    let entries = entries.into_iter().map(|(k, v)| (k.to_owned(), v));
+    part(at, E::Map(entries.collect(), vec![]))
+}

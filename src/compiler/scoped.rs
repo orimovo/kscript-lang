@@ -2295,6 +2295,29 @@ impl Compiler<'_, '_> {
             kind,
         };
         match found.as_slice() {
+            // `Book.updat`: the model has abilities, only not this one.
+            [] if let Some(model) = qualifier => {
+                let prefix = format!("{model}.");
+                let mut known: Vec<&str> = scope
+                    .iter()
+                    .flat_map(|&m| {
+                        let names = self.cx.names[m].iter();
+                        names.filter(|&(_, &id)| self.cx.functions[id - 1].1.export)
+                    })
+                    .filter_map(|(key, _)| key.strip_prefix(&prefix))
+                    .filter(|known| !known.contains(['.', '#', '@']))
+                    .collect();
+                if known.is_empty() || known.contains(&name.as_str()) {
+                    return Ok(None);
+                }
+                known.sort_unstable();
+                known.dedup();
+                let text = format!(
+                    "{model} has no ability {name}. It has: {}",
+                    known.join(", ")
+                );
+                Err(err("KS_ARGUMENT", span(check), &text))
+            }
             [] => Ok(None),
             [(m, key, types)] if *m == self.module => {
                 Ok(Some((expr(E::Name(key.clone())), types.clone())))

@@ -1196,7 +1196,7 @@ echo first() + second()
             ("endless()", "KS_STEP_LIMIT"),
             ("huge()", "KS_MEMORY"),
             ("slow()", "KS_STEP_LIMIT"),
-            ("deep(1000)", "KS_RESOURCE_LIMIT"),
+            ("deep(2000)", "KS_RESOURCE_LIMIT"),
             ("picky(3)", "KS_THROW"),
         ] {
             assert_eq!(client.refused(&here, "watch", text), code, "{text}");
