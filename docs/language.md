@@ -3275,11 +3275,11 @@ The [tests](../tests/named_routes.rs) cover both backends, diagnostics with span
 
 A fenced block labelled with a library's alias is read by that library's `docblock`. Given where `alias.Name<Node, Edge>` is written, such as a variable or a parameter, its nodes and edges are also checked and converted to those types:
 
-```text
+````text
 let roads: graph.Graph<City, Road> = ```graph
 London -- Bath (115)
 ```
-```
+````
 
 The library takes part by exporting two ordinary functions, `docblockParts(parsed): list`, which gives the nodes and the edges, and `docblockOf(parsed, nodes: list<N>, edges: list<E>)`, which builds the typed value. The checks are those a parsed value gets: an unknown key is dropped, text never becomes a number, and every field of the edge type must be there, a default or a `?` included.
 
