@@ -1458,6 +1458,36 @@ Double-quoted strings interpolate `{expression}`. Their escapes are `\"`, `\\`, 
 
 A text block ends at the same number of backticks that opened it. Open it with four to hold a block of three, such as a Markdown file with code in it. A source file may start with a byte order mark and may have Windows line ends.
 
+### A block read as a type
+
+Write a type after `json` on the fence line. The value of the block is that type, not text.
+
+````kscript
+struct Repo {
+    name: string
+    stars: int with { min: 0 }
+}
+
+let repo = ```json Repo
+{"name": "kscript", "stars": 12}
+```
+let all = ```json list<Repo>
+[{"name": "a", "stars": 1}, {"name": "b", "stars": 2}]
+```
+echo "{repo.name} {repo.stars + 1} {all.length}"
+````
+
+This prints `kscript 13 2`. The program reads the block as `text->parseJson()` into that type does, so extra keys are dropped. `kscript check` reads it too and reports a block that does not fit.
+
+| Block | `kscript check` says |
+| --- | --- |
+| Not JSON | `KS_BAD_JSON`, at the place where reading stopped |
+| A field is missing, of another type or breaks a rule | `KS_FIELD`, `KS_TYPE` or `KS_REFINEMENT`, with the path, at the type on the fence line |
+| A type with a `check:` function | The other rules are checked. The function runs when the program does |
+| A type with a `tidy:` function | Only the JSON is read. The type is checked when the program runs |
+
+Only a `json` block takes a type. The type is one that a `let` can write, without `set<T>`. A file that imports a library's block as `json` cannot write one (`KS_TYPE`). The block is no constant and no default. Tests: `tests/typed_blocks.rs`.
+
 ### A slash
 
 | Where | A `/` is |

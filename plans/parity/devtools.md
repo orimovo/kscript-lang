@@ -1,6 +1,6 @@
 # Tests, debugging and errors: old KScript against native
 
-[All areas](README.md). 137 of 150 work.
+[All areas](README.md). 141 of 150 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -110,7 +110,7 @@
 | 14-105 | Check that doc comments name real parameters, links and errors | ✅ Works |  | KS_DOC, KS_DOC_LINK and KS_THROWS (docs/language.md#doc-comments-and-attributes) Test: tests/doc_attributes.rs |  |  |
 | 14-106 | Look up what an error code means | ✅ Works |  | kscript explain CODE works offline Test: tests/diagnostics.rs::explain_prints_a_code_and_rejects_an_unknown_one |  |  |
 | 14-107 | Write text blocks labelled json, sql, html and so on | ✅ Works |  | Fenced blocks with a language name Test: tests/language.rs |  |  |
-| 14-108 | Read a text block straight into a type | 🔨 Partly | low | A block goes straight into a typed variable: let repo: Repo = ```json ... ```->parseJson() | The type cannot be written on the block, so mistakes in it are found when it runs, not when it is checked |  |
+| 14-108 | Read a text block straight into a type | ✅ Works |  | A type on the fence line: ```` ```json Repo ````, also `list<Repo>` and `Page<Repo>`. `check` reports a block that does not fit, with the path. Test: tests/typed_blocks.rs | | |
 | 14-109 | Split a long line of text over several lines | ✅ Works |  | Join pieces with + at the end of each line. A text block keeps its line breaks. A backslash at the end of a line is refused |  |  |
 | 14-110 | The XML way of writing scripts, and kscript convert | ➖ Dropped |  | AGENTS.md: 'Do not introduce an XML script dialect'. docs/docs-parity.md:32 and :101: 'No XML dialect' |  |  |
 | 14-111 | See where a run spends its time | 🔨 Partly | medium | `kscript run FILE --timings` lists the functions by their own time, with total time and calls (developer CLI; tests/language.rs). `console.stopwatch()` times the phases that a script marks and `->timed(name)` each call of a function (kscript-libraries #276) | No time of each phase without marks, and no speedscope file | docs/compiler.md:127 proposes a profile command. Count time per function in the developer build? (15-011) |
