@@ -195,6 +195,7 @@ There is no separate lint command: `kscript check` of the developer command warn
 | `KS_ELSE_RETURN` | An `else` after branches that all leave. Only in the `strict` standard |
 | `KS_UNCAUGHT` | A script calls a function that throws, of this file or an imported one, with no `catch` around the call. It names the errors that can come out, up to 20. Only in the `strict` standard |
 | `KS_BAD_JSON` | A ` ```json ` block that is not JSON |
+| `KS_BANNED` | An import or a function that `check.ban` of `kscript.json` names. See [bans](#bans-of-your-own) |
 | `KS_KEPT_OLD` | `let top = stack->pop()` where the answer holds the changed stack and nothing reads it |
 | `KS_MASK` | A drawing of `kscript/mask` is empty, or a rule names a symbol it does not have |
 | `KS_NAMING` | A name breaks the convention (some type names are errors) |
@@ -246,6 +247,18 @@ echo Total
 | `owner/name` | The `check` of a dependency's `kscript.json`. It is data: nothing of the package runs |
 
 A compile error cannot be lowered. `KS_SKIPPED` guards what a response sends, so only a line can allow it, not `kscript.json`. `kscript check FILE --print-config` shows each level and where it comes from. Changing `check` does not change the lock.
+
+## Bans of your own
+
+`check.ban` names what not to use, each with why, in a project or in a package that offers a standard:
+
+```json
+{"schemaVersion": 1, "check": {"ban": {"kscript/process.run": "Use the job queue"}}}
+```
+
+A key is an import as it is written (`owner/name`), or one function of it (`owner/name.function`). `kscript check` then reports `KS_BANNED` in the file it checks and in the other files of your application that it loads, not in packages. The same function that arrives through another library's bundle is under that library's name.
+
+A project adds to the list of its standard and cannot take a name from it. `KS_BANNED` itself has a level like every warning, and a line can allow it. It is a warning for people, not a permission: [grants](security.md) decide what a program can reach. The list holds at most 64 names, and each reason at most 200 bytes.
 
 ## Fail CI on warnings
 
