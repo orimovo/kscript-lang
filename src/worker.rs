@@ -23,7 +23,7 @@ const INTERRUPTED: u8 = 130;
 const MOST: usize = 16;
 /// Set for the processes of `--workers` that the first one starts. They stop
 /// when it does, because then their input ends.
-const HELPER: &str = "KSCRIPT_WORKER_HELPER";
+pub(crate) const HELPER: &str = "KSCRIPT_WORKER_HELPER";
 static STOP: AtomicBool = AtomicBool::new(false);
 
 fn stopped() -> bool {
