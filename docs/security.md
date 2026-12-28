@@ -534,7 +534,7 @@ Each web worker has its own provider, which answers one request at a time. A pro
 
 ### Variables that a provider gets
 
-A provider starts with an empty environment. A platform that hands an address over in a variable, such as `REDIS_URL`, needs one way through, and only the person who runs the provider opens it: `"passVariables": ["REDIS_URL"]` in the `kscript-services.json` beside it.
+A provider starts with an empty environment. A platform that hands an address over in a variable, such as `REDIS_URL`, needs one way through, and only the person who runs the provider opens it: `"passVariables": ["REDIS_URL"]` in the `kscript-services.json` beside it. Passing a variable makes nothing read it: a setting of the provider has to [name it](https://github.com/orimovo/kscript-libraries/blob/main/services/README.md#an-address-from-a-variable).
 
 | Boundary | Rule |
 | --- | --- |
