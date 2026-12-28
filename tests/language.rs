@@ -883,9 +883,9 @@ echo limit
         ("let n = 1\nfn f(): int => n\necho f()", "KS_NAME"),
         ("const n = 1\nconst n = 2", "KS_DUPLICATE"),
         ("const n = 1\nlet n = 2", "KS_DUPLICATE"),
-        // A nested function cannot call itself.
+        // A nested function can call itself, not one declared after it.
         (
-            "fn f() {\n    fn g(n: int): int => g(n)\n    echo g(1)\n}\nf()",
+            "fn f() {\n    fn g(n: int): int => h(n)\n    fn h(n: int): int => g(n)\n    echo g(1)\n}\nf()",
             "KS_CALL",
         ),
     ] {
@@ -1582,4 +1582,30 @@ fn the_system_and_the_scripts_folder_need_no_grant() {
         String::from_utf8_lossy(&out.stdout).contains("KS_GRANT"),
         "{out:?}"
     );
+}
+
+#[test]
+fn a_local_function_can_call_itself() {
+    let source = "fn run(): int {\n    var base = 1\n    fn down(n: int): int => n == 0 ? base : down(n - 1)\n    fn walk(node: map): int {\n        var n = 1\n        for child in node[\"kids\"] { n += walk(child) }\n        return n\n    }\n    fn even(n: int): bool => n == 0 ? true : n == 1 ? false : even(n - 2)\n    echo down(3)\n    base = 7\n    echo down(3)\n    echo walk({kids: [{kids: []}, {kids: [{kids: []}]}]})\n    return [1, 2, 3, 4]->filter(even).length\n}\necho run()\n";
+    let s = Script::new(source);
+    assert_eq!(s.run(), "1\n7\n4\n2");
+    s.native(&s.0.join("main.test.kscript"), "1\n7\n4\n2\n", 0);
+}
+
+#[test]
+fn a_local_function_that_calls_itself_is_checked_like_any() {
+    let inside = |body: &str| format!("fn run() {{\n    var total = 0\n    {body}\n}}\nrun()\n");
+    for (body, code) in [
+        ("fn f(n: int) => f(n)", "KS_SIGNATURE"),
+        ("fn f(n: int): int => f(\"a\")\n    echo f(1)", "KS_TYPE"),
+        ("fn f(n: int): int => f(n, 2)\n    echo f(1)", "KS_ARGUMENT"),
+        (
+            "fn f(n: int): int {\n        total += n\n        return f(n - 1)\n    }\n    echo f(1)",
+            "KS_IMMUTABLE",
+        ),
+    ] {
+        Script::new(&inside(body)).fails("check", code);
+    }
+    Script::new(&inside("fn f(n: int): int => f(n + 1)\n    echo f(1)"))
+        .fails("run", "KS_RESOURCE_LIMIT");
 }

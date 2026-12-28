@@ -276,3 +276,33 @@ fn a_built_schedule_begins_its_next_round_itself() {
         }
     }
 }
+
+#[test]
+fn make_writes_the_cron_line_of_a_time() {
+    let project = Project::new("schedule-every");
+    project.write("kscript.json", r#"{"schemaVersion":1}"#);
+    let make = |every: &str| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_kscript"));
+        command.current_dir(&project.0).env_remove("KSCRIPT_ENV");
+        let args = ["make", "schedule", "--every", every, "--dry-run"];
+        let output = command.args(args).output().unwrap();
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()
+    };
+    for (every, line) in [
+        ("1m", "* * * * *"),
+        ("15m", "*/15 * * * *"),
+        ("1h", "0 * * * *"),
+        ("6h", "0 */6 * * *"),
+        ("1d", "0 0 * * *"),
+    ] {
+        let made = make(every);
+        let text = made["result"]["preview"]["schedule.kscript"].as_str();
+        assert!(
+            text.unwrap().contains(&format!("cron: \"{line}\"")),
+            "{made}"
+        );
+    }
+    for every in ["7m", "90m", "5h", "2d", "0m", "m", "5", "5s", "é"] {
+        assert_eq!(make(every)["diagnostics"][0]["code"], "KS_MAKE", "{every}");
+    }
+}

@@ -745,6 +745,14 @@ fn a_standard_of_a_package_bans_and_the_project_only_adds() {
         .filter(banned)
         .collect();
     assert_eq!(found.iter().map(|w| w.0).collect::<Vec<_>>(), [1, 3, 1, 2]);
+    // A standard cannot switch the project's own bans off.
+    let project = house(r#"{"standard":"team/house","ban":{"team/log.quiet":"No"}}"#);
+    let house_off = HOUSE.replace(r#""check":{"#, r#""check":{"KS_BANNED":"off","#);
+    project.write("house/kscript.json", &house_off);
+    let (status, report) = project.run(&["lock", "main.kscript"]);
+    assert_eq!(status, Some(0), "{report}");
+    let found = project.codes("main.kscript");
+    assert!(found.contains(&(4, "KS_BANNED".to_owned())), "{found:?}");
     // An error fails the check, like any warning.
     let project = house(r#"{"standard":"team/house","KS_BANNED":"error"}"#);
     let (status, report) = project.run(&["check", "main.kscript"]);
@@ -767,5 +775,42 @@ fn a_ban_list_is_names_and_reasons() {
         let (status, report) = project.run(&["check", "main.kscript"]);
         assert_ne!(status, Some(0), "{bad} {report}");
         assert!(report.to_string().contains("KS_MANIFEST"), "{bad} {report}");
+    }
+}
+
+/// What `check` says of one text block: the codes it warns with.
+#[cfg(feature = "lsp")]
+fn of_block(label: &str, body: &str) -> Vec<(u64, String)> {
+    let source = format!("let text = ```{label}\n{body}\n```\necho text\n");
+    Project::new(&[("main.kscript", &source)]).codes("main.kscript")
+}
+
+#[cfg(feature = "lsp")]
+#[test]
+fn a_csv_or_yaml_block_that_cannot_be_read_is_reported() {
+    for body in ["a,b\n\"x,2", "a\nx\"y"] {
+        expect(&of_block("csv", body), &[(1, "KS_BAD_CSV")]);
+    }
+    for body in ["a:\n\tb: 1", "a:\n  \t- x", "list:\n\t- x"] {
+        expect(&of_block("yaml", body), &[(1, "KS_BAD_YAML")]);
+    }
+}
+
+#[cfg(feature = "lsp")]
+#[test]
+fn a_block_that_may_be_right_is_not_reported() {
+    for body in ["a,b\n1,2", "a\n\"x \"\"y\"\"\"", "a;b\n\"1;\n2\";3", ""] {
+        expect(&of_block("csv", body), &[]);
+    }
+    for body in [
+        "a:\n  b: 1",
+        "a: 1\t# note",
+        "a: \"x\n\ty: 1\"",
+        "a: |\n  x\n  \ty: 1",
+        "a: [1,\n\t2]",
+        "a:\n\n\t\nb: 1",
+        "plain\n\ttext",
+    ] {
+        expect(&of_block("yaml", body), &[]);
     }
 }

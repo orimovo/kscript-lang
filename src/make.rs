@@ -303,6 +303,28 @@ fn generate(
     Ok(files)
 }
 
+/// The cron line that runs every `span`, such as `5m`, `6h` or `1d`. Only a
+/// time that divides its hour or day repeats evenly.
+fn cron(span: &str) -> Result<String> {
+    let number = span.get(..span.len().saturating_sub(1)).unwrap_or_default();
+    let number = number.parse::<u32>().ok().filter(|n| *n > 0);
+    let line = match (number, span.chars().last()) {
+        (Some(1), Some('m')) => Some("* * * * *".to_owned()),
+        (Some(n), Some('m')) if n < 60 && 60 % n == 0 => Some(format!("*/{n} * * * *")),
+        (Some(1), Some('h')) => Some("0 * * * *".to_owned()),
+        (Some(n), Some('h')) if n < 24 && 24 % n == 0 => Some(format!("0 */{n} * * *")),
+        (Some(1), Some('d')) => Some("0 0 * * *".to_owned()),
+        _ => None,
+    };
+    line.ok_or_else(|| {
+        words::bad_word(
+            span,
+            "No cron line repeats evenly after this time",
+            "Write a time such as 1m, 5m, 15m, 1h, 6h or 1d",
+        )
+    })
+}
+
 /// The placeholders that a flag fills, each with what it holds without one.
 fn filled(
     kind: &str,
@@ -325,6 +347,17 @@ fn filled(
     let mut text = template
         .replace("{{title}}", &word("--title", title.to_owned())?)
         .replace("{{layout}}", &word("--layout", "default".into())?);
+    if let Some(span) = flags.get("--every") {
+        let usual = "\"*/10 * * * *\"";
+        if !text.contains(usual) {
+            return Err(words::bad_word(
+                span,
+                "This project's own template takes no --every",
+                "Change the cron line of the file",
+            ));
+        }
+        text = text.replace(usual, &format!("\"{}\"", cron(span)?));
+    }
     if kind == "document" {
         let look = word("--template", "article".into())?;
         if !["article", "report", "new"].contains(&look.as_str()) {
@@ -442,7 +475,9 @@ pub(crate) fn run(args: &[String], human: bool) -> Result<Value> {
     let single = TEMPLATES
         .iter()
         .any(|t| t.0 == kind && !t.1.contains("{{file}}"));
-    if single && words.name.is_none() && words.flags.keys().all(|f| f == "--force") {
+    // A flag that fills a placeholder of the one file.
+    let filled = |f: &String| f == "--force" || f == "--every";
+    if single && words.name.is_none() && words.flags.keys().all(filled) {
         return samples(
             &root,
             kind,

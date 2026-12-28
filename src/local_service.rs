@@ -208,6 +208,13 @@ pub(crate) fn expand(args: &mut Vec<String>) -> Result<Option<Migration>> {
             "Start it with --service and the full path of kscript-services on that machine.".into(),
         ));
     }
+    // `kscript queue` refuses it, so nothing is prepared first.
+    if args[0] == "queue" && args.iter().any(|arg| arg == "--env") {
+        return Err(refused(
+            "kscript queue takes no --env",
+            "Set KSCRIPT_ENV to the name of the environment.".into(),
+        ));
+    }
     // Whoever chose production gets none, wherever the flag stands. Another
     // environment cannot be talked into it: the shell of a server counts too.
     if modules::environment::heads_for_production(args)? {
@@ -271,6 +278,11 @@ fn note_unused(args: &[String]) {
     let Some(pair) = args.windows(2).find(|pair| pair[0] == "--service") else {
         return;
     };
+    // A round of `schedule` and a process of `--workers` would say it again.
+    let again = [crate::schedule::ROUND, crate::worker::HELPER];
+    if again.iter().any(|name| std::env::var_os(name).is_some()) {
+        return;
+    }
     // `--workers` and `schedule` start the program that was put here.
     let ours = Path::new(&pair[1])
         .components()

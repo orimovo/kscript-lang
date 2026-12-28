@@ -35,6 +35,13 @@ class Classify(unittest.TestCase):
         matrix = workflow.split("\n  ecosystem:\n", 1)[1].split("    runs-on:", 1)[0]
         self.assertIn("lane: [default, long]", matrix)
         self.assertIn("part: [packages, rest, queues, deaths]", matrix)
+        platforms = workflow.split("\n  platform-packages:\n")[1].split("    runs-on:", 1)[0]
+        self.assertIn("os: [macos-15, windows-2022]", platforms)
+        self.assertIn("lane: [default, long, documents, interfaces]", platforms)
+        self.assertCountEqual(e.LANES["packages"], ["long", "documents", "interfaces"])
+        self.assertIn("LANE: ${{ matrix.lane }}", workflow)
+        self.assertIn("if: matrix.part == 'integration'", workflow)
+        self.assertIn("--targets build,native,vm", workflow)
         extra = re.findall(r"\{os: ubuntu-24.04, part: (\w+), lane: (\w+)\}", matrix)
         self.assertCountEqual(extra, [(part, lane) for part, lanes in e.LANES.items()
                                       for lane in lanes if lane != "long"])

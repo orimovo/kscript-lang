@@ -323,6 +323,7 @@ Each of these uses the `--listen` address of the run, so the run needs that flag
 | `test.mailServer()` | The same address, speaking enough SMTP for a client that uses no encryption. Set it as the mail server of the provider |
 | `test.heard()` | What the listener was sent, one text per connection, or one per message of a mail |
 | `test.server(file)` | Starts `kscript serve FILE` with the rights of the run and gives its address. Lock the file first: `kscript lock FILE --env dev` |
+| `test.socket(path)` | A socket to a route of that site, with `test.send`, `test.receive` and `test.close`. A path, never an address |
 
 With port 0 each gets a free port. To send requests from the test itself, the run also needs `--connect` to the same port, so name a port. ⚠️ Any program of this computer can connect while the case runs.
 
