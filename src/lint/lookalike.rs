@@ -136,7 +136,6 @@ fn broken_json(entry: &Module) -> Vec<Value> {
     found
 }
 
-<<<<<<< HEAD
 /// One rule of a library's `docblockLines`: a line that matches `line` is of a
 /// `kind`, or is the mistake that `problem` words.
 struct LineRule {
@@ -235,13 +234,9 @@ fn broken_blocks(graph: &[Module]) -> Vec<Value> {
     found
 }
 
-/// The two mistakes of a ```` ```csv ```` or ```` ```yaml ```` block that no
-/// reader accepts. The rest is the library's to find, when the program runs.
-=======
 /// Mistakes of a ```` ```csv ```` or ```` ```yaml ```` block that KScript's
 /// readers refuse however they are asked. What depends on a setting of theirs
 /// is left to the run.
->>>>>>> origin/main
 fn broken_tables(entry: &Module) -> Vec<Value> {
     let mut found = vec![];
     let source: &str = &entry.source;
