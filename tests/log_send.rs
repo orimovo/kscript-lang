@@ -166,6 +166,22 @@ fn the_function_ends_with_the_deadline_of_the_run() {
     );
 }
 
+#[test]
+fn the_function_writes_to_a_folder_that_has_a_name() {
+    let named = HEAD.replace("\"got.jsonl\"", "\"out:got.jsonl\"");
+    let made =
+        program(json!({"send": "report"}), "").file("main.kscript", &format!("{named}{ENTRIES}"));
+    made.run(&["lock", "main.kscript"]);
+    fs::create_dir(made.0.join("kept")).unwrap();
+    let written = run(&made, &["--edit", "out=kept"]);
+    assert!(
+        !written.contains("The log.send function failed"),
+        "{written}"
+    );
+    let text = fs::read_to_string(made.0.join("kept/got.jsonl")).unwrap();
+    assert!(text.contains("not saved"), "{text}");
+}
+
 struct Server(Child);
 
 impl Drop for Server {

@@ -112,6 +112,7 @@ pub(crate) struct Lent {
     connect: Option<std::net::SocketAddr>,
     provider: Option<PathBuf>,
     read: Option<PathBuf>,
+    further: Vec<Further>,
     deadline: Option<Instant>,
     until: Option<Instant>,
     workers: usize,
@@ -130,6 +131,7 @@ pub(crate) fn lend(steps: usize) -> Option<Lent> {
             connect: host.connect,
             provider: host.provider.clone(),
             read: host.read.clone(),
+            further: host.further.clone(),
             deadline: host.deadline,
             until: host.until,
             workers: host.workers.unwrap_or(1),
@@ -149,6 +151,7 @@ pub(crate) fn borrow(lent: Lent) {
             connect: lent.connect,
             provider: lent.provider,
             read: lent.read,
+            further: lent.further,
             deadline: lent.deadline,
             until: lent.until,
             steps: Some(lent.steps),
@@ -226,6 +229,8 @@ struct Host {
     write: Option<PathBuf>,
     // What is there may change. `write` is then the same folder.
     edit: Option<PathBuf>,
+    // The folders that have a name of their own.
+    further: Vec<Further>,
     // Standard input belongs to a person or a pipe, not to a service.
     ask: bool,
     // The folders of the application itself, and where a test has them.
@@ -605,6 +610,8 @@ fn unavailable<T, E>(result: &Result<T, E>, error_code: fn(&E) -> &str) {
 
 /// The longest that one line may take, within the run's own `--deadline`.
 const SINK_TIME: Duration = Duration::from_secs(10);
+/// What a run that is out of time still waits for the thread to end.
+const SINK_LAST: Duration = Duration::from_millis(200);
 /// How many lines wait at the most.
 const SINK_LINES: usize = 100;
 /// Ends when the thread of `sink` has had every line that waits.
@@ -629,6 +636,7 @@ pub fn sink<F: Fn() -> Result<(), String>>(make: impl FnOnce() -> F + Send + 'st
         read: host.read.clone(),
         write: host.write.clone(),
         edit: host.edit.clone(),
+        further: host.further.clone(),
         apps: host.apps.clone(),
         steps: host.steps,
         until: host.until,
@@ -680,7 +688,10 @@ pub fn sink_end() {
     let ended = SINK_END.lock().ok().and_then(|mut held| held.take());
     if let Some((ended, run_ends)) = ended {
         let rest = run_ends.map(|end| end.saturating_duration_since(Instant::now()));
-        let _ = ended.recv_timeout(rest.map_or(SINK_TIME, |rest| rest.min(SINK_TIME)));
+        // A moment more than is left, so a line that the deadline ended is
+        // still told of.
+        let wait = rest.map_or(SINK_TIME, |rest| rest.min(SINK_TIME).max(SINK_LAST));
+        let _ = ended.recv_timeout(wait);
     }
 }
 
@@ -757,6 +768,7 @@ pub fn run<T, E, F: Fn() -> Result<T, E>>(
                 read: host.read.clone(),
                 write: host.write.clone(),
                 edit: host.edit.clone(),
+                further: host.further.clone(),
                 apps: host.apps.clone(),
                 assets: host.assets.clone(),
                 listen: host.listen,
@@ -1175,11 +1187,11 @@ pub(crate) fn pause(deadline: Instant, most: Duration) -> Checked<Duration> {
 
 /// What would quietly not work in a service that starts now. A line has the
 /// same words every time, and what differs is in its fields.
-fn notices(public: Option<&Path>, read: Option<&Path>) {
+fn notices<'a>(public: Option<&Path>, mut reads: impl Iterator<Item = &'a PathBuf>) {
     let seen = AT_START.load(Ordering::Relaxed);
     if seen & FILES != 0
-        && let (Some(public), Some(read)) = (public, read)
-        && public.starts_with(read)
+        && let Some(public) = public
+        && let Some(read) = reads.find(|read| public.starts_with(read))
     {
         announce(format_args!(
             "Public files are not sent without a route, because --read holds the --public folder. Give --read another folder public=\"{}\" read=\"{}\"",
@@ -1352,9 +1364,7 @@ fn configure_host(flags: &[String], serve_command: bool) -> Result<(), String> {
             {
                 host.env.push(value.clone())
             }
-            "--read" if host.read.is_none() => host.read = Some(folder(value)?),
-            "--write" if host.write.is_none() => host.write = Some(folder(value)?),
-            "--edit" if host.edit.is_none() => host.edit = Some(folder(value)?),
+            "--read" | "--write" | "--edit" => host.grant_folder(flag, value)?,
             "--public" if host.assets.is_none() => host.assets = Some(root(value)?),
             "--port" if serve_command && host.listen.is_none() => {
                 let port = value
@@ -1377,8 +1387,11 @@ fn configure_host(flags: &[String], serve_command: bool) -> Result<(), String> {
         host.listen = Some((Ipv4Addr::LOCALHOST, 8080).into());
     }
     // A file created in one folder and changed in another would be two files.
-    if let Some(edit) = &host.edit {
-        if host.write.get_or_insert_with(|| edit.clone()) != edit {
+    // So it is for the folders without a name, and for those of each name.
+    let slots = host.further.iter_mut().map(|f| (&mut f.write, &f.edit));
+    for (write, edit) in std::iter::once((&mut host.write, &host.edit)).chain(slots) {
+        let Some(edit) = edit else { continue };
+        if write.get_or_insert_with(|| edit.clone()) != edit {
             return Err(DENIED.into());
         }
         // Replacing a granted program would grant every other one.
@@ -1389,10 +1402,12 @@ fn configure_host(flags: &[String], serve_command: bool) -> Result<(), String> {
         }
     }
     // A writable public folder would publish whatever the program stores.
-    if let (Some(public), Some(write)) = (&host.assets, &host.write)
-        && (public.starts_with(write) || write.starts_with(public))
-    {
-        return Err(DENIED.into());
+    if let Some(public) = &host.assets {
+        let writes = host.further.iter().map(|f| &f.write);
+        let mut writes = std::iter::once(&host.write).chain(writes).flatten();
+        if writes.any(|write| public.starts_with(write) || write.starts_with(public)) {
+            return Err(DENIED.into());
+        }
     }
     if serve_command {
         host.listen
@@ -1566,11 +1581,20 @@ impl Host {
             reply = Some(answer);
             if all { Ok(()) } else { Err(NO_FILE) }
         };
+        let (name, file) = further(file);
+        let [_, create, edit] = match name {
+            None => [&self.read, &self.write, &self.edit],
+            Some(name) => {
+                let found = self.further.iter().find(|f| f.name == name);
+                let f = found.ok_or(DENIED)?;
+                [&f.read, &f.write, &f.edit]
+            }
+        };
         let done = if replace {
-            let root = Some(&self.edit).filter(|root| root.is_some());
+            let root = Some(edit).filter(|root| root.is_some());
             crate::disk::replace_by(root.ok_or("KS_EDIT")?, file, deadline, write).map(drop)
         } else {
-            whole(&self.write, file, deadline, false, |file| {
+            whole(create, file, deadline, false, |file| {
                 write(file).and_then(|()| kept(file))
             })
         };
@@ -1634,6 +1658,7 @@ impl Host {
             write: root,
             edit: root,
             public: &None,
+            others: &[],
         };
         match (name, args) {
             ("hostRead", [Val::Str(file)]) => {
@@ -1685,12 +1710,14 @@ impl Host {
                 Ok(Reply::Bytes(part.to_vec()))
             }
             ("hostRead", [Val::Str(file)]) => {
-                let (root, file) = scratch_or(&self.scratch, &self.read, file)?;
+                let (root, file) = self.to_read(file)?;
+                let (root, file) = scratch_or(&self.scratch, root, file)?;
                 let file = open_text(&root, file, deadline)?;
                 read_string(file, None, deadline).map(|(text, _)| Reply::Text(text))
             }
             ("hostReadBytes", [Val::Str(file), Val::Int(from), length]) => {
-                let (root, file) = scratch_or(&self.scratch, &self.read, file)?;
+                let (root, file) = self.to_read(file)?;
+                let (root, file) = scratch_or(&self.scratch, root, file)?;
                 part(&root, file, *from, length, deadline).map(Reply::Bytes)
             }
             ("hostRedisRead", [args]) => {
@@ -1770,7 +1797,7 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         "hostReceiveRaw" | "hostBodyParts" => 1,
         "hostExchange" | "hostWrite" | "hostSend" | "hostBodyAccept" | "hostBodySave"
         | "hostServiceBytes" => 2,
-        "hostEnv" | "hostStat" | "hostCreateFolder" | "hostAsk" | "hostAskHidden"
+        "hostNamed" | "hostEnv" | "hostStat" | "hostCreateFolder" | "hostAsk" | "hostAskHidden"
         | "hostPrintError" | "hostRoute" | "hostDigest" | "hostRandom" | "hostSetClock"
         | "hostErrorPage" | "hostExtend" => 1,
         "hostList" | "hostCopy" | "hostReplace" | "hostAppend" | "hostMove" | "hostDelete"
@@ -1924,6 +1951,11 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         return Host::within(&root, name, &inside, deadline).map_err(str::to_owned);
     }
     HOST.with_borrow_mut(|host| match (name, args.as_slice()) {
+        // Before each call of the service: see `service::frame_allowed`.
+        ("hostNamed", [Val::Str(names)]) => {
+            host.service.list(names);
+            Ok(Val::Null)
+        }
         ("hostExtend", [Val::Int(time)]) => host.extend(*time),
         ("hostExchange", [Val::Str(data), Val::Str(delimiter)]) => {
             crate::connect::exchange(host.connect.ok_or(DENIED)?, data, delimiter, deadline)
@@ -1987,7 +2019,8 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
             }
         }
         ("hostReadOrNull", [Val::Str(file), Val::Bool(bytes)]) => {
-            read_or_null(&host.read, file, *bytes, deadline)
+            let (root, file) = host.to_read(file)?;
+            read_or_null(root, file, *bytes, deadline)
         }
         ("hostReadLines", args @ [Val::Str(file), ..])
             if host.read.is_none() && carried_file(file).is_some() =>
@@ -2001,6 +2034,11 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
             if host.read.is_none() && carried_list(name, *deep).is_some() =>
         {
             carried_list(name, *deep).ok_or(DENIED)
+        }
+        ("hostReadLines", [Val::Str(file), rest @ ..]) => {
+            let (root, file) = host.to_read(file)?;
+            let args = [&[Val::Str(file.into())], rest].concat();
+            crate::lines::call(root, &args, deadline)
         }
         ("hostReadLines", args) => crate::lines::call(&host.read, args, deadline),
         (
@@ -2059,7 +2097,10 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
                     .map_err(|_| "KS_UTF8"),
             }
         }
-        ("hostWrite", [Val::Str(file), data]) => create(&host.write, file, data, deadline),
+        ("hostWrite", [Val::Str(file), data]) => {
+            let (root, file) = host.to_write(file)?;
+            create(root, file, data, deadline)
+        }
         ("hostTerminal", []) => Ok(crate::asking::screen(host.ask)),
         ("hostPrintError", [Val::Str(text)]) => {
             crate::runtime::report(format_args!("{}", &**text));
@@ -2133,9 +2174,10 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
                 body.bytes(*part, *from, *length, deadline).map(Val::Bytes)
             }),
         ("hostBodySave", [Val::Int(part), Val::Str(file)]) => {
+            let (root, file) = host.to_write(file)?;
             BODY.with_borrow_mut(|body| {
                 let body = body.as_mut().ok_or("KS_STREAM")?;
-                let saved = whole(&host.write, file, deadline, false, |file| {
+                let saved = whole(root, file, deadline, false, |file| {
                     body.copy(*part, file, deadline)?;
                     kept(file)
                 });
@@ -2183,10 +2225,11 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
             let found = host.files.info(root, raw, deadline, note)?;
             // The program can read this one itself, and may have a check of its
             // own before it answers with it. That needs no second address.
-            if raw.len() < file.len()
-                && !matches!(found, Val::Null)
-                && crate::files::below(root, raw, &host.read)
-            {
+            if raw.len() < file.len() && !matches!(found, Val::Null) && {
+                let further = host.further.iter().map(|f| &f.read);
+                let mut reads = std::iter::once(&host.read).chain(further);
+                reads.any(|read| crate::files::below(root, raw, read))
+            } {
                 note("It is below the --read folder, so only a route sends it");
                 return Ok(Val::Null);
             }
@@ -2220,7 +2263,10 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         ) => {
             host.listen.ok_or(DENIED)?;
             let public = name == "hostSendPublic";
-            let root = if public { &host.assets } else { &host.read };
+            let (root, file) = match public {
+                true => (&host.assets, &**file),
+                false => host.to_read(file)?,
+            };
             let folder = root.as_deref().ok_or(DENIED)?;
             let head = payload(head)?;
             let part = (*from, *length);
@@ -2274,17 +2320,166 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
             host.told(bytes[0], failed.as_ref());
             Ok(Val::Bool(true))
         }
-        (_, args) => {
-            let folders = Folders {
-                read: &host.read,
-                write: &host.write,
-                edit: &host.edit,
-                public: &host.assets,
-            };
-            crate::disk::call(name, args, &folders, deadline)
-        }
+        (_, args) => host.disk_call(name, args, deadline),
     })
     .map_err(String::from)
+}
+
+/// The folders of one `--read NAME=DIR`, `--write NAME=DIR` or
+/// `--edit NAME=DIR` and its neighbours. `NAME:file` is in one of them.
+#[derive(Clone, Default)]
+struct Further {
+    name: String,
+    read: Option<PathBuf>,
+    write: Option<PathBuf>,
+    edit: Option<PathBuf>,
+}
+
+/// As many names as a command line may give.
+const MOST_FURTHER: usize = 16;
+
+/// A name of a folder, in a flag and in front of a file name. One letter would
+/// read like a drive, and `temp` and `known` mean something else.
+fn folder_name(name: &str) -> bool {
+    (2..=32).contains(&name.len())
+        && name.starts_with(|c: char| c.is_ascii_lowercase())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        && !["temp", "known"].contains(&name)
+}
+
+/// The name and the folder of a flag value `NAME=DIR`. Any other value is a
+/// folder that has no name.
+pub(crate) fn named_flag(value: &str) -> (Option<&str>, &str) {
+    match value.split_once('=').filter(|(name, _)| folder_name(name)) {
+        Some((name, dir)) => (Some(name), dir),
+        None => (None, value),
+    }
+}
+
+/// The folder on the disk that a value of `--read`, `--write` or `--edit`
+/// grants. Whoever guards a folder reads the value as the run does.
+#[cfg(feature = "testing")]
+pub(crate) fn flag_folder(value: &str) -> Option<PathBuf> {
+    let dir = named_flag(value).1;
+    let path = match dir.strip_prefix("known:") {
+        Some(name) => known(name)?,
+        None => PathBuf::from(dir),
+    };
+    path.canonicalize().ok()
+}
+
+/// The folder and the file of a name `NAME:file`.
+fn further(name: &str) -> (Option<&str>, &str) {
+    match name
+        .split_once(':')
+        .filter(|(folder, _)| folder_name(folder))
+    {
+        Some((folder, rest)) => (Some(folder), rest),
+        None => (None, name),
+    }
+}
+
+impl Host {
+    /// `--read DIR`, or `--read NAME=DIR` for a folder of its own name. Each
+    /// is given once.
+    fn grant_folder(&mut self, flag: &str, value: &str) -> Checked<()> {
+        let (named, dir) = named_flag(value);
+        let slots = match named {
+            Some(name) => {
+                let at = self.further.iter().position(|f| f.name == name);
+                let at = match at {
+                    Some(at) => at,
+                    None if self.further.len() < MOST_FURTHER => {
+                        self.further.push(Further {
+                            name: name.to_owned(),
+                            ..Further::default()
+                        });
+                        self.further.len() - 1
+                    }
+                    None => return Err(DENIED),
+                };
+                let f = &mut self.further[at];
+                [&mut f.read, &mut f.write, &mut f.edit]
+            }
+            None => [&mut self.read, &mut self.write, &mut self.edit],
+        };
+        let [read, write, edit] = slots;
+        let slot = match flag {
+            "--read" => read,
+            "--write" => write,
+            _ => edit,
+        };
+        if slot.is_some() {
+            return Err(DENIED);
+        }
+        *slot = Some(folder(dir)?);
+        Ok(())
+    }
+
+    /// The `--read`, `--write` and `--edit` folders that go by `name`. A name
+    /// that no flag gave reaches nothing.
+    fn folders_of(&self, name: Option<&str>) -> Checked<[&Option<PathBuf>; 3]> {
+        match name {
+            None => Ok([&self.read, &self.write, &self.edit]),
+            Some(name) => {
+                let found = self.further.iter().find(|f| f.name == name);
+                let f = found.ok_or(DENIED)?;
+                Ok([&f.read, &f.write, &f.edit])
+            }
+        }
+    }
+
+    /// The folder to read and the name in it that `file` means.
+    fn to_read<'a>(&self, file: &'a str) -> Checked<(&Option<PathBuf>, &'a str)> {
+        let (name, file) = further(file);
+        Ok((self.folders_of(name)?[0], file))
+    }
+
+    /// The same for a new file.
+    fn to_write<'a>(&self, file: &'a str) -> Checked<(&Option<PathBuf>, &'a str)> {
+        let (name, file) = further(file);
+        Ok((self.folders_of(name)?[1], file))
+    }
+
+    /// A file operation of `disk`, with the folders that its names mean. A
+    /// move stays in one folder. A copy reads from one and creates in one.
+    fn disk_call(&mut self, name: &str, args: &[Val], deadline: Instant) -> Checked<Val> {
+        let two = matches!(name, "hostCopy" | "hostMove");
+        let part = |at: usize| match args.get(at) {
+            Some(Val::Str(file)) => further(file),
+            _ => (None, ""),
+        };
+        let first = part(0).0;
+        let second = if two { part(1).0 } else { first };
+        if name == "hostMove" && first != second {
+            return Err(DENIED);
+        }
+        let mut args = args.to_vec();
+        for (at, arg) in args.iter_mut().enumerate().take(if two { 2 } else { 1 }) {
+            if matches!(arg, Val::Str(_)) && part(at).0.is_some() {
+                *arg = Val::Str(part(at).1.into());
+            }
+        }
+        let [read, _, edit] = self.folders_of(first)?;
+        let [_, write, _] = self.folders_of(second)?;
+        let every = self.further.iter();
+        let every = every.flat_map(|f| [&f.read, &f.write, &f.edit]);
+        let others: Vec<_> = [&self.read, &self.write, &self.edit]
+            .into_iter()
+            .chain(every)
+            .cloned()
+            .collect();
+        let folders = Folders {
+            read,
+            write,
+            edit,
+            public: &self.assets,
+            others: &others,
+        };
+        crate::disk::call(name, &args, &folders, deadline)
+    }
 }
 
 /// The folders this run was granted.
@@ -2293,6 +2488,8 @@ pub(crate) struct Folders<'a> {
     pub(crate) write: &'a Option<PathBuf>,
     pub(crate) edit: &'a Option<PathBuf>,
     pub(crate) public: &'a Option<PathBuf>,
+    /// Every further folder of the run, which stays where it is like these.
+    pub(crate) others: &'a [Option<PathBuf>],
 }
 
 /// The time a person takes to answer is not the script's.
@@ -3750,7 +3947,9 @@ impl Host {
                     }
                 }
                 if serve {
-                    notices(self.assets.as_deref(), self.read.as_deref());
+                    let further = self.further.iter().map(|f| &f.read);
+                    let reads = std::iter::once(&self.read).chain(further).flatten();
+                    notices(self.assets.as_deref(), reads);
                 }
                 // Asked beside the first requests, as a provider may start slowly.
                 if serve && let Some(provider) = self.provider.clone() {

@@ -107,6 +107,7 @@ The line is JSON, whatever `--log-format` says.
 | Its own lines | What the function logs is written, and not given to it again |
 | A call to its own site | A function that asks its own site can fail a request there, which gives it a line again, up to 60 in a minute |
 | A failure in it | One `NOTE` on standard error, with the code |
+| `echo` in it | Not for output: `kscript run` drops it, and a built program prints it among its own. Use `kscript/log` |
 | `kscript serve` | Needs the function. It keeps the one it started with: restart after you change it |
 | `kscript run` | Gives the lines of a script that has the function. The failure that stops a script is no log line |
 | Start | The function's thread runs the program again for each line and goes to the function at once, so it sees no `var` of your script |

@@ -292,6 +292,10 @@ pub(crate) const ENVIRONMENT: &[(&str, &str)] = &[
         "Internal: set for the processes that `kscript test --parallel` starts.",
     ),
     (
+        "KSCRIPT_UPDATE_AGAIN",
+        "Internal: the updater asks its helper to install the release in use again.",
+    ),
+    (
         "KSCRIPT_UPDATE_CLI",
         "Internal: the updater passes the CLI path to its helper.",
     ),
@@ -318,6 +322,10 @@ pub(crate) const ENVIRONMENT: &[(&str, &str)] = &[
     (
         "KSCRIPT_ALLOW_PLAIN_HTTP",
         "Internal: allowPlainHttp of the application, one entry a line, set for its provider.",
+    ),
+    (
+        "KSCRIPT_SERVE_MIGRATE",
+        "1 makes `kscript serve` run the migrations that wait, as `--migrate` does. Unset, empty or 0 does not.",
     ),
     (
         "KSCRIPT_SERVE_WORKERS",

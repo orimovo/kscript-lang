@@ -204,6 +204,13 @@ impl Module {
     }
 
     /// The identity of the package the file belongs to.
+    /// The further databases that the application lists on this package.
+    pub(crate) fn databases(&self) -> impl Iterator<Item = &str> {
+        let listed = self.manifest.as_ref();
+        let listed = listed.and_then(|m| m["databasesDelegated"].as_array());
+        listed.into_iter().flatten().filter_map(Value::as_str)
+    }
+
     pub(crate) fn package(&self) -> Option<&str> {
         self.manifest.as_ref()?["name"].as_str()
     }
@@ -1714,6 +1721,7 @@ struct Dependency {
     write: bool,
     edit: bool,
     handlers: bool,
+    databases: Vec<String>,
     #[cfg(feature = "host")]
     grants: Grants,
     // Only source libraries have a local path. Tools never enter a source graph.
@@ -1743,6 +1751,15 @@ impl Dependency {
         let listen = fields.get("listen");
         let (write, edit) = (fields.get("write"), fields.get("edit"));
         let handlers = fields.get("handlers");
+        // The further databases that the program may reach, by name. Only
+        // beside the grant of the service, on the package that has `sql.on`.
+        let databases = match fields.get("databases") {
+            None => Vec::new(),
+            Some(list) if application && id == SQL && service.is_some() => {
+                database_names(list).ok_or_else(manifest_error)?
+            }
+            Some(_) => return Err(manifest_error()),
+        };
         let published = fields.contains_key("sha256") || fields.contains_key("commit");
         if published && !(application && publisher::line(id, value)) {
             return Err(manifest_error());
@@ -1794,6 +1811,7 @@ impl Dependency {
                 + usize::from(write.is_some())
                 + usize::from(edit.is_some())
                 + usize::from(handlers.is_some())
+                + usize::from(fields.contains_key("databases"))
         {
             return Err(manifest_error());
         }
@@ -1848,6 +1866,7 @@ impl Dependency {
             write: write.is_some(),
             edit: edit.is_some(),
             handlers: handlers.is_some(),
+            databases,
             #[cfg(feature = "host")]
             grants,
             tool_version: value["version"]
@@ -1857,6 +1876,28 @@ impl Dependency {
             published: published.then(|| value.clone()),
         })
     }
+}
+
+/// The package whose `sql.on(NAME)` reaches a further database.
+pub(crate) const SQL: &str = "kscript/sql";
+
+/// `"databases": ["reports"]`: 1 to 16 names, each once and as the settings of
+/// the provider allow them.
+fn database_names(list: &Value) -> Option<Vec<String>> {
+    let plain =
+        |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"_-".contains(&byte);
+    let mut names = Vec::new();
+    for name in list.as_array()? {
+        let name = name.as_str()?;
+        if !(1..=64).contains(&name.len())
+            || !name.bytes().all(plain)
+            || names.iter().any(|taken| taken == name)
+        {
+            return None;
+        }
+        names.push(name.to_owned());
+    }
+    (1..=16).contains(&names.len()).then_some(names)
 }
 
 fn identifier_part(part: &str) -> bool {
@@ -2938,6 +2979,12 @@ impl<'a> Graph<'a> {
         let write_access = direct.is_some_and(|d| d.write);
         let edit_access = direct.is_some_and(|d| d.edit);
         let handlers = direct.is_some_and(|d| d.handlers);
+        let databases = direct.map(|d| d.databases.clone()).unwrap_or_default();
+        if !databases.is_empty()
+            && let Some(info) = manifest.as_mut()
+        {
+            Rc::make_mut(info)["databasesDelegated"] = json!(databases);
+        }
         #[cfg(feature = "host")]
         let grants = direct.map(|d| d.grants.clone()).unwrap_or_default();
         #[cfg(feature = "host")]

@@ -198,6 +198,15 @@ fn what_could_be_turned_against_the_person_is_refused() {
         p.failures(&["--permit", "--write", folder.to_str().unwrap()]),
         ["KS_TEST_PERMIT"]
     );
+    // So it is for a folder that has a name.
+    let named = format!("tools={}", folder.display());
+    for flag in ["--write", "--edit"] {
+        assert_eq!(
+            p.failures(&["--permit", flag, &named]),
+            ["KS_TEST_PERMIT"],
+            "{flag}"
+        );
+    }
     // The same checks as the flags.
     p.permit(json!({"permit":{"listen":"0.0.0.0:80"}}));
     assert_eq!(p.failures(&["--permit"]), ["KS_GRANT"]);

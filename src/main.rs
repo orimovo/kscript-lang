@@ -879,6 +879,9 @@ fn command(
             {
                 stylesheet_watch(modules[0].root().to_owned(), public[1].clone().into());
             }
+            // Checked and locked, and nothing listens yet.
+            #[cfg(feature = "ide")]
+            local_service::migrate_as_asked(modules[0].root(), locked)?;
             // The page shows lines of the project. `--locked` is how a site in
             // use starts, so it never has one.
             #[cfg(feature = "ide")]
@@ -1514,7 +1517,12 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         if modules::at_once() || args.iter().any(|arg| arg == "--jobs") {
             runs_jobs(&args)?;
         }
-        if let Some(migrate) = local_service::expand(&mut args)? {
+        let asked = local_service::migrate_flag(&mut args)?;
+        let local = local_service::expand(&mut args)?;
+        if asked && local.is_none() {
+            local_service::ask_to_migrate(&args)?;
+        }
+        if let Some(migrate) = local {
             match &mut lifecycle {
                 Some(plan) => plan.migrate = Some(migrate),
                 None => migrate(&[])?,

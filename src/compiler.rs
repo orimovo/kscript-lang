@@ -570,6 +570,8 @@ struct Context<'a> {
     local_constants: Vec<HashMap<&'a str, Option<usize>>>,
     /// Whether every result of a function is written: see `written.rs`.
     written: std::cell::RefCell<HashMap<usize, bool>>,
+    /// The further databases that the application lists for this program.
+    databases: Vec<String>,
     constant_values: Vec<Constant>,
     program: Program,
     deferred: Vec<DeferredBody>,
@@ -1026,6 +1028,11 @@ impl<'a> Context<'a> {
             constants: vec![HashMap::new(); modules.len()],
             local_constants: vec![HashMap::new(); modules.len()],
             written: Default::default(),
+            databases: modules
+                .iter()
+                .flat_map(Module::databases)
+                .map(str::to_owned)
+                .collect(),
             constant_values: vec![],
             program: Program::default(),
             strings: HashMap::new(),
@@ -6429,6 +6436,16 @@ impl Compiler<'_, '_> {
                     };
                     self.emit(default);
                 }
+                // The host opens no database that the program does not list.
+                // Sent also without one, so that no earlier list stays.
+                if n == "hostService" {
+                    let names = self.cx.databases.join(",");
+                    let names = self.key(&names);
+                    self.emit(Op::String(names));
+                    let told = self.key("hostNamed");
+                    self.emit(Op::Host(told));
+                    self.emit(Op::Pop);
+                }
                 let key = self.key(n);
                 self.emit(Op::Host(key));
                 return Ok(result.into());
@@ -6732,6 +6749,22 @@ impl Compiler<'_, '_> {
         Ok(kind)
     }
 
+    /// `sql.on("reports")` names a database that the application lists. A name
+    /// that only the run can tell is for the host.
+    fn listed_database(&self, args: &[Arg]) -> Result<()> {
+        let Some(value) = args.first().map(|arg| &arg.value) else {
+            return Ok(());
+        };
+        match &value.kind {
+            E::Str(name) if !self.cx.databases.contains(name) => Err(err(
+                "KS_GRANT",
+                span(value),
+                "The application does not list this database. Add its name under \"databases\" of \"kscript/sql\" in kscript.json",
+            )),
+            _ => Ok(()),
+        }
+    }
+
     fn bind_parts(
         &mut self,
         owner: usize,
@@ -6740,6 +6773,9 @@ impl Compiler<'_, '_> {
         receiver: Option<(&str, &Expr)>,
     ) -> Result<String> {
         let f = self.cx.functions[id - 1].1;
+        if f.name == "on" && self.cx.modules[owner].package() == Some(crate::modules::SQL) {
+            self.listed_database(args)?;
+        }
         let model = self.receiver_model.take();
         // A picked call may add no run-time check of its own.
         let picked = std::mem::take(&mut self.picked_call);

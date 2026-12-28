@@ -568,6 +568,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
                 pub fn allow_plain(_:Option<String>){}
                 impl Service {
                     pub fn help(&mut self,_:usize){}
+                    pub fn list(&mut self,_:&str){}
                     pub fn done(&mut self){}
                     pub fn ready(&mut self,_:&std::path::Path,_:&[crate::values::Val],_:std::time::Instant)->bool{true}
                     pub fn call(&mut self,_:&std::path::Path,_:&crate::values::Val,_:bool,_:std::time::Instant)->Result<crate::system::Reply,&'static str>{Err("KS_GRANT")}
