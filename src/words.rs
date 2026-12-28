@@ -27,7 +27,7 @@ pub const TURNS: &str = "turns";
 pub const LOGGED: &str = "logged";
 /// The origins and buckets that the application lets its provider ask over
 /// plain HTTP, one a line.
-#[cfg(feature = "host")]
+#[allow(dead_code)] // Only a build with a host has a provider.
 pub const PLAIN_HTTP: &str = "plain_http";
 /// The mark of a built `schedule.kscript`: nobody watches it, so its run has a
 /// step budget.

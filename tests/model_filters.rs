@@ -84,7 +84,7 @@ echo Book->most(.pages, .sold)
 echo Book->most(.sold)
 fn big(least: int): string => Book()->where(.pages >= least + 1)
 echo big(3)
-echo Book->where(.pages > .id)"
+echo Author->where(.chief == .id)"
         ),
         &[
             &more,
@@ -114,7 +114,7 @@ echo Book->where(.pages > .id)"
             &format!("pages {sold}"),
             "sold null",
             &leaf("pages", "ge", "4"),
-            "{field: pages, op: gt, other: id}",
+            "{field: chief, op: eq, other: id}",
         ],
     );
 }
@@ -160,6 +160,9 @@ fn a_condition_that_does_not_fit_the_model_is_refused() {
         ("Book->where(.pages)", "KS_TYPE", "pages"),
         ("Book->where(300 < .pages)", "KS_ARGUMENT", "300 < .pages"),
         ("Book->where(.pages > .pages)", "KS_ARGUMENT", "pages"),
+        // A plain number is no ID, on either side.
+        ("Book->where(.pages > .id)", "KS_TYPE", "id"),
+        ("Book->where(.id == .pages)", "KS_TYPE", "pages"),
         ("Book->where(.pages > .pagez)", "KS_ENUM", "pagez"),
         ("Book->where(.pages == .title)", "KS_TYPE", "title"),
         ("Book->where(.pages in .id)", "KS_ARGUMENT", ".id"),

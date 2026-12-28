@@ -282,6 +282,12 @@ impl Compiler<'_, '_> {
             let text = "Only a number or a text has an order. Use == or !=";
             return Err(err("KS_TYPE", at, text));
         }
+        // A number that happens to equal an ID says nothing about the row.
+        let model = |id: Option<usize>| id.is_some_and(|id| self.cx.model_id(id).is_some());
+        if model(first) != model(last) {
+            let text = format!("{other} cannot be compared with {field}");
+            return Err(err("KS_TYPE", at, &text));
+        }
         if let Some(id) = first {
             self.same_model_id(id, last, at)?;
         }
