@@ -1526,6 +1526,9 @@ impl Host {
                 if self.read.is_none() && carried_file(file).is_some() =>
             {
                 let bytes = carried_file(file).ok_or(DENIED)?;
+                if bytes.len() > MAX_BYTES {
+                    return Err(LIMIT);
+                }
                 let text = std::str::from_utf8(bytes).map_err(|_| "KS_UTF8")?;
                 Ok(Reply::Text(text.to_owned()))
             }
@@ -1821,6 +1824,9 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
             if host.read.is_none() && carried_file(file).is_some() =>
         {
             let found = carried_file(file).ok_or(DENIED)?;
+            if found.len() > MAX_BYTES {
+                return Err(LIMIT);
+            }
             match bytes {
                 true => Ok(Val::Bytes(found.to_vec().into())),
                 false => std::str::from_utf8(found)

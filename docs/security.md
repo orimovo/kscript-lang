@@ -155,7 +155,7 @@ Decided 24 December (user): `--write` never touches a file that is there, and `-
 | `--write DIR` | New files and folders. With `--read`, copies of files up to 64 MiB. What a visitor or another server sent, [as a new file](#files-from-outside) | `hostWrite`, `hostCreateFolder`, `hostCopy`, `hostBodyAccept`, `hostBodySave`, `hostServiceSave` |
 | `--edit DIR` | The same as `--write`, and replacing, extending, moving and deleting | `hostReplace`, `hostAppend`, `hostMove`, `hostDelete`, `hostServiceReplace` |
 
-In place of `DIR`, `--read`, `--write` and `--edit` take `known:home`, `known:desktop`, `known:documents`, `known:downloads`, `known:music`, `known:pictures` or `known:videos`: your own folder of that name. Linux reads where you moved it from `user-dirs.dirs`. On Windows a moved folder is not followed.
+In place of `DIR`, `--read`, `--write` and `--edit` take `known:home`, `known:desktop`, `known:documents`, `known:downloads`, `known:music`, `known:pictures` or `known:videos`: your own folder of that name. Linux reads where you moved it from `user-dirs.dirs`. On Windows a moved folder is not followed. A folder that is a link, such as a `Downloads` that leads to another disk, is followed to where it leads.
 
 | Rule | Detail |
 | --- | --- |
@@ -668,6 +668,8 @@ The HTTP adapter sends strict headers, same-origin redirects and no cross-site c
 | It needs `kscript/http` 0.3.0-rc.8. An older adapter with this key is `KS_MANIFEST` | It would ignore the key |
 
 Tests: `tests/http_policy.rs`, `modules::site`, and `tests/signed_in.py` of kscript-libraries.
+
+An environment can also have `headers`, as in `"environments": {"staging": {"headers": {"Server": "shop-staging"}}}`. They follow the rules of `http.headers`, replace a project header of the same name in that environment, and are in the lock as `http.headers.staging:…`. A dependency manifest cannot give them.
 
 Each entry is an exact value. A dependency manifest with `http` is `KS_MANIFEST`. A new or widened entry stops with `KS_LOCK_DRIFT` until `kscript lock`, and the values are fixed into a standalone build. A build without the `host` feature, such as the production `kscript`, refuses a manifest with `http` as `KS_MANIFEST`. A library can select a declared value, so declare only values that are safe for every response. A library delegated raw `listen` writes its own responses and is not bound by these entries.
 

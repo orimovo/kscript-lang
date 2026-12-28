@@ -1005,7 +1005,21 @@ fn print_result(text: &str, json_mode: bool, key: &str) {
     }
 }
 
+/// Set for the docs that `serve --with-docs` starts.
+pub(crate) const BESIDE: &str = "KSCRIPT_DOCS_BESIDE";
+
+/// Ends this process when the server that started it is gone.
+fn end_with_the_server() {
+    if std::env::var_os(BESIDE).is_some() {
+        std::thread::spawn(|| {
+            let _ = io::copy(&mut io::stdin().lock(), &mut io::sink());
+            std::process::exit(0);
+        });
+    }
+}
+
 pub(crate) fn run(args: &[String], json_mode: bool, human: bool) -> Result<ExitCode> {
+    end_with_the_server();
     let usage = || crate::usage();
     let mut options = Options::default();
     let (mut port, mut export, mut quickstart, mut reference, mut print) =
@@ -1020,10 +1034,7 @@ pub(crate) fn run(args: &[String], json_mode: bool, human: bool) -> Result<ExitC
     if let [flag] = args
         && flag == "--project"
     {
-        let page = crate::project_docs::markdown(Path::new("."));
-        let failed = |_| diagnostic("KS_DOCS_EXPORT", "Cannot write .kscript/docs/project.md");
-        fs::create_dir_all(".kscript/docs").map_err(failed)?;
-        fs::write(".kscript/docs/project.md", page).map_err(failed)?;
+        crate::project_docs::write(Path::new("."))?;
         crate::terminal::result(&[], &json!({"file":".kscript/docs/project.md"}), human);
         return Ok(ExitCode::SUCCESS);
     }

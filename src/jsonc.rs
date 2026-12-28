@@ -35,7 +35,8 @@ pub(crate) fn plain(text: String) -> String {
                     at += length + 4;
                     continue;
                 }
-                (before, comma) = (b'/', None);
+                // Looking for its end from every later place took very long.
+                break;
             }
             (b',', _) => {
                 // `[,]` and `,,` stay wrong.

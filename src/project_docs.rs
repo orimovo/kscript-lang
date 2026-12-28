@@ -51,6 +51,44 @@ fn declared(line: &str) -> Option<&str> {
     })
 }
 
+/// Writes the page to `.kscript/docs/project.md`. A project that was cloned
+/// can hold a link there, or on the way, to a file of the person's own, so
+/// none is followed: the text goes to a new file that takes the name.
+pub(crate) fn write(root: &Path) -> crate::Result<()> {
+    let failed = || {
+        crate::diagnostic(
+            "KS_DOCS_EXPORT",
+            "Cannot write .kscript/docs/project.md. It and its folders must not be links",
+        )
+    };
+    let page = markdown(root);
+    let mut folder = root.to_owned();
+    for part in [".kscript", "docs"] {
+        folder.push(part);
+        match fs::create_dir(&folder) {
+            Err(error) if error.kind() != std::io::ErrorKind::AlreadyExists => return Err(failed()),
+            _ => {}
+        }
+        if !crate::modules::regular(&folder).is_ok_and(|meta| meta.is_dir()) {
+            return Err(failed());
+        }
+    }
+    let file = folder.join("project.md");
+    if file.symlink_metadata().is_ok()
+        && !crate::modules::regular(&file).is_ok_and(|meta| meta.is_file())
+    {
+        return Err(failed());
+    }
+    let new = folder.join(format!(".project-{}", std::process::id()));
+    let written = fs::File::create_new(&new)
+        .and_then(|mut to| std::io::Write::write_all(&mut to, page.as_bytes()))
+        .and_then(|()| fs::rename(&new, &file));
+    written.map_err(|_| {
+        let _ = fs::remove_file(&new);
+        failed()
+    })
+}
+
 pub(crate) fn markdown(root: &Path) -> String {
     let mut files = vec![];
     sources(root, "", &mut files);
@@ -124,5 +162,33 @@ mod tests {
             text.contains("- `fn home(): string`: The home page."),
             "{text}"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_at_the_page_or_on_the_way_is_not_followed() {
+        use std::os::unix::fs::symlink;
+        let root = std::env::temp_dir().join(format!("ks-project-link-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("project/.kscript/docs")).unwrap();
+        std::fs::create_dir_all(root.join("home")).unwrap();
+        std::fs::write(root.join("home/profile"), "mine").unwrap();
+        let project = root.join("project");
+        symlink(
+            root.join("home/profile"),
+            project.join(".kscript/docs/project.md"),
+        )
+        .unwrap();
+        assert!(super::write(&project).is_err());
+        std::fs::remove_dir_all(project.join(".kscript")).unwrap();
+        symlink(root.join("home"), project.join(".kscript")).unwrap();
+        assert!(super::write(&project).is_err());
+        assert_eq!(
+            std::fs::read_to_string(root.join("home/profile")).unwrap(),
+            "mine"
+        );
+        assert!(!root.join("home/docs").exists());
+        std::fs::remove_file(project.join(".kscript")).unwrap();
+        assert!(super::write(&project).is_ok());
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

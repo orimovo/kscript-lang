@@ -2276,8 +2276,16 @@ fn docs_beside(args: &mut Vec<String>) -> Result<Option<Beside>> {
         }
         port = args.remove(at);
     }
+    // The docs hold one end of a pipe and end when it closes, so they also
+    // end when this process is killed.
     let child = this_program(false)
-        .and_then(|mut command| command.args(["docs", "--port", &port]).spawn())
+        .and_then(|mut command| {
+            command
+                .args(["docs", "--port", &port])
+                .env(docs::BESIDE, "1")
+                .stdin(std::process::Stdio::piped())
+                .spawn()
+        })
         .map_err(|_| diagnostic("KS_DOCS_IO", "The docs could not be started"))?;
     Ok(Some(Beside(child)))
 }
