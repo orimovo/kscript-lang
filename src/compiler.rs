@@ -618,6 +618,26 @@ fn rule_literal(e: &Expr, blocks: &Blocks<'_>) -> Option<std::result::Result<Val
     literal(e, blocks)
 }
 
+/// The text of a number written where a decimal goes, so that it is exact and
+/// never a binary fraction first, and how many instructions the number built.
+fn written_decimal(e: &Expr) -> Option<(Expr, usize)> {
+    let number = |e: &Expr| match &e.kind {
+        E::Int(n) => Some(n.to_string()),
+        E::Float(n) if n.is_finite() => Some(format!("{n}")),
+        _ => None,
+    };
+    let (text, built) = match &e.kind {
+        E::Unary(sign, of) if sign == "-" => (format!("-{}", number(of)?), 2),
+        _ => (number(e)?, 1),
+    };
+    let written = Expr {
+        kind: E::Str(text),
+        start: e.start,
+        end: e.end,
+    };
+    Some((written, built))
+}
+
 // The declared type a `#id[]` list holds.
 pub(crate) fn item_rule(t: &str) -> Option<usize> {
     rule_id(t.trim_end_matches('?').strip_suffix("[]")?)
@@ -3226,6 +3246,18 @@ impl Compiler<'_, '_> {
             .ok_or_else(|| self.unknown_name(name))
     }
     fn cast(&mut self, actual: &str, expected: &str, value: Option<&Expr>) -> Result<()> {
+        // A number written where a decimal goes is read from its digits, so
+        // the binary fraction that was just built is taken back.
+        if expected.trim_end_matches('?') == "decimal"
+            && matches!(actual, "int" | "float")
+            && let Some((written, built)) = value.and_then(written_decimal)
+        {
+            let kept = self.body.ops.len().saturating_sub(built);
+            self.body.ops.truncate(kept);
+            self.spans.truncate(kept);
+            let actual = self.expr(&written)?;
+            return self.cast(&actual, expected, Some(&written));
+        }
         let start = self.body.ops.len();
         self.cast_argument(actual, expected, value, false)?;
         if let Some(value) = value {
@@ -4129,6 +4161,8 @@ impl Compiler<'_, '_> {
             ("money", "/", "money") | ("duration", "/", "duration") => "float",
             ("duration" | "money", "*" | "/", "int" | "float") => left,
             ("int" | "float", "*", "duration" | "money") => right,
+            ("decimal", "+" | "-" | "*" | "/" | "%", "decimal" | "int")
+            | ("int", "+" | "-" | "*" | "/" | "%", "decimal") => "decimal",
             _ if left.contains('|') || right.contains('|') => "any",
             _ => {
                 return Err(err(
@@ -5244,7 +5278,11 @@ impl Compiler<'_, '_> {
                 if matches!(op.as_str(), "==" | "!=" | "===" | "!==") {
                     self.refuse_listed_member(b, &l)?;
                 }
-                let r = if matches!(op.as_str(), "==" | "!=" | "===" | "!==")
+                let r = if l == "decimal" && written_decimal(b).is_some() {
+                    let written = self.expr(b)?;
+                    self.cast(&written, "decimal", Some(b))?;
+                    "decimal".into()
+                } else if matches!(op.as_str(), "==" | "!=" | "===" | "!==")
                     && let Some(t) = self.contextual(b, &l)
                 {
                     t

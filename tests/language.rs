@@ -1355,3 +1355,18 @@ fn a_value_of_a_written_type_needs_no_quotes_when_its_shape_is_clear() {
         "6"
     );
 }
+
+/// Parity row 02-010.
+#[test]
+fn a_decimal_adds_and_compares_exactly() {
+    let source = "let a: decimal = 0.1\nlet b: decimal = \"0.20\"\nlet c = a + b\necho \"{c} {c == 0.3} {a * 3} {1 - a} {b > a}\"\nlet d: decimal = 10\necho \"{d / 3} {(d / 3)->round(2)} {d % 3} {c->toFloat()}\"\nstruct Line { net: decimal }\nlet l = Line(net: -19.99)\nlet xs: list<decimal> = [0.1, 0.1, 0.1]\necho \"{l.net * 3} {xs->sum()} {l->toJson()} {0.1 + 0.2}\"\n";
+    let shown = "0.3 true 0.3 0.9 true\n3.333333333333333333 3.33 1 0.3\n-59.97 0.3 {\"net\":\"-19.99\"} 0.3";
+    let s = Script::new(source);
+    assert_eq!(s.run(), shown);
+    s.native(&s.0.join("main.test.kscript"), &format!("{shown}\n"), 0);
+    // A float that the program computed is not exact, so it takes no part.
+    Script::new("let a: decimal = 1\nlet f = 0.5 + 1.0\necho a + f\n")
+        .fails("check", "KS_OPERATOR");
+    Script::new("let a: decimal = \"1,5\"\n").fails("check", "KS_DECIMAL");
+    Script::new("let a: decimal = 1\nlet z: decimal = 0\necho a / z\n").fails("run", "KS_DIV_ZERO");
+}

@@ -8,7 +8,7 @@ use std::rc::Rc;
 pub const TYPES: &[&str] = &[
     "int", "float", "bool", "null", "string", "list", "map", "money", "duration", "handle",
     "email", "uuid", "filePath", "ip", "cidr", "mac", "port", "hex", "slug", "semver", "date",
-    "datetime", "function", "bytes", "regex",
+    "datetime", "function", "bytes", "regex", "decimal",
 ];
 
 pub const FIELDS: &[(&str, &str, &str)] = &[
@@ -1067,6 +1067,10 @@ impl Val {
             ("string", Uuid(s) | Handle(s)) => Ok(Str(s)),
             ("string", Native(n)) => Ok(Str(n.text())),
             ("port", Int(n)) => Ok(Native(Domain::port(n)?)),
+            // A number of data, such as of JSON, is taken by its shortest digits.
+            ("decimal", v @ (Int(_) | Float(_))) => {
+                Ok(Native(Domain::parse("decimal", &v.text())?))
+            }
             ("int", Native(Domain::Port(n))) => Ok(Int(n.into())),
             ("string", v @ (Email(_) | Path(_) | Money(..) | Duration(_))) => {
                 Ok(Str(v.checked_text()?.into()))
@@ -1257,7 +1261,9 @@ impl Val {
             Int(n) => out.format(format_args!("{n}")),
             // Keep the type visible: 3.0 is a float and 3 is an int.
             Float(n) => {
-                out.format(format_args!("{n}"))?;
+                // Fifteen digits, so that 0.1 + 0.2 reads 0.3. JSON keeps all.
+                let shown = format!("{n:.14e}").parse::<f64>().unwrap_or(*n);
+                out.format(format_args!("{shown}"))?;
                 if n.fract() == 0.0 {
                     out.push(".0")?;
                 }
@@ -1571,6 +1577,9 @@ impl Val {
                 return Ok(Str(s.into()));
             }
             _ => {}
+        }
+        if let Some(made) = crate::domain::decimal_arithmetic(&self, op, &right) {
+            return made;
         }
         match (self, op, right) {
             (Native(Domain::Ip(ip)), "+", Int(n)) | (Int(n), "+", Native(Domain::Ip(ip))) => {

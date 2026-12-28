@@ -13,6 +13,21 @@ let total = price * 3    // GBP59.97
 let timeout = 5m + 30s
 ```
 
+## Decimal
+
+A `decimal` is an exact number of base 10, for sums that a `float` gets wrong: `let tax: decimal = 0.1`. A number written where a decimal goes is read from its digits.
+
+| Operation | Result |
+| --- | --- |
+| `+`, `-`, `*`, `%` with a decimal or an `int` | Exact |
+| `/` | Exact when it ends, else rounded at the 18th digit after the point, half away from zero |
+| `==`, `<`, `>` | By value |
+| A `float` that the program computed | `KS_OPERATOR`: convert the decimal with `->toFloat()` |
+| `->round(places)`, `->toFloat()`, `->toString()` | |
+| JSON | Written as text, so no digit is lost. Data may give a number or text |
+
+It holds 34 digits, 18 of them after the point; more is `KS_OVERFLOW`. A plain `float` prints 15 significant digits, so `0.1 + 0.2` reads `0.3`; JSON keeps them all.
+
 A value needs no quotes after a written type when its shape can be nothing else: `let site: string = https://example.com/`, `let who: email = joan@example.com`, `let v: semver = 1.2.3`, and likewise `ip`, `cidr`, `uuid`, `date` and `datetime`. It ends at a space, `,`, `;`, `)` or `}`. Anywhere else `//` starts a comment. A path keeps its quotes, as `/` starts a pattern there.
 
 The domain of an email may be written in any language. It is kept in its ASCII form: `"joan@bücher.example"` is `joan@xn--bcher-kva.example`, so two domains that look alike never print alike. A label that mixes Latin, Greek and Cyrillic letters, or uses full-width or mathematical stand-ins, is refused. The part before `@` takes ASCII only.
@@ -397,7 +412,6 @@ None of these exists yet. A binding such as `let u: url = "https://example.com"`
 | `password` | Explicit reveal only, redacted logging, debugger previews, traces, serialisation and validation errors |
 | `url`, `domain` | Canonical round trips, equality and hashing |
 | `slashPath`, `mime`, `base64` | Platform separators, encoding failures and representation stability |
-| `decimal` | Rounding and overflow |
 | `color`, `country` | Normalisation and packed representation |
 
 An expression in the type remains a design example. Write a function and name it with [`check:`](language.md#your-own-tidying-and-check).
