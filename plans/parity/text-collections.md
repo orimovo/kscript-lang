@@ -1,6 +1,6 @@
 # Text and lists: old KScript against native
 
-[All areas](README.md). 106 of 109 work.
+[All areas](README.md). 107 of 109 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -102,7 +102,7 @@
 | 03-096 | Write rows as CSV, with the columns picked and ordered | ✅ Works |  | library:csv `encode(rows)` for lists of text (kscript-csv/src/index.kscript:71). Two lines turn maps into rows: `rows->map(fn(r) => headers->map(fn(h) => "{r[h] ?? ""}"))->prepend(headers)`. The header is always named by you. Size limits are 03-095 Test: kscript-csv/src/csv.test.kscript |  |  |
 | 03-097 | Save a CSV to a file, and read one back | ✅ Works |  | library:io writeText and readText. writeText only makes new files (KS_EXISTS), so saving the same report twice is area 05 (05-024) |  |  |
 | 03-098 | Convert from one format to another in one call | ✅ Works |  | Two calls: `text->convert(from: yaml)->toJson()` |  |  |
-| 03-099 | A broken csv, json or yaml text block, or a variable declared csv, reported before running | 🔨 Partly | low | `check` warns (`KS_BAD_JSON`) about a ```` ```json ```` block that is not JSON (tests/lint.rs) | Only an unpaired quote in csv and tab indentation in yaml are reported (`KS_BAD_CSV`, `KS_BAD_YAML`); the rest comes with 04-007 |  |
+| 03-099 | A broken csv, json or yaml text block, or a variable declared csv, reported before running | ✅ Works, written differently | low | `check` warns about a ```` ```json ```` block that is not JSON (`KS_BAD_JSON`), a ```` ```csv ```` block with a stray quote or a control character, and a ```` ```yaml ```` block with a tab as indentation, an unclosed bracket, a second `: ` or a key that is there twice (tests/lint.rs). What depends on a setting of the reader, such as rows of different lengths, is found when the program runs | | |
 | 03-100 | Find a drawn shape in text or a grid | ✅ Works |  | library:mask define and find (kscript-mask/src/index.kscript:111,406). Each match has kind, points and captures Test: kscript-mask/src/mask.test.kscript |  |  |
 | 03-101 | Symbols that stand for a list of values or anything, cells that must agree, several masks at once | ✅ Works |  | library:mask `mask.any()`, a list of values, `mask.capture()`, a list of masks (kscript-mask/src/index.kscript:67,75,406). A regex or function as a symbol is 03-104 Test: kscript-mask/src/mask.test.kscript |  |  |
 | 03-102 | Turned shapes, 3D layers and a repeated stamp | ✅ Works |  | library:mask `rotated`, `repeated`, `rotate`, `mirror`, layers (kscript-mask/src/index.kscript:146,154,406) Test: kscript-mask/src/mask.test.kscript |  |  |
