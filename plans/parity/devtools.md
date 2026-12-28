@@ -115,7 +115,7 @@
 | 14-110 | The XML way of writing scripts, and kscript convert | ➖ Dropped |  | AGENTS.md: 'Do not introduce an XML script dialect'. docs/docs-parity.md:32 and :101: 'No XML dialect' |  |  |
 | 14-111 | See where a run spends its time | 🔨 Partly | medium | kscript bench gives one median time for a whole file | No time for each phase or function, and no list of the slowest calls. docs/performance.md describes profiling for maintainers only | docs/compiler.md:127 proposes a profile command. Count time per function in the developer build? (15-011) |
 | 14-112 | Save timings for a trace viewer | ❌ Missing | low | None | Follows from the row above |  |
-| 14-113 | Time tests, checks and a running site | ❌ Missing | medium | None. Test results carry no duration | A slow test or page cannot be found with KScript itself |  |
+| 14-113 | Time tests, checks and a running site | 🔨 Partly | medium | each test case says how long it ran: `ms` in JSON, `time` in JUnit (docs/testing.md) | No timing of a check or of a running site |  |
 | 14-114 | Measure how fast a script is | ✅ Works |  | kscript bench FILE runs nine times and checks the output agrees Test: tests/cli.rs |  |  |
 | 14-115 | Throw, catch, rethrow and wrap an error, and always tidy up with finally | ✅ Works |  | throw Name "message", catch A \| B as e, catch word => value, finally, a bare throw and cause: (docs/language.md#exceptions). A lowercase word after catch takes every catchable error Test: tests/methods.rs, tests/typed_errors.rs |  |  |
 | 14-116 | Declare your own error with fields | ✅ Works |  | error OutOfStock { product: string, left: int } Test: tests/typed_errors.rs |  |  |

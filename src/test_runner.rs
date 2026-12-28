@@ -109,6 +109,8 @@ struct Outcome {
     skipped: Option<String>,
     /// The names of the rows of an `@cases` table.
     rows: Option<Vec<Option<String>>>,
+    /// How long it ran, without the time to compile it.
+    took: std::time::Duration,
 }
 
 impl From<Value> for Outcome {
@@ -119,6 +121,7 @@ impl From<Value> for Outcome {
             requests: Vec::new(),
             skipped: None,
             rows: None,
+            took: std::time::Duration::ZERO,
         }
     }
 }
@@ -144,6 +147,7 @@ fn execute(graph: &[modules::Module], broken: &mut dyn FnMut(Value) -> Value) ->
     }
     crate::checked::thrown();
     let mut output = Output::held();
+    let started = std::time::Instant::now();
     let result = code.program.run_to(
         &mut output,
         #[cfg(feature = "debug")]
@@ -151,6 +155,7 @@ fn execute(graph: &[modules::Module], broken: &mut dyn FnMut(Value) -> Value) ->
     );
     #[cfg(feature = "host")]
     crate::ahead::finish();
+    let took = started.elapsed();
     let mut failure = result.err().map(|fault| code.report(fault));
     let (mut skipped, mut rows) = (None, None);
     if let (Some(e), Some(thrown)) = (&mut failure, crate::checked::thrown())
@@ -205,6 +210,7 @@ fn execute(graph: &[modules::Module], broken: &mut dyn FnMut(Value) -> Value) ->
         failure = None;
     }
     Outcome {
+        took,
         output: output.text,
         failure,
         requests,
@@ -1218,8 +1224,10 @@ fn case(file: &Path, name: &str, about: Option<&str>, outcome: Outcome) -> Value
         requests,
         skipped,
         rows: _,
+        took,
     } = outcome;
     let mut case = json!({"file":file,"name":name,"passed":failure.is_none()});
+    case["ms"] = json!(u64::try_from(took.as_millis()).unwrap_or(u64::MAX));
     if let Some(about) = about {
         case["about"] = json!(about);
     }

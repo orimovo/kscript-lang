@@ -230,7 +230,9 @@ fn junit(cases: &[(PathBuf, Value)]) -> String {
         );
         for (_, case) in suite {
             let name = escape(case["name"].as_str().unwrap_or_default());
-            xml += &format!("    <testcase classname=\"{file}\" name=\"{name}\"");
+            let time = case["ms"].as_u64().unwrap_or_default();
+            let time = format!("{}.{:03}", time / 1000, time % 1000);
+            xml += &format!("    <testcase classname=\"{file}\" name=\"{name}\" time=\"{time}\"");
             let mut inside = String::new();
             if let Some(why) = case["skipped"].as_str() {
                 inside += &format!("      <skipped message=\"{}\"/>\n", escape(why));
@@ -257,6 +259,9 @@ fn junit(cases: &[(PathBuf, Value)]) -> String {
     xml + "</testsuites>\n"
 }
 
+/// From how many milliseconds on a case is slow.
+const SLOW: u64 = 1000;
+
 /// One case for a person. Everything goes to the same stream, in order.
 fn show(out: &mut impl Write, file: &Path, case: &Value) -> std::io::Result<()> {
     let clean = crate::terminal::clean;
@@ -276,9 +281,14 @@ fn show(out: &mut impl Write, file: &Path, case: &Value) -> std::io::Result<()> 
     if let Some(about) = case["about"].as_str() {
         write!(out, "  {}", clean(about))?;
     }
+    // Only a slow case says how long it took.
+    let slow = case["ms"].as_u64().filter(|&ms| ms >= SLOW);
     match skipped {
         Some(why) => writeln!(out, "  ({})", clean(why))?,
-        None => writeln!(out)?,
+        None => match slow {
+            Some(ms) => writeln!(out, "  [{}.{} s]", ms / 1000, ms % 1000 / 100)?,
+            None => writeln!(out)?,
+        },
     }
     if failed {
         if case["outputTruncated"] == true {

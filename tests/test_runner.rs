@@ -269,11 +269,13 @@ fn a_junit_file_holds_each_case_and_no_markup_of_a_test() {
     p.test(&["--junit", "report.xml"]);
     let xml = fs::read_to_string(p.0.join("report.xml")).unwrap();
     assert!(xml.contains("tests=\"2\" failures=\"1\""), "{xml}");
-    assert!(xml.contains("name=\"testSays\""));
+    assert!(xml.contains("name=\"testSays\" time=\"0."), "{xml}");
     assert!(xml.contains("<failure type=\"KS_ASSERT\">"));
     assert!(!xml.contains("<x a="), "{xml}");
     // An earlier report is replaced. Any other file is left as it was.
-    assert_eq!(p.test(&["--junit", "report.xml"])["result"]["failed"], 1);
+    let again = p.test(&["--junit", "report.xml"]);
+    assert_eq!(again["result"]["failed"], 1);
+    assert!(again["result"]["cases"][0]["ms"].is_u64(), "{again}");
     for path in ["nowhere/report.xml", "a.test.kscript", "kscript.json"] {
         let before = fs::read_to_string(p.0.join(path)).ok();
         let report = p.test(&["--junit", path]);
