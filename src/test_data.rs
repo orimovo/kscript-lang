@@ -117,7 +117,7 @@ impl Data {
             let path = dir.join(format!("{name}.sqlite"));
             let path = path.to_str().map(str::to_owned);
             // SQLite takes no path with this prefix of Windows.
-            path.map(|path| path.trim_start_matches(r"\\?\").to_owned())
+            path.map(|path| crate::system::without_long_prefix(&path))
                 .ok_or_else(|| failed("name"))
         };
         let config = json!({

@@ -258,6 +258,33 @@ class InstallSmoke(unittest.TestCase):
         result = json.loads(self.invoke(self.cli, "test", cwd=demo))["result"]
         self.assertEqual((result["passed"], result["failed"]), (2, 0))
 
+    def test_another_service_over_a_running_one(self):
+        """The installer brings a service that differs from the one that runs."""
+        self.invoke(self.asset(False), "--root", self.root)
+        running_one = self.bin / ("kscript-services" + dist.EXE)
+        shutil.copy(self.cli, running_one)
+        brought = self.home / "brought"
+        brought.write_bytes(b"another release")
+        before = {p.name: p.read_bytes() for p in self.bin.iterdir()}
+        env = dict(self.env, KSCRIPT_SETUP_SERVICES=str(brought))
+        with subprocess.Popen([running_one, "build", "example.kscript", "--session"], cwd=self.home,
+                              env=self.env, stdin=subprocess.PIPE,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as running:
+            time.sleep(1)
+            self.assertIsNone(running.poll())
+            result = subprocess.run([self.asset(False), "--root", self.root], cwd=self.home, env=env,
+                                    capture_output=True, timeout=60)
+            running.kill()
+        self.assertFalse((self.root / ".kscript-setup").exists())
+        if os.name == "nt":
+            self.assertNotEqual(result.returncode, 0, result)
+            self.assertIn(b"Stop the running site first", result.stderr)
+            self.assertEqual({p.name: p.read_bytes() for p in self.bin.iterdir()}, before)
+        else:
+            self.assertEqual(result.returncode, 0, result)
+            self.assertIn(b"Replaced the kscript-services", result.stdout)
+            self.assertEqual(running_one.read_bytes(), b"another release")
+
     def test_refuse_unmanaged(self):
         self.bin.mkdir(parents=True)
         self.cli.write_bytes(b"existing")
