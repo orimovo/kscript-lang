@@ -6,8 +6,8 @@ Prometheus, needed an image of its own.
 `kscript run` now takes `files` (a path in the container and a text file of the
 project) and `entrypoint` for a service. Each file is copied into the private
 folder of the run and mounted read-only. Hidden names, links, paths outside the
-project and large files are refused before anything starts, and the plan lists
-the files as `copies`.
+project and large files are refused before anything starts, and the plan shows
+for each service which file goes where and the words of its `entrypoint`.
 
 `tests/managed_run.rs` covers the copy, its mode, the start words and each
 refusal. The `service(files:, entrypoint:)` arguments of `kscript/run` come in

@@ -505,7 +505,10 @@ fn a_service_gets_read_only_copies_of_project_files() {
     fs::create_dir(project.0.join("conf")).unwrap();
     fs::write(project.0.join("conf/web.conf"), "fixture").unwrap();
     let plan = project.run(&["run", "--plan"]).unwrap();
-    assert_eq!(plan["copies"], serde_json::json!(["conf/web.conf"]));
+    let copies = serde_json::json!({"web": {"/etc/web.conf": "conf/web.conf"}});
+    assert_eq!(plan["copies"], copies);
+    let entrypoints = serde_json::json!({"web": ["/bin/web", "-c"]});
+    assert_eq!(plan["entrypoints"], entrypoints);
 
     project.managed(("--docker", "docker"), &[]).unwrap();
     let trace = project.trace();
