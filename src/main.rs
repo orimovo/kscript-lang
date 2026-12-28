@@ -2138,7 +2138,8 @@ fn main() -> ExitCode {
                     | "KS_STEP_LIMIT"
                     | "KS_TIMEOUT"
                     | "KS_TOOL_ENVIRONMENT"
-                    | "KS_FIX_UNAVAILABLE",
+                    | "KS_FIX_UNAVAILABLE"
+                    | "KS_JOBS_NOW",
                 ) => 3,
                 _ => found_status(),
             };
