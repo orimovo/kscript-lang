@@ -314,3 +314,19 @@ fn a_signal_ends_a_program_without_a_limit_and_its_last_steps_run() {
         }
     }
 }
+
+// The words of `run(args:)` reach `main` of the entry, and words that are typed
+// with the file's name stand in their place.
+#[test]
+fn the_words_of_a_setup_reach_the_entry() {
+    support::needs_released_catalogue!();
+    let project = Project::new("words", "setup->run(args: [\"tea\", \"--times\", \"2\"])");
+    fs::write(
+        project.0.join("main.kscript"),
+        "fn main(name: string, times: int = 1) {\n    echo \"{name} {times}\"\n}\n",
+    )
+    .unwrap();
+    assert_eq!(project.run(&["run"]).unwrap()["output"], "tea 2");
+    let typed = project.run(&["run", "main.kscript", "cake"]).unwrap();
+    assert_eq!(typed["output"], "cake 1");
+}

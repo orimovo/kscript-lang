@@ -704,6 +704,19 @@ pub(crate) fn launch_setups(root: &Path) -> Result<(Value, Option<String>)> {
     Ok((registry.list("run"), first))
 }
 
+/// The words of `run(args:)`, none when the setup has none.
+#[cfg(feature = "host")]
+fn entry_words(given: &Value) -> Option<Vec<String>> {
+    match given {
+        Value::Null => Some(Vec::new()),
+        given => given
+            .as_array()?
+            .iter()
+            .map(|word| word.as_str().map(str::to_owned))
+            .collect(),
+    }
+}
+
 #[cfg(feature = "host")]
 fn prepare(
     args: &mut Vec<String>,
@@ -823,6 +836,11 @@ fn prepare(
     let setup = registry.evaluate(name, target, false)?;
     let invalid = || error("KS_ENVIRONMENT", "Invalid launch setup");
     let entry = setup["entry"].as_str().ok_or_else(invalid)?;
+    // `run(args:)` is what the entry gets where nobody names a file and types its words.
+    let unnamed = args.get(1).is_none_or(|s| s.starts_with('-'));
+    if unnamed && matches!(args[0].as_str(), "" | "run" | "serve") {
+        crate::words::give(entry_words(&setup["args"]).ok_or_else(invalid)?);
+    }
     if !entry.is_empty() {
         if !local_path(entry) || !entry.ends_with(".kscript") {
             return Err(invalid());
