@@ -5,7 +5,7 @@
 
 ## Verified
 
-- `tests/typed_blocks.rs`: VM and built program give the same output; `check` refuses
+- `tests/json_types.rs`: VM and built program give the same output; `check` refuses
   eleven blocks that do not fit, with code and span; no constant, default or other label.
 - `tests/lsp.rs`: definition, rename and completion on the fence line.
 - Size: see [performance](../docs/performance.md). A built program does not change.

@@ -1520,7 +1520,7 @@ This prints `kscript 13 2`. The program reads the block as `text->parseJson()` i
 | A type with a `check:` function | The other rules are checked. The function runs when the program does |
 | A type with a `tidy:` function | Only the JSON is read. The type is checked when the program runs |
 
-Only a `json` block takes a type. The type is one that a `let` can write, without `set<T>`. A file that imports a library's block as `json` cannot write one (`KS_TYPE`). The block is no constant and no default. Tests: `tests/typed_blocks.rs`.
+Only a `json` block takes a type. The type is one that a `let` can write, without `set<T>`. A file that imports a library's block as `json` cannot write one (`KS_TYPE`). The block is no constant and no default. Tests: `tests/json_types.rs`.
 
 ### A slash
 
