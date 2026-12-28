@@ -116,7 +116,12 @@ pub(super) fn field_child<'a>(module: &'a Module, name: &str, field: &str) -> Op
 
 /// The field a model declares with the library's own `Id`: its key. A field
 /// written `Cat.Id` holds another row's.
-pub(super) fn key_field<'a>(module: &'a Module, record: &Refinement) -> Option<&'a str> {
+/// The key field of a model's record, and which of `KEY_TYPES` it is written
+/// with.
+pub(super) fn written_key<'a>(
+    module: &'a Module,
+    record: &Refinement,
+) -> Option<(&'a str, &'static str)> {
     let (alias, _, children) = declared(module, &record.name)?;
     let own = |field: &str| {
         let is_own = |ty: &str| ty.strip_prefix(record.name.as_str()) == Some(".Id");
@@ -127,9 +132,18 @@ pub(super) fn key_field<'a>(module: &'a Module, record: &Refinement) -> Option<&
     };
     children.iter().find_map(|child| {
         let (_, ty) = child.property.as_ref()?;
-        let library = ty.strip_prefix(alias) == Some(".Id") || ty == "Id";
-        (library && own(&child.name)).then_some(child.name.as_str())
+        let qualified = ty
+            .strip_prefix(alias)
+            .and_then(|rest| rest.strip_prefix('.'));
+        let word = crate::modules::KEY_TYPES
+            .into_iter()
+            .find(|&word| qualified == Some(word) || ty == word)?;
+        own(&child.name).then_some((child.name.as_str(), word))
     })
+}
+
+pub(super) fn key_field<'a>(module: &'a Module, record: &Refinement) -> Option<&'a str> {
+    written_key(module, record).map(|(field, _)| field)
 }
 
 impl Compiler<'_, '_> {

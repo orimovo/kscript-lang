@@ -917,10 +917,39 @@ fn a_contract_exposes_only_its_methods_and_cannot_be_forged() {
         "KS_TYPE",
     );
     fails(&format!("{STORE}echo use(null)"), "KS_NULLABLE");
-    fails(
-        &format!("{STORE}let xs: list<Store> = [Real(prefix: \"a\")]"),
+}
+
+#[test]
+fn a_list_of_a_contract_holds_structs_that_meet_it() {
+    parity(
+        &format!(
+            "{STORE}var all: list<Store> = [Real(prefix: \"r:\"), Fake(log: [])]\nfor s in all {{ echo s->read(\"a\") }}\nall->push(Real(prefix: \"p:\"))\nall = all->prepend(Fake(log: []))\nall[1] = Real(prefix: \"i:\")\necho all[0]->read(\"b\")\necho all[1]->read(\"c\")\necho all[3]->read(\"d\")\nfn count(stores: list<Store>): int => stores.length\necho count([])\necho count([Fake(log: [])])"
+        ),
+        "r:a\nfake a\nfake b\ni:c\np:d\n0\n1",
+    );
+}
+
+#[test]
+fn a_list_of_a_contract_takes_nothing_that_does_not_meet_it() {
+    let held = format!("{STORE}var all: list<Store> = [Fake(log: [])]\n");
+    let missing = fails(
+        &format!(
+            "{STORE}struct Bad {{ fn read(key: string): string => key }}\nlet all: list<Store> = [Bad()]"
+        ),
         "KS_CONTRACT",
     );
+    assert_eq!(missing["requirement"], "write", "{missing}");
+    for (line, code) in [
+        ("all->push(1)", "KS_TYPE"),
+        ("all->push({read: 1, write: 2})", "KS_TYPE"),
+        ("let raw: any = Fake(log: [])\nall->push(raw)", "KS_TYPE"),
+        ("all->insert(0, Fake(log: []))", "KS_CONTRACT"),
+        ("let fakes = [Fake(log: [])]\nall = fakes", "KS_CONTRACT"),
+        ("let raw: any = []\nall = raw", "KS_CONTRACT"),
+    ] {
+        fails(&format!("{held}{line}"), code);
+    }
+    fails(&format!("{held}echo all[0]->extra()"), "KS_METHOD");
 }
 
 #[test]

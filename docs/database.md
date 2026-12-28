@@ -62,7 +62,7 @@ An `orm` block declares the model and a record type with the same name.
 
 | Part | Rule |
 | --- | --- |
-| `id: orm.Id` | The database numbers the row. For a key of your own write `key: "code"` in the header |
+| `id: orm.Id` | The database numbers the row. For a key of your own write `key: "code"` in the header, and for one of several columns `key: ["shop", "item"]`, with a `kscript/orm` that takes a list |
 | Table name | The model name in snake case and plural: `BlogPost` is `blog_posts`. Or write `orm Shelf(table: "shelves")` |
 | Field types | `int`, `float`, `bool`, `string`, `email`, `uuid`, `slug`, your own types and enums of text |
 | `price: float?` | May be null |
@@ -132,9 +132,26 @@ After the first example it prints `We have Emma already`.
 
 A condition takes `==`, `!=`, `<`, `<=`, `>`, `>=`, `in`, `and`, `or`, `not`, `startsWith`, `endsWith` and `contains`. Values are always bound, never written into the SQL.
 
+The left side of a test can be worked out from the row: `->lower()` and `->trim()` on a text, `??` for a value that is missing, and `+`, `-` and `*` on numbers, as in `.title->trim()->lower() == "sea"`, `(.price ?? 0.0) < 9.0` or `.sold * 2 > 10`. This needs a `kscript/orm` that knows it. An older one stops with an error. `->lower()` there folds the letters A to Z only.
+
 `where` also narrows `update` and `delete`. Use it to stop one user changing another's row: `Post->where(author_id: user.id)->update(4, title: "New")` throws `NotFound` if post 4 belongs to someone else.
 
+## Steps of your own
+
+A function that takes `self: Book.Query` is a step on the rows of `Book`, and returning `Book.Query` lets the next call follow:
+
+```
+fn novels(self: Book.Query): Book.Query => self->where(.genre == "novel")
+fn longerThan(self: Book.Query, pages: int): Book.Query => self->where(.pages > pages)
+
+echo Book->novels()->longerThan(300)->orderBy(.title)->rows(10)
+```
+
+Inside a step the compiler checks field names and values against `Book`, and `Film->novels()` is refused. A step that returns `Book.Query` hands back rows of `Book`. Another file writes `models.Book.Query`.
+
 ## Relations
+
+A model whose key is a uuid that you give is written `id: orm.Uuid`, and `Country.Id` then links to it as it does for `orm.Id`. Its value is a uuid in small letters, and `create` needs it, since no database numbers it. This needs a `kscript/orm` that has `orm.Uuid`.
 
 ```kscript service
 import "kscript/orm" as orm

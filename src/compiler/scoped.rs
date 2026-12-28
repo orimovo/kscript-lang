@@ -1172,6 +1172,7 @@ impl Compiler<'_, '_> {
             self_checks: vec![],
             catching: false,
             result_model: None,
+            query_result: None,
             live: 0,
             body: Body {
                 slots: 0,
