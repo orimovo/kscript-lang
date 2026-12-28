@@ -11,6 +11,7 @@ import sys
 FILES = {
     "src/host.rs", "src/local_service.rs", "src/service.rs", "src/worker.rs",
     "src/modules/grants.rs", "src/modules/jobs.rs", "src/test_runner/servers.rs",
+    "src/sockets.rs", "src/system.rs",
     ".github/workflows/quick.yml", ".github/workflows/compatibility.yml",
     ".github/workflows/library-service.yml",
     "tools/ecosystem.py", "tools/service_inputs.py", "tools/service_touched.py",
