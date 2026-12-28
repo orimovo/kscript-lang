@@ -1,6 +1,6 @@
 # Tests, debugging and errors: old KScript against native
 
-[All areas](README.md). 119 of 150 work.
+[All areas](README.md). 120 of 150 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -12,7 +12,7 @@
 | 14-006 | See what a failing test printed | ✅ Works |  | What a failed test printed stands above its error, at most the last 64 KiB. Also in JSON as output Test: tests/test_reports.rs |  |  |
 | 14-007 | Group tests with a shared description | ✅ Works, written differently | medium | A group is a file. A `///` line above a test is its sentence in the report, and `--filter` finds it. Test: `tests/test_runner.rs`, `each_row_of_a_table_is_a_test_and_setup_gives_its_value` |  |  |
 | 14-008 | Run setup before every test | ✅ Works, written differently | medium | `fn beforeEach()` runs before every test of the file, and a test with one parameter gets what it gives. Test: `tests/test_runner.rs`, same test |  |  |
-| 14-009 | Clean up after every test, even when it fails | 🔨 Partly | low | try/finally in the test works only when kscript/test checks throw. assert stops the program without running finally (docs/language.md#fatal-failures) | No hook, and a failed assert skips finally. Tests have no file or service access, so there is little to clean up yet |  |
+| 14-009 | Clean up after every test, even when it fails | ✅ Works, written differently | low | `fn afterEach()` runs after every case, also a failed one (tests/test_runner.rs) | | |
 | 14-010 | Make one test for each row of data | ✅ Works, written differently | medium | `@cases(trims)` above `fn testTrims(row: Trim)`: one test for each row, `testTrims[leading spaces]`. Test: `tests/test_runner.rs`, same test |  |  |
 | 14-011 | Skip a test with a reason | ✅ Works, written differently | medium | `test.skip("needs mail")` of kscript/test 0.1.5 counts as skipped, with the reason. Test: `tests/test_runner.rs`, `a_skipped_test_is_counted_and_only_runs_alone_outside_ci` |  |  |
 | 14-012 | Run only the test you are working on, marked in the file | ✅ Works, written differently | low | `@only` above a test runs just the marked ones. `--env ci` and `--locked` refuse it. Test: `tests/test_runner.rs`, same test |  |  |

@@ -587,6 +587,13 @@ fn suite(
     if setup == Some(false) {
         return Err(json!({"code":"KS_TEST_ARGUMENT","case":"beforeEach"}));
     }
+    let teardown = graph[0].stmts.iter().find_map(|stmt| match &stmt.kind {
+        S::Fn(f) if f.name == "afterEach" => Some(takes_none(f)),
+        _ => None,
+    });
+    if teardown == Some(false) {
+        return Err(json!({"code":"KS_TEST_ARGUMENT","case":"afterEach"}));
+    }
     let source = fs::read_to_string(file).map_err(|_| json!({"code":"KS_INPUT"}))?;
     let mut marks = select::marks(&source);
     let mut cases = Vec::new();
@@ -751,6 +758,17 @@ fn suite(
             let calls = outcome.failure.as_mut().and_then(|e| e.get_mut("calls"));
             if let Some(calls) = calls.and_then(Value::as_array_mut) {
                 calls.retain(|c| c["function"] != "" || c["start"] != start || c["end"] != end);
+            }
+            // In a run of its own, so it also follows a case that an `assert`
+            // ended. A case that was left out has nothing to take down.
+            if teardown.is_some() && outcome.skipped.is_none() {
+                graph[0].stmts.push(statement(call("afterEach", vec![])));
+                let after = execute(&graph, &mut broken);
+                graph[0].stmts.truncate(length);
+                outcome.output.push_str(&after.output);
+                outcome.took += after.took;
+                // What ended the case is told before what failed after it.
+                outcome.failure = outcome.failure.or(after.failure);
             }
             report(&name, about, outcome);
         }

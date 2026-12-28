@@ -80,6 +80,7 @@ fn testTrims(row: Trim) { assert(row.input->trim() == row.want) }
 | Write | It does |
 | --- | --- |
 | `fn beforeEach()` | Runs before every test of the file. A test with one parameter gets what it gives |
+| `fn afterEach()` | Runs after every test that was not skipped, also one that failed, in a run of its own: it takes down files and rows, not values of the test. A passed test whose `afterEach` fails has failed |
 | `@cases(trims)` | One test for each row that `trims()` gives, named `testTrims[leading spaces]` from the row's `name`, else `testTrims[0]` |
 | `/// sentence` above a test | The report shows it, and `--filter` finds it |
 | `test.skip("needs mail")` of `kscript/test` | The test counts as skipped, not as passed |
@@ -546,4 +547,4 @@ The `permit` of the environment you name with `--env`, or of `test`, is laid ove
 - Without a flag a case that reads a file or a variable fails with `KS_GRANT`. A connection, a listener or another program always does. One that asks a question fails with `KS_ASK`. Test the logic around it with [fakes](#answer-calls-to-other-services).
 - `kscript test --env prod` is refused with `KS_TEST_ENVIRONMENT`.
 - A search stops at 32 folder levels or 4,096 test files (`KS_TEST_LIMIT`).
-- There is a setup hook, [`beforeEach`](#set-up-make-a-table-skip), and no teardown hook.
+- There are [`beforeEach` and `afterEach`](#set-up-make-a-table-skip), and no hook for a whole file.
