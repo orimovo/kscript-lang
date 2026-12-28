@@ -2,73 +2,139 @@
 //! catch it. Only the strict standard warns about it.
 use crate::{
     json::json,
-    maps::BTreeSet,
+    maps::{BTreeMap, BTreeSet},
     modules::Module,
     naming::{Item, visit},
     syntax::{E, Expr, S, Stmt},
 };
 use serde_json::Value;
 
-/// Whether `stmts` catch nothing, and what they call or throw.
-fn open(stmts: &[Stmt]) -> Option<(Vec<(&str, &Expr)>, bool)> {
-    let (mut calls, mut throws, mut catches) = (vec![], false, false);
+/// A function, by the file it is in and its name.
+type Key<'a> = (usize, &'a str);
+
+/// The calls of some statements that catch nothing, and the errors thrown there
+/// by name. A throw with no name of its own counts, and names nothing.
+struct Open<'a> {
+    calls: Vec<(Key<'a>, &'a Expr)>,
+    throws: bool,
+    names: BTreeSet<&'a str>,
+}
+
+/// What `stmts` of the file `at` call or throw, unless they catch something.
+/// What a handler takes is not told apart, so any handler stands for all.
+fn open<'a>(graph: &'a [Module], at: usize, stmts: &'a [Stmt]) -> Option<Open<'a>> {
+    let mut found = Open {
+        calls: vec![],
+        throws: false,
+        names: BTreeSet::new(),
+    };
+    let mut catches = false;
+    // `alias.name(…)`, also a listed name of an import.
+    let imported = |receiver: &'a Expr, name: &'a str| match &receiver.kind {
+        E::Name(alias) => graph[at].imports.get(alias).map(|&owner| (owner, name)),
+        _ => None,
+    };
     visit(stmts, &mut |item| match item {
         Item::Stmt(stmt) => catches |= matches!(stmt.kind, S::Try(..)),
         Item::Expr(expr) => match &expr.kind {
             E::Catch(..) => catches = true,
-            E::Throw(_) => throws = true,
-            E::Call(target, _) => {
-                if let E::Name(name) = &target.kind {
-                    calls.push((name.as_str(), expr));
+            E::Throw(value) => {
+                found.throws = true;
+                if let Some(value) = value
+                    && let E::Map(fields, _) = &value.kind
+                    && let Some((_, kind)) = fields.iter().find(|(key, _)| key == "type")
+                    && let E::Str(kind) = &kind.kind
+                {
+                    found.names.insert(&**kind);
                 }
             }
+            E::Method(receiver, name, _, _) => {
+                if let Some(key) = imported(receiver, name) {
+                    found.calls.push((key, expr));
+                }
+            }
+            E::Call(target, _) => match &target.kind {
+                E::Name(name) => found.calls.push(((at, name.as_str()), expr)),
+                E::Property(receiver, name, _, _) => {
+                    if let Some(key) = imported(receiver, name) {
+                        found.calls.push((key, expr));
+                    }
+                }
+                _ => {}
+            },
             _ => {}
         },
         Item::Function(_) => {}
     });
-    // What a handler takes is not told apart, so any handler stands for all.
-    (!catches).then_some((calls, throws))
+    (!catches).then_some(found)
 }
 
 pub(super) fn warnings(graph: &[Module]) -> Vec<Value> {
     let Some(entry) = graph.first() else {
         return vec![];
     };
-    let functions: Vec<_> = entry
-        .stmts
+    let functions: Vec<(Key, Open)> = graph
         .iter()
-        .filter_map(|stmt| match &stmt.kind {
-            S::Fn(f) => Some((f.name.as_str(), open(&f.body)?)),
-            _ => None,
+        .enumerate()
+        .flat_map(|(at, module)| {
+            module
+                .stmts
+                .iter()
+                .filter_map(move |stmt| match &stmt.kind {
+                    S::Fn(f) => Some(((at, f.name.as_str()), open(graph, at, &f.body)?)),
+                    _ => None,
+                })
         })
         .collect();
-    // A function that calls one which throws lets the error through.
-    let mut throwing = BTreeSet::new();
+    // A function that calls one which throws lets the error through, with its
+    // name. Round after round until nothing more gets through.
+    let mut throwing: BTreeMap<Key, BTreeSet<&str>> = BTreeMap::new();
     loop {
-        let found = functions.iter().find(|(name, (calls, throws))| {
-            !throwing.contains(name) && (*throws || calls.iter().any(|c| throwing.contains(&c.0)))
-        });
-        let Some((name, _)) = found else {
+        let mut more = false;
+        for (key, open) in &functions {
+            let called: Vec<_> = open
+                .calls
+                .iter()
+                .filter_map(|(c, _)| throwing.get(c))
+                .collect();
+            if !open.throws && called.is_empty() {
+                continue;
+            }
+            let mut names = open.names.clone();
+            names.extend(called.into_iter().flatten().copied());
+            if throwing.get(key) != Some(&names) {
+                throwing.insert(*key, names);
+                more = true;
+            }
+        }
+        if !more {
             break;
-        };
-        throwing.insert(*name);
+        }
     }
     let mut found = vec![];
     for stmt in &entry.stmts {
         if matches!(stmt.kind, S::Fn(_)) {
             continue;
         }
-        let Some((calls, _)) = open(std::slice::from_ref(stmt)) else {
+        let Some(open) = open(graph, 0, std::slice::from_ref(stmt)) else {
             continue;
         };
-        for (name, call) in calls {
-            if throwing.contains(name) {
-                found.push(json!({
-                    "code":"KS_UNCAUGHT","severity":"warning",
-                    "message":format!("{name} can throw, and nothing here catches it"),
-                    "start":call.start,"end":call.end
-                }));
-            }
+        for (key, call) in open.calls {
+            let Some(names) = throwing.get(&key) else {
+                continue;
+            };
+            let names: Vec<_> = names.iter().copied().collect();
+            let what = if names.is_empty() {
+                "".to_owned()
+            } else {
+                format!(" {}", names.join(", "))
+            };
+            found.push(json!({
+                "code":"KS_UNCAUGHT","severity":"warning",
+                "message":format!("{} can throw{what}, and nothing here catches it", key.1),
+                "throws":names,
+                "start":call.start,"end":call.end
+            }));
         }
     }
     found

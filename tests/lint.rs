@@ -555,6 +555,35 @@ fn the_strict_standard_warns_of_an_error_nothing_catches() {
     );
 }
 
+/// Also through imports, with the errors that can come out by name.
+#[test]
+fn the_strict_standard_follows_imports_and_names_the_errors() {
+    let lib = "export error Stock { left: int }\nexport error Payment { code: string }\n\
+        fn pay() => throw Payment \"no\" { code: \"x\" }\n\
+        export fn order(n: int) {\n    if n == 0 { throw Stock \"none\" { left: 0 } }\n    pay()\n}\n\
+        export fn quiet(): int {\n    try { pay() } catch { return 0 }\n    return 1\n}\n";
+    let source = "import \"./lib.kscript\" as lib\nimport \"./lib.kscript\" { order }\n\
+        lib.order(1)\norder(2)\necho lib.quiet()\nfn mine() => lib.order(3)\nmine()\n\
+        try { lib.order(4) } catch { echo \"no\" }\n";
+    let strict = r#"{"schemaVersion":1,"check":{"standard":"strict"}}"#;
+    let project = Project::new(&[
+        ("main.kscript", source),
+        ("lib.kscript", lib),
+        ("kscript.json", strict),
+    ]);
+    let found: Vec<_> = project
+        .warnings("main.kscript")
+        .into_iter()
+        .filter(|(_, code, _)| code == "KS_UNCAUGHT")
+        .map(|(line, _, message)| (line, message))
+        .collect();
+    let said = |name: &str| format!("{name} can throw Payment, Stock, and nothing here catches it");
+    assert_eq!(
+        found,
+        [(3, said("order")), (4, said("order")), (7, said("mine"))]
+    );
+}
+
 /// Parity row 03-099.
 #[test]
 fn a_broken_json_block_is_warned_about() {
