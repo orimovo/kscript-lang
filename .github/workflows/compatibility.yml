@@ -217,6 +217,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ inputs.ref || github.sha }}
+          fetch-depth: ${{ inputs.base && 2 || 1 }}
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -275,10 +276,22 @@ jobs:
       # Artifacts drop the executable bit.
       - if: runner.os == 'Linux'
         run: chmod +x target/release/*
+      # Most comparison commits arrived with the shallow checkout.
+      - id: local-base
+        if: inputs.base
+        env:
+          BASE_SHA: ${{ inputs.base }}
+        run: |
+          set -euo pipefail
+          if [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
+            git worktree add --detach target/base "$BASE_SHA"
+            test "$(git -C target/base rev-parse HEAD)" = "$BASE_SHA"
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
       # Only built after a failure, to tell this change's doing from a library
       # that the base breaks already (tools/ecosystem.py).
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        if: inputs.base
+        if: inputs.base && steps.local-base.outputs.ready != 'true'
         with:
           ref: ${{ inputs.base }}
           path: target/base

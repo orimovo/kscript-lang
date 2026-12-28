@@ -56,10 +56,10 @@ def noble_x64():
             and platform.freedesktop_os_release().get("VERSION_CODENAME") == "noble")
 
 
-def direct_redis(cache):
+def direct_install(package, cache):
     # Hosted images may point at a slow mirror list. Use only the pockets
-    # Redis needs and keep the runner's original sources and lists intact.
-    path = subprocess.check_output(["sudo", "mktemp", "/run/redis-XXXXXXXX.list"], text=True).strip()
+    # both packages need and keep the runner's original sources and lists intact.
+    path = subprocess.check_output(["sudo", "mktemp", "/run/ci-apt-XXXXXXXX.list"], text=True).strip()
     try:
         sources = "".join(
             f"deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] "
@@ -76,12 +76,12 @@ def direct_redis(cache):
                             "-o", "Acquire::IndexTargets::deb::CNF::DefaultEnabled=false",
                             "-o", "Acquire::https::Timeout=8", "--no-list-cleanup",
                             "--error-on=any", "update", "-qq"], check=True)
-            download("redis-server", cache, refreshed=True, options=options)
+            download(package, cache, refreshed=True, options=options)
         except (OSError, subprocess.CalledProcessError):
             print("Direct Ubuntu fetch unavailable. Retrying with runner mirrors.")
             return False
         subprocess.run(["sudo", "apt-get", *options, "install", "-y",
-                        "--no-install-recommends", "redis-server"], check=True)
+                        "--no-install-recommends", package], check=True)
         return True
     finally:
         subprocess.run(["sudo", "unlink", path], check=True)
@@ -95,7 +95,7 @@ def install(package):
         # Prefer the authenticated indexes shipped with the hosted image.
         download(package, cache)
     except (OSError, subprocess.CalledProcessError):
-        if package == "redis-server" and noble_x64() and direct_redis(cache):
+        if noble_x64() and direct_install(package, cache):
             return
         # Missing or stale indexes. Only refresh Ubuntu on hosted Noble.
         sources = Path("/etc/apt/sources.list.d/ubuntu.sources")

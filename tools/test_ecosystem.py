@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import textwrap
 import time
 import unittest
 from unittest import mock
@@ -52,6 +53,27 @@ class Classify(unittest.TestCase):
         workflow = (Path(e.__file__).parents[1] / ".github/workflows/compatibility.yml").read_text()
         job = workflow.split("\n  ecosystem:\n", 1)[1].split("    steps:", 1)[0]
         self.assertIn("passed: ${{ steps.libraries.outputs.passed != '0' && steps.libraries.outputs.passed || '' }}", job)
+
+    def test_comparison_checkout_uses_only_the_requested_commit(self):
+        workflow = (Path(e.__file__).parents[1] / ".github/workflows/compatibility.yml").read_text()
+        setup = workflow.split("- id: local-base", 1)[1]
+        script = textwrap.dedent(setup.split("run: |", 1)[1].split("      - uses:", 1)[0])
+        self.assertIn("inputs.base && steps.local-base.outputs.ready != 'true'", setup)
+        with tempfile.TemporaryDirectory() as root:
+            def git(*args):
+                return subprocess.check_output(["git", *args], cwd=root, text=True).strip()
+
+            git("init", "-q")
+            git("-c", "user.name=test", "-c", "user.email=test@example.invalid",
+                "commit", "--allow-empty", "-m", "comparison")
+            sha = git("rev-parse", "HEAD")
+            output = Path(root, "output")
+            for ref in ("0" * 40, "HEAD", sha):
+                subprocess.run(["bash", "-c", script], cwd=root, check=True,
+                               env=dict(os.environ, BASE_SHA=ref, GITHUB_OUTPUT=str(output)))
+                self.assertEqual(output.exists(), ref == sha)
+            self.assertEqual(output.read_text().strip(), "ready=true")
+            self.assertEqual(git("-C", "target/base", "rev-parse", "HEAD"), sha)
 
     def test_service_lanes_prepare_redis_before_running_the_list(self):
         workflow = (Path(e.__file__).parents[1] / ".github/workflows/compatibility.yml").read_text()

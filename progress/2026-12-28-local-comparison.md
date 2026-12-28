@@ -1,0 +1,1 @@
+The database lane in job 161771245353 spent 200 seconds fetching its comparison commit. Ecosystem workers now reuse that exact commit from the two-level checkout when available. Other revisions retain the separate checkout and all failure comparisons remain enabled. Run python3 -B -m unittest tools.test_ecosystem to check both paths. Hosted timings remain to be measured.

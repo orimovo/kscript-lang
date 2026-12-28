@@ -1,0 +1,1 @@
+Job 161770982032 spent 129 seconds installing Valgrind even with a download cache hit. On Noble x64 the profiler now shares the Redis path for missing or stale indexes. It checks Ubuntu signatures and package digests and falls back to runner mirrors. Run python3 -B -m unittest tools.test_ci_apt for both packages. Hosted benefit depends on mirror response time.

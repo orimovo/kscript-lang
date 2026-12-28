@@ -66,30 +66,37 @@ class AptChecks(unittest.TestCase):
             with self.assertRaises(ValueError):
                 apt.install("invalid")
 
-    def test_noble_redis_refresh_uses_only_signed_ubuntu_indexes(self):
+    def test_noble_refresh_uses_only_signed_ubuntu_indexes(self):
+        for package in ("redis-server", "valgrind"):
+            with self.subTest(package=package):
+                self.check_noble_refresh(package)
+
+    def check_noble_refresh(self, package):
         with patch.dict(os.environ, RUNNER_TEMP="/tmp"), patch.object(apt, "noble_x64", return_value=True), \
-                patch.object(subprocess, "check_output", return_value="/run/redis-123.list\n"), \
+                patch.object(subprocess, "check_output", return_value="/run/ci-apt-123.list\n"), \
                 patch.object(subprocess, "run") as run, patch.object(apt, "download", side_effect=[OSError, None]) as fetch:
-            apt.install("redis-server")
+            apt.install(package)
+            self.assertEqual(fetch.call_args.args[0], package)
             source = run.call_args_list[0].kwargs["input"]
             self.assertIn("https://archive.ubuntu.com/ubuntu noble-updates", source)
             self.assertIn("https://security.ubuntu.com/ubuntu noble-security", source)
             self.assertEqual(source.count("signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg"), 3)
             self.assertNotIn("trusted=", source)
             options = fetch.call_args.kwargs["options"]
-            self.assertIn("Dir::Etc::sourcelist=/run/redis-123.list", options)
+            self.assertIn("Dir::Etc::sourcelist=/run/ci-apt-123.list", options)
             self.assertIn("Dir::Etc::sourceparts=-", options)
             for verb in ("update", "install"):
                 command, = [c.args[0] for c in run.call_args_list if verb in c.args[0]]
-                self.assertIn("Dir::Etc::sourcelist=/run/redis-123.list", command)
+                self.assertIn("Dir::Etc::sourcelist=/run/ci-apt-123.list", command)
+            self.assertEqual(command[-1], package)
 
     def test_failed_direct_refresh_retries_original_mirror(self):
         with patch.dict(os.environ, RUNNER_TEMP="/tmp"), patch.object(apt, "noble_x64", return_value=True), \
-                patch.object(subprocess, "check_output", return_value="/run/redis-123.list\n"), \
+                patch.object(subprocess, "check_output", return_value="/run/ci-apt-123.list\n"), \
                 patch.object(subprocess, "run") as run, patch.object(apt, "download", side_effect=[OSError, OSError, None]):
             apt.install("redis-server")
             self.assertEqual(sum("update" in c.args[0] for c in run.call_args_list), 2)
-            self.assertIn(["sudo", "unlink", "/run/redis-123.list"], [c.args[0] for c in run.call_args_list])
+            self.assertIn(["sudo", "unlink", "/run/ci-apt-123.list"], [c.args[0] for c in run.call_args_list])
             self.assertNotIn("Dir::Etc::sourceparts=-", run.call_args.args[0])
 
     def test_both_profiler_jobs_use_their_checkout(self):

@@ -111,8 +111,24 @@ jobs:
           ref: ${{ inputs.candidate || github.sha }}
           fetch-depth: ${{ github.event_name == 'push' && 2 || 1 }}
           persist-credentials: false
-      - if: runner.os == 'Linux'
-        run: rustup target add x86_64-unknown-linux-musl
+      - &test-toolchain
+        name: Install the compiler and targets used by this test suite
+        shell: bash
+        env:
+          WORKER: ${{ runner.environment }}
+        run: |
+          # Shared runners keep their managed toolchain. Hosted workers need
+          # neither the cross-platform targets nor the separate lint tools.
+          if [[ "$WORKER" != github-hosted ]]; then
+            if [[ "$RUNNER_OS" == Linux ]]; then rustup target add x86_64-unknown-linux-musl; fi
+            exit 0
+          fi
+          version=$(tr -d '\r' < rust-toolchain.toml | sed -n 's/^channel = "\([0-9.]*\)"$/\1/p')
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
+          targets=()
+          if [[ "$RUNNER_OS" == Linux ]]; then targets=(--target x86_64-unknown-linux-musl); fi
+          rustup toolchain install "$version" --profile minimal --no-self-update "${targets[@]}"
+          echo "RUSTUP_TOOLCHAIN=$version" >> "$GITHUB_ENV"
       - &install-nextest
         name: Install cargo-nextest by digest
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/nextest.py
@@ -266,8 +282,7 @@ jobs:
     timeout-minutes: 25
     steps: &frontend-steps
       - *test-checkout
-      - if: runner.os == 'Linux'
-        run: rustup target add x86_64-unknown-linux-musl
+      - *test-toolchain
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         # Archive consumers only need build dependencies for extra Cargo
         # suites. A missing or incompatible archive can still build cold.
@@ -580,10 +595,9 @@ jobs:
       KSCRIPT_TEST_BATCH_NATIVE: '0'
     steps: &scurry-steps
       - *test-checkout
+      - *test-toolchain
       - *native-compiler
       - *install-nextest
-      - if: runner.os == 'Linux'
-        run: rustup target add x86_64-unknown-linux-musl
       - run: python3 -B tools/catalogue.py fetch --output target
       - uses: orimovo/scurry@v0.3.0-beta.5
         env:
