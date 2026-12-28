@@ -697,6 +697,10 @@ fn command(
     }
     #[cfg(feature = "host")]
     system::at_start(compiled.program.ahead.1);
+    #[cfg(all(feature = "testing", feature = "host"))]
+    if matches!(action, "run" | "serve") {
+        process::end_with_run();
+    }
     let omitted = std::cell::Cell::new(0);
     let run = || {
         let execute = || {

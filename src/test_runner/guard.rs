@@ -117,6 +117,14 @@ pub(crate) fn watch_over(folder: OsString) -> ! {
     });
     loop {
         if let Ok(Some(status)) = child.try_wait() {
+            // A program that a signal ended has no code, and its caller is
+            // told the same without the guard.
+            #[cfg(unix)]
+            if plain && status.code().is_none() {
+                let _ = Command::new("/bin/kill")
+                    .args(["-KILL", &std::process::id().to_string()])
+                    .status();
+            }
             std::process::exit(status.code().unwrap_or(3));
         }
         if gone.load(Ordering::Relaxed) {

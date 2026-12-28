@@ -1305,3 +1305,59 @@ fn testSite() {
     p.write("app/site.kscript", "echo 1\n");
     assert_eq!(p.failures(&["--listen", &address]), ["KS_LISTEN"]);
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn what_run_starts_ends_when_run_is_told_to_stop() {
+    let p = Project::new("");
+    let pid = p.0.join("work/pid");
+    p.write(
+        "app/main.kscript",
+        &format!(
+            "import \"kscript/process\" as process\nlet done = process.run([\"-c\", \"echo $$ > {}; exec sleep 30\"], timeout: 60s)\necho done.code\n",
+            pid.display()
+        ),
+    );
+    let out = p.command(&["lock", "main.kscript"]).output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let shell = format!("sh={}", fs::canonicalize("/bin/sh").unwrap().display());
+    let mut run = p
+        .command(&["run", "main.kscript", "--exec", &shell])
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let wait = || std::thread::sleep(std::time::Duration::from_millis(20));
+    let mut id = String::new();
+    for _ in 0..500 {
+        id = fs::read_to_string(&pid)
+            .unwrap_or_default()
+            .trim()
+            .to_owned();
+        if !id.is_empty() {
+            break;
+        }
+        wait();
+    }
+    assert!(!id.is_empty());
+    let told = Command::new("/bin/kill")
+        .args(["-TERM", &run.id().to_string()])
+        .status()
+        .unwrap();
+    assert!(told.success());
+    let _ = run.wait();
+    let alive = || {
+        let stat = fs::read_to_string(format!("/proc/{id}/stat")).unwrap_or_default();
+        !stat.is_empty() && !stat.contains(") Z")
+    };
+    for _ in 0..500 {
+        if !alive() {
+            return;
+        }
+        wait();
+    }
+    panic!("{id} is still there");
+}

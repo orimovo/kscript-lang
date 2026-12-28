@@ -25,6 +25,22 @@ pub const MAX_ARGS: usize = 64;
 pub const MAX_ARG_BYTES: usize = 16 * 1024;
 type Checked<T> = Result<T, &'static str>;
 
+/// Set by `kscript run` and `serve`: what they start ends with them.
+#[cfg(feature = "testing")]
+static ENDS_WITH_RUN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(feature = "testing")]
+pub(crate) fn end_with_run() {
+    ENDS_WITH_RUN.store(true, Ordering::Relaxed);
+}
+
+/// Whether a program goes under a guard, which ends it when this process ends,
+/// however that is: a signal leaves no time limit and no other way to.
+#[cfg(feature = "testing")]
+fn under_guard() -> bool {
+    ENDS_WITH_RUN.load(Ordering::Relaxed) || crate::test_runner::calls::running()
+}
+
 /// How many programs one run can be granted.
 pub const MAX_PROGRAMS: usize = 8;
 const MAX_VARIABLES: usize = 64;
@@ -242,7 +258,7 @@ mod background {
         let permit = Permit::acquire()?;
         let input = input.map(String::into_bytes);
         #[cfg(feature = "testing")]
-        let (mut command, input, guarded) = match crate::test_runner::calls::running() {
+        let (mut command, input, guarded) = match super::under_guard() {
             true => {
                 let (guard, framed) = crate::test_runner::calls::guarded(&command, input)?;
                 (guard, Some(framed), true)
@@ -655,9 +671,10 @@ fn finish(
     let permit = Permit::acquire()?;
     remaining(deadline)?;
     let input = input.map(String::into_bytes);
-    // A program that a case starts ends with the run, however that is stopped.
+    // A program ends with this process, however that is stopped. One that
+    // writes to the terminal itself is left to the terminal.
     #[cfg(feature = "testing")]
-    let (mut command, input, guarded) = match !show && crate::test_runner::calls::running() {
+    let (mut command, input, guarded) = match !show && under_guard() {
         true => {
             let (guard, framed) = crate::test_runner::calls::guarded(&command, input)?;
             (guard, Some(framed), true)
