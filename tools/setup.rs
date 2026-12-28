@@ -613,12 +613,26 @@ fn foreign_catalogue(stage: &Path) -> bool {
             .is_ok_and(|reply| reply.contains(r#""code":"KS_CATALOG_SIGNATURE""#))
 }
 
+#[cfg(test)]
 fn install_with(
     root: &Path,
     developer: bool,
     assets: Option<(PathBuf, PathBuf)>,
     modify_path: bool,
     upgrade_from: Option<&str>,
+) -> Result<()> {
+    install_over(root, developer, assets, modify_path, upgrade_from, false)
+}
+
+/// `again` lets an upgrade put the installed release back. Nothing else is
+/// different: an older setup is refused with or without it.
+fn install_over(
+    root: &Path,
+    developer: bool,
+    assets: Option<(PathBuf, PathBuf)>,
+    modify_path: bool,
+    upgrade_from: Option<&str>,
+    again: bool,
 ) -> Result<()> {
     if PRODUCTION && assets.is_some() {
         return Err("Production setup cannot install libraries".into());
@@ -642,9 +656,10 @@ fn install_with(
             || PRODUCTION && bin.join(STYLES).is_file()
             || marker.metadata()?.len() != expected.len() as u64
             || fs::read_to_string(marker)? != expected
-            || !version::Version::parse(VERSION)?
+            || !(version::Version::parse(VERSION)?
                 .compare(&version::Version::parse(old)?)
                 .is_gt()
+                || again && old == VERSION)
         {
             return Err("Expected an older managed installation of the same profile".into());
         }
@@ -767,6 +782,7 @@ fn run() -> Result<()> {
     let mut developer = false;
     let mut modify_path = true;
     let mut upgrade_from = None;
+    let mut again = false;
     while let Some(arg) = args.next() {
         match arg.to_str() {
             Some("--root") if root.is_none() => {
@@ -794,6 +810,7 @@ fn run() -> Result<()> {
                 }
                 upgrade_from = Some(old.into_string().map_err(|_| "Invalid previous version")?);
             }
+            Some("--again") if upgrade_from.is_some() => again = true,
             Some("--production") => {
                 return Err("--production requires the production installer".into());
             }
@@ -842,12 +859,13 @@ fn run() -> Result<()> {
         (None, None) => None,
         _ => return Err("Catalogue and editor must be provided together".into()),
     };
-    install_with(
+    install_over(
         &std::path::absolute(root)?,
         developer,
         assets,
         modify_path,
         upgrade_from.as_deref(),
+        again,
     )
 }
 
@@ -917,6 +935,20 @@ mod tests {
         assert_eq!(bin.join(EXTENSION).exists(), !PRODUCTION);
         assert_eq!(bin.join(CATALOG).exists(), !PRODUCTION);
         assert!(!root.0.join(".kscript-setup").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn only_asked_for_again_is_the_installed_release_put_back() -> Result<()> {
+        let root = Root::new();
+        let bin = root.0.join("bin");
+        install(&root.0, false)?;
+        fs::write(bin.join(CLI), "old")?;
+        let over = |old| install_over(&root.0, false, None, false, Some(old), true);
+        over(VERSION)?;
+        assert_ne!(fs::read(bin.join(CLI))?, b"old");
+        fs::write(bin.join(MARKER), "9999.0.0\n")?;
+        assert!(over("9999.0.0").is_err());
         Ok(())
     }
 

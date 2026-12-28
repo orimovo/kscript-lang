@@ -151,7 +151,8 @@ try {
     Get-VerifiedAsset $asset 33554432
     $exe = Join-Path $temp $asset
     if ($Update) {
-        & $exe --root $Root --no-modify-path --upgrade-from $current $target $profileName | Out-Null
+        $again = @(if ($env:KSCRIPT_UPDATE_AGAIN) { '--again' })
+        & $exe --root $Root --no-modify-path --upgrade-from $current $target $profileName @again | Out-Null
         if ($LASTEXITCODE -ne 0) { throw "KScript installer exited with $LASTEXITCODE" }
         Remove-RunningImage
         return

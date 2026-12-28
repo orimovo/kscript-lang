@@ -261,7 +261,7 @@ fn failure() -> Value {
 
 /// The bootstrap that fetches install.sh, or with a release in `target`
 /// replaces this installation with it.
-fn bootstrap(exe: &Path, target: &str) -> Result<Command> {
+fn bootstrap(exe: &Path, target: &str, again: bool) -> Result<Command> {
     let profile = if cfg!(feature = "ide") { "dev" } else { "prod" };
     let cpu = if cfg!(target_arch = "aarch64") {
         "arm64"
@@ -277,6 +277,9 @@ fn bootstrap(exe: &Path, target: &str) -> Result<Command> {
             .arg(exe)
             .args([current, env::consts::OS, cpu, profile, target])
             .env_clear();
+        if again {
+            sh.arg("--again");
+        }
         sh
     };
     #[cfg(windows)]
@@ -298,6 +301,11 @@ fn bootstrap(exe: &Path, target: &str) -> Result<Command> {
         .env("KSCRIPT_UPDATE_PID", std::process::id().to_string())
         .env("KSCRIPT_UPDATE_TARGET", target)
         .env("KSCRIPT_UPDATE_CPU", cpu);
+        if again {
+            ps.env("KSCRIPT_UPDATE_AGAIN", "1");
+        } else {
+            ps.env_remove("KSCRIPT_UPDATE_AGAIN");
+        }
         ps
     };
     Ok(command)
@@ -336,7 +344,10 @@ impl Computer for Alone {
 pub fn run(words: &[String], human: bool) -> Result<ExitCode> {
     // Only asks: nothing is installed, chosen or forgotten.
     let check = words.iter().any(|word| word == "--check");
-    let words: Vec<String> = words.iter().filter(|w| *w != "--check").cloned().collect();
+    // Installs the release in use again when there is nothing newer.
+    let force = words.iter().any(|word| word == "--force");
+    let flag = |word: &&String| *word != "--check" && *word != "--force";
+    let words: Vec<String> = words.iter().filter(flag).cloned().collect();
     let request = request(&words)?;
     #[cfg(all(feature = "host", feature = "ide"))]
     let computer = crate::versions::installed_here().map_err(|e| {
@@ -351,7 +362,7 @@ pub fn run(words: &[String], human: bool) -> Result<ExitCode> {
     let computer = Alone;
     let exe = env::current_exe().map_err(|_| failure())?;
     // This also checks that setup installed the command.
-    let fetched = bootstrap(&exe, "")?.stderr(Stdio::inherit()).output();
+    let fetched = bootstrap(&exe, "", false)?.stderr(Stdio::inherit()).output();
     let fetched = fetched
         .ok()
         .filter(|done| done.status.success() && done.stdout.len() <= 65536)
@@ -378,11 +389,20 @@ pub fn run(words: &[String], human: bool) -> Result<ExitCode> {
         // So that a job can tell without reading the text.
         return Ok(ExitCode::from(u8::from(next.is_some())));
     }
-    let apply = |version: &str| {
-        let status = bootstrap(&exe, version).and_then(|mut c| c.status().map_err(|_| failure()));
+    let run_setup = |version: &str, again: bool| {
+        let status =
+            bootstrap(&exe, version, again).and_then(|mut c| c.status().map_err(|_| failure()));
         status.is_ok_and(|status| status.success())
     };
+    let apply = |version: &str| run_setup(version, false);
     let current = env!("CARGO_PKG_VERSION");
+    if force
+        && computer.in_use() == current
+        && target(request, current, &pins).is_none()
+        && !run_setup(current, true)
+    {
+        return Err(failure());
+    }
     #[cfg_attr(not(all(feature = "host", feature = "ide")), allow(unused_mut))]
     let mut reply = update(request, current, &computer, &pins, apply)?;
     // The extension is its own install, so an update says to renew it.
