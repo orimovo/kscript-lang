@@ -373,12 +373,12 @@ fn say(note: &[u8]) {
 #[cfg(not(all(feature = "host", feature = "ide")))]
 fn say(_: &[u8]) {}
 
-/// Set by `kscript worker`: Ctrl-C lets a running job finish, and the terminal
+/// Set by a worker, built or not: Ctrl-C lets a running job finish, and the terminal
 /// sends it to every program of the group, so the provider gets its own.
-#[cfg(feature = "ide")]
+#[cfg_attr(not(feature = "host"), allow(dead_code))]
 pub(crate) static APART: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-#[cfg(feature = "ide")]
+#[cfg_attr(not(feature = "host"), allow(dead_code))]
 fn apart(command: &mut Command) {
     if !APART.load(Ordering::Relaxed) {
         return;
@@ -459,7 +459,6 @@ impl Channel {
         if let Some(file) = crate::system::clock_file() {
             command.env("KSCRIPT_TEST_CLOCK_FILE", file);
         }
-        #[cfg(feature = "ide")]
         apart(&mut command);
         let mut child = crate::process::start(&mut command).map_err(|_| IO)?;
         let input = child.stdin.take().unwrap();

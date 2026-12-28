@@ -94,6 +94,7 @@ The worker gets the rights that you gave `serve` (`--read`, `--write`, `--edit`,
 | `kscript worker list` | Shows the jobs and their queues. Asks no service |
 | `--queue Mail,Reading` | Only these queues. The first one goes first |
 | `--workers 4` | Up to 16 jobs at once, each worker in a process of its own |
+| `--max-time 3600` | Ends after that many seconds, at least 1, between two jobs, with exit code 0 |
 | `--json` | One JSON line for each job on standard output. Everything else goes to standard error. With `list`, one document |
 
 | About | Rule |
@@ -104,7 +105,7 @@ The worker gets the rights that you gave `serve` (`--read`, `--write`, `--edit`,
 | Each job | Has a [step budget](security.md) of its own. One that never ends fails, and the worker goes on |
 | What it shows | The job, its number, the attempt and the type of an error. Never a field, and never the message of an error |
 | The service is away | In the first round the command ends. Later it is tried again after 10 seconds |
-| Your code | Is read once, at the start. Start the worker again after a change |
+| Your code | A change to a file of the project or to `kscript.json` is taken up between two jobs, with the same rights and lock checks as a start. While the files do not load, the worker says why and goes on as before |
 | Exit code | 0 done, 1 a job failed in `once`, 2 wrong words, 3 a KScript error, 130 stopped from outside |
 
 ### On a server
@@ -120,7 +121,9 @@ kscript build worker --out bin/worker
 | --- | --- |
 | Words | `once`, `list` and `--queue` as above, and `--log json` for `--json` |
 | Jobs at once | One. It has no `--workers`: start several, such as `systemctl enable --now worker@1 worker@2` with the file below |
-| Stopped by a signal | Ends at once with its job. The job comes back when its `lease` is over, which uses one attempt. Give its queue two `retries` or more |
+| Stopped by a signal | SIGTERM, SIGINT and Ctrl-C let the running job finish, then end it with exit code 0. A second signal ends it at once, and the job comes back when its `lease` is over |
+| `--max-time 3600` | Ends after that many seconds, between two jobs |
+| A turn fails | The first one ends the worker, unless a job ran out of steps or time. Later it says why and goes on, after 10 seconds when a job did not cause it. A missing right or too little memory ends it |
 
 As `/etc/systemd/system/worker@.service`:
 
@@ -129,12 +132,14 @@ As `/etc/systemd/system/worker@.service`:
 ExecStart=/srv/app/bin/worker --service /srv/app/bin/kscript-services
 Restart=always
 RestartSec=10
+KillMode=mixed
+TimeoutStopSec=15min
 
 [Install]
 WantedBy=multi-user.target
 ```
 
-It ends with code 3 when its service is away, or when a job ends with an error of KScript itself, such as a missing file or no steps left. systemd starts it again, and the job comes back when its `lease` is over.
+`KillMode=mixed` sends the stop to the worker alone, so its service stays until the job has finished. `TimeoutStopSec` is the longest that systemd waits for that job.
 
 On a server the queue has a place that you choose. Put `kscript-services` in a private folder, check it against the release checksum, and create `kscript-services.json` beside it (mode 0600 on macOS and Linux).
 
@@ -211,6 +216,24 @@ if card == "" { job.giveUp("no card number") }
 ```
 
 `job.current()` has `id`, `attempt`, `attempts` and `queue`, and is null outside a worker. It needs `kscript-services` 0.1.0-rc.34, so a test that calls `->handle` of such a job runs with `--service local`. After `job.giveUp` the job is not tried again: it is in the failed list with your text.
+
+### Stop an attempt that takes too long
+
+```
+job Fetch(queues: [Reading], timeout: 30s) {
+    url: url
+    fn handle(item: Fetch): bool { return fetch(item.url) }
+    fn failed(item: Fetch, why: queue.Reason) { echo "gave up on {item.url}: {why.code}" }
+}
+```
+
+| About | Rule |
+| --- | --- |
+| `timeout` | `kscript worker` and a built worker stop an attempt that takes longer, also one that only waits. It counts as a failed try with the reason `timeout`, so the next one comes after the `backoff`. It is shorter than the `lease` of each queue of the job, so no other worker starts the job meanwhile |
+| `failed` | Runs once when the job has failed for good, whatever the reason. The job is already settled, so a `failed` that throws is only reported, and one that never ran is not run again |
+| Time of `failed` | It has no time limit, only a [step budget](security.md). A worker that waits in it waits |
+| Not covered | A `worker` block and `--jobs now` have no time limit and call no `failed`. Nor does a job whose worker was killed in its last attempt |
+| Versions | Needs the KScript release after 0.18.0, `kscript/job` 0.2.0-rc.16, `kscript/queue` 0.2.0-rc.14 and `kscript/worker` 0.2.0-rc.11. An older KScript does neither, without an error |
 
 ### Run a job without a queue
 

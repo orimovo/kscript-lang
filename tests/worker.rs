@@ -5,20 +5,19 @@
 #![cfg(all(feature = "host", feature = "ide"))]
 use crate::edit_files::Project;
 use serde_json::{Value, json};
+#[cfg(unix)]
+use std::process::Child;
+use std::time::{Duration, Instant};
 use std::{
     fs,
     path::Path,
     process::{Command, Output, Stdio},
 };
-#[cfg(unix)]
-use std::{
-    process::Child,
-    time::{Duration, Instant},
-};
 
 const QUEUE: &str = r#"export struct Queue { name: string }
 export interface Prepared { job: string, payload: string }
 export interface Answer { ok: bool, code: string }
+export interface Reason { code: string }
 export fn block(name: string): Queue => Queue(name: name)
 fn atOnce(): bool => false
 export fn stores(): bool => not atOnce()
@@ -304,7 +303,8 @@ fn a_worker_goes_on_after_a_job_that_never_ends() {
         .command(Some(&built), 1, &["once", "--queue", "Send:5"])
         .output()
         .unwrap();
-    assert_eq!(output.status.code(), Some(3), "{output:?}");
+    // It goes on, and ends as a worker whose job failed.
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
     assert!(String::from_utf8_lossy(&output.stderr).contains("KS_STEP_LIMIT"));
     let output = jobs
         .command(None, 1, &["once", "--queue", "Send:5", "--json"])
@@ -504,6 +504,137 @@ fn a_stop_ends_the_worker_and_its_processes() {
     for count in ["0", "17", "x"] {
         assert_eq!(jobs.work(None, 0, &["--workers", count]).0, Some(2));
     }
+}
+
+// A built worker notes a stop and ends between two jobs, as `--max-time` does.
+#[cfg(unix)]
+#[test]
+fn a_built_worker_ends_between_two_jobs() {
+    let jobs = Jobs::new("clean");
+    let built = jobs.0.0.join("app");
+    jobs.0
+        .ok(&["build", "worker", "--out", built.to_str().unwrap()]);
+    let child = jobs.command(Some(&built), 100_000, &[]).spawn().unwrap();
+    until(|| jobs.turns() > 2);
+    let id = child.id().to_string();
+    let kill = Command::new("kill").args(["-TERM", &id]).status();
+    assert!(kill.unwrap().success());
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert!(said.contains("Finishing the job"), "{said}");
+    for program in [None, Some(built.as_path())] {
+        let started = Instant::now();
+        let (code, _) = jobs.work(program, 100_000, &["--max-time", "1"]);
+        assert_eq!(code, Some(0));
+        assert!((1..30).contains(&started.elapsed().as_secs()));
+        for none in [
+            &["--max-time", "0"][..],
+            &["--max-time=-5"],
+            &["once", "Send", "0"],
+        ] {
+            assert_eq!(jobs.work(program, 0, none).0, Some(2), "{none:?}");
+        }
+    }
+}
+
+/// The stand-ins with what a time limit and `failed` need of them.
+const TIMED_JOB: &str = r#"import "kscript/queue" as store
+export struct Spec { name: string, queues: list<store.Queue>, timeout: duration? }
+export struct FieldType { name: string, nullable: bool, refinement: string?, default: any }
+export fn block(name: string, queues: list<store.Queue>, timeout: duration? = null): Spec => Spec(name: name, queues: queues, timeout: timeout)
+export fn requiredHandle(self: Spec, item: Self): bool => true
+export fn optionalFailed(self: Spec, item: Self, why: store.Reason) {}
+export fn field(self: Spec, name: string, type: FieldType): Spec => self
+export fn perform(self: Spec, data: map): bool => self->handle(data)
+"#;
+/// One turn for the job that `--queue` names, or for the word of a job that ran
+/// out of time.
+const TIMED_WORKER: &str = r#"import "kscript/job" as kjob
+import "kscript/queue" as store
+export struct Turn { code: int, job: string, data: map, task: string, limit: duration?, why: store.Reason?, held: string }
+export fn take(jobs: list<kjob.Spec>, command: string?, names: string?, log: string, hooks: list<string> = []): Turn {
+    if command != null and command->startsWith("expired ") {
+        let kept = command->endsWith("secret-lease")
+        echo "settled {command->split("\n")[0]} {kept} for {hooks->join(",")}"
+        return Turn(code: 0, job: "Send", data: {n: 0}, task: "", limit: null, why: {code: "timeout"}, held: "")
+    }
+    let words = (names ?? "Send:1")->split(":")
+    return Turn(code: 0, job: words[0], data: {n: words[1]->toInt()}, task: "job {words[0]} #7 mail", limit: 1s, why: null, held: "secret-lease")
+}
+export fn settle(turn: Turn, answer: store.Answer, log: string): int => 0
+export fn closing(turn: Turn, answer: store.Answer, log: string): Turn {
+    echo "closed {answer.ok}"
+    return Turn(code: 0, job: turn.job, data: turn.data, task: "", limit: null, why: answer.ok ? null : {code: answer.code}, held: "")
+}
+export fn hookThrew(job: string, err: any) { echo "{job} hook threw {err.type}" }
+export fn answered(ok: bool): store.Answer => {ok: ok, code: ""}
+export fn threw(err: any): store.Answer => {ok: false, code: err.type}
+export fn refused(): store.Answer => {ok: false, code: "refused"}
+"#;
+const TIMED: &str = r#"import "kscript/job" as job
+import "kscript/queue" as queue
+export queue Mail {}
+export job Send(queues: [Mail], timeout: 1s) {
+    n: int
+    fn handle(item: Send): bool {
+        if item.n == 1 { wait(20s) }
+        if item.n == 2 { throw Broken "no" }
+        echo "handled"
+        return true
+    }
+    fn failed(item: Send, why: queue.Reason) {
+        echo "failed {item.n} {why.code}"
+        throw Broken "the hook too"
+    }
+}
+"#;
+
+#[test]
+fn a_job_has_a_time_limit_and_is_told_that_it_failed() {
+    let jobs = Jobs::new("limit");
+    jobs.0.write("job/index.kscript", TIMED_JOB);
+    jobs.0.write("worker/index.kscript", TIMED_WORKER);
+    jobs.0.write("jobs.kscript", TIMED);
+    jobs.0.write(
+        "main.kscript",
+        "import \"./jobs.kscript\" as jobs\necho jobs.Send().name\n",
+    );
+    for more in [&["main.kscript"][..], &["main.kscript", "--env", "dev"]] {
+        jobs.0.ok(&[&["lock"], more].concat());
+    }
+    let name = format!("app{}", std::env::consts::EXE_SUFFIX);
+    let built = jobs.0.0.join(name);
+    jobs.0
+        .ok(&["build", "worker", "--out", built.to_str().unwrap()]);
+    for program in [None, Some(built.as_path())] {
+        let (_, said) = jobs.work(program, 0, &["once", "--queue", "Send:0"]);
+        assert_eq!(said, "handled\nclosed true\n");
+        let (_, said) = jobs.work(program, 0, &["once", "--queue", "Send:2"]);
+        assert_eq!(
+            said,
+            "closed false\nfailed 2 Broken\nSend hook threw Broken\n"
+        );
+        // The attempt is stopped, and settled in a turn of its own.
+        let started = Instant::now();
+        let (_, said) = jobs.work(program, 0, &["once", "--queue", "Send:1"]);
+        assert!(started.elapsed() < Duration::from_secs(15));
+        assert!(
+            said.starts_with("settled expired job Send #7 mail true for Send\nfailed 0 timeout\n"),
+            "{said}"
+        );
+        // Only the first line of a job is told: the other holds its lease.
+        let output = jobs
+            .command(program, 0, &["once", "--queue", "Send:1"])
+            .output()
+            .unwrap();
+        let errors = String::from_utf8_lossy(&output.stderr);
+        assert!(errors.contains("job Send #7 mail"), "{errors}");
+        assert!(!errors.contains("secret-lease"), "{errors}");
+    }
+    // Only the worker's own file gives a task its time.
+    jobs.0.write("main.kscript", "hostRunning(\"job x\", 1s)\n");
+    assert_ne!(jobs.0.cli(&["run", "main.kscript"]).status.code(), Some(0));
 }
 
 #[test]

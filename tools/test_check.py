@@ -334,6 +334,19 @@ class CatalogueChecks(unittest.TestCase):
         for job in ("package-linux-minimal", "package-linux-dev", "package-attacks", "package-windows-attacks"):
             self.assertIn(job, gate)
 
+    def test_only_standalone_hosts_use_the_fast_release_settings(self):
+        workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/compatibility.yml").read_text(encoding="utf-8")
+        before, rest = workflow.split("\n  ecosystem-host:\n")
+        linux, rest = rest.split("\n  platform-host:\n")
+        platforms, after = rest.split("\n  ecosystem:\n")
+        self.assertIn("- &compat-host", linux)
+        self.assertIn("cargo build --locked --release --features host,debug,ide,mcp,fast-build --bins", linux)
+        self.assertIn("CARGO_PROFILE_RELEASE_LTO: 'off'", linux)
+        self.assertIn("- *compat-host", platforms)
+        self.assertNotIn("CARGO_PROFILE_", before + after)
+        for producer in (linux, platforms):
+            self.assertIn("!inputs.cli && !inputs.pinned-only", producer)
+
     def test_optimised_native_tests_run_on_one_of_the_weekly_schedules(self):
         workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/compatibility.yml").read_text(encoding="utf-8")
         triggers = workflow.split("\non:\n")[1].split("\n  workflow_dispatch:")[0]

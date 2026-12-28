@@ -512,6 +512,8 @@ pub(crate) struct Debugging<'q> {
 #[derive(Default)]
 struct Loop {
     first_local: usize,
+    /// How long `leaned` was when the loop began.
+    mark: usize,
     breaks: Vec<usize>,
     continues: Vec<usize>,
 }
@@ -2966,6 +2968,10 @@ struct Compiler<'a, 'b> {
     /// The model of a call whose function returns `Book.Query`, with where the
     /// call stands. Only that call takes it.
     query_result: Option<((usize, usize), queries::Model)>,
+    /// The slots of bindings that were read as the rows of a model, in order.
+    leaned: Vec<usize>,
+    /// The slots whose model a function made here may rely on.
+    held: HashSet<usize>,
     // Nested scopes use the live prefix of a frame. The locals budget
     // limits this peak, so slots of ended blocks are reused.
     live: usize,
@@ -3043,6 +3049,8 @@ impl<'a, 'b> Compiler<'a, 'b> {
             catching: false,
             result_model: None,
             query_result: None,
+            leaned: vec![],
+            held: Default::default(),
             live: 0,
             body: Body {
                 slots: 0,
@@ -3247,6 +3255,7 @@ impl Compiler<'_, '_> {
     fn bind(&mut self, name: &str, kind: String, mutable: bool) -> Result<usize> {
         let slot = self.slot()?;
         self.forget(slot);
+        self.held.remove(&slot);
         self.no_address.take_if(|held| *held == slot);
         if self.cx.modules[self.module].imports.contains_key(name)
             || (self.function.is_none()
@@ -3816,6 +3825,7 @@ impl Compiler<'_, '_> {
     fn begin_loop_body(&mut self) {
         self.loops.push(Loop {
             first_local: self.live,
+            mark: self.leaned.len(),
             ..Loop::default()
         });
     }
@@ -4071,8 +4081,11 @@ impl Compiler<'_, '_> {
                     }
                     let actual = if op == "=" {
                         self.place = Some((updates::node(value), false));
+                        // Only what this value gives says which rows it holds.
+                        self.model = None;
                         self.expr_for(value, &b.kind)?
                     } else {
+                        self.model = None;
                         self.emit(Op::Load(b.slot));
                         let kind = self.narrowed(Some((b.slot, String::new())), b.kind.clone());
                         let op = op.trim_end_matches('=');
@@ -4090,7 +4103,8 @@ impl Compiler<'_, '_> {
                         }
                     };
                     let value = (op == "=").then_some(value);
-                    self.assign_binding(name, &b, &actual, value)?;
+                    let model = if op == "=" { self.model.take() } else { None };
+                    self.assign_binding(name, &b, &actual, value, model)?;
                 }
                 S::Return(v) => {
                     self.place = v.as_ref().map(|v| (updates::node(v), false));
@@ -4158,11 +4172,16 @@ impl Compiler<'_, '_> {
                     let begin = self.body.ops.len();
                     self.forget_assigned(stmts);
                     let mark = self.assigned.len();
+                    let read = self.leaned.len();
                     self.condition(e)?;
                     let end = self.emit(Op::BranchFalse(0));
                     let entry = self.facts.clone();
                     self.learn(self.proves(e, true, mark));
                     self.begin_loop_body();
+                    // The condition is read again for each turn.
+                    if let Some(l) = self.loops.last_mut() {
+                        l.mark = read;
+                    }
                     self.block(stmts)?;
                     self.loop_end(begin, Some(end), None)?;
                     self.facts = entry;
@@ -5355,6 +5374,9 @@ impl Compiler<'_, '_> {
                 }
                 self.emit(Op::Load(b.slot));
                 self.model = b.model;
+                if b.model.is_some() {
+                    self.leaned.push(b.slot);
+                }
                 return Ok(b.kind);
             }
             E::List(items) | E::Interpolate(items) => {

@@ -9,11 +9,11 @@ use serde_json::Value;
 use std::{
     env,
     io::{Read, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Child, ExitCode, Stdio},
     sync::atomic::{AtomicBool, Ordering},
     thread,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 /// After a turn that failed outside a job, such as one without its store.
@@ -23,7 +23,7 @@ const INTERRUPTED: u8 = 130;
 const MOST: usize = 16;
 /// Set for the processes of `--workers` that the first one starts. They stop
 /// when it does, because then their input ends.
-const HELPER: &str = "KSCRIPT_WORKER_HELPER";
+pub(crate) const HELPER: &str = "KSCRIPT_WORKER_HELPER";
 static STOP: AtomicBool = AtomicBool::new(false);
 
 fn stopped() -> bool {
@@ -60,6 +60,66 @@ pub(crate) fn made(graph: &[modules::Module]) -> bool {
     graph
         .last()
         .is_some_and(|m| m.path == std::path::Path::new(modules::WORK))
+}
+
+/// The program that each turn runs.
+fn ready(graph: &[modules::Module]) -> Result<compiler::Compiled> {
+    let mut compiled = compiler::compile(graph)?;
+    crate::repeat(&mut compiled.program.rules);
+    compiled.program.arm_reads();
+    compiled.program.lend();
+    Ok(compiled)
+}
+
+/// The files that the running program was read from, as they were then.
+struct Sources {
+    files: Vec<(PathBuf, Option<SystemTime>, u64)>,
+    looked: Instant,
+}
+
+impl Sources {
+    fn stamp(path: &Path) -> (PathBuf, Option<SystemTime>, u64) {
+        let found = std::fs::metadata(path).ok();
+        let time = found.as_ref().and_then(|found| found.modified().ok());
+        (path.to_owned(), time, found.map_or(0, |found| found.len()))
+    }
+
+    /// The project's own files: its modules and its manifest.
+    fn of(graph: &[modules::Module]) -> Self {
+        let own = graph.iter().filter(|m| m.own() && m.path.is_absolute());
+        let mut files: Vec<_> = own.map(|m| Self::stamp(&m.path)).collect();
+        if let Ok(root) = env::current_dir() {
+            files.push(Self::stamp(&root.join("kscript.json")));
+        }
+        Self {
+            files,
+            looked: Instant::now(),
+        }
+    }
+
+    /// Looks at most once a second.
+    fn changed(&mut self) -> bool {
+        if self.looked.elapsed() < Duration::from_secs(1) {
+            return false;
+        }
+        self.looked = Instant::now();
+        let mut changed = false;
+        for file in &mut self.files {
+            let now = Self::stamp(&file.0);
+            changed |= now != *file;
+            // Files that do not load are tried once, until they change again.
+            *file = now;
+        }
+        changed
+    }
+}
+
+/// Reads and checks the project again, as a start of the worker does.
+fn reload(dev: bool, read: &mut Sources) -> Result<(compiler::Compiled, Vec<String>)> {
+    let modules::Worker { graph, jobs } = load(dev, false)?;
+    let compiled = ready(&graph)?;
+    *read = Sources::of(&graph);
+    Ok((compiled, jobs))
 }
 
 /// Takes `--workers N` out of the options.
@@ -169,15 +229,16 @@ fn in_job(error: &mut Value) -> bool {
 /// What a handler prints goes to the other stream.
 fn lines(text: &str) {
     let text = text.trim_end_matches('\n');
-    let (rest, line) = text.rsplit_once('\n').unwrap_or(("", text));
-    let job = line.starts_with("{\"at\":");
-    let rest = if job { rest } else { text };
-    if !rest.is_empty() {
-        eprintln!("{rest}");
-    }
-    if job {
-        // Whoever reads this may be gone. Then the next turn ends it.
-        let _ = writeln!(std::io::stdout().lock(), "{line}");
+    // The last such line is the job's. A `failed` may have printed after it.
+    let lines: Vec<_> = text.lines().collect();
+    let job = lines.iter().rposition(|line| line.starts_with("{\"at\":"));
+    for (at, line) in lines.iter().enumerate() {
+        if Some(at) == job {
+            // Whoever reads this may be gone. Then the next turn ends it.
+            let _ = writeln!(std::io::stdout().lock(), "{line}");
+        } else {
+            eprintln!("{line}");
+        }
     }
 }
 
@@ -198,13 +259,11 @@ pub(crate) fn run(args: &[String], json: bool, human: bool) -> Result<ExitCode> 
     )?;
     // The handlers have the settings that `kscript run` of the main program has.
     modules::environment::mode(modules::environment::Mode::Run);
-    let modules::Worker { graph, jobs } = load(dev, false)?;
+    let modules::Worker { graph, mut jobs } = load(dev, false)?;
     graph[0].start_environment()?;
-    let mut compiled = compiler::compile(&graph)?;
+    let mut read = Sources::of(&graph);
+    let mut compiled = ready(&graph)?;
     crate::not_in_production()?;
-    crate::repeat(&mut compiled.program.rules);
-    compiled.program.arm_reads();
-    compiled.program.lend();
     let (mut options, mut given) = words::split(args.clone()).map_err(misfit)?;
     // Wherever it stands, unlike in a command that ends with one document.
     let json = json || options.iter().any(|flag| flag == "--json");
@@ -216,6 +275,10 @@ pub(crate) fn run(args: &[String], json: bool, human: bool) -> Result<ExitCode> 
     }
     words::give(given);
     words::check::<{ words::ANYTHING }>(&compiled.program.rules).map_err(misfit)?;
+    let span =
+        words::max_time(&compiled.program.rules).map_err(|why| diagnostic("KS_USAGE", why))?;
+    let until = span.and_then(|span| Instant::now().checked_add(span));
+    let over = || stopped() || until.is_some_and(|at| Instant::now() >= at);
     system::configure(&options).map_err(|code| failure(&code))?;
     let helper = env::var_os(HELPER).is_some();
     service::APART.store(true, Ordering::Relaxed);
@@ -236,7 +299,29 @@ pub(crate) fn run(args: &[String], json: bool, human: bool) -> Result<ExitCode> 
     let _each = runtime::bounded();
     let mut first = true;
     let mut status = 0;
-    while !stopped() {
+    // The words to put back after a turn that settled a job which ran out of time.
+    let mut before = None;
+    while !over() || before.is_some() {
+        // Between two jobs, so no job runs with code of two versions.
+        if !listing && read.changed() {
+            match reload(dev, &mut read) {
+                Ok((next, named)) => {
+                    compiled = next;
+                    if human && !helper && named != jobs {
+                        println!("Working on {}.", named.join(", "));
+                    }
+                    jobs = named;
+                }
+                Err(error) => {
+                    say(error, human);
+                    if !helper {
+                        eprintln!(
+                            "The files changed and do not load. The worker goes on as before."
+                        );
+                    }
+                }
+            }
+        }
         system::renew();
         let turn = system::run(
             || compiled.program.run_all(),
@@ -244,6 +329,9 @@ pub(crate) fn run(args: &[String], json: bool, human: bool) -> Result<ExitCode> 
             || || Ok((String::new(), 0)),
             |fault| &fault.code,
         );
+        if let Some(words) = before.take() {
+            words::give(words);
+        }
         match turn {
             Ok((text, _)) => {
                 // A list is one document, as in the other commands.
@@ -261,6 +349,11 @@ pub(crate) fn run(args: &[String], json: bool, human: bool) -> Result<ExitCode> 
             }
             Err(fault) => {
                 let mut error = compiled.report(fault);
+                if let Some(task) = runtime::expired() {
+                    before = Some(words::settle_expired(&task));
+                    first = false;
+                    continue;
+                }
                 let job = in_job(&mut error);
                 // A missing right never comes back, and would use up the attempts
                 // of every job. A first turn that ends so without a job says
@@ -272,7 +365,7 @@ pub(crate) fn run(args: &[String], json: bool, human: bool) -> Result<ExitCode> 
                 say(error, human);
                 status = 1;
                 let until = Instant::now() + PAUSE;
-                while !job && !stopped() && Instant::now() < until {
+                while !job && !over() && Instant::now() < until {
                     thread::sleep(LOOK);
                 }
             }
@@ -282,6 +375,11 @@ pub(crate) fn run(args: &[String], json: bool, human: bool) -> Result<ExitCode> 
             return Ok(ExitCode::from(code));
         }
     }
-    helpers.end();
-    Ok(ExitCode::from(if helper { 0 } else { INTERRUPTED }))
+    let others = helpers.end();
+    // `--max-time` is over: a planned end.
+    Ok(ExitCode::from(match stopped() {
+        false => status.max(others),
+        true if helper => 0,
+        true => INTERRUPTED,
+    }))
 }
