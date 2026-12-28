@@ -16,7 +16,7 @@ A way round does not close a row (decided 24 December). When a library cannot do
 
 | Area | Features | Works | Partly | Missing | Dropped | High priority left |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| [Language](language.md) | 129 | 122 | 5 | 0 | 2 | 0 |
+| [Language](language.md) | 129 | 123 | 4 | 0 | 2 | 0 |
 | [Types and values](types-values.md) | 122 | 119 | 2 | 0 | 1 | 0 |
 | [Text and lists](text-collections.md) | 109 | 106 | 3 | 0 | 0 | 0 |
 | [Graphs and maths](graphs-math.md) | 70 | 68 | 1 | 1 | 0 | 0 |
@@ -25,14 +25,14 @@ A way round does not close a row (decided 24 December). When a library cannot do
 | [Components and styles](components-style.md) | 86 | 85 | 0 | 0 | 1 | 0 |
 | [Sign-in](auth.md) | 85 | 81 | 0 | 4 | 0 | 0 |
 | [Databases and search](data-search.md) | 131 | 128 | 3 | 0 | 0 | 0 |
-| [Cache, queues and storage](cache-queue-storage.md) | 103 | 101 | 2 | 0 | 0 | 2 |
+| [Cache, queues and storage](cache-queue-storage.md) | 103 | 102 | 1 | 0 | 0 | 1 |
 | [Mail, AI and MCP](mail-ai-mcp.md) | 56 | 54 | 1 | 0 | 1 | 0 |
 | [Documents](documents.md) | 81 | 80 | 0 | 0 | 1 | 0 |
 | [Desktop](desktop.md) | 74 | 69 | 4 | 1 | 0 | 1 |
-| [Tests, debugging and errors](devtools.md) | 150 | 144 | 4 | 0 | 2 | 0 |
-| [Commands and projects](cli-projects.md) | 198 | 186 | 7 | 1 | 4 | 1 |
+| [Tests, debugging and errors](devtools.md) | 150 | 145 | 3 | 0 | 2 | 0 |
+| [Commands and projects](cli-projects.md) | 198 | 188 | 5 | 1 | 4 | 0 |
 | [Found at the end](critic.md) | 23 | 21 | 1 | 1 | 0 | 0 |
-| **Total** | **1627** | **1565** | **40** | **8** | **14** | **4** |
+| **Total** | **1627** | **1570** | **35** | **8** | **14** | **2** |
 
 Done marks count what is on `main` of kscript-lang (up to pull request 431) and of kscript-libraries (up to 229), plus the LaTeX reader of `kscript/document` 0.2.0. The rows ticked on the evening of 26 December also count kscript-lang up to pull request 467 and kscript-libraries up to 269. The text of an open row can be older. The counts are of the rows as they stand on 28 December. What merged after 0.18.0 needs the next release of the compiler, and a library change may not be in a released catalogue yet. [What the audit of 28 December checked](../../progress/2026-12-28-parity-audit.md).
 

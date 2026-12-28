@@ -48,7 +48,7 @@ kscript schedule --service /srv/app/bin/kscript-services
 | Exit code | 0 done or ended by `schedule.stop()`, 1 a task failed in `once` or `run`, 2 wrong words, 3 a KScript error, 130 stopped from outside |
 | Where | In the developer command. The small production command has none, see below |
 
-While you develop a site, `kscript serve --with-scheduler` keeps the scheduler beside it, with the rights of the site. It starts again after a saved file and ends with the site. With [`--with-worker`](queues.md#run-the-jobs) the queued jobs run too.
+While you develop a site, `kscript serve --with-scheduler` keeps the scheduler beside it, with the rights of the site. It starts again after a saved file and ends with the site. It does not go with `--locked`. With [`--with-worker`](queues.md#run-the-jobs) the queued jobs run too.
 
 ### On a server
 
