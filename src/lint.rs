@@ -143,6 +143,30 @@ pub(crate) fn asks_to_fail(entry: &Module) -> bool {
     })
 }
 
+/// The one warning of the production command: what a response leaves out. It
+/// guards what is sent, so only a comment on the line takes it away.
+#[cfg(not(feature = "lsp"))]
+pub(crate) fn skipped(graph: &[Module], notes: &[Value]) -> Vec<Value> {
+    let mut found: Vec<_> = notes
+        .iter()
+        .filter(|note| note["code"] == "KS_SKIPPED")
+        .cloned()
+        .collect();
+    found.retain(|note| {
+        let at = note["start"].as_u64().unwrap_or_default() as usize;
+        let file = note["file"].as_str().unwrap_or_default();
+        let Some(module) = graph.iter().find(|m| m.path.to_string_lossy() == file) else {
+            return true;
+        };
+        let starts = starts(&module.source);
+        let line = line_of(&starts, at);
+        !allows(&module.source, &starts)
+            .iter()
+            .any(|allow| allow.line == line && allow.code == "KS_SKIPPED")
+    });
+    found
+}
+
 /// Every warning of the file that was checked. `notes` are the compiler's.
 #[cfg(feature = "lsp")]
 pub(crate) fn warnings(graph: &[Module], notes: &[Value]) -> Result<Vec<Value>> {
@@ -211,8 +235,8 @@ fn read_later(graph: &[Module], note: &Value) -> bool {
     read || uses > fields
 }
 
-#[cfg(feature = "lsp")]
 /// One code of a `// kscript: allow` comment.
+#[cfg_attr(not(feature = "lsp"), allow(dead_code))] // Only the developer build warns of an unused one.
 struct Allow<'a> {
     /// The line that it is about, counted from zero.
     line: usize,
@@ -220,19 +244,16 @@ struct Allow<'a> {
     at: usize,
 }
 
-#[cfg(feature = "lsp")]
 /// Where each line after the first one starts.
 fn starts(source: &str) -> Vec<usize> {
     source.match_indices('\n').map(|(at, _)| at + 1).collect()
 }
 
-#[cfg(feature = "lsp")]
 /// The line of a place, counted from zero.
 fn line_of(starts: &[usize], at: usize) -> usize {
     starts.partition_point(|&from| from <= at)
 }
 
-#[cfg(feature = "lsp")]
 /// The comments that allow a warning on the next line of code, in the order of
 /// those lines.
 fn allows<'a>(source: &'a str, starts: &[usize]) -> Vec<Allow<'a>> {

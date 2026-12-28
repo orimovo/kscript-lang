@@ -920,7 +920,7 @@ fn command(
             #[cfg(not(feature = "lsp"))]
             let found: Vec<Value> = match lint::asks_to_fail(&modules[0]) {
                 true => return Err(diagnostic("KS_LINT_UNAVAILABLE", NO_WARNINGS)),
-                false => vec![],
+                false => lint::skipped(&modules, &compiled.notes),
             };
             // F23: the files folders and the bootstrap block loaded.
             let loaded: Vec<_> = modules[0]
