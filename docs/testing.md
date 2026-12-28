@@ -247,7 +247,7 @@ fn testPrice() {
 
 | Rule | Detail |
 | --- | --- |
-| What can be replaced | A function that your application declares, not one of a package and not a method. Another is `KS_ARGUMENT` |
+| What can be replaced | A function that your application declares, not one of a package and not a method. Another is `KS_ARGUMENT`. One exception: `ai.answers` of `kscript/ai`, which is there to answer `ai.fake` from a function |
 | The replacement | A function with the same parameter types and result type, written out: `fn(currency: string): float => 11.0`. Another is `KS_TYPE`, or `KS_ARGUMENT` for another number of parameters |
 | How long | Until the case ends. Calls in a program that the test starts are not replaced |
 | `test.calls(target)` | The arguments of each call so far, 1,000 at most. A function that is not replaced is `KS_ARGUMENT` |

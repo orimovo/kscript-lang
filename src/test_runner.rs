@@ -194,7 +194,7 @@ fn execute(graph: &[modules::Module], broken: &mut dyn FnMut(Value) -> Value) ->
     #[cfg(all(feature = "testing", feature = "host"))]
     crate::system::new_scratch();
     #[cfg(all(feature = "testing", feature = "host"))]
-    crate::runtime::replaced::start(code.own(), code.wraps());
+    crate::runtime::replaced::start(&code.replaceable(), code.wraps());
     #[cfg(feature = "host")]
     crate::settings::clear();
     #[cfg(feature = "host")]

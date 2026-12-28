@@ -1587,3 +1587,60 @@ fn testWaits() {
     let took = started.elapsed();
     assert!(took < std::time::Duration::from_secs(15), "{took:?}");
 }
+
+/// Parity row 11-039. A test may answer for `ai.fake` from a function: the one
+/// function of `kscript/ai` that `test.replace` takes beside the project's own.
+#[test]
+fn only_the_answer_hook_of_the_ai_library_is_replaced_among_packages() {
+    let test = r#"import "kscript/test" as test
+import "kscript/ai" as ai
+import "acme/other" as other
+
+fn testTheHookAnswers() {
+    assert(ai.ask("tea") == "nobody")
+    test.replace(ai.answers, fn(question: string): any => "about {question}")
+    assert(ai.ask("tea") == "about tea")
+    assert(test.calls(ai.answers) == [["tea"]])
+}
+
+fn testAnotherFunctionOfTheLibraryIsRefused() {
+    test.replace(ai.ask, fn(question: string): string => "mine")
+}
+
+fn testTheSameNameElsewhereIsRefused() {
+    test.replace(other.answers, fn(question: string): any => "mine")
+}
+"#;
+    const HOOK: &str = r#"export fn answers(question: string): any => null
+export fn ask(question: string): string => answers(question) ?? "nobody"
+"#;
+    let p = Project::new(test);
+    let manifest = fs::read_to_string(p.0.join("app/kscript.json")).unwrap();
+    let mut manifest: Value = serde_json::from_str(&manifest).unwrap();
+    for (name, id) in [("ai", "kscript/ai"), ("other", "acme/other")] {
+        manifest["dependencies"][id] = json!({"path":format!("libs/{name}")});
+        let library = json!({"schemaVersion":1,"name":id,"kind":"library",
+            "version":"1.0.0","exports":{".":"index.kscript"},"dependencies":{}});
+        p.write(
+            &format!("app/libs/{name}/kscript.json"),
+            &library.to_string(),
+        );
+        p.write(&format!("app/libs/{name}/index.kscript"), HOOK);
+    }
+    p.write("app/kscript.json", &manifest.to_string());
+    let report = p.test(&[]);
+    let cases = report["result"]["cases"].as_array().unwrap();
+    let outcome: Vec<_> = cases
+        .iter()
+        .map(|case| (case["name"].as_str().unwrap(), case["passed"] == true))
+        .collect();
+    assert_eq!(
+        outcome,
+        [
+            ("testTheHookAnswers", true),
+            ("testAnotherFunctionOfTheLibraryIsRefused", false),
+            ("testTheSameNameElsewhereIsRefused", false),
+        ],
+        "{report}"
+    );
+}
