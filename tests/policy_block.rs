@@ -516,3 +516,68 @@ fn a_declaration_that_needs_a_capital_is_not_a_naming_finding() {
         assert_eq!(named(&format!("{both}{source}\n")), [word], "{source}");
     }
 }
+
+#[test]
+fn before_decides_for_every_ability_unless_it_answers_null() {
+    let p = Project::new("before");
+    let head = APP.split("echo serve").next().unwrap().replace(
+        "policy Note {",
+        "policy Note {\n    fn before(ctx: string): bool? {\n        if ctx == \"/open/:note\" { return true }\n        if ctx == \"/shut/:note\" { return false }\n        return null\n    }",
+    );
+    let head = head.replace(
+        "        get(\"/plain/:note\", edit)->can(owns)",
+        "        get(\"/open/:note\", edit)->can(edit)\n        get(\"/shut/:note\", edit)->can(view)",
+    );
+    p.put(
+        "main.test.kscript",
+        &format!(
+            "{head}echo serve(\"/open/:note\", {{note: \"8\"}})\n\
+             echo serve(\"/shut/:note\", {{note: \"7\"}})\n\
+             echo serve(\"/edit/:note\", {{note: \"8\"}})"
+        ),
+    );
+    p.ok(&["lock", "main.test.kscript"]);
+    let out = p.ok(&["run", "main.test.kscript", "--locked"]);
+    assert_eq!(out["output"], "edit bob\ndenied 403\ndenied 403");
+    // It returns `bool?`, and asks only for what every ability has, under
+    // the same names and types: a swapped pair would hand it the wrong one.
+    let swapped = head.replace(
+        "fn edit(ctx: string, note: Note): bool =>",
+        "fn give(target: string, ctx: string): bool => false\n    fn edit(ctx: string, note: Note): bool =>",
+    );
+    assert_eq!(p.code(&swapped)["code"], "KS_SIGNATURE");
+    for bad in [
+        "fn before(ctx: string): bool => true",
+        "fn before(ctx: string, note: Note, more: int): bool? => null",
+        "fn before(who: string): bool? => null",
+        "fn before(ctx: string?): bool? => null",
+    ] {
+        let source = head.replace("policy Note {", &format!("policy Note {{\n    {bad}"));
+        let source = source.replacen(
+            "fn before(ctx: string): bool? {",
+            "fn unused(ctx: string): bool? {",
+            1,
+        );
+        assert_eq!(p.code(&source)["code"], "KS_SIGNATURE", "{bad}");
+    }
+}
+
+#[test]
+fn before_is_refused_where_nothing_asks_it() {
+    let p = Project::new("before-unasked");
+    // As `kscript/policy` does: `allowed` is a method of the block itself.
+    let hook = "export fn optionalAllowed(self: Abilities, request: string): bool => false\n";
+    p.put("policy.kscript", &format!("{POLICY}{hook}"));
+    let head = "import './policy.kscript' as policy\npolicy Gate {\n";
+    let allowed = "    fn allowed(request: string): bool => true\n";
+    let before = "    fn before(request: string): bool? => false\n";
+    let edit = "    fn edit(request: string): bool => true\n";
+    for body in [
+        format!("{before}{allowed}"),
+        format!("{before}{allowed}{edit}"),
+        before.to_owned(),
+    ] {
+        let source = format!("{head}{body}}}\necho 1\n");
+        assert_eq!(p.code(&source)["code"], "KS_SIGNATURE", "{body}");
+    }
+}

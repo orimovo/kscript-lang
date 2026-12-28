@@ -1766,6 +1766,20 @@ echo delete({admin: false}, 1) catch Forbidden => "403"
 | Overrides | A composing type's own method replaces the composed one, guard included |
 | Contracts | A bodyless method takes no guard (`KS_SYNTAX`). The struct that meets it guards its own method |
 
+In a `policy` block, a method named `before` that returns `bool?` runs before every ability of the block: `true` allows, `false` refuses and `null` lets the ability decide. Its parameters are the first ones of each ability, such as the person, with the same names and types. A block with `before` has abilities and no `allowed`, which `before` would not be asked for. Anything else is `KS_SIGNATURE`. It holds for `->can`, a direct call of an ability and a resource route alike. Tests: `policy_block::before_decides_for_every_ability_unless_it_answers_null` and `before_is_refused_where_nothing_asks_it`.
+
+```kscript
+import "kscript/policy" as policy
+struct User { admin: bool, name: string }
+struct Post { owner: string }
+policy Post {
+    fn before(user: User): bool? => user.admin ? true : null
+    fn edit(user: User, post: Post): bool => post.owner == user.name
+}
+
+echo Post.edit({admin: true, name: "Ann"}, {owner: "Bo"})
+```
+
 Take the person from a provider or another trusted source. A path segment is the client's choice. Arguments are evaluated by the caller before the policy runs. Keep policies free of effects. Check: `cargo test --locked --all-features --test it function_guards::`.
 
 ## Add-ons
