@@ -83,7 +83,8 @@ echo Book->count(test: .sold)
 echo Book->most(.pages, .sold)
 echo Book->most(.sold)
 fn big(least: int): string => Book()->where(.pages >= least + 1)
-echo big(3)"
+echo big(3)
+echo Author->where(.chief == .id)"
         ),
         &[
             &more,
@@ -113,6 +114,7 @@ echo big(3)"
             &format!("pages {sold}"),
             "sold null",
             &leaf("pages", "ge", "4"),
+            "{field: chief, op: eq, other: id}",
         ],
     );
 }
@@ -157,7 +159,16 @@ fn a_condition_that_does_not_fit_the_model_is_refused() {
         ),
         ("Book->where(.pages)", "KS_TYPE", "pages"),
         ("Book->where(300 < .pages)", "KS_ARGUMENT", "300 < .pages"),
-        ("Book->where(.pages > .id)", "KS_ARGUMENT", ".id"),
+        ("Book->where(.pages > .pages)", "KS_ARGUMENT", "pages"),
+        // A plain number is no ID, on either side.
+        ("Book->where(.pages > .id)", "KS_TYPE", "id"),
+        ("Book->where(.id == .pages)", "KS_TYPE", "pages"),
+        ("Book->where(.pages > .pagez)", "KS_ENUM", "pagez"),
+        ("Book->where(.pages == .title)", "KS_TYPE", "title"),
+        ("Book->where(.pages in .id)", "KS_ARGUMENT", ".id"),
+        ("Book->where(.title == .code)", "KS_TYPE", "code"),
+        ("Book->where(.author_id == .id)", "KS_TYPE", "id"),
+        ("Book->where(.sold > .sold)", "KS_ARGUMENT", "sold"),
         ("Book->where(n == 1)", "KS_ARGUMENT", "n"),
         ("Book->where(.author_id == book)", "KS_TYPE", "book"),
         ("Book->where(.author_id > book)", "KS_TYPE", "book"),

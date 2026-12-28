@@ -4,7 +4,7 @@
 use crate::{
     refinement::Rule,
     runtime::{Failed, report, shown},
-    words::LOGGED,
+    words::{LOGGED, PLAIN_HTTP},
 };
 use std::{
     borrow::Cow,
@@ -26,6 +26,8 @@ fn lines() -> MutexGuard<'static, (Cow<'static, str>, bool)> {
 /// A built program lends its table, which would else be in memory twice.
 pub fn watch(places: impl Into<Cow<'static, str>>, rules: &[Rule]) {
     let every = rules.iter().any(|rule| rule.base == LOGGED);
+    let plain = rules.iter().find(|rule| rule.base == PLAIN_HTTP);
+    crate::service::allow_plain(plain.map(|rule| rule.name.to_string()));
     *lines() = (places.into(), every);
 }
 

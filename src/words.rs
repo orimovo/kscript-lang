@@ -25,6 +25,10 @@ pub const TURNS: &str = "turns";
 /// The mark of a service that writes a line for every request.
 #[allow(dead_code)] // Only a build with a host serves.
 pub const LOGGED: &str = "logged";
+/// The origins and buckets that the application lets its provider ask over
+/// plain HTTP, one a line.
+#[allow(dead_code)] // Only a build with a host has a provider.
+pub const PLAIN_HTTP: &str = "plain_http";
 /// The mark of a built `schedule.kscript`: nobody watches it, so its run has a
 /// step budget.
 #[allow(dead_code)]

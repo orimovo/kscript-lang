@@ -474,6 +474,11 @@ fn rights(files: &Files) -> Value {
     for file in files.values() {
         let m = &file["manifest"];
         #[cfg(feature = "host")]
+        for value in m["allowPlainHttp"].as_array().into_iter().flatten() {
+            let value = value.as_str().unwrap_or_default();
+            all[APPLICATION][format!("allowPlainHttp:{value}")] = json!(true);
+        }
+        #[cfg(feature = "host")]
         for (key, values) in m["httpPolicy"].as_object().into_iter().flatten() {
             for value in values.as_array().into_iter().flatten() {
                 let value = value.as_str().unwrap_or_default();

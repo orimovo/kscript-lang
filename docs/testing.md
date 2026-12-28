@@ -335,8 +335,9 @@ Not built. Each gets its own change.
 
 | Ability | Shape |
 | --- | --- |
-| A program in the background | `process.start` with `wait`, `stop` and `kill`, and `terminal: true` for a terminal, under `--exec`. The host ends it with the run |
-| A provider's clock | `kscript-services` built for tests takes the time of the case. Shipped limits keep their values, and each keeps one case in real time |
+| A terminal for a started program | `process.start(.., terminal: true)`. `process.start` itself, with `->wait`, `->stop` and `->kill`, is built: in `kscript run` without `--listen` and in tests, elsewhere `KS_START`. `->stop` and `->kill` give code 130 |
+
+A built program has no `process.start`. A signal to a built program leaves what its `process.run` started running.
 
 ## What a part prints, and its budget
 
@@ -375,7 +376,7 @@ fn testNewYearsEve() {
 }
 ```
 
-Providers keep their own clocks: a lock, a queue or a database query still sees the real time.
+A provider keeps its own clock, unless it is a test build: `cargo build --features test-clock` in `services/` of kscript-libraries, then `--service FILE` with that program. It then takes the held time for its SQLite files and its own reads. PostgreSQL and Redis keep their real time. No release has the feature.
 
 A program that a case starts while the clock is held, with `test.run` or `test.cli`, has the same time. A built program does not yet. To simulate time passing, hold it again later: `clock.freeze(at: clock.millis() + 3600000)`.
 

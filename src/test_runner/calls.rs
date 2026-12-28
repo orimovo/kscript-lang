@@ -103,7 +103,9 @@ pub(super) fn offer(
 }
 
 pub(super) fn withdraw() {
+    system::drop_clock_file();
     super::servers::end();
+    crate::process::end_all();
     *lock(&FILE) = None;
     *lock(&BUILT) = None;
 }
@@ -116,6 +118,7 @@ pub(crate) fn running() -> bool {
 /// A case starts with no fake, and keeps none of the one before.
 pub(super) fn next_case() {
     super::servers::end();
+    crate::process::end_all();
     *lock(&FAKE) = None;
     *lock(&BUILT) = None;
 }
@@ -409,6 +412,11 @@ pub(crate) fn guarded(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     Ok((guard, guard::framed_bytes(&input.unwrap_or_default())))
+}
+
+/// Says that the program under this guard is one of `process.start`.
+pub(crate) fn started(guard: &mut Command) {
+    guard.env(guard::GUARD, guard::STARTED);
 }
 
 /// The `--listen` address of the run.

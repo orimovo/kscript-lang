@@ -519,6 +519,14 @@ impl Module {
         self.grants.settings() || self.names_settings() && self.host_adapter()
     }
 
+    /// What `allowPlainHttp` of this application lists, one a line.
+    #[cfg(feature = "host")]
+    pub(crate) fn plain_http(&self) -> Option<String> {
+        let listed = self.manifest.as_ref()?["allowPlainHttp"].as_array()?;
+        let listed: Vec<_> = listed.iter().filter_map(Value::as_str).collect();
+        (!listed.is_empty()).then(|| listed.join("\n"))
+    }
+
     /// Whether a service of this application writes a line for every request.
     #[cfg(feature = "host")]
     pub(crate) fn logs_requests(&self) -> bool {
@@ -910,6 +918,33 @@ fn session_policy(modules: &[Module]) -> Result<()> {
     Ok(())
 }
 
+/// Up to 32 bucket names, or origins written whole, as `http://search:7700`.
+/// No wildcard, path or credentials.
+fn plain_http(listed: &Value) -> bool {
+    let name = |text: &str| {
+        !text.is_empty()
+            && text.len() <= 32
+            && text
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"-_".contains(&b))
+    };
+    let origin = |text: &str| {
+        text.strip_prefix("http://").is_some_and(|authority| {
+            !authority.is_empty()
+                && authority.len() <= 255
+                && authority
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b".-:[]".contains(&b))
+        })
+    };
+    listed.as_array().is_some_and(|all| {
+        all.len() <= 32
+            && all
+                .iter()
+                .all(|one| one.as_str().is_some_and(|text| name(text) || origin(text)))
+    })
+}
+
 /// A package, the digest of its entry file, and its other files with theirs.
 #[cfg(feature = "host")]
 type Adapter = (
@@ -924,7 +959,7 @@ type Adapter = (
 // change validation just as an implementation can.
 #[cfg(feature = "host")]
 #[rustfmt::skip]
-const REVIEWED: [Adapter; 28] = [
+const REVIEWED: [Adapter; 29] = [
     ("kscript/http", "7466ddc79a76831433660b58df0bc5bd6712b7b98f5b53f03dcfd7b3957fe505", &[
         ("status.kscript", "bbb7c91035bce9f97499f597d43d7f065f2e081ff375121b80e80bdf2112aa50"),
         ("types.kscript", "adad1408254bd6bd9f74cfdb959345c57a262e72c9502fe8845bb8527e9f246d"),
@@ -1009,6 +1044,8 @@ const REVIEWED: [Adapter; 28] = [
     ("kscript/process", "df80f6b458eb16cee1dae7370df23c15d037e4f7cd8f0c07aca186e754028f66", &[]),
     // 0.2.0 names the program and says how it runs.
     ("kscript/process", "952f05875ed3e0da3cd54ee7649c388dd0d06f2ab43ec4e1d1887368a6d4935e", &[]),
+    // 0.3.0 starts a program beside the script.
+    ("kscript/process", "af738092f36f616d29c014de7e5047d3232275849e55aeb07fd1406e47ce387c", &[]),
 ];
 
 /// Whether this is a reviewed adapter. `parts` holds the digest of each file
@@ -2161,6 +2198,14 @@ impl Package {
                 }
                 info[key] = value.clone();
             }
+        }
+        // Only the application may let its provider skip TLS. A package that
+        // declares it is refused, never ignored.
+        if let Some(listed) = fields.get("allowPlainHttp") {
+            if !cfg!(feature = "host") || expected.is_some() || !plain_http(listed) {
+                return Err(manifest_error());
+            }
+            info["allowPlainHttp"] = listed.clone();
         }
         self.manifest = Some(Rc::new(info));
         if expected.is_some() || fields.contains_key("version") {

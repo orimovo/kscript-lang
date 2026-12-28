@@ -564,6 +564,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
                 pub fn notices(_:&std::path::Path)->Option<Vec<String>>{Some(Vec::new())}
                 pub fn printable(_:&str)->String{String::new()}
                 pub fn serving(_:usize){}
+                pub fn allow_plain(_:Option<String>){}
                 impl Service {
                     pub fn help(&mut self,_:usize){}
                     pub fn done(&mut self){}
@@ -582,6 +583,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             pub const MAX_PROGRAMS: usize = 0;
             pub fn grant(_: &str) -> Result<PathBuf,&'static str> {Err("KS_GRANT")}
             pub fn named(_: &str) -> Result<(String, PathBuf),&'static str> {Err("KS_GRANT")}
+            pub fn end_all() {}
             pub fn run(_: &Programs, _: &Option<PathBuf>, _: impl Fn(&str)->Result<Option<std::ffi::OsString>,&'static str>, _: &crate::values::Val, _: &crate::values::Val, _:std::time::Instant)->Result<crate::values::Val,&'static str>{Err("KS_GRANT")}"#
         };
         writeln!(source, "mod process {{\n{process}\n}}").unwrap();

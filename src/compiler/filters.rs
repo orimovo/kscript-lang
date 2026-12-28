@@ -2,7 +2,8 @@
 //! The compiler checks each field, operator and value against the model and
 //! gives the library a closed tree of plain data. No text of the condition
 //! reaches it: `{all: [..]}`, `{any: [..]}`, `{not: node}` and the leaf
-//! `{field, op, value}`, with `fold: true` for `ignoreCase`.
+//! `{field, op, value}`, with `fold: true` for `ignoreCase`, or
+//! `{field, op, other}` where `other` names a second field.
 use super::*;
 
 /// A written condition. Only a parameter takes it.
@@ -174,16 +175,28 @@ impl Compiler<'_, '_> {
                 return Err(unwritten(span(left)));
             };
             let kind = self.filter_field(record, field, start)?;
-            if let Some((word, _)) = queries::dotted(right) {
-                let kind = kind.strip_prefix("hidden ").unwrap_or(&kind);
-                let id = rule_id(kind.trim_end_matches('?'));
-                let member = id
-                    .is_some_and(|id| self.cx.program.rules[id].variants.iter().any(|v| v == word));
-                let text = match member {
-                    true => format!("Write {word} without the dot"),
-                    false => "A field is compared with a value, not with another field".into(),
-                };
-                return Err(err("KS_ARGUMENT", span(right), &text));
+            if let Some((other, place)) = queries::dotted(right) {
+                let plain = kind.strip_prefix("hidden ").unwrap_or(&kind);
+                let id = rule_id(plain.trim_end_matches('?'));
+                if id.is_some_and(|id| {
+                    self.cx.program.rules[id]
+                        .variants
+                        .iter()
+                        .any(|v| v == other)
+                }) {
+                    let text = format!("Write {other} without the dot");
+                    return Err(err("KS_ARGUMENT", span(right), &text));
+                }
+                if op == "in" {
+                    let text = "`in` takes a list of values, not another field";
+                    return Err(err("KS_ARGUMENT", span(right), text));
+                }
+                word(self, "op");
+                word(self, name);
+                word(self, "other");
+                self.filter_pair(record, (field, &kind), name, (other, place))?;
+                self.emit(Op::Map(3));
+                return Ok(());
             }
             word(self, "op");
             word(self, name);
@@ -230,6 +243,59 @@ impl Compiler<'_, '_> {
         Ok(())
     }
 
+    /// Emit the name of the second field of a comparison, checked to hold
+    /// what the first one holds.
+    fn filter_pair(
+        &mut self,
+        record: usize,
+        (field, kind): (&str, &str),
+        op: &str,
+        (other, start): (&str, usize),
+    ) -> Result<()> {
+        let at = (start, start + other.len());
+        if field == other {
+            let text = "A field compared with itself says nothing. Name another field";
+            return Err(err("KS_ARGUMENT", at, text));
+        }
+        let second = self.filter_named(record, other, start)?;
+        if is_hidden(kind) || is_hidden(&second) {
+            return Err(err("KS_TYPE", at, HIDDEN));
+        }
+        let (one, two) = (kind.trim_end_matches('?'), second.trim_end_matches('?'));
+        let (base, held) = (self.filter_base(one), self.filter_base(two));
+        if base.is_empty() || base == "money" || base != held {
+            let text = format!("{other} cannot be compared with {field}");
+            return Err(err("KS_TYPE", at, &text));
+        }
+        let listed =
+            |id: Option<usize>| id.is_some_and(|id| !self.cx.program.rules[id].variants.is_empty());
+        let (first, last) = (rule_id(one), rule_id(two));
+        if listed(first) || listed(last) {
+            // Two enums are equal only when they are the same one.
+            if !matches!(op, "eq" | "ne") || one != two {
+                let text = format!("{other} cannot be compared with {field}");
+                return Err(err("KS_TYPE", at, &text));
+            }
+        } else if !matches!(op, "eq" | "ne")
+            && !matches!(base, "int" | "float" | "string" | "date" | "datetime")
+        {
+            let text = "Only a number or a text has an order. Use == or !=";
+            return Err(err("KS_TYPE", at, text));
+        }
+        // A number that happens to equal an ID says nothing about the row.
+        let model = |id: Option<usize>| id.is_some_and(|id| self.cx.model_id(id).is_some());
+        if model(first) != model(last) {
+            let text = format!("{other} cannot be compared with {field}");
+            return Err(err("KS_TYPE", at, &text));
+        }
+        if let Some(id) = first {
+            self.same_model_id(id, last, at)?;
+        }
+        let key = self.key(other);
+        self.emit(Op::String(key));
+        Ok(())
+    }
+
     /// The text to look for, then `fold` when the call says `ignoreCase`.
     fn filter_text(&mut self, args: &[Arg], at: Span) -> Result<bool> {
         let (text, flag) = match args {
@@ -263,6 +329,16 @@ impl Compiler<'_, '_> {
 
     /// Emit `field` and its name, and return the field's type.
     fn filter_field(&mut self, record: usize, field: &str, start: usize) -> Result<String> {
+        let kind = self.filter_named(record, field, start)?;
+        for text in ["field", field] {
+            let key = self.key(text);
+            self.emit(Op::String(key));
+        }
+        Ok(kind)
+    }
+
+    /// The type of a field that a condition may name.
+    fn filter_named(&mut self, record: usize, field: &str, start: usize) -> Result<String> {
         let at = (start, start + field.len());
         let Some(kind) = self.cx.program.rules[record].fields.get(field).cloned() else {
             return Err(err("KS_ENUM", at, "Unknown field of this model"));
@@ -282,10 +358,6 @@ impl Compiler<'_, '_> {
             let owner = (self.cx.owner_of(record) == 0).then_some(owner);
             let text = format!("{field}: {}", self.cx.written_kind(&kind));
             types.paths.insert(at, (owner, text));
-        }
-        for text in ["field", field] {
-            let key = self.key(text);
-            self.emit(Op::String(key));
         }
         Ok(kind)
     }

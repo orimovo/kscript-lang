@@ -1662,7 +1662,7 @@ Every other runtime diagnostic is fatal. No `catch` or `finally` runs, and the p
 | Values | `KS_TYPE` outside a method call or a catchable typed boundary, `KS_MONEY`, `KS_MONEY_PRECISION`, `KS_CURRENCY`, `KS_DURATION`, `KS_DURATION_PRECISION`, `KS_HANDLE`, `KS_EMAIL`, `KS_UUID`, `KS_UUID_VERSION`, `KS_UUID_VARIANT`, `KS_IP`, `KS_IP_VERSION`, `KS_CIDR`, `KS_MAC`, `KS_PORT`, `KS_HEX`, `KS_SLUG`, `KS_DATE`, `KS_DAYS`, `KS_DATETIME`, `KS_SEMVER`, `KS_SEMVER_RANGE`, `KS_REGEX`, `KS_ENUM`, `KS_REFINEMENT`, `KS_CHECK` for a [`tidy:` or `check:`](#your-own-tidying-and-check) that cannot run here, `KS_HIDDEN`, `KS_PRIVATE` (a private field, catchable at a typed boundary) |
 | Failures | `KS_THROW` for an uncaught failure or a thrown value that is neither text nor has text `type` and `message`, `KS_ASSERT` |
 | Limits | `KS_VALUE_LIMIT`, `KS_RESOURCE_LIMIT`, `KS_MEMORY`, `KS_STEP_LIMIT`, `KS_TIMEOUT`, `KS_PROCESS_TIMEOUT`, `KS_CANCELLED` |
-| Host services | `KS_GRANT`, `KS_USAGE` for a flag that a service cannot have, `KS_PROGRAM`, `KS_IO`, `KS_UTF8`, `KS_EXISTS`, `KS_FILE_MISSING`, `KS_FILE_CHANGED`, `KS_EDIT`, `KS_NOT_EMPTY`, `KS_ASK`, `KS_STREAM`, `KS_SERVE`, `KS_SERVICE`, `KS_SQL` for built SQL sent to `kscript/service`, `KS_READ_ONLY`, `KS_CLEANUP`, `KS_COPY`, `KS_SOURCE`, `KS_DESTINATION`, `KS_ENTROPY`, `KS_TEST_ONLY` |
+| Host services | `KS_GRANT`, `KS_USAGE` for a flag that a service cannot have, `KS_PROGRAM`, `KS_START`, `KS_IO`, `KS_UTF8`, `KS_EXISTS`, `KS_FILE_MISSING`, `KS_FILE_CHANGED`, `KS_EDIT`, `KS_NOT_EMPTY`, `KS_ASK`, `KS_STREAM`, `KS_SERVE`, `KS_SERVICE`, `KS_SQL` for built SQL sent to `kscript/service`, `KS_READ_ONLY`, `KS_CLEANUP`, `KS_COPY`, `KS_SOURCE`, `KS_DESTINATION`, `KS_ENTROPY`, `KS_TEST_ONLY` |
 | Entry | `KS_EXIT` for an [exit code](#exit-code) that is not from 0 to 255 |
 | Internal | `KS_STACK`, `KS_INSTRUCTION`, and `KS_OUTPUT` or `KS_RETURN` from a tool handler |
 
@@ -2304,10 +2304,11 @@ An unknown named field is `KS_LABEL`, beside a record too, an unknown `.word` is
 | --- | --- |
 | Tests | `== != < <= > >=`, `in`, `not in` with the field on the left, `->startsWith(x)`, `->endsWith(x)`, `->contains(x)`. A `bool` field is a test by itself. Join them with `and`, `or`, `not` and brackets |
 | Value | Any expression of the field's type. For an order it may lie outside the field's own rules, as in `.id > 0`. `== null` and `!= null` work on every field |
+| A second field | `.sold > .stock`. Both hold the same kind of value, and IDs the same model. Not money, hidden, a list or a map. Needs a `kscript/orm` that knows `other` |
 | `ignoreCase` | After the text, or `ignoreCase: flag` |
-| The library gets | Plain data, never the text: `{all: [..]}`, `{any: [..]}`, `{not: node}` and `{field, op, value}`. `op` is `eq ne lt le gt ge in startsWith endsWith contains`. `fold: bool` is there when the call names `ignoreCase` |
+| The library gets | Plain data, never the text: `{all: [..]}`, `{any: [..]}`, `{not: node}`, `{field, op, value}` and `{field, op, other}`. `op` is `eq ne lt le gt ge in startsWith endsWith contains`. `fold: bool` is there when the call names `ignoreCase` |
 | With named fields | `where(self, values?: Self.Partial, test?: Self.Filter)` takes one of the two. Both are `KS_ARGUMENT`, neither is `KS_MISSING` |
-| Refused | An unknown field is `KS_ENUM`, a wrong value or an operator the type does not have `KS_TYPE`, a relation `KS_RELATION`, another file's `private` field `KS_PRIVATE`, a second field on the right `KS_ARGUMENT` |
+| Refused | An unknown field is `KS_ENUM`, a wrong value or an operator the type does not have `KS_TYPE`, a relation `KS_RELATION`, another file's `private` field `KS_PRIVATE`, a field compared with itself `KS_ARGUMENT` |
 | `hidden` field | Only `==` and `!=`, with a plain value |
 | Limits | 8 levels and 64 tests (`KS_LIMIT`) |
 | Data from outside | Cannot be a condition. Write the test and put the data in as its value |

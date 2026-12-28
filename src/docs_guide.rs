@@ -260,6 +260,10 @@ pub(crate) const ENVIRONMENT: &[(&str, &str)] = &[
         "Internal: the time that a test holds, for the commands and scripts that it starts.",
     ),
     (
+        "KSCRIPT_TEST_CLOCK_FILE",
+        "Internal: the file where a test run writes the time it holds, for a `kscript-services` built with `test-clock`.",
+    ),
+    (
         "KSCRIPT_TEST_CHILD",
         "Internal: set for a program of this command that a test starts. It runs in no production environment and takes no listener by itself.",
     ),
@@ -310,6 +314,10 @@ pub(crate) const ENVIRONMENT: &[(&str, &str)] = &[
     (
         "KSCRIPT_UPDATE_VERSION",
         "Internal: the updater passes the running version to its helper.",
+    ),
+    (
+        "KSCRIPT_ALLOW_PLAIN_HTTP",
+        "Internal: allowPlainHttp of the application, one entry a line, set for its provider.",
     ),
     (
         "KSCRIPT_SERVE_WORKERS",
@@ -387,6 +395,10 @@ pub(crate) const SETTINGS: &[(&str, &str)] = &[
     (
         "http",
         "HTTP header, cookie domain and redirect origin values the application allows, its public origin, and the port it listens on.",
+    ),
+    (
+        "allowPlainHttp",
+        "Bucket names or exact origins that the application's provider may ask without TLS. Up to 32, no wildcard. An application only.",
     ),
     (
         "settings",

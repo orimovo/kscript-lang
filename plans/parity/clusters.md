@@ -170,7 +170,6 @@ Seen while reading the code. Check and update these first: some may need only a 
 
 | Row | Cluster | Found |
 | --- | --- | --- |
-| 10-055 | K7 | `kscript/event` has `event` blocks, `on:` on a job and a `listeners` folder |
 | 01-078, 05-072, 11-021, 15-065 | K4 | `kscript/log` exists, with `--log-level`, `--log-format json` and `log.entries()` in tests. No file or web target was found |
 | 01-054, 14-143 | K4 | `kscript/client` has `retry` for HTTP calls. No general add-on was found |
 | 06-099 | K3 | `md.highlight` in `kscript/markdown` colours kscript, js, json, sql, sh and python. HTML and CSS are missing |

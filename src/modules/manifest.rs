@@ -12,7 +12,7 @@ use serde_json::Value;
 // a table of texts costs every program that carries it an address per name.
 const KEYS: &str = "n*schemaVersion s*name s*version s*kind o*check o*fmt o*test laagents samain oapaths llfolders olexports \
     llparts o*dependencies oadevDependencies l*capabilities olcommands oahttp oasettings \
-    oaenvironments oaapp oabuild s*kscript olmenu olbundle";
+    oaenvironments oaapp oabuild s*kscript olmenu olbundle laallowPlainHttp";
 const DEPENDENCY: &str = "s*path s*version l*labels o*pin b*service b*listen \
     b*write b*edit b*handlers l*host blshared sacommit sasha256";
 const HTTP: &str = "l*contentSecurityPolicy l*cacheControl l*referrerPolicy l*openerPolicy \

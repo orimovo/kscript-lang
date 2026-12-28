@@ -275,6 +275,11 @@ impl Compiled {
             self.program.rules.push(mark);
         }
         #[cfg(feature = "host")]
+        if let Some(listed) = entry.plain_http() {
+            let mark = note(words::PLAIN_HTTP, listed);
+            self.program.rules.push(mark);
+        }
+        #[cfg(feature = "host")]
         if entry.logs_requests() && crate::receives(&self.program) {
             let mark = note(words::LOGGED, String::new());
             self.program.rules.push(mark);
