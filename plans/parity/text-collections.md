@@ -77,7 +77,7 @@
 | 03-071 | Merge maps inside maps | ✅ Works |  | `base->deepMerge(more)` of kscript/collections. Test: libraries/kscript-collections/src/collections.test.kscript in kscript-libraries |  |  |
 | 03-072 | A map keeps the order its keys were written in, or a sorted order you choose | ✅ Works |  | Written order in `echo`, `for` and `toJson`; `==` ignores order; `->sortKeys()` gives the sorted one. Test: tests/map_order.rs::the_documented_example_keeps_the_written_order |  |  |
 | 03-073 | A key from a variable in a map literal | ✅ Works |  | `{}->set(name, 3)` or `m[name] = 3`. `{[name]: 3}` is KS_SYNTAX |  |  |
-| 03-074 | A set type: no repeats, equal in any order, quick to search, usable for a field | 🔨 Partly | medium | `set<T>`, a type with no repeats and equality in any order (lang #530) | Completion of `->add`, forms, command arguments and a set of structs are not there | |
+| 03-074 | A set type: no repeats, equal in any order, quick to search, usable for a field | 🔨 Partly | medium | `set<T>`, a type with no repeats and equality in any order (lang #530) | Forms, command arguments and a set of structs are not there | |
 | 03-075 | Union, shared items, difference, part of, overlaps | ✅ Works |  | List methods: src/values.rs:167,166,165 Test: tests/methods.rs::list_transformations_and_map_updates_leave_sources_unchanged |  |  |
 | 03-076 | The list methods on a set | ✅ Works |  | A set is a list here, so the list rows above apply |  |  |
 | 03-077 | A lazy pipeline that reads only the items it needs | ✅ Works, written differently |  | `collections.numbers(0, 1000000000)->filter(..)->map(..)->take(3)` reads only what it needs. Test: libraries/kscript-collections/src/collections.test.kscript in kscript-libraries |  |  |
