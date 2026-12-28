@@ -200,6 +200,48 @@ let city: City.Id = 1
     }
 }
 
+// An application names steps of its own on the rows of one model. They keep
+// the model, so the library's verbs and checked conditions follow them.
+#[test]
+fn a_step_that_takes_a_models_query_keeps_the_model() {
+    let p = project();
+    p.put(
+        "orm.kscript",
+        &format!(
+            "{LIB}export fn noted(self: Model, text: string): Model => self->set(\"notes\", \"{{self.notes}}{{text}};\")\n"
+        ),
+    );
+    let steps = "orm Film { id: orm.Id, title: string }
+fn long(self: Book.Query, least: int): Book.Query => self->noted(\"long {least}\")
+fn sold(self: Book.Query): Book.Query => self->noted(\"sold\")
+fn plain(books: Book.Query): Book.Query => books
+";
+    p.parity(
+        &format!(
+            "{MODELS}{steps}echo Book->long(3)->sold()->told()
+echo Book->sold()->where(.pages > 1)
+echo plain(Book->sold())->where(.sold)"
+        ),
+        &[
+            "id: filled\nauthor_id: authors.id \nlong 3;sold;",
+            "{field: pages, op: gt, value: 1}",
+            "{field: sold, op: eq, value: true}",
+        ],
+    );
+    for (call, code, at) in [
+        ("echo Film->sold()", "KS_TYPE", "Film->sold()"),
+        ("echo plain(Film)", "KS_TYPE", "plain(Film)"),
+        ("echo Book->sold()->where(.pagez > 1)", "KS_ENUM", "pagez"),
+        (
+            "fn other(self: Book.Query): Book.Query => Film->noted(\"x\")",
+            "KS_TYPE",
+            "Film->noted(\"x\")",
+        ),
+    ] {
+        p.refused(&format!("{MODELS}{steps}{call}"), code, at);
+    }
+}
+
 #[test]
 fn a_condition_that_does_not_fit_the_model_is_refused() {
     let p = project();

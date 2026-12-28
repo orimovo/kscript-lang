@@ -136,6 +136,19 @@ The left side of a test can be worked out from the row: `->lower()` and `->trim(
 
 `where` also narrows `update` and `delete`. Use it to stop one user changing another's row: `Post->where(author_id: user.id)->update(4, title: "New")` throws `NotFound` if post 4 belongs to someone else.
 
+## Steps of your own
+
+A function that takes `self: Book.Query` is a step on the rows of `Book`, and returning `Book.Query` lets the next call follow:
+
+```
+fn novels(self: Book.Query): Book.Query => self->where(.genre == "novel")
+fn longerThan(self: Book.Query, pages: int): Book.Query => self->where(.pages > pages)
+
+echo Book->novels()->longerThan(300)->orderBy(.title)->rows(10)
+```
+
+Inside a step the compiler checks field names and values against `Book`, and `Film->novels()` is refused. A step that returns `Book.Query` hands back rows of `Book`. Another file writes `models.Book.Query`.
+
 ## Relations
 
 A model whose key is a uuid that you give is written `id: orm.Uuid`, and `Country.Id` then links to it as it does for `orm.Id`. Its value is a uuid in small letters, and `create` needs it, since no database numbers it. This needs a `kscript/orm` that has `orm.Uuid`.

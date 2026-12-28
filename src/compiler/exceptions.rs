@@ -376,7 +376,12 @@ impl Compiler<'_, '_> {
             }
         }
         let actual = if let Some(e) = v {
-            self.expr_for(e, expected.as_deref().unwrap_or("any"))?
+            let actual = self.expr_for(e, expected.as_deref().unwrap_or("any"))?;
+            // A step that returns `Book.Query` hands back rows of `Book`.
+            if let Some(ty) = &f.result {
+                self.query_given(self.module, ty, self.model)?;
+            }
+            actual
         } else {
             self.emit(Op::Null);
             "null".into()
