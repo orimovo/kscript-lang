@@ -902,6 +902,7 @@ fn quickstart_example_runs() {
 }
 
 /// The docs beside a server hold its pipe and end with it, however it ends.
+#[cfg(feature = "docs")]
 #[test]
 fn the_docs_beside_a_server_end_when_its_pipe_closes() {
     use std::io::{BufRead, BufReader};
