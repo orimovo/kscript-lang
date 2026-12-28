@@ -604,6 +604,16 @@ pub(crate) fn switch() -> Result<Option<ExitCode>> {
     if get {
         args.remove(0);
     }
+    // Set aside like that word: the command follows it, and an older release
+    // does not take it. The variables carry the choice to the release that runs.
+    let ansi = match args.first().and_then(|arg| arg.to_str()) {
+        Some("--ansi") => Some(true),
+        Some("--no-ansi") => Some(false),
+        _ => None,
+    };
+    if ansi.is_some() {
+        args.remove(0);
+    }
     let word = |at: usize| args.get(at).and_then(|a| a.to_str()).unwrap_or_default();
     // The installed command manages the versions, and setup checks itself.
     if matches!(
@@ -646,27 +656,37 @@ pub(crate) fn switch() -> Result<Option<ExitCode>> {
     if version == home.installed {
         return Ok(None);
     }
-    run(&home.binary(&version), &args).map(Some)
+    run(&home.binary(&version), &args, ansi).map(Some)
 }
 
 #[cfg(unix)]
-fn run(binary: &Path, args: &[OsString]) -> Result<ExitCode> {
+fn run(binary: &Path, args: &[OsString], ansi: Option<bool>) -> Result<ExitCode> {
     // The kept release takes over this process, with its signals and status.
-    let _ = std::os::unix::process::CommandExt::exec(Command::new(binary).args(args));
+    let _ = std::os::unix::process::CommandExt::exec(&mut kept(binary, args, ansi));
     Err(missing("The kept KScript version does not start"))
 }
 
 #[cfg(not(unix))]
-fn run(binary: &Path, args: &[OsString]) -> Result<ExitCode> {
+fn run(binary: &Path, args: &[OsString], ansi: Option<bool>) -> Result<ExitCode> {
     // Ctrl+C reaches both. This one waits for the other to finish.
     let _ = ctrlc::set_handler(|| {});
-    let status = Command::new(binary)
-        .args(args)
+    let status = kept(binary, args, ansi)
         .status()
         .map_err(|_| missing("The kept KScript version does not start"))?;
     Ok(ExitCode::from(
         status.code().and_then(|n| n.try_into().ok()).unwrap_or(1),
     ))
+}
+
+fn kept(binary: &Path, args: &[OsString], ansi: Option<bool>) -> Command {
+    let mut command = Command::new(binary);
+    command.args(args);
+    match ansi {
+        Some(true) => command.env_remove("NO_COLOR").env("FORCE_COLOR", "1"),
+        Some(false) => command.env("NO_COLOR", "1"),
+        None => &mut command,
+    };
+    command
 }
 
 fn unmanaged() -> Value {
