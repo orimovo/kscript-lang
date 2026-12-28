@@ -1,6 +1,6 @@
 # Commands and projects: old KScript against native
 
-[All areas](README.md). 188 of 198 work.
+[All areas](README.md). 189 of 198 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -179,7 +179,7 @@
 | 15-173 | Downloads are checked before they are used | ✅ Works |  | SHA256SUMS in the installer and in update Test: tests/update.rs |  |  |
 | 15-174 | Remove KScript from a computer | ✅ Works |  | uninstall.sh and uninstall.ps1 (new) |  |  |
 | 15-175 | Update to the newest release | ✅ Works |  | kscript update keeps folder and profile Test: tests/update.rs |  |  |
-| 15-176 | Ask whether there is an update, without installing it (update --check, --force) | 🔨 Partly | medium | `kscript update --check` says whether a newer release is there, installs nothing and ends with status 1 when there is one. `--force` installs the one in use again (lang #656) | No test of `--force` | |
+| 15-176 | Ask whether there is an update, without installing it (update --check, --force) | ✅ Works | medium | `kscript update --check` says whether a newer release is there, installs nothing and ends with status 1 when there is one. `--force` installs the release in use again. Test: src/update.rs::force_installs_the_release_in_use_again_only_when_none_is_newer, tests/installer/smoke.py::test_managed_update |  | |
 | 15-177 | The editor extension is updated with kscript | ✅ Works, written differently | medium | After an update that changed the release, `kscript update` names `kscript ide install` when an editor that takes the extension is installed. Test: src/update.rs::an_update_names_the_command_that_renews_the_editor_extension | | |
 | 15-178 | Install the editor extension | ✅ Works, written differently | medium | `kscript ide install` and `--vsix FILE`. There is no `--version`: the catalogue holds one checked extension. Test: tests/commands.rs | | |
 | 15-179 | Settings for Neovim, Helix, Sublime and Emacs (ide config) | ✅ Works | low | `kscript ide config nvim\|helix\|sublime\|emacs`. Test: tests/commands.rs | | |

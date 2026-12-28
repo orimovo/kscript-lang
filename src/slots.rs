@@ -103,6 +103,27 @@ impl Store {
         None
     }
 
+    /// Drops what the slots of `function` keep: all of it, or one key.
+    fn drop_function(&mut self, function: &str, key: Option<&str>) {
+        let own = |slot: &str| {
+            let rest = slot.strip_prefix(function);
+            rest.is_some_and(|rest| rest.starts_with('.'))
+        };
+        for (slot, found) in &mut self.slots {
+            if !own(slot) {
+                continue;
+            }
+            self.size -= match key {
+                Some(key) => found.remove(key),
+                None => {
+                    found.entries.clear();
+                    std::mem::take(&mut found.size)
+                }
+            };
+        }
+        self.slots.retain(|_, found| !found.entries.is_empty());
+    }
+
     fn remove(&mut self, slot: &str, key: &str) {
         if let Some(found) = self.slots.get_mut(slot) {
             self.size -= found.remove(key);
@@ -177,6 +198,17 @@ pub fn call(receiver: &Val, name: &str, args: &[Val]) -> Result<Val, String> {
                 encode(arg, &mut out, 0, MAX_KEY, true)?;
             }
             Ok(Val::Str(sha256::digest(&out).into()))
+        }
+        // Here the receiver is the function, whose slots begin with it.
+        ("#slotDrop", keys) => {
+            let key = match keys {
+                [] => None,
+                [Val::Str(key)] => Some(&**key),
+                _ => return Err("KS_TYPE".into()),
+            };
+            // What goes is credited to no run, as what is kept is charged to none.
+            crate::memory::aside(|| store().drop_function(id, key));
+            Ok(Val::Null)
         }
         ("#slotGet", [Val::Str(key)]) => {
             let Some(bytes) = store().find(id, key, Instant::now()) else {

@@ -6523,6 +6523,15 @@ impl Compiler<'_, '_> {
                 self.emit(Op::Boundary(key));
                 return Ok("bool".into());
             }
+            // A name of the program's own stands before this one.
+            E::Name(n)
+                if n == "forget"
+                    && !self.scopes.iter().any(|s| s.contains_key("forget"))
+                    && !self.cx.names[self.module].contains_key("forget")
+                    && !self.cx.modules[self.module].imports.contains_key("forget") =>
+            {
+                return self.forget_kept(args, span(target));
+            }
             E::Name(n) if n == "assert" => {
                 // Synthetic trees and editor overlays can bypass file parsing.
                 if !crate::modules::is_test_source(&self.cx.modules[self.module].path) {
