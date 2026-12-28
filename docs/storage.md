@@ -72,6 +72,7 @@ kscript tidy.kscript --read data --edit data
 | Call | What it does |
 | --- | --- |
 | `replaceText`, `appendText` | Replaces a file in one step, or adds to its end. Both create a missing file |
+| `appendRotating` | As `appendText`, and first renames a file that is full (`maxBytes:`) or of an earlier day (`daily`), keeping `keep:` old ones. It needs `--read` as well. From `kscript/io` 0.5.4 |
 | `readTextOrNull`, `exists`, `info` | For a file that may be missing. `info` has `folder`, `size` and `changed` |
 | `lines(name)` | The lines of a file that is longer than one text (1 MiB), for a `for` loop |
 | `list(folder, pattern, deep)` | Files and folders in order, with `*` and `?`. `more` is true when it holds only the first ones |

@@ -82,7 +82,7 @@ At a terminal it is text, with the time in UTC. Everywhere else each line is one
 | --- | --- |
 | `--log-level` | `debug`, `info`, `warn`, `error`. `info` when left out |
 | `--log-format` | `text`, `json` |
-| `--log-file` | A file the lines are added to, in place of standard error. A new one is for its owner alone. JSON unless you ask for text |
+| `--log-file` | A file the lines are added to, in place of standard error. A new one is for its owner alone. JSON unless you ask for text. It is not rotated: the server keeps it open. For lines of your own that start a new file, use [`io.appendRotating`](storage.md#change-files) |
 
 A project can set the level and the format for `kscript run` and `kscript serve`, and for one environment:
 
