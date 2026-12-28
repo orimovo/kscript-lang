@@ -274,12 +274,14 @@ Set KSCRIPT_CODE to the absolute launcher path of another editor if needed."#
         #[cfg(feature = "host")]
         "agents" => {
             r#"kscript agents [DIR] [--print | --check] [--env dev|local|ci]
+kscript agents [DIR] --watch
 
 Generate the managed section of AGENTS.md and offline project and language
 references in .kscript/agents from the application entry and its imports.
 
   --print    Print the generated section without writing files
-  --check    Report missing or stale files without writing (exit 1 on drift)"#
+  --check    Report missing or stale files without writing (exit 1 on drift)
+  --watch    Write them again after each saved file"#
         }
         #[cfg(all(feature = "host", feature = "ide"))]
         "schedule" => {
@@ -472,7 +474,7 @@ FILE             This program only
             "kscript env [FILE] [--env NAME] [--read-env NAME]\n\nList the environments of the project, the one that runs and why, and where each\nsetting has its value from. A value from a .env file or the shell is never shown."
         }
         "css" => {
-            "kscript css [FILE|DIR]... [--out DIR] [--var name=value]\nkscript css --components FILE [DIR]...\n\nFill the {$name} slots of .ks.css, .ks.scss and .ks.sass files and write the CSS.\n--components writes the ```css blocks of the views to one file. kscript serve runs\nboth for --public while you develop."
+            "kscript css [FILE|DIR]... [--out DIR] [--var name=value] [--watch]\nkscript css --components FILE [DIR]...\n\nFill the {$name} slots of .ks.css, .ks.scss and .ks.sass files and write the CSS.\n--components writes the ```css blocks of the views to one file. kscript serve runs\nboth for --public while you develop. With --watch the command runs again after\neach saved source."
         }
         "fmt" => {
             r#"kscript fmt [--check | --stdout] [FILE or FOLDER ...]

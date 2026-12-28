@@ -125,7 +125,11 @@ fn seen(roots: &[PathBuf]) -> Vec<(PathBuf, u64, Option<SystemTime>)> {
             };
             if meta.is_dir() && found.len() + folders.len() < 100_000 {
                 folders.push(entry.path());
-            } else if name.ends_with(".kscript") || name == "kscript.json" {
+            } else if [".kscript", ".ks.css", ".ks.scss", ".ks.sass"]
+                .iter()
+                .any(|end| name.ends_with(end))
+                || name == "kscript.json"
+            {
                 found.push((entry.path(), meta.len(), meta.modified().ok()));
             }
         }
