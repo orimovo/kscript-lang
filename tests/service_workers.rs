@@ -36,6 +36,7 @@ fn send(address: SocketAddr, request: &str) -> TcpStream {
     stream
 }
 
+// Reads to the end, so each request asks the server to close.
 fn check(mut stream: TcpStream, body: &str) {
     let mut text = String::new();
     stream.read_to_string(&mut text).unwrap();
@@ -145,7 +146,7 @@ if not http.respond(req, req.status, io.readText("name.txt") + req.path + req.bo
         // then serve another request before the first client's deadline.
         let mut first = send(
             address,
-            "POST /first HTTP/1.1\r\nHost: local\r\nContent-Length: 2\r\n\r\na",
+            "POST /first HTTP/1.1\r\nHost: local\r\nConnection: close\r\nContent-Length: 2\r\n\r\na",
         );
         for (path, code) in [("write", "KS_GRANT"), ("fail", "Request")] {
             let _request = send(
@@ -155,7 +156,7 @@ if not http.respond(req, req.status, io.readText("name.txt") + req.path + req.bo
             assert_eq!(crate::support::program::logged(&line()), code);
         }
         check(
-            send(address, "GET /second HTTP/1.1\r\nHost: local\r\n\r\n"),
+            send(address, "GET /second HTTP/1.1\r\nHost: local\r\nConnection: close\r\n\r\n"),
             "public/second",
         );
         first.write_all(b"b").unwrap();

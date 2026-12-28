@@ -155,11 +155,13 @@ class Site:
                 pass
         return Reply(out)
 
+    # These read until the server closes, so they ask it to close. Without that a
+    # kept connection adds its idle wait to every timing limit here.
     def get(self, path, **headers):
-        return self.raw(request(path, **headers))
+        return self.raw(request(path, **{"Connection": "close", **headers}))
 
     def post(self, path, body, kind="application/json", **headers):
-        return self.raw(request(path, "POST", body, **{"Content-Type": kind, **headers}))
+        return self.raw(request(path, "POST", body, **{"Connection": "close", "Content-Type": kind, **headers}))
 
     def serving(self, within=DEADLINE + SLACK):
         """The same process answers a plain request, soon."""
