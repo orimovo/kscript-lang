@@ -120,7 +120,7 @@ jobs:
       - name: Fetch and verify the catalogue named by catalogue.json
         env:
           KSCRIPT_CATALOGUE_PUBLIC_KEY: ${{ vars.KSCRIPT_CATALOGUE_PUBLIC_KEY }}
-        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/catalogue.py fetch --output target
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/catalogue.py fetch --services --output target
       - name: Package developer tools
         run: ${{ env.BUILD }} ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/dist.py --bin-dir target/release --output dist
       - name: Install and run both archives
@@ -191,7 +191,7 @@ jobs:
       - name: Fetch and verify the catalogue named by catalogue.json
         env:
           KSCRIPT_CATALOGUE_PUBLIC_KEY: ${{ vars.KSCRIPT_CATALOGUE_PUBLIC_KEY }}
-        run: python3 -B tools/catalogue.py fetch --output target
+        run: python3 -B tools/catalogue.py fetch --services --output target
       - name: Require the publisher key in the developer CLI
         env:
           KEY: ${{ vars.KSCRIPT_CATALOGUE_PUBLIC_KEY }}

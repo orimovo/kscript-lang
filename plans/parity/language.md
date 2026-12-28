@@ -103,7 +103,7 @@
 | 01-097 | Computer facts: $os | 🔨 Partly | low | `os.name` and `script.dir` with no grant; user and home through `--pass-env` (tests/language.rs) | No temp folder path, user or machine name |  |
 | 01-098 | This script's path and folder: $script | ✅ Works | low | `script.dir`, the folder of the script (tests/language.rs). No `script.path` | | |
 | 01-099 | Data of the current request, database, cache and session | ✅ Works, written differently |  | A handler asks for request: http.Request; kscript/sql, kscript/shared and kscript/auth are imported Test: kscript-libraries tests/web.py |  |  |
-| 01-100 | Free session values, such as a cart | 🔨 Partly | high | `auth.session(request)` keeps typed values for a visitor: numbers, lists, maps, structs and enums. Test: kscript-libraries tests/session-values.test.kscript | It needs the provider |  |
+| 01-100 | Free session values, such as a cart | ✅ Works | high | `auth.session(request)` keeps typed values for a visitor: numbers, lists, maps, structs and enums. Test: kscript-libraries tests/session-values.test.kscript | The developer archive brings the provider, `kscript-services`. |  |
 | 01-101 | The event a handler runs for: $event | ✅ Works, written differently |  | A component action takes typed parameters, a socket gives an Event Test: tests/component_dispatch.rs |  |  |
 | 01-102 | Change and read one record | ✅ Works |  | Book->update(id, {..}), Book->findBy(id: 1), book.id == other.id Test: kscript-libraries tests/storage.py |  |  |
 | 01-103 | Delete one record | ✅ Works |  | Book->delete(id) Test: kscript-libraries tests/storage.py |  |  |

@@ -69,6 +69,8 @@ uninstall_kscript() (
     marker=$bin/.kscript-install
     set -- "$bin/kscript" "$bin/kscript-fmt" "$bin/kscript-css" "$bin/kscript-libraries-v1.json" "$bin/kscript-ide.vsix" \
         "$bin/kscript-registry-v1.json" "$bin/kscript-registry-v1.sig"
+    # Only a developer setup installs the services.
+    [ ! -f "$bin/kscript-libraries-v1.json" ] || set -- "$@" "$bin/kscript-services"
     for file in "$marker" "$@"; do
         if [ -e "$file" ] || [ -L "$file" ]; then
             regular "$file" || fail "Refusing linked or invalid file $file"

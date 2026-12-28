@@ -293,7 +293,7 @@ jobs:
           ref: ${{ inputs.candidate || github.sha }}
           persist-credentials: false
       - name: Fetch the catalogue named by catalogue.json
-        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/catalogue.py fetch --output target
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/catalogue.py fetch --services --output target
       - if: runner.os == 'Linux'
         run: bash tools/debian12.sh true
       - uses: orimovo/scurry/wait-artifacts@v0.3.0-beta.5
@@ -485,7 +485,7 @@ jobs:
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       # After rust-cache: a partial cache restore empties target/.
       - name: Fetch the catalogue named by catalogue.json
-        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/catalogue.py fetch --output target
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/catalogue.py fetch --services --output target
       - id: minimal
         if: *profile-event
         continue-on-error: true
@@ -604,7 +604,7 @@ jobs:
           ref: ${{ inputs.candidate || github.sha }}
           persist-credentials: false
       - name: Fetch the catalogue named by catalogue.json
-        run: python3 -B tools/catalogue.py fetch --output target
+        run: python3 -B tools/catalogue.py fetch --services --output target
       - uses: orimovo/scurry/wait-artifacts@v0.3.0-beta.5
         with:
           names: |
