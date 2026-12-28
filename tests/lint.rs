@@ -788,18 +788,50 @@ fn of_block(label: &str, body: &str) -> Vec<(u64, String)> {
 #[cfg(feature = "lsp")]
 #[test]
 fn a_csv_or_yaml_block_that_cannot_be_read_is_reported() {
-    for body in ["a,b\n\"x,2", "a\nx\"y"] {
+    for body in [
+        "a,b\n\"x,2",
+        "a\nx\"y",
+        "a,b\n12\",3\"",
+        "a\n\"x\"y",
+        "a\n\u{1}",
+    ] {
         expect(&of_block("csv", body), &[(1, "KS_BAD_CSV")]);
     }
-    for body in ["a:\n\tb: 1", "a:\n  \t- x", "list:\n\t- x"] {
+    for body in [
+        "a:\n\tb: 1",
+        "a:\n  \t- x",
+        "list:\n\t- x",
+        "a: 1\nb: 2\na: 3",
+        "m:\n  a: 1\n  a: 2",
+        "- a: 1\n  a: 2",
+        "a: b: c",
+        "a: [1, 2\nb: 3",
+        "- {a: 1",
+    ] {
         expect(&of_block("yaml", body), &[(1, "KS_BAD_YAML")]);
     }
+}
+
+// The keys of one map are looked up, not searched through: this stays quick.
+#[cfg(feature = "lsp")]
+#[test]
+fn a_repeated_key_among_very_many_is_reported() {
+    let mut body: String = (0..200_000).map(|i| format!("k{i}: 1\n")).collect();
+    body.push_str("k0: 2");
+    expect(&of_block("yaml", &body), &[(1, "KS_BAD_YAML")]);
 }
 
 #[cfg(feature = "lsp")]
 #[test]
 fn a_block_that_may_be_right_is_not_reported() {
-    for body in ["a,b\n1,2", "a\n\"x \"\"y\"\"\"", "a;b\n\"1;\n2\";3", ""] {
+    for body in [
+        "a,b\n1,2",
+        "a\n\"x \"\"y\"\"\"",
+        "a;b\n\"1;\n2\";3",
+        "a;b\n1;\"2\"",
+        "a\tb\n\"1\"\t2",
+        "",
+    ] {
         expect(&of_block("csv", body), &[]);
     }
     for body in [
@@ -810,6 +842,14 @@ fn a_block_that_may_be_right_is_not_reported() {
         "a: [1,\n\t2]",
         "a:\n\n\t\nb: 1",
         "plain\n\ttext",
+        "- a: 1\n- a: 2",
+        "x:\n  a: 1\ny:\n  a: 2",
+        "a: 1\n---\na: 2",
+        "a: 1 # b: c",
+        "time: 12:30",
+        "url: https://example.com/a",
+        "a: b}",
+        "a:\n- b: 1\n  c: 2\n- b: 3",
     ] {
         expect(&of_block("yaml", body), &[]);
     }

@@ -357,3 +357,64 @@ fn a_killed_watcher_leaves_no_program_behind() {
         }
     }
 }
+
+/// Ctrl+C at a terminal reaches the watcher and its program. The `finally` of
+/// the program has its time, and a second Ctrl+C ends both at once.
+#[cfg(unix)]
+#[test]
+fn ctrl_c_under_watch_lets_finally_finish() {
+    use std::os::unix::process::CommandExt;
+    let project = Project::new("dev-tidy");
+    fs::create_dir(project.0.join("form")).unwrap();
+    project.write(
+        "form/index.kscript",
+        "export fn nap(time: duration): bool => hostSleep(time)\n",
+    );
+    project.write(
+        "form/kscript.json",
+        r#"{"schemaVersion":1,"name":"acme/form","kind":"library","version":"1.0.0",
+        "exports":{".":"index.kscript"},"capabilities":[],"dependencies":{}}"#,
+    );
+    project.write(
+        "kscript.json",
+        r#"{"schemaVersion":1,"dependencies":{"acme/form":{"path":"form"}}}"#,
+    );
+    project.write(
+        "main.kscript",
+        "import \"acme/form\" as form\ntry {\n    echo \"start\"\n    form.nap(10m)\n} finally {\n    echo \"tidying\"\n    form.nap(2s)\n    echo \"tidied\"\n}\n",
+    );
+    project.ok(&["lock", "main.kscript"]);
+    for twice in [false, true] {
+        let mut child = command(&project, &["main.kscript", "--watch"])
+            .process_group(0)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let printed = lines(child.stdout.take().unwrap());
+        let group = format!("-{}", child.id());
+        let interrupt = || {
+            let sent = Command::new("kill")
+                .args(["-INT", "--", &group])
+                .status()
+                .unwrap();
+            assert!(sent.success());
+        };
+        let mut stop = Stop(child);
+        wait_for(&printed, "start");
+        std::thread::sleep(Duration::from_millis(300));
+        let since = Instant::now();
+        interrupt();
+        wait_for(&printed, "tidying");
+        if twice {
+            interrupt();
+        } else {
+            wait_for(&printed, "tidied");
+        }
+        let status = stop.0.wait().unwrap();
+        assert_eq!(status.code(), Some(130), "{status:?}");
+        let took = since.elapsed();
+        assert_eq!(took < Duration::from_millis(1900), twice, "{took:?}");
+    }
+}
