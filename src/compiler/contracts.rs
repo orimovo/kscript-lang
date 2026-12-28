@@ -19,6 +19,12 @@ impl Context<'_> {
             .map(|_| id)
     }
 
+    /// The kind of each item, when this is a list of a behaviour contract.
+    pub(super) fn contract_list(&self, kind: &str) -> Option<String> {
+        let kind = format!("#{}", item_rule(kind)?);
+        self.contract(&kind).map(|_| kind)
+    }
+
     fn contract_methods(&self, id: usize) -> &[ContractMethod] {
         &self.declarations[id].contract
     }
@@ -231,6 +237,34 @@ impl Compiler<'_, '_> {
         built?;
         self.scopes.last_mut().unwrap().remove(&hidden);
         Ok(())
+    }
+
+    /// `list->push(struct)` and `->prepend` on a list of a contract: the item
+    /// enters as the contract, as each item of a written list does.
+    pub(super) fn contract_item(
+        &mut self,
+        base: &str,
+        name: &str,
+        args: &[Arg],
+    ) -> Result<Option<String>> {
+        let Some(kind) = self.cx.contract_list(base) else {
+            return Ok(None);
+        };
+        match (name, args) {
+            ("push" | "prepend", [arg]) if arg.label.is_none() => {
+                let given = self.expr_for(&arg.value, &kind)?;
+                self.cast(&given, &kind, Some(&arg.value))?;
+                let key = self.key(name);
+                self.emit(Op::Method(key as u32, 1));
+                Ok(Some(base.trim_end_matches('?').to_owned()))
+            }
+            ("push" | "prepend" | "insert" | "replaceAt", _) => Err(err(
+                "KS_CONTRACT",
+                self.at,
+                "Add to a list of a contract with ->push(item) or ->prepend(item)",
+            )),
+            _ => Ok(None),
+        }
     }
 
     /// `value->method(args)` on a value held as a contract. The value is on

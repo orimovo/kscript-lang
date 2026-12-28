@@ -371,15 +371,15 @@ impl Compiler<'_, '_> {
         }
     }
 
-    /// `[a, b]` where a list of a type holding unions is expected: each item
-    /// enters with its own type, which the list would forget.
+    /// `[a, b]` where a list of a type holding unions, or of a contract, is
+    /// expected: each item enters with its own type, which the list would forget.
     pub(super) fn union_items(&mut self, e: &Expr, expected: &str) -> Result<Option<String>> {
         let (E::List(items), Some(item)) = (&e.kind, item_rule(expected)) else {
             return Ok(None);
         };
         let kind = format!("#{item}");
         let found = self.cx.holds_union(&kind, false, false);
-        if found.is_none() || items.len() > 10000 {
+        if found.is_none() && self.cx.contract(&kind).is_none() || items.len() > 10000 {
             return Ok(None);
         }
         for value in items {
