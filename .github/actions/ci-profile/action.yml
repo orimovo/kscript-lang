@@ -20,7 +20,7 @@ runs:
         PROFILE: ${{ inputs.profile }}
         MODE: ${{ inputs.mode }}
       run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -I tools/ci_profile.py "$MODE" "$PROFILE" >> "$GITHUB_OUTPUT"
-    - uses: orimovo/scurry@v0.3.0-beta.6
+    - uses: orimovo/scurry@v0.3.0-beta.7
       id: transfer
       with:
         role: preflight
