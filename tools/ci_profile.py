@@ -25,6 +25,10 @@ def recipe(profile, system, arch, *, native_ci=True):
         command += ["--features", "host,mcp,fmt,lsp,debug,ide,fast-build", "--bins"]
         if arch == "X64" and system in ("Linux", "Windows"):
             flags = {"CARGO_PROFILE_RELEASE_LTO": "thin", "CARGO_PROFILE_RELEASE_CODEGEN_UNITS": "16"}
+            # Leave room for the offline catalogue and installer in the 32 MiB download.
+            if system == "Linux":
+                flags["CARGO_PROFILE_RELEASE_OPT_LEVEL"] = "z"
+                flags["CARGO_PROFILE_RELEASE_CODEGEN_UNITS"] = "4"
         elif native_ci and (system, arch) in (("Linux", "ARM64"), ("Windows", "ARM64"), ("macOS", "X64")):
             # Package checks exercise all developer tools without size optimisation.
             flags = {"CARGO_PROFILE_RELEASE_LTO": "off", "CARGO_PROFILE_RELEASE_CODEGEN_UNITS": "64",
