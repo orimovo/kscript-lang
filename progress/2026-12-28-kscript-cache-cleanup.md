@@ -9,6 +9,9 @@ every run. The same script is in kscript-libraries.
 `tools/test_cache_cleanup.py` has the same assertions and runs the tool, so
 `tools/check.py` now needs `bash`, `curl`, `unzip` and, for the first run, the
 network.
+After the first fetch it works offline, from the archive in `target/pinned-kscript`.
+
+The conversion stops here until a compiler release.
 
 Checked on Linux x64: the four tests, a planted fault (a replaced version is
 kept), which fails one of them, the shell script against a stand-in `gh`, and
@@ -20,3 +23,5 @@ kept), which fails one of them, the shell script against a stand-in `gh`, and
 | --- | --- |
 | `quick_tests.py`, `service_inputs.py`, `archive_key.py`, `nextest.py` | Run before any build |
 | `failed_tests.py` | Reads XML, which needs a library |
+| kscript-libraries `programs.py` | Hashes binary files, and KScript has no SHA-256 of bytes. A host addition would make the production binary larger |
+| `catalog.py`, `releases.py`, `compiler_range.py` and the others that Python imports | They go with their tests |
