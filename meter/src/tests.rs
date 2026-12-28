@@ -127,3 +127,21 @@ fn only_a_tied_process_is_ended() {
     crate::orphan::end();
     assert!(!tied.wait().unwrap().success());
 }
+
+/// Each program that a script started has its own place: the end of a run
+/// leaves them, and a stop of the process ends every one.
+#[cfg(unix)]
+#[test]
+fn every_started_program_is_ended_by_a_stop_only() {
+    use std::process::Command;
+    let start = || Command::new("sleep").arg("60").spawn().unwrap();
+    let (mut one, mut two) = (start(), start());
+    let _one = crate::orphan::started(one.id());
+    let _two = crate::orphan::started(two.id());
+    crate::orphan::end();
+    assert!(one.try_wait().unwrap().is_none());
+    assert!(two.try_wait().unwrap().is_none());
+    crate::orphan::end_started();
+    assert!(!one.wait().unwrap().success());
+    assert!(!two.wait().unwrap().success());
+}

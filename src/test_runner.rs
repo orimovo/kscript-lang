@@ -1188,12 +1188,14 @@ pub(crate) fn watch_run(
     command: impl Fn() -> Result<std::process::Command>,
     file: &str,
 ) -> Result<std::process::ExitCode> {
-    static STOP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    let stop = || STOP.store(true, std::sync::atomic::Ordering::Relaxed);
+    static STOPS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let stop = || {
+        STOPS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    };
     ctrlc::set_handler(stop).map_err(|_| json!({"code":"KS_TEST_PROCESS"}))?;
     let roots = [project(file)?.1];
-    let stopped = || STOP.load(std::sync::atomic::Ordering::Relaxed);
-    spawn::restart(command, &roots, stopped)
+    let stops = || STOPS.load(std::sync::atomic::Ordering::Relaxed);
+    spawn::restart(command, &roots, stops)
 }
 
 /// Keeps a process of `serve` running, started again after each save.

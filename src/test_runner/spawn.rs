@@ -7,7 +7,7 @@ use std::{
     io::Read,
     path::PathBuf,
     process::{Child, ChildStdin, Command, Stdio},
-    time::{Duration, SystemTime},
+    time::{Duration, Instant, SystemTime},
 };
 
 /// The same program with the same settings, to run `args` of `kscript test`.
@@ -178,13 +178,18 @@ pub(super) fn rerun(
 #[cfg(feature = "ide")]
 const LOOK: Duration = Duration::from_millis(300);
 
+/// What a stopped script has to finish (docs/language.md#ctrlc), and a little
+/// for the time it takes to notice the signal.
+#[cfg(feature = "ide")]
+const STOP_TIME: Duration = Duration::from_millis(5500);
+
 /// `run --watch`: runs what `command` gives, and starts it again after each
 /// saved file below `roots`, also while it still runs.
 #[cfg(feature = "ide")]
 pub(super) fn restart(
     command: impl Fn() -> Result<Command>,
     roots: &[PathBuf],
-    stopped: impl Fn() -> bool,
+    stops: impl Fn() -> usize,
 ) -> Result<std::process::ExitCode> {
     let failed = || json!({"code":"KS_TEST_PROCESS"});
     loop {
@@ -193,7 +198,17 @@ pub(super) fn restart(
         let mut child = command()?.spawn().map_err(|_| failed())?;
         let mut waiting = false;
         loop {
-            if stopped() {
+            if stops() > 0 {
+                // Ctrl+C reached the program too, and its `finally` blocks run.
+                // It has the time that a stopped script has, unless somebody
+                // asks again.
+                let until = Instant::now() + STOP_TIME;
+                while stops() < 2
+                    && Instant::now() < until
+                    && child.try_wait().map_err(|_| failed())?.is_none()
+                {
+                    std::thread::sleep(LOOK / 10);
+                }
                 let _ = child.kill();
                 let _ = child.wait();
                 return Ok(std::process::ExitCode::from(130));

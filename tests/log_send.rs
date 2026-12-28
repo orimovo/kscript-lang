@@ -376,3 +376,68 @@ try {
     assert_eq!(child.wait().unwrap().code(), Some(130));
     assert!(program.0.join("tidied").exists());
 }
+
+/// A program that the function starts is its own: the end of a script that has
+/// a `finally` kills none, without a Ctrl+C.
+#[cfg(unix)]
+#[test]
+fn a_program_of_the_function_outlives_a_script_with_finally() {
+    let source = r#"
+export fn sent(line: string): bool {
+    let done = runner.start("sleep 2; echo kept")
+    files.add("told", "{done.code} {done.output}")
+    return true
+}
+try {
+    log.write("error", "not saved", null)
+    files.nap(500ms)
+} finally {
+    echo "tidied"
+}
+"#;
+    let nap = "export fn nap(time: duration): bool => hostSleep(time)\n";
+    // `--exec` names the program, not a link to it, and the list its arguments.
+    let shell = fs::canonicalize("/bin/sh").unwrap();
+    let shell = shell.to_str().unwrap();
+    let start = "export fn start(line: string): map => hostProcess([\"-c\", line], 30s)\n";
+    let program = program(json!({"send": "sent"}), "")
+        .file(
+            "main.kscript",
+            &format!("import \"acme/runner\" as runner\n{HEAD}{source}"),
+        )
+        .file("files/index.kscript", &format!("{FILES}{nap}"))
+        .file("runner/kscript.json", &library("runner"))
+        .file("runner/index.kscript", start);
+    let text = fs::read_to_string(program.0.join("kscript.json")).unwrap();
+    let mut own: Value = serde_json::from_str(&text).unwrap();
+    own["dependencies"]["acme/runner"] = json!({"path": "runner", "host": ["exec"]});
+    let program = program.file("kscript.json", &own.to_string());
+    program.run(&["lock", "main.kscript"]);
+    let flags = ["--edit", ".", "--exec", shell];
+    for how in [None, Some(&[][..]), Some(&["--native"])] {
+        let _ = fs::remove_file(program.0.join("told"));
+        let mut command = match how {
+            None => {
+                let mut command = Command::new(env!("CARGO_BIN_EXE_kscript"));
+                command.arg("main.kscript");
+                command
+            }
+            Some(how) => {
+                let name = format!("app{}", how.len());
+                let app = program.0.join(name);
+                let build = ["build", "main.kscript", "--out", app.to_str().unwrap()];
+                let made = program.run(&[&build[..], how].concat());
+                assert!(made["result"].is_object(), "{made}");
+                Command::new(app)
+            }
+        };
+        let output = command
+            .current_dir(&program.0)
+            .args(flags)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{how:?} {output:?}");
+        let told = fs::read_to_string(program.0.join("told")).unwrap_or_default();
+        assert_eq!(told.trim(), "0 kept", "{how:?} {output:?}");
+    }
+}
