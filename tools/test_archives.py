@@ -78,6 +78,26 @@ class TestArchives(unittest.TestCase):
         self.assertNotIn("needs.*.result", WORKFLOW)
         self.assertIn("shared-key: frontend-frontend", WORKFLOW.split("\n  frontend:\n")[1].split("\n\n")[0])
 
+    def test_workers_install_the_pinned_compiler_and_linux_musl_before_handoff(self):
+        install = WORKFLOW.split("      - &test-toolchain\n", 1)[1].split("      - &install-nextest", 1)[0]
+        shell = textwrap.dedent(install.split("run: |\n", 1)[1])
+        script = 'rustup() { echo "$*"; }\n' + shell
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "rust-toolchain.toml").write_bytes(b'[toolchain]\r\nchannel = "1.95.0"\r\n')
+            for platform in ("Linux", "Windows", "macOS"):
+                out = root / platform
+                env = dict(os.environ, RUNNER_OS=platform, WORKER="github-hosted", GITHUB_ENV=str(out))
+                command = subprocess.check_output(["bash", "-eo", "pipefail", "-c", script],
+                                                  cwd=root, env=env, text=True)
+                target = " --target x86_64-unknown-linux-musl" if platform == "Linux" else ""
+                self.assertEqual(command.strip(), "toolchain install 1.95.0 --profile minimal --no-self-update" + target)
+                self.assertEqual(out.read_text().strip(), "RUSTUP_TOOLCHAIN=1.95.0")
+        for pool in ("frontend", "scurry"):
+            worker = WORKFLOW.split(f"steps: &{pool}-steps")[1].split("uses: orimovo/scurry")[0]
+            self.assertIn("- *test-checkout\n      - *test-toolchain", worker)
+        self.assertNotIn("*test-toolchain", WORKFLOW.split("\n  parallel:\n")[1].split("\n  scurry-host:")[0])
+
     def test_worker_prepares_before_attempt_scoped_handoff(self):
         worker = WORKFLOW.split("steps: &frontend-steps")[1].split("\n  frontend-macos:")[0]
         before, after = worker.split("uses: orimovo/scurry/wait-artifacts@")

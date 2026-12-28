@@ -10,8 +10,9 @@ from xml.etree import ElementTree
 
 
 def durations(platform=sys.platform):
-    # Summed milliseconds by name. Windows cases >= 2 s from run 52148706085,
-    # Linux estimates from run 52134128383.
+    # Summed milliseconds by name. Windows baseline from run 52148706085,
+    # Linux estimates from run 52134128383. For recent Windows and default
+    # estimates see progress/2026-12-28-frontend-scheduling.md.
     filename = "windows_host_times.tsv" if platform == "win32" else "host_times.tsv"
     # Store just the slower cases. A stale or missing estimate affects placement only.
     times = {}
