@@ -1797,6 +1797,8 @@ policy Post {
 echo Post.edit({admin: true, name: "Ann"}, {owner: "Bo"})
 ```
 
+`policy Post(strict: true)` fails closed: a route whose function takes a `Post` needs one of its abilities, and so does one that takes any other type an ability of a strict policy takes, or it is `KS_POLICY`. One type is left out: the `auth.User` of `kscript/auth` that stands first in an ability, after the context. It is who acts, not what is acted on, so a page of the signed-in user needs no ability. An `auth.User` in a later place, or another `User`, is covered. Test: `make_fields::a_strict_model_covers_its_routes_and_not_the_sign_in_pages`.
+
 Take the person from a provider or another trusted source. A path segment is the client's choice. Arguments are evaluated by the caller before the policy runs. Keep policies free of effects. Check: `cargo test --locked --all-features --test it function_guards::`.
 
 ## Add-ons
