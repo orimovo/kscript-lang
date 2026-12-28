@@ -163,6 +163,29 @@ fn list(key: &str, value: &Value) -> Result<Vec<String>, Wrong> {
         .collect())
 }
 
+/// The `headers` of each environment, as `headers.staging`, checked by the
+/// rules of `http.headers`.
+pub(super) fn environment_headers(
+    environments: Option<&Value>,
+) -> Result<serde_json::Map<String, Value>, Wrong> {
+    let mut found = serde_json::Map::new();
+    let all = environments.and_then(Value::as_object);
+    for (name, fields) in all.into_iter().flatten() {
+        let Some(own) = fields.get("headers") else {
+            continue;
+        };
+        let lines = headers(own).map_err(|(key, help)| {
+            let name = super::manifest::escaped(name);
+            (
+                key.replacen("/http", &format!("/environments/{name}"), 1),
+                help,
+            )
+        })?;
+        found.insert(format!("headers.{name}"), json!(lines));
+    }
+    Ok(found)
+}
+
 fn headers(value: &Value) -> Result<Vec<String>, Wrong> {
     let all = value.as_object();
     let Some(all) = all.filter(|all| (1..=32).contains(&all.len())) else {
