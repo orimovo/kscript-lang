@@ -43,8 +43,11 @@ pub fn said(code: &str) -> &'static str {
 /// Whether `caught` makes a value of this failure.
 #[allow(dead_code)]
 pub fn known(code: &str, null: bool) -> bool {
-    mistake(code, null).is_some()
+    mistake(code, null).is_some() || code == STOPPED && crate::meter::stop::pending()
 }
+
+/// The code of a run that Ctrl+C stopped.
+const STOPPED: &str = "KS_CANCELLED";
 
 fn text(value: &str) -> Val {
     Val::Str(value.into())
@@ -62,7 +65,11 @@ fn made(fields: Vec<(&str, Val)>, mark: u32) -> Val {
 #[cold]
 #[inline(never)]
 pub fn caught(code: &str, null: bool, places: Vec<Place>) -> Option<Val> {
-    let (kind, said) = mistake(code, null)?;
+    let (kind, said) = match code {
+        // No name catches it, so only a `finally` takes it on the way out.
+        STOPPED if crate::meter::stop::take() => ("#stop", "Stopped with Ctrl+C"),
+        _ => mistake(code, null)?,
+    };
     let value = made(
         vec![
             ("type", text(kind)),

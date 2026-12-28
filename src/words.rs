@@ -54,7 +54,7 @@ pub fn turns<T, E>(rules: &[Rule], run: impl Fn() -> Result<T, E>) -> Result<T, 
         // A round goes on in this process only after a library that names its
         // tasks ran one. An older one is started again from outside, as before.
         let tasked = rounds && crate::runtime::tasked(false);
-        if !matches!(code, AGAIN | FAILED) || !(jobs || tasked) {
+        if !matches!(code, AGAIN | FAILED) || !(jobs || tasked) || crate::meter::stop::came() {
             if failed && code == 0 {
                 let _ = crate::runtime::exit(Some(Val::Int(1)));
             }

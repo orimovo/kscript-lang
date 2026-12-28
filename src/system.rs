@@ -477,7 +477,7 @@ pub fn check_deadline() -> Checked<()> {
             .into_iter()
             .chain(host.until)
             .min()
-            .map_or(Ok(()), check)
+            .map_or(Ok(()), timely)
     })?;
     if ended() || crate::ahead::stopped() || departed() {
         return Err(STOPPED);
@@ -2465,8 +2465,21 @@ fn sleep(millis: i64, end: Option<Instant>) -> Result<Val, &'static str> {
             Err("KS_TIMEOUT")
         }
         _ => {
-            std::thread::sleep(time);
-            Ok(Val::Bool(true))
+            if !crate::meter::stop::watching() {
+                std::thread::sleep(time);
+                return Ok(Val::Bool(true));
+            }
+            let end = Instant::now() + time;
+            loop {
+                if crate::meter::stop::pending() {
+                    return Err(STOPPED);
+                }
+                let left = end.saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    return Ok(Val::Bool(true));
+                }
+                std::thread::sleep(left.min(Duration::from_millis(50)));
+            }
         }
     }
 }
@@ -4274,6 +4287,15 @@ impl Host {
 }
 
 pub(crate) fn check(deadline: Instant) -> Checked<()> {
+    timely(deadline)?;
+    // A wait ends for Ctrl+C, so that a `finally` still has its time.
+    if crate::meter::stop::pending() {
+        return Err(STOPPED);
+    }
+    Ok(())
+}
+
+fn timely(deadline: Instant) -> Checked<()> {
     if Instant::now() >= deadline {
         return Err("KS_TIMEOUT");
     }

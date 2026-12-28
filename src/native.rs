@@ -1214,6 +1214,13 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         0 => setup.to_owned(),
         seen => format!("system::at_start({seen}); {setup}"),
     };
+    // A script with a `finally` tidies up when Ctrl+C stops it. A site does not.
+    let setup = match mistakes {
+        true => format!(
+            "if !options.iter().any(|option| option == \"--serve\") {{ meter::stop::watch(); }} {setup}"
+        ),
+        false => setup.to_string(),
+    };
     // Without a call that can fail nothing has a caller to name.
     let calls = source[start..].contains("runtime::called(");
     writeln!(source, "const CALLS: bool = {calls};").unwrap();

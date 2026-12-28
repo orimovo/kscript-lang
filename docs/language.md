@@ -1553,6 +1553,29 @@ echo age("no") catch Validation => err.message
 
 The output is `done`, `21`, `done`, then `Invalid age`. Expression recovery uses `err` for the caught value and evaluates the fallback only on a match. Use `catch => fallback` for any catchable failure. The `??` operator handles null, so `value ?? throw Network "Missing response"` raises a failure only when the value is absent.
 
+### Ctrl+C
+
+Ctrl+C on a script or a built program runs each `finally` on the way out, then ends it with exit code 130. No `catch` takes it.
+
+```kscript
+try {
+    echo "working"
+} finally {
+    echo "tidied"
+}
+```
+
+| Rule | Detail |
+| --- | --- |
+| Which programs | One with a `finally`, run as `kscript FILE`, `kscript run FILE` or built. Without one, Ctrl+C ends the process by the signal, as before |
+| Rights | Those of the script. A `finally` can do what it could do before |
+| Time | 5 seconds from the signal. Then the process ends, also in the middle of a `finally` |
+| A second Ctrl+C | Ends at once |
+| A wait | `sleep`, a question and a transfer end for it, so `finally` has its time. A call that cannot be ended holds the program until it returns or the 5 seconds are over |
+| Not covered | SIGTERM and SIGHUP, a site, `kscript test`, `shell`, `schedule` and `worker` of the developer CLI, and a run whose environment has `steps` or `services` |
+
+A `finally` that is already running is stopped too, and then the ones around it run. A `finally` that throws replaces the stop with its error, and a `catch` around it may take that: the program still ends with 130, at the latest after the 5 seconds. Tests: `tests/ctrl_c.rs`.
+
 ### Typed payloads
 
 `error Name { field: Type }` declares a failure with a checked payload. It is a record with `type` (the name), `message`, an optional `cause` and your fields, so a refined or enum field is checked like any other. `throw Name "message" { field: value }` (or `throw Name(message: "...", field: value)`) checks every field where it is thrown, and `catch Name as e` binds `e` as that record.
@@ -1725,7 +1748,7 @@ The output is `1`. The function-level handler returns its value.
 | [A mistake in a value](errors.md#catch-a-mistake-in-a-value): `KS_INDEX`, `KS_KEY`, `KS_DIV_ZERO`, `KS_OVERFLOW`, and a field, method or operator on null | Only one that names `Index`, `Key`, `Math` or `Null` |
 | Calls nested more than 1,000 deep, a value nested too deeply to check, a pattern with too much work: `KS_RESOURCE_LIMIT` | Only one that names `Limit`. The same code from any other limit is fatal |
 
-Every other runtime diagnostic is fatal. No `catch` or `finally` runs, and the program stops with that code. When nothing takes one of the failures above, the program stops with the code in the table. For example `echo (1 / 0) catch => 5` fails with `KS_DIV_ZERO`, and `echo (1 / 0) catch Math => 5` prints 5. The [language tests](../tests/language.rs) check that this list covers every code the VM and host services return.
+Every other runtime diagnostic is fatal. No `catch` or `finally` runs, and the program stops with that code. [Ctrl+C](#ctrlc) is no failure: it runs `finally` and no `catch`. When nothing takes one of the failures above, the program stops with the code in the table. For example `echo (1 / 0) catch => 5` fails with `KS_DIV_ZERO`, and `echo (1 / 0) catch Math => 5` prints 5. The [language tests](../tests/language.rs) check that this list covers every code the VM and host services return.
 
 | Area | Fatal codes |
 | --- | --- |

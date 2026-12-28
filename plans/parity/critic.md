@@ -1,6 +1,6 @@
 # Found at the end: old KScript against native
 
-[All areas](README.md). 22 of 23 work.
+[All areas](README.md). 23 of 23 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -11,7 +11,7 @@
 | 17-005 | Warn when an error can escape without a catch | ✅ Works | medium | `KS_UNCAUGHT` in the strict standard follows calls into imported files and says which declared errors can come out, in the developer build (lang #602). A function with any `catch` counts as catching. Test: tests/lint.rs | |  |
 | 17-006 | Warn when two values can never be equal | ✅ Works | medium | `==` and `!=` between types that can never be equal are KS_TYPE Test: tests/match_arms.rs::values_that_are_never_equal_are_refused |  |  |
 | 17-007 | Warn about text and comments that do not do what they look like | ✅ Works | medium | `check` warns about a name of the file in braces in single quotes (KS_PLAIN_BRACES) and about `let h = minutes // 60` (KS_COMMENT_DIVIDE). Test: tests/lint.rs | | |
-| 17-008 | Run finally when a script is stopped with Ctrl+C, and end with code 130 | ❌ Missing | medium | None: the process ends at once by the signal | finally does not run, so a temporary folder, a lock file or a started program stays behind. The old version printed tidied and ended with 130 | Which cleanup may still run, and for how long? |
+| 17-008 | Run finally when a script is stopped with Ctrl+C, and end with code 130 | ✅ Works |  | Ctrl+C runs each `finally` with the script's rights, for at most 5 s, and ends with 130; a second one ends at once (docs/language.md). Scripts and built programs. SIGTERM, sites and tool commands are unchanged. Test: tests/ctrl_c.rs |  |  |
 | 17-009 | Accept a request whose body length is not known first (chunked), and Expect: 100-continue | ✅ Works |  | `Expect: 100-continue` is answered and a plain `Transfer-Encoding: chunked` is read by the server, up to 1 MiB (docs/security.md, Chunked bodies). Tests: `sockets::tests::heads`, kscript-libraries/tests/http_requests.py |  |  |
 | 17-010 | Serve on an IPv6 address | ✅ Works | low | `--listen [::1]:PORT` and `--listen-public [ADDRESS]:PORT`, `[::]` for every interface. `NAME:PORT` stays IPv4. Test: src/system/tests.rs | | |
 | 17-011 | A file in the public folder cannot lead outside it | ✅ Works |  | http.serveFile with --public: links are not followed, dot files are not served, and .. is 404. A link to a file inside the folder is not followed either Test: src/files/tests.rs |  |  |

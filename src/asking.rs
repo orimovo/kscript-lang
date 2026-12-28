@@ -53,14 +53,14 @@ fn read() -> Checked<Vec<u8>> {
 /// of its own, and nobody waits for that one when the run ends.
 fn line(stop: Option<Instant>) -> Checked<Vec<u8>> {
     let ended = ENDED.get();
-    if ended.is_none() && stop.is_none() {
+    if ended.is_none() && stop.is_none() && !crate::meter::stop::watching() {
         return read();
     }
     let (sender, answer) = mpsc::channel();
     thread::Builder::new()
         .spawn(move || sender.send(read()))
         .map_err(|_| "KS_RESOURCE_LIMIT")?;
-    while !ended.is_some_and(|ended| ended()) {
+    while !ended.is_some_and(|ended| ended()) && !crate::meter::stop::pending() {
         if stop.is_some_and(|stop| Instant::now() >= stop) {
             return Err("KS_TIMEOUT");
         }

@@ -31,8 +31,8 @@ A way round does not close a row (decided 24 December). When a library cannot do
 | [Desktop](desktop.md) | 74 | 69 | 4 | 1 | 0 | 1 |
 | [Tests, debugging and errors](devtools.md) | 150 | 141 | 7 | 0 | 2 | 0 |
 | [Commands and projects](cli-projects.md) | 198 | 179 | 14 | 1 | 4 | 3 |
-| [Found at the end](critic.md) | 23 | 22 | 0 | 1 | 0 | 0 |
-| **Total** | **1627** | **1542** | **63** | **8** | **14** | **6** |
+| [Found at the end](critic.md) | 23 | 23 | 0 | 0 | 0 | 0 |
+| **Total** | **1627** | **1543** | **63** | **7** | **14** | **6** |
 
 Done marks count what is on `main` of kscript-lang (up to pull request 431) and of kscript-libraries (up to 229), plus the LaTeX reader of `kscript/document` 0.2.0. The rows ticked on the evening of 26 December also count kscript-lang up to pull request 467 and kscript-libraries up to 269. The text of an open row can be older. The counts are of the rows as they stand on 28 December. What merged after 0.18.0 needs the next release of the compiler, and a library change may not be in a released catalogue yet. [What the audit of 28 December checked](../../progress/2026-12-28-parity-audit.md).
 
