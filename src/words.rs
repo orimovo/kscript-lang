@@ -163,7 +163,12 @@ fn among(options: &str, name: &str) -> bool {
 #[allow(dead_code)]
 pub fn reserved(name: &str) -> bool {
     let name = plain::<ANYTHING>(name);
-    let mut own = TAKES.split(' ').chain(PLAIN.split(' '));
+    // Those of HTTPS are read before the words are split.
+    let secure = "https tls-cert tls-key redirect-http";
+    let mut own = TAKES
+        .split(' ')
+        .chain(PLAIN.split(' '))
+        .chain(secure.split(' '));
     own.any(|option| plain::<ANYTHING>(option) == name)
 }
 

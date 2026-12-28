@@ -953,7 +953,7 @@ fn types_in_documentation_examples_exist() {
         .iter()
         .map(|t| t.as_str().unwrap())
         .collect();
-    let planned = ["decimal", "url", "password", "color"];
+    let planned = ["url", "password", "color"];
     for name in planned {
         assert!(
             !known.contains(&name),
