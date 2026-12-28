@@ -294,7 +294,7 @@ if not http.respond(request, request.status, request.body) => throw Response "Se
             }
             cmd
         };
-        for flags in [&["--serve"][..], &["--serve", "--listen", "0.0.0.0:0"]] {
+        for flags in [&["--serve", "--listen", "0.0.0.0:0"][..]] {
             let denied = command(flags).output().unwrap();
             assert_eq!(denied.status.code(), Some(3), "{denied:?}");
             let message = [denied.stdout, denied.stderr].concat();

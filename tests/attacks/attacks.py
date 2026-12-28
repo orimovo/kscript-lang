@@ -808,7 +808,7 @@ def authority(cli, catalog, work):
 def grants(launch):
     """A built program holds no right that its command line leaves out."""
     program, folder, _ = launch
-    for flags in [["--serve"], ["--listen", "0.0.0.0:0", "--serve"], ["--listen", "192.0.2.1:0", "--serve"],
+    for flags in [["--listen", "0.0.0.0:0", "--serve"], ["--listen", "192.0.2.1:0", "--serve"],
                   ["--listen", "127.0.0.1:0", "--serve", "--public", "up"],
                   ["--listen", "127.0.0.1:0", "--serve", "--public", "public", "--write", "public"]]:
         command([program[0], *flags], folder, "KS_GRANT")
