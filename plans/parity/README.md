@@ -20,7 +20,7 @@ Do not count by hand: `python3 -B tools/parity_counts.py --write` recounts this 
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | [Language](language.md) | 129 | 123 | 4 | 0 | 2 | 0 |
 | [Types and values](types-values.md) | 122 | 119 | 2 | 0 | 1 | 0 |
-| [Text and lists](text-collections.md) | 109 | 106 | 3 | 0 | 0 | 0 |
+| [Text and lists](text-collections.md) | 109 | 107 | 2 | 0 | 0 | 0 |
 | [Graphs and maths](graphs-math.md) | 70 | 68 | 1 | 1 | 0 | 0 |
 | [Terminal, files and network](terminal-io-net.md) | 76 | 68 | 6 | 0 | 2 | 0 |
 | [Web server and pages](http-web.md) | 134 | 133 | 1 | 0 | 0 | 0 |
