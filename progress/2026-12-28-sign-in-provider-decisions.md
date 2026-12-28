@@ -30,4 +30,6 @@ Settled with the reviewer:
 - A trusted application is listed among the connected ones and can be disconnected. The next sign-in admits it again without asking.
 - A grant never gets more scopes than were consented to, and belongs to one application.
 
-The end-session address takes no `id_token_hint`, which differs from the recommendation the user accepted. It only chooses where to return, from the registered list.
+## Open
+
+The recommendation the user accepted had the end-session address take an `id_token_hint`. The draft does not take one: the address only chooses where to return, from the registered list, and signing out is the application's own checked form. This has been put to the user and is not agreed.
