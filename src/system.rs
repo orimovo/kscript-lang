@@ -1806,9 +1806,9 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         "hostReceiveRaw" | "hostBodyParts" => 1,
         "hostExchange" | "hostWrite" | "hostSend" | "hostBodyAccept" | "hostBodySave"
         | "hostServiceBytes" => 2,
-        "hostNamed" | "hostEnv" | "hostStat" | "hostCreateFolder" | "hostAsk" | "hostAskHidden"
-        | "hostPrintError" | "hostRoute" | "hostDigest" | "hostRandom" | "hostSetClock"
-        | "hostErrorPage" | "hostExtend" => 1,
+        "hostNamed" | "hostEnv" | "hostStat" | "hostCreated" | "hostCreateFolder" | "hostAsk"
+        | "hostAskHidden" | "hostAskKey" | "hostPrintError" | "hostRoute" | "hostDigest"
+        | "hostRandom" | "hostSetClock" | "hostErrorPage" | "hostExtend" => 1,
         "hostList" | "hostCopy" | "hostReplace" | "hostAppend" | "hostMove" | "hostDelete"
         | "hostNote" | "hostTell" | "hostCookie" | "hostReadOrNull" => 2,
         "hostSeal" => 3,
@@ -1869,8 +1869,10 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
             return Err("KS_SERVICE".into());
         }
     }
-    if let ("hostAsk" | "hostAskHidden", [Val::Str(question)]) = (name, args.as_slice()) {
-        return ask(question, name == "hostAskHidden").map_err(str::to_owned);
+    if let ("hostAsk" | "hostAskHidden" | "hostAskKey", [Val::Str(question)]) =
+        (name, args.as_slice())
+    {
+        return ask(question, name).map_err(str::to_owned);
     }
     #[cfg(feature = "testing")]
     if name == crate::test_app::CALL {
@@ -2045,6 +2047,12 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         }
         ("hostStat", [Val::Str(name)]) if host.read.is_none() && carried_stat(name).is_some() => {
             carried_stat(name).ok_or(DENIED)
+        }
+        // A carried file has no time of its own.
+        ("hostCreated", [Val::Str(name)])
+            if host.read.is_none() && carried_stat(name).is_some() =>
+        {
+            Ok(Val::Null)
         }
         ("hostList", [Val::Str(name), Val::Bool(deep)])
             if host.read.is_none() && carried_list(name, *deep).is_some() =>
@@ -2509,7 +2517,7 @@ pub(crate) struct Folders<'a> {
 }
 
 /// The time a person takes to answer is not the script's.
-fn ask(question: &str, hidden: bool) -> Checked<Val> {
+fn ask(question: &str, call: &str) -> Checked<Val> {
     if !HOST.with_borrow(|host| host.ask) {
         return Err("KS_ASK");
     }
@@ -2517,7 +2525,10 @@ fn ask(question: &str, hidden: bool) -> Checked<Val> {
     // A scheduler's task has its lease, which goes on while a person thinks.
     let stop = HOST.with_borrow(|host| host.limited.map(|(.., end)| end));
     let asked = Instant::now();
-    let answer = crate::asking::ask(question, hidden, stop);
+    let answer = match call {
+        "hostAskKey" => crate::asking::key(question, stop),
+        _ => crate::asking::ask(question, call == "hostAskHidden", stop),
+    };
     HOST.with_borrow_mut(|host| {
         if let Some(until) = &mut host.until
             && stop.is_none()
@@ -2706,8 +2717,8 @@ fn scratch_or<'a>(
 fn scratch_args(name: &str, args: &[Val]) -> Checked<Option<Vec<Val>>> {
     let names = match name {
         "hostCopy" | "hostMove" => 2,
-        "hostReadOrNull" | "hostReadLines" | "hostStat" | "hostList" | "hostWrite"
-        | "hostAppend" | "hostReplace" | "hostDelete" | "hostCreateFolder" => 1,
+        "hostReadOrNull" | "hostReadLines" | "hostStat" | "hostCreated" | "hostList"
+        | "hostWrite" | "hostAppend" | "hostReplace" | "hostDelete" | "hostCreateFolder" => 1,
         _ => return Ok(None),
     };
     let bare = |arg: &Val| match arg {
