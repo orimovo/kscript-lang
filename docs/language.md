@@ -3104,7 +3104,7 @@ With no file or folder the command searches the current folder. A search skips `
 
 `{$vars.name}` is the same slot as `{$name}`. A slot in a string, comment, `url()` or Sass `#{...}`, in another at-rule, or anywhere else is an error, as is a slot without a value. An error writes nothing. Every other brace is left as written, including Sass `#{$var}`. [What is checked](security.md#stylesheet-values).
 
-Differences from the C# `kscript css`: values come only from `--var`; there are no expressions, helpers or `<let>`, `<if>` and `<for>` tags (using one is an error); `.ks.sass`, `make css`, `@stylesheet()` and compiling in `serve` are not provided.
+Differences from the C# `kscript css`: values come only from `--var`; an [expression](stylesheets.md#calculate-and-choose) calculates or chooses in a slot; there are no helpers or `<let>`, `<if>` and `<for>` tags (using one is an error); `make css`, `@stylesheet()` and compiling in `serve` are not provided.
 
 ## Reading text blocks
 

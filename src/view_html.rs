@@ -619,7 +619,10 @@ impl Lower<'_> {
                     }
                     let kind = match context {
                         Site::Text => Markup::Text,
-                        Site::Url(attribute, next) => Markup::Url(attribute, next),
+                        Site::Url(attribute, next) => {
+                            let opening = opening(&mut parts, &attribute);
+                            Markup::Url(Box::new((attribute, next, opening)))
+                        }
                         Site::Path(_) => Markup::Path,
                         Site::Number => Markup::Number,
                         Site::Css => Markup::Css,
@@ -867,6 +870,26 @@ impl Lower<'_> {
 
 /// The body of a checked view: it builds the string from literals and escaped
 /// slots and returns it as the library's `Html`, through the layout if any.
+/// Takes `href="` off the text before a URL slot, so that the library can
+/// write another name when it refuses the value. Empty when the text before
+/// the slot does not end that way.
+fn opening(parts: &mut [Expr], attribute: &str) -> String {
+    let Some(Expr {
+        kind: E::Str(before),
+        ..
+    }) = parts.last_mut()
+    else {
+        return String::new();
+    };
+    if !before.ends_with(['"', '\'']) {
+        return String::new();
+    }
+    let Some(from) = before.to_ascii_lowercase().rfind(attribute) else {
+        return String::new();
+    };
+    before.split_off(from)
+}
+
 pub(crate) fn lower(
     source: &str,
     base: usize,

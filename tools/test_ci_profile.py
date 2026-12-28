@@ -31,7 +31,7 @@ class Profiles(unittest.TestCase):
                 self.assertEqual(flags, {"CARGO_PROFILE_RELEASE_LTO": "thin", "CARGO_PROFILE_RELEASE_CODEGEN_UNITS": "16"})
             else:
                 self.assertEqual(flags, {"CARGO_PROFILE_RELEASE_LTO": "off", "CARGO_PROFILE_RELEASE_CODEGEN_UNITS": "64",
-                                         "CARGO_PROFILE_RELEASE_OPT_LEVEL": "0" if system == "Windows" else "1"})
+                                         "CARGO_PROFILE_RELEASE_OPT_LEVEL": "1"})
         self.assertEqual(profile.recipe("dev", "Linux", "ARM64", native_ci=False), (
             profile.recipe("dev", "Linux", "ARM64")[0], {}))
         self.assertEqual(profile.recipe("static", "Linux", "X64")[0][-2:], ["--target", profile.MUSL])

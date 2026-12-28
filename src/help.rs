@@ -27,12 +27,13 @@ Development
 Libraries
   lib         Add, list or select libraries
   tree        Show imports and explain a dependency
+  routes      List every route with its handler, guards and types
   lock        Record the checked dependency graph
 
 Developer tools
   test        Run .test.kscript files
   fmt         Format files in place
-  css         Compile .ks.css and .ks.scss stylesheets
+  css         Compile .ks.css, .ks.scss and .ks.sass stylesheets
   ide         Install the VS Code extension
   lsp         Start the language server
   debug       Stop, step and look inside a running file
@@ -156,10 +157,13 @@ What kscript/log writes, on standard error
 Serve the project entry or a .kscript file that calls http.receive().
 The default URL is http://127.0.0.1:8000/ and no certificate is required.
 
+  --https                    HTTPS with a development certificate
+  --tls-cert FILE            HTTPS with your certificate, with --tls-key FILE
+  --redirect-http PORT       With HTTPS, send plain requests on PORT there
   --port PORT                Choose a loopback port (0 for an available port)
   --with-docs                Also serve kscript docs, at --docs-port (4180)
   --listen 127.0.0.1:PORT    Specify the loopback address and port
-  --listen-public IPV4:PORT  Expose plain HTTP on an IPv4 address, 0.0.0.0 or NAME:PORT
+  --listen-public ADDR:PORT  Expose plain HTTP on an IPv4 or [IPv6] address or NAME:PORT
   --workers 1..32            Set the number of workers (default 1)
   --memory SIZE              Stay inside this much memory, such as 64MB or 2GB
   --public DIR               Let http.serveFile send static files below DIR
@@ -171,9 +175,11 @@ The default URL is http://127.0.0.1:8000/ and no certificate is required.
   --trust-proxy WHO          Believe X-Forwarded-For of your proxy: 127.0.0.1, 10.0.0.0/8 or env:NAME
   --dev                      Reload on a save and say why an answer failed, also without a terminal
   --no-reload                Keep the version that started
+  --open-browser             Open the address in your browser, in development
   --locked                   Require the matching dependency lock (give it last)
 
-Choose at most one listener option. Use a TLS reverse proxy for public HTTPS.
+Choose at most one listener option. --https or --tls-cert serve HTTPS from the
+developer CLI. A TLS proxy in front stays the better choice for a public site.
 File, process, service and outbound grants are explicit, as in 'kscript help run'.
 
 Examples
@@ -453,12 +459,15 @@ FILE             This program only
 --tests          The tests, in the development lock only"#
         }
         "tree" => "kscript tree FILE [--why PACKAGE] [--locked]",
+        "routes" => {
+            "kscript routes [FILE] [--locked]\n\nList every route with its method, handler, name, guards and types."
+        }
         #[cfg(feature = "host")]
         "env" => {
             "kscript env [FILE] [--env NAME] [--read-env NAME]\n\nList the environments of the project, the one that runs and why, and where each\nsetting has its value from. A value from a .env file or the shell is never shown."
         }
         "css" => {
-            "kscript css [FILE|DIR]... [--out DIR] [--var name=value]\n\nFill the {$name} slots of .ks.css and .ks.scss files and write the CSS."
+            "kscript css [FILE|DIR]... [--out DIR] [--var name=value]\nkscript css --components FILE [DIR]...\n\nFill the {$name} slots of .ks.css, .ks.scss and .ks.sass files and write the CSS.\n--components writes the ```css blocks of the views to one file. kscript serve runs\nboth for --public while you develop."
         }
         "fmt" => {
             r#"kscript fmt [--check | --stdout] [FILE or FOLDER ...]

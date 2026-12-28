@@ -163,6 +163,107 @@ mod enabled {
     }
 
     #[test]
+    fn a_slot_can_calculate_and_choose() {
+        let project = Project::new();
+        let source = "a {\n  margin: {$gap * 2} {$gap + 3px} {$gap / 2};\n  width: {$count * $gap};\n  color: {$dark ? white : '#000'};\n  z-index: {($count + 1) * 2};\n  order: {$gap == 4px ? 1 : $missing};\n}\n.p-{$count + 1} {}\n";
+        let vars = ["gap=4px", "count=3", "dark=false"];
+        let source = source.replace("'#000'", "#000");
+        let css = project.sheet("a.ks.css", &source, &vars).unwrap();
+        assert_eq!(
+            css,
+            "a {\n  margin: 8px 7px 2px;\n  width: 12px;\n  color: #000;\n  z-index: 8;\n  order: 1;\n}\n.p-4 {}\n"
+        );
+    }
+
+    #[test]
+    fn an_expression_that_cannot_be_read_or_calculated_is_refused() {
+        let project = Project::new();
+        let vars = ["gap=4px", "em=1em", "word=red", "bad=red}a{", "code=$gap"];
+        for source in [
+            "a { margin: {$gap * }; }",
+            "a { margin: {$gap ** 2}; }",
+            "a { margin: {$gap + $em}; }",
+            "a { margin: {$gap * $gap}; }",
+            "a { margin: {$gap / 0}; }",
+            "a { margin: {$word * 2}; }",
+            "a { margin: {$word ? 1 : 2}; }",
+            "a { margin: {$other * 2}; }",
+            "a { margin: { $gap }; margin: {$ gap}; }",
+            "a { color: {$word == red ? $bad : blue}; }",
+            "a { margin: {$gap; }",
+            "a { content: \"{$gap * 2}\"; }",
+            "a { background: url({$gap * 2}); }",
+            ".a-{$gap == 1 ? x : 'two words'} {}",
+        ] {
+            let refused = project.sheet("a.ks.css", source, &vars);
+            assert!(refused.is_none(), "{source} {refused:?}");
+        }
+        // A value is never read as an expression.
+        let css = project.sheet("a.ks.css", "a { margin: {$code}; }", &vars);
+        assert!(css.is_none(), "{css:?}");
+    }
+
+    #[test]
+    fn indented_sass_fills_the_same_slots() {
+        let project = Project::new();
+        let source = "\
+// Theme
+   more about {not} a slot
+:root
+  {$theme}
+$x: {$gap}
+.p-{$size}
+  margin: {$gap * 2} // twice
+  font:
+    family: {$face}
+@media {$md}
+  .a
+    width: calc(100% - #{$x})
+    color: rgb(1,
+      2, {$blue})
+";
+        let vars = [
+            "theme.a=red",
+            "theme.b=1px",
+            "gap=4px",
+            "size=2",
+            "face=serif",
+            "md=(min-width: 8px)",
+            "blue=3",
+        ];
+        let css = project.sheet("a.ks.sass", source, &vars).unwrap();
+        let expected = source
+            .replace("{$theme}", "--a: red\n  --b: 1px")
+            .replace("{$gap}", "4px")
+            .replace("{$size}", "2")
+            .replace("{$gap * 2}", "8px")
+            .replace("{$face}", "serif")
+            .replace("{$md}", "(min-width: 8px)")
+            .replace("{$blue}", "3");
+        assert_eq!(css, expected);
+    }
+
+    #[test]
+    fn indented_sass_refuses_a_slot_in_the_wrong_place() {
+        let project = Project::new();
+        let vars = ["x=red", "theme.a=red"];
+        for source in [
+            "// {$x}\n",
+            "/* about\n   {$x} */\n",
+            "a\n  color: red // {$x}\n",
+            "{$x}\n  color: red\n",
+            "{$theme}\n",
+            "a\n  {$x}: red\n",
+            "a\n  color: red;\n",
+            "a {\n  color: {$x}\n}\n",
+            "a\n  background: url({$x})\n",
+        ] {
+            let refused = project.sheet("a.ks.sass", source, &vars);
+            assert!(refused.is_none(), "{source} {refused:?}");
+        }
+    }
+
+    #[test]
     fn other_braces_are_left_as_written() {
         let project = Project::new();
         let source = "\
@@ -358,8 +459,10 @@ $x: {$gap};
         project.run(&["one", "two", "--out", "out"], 3);
         assert!(!project.0.join("out").exists());
         project.put("s/a.ks.sass", "a\n  b: c\n");
-        project.run(&["s"], 3);
-        project.run(&["s/a.ks.sass"], 3);
+        project.put("s/a.sass", "a\n  b: c\n");
+        project.put("s/a.sass.ks.css", "a { b: c }");
+        project.run(&["s/a.ks.sass"], 0);
+        assert_eq!(project.read("s/a.sass"), "a\n  b: c\n");
         project.put("k/a.ks.ks.css", "a { b: c }");
         project.put("k/a.ks.css", "source");
         project.run(&["k/a.ks.ks.css"], 3);
@@ -451,4 +554,46 @@ $x: {$gap};
         let response = invoke(&mut command, 3);
         assert_eq!(response["diagnostics"][0]["code"], "KS_CSS_UNAVAILABLE");
     }
+}
+
+/// What `kscript serve` runs writes only new files and files that it made.
+#[cfg(feature = "css")]
+#[test]
+fn serving_leaves_a_stylesheet_of_your_own_alone() {
+    const OWN: &str = "p { color: black }\n";
+    const BLOCK: &str = "view V() {\n    ```css\n    a { color: red }\n    ```\n}\n";
+    let project = Project::new();
+    let put = |name: &str, text: &str| fs::write(project.0.join(name), text).unwrap();
+    let read = |name: &str| fs::read_to_string(project.0.join(name)).unwrap();
+    let run = |args: &[&str]| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_kscript-css"));
+        cmd.env_remove("KSCRIPT_ENV")
+            .current_dir(&project.0)
+            .arg("--keep-others")
+            .args(args);
+        invoke(&mut cmd, 0)
+    };
+    let components = ["--components", "components.css", "."];
+    put("components.css", OWN);
+    run(&components);
+    assert_eq!(read("components.css"), OWN, "no block");
+    put("v.kscript", BLOCK);
+    run(&components);
+    assert_eq!(read("components.css"), OWN, "a block");
+    put("theme.css", OWN);
+    put("theme.ks.css", "p { color: red }\n");
+    put("new.ks.css", "p { color: red }\n");
+    run(&["."]);
+    assert_eq!(read("theme.css"), OWN);
+    // A file that it made is written again, also when the last block has gone.
+    assert!(read("new.css").starts_with("/* Made by kscript serve."));
+    put("new.ks.css", "p { color: blue }\n");
+    run(&["."]);
+    assert!(read("new.css").contains("blue"));
+    fs::remove_file(project.0.join("components.css")).unwrap();
+    run(&components);
+    assert!(read("components.css").contains("red"));
+    fs::remove_file(project.0.join("v.kscript")).unwrap();
+    run(&components);
+    assert!(!read("components.css").contains("red"));
 }
