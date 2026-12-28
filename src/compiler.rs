@@ -273,8 +273,11 @@ pub(crate) fn extensions<'a>(
             // `list<T>` with a type variable is `any[]`: any list.
             accepts_receiver(&p.ty, kind) || p.ty == "any[]" && receiver(kind) == "list"
         } else {
-            actual.is_some_and(|rule| {
-                declaration(graph, owner, &p.ty).is_some_and(|d| std::ptr::eq(d, rule))
+            actual.is_some_and(|rule| match declaration(graph, owner, &p.ty) {
+                Some(declared) => std::ptr::eq(declared, rule),
+                // `Book.Query` is declared nowhere. The call holds it to the
+                // rows of `Book`.
+                None => p.ty.ends_with(".Query") && rule.name == "Model",
             })
         };
         if !matches {
@@ -1590,6 +1593,24 @@ impl<'a> Context<'a> {
             None => stamp,
         }
     }
+    /// What `Book.Query` names: the model `Book` and the type `Model` of the
+    /// library that declared it.
+    fn query_of(&self, owner: usize, t: &str) -> Option<(queries::Model, usize)> {
+        let name = t.trim_end_matches('?').strip_suffix(".Query")?;
+        if self.lookup(owner, t.trim_end_matches('?')).is_some() {
+            return None;
+        }
+        let record = self.lookup(owner, name)?;
+        let decl = self
+            .declarations
+            .get(record)
+            .filter(|d| !d.spans.is_empty())?;
+        let module = self.owner_of(record);
+        let fields = *self.type_ids[module].get(format!("{}.Field", decl.name).as_str())?;
+        // A signature is read before the rules of the file are made.
+        let library = exposure::library(&self.modules[module], &decl.name)?;
+        Some(((record, fields), self.lookup(library, "Model")?))
+    }
     fn resolve(&self, owner: usize, t: &str) -> String {
         if let Some(spec) = t.strip_prefix(derived::FROM) {
             // A source that fails is reported where the field is declared.
@@ -1612,6 +1633,10 @@ impl<'a> Context<'a> {
         }
         // `Book[]` is a list of the declared type.
         let plain = t.trim_end_matches('?');
+        // `Book.Query` is the model library's `Model`, of the rows of `Book`.
+        if let Some((_, id)) = self.query_of(owner, t) {
+            return format!("#{id}{}", &t[plain.len()..]);
+        }
         if let Some(item) = plain.strip_suffix("[]")
             && !item.ends_with("[]")
             && let Some(id) = self.lookup(owner, item)
@@ -2916,6 +2941,9 @@ struct Compiler<'a, 'b> {
     /// record that fails its check goes to it.
     catching: bool,
     result_model: Option<queries::Model>,
+    /// The model of a call whose function returns `Book.Query`, with where the
+    /// call stands. Only that call takes it.
+    query_result: Option<((usize, usize), queries::Model)>,
     // Nested scopes use the live prefix of a frame. The locals budget
     // limits this peak, so slots of ended blocks are reused.
     live: usize,
@@ -2992,6 +3020,7 @@ impl<'a, 'b> Compiler<'a, 'b> {
             self_checks: vec![],
             catching: false,
             result_model: None,
+            query_result: None,
             live: 0,
             body: Body {
                 slots: 0,
@@ -3108,6 +3137,14 @@ impl Compiler<'_, '_> {
                 self.bind(&p.name, kind, false)?;
             } else {
                 self.declare(&p.name, kind, false)?;
+            }
+            if let Some((model, _)) = self.cx.query_of(self.module, &p.ty)
+                && let Some(b) = self
+                    .scopes
+                    .last_mut()
+                    .and_then(|s| s.get_mut(p.name.as_str()))
+            {
+                b.model = Some(model);
             }
         }
         for (_, (members, required)) in groups {
@@ -4966,6 +5003,9 @@ impl Compiler<'_, '_> {
         let saved = self.at;
         self.at = span(e);
         self.model = None;
+        // Nothing of an earlier call says what this one gives.
+        self.result_model = None;
+        self.query_result = None;
         let mut t = self.expression(e)?;
         if !self.facts.is_empty() && matches!(e.kind, E::Name(_) | E::Property(..)) {
             t = self.narrowed(self.path(e), t);
@@ -4973,10 +5013,14 @@ impl Compiler<'_, '_> {
         if !self.dropped.is_empty() {
             self.settle(e, &t)?;
         }
+        let step = self.query_result.take();
+        let step = step.filter(|(at, _)| *at == span(e)).map(|(_, m)| m);
         self.model = match &e.kind {
             E::Name(_) => self.model,
-            E::Method(..) => self.result_model.take(),
-            E::Call(callee, args) if args.is_empty() => self.call_model(callee),
+            E::Method(..) => step.or(self.result_model.take()),
+            E::Call(callee, args) => {
+                step.or_else(|| args.is_empty().then(|| self.call_model(callee)).flatten())
+            }
             _ => None,
         };
         #[cfg(feature = "lsp")]
@@ -6582,7 +6626,41 @@ impl Compiler<'_, '_> {
         }
         self.cx.imported_variant(self.module, alias, outer, name)
     }
+    /// A parameter of the type `Book.Query` takes a query of `Book` only.
+    pub(super) fn query_given(
+        &self,
+        owner: usize,
+        ty: &str,
+        given: Option<queries::Model>,
+    ) -> Result<()> {
+        let Some((model, _)) = self.cx.query_of(owner, ty) else {
+            return Ok(());
+        };
+        if given == Some(model) {
+            return Ok(());
+        }
+        let name = ty.trim_end_matches('?');
+        let text = format!("This takes a {name}, the rows of that model");
+        Err(err("KS_TYPE", self.at, &text))
+    }
+
     fn bind_call(
+        &mut self,
+        owner: usize,
+        id: usize,
+        args: &[Arg],
+        receiver: Option<(&str, &Expr)>,
+    ) -> Result<String> {
+        let at = self.at;
+        let kind = self.bind_parts(owner, id, args, receiver)?;
+        // Set after the arguments, whose own calls set it too.
+        let f = self.cx.functions[id - 1].1;
+        let result = f.result.as_deref();
+        self.query_result = result.and_then(|ty| Some((at, self.cx.query_of(owner, ty)?.0)));
+        Ok(kind)
+    }
+
+    fn bind_parts(
         &mut self,
         owner: usize,
         id: usize,
@@ -6625,6 +6703,7 @@ impl Compiler<'_, '_> {
         // Method selection already evaluated the receiver. Bind its stack
         // value once, ahead of the explicit arguments in source order.
         if let Some((actual, value)) = receiver {
+            self.query_given(owner, &f.params[0].ty, model)?;
             if f.params[0].written {
                 self.written_argument(value)?;
             }
@@ -6868,7 +6947,13 @@ impl Compiler<'_, '_> {
                         checks |= built && self.checks_since(start);
                         kind
                     }
-                    None => self.expr_for(&arg.value, &expected)?,
+                    None => {
+                        // A value written here has no model of an earlier one.
+                        self.model = None;
+                        let actual = self.expr_for(&arg.value, &expected)?;
+                        self.query_given(owner, &f.params[i].ty, self.model)?;
+                        actual
+                    }
                 };
                 if let Some(g) = generic
                     && g.fallback.as_ref() == Some(&p.name)
