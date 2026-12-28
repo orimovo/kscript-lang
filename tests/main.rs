@@ -112,6 +112,7 @@ mod lint;
 mod literal_defaults;
 mod live_components;
 mod local_service;
+mod local_writes;
 mod log_send;
 mod logging;
 mod long_routes;

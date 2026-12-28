@@ -313,6 +313,8 @@ jobs:
         continue-on-error: true
         uses: orimovo/scurry/wait-artifacts@latest
         with:
+          # Every job shares the repository's GitHub API allowance.
+          interval: '30'
           names: &archive-name ${{ matrix.os != 'windows-2022' && matrix.suite == 'host' && format('scurry-{0}-host-{1}', runner.os == 'macOS' && 'macos' || 'linux', github.run_attempt) || format('nextest-{0}-{1}-{2}', matrix.os, matrix.suite, github.run_attempt) }}
       - id: download
         if: inputs.archives && inputs.only == ''
@@ -607,6 +609,8 @@ jobs:
           KSCRIPT_TEST_DOCS_DIR: ${{ runner.temp }}/docs-${{ matrix.worker }}
         with:
           role: worker
+          # Twenty workers wait at once on one API allowance.
+          interval: '45'
           group: ${{ runner.os == 'macOS' && 'macos-host' || 'linux-host' }}
           index: ${{ matrix.worker }}
           config-file: .config/scurry.yml

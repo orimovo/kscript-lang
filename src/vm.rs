@@ -91,6 +91,9 @@ pub enum Op {
     Closure(u32, u32, u32),
     /// Call the function value below the given number of arguments.
     Apply(usize),
+    /// The next call gives these slots of its own back, however it ends, as
+    /// pairs of its slot and the caller's.
+    Back(usize),
     Group(usize, bool),
     /// Where a failure goes on, and whether that handler takes the mistakes
     /// that only their name catches.
@@ -188,6 +191,8 @@ pub(crate) struct Frame {
     pub body: usize,
     pub pc: usize,
     pub base: usize,
+    /// One past the layout of what this call gives back, or 0 for nothing.
+    pub back: usize,
 }
 
 /// What a debugger sees of a run, before anything of it changes.
@@ -580,6 +585,7 @@ impl Program {
                 body,
                 pc: 0,
                 base: 0,
+                back: 0,
             },
             locals,
             &mut Output::held(),
@@ -663,7 +669,12 @@ impl Program {
     pub(crate) fn run_entry(&self, body: usize, pc: usize, locals: Vec<Val>) {
         let _memory = crate::memory::enter(true);
         let _ = self.execute_with(
-            &mut Frame { body, pc, base: 0 },
+            &mut Frame {
+                body,
+                pc,
+                base: 0,
+                back: 0,
+            },
             locals,
             &mut Output::held(),
             &mut Vec::new(),
@@ -703,6 +714,7 @@ impl Program {
                 body,
                 pc: 0,
                 base: 0,
+                back: 0,
             },
             locals,
             &mut Output::held(),
@@ -790,6 +802,27 @@ impl Program {
         )
     }
 
+    /// Puts what a call is to give back into the frame it begins.
+    fn take_in(&self, locals: &mut [Val], back: usize, callee: usize, caller: usize) {
+        let Some(layout) = back.checked_sub(1) else {
+            return;
+        };
+        for pair in self.slots[layout].chunks_exact(2) {
+            locals[callee + pair[0]] = locals[caller + pair[1]].clone();
+        }
+    }
+
+    /// Puts what `callee` gives back into the frame of its caller.
+    fn give_back(&self, locals: &mut [Val], callee: &Frame, caller: usize) {
+        let Some(layout) = callee.back.checked_sub(1) else {
+            return;
+        };
+        for pair in self.slots[layout].chunks_exact(2) {
+            let value = std::mem::replace(&mut locals[callee.base + pair[0]], Val::Null);
+            locals[caller + pair[1]] = value;
+        }
+    }
+
     // Function values belong to the execution whose `methods` they were made
     // with, and a guarded call runs in that of its caller.
     #[allow(clippy::too_many_arguments)]
@@ -806,6 +839,8 @@ impl Program {
     ) -> Result<Option<Val>, String> {
         use Op::*;
         let mut guards: Vec<((usize, usize, usize), bool)> = Vec::new();
+        // What the next call gives back.
+        let mut back = 0;
         crate::memory::mark();
         #[cfg(feature = "debug")]
         let mut locals = Kept {
@@ -903,9 +938,12 @@ impl Program {
                 runtime::handled();
                 // The handler may re-enter a loop this exception interrupted.
                 ranges.cycle = Default::default();
+                back = 0;
                 while frames.len() > depth {
+                    let caller = frames.pop().unwrap();
+                    self.give_back(&mut locals, f, caller.base);
                     locals.truncate(f.base);
-                    *f = frames.pop().unwrap();
+                    *f = caller;
                 }
                 ops = &self.bodies[f.body].ops;
                 f.pc = dest;
@@ -1474,6 +1512,7 @@ impl Program {
                                 body: with.body,
                                 pc: 0,
                                 base,
+                                back: std::mem::take(&mut back),
                             },
                         ));
                         ops = &self.bodies[with.body].ops;
@@ -1500,6 +1539,7 @@ impl Program {
                                 body: id as usize,
                                 pc: 0,
                                 base,
+                                back: std::mem::take(&mut back),
                             },
                         ));
                         ops = &self.bodies[id as usize].ops;
@@ -1518,6 +1558,8 @@ impl Program {
                     value
                 }
                 Apply(count) => {
+                    // Taken first, so that a refused call leaves nothing.
+                    let back = std::mem::take(&mut back);
                     let callee = methods.function(&stack, count)?;
                     let id = callee.body;
                     let base = locals.len();
@@ -1534,12 +1576,16 @@ impl Program {
                         }
                         pop!();
                         callee.restore(&mut locals[base..])?;
+                        // What it gives back it takes as it is now, not as it
+                        // was before the arguments were worked out.
+                        self.take_in(&mut locals, back, base, f.base);
                         frames.push(std::mem::replace(
                             f,
                             Frame {
                                 body: id,
                                 pc: 0,
                                 base,
+                                back,
                             },
                         ));
                         ops = &self.bodies[id].ops;
@@ -1550,11 +1596,19 @@ impl Program {
                     runtime::group(&mut locals[f.base..], &self.slots[layout], required)?;
                     continue;
                 }
+                Back(layout) => {
+                    back = layout + 1;
+                    continue;
+                }
                 Return => {
+                    let caller = frames.pop();
+                    if let Some(caller) = &caller {
+                        self.give_back(&mut locals, f, caller.base);
+                    }
                     locals.truncate(f.base);
                     // Only a function that a type runs, or a guarded one, has
                     // no caller.
-                    let Some(caller) = frames.pop() else {
+                    let Some(caller) = caller else {
                         if checking {
                             crate::refinement::left(remaining);
                         }

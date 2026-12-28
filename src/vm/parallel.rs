@@ -314,6 +314,7 @@ pub(crate) fn join(
                             body: bodies.len(),
                             pc: join.entries[entry].0,
                             base: at.base,
+                            back: 0,
                         },
                         entry,
                         &at,

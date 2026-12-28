@@ -1136,7 +1136,7 @@ echo (Point(x: 1) + Point(x: 2)).x
 
 ### A struct's schema
 
-`User.schema` is the JSON Schema of the struct, as a map: its `title`, a `type` for each field, limits and listed values of its types, and the `required` fields. A `private` field is left out; a `hidden` one is described and listed in `required` like any other. A hidden field or type lists none of its values. A struct inside itself, 8 levels down or after the 256th struct is only `{"type": "object"}`. It is written when the program is built, so no type is read while it runs.
+`User.schema` is the JSON Schema of the struct, as a map: its `title`, a `type` for each field, limits and listed values of its types, and the `required` fields. A `private` field is left out; a `hidden` one is described and listed in `required` like any other. A hidden field or type lists none of its values, nor does anything inside it. A `pattern` of a hidden type still shows, so keep no secret in one. A struct inside itself, 8 levels down or after the 256th struct is only `{"type": "object"}`. It is written when the program is built, so no type is read while it runs.
 
 ```kscript
 struct User { name: string, age?: int }
@@ -1832,7 +1832,7 @@ echo reader->read("news")
 
 The method returns `missing` for the empty key. The type handler returns `cached: offline` for the network failure. With an empty fallback it rethrows the failure to the caller.
 
-A `fn` declaration inside a block is sugar for a local function value. It keeps the declared form's typed parameters and can use enclosing bindings. A local function that calls itself needs a written result type. It reads enclosing bindings as they are where it is called from outside, and cannot change them (`KS_IMMUTABLE`). It can be passed on, as in `->filter(even)`.
+A `fn` declaration inside a block is sugar for a local function value. It keeps the declared form's typed parameters and can use enclosing bindings. A local function that calls itself needs a written result type. It reads enclosing bindings as they are where it is called from outside. It can change an enclosing `var`, and the change stays also when the call raises. Such a function is called by its name and is no value to pass on (`KS_IMMUTABLE`). One that changes nothing can be passed on, as in `->filter(even)`. Two local functions cannot call each other.
 
 A local function or an `fn` value with no written result may end without one, or `return` alone, and then gives `null`: `xs->map(fn(x) { echo x })`. A written result is given on every path.
 

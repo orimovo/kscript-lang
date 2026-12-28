@@ -1,6 +1,6 @@
 # Language: old KScript against native
 
-[All areas](README.md). 125 of 129 work.
+[All areas](README.md). 126 of 129 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -24,7 +24,7 @@
 | 01-018 | A typed variable converts text | ✅ Works, written differently |  | Text is never converted silently; use toInt(), toNumber() or a typed boundary with catch Test: tests/boundary.rs |  |  |
 | 01-019 | Functions see the script's variables | ✅ Works, written differently |  | A function reads top-level const values only; pass the rest in (docs/language.md:1100) Test: tests/scope.rs |  |  |
 | 01-020 | fn: typed, defaults, named arguments, flags, groups, generics | ✅ Works |  | same, camelCase; types are required on declared parameters (docs/language.md:684) Test: tests/choices.rs |  |  |
-| 01-021 | Functions inside functions, sharing a variable | 🔨 Partly | medium | A local fn reads and writes the outer var, also `flags[0] = true`, with or without a result (docs/language.md:607) | A local fn that calls itself cannot change the outer var; two local fns cannot call each other | Open: the self-calling fn that changes an outer var is in lang #709, not merged yet. |
+| 01-021 | Functions inside functions, sharing a variable | ✅ Works | medium | A local fn reads and writes the outer var, also one that calls itself (docs/language.md, tests/local_writes.rs). Two local fns cannot call each other: not built, by choice | |  |
 | 01-022 | Callback that returns nothing | ✅ Works | medium | A block or one-line function value may end without a result and gives null: xs->map(fn(x) { echo x }) Test: tests/open_functions.rs |  |  |
 | 01-023 | Pipes \|> and short functions | ✅ Works, written differently |  | Method chains, self: functions as methods, and ->upper() or .field as a short function (docs/language.md:83) Test: tests/methods.rs |  |  |
 | 01-024 | Extra methods on built-in and own types: extend | ✅ Works |  | export fn shout(self: string): string, then "a"->shout() after an import (docs/language.md:2248) Test: tests/extensions.rs |  |  |

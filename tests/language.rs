@@ -1674,8 +1674,9 @@ fn a_local_function_that_calls_itself_is_checked_like_any() {
         ("fn f(n: int) => f(n)", "KS_SIGNATURE"),
         ("fn f(n: int): int => f(\"a\")\n    echo f(1)", "KS_TYPE"),
         ("fn f(n: int): int => f(n, 2)\n    echo f(1)", "KS_ARGUMENT"),
+        // It may change `total` (tests/local_writes.rs), and is then no value.
         (
-            "fn f(n: int): int {\n        total += n\n        return f(n - 1)\n    }\n    echo f(1)",
+            "fn f(n: int): int {\n        total += n\n        return f(n - 1)\n    }\n    let held: list<function> = [f]",
             "KS_IMMUTABLE",
         ),
     ] {
@@ -1689,11 +1690,20 @@ fn a_local_function_that_calls_itself_is_checked_like_any() {
 fn a_schema_lists_no_value_of_what_is_hidden() {
     let source = r#"type Secret with [string] { hidden: true, oneOf: ["tok1"] }
 type Plain with [string] { oneOf: ["shown"] }
+type Under with [Secret] { oneOf: ["tok5"] }
+enum Kind { tokA, tokB }
+struct Inner { kind: Kind, plain: Plain }
 struct Kept {
     a: Secret
     many: list<Secret>
     own: hidden string with { oneOf: ["tok2"] }
     covered: hidden Plain
+    kind: hidden Kind
+    kinds: hidden list<Kind>
+    plains: hidden list<Plain>
+    set: hidden set<Plain>
+    inside: hidden Inner
+    under: Under
     open: Plain
 }
 echo Kept.schema->toJson()
