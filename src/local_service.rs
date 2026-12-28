@@ -594,7 +594,7 @@ impl Folder {
         }
         let path = text(&self.path.join(&file))?;
         // SQLite takes no path with this prefix of Windows.
-        Ok((new, path.trim_start_matches(r"\\?\").to_owned()))
+        Ok((new, crate::system::without_long_prefix(&path)))
     }
 }
 
@@ -676,7 +676,7 @@ fn prepare(
         // SQLite takes no path with this prefix of Windows.
         let inside = |name: &str| -> Result<Value> {
             let path = text(&folder.path.join(name))?;
-            Ok(json!(path.trim_start_matches(r"\\?\")))
+            Ok(json!(crate::system::without_long_prefix(&path)))
         };
         settings.insert("identity".into(), inside(ACCOUNTS)?);
         settings.insert("recoveryOutbox".into(), inside(OUTBOX)?);

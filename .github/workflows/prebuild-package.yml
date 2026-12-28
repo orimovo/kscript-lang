@@ -7,8 +7,7 @@ on:
         required: true
         type: string
 
-permissions:
-  contents: read
+# Inherit read-only permissions. Only the Linux ARM64 caller grants actions: read.
 
 # Caller env does not propagate into a reusable workflow. Match CI and the
 # archive producers for compiler warnings and the dependency cache key.
@@ -53,7 +52,14 @@ jobs:
                 'package-debian-12-package' }}
           save-if: false
       - run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/catalogue.py fetch --services --output target
+      - id: warm
+        if: inputs.os == 'ubuntu-24.04-arm' && matrix.profile == 'dev'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I tools/ci_profile.py warm dev >> "$GITHUB_OUTPUT"
       - name: Compile the CI profile
+        if: steps.warm.outputs.hit != 'true'
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -I tools/ci_profile.py build ${{ matrix.profile }}
       - name: Check native Windows ARM packages
         if: inputs.os == 'windows-11-arm'

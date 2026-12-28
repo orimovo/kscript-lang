@@ -238,6 +238,29 @@ else:
             "tests/make_files.py fixture --only=future": (e.FAIL, "KS_FIELD"),
         })
 
+    def test_project_lanes_partition_the_whole_list_including_failures_and_new_cases(self):
+        self.put(e.SERVICES, 'set -eu\npython3 -B tests/new_projects.py "$1" "$2" fixture\n')
+        self.put("tests/new_projects.py", """import sys
+if sys.argv[1:] == ["--list"]:
+    print("future deployments-sqlite matrix-1 matrix-99")
+else:
+    assert sys.argv[3] == "fixture"
+    if sys.argv[4] == "--only=matrix-99":
+        print("KS_FIELD")
+        sys.exit(3)
+""")
+        args = ["--service", self.root / "service", "--part", "queues", "--lane"]
+        projects = self.run_it(*args, "projects")
+        state = self.run_it(*args, "state")
+        self.assertEqual(projects, {
+            "tests/new_projects.py fixture --only=future": (e.PASS, None),
+            "tests/new_projects.py fixture --only=deployments-sqlite": (e.PASS, None),
+        })
+        self.assertEqual(state, {
+            "tests/new_projects.py fixture --only=matrix-1": (e.PASS, None),
+            "tests/new_projects.py fixture --only=matrix-99": (e.FAIL, "KS_FIELD"),
+        })
+
     def test_a_preselected_generator_is_not_expanded_twice(self):
         self.put(e.SERVICES, 'set -eu\npython3 -B tests/new_projects.py "$1" "$2" --only=matrix-1\n')
         self.put("tests/new_projects.py", 'import sys\nassert sys.argv[3:] == ["--only=matrix-1"]')

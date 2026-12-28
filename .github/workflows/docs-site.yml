@@ -45,7 +45,7 @@ jobs:
       - id: site-cli
         if: inputs.preflight
         continue-on-error: true
-        uses: orimovo/scurry@v0.3.0-beta.5
+        uses: orimovo/scurry@v0.3.0-beta.8
         with:
           role: preflight
           preflight: restore
