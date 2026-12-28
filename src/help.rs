@@ -328,12 +328,15 @@ Examples
 
 Run the jobs of the project's queues: every job of a file that the main
 program imports. Ctrl-C lets the running job finish. Press it again to stop now.
+A change to a file of the project is taken up between two jobs. A job with
+`timeout:` is stopped when its time is over, which counts as a try.
 
   (no words)     Keep running and wait for jobs
   once           Do the jobs that are ready and end
   list           Show the queues and their jobs
   --queue A,B    Only these queues, the first one first
   --workers N    Work on up to N jobs at once (1..16, default 1)
+  --max-time N   End after N seconds, between two jobs
   --json         One JSON line for each job
 
 The other options are those of 'kscript help run'. A handler has the rights
@@ -382,6 +385,7 @@ Examples
   kscript make route Ping --dry-run
   kscript make env Staging --dry-run
   kscript make schedule
+  kscript make schedule --every 15m
 
 A new API saves in SQLite. With only a directory, a terminal asks what to make.
 Route files use kscript/routes with explicit listener delegation and a lock.

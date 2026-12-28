@@ -611,6 +611,11 @@ impl Module {
 
     #[cfg(feature = "host")]
     pub(crate) fn free_host(&self, name: &str) -> bool {
+        // The worker's own file gives a job with `timeout:` its time.
+        #[cfg(feature = "ide")]
+        if name == "hostRunning" && self.path == Path::new(WORK) {
+            return true;
+        }
         !self.local
             && (matches!(
                 name,

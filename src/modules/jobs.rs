@@ -32,6 +32,62 @@ pub(super) fn block<'a>(
     named.then(|| Some((*imports.get(alias)?, name)))?
 }
 
+/// What the block of a job says that the generated file has to act on.
+struct Has {
+    /// `timeout:` in its header.
+    limit: bool,
+    /// Its own `fn failed`.
+    hook: bool,
+}
+
+fn has(stmt: &Stmt) -> Has {
+    let nothing = Has {
+        limit: false,
+        hook: false,
+    };
+    let Some((_, _, value)) = named_block(stmt) else {
+        return nothing;
+    };
+    let E::Scope(_, args, children) = &value.kind else {
+        return nothing;
+    };
+    Has {
+        limit: args
+            .iter()
+            .any(|arg| arg.label.as_deref() == Some("timeout")),
+        hook: children.iter().any(|child| {
+            let method = child.method.as_ref();
+            method.is_some_and(|method| method.name == "failed")
+        }),
+    }
+}
+
+/// The lines of the generated file that run the handler of job `n` and settle
+/// it. A time limit holds for the handler alone.
+fn turn(n: usize, name: &str, has: &Has) -> String {
+    let handled = format!("call{n}(turn.data)");
+    let (begin, end) = match has.limit {
+        true => (
+            "hostRunning(turn.task, turn.limit ?? 0s)\n",
+            "hostRunning(\"\", 0s)\n",
+        ),
+        false => ("", ""),
+    };
+    if !has.hook {
+        return format!(
+            "if turn.job == \"{name}\" {{\n{begin}let answer = {handled}\n{end}\
+             return w.settle(turn, answer, log)\n}}\n"
+        );
+    }
+    // A job that ran out of time and has failed for good comes with `why`.
+    format!(
+        "if turn.job == \"{name}\" {{\nvar done = turn\nif turn.why == null {{\n\
+         {begin}let answer = {handled}\n{end}done = w.closing(turn, answer, log)\n}}\n\
+         let why = done.why\nif why != null {{ failed{n}(done.data, why) }}\n\
+         return done.code\n}}\n"
+    )
+}
+
 fn missing(what: &str, message: &str, help: &str) -> Value {
     let mut error = error(what, message);
     error["help"] = json!(help);
@@ -71,6 +127,7 @@ impl Graph<'_> {
         let mut aliases = BTreeMap::new();
         let mut jobs: Vec<String> = vec![];
         let (mut calls, mut turns, mut specs) = (String::new(), String::new(), String::new());
+        let mut hooks: Vec<String> = vec![];
         for (id, module) in self.modules.iter().enumerate() {
             if module.package || !module.local {
                 continue;
@@ -100,11 +157,18 @@ impl Graph<'_> {
                      try {{ return w.answered({place}->handle(item)) }} catch err {{ return w.threw(err) }}\n}}\n"
                 )
                 .unwrap();
-                writeln!(
-                    turns,
-                    "if turn.job == \"{name}\" => return w.settle(turn, call{n}(turn.data), log)"
-                )
-                .unwrap();
+                let has = has(stmt);
+                if has.hook {
+                    write!(
+                        calls,
+                        "fn failed{n}(data: any, why: q.Reason) {{\n\
+                         let item: {place} = data catch Type => return null\n\
+                         try {{ {place}->failed(item, why) }} catch err {{ w.hookThrew(\"{name}\", err) }}\n}}\n"
+                    )
+                    .unwrap();
+                    hooks.push(format!("\"{name}\""));
+                }
+                turns.push_str(&turn(n, name, &has));
                 aliases.insert(format!("m{id}"), id);
                 jobs.push(name.clone());
             }
@@ -122,16 +186,21 @@ impl Graph<'_> {
             ("j", owner),
         ];
         aliases.extend(libraries.map(|(name, id)| (name.to_owned(), id.unwrap_or_default())));
+        // An older library takes no list of the jobs that have a hook.
+        let hooks = match hooks.is_empty() {
+            true => String::new(),
+            false => format!(", [{}]", hooks.join(", ")),
+        };
         let source = format!(
             "{calls}export fn run(command: string?, queue: string?, log: string): int {{\n\
-             let turn = w.take([{specs}], command, queue, log)\n{turns}return turn.code\n}}\n"
+             let turn = w.take([{specs}], command, queue, log{hooks})\n{turns}return turn.code\n}}\n"
         );
         let mut name = NAME.to_owned();
         while self.modules[0].source.contains(&name) {
             name.push('_');
         }
         let main = format!(
-            "fn main({name}Word?: string, {name}Queue?: string, {name}Log: string = \"text\"): int => {name}.run({name}Word, {name}Queue, {name}Log)"
+            "fn main({name}Word?: string, {name}Queue?: string, {name}Log: string = \"text\", {name}MaxTime?: int): int => {name}.run({name}Word, {name}Queue, {name}Log)"
         );
         let id = self.modules.len();
         let first = &self.modules[0];
