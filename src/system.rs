@@ -1470,6 +1470,32 @@ impl Host {
     /// The operations in `AHEAD`, on the caller and on a helper alike.
     fn read(&mut self, name: &str, args: &[Val], deadline: Instant) -> Checked<Reply> {
         match (name, args) {
+            // What a built program carries needs no flag to be read. With
+            // `--read` the disk answers, as before.
+            ("hostRead", [Val::Str(file)])
+                if self.read.is_none() && carried_file(file).is_some() =>
+            {
+                let bytes = carried_file(file).ok_or(DENIED)?;
+                let text = std::str::from_utf8(bytes).map_err(|_| "KS_UTF8")?;
+                Ok(Reply::Text(text.to_owned()))
+            }
+            ("hostReadBytes", [Val::Str(file), Val::Int(from), length])
+                if self.read.is_none() && carried_file(file).is_some() =>
+            {
+                let bytes = carried_file(file).ok_or(DENIED)?;
+                let from = usize::try_from(*from).map_err(|_| "KS_ARGUMENT")?;
+                let rest = bytes.get(from..).unwrap_or_default();
+                let length = match length {
+                    Val::Null => rest.len(),
+                    Val::Int(length) => usize::try_from(*length).map_err(|_| "KS_ARGUMENT")?,
+                    _ => return Err("KS_TYPE"),
+                };
+                let part = &rest[..length.min(rest.len())];
+                if part.len() > MAX_BYTES {
+                    return Err(LIMIT);
+                }
+                Ok(Reply::Bytes(part.to_vec()))
+            }
             ("hostRead", [Val::Str(file)]) => {
                 let file = open_text(&self.read, file, deadline)?;
                 read_string(file, None, deadline).map(|(text, _)| Reply::Text(text))
@@ -1740,6 +1766,17 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
             })
         }
         ("hostProcess", _) => Err("KS_TYPE"),
+        ("hostReadOrNull", [Val::Str(file), Val::Bool(bytes)])
+            if host.read.is_none() && carried_file(file).is_some() =>
+        {
+            let found = carried_file(file).ok_or(DENIED)?;
+            match bytes {
+                true => Ok(Val::Bytes(found.to_vec().into())),
+                false => std::str::from_utf8(found)
+                    .map(|text| Val::Str(text.into()))
+                    .map_err(|_| "KS_UTF8"),
+            }
+        }
         ("hostReadOrNull", [Val::Str(file), Val::Bool(bytes)]) => {
             read_or_null(&host.read, file, *bytes, deadline)
         }
@@ -2236,6 +2273,35 @@ fn read_or_null(
         Err(MISSING) => Ok(Val::Null),
         found => found,
     }
+}
+
+/// The `build.files` of a built program, as they stand in it.
+static CARRIED: std::sync::OnceLock<&'static [u8]> = std::sync::OnceLock::new();
+
+#[allow(dead_code)]
+pub(crate) fn carry(pack: &'static [u8]) {
+    let _ = CARRIED.set(pack);
+}
+
+/// The carried file of exactly this name, with `/` between its folders. Only a
+/// name of the list is found: nothing is resolved, so no `..` leads anywhere.
+fn carried_file(name: &str) -> Option<&'static [u8]> {
+    fn number(rest: &mut &[u8]) -> Option<usize> {
+        let (number, after) = rest.split_first_chunk()?;
+        *rest = after;
+        Some(u32::from_le_bytes(*number) as usize)
+    }
+    let mut rest = *CARRIED.get()?;
+    for _ in 0..number(&mut rest)? {
+        let (long, size) = (number(&mut rest)?, number(&mut rest)?);
+        let (found, after) = rest.split_at_checked(long)?;
+        let (data, after) = after.split_at_checked(size)?;
+        rest = after;
+        if found == name.as_bytes() {
+            return Some(data);
+        }
+    }
+    None
 }
 
 /// Part of a file as it is, up to its end. Without a length all that is left,

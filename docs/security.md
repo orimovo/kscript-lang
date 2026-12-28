@@ -746,7 +746,7 @@ Compare the same operations with the same initial privileges. For example, try a
 {"schemaVersion": 1, "build": {"files": ["pages", "pictures/logo.png", "data/rates.csv"]}}
 ```
 
-⚠️ The program cannot read them yet: that is the second step. It reads nothing without a flag that it did not read without one before.
+Started without `--read`, the program reads a carried file by its name in the list, such as `data/rates.csv`, with what reads a whole file or a part of one: a package still needs its `read` right in `kscript.json`. Only an exact name is found. With `--read` the disk answers, as before. Writing, the network, a database and every other right are still asked at the start. ⚠️ `hostReadLines`, `hostStat`, `hostList` and `--public` do not see carried files yet.
 
 | Question | Answer |
 | --- | --- |

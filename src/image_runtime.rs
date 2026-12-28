@@ -327,7 +327,11 @@ fn check_deadline() -> Result<(), &'static str> {
     Ok(())
 }
 
-pub fn start(bytes: &'static [u8]) {
+pub fn start(bytes: &'static [u8], files: &'static [u8]) {
+    #[cfg(feature = "host")]
+    system::carry(files);
+    #[cfg(not(feature = "host"))]
+    let _ = files;
     let program = shared(bytes);
     let options = words::begin::<{ words::ANYTHING }>(&program.rules, cfg!(feature = "host"));
     #[cfg(not(feature = "host"))]
