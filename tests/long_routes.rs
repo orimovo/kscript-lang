@@ -575,3 +575,54 @@ fn a_visitor_who_leaves_while_a_set_is_sorted_ends_only_that_request() {
     }
     assert!(server.get("/quick").ends_with("quick"));
 }
+
+/// Routes where one runs a function into the recursion limit and the next calls
+/// a stored function value on the same thread.
+const DEEP: &str = r#"fn deep(): string {
+    var n = 0
+    fn down(x: int): int {
+        n += 1
+        return down(x + 1)
+    }
+    return "{down(0)}"
+}
+fn after(): string {
+    let held: list<function> = [fn(a: int): int => a + 1]
+    return "after {held[0](1)}"
+}
+"#;
+
+#[test]
+fn a_native_site_serves_on_after_a_call_met_the_recursion_limit() {
+    let project = Project::new("deep");
+    // No route sets a time of its own, so one worker serves both.
+    let source = MAIN
+        .replace(
+            "let event = web.next()",
+            &format!("{DEEP}let event = web.next()"),
+        )
+        .replace("->timeout(30s)", "")
+        .replace("->timeout(1m)", "")
+        .replace(
+            "    get(\"/quick\", quick)\n",
+            "    get(\"/quick\", quick)\n    get(\"/deep\", deep)\n    get(\"/then\", after)\n",
+        );
+    project.write("main.kscript", &source);
+    project.cli(&["lock", "main.kscript"]);
+    let exe = format!("deep{}", std::env::consts::EXE_SUFFIX);
+    project.cli(&[
+        "build",
+        "main.kscript",
+        "--out",
+        &exe,
+        "--native",
+        "--locked",
+    ]);
+    let server = project.serve(&project.0.join(exe), &["--serve"], &[]);
+    for _ in 0..3 {
+        let deep = once_free(|| server.get("/deep"));
+        assert!(deep.starts_with("HTTP/1.1 500 "), "{deep}");
+        let next = once_free(|| server.get("/then"));
+        assert!(next.ends_with("after 2"), "{next}");
+    }
+}

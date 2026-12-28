@@ -94,7 +94,7 @@ impl Program {
                             *body = ids[*body as usize] as u32;
                             *at = layout(*at as usize, &mut self.slots) as u32;
                         }
-                        Op::Group(at, _) => *at = layout(*at, &mut self.slots),
+                        Op::Group(at, _) | Op::Back(at) => *at = layout(*at, &mut self.slots),
                         _ => {}
                     }
                 }
