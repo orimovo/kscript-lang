@@ -256,6 +256,10 @@ pub(crate) const ENVIRONMENT: &[(&str, &str)] = &[
         "Internal: set for the process that ends a program of a test when the run is gone.",
     ),
     (
+        "KSCRIPT_TEST_CLOCK",
+        "Internal: the time that a test holds, for the commands and scripts that it starts.",
+    ),
+    (
         "KSCRIPT_TEST_CHILD",
         "Internal: set for a program of this command that a test starts. It runs in no production environment and takes no listener by itself.",
     ),

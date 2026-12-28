@@ -370,10 +370,23 @@ pub struct Compiled {
     sources: Vec<(String, Vec<Span>)>,
     // Whether each body belongs to the application rather than a package.
     own: Vec<bool>,
+    // The body that stands for a declared function used as a value, and the
+    // body of that function. `test.replace` is given the first.
+    #[cfg(feature = "testing")]
+    wraps: Vec<(usize, usize)>,
     // The function that starts a script.
     entry: Option<usize>,
 }
 impl Compiled {
+    /// Whether each body is the application's rather than a package's.
+    #[cfg(feature = "testing")]
+    pub(crate) fn own(&self) -> &[bool] {
+        &self.own
+    }
+    #[cfg(feature = "testing")]
+    pub(crate) fn wraps(&self) -> &[(usize, usize)] {
+        &self.wraps
+    }
     pub fn disassemble(&self) -> Value {
         let bodies:Vec<_>=self.program.bodies.iter().enumerate().map(|(id,body)|{
             let (file,spans)=&self.sources[id];
@@ -2821,6 +2834,12 @@ fn compile_with_root(
         notes: cx.notes,
         sources,
         own,
+        #[cfg(feature = "testing")]
+        wraps: cx
+            .closures
+            .iter()
+            .filter_map(closures::Compiled::wraps)
+            .collect(),
         symbols: json!(symbols),
         // Inline rules and payload records have no descriptor of their own.
         types: json!(
@@ -5886,6 +5905,11 @@ impl Compiler<'_, '_> {
                     "hostTestBudget" if self.cx.modules[self.module].tests() => (1, "int"),
                     "hostTestRelease" if self.cx.modules[self.module].tests() => (1, "bool"),
                     "hostTestRun" if self.cx.modules[self.module].tests() => (3, "map"),
+                    "hostTestReplace" if self.cx.modules[self.module].tests() => (2, "bool"),
+                    "hostTestCalls" if self.cx.modules[self.module].tests() => (1, "any"),
+                    "hostTestListen" if self.cx.modules[self.module].tests() => (2, "any"),
+                    "hostTestHeard" if self.cx.modules[self.module].tests() => (0, "any"),
+                    "hostTestServer" if self.cx.modules[self.module].tests() => (1, "any"),
                     "hostTestCheck" if self.cx.modules[self.module].tests() => (1, "any"),
                     "hostTestBuild" if self.cx.modules[self.module].tests() => (1, "map"),
                     "hostTestExec" | "hostTestCli" if self.cx.modules[self.module].tests() => {
