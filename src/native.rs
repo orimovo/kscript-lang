@@ -669,7 +669,8 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         let lines = if uses("hostApp") || uses("hostReadLines") {
             runtime_source(include_str!("lines.rs"))
         } else {
-            r#"pub fn call(_:&Option<std::path::PathBuf>,_:&[crate::values::Val],_:std::time::Instant)->Result<crate::values::Val,&'static str>{Err("KS_GRANT")}"#
+            r#"pub fn call(_:&Option<std::path::PathBuf>,_:&[crate::values::Val],_:std::time::Instant)->Result<crate::values::Val,&'static str>{Err("KS_GRANT")}
+            pub fn carried(_:&[u8],_:&[crate::values::Val])->Result<crate::values::Val,&'static str>{Err("KS_GRANT")}"#
         };
         writeln!(source, "mod lines {{\n{lines}\n}}").unwrap();
         let asking = if asks {

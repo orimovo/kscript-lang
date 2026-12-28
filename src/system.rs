@@ -1837,6 +1837,19 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         ("hostReadOrNull", [Val::Str(file), Val::Bool(bytes)]) => {
             read_or_null(&host.read, file, *bytes, deadline)
         }
+        ("hostReadLines", args @ [Val::Str(file), ..])
+            if host.read.is_none() && carried_file(file).is_some() =>
+        {
+            crate::lines::carried(carried_file(file).ok_or(DENIED)?, args)
+        }
+        ("hostStat", [Val::Str(name)]) if host.read.is_none() && carried_stat(name).is_some() => {
+            carried_stat(name).ok_or(DENIED)
+        }
+        ("hostList", [Val::Str(name), Val::Bool(deep)])
+            if host.read.is_none() && carried_list(name, *deep).is_some() =>
+        {
+            carried_list(name, *deep).ok_or(DENIED)
+        }
         ("hostReadLines", args) => crate::lines::call(&host.read, args, deadline),
         (
             "hostApp",
@@ -2345,25 +2358,100 @@ pub(crate) fn carry(pack: &'static [u8]) {
     let _ = CARRIED.set(pack);
 }
 
-/// The carried file of exactly this name, with `/` between its folders. Only a
-/// name of the list is found: nothing is resolved, so no `..` leads anywhere.
-fn carried_file(name: &str) -> Option<&'static [u8]> {
+/// The carried files, with `/` between their folders.
+fn carried_files() -> impl Iterator<Item = (&'static str, &'static [u8])> {
     fn number(rest: &mut &[u8]) -> Option<usize> {
         let (number, after) = rest.split_first_chunk()?;
         *rest = after;
         Some(u32::from_le_bytes(*number) as usize)
     }
-    let mut rest = *CARRIED.get()?;
-    for _ in 0..number(&mut rest)? {
+    let mut rest = CARRIED.get().copied().unwrap_or_default();
+    let count = number(&mut rest).unwrap_or(0);
+    (0..count).map_while(move |_| {
         let (long, size) = (number(&mut rest)?, number(&mut rest)?);
-        let (found, after) = rest.split_at_checked(long)?;
+        let (name, after) = rest.split_at_checked(long)?;
         let (data, after) = after.split_at_checked(size)?;
         rest = after;
-        if found == name.as_bytes() {
-            return Some(data);
+        Some((std::str::from_utf8(name).ok()?, data))
+    })
+}
+
+/// The carried file of exactly this name. Only a name of the list is found:
+/// nothing is resolved, so no `..` leads anywhere.
+fn carried_file(name: &str) -> Option<&'static [u8]> {
+    carried_files()
+        .find(|(found, _)| *found == name)
+        .map(|(_, data)| data)
+}
+
+/// One entry, as `hostStat` and `hostList` tell of a file on a disk.
+fn carried_entry(name: &str, folder: bool, size: usize) -> Val {
+    Val::Map(Shared::new(crate::values::Entries::from([
+        ("name".into(), Val::Str(name.into())),
+        ("folder".into(), Val::Bool(folder)),
+        (
+            "size".into(),
+            Val::Int(i64::try_from(size).unwrap_or(i64::MAX)),
+        ),
+        ("changed".into(), Val::Int(0)),
+    ])))
+}
+
+/// What `hostStat` says of a carried file or folder.
+fn carried_stat(name: &str) -> Option<Val> {
+    if let Some(data) = carried_file(name) {
+        return Some(carried_entry(name, false, data.len()));
+    }
+    let inside = |found: &str| {
+        found
+            .strip_prefix(name)
+            .is_some_and(|rest| rest.starts_with('/'))
+    };
+    carried_files()
+        .any(|(found, _)| inside(found))
+        .then(|| carried_entry(name, true, 0))
+}
+
+/// What `hostList` says of a carried folder. "" is all that the program carries.
+fn carried_list(folder: &str, deep: bool) -> Option<Val> {
+    let mut found: Vec<(Vec<&str>, bool, usize)> = vec![];
+    for (name, data) in carried_files() {
+        let rest = match folder {
+            "" => Some(name),
+            _ => name
+                .strip_prefix(folder)
+                .and_then(|rest| rest.strip_prefix('/')),
+        };
+        let Some(rest) = rest else { continue };
+        let parts: Vec<&str> = rest.split('/').collect();
+        let shown = if deep { parts.len() } else { 1 };
+        for end in 1..=shown {
+            let is_folder = end < parts.len();
+            let size = if is_folder { 0 } else { data.len() };
+            found.push((parts[..end].to_vec(), is_folder, size));
         }
     }
-    None
+    if found.is_empty() {
+        return None;
+    }
+    // By parts, so each folder is followed by what is in it.
+    found.sort();
+    found.dedup();
+    let items = found
+        .into_iter()
+        .map(|(parts, is_folder, size)| {
+            let mut name = parts.join("/");
+            if !folder.is_empty() {
+                name = format!("{folder}/{name}");
+            }
+            carried_entry(&name, is_folder, size)
+        })
+        .collect();
+    Some(Val::Map(Shared::new(crate::values::Entries::from([
+        ("items".into(), Val::List(Shared::new(items))),
+        ("more".into(), Val::Bool(false)),
+        ("skipped".into(), Val::Int(0)),
+    ]))))
 }
 
 /// Part of a file as it is, up to its end. Without a length all that is left,
