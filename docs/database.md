@@ -132,6 +132,8 @@ After the first example it prints `We have Emma already`.
 
 A condition takes `==`, `!=`, `<`, `<=`, `>`, `>=`, `in`, `and`, `or`, `not`, `startsWith`, `endsWith` and `contains`. Values are always bound, never written into the SQL.
 
+The left side of a test can be worked out from the row: `->lower()` and `->trim()` on a text, `??` for a value that is missing, and `+`, `-` and `*` on numbers, as in `.title->trim()->lower() == "sea"`, `(.price ?? 0.0) < 9.0` or `.sold * 2 > 10`. This needs a `kscript/orm` that knows it. An older one stops with an error. `->lower()` there folds the letters A to Z only.
+
 `where` also narrows `update` and `delete`. Use it to stop one user changing another's row: `Post->where(author_id: user.id)->update(4, title: "New")` throws `NotFound` if post 4 belongs to someone else.
 
 ## Relations

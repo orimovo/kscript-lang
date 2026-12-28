@@ -119,6 +119,57 @@ echo Author->where(.chief == .id)"
     );
 }
 
+// A left side that is worked out is a tree with no `field` of its own, so a
+// library that knows nothing of it cannot test another thing.
+#[test]
+fn a_worked_out_side_reaches_the_library_as_a_tree() {
+    let leaf =
+        |calc: &str, op: &str, value: &str| format!("{{calc: {calc}, op: {op}, value: {value}}}");
+    let title = "{field: title}";
+    let lower = format!("{{lower: {title}}}");
+    let both = format!("{{lower: {{trim: {title}}}}}");
+    let price = "{else: [{field: price}, {value: 0.0}]}";
+    let sum = "{add: [{mul: [{field: pages}, {value: 2}]}, {value: 3}]}";
+    project().parity(
+        &format!(
+            "{MODELS}let n = 3
+echo Book->where(.title->lower() == \"sea\")
+echo Book->where(.title->trim()->lower()->contains(\"sea\", ignoreCase))
+echo Book->where((.price ?? 0.0) < 3.5)
+echo Book->where(.pages * 2 + n > 10)
+echo Book->where((.pages ?? 1) in [1, 2])"
+        ),
+        &[
+            &leaf(&lower, "eq", "sea"),
+            &format!("{{calc: {both}, op: contains, value: sea, fold: true}}"),
+            &leaf(price, "lt", "3.5"),
+            &leaf(sum, "gt", "10"),
+            &leaf("{else: [{field: pages}, {value: 1}]}", "in", "[1, 2]"),
+        ],
+    );
+    for (call, code, at) in [
+        ("Book->where(.code->lower() == \"a\")", "KS_TYPE", "code"),
+        ("Book->where((.code ?? \"\") == \"a\")", "KS_TYPE", "code"),
+        ("Book->where(.pages->lower() == \"a\")", "KS_TYPE", "lower"),
+        (
+            "Book->where((.title + \"a\") == \"a\")",
+            "KS_TYPE",
+            "(.title + \"a\")",
+        ),
+        ("Book->where((.pages + .title) > 1)", "KS_TYPE", ".title"),
+        (
+            "Book->where((.genre ?? Genre.novel) == Genre.novel)",
+            "KS_TYPE",
+            "(.genre ?? Genre.novel)",
+        ),
+        ("Book->where((.pages + \"a\") > 1)", "KS_TYPE", "\"a\""),
+        ("Book->where(.pages / 2 > 1)", "KS_ARGUMENT", ".pages / 2"),
+        ("Book->where(1 + .pages > 1)", "KS_ARGUMENT", "1 + .pages"),
+    ] {
+        project().refused(&format!("{MODELS}echo {call}"), code, at);
+    }
+}
+
 #[test]
 fn a_condition_that_does_not_fit_the_model_is_refused() {
     let p = project();
@@ -147,9 +198,9 @@ fn a_condition_that_does_not_fit_the_model_is_refused() {
             "contains",
         ),
         (
-            "Book->where(.title->lower() == \"x\")",
+            "Book->where(.title->upper() == \"x\")",
             "KS_ARGUMENT",
-            ".title->lower()",
+            ".title->upper()",
         ),
         ("Book->where(.title->trim())", "KS_METHOD", "trim"),
         (
