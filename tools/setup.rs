@@ -544,6 +544,14 @@ fn write_catalogue(stage: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Windows gives no write access to the file of a running program. A scanner
+/// holds one only briefly.
+#[cfg(not(production))]
+fn in_use(path: &Path) -> bool {
+    let open = || fs::OpenOptions::new().write(true).open(path).map(drop);
+    cfg!(windows) && waiting(path, open).is_err_and(|e| e.raw_os_error() == Some(32))
+}
+
 /// `kscript-services` comes from the bootstrap, which downloaded and verified
 /// it, or else stays as installed. The CLI checks its digest against the signed
 /// catalogue before each start. It is not in this setup: `kscript update` of
@@ -567,13 +575,18 @@ fn place_services(
         return Err("Expected a bounded, regular kscript-services".into());
     }
     let bytes = fs::read(source)?;
+    let same = kept() && fs::read(installed)? == bytes;
     // Windows can move a running image, but cannot delete the last name
     // of that image. Carry the checked original with its ACL through the swap.
-    if carrying {
+    if carrying || cfg!(windows) && same {
         return Ok(OURS);
     }
+    // Before anything moves: afterwards the old one could not be deleted.
+    if kept() && !same && in_use(installed) {
+        return Err("Stop the running site first: kscript-services is in use. Nothing was changed.".into());
+    }
     executable(&stage.join(SERVICES), &bytes)?;
-    if kept() && fs::read(installed)? != bytes {
+    if kept() && !same {
         println!("Replaced the kscript-services beside kscript with the one of this release");
     }
     Ok(WITH_SERVICES)
@@ -1191,6 +1204,31 @@ mod tests {
             WITH_SERVICES
         );
         assert_eq!(fs::read(stage.join(SERVICES))?, b"downloaded");
+        Ok(())
+    }
+
+    #[cfg(all(windows, not(production)))]
+    #[test]
+    fn a_running_service_is_not_replaced() -> Result<()> {
+        use std::os::windows::fs::OpenOptionsExt;
+        let root = Root::new();
+        let (stage, installed) = (root.0.join("stage"), root.0.join(SERVICES));
+        fs::create_dir(&stage)?;
+        fs::write(&installed, "installed")?;
+        let downloaded = root.0.join("downloaded");
+        fs::write(&downloaded, "downloaded")?;
+        // As Windows holds a running program: others may only read it.
+        let running = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(&installed)?;
+        let refused = place_services(&stage, Some(downloaded.clone()), &installed);
+        assert!(refused.is_err_and(|e| e.to_string().starts_with("Stop the running site")));
+        assert!(!stage.join(SERVICES).exists());
+        // The same program needs no replacing.
+        fs::write(&downloaded, "installed")?;
+        assert_eq!(place_services(&stage, Some(downloaded), &installed)?, OURS);
+        drop(running);
         Ok(())
     }
 
