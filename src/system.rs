@@ -1205,6 +1205,7 @@ fn configure_host(flags: &[String], serve_command: bool) -> Result<(), String> {
                 crate::log::set(flag, value).ok_or("KS_USAGE")?
             }
             "--memory" if host.memory.is_none() => host.memory = Some(value.clone()),
+            "--log-file" => crate::log::file(value).ok_or("KS_USAGE")?,
             "--socket-idle" if host.socket_idle.is_none() => {
                 host.socket_idle = Some(budget(value, 3600)?);
             }

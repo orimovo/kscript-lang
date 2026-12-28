@@ -64,6 +64,7 @@ At a terminal it is text, with the time in UTC. Everywhere else each line is one
 | --- | --- |
 | `--log-level` | `debug`, `info`, `warn`, `error`. `info` when left out |
 | `--log-format` | `text`, `json` |
+| `--log-file` | A file the lines are added to, in place of standard error. A new one is for its owner alone. JSON unless you ask for text |
 
 | About | Rule |
 | --- | --- |

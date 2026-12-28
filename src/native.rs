@@ -685,6 +685,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         } else {
             r#"use crate::values::Val;
             pub fn set(_:&str,_:&str)->Option<()>{None}
+            pub fn file(_:&str)->Option<()>{None}
             pub fn call(_:&str,_:&[Val])->Result<Val,&'static str>{Err("KS_TYPE")}
             #[derive(Default)]
             pub struct Request<'a>{pub failed:bool,pub error:&'a str,pub places:&'a [String],pub ms:Option<u64>}

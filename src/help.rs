@@ -146,6 +146,7 @@ Memory
 What kscript/log writes, on standard error
   --log-level LEVEL    debug, info, warn or error. The default is info
   --log-format FORMAT  text or json. The default is text at a terminal
+  --log-file FILE      Add the lines to this file, as JSON, not standard error
 
 "#,
             "Example\n  kscript run main.kscript --gc-stats"
@@ -172,6 +173,7 @@ The default URL is http://127.0.0.1:8000/ and no certificate is required.
   --socket-per-ip N          Connections and sockets per address (1..256, default 16, 256 on loopback)
   --log-level LEVEL          debug, info, warn or error (default info)
   --log-format FORMAT        text or json (default text at a terminal)
+  --log-file FILE            Add log lines to this file, not standard error
   --trust-proxy WHO          Believe X-Forwarded-For of your proxy: 127.0.0.1, 10.0.0.0/8 or env:NAME
   --dev                      Reload on a save and say why an answer failed, also without a terminal
   --no-reload                Keep the version that started
