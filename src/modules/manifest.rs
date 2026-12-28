@@ -564,6 +564,17 @@ pub(crate) fn test_settings(value: &Value) -> Option<TestSettings> {
                     _ => return None,
                 };
             }
+            // Named sets of the same, for `--set NAME`. A set holds no set, and
+            // none holds a right, a dependency or an environment.
+            "sets" => {
+                for (name, set) in value.as_object()? {
+                    let plain = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
+                    if name.is_empty() || !name.chars().all(plain) || set.get("sets").is_some() {
+                        return None;
+                    }
+                    test_settings(set)?;
+                }
+            }
             _ => return None,
         }
     }

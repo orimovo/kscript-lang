@@ -68,6 +68,8 @@ pub(crate) struct Run<'a> {
     changed: bool,
     watch: bool,
     parallel: bool,
+    /// The named set of `test` in `kscript.json`.
+    set: Option<&'a str>,
     /// The file for a JUnit report.
     junit: Option<&'a str>,
     /// As it was typed, for `--watch`.
@@ -135,20 +137,48 @@ fn settings() -> &'static modules::TestSettings {
     SETTINGS.get_or_init(Default::default)
 }
 
-/// Reads them from the project of `path`. A file that does not read, or says it
-/// wrongly, is told when the project is loaded.
-fn read_settings(path: &str) {
+/// Reads them from the project of `path`, with those of the named set in their
+/// place. A file that does not read, or says it wrongly, is told when the
+/// project is loaded.
+fn read_settings(path: &str, set: Option<&str>) -> Result<()> {
+    let unknown = || {
+        let name = set.unwrap_or_default();
+        let message = format!("kscript.json has no test set {name}");
+        crate::diagnostic("KS_TEST_SET", &message)
+    };
     let Ok((Some(root), _)) = project(path) else {
-        return;
+        return set.map_or(Ok(()), |_| Err(unknown()));
     };
     let file = root.join("kscript.json");
     let small = std::fs::metadata(&file).is_ok_and(|m| m.is_file() && m.len() <= 65_536);
     let text = small.then(|| std::fs::read_to_string(file).ok()).flatten();
     let data = text.and_then(|text| serde_json::from_str::<Value>(&text).ok());
-    let found = data.and_then(|data| modules::test_settings(data.get("test")?));
-    if let Some(found) = found {
+    let Some(mut test) = data.and_then(|mut data| data.get_mut("test").map(Value::take)) else {
+        return set.map_or(Ok(()), |_| Err(unknown()));
+    };
+    // The whole of it has to be right, also the sets that are not run.
+    if modules::test_settings(&test).is_none() {
+        return Ok(());
+    }
+    if let Some(name) = set {
+        let own = test["sets"].get(name).cloned().ok_or_else(unknown)?;
+        // A set never reaches out of the project, also not through a link.
+        let real = root.canonicalize().map_err(|_| unknown())?;
+        for path in own["paths"].as_array().into_iter().flatten() {
+            let path = path.as_str().unwrap_or_default();
+            let inside = root.join(path).canonicalize();
+            if !inside.is_ok_and(|found| found.starts_with(&real)) {
+                return Err(json!({"code":"KS_TEST_PATH","file":path}));
+            }
+        }
+        for (key, value) in own.as_object().into_iter().flatten() {
+            test[key] = value.clone();
+        }
+    }
+    if let Some(found) = modules::test_settings(&test) {
         let _ = SETTINGS.set(found);
     }
+    Ok(())
 }
 
 /// Runs a program. `broken` tells more of one that does not compile.
@@ -796,6 +826,7 @@ impl<'a> Run<'a> {
             changed: false,
             watch: false,
             parallel: false,
+            set: None,
             junit: None,
             args: given,
         };
@@ -806,7 +837,10 @@ impl<'a> Run<'a> {
             args = rest;
         }
         let unnamed = run.paths.is_empty();
-        read_settings(run.paths.first().copied().unwrap_or("."));
+        // A choice, but the paths of its set have to be known here.
+        let named = args.windows(2).find(|pair| pair[0] == "--set");
+        let named = named.map(|pair| pair[1].as_str());
+        read_settings(run.paths.first().copied().unwrap_or("."), named)?;
         if unnamed {
             // The paths are of the project, wherever below it this runs.
             let root = project(".").ok().and_then(|(root, _)| root);
@@ -826,6 +860,12 @@ impl<'a> Run<'a> {
                     if flag == "--filter" && run.filter.is_none() && !name.is_empty() =>
                 {
                     run.filter = Some(name);
+                    rest
+                }
+                [flag, name, rest @ ..]
+                    if flag == "--set" && run.set.is_none() && !name.starts_with('-') =>
+                {
+                    run.set = Some(name);
                     rest
                 }
                 [flag, file, rest @ ..]
@@ -973,6 +1013,9 @@ impl<'a> Run<'a> {
         // With `--changed` too, a changed file runs as a whole.
         if failed_only {
             args.push("--failed".to_owned());
+        }
+        if let Some(set) = self.set {
+            args.extend(["--set".to_owned(), set.to_owned()]);
         }
         args.extend(self.grants.iter().cloned());
         for (given, flag) in [
