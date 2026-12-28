@@ -600,7 +600,8 @@ environment here(default) { run(as: script) }
 environment mail { run(as: script); config({jobs: "mail"}) }
 environment path { run(as: script); config({jobs: "../mail"}) }
 environment address { run(as: script); config({jobs: "redis://127.0.0.1:6379"}) }
-environment taken { run(as: script); config({jobs: "identity"}) }"#,
+environment taken { run(as: script); config({jobs: "identity"}) }
+environment theirs { run(as: script); config({jobs: "kscript-services-state"}) }"#,
     );
     for words in [
         &["lib", "add", "kscript/run"][..],
@@ -627,7 +628,21 @@ environment taken { run(as: script); config({jobs: "identity"}) }"#,
     }
     // The one of the other environment is as it was.
     assert_eq!(settings(&place), json!({"jobs": made.join("jobs.sqlite")}));
-    for name in ["path", "address", "taken"] {
+    for name in ["path", "address", "taken", "theirs"] {
         place.refused(&[&RUN[..], &["--env", name]].concat());
+    }
+    // A service of your own has settings of its own, and the note says so.
+    let note = "config({jobs: ..}) is not used";
+    for (name, said) in [("mail", true), ("here", false)] {
+        let output = Command::new(place.at("bin/kscript"))
+            .current_dir(place.at("app"))
+            .env_remove("KSCRIPT_ENV")
+            .args(RUN)
+            .args(["--env", name, "--service"])
+            .arg(place.at("bin/kscript-services"))
+            .output()
+            .unwrap();
+        let errors = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(errors.contains(note), said, "{name} {output:?}");
     }
 }

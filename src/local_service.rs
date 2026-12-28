@@ -116,6 +116,7 @@ pub(crate) fn expand(args: &mut Vec<String>) -> Result<Option<Migration>> {
         .windows(2)
         .position(|pair| pair == ["--service", LOCAL])
     else {
+        note_unused(args);
         return Ok(None);
     };
     if args[0] == "build" {
@@ -170,7 +171,8 @@ fn queue(root: &Path, args: &[String]) -> Result<Option<String>> {
     named
         .as_str()
         .filter(|name| (1..=40).contains(&name.len()) && name.bytes().all(plain))
-        .filter(|name| !TAKEN.contains(name))
+        // The service keeps files of its own beside these, under its name.
+        .filter(|name| !TAKEN.contains(name) && !name.starts_with("kscript-services"))
         .map(|name| Some(name.to_owned()))
         .ok_or_else(|| {
             refused(
@@ -178,6 +180,31 @@ fn queue(root: &Path, args: &[String]) -> Result<Option<String>> {
                 "Write a name of small letters, digits and hyphens, such as \"mail\". database, shared and identity are taken. For another store, run a kscript-services with settings of your own: --service FILE".into(),
             )
         })
+}
+
+/// Says so when an environment names a queue and `--service` names a service
+/// with settings of its own. It never stops the command.
+fn note_unused(args: &[String]) {
+    let Some(pair) = args.windows(2).find(|pair| pair[0] == "--service") else {
+        return;
+    };
+    // `--workers` and `schedule` start the program that was put here.
+    let ours = Path::new(&pair[1])
+        .components()
+        .any(|part| part.as_os_str() == FOLDER[0]);
+    if ours
+        || pair[1].contains('=')
+        || args[0] == "test"
+        || !matches!(modules::environment::heads_for_production(args), Ok(false))
+    {
+        return;
+    }
+    let config = folder(args).and_then(|root| modules::commands::launch_config(&root, args));
+    if config.is_ok_and(|found| found.is_some_and(|values| values.get("jobs").is_some())) {
+        crate::runtime::report(format_args!(
+            "config({{jobs: ..}}) is not used: --service names a service with settings of its own"
+        ));
+    }
 }
 
 /// The packages that the project names.

@@ -68,6 +68,16 @@ pub(crate) fn dispatch(command: &str, args: &[String]) -> Result<Option<Value>> 
     #[cfg(feature = "host")]
     registry.require(&selector, &settings["server"]);
     let (selector, target) = registry.select(Some(&selector), option)?;
+    // A plan does not carry the queue that a local run takes.
+    if target.provider == "kscript/run"
+        && registry
+            .evaluate(selector, target, false)
+            .is_ok_and(|setup| setup["overrides"].get("jobs").is_some())
+    {
+        crate::runtime::report(format_args!(
+            "config({{jobs: ..}}) is for --service local. A deployment takes its queue from the settings of its service"
+        ));
+    }
     let mut result = registry.evaluate(selector, target, true)?;
     // `steps(deploy:)` of a run environment stands around the plan, in a shape
     // that a CLI which does not know it cannot execute.
