@@ -548,8 +548,9 @@ pub enum Markup {
     Text,
     /// A `title` or `textarea` slot, or a quoted or unquoted attribute.
     Attribute,
-    /// The first slot of a URL, with the attribute and the literal after it.
-    Url(String, String),
+    /// The first slot of a URL, with the attribute, the literal after it and
+    /// the source that opens the attribute, such as `href="`.
+    Url(Box<(String, String, String)>),
     /// A later URL slot.
     Path,
     /// A number in an attribute.
