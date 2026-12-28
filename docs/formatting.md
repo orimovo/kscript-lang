@@ -194,6 +194,7 @@ There is no separate lint command: `kscript check` of the developer command warn
 | `KS_COMMENT_DIVIDE` | `let h = minutes // 60`: `//` starts a comment, so nothing is divided |
 | `KS_ELSE_RETURN` | An `else` after branches that all leave. Only in the `strict` standard |
 | `KS_UNCAUGHT` | A script calls a function that throws, of this file or an imported one, with no `catch` around the call. It names the errors that can come out, up to 20. Only in the `strict` standard |
+| `KS_BAD_BLOCK` | A line of a library's block that the library's [line rules](language.md#rules-for-the-lines-of-a-block) call a mistake, or lines of two kinds in one block |
 | `KS_BAD_CSV` | A ` ```csv ` block with a quote that has no partner, a quote inside a field that does not start with one, text after a closing quote, or a control character. Rows of different lengths are not checked, as the reader can be told to take them |
 | `KS_BAD_JSON` | A ` ```json ` block that is not JSON. An error when the fence line [names a type](language.md#a-block-read-as-a-type) |
 | `KS_BAD_YAML` | A ` ```yaml ` block that indents an entry with a tab, opens a bracket that is never closed, has a second `: ` in plain text or repeats a key of one map. Nothing else of YAML is checked, and a block with quotes or block text is mostly left alone |

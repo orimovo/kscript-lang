@@ -3,11 +3,13 @@
 
 use crate::{Result, json::json};
 use serde_json::Value;
+#[cfg(feature = "ide")]
+use std::time::Instant;
 use std::{
     io::Read,
     path::PathBuf,
     process::{Child, ChildStdin, Command, Stdio},
-    time::{Duration, Instant, SystemTime},
+    time::{Duration, SystemTime},
 };
 
 /// The same program with the same settings, to run `args` of `kscript test`.

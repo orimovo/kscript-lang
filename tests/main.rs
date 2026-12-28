@@ -1,6 +1,7 @@
 // Every integration test file is a module of this one binary, so a change to
 // the compiler relinks one test program, not one per file. tools/check.py
 // fails when a file in this folder is not declared here.
+mod block_line_rules;
 mod date_sums;
 mod error_origins;
 mod generic_graph_blocks;
@@ -48,6 +49,7 @@ mod contracts;
 mod copy;
 mod cross_field;
 mod ctrl_c;
+mod ctrl_c_windows;
 mod currencies;
 mod debug;
 mod declared_fields;

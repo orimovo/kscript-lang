@@ -763,3 +763,61 @@ fn code_from_the_command_line_runs_like_a_file_with_its_words() {
     assert_eq!(run(&["-r"])["diagnostics"][0]["code"], "KS_USAGE");
     assert!(!project.0.join(".shell.kscript").exists());
 }
+
+/// `script` of util-linux gives the shell a terminal. Each key is sent once
+/// the prompt is there, as typing is.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_terminal_completes_a_name_and_recalls_the_lines_of_an_earlier_shell() {
+    use std::io::Read;
+    let project = locked("keys");
+    let home = project.0.join("kept");
+    let at_terminal = |keys: &[&str]| {
+        let run = format!("{} shell", env!("CARGO_BIN_EXE_kscript"));
+        let mut child = Command::new("script")
+            .args(["-qec", &run, "/dev/null"])
+            .current_dir(&project.0)
+            .env_remove("KSCRIPT_ENV")
+            .env("KSCRIPT_HOME", &home)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut input = child.stdin.take().unwrap();
+        let mut out = child.stdout.take().unwrap();
+        let mut seen = Vec::new();
+        let mut byte = [0];
+        // An empty prompt: one that is drawn again holds what was typed.
+        let empty = b"\rks> \x1b[K";
+        for line in keys {
+            let before = seen.len();
+            while !seen[before..].windows(empty.len()).any(|at| at == empty) {
+                assert_eq!(out.read(&mut byte).unwrap(), 1);
+                seen.push(byte[0]);
+            }
+            input.write_all(line.as_bytes()).unwrap();
+        }
+        out.read_to_end(&mut seen).unwrap();
+        child.wait().unwrap();
+        String::from_utf8_lossy(&seen).into_owned()
+    };
+    let first = at_terminal(&[
+        "let total = 40\r",
+        // Tab finishes the name, and Left puts the cursor before the last digit.
+        "tot\t + 13\x1b[D\x7f\r",
+        " let kept = 9\r",
+        "exit\r",
+    ]);
+    assert!(first.contains("43  int"), "{first:?}");
+    let history = fs::read_to_string(home.join("shell_history")).unwrap();
+    assert_eq!(history, "let total = 40\ntotal + 3\nexit\n");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(home.join("shell_history")).unwrap();
+        assert_eq!(mode.permissions().mode() & 0o777, 0o600);
+    }
+    // Up past `exit` and the sum to the first line, in a new shell.
+    let second = at_terminal(&["\x1b[A\x1b[A\x1b[A\r", "total\r", "\x04"]);
+    assert!(second.contains("40  int"), "{second:?}");
+}
