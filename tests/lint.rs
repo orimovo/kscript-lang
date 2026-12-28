@@ -661,3 +661,111 @@ fn a_changed_record_that_nothing_reads_is_warned_about() {
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(found[0].0, 10);
 }
+
+#[cfg(feature = "lsp")]
+const LOG: &str = r#"{"schemaVersion":1,"name":"team/log","kind":"library","version":"1.0.0","exports":{".":"src/index.kscript"}}"#;
+#[cfg(feature = "lsp")]
+const LOG_SOURCE: &str =
+    "export fn loud(text: string): string => text\nexport fn quiet(text: string): string => text\n";
+#[cfg(feature = "lsp")]
+const HOUSE: &str = r#"{"schemaVersion":1,"name":"team/house","kind":"library","version":"1.0.0","exports":{".":"src/index.kscript"},"check":{"ban":{"team/log.loud":"Use quiet"}}}"#;
+
+#[cfg(feature = "lsp")]
+fn house(check: &str) -> Project {
+    let app = [
+        r#"{"schemaVersion":1,"dependencies":{"team/log":{"path":"log"},"team/house":{"path":"house"}},"check":"#,
+        check,
+        "}",
+    ]
+    .concat();
+    let project = Project::new(&[
+        ("kscript.json", &app),
+        ("log/kscript.json", LOG),
+        ("log/src/index.kscript", LOG_SOURCE),
+        ("house/kscript.json", HOUSE),
+        ("house/src/index.kscript", "export fn none(): int => 0\n"),
+        (
+            "main.kscript",
+            "import \"team/log\" as log\nimport \"./part.kscript\" as part\necho log.loud(\"a\")\necho log.quiet(\"b\")\n// kscript: allow KS_BANNED the last one\necho log.loud(\"c\")\necho part.shout()\n",
+        ),
+        (
+            "part.kscript",
+            "import \"team/log\" { loud }\nexport fn shout(): string => loud(\"d\")\n",
+        ),
+    ]);
+    let (status, report) = project.run(&["lock", "main.kscript"]);
+    assert_eq!(status, Some(0), "{report}");
+    project
+}
+
+#[cfg(feature = "lsp")]
+#[test]
+fn a_ban_is_reported_in_every_file_of_the_application() {
+    let project = house(r#"{"ban":{"team/log.loud":"Use quiet"}}"#);
+    let (status, report) = project.run(&["check", "main.kscript"]);
+    assert_eq!(status, Some(0), "{report}");
+    let found: Vec<_> = report["result"]["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|w| w["code"] == "KS_BANNED")
+        .map(|w| {
+            assert_eq!(w["message"], "team/log.loud is banned here: Use quiet");
+            let file = w["file"]
+                .as_str()
+                .unwrap()
+                .rsplit(['/', '\\'])
+                .next()
+                .unwrap();
+            (file.to_owned(), w["span"]["line"].as_u64().unwrap())
+        })
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("main.kscript".to_owned(), 3),
+            ("part.kscript".to_owned(), 2)
+        ]
+    );
+}
+
+#[cfg(feature = "lsp")]
+#[test]
+fn a_standard_of_a_package_bans_and_the_project_only_adds() {
+    let project =
+        house(r#"{"standard":"team/house","ban":{"team/log":"No logs","team/log.loud":"Mine"}}"#);
+    let (_, report) = project.run(&["check", "main.kscript", "--print-config"]);
+    let ban = &report["result"]["config"]["ban"];
+    assert_eq!(ban["team/log.loud"], "Use quiet", "{report}");
+    assert_eq!(ban["team/log"], "No logs", "{report}");
+    let banned = |w: &(u64, String)| w.1 == "KS_BANNED";
+    let found: Vec<_> = project
+        .codes("main.kscript")
+        .into_iter()
+        .filter(banned)
+        .collect();
+    assert_eq!(found.iter().map(|w| w.0).collect::<Vec<_>>(), [1, 3, 1, 2]);
+    // An error fails the check, like any warning.
+    let project = house(r#"{"standard":"team/house","KS_BANNED":"error"}"#);
+    let (status, report) = project.run(&["check", "main.kscript"]);
+    assert_eq!(status, Some(1), "{report}");
+}
+
+#[test]
+fn a_ban_list_is_names_and_reasons() {
+    for bad in [
+        r#"[]"#,
+        r#"{"log":"why"}"#,
+        r#"{"team/log.":"why"}"#,
+        r#"{"team/log.a.b":"why"}"#,
+        r#"{"./part.kscript":"why"}"#,
+        r#"{"team/log":""}"#,
+        r#"{"team/log":1}"#,
+    ] {
+        let manifest = [r#"{"schemaVersion":1,"check":{"ban":"#, bad, "}}"].concat();
+        let project = Project::new(&[("kscript.json", &manifest), ("main.kscript", "echo 1\n")]);
+        let (status, report) = project.run(&["check", "main.kscript"]);
+        assert_ne!(status, Some(0), "{bad} {report}");
+        assert!(report.to_string().contains("KS_MANIFEST"), "{bad} {report}");
+    }
+}

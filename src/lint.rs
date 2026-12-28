@@ -14,6 +14,9 @@ use crate::{
 use serde_json::Value;
 
 #[cfg(feature = "lsp")]
+#[path = "lint/banned.rs"]
+mod banned;
+#[cfg(feature = "lsp")]
 #[path = "lint/lookalike.rs"]
 mod lookalike;
 #[cfg(feature = "lsp")]
@@ -28,9 +31,10 @@ mod unused;
 
 /// Every warning, and whether it guards permissions or secrets. A project
 /// cannot switch that one off, only the line that has it can.
-pub(crate) const RULES: [(&str, bool); 20] = [
+pub(crate) const RULES: [(&str, bool); 21] = [
     ("KS_ALLOW", false),
     ("KS_BAD_JSON", false),
+    ("KS_BANNED", false),
     ("KS_CATCH", false),
     ("KS_COMMENT_DIVIDE", false),
     ("KS_DEAD_CODE", false),
@@ -60,6 +64,9 @@ const STRICT_ONLY: [&str; 2] = ["KS_ELSE_RETURN", "KS_UNCAUGHT"];
 /// standard of a package can have.
 pub(crate) fn valid(check: &Value, package: fn(&str) -> bool) -> bool {
     let entry = |(key, value): (&String, &Value)| {
+        if key == "ban" {
+            return bans(value, package);
+        }
         let Some(value) = value.as_str() else {
             return false;
         };
@@ -71,6 +78,28 @@ pub(crate) fn valid(check: &Value, package: fn(&str) -> bool) -> bool {
         })
     };
     check.as_object().is_some_and(|all| all.iter().all(entry))
+}
+
+/// Whether this is `check.ban`: each import, as `owner/name`, or function of
+/// one, as `owner/name.function`, with why.
+fn bans(value: &Value, package: fn(&str) -> bool) -> bool {
+    let entry = |(target, why): (&String, &Value)| {
+        let (path, function) = match target.split_once('.') {
+            Some((path, function)) => (path, Some(function)),
+            None => (&**target, None),
+        };
+        let named = |name: &str| {
+            !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        };
+        package(path)
+            && function.is_none_or(named)
+            && why
+                .as_str()
+                .is_some_and(|why| !why.trim().is_empty() && why.len() <= 200)
+    };
+    value
+        .as_object()
+        .is_some_and(|all| all.len() <= 64 && all.iter().all(entry))
 }
 
 /// The levels that hold for one project.
@@ -126,7 +155,15 @@ pub(crate) fn config(entry: &Module) -> Result<Value> {
             (code.to_owned(), json!({"level": level, "from": from}))
         })
         .collect();
-    Ok(json!({"standard": levels.named, "rules": rules}))
+    let mut config = json!({"standard": levels.named, "rules": rules});
+    for check in [&levels.package, &levels.own] {
+        for (target, why) in check["ban"].as_object().into_iter().flatten() {
+            if config["ban"][target].is_null() || check == &levels.package {
+                config["ban"][target] = why.clone();
+            }
+        }
+    }
+    Ok(config)
 }
 
 /// Whether kscript.json asks for a warning to fail the check, which only the
@@ -188,6 +225,7 @@ pub(crate) fn warnings(graph: &[Module], notes: &[Value]) -> Result<Vec<Value>> 
             .cloned(),
     );
     found.extend(crate::doc::warnings(graph));
+    found.extend(banned::warnings(graph, &levels));
     found.extend(unused::warnings(graph));
     found.extend(lookalike::warnings(graph));
     // Its search covers every function, so it is not made for a rule that is off.

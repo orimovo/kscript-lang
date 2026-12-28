@@ -3,7 +3,10 @@
 //! gives the library a closed tree of plain data. No text of the condition
 //! reaches it: `{all: [..]}`, `{any: [..]}`, `{not: node}` and the leaf
 //! `{field, op, value}`, with `fold: true` for `ignoreCase`, or
-//! `{field, op, other}` where `other` names a second field.
+//! `{field, op, other}` where `other` names a second field. A left side that is
+//! worked out is `{calc, op, value}`: a tree of `{field}`, `{value}`, `{lower}`,
+//! `{trim}`, `{else}`, `{add}`, `{sub}` and `{mul}`. It has no `field`, so a
+//! library that knows none of it stops and never tests another thing.
 use super::*;
 
 /// A written condition. Only a parameter takes it.
@@ -78,25 +81,50 @@ fn unwritten(at: Span) -> Value {
     )
 }
 
-/// `.title->startsWith("The")`: the field, the method and its arguments.
-fn text_test(value: &Expr) -> Option<(&str, usize, &str, usize, &[Arg])> {
+/// What a written `.title`, or `.title->lower()`, works on: the chain itself,
+/// when it starts at a field of the row.
+fn chain(value: &Expr) -> Option<&Expr> {
     let E::Fn(f) = &value.kind else {
         return None;
     };
-    let [stmt] = f.body.as_slice() else {
+    let ([param], [stmt]) = (f.params.as_slice(), f.body.as_slice()) else {
         return None;
     };
     let S::Return(Some(body)) = &stmt.kind else {
         return None;
     };
+    (param.name == crate::syntax::IMPLICIT && rooted(body)).then_some(body)
+}
+
+/// Whether a chain of methods ends in one field of the row.
+fn rooted(body: &Expr) -> bool {
+    match &body.kind {
+        E::Property(base, _, false, _) => {
+            matches!(&base.kind, E::Name(n) if n == crate::syntax::IMPLICIT)
+        }
+        E::Method(target, ..) => rooted(target),
+        _ => false,
+    }
+}
+
+/// Whether a side of a test is worked out from a field: a method on it, or
+/// `??`, `+`, `-` or `*` of it.
+fn computed(value: &Expr) -> bool {
+    match &value.kind {
+        E::Binary(left, op, _) if matches!(op.as_str(), "??" | "+" | "-" | "*") => {
+            queries::dotted(left).is_some() || computed(left)
+        }
+        _ => chain(value).is_some_and(|body| matches!(body.kind, E::Method(..))),
+    }
+}
+
+/// `.title->startsWith("The")`: what it asks, the method and its arguments.
+fn text_test(value: &Expr) -> Option<(&Expr, &str, usize, &[Arg])> {
+    let body = chain(value)?;
     let E::Method(target, method, args, at) = &body.kind else {
         return None;
     };
-    let E::Property(base, field, false, start) = &target.kind else {
-        return None;
-    };
-    matches!(&base.kind, E::Name(n) if n == crate::syntax::IMPLICIT)
-        .then_some((field, *start, method, *at, args))
+    Some((target, method, *at, args))
 }
 
 impl Compiler<'_, '_> {
@@ -167,6 +195,16 @@ impl Compiler<'_, '_> {
             let Some(&(_, name, swapped)) = TESTS.iter().find(|test| test.0 == op) else {
                 return Err(unwritten(at));
             };
+            if computed(left) {
+                word(self, "calc");
+                let kind = self.filter_calc(record, left, None, depth)?;
+                word(self, "op");
+                word(self, name);
+                word(self, "value");
+                self.filter_value(&kind, name, right, span(left))?;
+                self.emit(Op::Map(3));
+                return Ok(());
+            }
             let Some((field, start)) = queries::dotted(left) else {
                 if queries::dotted(right).is_some() && op != "in" {
                     let text = format!("Write the field on the left, as in .field {swapped} value");
@@ -219,21 +257,30 @@ impl Compiler<'_, '_> {
             self.emit(Op::Map(3));
             return Ok(());
         }
-        let Some((field, start, method, place, args)) = text_test(value) else {
+        let Some((target, method, place, args)) = text_test(value) else {
             return Err(unwritten(at));
         };
-        let kind = self.filter_field(record, field, start)?;
         let place = (place, place + method.len());
         if !matches!(method, "startsWith" | "endsWith" | "contains") {
             let text = "A condition takes startsWith, endsWith and contains";
             return Err(err("KS_METHOD", place, text));
         }
-        if is_hidden(&kind) {
-            return Err(err("KS_TYPE", place, HIDDEN));
-        }
-        if !matches!(self.filter_base(&kind), "string" | "email" | "slug") {
-            let text = format!("{field} is no text, so it has no {method}");
-            return Err(err("KS_TYPE", place, &text));
+        if let E::Property(_, field, false, start) = &target.kind {
+            let kind = self.filter_field(record, field, *start)?;
+            if is_hidden(&kind) {
+                return Err(err("KS_TYPE", place, HIDDEN));
+            }
+            if !matches!(self.filter_base(&kind), "string" | "email" | "slug") {
+                let text = format!("{field} is no text, so it has no {method}");
+                return Err(err("KS_TYPE", place, &text));
+            }
+        } else {
+            word(self, "calc");
+            let kind = self.filter_chain(record, target, depth)?;
+            if self.filter_base(&kind) != "string" {
+                let text = format!("This is no text, so it has no {method}");
+                return Err(err("KS_TYPE", place, &text));
+            }
         }
         word(self, "op");
         word(self, method);
@@ -241,6 +288,125 @@ impl Compiler<'_, '_> {
         let folds = self.filter_text(args, place)?;
         self.emit(Op::Map(3 + usize::from(folds)));
         Ok(())
+    }
+
+    /// Emit the tree of a side that is worked out, and return what it holds:
+    /// `string`, `int`, `float` or the kind of the field it starts from.
+    /// `wanted` is the kind that the other operand of `+` or `??` holds.
+    fn filter_calc(
+        &mut self,
+        record: usize,
+        value: &Expr,
+        wanted: Option<&str>,
+        depth: usize,
+    ) -> Result<String> {
+        let at = span(value);
+        if depth > MAX_DEPTH {
+            let text = format!("A condition nests at most {MAX_DEPTH} deep");
+            return Err(err("KS_LIMIT", at, &text));
+        }
+        if let Some(body) = chain(value) {
+            return self.filter_chain(record, body, depth);
+        }
+        let E::Binary(left, op, right) = &value.kind else {
+            // A value of the program, of the kind that stands beside it.
+            let Some(kind) = wanted else {
+                return Err(unwritten(at));
+            };
+            let key = self.key("value");
+            self.emit(Op::String(key));
+            self.filter_operand(value, kind)?;
+            self.emit(Op::Map(1));
+            return Ok(kind.into());
+        };
+        let word = match op.as_str() {
+            "??" => "else",
+            "+" => "add",
+            "-" => "sub",
+            "*" => "mul",
+            _ => return Err(unwritten(at)),
+        };
+        // The side with a field says what the other one has to be.
+        if !computed(left) && queries::dotted(left).is_none() {
+            let text = "Start with the field, as in .price ?? 0 or .pages + 1";
+            return Err(err("KS_ARGUMENT", at, text));
+        }
+        let key = self.key(word);
+        self.emit(Op::String(key));
+        let kind = self.filter_calc(record, left, None, depth + 1)?;
+        let base = self.filter_base(&kind);
+        let fits = match word {
+            "else" => matches!(base, "string" | "email" | "slug" | "int" | "float" | "bool"),
+            _ => matches!(base, "int" | "float"),
+        };
+        if !fits || self.is_enum(&kind) {
+            let text = match word {
+                "else" => "?? takes a number, a text or a bool here",
+                _ => "Only two numbers are added, taken away or multiplied",
+            };
+            return Err(err("KS_TYPE", at, text));
+        }
+        let plain = match base {
+            "email" | "slug" => "string",
+            base => base,
+        };
+        let other = self.filter_calc(record, right, Some(plain), depth + 1)?;
+        let second = match self.filter_base(&other) {
+            "email" | "slug" => "string",
+            base => base,
+        };
+        if second != plain || self.is_enum(&other) {
+            let text = "Both sides have to hold the same kind of value";
+            return Err(err("KS_TYPE", span(right), text));
+        }
+        self.emit(Op::List(2));
+        self.emit(Op::Map(1));
+        Ok(plain.into())
+    }
+
+    /// `.title`, or `->lower()` and `->trim()` on it.
+    fn filter_chain(&mut self, record: usize, body: &Expr, depth: usize) -> Result<String> {
+        match &body.kind {
+            E::Property(_, field, false, start) => {
+                let key = self.key("field");
+                self.emit(Op::String(key));
+                let kind = self.filter_named(record, field, *start)?;
+                let at = (*start, *start + field.len());
+                if is_hidden(&kind) {
+                    return Err(err("KS_TYPE", at, HIDDEN));
+                }
+                let key = self.key(field);
+                self.emit(Op::String(key));
+                self.emit(Op::Map(1));
+                Ok(kind)
+            }
+            E::Method(target, method, args, start)
+                if matches!(method.as_str(), "lower" | "trim") && args.is_empty() =>
+            {
+                if depth > MAX_DEPTH {
+                    let text = format!("A condition nests at most {MAX_DEPTH} deep");
+                    return Err(err("KS_LIMIT", span(body), &text));
+                }
+                let key = self.key(method);
+                self.emit(Op::String(key));
+                let kind = self.filter_chain(record, target, depth + 1)?;
+                if !matches!(self.filter_base(&kind), "string" | "email" | "slug")
+                    || self.is_enum(&kind)
+                {
+                    let text = format!("Only a text has {method}");
+                    return Err(err("KS_TYPE", (*start, *start + method.len()), &text));
+                }
+                self.emit(Op::Map(1));
+                Ok("string".into())
+            }
+            _ => Err(unwritten(span(body))),
+        }
+    }
+
+    /// Whether a kind is one of an enum's words.
+    fn is_enum(&self, kind: &str) -> bool {
+        rule_id(kind.trim_end_matches('?'))
+            .is_some_and(|id| !self.cx.program.rules[id].variants.is_empty())
     }
 
     /// Emit the name of the second field of a comparison, checked to hold

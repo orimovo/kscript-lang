@@ -110,6 +110,14 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertIn("uses: ./.github/workflows/docs-site.yml", ci.split("\n  site:\n")[1].split("\n\n")[0])
         self.assertRegex(ci.split("\n  ci-ok:\n")[1], r"needs: \[.*\bsite\b.*\]")
 
+    def test_publish_downloads_every_built_artifact_by_name(self):
+        text = (TOOLS.parent / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        built = text[text.index("\n  package:"):text.index("\n  package-macos:")]
+        systems = re.search(r"os: \[([^\]]+)\]", built)[1].split(", ") + ["macos-15"]
+        publish = text[text.index("\n  publish:"):]
+        self.assertNotIn("pattern:", publish)
+        self.assertEqual(re.findall(r"name: kscript-(\S+)", publish), systems)
+
     def test_ci_and_release_artifacts_never_share_a_name(self):
         # A release runs ci.yml, and with it tests.yml, inside its own run, where
         # a name is used once.
