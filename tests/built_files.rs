@@ -210,10 +210,16 @@ mod carried {
                 r#"{"schemaVersion":1,"name":"acme/lib","kind":"library","version":"1.0.0",
                 "exports":{".":"index.kscript"},"capabilities":[],"dependencies":{}}"#,
             )
-            .file("lib/index.kscript", "export fn text(path: string): string => hostRead(path)\n")
+            .file(
+                "lib/index.kscript",
+                "export fn text(path: string): string => hostRead(path)\n\
+                 export fn about(path: string): any => hostStat(path)\n\
+                 export fn all(path: string): any => hostList(path, true)\n",
+            )
             .file(
                 "main.kscript",
-                "import 'acme/lib' as lib\necho lib.text('pages/a.txt')\necho lib.text('private.txt')\n",
+                "import 'acme/lib' as lib\necho lib.text('pages/a.txt')\necho lib.about('pages/a.txt')->toJson()\n\
+                 echo lib.all('pages')->toJson()\necho lib.text('private.txt')\n",
             );
         let lock = Command::new(env!("CARGO_BIN_EXE_kscript"))
             .args(["lock", "main.kscript"])
@@ -226,7 +232,10 @@ mod carried {
             .current_dir(&project.0)
             .output()
             .unwrap();
-        assert_eq!(String::from_utf8_lossy(&ran.stdout), "carried\n");
+        let said = String::from_utf8_lossy(&ran.stdout);
+        assert!(said.starts_with("carried\n"), "{said}");
+        assert!(said.contains("\"size\":7"), "{said}");
+        assert!(said.contains("\"pages/a.txt\""), "{said}");
         assert!(String::from_utf8_lossy(&ran.stderr).contains("KS_GRANT"));
     }
 
