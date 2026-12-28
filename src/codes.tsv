@@ -271,3 +271,4 @@ KS_DROPPED	Comparison whose answer is dropped	A comparison alone on a line is wo
 KS_ELSE_RETURN	Else after a branch that leaves	Every branch before the else leaves, so what follows runs only when none was taken, with or without the else.	Remove the else and write its lines after the if.
 KS_NOT_CALLED	Function printed instead of called	A function name without () is the function itself, which prints as <function>.	Add () after the name.
 KS_UNUSED	Declared and never used	An import, a binding, a function or a parameter that nothing reads is often a slip or a leftover.	Remove it, use it, or start the name of a binding or parameter with _.
+KS_START	No program can be started here	process.start runs a program beside the script, which needs a run that ends it: kscript run without --listen, or a test, with the developer CLI.	Use process.run, which waits for the program. A site and a built program cannot use process.start.

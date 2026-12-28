@@ -34,6 +34,16 @@ pub(crate) fn end_with_run() {
     ENDS_WITH_RUN.store(true, Ordering::Relaxed);
 }
 
+/// Set by a run that answers requests. It starts no program beside itself, as
+/// one would outlive the request that started it.
+#[cfg(feature = "testing")]
+static SERVES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(feature = "testing")]
+pub(crate) fn serves() {
+    SERVES.store(true, Ordering::Relaxed);
+}
+
 /// Whether a program goes under a guard, which ends it when this process ends,
 /// however that is: a signal leaves no time limit and no other way to.
 #[cfg(feature = "testing")]
@@ -136,9 +146,13 @@ pub fn run(
     // A program that was started before: wait for it, stop it or kill it.
     // Only the reviewed adapter can say how, so only it can name one.
     if let Some(end) = text("end")? {
+        #[cfg(not(feature = "testing"))]
+        return Err(not_here(end, deadline));
+        #[cfg(feature = "testing")]
         let Val::Int(id) = part("id") else {
             return Err("KS_TYPE");
         };
+        #[cfg(feature = "testing")]
         return background::end(*id, end, deadline);
     }
     let path = chosen(programs, text("program")?)?;
@@ -197,15 +211,32 @@ pub fn run(
     let command = command(&folder, path, args, variables)?;
     match part("start") {
         Val::Bool(true) if show => Err("KS_ARGUMENT"),
-        Val::Bool(true) => background::start(command, input),
+        Val::Bool(true) => {
+            #[cfg(feature = "testing")]
+            if under_guard() && !SERVES.load(Ordering::Relaxed) {
+                return background::start(command, input);
+            }
+            let _ = (command, input);
+            Err("KS_START")
+        }
         _ => finish(command, deadline, input, show),
     }
 }
 
+#[cfg(feature = "testing")]
 pub(crate) use background::end_all;
+/// Nothing is ever started to run beside the script here.
+#[cfg(not(feature = "testing"))]
+pub(crate) fn end_all() {}
+
+#[cfg(not(feature = "testing"))]
+fn not_here(_: &str, _: Instant) -> &'static str {
+    "KS_START"
+}
 
 /// Programs that run beside the script, for `process.start`. All end with the
 /// run.
+#[cfg(feature = "testing")]
 mod background {
     use super::*;
     use std::{
@@ -250,23 +281,21 @@ mod background {
         (reading, held)
     }
 
-    #[cfg_attr(feature = "testing", allow(unused_mut))]
-    pub(super) fn start(mut command: Command, input: Option<String>) -> Checked<Val> {
+    pub(super) fn start(command: Command, input: Option<String>) -> Checked<Val> {
         if input.as_ref().is_some_and(|input| input.len() > MAX_BYTES) {
             return Err(LIMIT);
         }
         let permit = Permit::acquire()?;
         let input = input.map(String::into_bytes);
-        #[cfg(feature = "testing")]
+        // Only the test of this module starts one without a guard.
         let (mut command, input, guarded) = match super::under_guard() {
             true => {
-                let (guard, framed) = crate::test_runner::calls::guarded(&command, input)?;
+                let (mut guard, framed) = crate::test_runner::calls::guarded(&command, input)?;
+                crate::test_runner::calls::started(&mut guard);
                 (guard, Some(framed), true)
             }
             false => (command, input, false),
         };
-        #[cfg(not(feature = "testing"))]
-        let guarded = false;
         command
             .stdin(if input.is_some() {
                 Stdio::piped()
@@ -732,7 +761,7 @@ pub(crate) fn terminate<T: Send + 'static>(mut child: Child, permit: T) {
 #[cfg(test)]
 mod tests;
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, unix, feature = "testing"))]
 #[test]
 fn a_started_program_is_waited_for_stopped_and_ended_with_the_run() {
     let shell = |script: &str| {

@@ -22,6 +22,8 @@ pub(crate) const GUARD: &str = "KSCRIPT_TEST_GUARD";
 
 /// The same for a program of `process.run`: it gets only its own variables.
 pub(super) const PLAIN: &str = "process";
+/// One of `process.start`: what it leaves running ends with it too.
+pub(super) const STARTED: &str = "started";
 
 /// Whether this is a folder of built programs, the only thing a guard removes:
 /// `kscript-built-` and 32 hex digits, directly among the temporary files.
@@ -68,7 +70,8 @@ pub(super) fn framed_bytes(input: &[u8]) -> Vec<u8> {
 pub(crate) fn watch_over(folder: OsString) -> ! {
     // A handler that does nothing, not an ignored signal: the program would
     // inherit that.
-    let plain = folder == PLAIN;
+    let started = folder == STARTED;
+    let plain = started || folder == PLAIN;
     let folder = if plain { OsString::new() } else { folder };
     if ctrlc::set_handler(|| {}).is_err() || !(folder.is_empty() || built(Path::new(&folder))) {
         std::process::exit(3);
@@ -125,6 +128,10 @@ pub(crate) fn watch_over(folder: OsString) -> ! {
                     .args(["-KILL", &std::process::id().to_string()])
                     .status();
             }
+            #[cfg(unix)]
+            if started {
+                kill_group(child.id());
+            }
             std::process::exit(status.code().unwrap_or(3));
         }
         if gone.load(Ordering::Relaxed) {
@@ -163,12 +170,17 @@ pub(super) fn stop(child: &mut std::process::Child) {
     }
     // And its group, for one that had already lost its parent. Only a program
     // under a guard leads a group.
-    let _ = Command::new("/bin/kill")
-        .args(["-KILL", "--", &format!("-{}", child.id())])
-        .stderr(Stdio::null())
-        .status();
+    kill_group(child.id());
     let _ = child.kill();
     let _ = child.wait();
+}
+
+#[cfg(unix)]
+fn kill_group(leader: u32) {
+    let _ = Command::new("/bin/kill")
+        .args(["-KILL", "--", &format!("-{leader}")])
+        .stderr(Stdio::null())
+        .status();
 }
 
 /// The programs that this one started.

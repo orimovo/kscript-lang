@@ -335,7 +335,7 @@ Not built. Each gets its own change.
 
 | Ability | Shape |
 | --- | --- |
-| A terminal for a started program | `process.start(.., terminal: true)`. `process.start` itself, with `wait`, `stop` and `kill`, is built |
+| A terminal for a started program | `process.start(.., terminal: true)`. `process.start` itself, with `->wait`, `->stop` and `->kill`, is built: in `kscript run` without `--listen` and in tests, elsewhere `KS_START` |
 
 ## What a part prints, and its budget
 

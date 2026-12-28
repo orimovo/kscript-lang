@@ -414,6 +414,11 @@ pub(crate) fn guarded(
     Ok((guard, guard::framed_bytes(&input.unwrap_or_default())))
 }
 
+/// Says that the program under this guard is one of `process.start`.
+pub(crate) fn started(guard: &mut Command) {
+    guard.env(guard::GUARD, guard::STARTED);
+}
+
 /// The `--listen` address of the run.
 pub(super) fn listen_address() -> std::result::Result<String, &'static str> {
     let test = lock(&FILE);

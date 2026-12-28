@@ -575,6 +575,10 @@ pub fn run<T, E, F: Fn() -> Result<T, E>>(
     error_code: fn(&E) -> &str,
 ) -> Result<T, E> {
     let serve = HOST.with_borrow(|host| host.serve);
+    #[cfg(feature = "testing")]
+    if serve || HOST.with_borrow(|host| host.listen.is_some()) {
+        crate::process::serves();
+    }
     if serve {
         crate::log::ready();
         crate::runtime::serving();

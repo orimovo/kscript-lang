@@ -40,6 +40,13 @@ impl Drop for Project {
 }
 
 impl Project {
+    /// Whether the adapter of the catalogue in use has `process.start`, which
+    /// came after the released one.
+    fn starts_programs(&self) -> bool {
+        let source = self.0.join("app/libs/process/src/index.kscript");
+        fs::read_to_string(source).is_ok_and(|source| source.contains("fn start("))
+    }
+
     fn new(test: &str) -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let name = format!(
@@ -1309,14 +1316,26 @@ fn testSite() {
 #[cfg(target_os = "linux")]
 #[test]
 fn what_run_starts_ends_when_run_is_told_to_stop() {
+    for signal in ["-TERM", "-INT"] {
+        let call = "let done = process.run([\"-c\", COMMAND], timeout: 60s)\necho done.code\n";
+        stopped_run(call, signal);
+    }
+    if Project::new("").starts_programs() {
+        let call = "let one = process.start([\"-c\", COMMAND])\necho one->wait(60s).code\n";
+        stopped_run(call, "-TERM");
+    }
+}
+
+/// A shell of the run starts a program of its own, whose id the test reads.
+#[cfg(target_os = "linux")]
+fn stopped_run(call: &str, signal: &str) {
     let p = Project::new("");
     let pid = p.0.join("work/pid");
+    let command = format!("\"sleep 30 & echo $! > {}; wait\"", pid.display());
+    let call = call.replace("COMMAND", &command);
     p.write(
         "app/main.kscript",
-        &format!(
-            "import \"kscript/process\" as process\nlet done = process.run([\"-c\", \"echo $$ > {}; exec sleep 30\"], timeout: 60s)\necho done.code\n",
-            pid.display()
-        ),
+        &format!("import \"kscript/process\" as process\n{call}"),
     );
     let out = p.command(&["lock", "main.kscript"]).output().unwrap();
     assert!(
@@ -1344,7 +1363,7 @@ fn what_run_starts_ends_when_run_is_told_to_stop() {
     }
     assert!(!id.is_empty());
     let told = Command::new("/bin/kill")
-        .args(["-TERM", &run.id().to_string()])
+        .args([signal, &run.id().to_string()])
         .status()
         .unwrap();
     assert!(told.success());
@@ -1360,4 +1379,42 @@ fn what_run_starts_ends_when_run_is_told_to_stop() {
         wait();
     }
     panic!("{id} is still there");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_site_starts_no_program_beside_its_requests() {
+    let p = Project::new("");
+    if !p.starts_programs() {
+        return;
+    }
+    p.write(
+        "app/main.kscript",
+        "import \"kscript/process\" as process\nprocess.start([\"-c\", \"exit 0\"])\necho \"came back\"\n",
+    );
+    let out = p.command(&["lock", "main.kscript"]).output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let shell = format!("sh={}", fs::canonicalize("/bin/sh").unwrap().display());
+    let said = |command: &str| {
+        let words = [
+            command,
+            "main.kscript",
+            "--exec",
+            &shell,
+            "--listen",
+            "127.0.0.1:0",
+        ];
+        let out = p.command(&words).output().unwrap();
+        assert!(!out.status.success());
+        String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr)
+    };
+    let run = said("run");
+    assert!(run.contains("KS_START"), "{run}");
+    // `serve` names no error of the entry, but the line after the call must not run.
+    let serve = said("serve");
+    assert!(!serve.contains("came back"), "{serve}");
 }
