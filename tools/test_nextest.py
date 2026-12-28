@@ -3,10 +3,32 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from nextest import install
+from io import BytesIO
+from unittest.mock import patch
+from urllib.error import HTTPError
+
+from nextest import download, install
 
 
 class Install(unittest.TestCase):
+    @patch("nextest.time.sleep")
+    @patch("nextest.urllib.request.urlopen")
+    def test_transient_gateway_error(self, fetch, sleep):
+        fetch.side_effect = [HTTPError("url", 504, "timeout", {}, BytesIO()), BytesIO(b"archive")]
+        self.assertEqual(download("url"), b"archive")
+        self.assertEqual(fetch.call_count, 2)
+        sleep.assert_called_once_with(1)
+
+    @patch("nextest.time.sleep")
+    @patch("nextest.urllib.request.urlopen")
+    def test_download_failures_are_bounded(self, fetch, sleep):
+        for code, count in ((404, 1), (503, 3)):
+            fetch.reset_mock()
+            fetch.side_effect = HTTPError("url", code, "error", {}, BytesIO())
+            with self.assertRaises(HTTPError):
+                download("url")
+            self.assertEqual(fetch.call_count, count)
+
     def test_writes_when_missing_or_different(self):
         with tempfile.TemporaryDirectory() as tmp:
             dest = Path(tmp) / "cargo-nextest"

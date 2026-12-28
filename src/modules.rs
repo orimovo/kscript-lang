@@ -508,6 +508,19 @@ impl Module {
                 .is_some_and(|m| m["name"] == "kscript/http")
     }
 
+    /// Reviewed adapters whose `listed` and (where defined) `errorPage`
+    /// return empty values with no policy. Count even environment headers.
+    #[cfg(feature = "host")]
+    pub(crate) fn empty_http_policy(&self, root: &Module) -> bool {
+        self.http_adapter()
+            && HTTP_ADAPTERS[5..=6].contains(&self.source.digest())
+            && root
+                .manifest
+                .as_ref()
+                .and_then(|m| m.get("httpPolicy"))
+                .is_none_or(|p| p.as_object().is_some_and(|fields| fields.is_empty()))
+    }
+
     #[cfg(feature = "host")]
     pub(crate) fn files_adapter(&self) -> bool {
         self.package() == Some("kscript/io") && self.host_adapter()

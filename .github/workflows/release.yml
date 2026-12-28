@@ -49,6 +49,7 @@ jobs:
     # A called workflow cannot exceed its caller: ci-ok reads this run's jobs.
     permissions:
       actions: read
+      pull-requests: read
       contents: read
 
   # The pinned catalogue must pass the compatibility tests at this commit.

@@ -9,6 +9,7 @@ import sys
 import tempfile
 import zipfile
 
+INTEL = "x86_64-apple-darwin"
 DARWIN = "aarch64-apple-darwin"
 MUSL = "x86_64-unknown-linux-musl"
 LIMIT = 128 * 1024 * 1024
@@ -21,6 +22,9 @@ def smaller():
 
 
 def recipe(profile, system, arch, *, native_ci=True):
+    if (system, arch) == ("macOS", "ARM64") and profile in ("intel-dev", "intel-minimal"):
+        command, flags = recipe(profile.removeprefix("intel-"), "macOS", "X64", native_ci=native_ci)
+        return command + ["--target", INTEL], flags
     if profile in ("macos-prod", "macos-dev") and (system, arch) == ("Linux", "X64"):
         command, flags = recipe("minimal" if profile == "macos-prod" else "dev", "macOS", "X64", native_ci=False)
         return command + ["--target", DARWIN], flags
@@ -67,6 +71,9 @@ def identity(command, flags):
     # Scurry also checks the runner image, CPU, repository inputs and workflow,
     # including the pinned Debian image and catalogue digest.
     values = [str(Path.cwd()), command, flags, settings]
+    if INTEL in command:
+        values.append(subprocess.check_output(["xcodebuild", "-version"], text=True))
+        values.append(subprocess.check_output(["xcrun", "--show-sdk-version"], text=True))
     for tool in ("rustc", "cargo"):
         values.append(subprocess.check_output([tool, "-vV"], text=True))
     return "ci-profile-" + hashlib.sha256(json.dumps(values, sort_keys=True).encode()).hexdigest()
@@ -74,7 +81,7 @@ def identity(command, flags):
 
 def names(profile, system):
     ext = ".exe" if system == "Windows" else ""
-    binaries = ("kscript", "kscript-fmt", "kscript-css") if profile in ("dev", "macos-dev") else ("kscript",)
+    binaries = ("kscript", "kscript-fmt", "kscript-css") if profile in ("dev", "macos-dev", "intel-dev") else ("kscript",)
     return [name + ext for name in binaries]
 
 
@@ -107,10 +114,14 @@ def install(path, folder, expected):
 
 def main(mode, profile):
     system = os.environ["RUNNER_OS"]
-    command, flags = recipe(profile, system, os.environ["RUNNER_ARCH"], native_ci=mode != "build-full")
+    arch = os.environ["RUNNER_ARCH"]
+    path = Path("target") / f"preflight-{profile}.zip"
+    if mode == "install" and (system, arch) == ("macOS", "X64") and profile in ("intel-dev", "intel-minimal"):
+        # The native verifier installs the cross-build into its normal release directory.
+        return install(path, Path("target/release"), names(profile, system))
+    command, flags = recipe(profile, system, arch, native_ci=mode != "build-full")
     target = command[command.index("--target") + 1] if "--target" in command else ""
     folder = Path("target") / target / "release"
-    path = Path("target") / f"preflight-{profile}.zip"
     if mode in ("build", "build-full"):
         subprocess.run(command, env=dict(os.environ, **flags), check=True)
     elif mode in ("save", "restore"):

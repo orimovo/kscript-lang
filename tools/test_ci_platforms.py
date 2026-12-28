@@ -150,14 +150,14 @@ class GateTests(unittest.TestCase):
         self.jobs = gate.split("needs: [")[1].split("]")[0].split(", ")
 
     def passes(self, os=ci_platforms.FULL, event="pull_request", catalogue="true", felt="true", passed="90", docs="false",
-               native="true", **results):
+               native="true", candidate="", **results):
         needs = {job: {"result": results.get(job.replace("-", "_"), "success"), "outputs": {}} for job in self.jobs}
         needs["platforms"]["outputs"] = {
             "os": json.dumps(os), "catalogue": catalogue, "libraries": felt, "docs": docs} if os else {}
         needs["libraries"]["outputs"] = {} if passed is None else {"passed": passed}
         run = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", self.step],
                              env={"PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin", "EVENT": event,
-                                  "NATIVE": native, "NEEDS": json.dumps(needs)}, capture_output=True, text=True)
+                                  "CANDIDATE": candidate, "NATIVE": native, "NEEDS": json.dumps(needs)}, capture_output=True, text=True)
         return run.returncode == 0
 
     def test_every_other_job_is_needed(self):
@@ -172,6 +172,9 @@ class GateTests(unittest.TestCase):
                     self.assertFalse(self.passes(**{job.replace("-", "_"): result}))
 
     def test_native_checks_require_an_explicit_exemption(self):
+        self.assertTrue(self.passes(candidate="a" * 40, package_intel="skipped"))
+        self.assertFalse(self.passes(candidate="a" * 40, package_intel="failure"))
+        self.assertFalse(self.passes(native="false", package_intel="skipped"))
         self.assertTrue(self.passes(native="false", package_native="skipped"))
         self.assertFalse(self.passes(native="false", package_native="failure"))
         self.assertFalse(self.passes(native="", package_native="skipped"))
