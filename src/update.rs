@@ -362,7 +362,9 @@ pub fn run(words: &[String], human: bool) -> Result<ExitCode> {
     let computer = Alone;
     let exe = env::current_exe().map_err(|_| failure())?;
     // This also checks that setup installed the command.
-    let fetched = bootstrap(&exe, "", false)?.stderr(Stdio::inherit()).output();
+    let fetched = bootstrap(&exe, "", false)?
+        .stderr(Stdio::inherit())
+        .output();
     let fetched = fetched
         .ok()
         .filter(|done| done.status.success() && done.stdout.len() <= 65536)
