@@ -21,11 +21,44 @@ pub fn clean(s: &str) -> String {
         .collect()
 }
 
+/// Whether to colour what goes to a stream. `NO_COLOR` turns it off,
+/// `FORCE_COLOR` turns it on, and else only a terminal that can has it.
+pub fn colour(terminal: bool) -> bool {
+    wanted(terminal, |name| std::env::var(name).ok())
+}
+
+fn wanted(terminal: bool, variable: impl Fn(&str) -> Option<String>) -> bool {
+    let set = |name: &str| variable(name).filter(|value| !value.is_empty());
+    if set("NO_COLOR").is_some() {
+        return false;
+    }
+    match set("FORCE_COLOR") {
+        Some(force) => force != "0",
+        None => terminal && set("TERM").is_none_or(|term| term != "dumb"),
+    }
+}
+
+/// `text` in one of the terminal's colours: 31 red, 32 green, 33 yellow.
+pub fn paint(on: bool, colour: u8, text: &str) -> String {
+    match on {
+        true => format!("\x1b[{colour}m{text}\x1b[0m"),
+        false => text.to_owned(),
+    }
+}
+
 /// One mistake in full, or several as a list.
 pub fn diagnostics(report: &Value) {
     eprint!("{}", fixed(report));
     match report["diagnostics"].as_array().map(Vec::as_slice) {
-        Some([error]) if report["more"].is_null() => eprint!("{}", crate::codes::render(error)),
+        Some([error]) if report["more"].is_null() => {
+            let shown = crate::codes::render(error);
+            let on = colour(std::io::stderr().is_terminal());
+            // Only the word and code that open it, never what the program says.
+            match shown.split_once(':') {
+                Some((head, rest)) => eprint!("{}:{rest}", paint(on, 31, head)),
+                None => eprint!("{shown}"),
+            }
+        }
         _ => eprint!("{}", mistakes(report)),
     }
 }
@@ -504,5 +537,25 @@ fn why(value: &Value) {
     ] {
         let value = if value.is_empty() { "none" } else { &value };
         println!("  {label:<11} {value}");
+    }
+}
+
+#[cfg(test)]
+mod colour_tests {
+    #[test]
+    fn colour_follows_the_terminal_and_what_the_person_set() {
+        let with = |terminal, set: &[(&str, &str)]| {
+            super::wanted(terminal, |name| {
+                let found = set.iter().find(|(key, _)| *key == name);
+                found.map(|(_, value)| (*value).to_owned())
+            })
+        };
+        assert!(with(true, &[]));
+        assert!(!with(false, &[]));
+        assert!(!with(true, &[("NO_COLOR", "1"), ("FORCE_COLOR", "1")]));
+        assert!(with(true, &[("NO_COLOR", "")]));
+        assert!(with(false, &[("FORCE_COLOR", "1")]));
+        assert!(!with(true, &[("FORCE_COLOR", "0")]));
+        assert!(!with(true, &[("TERM", "dumb")]));
     }
 }

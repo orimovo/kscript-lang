@@ -4,6 +4,7 @@
 use crate::modules;
 use crate::{Result, codes, json::json};
 use serde_json::Value;
+use std::io::IsTerminal;
 use std::{
     fs,
     io::{Read, Write},
@@ -267,14 +268,16 @@ fn show(out: &mut impl Write, file: &Path, case: &Value) -> std::io::Result<()> 
     let clean = crate::terminal::clean;
     let failed = case["passed"] == false;
     let skipped = case["skipped"].as_str();
+    let on = crate::terminal::colour(std::io::stdout().is_terminal());
+    let (colour, word) = match (failed, skipped) {
+        (true, _) => (31, "FAIL"),
+        (false, Some(_)) => (33, "SKIP"),
+        _ => (32, "PASS"),
+    };
     write!(
         out,
         "{}  {}  {}",
-        match (failed, skipped) {
-            (true, _) => "FAIL",
-            (false, Some(_)) => "SKIP",
-            _ => "PASS",
-        },
+        crate::terminal::paint(on, colour, word),
         clean(&file.to_string_lossy()),
         clean(case["name"].as_str().unwrap_or_default())
     )?;
