@@ -3275,7 +3275,7 @@ The [tests](../tests/named_routes.rs) cover both backends, diagnostics with span
 
 A library can say what the lines of its fenced block look like, so that `kscript check` and the editor report a mistake before the block is read. The rules are data: the text that a private function `docblockLines` beside `docblock` returns as a fence. It is read from the source and never called:
 
-````kscript fragment
+````text
 fn docblockLines(): string => ```text
 ! An edge needs a node on each side /\s*\w+\s*->\s*/
 one-way /\s*\w+\s*->\s*\w+/
