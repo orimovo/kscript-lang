@@ -424,7 +424,7 @@ Without `kscript/settings` in the project the file holds a plain interface with 
 kscript make app my-shop --template ../skeleton
 ```
 
-The new folder gets the files of yours. `{{Name}}`, `{{name}}` and `{{file}}` in a file or its name become `MyShop`, `myShop` and `my-shop`. Hidden files other than `.gitignore`, `.dockerignore`, `.env.example` and `.vscode` stay behind, so no `.env` is copied, and links and build output do too. A template is a folder on your machine: nothing is downloaded and nothing runs. It holds text files, 2,000 and 16 MiB at most.
+The new folder gets the files of yours, and the command lists each one. `--dry-run` lists them and writes nothing. `{{Name}}`, `{{name}}` and `{{file}}` in a file or its name become `MyShop`, `myShop` and `my-shop`. Hidden files other than `.gitignore`, `.dockerignore`, `.env.example` and `.vscode` stay behind, so no `.env` is copied, and links and build output do too. A template is a folder on your machine: nothing is downloaded and nothing runs. It holds text files, 2,000 and 16 MiB at most.
 
 ## Your own kinds of file
 

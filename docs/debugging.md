@@ -220,7 +220,7 @@ A question reads and never acts, so asking twice gives the same answer.
 | A function that only reads, such as `tax(price)` | A function that prints, asks the host, keeps values between calls or runs in parallel (`KS_DEBUG_EFFECT`) |
 | Lambdas inside such a call | Comparing, measuring or revealing a hidden value (`KS_DEBUG_HIDDEN`) |
 
-**The debug console also calls function values**, and the functions written inside the paused one. Only what you type there does, never a watch or a hover that runs by itself. It still only reads: a function value that prints, asks the host, keeps values or reveals a hidden one is stopped when it gets there, within the same limits.
+**The debug console also calls function values**, and the functions written inside the paused one. Only what you type there does, never a watch or a hover that runs by itself. It still only reads: a function value that prints, asks the host, keeps values or reveals a hidden one is stopped when it gets there, within the same limits. A function value that takes a struct with a hidden field is refused too, even where it does not use the field.
 
 The compiler looks at everything a function can reach, and refuses it before it runs. The message says why:
 

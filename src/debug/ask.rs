@@ -184,6 +184,9 @@ fn run(answer: &Answer, values: &[Val], typed: bool) -> Result<Val, Value> {
                 .flatten();
             refused = if unread && !typed {
                 Some(called())
+            } else if unread && matches!(op, Op::Raise) {
+                // As for a `throw` that the question itself has.
+                Some(mistake(EFFECT, "Nothing is thrown while paused."))
             } else if let Some((_, does, code)) = acts.filter(|_| unread) {
                 let message = format!("A function that {does} is not called while paused.");
                 Some(mistake(code, &message))
