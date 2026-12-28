@@ -367,50 +367,75 @@ pub struct Kept {
     peer: IpAddr,
 }
 
-/// Whether the end of this request is beyond doubt, so that what follows it
-/// starts another one. `body` is all that was read behind the head.
-fn reusable(head: &str, body: &[u8]) -> bool {
-    let Some(lines) = head.strip_suffix("\r\n\r\n") else {
-        return false;
-    };
-    let mut lines = lines.split("\r\n");
-    let first = lines.next().unwrap_or_default();
+/// The head of a message that leaves no doubt where it ends: its first line,
+/// the other lines without `Connection`, the declared length, and whether it
+/// asks to close. One `name: value` to a line, so nothing reads two ways.
+type Framed<'a> = (&'a str, String, Option<u64>, bool);
+
+fn framed(head: &str) -> Option<Framed<'_>> {
     let plain = |line: &str| !line.chars().any(|c| c.is_control() && c != '\t');
-    if !first.ends_with(" HTTP/1.1") || first.starts_with("CONNECT ") || !plain(first) {
-        return false;
-    }
-    let mut length = None;
+    let mut lines = head.split("\r\n");
+    let first = lines.next().filter(|line| plain(line))?;
+    let (mut rest, mut length, mut close) = (String::new(), None, false);
     for line in lines {
-        // No folded line, and no space where a name could be read two ways.
-        let Some((name, value)) = line.split_once(':') else {
-            return false;
-        };
+        let (name, value) = line.split_once(':')?;
         if name.is_empty() || !name.bytes().all(|b| b.is_ascii_graphic()) || !plain(value) {
-            return false;
+            return None;
         }
         let is = |other: &str| name.eq_ignore_ascii_case(other);
         if is("transfer-encoding") || is("upgrade") || is("trailer") {
-            return false;
+            return None;
         }
         if is("connection") {
-            let close = |word: &str| word.trim().eq_ignore_ascii_case("close");
-            if value.split(',').any(close) {
-                return false;
-            }
+            let asks = |word: &str| word.trim().eq_ignore_ascii_case("close");
+            close |= value.split(',').any(asks);
+            continue;
         }
         if is("content-length") {
             let value = value.trim_matches([' ', '\t']);
-            let digits = !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit());
-            if length.is_some() || !digits {
-                return false;
+            if length.is_some() || !value.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
             }
-            length = value.parse::<usize>().ok();
-            if length.is_none() {
-                return false;
-            }
+            length = Some(value.parse().ok()?);
         }
+        rest.push_str("\r\n");
+        rest.push_str(line);
     }
-    body.len() == length.unwrap_or(0)
+    Some((first, rest, length, close))
+}
+
+/// Whether the end of this request is beyond doubt, so that what follows it
+/// starts another one. `body` is all that was read behind the head.
+fn reusable(head: &str, body: &[u8]) -> bool {
+    head.strip_suffix("\r\n\r\n")
+        .and_then(framed)
+        .is_some_and(|(first, _, length, close)| {
+            first.ends_with(" HTTP/1.1")
+                && !first.starts_with("CONNECT ")
+                && !close
+                && body.len() as u64 == length.unwrap_or(0)
+        })
+}
+
+/// The first part of a reply as it goes out on a connection that stays open:
+/// without its `Connection` lines. Nothing when the client could not tell
+/// where the reply ends, or when it says that something went wrong enough to
+/// start afresh.
+pub fn persistent(parts: [&[u8]; 2], more: u64, head_only: bool) -> Option<Vec<u8>> {
+    let end = crate::system::find(parts[0], b"\r\n\r\n")?;
+    let (first, rest, length, _) = framed(std::str::from_utf8(&parts[0][..end]).ok()?)?;
+    let status: u16 = first.strip_prefix("HTTP/1.1 ")?.get(..3)?.parse().ok()?;
+    if !(200..500).contains(&status) || matches!(status, 400 | 408 | 413 | 431) {
+        return None;
+    }
+    let inline = &parts[0][end + 4..];
+    let body = inline.len() as u64 + parts[1].len() as u64 + more;
+    let ends = if head_only || matches!(status, 204 | 304) {
+        body == 0
+    } else {
+        length == Some(body)
+    };
+    ends.then(|| [first.as_bytes(), rest.as_bytes(), b"\r\n\r\n", inline].concat())
 }
 
 /// A connection that has not sent its whole request. `since` starts again

@@ -1496,7 +1496,10 @@ The server takes the next request from a connection only when the ends of this r
 | Room | A waiting connection counts for its address until another of that address needs the place, or the server is full |
 | Never | Through the `--https` front |
 
-A proxy that keeps connections to the server must give up an idle one before 3 s.
+A proxy that reuses its connections to the server must do two things:
+
+* Give up an idle one before 3 s, such as `keepalive 2s` in Caddy or `keepalive_timeout 2s` in an nginx `upstream`. Otherwise it can send a request on a connection that the server has just closed, and it may not send a `POST` again.
+* Open a new one when the server closes, which it can after any answer.
 
 **Repeated headers.** The host accepts a repeated list field (`X-Forwarded-For`, `Cookie`, `Connection`), joined with commas, because a proxy may add one. A repeat of `Host`, `Origin`, `Upgrade`, `Content-Length`, `Transfer-Encoding` or `Sec-WebSocket-*` is still a 400. The library that parses the head for the app is separate and stricter: the pinned `kscript/socket` (`catalog/473.1`) joins a repeated `Connection`, `Cookie` or `X-Forwarded-For` and returns null for any other repeated name.
 

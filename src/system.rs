@@ -3457,64 +3457,6 @@ fn push_with(bytes: &[u8], write: &mut dyn FnMut(&[u8]) -> io::Result<usize>) ->
     Ok(sent)
 }
 
-/// The first part of a reply as it goes out on a connection that stays open:
-/// without its `Connection` lines. Nothing when the client could not tell
-/// where the reply ends, or when it says that something went wrong enough to
-/// start afresh.
-fn persistent(parts: [&[u8]; 2], more: u64, head_only: bool) -> Option<Vec<u8>> {
-    let end = find(parts[0], b"\r\n\r\n")?;
-    let head = std::str::from_utf8(&parts[0][..end]).ok()?;
-    let inline = &parts[0][end + 4..];
-    let mut lines = head.split("\r\n");
-    let first = lines.next()?;
-    let status = status(first.as_bytes())?;
-    if !(200..500).contains(&status) || matches!(status, 400 | 408 | 413 | 431) {
-        return None;
-    }
-    let plain = |line: &str| !line.chars().any(|c| c.is_control() && c != '\t');
-    let mut out = first.to_owned();
-    let mut length = None;
-    if !plain(first) {
-        return None;
-    }
-    for line in lines {
-        let (name, value) = line.split_once(':')?;
-        if name.is_empty() || !name.bytes().all(|b| b.is_ascii_graphic()) || !plain(value) {
-            return None;
-        }
-        let is = |other: &str| name.eq_ignore_ascii_case(other);
-        if is("connection") {
-            continue;
-        }
-        if is("transfer-encoding") || is("upgrade") || is("trailer") {
-            return None;
-        }
-        if is("content-length") {
-            let value = value.trim();
-            let digits = !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit());
-            if length.is_some() || !digits {
-                return None;
-            }
-            length = Some(value.parse::<u64>().ok()?);
-        }
-        out.push_str("\r\n");
-        out.push_str(line);
-    }
-    let body = inline.len() as u64 + parts[1].len() as u64 + more;
-    let ends = if head_only || matches!(status, 204 | 304) {
-        body == 0
-    } else {
-        length == Some(body)
-    };
-    if !ends {
-        return None;
-    }
-    let mut out = out.into_bytes();
-    out.extend_from_slice(b"\r\n\r\n");
-    out.extend_from_slice(inline);
-    Some(out)
-}
-
 /// The same for a part of a reply, of which another part or the end follows.
 /// Linux can join the last one and the FIN in one TCP segment.
 #[cfg(all(target_os = "linux", feature = "host"))]
@@ -3576,7 +3518,7 @@ impl Host {
         let keep = keep.filter(|_| self.sockets.attached() && !unread && self.long.is_none());
         let more = rest.as_ref().map_or(0, crate::files::Rest::left);
         let lasting = keep.and_then(|(kept, head_only)| {
-            persistent(parts, more, head_only).map(|head| (kept, head))
+            crate::sockets::persistent(parts, more, head_only).map(|head| (kept, head))
         });
         let (again, parts) = match &lasting {
             Some((kept, head)) => (Some(*kept), [head.as_slice(), parts[1]]),
