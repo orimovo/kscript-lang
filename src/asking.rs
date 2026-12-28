@@ -139,6 +139,8 @@ fn named(sent: &str) -> String {
         "\u{1b}[B" => "down",
         "\u{1b}[C" => "right",
         "\u{1b}[D" => "left",
+        // Another key that sends a sequence, such as F5, has no name here.
+        _ if sent.starts_with('\u{1b}') => "",
         _ => return sent.chars().filter(|c| !c.is_control()).take(1).collect(),
     }
     .to_owned()
