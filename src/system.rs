@@ -267,6 +267,8 @@ struct Host {
     // Method and address of the request, and the pattern of its route.
     asked: String,
     route: String,
+    /// The project's own page for a request whose program ended.
+    error_page: String,
     // The socket whose event this request runs, held back from other workers.
     current: Option<u64>,
     // The socket this request upgraded. An error after the upgrade closes it.
@@ -334,14 +336,26 @@ fn bare(status: &str, text: &str) -> String {
 
 /// Answers a request whose program ended before it did. Without memory in time
 /// another try is worth it.
-fn failed(stream: &TcpStream, short: bool, page: &str) {
+fn failed(stream: &TcpStream, short: bool, page: &str, own: &str) {
     let until = Instant::now() + Duration::from_secs(1);
     let status = if short {
         "503 Service Unavailable\r\nRetry-After: 5"
     } else {
         "500 Internal Server Error"
     };
-    let reply = bare(status, page);
+    // The page holds nothing about the failure, and runs no script.
+    let reply = if page.is_empty() && !short && !own.is_empty() {
+        format!(
+            "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\n\
+                Content-Length: {}\r\nX-Content-Type-Options: nosniff\r\nCache-Control: no-store\r\n\
+                Cross-Origin-Resource-Policy: same-origin\r\n\
+                Content-Security-Policy: default-src 'none'; style-src 'self'; img-src 'self'\r\n\
+                Connection: close\r\n\r\n{own}",
+            own.len()
+        )
+    } else {
+        bare(status, page)
+    };
     if stream.set_nonblocking(false).is_ok()
         && send(TimedSocket(stream, until), reply.as_bytes(), until).is_ok()
     {
@@ -1569,6 +1583,7 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         | "hostServiceBytes" => 2,
         "hostEnv" | "hostStat" | "hostCreateFolder" | "hostAsk" | "hostAskHidden"
         | "hostPrintError" | "hostRoute" | "hostDigest" | "hostRandom" | "hostSetClock"
+        | "hostErrorPage"
         | "hostExtend" => 1,
         "hostList" | "hostCopy" | "hostReplace" | "hostAppend" | "hostMove" | "hostDelete"
         | "hostNote" | "hostTell" | "hostCookie" | "hostReadOrNull" => 2,
@@ -1663,6 +1678,7 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
                 | "hostPrintError"
                 | "hostTell"
                 | "hostRoute"
+                | "hostErrorPage"
         )
         && !matches!(args.as_slice(), [Val::Map(m)] if name == "hostSocket" && matches!(m.get("op"), Some(Val::Str(op)) if &**op == "next"))
     {
@@ -1823,6 +1839,11 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
                 crate::runtime::report(format_args!("{}", &**text));
             }
             Ok(Val::Bool(host.near))
+        }
+        ("hostErrorPage", [Val::Str(page)]) => {
+            host.error_page.clear();
+            host.error_page.push_str(page);
+            Ok(Val::Bool(true))
         }
         ("hostRoute", [Val::Str(pattern)]) => {
             host.route.clear();
@@ -3285,7 +3306,7 @@ impl Host {
     /// it, and the run ends here.
     fn full(&mut self) {
         if let Some(connection) = self.stream.take().filter(|c| c.http) {
-            failed(&connection.socket, true, "");
+            failed(&connection.socket, true, "", "");
             if connection.unread {
                 self.sockets.linger(connection.socket);
             }
@@ -3510,7 +3531,7 @@ impl Host {
             if let Some(connection) = stream.filter(|c| c.http) {
                 status = Some(if short { 503 } else { 500 });
                 let page = self.page(status, &failed);
-                self::failed(&connection.socket, short, &page);
+                self::failed(&connection.socket, short, &page, &self.error_page);
                 // A client that still sends its body would not see the reply.
                 if connection.unread {
                     self.sockets.linger(connection.socket);
