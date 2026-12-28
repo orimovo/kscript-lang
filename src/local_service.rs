@@ -108,6 +108,85 @@ pub(crate) fn check() -> Result<()> {
     }
 }
 
+/// The variable that asks for `--migrate`, for a server whose command is
+/// fixed. Only the process has it: no `.env` file and no project can set it.
+const SERVE_MIGRATE: &str = "KSCRIPT_SERVE_MIGRATE";
+/// The options of a `serve` that its migration gets too.
+const SHARED: [&str; 4] = ["--service", "--read-env", "--connect", "--memory"];
+/// What `db migrate` gets, once somebody asked for it.
+static ASKED: OnceLock<Vec<String>> = OnceLock::new();
+
+/// Whether this `serve` was asked to run the migrations that wait. Takes
+/// `--migrate` out of the arguments. Off unless the flag or the variable says
+/// otherwise.
+pub(crate) fn migrate_flag(args: &mut Vec<String>) -> Result<bool> {
+    if args.first().is_none_or(|action| action != "serve") {
+        return Ok(false);
+    }
+    let usage = |message: &str| diagnostic("KS_USAGE", message);
+    let before = args.len();
+    args.retain(|arg| arg != "--migrate");
+    let flag = args.len() < before;
+    let variable = match env::var_os(SERVE_MIGRATE) {
+        None => false,
+        Some(value) => match value.to_str() {
+            Some("1") => true,
+            Some("" | "0") => false,
+            _ => return Err(usage("KSCRIPT_SERVE_MIGRATE is 1 or 0")),
+        },
+    };
+    Ok(flag || variable)
+}
+
+/// Keeps what the migration of this `serve` needs. It runs once the program
+/// and its lock are checked, and before anything listens. `--service local`
+/// migrates by its own rules, so this is for a service that the person names.
+pub(crate) fn ask_to_migrate(args: &[String]) -> Result<()> {
+    let mut options = Vec::new();
+    for pair in args.windows(2) {
+        if !SHARED.contains(&pair[0].as_str()) {
+            continue;
+        }
+        let mut value = pair[1].clone();
+        if pair[0] == "--service" {
+            // `NAME=FILE` is the program of a library, such as a window.
+            if value.contains('=') {
+                continue;
+            }
+            // The migration runs in the folder of the project.
+            let full = std::path::absolute(&value);
+            value = text(&full.map_err(|_| diagnostic("KS_INPUT", "Cannot find --service"))?)?;
+        }
+        options.extend([pair[0].clone(), value]);
+    }
+    if !options.iter().any(|option| option == "--service") {
+        return Err(refused(
+            "--migrate needs the service that has the database",
+            "Add --service FILE, the path of kscript-services.".into(),
+        ));
+    }
+    // A server has its database where it has it. Who asked for the migrations
+    // by name has said yes to one on another machine.
+    options.push("--production".into());
+    let _ = ASKED.set(options);
+    Ok(())
+}
+
+/// The migrations that `serve --migrate` asked for, in the project at `root`.
+pub(crate) fn migrate_as_asked(root: &Path) -> Result<()> {
+    let Some(options) = ASKED.get() else {
+        return Ok(());
+    };
+    if !packages(root)?.contains_key("kscript/database") {
+        return Err(refused(
+            "--migrate needs kscript/database",
+            "Add it with kscript lib add kscript/database, or leave out --migrate.".into(),
+        ));
+    }
+    let help = "Run kscript db migrate --service FILE to see what waits.";
+    migrate_with(root, options, true, help)
+}
+
 /// Puts the program that starts in the place of `--service local`.
 /// The migrations that wait are for the caller, because the database may be
 /// one of the services that it starts first.
@@ -233,6 +312,12 @@ fn withhold(command: &mut std::process::Command, operator: bool) {
 /// Runs the migrations that wait, before the program listens. The command of
 /// the library does it, with the rights and the lock that it always has.
 fn migrate(root: &Path, program: &str, operator: bool) -> Result<()> {
+    let options = ["--service".to_owned(), program.to_owned()];
+    let help = "Run kscript db migrate --service local";
+    migrate_with(root, &options, operator, help)
+}
+
+fn migrate_with(root: &Path, options: &[String], operator: bool, help: &str) -> Result<()> {
     let folder = root.join("database/migrations");
     let is_source = |entry: std::io::Result<fs::DirEntry>| {
         entry.is_ok_and(|e| e.path().extension().is_some_and(|end| end == "kscript"))
@@ -246,7 +331,10 @@ fn migrate(root: &Path, program: &str, operator: bool) -> Result<()> {
             withhold(&mut command, operator);
             command
                 .current_dir(root)
-                .args(["db", "migrate", "--service", program, "--json"])
+                .args(["db", "migrate"])
+                .args(options)
+                .arg("--json")
+                .env_remove(SERVE_MIGRATE)
                 // Its tables are the same in each environment, and it knows
                 // no name that only the project has.
                 .env_remove("KSCRIPT_ENV")
@@ -254,7 +342,7 @@ fn migrate(root: &Path, program: &str, operator: bool) -> Result<()> {
                 .stderr(std::process::Stdio::inherit())
                 .output()
         })
-        .map_err(|_| failed("Run kscript db migrate --service local".into()))?;
+        .map_err(|_| failed(help.into()))?;
     let answer: Value = serde_json::from_slice(&output.stdout).unwrap_or_default();
     if let Some(problem) = answer["diagnostics"].get(0) {
         let mut error = problem.clone();

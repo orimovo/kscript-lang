@@ -656,6 +656,17 @@ The local site runs `record` once before launch and once on shutdown. Edit the r
 
 Use a separate `--step-exec` for each executable basename. Steps run in the project directory with a cleared environment. String commands split on whitespace. Use argument lists for spaces. Steps receive declared setup variables and required names only with a matching `--pass-env KEY` for each. Values come from the setup, process, selected file and base `.env`, in that order.
 
+#### Migrate as the server starts
+
+A server with a fixed command, such as a container, takes the flag or the variable:
+
+```sh
+kscript serve --migrate --service /srv/app/bin/kscript-services
+KSCRIPT_SERVE_MIGRATE=1 kscript serve --service /srv/app/bin/kscript-services
+```
+
+It needs `kscript/database` in the project and runs [`db migrate`](security.md#the-operator-runs-a-migration) before it listens. A migration that fails, or one that would delete data, stops the start. It does not set `KSCRIPT_ENV` for the migration. With `--service local` `serve` migrates already, and the flag changes nothing. A built program has no migration command.
+
 #### Databases and other services
 
 ```sh
