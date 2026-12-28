@@ -146,7 +146,6 @@ fn only_a_listed_database_is_reached() {
         r#""sql.on", "", "sql.query""#,
         r#""sql.on", "reports,secret", "sql.query""#,
         r#""sql.on""#,
-        // In front of another frame, where only the host writes.
         r#""stream", "1", "1000", "sql.on", "secret", "sql.query""#,
         r#""within", "1", "1000", "read", "sql.query""#,
     ] {

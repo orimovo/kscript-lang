@@ -25,9 +25,9 @@ pub fn run(command: &str, args: &[String], human: bool) -> Result<Option<ExitCod
         .and_then(|dir| dir.canonicalize())
         .map_err(|_| diagnostic("KS_INPUT", "Cannot read the project folder"))?;
     let entry = modules::app_main(&root)?.unwrap_or_else(|| root.join("main.kscript"));
-    let (options, words) = split(args)?;
+    let (options, words, locked) = split(args)?;
     // The command has the packages of the program, checked by the same lock.
-    modules::lock_auto(&modules::load(&entry, true)?, false)?;
+    modules::lock_auto(&modules::load(&entry, true)?, locked)?;
     let graph = modules::load_call(&entry, &program.library, &program.function, &words)?;
     // The settings of the project are checked first, with the values a run has.
     modules::environment::mode(modules::environment::Mode::Run);
@@ -97,16 +97,19 @@ fn runs_migrations(library: &str, words: &[String]) -> bool {
     library == "kscript/database" && matches!(action, Some("migrate" | "rollback" | "fresh"))
 }
 
-/// The options of KScript, and the words of the command.
-fn split(args: &[String]) -> Result<(Vec<String>, Vec<String>)> {
-    let (mut options, mut words) = (vec![], vec![]);
+/// The options of KScript, the words of the command, and whether `--locked`
+/// asks for the lock as it is, which then is not written.
+fn split(args: &[String]) -> Result<(Vec<String>, Vec<String>, bool)> {
+    let (mut options, mut words, mut locked) = (vec![], vec![], false);
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         if arg == "--" {
             words.extend(args.cloned());
             break;
         }
-        if OPTIONS.contains(&arg.as_str()) {
+        if arg == "--locked" {
+            locked = true;
+        } else if OPTIONS.contains(&arg.as_str()) {
             let value = args.next().ok_or_else(|| {
                 diagnostic("KS_COMMAND_USAGE", &format!("Write a value after {arg}"))
             })?;
@@ -115,7 +118,7 @@ fn split(args: &[String]) -> Result<(Vec<String>, Vec<String>)> {
             words.push(arg.clone());
         }
     }
-    Ok((options, words))
+    Ok((options, words, locked))
 }
 
 /// Writes the new source files the command made, all of them or none. They go

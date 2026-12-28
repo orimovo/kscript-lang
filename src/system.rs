@@ -2239,6 +2239,27 @@ fn folder_name(name: &str) -> bool {
         && !["temp", "known"].contains(&name)
 }
 
+/// The name and the folder of a flag value `NAME=DIR`. Any other value is a
+/// folder that has no name.
+pub(crate) fn named_flag(value: &str) -> (Option<&str>, &str) {
+    match value.split_once('=').filter(|(name, _)| folder_name(name)) {
+        Some((name, dir)) => (Some(name), dir),
+        None => (None, value),
+    }
+}
+
+/// The folder on the disk that a value of `--read`, `--write` or `--edit`
+/// grants. Whoever guards a folder reads the value as the run does.
+#[cfg(feature = "testing")]
+pub(crate) fn flag_folder(value: &str) -> Option<PathBuf> {
+    let dir = named_flag(value).1;
+    let path = match dir.strip_prefix("known:") {
+        Some(name) => known(name)?,
+        None => PathBuf::from(dir),
+    };
+    path.canonicalize().ok()
+}
+
 /// The folder and the file of a name `NAME:file`.
 fn further(name: &str) -> (Option<&str>, &str) {
     match name
@@ -2254,9 +2275,9 @@ impl Host {
     /// `--read DIR`, or `--read NAME=DIR` for a folder of its own name. Each
     /// is given once.
     fn grant_folder(&mut self, flag: &str, value: &str) -> Checked<()> {
-        let named = value.split_once('=').filter(|(name, _)| folder_name(name));
-        let (slots, dir) = match named {
-            Some((name, dir)) => {
+        let (named, dir) = named_flag(value);
+        let slots = match named {
+            Some(name) => {
                 let at = self.further.iter().position(|f| f.name == name);
                 let at = match at {
                     Some(at) => at,
@@ -2270,9 +2291,9 @@ impl Host {
                     None => return Err(DENIED),
                 };
                 let f = &mut self.further[at];
-                ([&mut f.read, &mut f.write, &mut f.edit], dir)
+                [&mut f.read, &mut f.write, &mut f.edit]
             }
-            None => ([&mut self.read, &mut self.write, &mut self.edit], value),
+            None => [&mut self.read, &mut self.write, &mut self.edit],
         };
         let [read, write, edit] = slots;
         let slot = match flag {

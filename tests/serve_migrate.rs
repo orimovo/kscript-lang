@@ -140,3 +140,68 @@ fn what_cannot_be_migrated_starts_no_server() {
     );
     refused(&failing, &SERVICE, Some("1"), "a migration failed");
 }
+
+/// `serve --locked` migrates against the lock as it is, and writes none.
+#[test]
+fn a_locked_serve_checks_the_lock_for_the_migration() {
+    let project = Project::new("locked", "kscript/database", SAYS);
+    let kscript = |words: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_kscript"))
+            .args(words)
+            .current_dir(&project.0)
+            .env_remove("CI")
+            .env_remove("KSCRIPT_ENV")
+            .output()
+            .unwrap()
+    };
+    // The served file is not the main program, whose package changes.
+    project.put("web.kscript", "echo 1\n");
+    fs::create_dir(project.0.join("other")).unwrap();
+    let library = json!({"schemaVersion": 1, "kind": "library", "name": "acme/other",
+        "version": "1.0.0", "exports": {".": "index.kscript"}});
+    project.put("other/kscript.json", &library.to_string());
+    project.put("other/index.kscript", "export fn one(): int => 1\n");
+    let manifest = json!({"schemaVersion": 1, "dependencies": {
+        "kscript/database": {"path": "tool"}, "acme/other": {"path": "other", "pin": null}}});
+    let manifest = manifest.to_string().replace(",\"pin\":null", "");
+    project.put("kscript.json", &manifest);
+    project.put(
+        "main.kscript",
+        "import \"acme/other\" as other\necho other.one()\n",
+    );
+    // `serve` reads the lock of development.
+    for entry in ["main.kscript", "web.kscript"] {
+        for flags in [&[][..], &["--env", "dev"]] {
+            assert!(
+                kscript(&[&["lock", entry], flags].concat())
+                    .status
+                    .success()
+            );
+        }
+    }
+    let locks =
+        || ["kscript.lock", "kscript.dev.lock"].map(|f| fs::read(project.0.join(f)).unwrap());
+    let lock = locks();
+    let serve = || {
+        let service = project.0.join("provider");
+        let service = service.to_str().unwrap();
+        let words = [
+            "serve",
+            "web.kscript",
+            "--port",
+            "0",
+            "--migrate",
+            "--service",
+            service,
+            "--locked",
+        ];
+        text(&kscript(&words))
+    };
+    let said = serve();
+    assert!(said.contains(RAN) && said.contains(STARTED), "{said}");
+    project.put("other/index.kscript", "export fn one(): int => 2\n");
+    let said = serve();
+    assert!(!said.contains(RAN) && !said.contains(STARTED), "{said}");
+    assert!(said.contains("KS_LOCK_DRIFT"), "{said}");
+    assert_eq!(locks(), lock);
+}

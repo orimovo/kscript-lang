@@ -868,7 +868,7 @@ fn command(
             }
             // Checked and locked, and nothing listens yet.
             #[cfg(feature = "ide")]
-            local_service::migrate_as_asked(modules[0].root())?;
+            local_service::migrate_as_asked(modules[0].root(), locked)?;
             // The page shows lines of the project. `--locked` is how a site in
             // use starts, so it never has one.
             #[cfg(feature = "ide")]

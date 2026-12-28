@@ -832,8 +832,7 @@ fn begins(fields: &[Val]) -> bool {
 }
 
 /// Whether a program may send this frame. `sql.on` reaches only a database
-/// that the application lists. `within` and `stream` stand in front of a frame
-/// that the host writes, so a program that sent one could hide what follows.
+/// that the application lists, and the host refuses its own words.
 fn allowed(args: &Val, databases: &str) -> Checked<()> {
     let Val::List(fields) = args else {
         return Ok(());

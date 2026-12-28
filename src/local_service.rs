@@ -173,10 +173,14 @@ pub(crate) fn ask_to_migrate(args: &[String]) -> Result<()> {
 }
 
 /// The migrations that `serve --migrate` asked for, in the project at `root`.
-pub(crate) fn migrate_as_asked(root: &Path) -> Result<()> {
+pub(crate) fn migrate_as_asked(root: &Path, locked: bool) -> Result<()> {
     let Some(options) = ASKED.get() else {
         return Ok(());
     };
+    let mut options = options.clone();
+    if locked {
+        options.push("--locked".to_owned());
+    }
     if !packages(root)?.contains_key("kscript/database") {
         return Err(refused(
             "--migrate needs kscript/database",
@@ -184,7 +188,7 @@ pub(crate) fn migrate_as_asked(root: &Path) -> Result<()> {
         ));
     }
     let help = "Run kscript db migrate --service FILE to see what waits.";
-    migrate_with(root, options, true, help)
+    migrate_with(root, &options, true, help)
 }
 
 /// Puts the program that starts in the place of `--service local`.
@@ -533,12 +537,8 @@ fn folder(args: &[String]) -> Result<PathBuf> {
     // Whoever may change every file could change the program too.
     let mut edits = args.windows(2).filter(|pair| pair[0] == "--edit");
     let holds = |pair: &[String]| {
-        // `NAME=DIR` as well: a folder of that name may hold it too.
-        let plain = pair[1].split_once('=').map_or(&*pair[1], |(_, dir)| dir);
-        [plain, &pair[1]].iter().any(|dir| {
-            let dir = Path::new(dir).canonicalize();
-            dir.is_ok_and(|dir| root.join(FOLDER[0]).join(FOLDER[1]).starts_with(dir))
-        })
+        let dir = crate::system::flag_folder(&pair[1]);
+        dir.is_some_and(|dir| root.join(FOLDER[0]).join(FOLDER[1]).starts_with(dir))
     };
     if edits.any(holds) {
         return Err(refused(
