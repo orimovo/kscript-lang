@@ -532,10 +532,18 @@ fn before_decides_for_every_ability_unless_it_answers_null() {
     p.ok(&["lock", "main.test.kscript"]);
     let out = p.ok(&["run", "main.test.kscript", "--locked"]);
     assert_eq!(out["output"], "edit bob\ndenied 403\ndenied 403");
-    // It returns `bool?`, and asks only for what every ability has.
+    // It returns `bool?`, and asks only for what every ability has, under
+    // the same names and types: a swapped pair would hand it the wrong one.
+    let swapped = head.replace(
+        "fn edit(ctx: string, note: Note): bool =>",
+        "fn give(target: string, ctx: string): bool => false\n    fn edit(ctx: string, note: Note): bool =>",
+    );
+    assert_eq!(p.code(&swapped)["code"], "KS_SIGNATURE");
     for bad in [
         "fn before(ctx: string): bool => true",
         "fn before(ctx: string, note: Note, more: int): bool? => null",
+        "fn before(who: string): bool? => null",
+        "fn before(ctx: string?): bool? => null",
     ] {
         let source = head.replace("policy Note {", &format!("policy Note {{\n    {bad}"));
         let source = source.replacen(
@@ -544,5 +552,25 @@ fn before_decides_for_every_ability_unless_it_answers_null() {
             1,
         );
         assert_eq!(p.code(&source)["code"], "KS_SIGNATURE", "{bad}");
+    }
+}
+
+#[test]
+fn before_is_refused_where_nothing_asks_it() {
+    let p = Project::new("before-unasked");
+    // As `kscript/policy` does: `allowed` is a method of the block itself.
+    let hook = "export fn optionalAllowed(self: Abilities, request: string): bool => false\n";
+    p.put("policy.kscript", &format!("{POLICY}{hook}"));
+    let head = "import './policy.kscript' as policy\npolicy Gate {\n";
+    let allowed = "    fn allowed(request: string): bool => true\n";
+    let before = "    fn before(request: string): bool? => false\n";
+    let edit = "    fn edit(request: string): bool => true\n";
+    for body in [
+        format!("{before}{allowed}"),
+        format!("{before}{allowed}{edit}"),
+        before.to_owned(),
+    ] {
+        let source = format!("{head}{body}}}\necho 1\n");
+        assert_eq!(p.code(&source)["code"], "KS_SIGNATURE", "{body}");
     }
 }

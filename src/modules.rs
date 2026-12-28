@@ -4030,6 +4030,46 @@ impl BlockRefs<'_> {
     }
 }
 
+/// Why the block cannot have this `before`. Its arguments are the first
+/// parameters of each ability, so an ability has them under the same names and
+/// types: matched by position alone, one with the two swapped would hand
+/// `before` the wrong person. A method that the library names, such as
+/// `allowed`, is no ability and is never asked about.
+#[cfg(feature = "host")]
+fn refused_before(
+    library: &[String],
+    children: &[syntax::Child],
+    before: &syntax::Function,
+) -> Option<&'static str> {
+    if before.result.as_deref() != Some("bool?") {
+        return Some("before returns bool?");
+    }
+    let mut abilities = 0;
+    for other in children {
+        let Some(method) = &other.method else {
+            continue;
+        };
+        if other.name == "before" {
+            continue;
+        }
+        if named_method(library, &other.name) {
+            return Some("before is asked for abilities only. Put its rule into the other method");
+        }
+        abilities += 1;
+        let same = |(one, two): (&syntax::Param, &syntax::Param)| {
+            one.name == two.name && one.ty == two.ty && one.optional == two.optional
+        };
+        if method.params.len() < before.params.len()
+            || !method.params.iter().zip(&before.params).all(same)
+        {
+            return Some(
+                "Every ability begins with the parameters of before, with the same names and types",
+            );
+        }
+    }
+    (abilities == 0).then_some("before decides for abilities, and this block has none")
+}
+
 /// `let #before = Book.before(ctx)` and `if #before != null { return #before }`,
 /// which stand before an ability. Neither name can be written in a source.
 #[cfg(feature = "host")]
@@ -4371,20 +4411,11 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
                 .iter()
                 .find(|child| child.name == "before")
                 .and_then(|child| Some((child, child.method.as_deref()?)));
-            if let Some((child, f)) = before {
-                let fits = |other: &syntax::Child| {
-                    other.method.as_ref().is_none_or(|ability| {
-                        other.name == "before"
-                            || named_method(library, &other.name)
-                            || ability.params.len() >= f.params.len()
-                    })
-                };
-                if (f.result.as_deref() != Some("bool?") || !children.iter().all(fits))
-                    && unknown.is_none()
-                {
-                    let message = "before returns bool? and takes the first parameters that every ability takes";
-                    unknown = Some((at, (child.start, child.end), "KS_SIGNATURE", message));
-                }
+            if let Some((child, f)) = before
+                && unknown.is_none()
+                && let Some(message) = refused_before(library, children, f)
+            {
+                unknown = Some((at, (child.start, child.end), "KS_SIGNATURE", message));
             }
             for child in children {
                 // A method the library names stays a block method.
