@@ -586,3 +586,48 @@ environment later(extends: live) { run(as: script) }"#,
     }
     assert!(!place.at("app/.kscript").exists());
 }
+
+// `config({jobs: "NAME"})` of an environment picks the file of its queue, for
+// the commands that a launch setup starts and for the others.
+#[test]
+fn an_environment_names_the_queue_file_it_uses() {
+    crate::support::needs_released_catalogue!();
+    let place = Place::new("queue");
+    place.put(
+        "app/environments.kscript",
+        r#"import "kscript/run" as environment
+environment here(default) { run(as: script) }
+environment mail { run(as: script); config({jobs: "mail"}) }
+environment path { run(as: script); config({jobs: "../mail"}) }
+environment address { run(as: script); config({jobs: "redis://127.0.0.1:6379"}) }
+environment taken { run(as: script); config({jobs: "identity"}) }"#,
+    );
+    for words in [
+        &["lib", "add", "kscript/run"][..],
+        &["deploy", "--lock"],
+        &["lock", "main.kscript"],
+    ] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_kscript"));
+        let output = command.current_dir(place.at("app")).args(words).output();
+        assert!(output.as_ref().unwrap().status.success(), "{output:?}");
+    }
+    place.ok();
+    let made = place.made();
+    assert_eq!(settings(&place), json!({"jobs": made.join("jobs.sqlite")}));
+    let own = made.join("queue-mail");
+    for words in [&RUN[..], &["schedule", "main.kscript"]] {
+        let _ = fs::remove_dir_all(&own);
+        let words = [words, &["--env", "mail", "--service", "local"]].concat();
+        place.run("app", &words);
+        let read = fs::read(own.join("kscript-services.json"));
+        let read: Value = serde_json::from_slice(&read.expect("settings")).unwrap();
+        assert_eq!(read, json!({"jobs": made.join("mail.sqlite")}), "{words:?}");
+        assert_eq!(mode(&own), 0o700);
+        assert_eq!(mode(&made.join("mail.sqlite")), 0o600);
+    }
+    // The one of the other environment is as it was.
+    assert_eq!(settings(&place), json!({"jobs": made.join("jobs.sqlite")}));
+    for name in ["path", "address", "taken"] {
+        place.refused(&[&RUN[..], &["--env", name]].concat());
+    }
+}

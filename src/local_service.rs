@@ -45,6 +45,8 @@ const STORES: [(&str, &str); 3] = [
 ];
 /// Only the owner can open this file, so what it names can be a secret.
 const VALUES: &str = ".env";
+/// Names of files here that a queue may not take.
+const TAKEN: [&str; 3] = ["database", "shared", "identity"];
 /// As the reader of these files has it.
 const LARGEST: u64 = 64 * 1024;
 const AUTH: &str = "kscript/auth";
@@ -138,6 +140,7 @@ pub(crate) fn expand(args: &mut Vec<String>) -> Result<Option<Migration>> {
     } else {
         folder(args)?
     };
+    let queue = queue(&folder, args)?;
     let packages = packages(&folder)?;
     // The store is for one person, and its links open on this computer only.
     if packages.contains_key(AUTH) && args.iter().any(|arg| arg == "--listen-public") {
@@ -146,7 +149,7 @@ pub(crate) fn expand(args: &mut Vec<String>) -> Result<Option<Migration>> {
             "Leave out --listen-public, or name a service with settings of its own: --service /path/to/kscript-services.".into(),
         ));
     }
-    let (program, server) = prepare(&folder, &packages, &bytes)?;
+    let (program, server) = prepare(&folder, &packages, &bytes, queue.as_deref())?;
     let program = text(&program)?;
     let waits = args[0] == "serve" && packages.contains_key("kscript/database");
     args[at + 1] = program.clone();
@@ -154,6 +157,27 @@ pub(crate) fn expand(args: &mut Vec<String>) -> Result<Option<Migration>> {
         Box::new(move |started: &[u16]| migrate(&folder, &program, own_database(server, started)))
             as Migration
     }))
+}
+
+/// The queue file that `config({jobs: "NAME"})` of the environment names. A
+/// name only: no path and no address, so it stays in the folder of the project.
+fn queue(root: &Path, args: &[String]) -> Result<Option<String>> {
+    let config = modules::commands::launch_config(root, args)?;
+    let Some(named) = config.as_ref().and_then(|values| values.get("jobs")) else {
+        return Ok(None);
+    };
+    let plain = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-';
+    named
+        .as_str()
+        .filter(|name| (1..=40).contains(&name.len()) && name.bytes().all(plain))
+        .filter(|name| !TAKEN.contains(name))
+        .map(|name| Some(name.to_owned()))
+        .ok_or_else(|| {
+            refused(
+                "config({jobs: ..}) takes the name of a queue for the local service",
+                "Write a name of small letters, digits and hyphens, such as \"mail\". database, shared and identity are taken. For another store, run a kscript-services with settings of your own: --service FILE".into(),
+            )
+        })
 }
 
 /// The packages that the project names.
@@ -603,6 +627,7 @@ fn prepare(
     root: &Path,
     packages: &Map<String, Value>,
     program: &[u8],
+    queue: Option<&str>,
 ) -> Result<(PathBuf, Option<SocketAddr>)> {
     let outer = root.join(FOLDER[0]);
     let path = outer.join(FOLDER[1]);
@@ -650,7 +675,11 @@ fn prepare(
             settings.insert(name.into(), json!(url));
             continue;
         }
-        let (new, store) = folder.store(name)?;
+        let file = match queue {
+            Some(queue) if name == "jobs" => queue,
+            _ => name,
+        };
+        let (new, store) = folder.store(file)?;
         if new {
             made.push(name);
         }
@@ -690,14 +719,32 @@ fn prepare(
         let _ = MAIL.set(outbox);
     }
     let settings = Value::Object(settings).to_string();
+    // The program reads the settings beside it. Each queue has a folder of its
+    // own for both, so a program of one environment never reads another's.
+    let home = match queue {
+        Some(queue) if queue != "jobs" => {
+            let path = folder.path.join(format!("queue-{queue}"));
+            directory(&path)?;
+            let meta = fs::symlink_metadata(&path).map_err(&fail)?;
+            if !meta.is_dir() || owner(&meta) != user {
+                return Err(foreign(&path));
+            }
+            private(&path, 0o700).map_err(&fail)?;
+            Folder { path, user }
+        }
+        _ => Folder {
+            path: folder.path.clone(),
+            user,
+        },
+    };
     if let Some(place) = named
-        && !fs::read(folder.path.join(SETTINGS)).is_ok_and(|old| old == settings.as_bytes())
+        && !fs::read(home.path.join(SETTINGS)).is_ok_and(|old| old == settings.as_bytes())
     {
         eprintln!("The local service uses the database that .env names: {place}");
     }
-    folder.put(SETTINGS, settings.as_bytes(), 0o600)?;
+    home.put(SETTINGS, settings.as_bytes(), 0o600)?;
     let name = format!("kscript-services{}", env::consts::EXE_SUFFIX);
-    folder.put(&name, program, 0o700)?;
+    home.put(&name, program, 0o700)?;
     if !made.is_empty() {
         eprintln!(
             "Made local data for this project in {}/{}: {}",
@@ -706,7 +753,7 @@ fn prepare(
             made.join(", ")
         );
     }
-    Ok((folder.path.join(name), listens))
+    Ok((home.path.join(name), listens))
 }
 
 #[cfg(test)]

@@ -10,6 +10,8 @@ pub(crate) use project::dispatch;
 #[cfg(feature = "host")]
 pub(crate) use project::launch;
 #[cfg(all(feature = "host", feature = "ide"))]
+pub(crate) use project::launch_config;
+#[cfg(all(feature = "host", feature = "ide"))]
 pub(crate) use project::launch_setups;
 #[cfg(feature = "host")]
 pub(crate) use project::{program, programs};
