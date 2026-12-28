@@ -77,6 +77,7 @@ Permissions for host programs
   --read DIR           Allow reads below a directory, or known:downloads and the like
   --write DIR          Allow new files below a directory
   --edit DIR           Also allow replacing, moving and deleting there
+                       Write NAME=DIR for a further folder, read as NAME:file
   --app-data           The program's own folders for settings, data and logs
   --exec [NAME=]ABSOLUTE_FILE
                        Allow one program (up to 8 times)
@@ -163,6 +164,8 @@ The default URL is http://127.0.0.1:8000/ and no certificate is required.
   --tls-cert FILE            HTTPS with your certificate, with --tls-key FILE
   --redirect-http PORT       With HTTPS, send plain requests on PORT there
   --port PORT                Choose a loopback port (0 for an available port)
+  --migrate                  Run the migrations that wait before listening, with
+                             --service FILE. Or set KSCRIPT_SERVE_MIGRATE=1
   --with-docs                Also serve kscript docs, at --docs-port (4180)
   --listen 127.0.0.1:PORT    Specify the loopback address and port
   --listen-public ADDR:PORT  Expose plain HTTP on an IPv4 or [IPv6] address or NAME:PORT
@@ -230,6 +233,10 @@ Examples
   kscript lib why PACKAGE
   kscript lib get [--global] [--omit=LABEL,...]
 
+  owner/repository@VERSION takes a package from GitHub: a commit, a tag, a
+  version such as 1.2.0, a series such as 1 or 1.2, or latest. The line keeps
+  the commit and the digest, and the package gets no right
+
   list, ls  Show project libraries or global tools without changing selection
   add       Add a package from the installed catalogue or a local directory,
             with the packages it needs. Lists the rights they need and gives
@@ -245,6 +252,7 @@ Examples
 Examples
   kscript lib add kscript/html
   kscript lib add kscript/worker --allow service
+  kscript lib add acme/slugs@1.2
   kscript lib update --dry-run
   kscript lib update --global
   kscript lib list --global

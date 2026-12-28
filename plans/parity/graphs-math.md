@@ -1,6 +1,6 @@
 # Graphs and maths: old KScript against native
 
-[All areas](README.md). 67 of 70 work.
+[All areas](README.md). 68 of 70 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |

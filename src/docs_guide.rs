@@ -293,7 +293,7 @@ pub(crate) const ENVIRONMENT: &[(&str, &str)] = &[
     ),
     (
         "KSCRIPT_UPDATE_AGAIN",
-        "Internal: set by `kscript update --force` for its helper, which then installs the same release again.",
+        "Internal: the updater asks its helper to install the release in use again.",
     ),
     (
         "KSCRIPT_UPDATE_CLI",
@@ -322,6 +322,10 @@ pub(crate) const ENVIRONMENT: &[(&str, &str)] = &[
     (
         "KSCRIPT_ALLOW_PLAIN_HTTP",
         "Internal: allowPlainHttp of the application, one entry a line, set for its provider.",
+    ),
+    (
+        "KSCRIPT_SERVE_MIGRATE",
+        "1 makes `kscript serve` run the migrations that wait, as `--migrate` does. Unset, empty or 0 does not.",
     ),
     (
         "KSCRIPT_SERVE_WORKERS",

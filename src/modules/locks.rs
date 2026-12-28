@@ -489,6 +489,9 @@ fn rights(files: &Files) -> Value {
             continue;
         };
         let held = &mut all[name];
+        for name in m["databasesDelegated"].as_array().into_iter().flatten() {
+            held[format!("database:{}", name.as_str().unwrap_or_default())] = json!(true);
+        }
         for host in m["hostDelegated"].as_array().into_iter().flatten() {
             held[format!("host:{}", host.as_str().unwrap_or_default())] = json!(true);
         }

@@ -1,6 +1,6 @@
 # Mail, AI and MCP: old KScript against native
 
-[All areas](README.md). 52 of 56 work.
+[All areas](README.md). 53 of 56 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
