@@ -326,7 +326,12 @@ fn templates(
             ])
             .arg(&dir);
         if compact {
-            command.args(["--", "-Cllvm-args=-align-all-functions=2"]);
+            // Keep service code from expanding the template at each call site.
+            command.args([
+                "--",
+                "-Cllvm-args=-align-all-functions=2",
+                "-Cllvm-args=-inline-threshold=160",
+            ]);
         }
         let status = command.status().expect("Cannot build the KScript host");
         assert!(status.success(), "Failed to build the KScript host");
