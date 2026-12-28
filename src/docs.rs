@@ -310,10 +310,12 @@ fn requires(program: &Program, body: usize) -> Vec<&'static str> {
                 Op::Host(k) => {
                     found.insert(match &*program.strings[*k] {
                         "hostRead" | "hostReadBytes" | "hostReadLines" | "hostReadOrNull"
-                        | "hostStat" | "hostList" => "read",
+                        | "hostStat" | "hostCreated" | "hostList" => "read",
                         "hostWrite" | "hostCreateFolder" => "write",
                         "hostReplace" | "hostAppend" | "hostMove" | "hostDelete" => "edit",
-                        "hostAsk" | "hostAskHidden" | "hostOwn" | "hostOwnWait" => "ask",
+                        "hostAsk" | "hostAskHidden" | "hostAskKey" | "hostOwn" | "hostOwnWait" => {
+                            "ask"
+                        }
                         "hostExchange" | "hostRedisRead" => "connect",
                         "hostService" | "hostServiceRead" | "hostServiceBytes" => "service",
                         "hostProcess" => "exec",
@@ -1210,6 +1212,7 @@ mod tests {
             ("hostInRequest", &[]),
             ("hostRunning", &[]),
             ("hostStat", &["read"]),
+            ("hostCreated", &["read"]),
             ("hostList", &["read"]),
             ("hostReadLines", &["read"]),
             ("hostReadOrNull", &["read"]),
@@ -1222,6 +1225,7 @@ mod tests {
             ("hostDelete", &["edit"]),
             ("hostAsk", &["ask"]),
             ("hostAskHidden", &["ask"]),
+            ("hostAskKey", &["ask"]),
             ("hostOwn", &["ask"]),
             ("hostOwnWait", &["ask"]),
             ("hostGuard", &[]),

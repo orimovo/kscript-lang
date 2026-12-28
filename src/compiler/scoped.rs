@@ -4491,7 +4491,13 @@ pub(super) const RIGHTS: [Right; 6] = [
     Right {
         name: "ask",
         // So could a window, which is also a question.
-        calls: &["hostAsk", "hostAskHidden", "hostOwn", "hostOwnWait"],
+        calls: &[
+            "hostAsk",
+            "hostAskHidden",
+            "hostAskKey",
+            "hostOwn",
+            "hostOwnWait",
+        ],
         // The owner of the program shows the window.
         held: |module| module.grants.asks() || module.program().is_some(),
         refused: "Only the application may ask the person who runs it, or open a window. Its manifest can allow a package to",
@@ -4500,7 +4506,7 @@ pub(super) const RIGHTS: [Right; 6] = [
     // program reads, so choosing one is not part of that.
     Right {
         name: "read",
-        calls: &["hostStat"],
+        calls: &["hostStat", "hostCreated"],
         held: |module| module.grants.reads(),
         refused: "Only the application may choose a file. Its manifest can allow a package to read",
     },

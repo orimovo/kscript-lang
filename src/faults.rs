@@ -152,7 +152,7 @@ pub fn landing<T>(guards: &mut Vec<(T, bool)>, value: &Val) -> Option<T> {
 /// name a file. The second of two is the new one.
 fn files(call: &str) -> (usize, usize) {
     match call {
-        "hostRead" | "hostFileInfo" | "hostStat" | "hostCreateFolder" => (1, 1),
+        "hostRead" | "hostFileInfo" | "hostStat" | "hostCreated" | "hostCreateFolder" => (1, 1),
         "hostWrite" | "hostList" | "hostReplace" | "hostAppend" | "hostDelete" => (2, 1),
         "hostReadBytes" => (3, 1),
         "hostReadLines" => (4, 1),

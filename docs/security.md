@@ -151,7 +151,7 @@ Decided 24 December (user): `--write` never touches a file that is there, and `-
 
 | Flag | Permits below the folder | Host operations |
 | --- | --- | --- |
-| `--read DIR` | Text files up to 1 MiB, the [lines of a longer one](#lines-of-a-file), other files in parts of up to 1 MiB, and whether something is there, its size and time, and what a folder holds. A file of any size [as an answer](#files-from-outside) | `hostRead`, `hostReadBytes`, `hostReadOrNull`, `hostReadLines`, `hostStat`, `hostList`, `hostSendRange` |
+| `--read DIR` | Text files up to 1 MiB, the [lines of a longer one](#lines-of-a-file), other files in parts of up to 1 MiB, and whether something is there, its size and time, and what a folder holds. A file of any size [as an answer](#files-from-outside) | `hostRead`, `hostReadBytes`, `hostReadOrNull`, `hostReadLines`, `hostStat`, `hostCreated`, `hostList`, `hostSendRange` |
 | `--write DIR` | New files and folders. With `--read`, copies of files up to 64 MiB. What a visitor or another server sent, [as a new file](#files-from-outside) | `hostWrite`, `hostCreateFolder`, `hostCopy`, `hostBodyAccept`, `hostBodySave`, `hostServiceSave` |
 | `--edit DIR` | The same as `--write`, and replacing, extending, moving and deleting | `hostReplace`, `hostAppend`, `hostMove`, `hostDelete`, `hostServiceReplace` |
 
@@ -389,7 +389,7 @@ The calls `hostTest*` are for `kscript/test` and `kscript/client`. Production bu
 
 #### Asking a person
 
-Decided 24 December (user): a script that you run needs no flag to ask you something, as `echo` needs none. `kscript/terminal` asks through `hostAsk` and `hostAskHidden`.
+Decided 24 December (user): a script that you run needs no flag to ask you something, as `echo` needs none. `kscript/terminal` asks through `hostAsk`, `hostAskHidden` and, for one key, `hostAskKey`, which reads only from a terminal.
 
 | Who | May ask |
 | --- | --- |
@@ -457,10 +457,10 @@ For a new non-`kscript/` package, the application can [delegate specific operati
 
 | Application delegation | Operations available to that package entry | Additional runtime limit |
 | --- | --- | --- |
-| `read` | `hostRead`, `hostReadBytes`, `hostReadOrNull`, `hostReadLines`, `hostStat`, `hostList` | `--read DIR` |
+| `read` | `hostRead`, `hostReadBytes`, `hostReadOrNull`, `hostReadLines`, `hostStat`, `hostCreated`, `hostList` | `--read DIR` |
 | `write` | `hostWrite`, `hostCreateFolder`, and `hostCopy` together with `read` | `--write DIR` or `--edit DIR` |
 | `edit` | `hostReplace`, `hostAppend`, `hostMove`, `hostDelete` | `--edit DIR` |
-| `ask` | `hostAsk`, `hostAskHidden`, and the questions of `kscript/terminal` | [Who may ask](#asking-a-person) |
+| `ask` | `hostAsk`, `hostAskHidden`, `hostAskKey`, and the questions of `kscript/terminal` | [Who may ask](#asking-a-person) |
 | `listen` | `hostReceive`, `hostReceiveBytes`, `hostSend`, `hostSocket` | Explicit listener or the local default from `serve` |
 | `connect` | `hostExchange`, `hostRedisRead` | One approved network endpoint. `hostRedisRead` sends listed commands only |
 | `exec` | `hostProcess` with arguments and a time limit | The programs of `--exec` |
@@ -1316,7 +1316,7 @@ A protocol failure or timeout discards the channel without replaying a request. 
 | Each name is a right in the lock. A new one stops with `KS_LOCK_DRIFT` until `kscript lock` | The lock |
 | `sql.on("other")` written in the source | The compiler: `KS_GRANT` |
 | A name that only the run knows, or a `sql.on` frame that a program or package sends itself | The host, before the provider gets anything: `KS_GRANT`. Also in a built program |
-| A frame that only the host may write | The host: `KS_GRANT` |
+| A frame with a mark that only the host writes, from any service call | The host: `KS_GRANT`, and `KS_READ_ONLY` from `hostServiceRead`. Test: [host_marks.rs](../tests/host_marks.rs) |
 
 ⚠️ The list is for the whole program, not for one package: every package that may call the service reaches every listed database. ⚠️ `redisNamed` and `jobsNamed` need no list. Test: [named_databases.rs](../tests/named_databases.rs).
 
