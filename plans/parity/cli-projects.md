@@ -189,7 +189,7 @@
 | 15-183 | Read the docs offline in a browser or as text | ✅ Works |  | kscript docs, kscript docs --print CHAPTER, --quickstart Test: tests/docs.rs |  |  |
 | 15-184 | Search the docs from the terminal: a word, a method, a command | ✅ Works |  | kscript docs --search WORDS lists guide headings, lines and library functions; --print of an unknown name searches for it |  | |
 | 15-185 | The browser opens by itself | ❌ Missing | low | The address is printed (docs/docs-parity.md follow-up) | No --open |  |
-| 15-186 | Export the docs for a website: hide, add and replace pages, versions, own style | 🔨 Partly | low | kscript docs --export DIR --config FILE with published, hide, versions, stylesheet and files | Pages cannot be replaced or added to: pages, before and after are refused. docs/docs-parity.md records it as a gap (no page injection) |  |
+| 15-186 | Export the docs for a website: hide, add and replace pages, versions, own style | ✅ Works |  | kscript docs --export --config takes pages (add or replace a route with a file), before and after, besides published, hide, versions, stylesheet and files (docs/docs-parity.md) |  | |
 | 15-187 | Translate exported docs into other languages | ❌ Missing | low | docs/docs-parity.md lists --translate as a follow-up | No translated copy |  |
 | 15-188 | Docs of your own project's code (docs --project) | ✅ Works |  | kscript docs --project writes .kscript/docs/project.md with routes, functions, types and their comments; kscript docs serves it at /project/ |  | |
 | 15-189 | Files for coding agents made from the project's code, with your own notes kept | ✅ Works |  | kscript agents writes AGENTS.md and .kscript/agents Test: tests/agents.rs |  |  |

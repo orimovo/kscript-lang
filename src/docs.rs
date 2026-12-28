@@ -345,6 +345,10 @@ pub(crate) struct Options {
     versions: Option<String>,
     stylesheet: Vec<String>,
     files: Option<PathBuf>,
+    /// Routes whose page a file of the person's own is, added or replaced.
+    pages: BTreeMap<String, String>,
+    before: String,
+    after: String,
 }
 
 pub(crate) struct Site {
@@ -488,6 +492,17 @@ impl Options {
                         self.stylesheet(item.as_str().ok_or_else(config_error)?)?;
                     }
                 }
+                ("pages", Value::Object(pages)) => {
+                    for (route, name) in pages {
+                        if !route_ok(route) || self.pages.len() >= MAX_FILES {
+                            return Err(config_error());
+                        }
+                        let page = beside(file, name.as_str().ok_or_else(config_error)?)?;
+                        self.pages.insert(route.clone(), page);
+                    }
+                }
+                ("before", Value::String(name)) => self.before = beside(file, name)?,
+                ("after", Value::String(name)) => self.after = beside(file, name)?,
                 ("files", Value::String(dir)) => {
                     let base = file.parent().unwrap_or(Path::new("."));
                     self.files = Some(base.join(dir));
@@ -497,6 +512,16 @@ impl Options {
         }
         Ok(())
     }
+}
+
+/// The text of a plain file that a config names, from its own folder.
+fn beside(config: &Path, name: &str) -> Result<String> {
+    let path = config.parent().unwrap_or(Path::new(".")).join(name);
+    let meta = fs::symlink_metadata(&path).map_err(|_| config_error())?;
+    if !meta.is_file() || meta.len() > MAX_FILE {
+        return Err(config_error());
+    }
+    fs::read_to_string(path).map_err(|_| config_error())
 }
 
 /// Extra files for the site root, such as fonts. Links, dot files and
@@ -780,6 +805,29 @@ impl Site {
                     return Err(invalid_page());
                 }
                 pages.insert(path, bytes);
+            }
+        }
+        if only.is_none() {
+            for (path, page) in &options.pages {
+                pages.insert(path.clone(), page.clone().into_bytes());
+            }
+            if !options.before.is_empty() || !options.after.is_empty() {
+                for (path, bytes) in &mut pages {
+                    if !content_type(path).is_some_and(|t| t.starts_with("text/html")) {
+                        continue;
+                    }
+                    let mut page = String::from_utf8_lossy(bytes).into_owned();
+                    // Around what stands in the body of each page.
+                    if let Some(at) = page.find("<body")
+                        && let Some(end) = page[at..].find('>')
+                    {
+                        page.insert_str(at + end + 1, &options.before);
+                    }
+                    if let Some(at) = page.rfind("</body>") {
+                        page.insert_str(at, &options.after);
+                    }
+                    *bytes = page.into_bytes();
+                }
             }
         }
         Ok(Self { pages })
