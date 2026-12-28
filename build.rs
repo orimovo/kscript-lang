@@ -326,7 +326,12 @@ fn templates(
             ])
             .arg(&dir);
         if compact {
-            command.args(["--", "-Cllvm-args=-align-all-functions=2"]);
+            // Limit loop padding without changing the inliner.
+            command.args([
+                "--",
+                "-Cllvm-args=-align-all-functions=2",
+                "-Cllvm-args=-align-loops=4",
+            ]);
         }
         let status = command.status().expect("Cannot build the KScript host");
         assert!(status.success(), "Failed to build the KScript host");

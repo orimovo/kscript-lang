@@ -1,6 +1,6 @@
 # Web server and pages: old KScript against native
 
-[All areas](README.md). 108 of 134 work.
+[All areas](README.md). 131 of 134 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -77,7 +77,7 @@
 | 06-071 | See why a request failed: message, file and line while developing, and in the server log | ✅ Works | high | While developing, the page of an unexpected error shows the message, the source lines and each call. A service logs one line with the error type, file, line and calls (pull request 380) Test: tests/request_log.rs |  |  |
 | 06-072 | Your own page for addresses that do not exist | ✅ Works |  | any("/:rest\*", notFound) as the last route. It then also answers a wrong method with 404 instead of 405 |  |  |
 | 06-073 | Your own page when something fails | ✅ Works | medium | http.errorPage names one HTML file of the project, shown to a browser for any 500. It holds nothing of the failure |  |  |
-| 06-074 | Send each failure to Sentry, a webhook, mail or a file | 🔨 Partly | medium | An add-on that catches, posts with kscript/client and throws again | Named on every handler, and the visitor waits for the report. Division by zero, a wrong index, a time-out and a guard that fails are never reported. No file, line or address. |  |
+| 06-074 | Send each failure to Sentry, a webhook, mail or a file | 🔨 Partly | medium | Catch, then `errors->send(report.failure(err, where: ..))` of `kscript/report`, to Sentry, a web address, or a line for a file (kscript-libraries #276) | Named on every handler. Division by zero, a wrong index, a time-out and a guard that fails are never reported. No file, line or address, and no mail. |  |
 | 06-075 | Stay inside a memory budget and answer 503 when it is short | ✅ Works |  | --memory SIZE on serve. A request that needs more than all of it gets a 500 and the log says KS_MEMORY. One that waits too long for others gets a 503 with Retry-After (docs/security.md, Memory budget; tests/memory.rs) Test: tests/memory.rs |  |  |
 | 06-076 | Start again after a crash | ✅ Works, written differently |  | kscript-http/README.md (Deploy behind a reverse proxy) says to use a process supervisor that restarts failed processes. kscript/run writes restart: "on-failure" or "unless-stopped" into a Docker plan |  |  |
 | 06-077 | Health check address | ✅ Works |  | get("/health") { return "ok" }. make app --api writes one. There is no built-in /_health |  |  |
@@ -102,7 +102,7 @@
 | 06-096 | A script beside a component that prepares its data | ✅ Works |  | Ordinary functions in the view's file, or let lines before the fence Test: tests/view_html.rs |  |  |
 | 06-097 | Markdown in a page | ✅ Works |  | `md.html` in a view, with numbered lists, pictures and task lists. For HTML of your own see 12-069 Test: tests/markdown.test.kscript in kscript-libraries |  |  |
 | 06-098 | Markdown files as pages, with front matter and a layout | ✅ Works, written differently |  | `md.page(text, values: {year: 2026})` reads the front matter and fills `{{year}}`, always as text; the layout is a view of your own picked by `match page.meta.layout`. Test: kscript-libraries tests/markdown-page.test.kscript |  |  |
-| 06-099 | Coloured code on a page | ❌ Missing | medium | kscript/markdown marks a few KScript keywords and ignores every other language. The guide is coloured by the CLI, and kscript/docs keeps that to itself | No highlight() for KScript, HTML, JSON, CSS, SQL or shell. |  |
+| 06-099 | Coloured code on a page | ✅ Works | medium | `md.highlight(code, language)` of `kscript/markdown` colours kscript, js, json, sql, sh, python, html and css (kscript-libraries #336) | | |
 | 06-100 | Send something other than the page: status, redirect or JSON | ✅ Works |  | The handler decides and returns a view, a redirect or a web.Response |  |  |
 | 06-101 | Static files: styles, scripts, pictures, fonts | ✅ Works |  | `--public DIR` and `http.serveFile` serve styles, scripts, pictures, fonts, PDF, JSON, XML, HTML, CSV, zip, mp3, mp4 and source maps, also names with capital letters and spaces; a refused type is a 404 that the server log names. Test: kscript-libraries tests/static_files.py |  |  |
 | 06-102 | A public folder at the root of the site (/brand/logo.png, /favicon.ico, /robots.txt) | ✅ Works |  | `--public public` serves `public/robots.txt` as `/robots.txt` with no route, and a route with the same path wins (docs/http.md#files-of-your-site). Test: kscript-libraries tests/static_files.py |  |  |

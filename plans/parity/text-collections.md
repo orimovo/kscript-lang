@@ -1,6 +1,6 @@
 # Text and lists: old KScript against native
 
-[All areas](README.md). 102 of 109 work.
+[All areas](README.md). 106 of 109 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -51,7 +51,7 @@
 | 03-045 | Combine items into one value, and map then join lists | ✅ Works |  | library:collections reduce, flatMap (kscript-collections/src/index.kscript:2,11). A start value is required Test: kscript-collections/src/collections.test.kscript |  |  |
 | 03-046 | Running totals | ✅ Works |  | No method. A two-line loop |  |  |
 | 03-047 | Sum, product and average, of the items or of a field | ✅ Works |  | src/values.rs:129,168,169. A field first: `->pluck("price")->sum()` Test: tests/methods.rs::list_transformations_and_map_updates_leave_sources_unchanged |  |  |
-| 03-048 | Exact totals past 9,223,372,036,854,775,807 | 🔨 Partly | low | int is 64 bits. Going past it stops the script | No larger whole number type. The old product stayed exact at any size | Owned by 02-009 (whole numbers of any size) |
+| 03-048 | Exact totals past 9,223,372,036,854,775,807 | ✅ Works, written differently | low | int is 64 bits. `math.big` and `math.Big` of `kscript/math` 0.2.0 add, take away and multiply exactly past it, up to 1,000 digits, with `+` or `plus` (kscript-libraries #273). Test: libraries/kscript-math/src/math.test.kscript | | |
 | 03-049 | Largest and smallest item, also by a field | ✅ Works |  | No method. `sortBy(fn)->last()` and `->first()` |  |  |
 | 03-050 | Sort: by value, by a field, largest first, with a compare function | ✅ Works |  | src/values.rs:173 `sortBy(key, descending)`. Compare function: library:collections sortWith. Text sorts by case now, so ignore it with `sortBy(->lower())` Test: kscript-collections/src/collections.test.kscript |  |  |
 | 03-051 | Group items, count them per group, or key them by a field | ✅ Works |  | No method. A two-line loop over a map |  |  |
@@ -77,7 +77,7 @@
 | 03-071 | Merge maps inside maps | ✅ Works |  | `base->deepMerge(more)` of kscript/collections. Test: libraries/kscript-collections/src/collections.test.kscript in kscript-libraries |  |  |
 | 03-072 | A map keeps the order its keys were written in, or a sorted order you choose | ✅ Works |  | Written order in `echo`, `for` and `toJson`; `==` ignores order; `->sortKeys()` gives the sorted one. Test: tests/map_order.rs::the_documented_example_keeps_the_written_order |  |  |
 | 03-073 | A key from a variable in a map literal | ✅ Works |  | `{}->set(name, 3)` or `m[name] = 3`. `{[name]: 3}` is KS_SYNTAX |  |  |
-| 03-074 | A set type: no repeats, equal in any order, quick to search, usable for a field | 🔨 Partly | medium | A list with `union`, `unique` and `in`, or a map with true values | No set, set(of:) or `as set`. A list of tags can hold repeats, [1, 2] is not equal to [2, 1], and each search reads the whole list | docs/collections.md on main (#314) says sets are not a separate type and to use lists. Is that final, or is a set type wanted? |
+| 03-074 | A set type: no repeats, equal in any order, quick to search, usable for a field | 🔨 Partly | medium | `set<T>`, a type with no repeats and equality in any order (lang #530) | Completion of `->add`, forms, command arguments and a set of structs are not there | |
 | 03-075 | Union, shared items, difference, part of, overlaps | ✅ Works |  | List methods: src/values.rs:167,166,165 Test: tests/methods.rs::list_transformations_and_map_updates_leave_sources_unchanged |  |  |
 | 03-076 | The list methods on a set | ✅ Works |  | A set is a list here, so the list rows above apply |  |  |
 | 03-077 | A lazy pipeline that reads only the items it needs | ✅ Works, written differently |  | `collections.numbers(0, 1000000000)->filter(..)->map(..)->take(3)` reads only what it needs. Test: libraries/kscript-collections/src/collections.test.kscript in kscript-libraries |  |  |

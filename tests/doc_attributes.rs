@@ -256,3 +256,110 @@ fn an_example_file_that_does_not_parse_fails_the_suite() {
     let out = dir.run(&["test"], "broken.kscript");
     assert_eq!(out["result"]["failed"], 1, "{out}");
 }
+
+// `--fix` writes the replacement only for a function that does nothing but
+// call it with what it was given. Everything else stays a suggestion.
+#[test]
+fn a_deprecated_call_is_rewritten_only_when_the_old_function_just_forwards() {
+    let fix = |dir: &Dir| {
+        let out = Command::new(env!("CARGO_BIN_EXE_kscript"))
+            .env_remove("KSCRIPT_ENV")
+            .current_dir(&dir.0)
+            .args(["check", "main.kscript", "--fix"])
+            .output()
+            .unwrap();
+        assert!(!out.stdout.is_empty(), "{out:?}");
+    };
+    let fixed = |source: &str| {
+        let dir = Dir::new(&[("main.kscript", source)]);
+        fix(&dir);
+        fs::read_to_string(dir.0.join("main.kscript")).unwrap() != source
+    };
+    let old = "@deprecated(use: inc)\nfn plusOne(x: int): int => inc(x)\n";
+    let new = "fn inc(x: int): int => x + 1\n";
+    assert!(fixed(&format!("{old}{new}echo plusOne(1)\n")));
+    assert!(fixed(&format!(
+        "@deprecated(use: inc)\nfn plusOne(x: int): int {{\n    return inc(x)\n}}\n{new}echo plusOne(1)\n"
+    )));
+    for (old, rest) in [
+        // It does more than forward, or other than as given.
+        ("fn plusOne(x: int): int => x + 1", new),
+        ("fn plusOne(x: int): int => inc(x + 0)", new),
+        // Other arguments or another result.
+        (
+            "fn plusOne(x: int): int => inc(x)",
+            "fn inc(x: int, by: int = 1): int => x + by\n",
+        ),
+        // A rule on either of the two.
+        (
+            "fn plusOne(x: int): int->can(may) => inc(x)",
+            "fn may(): bool => true\nfn inc(x: int): int => x + 1\n",
+        ),
+        (
+            "fn plusOne(x: int): int => inc(x)",
+            "fn may(): bool => true\nfn inc(x: int): int->can(may) => x + 1\n",
+        ),
+        // A second declaration of either name.
+        (
+            "fn plusOne(x: int): int => inc(x)",
+            "fn inc(x: int): int => x + 1\nfn f(): int {\n    fn inc(x: int): int => x\n    return plusOne(1)\n}\necho f()\n",
+        ),
+        // The name is a binding somewhere.
+        (
+            "fn plusOne(x: int): int => inc(x)",
+            "fn inc(x: int): int => x + 1\nfn f(inc: int): int => plusOne(inc)\necho f(1)\n",
+        ),
+        // The new one comes back to the old one, also through a default.
+        (
+            "fn plusOne(x: int): int => inc(x)",
+            "fn inc(x: int): int => other(x)\nfn other(x: int, y: int = plusOne(1)): int => x + y\n",
+        ),
+        // Not the call itself, or the call only in a comment.
+        (
+            "fn plusOne(x: int): any => fn() => inc(x)",
+            "fn inc(x: int): any => x + 1\n",
+        ),
+        ("fn plusOne(x: int): int => x + 1 // was =>inc(x)", new),
+        // A second declaration that a comment or a new line sets apart.
+        (
+            "fn plusOne(x: int): int => inc(x)",
+            "fn inc(x: int): int => x + 1\nfn f(): int {\n    fn // near\n        inc(x: int): int => x\n    return plusOne(1)\n}\necho f()\n",
+        ),
+        // A parameter on the line of an attribute binds the name as well.
+        (
+            "fn plusOne(x: int): int => inc(x)",
+            "fn inc(x: int): int => x + 1\n@deprecated fn f(inc: int): int => plusOne(inc)\necho f(1)\n",
+        ),
+        // The replacement is deprecated too.
+        (
+            "fn plusOne(x: int): int => inc(x)",
+            "@deprecated(use: plusOne)\nfn inc(x: int): int => x + 1\n",
+        ),
+    ] {
+        let source = format!("@deprecated(use: inc)\n{old}\n{rest}echo plusOne(1)\n");
+        assert!(!fixed(&source), "{source}");
+    }
+    let lib = "@deprecated(use: inc)\nexport fn plusOne(x: int): int => inc(x)\nexport fn inc(x: int): int => x + 1\n";
+    let dir = Dir::new(&[
+        ("lib.kscript", lib),
+        (
+            "main.kscript",
+            "import \"./lib.kscript\" as lib\necho lib.plusOne(1)\n",
+        ),
+    ]);
+    fix(&dir);
+    let text = fs::read_to_string(dir.0.join("main.kscript")).unwrap();
+    assert!(text.ends_with("echo lib.inc(1)\n"), "{text}");
+    // A name from an import list stays, as the list would not follow it, also
+    // behind the dots of a range.
+    for listed in [
+        "import \"./lib.kscript\" { plusOne }\necho plusOne(1)\n",
+        "import \"./lib.kscript\" as lib { plusOne }\necho plusOne(1)\n",
+        "import \"./lib.kscript\" { plusOne }\nfor i in 0..plusOne(1) {\n    echo i\n}\n",
+    ] {
+        let dir = Dir::new(&[("lib.kscript", lib), ("main.kscript", listed)]);
+        fix(&dir);
+        let text = fs::read_to_string(dir.0.join("main.kscript")).unwrap();
+        assert_eq!(text, listed);
+    }
+}

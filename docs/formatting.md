@@ -166,7 +166,7 @@ It writes what is certain, checks again, and lists what is left. The exit code i
 | Another word for the same thing: `len(x)`, `->size()`, `->toUpperCase()`, `->str()` | A name that looks alike: `totl` for `total`, `->tirm()` for `->trim()` |
 | Brackets after a property: `user.tags->length()` | A method that works differently: `->sort()` for `->sortBy(..)`, or takes other arguments: `->strip("/")` |
 | `int[]`, which is `list<int>` | The arms that a `match` leaves out, and anything with a comment inside its brackets |
-| `html.page(..)` where the import `web` offers `html`, as `web.html.page(..)` | The replacement of a deprecated function |
+| `html.page(..)` where the import `web` offers `html`, as `web.html.page(..)` | The replacement of a deprecated function that does more than pass its parameters on to the new one |
 
 | It changes | It never changes |
 | --- | --- |

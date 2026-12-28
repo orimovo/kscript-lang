@@ -386,6 +386,10 @@ fn framed(head: &str) -> Option<Framed<'_>> {
         if is("transfer-encoding") || is("upgrade") || is("trailer") {
             return None;
         }
+        // The host says itself how long it keeps a connection.
+        if is("keep-alive") {
+            continue;
+        }
         if is("connection") {
             let asks = |word: &str| word.trim().eq_ignore_ascii_case("close");
             close |= value.split(',').any(asks);
