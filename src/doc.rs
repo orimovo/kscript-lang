@@ -826,19 +826,22 @@ fn functions_called(stmts: &[Stmt], name: &str) -> usize {
 }
 
 /// Whether `name` is never bound to anything: each place that has the word
-/// calls it or declares the function. Comments and attribute lines do not
-/// count.
+/// calls it or declares the function. Comment lines and the `use:` of an
+/// attribute do not count.
 fn only_called(source: &str, name: &str) -> bool {
     let word = |c: char| c.is_alphanumeric() || c == '_';
     source
         .lines()
         .map(str::trim_start)
-        .filter(|line| !line.starts_with("//") && !line.starts_with('@'))
+        .filter(|line| !line.starts_with("//"))
         .all(|line| {
             line.match_indices(name).all(|(at, _)| {
                 let before = &line[..at];
                 let after = &line[at + name.len()..];
-                if before.chars().next_back().is_some_and(word) || after.starts_with(word) {
+                if before.chars().next_back().is_some_and(word)
+                    || after.starts_with(word)
+                    || line.starts_with('@') && before.trim_end().ends_with("use:")
+                {
                     return true;
                 }
                 before.ends_with('.') || after.starts_with('(')
@@ -919,7 +922,10 @@ pub(crate) fn warnings(graph: &[Module]) -> Vec<Value> {
                 {
                     let key = (index, name.clone());
                     if flagged.contains_key(&key) {
-                        let call = !alias.starts_with('#');
+                        // Only where the alias stands at the call: a listed name
+                        // is a member of the alias too.
+                        let call =
+                            recv.end < *at && entry.source.get(recv.start..recv.end) == Some(alias);
                         report((*at, *at + name.len()), &key, call, true);
                     }
                 } else if matches!(&e.kind, E::Method(..)) {

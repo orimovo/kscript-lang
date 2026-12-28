@@ -325,6 +325,11 @@ fn a_deprecated_call_is_rewritten_only_when_the_old_function_just_forwards() {
             "fn plusOne(x: int): int => inc(x)",
             "fn inc(x: int): int => x + 1\nfn f(): int {\n    fn // near\n        inc(x: int): int => x\n    return plusOne(1)\n}\necho f()\n",
         ),
+        // A parameter on the line of an attribute binds the name as well.
+        (
+            "fn plusOne(x: int): int => inc(x)",
+            "fn inc(x: int): int => x + 1\n@deprecated fn f(inc: int): int => plusOne(inc)\necho f(1)\n",
+        ),
         // The replacement is deprecated too.
         (
             "fn plusOne(x: int): int => inc(x)",
@@ -349,6 +354,7 @@ fn a_deprecated_call_is_rewritten_only_when_the_old_function_just_forwards() {
     // behind the dots of a range.
     for listed in [
         "import \"./lib.kscript\" { plusOne }\necho plusOne(1)\n",
+        "import \"./lib.kscript\" as lib { plusOne }\necho plusOne(1)\n",
         "import \"./lib.kscript\" { plusOne }\nfor i in 0..plusOne(1) {\n    echo i\n}\n",
     ] {
         let dir = Dir::new(&[("lib.kscript", lib), ("main.kscript", listed)]);
