@@ -1,6 +1,6 @@
 # Databases and search: old KScript against native
 
-[All areas](README.md). 123 of 131 work.
+[All areas](README.md). 124 of 131 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -39,7 +39,7 @@
 | 09-033 | Ownable: rows that belong to whoever is signed in | ✅ Works, written differently |  | `orm Note with [orm.Owned]`: `Note->ownedBy(user.subject)` reads, changes and deletes only that owner's rows and writes the owner on `create`. Without it or `anyOwner()` every verb is refused. Test: libs/tests/storage-fields.test.kscript |  |  |
 | 09-034 | Setup: describe how an environment runs | ✅ Works |  | `environment.Setup` with run, provide, env, config, service, check, steps and deploy (libs/libraries/kscript-run/src/index.kscript:25) Test: libs/libraries/kscript-run/tests/plans.py |  |  |
 | 09-035 | Host: run on this machine | ✅ Works |  | `environment.host` is the default place (kscript-run/src/index.kscript:4) Test: libs/libraries/kscript-run/tests/plans.py |  |  |
-| 09-036 | Provider: write your own service that an environment can use | 🔨 Partly | low | A function that takes and returns the Setup, built on `setup->service(..)`, `->config(..)` and `->steps(..)` | No hooks of its own while deploying or serving, such as renewing a certificate each day |  |
+| 09-036 | Provider: write your own service that an environment can use | ✅ Works, written differently |  | A function that takes and returns the Setup, built on `setup->service(..)`, `->config(..)` and `->steps(..)`. `steps(deploy: [..])` runs a program of your own before a deployment. Timed work, such as renewing a certificate each day, is a [schedule](../../docs/scheduling.md) of the application, not a hook of a provider |  | Answered: no hook while serving, on 28 December |
 | 09-037 | The table that records which migrations ran | ✅ Works |  | `_kscript_migrations` holds the version, a checksum and a schema fingerprint (libs/services/src/storage/migrations.rs:97) Test: libs/services/src/storage/tests.rs |  |  |
 | 09-038 | The queue's tables for jobs, failed jobs and unique job keys | ✅ Works, written differently |  | The queue has a SQLite file of its own, set by `jobs` (documented in libs/services/README.md). One `jobs` table holds waiting and failed jobs, and its (name, dedup_key) key keeps unique jobs apart Test: libs/tests/queue_ops.py |  |  |
 | 09-039 | Route parameters load a record or answer 404 | ✅ Works |  | `fn show(book: Book)` calls `Book->bind(text)` (libs/libraries/kscript-orm/src/index.kscript:656) Test: tests/model_binding.rs |  |  |
