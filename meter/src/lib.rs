@@ -368,6 +368,9 @@ pub mod orphan {
         const DEFAULT: usize = 0;
         const FAILED: usize = usize::MAX;
         static CHILD: AtomicI32 = AtomicI32::new(0);
+        /// The programs that a script started and that run now. No more than
+        /// these run at once.
+        static STARTED: [AtomicI32; 8] = [const { AtomicI32::new(0) }; 8];
 
         unsafe extern "C" {
             fn signal(number: c_int, action: usize) -> usize;
@@ -384,10 +387,23 @@ pub mod orphan {
             }
         }
 
-        /// Ends the child, then lets the signal stop the host as it would have.
-        /// Each call here may be made from a signal handler.
+        /// Kills the programs that the script started. Only for a signal that
+        /// ends the process: the end of a run does not end them.
+        pub fn end_started() {
+            for slot in &STARTED {
+                let child = slot.swap(0, SeqCst);
+                if child > 0 {
+                    // SAFETY: the number of a child that was not yet waited for.
+                    unsafe { kill(child, KILL) };
+                }
+            }
+        }
+
+        /// Ends the children, then lets the signal stop the host as it would
+        /// have. Each call here may be made from a signal handler.
         extern "C" fn stop(number: c_int) {
             end();
+            end_started();
             // SAFETY: both may be called from a signal handler.
             unsafe {
                 signal(number, DEFAULT);
@@ -405,6 +421,12 @@ pub mod orphan {
 
         pub fn tie(child: u32) -> Tied {
             CHILD.store(i32::try_from(child).unwrap_or(0), SeqCst);
+            handle();
+            Tied
+        }
+
+        /// Puts `stop` where a signal would end the host.
+        fn handle() {
             for number in SIGNALS {
                 // SAFETY: `stop` stays valid, and `old` is what was found.
                 unsafe {
@@ -416,12 +438,35 @@ pub mod orphan {
                     }
                 }
             }
-            Tied
+        }
+
+        /// Until this is dropped, a signal that ends the host ends the program
+        /// first. Drop it before the program is waited for.
+        pub struct Started(Option<usize>);
+
+        pub fn started(child: u32) -> Started {
+            let child = i32::try_from(child).unwrap_or(0);
+            let free = |slot: &AtomicI32| slot.compare_exchange(0, child, SeqCst, SeqCst).is_ok();
+            let slot = STARTED.iter().position(free);
+            handle();
+            Started(slot)
+        }
+
+        impl Drop for Started {
+            fn drop(&mut self) {
+                if let Some(slot) = self.0 {
+                    STARTED[slot].store(0, SeqCst);
+                }
+            }
         }
 
         impl Drop for Tied {
             fn drop(&mut self) {
                 CHILD.store(0, SeqCst);
+                // A started program still wants the handler.
+                if STARTED.iter().any(|slot| slot.load(SeqCst) != 0) {
+                    return;
+                }
                 for number in SIGNALS {
                     // SAFETY: gives back only what `tie` put in place.
                     unsafe {
@@ -442,9 +487,14 @@ pub mod orphan {
             Tied
         }
         pub fn end() {}
+        pub struct Started;
+        pub fn started(_: u32) -> Started {
+            Started
+        }
+        pub fn end_started() {}
     }
 
-    pub use system::{Tied, end, tie};
+    pub use system::{Started, Tied, end, end_started, started, tie};
 }
 
 /// Lets a script tidy up when Ctrl+C stops it. The first one is only noted: the
@@ -531,6 +581,7 @@ pub mod tidy {
         /// Each call here may be made from a signal handler.
         extern "C" fn end(_: c_int) {
             super::super::orphan::end();
+            super::super::orphan::end_started();
             // SAFETY: it ends the process and takes a number.
             unsafe { _exit(STATUS) }
         }
