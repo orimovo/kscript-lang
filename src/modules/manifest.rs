@@ -10,7 +10,7 @@ use serde_json::Value;
 // The keys of each object: the type of the value, who may set it (`a` an
 // application, `l` a library, `*` both), then the name. One text each, because
 // a table of texts costs every program that carries it an address per name.
-const KEYS: &str = "n*schemaVersion s*name s*version s*kind o*check o*fmt o*test laagents samain oapaths llfolders olexports \
+const KEYS: &str = "n*schemaVersion s*name s*version s*kind o*check oalog o*fmt o*test laagents samain oapaths llfolders olexports \
     llparts o*dependencies oadevDependencies l*capabilities olcommands oahttp oasettings \
     oaenvironments oaapp oabuild s*kscript olmenu olbundle laallowPlainHttp";
 const DEPENDENCY: &str = "s*path s*version l*labels o*pin b*service b*listen \
@@ -18,7 +18,7 @@ const DEPENDENCY: &str = "s*path s*version l*labels o*pin b*service b*listen \
 const HTTP: &str = "l*contentSecurityPolicy l*cacheControl l*referrerPolicy l*openerPolicy \
     l*permissionsPolicy l*cookieDomains l*redirectOrigins l*sessionSameSite n*port \
     s*origin o*headers l*corsOrigins l*corsHeaders l*corsPaths b*corsCredentials s*bodyLimit s*uploadLimit s*log";
-const ENVIRONMENT: &str = "o*settings n*port s*origin b*default";
+const ENVIRONMENT: &str = "o*settings n*port s*origin b*default o*log";
 /// How often a wrong part is looked for by leaving some out.
 const TRIES: usize = 512;
 
@@ -524,6 +524,21 @@ pub(crate) struct TestSettings {
     pub timeout: Option<std::time::Duration>,
     /// Each case has data of its own with `--temp-data`, not each file.
     pub data_each_case: bool,
+}
+
+/// `log`: how much a run writes and in which shape. No key names a place to
+/// write to, so the file cannot choose where the lines go.
+#[cfg(feature = "host")]
+pub(super) fn log_settings(value: &Value) -> bool {
+    value.as_object().is_some_and(|fields| {
+        fields.iter().all(|(key, value)| match key.as_str() {
+            "level" => value
+                .as_str()
+                .is_some_and(|v| crate::log::LEVELS.contains(&v)),
+            "format" => matches!(value.as_str(), Some("text" | "json")),
+            _ => false,
+        })
+    })
 }
 
 /// Nothing when a part is unknown or wrong. A path stays below the project.

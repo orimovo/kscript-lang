@@ -4,7 +4,10 @@
 #![cfg(feature = "host")]
 use crate::support::program::{Program, rejects};
 use serde_json::{Value, json};
-use std::process::{Command, Output};
+use std::{
+    fs,
+    process::{Command, Output},
+};
 
 const LIBRARY: &str = r#"export fn write(level: string, message: string, name: string?, fields: map = {}) { hostLog(level, message, name, fields) }
 export fn enabled(level: string): bool => hostLogs(level)
@@ -472,4 +475,64 @@ fn a_log_file_takes_the_lines_in_place_of_standard_error() {
     for output in both(&program, &["--log-file", nowhere.to_str().unwrap()]) {
         assert!(!output.status.success(), "{output:?}");
     }
+}
+
+// kscript.json can say how much a run writes and in which shape, also for one
+// environment. A flag wins, a built program takes flags only, and no key names
+// a place to write to.
+#[test]
+fn kscript_json_sets_the_level_and_the_format_of_a_run() {
+    let program = program(
+        r#"for level in ["debug", "info", "warn", "error"] { log.write(level, level, null, {n: 1}) }"#,
+    );
+    let manifest = |log: Value, environments: Value| {
+        let text = fs::read_to_string(program.0.join("kscript.json")).unwrap();
+        let mut manifest: Value = serde_json::from_str(&text).unwrap();
+        manifest["log"] = log;
+        manifest["environments"] = environments;
+        fs::write(program.0.join("kscript.json"), manifest.to_string()).unwrap();
+    };
+    manifest(
+        json!({"level": "error"}),
+        json!({"staging": {"log": {"level": "debug"}}, "quiet": {}}),
+    );
+    let count = |args: &[&str]| {
+        let [run, built] = both(&program, args);
+        assert_eq!(run.status.code(), Some(0), "{run:?}");
+        [lines(&run).len(), lines(&built).len()]
+    };
+    assert_eq!(count(&[]), [1, 3]);
+    assert_eq!(count(&["--log-level", "warn"]), [2, 2]);
+    let run = |environment: &str| {
+        let output = Command::new(env!("CARGO_BIN_EXE_kscript"))
+            .args(["run"])
+            .arg(program.0.join("main.kscript"))
+            .args(["--env", environment])
+            .output()
+            .unwrap();
+        lines(&output).len()
+    };
+    assert_eq!(run("staging"), 4);
+    assert_eq!(run("quiet"), 1);
+    for refused in [
+        json!({"file": "run.log"}),
+        json!({"level": "loud"}),
+        json!({"format": "xml"}),
+        json!("debug"),
+    ] {
+        for (log, environments) in [
+            (refused.clone(), json!({})),
+            (json!({}), json!({"staging": {"log": refused}})),
+        ] {
+            manifest(log, environments);
+            let output = Command::new(env!("CARGO_BIN_EXE_kscript"))
+                .arg("check")
+                .arg(program.0.join("main.kscript"))
+                .output()
+                .unwrap();
+            let text = String::from_utf8_lossy(&output.stdout);
+            assert!(text.contains("KS_MANIFEST"), "{text}");
+        }
+    }
+    assert!(!program.0.join("run.log").exists());
 }
