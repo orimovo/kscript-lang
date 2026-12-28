@@ -752,7 +752,7 @@ fn command(
     #[cfg(not(feature = "host"))]
     let site = false;
     if action == "run" && !site && compiled.program.finishes() {
-        meter::stop::watch();
+        meter::tidy::watch();
     }
     let omitted = std::cell::Cell::new(0);
     #[cfg(feature = "debug")]
@@ -2351,7 +2351,9 @@ fn repeat(rules: &mut [refinement::Rule]) {
         rule.name = words::TURNS.into();
         let kinds = std::mem::take(&mut rule.fields).into_values();
         rule.fields = kinds.map(|kind| ("log".into(), kind)).collect();
-        rule.text = ["command", "queue", "log"].map(Into::into).to_vec();
+        rule.text = ["command", "queue", "log", words::MAX_TIME]
+            .map(Into::into)
+            .to_vec();
     }
 }
 
@@ -2450,12 +2452,12 @@ fn main() -> ExitCode {
     #[cfg(not(all(feature = "host", feature = "ide")))]
     let result = run();
     runtime::remove_scratch();
-    let stopped = meter::stop::came().then(|| ExitCode::from(meter::stop::STATUS as u8));
+    let stopped = meter::tidy::came().then(|| ExitCode::from(meter::tidy::STATUS as u8));
     match result {
         Ok(status) => stopped.unwrap_or(status),
         // Where a person or a script reads the output, Ctrl+C says no more.
         Err(_) if stopped.is_some() && (human || runtime::printed()) => {
-            ExitCode::from(meter::stop::STATUS as u8)
+            ExitCode::from(meter::tidy::STATUS as u8)
         }
         Err(error) => {
             let status = match error["code"].as_str() {

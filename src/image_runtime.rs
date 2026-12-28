@@ -341,7 +341,7 @@ pub fn start(bytes: &'static [u8], files: &'static [u8]) {
     let options = words::begin::<{ words::ANYTHING }>(&program.rules, cfg!(feature = "host"));
     // A site ends at once: it has no one run to tidy up after.
     if program.finishes() && !options.iter().any(|option| option == "--serve") {
-        meter::stop::watch();
+        meter::tidy::watch();
     }
     #[cfg(not(feature = "host"))]
     launch(&options, &program.places, || {
@@ -355,8 +355,18 @@ pub fn start(bytes: &'static [u8], files: &'static [u8]) {
         }
         failures::watch(&*program.places, &program.rules);
         system::at_start(program.ahead.1);
+        let worker = words::Worker {
+            watch: || {
+                // A signal to the whole group would end the provider too.
+                service::APART.store(true, std::sync::atomic::Ordering::Relaxed);
+                meter::stop::watch();
+            },
+            stopped: meter::stop::asked,
+            code: |fault: &vm::Fault| &fault.code,
+            say: |fault| say(fault, &program.places),
+        };
         launch(&options, &program.places, || {
-            words::turns(&program.rules, || {
+            words::turns(&program.rules, worker, || {
                 system::renew();
                 system::run(|| program.run(), || || program.run(), |fault| &fault.code)
             })
@@ -488,6 +498,14 @@ pub fn print_scalars(bytes: &'static [u8]) {
     })
 }
 
+fn say(e: &vm::Fault, table: &str) {
+    let mut places = vec![(e.body, e.pc)];
+    places.extend(e.callers.iter().rev());
+    let text =
+        words::stopped::<true, true>(&e.code, e.message.as_deref(), &places, table, &e.problems);
+    runtime::last(format_args!("{text}"));
+}
+
 fn launch(options: &[String], table: &str, run: impl FnOnce() -> Result<String, vm::Fault>) {
     runtime::watch_crashes();
     runtime::printing(runtime::Printing::Live);
@@ -507,23 +525,14 @@ fn launch(options: &[String], table: &str, run: impl FnOnce() -> Result<String, 
     };
     let code = match result {
         Ok(_) => runtime::exit_code().into(),
-        Err(_) if meter::stop::came() => meter::stop::STATUS,
+        Err(_) if meter::tidy::came() => meter::tidy::STATUS,
         Err(e) => {
-            let mut places = vec![(e.body, e.pc)];
-            places.extend(e.callers.iter().rev());
-            let text = words::stopped::<true, true>(
-                &e.code,
-                e.message.as_deref(),
-                &places,
-                table,
-                &e.problems,
-            );
-            runtime::last(format_args!("{text}"));
+            say(&e, table);
             3
         }
     };
-    let code = match meter::stop::came() {
-        true => meter::stop::STATUS,
+    let code = match meter::tidy::came() {
+        true => meter::tidy::STATUS,
         false => code,
     };
     runtime::remove_scratch();

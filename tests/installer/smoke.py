@@ -506,6 +506,10 @@ function Get-KScriptAsset($Name, $Limit) {
                 marker.write_bytes(f"{current}\n".encode())
                 self.bootstrap(update=(current, *target), to=dist.VERSION, ok=False,
                                error="older managed installation")
+            # Unless it is asked to put the release in use back.
+            marker.write_bytes(f"{dist.VERSION}\n".encode())
+            self.invoke(asset, "--root", self.root, "--upgrade-from", dist.VERSION, dist.VERSION,
+                        target[2], "--again", update=True)
 
             old = ("0.0.1", *target)
             marker.write_bytes(b"0.0.1\n")

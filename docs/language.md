@@ -1572,7 +1572,7 @@ try {
 | Time | 5 seconds from the signal. Then the process ends, also in the middle of a `finally` |
 | A second Ctrl+C | Ends at once |
 | A wait | `sleep`, a question and a transfer end for it, so `finally` has its time. A call that cannot be ended holds the program until it returns or the 5 seconds are over |
-| Not covered | SIGTERM and SIGHUP, a site, `kscript test`, `shell`, `schedule` and `worker` of the developer CLI, and a run whose environment has `steps` or `services` |
+| Not covered | SIGTERM and SIGHUP, a site, a built worker that runs jobs, which [finishes its job](queues.md) instead, `kscript test`, `shell`, `schedule` and `worker` of the developer CLI, and a run whose environment has `steps` or `services` |
 
 A `finally` that is already running is stopped too, and then the ones around it run. A `finally` that throws replaces the stop with its error, and a `catch` around it may take that: the program still ends with 130, at the latest after the 5 seconds. Tests: `tests/ctrl_c.rs`.
 
@@ -1829,7 +1829,7 @@ echo reader->read("news")
 
 The method returns `missing` for the empty key. The type handler returns `cached: offline` for the network failure. With an empty fallback it rethrows the failure to the caller.
 
-A `fn` declaration inside a block is sugar for a local function value. It keeps the declared form's typed parameters and can use enclosing bindings. A local function cannot call itself.
+A `fn` declaration inside a block is sugar for a local function value. It keeps the declared form's typed parameters and can use enclosing bindings. A local function that calls itself needs a written result type. It reads enclosing bindings as they are where it is called from outside, and cannot change them (`KS_IMMUTABLE`). It can be passed on, as in `->filter(even)`.
 
 A local function or an `fn` value with no written result may end without one, or `return` alone, and then gives `null`: `xs->map(fn(x) { echo x })`. A written result is given on every path.
 

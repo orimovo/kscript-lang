@@ -40,27 +40,146 @@ pub const AGAIN: u8 = 75;
 #[allow(dead_code)]
 pub const FAILED: u8 = 76;
 
+/// The option of a worker that ends it between two jobs, as `main` names it.
+#[allow(dead_code)]
+pub const MAX_TIME: &str = "max-time";
+
+/// How long `--max-time` lets a worker run, given by its name or in its place
+/// behind the queues. `Err` for a time that is not more than none.
+#[allow(dead_code)]
+pub fn max_time(rules: &[Rule]) -> Result<Option<std::time::Duration>, &'static str> {
+    const REFUSED: &str = "Use --max-time with a number of seconds of at least 1";
+    let main = rules.iter().find(|rule| rule.base == MAIN);
+    let place = main.and_then(|rule| rule.text.iter().position(|name| name == MAX_TIME));
+    let values = read::<{ ANYTHING }>(rules, &held()).map_err(|_| REFUSED)?;
+    match place.and_then(|place| values.get(place)) {
+        Some(Val::Int(seconds)) => u64::try_from(*seconds)
+            .ok()
+            .filter(|seconds| *seconds > 0)
+            .map(|seconds| Some(std::time::Duration::from_secs(seconds)))
+            .ok_or(REFUSED),
+        _ => Ok(None),
+    }
+}
+
+/// Puts the word that settles a job which ran out of time in the place of the
+/// command, and returns the words to put back after that turn.
+#[allow(dead_code)]
+pub fn settle_expired(task: &str) -> Vec<String> {
+    let mut words = held();
+    let before = words.clone();
+    if words.first().is_some_and(|word| !word.starts_with('-')) {
+        words.remove(0);
+    }
+    words.insert(0, format!("expired {task}"));
+    before
+}
+
+/// What a built worker needs from the program that carries it.
+#[allow(dead_code)]
+pub struct Worker<E, S: Fn(&E)> {
+    /// Starts to note a stop that is asked for.
+    pub watch: fn(),
+    pub stopped: fn() -> bool,
+    /// The code of a failure.
+    pub code: fn(&E) -> &str,
+    /// Tells of a failure that the worker goes on after.
+    pub say: S,
+}
+
+/// After a turn that failed, such as one without its store.
+const PAUSE: std::time::Duration = std::time::Duration::from_secs(10);
+const LOOK: std::time::Duration = std::time::Duration::from_millis(50);
+
+/// Failures that would only come back, and would use up the attempts of every job.
+#[allow(dead_code)]
+fn ends(code: &str) -> bool {
+    matches!(
+        code,
+        "KS_GRANT" | "KS_EDIT" | "KS_USAGE" | "KS_MEMORY" | "KS_EXIT"
+    )
+}
+
 /// Runs a program once, or a worker until it has another answer. Every run has
 /// a step budget of its own.
+///
+/// A worker goes on after a failed turn, and it ends
+/// between two jobs when a stop was asked for or `--max-time` is over.
 #[allow(dead_code)]
-pub fn turns<T, E>(rules: &[Rule], run: impl Fn() -> Result<T, E>) -> Result<T, E> {
+pub fn turns<T: Default, E, S: Fn(&E)>(
+    rules: &[Rule],
+    worker: Worker<E, S>,
+    run: impl Fn() -> Result<T, E>,
+) -> Result<T, E> {
     let jobs = rules.iter().any(|r| r.base == MAIN && *r.name == *TURNS);
     let rounds = rules.iter().any(|r| r.base == ROUNDS);
     let _each = (jobs || rounds).then(crate::runtime::bounded);
+    let listing = held().first().is_some_and(|word| word == "list");
+    let span = match jobs {
+        true => max_time(rules)
+            .unwrap_or_else(|why| crate::runtime::refuse(false, 2, format_args!("KS_USAGE {why}"))),
+        false => None,
+    };
+    let until = span.and_then(|span| std::time::Instant::now().checked_add(span));
+    if jobs && !listing {
+        (worker.watch)();
+    }
+    let over = || (worker.stopped)() || until.is_some_and(|at| std::time::Instant::now() >= at);
     let mut failed = false;
+    let mut first = true;
+    let mut before = None;
     loop {
-        let result = run()?;
+        let result = run();
+        if let Some(words) = before.take() {
+            give(words);
+        }
+        let result = match result {
+            Ok(result) => result,
+            Err(error) if !jobs => return Err(error),
+            Err(error) => {
+                if let Some(task) = crate::runtime::expired() {
+                    before = Some(settle_expired(&task));
+                    first = false;
+                    continue;
+                }
+                let code = (worker.code)(&error);
+                // Only a job runs out of steps or time. Another failure of the
+                // first turn says that nothing works yet.
+                if first && !matches!(code, "KS_STEP_LIMIT" | "KS_TIMEOUT") || ends(code) {
+                    return Err(error);
+                }
+                (worker.say)(&error);
+                failed = true;
+                // A job that ran out is no sign that the store is away.
+                let job = matches!(code, "KS_STEP_LIMIT" | "KS_TIMEOUT");
+                let pause = std::time::Instant::now() + if job { LOOK } else { PAUSE };
+                while !over() && std::time::Instant::now() < pause {
+                    std::thread::sleep(LOOK);
+                }
+                if over() {
+                    let _ = crate::runtime::exit(Some(Val::Int(0)));
+                    return Ok(T::default());
+                }
+                continue;
+            }
+        };
+        first = false;
         let code = crate::runtime::exit_code();
         // A round goes on in this process only after a library that names its
         // tasks ran one. An older one is started again from outside, as before.
         let tasked = rounds && crate::runtime::tasked(false);
-        if !matches!(code, AGAIN | FAILED) || !(jobs || tasked) || crate::meter::stop::came() {
+        if !matches!(code, AGAIN | FAILED) || !(jobs || tasked) || crate::meter::tidy::came() {
             if failed && code == 0 {
                 let _ = crate::runtime::exit(Some(Val::Int(1)));
             }
             return Ok(result);
         }
         failed |= code == FAILED;
+        // Every job that was taken is settled. A planned end is no failure.
+        if jobs && over() {
+            let _ = crate::runtime::exit(Some(Val::Int(0)));
+            return Ok(result);
+        }
         if tasked {
             crate::runtime::follow();
         }

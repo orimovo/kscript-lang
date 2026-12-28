@@ -1012,7 +1012,7 @@ impl Program {
                 next_check = remaining.saturating_sub(1) / 1024 * 1024;
                 if checking {
                     crate::refinement::left(next_check);
-                } else if crate::meter::stop::pending() {
+                } else if crate::meter::tidy::pending() {
                     // Ctrl+C: each `finally` runs on the way out.
                     let value = failed!("KS_CANCELLED", false);
                     stack.push(value);

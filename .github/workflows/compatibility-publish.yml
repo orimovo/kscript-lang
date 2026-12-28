@@ -1,8 +1,8 @@
 name: Catalogue compatibility results
 # Acts on the result of the Catalogue compatibility workflow: opens or updates
 # one issue on failure (a second for runs with the optimised native tests, which
-# only such a run can close), and opens a PR that raises catalogue.json when the
-# newest catalog/* release passes. It never runs for PRs or release calls, and
+# only such a run can close), and opens a PR that raises catalogue.json to the
+# catalog/* release that the passing run tested. It never runs for PRs or release calls, and
 # never checks out kscript-libraries, so the write permissions stay here.
 on:
   workflow_run:
@@ -20,21 +20,25 @@ jobs:
     if: github.event.workflow_run.event != 'push' && github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 3
+    permissions:
+      actions: read
     outputs:
       tag: ${{ steps.pick.outputs.tag }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: main
-          persist-credentials: false
       - id: pick
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
         run: |
           set -euo pipefail
-          tags=$(gh release list --repo orimovo/kscript-libraries --limit 100 --json tagName --jq '.[].tagName')
-          # shellcheck disable=SC2086
-          echo "tag=$(python3 -B tools/catalogue.py newest $tags)" >> "$GITHUB_OUTPUT"
+          # A run that failed early tested none: the report says so, and the raise stops.
+          tag=""
+          if gh run download "$RUN_ID" --name tested-catalogue --dir "$RUNNER_TEMP/tested"; then
+            tag=$(cat "$RUNNER_TEMP/tested/tested-catalogue")
+            [[ "$tag" =~ ^catalog/[0-9]+\.[0-9]+$ ]] || exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
   report:
     needs: newest
@@ -74,7 +78,7 @@ jobs:
             exit 0
           fi
           issue=$(find_issue "$title")
-          body="The catalogue compatibility job failed in $RUN (newest release $NEWEST). The author of the breaking change owns the fix, otherwise the release owner. A release stays blocked while the pinned catalogue fails."
+          body="The catalogue compatibility job failed in $RUN (tested release ${NEWEST:-none}). The author of the breaking change owns the fix, otherwise the release owner. A release stays blocked while the pinned catalogue fails."
           if [[ "$title" == "$optimised" ]]; then body+=" Only a passing run with optimised-native closes this issue."; fi
           if [[ -n "$issue" ]]; then
             gh issue comment "$issue" --body "$body"
@@ -100,9 +104,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: main
-      - name: Open a PR that raises catalogue.json to the newest passing release
+      - name: Open a PR that raises catalogue.json to the tested release
         run: |
           set -euo pipefail
+          if [[ -z "$NEWEST" ]]; then echo "The run names no tested catalogue." >&2; exit 1; fi
           current=$(python3 -B tools/catalogue.py check | cut -d' ' -f1)
           if [[ "$(python3 -B tools/catalogue.py newest "$current" "$NEWEST")" == "$current" ]]; then
             echo "catalogue.json already names $current."

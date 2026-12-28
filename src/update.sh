@@ -36,4 +36,4 @@ get setup 33554432 "$base/$asset"
 if [ "$3" = macos ]; then digest=$(shasum -a 256 setup); else digest=$(sha256sum setup); fi
 [ "${digest%% *}" = "$hash" ] || fail "SHA-256 mismatch"
 chmod 700 setup
-./setup --root "$root" --no-modify-path --upgrade-from "$2" "$version" "$5" >/dev/null
+./setup --root "$root" --no-modify-path --upgrade-from "$2" "$version" "$5" ${7:+"$7"} >/dev/null

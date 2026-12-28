@@ -572,7 +572,7 @@ impl Compiler<'_, '_> {
             let kind = self.expr(&rest)?;
             self.updating = Some(binding.slot);
             let name = may_name(root).unwrap_or_default();
-            let stored = self.assign_binding(name, &binding, &kind, &rest);
+            let stored = self.assign_binding(name, &binding, &kind, &rest, None);
             self.updating = None;
             stored?;
         } else {
@@ -647,14 +647,10 @@ impl Compiler<'_, '_> {
         b: &Binding,
         actual: &str,
         value: impl Into<Option<&'e Expr>>,
+        model: Option<queries::Model>,
     ) -> Result<()> {
         self.cast(actual, &b.kind, value.into())?;
-        for scope in self.scopes.iter_mut().rev() {
-            if let Some(b) = scope.get_mut(name) {
-                b.model = None;
-                break;
-            }
-        }
+        self.give_model(name, model)?;
         // A method was called on it, so the binding still holds a value.
         let present = (b.slot, String::new());
         let held =
@@ -671,6 +667,39 @@ impl Compiler<'_, '_> {
                 && !actual.contains('|')
         {
             self.learn(Facts::from([present]));
+        }
+        Ok(())
+    }
+
+    /// The binding is given the rows of `model`. It keeps the one it had when
+    /// that is the same, and else has none from here on.
+    pub(super) fn give_model(&mut self, name: &str, model: Option<queries::Model>) -> Result<()> {
+        let mut scopes = self.scopes.iter_mut().rev();
+        let Some(b) = scopes.find_map(|scope| scope.get_mut(name)) else {
+            return Ok(());
+        };
+        if b.model.is_none() || b.model == model {
+            return Ok(());
+        }
+        b.model = None;
+        let slot = b.slot;
+        if self.held.contains(&slot) {
+            return Err(err(
+                "KS_TYPE",
+                self.at,
+                &format!(
+                    "A function was made while {name} held these rows. Keep them in a let, or give other rows a new name"
+                ),
+            ));
+        }
+        // A loop that already read it would do so again after this.
+        let read = |l: &Loop| slot < l.first_local && self.leaned[l.mark..].contains(&slot);
+        if self.loops.iter().any(read) {
+            return Err(err(
+                "KS_TYPE",
+                self.at,
+                &format!("{name} is used as these rows in this loop. Give other rows a new name"),
+            ));
         }
         Ok(())
     }
@@ -776,16 +805,15 @@ impl Compiler<'_, '_> {
         if !steps.is_empty() {
             return Err(err("KS_TYPE", self.at, REBUILD));
         }
+        // The verb of a query gives back a query of the same model, as does a
+        // method that says it returns `X.Query`.
+        let said = self.query_result.filter(|(at, _)| *at == span(e));
+        let model = said.map(|(_, model)| model).or(self.result_model);
         self.updating = Some(binding.slot);
-        let stored = self.assign_binding(may_name(root).unwrap_or_default(), &binding, kind, e);
+        let name = may_name(root).unwrap_or_default();
+        let stored = self.assign_binding(name, &binding, kind, e, model);
         self.updating = None;
         stored?;
-        // The verb of a query gives back a query of the same model.
-        let model = self.result_model;
-        let mut scopes = self.scopes.iter_mut().rev();
-        if let Some(b) = scopes.find_map(|s| s.get_mut(may_name(root)?)) {
-            b.model = model;
-        }
         if let Some(drop) = self.dropped.get_mut(&node(e)) {
             drop.settled = true;
             drop.stored = true;

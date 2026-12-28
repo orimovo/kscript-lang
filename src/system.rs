@@ -370,6 +370,9 @@ fn failed(stream: &TcpStream, short: bool, page: &str, own: &str) {
     }
 }
 
+/// How the task of a job begins. The name of a scheduled task has no space.
+const JOB: &str = "job ";
+
 /// What a run that failed tells whoever started it. Nobody reads that of a
 /// service: its log gets the failure.
 pub(crate) fn told(
@@ -384,11 +387,19 @@ pub(crate) fn told(
         host.run_task("", 0);
         (task, late)
     });
+    // A job comes with a second line, which holds its payload and its lease.
+    let named = task.lines().next().unwrap_or_default();
     match code {
         "KS_STEP_LIMIT" if !task.is_empty() => {
-            crate::log::ran_out("task ran out of steps", &task, "--steps");
+            crate::log::ran_out("task ran out of steps", named, "--steps");
         }
-        "KS_TIMEOUT" if late => crate::log::ran_out("task ran out of time", &task, "lease"),
+        // `kscript/worker` names a job with a time limit so. The attempt is
+        // settled in a turn of its own, with what stayed in this process.
+        "KS_TIMEOUT" if late && task.starts_with(JOB) => {
+            crate::runtime::expire(&task);
+            crate::log::ran_out("job ran out of time", named, "timeout");
+        }
+        "KS_TIMEOUT" if late => crate::log::ran_out("task ran out of time", named, "lease"),
         _ => {}
     }
     if crate::runtime::logged() {
@@ -2465,13 +2476,13 @@ fn sleep(millis: i64, end: Option<Instant>) -> Result<Val, &'static str> {
             Err("KS_TIMEOUT")
         }
         _ => {
-            if !crate::meter::stop::watching() {
+            if !crate::meter::tidy::watching() {
                 std::thread::sleep(time);
                 return Ok(Val::Bool(true));
             }
             let end = Instant::now() + time;
             loop {
-                if crate::meter::stop::pending() {
+                if crate::meter::tidy::pending() {
                     return Err(STOPPED);
                 }
                 let left = end.saturating_duration_since(Instant::now());
@@ -4289,7 +4300,7 @@ impl Host {
 pub(crate) fn check(deadline: Instant) -> Checked<()> {
     timely(deadline)?;
     // A wait ends for Ctrl+C, so that a `finally` still has its time.
-    if crate::meter::stop::pending() {
+    if crate::meter::tidy::pending() {
         return Err(STOPPED);
     }
     Ok(())

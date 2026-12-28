@@ -76,7 +76,7 @@ pub(super) fn merge(all: &mut Option<Facts>, facts: &Facts) {
 // binding null, and every field below a writable one is already `any`.
 // A bare `names->push(x)` keeps its binding present, so only the fields under
 // it are in doubt. The flag tells the two apart.
-fn written(body: &[Stmt], takers: &HashSet<String>) -> HashSet<(String, bool)> {
+pub(super) fn written(body: &[Stmt], takers: &HashSet<String>) -> HashSet<(String, bool)> {
     let mut names = HashSet::new();
     visit(body, &mut |item| {
         // A method that changes `this` also writes where its result is used.
