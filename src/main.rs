@@ -273,6 +273,24 @@ fn failure(code: &str) -> Value {
     json!({ "code": code })
 }
 
+/// Says what is wrong with a `--deadline` or a `--steps` value, such as `3s`.
+/// The code stays the one of a right that was not granted.
+#[cfg(feature = "host")]
+#[cold]
+fn bad_budget(flags: &[String]) -> Option<Value> {
+    let number =
+        |value: &String| matches!(value.parse::<u64>(), Ok(n) if n > 0 && n.to_string() == *value);
+    flags.windows(2).find_map(|pair| {
+        let takes = match pair[0].as_str() {
+            "--deadline" => "whole seconds, such as --deadline 3",
+            "--steps" => "a whole number, such as --steps 1000000",
+            _ => return None,
+        };
+        let message = format!("{} takes {takes}", pair[0]);
+        (!number(&pair[1])).then(|| diagnostic("KS_GRANT", &message))
+    })
+}
+
 #[cold]
 fn usage() -> Value {
     json!({"code":"KS_USAGE","commands":COMMANDS,"message":"Run 'kscript help' or 'kscript help COMMAND' for usage."})
@@ -693,7 +711,7 @@ fn command(
         } else {
             system::configure(extra)
         }
-        .map_err(|code| failure(&code))?;
+        .map_err(|code| bad_budget(extra).unwrap_or_else(|| failure(&code)))?;
         &extra[..0]
     } else {
         extra
