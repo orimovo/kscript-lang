@@ -1558,6 +1558,8 @@ impl Program {
                     value
                 }
                 Apply(count) => {
+                    // Taken first, so that a refused call leaves nothing.
+                    let back = std::mem::take(&mut back);
                     let callee = methods.function(&stack, count)?;
                     let id = callee.body;
                     let base = locals.len();
@@ -1583,7 +1585,7 @@ impl Program {
                                 body: id,
                                 pc: 0,
                                 base,
-                                back: std::mem::take(&mut back),
+                                back,
                             },
                         ));
                         ops = &self.bodies[id].ops;

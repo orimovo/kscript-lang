@@ -990,8 +990,14 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
     if guards || reached().any(|(_, b)| b.ops.iter().any(|op| matches!(op, Op::Apply(_)))) {
         // The function value sits below its arguments. Bind the arguments to
         // the first slots, drop the function, then restore its captures.
+        source.push_str("fn apply(s:&mut State,count:usize)->Result<(),String>{\n");
+        // Taken before anything of the call can fail, so that a call that is
+        // refused leaves nothing for the next one.
+        if gives {
+            source.push_str("let (at,pairs)=BACK.take();\n");
+        }
         source.push_str(
-            "fn apply(s:&mut State,count:usize)->Result<(),String>{
+            "
             let callee=s.methods.function(&s.stack,count)?;
             let (slots,run):(usize,fn(&mut State,usize)->Result<(),String>)=match callee.body{",
         );
@@ -1011,10 +1017,9 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             if let Err(e)=s.pop().and_then(|_|callee.restore(&mut s.locals[next..])) { s.leave(next); return Err(e) }
 \n",
         );
-        // Taken before the call runs, so it is this call's own.
         if gives {
             source.push_str(
-                "let (at,pairs)=BACK.take();for pair in pairs.chunks_exact(2) { s.locals[next+pair[0]]=s.locals[at+pair[1]].clone(); }\n",
+                "for pair in pairs.chunks_exact(2) { s.locals[next+pair[0]]=s.locals[at+pair[1]].clone(); }\n",
             );
         }
         source.push_str("let result=run(s,next);\n");

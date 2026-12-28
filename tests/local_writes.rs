@@ -183,3 +183,47 @@ fn such_a_function_is_called_by_its_name_and_changes_only_a_var() {
         assert_eq!(data["diagnostics"][0]["code"], "KS_IMMUTABLE", "{data}");
     }
 }
+
+/// A call that the recursion limit refuses leaves nothing behind for the next
+/// call of a function value.
+const LIMIT: &str = r#"fn main() {
+    let held: list<function> = [fn(a: int): int => a + 1]
+    var n = 0
+    fn down(x: int): int {
+        n += 1
+        return down(x + 1)
+    }
+    try {
+        echo down(0)
+    } catch Limit {
+        echo "limit"
+    }
+    echo held[0](1)
+    echo held[0](2)
+}
+"#;
+
+#[test]
+fn a_call_refused_at_the_recursion_limit_leaves_no_note() {
+    assert_eq!(Folder::new(LIMIT).everywhere(), "limit\n2\n3");
+}
+
+#[test]
+fn a_var_of_its_own_with_an_outer_name_writes_nothing_outside() {
+    let folder = Folder::new(
+        r#"fn main() {
+    var n = 7
+    fn down(x: int): bool {
+        var n = x
+        n += 1
+        return x <= 0 ? n == 1 : down(x - 1)
+    }
+    let held: list<function> = [down]
+    echo held[0](2)
+    echo [1, 0]->filter(down)
+    echo n
+}
+"#,
+    );
+    assert_eq!(folder.everywhere(), "true\n[1, 0]\n7");
+}

@@ -38,9 +38,6 @@ impl Compiler<'_, '_> {
     // Each use of the same function shares one body, so `f == f` holds.
     pub(super) fn closure(&mut self, lambda: &Rc<Lambda>) -> Result<String> {
         let by_name = std::mem::take(&mut self.by_name);
-        if !by_name && !lambda.outer.is_empty() {
-            return Err(passed_on(self.at));
-        }
         self.lambda_work += lambda.size + lambda.bindings.len() * 64;
         if self.lambda_depth >= 12 || self.lambda_work > 1_048_576 {
             return Err(err("KS_LIMIT", self.at, "Function value limit"));
@@ -81,19 +78,17 @@ impl Compiler<'_, '_> {
         };
         let compiled = &self.cx.closures[index];
         let (body, captures) = (compiled.body, compiled.captures.clone());
+        let written = compiled.written.clone();
+        if !by_name && !written.is_empty() {
+            return Err(passed_on(self.at));
+        }
         // Copy each capture the body reads. A local function needs a value
         // first, built in a temporary slot.
         let first = self.live;
         let mut layout = vec![];
-        let given: Vec<usize> = lambda
-            .outer
-            .iter()
-            .filter_map(|name| lambda.bindings.get(name))
-            .map(|binding| binding.slot)
-            .collect();
         let mut back = vec![];
         for (binding, dest) in captures {
-            if given.contains(&binding.slot) {
+            if written.contains(&dest) {
                 back.extend([dest, binding.slot]);
             }
             let source = if binding.kind == "#lambda" {
@@ -109,7 +104,7 @@ impl Compiler<'_, '_> {
         }
         let layout = self.layout(layout);
         self.emit(Op::Closure(body as u32, layout as u32, signature as u32));
-        if !lambda.outer.is_empty() {
+        if !written.is_empty() {
             self.pending = Some(Back::Layout(self.layout(back)));
         }
         if self.live != first {
@@ -380,17 +375,27 @@ impl Compiler<'_, '_> {
         // A call by name makes its own value, so a read of the slot passes the
         // function on.
         let recur = child.recur.take();
-        if recur.as_ref().is_some_and(|r| used.contains(&r.slot)) {
-            return Err(passed_on(self.at));
-        }
-        // What is only written is held too, as it is given back.
-        let given: Vec<usize> = lambda
+        // Of the outer `var`s it may write, those it does: a `var` of its own
+        // can have the name of one.
+        let written: Vec<usize> = lambda
             .outer
             .iter()
             .filter_map(|name| child.scopes[0].get(name))
             .map(|binding| binding.slot)
+            .filter(|&slot| {
+                child.body.ops.iter().any(|op| match *op {
+                    Op::Store(to) => to == slot,
+                    Op::SetPath(to, _) => to as usize == slot,
+                    _ => false,
+                })
+            })
             .collect();
-        used.extend(given.iter().copied());
+        let passed = recur.as_ref().is_some_and(|r| used.contains(&r.slot));
+        if passed && !written.is_empty() {
+            return Err(passed_on(self.at));
+        }
+        // What is only written is held too, as it is given back.
+        used.extend(written.iter().copied());
         child.pop_scope();
         child.pop_scope();
         self.lambda_work = child.lambda_work;
@@ -405,7 +410,7 @@ impl Compiler<'_, '_> {
             if let Some(recur) = recur {
                 let held = captures
                     .iter()
-                    .filter(|(_, slot)| given.contains(slot))
+                    .filter(|(_, slot)| written.contains(slot))
                     .flat_map(|&(_, slot)| [slot, slot]);
                 let back = child.layout(held.collect());
                 for (made, gives) in recur.sites {
@@ -420,6 +425,7 @@ impl Compiler<'_, '_> {
             _lambda: lambda.clone(),
             body,
             captures,
+            written,
         })
     }
 
@@ -873,6 +879,8 @@ pub(super) struct Compiled {
     _lambda: Rc<Lambda>,
     body: usize,
     captures: Vec<(Binding, usize)>,
+    /// The slots of the body that are given back to the caller.
+    written: Vec<usize>,
 }
 
 // Keep the callback forms in one place for iteration.

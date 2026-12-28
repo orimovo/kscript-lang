@@ -3794,8 +3794,9 @@ pub(super) struct Lambda {
     /// The name it calls itself by. Such a function is not expanded where it
     /// is called, which would never end, but made into a value there.
     pub(super) own: Option<String>,
-    /// The outer `var`s that such a function changes. Each call gives them
-    /// back, so it is called by its name and is no value to pass on.
+    /// The outer `var`s that such a function may change, by name. Each call
+    /// gives back those that its body does change, and it is then called by its
+    /// name and is no value to pass on.
     pub(super) outer: Vec<String>,
 }
 
