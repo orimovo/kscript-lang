@@ -100,7 +100,7 @@ impl Project {
     fn reject(&self, source: &str, code: &str, offending: &str) {
         self.put("main.test.kscript", source);
         let (status, data) = self.run(&["check", "main.test.kscript"]);
-        assert_eq!(status, Some(3), "{data}");
+        assert_eq!(status, Some(1), "{data}");
         let d = &data["diagnostics"][0];
         assert_eq!(d["code"], code, "{data}");
         let start = source.rfind(offending).unwrap();
@@ -228,6 +228,6 @@ fn resources_are_checked_at_compile_time() {
         p.put("main.test.kscript", &line("resource(\"/b\", books)"));
         p.run(&["check", "main.test.kscript"])
     };
-    assert_eq!(status, Some(3), "{data}");
+    assert_eq!(status, Some(1), "{data}");
     assert_ne!(data["diagnostics"][0]["code"], "KS_SIGNATURE", "{data}");
 }

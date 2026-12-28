@@ -66,7 +66,7 @@ fn parity(source: &str, expected: &str) {
 }
 
 fn fails(source: &str, code: &str) -> Value {
-    let error = Script::new(source).invoke("check", &[], 3);
+    let error = Script::new(source).invoke("check", &[], 1);
     assert_eq!(error["code"], code, "{error}");
     error
 }
@@ -202,7 +202,7 @@ fn a_composed_interface_needs_the_composed_fields() {
         "import \"./auth.kscript\" as auth\ninterface User with [auth.Authable] { name: string }\nlet user: User = {name: \"ann\"}\necho user.name",
     );
     script.write("auth.kscript", AUTH);
-    assert_eq!(script.invoke("check", &[], 3)["code"], "KS_FIELD");
+    assert_eq!(script.invoke("check", &[], 1)["code"], "KS_FIELD");
 }
 
 #[test]
@@ -331,7 +331,7 @@ echo Guest(id: 1)->signedIn()
 "#,
     );
     script.write("auth.kscript", SIGNED_IN);
-    assert_eq!(script.invoke("check", &[], 3)["code"], "KS_FIELD");
+    assert_eq!(script.invoke("check", &[], 1)["code"], "KS_FIELD");
 }
 
 #[test]
@@ -362,7 +362,7 @@ echo bare(User(name: "ann"))
 "#,
     );
     script.write("auth.kscript", SIGNED_IN);
-    assert_eq!(script.invoke("check", &[], 3)["code"], "KS_METHOD");
+    assert_eq!(script.invoke("check", &[], 1)["code"], "KS_METHOD");
 }
 
 #[test]
@@ -798,7 +798,7 @@ fn requirements_are_checked_on_the_composing_type() {
     );
     assert_eq!(wrong["requirement"], "title", "{wrong}");
     // An unsatisfied contributor cannot be constructed alone.
-    let alone = Script::new(&format!("{label}echo Label(title: 'x')")).invoke("check", &[], 3);
+    let alone = Script::new(&format!("{label}echo Label(title: 'x')")).invoke("check", &[], 1);
     assert_ne!(alone["code"], "", "{alone}");
     // A composing type's own requirement is checked against itself.
     fails(
@@ -815,7 +815,7 @@ fn requirements_are_checked_on_the_composing_type() {
         "l.kscript",
         "export struct Label {\n  requires title: string\n  fn label(): string => this.title\n}",
     );
-    let error = script.invoke("check", &[], 3);
+    let error = script.invoke("check", &[], 1);
     assert_eq!(error["code"], "KS_FIELD", "{error}");
 }
 

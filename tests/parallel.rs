@@ -241,7 +241,7 @@ fn a_block_reports_the_first_failure_and_shares_the_step_budget() {
 }
 
 fn refused(source: &str, code: &str) {
-    let error = Script::new(source).invoke("check", &[], 3);
+    let error = Script::new(source).invoke("check", &[], 1);
     assert_eq!(error["code"], code, "{source}: {error}");
 }
 
@@ -333,7 +333,7 @@ fn a_deeply_shared_result_type_stays_small() {
         );
     }
     source.push_str("let x: int = r199\n");
-    let error = Script::new(&source).invoke("check", &[], 3);
+    let error = Script::new(&source).invoke("check", &[], 1);
     assert_eq!(error["code"], "KS_TYPE");
     assert!(error["message"].as_str().unwrap().len() < 400, "{error}");
 }

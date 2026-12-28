@@ -1,6 +1,6 @@
 # Commands and projects: old KScript against native
 
-[All areas](README.md). 128 of 198 work.
+[All areas](README.md). 129 of 198 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -18,7 +18,7 @@
 | 15-012 | List every call an error came up through (--stack-trace, KSCRIPT_STACK_TRACE) | ✅ Works | high | Every failure lists the calls it came up through. Test: tests/script_arguments.rs::every_failure_names_what_called_the_function |  |  |
 | 15-013 | An uncaught error shows the message the script gave it | ✅ Works |  | throw Validation "no" prints no, with the place and the calls, at a terminal and as JSON. A web visitor never sees it (docs/errors.md#uncaught-errors) Test: tests/script_arguments.rs |  |  |
 | 15-014 | Whole file paths in errors for editors (KSCRIPT_ERROR_PATHS) | ✅ Works |  | Diagnostics always carry the whole path and byte span Test: tests/diagnostics.rs |  |  |
-| 15-015 | Clear exit codes: worked, found problems, wrong command, script failed | 🔨 Partly | low | 0 worked, 1 for failed tests and stale agent files, 2 wrong command, 3 script or source error | kscript check with errors exits 3, the same as a script that stopped, so CI cannot tell them apart |  |
+| 15-015 | Clear exit codes: worked, found problems, wrong command, script failed | ✅ Works | low | 0 worked, 1 failed tests, stale agent files and mistakes that `check` found, 2 wrong command, 3 a script or build that failed | | |
 | 15-016 | Faster engine switches: --jit, KSCRIPT_JIT, jit in kscript.json and the interpreter toggles | ✅ Works, written differently |  | One virtual machine, and kscript build --native --release for optimised programs (docs/compiler.md, execution paths). There is no second runtime to download |  |  |
 | 15-017 | Help for the program and for each command | ✅ Works |  | kscript --help, kscript help COMMAND, kscript COMMAND --help Test: tests/help.rs |  |  |
 | 15-018 | Coloured output that turns itself off: NO_COLOR, FORCE_COLOR, --ansi, --no-ansi, TERM, COLUMNS | 🔨 Partly | medium | `terminal.print` honours `NO_COLOR`. Test: tests/terminal.py in kscript-libraries | Errors and test results have no colour, there is no switch, and tables ignore the width of the terminal |  |

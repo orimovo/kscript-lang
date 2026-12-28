@@ -62,7 +62,7 @@ impl Project {
     fn diagnostic(&self, source: &str) -> Value {
         self.put(source);
         let (status, data) = self.run(&["check", "main.test.kscript"]);
-        assert_eq!(status, Some(3), "{source}\n{data}");
+        assert_eq!(status, Some(1), "{source}\n{data}");
         data["diagnostics"][0].clone()
     }
 }

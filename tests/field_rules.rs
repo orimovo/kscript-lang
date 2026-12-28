@@ -230,7 +230,7 @@ fn literals_and_defaults_fail_at_compile_time_with_exact_spans() {
     ] {
         let source = format!("{HEADER}// 🧭 π\n{body}\n").replace('\n', "\r\n");
         let app = Project::new(&source);
-        let diagnostic = app.invoke("check", &[], 3);
+        let diagnostic = app.invoke("check", &[], 1);
         assert_eq!(diagnostic["code"], code, "{body}: {diagnostic}");
         let start = source.rfind(body).unwrap() + body.rfind(bad).unwrap();
         assert_eq!(diagnostic["start"], start, "{body}: {diagnostic}");
@@ -290,7 +290,7 @@ let bad: m.User? = raw catch Type => path(err)
         "main.kscript",
         "struct Aged { age: int with { min: 18 } }\nstruct Loose with [Aged] { age: int }\n",
     );
-    assert_eq!(app.invoke("check", &[], 3)["code"], "KS_DUPLICATE");
+    assert_eq!(app.invoke("check", &[], 1)["code"], "KS_DUPLICATE");
 }
 
 #[test]

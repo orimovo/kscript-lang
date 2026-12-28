@@ -80,7 +80,7 @@ impl Project {
     fn code(&self, source: &str) -> Value {
         self.put("main.test.kscript", source);
         let (status, data) = self.run(&["check", "main.test.kscript"]);
-        assert_eq!(status, Some(3), "{data}");
+        assert_eq!(status, Some(1), "{data}");
         data["diagnostics"][0].clone()
     }
 }

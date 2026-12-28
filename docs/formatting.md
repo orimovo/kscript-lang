@@ -230,7 +230,9 @@ echo Total
 
 ## Levels for a project
 
-`check` in `kscript.json` sets the level of each warning: `off`, `warning` or `error`. An `error` makes `kscript check` exit with code 3.
+`check` in `kscript.json` sets the level of each warning: `off`, `warning` or `error`. An `error` makes `kscript check` exit with code 1.
+
+`kscript check` exits 0 when it finds nothing to stop for, 1 when it finds mistakes, 2 for a command written wrong or a file it cannot read, and 3 when it could not finish, such as for a limit.
 
 ```json
 {"schemaVersion": 1, "check": {"standard": "strict", "KS_UNUSED": "error"}}

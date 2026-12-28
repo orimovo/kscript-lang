@@ -353,7 +353,7 @@ fn a_correct_file_is_the_same_program_and_the_exit_code_stays() {
     assert_eq!(ran["result"]["output"], json!("42"));
     assert_eq!(
         project.run(&["check", "bad.kscript"]).status.code(),
-        Some(3)
+        Some(1)
     );
 }
 

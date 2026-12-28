@@ -108,7 +108,7 @@ fn invalid_ids_and_titles_fail_at_the_call_site() {
         (&format!("1, 1, @Ava, {long_title}"), long_title.as_str()),
     ] {
         let source = format!("import \"acme/issues\" as issues\nissues.create({args})");
-        let error = &App::new(&source).invoke("check", &[], 3)["diagnostics"][0];
+        let error = &App::new(&source).invoke("check", &[], 1)["diagnostics"][0];
         assert_eq!(error["code"], "KS_REFINEMENT", "{error}");
         let start = error["start"].as_u64().unwrap() as usize;
         let end = error["end"].as_u64().unwrap() as usize;
@@ -142,7 +142,7 @@ fn unreviewed_policy_edits_block_execution_and_build() {
         .replace("team == owner", "true");
     fs::write(policy, changed).unwrap();
     for (action, args) in [("run", &[][..]), ("build", &["--out", "app"][..])] {
-        let error = app.invoke(action, args, 3);
+        let error = app.invoke(action, args, if action == "check" { 1 } else { 3 });
         assert_eq!(error["diagnostics"][0]["code"], "KS_LOCK_DRIFT", "{error}");
     }
     assert!(!app.0.join("app").exists());

@@ -109,7 +109,7 @@ impl Project {
 // The diagnostic covers the last `offending` text of `source`.
 fn rejects(source: &str, code: &str, offending: &str) {
     let project = Project::new(source);
-    let found = project.invoke("check", &[], 3);
+    let found = project.invoke("check", &[], 1);
     assert_eq!(found["code"], code, "{source}\n{found}");
     let start = source.rfind(offending).unwrap();
     assert_eq!(found["start"], start, "{source}\n{found}");
@@ -178,7 +178,7 @@ fn a_variant_cannot_redeclare_a_field() {
     }
     // Declared after the variant, and inherited by the parent.
     let later = Project::new("struct W {\n  struct V { b: int }\n  b: int\n}");
-    assert_eq!(later.invoke("check", &[], 3)["code"], "KS_DUPLICATE");
+    assert_eq!(later.invoke("check", &[], 1)["code"], "KS_DUPLICATE");
     rejects(
         "struct A { x: int }\nstruct W with [A] {\n  b: int\n  struct V { x: int }\n}",
         "KS_DUPLICATE",
@@ -195,7 +195,7 @@ fn a_nested_struct_only_adds_fields() {
         "struct A { x: int\n struct B { fn f() => 1 } }",
         "struct A { x: int\n struct B with [A] { y: int } }",
     ] {
-        let found = Project::new(source).invoke("check", &[], 3);
+        let found = Project::new(source).invoke("check", &[], 1);
         assert_eq!(found["code"], "KS_SYNTAX", "{source}\n{found}");
     }
 }
@@ -225,7 +225,7 @@ fn a_private_mark_follows_the_field() {
         "let v: m.AccountView = {holder: \"a\", balance: 9}",
     ] {
         let source = format!("import './models.kscript' as m\n{body}");
-        let found = Project::new(&source).invoke("check", &[], 3);
+        let found = Project::new(&source).invoke("check", &[], 1);
         assert_eq!(found["code"], "KS_PRIVATE", "{source}\n{found}");
     }
 }
@@ -248,7 +248,7 @@ fn private_wins_over_private_set_when_deriving() {
         export fn open(): D => D(p: \"x\")\n";
     let project = Project::new("import './models.kscript' as m\necho m.open().p->reveal()");
     fs::write(project.0.join("models.kscript"), models).unwrap();
-    let found = project.invoke("check", &[], 3);
+    let found = project.invoke("check", &[], 1);
     assert_eq!(found["code"], "KS_PRIVATE", "{found}");
 }
 
@@ -256,7 +256,7 @@ fn private_wins_over_private_set_when_deriving() {
 fn derived_fields_count_towards_the_record_limits() {
     let fields: String = (0..300).map(|i| format!("f{i} from A.x\n")).collect();
     let project = Project::new(&format!("struct A {{ x: int }}\nstruct B {{\n{fields}}}"));
-    assert_eq!(project.invoke("check", &[], 3)["code"], "KS_SYNTAX");
+    assert_eq!(project.invoke("check", &[], 1)["code"], "KS_SYNTAX");
 }
 
 #[test]
@@ -275,7 +275,7 @@ fn a_private_field_is_derived_only_in_its_own_file() {
         "struct P { secret from m.Account = \"x\" }",
         "struct C with [m.Account] { note: string }\nstruct P { secret? from C }",
     ] {
-        let found = Project::using(body).invoke("check", &[], 3);
+        let found = Project::using(body).invoke("check", &[], 1);
         assert_eq!(found["code"], "KS_PRIVATE", "{body}\n{found}");
     }
 }
@@ -293,7 +293,7 @@ fn a_composing_struct_cannot_take_over_a_private_field() {
         "struct B { balance from m.Account }\nstruct C with [B, m.Account] {}",
         "struct B { balance: private set int }\nstruct C with [m.Account, B] {}",
     ] {
-        let found = Project::using(body).invoke("check", &[], 3);
+        let found = Project::using(body).invoke("check", &[], 1);
         assert_eq!(found["code"], "KS_PRIVATE", "{body}\n{found}");
     }
     // The same file may still repeat its own mark.
@@ -351,7 +351,7 @@ fn a_mark_follows_a_chain_of_files() {
         let project = Project::new(&format!("import './middle.kscript' as m\n{body}\n"));
         fs::write(project.0.join("middle.kscript"), middle).unwrap();
         match code {
-            Some(code) => assert_eq!(project.invoke("check", &[], 3)["code"], code, "{body}"),
+            Some(code) => assert_eq!(project.invoke("check", &[], 1)["code"], code, "{body}"),
             None => drop(project.invoke("run", &[], 0)),
         }
     }
@@ -379,7 +379,7 @@ fn a_default_on_a_derived_field_is_checked_against_the_source() {
     }
     // The source's own default is still never copied.
     let project = Project::using("struct P { balance from m.Account }\nlet p = P()");
-    project.invoke("check", &[], 3);
+    project.invoke("check", &[], 1);
 }
 
 #[test]
@@ -437,7 +437,7 @@ fn a_sibling_struct_cannot_clear_a_private_default() {
                 format!("{part}\nstruct C with [{with}] {{}}"),
                 format!("{part}\nstruct C with [{with}] {{\n  struct V {{ note: string }}\n}}"),
             ] {
-                let found = program(&body).invoke("check", &[], 3);
+                let found = program(&body).invoke("check", &[], 1);
                 assert_eq!(found["code"], "KS_PRIVATE", "{body}\n{found}");
             }
         }
@@ -448,7 +448,7 @@ fn a_sibling_struct_cannot_clear_a_private_default() {
         struct C with [L, t.B] {}";
     let project = program("");
     fs::write(project.0.join("main.kscript"), own).unwrap();
-    assert_eq!(project.invoke("check", &[], 3)["code"], "KS_PRIVATE");
+    assert_eq!(project.invoke("check", &[], 1)["code"], "KS_PRIVATE");
     program("struct B { note?: string }\nstruct C with [m.Lock, B] {}").parity("refused");
 }
 
@@ -514,12 +514,12 @@ fn a_literal_field_takes_nothing_else() {
         "struct A { kind: \"a{1}\" }",
         "interface A { kind: \"a\" }",
     ] {
-        let found = Project::new(source).invoke("check", &[], 3);
+        let found = Project::new(source).invoke("check", &[], 1);
         assert_eq!(found["code"], "KS_SYNTAX", "{source}\n{found}");
     }
     let twice = "struct M { kind: string }\nstruct A with [M] { kind: \"a\" }";
     assert_eq!(
-        Project::new(twice).invoke("check", &[], 3)["code"],
+        Project::new(twice).invoke("check", &[], 1)["code"],
         "KS_DUPLICATE"
     );
 }
@@ -533,7 +533,7 @@ fn a_bad_source_is_reported_at_the_field() {
         "x",
     );
     let cycle = Project::new("struct A { x from B }\nstruct B { x from A }");
-    assert_eq!(cycle.invoke("check", &[], 3)["code"], "KS_LIMIT");
+    assert_eq!(cycle.invoke("check", &[], 1)["code"], "KS_LIMIT");
     rejects(
         "struct A { x: int }\nstruct B { x from A with { min: 1 } }",
         "KS_SYNTAX",
@@ -643,7 +643,7 @@ fn a_view_with_a_mistake_is_reported_where_it_is_written() {
     ] {
         let source = format!("{VIEWS}let more: map = {{age: 30}}\nlet r = {call}");
         let project = Project::new(&source);
-        let found = project.invoke("check", &[], 3);
+        let found = project.invoke("check", &[], 1);
         assert_eq!(found["code"], code, "{call}\n{found}");
         let start = source.rfind(call).unwrap() + call.find(offending).unwrap();
         assert_eq!(found["start"], start, "{call}\n{found}");
@@ -652,7 +652,7 @@ fn a_view_with_a_mistake_is_reported_where_it_is_written() {
     // A type's own `toJson` may leave out what this would write.
     let own = "struct A { id: int\n  fn toJson(): string => \"own\" }\nstruct B { id from A }\n\
         let r = A(id: 1)->toJson(B)";
-    assert_eq!(Project::new(own).invoke("check", &[], 3)["code"], "KS_TYPE");
+    assert_eq!(Project::new(own).invoke("check", &[], 1)["code"], "KS_TYPE");
     // One that takes a constructor is still the method called.
     Project::new(
         "struct P { id: int }\nstruct A { id: int\n  \
@@ -687,7 +687,7 @@ fn a_view_does_not_open_private_or_hidden_fields() {
         "echo a->toJson(v.Shown, {pin: \"x\"})",
         "echo a->toJson(v.Pinned)",
     ] {
-        let found = program(body).invoke("check", &[], 3);
+        let found = program(body).invoke("check", &[], 1);
         assert_eq!(found["code"], "KS_PRIVATE", "{body}\n{found}");
     }
 }
@@ -704,7 +704,7 @@ fn a_changed_source_applies_to_the_derived_field() {
     source("2");
     project.parity("ab");
     source("3");
-    assert_eq!(project.invoke("check", &[], 3)["code"], "KS_REFINEMENT");
+    assert_eq!(project.invoke("check", &[], 1)["code"], "KS_REFINEMENT");
 }
 
 #[test]

@@ -333,7 +333,7 @@ fn kscript_json_sets_the_level_of_a_warning() {
         [(4, "KS_ELSE_RETURN", "warning"), (8, "KS_UNUSED", "error")]
     );
     // An error of a rule stops a build without the flag.
-    assert_eq!(project.run(&["check", "main.kscript"]).0, Some(3));
+    assert_eq!(project.run(&["check", "main.kscript"]).0, Some(1));
     let (code, report) = project.run(&["check", "main.kscript", "--print-config"]);
     assert_eq!(code, Some(0), "{report}");
     let config = &report["result"]["config"];
@@ -476,13 +476,13 @@ fn a_folder_is_checked_with_the_files_that_nothing_imports() {
         (code, found, report)
     };
     let (code, messages, _) = found(&["check", "."]);
-    assert_eq!(code, Some(3));
+    assert_eq!(code, Some(1));
     assert_eq!(messages, ["Unknown name nope", "Unknown name bad"]);
     // Several files can be named, and a program covers what it imports.
     let (code, messages, _) = found(&["check", "lib/a.kscript", "lib/unused.kscript"]);
     assert_eq!(
         (code, messages),
-        (Some(3), vec!["Unknown name nope".to_owned()])
+        (Some(1), vec!["Unknown name nope".to_owned()])
     );
     project.write(
         "lib/unused.kscript",
@@ -494,7 +494,7 @@ fn a_folder_is_checked_with_the_files_that_nothing_imports() {
     assert_eq!(report["result"]["files"], 4);
     // A file that nothing imports is warned about, and fixed, like any other.
     let (code, _, _) = found(&["check", ".", "--warnings-as-errors"]);
-    assert_eq!(code, Some(3));
+    assert_eq!(code, Some(1));
     // Only the developer CLI writes to files.
     if !cfg!(feature = "lsp") {
         return;

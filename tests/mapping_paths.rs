@@ -287,7 +287,7 @@ fn one_value_and_a_list_do_not_stand_for_each_other() {
         ),
     ] {
         let source = format!("{head}{body}\n");
-        let found = Program::new(&source).invoke("check", &[], 3);
+        let found = Program::new(&source).invoke("check", &[], 1);
         assert_eq!(found["code"], "KS_TYPE", "{found}");
         assert_eq!(
             found["start"],

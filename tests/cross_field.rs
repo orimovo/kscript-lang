@@ -199,7 +199,7 @@ fn a_rule_is_an_expression_over_the_structs_own_public_fields() {
     ] {
         let source = source(rule);
         let app = Project::new(&source);
-        let error = app.invoke("check", &[], 3);
+        let error = app.invoke("check", &[], 1);
         assert_eq!(error["code"], code, "{rule}");
         let start = source.find(rule).unwrap() + rule.find(at).unwrap();
         assert_eq!(error["start"], json!(start), "{rule}");

@@ -36,7 +36,7 @@ impl Script {
         self.call("run", &[], 0)["output"].clone()
     }
     fn fails(&self, act: &str, code: &str) -> Value {
-        let err = self.call(act, &[], 3);
+        let err = self.call(act, &[], if act == "check" { 1 } else { 3 });
         assert_eq!(err["code"], code, "{err}");
         err
     }

@@ -76,7 +76,7 @@ impl Script {
 }
 
 fn fails(source: &str, code: &str, at: &str) {
-    let error = Script::new(source).invoke("check", &[], 3);
+    let error = Script::new(source).invoke("check", &[], 1);
     assert_eq!(error["code"], code, "{error}");
     let start = source.rfind(at).unwrap();
     assert_eq!(error["start"], start, "{error}");
@@ -143,7 +143,7 @@ fn only_listed_names_enter_scope() {
         "import \"./lib.kscript\" { double }\necho quad(1)\n",
         "import \"./lib.kscript\" { double }\necho lib.double(1)\n",
     ] {
-        Script::new(source).invoke("check", &[], 3);
+        Script::new(source).invoke("check", &[], 1);
     }
 }
 
@@ -160,7 +160,7 @@ fn a_clash_with_a_local_or_another_import_fails() {
         "if true { let double = 1 }",
     ] {
         let source = format!("import \"./lib.kscript\" {{ double }}\n{local}\n");
-        let error = Script::new(&source).invoke("check", &[], 3);
+        let error = Script::new(&source).invoke("check", &[], 1);
         assert!(
             matches!(error["code"].as_str(), Some("KS_DUPLICATE")),
             "{local}: {error}"
@@ -190,14 +190,14 @@ fn unlisted_types_and_methods_stay_out_of_scope() {
         "import \"./lib.kscript\" { double }\nlet n: Name = \"a\"\n",
         "import \"./lib.kscript\" { double }\nlet c = Colour.red\n",
     ] {
-        Script::new(source).invoke("check", &[], 3);
+        Script::new(source).invoke("check", &[], 1);
     }
     let script = Script::new("import \"./ext.kscript\" { one }\necho 2->twice()\n");
     script.write(
         "ext.kscript",
         "export fn one() -> int => 1\nexport fn twice(self: int) -> int => self * 2\n",
     );
-    assert_eq!(script.invoke("check", &[], 3)["code"], "KS_METHOD");
+    assert_eq!(script.invoke("check", &[], 1)["code"], "KS_METHOD");
     script.write(
         "main.kscript",
         "import \"./ext.kscript\" { twice }\necho 2->twice()\n",
@@ -227,7 +227,7 @@ fn a_list_may_span_lines_and_format_keeps_it() {
         "import \"./lib.kscript\"\n",
         "import \"./lib.kscript\" { double as d }\n",
     ] {
-        let error = Script::new(bad).invoke("check", &[], 3);
+        let error = Script::new(bad).invoke("check", &[], 1);
         assert_eq!(error["code"], "KS_SYNTAX", "{error}");
     }
 }
@@ -274,7 +274,7 @@ fn a_listed_name_never_stands_for_a_bare_word() {
         let script = Script::new(source);
         script.write("words.kscript", lib);
         assert_eq!(
-            script.invoke("check", &[], 3)["code"],
+            script.invoke("check", &[], 1)["code"],
             "KS_ARGUMENT",
             "{source}"
         );
@@ -306,7 +306,7 @@ fn a_listed_sealed_type_is_still_created_only_by_its_module() {
         let script = Script::new(source);
         script.write("sealed.kscript", lib);
         assert_eq!(
-            script.invoke("check", &[], 3)["code"],
+            script.invoke("check", &[], 1)["code"],
             "KS_SEALED",
             "{source}"
         );

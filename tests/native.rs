@@ -228,7 +228,7 @@ fn malformed_literals_and_dynamic_boundaries_have_precise_diagnostics() {
     ] {
         let prefix = format!("// 🧭\nlet x: {kind} = ");
         let s = Script::new(&format!("{prefix}{literal}"));
-        let error = s.invoke("check", &[], 3);
+        let error = s.invoke("check", &[], 1);
         assert_eq!(error["code"], code);
         assert_eq!(error["start"], prefix.len());
         assert_eq!(error["end"], prefix.len() + literal.len());

@@ -125,7 +125,7 @@ impl Project {
 // The diagnostic covers the last `offending` text of `source`.
 fn rejects(source: &str, code: &str, offending: &str) -> Value {
     let project = Project::new(source);
-    let found = project.invoke("check", &[], 3);
+    let found = project.invoke("check", &[], 1);
     assert_eq!(found["code"], code, "{source}\n{found}");
     let start = source.rfind(offending).unwrap();
     assert_eq!(found["start"], start, "{source}\n{found}");
@@ -455,7 +455,7 @@ fn a_field_not_every_struct_shares_needs_a_match() {
         ),
     ] {
         let source = format!("{TYPES}{body}");
-        let found = Project::new(&source).invoke("check", &[], 3);
+        let found = Project::new(&source).invoke("check", &[], 1);
         assert_eq!(found["code"], code, "{body}: {found}");
         if code == "KS_FIELD" {
             assert_eq!(found["start"], source.rfind(bad).unwrap(), "{body}");
@@ -592,7 +592,7 @@ fn only_a_struct_of_the_union_enters_it() {
     }
     let failed =
         Project::using("var m: AnyMember = UsaMember(id: 1, zip: \"94016\")\nm[\"zip\"] = \"1\"")
-            .invoke("check", &[], 3);
+            .invoke("check", &[], 1);
     assert_eq!(failed["code"], "KS_TYPE", "{failed}");
 }
 
@@ -620,7 +620,7 @@ fn a_union_joins_two_or_more_different_structs() {
         refuses(body, code, bad);
     }
     for body in ["type X = Cat", "type X = ", "sealed type X = Cat | Dog"] {
-        let found = Project::using(body).invoke("check", &[], 3);
+        let found = Project::using(body).invoke("check", &[], 1);
         assert_eq!(found["code"], "KS_SYNTAX", "{body}: {found}");
     }
     // A union is not a struct to compose, derive from or map.
@@ -629,7 +629,7 @@ fn a_union_joins_two_or_more_different_structs() {
         "struct X { name from Pet }",
         "json X for Pet {}",
     ] {
-        let found = Project::using(body).invoke("check", &[], 3);
+        let found = Project::using(body).invoke("check", &[], 1);
         assert_eq!(found["code"], "KS_TYPE", "{body}: {found}");
     }
 }
@@ -684,7 +684,7 @@ echo match a { accounts.Open => "open {a.owner}", accounts.Shut => "{a.balance}"
             "main.kscript",
             &format!("import './accounts.kscript' as accounts\n{body}\n"),
         );
-        let found = project.invoke("check", &[], 3);
+        let found = project.invoke("check", &[], 1);
         assert_eq!(found["code"], code, "{body}: {found}");
     }
     // Hidden in one struct only is another type, so it is not shared.
@@ -717,7 +717,7 @@ fn an_imported_union_matches_by_the_name_the_file_writes() {
         "main.kscript",
         "import './pets.kscript' as pets\nfn f(p: pets.Pet) => match p { pets.Cat => 1 }",
     );
-    let found = project.invoke("check", &[], 3);
+    let found = project.invoke("check", &[], 1);
     assert_eq!(found["arms"], json!(["pets.Dog"]), "{found}");
 }
 
@@ -844,7 +844,7 @@ echo serve("/give", {{amount: 5, to: {{id: 1}}}})"#
                 "main.kscript",
                 &format!("import './routes.kscript' as routes\n{TYPES}{handler}\nfn serve(): string => routes(\"/a\") {{ get(\"/a\", join) }}"),
             );
-            assert_eq!(project.invoke("check", &[], 3)["code"], "KS_TYPE");
+            assert_eq!(project.invoke("check", &[], 1)["code"], "KS_TYPE");
         }
     }
 

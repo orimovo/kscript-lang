@@ -115,7 +115,7 @@ impl Project {
     fn code(&self, source: &str) -> Value {
         self.put("main.test.kscript", source);
         let (status, data) = self.run(&["check", "main.test.kscript"]);
-        assert_eq!(status, Some(3), "{data}");
+        assert_eq!(status, Some(1), "{data}");
         data["diagnostics"][0].clone()
     }
 }
@@ -293,7 +293,7 @@ fn a_listed_policies_file_serves_the_listed_routes_files() {
     routes(\"routes/web.kscript\")\n}\n",
     );
     let (status, data) = p.run(&["check", "app.kscript"]);
-    assert_eq!(status, Some(3), "{data}");
+    assert_eq!(status, Some(1), "{data}");
 }
 
 const MODELS: &str = "import './orm.kscript' as model\nexport model Note(table: \"notes\") { id: int, owner: string }\n";

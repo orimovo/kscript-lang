@@ -172,6 +172,19 @@ use serde_json::Value;
 use std::{env, fs, path::Path, process::ExitCode};
 use syntax::read;
 
+/// Whether the command is `check`.
+static CHECKING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// How a command that found mistakes ends: `check` with 1, so that a build can
+/// tell them from a script that failed, which is 3.
+fn found_status() -> u8 {
+    if CHECKING.load(std::sync::atomic::Ordering::Relaxed) {
+        1
+    } else {
+        3
+    }
+}
+
 #[cfg(not(feature = "stats_alloc"))]
 #[global_allocator]
 static HEAP: meter::Meter = meter::Meter;
@@ -1750,6 +1763,7 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
     }
     let (mut fix, mut strict) = (false, false);
     if args.first().is_some_and(|action| action == "check") {
+        CHECKING.store(true, std::sync::atomic::Ordering::Relaxed);
         let mut taken = |wanted: &str| {
             let count = args.len();
             args.retain(|flag| flag != wanted);
@@ -1815,7 +1829,7 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
     };
     Ok(ExitCode::from(
         if has("error") || strict && has("warning") {
-            3
+            found_status()
         } else {
             runtime::exit_code()
         },
@@ -2117,7 +2131,9 @@ fn main() -> ExitCode {
                 {
                     schedule::RAN_OUT
                 }
-                _ => 3,
+                // A limit is no mistake of the source.
+                Some("KS_MEMORY" | "KS_STEP_LIMIT" | "KS_TIMEOUT") => 3,
+                _ => found_status(),
             };
             let report = report(error);
             if human {
