@@ -1385,3 +1385,20 @@ fn a_schema_of_structs_that_name_each_other_is_bounded() {
     source.push_str("echo S0.schema->toJson().length < 200000\n");
     assert_eq!(Script::new(&source).run(), "true");
 }
+
+/// Parity row 02-098.
+#[test]
+fn an_email_or_uuid_takes_a_setting_where_it_is_used() {
+    let source = "let work: email(domains: [\"example.com\", \"example.org\"]) = \"joan@Example.ORG\"\nlet id: uuid(version: 4)? = \"123e4567-e89b-42d3-a456-426614174000\"\nstruct User { mail: email(domains: [\"example.com\"]) }\nfn show(to: email(domains: [\"example.com\"])): string => to.domain\nlet u = User(mail: \"a@example.com\")\necho \"{work} {id} {u.mail.local} {show(u.mail)}\"\n";
+    let shown = "joan@example.org 123e4567-e89b-42d3-a456-426614174000 a example.com";
+    let s = Script::new(source);
+    assert_eq!(s.run(), shown);
+    s.native(&s.0.join("main.test.kscript"), &format!("{shown}\n"), 0);
+    Script::new("let a: email(domains: [\"example.com\"]) = \"a@other.com\"\n")
+        .fails("check", "KS_REFINEMENT");
+    Script::new("let a: uuid(version: 4) = \"123e4567-e89b-12d3-a456-426614174000\"\n")
+        .fails("check", "KS_REFINEMENT");
+    Script::new("fn f(t: string) {\n    let a: email(domains: [\"example.com\"]) = t\n    echo a\n}\nf('a@other.com')\n")
+        .fails("run", "KS_REFINEMENT");
+    Script::new("let a: uuid(domains: 4) = \"x\"\n").fails("check", "KS_SYNTAX");
+}

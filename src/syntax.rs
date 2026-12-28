@@ -947,6 +947,39 @@ struct Token<'a> {
     bare: bool,
 }
 
+/// A type made where it is written: a base and a pattern, and nothing else.
+fn pattern_type(name: String, base: String, pattern: String, at: (usize, usize)) -> Refinement {
+    Refinement {
+        sealed: false,
+        export: false,
+        members: vec![],
+        optional: vec![],
+        name,
+        base,
+        min: None,
+        max: None,
+        one_of: false,
+        fold: 0,
+        with: vec![],
+        requires: vec![],
+        params: vec![],
+        contract: vec![],
+        error: false,
+        pattern: Some(Box::new((pattern, String::new(), at.0, at.1))),
+        choices: vec![],
+        hidden: false,
+        private: vec![],
+        mapping: None,
+        rules: vec![],
+        asked: None,
+        messages: vec![],
+        tidy: None,
+        check: None,
+        spans: vec![],
+        defaults: Vec::new(),
+    }
+}
+
 /// How long the value without quotes at the start of `rest` is, when the type
 /// written for it has one of that shape. Its shape must be unmistakable, so
 /// that a name or a sum is never read as text.
@@ -2043,7 +2076,10 @@ impl<'a> Parser<'a> {
                 ));
             }
             result.push(stmt);
-            result.append(&mut self.variants);
+            // Types made inside the statement belong to the file.
+            if top {
+                result.append(&mut self.variants);
+            }
         }
         if !self.take(";") && !self.peek().newline && !matches!(self.text(), "" | "}") {
             return Err(self.peek().error("Expected a newline or ;"));
@@ -4044,6 +4080,67 @@ impl<'a> Parser<'a> {
             Ok(None)
         }
     }
+    /// `email(domains: ["a.com"])` and `uuid(version: 4)`: a type with a
+    /// setting where it is used. It is written out as a type of its own, with
+    /// the setting as its pattern, and gives that type's hidden name.
+    fn setting(&mut self, base: String) -> Result<String> {
+        let start = self.peek().start;
+        self.join();
+        let wanted = if base == "email" {
+            "domains"
+        } else {
+            "version"
+        };
+        let named = self.bump();
+        if named.text != wanted {
+            return Err(named.error("email takes domains, and uuid takes version"));
+        }
+        self.need(":")?;
+        let pattern = if base == "email" {
+            self.need("[")?;
+            let mut domains = String::new();
+            loop {
+                let t = self.bump();
+                let E::Str(domain) = self.string(t)? else {
+                    return Err(t.error("Expected a domain in quotes"));
+                };
+                if domain.is_empty()
+                    || !domain
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
+                {
+                    return Err(t.error("Expected a domain such as \"example.com\""));
+                }
+                if !domains.is_empty() {
+                    domains.push('|');
+                }
+                domains += &domain.to_ascii_lowercase().replace('.', "\\.");
+                if !self.take(",") || self.text() == "]" {
+                    break;
+                }
+            }
+            self.need("]")?;
+            format!("[^@]+@(?:{domains})")
+        } else {
+            let t = self.bump();
+            match t.text.parse::<u8>() {
+                Ok(version @ 1..=8) => format!(".{{14}}{version}.{{21}}"),
+                _ => return Err(t.error("A uuid has version 1 to 8")),
+            }
+        };
+        self.tokens[self.at].left = true;
+        self.need(")")?;
+        let end = self.end();
+        let name = format!("{base}#{start}");
+        let rules = pattern_type(name.clone(), base, pattern, (start, end));
+        self.variants.push(Stmt {
+            start,
+            end,
+            kind: S::Type(rules),
+        });
+        Ok(name)
+    }
+
     fn ty(&mut self) -> Result<String> {
         // `hidden T` marks the whole type. A repeat changes nothing.
         let mut hidden = false;
@@ -4069,6 +4166,19 @@ impl<'a> Parser<'a> {
                 self.join();
                 ty.push('.');
                 ty += &self.name()?;
+            }
+            // Only these two words, so an ORM column's `email(unique)` stays.
+            if self.text() == "("
+                && self.glued()
+                && matches!(&ty[from..], "email" | "uuid")
+                && matches!(self.ahead(1), "domains" | "version")
+                && self.ahead(2) == ":"
+            {
+                let base = ty.split_off(from);
+                ty += &self.setting(base)?;
+                if self.text() != "|" && self.text() != "?" {
+                    break;
+                }
             }
             if self.text() == "<" && !self.peek().newline && &ty[from..] == "list" {
                 // `list<T>` is the canonical spelling; the checker keeps the

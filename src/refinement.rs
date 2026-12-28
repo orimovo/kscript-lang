@@ -358,7 +358,9 @@ impl Rule {
         let (n, listed) = self.sized(&value)?;
         let sealed = self.one_of && self.text.is_empty() && self.numbers.is_empty();
         let pattern = || match (&self.pattern, &value) {
-            (Some(pattern), Val::Str(s)) => matches!(pattern.is_match(s, true), Ok(false)),
+            (Some(pattern), Val::Str(s) | Val::Email(s) | Val::Uuid(s)) => {
+                matches!(pattern.is_match(s, true), Ok(false))
+            }
             _ => false,
         };
         let rule = if self.min.is_some_and(|min| n < min) {
@@ -396,7 +398,7 @@ impl Rule {
     fn sized(&self, value: &Val) -> Option<(i64, bool)> {
         Some(match value {
             Val::Int(n) => (*n, self.numbers.binary_search(n).is_ok()),
-            Val::Str(s) => (
+            Val::Str(s) | Val::Email(s) | Val::Uuid(s) => (
                 s.chars().count() as i64,
                 self.text.binary_search_by(|t| t.as_str().cmp(s)).is_ok(),
             ),
@@ -762,7 +764,7 @@ impl Rule {
                 .coerce(self.base)?,
             None => value,
         };
-        if let (Some(pat), Val::Str(s)) = (&self.pattern, &value)
+        if let (Some(pat), Val::Str(s) | Val::Email(s) | Val::Uuid(s)) = (&self.pattern, &value)
             && !pat.is_match(s, true)?
         {
             return Err("KS_REFINEMENT".into());

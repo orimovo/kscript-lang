@@ -13,6 +13,15 @@ let total = price * 3    // GBP59.97
 let timeout = 5m + 30s
 ```
 
+## A setting where a type is used
+
+`email(domains: ["example.com"])` takes only an address of one of those domains, and `uuid(version: 4)` only a UUID of that version. Both are still an `email` or a `uuid`, on a binding, a parameter or a field. A value that breaks the setting is `KS_REFINEMENT`.
+
+```kscript
+let work: email(domains: ["example.com"]) = "joan@example.com"
+echo work.domain
+```
+
 ## Decimal
 
 A `decimal` is an exact number of base 10, for sums that a `float` gets wrong: `let tax: decimal = 0.1`. A number written where a decimal goes is read from its digits.

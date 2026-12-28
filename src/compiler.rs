@@ -644,6 +644,8 @@ pub(crate) fn item_rule(t: &str) -> Option<usize> {
 }
 
 pub(crate) const REFINEMENT_BASES: &[&str] = &["int", "handle", "string"];
+// Made only by a setting where a type is used, as `uuid(version: 4)`.
+const SET_BASES: &[&str] = &["email", "uuid"];
 
 // Add the fields of the interfaces `decl` composes with `with [..]`.
 #[inline(never)]
@@ -765,6 +767,7 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
         "interface" => "map",
         other => REFINEMENT_BASES
             .iter()
+            .chain(SET_BASES.iter().filter(|_| decl.name.contains('#')))
             .copied()
             .find(|&name| name == other)
             .ok_or_else(|| err("KS_TYPE", at, "Expected int, handle or string"))?,
@@ -778,7 +781,7 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
         return Err(err("KS_REFINEMENT", at, "Mapping flags need a string base"));
     }
     let pattern = match decl.pattern.as_deref() {
-        Some((text, flags, start, end)) if base == "string" => {
+        Some((text, flags, start, end)) if base == "string" || SET_BASES.contains(&base) => {
             // A quoted pattern with an escape has no place in the source for
             // each of its characters.
             let plain = end - start == text.len() + 2 + flags.len();
@@ -3439,7 +3442,11 @@ impl Compiler<'_, '_> {
                     .map_err(|code| refused(rule, &lit, &code, where_, text))?;
                 // Store the validated representation, including conversions
                 // where the source literal has a different base type.
-                if let Some(checked) = checked {
+                // An email or uuid has no constant of its own, so the check
+                // below converts the text when it runs.
+                if let Some(checked) =
+                    checked.filter(|c| !matches!(c, Val::Email(_) | Val::Uuid(_)))
+                {
                     let op = match checked {
                         Val::Handle(s) => Op::Handle(self.key(&s)),
                         Val::Str(s) => Op::String(self.key(&s)),
@@ -3455,7 +3462,7 @@ impl Compiler<'_, '_> {
                 || matches!(base, "any" | "null")
                 || base.contains('|')
                 || (choice && base == "bool")
-                || (base == "string" && rule.base == "handle")
+                || (base == "string" && matches!(rule.base, "handle" | "email" | "uuid"))
                 || (text_native(base) && rule.base == "string");
             if !compatible {
                 // An exported block of another file is a function that builds it.

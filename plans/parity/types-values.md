@@ -1,6 +1,6 @@
 # Types and values: old KScript against native
 
-[All areas](README.md). 110 of 122 work.
+[All areas](README.md). 111 of 122 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -101,7 +101,7 @@
 | 02-095 | Operators on your own types: point + point | 🔨 Partly | medium | `+`, `-` and `*` on a struct with `plus`, `minus` or `times` (tests/language.rs) | `->sum()` does not take a list of such a struct, and `+=` on a field is refused | Allow a fixed set of operators on structs? |
 | 02-096 | Your own methods on existing types, for one file or a whole project | ✅ Works |  | An exported function with `self`, imported where it is used. There is no natives/ folder that makes a type known without an import |  |  |
 | 02-097 | Types that packages bring | ✅ Works |  | Libraries export refinements, structs and sealed types (docs/native-types.md:125) Test: tests/refinements.rs::imported_calls_use_the_defining_modules_rules |  |  |
-| 02-098 | Settings on a type where it is used: uuid(v: 4), email(domains: [...]) | 🔨 Partly | low | A string type with a pattern holds an email domain, a url host, a scheme or an id version, and forms check it. Struct fields take rules in place: `name: string with { min: 1 }` | The checked value is text until you assign it to email or uuid, and rules cannot be written in place on a parameter or variable |  |
+| 02-098 | Settings on a type where it is used: uuid(v: 4), email(domains: [...]) | ✅ Works, written differently | low | `email(domains: [..])` and `uuid(version: 4)` where the type is used (tests/language.rs) | | |
 | 02-099 | Project-wide defaults for types in kscript.json | ✅ Works, written differently |  | Export one type and use it in every file; kscript.json refuses a types section (main KS_MANIFEST). Same as 15-073 (docs/native-types.md) |  |  |
 | 02-100 | The value before and after this one in a list (neighbours) | ✅ Works |  | Loop with an index over a typed list and read keys[i + 1] |  |  |
 | 02-101 | Checked conversion of a value, and asking what type it is | ✅ Works |  | A typed `let`, with `catch Type => null` to test; ->type() names it Test: tests/refinements.rs::dynamic_inputs_and_transformations_are_checked_again |  |  |
