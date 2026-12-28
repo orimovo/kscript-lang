@@ -48,6 +48,7 @@ mod contracts;
 mod copy;
 mod cross_field;
 mod ctrl_c;
+mod ctrl_c_windows;
 mod currencies;
 mod debug;
 mod declared_fields;
