@@ -1188,6 +1188,7 @@ impl Compiler<'_, '_> {
             loops: vec![],
             facts: Facts::new(),
             assigned: vec![],
+            leaned: vec![],
             expanding: 0,
             next: None,
             checked: Default::default(),
@@ -3824,10 +3825,21 @@ impl Compiler<'_, '_> {
         if self.lambda_work > 1_048_576 {
             return Err(err("KS_LIMIT", self.at, "Local function expansion limit"));
         }
+        // A local body takes no model from a `var`, and a `var` that it assigns or
+        // updates has none from here on.
+        for (name, _) in nullability::written(&f.body) {
+            self.give_model(&name, None)?;
+        }
         let bindings = self
             .scopes
             .iter()
             .flat_map(|s| s.iter().map(|(k, v)| (k.clone(), v.clone())))
+            .map(|(name, mut binding)| {
+                if binding.mutable {
+                    binding.model = None;
+                }
+                (name, binding)
+            })
             .collect();
         Ok(Lambda {
             function: f.clone(),
