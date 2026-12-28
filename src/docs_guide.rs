@@ -292,6 +292,10 @@ pub(crate) const ENVIRONMENT: &[(&str, &str)] = &[
         "Internal: set for the processes that `kscript test --parallel` starts.",
     ),
     (
+        "KSCRIPT_UPDATE_AGAIN",
+        "Internal: set by `kscript update --force` for its helper, which then installs the same release again.",
+    ),
+    (
         "KSCRIPT_UPDATE_CLI",
         "Internal: the updater passes the CLI path to its helper.",
     ),
