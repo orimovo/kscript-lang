@@ -4030,6 +4030,39 @@ impl BlockRefs<'_> {
     }
 }
 
+/// `let #before = Book.before(ctx)` and `if #before != null { return #before }`,
+/// which stand before an ability. Neither name can be written in a source.
+#[cfg(feature = "host")]
+fn ask_before(block: &str, params: &[syntax::Param], child: &syntax::Child) -> [Stmt; 2] {
+    let (start, end) = (child.start, child.start + child.name.len());
+    let node = |kind| syntax::Expr { kind, start, end };
+    let arguments = params.iter().map(|p| syntax::Arg {
+        label: None,
+        value: node(E::Name(p.name.clone())),
+        start,
+        end,
+    });
+    let call = E::Call(
+        Box::new(node(E::Name(format!("{block}.before")))),
+        arguments.collect(),
+    );
+    let answer = || node(E::Name("#before".into()));
+    let decided = E::Binary(Box::new(answer()), "!=".into(), Box::new(node(E::Null)));
+    let kept = Stmt {
+        kind: S::Return(Some(answer())),
+        start,
+        end,
+    };
+    let bound = S::Bind {
+        mode: "let".into(),
+        name: "#before".into(),
+        ty: None,
+        value: node(call),
+    };
+    let checked = S::If(vec![(node(decided), vec![kept])], vec![]);
+    [bound, checked].map(|kind| Stmt { kind, start, end })
+}
+
 /// A top-level `alias Book { fn update(ctx, book: Book): bool … }` whose
 /// library has a `member(self, name)` hook is an open method set (F16 B). Each
 /// method also becomes the exported module function `Book.update`, a name no
@@ -4332,6 +4365,27 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
                 }
                 continue;
             }
+            // `fn before(..): bool?` decides for every ability of the block,
+            // unless it answers null.
+            let before = children
+                .iter()
+                .find(|child| child.name == "before")
+                .and_then(|child| Some((child, child.method.as_deref()?)));
+            if let Some((child, f)) = before {
+                let fits = |other: &syntax::Child| {
+                    other.method.as_ref().is_none_or(|ability| {
+                        other.name == "before"
+                            || named_method(library, &other.name)
+                            || ability.params.len() >= f.params.len()
+                    })
+                };
+                if (f.result.as_deref() != Some("bool?") || !children.iter().all(fits))
+                    && unknown.is_none()
+                {
+                    let message = "before returns bool? and takes the first parameters that every ability takes";
+                    unknown = Some((at, (child.start, child.end), "KS_SIGNATURE", message));
+                }
+            }
             for child in children {
                 // A method the library names stays a block method.
                 if let Some(method) = &child.method
@@ -4340,6 +4394,14 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
                     let mut f = (**method).clone();
                     f.name = format!("{name}.{}", child.name);
                     f.export = true;
+                    if let Some((_, before)) = before
+                        && child.name != "before"
+                        && f.params.len() >= before.params.len()
+                    {
+                        let asks = ask_before(name, &f.params[..before.params.len()], child);
+                        let at = crate::syntax::prefix_count(&f);
+                        f.body.splice(at..at, asks);
+                    }
                     lifted.push((
                         at,
                         Stmt {
