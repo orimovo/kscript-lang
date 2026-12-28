@@ -1618,6 +1618,11 @@ pub(crate) mod replaced {
         if !own || target.arity != with.arity {
             return Err("KS_ARGUMENT");
         }
+        // The same declared types: what the replacement gives back is then
+        // checked as the function's own would be.
+        if target.signature != with.signature {
+            return Err("KS_TYPE");
+        }
         TABLE.with_borrow_mut(|table| {
             table.retain(|one| one.body != body);
             table.push(One {

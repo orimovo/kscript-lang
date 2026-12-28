@@ -1039,6 +1039,10 @@ fn testTheNextCaseHasTheRealOne() {
     assert(price(1) == 0)
 }
 
+fn testAnotherResultTypeIsRefused() {
+    test.replace(rate, fn(from: string, to: string): string => "eleven")
+}
+
 fn testAnotherNumberOfParametersIsRefused() {
     test.replace(rate, other)
 }
@@ -1055,6 +1059,7 @@ fn testAnotherNumberOfParametersIsRefused() {
         failed,
         [
             "testTheNextCaseHasTheRealOne",
+            "testAnotherResultTypeIsRefused",
             "testAnotherNumberOfParametersIsRefused"
         ],
         "{report}"
@@ -1284,4 +1289,19 @@ fn a_program_of_a_case_gets_no_variable_of_the_runner() {
     let p = Project::new(test);
     let shell = format!("sh={}", fs::canonicalize("/bin/sh").unwrap().display());
     assert_eq!(p.failures(&["--exec", &shell]), [""; 0]);
+}
+
+#[test]
+fn a_taken_port_is_not_taken_for_the_served_site() {
+    let other = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = other.local_addr().unwrap().to_string();
+    let test = r#"import "kscript/test" as test
+
+fn testSite() {
+    let at = test.server("site.kscript")
+}
+"#;
+    let p = Project::new(test);
+    p.write("app/site.kscript", "echo 1\n");
+    assert_eq!(p.failures(&["--listen", &address]), ["KS_LISTEN"]);
 }
