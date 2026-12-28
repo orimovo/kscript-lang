@@ -1315,7 +1315,7 @@ A protocol failure or timeout discards the channel without replaying a request. 
 | Each name is a right in the lock. A new one stops with `KS_LOCK_DRIFT` until `kscript lock` | The lock |
 | `sql.on("other")` written in the source | The compiler: `KS_GRANT` |
 | A name that only the run knows, or a `sql.on` frame that a program or package sends itself | The host, before the provider gets anything: `KS_GRANT`. Also in a built program |
-| A frame that only the host may write | The host: `KS_GRANT` |
+| A frame with a mark that only the host writes, from any service call | The host: `KS_GRANT`, and `KS_READ_ONLY` from `hostServiceRead`. Test: [host_marks.rs](../tests/host_marks.rs) |
 | `orm Sale(database: "reports")` and `migration addSales(database: "reports")`: the name is written as text and listed | The compiler: `KS_CONST`, `KS_GRANT`. The host checks what the run sends all the same |
 | A read of a further database, also in a `parallel` entry, is `sql.query` there and nothing else | The host admits no other operation as a read, and the provider runs it where writes are refused |
 | A relation or reference between two databases | `kscript/orm`: `ModelError` |
