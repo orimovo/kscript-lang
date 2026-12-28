@@ -1093,7 +1093,7 @@ const REVIEWED: [Adapter; 31] = [
     // 0.1.0-rc.3 asks for a type of the script's own.
     ("kscript/terminal", "50f7932911310778dc93c8defff49f3822a41f1517ac6efea3f8eda0ee0843ee", &[]),
     // 0.1.0-rc.6 draws a progress bar.
-    ("kscript/terminal", "25279d130c84cd2ccdc4d84e534a23e54d4fc9a25bde645bfaff4d46183ececc", &[]),
+    ("kscript/terminal", "214f1a939f03bcd71d95a778565acd947d859dc40135454f26c55b11483eecbb", &[]),
     ("kscript/settings", "7f29634129d5e2abe2e5de7cad678dc7b3d1f8d5150f5b976a2b382bdaa1cde9", &[]),
     ("kscript/net", "0432916e55530f2d2fcbc4442c4181127078f38b9290ee9f2e4805757afed7af", &[]),
     ("kscript/redis", "e2e5e7ed7ba490f4d2b95e693228fdc33195f29ef5ee02f02c44c0194eb83a60", &[]),
