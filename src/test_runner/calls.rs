@@ -104,6 +104,7 @@ pub(super) fn offer(
 
 pub(super) fn withdraw() {
     super::servers::end();
+    crate::process::end_all();
     *lock(&FILE) = None;
     *lock(&BUILT) = None;
 }
@@ -116,6 +117,7 @@ pub(crate) fn running() -> bool {
 /// A case starts with no fake, and keeps none of the one before.
 pub(super) fn next_case() {
     super::servers::end();
+    crate::process::end_all();
     *lock(&FAKE) = None;
     *lock(&BUILT) = None;
 }

@@ -335,7 +335,7 @@ Not built. Each gets its own change.
 
 | Ability | Shape |
 | --- | --- |
-| A program in the background | `process.start` with `wait`, `stop` and `kill`, and `terminal: true` for a terminal, under `--exec`. The host ends it with the run |
+| A terminal for a started program | `process.start(.., terminal: true)`. `process.start` itself, with `wait`, `stop` and `kill`, is built |
 | A provider's clock | `kscript-services` built for tests takes the time of the case. Shipped limits keep their values, and each keeps one case in real time |
 
 ## What a part prints, and its budget

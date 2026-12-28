@@ -117,6 +117,14 @@ pub fn run(
         Val::Str(text) => Ok(Some(&**text)),
         _ => Err("KS_TYPE"),
     };
+    // A program that was started before: wait for it, stop it or kill it.
+    // Only the reviewed adapter can say how, so only it can name one.
+    if let Some(end) = text("end")? {
+        let Val::Int(id) = part("id") else {
+            return Err("KS_TYPE");
+        };
+        return background::end(*id, end, deadline);
+    }
     let path = chosen(programs, text("program")?)?;
     let folder = match text("folder")? {
         None => Place::new(path.parent().ok_or(DENIED)?.to_path_buf()),
@@ -171,7 +179,215 @@ pub fn run(
         _ => return Err("KS_TYPE"),
     };
     let command = command(&folder, path, args, variables)?;
-    finish(command, deadline, input, show)
+    match part("start") {
+        Val::Bool(true) if show => Err("KS_ARGUMENT"),
+        Val::Bool(true) => background::start(command, input),
+        _ => finish(command, deadline, input, show),
+    }
+}
+
+pub(crate) use background::end_all;
+
+/// Programs that run beside the script, for `process.start`. All end with the
+/// run.
+mod background {
+    use super::*;
+    use std::{
+        io::Write,
+        sync::{Mutex, PoisonError},
+    };
+
+    struct Running {
+        id: i64,
+        child: Child,
+        /// Under a guard of a test: the program ends when this closes.
+        input: Option<std::process::ChildStdin>,
+        guarded: bool,
+        streams: Vec<(thread::JoinHandle<()>, Arc<Mutex<Vec<u8>>>)>,
+        _permit: Arc<Permit>,
+    }
+
+    static RUNNING: Mutex<(i64, Vec<Running>)> = Mutex::new((0, Vec::new()));
+
+    fn running() -> std::sync::MutexGuard<'static, (i64, Vec<Running>)> {
+        RUNNING.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Reads a stream as it fills, so that the program never waits. One byte
+    /// past the limit is kept, which `end` then refuses.
+    fn drain(
+        mut stream: impl Read + Send + 'static,
+    ) -> (thread::JoinHandle<()>, Arc<Mutex<Vec<u8>>>) {
+        let held = Arc::new(Mutex::new(Vec::new()));
+        let to = held.clone();
+        let reading = thread::spawn(move || {
+            let mut part = [0; 4096];
+            while let Ok(count @ 1..) = stream.read(&mut part) {
+                let mut held = to.lock().unwrap_or_else(PoisonError::into_inner);
+                let room = (MAX_BYTES + 1).saturating_sub(held.len());
+                held.extend_from_slice(&part[..count.min(room)]);
+            }
+        });
+        (reading, held)
+    }
+
+    #[cfg_attr(feature = "testing", allow(unused_mut))]
+    pub(super) fn start(mut command: Command, input: Option<String>) -> Checked<Val> {
+        if input.as_ref().is_some_and(|input| input.len() > MAX_BYTES) {
+            return Err(LIMIT);
+        }
+        let permit = Permit::acquire()?;
+        let input = input.map(String::into_bytes);
+        #[cfg(feature = "testing")]
+        let (mut command, input, guarded) = match crate::test_runner::calls::running() {
+            true => {
+                let (guard, framed) = crate::test_runner::calls::guarded(&command, input)?;
+                (guard, Some(framed), true)
+            }
+            false => (command, input, false),
+        };
+        #[cfg(not(feature = "testing"))]
+        let guarded = false;
+        command
+            .stdin(if input.is_some() {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = super::start(&mut command).map_err(|_| "KS_IO")?;
+        let mut streams = Vec::new();
+        if let (Some(out), Some(errors)) = (child.stdout.take(), child.stderr.take()) {
+            streams = vec![drain(out), drain(errors)];
+        }
+        let mut stdin = child.stdin.take();
+        if let (Some(to), Some(input)) = (stdin.as_mut(), input) {
+            // A guard reads all of it at once. Another program may read late,
+            // so a thread of its own writes there.
+            if guarded {
+                to.write_all(&input).map_err(|_| "KS_IO")?;
+            } else if let Some(mut to) = stdin.take() {
+                thread::spawn(move || to.write_all(&input));
+            }
+        }
+        let mut running = running();
+        running.0 += 1;
+        let id = running.0;
+        running.1.push(Running {
+            id,
+            child,
+            input: stdin,
+            guarded,
+            streams,
+            _permit: permit,
+        });
+        Ok(Val::Map(Shared::new(crate::values::Entries::from([(
+            "id".into(),
+            Val::Int(id),
+        )]))))
+    }
+
+    fn take(id: i64) -> Checked<Running> {
+        let mut running = running();
+        let at = running.1.iter().position(|one| one.id == id);
+        at.map(|at| running.1.remove(at)).ok_or("KS_ARGUMENT")
+    }
+
+    /// Asks the program to end. A system without that signal ends it at once.
+    fn ask(one: &mut Running) {
+        // A guard ends its program when the input closes.
+        if one.guarded {
+            one.input = None;
+            return;
+        }
+        #[cfg(unix)]
+        let _ = Command::new("/bin/kill")
+            .args(["-TERM", &one.child.id().to_string()])
+            .stderr(Stdio::null())
+            .status();
+        #[cfg(not(unix))]
+        let _ = one.child.kill();
+    }
+
+    fn ended(one: &mut Running, until: Instant) -> Checked<Option<std::process::ExitStatus>> {
+        loop {
+            if let Some(status) = one.child.try_wait().map_err(|_| "KS_IO")? {
+                return Ok(Some(status));
+            }
+            if Instant::now() >= until {
+                return Ok(None);
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// `wait`, `stop` or `kill`. Gives what `run` gives.
+    pub(super) fn end(id: i64, how: &str, deadline: Instant) -> Checked<Val> {
+        let mut one = take(id)?;
+        match how {
+            "wait" => {}
+            "stop" => {
+                ask(&mut one);
+                let grace = Instant::now() + Duration::from_secs(5);
+                if ended(&mut one, grace.min(deadline))?.is_none() {
+                    let _ = one.child.kill();
+                }
+            }
+            "kill" if one.guarded => ask(&mut one),
+            "kill" => {
+                let _ = one.child.kill();
+            }
+            _ => {
+                running().1.push(one);
+                return Err("KS_ARGUMENT");
+            }
+        }
+        let Some(status) = ended(&mut one, deadline)? else {
+            // It runs on, to be waited for again or killed.
+            running().1.push(one);
+            return Err("KS_TIMEOUT");
+        };
+        let mut texts = Vec::new();
+        for (reading, held) in one.streams.drain(..) {
+            // What it left running can hold a stream open.
+            let until = Instant::now() + Duration::from_secs(1);
+            while !reading.is_finished() && Instant::now() < until {
+                thread::sleep(Duration::from_millis(2));
+            }
+            let bytes = held.lock().unwrap_or_else(PoisonError::into_inner).clone();
+            if bytes.len() > MAX_BYTES {
+                return Err(LIMIT);
+            }
+            let text = String::from_utf8(bytes).map_err(|_| "KS_UTF8")?;
+            texts.push(Val::Str(text.into()));
+        }
+        // A signal leaves no code.
+        #[cfg(unix)]
+        let signal = std::os::unix::process::ExitStatusExt::signal(&status).map(|n| 128 + n);
+        #[cfg(not(unix))]
+        let signal = None;
+        let code = status.code().or(signal).unwrap_or(-1);
+        let mut texts = texts.into_iter();
+        Ok(Val::Map(Shared::new(crate::values::Entries::from([
+            ("code".into(), Val::Int(code.into())),
+            ("output".into(), texts.next().unwrap_or(Val::Str("".into()))),
+            ("errors".into(), texts.next().unwrap_or(Val::Str("".into()))),
+        ]))))
+    }
+
+    /// Ends every program that still runs.
+    pub(crate) fn end_all() {
+        let all = std::mem::take(&mut running().1);
+        for mut one in all {
+            one.input = None;
+            if one.guarded {
+                let _ = ended(&mut one, Instant::now() + Duration::from_secs(5));
+            }
+            let _ = one.child.kill();
+            let _ = one.child.wait();
+        }
+    }
 }
 
 // The executable and its containing directories must stay trusted and
@@ -495,3 +711,54 @@ pub(crate) fn terminate<T: Send + 'static>(mut child: Child, permit: T) {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(all(test, unix))]
+#[test]
+fn a_started_program_is_waited_for_stopped_and_ended_with_the_run() {
+    let shell = |script: &str| {
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", script]);
+        command
+    };
+    let id = |started: Checked<Val>| match started {
+        Ok(Val::Map(map)) => match map.get("id") {
+            Some(Val::Int(id)) => *id,
+            _ => panic!("no id"),
+        },
+        _ => panic!("not started"),
+    };
+    let soon = |time| Instant::now() + time;
+    let field = |done: Checked<Val>, name: &str| match done {
+        Ok(Val::Map(map)) => map.get(name).unwrap().text(),
+        other => panic!("{:?}", other.err()),
+    };
+    let quick = id(background::start(
+        shell("read x; echo $x; exit 3"),
+        Some("hi\n".into()),
+    ));
+    let done = background::end(quick, "wait", soon(Duration::from_secs(10)));
+    assert_eq!(field(done, "code"), "3");
+    let long = id(background::start(shell("echo up; exec sleep 30"), None));
+    let still = background::end(long, "wait", soon(Duration::from_millis(200)));
+    assert!(matches!(still, Err("KS_TIMEOUT")));
+    let stopped = background::end(long, "stop", soon(Duration::from_secs(10)));
+    assert_eq!(field(stopped, "output"), "up\n");
+    let gone = background::end(long, "kill", soon(Duration::from_secs(1)));
+    assert!(matches!(gone, Err("KS_ARGUMENT")));
+    let file = std::env::temp_dir().join(format!("ks-started-{}", std::process::id()));
+    let script = format!("echo $$ > '{}'; exec sleep 30", file.display());
+    id(background::start(shell(&script), None));
+    let mut pid = String::new();
+    while pid.trim().is_empty() {
+        pid = std::fs::read_to_string(&file).unwrap_or_default();
+        thread::sleep(Duration::from_millis(5));
+    }
+    end_all();
+    let _ = std::fs::remove_file(&file);
+    let alive = Command::new("/bin/kill")
+        .args(["-0", pid.trim()])
+        .stderr(Stdio::null())
+        .status()
+        .unwrap();
+    assert!(!alive.success());
+}
