@@ -1,4 +1,4 @@
-name: Performance and soak tests
+name: Reusable - Performance and soak tests
 on:
   workflow_call:
     inputs:

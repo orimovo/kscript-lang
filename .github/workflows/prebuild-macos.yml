@@ -1,4 +1,4 @@
-name: Preflight Apple Silicon
+name: Reusable - Preflight Apple Silicon
 on:
   workflow_call:
 permissions:

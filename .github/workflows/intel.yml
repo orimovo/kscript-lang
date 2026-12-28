@@ -1,4 +1,4 @@
-name: Intel package checks
+name: Reusable - Intel Mac packages
 on:
   workflow_call:
     inputs:

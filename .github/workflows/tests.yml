@@ -1,4 +1,4 @@
-name: Tests
+name: Reusable - Compiler tests
 # The one list of repository checks, lint and Rust tests. ci.yml runs it before a
 # merge and branch.yml on every push, so both run the same commands.
 on:

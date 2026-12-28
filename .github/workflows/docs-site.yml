@@ -1,4 +1,4 @@
-name: Documentation site
+name: Reusable - Documentation site
 # The site build. docs.yml runs it for every pull request and release. ci.yml
 # runs it too when catalogue.json changes, so that ci-ok covers it.
 on:
