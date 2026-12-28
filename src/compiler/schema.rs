@@ -57,8 +57,16 @@ impl Compiler<'_, '_> {
     }
 
     fn of_kind(&self, kind: &str, at: &Expr, seen: &mut Seen) -> Expr {
-        // What is covered tells none of its values, as `describe` tells none.
-        let covered = kind.starts_with("hidden ");
+        // What is covered tells none of its values, as `describe` tells none,
+        // and neither does anything inside it.
+        let outer = seen.covered;
+        seen.covered |= kind.starts_with("hidden ");
+        let found = self.of_open_kind(kind, at, seen);
+        seen.covered = outer;
+        found
+    }
+
+    fn of_open_kind(&self, kind: &str, at: &Expr, seen: &mut Seen) -> Expr {
         let kind = kind.strip_prefix("hidden ").unwrap_or(kind);
         let kind = kind.trim_end_matches('?');
         if let Some(item) = kind.strip_suffix("[]") {
@@ -68,6 +76,8 @@ impl Compiler<'_, '_> {
             return scalar(at, kind);
         };
         let rule = &self.cx.program.rules[id];
+        // A hidden type covers what a list of it holds too.
+        seen.covered |= rule.hidden;
         match rule.base {
             "list" | "set" => match rule.fields.get("#item") {
                 Some(item) => {
@@ -117,8 +127,8 @@ impl Compiler<'_, '_> {
                 };
                 let mut listed: Vec<Expr> = names.iter().map(|v| text(at, v)).collect();
                 listed.extend(rule.numbers.iter().map(|&n| part(at, E::Int(n))));
-                let told = !covered && !rule.hidden;
-                if told && rule.one_of && !listed.is_empty() || !rule.variants.is_empty() {
+                let named = !rule.variants.is_empty();
+                if !seen.covered && (rule.one_of && !listed.is_empty() || named) {
                     entries.push(("enum", part(at, E::List(listed))));
                 }
                 if let Some(pattern) = &rule.pattern {
@@ -136,6 +146,8 @@ impl Compiler<'_, '_> {
 struct Seen {
     inside: Vec<usize>,
     written: usize,
+    /// Whether what is being written is covered.
+    covered: bool,
 }
 
 fn json_type(base: &str) -> &'static str {

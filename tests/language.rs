@@ -1689,11 +1689,20 @@ fn a_local_function_that_calls_itself_is_checked_like_any() {
 fn a_schema_lists_no_value_of_what_is_hidden() {
     let source = r#"type Secret with [string] { hidden: true, oneOf: ["tok1"] }
 type Plain with [string] { oneOf: ["shown"] }
+type Under with [Secret] { oneOf: ["tok5"] }
+enum Kind { tokA, tokB }
+struct Inner { kind: Kind, plain: Plain }
 struct Kept {
     a: Secret
     many: list<Secret>
     own: hidden string with { oneOf: ["tok2"] }
     covered: hidden Plain
+    kind: hidden Kind
+    kinds: hidden list<Kind>
+    plains: hidden list<Plain>
+    set: hidden set<Plain>
+    inside: hidden Inner
+    under: Under
     open: Plain
 }
 echo Kept.schema->toJson()
