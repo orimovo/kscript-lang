@@ -2,6 +2,8 @@
 
 [Plan](../README.md) · [Security](security.md) · [Native types](native-types.md)
 
+kscript.json may hold `//` and `/* */` comments and a comma after the last entry. A command that would rewrite such a file stops and leaves it, so that no comment is lost.
+
 ## Web starter
 
 The [libraries repository](https://github.com/orimovo/kscript-libraries) owns the KScript packages. The [installer](install.md) fetches the latest stable library catalogue. The developer CLI reads it on demand to create a working project offline. Applications use their own dependencies and graph locks.

@@ -134,7 +134,7 @@ pub(crate) fn installed(folder: &Path) -> Result<Vec<PathBuf>> {
     file.take(PROJECT + 1)
         .read_to_string(&mut text)
         .map_err(|_| unreadable())?;
-    let manifest = serde_json::from_str::<Value>(&text).ok();
+    let manifest = serde_json::from_str::<Value>(&crate::jsonc::plain(text.clone())).ok();
     let manifest = manifest.filter(|m| m.is_object() && text.len() as u64 <= PROJECT);
     let manifest = manifest.ok_or_else(unreadable)?;
     let mut found = vec![];

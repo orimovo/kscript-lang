@@ -102,9 +102,9 @@ pub fn run(file: &str, options: &[String], dev: bool, human: bool) -> Result<()>
     let loaded = modules::load(Path::new(file), dev).map_err(all)?;
     modules::lock_auto(&loaded, asked.locked)?;
     let root = loaded[0].project.root.clone();
-    let settings = fs::read(root.join("kscript.json"))
+    let settings = fs::read_to_string(root.join("kscript.json"))
         .ok()
-        .and_then(|text| serde_json::from_slice::<Value>(&text).ok())
+        .and_then(|text| serde_json::from_str::<Value>(&crate::jsonc::plain(text)).ok())
         .map_or(Value::Null, |mut manifest| manifest["app"].take());
     let rights = settings["rights"].clone();
     let carried = crate::built_files::carried(&root)?;

@@ -162,8 +162,8 @@ fn packages(root: &Path) -> Result<Map<String, Value>> {
         return Ok(Map::new());
     }
     let bad = |_| diagnostic("KS_MANIFEST", "Cannot read kscript.json");
-    let text = fs::read(root.join("kscript.json")).map_err(bad)?;
-    let mut manifest: Value = serde_json::from_slice(&text)
+    let text = fs::read_to_string(root.join("kscript.json")).map_err(bad)?;
+    let mut manifest: Value = serde_json::from_str(&crate::jsonc::plain(text))
         .map_err(|_| diagnostic("KS_MANIFEST", "Cannot read kscript.json"))?;
     Ok(match manifest["dependencies"].take() {
         Value::Object(packages) => packages,

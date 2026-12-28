@@ -78,6 +78,7 @@ mod ir;
 #[cfg(feature = "host")]
 mod issues_starter;
 mod json;
+mod jsonc;
 #[cfg(feature = "host")]
 mod lines;
 mod lint;
@@ -270,9 +271,9 @@ fn test_child() -> bool {
 fn web_entry(modules: &[modules::Module]) -> bool {
     let entry = &modules[0];
     let root = &entry.project.root;
-    let main = fs::read(root.join("kscript.json"))
+    let main = fs::read_to_string(root.join("kscript.json"))
         .ok()
-        .and_then(|raw| serde_json::from_slice::<Value>(&raw).ok())
+        .and_then(|raw| serde_json::from_str::<Value>(&jsonc::plain(raw)).ok())
         .and_then(|m| m["main"].as_str().map(str::to_owned));
     main.is_some_and(|m| root.join(m) == entry.path)
         && entry
