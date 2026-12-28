@@ -255,10 +255,30 @@ jobs:
           run=$(gh run list --workflow ci.yml --event push --branch main --commit "$GITHUB_SHA" --limit 1 --json databaseId --jq '.[0].databaseId')
           test -n "$run"
           gh run watch "$run" --exit-status --interval 20
+      # Each by its exact name, one for each platform that package and package-macos build.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          pattern: kscript-*
-          merge-multiple: true
+          name: kscript-ubuntu-24.04
+          path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: kscript-ubuntu-24.04-arm
+          path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: kscript-macos-15-intel
+          path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: kscript-windows-2022
+          path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: kscript-windows-11-arm
+          path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: kscript-macos-15
           path: dist
       - name: Publish a new preview after verifying all platform pairs
         env:
