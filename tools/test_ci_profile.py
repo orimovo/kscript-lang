@@ -129,7 +129,7 @@ class Profiles(unittest.TestCase):
 
     def test_pr_dependencies_use_the_main_producers_job_names(self):
         workflows = ROOT / ".github/workflows"
-        prebuild = (workflows / "prebuild.yml").read_text()
+        prebuild = (workflows / "prebuild-linux.yml").read_text()
         ci = (workflows / "ci.yml").read_text()
         package = (workflows / "prebuild-package.yml").read_text()
         # The pinned rust-cache action appends GITHUB_JOB to key. shared-key
@@ -150,11 +150,15 @@ class Profiles(unittest.TestCase):
         prebuild = (workflows / "prebuild.yml").read_text()
         package = (workflows / "prebuild-package.yml").read_text()
         call = "uses: ./.github/workflows/prebuild-package.yml"
-        self.assertEqual(prebuild.count(call), 4)
+        self.assertEqual(prebuild.count(call), 2)
         for group, runner in (("linux-x64", "ubuntu-24.04"), ("linux-arm64", "ubuntu-24.04-arm"),
                               ("windows-x64", "windows-2022"), ("windows-arm64", "windows-11-arm")):
             job = prebuild.split(f"\n  package-{group}:\n")[1].split("\n\n")[0]
             self.assertIn("github.event.pull_request.head.repo.id == github.event.repository.id", job)
+            if group.endswith("-x64"):
+                file = f"prebuild-{group.split('-')[0]}.yml"
+                self.assertIn(f"uses: ./.github/workflows/{file}", job)
+                job = (workflows / file).read_text().split("  package:")[1].split("\n\n")[0]
             self.assertIn(call, job)
             self.assertIn(f"os: {runner}", job)
             self.assertNotIn("needs:", job)
