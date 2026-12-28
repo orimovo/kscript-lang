@@ -79,6 +79,7 @@ Permissions for host programs
   --edit DIR           Also allow replacing, moving and deleting there
                        Write NAME=DIR for a further folder, read as NAME:file
   --app-data           The program's own folders for settings, data and logs
+  --read-computer      Allow os.temp, os.user and os.machine
   --exec [NAME=]ABSOLUTE_FILE
                        Allow one program (up to 8 times)
   --read-env NAME      Allow reading one environment variable (repeatable)
@@ -448,6 +449,7 @@ Rights, for every test of this run
   --jobs now        Run each job where it is dispatched, without a service
   --temp-data       With fresh data for each test file, deleted afterwards
   --app-data        The program's own folders, fresh for each test file
+  --read-computer   Allow os.temp, os.user and os.machine
   --permit          Take the rights that tests.json beside kscript.json asks
                     for, when kscript lock --tests recorded it
 
@@ -542,6 +544,7 @@ request cannot give a right. Name each one here, as for kscript run:
 
 --read, --write, --edit DIR    Files below DIR
 --app-data                     The program's own folders
+--read-computer                The computer's temporary folder and names
 --read-env NAME                An environment variable
 --connect HOST:PORT            One address
 --service, --exec PROGRAM      One program, by its absolute path

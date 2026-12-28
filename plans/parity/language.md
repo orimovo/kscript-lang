@@ -1,6 +1,6 @@
 # Language: old KScript against native
 
-[All areas](README.md). 122 of 129 work.
+[All areas](README.md). 123 of 129 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -100,7 +100,7 @@
 | 01-094 | Record from the route: inject | ✅ Works |  | fn show(book: Book) for /books/:book, with ->can(policy) for 403 (docs/language.md:1582) Test: tests/model_binding.rs |  |  |
 | 01-095 | Convert money with an exchange rate | ✅ Works, written differently |  | `kscript/money`: `price->convert("GBP", fx)` with rates set once by `money.rates`. Test: kscript-libraries libraries/kscript-money/src/money.test.kscript `testRates` |  |  |
 | 01-096 | Built-in variables e, pi, tau and vars | ✅ Works, written differently |  | No built-in variables. Write const pi = 3.141592653589793 Test: tests/language.rs |  |  |
-| 01-097 | Computer facts: $os | 🔨 Partly | low | `os.name` and `script.dir` with no grant; user and home through `--pass-env` (tests/language.rs) | No temp folder path, user or machine name |  |
+| 01-097 | Computer facts: $os | ✅ Works, written differently | low | `os.name` and `script.dir` with no grant; `os.temp`, `os.user` and `os.machine` with `--read-computer`, in the application's own files; home through `--pass-env`. Test: tests/language.rs |  |  |
 | 01-098 | This script's path and folder: $script | ✅ Works | low | `script.dir`, the folder of the script (tests/language.rs). No `script.path` | | |
 | 01-099 | Data of the current request, database, cache and session | ✅ Works, written differently |  | A handler asks for request: http.Request; kscript/sql, kscript/shared and kscript/auth are imported Test: kscript-libraries tests/web.py |  |  |
 | 01-100 | Free session values, such as a cart | ✅ Works | high | `auth.session(request)` keeps typed values for a visitor: numbers, lists, maps, structs and enums. Test: kscript-libraries tests/session-values.test.kscript | The developer archive brings the provider, `kscript-services`. |  |
@@ -119,7 +119,7 @@
 | 01-113 | Batch: then, catch and finally jobs | ✅ Works, written differently | medium | A `whenFinished:` job runs after every job succeeded or failed, and reads the progress. Test: tests/job-batch.test.kscript in kscript-libraries |  |  |
 | 01-114 | Check a file without running it | ✅ Works |  | kscript check FILE, JSON diagnostics, warnings do not fail Test: tests/diagnostics.rs |  |  |
 | 01-115 | Warnings for unused code | ✅ Works | medium | kscript check and the editor warn about an import, binding, function that is not exported, or parameter of one that nothing reads (KS_UNUSED), code after return or throw (KS_DEAD_CODE), a dropped comparison (KS_DROPPED), a function printed instead of called (KS_NOT_CALLED) and, in the strict standard, an else after return. check --fix removes unused imports. Test: tests/lint.rs |  |  |
-| 01-116 | Lint settings and shared standards | 🔨 Partly | medium | "check" in kscript.json sets each warning to off, warning or error, from the recommended or strict standard or a dependency's; // kscript: allow CODE silences one line; kscript check --print-config and --warnings-as-errors. `check.ban` reports banned imports and functions (developer command). Test: tests/lint.rs | Rules that are code of your own come with the library checks of 04-007; `check.ban` covers bans of imports and functions |  |
+| 01-116 | Lint settings and shared standards | 🔨 Partly | medium | "check" in kscript.json sets each warning to off, warning or error, from the recommended or strict standard or a dependency's; // kscript: allow CODE silences one line; kscript check --print-config and --warnings-as-errors. `check.ban` reports banned imports and functions (developer command). Test: tests/lint.rs | Rules that are code of your own. `check` does not run package code (decided 28 December: a block is described as data, 04-007), so `check.ban` covers bans of imports and functions |  |
 | 01-117 | Fix what can be fixed | ✅ Works, written differently | low | `kscript check --fix` writes what is certain, in the program, what it imports, and with `check . --fix` every script. Test: tests/lint.rs, tests/mistakes.rs. Chosen 28 December: a deprecated call is suggested and not rewritten, as its arguments can differ | | |
 | 01-118 | Old spellings move to the new ones | ✅ Works, written differently |  | No backward compatibility, and no command for it |  |  |
 | 01-119 | Interpreter and JIT switches | ✅ Works, written differently |  | One virtual machine, plus kscript build --native --release for optimised programs. A run has no engine switch, and KSCRIPT_JIT changes nothing Test: tests/fast_build.rs |  |  |

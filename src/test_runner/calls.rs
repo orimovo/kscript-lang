@@ -450,6 +450,7 @@ pub(super) fn serve_command(
     let rights = rights()?;
     let own = rights.chunks_exact(2).filter(|pair| pair[0] != "--listen");
     command.args(own.flatten());
+    command.args(system::test_has_computer().then_some("--read-computer"));
     command.args(["--listen", &address.to_string()]);
     if locked {
         command.arg("--locked");
@@ -553,6 +554,7 @@ fn run(file: &str, input: &str, words: Vec<String>) -> std::result::Result<Val, 
             command.args(pairs.filter(|pair| pair[0] == "--read-env").map(|p| &p[1]));
         } else {
             command.args(&test.grants);
+            command.args(system::test_has_computer().then_some("--read-computer"));
         }
         (command, test.library)
     };

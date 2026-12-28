@@ -106,6 +106,22 @@ fn the_function_has_the_rights_of_the_run_and_no_more() {
     assert!(got(&program).is_empty());
 }
 
+/// The function runs on a thread of its own, with the rights of the run.
+#[test]
+fn the_function_may_read_the_computer_when_the_run_may() {
+    let named = HEAD.replace("line + \"\\n\"", "\"{os.user != null}\\n\"");
+    let made =
+        program(json!({"send": "report"}), "").file("main.kscript", &format!("{named}{ENTRIES}"));
+    made.run(&["lock", "main.kscript"]);
+    let written = run(&made, &["--edit", ".", "--read-computer"]);
+    assert!(
+        !written.contains("The log.send function failed"),
+        "{written}"
+    );
+    let text = fs::read_to_string(made.0.join("got.jsonl")).unwrap();
+    assert_eq!(text, "true\n");
+}
+
 #[test]
 fn a_minute_takes_sixty_lines() {
     let source = "for i in 0..90 { log.write(\"error\", \"many\", null) }\n";
