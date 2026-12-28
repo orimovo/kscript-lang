@@ -13,6 +13,8 @@ let total = price * 3    // GBP59.97
 let timeout = 5m + 30s
 ```
 
+A value needs no quotes after a written type when its shape can be nothing else: `let site: string = https://example.com/`, `let who: email = joan@example.com`, `let v: semver = 1.2.3`, and likewise `ip`, `cidr`, `uuid`, `date` and `datetime`. It ends at a space, `,`, `;`, `)` or `}`. Anywhere else `//` starts a comment. A path keeps its quotes, as `/` starts a pattern there.
+
 The domain of an email may be written in any language. It is kept in its ASCII form: `"joan@bücher.example"` is `joan@xn--bcher-kva.example`, so two domains that look alike never print alike. A label that mixes Latin, Greek and Cyrillic letters, or uses full-width or mathematical stand-ins, is refused. The part before `@` takes ASCII only.
 
 Every currency in use has its own decimals: `ISK500`, `TRY12.50`, `KWD1.250`. More decimals are `KS_MONEY_PRECISION`, and a code that is no currency is `KS_CURRENCY`. Gold `XAU`, silver `XAG` and `XDR` count whole units. ⚠️ A known code with a digit after it is money, so a variable cannot be called `ALL1` or `TOP10`.

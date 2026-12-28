@@ -1339,3 +1339,19 @@ fn a_caught_limit_marks_no_later_failure() {
     );
     s.native(&s.0.join("main.test.kscript"), "KS_RESOURCE_LIMIT", 3);
 }
+
+/// Parity row 02-102.
+#[test]
+fn a_value_of_a_written_type_needs_no_quotes_when_its_shape_is_clear() {
+    let source = "let site: string = https://example.com/a?b=1&c=2#d // the site\nlet who: email = joan@example.com\nlet v: semver = 1.2.3-rc.1\nlet host: ip = 10.0.0.1\nlet net: cidr = 10.0.0.0/8\nlet day: date = 2026-12-28\nlet id: uuid? = 123e4567-e89b-12d3-a456-426614174000\nfn at(v: semver = 2.0.0): semver => v\nstruct S { v: semver }\nlet s = S(v: v)\nlet copy: semver = s.v\nlet note: string = // not a value\n    'x'\nlet sum: int = 10-2-1\necho \"{site} {who} {v} {host} {net} {day} {id} {at()} {copy} {note} {sum}\"\n";
+    let shown = "https://example.com/a?b=1&c=2#d joan@example.com 1.2.3-rc.1 10.0.0.1 10.0.0.0/8 2026-12-28 123e4567-e89b-12d3-a456-426614174000 2.0.0 1.2.3-rc.1 x 7";
+    let s = Script::new(source);
+    assert_eq!(s.run(), shown);
+    s.native(&s.0.join("main.test.kscript"), &format!("{shown}\n"), 0);
+    // Without a written type, and elsewhere, `//` starts a comment as before.
+    Script::new("let site = https://example.com\n").fails("check", "KS_SYNTAX");
+    assert_eq!(
+        Script::new("let n: int = 6 // https://example.com\necho n // 2\n").run(),
+        "6"
+    );
+}

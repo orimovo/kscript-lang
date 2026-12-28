@@ -942,6 +942,63 @@ struct Token<'a> {
     route: bool,
     // A regular expression with its flags, such as `/[a-z]+/i`.
     pattern: bool,
+    // A value without quotes after a written type, such as `1.2.3`.
+    bare: bool,
+}
+
+/// How long the value without quotes at the start of `rest` is, when the type
+/// written for it has one of that shape. Its shape must be unmistakable, so
+/// that a name or a sum is never read as text.
+fn bare(kind: &str, rest: &str) -> Option<usize> {
+    if !matches!(
+        kind,
+        "string" | "email" | "semver" | "uuid" | "ip" | "cidr" | "date" | "datetime"
+    ) {
+        return None;
+    }
+    let end = rest
+        .find(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | ')' | '}'))
+        .unwrap_or(rest.len());
+    let run = &rest[..end];
+    // Each `#` of a shape is a digit, and each `x` a hex digit.
+    let starts = |text: &str, shape: &str| {
+        text.len() >= shape.len()
+            && text.bytes().zip(shape.bytes()).all(|(c, s)| match s {
+                b'#' => c.is_ascii_digit(),
+                b'x' => c.is_ascii_hexdigit(),
+                _ => c == s,
+            })
+    };
+    let numbers = |text: &str, count: usize| {
+        text.split('.').count() == count
+            && text
+                .split('.')
+                .all(|part| !part.is_empty() && part.bytes().all(|c| c.is_ascii_digit()))
+    };
+    let fits = match kind {
+        "string" => run.split_once("://").is_some_and(|(scheme, more)| {
+            scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+                && scheme
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b"+.-".contains(&c))
+                && !more.is_empty()
+        }),
+        "email" => run.split_once('@').is_some_and(|(local, domain)| {
+            local.starts_with(char::is_alphanumeric)
+                && !local.contains(['"', '\'', '('])
+                && domain.contains('.')
+                && !domain.contains(['@', '"', '\'', '('])
+        }),
+        "semver" => numbers(run.split(['-', '+']).next().unwrap_or(run), 3),
+        "uuid" => run.len() == 36 && starts(run, "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"),
+        "ip" => numbers(run, 4),
+        "cidr" => run
+            .split_once('/')
+            .is_some_and(|(host, bits)| numbers(host, 4) && numbers(bits, 1)),
+        "date" => run.len() == 10 && starts(run, "####-##-##"),
+        _ => starts(run, "####-##-##T"),
+    };
+    fits.then_some(end)
 }
 
 /// What a `/` is, which the tokens before it decide.
@@ -990,6 +1047,9 @@ struct Lexer<'a> {
     chain: Chain,
     /// Inside a `k:` tag, whose `/>` is not a pattern.
     tag: bool,
+    /// The last four tokens, the latest last: `: T =` or `: T? =` allows a
+    /// value without quotes.
+    recent: [&'a str; 4],
 }
 
 /// The words that a value follows.
@@ -1094,6 +1154,7 @@ impl<'a> Lexer<'a> {
             slash: Slash::Pattern,
             chain: Chain::No,
             tag: false,
+            recent: [""; 4],
         }
     }
     /// The same place in a text that begins with this one.
@@ -1107,6 +1168,9 @@ impl<'a> Lexer<'a> {
             slash: self.slash,
             chain: self.chain,
             tag: self.tag,
+            recent: self
+                .recent
+                .map(|text| &source[..text.len().min(source.len())]),
         }
     }
     fn rest(&self) -> &'a str {
@@ -1234,6 +1298,18 @@ impl<'a> Lexer<'a> {
         }
         self.take(char::is_whitespace);
         let start = self.pos;
+        if let Some(length) = self.written_type().and_then(|kind| bare(kind, self.rest())) {
+            self.pos += length;
+            let token = Token {
+                newline: self.source[from..start].contains(['\r', '\n']),
+                bare: true,
+                ..self.token(start)
+            };
+            self.follow(token);
+            self.track(token);
+            self.recent = [""; 4];
+            return Ok(token);
+        }
         let Some(c) = self.advance() else {
             return Ok(self.token(start));
         };
@@ -1373,8 +1449,18 @@ impl<'a> Lexer<'a> {
         if !token.comment() {
             self.follow(token);
             self.track(token);
+            let [_, b, c, d] = self.recent;
+            self.recent = [b, c, d, token.text];
         }
         Ok(token)
+    }
+
+    /// The type that the tokens just read write for the value that comes.
+    fn written_type(&self) -> Option<&'a str> {
+        match self.recent {
+            [_, ":", kind, "="] | [":", kind, "?", "="] => Some(kind),
+            _ => None,
+        }
     }
 
     /// The end of the path that starts here, and whether nothing but the end
@@ -5274,6 +5360,10 @@ impl<'a> Parser<'a> {
                         body: body.into(),
                     }
                 })
+            }
+            s if t.bare => {
+                self.bump();
+                Ok(E::Str(s.into()))
             }
             s if s.starts_with('@') => {
                 self.bump();
