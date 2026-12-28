@@ -249,6 +249,13 @@ impl Module {
                 fields.remove("agents");
             }
         }
+        // The program holds the text of the own 500 page, so the lock does too.
+        if !self.package
+            && let Some(file) = manifest["httpPolicy"]["errorPage"][0].as_str()
+            && let Ok(page) = error_page(self.root(), file)
+        {
+            manifest["httpPolicy"]["errorPageSha256"] = json!(digest(&page));
+        }
         Some(manifest)
     }
 
@@ -725,15 +732,18 @@ pub(crate) fn policy_lines(root: &Module) -> std::result::Result<String, &'stati
     Ok(lines.join("\n"))
 }
 
-/// The page of `errorPage` as one line, with `\x01` for each line feed. It may
-/// not lead out of the project.
-#[cfg(feature = "host")]
+/// The page of `errorPage` as one line, with `\x01` for each line feed. It is a
+/// regular file below the project, and no part of its path is a link.
 fn error_page(root: &Path, file: &str) -> std::result::Result<String, &'static str> {
     const MOST: u64 = 64 * 1024;
-    let why = "http.errorPage names a UTF-8 file of up to 64KB inside the project";
-    let root = root.canonicalize().map_err(|_| why)?;
-    let path = root.join(file).canonicalize().map_err(|_| why)?;
-    if !path.starts_with(&root) || std::fs::metadata(&path).map_or(true, |m| m.len() > MOST) {
+    let why = "http.errorPage names a UTF-8 file of up to 64KB inside the project, without links";
+    let mut path = root.to_path_buf();
+    let mut meta = None;
+    for part in file.split('/') {
+        path.push(part);
+        meta = Some(regular(&path).map_err(|_| why)?);
+    }
+    if !meta.is_some_and(|m| m.is_file() && m.len() <= MOST) {
         return Err(why);
     }
     let page = std::fs::read_to_string(path).map_err(|_| why)?;
@@ -6485,6 +6495,26 @@ pub fn new_library(name: &str, root: &Path) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn the_own_error_page_follows_no_link() {
+        use std::os::unix::fs::symlink;
+        let root = std::env::temp_dir().join(format!("ks-errorpage-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("errors")).unwrap();
+        std::fs::create_dir_all(root.join("secrets")).unwrap();
+        std::fs::write(root.join(".env"), "KEY=1").unwrap();
+        std::fs::write(root.join("secrets/500.html"), "no").unwrap();
+        std::fs::write(root.join("errors/own.html"), "<p>\r\nok</p>").unwrap();
+        symlink("../.env", root.join("errors/500.html")).unwrap();
+        symlink("secrets", root.join("pages")).unwrap();
+        assert_eq!(error_page(&root, "errors/own.html").unwrap(), "<p>\x01ok</p>");
+        assert!(error_page(&root, "errors/500.html").is_err());
+        assert!(error_page(&root, "pages/500.html").is_err());
+        assert!(error_page(&root, "errors").is_err());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 
     const APP: &str =
         r#"{"schemaVersion":1,"dependencies":{"acme/math":{"path":"packages/math"}}}"#;
