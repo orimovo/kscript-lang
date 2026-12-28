@@ -512,3 +512,59 @@ fn a_package_cannot_write_a_time_on_the_applications_routes() {
     let data: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(data["diagnostics"][0]["code"], "KS_SIGNATURE", "{data}");
 }
+
+/// A set whose sorting takes long, so that the request ends in the middle of it.
+const SORTING: &str = r#"struct P { big: list<string>, z: int }
+fn sorting(): string {
+    let big = "x,"->repeat(200)->split(",")
+    // Doubled, not pushed: each push would count the whole list as steps.
+    var all: list<P> = []
+    var n = 0
+    while n < 250 {
+        all->push(P(big: big, z: n * 79 % 251))
+        n += 1
+    }
+    while all.length < 16000 {
+        all = [all, all]->flatten()
+    }
+    web.note("sorting")
+    let kept: set<P> = all
+    web.note("sorted")
+    return "{kept.length}"
+}
+"#;
+
+#[test]
+fn a_visitor_who_leaves_while_a_set_is_sorted_ends_only_that_request() {
+    let project = Project::new("sorting");
+    let source = MAIN
+        .replace(
+            "let event = web.next()",
+            &format!("{SORTING}let event = web.next()"),
+        )
+        .replace(
+            "    get(\"/quick\", quick)\n",
+            "    get(\"/quick\", quick)\n    get(\"/sort\", sorting)->timeout(1m)\n",
+        );
+    project.write("main.kscript", &source);
+    project.cli(&["lock", "main.kscript"]);
+    let server = project.run(&[]);
+    for _ in 0..3 {
+        let gone = server.ask("/sort");
+        // Lines of requests that were told the server is busy come between.
+        while !server
+            .lines
+            .recv_timeout(Duration::from_secs(30))
+            .unwrap()
+            .contains("sorting")
+        {}
+        // The sort is at work, and the visitor leaves in the middle of it.
+        settle();
+        drop(gone);
+        freed(&server);
+        // It ended inside the sort and not after it.
+        let said: Vec<String> = server.lines.try_iter().collect();
+        assert!(!said.iter().any(|line| line.contains("sorted")), "{said:?}");
+    }
+    assert!(server.get("/quick").ends_with("quick"));
+}

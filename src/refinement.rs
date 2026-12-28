@@ -843,7 +843,12 @@ fn set(item: &str, input: Val, rules: &[Rule], depth: usize, decode: bool) -> Re
     if !checked.iter().all(orderable) {
         return Err("KS_TYPE".into());
     }
-    crate::values::arrange(&mut places, &mut |a, b| order(&checked[a], &checked[b]));
+    // A walk that the deadline stopped compares nothing, so the sort stops too.
+    crate::values::merge(&mut places, &mut |a, b| {
+        let found = order(&checked[a], &checked[b]);
+        crate::room::late().ok().map(|()| found)
+    });
+    crate::room::late()?;
     places.dedup_by(|a, b| order(&checked[*a], &checked[*b]).is_eq());
     crate::room::late()?;
     // A set that is one already is passed on as it is.
