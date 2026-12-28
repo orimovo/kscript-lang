@@ -187,7 +187,7 @@
 | 15-181 | Step debugger for editors | ✅ Works |  | kscript debug --env dev Test: tests/debug.rs |  |  |
 | 15-182 | Docs for AI assistants over MCP | ✅ Works | medium | `kscript mcp` has tools to search and read the docs, check, format and run, over stdio or `--http`, with `--dir`. Test: tests/mcp/server.rs, tests/mcp_http.rs::one_message_gets_one_json_answer |  |  |
 | 15-183 | Read the docs offline in a browser or as text | ✅ Works |  | kscript docs, kscript docs --print CHAPTER, --quickstart Test: tests/docs.rs |  |  |
-| 15-184 | Search the docs from the terminal: a word, a method, a command | 🔨 Partly | medium | The search box of kscript docs. In a terminal: kscript describe through jq, kscript docs --print CHAPTER through grep. docs/docs-parity.md records search words as a follow-up | People and agents cannot look something up by name, and a wrong name says to install a library release |  |
+| 15-184 | Search the docs from the terminal: a word, a method, a command | ✅ Works |  | kscript docs --search WORDS lists guide headings, lines and library functions; --print of an unknown name searches for it |  | |
 | 15-185 | The browser opens by itself | ❌ Missing | low | The address is printed (docs/docs-parity.md follow-up) | No --open |  |
 | 15-186 | Export the docs for a website: hide, add and replace pages, versions, own style | 🔨 Partly | low | kscript docs --export DIR --config FILE with published, hide, versions, stylesheet and files | Pages cannot be replaced or added to: pages, before and after are refused. docs/docs-parity.md records it as a gap (no page injection) |  |
 | 15-187 | Translate exported docs into other languages | ❌ Missing | low | docs/docs-parity.md lists --translate as a follow-up | No translated copy |  |

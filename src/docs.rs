@@ -962,6 +962,13 @@ pub(crate) fn run(args: &[String], json_mode: bool, human: bool) -> Result<ExitC
     let mut options = Options::default();
     let (mut port, mut export, mut quickstart, mut reference, mut print) =
         (DEFAULT_PORT, None, false, false, None::<Option<&str>>);
+    if let [flag, words @ ..] = args
+        && flag == "--search"
+        && !words.is_empty()
+    {
+        print_result(&search(&words.join(" ")), json_mode, "matches");
+        return Ok(ExitCode::SUCCESS);
+    }
     let mut rest = args.iter().map(String::as_str).peekable();
     while let Some(flag) = rest.next() {
         match flag {
@@ -1011,7 +1018,13 @@ pub(crate) fn run(args: &[String], json_mode: bool, human: bool) -> Result<ExitC
             Some(name) => match docs_guide::CHAPTERS.iter().find(|c| c.slug == name) {
                 Some(chapter) => print_result(&chapter.body(), json_mode, "markdown"),
                 None => {
-                    let value = describe(&Catalogue::load()?, name)?;
+                    let catalogue = Catalogue::load()?;
+                    // A name that nothing has is looked for as a word.
+                    if !name.starts_with("kscript/") {
+                        print_result(&search(name), json_mode, "matches");
+                        return Ok(ExitCode::SUCCESS);
+                    }
+                    let value = describe(&catalogue, name)?;
                     print_result(
                         &serde_json::to_string_pretty(&value).unwrap_or_default(),
                         json_mode,
@@ -1027,6 +1040,57 @@ pub(crate) fn run(args: &[String], json_mode: bool, human: bool) -> Result<ExitC
         Site::render(&options, None)?.serve(port)?;
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// The lines of the guide and the library functions that hold every word,
+/// with where each one stands. Headings come first.
+fn search(words: &str) -> String {
+    let words: Vec<String> = words.split_whitespace().map(str::to_lowercase).collect();
+    let holds = |line: &str| {
+        let line = line.to_lowercase();
+        words.iter().all(|word| line.contains(word))
+    };
+    let (mut headings, mut lines, mut functions) = (vec![], vec![], vec![]);
+    for chapter in docs_guide::CHAPTERS {
+        let mut found = 0;
+        for line in chapter.body().lines().filter(|line| holds(line)) {
+            let shown = crate::terminal::clean(line.trim());
+            let shown: String = shown.chars().take(120).collect();
+            if line.starts_with('#') {
+                headings.push(format!("{}\t{shown}", chapter.slug));
+            } else if found < 3 {
+                lines.push(format!("{}\t{shown}", chapter.slug));
+                found += 1;
+            }
+        }
+    }
+    if let Ok(catalogue) = Catalogue::load() {
+        for (file, source) in catalogue.under("") {
+            let Some(package) = file.strip_suffix("/src/index.kscript") else {
+                continue;
+            };
+            let package = package.strip_prefix("kscript-").unwrap_or(package);
+            for line in source.as_str().unwrap_or_default().lines() {
+                let export = line.strip_prefix("export ");
+                if let Some(export) = export.filter(|e| holds(e)) {
+                    let shown: String = export.chars().take(120).collect();
+                    functions.push(format!("kscript/{package}\t{shown}"));
+                }
+            }
+        }
+    }
+    let all: Vec<_> = headings
+        .into_iter()
+        .chain(functions.into_iter().take(30))
+        .chain(lines.into_iter().take(40))
+        .collect();
+    if all.is_empty() {
+        return "Nothing matches. kscript docs --print lists the pages.\n".into();
+    }
+    format!(
+        "{}\nRead a page with: kscript docs --print NAME\n",
+        all.join("\n")
+    )
 }
 
 #[cfg(test)]

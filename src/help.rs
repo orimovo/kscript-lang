@@ -531,6 +531,7 @@ Options
                             [--versions URL] [--stylesheet URL]
   kscript docs --quickstart
   kscript docs --print [chapter | kscript/NAME]
+  kscript docs --search WORDS
   kscript docs --reference
 
 Serve the offline guide, the reference and the installed library pages on
