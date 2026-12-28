@@ -1,6 +1,6 @@
 # Cache, queues and storage: old KScript against native
 
-[All areas](README.md). 101 of 103 work.
+[All areas](README.md). 102 of 103 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -13,7 +13,7 @@
 | 10-007 | See how long a value has left | ✅ Works, written differently |  | `shared.timeLeft(key)`, a lease has `expiresAt`, and `redis.timeLeft(key)`. Test: tests/shared_state.py, tests/redis.py in kscript-libraries |  |  |
 | 10-008 | List the keys of a cache | ✅ Works, written differently | low | `shared.put(key, value, ttl:, group:)` keeps the key readable and `shared.keys(group)` lists the keys of that group; without a group only a digest is kept. `kscript/cache` has `entries->keys()`. Test: tests/shared_state.py in kscript-libraries |  |  |
 | 10-009 | Groups inside a cache, and clearing a group or the whole cache at once | ✅ Works |  | Put the group's version in each key and raise it: "rates:{shared.get("rates") ?? "0"}:{name}". One shared.put clears the whole group for every process, one version for all keys clears the cache. kscript/cache has tags and invalidate(tag) inside one run Test: kscript-libraries libraries/kscript-cache/src/cache.test.kscript |  |  |
-| 10-010 | Clear or refresh a remembered result before its time ends | 🔨 Partly | high | Give the function a version argument and raise the version in kscript/shared after saving: rates(version()) works the answer out again. docs/language.md#keep-a-result lists clearing a kept value as not built | No clear or refresh. The version has to be planned into every kept function, needs the provider, and costs a lookup at each call. Without it a page shows the old answer until its age runs out | How application code names the kept result it wants to clear (docs/language.md, Keep a result: 'Not built', with no design yet) |
+| 10-010 | Clear or refresh a remembered result before its time ends | ✅ Works, written differently | high | `forget(rates)` drops what the add-ons of `rates` keep, and `forget(rates, "EUR")` one result, in this process (docs/language.md#forget-a-kept-result, tests/add_on_slots.rs). Other servers and workers keep theirs until the age runs out: a version in `kscript/shared` reaches them | | |
 | 10-011 | Keep a value with no end, or for more than 7 days | ✅ Works |  | One table and an upsert with kscript/sql, in the provider's SQLite file or in PostgreSQL (two one-line functions). kscript/redis set without ttlSeconds never expires either. kscript/shared itself needs a ttl of at most 7 days Test: kscript-libraries tests/shared_state.py |  |  |
 | 10-012 | Run work while holding a lock that no other process can hold, with waiting | ✅ Works, written differently |  | `shared.lock(key, ttl: 10m, wait: 30s)` with `try .. finally { held->unlock() }`, a lease up to a day and a wait up to an hour. `shared.free(key)` ends a dead holder's. Test: tests/shared_state.py in kscript-libraries |  |  |
 | 10-013 | One cache shared by several servers (Redis or the project's database) | ✅ Works | high | `"shared"` in the provider settings takes a PostgreSQL or a `rediss://` address. Test: tests/shared_state.py in kscript-libraries |  |  |

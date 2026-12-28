@@ -308,7 +308,7 @@ impl Context<'_> {
                         Op::Method(k, _)
                             if matches!(
                                 &*self.program.strings[k as usize],
-                                "#slotGet" | "#slotPut"
+                                "#slotGet" | "#slotPut" | "#slotDrop"
                             ) =>
                         {
                             SLOT
