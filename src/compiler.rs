@@ -5907,6 +5907,9 @@ impl Compiler<'_, '_> {
                     "hostTestRun" if self.cx.modules[self.module].tests() => (3, "map"),
                     "hostTestReplace" if self.cx.modules[self.module].tests() => (2, "bool"),
                     "hostTestCalls" if self.cx.modules[self.module].tests() => (1, "any"),
+                    "hostTestListen" if self.cx.modules[self.module].tests() => (2, "any"),
+                    "hostTestHeard" if self.cx.modules[self.module].tests() => (0, "any"),
+                    "hostTestServer" if self.cx.modules[self.module].tests() => (1, "any"),
                     "hostTestCheck" if self.cx.modules[self.module].tests() => (1, "any"),
                     "hostTestBuild" if self.cx.modules[self.module].tests() => (1, "map"),
                     "hostTestExec" | "hostTestCli" if self.cx.modules[self.module].tests() => {

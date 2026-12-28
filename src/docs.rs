@@ -273,6 +273,9 @@ fn requires(program: &Program, body: usize) -> Vec<&'static str> {
                             | "hostTestExec"
                             | "hostTestReplace"
                             | "hostTestCalls"
+                            | "hostTestListen"
+                            | "hostTestHeard"
+                            | "hostTestServer"
                             | "hostTestCli"
                             | "hostTestCheck"
                             | "hostTestFake"
@@ -1227,6 +1230,9 @@ mod tests {
             ("hostTestExec", &[]),
             ("hostTestReplace", &[]),
             ("hostTestCalls", &[]),
+            ("hostTestListen", &[]),
+            ("hostTestHeard", &[]),
+            ("hostTestServer", &[]),
             ("hostTestCli", &[]),
             ("hostTestCheck", &[]),
             ("hostTestFake", &[]),

@@ -103,6 +103,7 @@ pub(super) fn offer(
 }
 
 pub(super) fn withdraw() {
+    super::servers::end();
     *lock(&FILE) = None;
     *lock(&BUILT) = None;
 }
@@ -114,6 +115,7 @@ pub(crate) fn running() -> bool {
 
 /// A case starts with no fake, and keeps none of the one before.
 pub(super) fn next_case() {
+    super::servers::end();
     *lock(&FAKE) = None;
     *lock(&BUILT) = None;
 }
@@ -193,6 +195,11 @@ pub(crate) fn call(name: &str, args: &[Val]) -> std::result::Result<Val, String>
             Ok(Val::Bool(true))
         }
         ("hostTestCalls", [target]) => Ok(crate::runtime::replaced::calls(target)?),
+        ("hostTestListen", [Val::Bool(mail), replies]) => {
+            Ok(super::servers::listen(*mail, strings(replies)?)?)
+        }
+        ("hostTestHeard", []) => Ok(super::servers::heard()),
+        ("hostTestServer", [file]) => super::servers::site(string(Some(file))?),
         ("hostTestSent", []) => {
             let fake = lock(&FAKE);
             let sent = fake.iter().flat_map(|fake| &fake.sent);
@@ -402,6 +409,49 @@ pub(crate) fn guarded(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     Ok((guard, guard::framed_bytes(&input.unwrap_or_default())))
+}
+
+/// The `--listen` address of the run.
+pub(super) fn listen_address() -> std::result::Result<String, &'static str> {
+    let test = lock(&FILE);
+    let test = test.as_ref().ok_or("KS_TEST_ONLY")?;
+    let mut pairs = test.grants.chunks_exact(2);
+    let found = pairs.find(|pair| pair[0] == "--listen");
+    let found = found.filter(|_| !test.library);
+    found.map(|pair| pair[1].clone()).ok_or("KS_GRANT")
+}
+
+/// `serve` of a file of the project, under a guard, with the rights of the run.
+pub(super) fn serve_command(
+    file: &str,
+    address: std::net::SocketAddr,
+) -> std::result::Result<Command, String> {
+    let path = inside(file)?;
+    let (folder, locked) = {
+        let test = lock(&FILE);
+        let test = test.as_ref().ok_or("KS_TEST_ONLY")?;
+        (test.folder.clone(), test.locked)
+    };
+    let home = {
+        let mut built = lock(&BUILT);
+        scratch(&mut built)?.folder.join("home")
+    };
+    let mut command = crate::this_program(false).map_err(|_| "KS_TEST_PROCESS")?;
+    command.current_dir(folder).arg("serve").arg(path);
+    let rights = rights()?;
+    let own = rights.chunks_exact(2).filter(|pair| pair[0] != "--listen");
+    command.args(own.flatten());
+    command.args(["--listen", &address.to_string()]);
+    if locked {
+        command.arg("--locked");
+    }
+    restrict(&mut command);
+    homed(&mut command, &home);
+    command.env(CHILD, "1").env("KSCRIPT_ENV", development());
+    if let Some(at) = system::held_time() {
+        command.env(system::HELD_TIME, at.to_string());
+    }
+    Ok(guard::over(&command, None).map_err(|_| "KS_TEST_PROCESS")?)
 }
 
 /// The exit code of that process and what it printed, within the limits.

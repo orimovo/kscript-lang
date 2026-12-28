@@ -6,6 +6,8 @@ mod history;
 mod permit;
 mod report;
 mod select;
+#[cfg(feature = "host")]
+mod servers;
 mod spawn;
 pub(crate) use permit::digest as permit_digest;
 

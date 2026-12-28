@@ -1650,11 +1650,11 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         "hostLogged" => 0,
         #[cfg(feature = "testing")]
         crate::test_app::CALL => 1,
-        "hostTestSent" | "hostTestSteps" | "hostTestMark" => 0,
+        "hostTestSent" | "hostTestSteps" | "hostTestMark" | "hostTestHeard" => 0,
         "hostTestCheck" | "hostTestFake" | "hostTestPrinted" | "hostTestBudget"
         | "hostTestRelease" => 1,
-        "hostTestBuild" | "hostTestCalls" => 1,
-        "hostTestReplace" => 2,
+        "hostTestBuild" | "hostTestCalls" | "hostTestServer" => 1,
+        "hostTestReplace" | "hostTestListen" => 2,
         "hostTestRun" | "hostTestExec" | "hostTestCli" => 3,
         _ => return Err(DENIED.into()),
     };

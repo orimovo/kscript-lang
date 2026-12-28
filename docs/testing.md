@@ -312,6 +312,19 @@ fn testSources() {
 
 These need a `kscript/test` and a `kscript/clock` that offer them. The libraries repository adds the functions once a release has the host operations.
 
+## Listen, take mail, serve the site
+
+Each of these uses the `--listen` address of the run, so the run needs that flag and a library's own test gets none. All end with the case.
+
+| Call | Does |
+| --- | --- |
+| `test.listen(replies)` | Listens and gives the address. Each connection gets the next reply, once it has been quiet for 200 ms |
+| `test.mailServer()` | The same address, speaking enough SMTP for a client that uses no encryption. Set it as the mail server of the provider |
+| `test.heard()` | What the listener was sent, one text per connection, or one per message of a mail |
+| `test.server(file)` | Starts `kscript serve FILE` with the rights of the run and gives its address. Lock the file first: `kscript lock FILE --env dev` |
+
+With port 0 each gets a free port. To send requests from the test itself, the run also needs `--connect` to the same port, so name a port. ⚠️ Any program of this computer can connect while the case runs.
+
 ## Wait
 
 `clock.sleep(time)` of `kscript/clock` waits. It needs no right, and the end of a request or of `--deadline` stops it.
@@ -323,7 +336,6 @@ Not built. Each gets its own change.
 | Ability | Shape |
 | --- | --- |
 | A program in the background | `process.start` with `wait`, `stop` and `kill`, and `terminal: true` for a terminal, under `--exec`. The host ends it with the run |
-| A raw listener | Under `--listen` |
 | A provider's clock | `kscript-services` built for tests takes the time of the case. Shipped limits keep their values, and each keeps one case in real time |
 
 ## What a part prints, and its budget
