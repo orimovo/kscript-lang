@@ -460,7 +460,10 @@ fn functions(tree: &Tree<'_>, entry: &Module, code: &Code<'_>, found: &mut Vec<V
         let name = &*function.name;
         // What the program or `kscript test` calls by its name.
         let called = name == "main"
-            || tests && (name == "beforeEach" || name.strip_prefix("test").is_some_and(is_case));
+            || tests
+                && (name == "beforeEach"
+                    || name == "afterEach"
+                    || name.strip_prefix("test").is_some_and(is_case));
         if function.export || called || !named(name) || stmt.end > code.source.len() {
             continue;
         }

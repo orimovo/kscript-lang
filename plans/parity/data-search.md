@@ -1,6 +1,6 @@
 # Databases and search: old KScript against native
 
-[All areas](README.md). 115 of 131 work.
+[All areas](README.md). 116 of 131 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -119,7 +119,7 @@
 | 09-113 | Report a model that its migrations do not match | ✅ Works |  | `kscript db check` fails in CI when a model and the migrations differ. `--models` needs no database. The editor does not show it. Test: tests/database_command.py in kscript-libraries, on SQLite and PostgreSQL |  |  |
 | 09-114 | Seeders: scripts that fill the database | ✅ Works | medium | `kscript db seed [NAME]` runs every seeder or one, and `db fresh --seed` empties the database and seeds it again. Test: tests/database_command.py in kscript-libraries |  |  |
 | 09-115 | Generate a model, a migration and a seeder | ✅ Works | medium | `kscript make model` writes an `orm` block, with `--timestamps` and `--soft-deletes` | | |
-| 09-116 | Tests with a database of their own, undone after each test | 🔨 Partly | medium | `kscript test --service FILE --temp-data` gives each test file an empty database that is deleted afterwards (14-022) | Nothing is undone between the cases of one file, and each file pays for a full migration | Is a database for each file enough, or for each case? |
+| 09-116 | Tests with a database of their own, undone after each test | ✅ Works, written differently | medium | `"test": {"data": "case"}` gives each case empty data with `--temp-data` or `--app-data` (tests/scratch_folder.rs). Fresh, not rolled back to after a migration | | |
 | 09-117 | The editor knows a model's fields in queries | ✅ Works | medium | Completion and `where(` fields as before, and migration steps offer the tables and columns the project's migrations make, with a warning for an unknown column in `dropColumn` and `renameColumn`. Test: tests/lsp/protocol/editor_rows.rs | | |
 | 09-118 | Hover over a query to see its SQL | ✅ Works | low | Hover over a verb shows the SQL, for `orm.model(..)` and for a declared model, with its `table:` or the name the compiler gives it. A `table:` written as a constant shows none. Test: tests/lsp/protocol/editor_rows.rs::a_query_on_a_declared_model_shows_its_sql | | |
 | 09-119 | Search a model's records by their words | ✅ Works |  | `Book->search(text, [.title, .body])` in `kscript/orm`: every word, part of a word, any case, accents ignored, best match first, on both databases. Test: tests/storage-search.test.kscript in kscript-libraries |  |  |

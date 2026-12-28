@@ -571,6 +571,12 @@ impl Module {
     /// right (docs/security.md#clock-and-environment, #what-a-log-line-holds).
     /// The files of the application use a library for each of them, as for any
     /// host operation.
+    /// Whether the file is the application's own, not a package's.
+    #[cfg(feature = "host")]
+    pub(crate) fn own(&self) -> bool {
+        self.local
+    }
+
     #[cfg(feature = "host")]
     pub(crate) fn free_host(&self, name: &str) -> bool {
         !self.local

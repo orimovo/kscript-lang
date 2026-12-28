@@ -473,6 +473,7 @@ Decided on 24 December: no right, because a line reaches only whoever runs the p
 | --- | --- | --- |
 | `hostClock()` | Unix time in milliseconds as an `int`, UTC. It reads the system clock, which can jump | Every package |
 | `hostRandom(count)` | 1 to 65,536 bytes from the system's secure source, as twice as many hex digits | Every package |
+| `os.name`, `script.dir` | The system's name, and the folder of the script or of the built program. The folder says where a person keeps it, often with their account's name | The application's own files only for `script.dir` |
 | `hostSleep(time)` | Waits, for at most 15 minutes (`KS_VALUE_LIMIT`). The end of the request or of `--deadline` stops the wait with `KS_TIMEOUT` | Every package |
 | `hostSetClock(at)` | Holds what `hostClock` gives, until the case ends. `null` lets it go | Inside `kscript test` only, else `KS_TEST_ONLY`. Any package, through `clock.freeze` of the `kscript/clock` that the application declares |
 | `hostEnv("NAME")` | `string?`, `null` when the variable is unset | A package that the application allows the name |

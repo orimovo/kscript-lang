@@ -1,6 +1,6 @@
 # Tests, debugging and errors: old KScript against native
 
-[All areas](README.md). 119 of 150 work.
+[All areas](README.md). 121 of 150 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -12,7 +12,7 @@
 | 14-006 | See what a failing test printed | ✅ Works |  | What a failed test printed stands above its error, at most the last 64 KiB. Also in JSON as output Test: tests/test_reports.rs |  |  |
 | 14-007 | Group tests with a shared description | ✅ Works, written differently | medium | A group is a file. A `///` line above a test is its sentence in the report, and `--filter` finds it. Test: `tests/test_runner.rs`, `each_row_of_a_table_is_a_test_and_setup_gives_its_value` |  |  |
 | 14-008 | Run setup before every test | ✅ Works, written differently | medium | `fn beforeEach()` runs before every test of the file, and a test with one parameter gets what it gives. Test: `tests/test_runner.rs`, same test |  |  |
-| 14-009 | Clean up after every test, even when it fails | 🔨 Partly | low | try/finally in the test works only when kscript/test checks throw. assert stops the program without running finally (docs/language.md#fatal-failures) | No hook, and a failed assert skips finally. Tests have no file or service access, so there is little to clean up yet |  |
+| 14-009 | Clean up after every test, even when it fails | ✅ Works, written differently | low | `fn afterEach()` runs after every case, also a failed one (tests/test_runner.rs) | | |
 | 14-010 | Make one test for each row of data | ✅ Works, written differently | medium | `@cases(trims)` above `fn testTrims(row: Trim)`: one test for each row, `testTrims[leading spaces]`. Test: `tests/test_runner.rs`, same test |  |  |
 | 14-011 | Skip a test with a reason | ✅ Works, written differently | medium | `test.skip("needs mail")` of kscript/test 0.1.5 counts as skipped, with the reason. Test: `tests/test_runner.rs`, `a_skipped_test_is_counted_and_only_runs_alone_outside_ci` |  |  |
 | 14-012 | Run only the test you are working on, marked in the file | ✅ Works, written differently | low | `@only` above a test runs just the marked ones. `--env ci` and `--locked` refuse it. Test: `tests/test_runner.rs`, same test |  |  |
@@ -43,7 +43,7 @@
 | 14-037 | Choose test settings and an environment in kscript.json | 🔨 Partly | low | `test` in `kscript.json` holds `paths`, `workers` and `timeout`; `--env` picks dev, local or ci. No environment of your own | No environment of your own for tests |  |
 | 14-038 | Examples in doc comments run as tests | ✅ Works |  | @example { ... } blocks are tests called example:name (docs/language.md#doc-comments-and-attributes) Test: tests/doc_attributes.rs |  |  |
 | 14-039 | Create a test file from a template | ✅ Works |  | kscript make test Invoice writes tests/invoice.test.kscript (docs/scaffolding.md:82), which can import any file of the project (14-145) Test: tests/make.rs |  |  |
-| 14-040 | Practise with a page of language tests | ❌ Missing | low | The guide has runnable examples (kscript docs) | No built-in set of example tests to read and run |  |
+| 14-040 | Practise with a page of language tests | ✅ Works | low | a page of example tests to run, in docs/testing.md and `kscript docs` | | |
 | 14-041 | Pause on a line and look at the variables | ✅ Works |  | kscript debug --env dev speaks the debug adapter protocol. Lists, maps and records open up. Breakpoints work in imported files too (docs/llm.md:91) Test: tests/debug.rs::break_in_function_inspect_both_frames_and_step_to_completion |  |  |
 | 14-042 | Step over, into and out of functions, and continue | ✅ Works |  | next, stepIn, stepOut and continue in src/debug.rs Test: tests/debug.rs::entry_and_step_into_an_import_then_over_another_call |  |  |
 | 14-043 | Debug a program that reads files, calls the network or serves pages | ✅ Works |  | Rights stand on the command line of kscript debug, and never in a launch request. In VS Code, grants in launch.json asks, and a person allows it once or always. A web page can be paused: the request waits and no clock runs (docs/debugging.md, Debug a program that reads files, connects or serves pages) Test: tests/debug.rs::host, kscript-libraries tests/ide/check.js | A person cannot be asked in a terminal while debugging, and one worker answers |  |

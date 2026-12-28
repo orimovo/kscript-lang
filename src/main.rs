@@ -543,6 +543,8 @@ fn command(
         };
     }
     let mut compiled = modules::mistakes::of(compiler::compile(&modules), path, dev)?;
+    #[cfg(feature = "host")]
+    system::script_at(&modules[0].path);
     #[cfg(all(feature = "host", feature = "ide"))]
     if runnable {
         development()?;

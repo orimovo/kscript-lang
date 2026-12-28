@@ -188,3 +188,37 @@ disk.reply("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"
     }
     assert_eq!(held, 0);
 }
+
+#[test]
+fn test_data_is_of_each_file_or_of_each_case() {
+    // Without a catalogue there is no `kscript/io` to add.
+    if crate::support::catalogue().is_none() {
+        return;
+    }
+    // A file is written only once, so data that stays fails the second case.
+    for (data, passed) in [("case", 2), ("file", 1)] {
+        let program = Program::new("")
+            .file(
+                "kscript.json",
+                &format!(r#"{{"schemaVersion":1,"name":"acme/kept","test":{{"data":"{data}"}}}}"#),
+            )
+            .file(
+                "a.test.kscript",
+                "import \"kscript/io\" as io\nfn testOne() { assert(io.app(\"data\")->write(\"a\", \"x\")) }\nfn testTwo() { assert(io.app(\"data\")->write(\"a\", \"x\")) }\n",
+            );
+        let run = |args: &[&str]| {
+            Command::new(env!("CARGO_BIN_EXE_kscript"))
+                .current_dir(&program.0)
+                .args(args)
+                .output()
+                .unwrap()
+        };
+        let added = run(&["lib", "add", "kscript/io"]);
+        assert!(added.status.success(), "{added:?}");
+        let locked = run(&["lock", "--tests"]);
+        assert!(locked.status.success(), "{locked:?}");
+        let out = run(&["test", "a.test.kscript", "--app-data", "--json"]);
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["result"]["passed"], passed, "{data} {report}");
+    }
+}
