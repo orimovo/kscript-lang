@@ -62,7 +62,7 @@ An `orm` block declares the model and a record type with the same name.
 
 | Part | Rule |
 | --- | --- |
-| `id: orm.Id` | The database numbers the row. For a key of your own write `key: "code"` in the header |
+| `id: orm.Id` | The database numbers the row. For a key of your own write `key: "code"` in the header, and for one of several columns `key: ["shop", "item"]`, with a `kscript/orm` that takes a list |
 | Table name | The model name in snake case and plural: `BlogPost` is `blog_posts`. Or write `orm Shelf(table: "shelves")` |
 | Field types | `int`, `float`, `bool`, `string`, `email`, `uuid`, `slug`, your own types and enums of text |
 | `price: float?` | May be null |

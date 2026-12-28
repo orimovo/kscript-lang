@@ -1,6 +1,6 @@
 # Databases and search: old KScript against native
 
-[All areas](README.md). 123 of 131 work.
+[All areas](README.md). 125 of 131 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -102,7 +102,7 @@
 | 09-096 | Create a table step | ✅ Works |  | `create("books") { .. }` (libs/libraries/kscript-migration/src/index.kscript:80) Test: libs/libraries/kscript-migration/src/migration.test.kscript |  |  |
 | 09-097 | Describe a column: type, length, optional, default, key, reference | ✅ Works, written differently | medium | Column words `email`, `uuid`, `date`, `datetime`, `json`, `password` and `enum(name, values)` with its check; a key of text is `string(..)` with `primary([..])`; a handle is a `text` column. Test: libraries/kscript-migration/src/migration.test.kscript::testColumnsNamedAfterTheFieldTypes and tests/storage-tables.test.kscript in kscript-libraries |  |  |
 | 09-098 | Index and unique lines in a new table | ✅ Works |  | `index(["author", "title"])` and `unique(["author", "title"])` in `create` or `table`. Test: tests/storage-changes.test.kscript in kscript-libraries, on SQLite and PostgreSQL |  |  |
-| 09-099 | A key made of several columns | 🔨 Partly | low | `primary(["book", "tag"])` in the builder, and link tables get theirs by themselves | A model takes one key field |  |
+| 09-099 | A key made of several columns | ✅ Works, written differently |  | `orm Stock(key: ["shop", "item"]) { .. }` makes a key of 2 to 4 columns, and `find`, `update` and `delete` take them by name. `primary([..])` in the builder. Test: tests/storage-keys.test.kscript in kscript-libraries | No link to such a model, and no relations on it |  |
 | 09-100 | Add a column | ✅ Works |  | `table("books") { integer("pages")->default(1) }` (libs/libraries/kscript-migration/src/index.kscript:98) Test: libs/libraries/kscript-migration/src/migration.test.kscript |  |  |
 | 09-101 | Rename a column | ✅ Works |  | `renameColumn("note", "summary")` (libs/libraries/kscript-migration/src/index.kscript:126) Test: libs/tests/migration.test.kscript |  |  |
 | 09-102 | Rename a table | ✅ Works |  | `rename("posts", "articles")` (libs/libraries/kscript-migration/src/index.kscript:146) Test: libs/libraries/kscript-migration/src/migration.test.kscript |  |  |
