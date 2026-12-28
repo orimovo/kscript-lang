@@ -31,9 +31,11 @@ mod unused;
 
 /// Every warning, and whether it guards permissions or secrets. A project
 /// cannot switch that one off, only the line that has it can.
-pub(crate) const RULES: [(&str, bool); 21] = [
+pub(crate) const RULES: [(&str, bool); 23] = [
     ("KS_ALLOW", false),
+    ("KS_BAD_CSV", false),
     ("KS_BAD_JSON", false),
+    ("KS_BAD_YAML", false),
     ("KS_BANNED", false),
     ("KS_CATCH", false),
     ("KS_COMMENT_DIVIDE", false),
@@ -136,11 +138,16 @@ impl Levels {
         if let Some(level) = self.own[code].as_str() {
             return (level, "kscript.json");
         }
-        let level = self.package[code].as_str().unwrap_or(match code {
-            code if !self.strict && STRICT_ONLY.contains(&code) => "off",
-            "KS_EXPERIMENTAL" => "information",
-            _ => "warning",
-        });
+        // A standard does not switch off what the project itself bans.
+        let banned = |level: &&str| !(code == "KS_BANNED" && *level == "off");
+        let level = self.package[code]
+            .as_str()
+            .filter(banned)
+            .unwrap_or(match code {
+                code if !self.strict && STRICT_ONLY.contains(&code) => "off",
+                "KS_EXPERIMENTAL" => "information",
+                _ => "warning",
+            });
         (level, &self.named)
     }
 }

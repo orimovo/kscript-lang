@@ -447,6 +447,109 @@ pub mod orphan {
     pub use system::{Tied, end, tie};
 }
 
+/// Lets a built worker end its job before it ends itself. The first SIGINT or
+/// SIGTERM, or Ctrl-C on Windows, is only noted. The second ends the process at
+/// once with 130.
+pub mod stop {
+    use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+
+    static ASKED: AtomicBool = AtomicBool::new(false);
+    const INTERRUPTED: i32 = 130;
+
+    #[cfg(unix)]
+    mod system {
+        use super::{ASKED, INTERRUPTED, SeqCst};
+        use std::ffi::c_int;
+
+        unsafe extern "C" {
+            fn signal(number: c_int, action: usize) -> usize;
+            fn write(file: c_int, from: *const std::ffi::c_void, length: usize) -> isize;
+            fn _exit(code: c_int) -> !;
+            /// Where this thread's `errno` is.
+            #[cfg_attr(
+                any(target_os = "linux", target_os = "emscripten"),
+                link_name = "__errno_location"
+            )]
+            #[cfg_attr(
+                any(target_vendor = "apple", target_os = "freebsd"),
+                link_name = "__error"
+            )]
+            #[cfg_attr(
+                any(target_os = "android", target_os = "netbsd", target_os = "openbsd"),
+                link_name = "__errno"
+            )]
+            fn errno() -> *mut c_int;
+        }
+
+        extern "C" fn ask(_: c_int) {
+            if ASKED.swap(true, SeqCst) {
+                // SAFETY: may be called from a signal handler.
+                unsafe { _exit(INTERRUPTED) };
+            }
+            let said = b"Finishing the job that runs. Send the signal again to stop now.\n";
+            // SAFETY: may be called from a signal handler, on text that lives
+            // as long as the program. What was interrupted may be about to
+            // read `errno`, so it gets back what it had.
+            unsafe {
+                let before = *errno();
+                write(2, said.as_ptr().cast(), said.len());
+                *errno() = before;
+            }
+        }
+
+        pub fn watch() {
+            // SIGINT and SIGTERM.
+            for number in [2, 15] {
+                // SAFETY: `ask` stays valid and calls only what a handler may.
+                unsafe { signal(number, ask as extern "C" fn(c_int) as usize) };
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    mod system {
+        use super::{ASKED, INTERRUPTED, SeqCst};
+        use std::io::Write;
+
+        unsafe extern "system" {
+            // As `terminal` declares it.
+            fn SetConsoleCtrlHandler(
+                handler: Option<unsafe extern "system" fn(u32) -> i32>,
+                add: i32,
+            ) -> i32;
+        }
+
+        unsafe extern "system" fn ask(_: u32) -> i32 {
+            if ASKED.swap(true, SeqCst) {
+                std::process::exit(INTERRUPTED);
+            }
+            // A panic here would end the job: a closed stream is no reason.
+            let _ = writeln!(
+                std::io::stderr(),
+                "Finishing the job that runs. Press Ctrl-C again to stop now."
+            );
+            1
+        }
+
+        pub fn watch() {
+            // SAFETY: `ask` stays valid for as long as the process runs.
+            unsafe { SetConsoleCtrlHandler(Some(ask), 1) };
+        }
+    }
+
+    #[cfg(not(any(unix, windows)))]
+    mod system {
+        pub fn watch() {}
+    }
+
+    pub use system::watch;
+
+    /// Whether a stop was asked for.
+    pub fn asked() -> bool {
+        ASKED.load(SeqCst)
+    }
+}
+
 #[cfg(test)]
 mod tests;
 

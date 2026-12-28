@@ -201,7 +201,11 @@ pub fn ran_out(message: &str, task: &str, setting: &str) {
         let (task, setting) = (Str(task.into()), Str(setting.into()));
         let fields = [("task", &task), ("setting", &setting)];
         let fields = fields.map(|(name, value)| (Cow::Borrowed(name), value));
-        write(3, SCHEDULE, message, fields.into_iter());
+        let logger = match setting {
+            Str(ref setting) if &**setting == "timeout" => "worker",
+            _ => SCHEDULE,
+        };
+        write(3, logger, message, fields.into_iter());
     }
 }
 

@@ -103,8 +103,9 @@ The line is JSON, whatever `--log-format` says.
 | Off | Unless a name is there. Only the application's `kscript.json` is read, and a library cannot set `log` |
 | Rights | Those the run was started with |
 | Replies | None waits for the function, and none is changed by it. It runs on a thread of its own, one line at a time |
-| Limits | 10 seconds for a line, 100 lines in wait and 60 in a minute. What is more is not given to it, and stays in the log |
+| Limits | 10 seconds for a line, never past the `--deadline` of the run, 100 lines in wait and 60 in a minute. What is more is not given to it, and stays in the log |
 | Its own lines | What the function logs is written, and not given to it again |
+| A call to its own site | A function that asks its own site can fail a request there, which gives it a line again, up to 60 in a minute |
 | A failure in it | One `NOTE` on standard error, with the code |
 | `kscript serve` | Needs the function. It keeps the one it started with: restart after you change it |
 | `kscript run` | Gives the lines of a script that has the function. The failure that stops a script is no log line |

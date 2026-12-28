@@ -151,6 +151,21 @@ fn a_built_program_gives_its_lines_too() {
     }
 }
 
+#[test]
+fn the_function_ends_with_the_deadline_of_the_run() {
+    let endless = HEAD.replace("    files.add(", "    while true {}\n    files.add(");
+    let made =
+        program(json!({"send": "report"}), "").file("main.kscript", &format!("{endless}{ENTRIES}"));
+    made.run(&["lock", "main.kscript"]);
+    let began = Instant::now();
+    run(&made, &["--edit", ".", "--deadline", "2"]);
+    assert!(
+        began.elapsed() < Duration::from_secs(8),
+        "{:?}",
+        began.elapsed()
+    );
+}
+
 struct Server(Child);
 
 impl Drop for Server {

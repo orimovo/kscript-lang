@@ -281,6 +281,13 @@ echo go({make})"
         &format!("{MODELS}{shelf}echo Shelf(n: 1)->pads()->where(.code == \"x\")"),
         &["{field: code, op: eq, value: x}"],
     );
+    // A variable keeps the model when such a method updates it on its own line.
+    p.parity(
+        &format!(
+            "{MODELS}fn step(self: Book.Query): Book.Query => self\nfn go(): string {{\n    var q = Book->step()\n    q->step()\n    return q->where(.code == \"x\")\n}}\necho go()"
+        ),
+        &["{field: code, op: eq, value: x}"],
+    );
     // A function type may name the rows of a model.
     p.parity(
         &format!("{MODELS}fn run(f: fn(Book.Query): string): string => \"ran\"\necho 1"),
@@ -744,4 +751,114 @@ fn the_editor_completes_the_fields_a_condition_tests() {
         offered("fn all(): list<Author> => []\nfor a in all() {\n    echo a.▏\n}"),
         ["books", "chief", "id", "name"]
     );
+}
+
+// A variable holds the rows of one model, or of none.
+const ONE_MODEL: &str = "orm Writer { id: orm.Id, name: string }
+orm Work { id: orm.Id, name: string }
+fn noted(self: Writer.Query, text: string): Writer.Query => self
+fn toWork(self: Writer.Query): Work.Query => Work
+fn bare(self: Writer.Query): orm.Model => Work
+";
+
+fn holding(middle: &str, result: &str) -> String {
+    format!(
+        "{MODELS}{ONE_MODEL}fn go(b: bool): string {{\n  var q = Writer->noted(\"a\")\n{middle}  return {result}\n}}\necho go(false)"
+    )
+}
+
+#[test]
+fn a_variable_keeps_one_model() {
+    let p = project();
+    let condition = "q->where(.name == 'a')";
+    for (middle, result) in [
+        ("  if b {\n    q->toBook()\n  }\n", "q->where(.name == 'a')"),
+        (
+            "  if b {\n    q->noted(\"x\")\n  } else {\n    q->toBook()\n  }\n",
+            "q->where(.name == 'a')",
+        ),
+        (
+            "  while b {\n    q->toBook()\n  }\n",
+            "q->where(.name == 'a')",
+        ),
+        (
+            "  try {\n    q->toBook()\n  } catch e {\n    echo e.message\n  }\n",
+            "q->where(.name == 'a')",
+        ),
+        ("  if b {\n    q = Book\n  }\n", "q->where(.name == 'a')"),
+        (
+            "  var out = \"\"\n  for i in 0..2 {\n    out = out + q->where(.name == 'a')\n    q->toBook()\n  }\n",
+            "out",
+        ),
+        (
+            "  var out = \"\"\n  for i in 0..2 {\n    out = out + q->where(.name == 'a')\n    q = Book\n  }\n",
+            "out",
+        ),
+        (
+            "  while q->where(.name == 'a') != \"\" {\n    q = Book\n  }\n",
+            "\"\"",
+        ),
+        (
+            "  for i in 0..2 {\n    echo q->where(.name == 'a')\n    for j in 0..1 {\n      q = Book\n    }\n  }\n",
+            "\"\"",
+        ),
+        (
+            "  let f = fn() => q->where(.name == 'a')\n  q = Book\n",
+            "f()",
+        ),
+        (
+            "  fn f(): string => q->where(.name == 'a')\n  q = Book\n",
+            "f()",
+        ),
+        (
+            "  fn f() {\n    q = Book\n  }\n  f()\n",
+            "q->where(.name == 'a')",
+        ),
+        (
+            "  let f = fn(): string => q->where(.name == 'a')\n  q->toWork()\n",
+            "f()",
+        ),
+        (
+            "  fn f() {\n    q->toWork()\n  }\n  f()\n",
+            "q->where(.name == 'a')",
+        ),
+        (
+            "  var out = \"\"\n  for i in 0..2 {\n    let f = fn(): string => q->where(.name == 'a')\n    out = out + f()\n    q = Work\n  }\n",
+            "out",
+        ),
+        (
+            "  var out = \"\"\n  for i in 0..3 {\n    if i > 0 {\n      out = out + q->where(.name == 'a')\n      continue\n    }\n    q = Work\n  }\n",
+            "out",
+        ),
+        (
+            "  var out = \"\"\n  for i in 0..2 {\n    out = out + q->where(.name == 'a')\n    q->bare()\n  }\n",
+            "out",
+        ),
+        (
+            "  let f = fn(): string => \"{q->where(.name == 'a')}\"\n  q = Work\n",
+            "f()",
+        ),
+    ] {
+        let middle = middle.replace("Book", "Work");
+        p.main(&holding(&middle, result));
+        let (status, data) = p.invoke(&["check", "main.kscript"]);
+        assert_eq!(status, Some(1), "{middle}");
+        assert_eq!(
+            data["diagnostics"][0]["code"], "KS_TYPE",
+            "{middle}\n{data}"
+        );
+    }
+    for middle in [
+        "  for i in 0..2 {\n    q->noted(\"x\")\n    q->where(.name == 'a')\n  }\n",
+        "  for i in 0..2 {\n    q = q->noted(\"x\")\n  }\n",
+        "  if b {\n    q->noted(\"x\")\n  }\n  q = q->noted(\"y\")\n",
+        "  let f = fn(): string => q->where(.name == 'a')\n  let n = f()\n  q = q->noted(\"x\")\n",
+        "  for i in 0..2 {\n    var r = Author->noted(\"a\")\n    let n = r->where(.name == 'a')\n    r = Book\n  }\n",
+    ] {
+        let middle = middle.replace("Book", "Work").replace("Author", "Writer");
+        p.parity(
+            &holding(&middle, condition),
+            &["{field: name, op: eq, value: a}"],
+        );
+    }
 }
