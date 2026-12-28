@@ -287,6 +287,17 @@ Timing uses the normal release build with counters disabled. Confirm a first mis
 
 `cli_bytes` is fixed at 3,000,000 (approved by the user, 21 December). Step PRs do not raise it. Step 13 reviews the size before 1.0: duplicate generic code and a `cargo bloat` pass on musl.
 
+#### Less inlining in the Linux x64 production command
+
+28 December. `-Cllvm-args=--inlinehint-threshold=50` in `RUSTFLAGS`, for the static release build, the CI build that rehearses it and the performance job. Test and developer builds and other systems do not have it. It is in the workflows and [ci_profile.py](../tools/ci_profile.py), as the `RUSTFLAGS` of CI would override a Cargo setting. To undo it, take it out of those three files.
+
+| Linux x64 production, main at `85f24e25` | Without | With |
+| --- | ---: | ---: |
+| Static musl, bytes | 3,063,808 | 2,890,240 |
+| glibc, bytes | 3,109,960 | 2,938,136 |
+
+Its cost, in instructions counted by Callgrind on the static build: the run workloads change by −1% to +4%, very small scripts by about +10% and `check benchmarks/types/main.kscript` by +22%. The timed budgets did not show it beyond their spread.
+
 ### What a list of every mistake costs
 
 Only a program with a mistake pays for it. Best of four runs of `kscript check FILE --json`, 24 December, optimised developer build on Apple silicon without link-time optimisation. Before, the program was compiled again for each mistake.

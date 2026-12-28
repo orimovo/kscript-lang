@@ -12,6 +12,12 @@ import zipfile
 DARWIN = "aarch64-apple-darwin"
 MUSL = "x86_64-unknown-linux-musl"
 LIMIT = 128 * 1024 * 1024
+# As the release builds the production command (docs/performance.md).
+SMALLER = "-Cllvm-args=--inlinehint-threshold=50"
+
+
+def smaller():
+    return {"RUSTFLAGS": f"{os.environ.get('RUSTFLAGS', '')} {SMALLER}".strip()}
 
 
 def recipe(profile, system, arch, *, native_ci=True):
@@ -41,6 +47,7 @@ def recipe(profile, system, arch, *, native_ci=True):
             command += ["--bin", "kscript"]
     elif profile == "static" and (system, arch) == ("Linux", "X64"):
         command += ["--no-default-features", "--bin", "kscript", "--target", MUSL]
+        flags = smaller()
     else:
         raise ValueError("Unexpected CI profile")
     return command, flags

@@ -460,7 +460,13 @@ impl Drop for Run {
                 pool.look();
             }
         }
+        let budgeted = pool.budget > 0;
         drop(pool);
+        // A run that answered requests ends when one of them failed. What it
+        // freed would stay with its thread's part of the allocator.
+        if budgeted && own.guaranteed {
+            crate::meter::trim();
+        }
         if asleep {
             FREED.notify_all();
         }
