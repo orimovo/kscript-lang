@@ -685,7 +685,7 @@ impl Compiler<'_, '_> {
                 "KS_TYPE",
                 self.at,
                 &format!(
-                    "A function was made while {name} held these rows. Give other rows a new name"
+                    "A function was made while {name} held these rows. Keep them in a let, or give other rows a new name"
                 ),
             ));
         }
