@@ -370,6 +370,9 @@ fn failed(stream: &TcpStream, short: bool, page: &str, own: &str) {
     }
 }
 
+/// How the task of a job begins. The name of a scheduled task has no space.
+const JOB: &str = "job ";
+
 /// What a run that failed tells whoever started it. Nobody reads that of a
 /// service: its log gets the failure.
 pub(crate) fn told(
@@ -387,6 +390,12 @@ pub(crate) fn told(
     match code {
         "KS_STEP_LIMIT" if !task.is_empty() => {
             crate::log::ran_out("task ran out of steps", &task, "--steps");
+        }
+        // `kscript/worker` names a job with a time limit so. The attempt is
+        // settled in a turn of its own.
+        "KS_TIMEOUT" if late && task.starts_with(JOB) => {
+            crate::runtime::expire(&task);
+            crate::log::ran_out("job ran out of time", &task, "timeout");
         }
         "KS_TIMEOUT" if late => crate::log::ran_out("task ran out of time", &task, "lease"),
         _ => {}
