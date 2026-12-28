@@ -391,6 +391,10 @@ fn templates(
             for flag in flags {
                 command.arg(format!("-Clink-arg={flag}"));
             }
+            // Addresses to correct at the start take a bit each and not 24
+            // bytes, as with musl. A built program for GNU needs glibc 2.36,
+            // which reads them; an older one refuses it at the start.
+            command.arg("-Clink-arg=-Wl,-z,pack-relative-relocs");
         }
         // A built program aborts on a panic too.
         command.args(discard);

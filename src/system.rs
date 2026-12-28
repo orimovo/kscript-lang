@@ -2435,7 +2435,16 @@ fn script_folder() -> Checked<String> {
         }
     };
     let folder = folder.to_str().ok_or("KS_UTF8")?;
-    Ok(folder.trim_start_matches(r"\\?\").to_owned())
+    Ok(without_long_prefix(folder))
+}
+
+/// A canonical Windows path without its long form prefix. A network share has
+/// one of its own, which stands for `\\`.
+fn without_long_prefix(folder: &str) -> String {
+    match folder.strip_prefix(r"\\?\UNC\") {
+        Some(share) => format!(r"\\{share}"),
+        None => folder.trim_start_matches(r"\\?\").to_owned(),
+    }
 }
 
 /// The longest that one `sleep` may ask for, in milliseconds.
