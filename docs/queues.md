@@ -77,6 +77,14 @@ The compiler checks each dispatch. A wrong type is `KS_TYPE`, an unknown field i
 
 ## Run the jobs
 
+While you develop a site, `kscript serve --with-worker` runs `kscript worker` beside it. In the folder of the project:
+
+```sh
+kscript serve --with-worker --service local
+```
+
+The worker gets the rights that you gave `serve` (`--read`, `--write`, `--edit`, `--read-env`, `--connect`, `--service`, `--exec`, `--app-data`) and no other. It starts again after a saved file and ends with the site. A built site and production have no such switch: run the worker as a program of its own.
+
 `kscript worker` runs every job of a file that the main program imports. It never runs the main program itself, and no job that a package declares.
 
 | Command | What it does |
