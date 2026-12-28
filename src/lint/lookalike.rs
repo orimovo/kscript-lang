@@ -135,8 +135,9 @@ fn broken_json(entry: &Module) -> Vec<Value> {
     found
 }
 
-/// The two mistakes of a ```` ```csv ```` or ```` ```yaml ```` block that no
-/// reader accepts. The rest is the library's to find, when the program runs.
+/// Mistakes of a ```` ```csv ```` or ```` ```yaml ```` block that KScript's
+/// readers refuse however they are asked. What depends on a setting of theirs
+/// is left to the run.
 fn broken_tables(entry: &Module) -> Vec<Value> {
     let mut found = vec![];
     let source: &str = &entry.source;
@@ -152,16 +153,12 @@ fn broken_tables(entry: &Module) -> Vec<Value> {
             return;
         }
         let (code, message) = match label.as_str() {
-            // Quotes come in pairs: around a field, and doubled inside one.
-            "csv" if body.matches('"').count() % 2 == 1 => (
-                "KS_BAD_CSV",
-                "This csv block has a quote with no partner".to_owned(),
-            ),
-            "yaml" => match tab_indented(body) {
-                Some(line) => (
-                    "KS_BAD_YAML",
-                    format!("Line {line} of this yaml block is indented with a tab"),
-                ),
+            "csv" => match csv_fault(body) {
+                Some(fault) => ("KS_BAD_CSV", fault),
+                None => return,
+            },
+            "yaml" => match yaml_fault(body) {
+                Some(fault) => ("KS_BAD_YAML", fault),
                 None => return,
             },
             _ => return,
@@ -172,6 +169,144 @@ fn broken_tables(entry: &Module) -> Vec<Value> {
         }));
     });
     found
+}
+
+/// Whatever the separator is: it is never a letter or a digit.
+fn csv_fault(body: &str) -> Option<String> {
+    // Quotes come in pairs: around a field, and doubled inside one.
+    if body.matches('"').count() % 2 == 1 {
+        return Some("This csv block has a quote with no partner".to_owned());
+    }
+    let mut chars = body.chars().peekable();
+    let (mut line, mut quoted, mut before) = (1, false, '\n');
+    while let Some(c) = chars.next() {
+        let word = |c: &char| c.is_alphanumeric();
+        match c {
+            '"' if !quoted => {
+                if word(&before) {
+                    return Some(format!(
+                        "Line {line} of this csv block has a quote inside a field that does not start with one"
+                    ));
+                }
+                quoted = true;
+            }
+            '"' if chars.next_if_eq(&'"').is_some() => {}
+            '"' => {
+                quoted = false;
+                if chars.peek().is_some_and(word) {
+                    return Some(format!(
+                        "Line {line} of this csv block has text after a closing quote"
+                    ));
+                }
+            }
+            '\n' => line += 1,
+            '\t' | '\r' => {}
+            c if c.is_ascii_control() => {
+                return Some(format!(
+                    "Line {line} of this csv block has a control character"
+                ));
+            }
+            _ => {}
+        }
+        before = c;
+    }
+    None
+}
+
+fn yaml_fault(body: &str) -> Option<String> {
+    if let Some(line) = tab_indented(body) {
+        return Some(format!(
+            "Line {line} of this yaml block is indented with a tab"
+        ));
+    }
+    unclosed(body).or_else(|| repeated(body))
+}
+
+/// A value that opens a list or a map and that no line closes. Quoted and block
+/// text can hold a bracket rightly, so a block with either is left alone.
+fn unclosed(body: &str) -> Option<String> {
+    if body.contains(['"', '\'', '|', '>', '#']) {
+        return None;
+    }
+    let mut open: Vec<(usize, char)> = vec![];
+    for (at, text) in body.lines().enumerate() {
+        let mut rest = text.trim_start();
+        while let Some(item) = rest.strip_prefix("- ") {
+            rest = item.trim_start();
+        }
+        let value = match rest.split_once(": ") {
+            // Inside an open list every line is its content.
+            Some((_, value)) if open.is_empty() && !rest.starts_with(['[', '{']) => value,
+            _ => rest,
+        };
+        if open.is_empty() && !value.trim_start().starts_with(['[', '{']) {
+            continue;
+        }
+        for c in value.chars() {
+            match c {
+                '[' | '{' => open.push((at + 1, c)),
+                ']' | '}' => {
+                    open.pop();
+                }
+                _ => {}
+            }
+        }
+    }
+    open.first().map(|(line, bracket)| {
+        format!("Line {line} of this yaml block opens a {bracket} that is never closed")
+    })
+}
+
+/// A key that stands twice in one map, or a second `: ` in plain text. Only a
+/// block of plain entries is read: any mark that could change what a line is
+/// leaves it alone.
+fn repeated(body: &str) -> Option<String> {
+    if body.contains(['"', '\'', '[', '{', '|', '>', '&', '*', '!', '?', '\t']) {
+        return None;
+    }
+    // The keys of each map that is open, by the column where they start.
+    let mut maps: Vec<(usize, BTreeSet<&str>)> = vec![];
+    for (at, text) in body.lines().enumerate() {
+        let line = at + 1;
+        let mut rest = text.trim_start_matches(' ');
+        let mut column = text.len() - rest.len();
+        rest = rest.split(" #").next().unwrap_or_default().trim_end();
+        if rest.is_empty() || rest.starts_with('#') {
+            continue;
+        }
+        if rest == "---" || rest == "..." {
+            maps.clear();
+            continue;
+        }
+        // Each item of a list starts a map of its own.
+        while let Some(item) = rest.strip_prefix("- ") {
+            column += 2;
+            rest = item;
+            maps.retain(|(start, _)| *start < column);
+        }
+        let entry = rest
+            .split_once(": ")
+            .or_else(|| rest.strip_suffix(':').map(|key| (key, "")));
+        let Some((key, value)) = entry else {
+            continue;
+        };
+        if value.contains(": ") || value.ends_with(':') {
+            return Some(format!(
+                "Line {line} of this yaml block has a second colon in plain text. Put it in quotes"
+            ));
+        }
+        maps.retain(|(start, _)| *start <= column);
+        if maps.last().is_none_or(|(start, _)| *start < column) {
+            maps.push((column, BTreeSet::new()));
+        }
+        let keys = &mut maps.last_mut()?.1;
+        if !keys.insert(key) {
+            return Some(format!(
+                "Line {line} of this yaml block repeats the key {key}"
+            ));
+        }
+    }
+    None
 }
 
 /// The first line that opens an entry after a tab. Quoted text, brackets and
