@@ -820,6 +820,8 @@ fn reads(fields: &[Val]) -> bool {
     };
     match text(0) {
         "sql.query" | "http.wait" => true,
+        // A listed database, which `allowed` asks of every frame.
+        "sql.on" => text(2) == "sql.query",
         "http.request" | "http.requestBytes" | "http.start" => matches!(text(1), "GET" | "HEAD"),
         _ => false,
     }
@@ -970,10 +972,17 @@ impl Service {
             return Err("KS_READ_ONLY");
         }
         let op = match args {
-            Val::List(fields) => match fields.first() {
-                Some(Val::Str(op)) => Some(&**op),
-                _ => None,
-            },
+            Val::List(fields) => {
+                let text = |at: usize| match fields.get(at) {
+                    Some(Val::Str(text)) => Some(&**text),
+                    _ => None,
+                };
+                // Behind the name of a further database.
+                match text(0) {
+                    Some("sql.on") => text(2),
+                    op => op,
+                }
+            }
             _ => None,
         };
         let changes = op.is_some_and(|op| CHANGES.contains(&op));
@@ -1184,6 +1193,7 @@ mod tests {
         };
         for read in [
             &["sql.query", "SELECT 1", "0"][..],
+            &["sql.on", "reports", "sql.query", "SELECT 1", "0"],
             &["http.request", "GET", "https://a.test"],
             &["http.request", "HEAD", "https://a.test"],
             &["http.requestBytes", "GET", "https://a.test"],
@@ -1202,6 +1212,9 @@ mod tests {
             &["sql.query "],
             &["sql.query\0"],
             &["sql.execute"],
+            &["sql.on", "reports", "sql.execute"],
+            &["sql.on", "reports", "sql.executeReturning"],
+            &["sql.on", "sql.query"],
             &["sql.transaction"],
             &["sql.migrate"],
             &["http.request"],
