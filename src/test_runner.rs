@@ -592,6 +592,9 @@ fn suite(
         if library {
             grants = without(&grants, &OUTSIDE);
         }
+        // A test of a library has no right of the computer it runs on.
+        #[cfg(feature = "host")]
+        crate::system::test_computer(run.computer && !library);
         grant(&grants)?;
         #[cfg(feature = "host")]
         crate::test_app::offer(
@@ -1385,6 +1388,7 @@ fn run(asked: &Run, human: bool, environment: &str) -> Result<std::process::Exit
                 crate::test_app::withdraw();
                 #[cfg(feature = "host")]
                 calls::withdraw();
+                crate::system::test_computer(false);
                 grant(&[])?;
                 if let Some(data) = &data {
                     data.clear();

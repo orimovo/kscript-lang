@@ -117,6 +117,7 @@ pub(crate) struct Lent {
     until: Option<Instant>,
     workers: usize,
     steps: usize,
+    computer: bool,
 }
 
 /// `None` where the caller itself may not read: a worker before its first
@@ -132,6 +133,7 @@ pub(crate) fn lend(steps: usize) -> Option<Lent> {
             provider: host.provider.clone(),
             read: host.read.clone(),
             further: host.further.clone(),
+            computer: host.computer,
             deadline: host.deadline,
             until: host.until,
             workers: host.workers.unwrap_or(1),
@@ -152,6 +154,7 @@ pub(crate) fn borrow(lent: Lent) {
             provider: lent.provider,
             read: lent.read,
             further: lent.further,
+            computer: lent.computer,
             deadline: lent.deadline,
             until: lent.until,
             steps: Some(lent.steps),
@@ -640,6 +643,7 @@ pub fn sink<F: Fn() -> Result<(), String>>(make: impl FnOnce() -> F + Send + 'st
         edit: host.edit.clone(),
         further: host.further.clone(),
         apps: host.apps.clone(),
+        computer: host.computer,
         steps: host.steps,
         until: host.until,
         budget: host.budget,
@@ -772,6 +776,7 @@ pub fn run<T, E, F: Fn() -> Result<T, E>>(
                 edit: host.edit.clone(),
                 further: host.further.clone(),
                 apps: host.apps.clone(),
+                computer: host.computer,
                 assets: host.assets.clone(),
                 listen: host.listen,
                 listener: host.listener.clone(),
@@ -925,6 +930,22 @@ pub(crate) fn may_ask() {
     HOST.with_borrow_mut(|host| host.ask = true);
 }
 
+/// Whether the tests that run now were given `--read-computer`. A site of a
+/// test is configured on a thread of its own, so it is kept for every thread.
+#[cfg(feature = "testing")]
+static TEST_COMPUTER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(feature = "testing")]
+pub(crate) fn test_computer(given: bool) {
+    TEST_COMPUTER.store(given, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether a program that a test starts gets `--read-computer` too.
+#[cfg(feature = "testing")]
+pub(crate) fn test_has_computer() -> bool {
+    TEST_COMPUTER.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// The rights a person gives to the tests of one file. Nobody is there to ask.
 #[cfg(feature = "testing")]
 pub fn configure_test(flags: &[String]) -> Result<(), String> {
@@ -937,6 +958,7 @@ pub fn configure_test(flags: &[String]) -> Result<(), String> {
     HOST.with_borrow_mut(|host| {
         host.ask = false;
         host.apps = apps.map(Some);
+        host.computer = test_has_computer();
     });
     Ok(())
 }

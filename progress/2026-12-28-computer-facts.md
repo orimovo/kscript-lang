@@ -10,6 +10,8 @@ Row 15-163 was already built and is re-marked. 15-176 is built too but stays par
 
 `cargo test --test it language::the_computers language::the_system`, `python3 -B tools/check.py`, clippy.
 
+Review found two places that refused a right that was given: a test file of `kscript test --read-computer`, and every worker of a site but the first, with the thread of `log.send`. Both have a test now.
+
 ## Not verified
 
 macOS and Windows.

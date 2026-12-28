@@ -1614,6 +1614,17 @@ fn the_computers_folder_and_names_need_a_grant() {
     let refused = run(&built, &[]);
     assert!(!refused.status.success(), "{refused:?}");
     assert!(String::from_utf8_lossy(&refused.stderr).contains("KS_GRANT"));
+    // A test file has it when the tests are given it, and so does a script
+    // and a site that the test starts.
+    s.write(
+        "who.test.kscript",
+        "fn testWho() { assert(os.user == \"ada\") }\n",
+    );
+    let tested = run(cli, &["test", "who.test.kscript", "--read-computer"]);
+    assert!(tested.status.success(), "{tested:?}");
+    let refused = run(cli, &["test", "who.test.kscript"]);
+    assert!(!refused.status.success(), "{refused:?}");
+    assert!(String::from_utf8_lossy(&refused.stdout).contains("KS_GRANT"));
     // A name of the file's own wins.
     assert_eq!(
         Script::new("let os = {user: 'mine'}\necho os.user\n").run(),
