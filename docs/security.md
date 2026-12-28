@@ -676,6 +676,8 @@ The HTTP adapter sends strict headers, same-origin redirects and no cross-site c
 
 `sessionSameSite` is the one entry that tightens. Sign-in cookies from `kscript/auth` and `kscript/oidc` are `SameSite=Lax` by default, and `["Strict"]` holds both to `Strict`. It takes one value, `Lax` or `Strict`. With a `kscript/http` that is not the reviewed one the application is refused as `KS_MANIFEST`. Removing the entry loosens the cookies without the `kscript lock` review that a new entry needs, though `--locked` still reports the changed manifest. The OIDC sign-in state cookie stays `Lax`.
 
+`sessionCookie` names the sign-in cookie: `["shop"]` gives `__Host-shop` in place of `__Host-kscript`. It takes one name of up to 32 small letters, digits and `-` that starts with a letter. `guest`, `visit` and names that start with `oidc` are taken. The `__Host-` prefix stays, so the cookie is `Secure`, has no domain and holds for the whole site. It needs `kscript/http` 0.3.0-rc.18, which renames the cookie as it comes and goes: a program and `kscript/auth` see `__Host-kscript`. A cookie that a browser sends under that name then counts for nothing. ⚠️ A new name signs everybody out.
+
 | Key | Rule |
 | --- | --- |
 | `headers` | On every answer. The names that the server writes, `Access-Control-*`, `Set-Cookie` and `Location` are `KS_MANIFEST`. A 500 keeps the strict policies |
