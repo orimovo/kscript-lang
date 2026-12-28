@@ -320,6 +320,8 @@ struct Connection {
     seen: Option<crate::proxy::Seen>,
     // Reads and writes wait, unlike those of a connection as the host has it.
     waits: bool,
+    // It may carry another request, and whether this one asks for a head only.
+    keep: Option<(crate::sockets::Kept, bool)>,
 }
 
 fn http(head: &str) -> bool {
@@ -1152,6 +1154,7 @@ pub(crate) fn behind_front(secret: String, public: bool) -> Result<(), String> {
         host.announce_http = false;
         host.public = public;
         host.trust.expect(secret)?;
+        host.trust.front = true;
         host.sockets.trust(host.trust.clone());
         Ok::<_, &'static str>(())
     })
@@ -3516,8 +3519,19 @@ impl Host {
             claim,
             unread,
             waits,
+            keep,
             ..
         } = connection;
+        // A long request reads what its client sends behind it, to see it leave.
+        let keep = keep.filter(|_| self.sockets.attached() && !unread && self.long.is_none());
+        let more = rest.as_ref().map_or(0, crate::files::Rest::left);
+        let lasting = keep.and_then(|(kept, head_only)| {
+            crate::sockets::persistent(parts, more, head_only).map(|head| (kept, head))
+        });
+        let (again, parts) = match &lasting {
+            Some((kept, head)) => (Some(*kept), [head.as_slice(), parts[1]]),
+            None => (None, parts),
+        };
         if !self.sockets.attached() {
             for bytes in parts {
                 send(TimedSocket(&stream, deadline), bytes, deadline)?;
@@ -3546,7 +3560,12 @@ impl Host {
             left.extend_from_slice(&bytes[sent..]);
         }
         let sockets = self.sockets.clone();
-        let done = |stream: TcpStream| {
+        let done = |stream: TcpStream, claim: Option<crate::sockets::Claim>| {
+            if let Some(kept) = again {
+                flush(&stream);
+                sockets.again(stream, claim, kept);
+                return Ok(());
+            }
             hang_up(&stream)?;
             // This place among the replies is free while the rest goes by.
             if unread {
@@ -3560,10 +3579,10 @@ impl Host {
                 break;
             }
             let Some(file) = &mut rest else {
-                return done(stream);
+                return done(stream, claim);
             };
             if !file.next(&mut left)? {
-                return done(stream);
+                return done(stream, claim);
             }
             let sent = push_part(&stream, &left)?;
             left.drain(..sent);
@@ -3573,6 +3592,7 @@ impl Host {
         // all keep up this one is cut, so its worker serves others again.
         let until = Instant::now() + ROOM;
         let mut unsent = crate::sockets::Unsent {
+            again,
             stream,
             claim,
             bytes: left,
@@ -3589,7 +3609,7 @@ impl Host {
             unsent.bytes.drain(..sent);
             // Its client took it all meanwhile.
             if unsent.bytes.is_empty() && unsent.rest.is_none() {
-                return done(unsent.stream);
+                return done(unsent.stream, unsent.claim);
             }
         }
         Ok(())
@@ -3846,6 +3866,7 @@ impl Host {
         };
         let whole = matches!(&value, Val::Str(head) if all_in(head, remainder.len()));
         self.stream = Some(Connection {
+            keep: None,
             socket: stream,
             remainder: Some(remainder),
             http: matches!(&value, Val::Str(head) if http(head)),
@@ -3972,8 +3993,10 @@ impl Host {
             unread,
             body,
             seen,
+            keep,
             ..
         } = ready;
+        let keep = keep.map(|kept| (kept, head.starts_with("HEAD ")));
         self.meet(seen, &head);
         self.begin();
         // A body in a file is one that the host waited for to its end.
@@ -3981,6 +4004,7 @@ impl Host {
         BODY.set(body.map(Into::into));
         let again = next.then(|| head.clone());
         self.stream = Some(Connection {
+            keep,
             socket: stream,
             remainder: Some(remainder),
             http: http(&head),
@@ -4173,6 +4197,8 @@ impl Host {
             // One that the host accepted never waits by itself.
             socket.set_nonblocking(false).map_err(|_| "KS_IO")?;
             stream.waits = true;
+            // What is read here could be the start of the next request.
+            stream.keep = None;
             let input = pending
                 .as_slice()
                 .chain(TimedSocket(&stream.socket, deadline));
@@ -4231,6 +4257,7 @@ impl Host {
             return Err(STOPPED);
         };
         self.stream = Some(Connection {
+            keep: None,
             socket: back.stream,
             remainder: Some(back.incoming.begun),
             replay: None,

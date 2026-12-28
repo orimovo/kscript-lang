@@ -310,6 +310,7 @@ fn asked(sockets: &Sockets, address: std::net::SocketAddr) -> (TcpStream, Ready)
 
 fn unsent(got: Ready, body: &[u8]) -> Unsent {
     Unsent {
+        again: None,
         stream: got.stream,
         claim: got.claim,
         bytes: body.to_vec(),
@@ -495,6 +496,7 @@ fn arrived(stream: &TcpStream) {
 
 fn waits(head: &str) -> Ready {
     Ready {
+        keep: None,
         stream: pair().1,
         head: head.into(),
         remainder: Vec::new(),
@@ -568,6 +570,7 @@ fn the_last_place_is_given_once() {
             return;
         };
         table.ready.push_back(Ready {
+            keep: None,
             stream,
             head: String::new(),
             remainder: Vec::new(),
@@ -682,6 +685,7 @@ fn a_file_reply_keeps_room_for_its_next_part() {
     let file = std::fs::File::open(std::env::current_exe().unwrap()).unwrap();
     let seen = crate::files::stamp(&file.metadata().unwrap());
     table.replies.push(Reply {
+        again: None,
         stream: host,
         ip: None,
         bytes: Vec::new(),
@@ -785,6 +789,7 @@ fn many_unread_replies_cost_a_worker_little() {
         }
         let now = table.now;
         table.replies.push(Reply {
+            again: None,
             stream: host.try_clone().unwrap(),
             ip: None,
             bytes: vec![0; 10_000],
@@ -1078,6 +1083,7 @@ fn a_pause_of_the_host_cuts_no_reply() {
     let mut table = sockets.lock();
     let now = table.now;
     table.replies.push(Reply {
+        again: None,
         stream: host,
         ip: None,
         bytes: b"all of it".to_vec(),
@@ -1144,6 +1150,7 @@ fn three_due(sockets: &Sockets) -> Vec<TcpStream> {
         *table.ips.entry(HERE).or_default() += 1;
         let now = table.now;
         table.due.push_back(Reply {
+            again: None,
             stream: host,
             ip: Some(HERE),
             bytes: Vec::new(),

@@ -532,7 +532,7 @@ impl Module {
     #[cfg(feature = "host")]
     pub(crate) fn empty_http_policy(&self, root: &Module) -> bool {
         self.http_adapter()
-            && HTTP_ADAPTERS[5..=6].contains(&self.source.digest())
+            && HTTP_ADAPTERS[5..].contains(&self.source.digest())
             && root
                 .manifest
                 .as_ref()
@@ -878,7 +878,7 @@ pub(crate) fn app_name(root: &Module) -> String {
 // cookies for one visit of the browser. 0.3.0-rc.16 adds the path of a cookie
 // and `SameSite=None`.
 #[cfg(feature = "host")]
-const HTTP_ADAPTERS: [&str; 7] = [
+const HTTP_ADAPTERS: [&str; 8] = [
     "13bf3946f5eb7d5ad86dc3e5c0f9b504a9eeab34b1b77f366d9c1a9b5bfe1eee",
     "525f0f4f1e7266052a1aeab3869501419b55fd3810a49e4b8a9a17a8feef99b8",
     "0b3bab2f7083a35352c605c46a51eb90305135f6b61e5d7c3731474608311978",
@@ -887,17 +887,20 @@ const HTTP_ADAPTERS: [&str; 7] = [
     "c6a4b7df7f883f55c256762766751c9ecd37e89c9571b85b8ce6ddda58b92f6a",
     // 0.3.0-rc.17: the own 500 page, `assetUrl` and `servePage`.
     "1515dccb288502c9fce460adc749b4a359bc4ba9bb24f12050c3f60a03ca5af4",
+    // 0.3.0-rc.18: the browser holds the sign-in cookie under `http.sessionCookie`.
+    "4bccaf658f47f76d7b91e048c0232626c0e61b135445ff15f2207eeec5319546",
 ];
 
 /// The adapters that tell the program which site a request came to:
 /// 0.3.0-rc.8, 0.3.0-rc.14 and later.
 #[cfg(feature = "host")]
-const SITE_ADAPTERS: [&str; 5] = [
+const SITE_ADAPTERS: [&str; 6] = [
     "703c20e6b20c3cb52efdbeea360ad4cb36cfb5f1fdaeb90f00c013dd79ef19e3",
     HTTP_ADAPTERS[3],
     HTTP_ADAPTERS[4],
     HTTP_ADAPTERS[5],
     HTTP_ADAPTERS[6],
+    HTTP_ADAPTERS[7],
 ];
 
 // Only a reviewed adapter is known to apply the policy of an application.
@@ -939,6 +942,16 @@ fn session_policy(modules: &[Module]) -> Result<()> {
         return Err(error(
             "KS_MANIFEST",
             "http.sessionSameSite needs a reviewed kscript/http",
+        ));
+    }
+    // Another adapter would keep the usual name, beside libraries that do not.
+    let named = |module: &Module| {
+        module.host_adapter() && HTTP_ADAPTERS[7..].contains(&module.source.digest())
+    };
+    if declared("sessionCookie") && ignored(named) {
+        return Err(error(
+            "KS_MANIFEST",
+            "http.sessionCookie needs kscript/http 0.3.0-rc.18 or later",
         ));
     }
     // Only these adapters keep cookies to the address of the site.
@@ -997,7 +1010,7 @@ type Adapter = (
 // change validation just as an implementation can.
 #[cfg(feature = "host")]
 #[rustfmt::skip]
-const REVIEWED: [Adapter; 29] = [
+const REVIEWED: [Adapter; 30] = [
     ("kscript/http", "7466ddc79a76831433660b58df0bc5bd6712b7b98f5b53f03dcfd7b3957fe505", &[
         ("status.kscript", "bbb7c91035bce9f97499f597d43d7f065f2e081ff375121b80e80bdf2112aa50"),
         ("types.kscript", "adad1408254bd6bd9f74cfdb959345c57a262e72c9502fe8845bb8527e9f246d"),
@@ -1048,6 +1061,10 @@ const REVIEWED: [Adapter; 29] = [
         ("types.kscript", "f1e9454ae77995cb0b83141c6bad4a7722c62a4c85a602d6a3adb490b0c4bb10"),
     ]),
     ("kscript/http", HTTP_ADAPTERS[6], &[
+        ("status.kscript", "09e4717632283a2e2f97f2fbc7f0084c3bdb376261d394c4592e02844121a837"),
+        ("types.kscript", "f1e9454ae77995cb0b83141c6bad4a7722c62a4c85a602d6a3adb490b0c4bb10"),
+    ]),
+    ("kscript/http", HTTP_ADAPTERS[7], &[
         ("status.kscript", "09e4717632283a2e2f97f2fbc7f0084c3bdb376261d394c4592e02844121a837"),
         ("types.kscript", "f1e9454ae77995cb0b83141c6bad4a7722c62a4c85a602d6a3adb490b0c4bb10"),
     ]),
@@ -6999,6 +7016,7 @@ mod tests {
             r#""http":{"sessionSameSite":["Strict"]}"#,
             r#""http":{"origin":"https://shop.example"}"#,
             r#""http":{"formLimit":"64KB"}"#,
+            r#""http":{"sessionCookie":["shop"]}"#,
             r#""environments":{"staging":{"origin":"https://shop.example"}}"#,
         ] {
             let policy = format!("1,{policy},");
@@ -7052,9 +7070,41 @@ mod tests {
             );
             project.parse("echo 1").unwrap();
         }
+        for name in ["shop", "kscript", "a-2", &"a".repeat(32)] {
+            project.write(
+                MANIFEST,
+                &format!(r#"{{"schemaVersion":1,"http":{{"sessionCookie":["{name}"]}}}}"#),
+            );
+            project.parse("echo 1").unwrap();
+        }
+        for name in [
+            "",
+            "Shop",
+            "__Host-shop",
+            "2shop",
+            "-shop",
+            "a b",
+            "a;b",
+            "a=b",
+            "a_b",
+            "guest",
+            "visit",
+            "oidc",
+            "oidc-login",
+            &"a".repeat(33),
+        ] {
+            project.write(
+                MANIFEST,
+                &format!(r#"{{"schemaVersion":1,"http":{{"sessionCookie":["{name}"]}}}}"#),
+            );
+            project.denied("echo 1", "KS_MANIFEST");
+        }
         for bad in [
             r#"[]"#,
             r#"{"unknown":["a"]}"#,
+            r#"{"sessionCookie":["a","b"]}"#,
+            r#"{"sessionCookie":"shop"}"#,
+            r#"{"sessionCookie":[]}"#,
             r#"{"sessionSameSite":["None"]}"#,
             r#"{"sessionSameSite":["lax"]}"#,
             r#"{"sessionSameSite":["STRICT"]}"#,

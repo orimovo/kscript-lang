@@ -672,3 +672,190 @@ fn a_public_listener_gives_one_address_sixteen_sockets() {
         assert_eq!(open(address, "/", "").err(), Some(503), "{program:?}");
     }
 }
+
+/// One answer of a connection that may stay open: its head and its body.
+fn answer(stream: &mut TcpStream) -> (String, String) {
+    let head = head(stream);
+    let length = head
+        .split("\r\n")
+        .find_map(|line| line.strip_prefix("Content-Length: "))
+        .expect(&head)
+        .parse()
+        .unwrap();
+    let mut body = vec![0; length];
+    stream.read_exact(&mut body).unwrap();
+    (head, String::from_utf8(body).unwrap())
+}
+
+/// Nothing more comes: the server has closed.
+fn ended(stream: &mut TcpStream) -> bool {
+    matches!(stream.read(&mut [0; 1]), Ok(0) | Err(_))
+}
+
+#[test]
+fn a_connection_carries_more_requests_only_when_their_ends_are_beyond_doubt() {
+    let project = project("keep", json!(["listen"]));
+    let locked = kscript(&project.0, &["lock", "main.kscript"]);
+    assert!(locked.status.success(), "{locked:?}");
+    let server = start(
+        Path::new(env!("CARGO_BIN_EXE_kscript")),
+        &project.0,
+        &["serve", "main.kscript", "--port", "0", "--locked"],
+    );
+    let address = server.1;
+    let plain = "GET /a HTTP/1.1\r\nHost: a.test\r\n\r\n";
+
+    // One after the other, and two sent at once.
+    let mut stream = connect(address);
+    for _ in 0..3 {
+        stream.write_all(plain.as_bytes()).unwrap();
+        let (head, body) = answer(&mut stream);
+        assert_eq!(body, "plain");
+        assert!(!head.contains("Connection:"), "{head}");
+    }
+    let posted = "POST /a HTTP/1.1\r\nHost: a.test\r\nContent-Length: 2\r\n\r\nok";
+    stream.write_all(posted.as_bytes()).unwrap();
+    assert_eq!(answer(&mut stream).1, "plain");
+    stream.write_all(plain.as_bytes()).unwrap();
+    assert_eq!(answer(&mut stream).1, "plain");
+
+    // Whatever leaves a doubt gets its answer and no second turn: what
+    // follows it on the connection is never taken as a request.
+    for first in [
+        "GET /a HTTP/1.0\r\nHost: a.test\r\n\r\n",
+        "GET /a HTTP/1.1\r\nHost: a.test\r\nConnection: close\r\n\r\n",
+        "GET /a HTTP/1.1\r\nHost: a.test\r\nContent-Length: 0\r\nContent-Length: 0\r\n\r\n",
+        "GET /a HTTP/1.1\r\nHost: a.test\r\nX-A: 1\r\n folded\r\n\r\n",
+        "GET /a HTTP/1.1\r\nHost: a.test\r\nX-A : 1\r\n\r\n",
+        "GET /a HTTP/1.1\r\nHost: a.test\r\nX-A: 1\nX-B: 2\r\n\r\n",
+        "GET /a HTTP/1.1\r\nHost: a.test\r\n\r\nGET /b HTTP/1.1\r\nHost: a.test\r\n\r\n",
+    ] {
+        let mut stream = connect(address);
+        stream.write_all(first.as_bytes()).unwrap();
+        let mut all = String::new();
+        let _ = stream.read_to_string(&mut all);
+        assert_eq!(all.matches("HTTP/1.1 ").count(), 1, "{first:?}: {all:?}");
+        assert!(all.contains("Connection: close"), "{first:?}: {all:?}");
+    }
+
+    // A connection that only waits gives way, and one that sends no more ends.
+    let mut idle = connect(address);
+    idle.write_all(plain.as_bytes()).unwrap();
+    answer(&mut idle);
+    let waited = std::time::Instant::now();
+    assert!(ended(&mut idle));
+    assert!(waited.elapsed() < Duration::from_secs(5));
+
+    // It has no more than its share of requests.
+    let mut stream = connect(address);
+    for _ in 0..100 {
+        stream.write_all(plain.as_bytes()).unwrap();
+        answer(&mut stream);
+    }
+    assert!(ended(&mut stream));
+
+    // Waiting connections do not keep a new one of the same address out.
+    let mut held = Vec::new();
+    for _ in 0..40 {
+        let mut stream = connect(address);
+        stream.write_all(plain.as_bytes()).unwrap();
+        answer(&mut stream);
+        held.push(stream);
+    }
+}
+
+// The front reads who a client is from the first head of a connection only, so
+// nothing that came through it may be followed by another request.
+#[cfg(all(unix, feature = "ide"))]
+#[test]
+fn a_connection_through_the_https_front_carries_one_request() {
+    let project = project("keep-front", json!(["listen"]));
+    let locked = kscript(&project.0, &["lock", "main.kscript"]);
+    assert!(locked.status.success(), "{locked:?}");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_kscript"))
+        .current_dir(&project.0)
+        .env("HOME", &project.0)
+        .args([
+            "serve",
+            "main.kscript",
+            "--https",
+            "--port",
+            "0",
+            "--locked",
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let (said, heard) = std::sync::mpsc::channel();
+    let pipes: [Box<dyn Read + Send>; 2] = [
+        Box::new(child.stdout.take().unwrap()),
+        Box::new(child.stderr.take().unwrap()),
+    ];
+    for pipe in pipes {
+        let said = said.clone();
+        std::thread::spawn(move || {
+            for line in BufReader::new(pipe).lines().map_while(Result::ok) {
+                let _ = said.send(line);
+            }
+        });
+    }
+    let url = loop {
+        let line = heard.recv_timeout(Duration::from_secs(30)).expect("a URL");
+        if let Some(at) = line.find("https://") {
+            break line[at..].split_whitespace().next().unwrap().to_owned();
+        }
+    };
+    let url = format!("{}/a", url.trim_end_matches('/'));
+    let got = Command::new("curl")
+        .args(["-ksv", "--max-time", "20", &url, &url])
+        .output()
+        .unwrap();
+    let _ = child.kill();
+    let _ = child.wait();
+    let told = String::from_utf8_lossy(&got.stderr);
+    assert_eq!(String::from_utf8_lossy(&got.stdout), "plainplain", "{told}");
+    assert!(told.contains("Connection: close"), "{told}");
+    assert!(!told.to_lowercase().contains("re-using"), "{told}");
+}
+
+// A connection that waits for a place gets the next one that is free, and not
+// the client that just had its answer.
+#[test]
+fn a_kept_connection_leaves_its_place_to_one_that_waits() {
+    let project = project("keep-room", json!(["listen"]));
+    let locked = kscript(&project.0, &["lock", "main.kscript"]);
+    assert!(locked.status.success(), "{locked:?}");
+    let server = start(
+        Path::new(env!("CARGO_BIN_EXE_kscript")),
+        &project.0,
+        &[
+            "serve",
+            "main.kscript",
+            "--port",
+            "0",
+            "--locked",
+            "--socket-per-ip",
+            "2",
+        ],
+    );
+    let (begun, rest) = ("GET /a HTTP/1.1\r\n", "Host: a.test\r\n\r\n");
+    let mut busy: Vec<_> = (0..2)
+        .map(|_| {
+            let mut stream = connect(server.1);
+            write!(stream, "{begun}{rest}").unwrap();
+            assert_eq!(answer(&mut stream).1, "plain");
+            stream.write_all(begun.as_bytes()).unwrap();
+            stream
+        })
+        .collect();
+    let mut new = connect(server.1);
+    write!(new, "{begun}{rest}").unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    busy[0].write_all(rest.as_bytes()).unwrap();
+    let (head, body) = answer(&mut busy[0]);
+    assert!(head.contains("Keep-Alive: timeout=3"), "{head}");
+    assert_eq!(body, "plain");
+    assert!(ended(&mut busy[0]));
+    assert_eq!(answer(&mut new).1, "plain");
+}
