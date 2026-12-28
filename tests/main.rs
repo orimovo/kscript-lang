@@ -194,6 +194,7 @@ mod start_notices;
 mod struct_unions;
 mod stylesheets;
 mod tagged_enums;
+mod takes_this;
 mod terminal_output;
 mod test_abilities;
 mod test_app;

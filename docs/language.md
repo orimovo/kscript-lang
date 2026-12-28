@@ -981,6 +981,40 @@ An unknown method or function names itself and, where there is one, what to writ
 
 `text->split(..)` returns `list<string>`, and an item of a `list<string>` is a `string`, so `parts[0]->length()` fails the check. ⚠️ A `var` that starts as a split result keeps that type: `parts = parts->map(->toInt())` needs a new binding.
 
+### A method that changes `this`
+
+A method of a struct can assign `this`. Call it on a `var` and the changed value goes back into that `var`, beside the method's result. So a stack can give its top item and get shorter.
+
+```kscript
+struct Stack {
+    items: list<int>
+    fn pop(): int {
+        let count = this.items.length
+        let top = this.items[count - 1]
+        this = Stack(items: this.items->take(count - 1))
+        return top
+    }
+}
+
+var stack = Stack(items: [1, 2, 3])
+let top = stack->pop()
+echo "{top} {stack.items}"
+```
+
+This prints `3 [1, 2]`.
+
+| Rule | Detail |
+| --- | --- |
+| What changes it | `this = ..`, and an update in place of `this`, as in `this->bump()`. A field of a record is never patched, so build the new value, or use `this->set("count", 1)` |
+| Where it may be called | Written as a method call on a `var` of the struct, or on `this` in another method that changes it |
+| Anywhere else | `KS_IMMUTABLE`: a `let`, parameter, field, item, result of a call, `?->`, an operator such as `a + b`, or a loop over `part()` |
+| A value of no written type | `KS_UNTYPED_CALL` when the program runs. Give the variable its type |
+| Its result | The result it declares, wherever it is written. A statement that is only the call drops it, and never stores it in the `var` |
+| A failure | A method that throws leaves the `var` as it was |
+| A generic struct | The new value is checked against the type of the `var` |
+
+The method works on its own copy, so a list that it grows is copied once for each call. Tests: `tests/takes_this.rs`.
+
 ### A function of your own as a method
 
 A function whose first parameter is `self` is a method in its own file and in the files that import it. An imported one named like a built-in method for the same type is `KS_METHOD_AMBIGUOUS` at the call.

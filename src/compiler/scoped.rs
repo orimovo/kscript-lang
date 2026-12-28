@@ -1187,6 +1187,8 @@ impl Compiler<'_, '_> {
             caught: vec![],
             loops: vec![],
             facts: Facts::new(),
+            takes_this: false,
+            direct: false,
             assigned: vec![],
             expanding: 0,
             next: None,

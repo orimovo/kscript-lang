@@ -236,6 +236,8 @@ impl Compiler<'_, '_> {
             loops: vec![],
             // A function value is compiled once, so no check carries into it.
             facts: Facts::new(),
+            takes_this: false,
+            direct: false,
             assigned: vec![],
             expanding: 0,
             next: None,

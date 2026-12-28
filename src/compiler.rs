@@ -75,6 +75,7 @@ mod scoped;
 pub(crate) mod shell;
 mod suggest;
 mod tables;
+mod takes;
 #[cfg(feature = "lsp")]
 pub(crate) use tables::declared_table;
 mod unions;
@@ -562,6 +563,11 @@ struct Context<'a> {
     // Methods of a composed interface that read fields only a composing type
     // has. They are callable on the composing types, not on the interface.
     self_only: Vec<usize>,
+    /// The methods that change `this`, and their names. `wrote_this` is set
+    /// while one is probed.
+    takes: HashSet<usize>,
+    take_names: HashSet<String>,
+    wrote_this: bool,
     names: Vec<HashMap<&'a str, usize>>,
     type_ids: Vec<HashMap<&'a str, usize>>,
     declarations: Vec<&'a Refinement>,
@@ -1020,6 +1026,9 @@ impl<'a> Context<'a> {
             pick_copies: 0,
             twins: vec![],
             self_only: vec![],
+            takes: HashSet::new(),
+            take_names: HashSet::new(),
+            wrote_this: false,
             blocks: vec![],
             names: vec![],
             type_ids: vec![HashMap::new(); modules.len()],
@@ -2771,6 +2780,7 @@ fn compile_with_root(
             cx.self_only.push(fid);
         }
     }
+    cx.find_takers();
     let mut sources = vec![];
     let mut own = vec![];
     for id in 0..=cx.functions.len() {
@@ -2783,6 +2793,7 @@ fn compile_with_root(
         let copied = cx.stamped.values().any(|&(_, stamp)| stamp == id);
         let mut c = Compiler::blank(&mut cx, m, function);
         c.copied = copied;
+        c.takes_this = c.cx.takes.contains(&id);
         c.next = c.cx.next.get(&id).cloned();
         #[cfg(feature = "lsp")]
         {
@@ -2960,6 +2971,10 @@ struct Compiler<'a, 'b> {
     // What null checks currently prove, the slots assigned so far and the
     // depth of inline local functions.
     facts: Facts,
+    /// This body is a method that changes `this`, or is probed for that.
+    takes_this: bool,
+    /// The next call is written as a method call, so it may take `this` back.
+    direct: bool,
     assigned: Vec<usize>,
     // Record literals already held to their type: module, span and rule, in
     // order. A literal compiled for a second type keeps the last one.
@@ -3038,6 +3053,8 @@ impl<'a, 'b> Compiler<'a, 'b> {
             caught: vec![],
             loops: vec![],
             facts: Facts::new(),
+            takes_this: false,
+            direct: false,
             assigned: vec![],
             expanding: 0,
             next: None,
@@ -3139,7 +3156,8 @@ impl Compiler<'_, '_> {
             if f.result.as_deref() == Some(f.name.as_str()) {
                 self.bind(&p.name, kind, false)?;
             } else {
-                self.declare(&p.name, kind, false)?;
+                let mutable = i == 0 && self.takes_this && p.name == "this";
+                self.declare(&p.name, kind, mutable)?;
             }
             if let Some((model, _)) = self.cx.query_of(self.module, &p.ty)
                 && let Some(b) = self
@@ -3172,7 +3190,7 @@ impl Compiler<'_, '_> {
             ));
         }
         self.emit(Op::Null);
-        self.emit(Op::Return);
+        self.emit_return()?;
         Ok(())
     }
     fn layout(&mut self, slots: Vec<usize>) -> usize {
@@ -4046,6 +4064,7 @@ impl Compiler<'_, '_> {
                             "Use var for a mutable binding",
                         ));
                     }
+                    self.note_write(name);
                     if !path.is_empty() {
                         self.assign_path(&b, path, op, value)?;
                         continue;
@@ -5782,6 +5801,7 @@ impl Compiler<'_, '_> {
                         if owner != self.module {
                             self.cx.check_grants(self.module, owner, self.at)?;
                         }
+                        self.direct = true;
                         return self.bind_call(owner, method, args, Some((&t, v)));
                     }
                 }
@@ -6668,8 +6688,10 @@ impl Compiler<'_, '_> {
         args: &[Arg],
         receiver: Option<(&str, &Expr)>,
     ) -> Result<String> {
+        let direct = std::mem::take(&mut self.direct);
         let at = self.at;
-        let kind = self.bind_parts(owner, id, args, receiver)?;
+        let written = receiver.filter(|_| direct);
+        let kind = self.bind_parts(owner, id, args, receiver, written)?;
         // Set after the arguments, whose own calls set it too.
         let f = self.cx.functions[id - 1].1;
         let result = f.result.as_deref();
@@ -6683,6 +6705,7 @@ impl Compiler<'_, '_> {
         id: usize,
         args: &[Arg],
         receiver: Option<(&str, &Expr)>,
+        written: Option<(&str, &Expr)>,
     ) -> Result<String> {
         let f = self.cx.functions[id - 1].1;
         let model = self.receiver_model.take();
@@ -7084,8 +7107,14 @@ impl Compiler<'_, '_> {
             self.emit(Op::Unwritten(id as u32, PICKED_CALL));
         }
         self.emit(Op::Call(id as u32, key as u32));
+        // A pick is refused when it runs, so nothing is taken back there.
+        let back = if !picked && self.cx.takes.contains(&id) {
+            self.take_back(owner, f, written.map(|(_, value)| value))?;
+            updates::Back::Nothing
+        } else {
+            updates::Back::of(f, |f| self.cx.gives_value(owner, f))
+        };
         let called = self.body.ops.len();
-        let back = updates::Back::of(f, |f| self.cx.gives_value(owner, f));
         if let Some(g) = generic {
             // A variable no argument fixed is `any`.
             self.hold_contracts(owner, g, &mut inferred);

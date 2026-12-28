@@ -1,12 +1,12 @@
 # Found at the end: old KScript against native
 
-[All areas](README.md). 20 of 23 work.
+[All areas](README.md). 22 of 23 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
 | 17-001 | Run a long calculation to its end | ✅ Works |  | A script that a person starts has no step limit. `--steps` and `--deadline` stay as a choice, and Ctrl+C ends it. Test: tests/budgets.rs::only_a_flag_limits_the_steps_of_a_run |  |  |
 | 17-002 | A list, map, record, constant or call as a default value | ✅ Works |  | A default is any value the file can build; a parameter's default may call and read the parameters before it, a field's is made of constants. Test: tests/computed_defaults.rs::a_default_is_any_value_the_file_can_build |  |  |
-| 17-003 | A method that changes its record and also gives an answer (stack, queue, parser) | 🔨 Partly | medium | A small record with the answer and the changed value; `check` warns (`KS_KEPT_OLD`) when the changed one is never read (tests/lint.rs) | A method still cannot change `this` | Let a method on a var change this, as the built-in ->pop() does? |
+| 17-003 | A method that changes its record and also gives an answer (stack, queue, parser) | ✅ Works |  | A method assigns `this` and returns its answer. Called on a `var`, the changed record goes back into it; every other call is refused. Test: tests/takes_this.rs |  |  |
 | 17-004 | Warn when a thrown or caught error name is misspelt | ✅ Works | high | `check` warns with `KS_ERROR_NAME` when a thrown or caught name looks like a slip. Test: tests/error_names.rs::a_slip_in_an_error_name_is_a_warning |  |  |
 | 17-005 | Warn when an error can escape without a catch | ✅ Works | medium | `KS_UNCAUGHT` in the strict standard follows calls into imported files and says which declared errors can come out, in the developer build (lang #602). A function with any `catch` counts as catching. Test: tests/lint.rs | |  |
 | 17-006 | Warn when two values can never be equal | ✅ Works | medium | `==` and `!=` between types that can never be equal are KS_TYPE Test: tests/match_arms.rs::values_that_are_never_equal_are_refused |  |  |
