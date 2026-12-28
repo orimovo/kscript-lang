@@ -1,4 +1,6 @@
 """Profile compatibility, extraction and isolation checks for Scurry."""
+import hashlib
+import json
 from pathlib import Path
 import os
 import stat
@@ -27,6 +29,8 @@ class Profiles(unittest.TestCase):
             if (system, arch) == ("Linux", "X64"):
                 self.assertEqual(flags, {"CARGO_PROFILE_RELEASE_LTO": "thin", "CARGO_PROFILE_RELEASE_CODEGEN_UNITS": "4",
                                          "CARGO_PROFILE_RELEASE_OPT_LEVEL": "z"})
+            elif (system, arch) == ("Linux", "ARM64"):
+                self.assertEqual(flags, {})
             elif (system, arch) == ("Windows", "X64"):
                 self.assertEqual(flags, {"CARGO_PROFILE_RELEASE_LTO": "thin", "CARGO_PROFILE_RELEASE_CODEGEN_UNITS": "16"})
             else:
@@ -38,7 +42,7 @@ class Profiles(unittest.TestCase):
         with self.assertRaises(ValueError):
             profile.recipe("static", "Linux", "ARM64")
 
-    def test_linux_arm_main_keeps_the_release_recipe(self):
+    def test_linux_arm_preflight_and_main_keep_the_same_release_recipe(self):
         with patch.dict(os.environ, {"RUNNER_OS": "Linux", "RUNNER_ARCH": "ARM64"}, clear=True), \
                 patch.object(profile.subprocess, "run") as run:
             profile.main("build-full", "dev")
@@ -47,7 +51,76 @@ class Profiles(unittest.TestCase):
             self.assertEqual(full.args, run.call_args.args)
             self.assertIn("--release", full.args[0])
             self.assertNotIn("CARGO_PROFILE_RELEASE_OPT_LEVEL", full.kwargs["env"])
-            self.assertEqual(run.call_args.kwargs["env"]["CARGO_PROFILE_RELEASE_OPT_LEVEL"], "1")
+            self.assertEqual(full, run.call_args)
+        workflow = (ROOT / ".github/workflows/ci-package-arm64.yml").read_text()
+        self.assertIn("- id: dev\n        if: inputs.restore\n", workflow)
+        self.assertIn("if: steps.dev.outputs.hit != 'true'", workflow)
+
+    def test_arm_seed_matches_the_build_image_settings_and_git_inputs(self):
+        command, flags = profile.recipe("dev", "Linux", "ARM64")
+        with patch.dict(os.environ, {"ImageVersion": "1"}), \
+                patch.object(profile, "identity", return_value="a") as identity:
+            # Exercise the actual git ls-tree invocation, including its supported pathspecs.
+            key = profile.arm_name(command, flags)
+            self.assertTrue(key.startswith("linux-arm64-dev-"))
+            os.environ["ImageVersion"] = "2"
+            self.assertNotEqual(key, profile.arm_name(command, flags))
+            os.environ["ImageVersion"] = "1"
+            identity.return_value = "b"
+            self.assertNotEqual(key, profile.arm_name(command, flags))
+            with patch.object(profile.subprocess, "check_output") as listing:
+                listing.return_value = b"1\tsrc/a.rs\0"
+                base = profile.arm_name(command, flags)
+                listing.return_value += b"2\tprogress/test.md\0" + b"3\tsite/locales/name\0"
+                self.assertEqual(base, profile.arm_name(command, flags))
+                listing.return_value += b"4\tdocs/guide.md\0"
+                self.assertNotEqual(base, profile.arm_name(command, flags))
+
+    def test_arm_seed_requires_the_successful_main_attempt_and_hosted_upload(self):
+        revision = "a" * 40
+        source = dict(id=1, head_branch="main", head_sha=revision, repository_id=7, head_repository_id=7)
+        item = dict(workflow_run=source, name="build", expired=False, id=123, size_in_bytes=100)
+        run = dict(id=1, head_sha=revision, run_attempt=2, path=".github/workflows/ci.yml", event="push",
+                   head_branch="main", status="completed", conclusion="success", repository=dict(id=7),
+                   head_repository=dict(id=7))
+        job = dict(id=9, run_id=1, run_attempt=2, head_sha=revision, name="package-arm64 / package-linux-arm64",
+                   runner_group_id=0, runner_group_name="GitHub Actions", conclusion="success")
+        base = {"sha": revision}
+        pages = {f"compare/{revision}...refs%2Fheads%2Fmain?per_page=1": {"merge_base_commit": base},
+                 "actions/artifacts?name=build&per_page=10": {"artifacts": [item]}, "actions/runs/1": run,
+                 "actions/runs/1/attempts/2/jobs?per_page=100": {"jobs": [job]}}
+        receipt = b"2026-12-28T12:34:56.789Z Uploaded build artifact 123\n"
+
+        def get(path):
+            return receipt if path == "actions/jobs/9/logs" else json.dumps(pages[path])
+
+        self.assertEqual(profile.arm_artifact("build", 7, get), item)
+        for entry, field, value in ((base, "sha", "other"), (item, "expired", True), (source, "head_repository_id", 8),
+                                    (run, "head_sha", "other"), (run, "event", "pull_request"),
+                                    (run, "conclusion", "failure"), (run, "path", "other.yml"),
+                                    (job, "runner_group_id", 1), (job, "run_attempt", 1),
+                                    (job, "conclusion", "failure"), (item, "id", 12)):
+            with self.subTest(field=field), patch.dict(entry, {field: value}), \
+                    self.assertRaises((StopIteration, ValueError)):
+                profile.arm_artifact("build", 7, get)
+
+    def test_arm_seed_validates_digest_before_installation(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            binaries = profile.names("dev", "Linux")
+            for name in binaries:
+                (root / name).write_bytes(b"binary")
+            profile.pack(root / "bundle", root, binaries)
+            outer = root / "artifact.zip"
+            with zipfile.ZipFile(outer, "w") as archive:
+                archive.write(root / "bundle", "preflight-dev.zip")
+            item = dict(size_in_bytes=outer.stat().st_size, digest="bad")
+            with self.assertRaises(ValueError):
+                profile.unpack_arm(outer, item, root / "installed")
+            self.assertFalse((root / "installed").exists())
+            item["digest"] = "sha256:" + hashlib.sha256(outer.read_bytes()).hexdigest()
+            profile.unpack_arm(outer, item, root / "installed")
+            self.assertEqual(sorted(p.name for p in (root / "installed").iterdir()), sorted(binaries))
 
     def test_apple_silicon_profiles_match_the_pinned_cross_build(self):
         target = ["--target", "aarch64-apple-darwin"]
@@ -155,6 +228,7 @@ class Profiles(unittest.TestCase):
                               ("windows-x64", "windows-2022"), ("windows-arm64", "windows-11-arm")):
             job = prebuild.split(f"\n  package-{group}:\n")[1].split("\n\n")[0]
             self.assertIn("github.event.pull_request.head.repo.id == github.event.repository.id", job)
+            self.assertEqual("actions: read" in job, group == "linux-arm64")
             if group.endswith("-x64"):
                 file = f"prebuild-{group.split('-')[0]}.yml"
                 self.assertIn(f"uses: ./.github/workflows/{file}", job)
@@ -162,6 +236,9 @@ class Profiles(unittest.TestCase):
             self.assertIn(call, job)
             self.assertIn(f"os: {runner}", job)
             self.assertNotIn("needs:", job)
+        self.assertNotIn("permissions:", package)
+        self.assertIn("if: inputs.os == 'ubuntu-24.04-arm' && matrix.profile == 'dev'", package)
+        self.assertIn("if: steps.warm.outputs.hit != 'true'", package)
         self.assertIn("runs-on: ${{ inputs.os }}", package)
         self.assertIn("fail-fast: false", package)
         self.assertIn("""inputs.os == 'ubuntu-24.04' && '["minimal","dev","static"]' || '["minimal","dev"]'""", package)
