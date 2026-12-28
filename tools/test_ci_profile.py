@@ -127,6 +127,22 @@ class Profiles(unittest.TestCase):
                 profile.install(path, root, profile.names("dev", "Linux"))
             self.assertEqual((root / "kscript").read_bytes(), b"previous")
 
+    def test_pr_dependencies_use_the_main_producers_job_names(self):
+        workflows = ROOT / ".github/workflows"
+        prebuild = (workflows / "prebuild.yml").read_text()
+        ci = (workflows / "ci.yml").read_text()
+        # The pinned rust-cache action appends GITHUB_JOB to key. shared-key
+        # instead takes the complete prefix, including the original job name.
+        for suffix, job in (("", "package"), ("-minimal", "package"), ("-static", "package"),
+                            ("", "package-linux-dev"), ("-minimal", "package-linux-minimal"),
+                            ("", "package-linux-arm64"), ("", "package-native")):
+            self.assertIn(f"\n  {job}:\n", ci)
+            self.assertIn(f"'package-debian-12{suffix}-{job}'", prebuild)
+        self.assertIn("shared-key: soak-soak-build", prebuild)
+        self.assertIn("shared-key: docs-build", prebuild)
+        self.assertEqual(prebuild.count("Swatinem/rust-cache@"), prebuild.count("save-if: false"))
+        self.assertIn("shared-key: intel-${{ matrix.profile }}-cross", (workflows / "intel.yml").read_text())
+
     def test_ci_fallback_and_release_isolation(self):
         ci = (ROOT / ".github/workflows/ci.yml").read_text()
         prebuild = (ROOT / ".github/workflows/prebuild.yml").read_text()
@@ -149,7 +165,17 @@ class Profiles(unittest.TestCase):
         self.assertIn("runs-on: macos-15\n", cross)
         self.assertIn("rustup target add x86_64-apple-darwin", cross)
         self.assertIn("runs-on: macos-15-intel", verify)
-        self.assertIn("for profile in minimal dev", verify)
+        self.assertIn("needs: production", verify)
+        self.assertIn("profile: [minimal]", cross.split("  production:")[1])
+        self.assertIn("profile: [dev]", cross.split("  production:")[0])
+        self.assertIn("steps: *cross-steps", cross)
+        self.assertLess(verify.index("--output dist --production"), verify.index("scurry/wait-artifacts@"))
+        self.assertLess(verify.index("scurry/wait-artifacts@"), verify.index("name: intel-dev-"))
+        self.assertIn("if: github.run_attempt == '1'", verify)
+        for name in ("minimal", "dev"):
+            self.assertIn("name: intel-" + name + "-${{ github.run_attempt }}", verify)
+            self.assertIn("if ! python3 -I tools/ci_profile.py install intel-" + name, verify)
+            self.assertIn("python3 -I tools/ci_profile.py build " + name, verify)
         self.assertEqual(verify.count("tools/dist.py"), 2)
         for os_name in ("windows-11-arm", "ubuntu-24.04-arm"):
             self.assertIn(os_name, ci)
