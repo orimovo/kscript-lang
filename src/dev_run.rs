@@ -19,7 +19,8 @@ const WITH_PARENT: &str = "KSCRIPT_WITH_SERVE";
 /// Set for the program of `run --watch`: a file that the watcher keeps locked
 /// for as long as it lives, however it is stopped.
 const WATCHER: &str = "KSCRIPT_WATCHER";
-/// What a job that runs gets to finish when the site has ended.
+/// What a job that runs gets to finish when the site has ended, and a watched
+/// program when its watcher has.
 const GRACE: Duration = Duration::from_secs(5);
 static WORKER: AtomicBool = AtomicBool::new(false);
 static SCHEDULER: AtomicBool = AtomicBool::new(false);
@@ -65,6 +66,8 @@ pub(crate) fn end_with_starter() {
                 return;
             }
             let _ = std::fs::remove_file(&path);
+            // A Ctrl+C that ended the watcher may have its `finally` running.
+            thread::sleep(GRACE);
             std::process::exit(130);
         });
     }

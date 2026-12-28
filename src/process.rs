@@ -737,7 +737,7 @@ fn finish(
     // would leave its program running.
     let result = {
         let tie = !guarded && crate::meter::tidy::watching();
-        let _tied = tie.then(|| crate::meter::orphan::tie(child.id()));
+        let _tied = tie.then(|| crate::meter::orphan::started(child.id()));
         collect(&mut child, deadline, &permit, input, held)
     };
     drop(keep);
