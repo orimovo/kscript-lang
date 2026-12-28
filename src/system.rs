@@ -1518,9 +1518,7 @@ impl Host {
         {
             return Err(DENIED);
         }
-        let shown = folder
-            .to_str()
-            .map(|path| path.trim_start_matches(r"\\?\").into());
+        let shown = folder.to_str().map(|path| without_long_prefix(path).into());
         match (name, args) {
             ("path", []) => shown.map(Val::Str).ok_or("KS_UTF8"),
             (name, args) => Self::within(&Some(folder), name, args, deadline),
@@ -2440,7 +2438,7 @@ fn script_folder() -> Checked<String> {
 
 /// A canonical Windows path without its long form prefix. A network share has
 /// one of its own, which stands for `\\`.
-fn without_long_prefix(folder: &str) -> String {
+pub(crate) fn without_long_prefix(folder: &str) -> String {
     match folder.strip_prefix(r"\\?\UNC\") {
         Some(share) => format!(r"\\{share}"),
         None => folder.trim_start_matches(r"\\?\").to_owned(),

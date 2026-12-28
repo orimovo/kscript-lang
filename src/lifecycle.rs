@@ -316,7 +316,7 @@ impl Lifecycle {
                                 "Check that you may write to the temporary folder, and that its path has no comma",
                             )
                         })?;
-                    let source = path.trim_start_matches(r"\\?\");
+                    let source = &crate::system::without_long_prefix(&path);
                     mounts.extend([
                         "--mount".to_owned(),
                         format!("type=bind,source={source},target={SECRETS}{secret},readonly"),
