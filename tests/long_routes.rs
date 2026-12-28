@@ -528,9 +528,16 @@ fn sorting(): string {
         all = [all, all]->flatten()
     }
     web.note("sorting")
-    let kept: set<P> = all
+    // Several times over, so that an optimised build is still at it as well.
+    var rounds = 0
+    var length = 0
+    while rounds < 5 {
+        let kept: set<P> = all
+        length = kept.length
+        rounds += 1
+    }
     web.note("sorted")
-    return "{kept.length}"
+    return "{length}"
 }
 "#;
 
