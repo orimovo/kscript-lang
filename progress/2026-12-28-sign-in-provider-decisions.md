@@ -19,7 +19,7 @@ The user's answers: every recommendation below, and for the grants the second ch
 | Storage | The identity database |
 | Pages | The application's own sign-in, a consent page it may replace, verified addresses only |
 | `prompt`, `max_age`, `auth_time` | Supported |
-| Sign-out | An end-session address that returns only to a registered address. Applications are not told |
+| Sign-out | An end-session address that returns only to a registered address and takes no `id_token_hint`. Applications are not told |
 | Account deletion | Collect exports first, an active subscription blocks, notices are retried for seven days |
 
 Settled with the reviewer:
@@ -30,6 +30,4 @@ Settled with the reviewer:
 - A trusted application is listed among the connected ones and can be disconnected. The next sign-in admits it again without asking.
 - A grant never gets more scopes than were consented to, and belongs to one application.
 
-## Open
-
-The recommendation the user accepted had the end-session address take an `id_token_hint`. The draft does not take one: the address only chooses where to return, from the registered list, and signing out is the application's own checked form. This has been put to the user and is not agreed.
+On the end-session address the user was asked again and chose to keep it without an `id_token_hint`: it only chooses where to return, from the registered list, and an application sends `client_id`. This amends the recommendation first accepted.
