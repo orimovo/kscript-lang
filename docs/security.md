@@ -155,6 +155,8 @@ Decided 24 December (user): `--write` never touches a file that is there, and `-
 | `--write DIR` | New files and folders. With `--read`, copies of files up to 64 MiB. What a visitor or another server sent, [as a new file](#files-from-outside) | `hostWrite`, `hostCreateFolder`, `hostCopy`, `hostBodyAccept`, `hostBodySave`, `hostServiceSave` |
 | `--edit DIR` | The same as `--write`, and replacing, extending, moving and deleting | `hostReplace`, `hostAppend`, `hostMove`, `hostDelete`, `hostServiceReplace` |
 
+In place of `DIR`, `--read`, `--write` and `--edit` take `known:home`, `known:desktop`, `known:documents`, `known:downloads`, `known:music`, `known:pictures` or `known:videos`: your own folder of that name. Linux reads where you moved it from `user-dirs.dirs`. On Windows a moved folder is not followed. A folder that is a link, such as a `Downloads` that leads to another disk, is followed to where it leads.
+
 | Rule | Detail |
 | --- | --- |
 | Names | One relative grammar for every operation and for both ends of a move or copy. No `..`, absolute path, drive, stream, device name or trailing dot, and no name of the host's own files (`.kscript-*.tmp` for an unfinished one, `.kscript-app`), in no spelling that a disk of Linux or macOS takes for one of them. A listing leaves them out too. The whole name is checked before the disk, so a name outside the folder gives `KS_GRANT` whether or not something is there |
@@ -748,7 +750,7 @@ Compare the same operations with the same initial privileges. For example, try a
 {"schemaVersion": 1, "build": {"files": ["pages", "pictures/logo.png", "data/rates.csv"]}}
 ```
 
-⚠️ The program cannot read them yet: that is the second step. It reads nothing without a flag that it did not read without one before.
+Started without `--read`, the program reads a carried file by its name in the list, such as `data/rates.csv`, with what reads a whole file or a part of one: a package still needs its `read` right in `kscript.json`. Only an exact name is found. With `--read` the disk answers, as before. Writing, the network, a database and every other right are still asked at the start. ⚠️ `hostReadLines`, `hostStat`, `hostList` and `--public` do not see carried files yet.
 
 | Question | Answer |
 | --- | --- |

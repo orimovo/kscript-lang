@@ -1510,7 +1510,24 @@ fn read(path: &Path, budget: &mut u64) -> Result<String> {
         .and_then(|f| f.take(*budget + 1).read_to_string(&mut text))
         .map_err(|_| error("KS_INPUT", "Cannot read UTF-8 source"))?;
     *budget = budget.checked_sub(text.len() as u64).ok_or_else(limit)?;
-    Ok(text)
+    Ok(match path.ends_with(MANIFEST) {
+        true => crate::jsonc::plain(text),
+        false => text,
+    })
+}
+
+/// Refuses to write over a kscript.json that holds comments, which a new text
+/// would not have.
+pub(crate) fn keeps_comments(path: &Path) -> Result<()> {
+    let lost = path.ends_with(MANIFEST)
+        && fs::read_to_string(path).is_ok_and(|text| crate::jsonc::commented(&text));
+    match lost {
+        true => Err(error(
+            "KS_MANIFEST",
+            "This would drop the comments or last commas of kscript.json. Edit the file by hand",
+        )),
+        false => Ok(()),
+    }
 }
 
 // Manifest paths always descend. A source can also use ../ up to its
@@ -6423,6 +6440,7 @@ fn lock_exists(path: &Path) -> Result<bool> {
 
 fn commit_lock(path: &Path, text: &str) -> Result<()> {
     use std::io::Write;
+    keeps_comments(path)?;
     let tmp = path.with_file_name(format!(".kscript-lock-{}", std::process::id()));
     let fail = |_| error("KS_LOCK", "Cannot write lockfile");
     let mut file = fs::File::create_new(&tmp).map_err(fail)?;

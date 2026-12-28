@@ -190,6 +190,7 @@ impl Stage {
 
     pub fn put(&self, file: &str, text: &str) -> Result<()> {
         let path = self.0.join(file);
+        crate::modules::keeps_comments(&path)?;
         let made = path.parent().map(fs::create_dir_all);
         let made = made.transpose().map(|_| ());
         made.and_then(|()| fs::write(&path, text))
@@ -197,7 +198,11 @@ impl Stage {
     }
 
     pub fn read(&self, file: &str) -> Result<String> {
-        fs::read_to_string(self.0.join(file)).map_err(|_| conflict())
+        let text = fs::read_to_string(self.0.join(file)).map_err(|_| conflict())?;
+        Ok(match file {
+            MANIFEST => crate::jsonc::plain(text),
+            _ => text,
+        })
     }
 
     /// Runs this command line tool in the copy. A refusal names the files of

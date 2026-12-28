@@ -29,5 +29,5 @@ fn main() {
     #[cfg(copy)]
     ks_image::copy(bytes);
     #[cfg(not(any(scalar, copy)))]
-    ks_image::start(bytes);
+    ks_image::start(bytes, &data[4 + length..]);
 }

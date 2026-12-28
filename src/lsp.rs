@@ -543,7 +543,7 @@ impl Server {
                     let capabilities = &mut init["result"]["capabilities"];
                     self.legend = capabilities["semanticTokensProvider"]["legend"].clone();
                     // An editor checks what its formatter returns with this.
-                    capabilities["experimental"]["kscriptHoles"] = json!(true);
+                    capabilities["experimental"]["kscriptHoles"] = json!(cfg!(feature = "fmt"));
                     if cfg!(feature = "css") {
                         capabilities["experimental"]["kscriptStylesheets"] = json!(true);
                     }

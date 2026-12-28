@@ -327,8 +327,14 @@ fn check_deadline() -> Result<(), &'static str> {
     Ok(())
 }
 
-pub fn start(bytes: &'static [u8]) {
+pub fn start(bytes: &'static [u8], files: &'static [u8]) {
+    #[cfg(feature = "host")]
+    system::carry(files);
+    #[cfg(not(feature = "host"))]
+    let _ = files;
     let program = shared(bytes);
+    #[cfg(feature = "host")]
+    site_help(program);
     let options = words::begin::<{ words::ANYTHING }>(&program.rules, cfg!(feature = "host"));
     #[cfg(not(feature = "host"))]
     launch(&options, &program.places, || {
@@ -349,6 +355,32 @@ pub fn start(bytes: &'static [u8]) {
             })
         });
     }
+}
+
+/// A site started without a word, or with `--help`, says what it needs.
+#[cfg(feature = "host")]
+fn site_help(program: &Program) {
+    let mut words = std::env::args_os().skip(1);
+    let first = words.next();
+    let help = first.as_ref().is_some_and(|word| word == "--help") && words.next().is_none();
+    let listens = program
+        .bodies
+        .iter()
+        .flat_map(|body| &body.ops)
+        .any(|op| matches!(op, Op::Host(name) if &*program.strings[*name] == "hostReceive"));
+    if !listens || first.is_some() && !help {
+        return;
+    }
+    let text = "This program is a site. Start it with --serve, for 127.0.0.1:8080, or with \
+                --serve --listen 127.0.0.1:PORT.\nEach flag is a right that you give it: \
+                --read DIR, --write DIR, --edit DIR, --read-env NAME, --connect IP:PORT, \
+                --service PATH, --exec NAME=PATH.";
+    if help {
+        println!("{text}");
+        std::process::exit(0)
+    }
+    eprintln!("{text}");
+    std::process::exit(3)
 }
 
 fn fault(code: String, pc: usize) -> vm::Fault {

@@ -175,6 +175,9 @@ fn select(name: &str, version: &str, selector: Option<&str>) -> Result<()> {
     Err(e)
 }
 
+#[path = "published.rs"]
+mod published;
+
 pub(crate) fn add(spec: &str, global: bool, allow: &[String]) -> Result<Value> {
     let (name, selector) = match spec.rsplit_once('@') {
         Some((name, selector)) => (name, Some(selector)),
@@ -189,6 +192,18 @@ pub(crate) fn add(spec: &str, global: bool, allow: &[String]) -> Result<Value> {
         e
     };
     let unasked = || error("KS_USAGE", "--allow is for libraries of a project");
+    if let Some(commit) = selector.filter(|s| s.len() == 40)
+        && !name.starts_with("kscript/")
+    {
+        if global || !allow.is_empty() {
+            let message = "A package from GitHub goes into one project and gets no right by itself";
+            return Err(error("KS_USAGE", message));
+        }
+        #[cfg(feature = "ide")]
+        return published::add(Path::new("."), name, commit, &|url, limit| {
+            crate::releases::fetch(url, limit)
+        });
+    }
     if matches!(name, MCP | FMT | LSP | "kscript/debug") {
         if !allow.is_empty() {
             return Err(unasked());

@@ -82,6 +82,7 @@ The extension uses the executable under `~/.kscript/bin` by default. For a custo
 kscript update            # the newest release above the one in use
 kscript update --rc       # join the newest release candidate
 kscript update --stable   # the newest final release, up or down
+kscript update --check    # only ask: status 1 when there is one, 0 when not
 kscript update 0.18.0     # exactly this release, up or down
 ```
 

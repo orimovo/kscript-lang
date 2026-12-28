@@ -53,7 +53,10 @@ fn text(root: &Path, file: &str) -> String {
     let path = root.join(file);
     let regular = modules::regular(&path).is_ok_and(|m| m.is_file() && m.len() < 1 << 20);
     let text = regular.then(|| fs::read_to_string(path).ok()).flatten();
-    text.unwrap_or_default()
+    match file {
+        "kscript.json" => crate::jsonc::plain(text.unwrap_or_default()),
+        _ => text.unwrap_or_default(),
+    }
 }
 
 /// Whether Git leaves the secrets of the project alone.
