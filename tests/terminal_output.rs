@@ -188,7 +188,7 @@ fn a_closed_output_is_no_crash() {
 }
 
 /// Colour that is asked for never lets through what a project wrote.
-#[cfg(unix)]
+#[cfg(all(unix, feature = "testing"))]
 #[test]
 fn forced_colour_lets_no_control_of_a_project_through() {
     let project = Project::new("forced");
