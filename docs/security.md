@@ -532,6 +532,21 @@ Each web worker has its own provider, which answers one request at a time. A pro
 
 ⚠️ When the system refuses a worker's thread, or the first worker ends before the others, a provider that started before that keeps the higher number. [Regression](../tests/provider_messages.rs).
 
+### Variables that a provider gets
+
+A provider starts with an empty environment. A platform that hands an address over in a variable, such as `REDIS_URL`, needs one way through, and only the person who runs the provider opens it: `"passVariables": ["REDIS_URL"]` in the `kscript-services.json` beside it.
+
+| Boundary | Rule |
+| --- | --- |
+| Who names it | The settings file beside the provider, and nothing else: no source, package, `kscript.json`, lock, `.env` or request |
+| What passes | The named variables that the shell of `kscript`, or of the built program, has. A `.env` file gives none |
+| Which names | Up to 8, of upper case letters, digits and `_`, none starting with `KSCRIPT_`, `LD_` or `DYLD_` |
+| A project or a package | When a `kscript.json` stands in a folder above the provider, its list counts for nothing |
+| A file that others may open | On Unix the list counts only in a file of mode 0600 or less with one link |
+| A list that does not count | Nothing of it passes, and the host says why once |
+
+⚠️ The provider also has to know the key, or it refuses its settings. ⚠️ Whatever starts `kscript` chooses the values. On Windows the host does not look at who may open the file. Test: [service_variables.rs](../tests/service_variables.rs).
+
 ### The operator runs a migration
 
 A migration can make what a program may not, such as a view. So the database provider has to know that a person runs it, and only the host can say so.
