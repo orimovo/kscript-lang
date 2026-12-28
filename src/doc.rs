@@ -719,66 +719,95 @@ fn warning(
     item
 }
 
-/// Whether a call of `old` can be written as one of `new` without a look: two
-/// functions of one module that take and give the same, where `new` does not
-/// come back to `old`.
-fn interchangeable(module: &Module, old: &str, new: &str) -> bool {
+/// Whether a call of `old` is, as written, a call of `new`: `old` does nothing
+/// but pass what it was given on to `new`, both take and give the same, neither
+/// has a guard or an add-on, and nothing in the file makes either name mean
+/// something else. Whatever cannot be told stays a suggestion.
+fn forwards(module: &Module, old: &str, new: &str) -> bool {
+    let source = module.source.as_str();
+    let statements = module.own_statements();
     let function = |name: &str| {
-        module.own_statements().iter().find_map(|s| match &s.kind {
-            S::Fn(f) if f.name == name => Some(f),
+        statements.iter().find_map(|s| match &s.kind {
+            S::Fn(f) if f.name == name => source.get(s.start..s.end).map(|text| (f, text)),
             _ => None,
         })
     };
-    let (Some(a), Some(b)) = (function(old), function(new)) else {
+    let (Some((a, text)), Some((b, _))) = (function(old), function(new)) else {
         return false;
     };
-    let plain = |f: &Function| f.generic.is_none() && f.builder.is_none();
-    let text = |e: &Option<Expr>| e.as_ref().map(|e| module.source.get(e.start..e.end));
+    let ruled = |f: &Function| {
+        f.generic.is_some()
+            || f.builder.is_some()
+            || f.body
+                .iter()
+                .any(|s| matches!(s.kind, S::Guard(..) | S::Apply(..)))
+    };
+    let value = |e: &Option<Expr>| e.as_ref().map(|e| source.get(e.start..e.end));
     let same = a.params.len() == b.params.len()
         && a.params.iter().zip(&b.params).all(|(x, y)| {
             (&x.name, &x.ty, x.optional, x.group, x.written)
                 == (&y.name, &y.ty, y.optional, y.group, y.written)
-                && text(&x.default) == text(&y.default)
+                && value(&x.default) == value(&y.default)
+                && x.group.is_none()
+                && x.name != new
         });
-    if !same || !plain(a) || !plain(b) || a.result != b.result || a.export && !b.export {
+    if !same || ruled(a) || ruled(b) || a.result != b.result || a.export && !b.export {
         return false;
     }
+    // The whole body is the one call, with the parameters in their order.
+    let passed: Vec<_> = a.params.iter().map(|p| p.name.as_str()).collect();
+    let call = format!("{new}({})", passed.join(","));
+    let written: String = text.split_whitespace().collect();
+    if a.body.len() != 1
+        || !written.ends_with(&format!("=>{call}"))
+            && !written.ends_with(&format!("{{return{call}}}"))
+    {
+        return false;
+    }
+    // `new` must not come back to `old`: every function of the file that its
+    // text names is read, defaults and method calls with it.
+    let words = |text: &str| -> Vec<String> {
+        text.split(|c: char| !c.is_alphanumeric() && c != '_')
+            .map(str::to_owned)
+            .collect()
+    };
     let mut reached = vec![new.to_owned()];
     let mut at = 0;
     while let Some(name) = reached.get(at).cloned() {
         at += 1;
-        if let Some(f) = function(&name) {
-            visit(&f.body, &mut |item| {
-                if let Item::Expr(Expr {
-                    kind: E::Name(found),
-                    ..
-                }) = item
-                    && !reached.contains(found)
-                {
-                    reached.push(found.clone());
+        if let Some((_, text)) = function(&name) {
+            for word in words(text) {
+                if word == old {
+                    return false;
                 }
-            });
+                if function(&word).is_some() && !reached.contains(&word) {
+                    reached.push(word);
+                }
+            }
         }
     }
-    !reached.iter().any(|name| name == old)
+    only_called(source, old) && only_called(source, new)
 }
 
-/// Whether `name` is never bound to anything in `source`: each place that has
-/// the word calls it or declares the function. Comments and attribute lines do
-/// not count.
+/// Whether `name` is declared once at most and never bound to anything: each
+/// place that has the word calls it or declares the function. Comments and
+/// attribute lines do not count.
 fn only_called(source: &str, name: &str) -> bool {
     let word = |c: char| c.is_alphanumeric() || c == '_';
+    let mut declared = 0;
     source
         .lines()
         .map(str::trim_start)
         .filter(|line| !line.starts_with("//") && !line.starts_with('@'))
         .all(|line| {
             line.match_indices(name).all(|(at, _)| {
-                let before = line[..at].chars().next_back();
+                let before = &line[..at];
                 let after = &line[at + name.len()..];
-                before.is_some_and(|c| word(c) || c == '.')
-                    || after.starts_with(word)
-                    || after.starts_with('(')
+                if before.chars().next_back().is_some_and(word) || after.starts_with(word) {
+                    return true;
+                }
+                declared += usize::from(before.trim_end().ends_with("fn"));
+                declared < 2 && (before.ends_with('.') || after.starts_with('('))
             })
         })
 }
@@ -810,12 +839,19 @@ pub(crate) fn warnings(graph: &[Module]) -> Vec<Value> {
         // A use written by name, or through an import's alias: what stands
         // there can be swapped when the two functions take the same. A bare
         // name must not be a binding of this file, old or new.
+        // Called where it stands, and, from an import, as `alias.old(…)`: a
+        // name from an import list would be left in the list.
+        let called = entry
+            .source
+            .get(span.1..)
+            .is_some_and(|t| t.starts_with('('));
+        let dotted = entry.source.get(..span.0).is_some_and(|t| t.ends_with('.'));
         let certain = rewrite
             && !method
+            && called
+            && dotted == (key.0 != 0)
             && target.as_ref().is_some_and(|new| {
-                interchangeable(&graph[key.0], &key.1, new)
-                    && (key.0 != 0
-                        || only_called(&entry.source, new) && only_called(&entry.source, &key.1))
+                !flagged.contains_key(&(key.0, new.clone())) && forwards(&graph[key.0], &key.1, new)
             });
         let (severity, message) = if *code == "KS_DEPRECATED" {
             ("warning", "This is deprecated")
