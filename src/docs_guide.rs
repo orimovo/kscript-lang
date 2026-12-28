@@ -328,6 +328,10 @@ pub(crate) const ENVIRONMENT: &[(&str, &str)] = &[
         "Runs one command with this KScript release or series, over the project and the computer. It downloads nothing.",
     ),
     (
+        "KSCRIPT_WITH_SERVE",
+        "Internal: set for the worker and the scheduler that `kscript serve` starts, which end with it.",
+    ),
+    (
         "KSCRIPT_WORKER_HELPER",
         "Internal: set for the processes that `kscript worker --workers` starts.",
     ),
@@ -457,8 +461,12 @@ fn flags() -> Vec<String> {
     let mut found = std::collections::BTreeSet::new();
     // `fmt` is a program of its own in the complete build.
     for command in crate::COMMANDS.iter().chain(&["fmt"]) {
-        for word in crate::help::topic(command)
-            .unwrap_or("")
+        #[cfg(all(feature = "host", feature = "ide"))]
+        let more = crate::help::developer(command);
+        #[cfg(not(all(feature = "host", feature = "ide")))]
+        let more = "";
+        for word in [crate::help::topic(command).unwrap_or(""), more]
+            .join(" ")
             .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
         {
             if word.len() > 2 && word.starts_with("--") {

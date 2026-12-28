@@ -637,6 +637,17 @@ fn kind_help(kind: &str, json_mode: bool) -> Result<bool> {
     Ok(true)
 }
 
+/// What a developer build says of a command beside its topic.
+#[cfg(all(feature = "host", feature = "ide"))]
+pub(crate) fn developer(command: &str) -> &'static str {
+    match command {
+        "run" => DEVELOPER_RUN,
+        "serve" => DEVELOPER_SERVE,
+        "check" => DEVELOPER_CHECK,
+        _ => "",
+    }
+}
+
 #[cfg(all(feature = "host", feature = "ide"))]
 const DEVELOPER_RUN: &str = r#"
 While you develop
@@ -666,11 +677,8 @@ fn print_help(name: Option<&str>, json_mode: bool) -> Result<bool> {
         ),
     };
     #[cfg(all(feature = "host", feature = "ide"))]
-    match name {
-        Some("run") => text += DEVELOPER_RUN,
-        Some("serve") => text += DEVELOPER_SERVE,
-        Some("check") => text += DEVELOPER_CHECK,
-        _ => {}
+    if let Some(name) = name {
+        text += developer(name);
     }
     // Each command belongs to its section, never after the footer.
     #[cfg(feature = "host")]
