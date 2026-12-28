@@ -110,6 +110,18 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertIn("uses: ./.github/workflows/docs-site.yml", ci.split("\n  site:\n")[1].split("\n\n")[0])
         self.assertRegex(ci.split("\n  ci-ok:\n")[1], r"needs: \[.*\bsite\b.*\]")
 
+    def test_a_raise_pins_only_the_catalogue_its_run_tested(self):
+        workflows = TOOLS.parent / ".github/workflows"
+        published = (workflows / "compatibility-publish.yml").read_text(encoding="utf-8")
+        pick = published.split("\n  newest:\n")[1].split("\n  report:\n")[0]
+        self.assertNotIn("release list", pick)
+        self.assertIn('gh run download "$RUN_ID" --name tested-catalogue', pick)
+        tested = (workflows / "compatibility.yml").read_text(encoding="utf-8")
+        self.assertIn("          name: tested-catalogue\n", tested)
+        watch = (workflows / "catalogue-watch.yml").read_text(encoding="utf-8")
+        self.assertNotIn("secrets.", watch)
+        self.assertIn("gh workflow run compatibility.yml --ref main -f catalogue_only=true", watch)
+
     def test_publish_downloads_every_built_artifact_by_name(self):
         text = (TOOLS.parent / ".github/workflows/release.yml").read_text(encoding="utf-8")
         built = text[text.index("\n  package:"):text.index("\n  package-macos:")]

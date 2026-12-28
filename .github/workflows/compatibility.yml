@@ -23,7 +23,7 @@ on:
       catalogue_only:
         description: Run the regular nightly suite without the extra Sunday optimised tests
         type: boolean
-        default: false
+        default: true
   workflow_call:
     inputs:
       ref:
@@ -88,6 +88,16 @@ jobs:
           newest=$(python3 -B tools/catalogue.py newest $tags)
           echo "newest=$newest" >> "$GITHUB_OUTPUT"
           echo 'matrix=["pinned","newest","main"]' >> "$GITHUB_OUTPUT"
+          echo "$newest" > tested-catalogue
+      # The results workflow raises the pin to this tag and no other: a newer
+      # release may be out by the time this run ends.
+      - if: inputs.pinned-only != true
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: tested-catalogue
+          path: tested-catalogue
+          if-no-files-found: error
+          overwrite: true
 
   test:
     needs: sources
