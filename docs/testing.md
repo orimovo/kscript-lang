@@ -467,7 +467,7 @@ An `@example` block above a declaration runs as a test. The file is imported for
 export fn double(n: int): int => n * 2
 ```
 
-The case is named `example:double`. See [doc comments and attributes](language.md#doc-comments-and-attributes). In a package, the import name is the last part of the manifest name.
+The case is named `example:double`. See [doc comments and attributes](blocks.md#doc-comments-and-attributes). In a package, the import name is the last part of the manifest name.
 
 ## Run some tests
 

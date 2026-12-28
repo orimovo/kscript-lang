@@ -473,6 +473,71 @@ impl Compiler<'_, '_> {
         Ok(matches!(e.kind, E::Fn(_)) || self.function_value(e)?.is_some())
     }
 
+    /// The element of a list whose values `plus` adds up.
+    pub(super) fn summed(&self, list: &str) -> Option<String> {
+        let item = list.strip_suffix("[]")?;
+        let id = rule_id(item).filter(|_| !item.ends_with('?'))?;
+        self.cx.method_of(self.module, id, "plus")?;
+        Some(item.to_owned())
+    }
+
+    /// `items->sum()` of a list of such structs, on the stack: the items added
+    /// by their `plus` from the first one, or `null` for none.
+    pub(super) fn struct_sum(&mut self, t: &str, item: &str, at: &Expr) -> Result<String> {
+        self.scopes.push(HashMap::new());
+        let start = self.live;
+        self.cast(t, "list", None)?;
+        let items = self.slot()?;
+        self.emit(Op::Store(items));
+        let (counter, bound, total) = (self.slot()?, self.slot()?, self.slot()?);
+        let next = self.bind("#summed", item.into(), false)?;
+        self.emit(Op::Load(items));
+        let length = self.key("length");
+        self.emit(Op::Field(length, false));
+        self.emit(Op::Store(bound));
+        self.emit(Op::Null);
+        self.emit(Op::Store(total));
+        self.emit(Op::Int(0));
+        self.emit(Op::Store(counter));
+        let begin = self.body.ops.len();
+        let end = self.emit(Op::RangeEnd(counter as u32, bound as u32, 0));
+        self.emit(Op::Load(items));
+        self.emit(Op::Load(counter));
+        self.emit(Op::Index);
+        self.emit(Op::Store(next));
+        // The first item starts the total.
+        self.emit(Op::Load(counter));
+        self.emit(Op::Int(0));
+        let equal = self.key("==");
+        self.emit(Op::Binary(equal));
+        let rest = self.emit(Op::BranchFalse(0));
+        self.emit(Op::Load(next));
+        let started = self.emit(Op::Jump(0));
+        self.patch(rest);
+        self.emit(Op::Load(total));
+        let placeholder = |kind| Expr {
+            kind,
+            start: at.start,
+            end: at.end,
+        };
+        let held = placeholder(E::Null);
+        let other = placeholder(E::Name("#summed".into()));
+        let sum = self.struct_operator(item, "+", &held, &other)?;
+        let sum = sum.ok_or_else(|| err("KS_TYPE", self.at, "sum needs plus"))?;
+        self.cast(&sum, item, None)?;
+        self.patch(started);
+        self.emit(Op::Store(total));
+        let advance = self.emit(Op::Advance(counter as u32, bound as u32, 0));
+        self.emit(Op::Jump(begin));
+        self.patch(end);
+        self.patch(advance);
+        self.emit(Op::Load(total));
+        self.clear_from(start);
+        self.live = start;
+        self.pop_scope();
+        Ok(format!("{item}?"))
+    }
+
     pub(super) fn callback_method(&mut self, t: &str, name: &str, args: &[Arg]) -> Result<String> {
         let most = if name == "sortBy" { 2 } else { 1 };
         if args.is_empty() || args.len() > most {

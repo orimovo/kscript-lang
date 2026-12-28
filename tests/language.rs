@@ -962,7 +962,7 @@ fn types_in_documentation_examples_exist() {
             "{name} is implemented; move it out of the planned table"
         );
     }
-    for doc in ["docs/native-types.md", "docs/language.md"] {
+    for doc in ["docs/native-types.md", "docs/language.md", "docs/blocks.md"] {
         let text = fs::read_to_string(doc).unwrap();
         // The planned table names each unimplemented type.
         if doc.ends_with("native-types.md") {
@@ -1457,7 +1457,8 @@ echo "{post.numbers} {none}"
     Script::new("var t: set<int> = []\nt->add(\"a\")\n").fails("check", "KS_TYPE");
     Script::new("let t: set<int> = [\"a\"]\n").fails("check", "KS_TYPE");
     Script::new("let t: set<int> = []\nt->add(1)\n").fails("check", "KS_IMMUTABLE");
-    Script::new("struct A { x: int }\nlet t: set<A> = []\necho t\n").fails("check", "KS_TYPE");
+    // A struct is an item when its fields have an order (tests/set_values.rs).
+    Script::new("struct A { x: map }\nlet t: set<A> = []\necho t\n").fails("check", "KS_TYPE");
 }
 
 #[test]

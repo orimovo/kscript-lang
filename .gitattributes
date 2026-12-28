@@ -2,3 +2,5 @@
 *.json text eol=lf
 *.lock text eol=lf
 *.sh text eol=lf
+# The compiler embeds its documents. CRLF would make them longer on Windows.
+*.md text eol=lf

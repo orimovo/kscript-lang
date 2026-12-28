@@ -297,6 +297,51 @@ echo routes.table()->toJson()
     }
 }
 
+#[test]
+fn a_schema_writes_the_bounds_of_floats_and_lists() {
+    let p = Project::new("bounds");
+    p.put(
+        "routes.kscript",
+        &format!(
+            "{}\nexport fn tableJson(): string => \"[]\"\n\
+             export fn table(): list => tableJson()->parseJson() ?? []\n",
+            ROUTES.replace(
+                "handle(self: State, value: string): string => value",
+                "handle(self: State, value: any): string => \"ok\""
+            )
+        ),
+    );
+    p.put(
+        "main.kscript",
+        r#"import "./routes.kscript" as routes
+type Ratio with [float] { min: -0.5, max: 1.5 }
+type Lines with [list<string>] { min: 1, max: 5 }
+type Price with [money] { min: GBP0.01 }
+struct Book { ratio: Ratio, lines: Lines, price: Price }
+fn show(id: int = 0): Book => {ratio: 1.0, lines: ["a"], price: GBP1.00}
+fn serve(path: string): string {
+    return routes(path) {
+        get("/:id", show)->name(bookPage)
+    }
+}
+echo routes.table()->toJson()
+"#,
+    );
+    let (status, data, _) = p.invoke(&["run", "main.kscript"]);
+    assert_eq!(status, Some(0), "{data}");
+    let rows: Value = serde_json::from_str(data["result"]["output"].as_str().unwrap()).unwrap();
+    let properties = &rows[0]["response"]["schema"]["properties"];
+    let ratio = &properties["ratio"];
+    assert_eq!(ratio["type"], "number", "{rows}");
+    assert_eq!(ratio["minimum"], -0.5, "{rows}");
+    assert_eq!(ratio["maximum"], 1.5, "{rows}");
+    let lines = &properties["lines"];
+    assert_eq!(lines["minItems"], 1, "{rows}");
+    assert_eq!(lines["maxItems"], 5, "{rows}");
+    // JSON Schema has no keyword for a bound of money, so none is written.
+    assert_eq!(properties["price"], serde_json::json!({}), "{rows}");
+}
+
 /// A type that holds itself many times is named once, so the table stays small.
 #[cfg(feature = "ide")]
 #[test]

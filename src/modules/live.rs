@@ -713,6 +713,7 @@ pub(super) fn interface(
         pattern: None,
         min: None,
         max: None,
+        written: [None, None],
         one_of: false,
         fold: 0,
         with: vec![],

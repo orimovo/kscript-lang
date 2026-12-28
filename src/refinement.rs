@@ -126,6 +126,18 @@ pub(crate) fn owned(text: &str) -> String {
     text.to_owned()
 }
 
+/// A number that orders as the float does, so that a bound of a float is kept
+/// as one of an int is. `-0.0` is `0.0`.
+pub fn ordered(n: f64) -> i64 {
+    ordered_bits((n + 0.0).to_bits() as i64) as i64
+}
+
+/// The bits of a float as a number that orders as floats do, and back: the
+/// change is its own reverse.
+pub fn ordered_bits(bits: i64) -> u64 {
+    (bits ^ ((bits >> 63) as u64 >> 1) as i64) as u64
+}
+
 /// Mapping flags in fixed order: trim, then lower or upper.
 pub fn fold(flags: u8, text: &str) -> String {
     let text = if flags & 1 != 0 { text.trim() } else { text };
@@ -341,7 +353,7 @@ impl Rule {
     /// message or an empty one. A sealed type has no rule to name.
     #[cold]
     pub(crate) fn broke(&self, input: &Val) -> Option<(&'static str, &str)> {
-        if !self.fields.is_empty() || !self.variants.is_empty() {
+        if self.fields.keys().any(|key| !key.starts_with('#')) || !self.variants.is_empty() {
             return None;
         }
         let value = input.clone().reveal().coerce(self.base).ok()?;
@@ -398,6 +410,10 @@ impl Rule {
     fn sized(&self, value: &Val) -> Option<(i64, bool)> {
         Some(match value {
             Val::Int(n) => (*n, self.numbers.binary_search(n).is_ok()),
+            Val::Float(n) => (ordered(*n), false),
+            Val::Duration(ms) => (*ms, false),
+            Val::Money(_, units) => (*units, false),
+            Val::List(items) => (items.len() as i64, false),
             Val::Str(s) | Val::Email(s) | Val::Uuid(s) => (
                 s.chars().count() as i64,
                 self.text.binary_search_by(|t| t.as_str().cmp(s)).is_ok(),
@@ -587,6 +603,11 @@ impl Rule {
     }
 
     fn shape(&self, input: Val, rules: &[Rule], depth: usize, decode: bool) -> Result<Val, String> {
+        // A type made on another passes that one's rules first.
+        let input = match self.fields.get("#of") {
+            Some(of) => Self::kind(of, input, rules, depth, decode)?.reveal(),
+            None => input,
+        };
         // A union is checked as exactly one of its structs, then marked as it.
         if self.base == "union" {
             let Val::Map(items) = &input else {
@@ -603,12 +624,15 @@ impl Rule {
                 _ => Err("KS_TYPE".into()),
             };
         }
-        // A list of a declared type is a rule of its own: its one field names
-        // the element type.
-        if self.base == "list" {
-            let item = self.fields.get("#item").ok_or("KS_TYPE")?;
-            return Self::list(item, input, rules, depth, decode);
-        }
+        // A list of a declared type is a rule of its own: `#item` names the
+        // element type. Rules about the whole list follow.
+        let input = match self.base {
+            "list" => {
+                let item = self.fields.get("#item").ok_or("KS_TYPE")?;
+                Self::list(item, input, rules, depth, decode)?
+            }
+            _ => input,
+        };
         // A set is a list in order without repeats, so two of the same items
         // are equal wherever they are compared.
         if self.base == "set" {
@@ -779,6 +803,14 @@ impl Rule {
         {
             return Err("KS_REFINEMENT".into());
         }
+        if let Val::Money(code, _) = &value
+            && self
+                .fields
+                .get("#currency")
+                .is_some_and(|only| only[..] != code[..])
+        {
+            return Err("KS_REFINEMENT".into());
+        }
         let (n, listed) = self.sized(&value).ok_or("KS_TYPE")?;
         if listed != self.one_of
             || self.min.is_some_and(|min| n < min)
@@ -799,16 +831,6 @@ impl Rule {
 
 #[inline(never)]
 fn set(item: &str, input: Val, rules: &[Rule], depth: usize, decode: bool) -> Result<Val, String> {
-    fn key(v: &Val) -> Option<(i64, &str)> {
-        match v {
-            Val::Int(n) => Some((*n, "")),
-            Val::Bool(b) => Some((i64::from(*b), "")),
-            Val::Str(s) | Val::Email(s) | Val::Uuid(s) | Val::Path(s) | Val::Handle(s) => {
-                Some((0, s))
-            }
-            _ => None,
-        }
-    }
     let Val::List(items) = input else {
         return Err("KS_TYPE".into());
     };
@@ -818,13 +840,17 @@ fn set(item: &str, input: Val, rules: &[Rule], depth: usize, decode: bool) -> Re
         checked.push(Rule::kind(item, v.clone(), rules, depth + 1, decode)?);
     }
     let mut places: Vec<usize> = (0..checked.len()).collect();
-    if checked.iter().any(|v| key(v).is_none()) {
+    if !checked.iter().all(orderable) {
         return Err("KS_TYPE".into());
     }
-    crate::values::arrange(&mut places, &mut |a, b| {
-        key(&checked[a]).cmp(&key(&checked[b]))
+    // A walk that the deadline stopped compares nothing, so the sort stops too.
+    crate::values::merge(&mut places, &mut |a, b| {
+        let found = order(&checked[a], &checked[b]);
+        crate::room::late().ok().map(|()| found)
     });
-    places.dedup_by(|a, b| key(&checked[*a]) == key(&checked[*b]));
+    crate::room::late()?;
+    places.dedup_by(|a, b| order(&checked[*a], &checked[*b]).is_eq());
+    crate::room::late()?;
     // A set that is one already is passed on as it is.
     if places.len() == items.len() && places.iter().enumerate().all(|(i, &p)| i == p) {
         let same = items.iter().zip(&checked).all(|(a, b)| b.unchanged(a));
@@ -834,6 +860,73 @@ fn set(item: &str, input: Val, rules: &[Rule], depth: usize, decode: bool) -> Re
     }
     let made = places.into_iter().map(|p| checked[p].clone()).collect();
     Ok(Val::List(Shared::new(made)))
+}
+
+/// Whether a set can hold `value`: its parts all have an order. A value that
+/// holds one list many times takes little memory and long to walk, so each
+/// part is a step of a walk, which the deadline stops.
+fn orderable(value: &Val) -> bool {
+    if !crate::room::walk() {
+        // [`crate::room::late`] says why, and nothing reads the answer.
+        return true;
+    }
+    match value {
+        Val::List(items) => items.iter().all(orderable),
+        Val::Map(items) => items.iter().all(|(_, value)| orderable(value)),
+        Val::Float(_) | Val::Money(..) | Val::Duration(_) | Val::Null => true,
+        Val::Int(_) | Val::Bool(_) | Val::Str(_) => true,
+        Val::Email(_) | Val::Uuid(_) | Val::Path(_) | Val::Handle(_) => true,
+        _ => false,
+    }
+}
+
+/// The order that a set keeps its items in. A struct is compared by the field
+/// whose name comes first among those that differ, so that equal ones come out
+/// equal.
+fn order(a: &Val, b: &Val) -> std::cmp::Ordering {
+    use Val::{Bool, Duration, Email, Float, Handle, Int, List, Map, Money, Null, Path, Str, Uuid};
+    use std::cmp::Ordering::{Equal, Greater, Less};
+    if !crate::room::walk() {
+        return Equal;
+    }
+    match (a, b) {
+        (Int(a), Int(b)) | (Duration(a), Duration(b)) => a.cmp(b),
+        (Float(a), Float(b)) => ordered(*a).cmp(&ordered(*b)),
+        (Bool(a), Bool(b)) => a.cmp(b),
+        (Money(c, a), Money(d, b)) => c[..].cmp(&d[..]).then(a.cmp(b)),
+        (Str(a) | Email(a) | Uuid(a) | Path(a), Str(b) | Email(b) | Uuid(b) | Path(b)) => {
+            a[..].cmp(&b[..])
+        }
+        (Handle(a), Handle(b)) => a[..].cmp(&b[..]),
+        (List(a), List(b)) => {
+            let mut pairs = a.iter().zip(b.iter()).map(|(a, b)| order(a, b));
+            let first = pairs.find(|found| found.is_ne());
+            first.unwrap_or_else(|| a.len().cmp(&b.len()))
+        }
+        // No field is sorted: each is looked up, and only one whose name
+        // comes before the first difference found yet is compared.
+        (Map(a), Map(b)) => {
+            let mut first: Option<(&str, std::cmp::Ordering)> = None;
+            for (key, value) in a.iter() {
+                if first.is_none_or(|(least, _)| key.as_str() < least) {
+                    let found = b.get(key).map_or(Greater, |other| order(value, other));
+                    if found.is_ne() {
+                        first = Some((key, found));
+                    }
+                }
+            }
+            for (key, _) in b.iter() {
+                if a.get(key).is_none() && first.is_none_or(|(least, _)| key.as_str() < least) {
+                    first = Some((key, Less));
+                }
+            }
+            first.map_or(Equal, |(_, found)| found)
+        }
+        // Items of one set are of one type, so only `null` is left to place.
+        (Null, Null) => Equal,
+        (Null, _) => Less,
+        _ => Greater,
+    }
 }
 
 const DEEPEST: &str = "The value is nested too deeply to check";
@@ -886,7 +979,7 @@ pub(crate) fn name(ty: &str, rules: &[Rule]) -> String {
     }
     match rule_id(ty) {
         Some(id) => match rules[id].fields.get("#item") {
-            Some(item) if rules[id].base == "list" => crate::form::list_name(item, rules),
+            Some(item) if &*rules[id].name == "list" => crate::form::list_name(item, rules),
             _ => owned(&rules[id].name),
         },
         None => ty.to_owned(),
@@ -968,8 +1061,12 @@ fn fault(
         && depth < 48
         && let (Val::List(items), Some(item)) = (&input, rule.fields.get("#item"))
     {
+        let before = found.len();
         elements(items, item, found);
-        return;
+        // With every element good, the list breaks its own rule or none.
+        if found.len() > before {
+            return;
+        }
     }
     // A union fails as the member the value is, or at the field naming it.
     if rule.base == "union"
@@ -1001,7 +1098,10 @@ fn fault(
         return;
     }
     // A tagged enum's fields are its variants, so it fails as a whole.
-    if rule.fields.is_empty() || matches!(rule.base, "tagged" | "union") || depth >= 48 {
+    if rule.fields.keys().all(|key| key.starts_with('#'))
+        || matches!(rule.base, "tagged" | "union")
+        || depth >= 48
+    {
         if let Err(code) = rule.validate(input.clone(), rules, depth, decode) {
             let broke = rule.broke(&input).filter(|_| code == "KS_REFINEMENT");
             // Asking which part broke drops failures of its own.

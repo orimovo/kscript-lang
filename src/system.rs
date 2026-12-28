@@ -687,7 +687,35 @@ pub fn sink<F: Fn() -> Result<(), String>>(make: impl FnOnce() -> F + Send + 'st
         *held = Some((ended, run_ends));
     }
     let _ = crate::runtime::AT_END.set(sink_end);
+    SINKS.store(true, Ordering::SeqCst);
     crate::log::send_to(Some(send));
+}
+
+/// Set where a thread gives lines to the function of `log.send`.
+static SINKS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Set once the run no longer waits for that thread. It can be in the middle of
+/// a line: a program that it runs then ends, and it starts no other one.
+static OVER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Held while the thread above may be and a program starts, so that none starts
+/// unseen as the run stops waiting.
+static STARTING: Mutex<()> = Mutex::new(());
+
+/// Starts a program by `start`, unless the run is past waiting for it.
+pub(crate) fn starting<T>(start: impl FnOnce() -> Checked<T>) -> Checked<T> {
+    let _turn = SINKS.load(Ordering::SeqCst).then(|| {
+        STARTING
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    });
+    if over() {
+        return Err("KS_TIMEOUT");
+    }
+    start()
+}
+
+/// Whether what still runs has to end.
+pub(crate) fn over() -> bool {
+    OVER.load(Ordering::SeqCst)
 }
 
 /// Lets the lines that wait be given, for a short time. Called as a run ends.
@@ -699,9 +727,23 @@ pub fn sink_end() {
         // A moment past what is left: the thread stops at the deadline itself,
         // and then has its failure to tell.
         let wait = rest.map_or(SINK_TIME, |rest| rest.min(SINK_TIME) + SINK_LAST);
-        let _ = ended.recv_timeout(wait);
+        if ended.recv_timeout(wait).is_ok() {
+            return;
+        }
+        {
+            let _turn = STARTING
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            OVER.store(true, Ordering::SeqCst);
+        }
+        // The thread that waits for a program sees it within `LOOK_OVER`, and
+        // kills the program before this process ends.
+        let _ = ended.recv_timeout(LOOK_OVER * 10);
     }
 }
+
+/// How often a wait for a program looks whether the run is past it.
+const LOOK_OVER: Duration = Duration::from_millis(50);
 
 fn sooner(line: Option<Instant>, run: Option<Instant>) -> Option<Instant> {
     match (line, run) {
@@ -1199,12 +1241,13 @@ pub(crate) fn receive<T>(from: &mpsc::Receiver<T>, deadline: Instant) -> Checked
     loop {
         let mut budget = until_next_look(deadline.saturating_duration_since(Instant::now()));
         // A Ctrl+C that reaches this process alone ends no wait by itself.
-        if crate::meter::tidy::watching() {
-            budget = budget.min(Duration::from_millis(50));
+        if crate::meter::tidy::watching() || SINKS.load(Ordering::SeqCst) {
+            budget = budget.min(LOOK_OVER);
         }
         match from.recv_timeout(budget) {
             Ok(sent) => return Ok(Some(sent)),
             Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(None),
+            Err(mpsc::RecvTimeoutError::Timeout) if over() => return Err("KS_TIMEOUT"),
             Err(mpsc::RecvTimeoutError::Timeout) => check(deadline)?,
         }
     }
@@ -3226,7 +3269,7 @@ fn gone(error: &io::Error) -> bool {
 /// How files and folders are opened, in the numbers of each system. Nothing here
 /// follows a link, and nothing waits, as opening a pipe does for its other end.
 #[cfg(target_os = "linux")]
-mod flags {
+pub(crate) mod flags {
     const ARM: bool = cfg!(any(target_arch = "aarch64", target_arch = "arm"));
     const NO_LINK: i32 = if ARM { 0o100_000 } else { 0o400_000 };
     pub const FILE: i32 = NO_LINK | 0o4000;
@@ -3237,7 +3280,7 @@ mod flags {
 }
 
 #[cfg(all(unix, not(target_os = "linux")))]
-mod flags {
+pub(crate) mod flags {
     pub const FILE: i32 = 0x104;
     pub const FOLDER: i32 = 0x4010_0100;
     pub const OTHER: [i32; 3] = [6, 62, 102];

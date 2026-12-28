@@ -219,7 +219,7 @@ let done = ui.window("Recipe", card, RecipeCard.ui)
 | `{title: "Pancakes", likes: 0}` | The first state. Write every field, one with a default too |
 | No `html` | Fine. A component may have only looks |
 
-A library draws components when it exports `look`. See [looks](language.md#looks-for-windows-and-terminals) for the rules.
+A library draws components when it exports `look`. See [looks](blocks.md#looks-for-windows-and-terminals) for the rules.
 
 ## What the server checks
 

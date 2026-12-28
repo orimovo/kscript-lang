@@ -238,7 +238,7 @@ impl Session {
 }
 #[cfg(feature = "fast-build")]
 #[derive(Default)]
-pub struct Fast(Option<&'static [u8]>);
+pub struct Fast(Option<(&'static [u8], &'static [u8])>);
 
 #[cfg(feature = "fast-build")]
 impl Fast {
@@ -255,30 +255,47 @@ impl Fast {
         // The files of `build.files` stand behind the program, in its slot.
         let size = image.bytes.len() + files.len();
         use crate::image::Kind;
-        let template: &'static [u8] = match image.kind {
-            Kind::Copy => include_bytes!(concat!(env!("OUT_DIR"), "/copy")),
-            Kind::Scalar => include_bytes!(concat!(env!("OUT_DIR"), "/scalar")),
-            Kind::Pure if size <= crate::image_codec::INLINE => {
-                include_bytes!(concat!(env!("OUT_DIR"), "/small"))
-            }
-            Kind::Pure if size <= 262144 => include_bytes!(concat!(env!("OUT_DIR"), "/medium")),
-            Kind::Pure => include_bytes!(concat!(env!("OUT_DIR"), "/large")),
+        // A template, and what turns it into the one for a larger slot.
+        macro_rules! whole {
+            ($name:literal) => {
+                (include_bytes!(concat!(env!("OUT_DIR"), $name)), &[])
+            };
+        }
+        macro_rules! derived {
+            ($base:literal, $name:literal) => {
+                (
+                    include_bytes!(concat!(env!("OUT_DIR"), $base)),
+                    include_bytes!(concat!(env!("OUT_DIR"), $name, ".delta")),
+                )
+            };
+        }
+        let parts: (&'static [u8], &'static [u8]) = match image.kind {
+            Kind::Copy => whole!("/copy"),
+            Kind::Scalar => whole!("/scalar"),
+            Kind::Pure if size <= crate::image_codec::INLINE => whole!("/small"),
+            Kind::Pure if size <= 262144 => derived!("/small", "/medium"),
+            Kind::Pure => derived!("/small", "/large"),
             #[cfg(all(feature = "host", fast_gnu_host))]
-            Kind::Host if !musl && size <= 262144 => {
-                include_bytes!(concat!(env!("OUT_DIR"), "/native/host"))
-            }
+            Kind::Host if !musl && size <= 262144 => whole!("/native/host"),
             #[cfg(all(feature = "host", fast_gnu_host))]
-            Kind::Host if !musl => include_bytes!(concat!(env!("OUT_DIR"), "/native/host-large")),
+            Kind::Host if !musl => derived!("/native/host", "/native/host-large"),
             #[cfg(feature = "host")]
-            Kind::Host if size <= 262144 => include_bytes!(concat!(env!("OUT_DIR"), "/host")),
+            Kind::Host if size <= 262144 => whole!("/host"),
             #[cfg(feature = "host")]
-            Kind::Host => include_bytes!(concat!(env!("OUT_DIR"), "/host-large")),
+            Kind::Host => derived!("/host", "/host-large"),
             #[cfg(all(feature = "host", fast_gnu_host))]
-            Kind::Own if !musl => include_bytes!(concat!(env!("OUT_DIR"), "/native/own")),
+            Kind::Own if !musl => whole!("/native/own"),
             #[cfg(feature = "host")]
-            Kind::Own => include_bytes!(concat!(env!("OUT_DIR"), "/own")),
+            Kind::Own => whole!("/own"),
         };
-        let reused = self.0.is_some_and(|old| std::ptr::eq(old, template));
+        let reused = self
+            .0
+            .is_some_and(|old| std::ptr::eq(old.0, parts.0) && std::ptr::eq(old.1, parts.1));
+        let template = if parts.1.is_empty() {
+            std::borrow::Cow::Borrowed(parts.0)
+        } else {
+            std::borrow::Cow::Owned(crate::template_delta::apply(parts.0, parts.1))
+        };
         let (data, meta) = template.split_at(template.len() - 8);
         let offset = u32::from_le_bytes(meta[..4].try_into().unwrap()) as usize;
         let capacity = u32::from_le_bytes(meta[4..].try_into().unwrap()) as usize;
@@ -323,7 +340,7 @@ impl Fast {
             }
             Ok(())
         })?;
-        self.0 = Some(template);
+        self.0 = Some(parts);
         Ok(reused)
     }
 }
@@ -390,4 +407,27 @@ mod tests {
         assert_eq!(filled(&runtime(3, u32::MAX), b"", b""), None);
         assert_eq!(filled(b"short", b"", b""), None);
     }
+}
+
+#[cfg(all(test, feature = "fast-build"))]
+#[test]
+fn a_derived_template_is_the_one_that_was_built() {
+    macro_rules! same {
+        ($base:literal, $name:literal) => {{
+            let made = crate::template_delta::apply(
+                include_bytes!(concat!(env!("OUT_DIR"), $base)),
+                include_bytes!(concat!(env!("OUT_DIR"), $name, ".delta")),
+            );
+            assert!(
+                made == include_bytes!(concat!(env!("OUT_DIR"), $name)),
+                $name
+            );
+        }};
+    }
+    same!("/small", "/medium");
+    same!("/small", "/large");
+    #[cfg(feature = "host")]
+    same!("/host", "/host-large");
+    #[cfg(all(feature = "host", fast_gnu_host))]
+    same!("/native/host", "/native/host-large");
 }
