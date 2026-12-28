@@ -610,3 +610,23 @@ fn programs_before_a_deployment_run_first_and_can_stop_it() {
     let ran = fs::read_to_string(failing.0.join("bin/log")).unwrap();
     assert!(!ran.contains("remote"), "{ran}");
 }
+
+// A program that no grant could name is refused when the plan is locked.
+#[test]
+fn a_program_that_cannot_be_granted_is_refused_at_the_lock() {
+    let plan = |programs: &str| {
+        format!(
+            "{{deploying: [{programs}], then: {{program: \"remote\", args: [\"ship\"], input: \"\", required: []}}}}"
+        )
+    };
+    let many = ["\"check\""; 17].join(", ");
+    for (name, programs) in [("folder", "\"./check\""), ("many", many.as_str())] {
+        let p = Project::new(&format!("locked-{name}"), &plan(programs));
+        let out = p.run(&["deploy", "--lock"], &[]);
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            !out.status.success() && said.contains("steps(deploy:)"),
+            "{said}"
+        );
+    }
+}
