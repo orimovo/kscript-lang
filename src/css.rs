@@ -1,7 +1,11 @@
-//! `.ks.css` and `.ks.scss` stylesheets: `{$name}` slots filled from `--var`.
+//! `.ks.css`, `.ks.scss` and `.ks.sass` stylesheets: `{$name}` slots filled
+//! from `--var`.
 //! The stylesheet is the author's text. Values are untrusted: each is checked for
 //! the place its slot has in the CSS, and refused rather than repaired.
-use std::collections::BTreeMap;
+use std::{borrow::Cow, collections::BTreeMap};
+
+#[path = "css_expr.rs"]
+mod expr;
 
 /// Largest stylesheet, value and number of values accepted.
 pub const SOURCE_LIMIT: usize = 256 * 1024;
@@ -104,29 +108,49 @@ fn ident(c: u8) -> bool {
     c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_')
 }
 
-/// The `{$a.b}` slot starting at `i`, as its name and the byte after it.
-fn slot(s: &[u8], i: usize) -> Option<(String, usize)> {
-    if s.get(i..i + 2)? != b"{$" || (i > 0 && s[i - 1] == b'#') {
+/// What stands between `{` and `}` on one line when it starts with `$`, after
+/// any brackets, and the byte after it. Sass writes its own variables as
+/// `{$name: value}`, which is none.
+fn braced(s: &[u8], i: usize) -> Option<(&[u8], usize)> {
+    let brackets = s.get(i + 1..)?.iter().take_while(|&&c| c == b'(').count();
+    if s[i] != b'{' || s.get(i + 1 + brackets) != Some(&b'$') || (i > 0 && s[i - 1] == b'#') {
         return None;
     }
-    let mut j = i + 2;
-    loop {
-        if !s
-            .get(j)
+    let end = i
+        + 1
+        + s[i + 1..]
+            .iter()
+            .position(|c| matches!(c, b'}' | b';' | b'{' | b'\n'))?;
+    // Without the first `$`, unless brackets stand before it.
+    let inner = &s[i + 1 + usize::from(brackets == 0)..end];
+    let named = inner.iter().take_while(|&&c| ident(c)).count();
+    let declared = named > 0 && inner[named..].trim_ascii_start().starts_with(b":");
+    (s[end] == b'}' && !declared).then_some((inner, end + 1))
+}
+
+/// The `{$...}` slot starting at `i`, as what follows its brace and the byte
+/// after it: a name such as `a.b`, or an expression that starts with `$`.
+fn slot(s: &[u8], i: usize) -> Option<(String, usize)> {
+    let (inner, end) = braced(s, i)?;
+    let word = |part: &[u8]| {
+        part.first()
             .is_some_and(|c| c.is_ascii_alphabetic() || *c == b'_')
-        {
-            return None;
-        }
-        while s.get(j).is_some_and(|&c| ident(c)) {
-            j += 1;
-        }
-        match s.get(j)? {
-            b'.' => j += 1,
-            b'}' => break,
-            _ => return None,
-        }
+    };
+    if inner.starts_with(b"(") {
+        return Some((String::from_utf8_lossy(inner).into_owned(), end));
     }
-    Some((String::from_utf8_lossy(&s[i + 2..j]).into_owned(), j + 1))
+    // An expression starts with a name too.
+    if !word(inner) {
+        return None;
+    }
+    let name = inner
+        .split(|&c| c == b'.')
+        .all(|part| word(part) && part.iter().all(|&c| ident(c)));
+    let text = String::from_utf8_lossy(inner);
+    Some(match name {
+        true => (text.into_owned(), end),
+        false => (format!("${text}"), end),
+    })
 }
 
 fn helper_call(rest: &[u8]) -> bool {
@@ -155,6 +179,10 @@ fn control_tag(rest: &[u8]) -> bool {
 struct Compiler<'a> {
     source: &'a [u8],
     scss: bool,
+    /// Indented Sass: a line is a statement and the indent gives the blocks.
+    indented: bool,
+    /// The values are stand-ins, so an expression is read and not calculated.
+    draft: bool,
     vars: &'a Vars,
     /// The source with comments, strings and Sass blanked, to classify slots.
     shape: Vec<u8>,
@@ -185,6 +213,17 @@ impl Compiler<'_> {
         let mut slots: Vec<Slot> = Vec::new();
         let (mut i, mut start, mut braces) = (0, 0, 0usize);
         while i < s.len() {
+            // In indented Sass a comment that starts a line takes the lines
+            // that stand deeper below it.
+            if self.indented
+                && within.is_empty()
+                && parens.is_empty()
+                && (i == 0 || s[i - 1] == b'\n')
+                && let Some(end) = self.comment_block(i)?
+            {
+                (i, start) = (end, end);
+                continue;
+            }
             let c = s[i];
             let pair = [c, s.get(i + 1).copied().unwrap_or(0)];
             match within.last_mut() {
@@ -201,6 +240,10 @@ impl Compiler<'_> {
                 Some(Within::LineComment) => {
                     if c == b'\n' {
                         within.pop();
+                        // The same byte ends the line of indented Sass.
+                        if self.indented {
+                            continue;
+                        }
                     } else {
                         self.not_slot(i, "a comment")?;
                         self.blank(i, i + 1, b' ');
@@ -354,6 +397,21 @@ impl Compiler<'_> {
                             "Helper calls are not supported. Pass the result with --var",
                         ));
                     }
+                    b'{' if braced(s, i).is_some() => {
+                        return Err(self.refuse(i, "This slot is not a name or an expression"));
+                    }
+                    b'\n' if self.indented && parens.is_empty() => {
+                        let indent = self.indent(start);
+                        let closer = match self.next_indent(i + 1) > indent {
+                            true => b'{',
+                            false => b';',
+                        };
+                        self.statement(start, i, closer, usize::from(indent > 0), &mut slots)?;
+                        start = i + 1;
+                    }
+                    b'{' | b'}' | b';' if self.indented && parens.is_empty() => {
+                        return Err(self.refuse(i, "Indented Sass has no braces or semicolons"));
+                    }
                     b'{' | b'}' | b';' if c != b';' || parens.is_empty() => {
                         if !parens.is_empty() {
                             return Err(self.refuse(i, "Unbalanced brackets"));
@@ -381,7 +439,62 @@ impl Compiler<'_> {
         {
             return Err(self.refuse(s.len(), "The stylesheet ends inside a block"));
         }
+        if self.indented && start < s.len() {
+            braces = usize::from(self.indent(start) > 0);
+        }
         self.statement(start, s.len(), b';', braces, &mut slots)
+    }
+
+    /// The spaces and tabs at the start of the line that holds `at`.
+    fn indent(&self, at: usize) -> usize {
+        self.source[at..]
+            .iter()
+            .take_while(|c| matches!(c, b' ' | b'\t'))
+            .count()
+    }
+
+    /// The indent of the next line that holds anything.
+    fn next_indent(&self, mut at: usize) -> usize {
+        while at < self.source.len() {
+            let indent = self.indent(at);
+            if !matches!(self.source.get(at + indent), None | Some(b'\n')) {
+                return indent;
+            }
+            at += indent + 1;
+        }
+        0
+    }
+
+    /// The end of the comment that starts the line at `from`, if one does.
+    fn comment_block(&mut self, from: usize) -> Result<Option<usize>, Refused> {
+        let s = self.source;
+        let own = self.indent(from);
+        let text = &s[from + own..];
+        if !text.starts_with(b"//") && !text.starts_with(b"/*") {
+            return Ok(None);
+        }
+        let line = |at: usize| {
+            s[at..]
+                .iter()
+                .position(|&c| c == b'\n')
+                .map_or(s.len(), |n| at + n + 1)
+        };
+        let mut end = line(from);
+        while end < s.len() {
+            let indent = self.indent(end);
+            let blank = matches!(s.get(end + indent), None | Some(b'\n'));
+            if !blank && indent <= own {
+                break;
+            }
+            end = line(end);
+        }
+        for (at, &c) in s.iter().enumerate().take(end).skip(from) {
+            self.not_slot(at, "a comment")?;
+            if c != b'\n' {
+                self.blank(at, at + 1, b' ');
+            }
+        }
+        Ok(Some(end))
     }
 
     fn not_slot(&self, i: usize, place: &str) -> Result<(), Refused> {
@@ -512,7 +625,7 @@ impl Compiler<'_> {
                 } else if slot.var && custom {
                     self.identifier(&slot, false)?
                 } else if slot.values {
-                    self.value(&slot, &slot.name)?.to_owned()
+                    self.value(&slot, &slot.name)?.into_owned()
                 } else {
                     return Err(self.refuse(slot.start, "A slot cannot stand inside this function"));
                 }
@@ -532,28 +645,44 @@ impl Compiler<'_> {
         name.strip_prefix("vars.").unwrap_or(name)
     }
 
-    fn scalar(&self, slot: &Slot) -> Result<&str, Refused> {
-        self.vars
-            .get(Self::name(&slot.name))
-            .map(|v| v.trim_matches(' '))
-            .ok_or_else(|| {
-                self.refuse(
-                    slot.start,
-                    format!("No value for {{${}}}. Pass it with --var", slot.name),
-                )
+    /// The value of a name of `--var`, or of an expression of such names.
+    fn lookup(&self, slot: &Slot, name: &str) -> Result<Cow<'_, str>, Refused> {
+        let get = |name: &str| self.vars.get(Self::name(name)).map(|v| v.trim_matches(' '));
+        let missing = |name: &str| {
+            self.refuse(
+                slot.start,
+                format!("No value for {{${name}}}. Pass it with --var"),
+            )
+        };
+        if !name.starts_with(['$', '(']) {
+            return get(name).map(Cow::Borrowed).ok_or_else(|| missing(name));
+        }
+        if self.draft && expr::parses(name).is_ok() {
+            return Ok(Cow::Borrowed("0"));
+        }
+        // A value may not choose how it is read: only the author's text is parsed.
+        expr::evaluate(name, &|name| get(name).map(str::to_owned))
+            .map(Cow::Owned)
+            .map_err(|fault| match fault {
+                expr::Fault::Missing(name) => missing(&name),
+                expr::Fault::Message(text) => self.refuse(slot.start, text),
+                expr::Fault::Form => {
+                    self.refuse(slot.start, "This slot is not a name or an expression")
+                }
             })
+    }
+
+    fn scalar(&self, slot: &Slot) -> Result<Cow<'_, str>, Refused> {
+        self.lookup(slot, &slot.name)
     }
 
     fn unsafe_value(&self, slot: &Slot, name: &str, position: &str) -> Refused {
         self.refuse(slot.start, format!("The value of {name} is not {position}"))
     }
 
-    fn value(&self, slot: &Slot, name: &str) -> Result<&str, Refused> {
-        let value = match self.vars.get(Self::name(name)) {
-            Some(value) => value.trim_matches(' '),
-            None => return self.scalar(slot),
-        };
-        if !safe_value(value) {
+    fn value(&self, slot: &Slot, name: &str) -> Result<Cow<'_, str>, Refused> {
+        let value = self.lookup(slot, name)?;
+        if !safe_value(&value) {
             return Err(self.unsafe_value(slot, name, "a safe property value"));
         }
         Ok(value)
@@ -561,6 +690,7 @@ impl Compiler<'_> {
 
     fn identifier(&self, slot: &Slot, leading: bool) -> Result<String, Refused> {
         let value = self.scalar(slot)?;
+        let value: &str = &value;
         let bare = value.strip_prefix('-').unwrap_or(value);
         if value.is_empty()
             || value.len() > VALUE_LIMIT
@@ -574,6 +704,7 @@ impl Compiler<'_> {
 
     fn condition(&self, slot: &Slot) -> Result<String, Refused> {
         let value = self.scalar(slot)?;
+        let value: &str = &value;
         let one = |part: &str| {
             let size = part
                 .strip_prefix("(min-width:")
@@ -619,7 +750,8 @@ impl Compiler<'_> {
                 text.push('\n');
                 text.push_str(&indent);
             }
-            text.push_str(&format!("--{}: {value};", name.replace('.', "-")));
+            let end = if self.indented { "" } else { ";" };
+            text.push_str(&format!("--{}: {value}{end}", name.replace('.', "-")));
             if text.len() > OUTPUT_LIMIT {
                 return Err(self.refuse(slot.start, "The stylesheet grows past its limit"));
             }
@@ -750,7 +882,26 @@ fn component(s: &[u8], i: usize, depth: usize) -> Option<usize> {
 }
 
 /// Fill every slot of a stylesheet, or refuse all of it.
-pub fn compile(source: &str, scss: bool, vars: &Vars) -> Result<String, Refused> {
+/// `scss` reads Sass comments and `#{...}`, and `indented` the syntax without
+/// braces.
+pub fn compile(source: &str, scss: bool, indented: bool, vars: &Vars) -> Result<String, Refused> {
+    filled(source, scss, indented, false, vars)
+}
+
+/// What `compile` would refuse of a stylesheet whose values are not known yet,
+/// for the check of an editor.
+#[allow(dead_code)] // `kscript-css` has no editor.
+pub fn draft(source: &str, scss: bool, indented: bool, vars: &Vars) -> Result<String, Refused> {
+    filled(source, scss, indented, true, vars)
+}
+
+fn filled(
+    source: &str,
+    scss: bool,
+    indented: bool,
+    draft: bool,
+    vars: &Vars,
+) -> Result<String, Refused> {
     let refuse = |message: &str| Refused {
         line: 1,
         message: message.into(),
@@ -769,7 +920,9 @@ pub fn compile(source: &str, scss: bool, vars: &Vars) -> Result<String, Refused>
         .replace(['\r', '\x0c'], "\n");
     let mut compiler = Compiler {
         source: source.as_bytes(),
-        scss,
+        scss: scss || indented,
+        indented,
+        draft,
         vars,
         shape: source.as_bytes().to_vec(),
         out: Vec::with_capacity(source.len()),

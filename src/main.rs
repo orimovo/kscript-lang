@@ -100,6 +100,8 @@ mod method_docs;
 mod modules;
 mod naming;
 mod native;
+#[cfg(feature = "ide")]
+mod open_browser;
 #[cfg(feature = "host")]
 mod own;
 mod pack_codec;
@@ -151,6 +153,8 @@ mod test_data;
 #[cfg(feature = "testing")]
 mod test_runner;
 mod title;
+#[cfg(all(feature = "host", feature = "ide"))]
+mod tls;
 mod update;
 mod values;
 mod version;
@@ -240,6 +244,8 @@ const COMMANDS: &[&str] = &[
     "build",
     "bench",
     "tree",
+    #[cfg(feature = "ide")]
+    "routes",
     "lock",
     "lib",
     "make",
@@ -491,6 +497,28 @@ fn command(
     if action == "tree" {
         return Ok(json!({"modules":module_info()}));
     }
+    #[cfg(feature = "ide")]
+    if action == "routes" {
+        modules::mistakes::of(compiler::compile(&modules), path, dev)?;
+        let routes = modules::route_table::all(&modules);
+        let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+        let line = |route: &Value| {
+            let guards = route["guards"].as_array().into_iter().flatten();
+            let guards = guards.map(text).collect::<Vec<_>>().join(", ");
+            let mut line = format!("{} {}", text(&route["method"]), text(&route["path"]));
+            for (mark, value) in [("", &route["handler"]), ("name ", &route["name"])] {
+                if value.is_string() {
+                    line = format!("{line}  {mark}{}", text(value));
+                }
+            }
+            if !guards.is_empty() {
+                line = format!("{line}  guards {guards}");
+            }
+            line
+        };
+        let lines: Vec<String> = routes.iter().map(line).collect();
+        return Ok(json!({"lines":lines,"routes":routes}));
+    }
     #[cfg(feature = "host")]
     if action == "env" {
         return compiler::settings_report(&modules, extra);
@@ -540,6 +568,22 @@ fn command(
     }
     #[cfg(feature = "host")]
     let still = action == "serve" && extra.iter().any(|flag| flag == "--no-reload");
+    // Opening a browser is for somebody who develops.
+    #[cfg(feature = "ide")]
+    let open = action == "serve" && extra.iter().any(|flag| flag == "--open-browser");
+    // Without it, `--open` is a flag like any other that serve does not take.
+    #[cfg(all(feature = "host", not(feature = "ide")))]
+    let open = false;
+    #[cfg(feature = "ide")]
+    if open {
+        if !modules::environment::developing(modules[0].root()) {
+            return Err(diagnostic(
+                "KS_TOOL_ENVIRONMENT",
+                "--open-browser is for development",
+            ));
+        }
+        open_browser::ask();
+    }
     // The port kscript.json gives, where no flag says another.
     #[cfg(feature = "host")]
     let placed: Vec<String> = {
@@ -557,7 +601,11 @@ fn command(
             .chain(
                 extra
                     .iter()
-                    .filter(|flag| *flag != "--dev" && !(still && *flag == "--no-reload"))
+                    .filter(|flag| {
+                        *flag != "--dev"
+                            && !(still && *flag == "--no-reload")
+                            && !(open && *flag == "--open-browser")
+                    })
                     .cloned(),
             )
             .chain(dev.then(|| "--dev".to_owned()))
@@ -742,6 +790,14 @@ fn command(
         "bytecode" => Ok(compiled.disassemble()),
         #[cfg(feature = "host")]
         "serve" => {
+            #[cfg(feature = "ide")]
+            let (placed, front) = {
+                let mut placed = placed.to_vec();
+                let developing = modules::environment::developing(modules[0].root());
+                let front = tls::start(&mut placed, developing)
+                    .map_err(|why| diagnostic("KS_USAGE", &why))?;
+                (placed, front)
+            };
             system::configure_serve(&placed).map_err(|code| {
                 if code == memory::SETTING {
                     return failure(&code);
@@ -751,6 +807,19 @@ fn command(
                     "Check the listener and permissions with 'kscript help serve'.",
                 )
             })?;
+            #[cfg(feature = "ide")]
+            if let Some(front) = front {
+                system::behind_front(front.secret, front.public)
+                    .map_err(|why| diagnostic("KS_USAGE", &why))?;
+            }
+            #[cfg(feature = "ide")]
+            if !locked
+                && system::local()
+                && modules::environment::developing(modules[0].root())
+                && let Some(public) = placed.windows(2).find(|w| w[0] == "--public")
+            {
+                stylesheet_watch(modules[0].root().to_owned(), public[1].clone().into());
+            }
             // The page shows lines of the project. `--locked` is how a site in
             // use starts, so it never has one.
             #[cfg(feature = "ide")]
@@ -1160,6 +1229,76 @@ fn sibling(
     Some(ExitCode::from(
         status.code().and_then(|n| n.try_into().ok()).unwrap_or(1),
     ))
+}
+
+/// While a site is developed, `kscript css` runs again when a stylesheet of
+/// `--public` or a file with a ```css block changes.
+#[cfg(all(feature = "host", feature = "ide"))]
+fn stylesheet_watch(root: std::path::PathBuf, public: std::path::PathBuf) {
+    fn newest(folder: &Path, ends: &[&str], depth: usize, seen: &mut (u64, std::time::SystemTime)) {
+        let Ok(entries) = std::fs::read_dir(folder) else {
+            return;
+        };
+        for entry in entries.flatten().take(10_000) {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let Ok(meta) = entry.metadata() else { continue };
+            if meta.is_dir() {
+                if depth < 8 && !name.starts_with('.') && name != "node_modules" {
+                    newest(&entry.path(), ends, depth + 1, seen);
+                }
+            } else if ends.iter().any(|end| name.ends_with(end)) {
+                seen.0 += 1;
+                seen.1 = meta.modified().map_or(seen.1, |at| at.max(seen.1));
+            }
+        }
+    }
+    // What the command said last, so that one file is named once.
+    let mut told = String::new();
+    let mut run = move |args: &[&std::ffi::OsStr]| {
+        if let Ok(mut command) = this_program(false) {
+            // What is wrong in a stylesheet is printed by the command itself.
+            let done = command
+                .args(["css", "--keep-others"])
+                .args(args)
+                .stdin(std::process::Stdio::null())
+                .output();
+            if let Ok(done) = done {
+                let mut said = String::from_utf8_lossy(&done.stderr).into_owned();
+                if !done.status.success() {
+                    said.push_str(&String::from_utf8_lossy(&done.stdout));
+                }
+                for line in said.lines() {
+                    if !line.is_empty() && !told.contains(line) {
+                        runtime::report(format_args!("{line}"));
+                        told.push_str(line);
+                        told.push('\n');
+                    }
+                }
+            }
+        }
+    };
+    std::thread::spawn(move || {
+        let never = (0, std::time::SystemTime::UNIX_EPOCH);
+        let (mut sheets, mut blocks) = (never, never);
+        loop {
+            let mut found = never;
+            newest(&public, &[".ks.css", ".ks.scss", ".ks.sass"], 0, &mut found);
+            if found != std::mem::replace(&mut sheets, found) {
+                run(&[public.as_os_str()]);
+            }
+            let mut found = never;
+            newest(&root, &[".kscript"], 0, &mut found);
+            if found != std::mem::replace(&mut blocks, found) {
+                let target = public.join("components.css");
+                run(&[
+                    "--components".as_ref(),
+                    target.as_os_str(),
+                    root.as_os_str(),
+                ]);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        }
+    });
 }
 
 fn stylesheets(args: &[String], json_mode: bool) -> Result<ExitCode> {

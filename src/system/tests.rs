@@ -62,6 +62,21 @@ fn public_listener_accepts_every_interface_when_asked() {
 }
 
 #[test]
+fn a_listener_takes_an_ipv6_address() {
+    for (flag, value, public) in [
+        ("--listen", "[::1]:8000", false),
+        ("--listen-public", "[2001:db8::7]:8000", true),
+        ("--listen-public", "[::]:8000", true),
+    ] {
+        flags(&[flag, value]).unwrap();
+        HOST.with_borrow(|host| {
+            assert_eq!(host.public, public);
+            assert_eq!(host.listen, Some(value.parse().unwrap()));
+        });
+    }
+}
+
+#[test]
 fn failed_configuration_revokes_all_grants() {
     for invalid in [
         &["--read"][..],
@@ -72,7 +87,13 @@ fn failed_configuration_revokes_all_grants() {
         &["--write", ".", "--write", "."],
         &["--listen", "127.0.0.1:0", "--listen", "127.0.0.1:1"],
         &["--listen", "localhost:0"],
-        &["--listen", "[::1]:80"],
+        &["--listen", "[::]:80"],
+        &["--listen", "[::2]:80"],
+        &["--listen", "::1:80"],
+        &["--listen", "[::ffff:127.0.0.1]:80"],
+        &["--listen-public", "[ff02::1]:80"],
+        &["--listen-public", "[::ffff:192.0.2.7]:80"],
+        &["--listen-public", "[fe80::1%1]:80"],
         &["--listen", "0.0.0.0:0"],
         &["--listen", "127.0.0.2:1"],
         &["--listen", "127.0.0.1:65536"],
@@ -400,7 +421,7 @@ fn a_reply_after_the_deadline_is_not_begun() {
     assert_eq!(invoke("hostSend", &["late"]), Err("KS_TIMEOUT".into()));
     // Its worker still has the connection, to say so.
     let connection = HOST.with_borrow_mut(|h| h.stream.take()).unwrap();
-    failed(&connection.socket, false, "");
+    failed(&connection.socket, false, "", "");
     let mut reply = Vec::new();
     client.read_to_end(&mut reply).unwrap();
     assert!(reply.starts_with(b"HTTP/1.1 500"));

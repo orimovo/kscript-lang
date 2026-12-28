@@ -5887,7 +5887,9 @@ impl Compiler<'_, '_> {
                     && args.is_empty()
                     && self.cx.modules[self.module].http_adapter()
                 {
-                    let key = self.key(&crate::modules::policy_lines(&self.cx.modules[0]));
+                    let lines = crate::modules::policy_lines(&self.cx.modules[0])
+                        .map_err(|why| err("KS_MANIFEST", span(target), why))?;
+                    let key = self.key(&lines);
                     self.emit(Op::String(key));
                     return Ok("string".into());
                 }
@@ -5946,6 +5948,7 @@ impl Compiler<'_, '_> {
                     // With the request as a map, who asks goes into it.
                     "hostPeer" if adapter => (1, if args.is_empty() { "map?" } else { "map" }),
                     "hostTell" | "hostCookie" if adapter => (2, "bool"),
+                    "hostErrorPage" if adapter => (1, "bool"),
                     "hostCookies" if adapter => (0, "string"),
                     "hostRead" | "hostReceive" => (1, "string"),
                     "hostReadBytes" => (3, "bytes"),
@@ -6021,6 +6024,7 @@ impl Compiler<'_, '_> {
                             | "hostBodySave"
                             | "hostPeer"
                             | "hostTell"
+                            | "hostErrorPage"
                             | "hostRoute"
                             | "hostDigest"
                             | "hostCookie"

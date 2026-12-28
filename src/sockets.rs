@@ -1322,6 +1322,12 @@ impl Table {
         if (self.loopback && !ip.is_loopback()) || stream.set_nonblocking(true).is_err() {
             return;
         }
+        // An IPv6 host has a /64 of its own, so that is one address here.
+        let ip = if ip.is_loopback() || self.trust.is_proxy(ip) {
+            ip
+        } else {
+            crate::proxy::network(ip)
+        };
         let limit = self.per_ip(ip);
         if !self.closed() && self.ips.get(&ip).copied().unwrap_or(0) < limit {
             return self.start_head(stream, ip);

@@ -56,8 +56,19 @@ os.execv(zig, [zig, "cc", "-target", "{target}", f"-L{{root}}/lib", f"-F{{root}}
 """
 
 
+# C dependencies (ring, for TLS) need a compiler and an archiver for the target.
+ARCHIVER = """#!/usr/bin/env python3
+import os
+import pathlib
+import sys
+
+zig = str(pathlib.Path(__file__).resolve().parent / "ziglang/zig")
+os.execv(zig, [zig, "ar", *sys.argv[1:]])
+"""
+
+
 def write(root):
-    """Write the library stubs and the linker; return the linker's path."""
+    """Write the library stubs, the archiver and the linker; return the linker's path."""
     for name, install_name in STUBS.items():
         path = root / name
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -65,6 +76,9 @@ def write(root):
     linker = root / "macos-clang"  # rustc reads the argument style from the name
     linker.write_text(LINKER.format(target=ZIG_TARGET), encoding="utf-8")
     linker.chmod(0o755)
+    archiver = root / "macos-ar"
+    archiver.write_text(ARCHIVER, encoding="utf-8")
+    archiver.chmod(0o755)
     return linker
 
 
@@ -88,7 +102,12 @@ def main():
     with urllib.request.urlopen(URL, timeout=120) as response:
         unpack(response.read(), root)
     # SDKROOT only stops rustc looking for Xcode: the linker drops it.
-    lines = f"CARGO_TARGET_{TARGET.upper().replace('-', '_')}_LINKER={write(root)}\nSDKROOT={root}\n"
+    linker = write(root)
+    name = TARGET.replace("-", "_")
+    lines = (
+        f"CARGO_TARGET_{name.upper()}_LINKER={linker}\n"
+        f"CC_{name}={linker}\nAR_{name}={root / 'macos-ar'}\nSDKROOT={root}\n"
+    )
     if args.env:
         with args.env.open("a", encoding="utf-8") as env:
             env.write(lines)
