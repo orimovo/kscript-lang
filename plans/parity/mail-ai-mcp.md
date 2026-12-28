@@ -1,6 +1,6 @@
 # Mail, AI and MCP: old KScript against native
 
-[All areas](README.md). 50 of 56 work.
+[All areas](README.md). 52 of 56 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -24,7 +24,7 @@
 | 11-018 | Queue a normal HTML email of more than a few thousand characters | ✅ Works |  | queue.enqueue(name, note->toJson()), then let note: mail.Message = job.payload->parseJson(): checked types, up to 64 KiB. The documented note->payload() stops at 8,192 characters and does not say why |  |  |
 | 11-019 | Fake mailbox: what was sent, to one address, queued, counts, has it been sent, start again | ✅ Works |  | mail.fake(), ->record, ->hasSent, and the lists .sent and .queued with ->filter, ->count(fn) and .length (kscript-mail/src/index.kscript:36). Letter case before the @ counts in the fake mailbox Test: kscript-libraries/tests/mail-blocks.test.kscript |  |  |
 | 11-020 | In a test, the fake catches the mail that the code under test sends, also from routes and queued | ✅ Works | high | `mail.fake()`, `mail.hasSent`, `mail.sent()` and `mail.queued()` catch the mail of the program and of a site on the same provider. Test: tests/mail-people.test.kscript, tests/mail_modes.py in kscript-libraries |  |  |
-| 11-021 | Emails error log entries to an address, grouped, at most once every 5 minutes | 🔨 Partly | medium | Native has no log and no log providers (01-076, 01-078). In a script a catch can mail the failure, and shared.take(limit: 1, per: 5m) keeps it to one mail in 5 minutes | No grouping: later errors are dropped, not listed. Failures that cannot be caught, and failed web requests (06-074), are never mailed |  |
+| 11-021 | Emails error log entries to an address, grouped, at most once every 5 minutes | 🔨 Partly | medium | In a script a catch can mail the failure, and shared.take(limit: 1, per: 5m) keeps it to one mail in 5 minutes | No mail target for log entries and no grouping: later errors are dropped, not listed. Failures that cannot be caught, and failed web requests (06-074), are never mailed |  |
 | 11-022 | The editor suggests the mail calls and the checks of the fake | ✅ Works |  | kscript complete and the language server list compose, send, hasSent and record from the library Test: tests/completion.rs |  |  |
 | 11-023 | Ask a language model a question and use the answer | ✅ Works |  | ai.chat(endpoint, model, messages, token:, limit:) returns ok, text and code (kscript-ai/src/index.kscript:32). A long prompt is a multi-line text Test: kscript-libraries/tests/ai.py |  |  |
 | 11-024 | Wait for an answer that takes more than a few seconds | ✅ Works | high | `ai.ask` waits 2 minutes, and `timeout:` up to 15 minutes. Test: tests/ai_slow.py in kscript-libraries |  |  |
@@ -36,7 +36,7 @@
 | 11-030 | Be told when an answer was cut off at the token limit | ✅ Works | medium | The answer says why it stopped, such as the token limit. Test: tests/ai-stop.test.kscript (run by tests/ai.py) in kscript-libraries |  |  |
 | 11-031 | Know why the model failed: wrong key, wrong model name, rate limit, declined and the reason | ✅ Works | medium | `ai.AiError` has a code, the status, the message and the request id. Test: tests/ai_errors.py in kscript-libraries |  |  |
 | 11-032 | Try again by itself after a rate limit, overload or dropped connection | ✅ Works | medium | The provider tries again by itself, with `retries` from 0 to 5. Test: tests/ai_errors.py in kscript-libraries |  |  |
-| 11-033 | Key, address and default model come from the environment | 🔨 Partly | medium | The provider settings take `key`, `keyFile` or `keyEnv`, `origin` or `originEnv`, and `model` or `modelEnv`. Test: tests/ai_config.py in kscript-libraries | `keyEnv` does not work with `kscript --service`, which gives the provider no variables |  |
+| 11-033 | Key, address and default model come from the environment | ✅ Works, written differently | medium | The provider settings take `keyEnv`, `originEnv` and `modelEnv`, and `"passVariables"` in kscript-services.json hands those variables to the provider, also under `--service` (lang #577). Test: tests/service_variables.rs | | |
 | 11-034 | Claude works without naming a server or a model | ✅ Works, written differently | medium | An entry with `"adapter": "claude"` and a key; the address and the model have defaults. Test: tests/ai_config.py in kscript-libraries |  |  |
 | 11-035 | Sign in with the ant command instead of a key | ✅ Works, written differently | low | `"ant": "/path/to/ant"` in the entry, in place of a key. Test: tests/ai_config.py in kscript-libraries |  |  |
 | 11-036 | A second model answers when the first declines | ✅ Works |  | One line: let reply = first.ok ? first : ai.chat(endpoint, "second-model", turns). A declined question is code protocol, as is any other unreadable answer |  |  |
