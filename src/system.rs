@@ -3269,7 +3269,7 @@ fn gone(error: &io::Error) -> bool {
 /// How files and folders are opened, in the numbers of each system. Nothing here
 /// follows a link, and nothing waits, as opening a pipe does for its other end.
 #[cfg(target_os = "linux")]
-mod flags {
+pub(crate) mod flags {
     const ARM: bool = cfg!(any(target_arch = "aarch64", target_arch = "arm"));
     const NO_LINK: i32 = if ARM { 0o100_000 } else { 0o400_000 };
     pub const FILE: i32 = NO_LINK | 0o4000;
@@ -3280,7 +3280,7 @@ mod flags {
 }
 
 #[cfg(all(unix, not(target_os = "linux")))]
-mod flags {
+pub(crate) mod flags {
     pub const FILE: i32 = 0x104;
     pub const FOLDER: i32 = 0x4010_0100;
     pub const OTHER: [i32; 3] = [6, 62, 102];
