@@ -52,14 +52,11 @@ pub(crate) fn dispatch(command: &str, args: &[String]) -> Result<Option<Value>> 
     }
     if opts.write {
         // A program that no grant could name is told now, not at a deployment.
-        for (name, target) in &registry.targets {
-            // A run environment is asked for its setup, which holds them also
-            // when its plan cannot be made yet.
-            let plan = target.provider != "kscript/run";
-            if let Ok(found) = registry.evaluate(name, target, plan) {
-                programs_first(&found["deploying"])?;
-            }
-        }
+        // The blocks share one time limit, so a lock is not held for each.
+        let check = || listed_programs(&registry);
+        #[cfg(feature = "host")]
+        let check = || crate::system::with_plan_deadline(check);
+        check()?;
         registry.verify(command, true, false)?;
         return Ok(Some(json!({"command":command,"locked":true})));
     }
@@ -316,6 +313,40 @@ impl<'a> Options<'a> {
             steps,
         })
     }
+}
+
+/// Refuses a program that no grant could name, in every target. A target that
+/// cannot be asked now is named, and it does not stop the lock.
+fn listed_programs(registry: &registry::Registry) -> Result<()> {
+    for (name, target) in &registry.targets {
+        // A run environment is asked for its setup, which holds them also
+        // when its plan cannot be made yet.
+        let plan = target.provider != "kscript/run";
+        match registry.evaluate(name, target, plan) {
+            Ok(found) => {
+                programs_first(&found["deploying"])?;
+            }
+            Err(failed) => crate::runtime::report(format_args!(
+                "Could not check the deploy programs of {} ({})",
+                crate::terminal::clean(name),
+                plain_code(&failed)
+            )),
+        }
+    }
+    Ok(())
+}
+
+/// A block can throw a failure with a code of its own words. Only a diagnostic
+/// code is printed.
+fn plain_code(failed: &Value) -> &str {
+    let plain = |byte: u8| byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'_';
+    failed["code"]
+        .as_str()
+        .filter(|code| {
+            code.strip_prefix("KS_")
+                .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(plain))
+        })
+        .unwrap_or("KS_THROW")
 }
 
 /// The programs of `steps(deploy:)`: a command line, or a list of its words.
