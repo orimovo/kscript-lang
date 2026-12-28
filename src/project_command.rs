@@ -51,6 +51,15 @@ pub(crate) fn dispatch(command: &str, args: &[String]) -> Result<Option<Value>> 
         return Ok(Some(registry.list(command)));
     }
     if opts.write {
+        // A program that no grant could name is told now, not at a deployment.
+        for (name, target) in &registry.targets {
+            // A run environment is asked for its setup, which holds them also
+            // when its plan cannot be made yet.
+            let plan = target.provider != "kscript/run";
+            if let Ok(found) = registry.evaluate(name, target, plan) {
+                programs_first(&found["deploying"])?;
+            }
+        }
         registry.verify(command, true, false)?;
         return Ok(Some(json!({"command":command,"locked":true})));
     }
@@ -311,7 +320,12 @@ impl<'a> Options<'a> {
 
 /// The programs of `steps(deploy:)`: a command line, or a list of its words.
 fn programs_first(listed: &Value) -> Result<Vec<Vec<String>>> {
-    let invalid = || error("KS_GRANT", "Invalid program before the deployment");
+    let invalid = || {
+        error(
+            "KS_GRANT",
+            "steps(deploy:) takes at most 16 programs, each named without a folder",
+        )
+    };
     if listed.is_null() {
         return Ok(Vec::new());
     }
@@ -588,6 +602,8 @@ fn execute(
         ));
     }
     for words in first {
+        // The secrets of the plan lie ready, and another command clears old folders.
+        files.touch();
         let name = &words[0];
         let args = stdio::from_json(json!(words[1..])).map_err(|_| grant())?;
         let until = Instant::now() + Duration::from_secs(STEP_SECONDS);
