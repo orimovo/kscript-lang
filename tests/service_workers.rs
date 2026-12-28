@@ -143,9 +143,10 @@ if not http.respond(req, req.status, io.readText("name.txt") + req.path + req.bo
         }
         // Hold one worker inside the body read. A second worker can fail and
         // then serve another request before the first client's deadline.
+        // check reads to EOF, so both successful requests ask for closure.
         let mut first = send(
             address,
-            "POST /first HTTP/1.1\r\nHost: local\r\nContent-Length: 2\r\n\r\na",
+            "POST /first HTTP/1.1\r\nHost: local\r\nConnection: close\r\nContent-Length: 2\r\n\r\na",
         );
         for (path, code) in [("write", "KS_GRANT"), ("fail", "Request")] {
             let _request = send(
@@ -155,7 +156,10 @@ if not http.respond(req, req.status, io.readText("name.txt") + req.path + req.bo
             assert_eq!(crate::support::program::logged(&line()), code);
         }
         check(
-            send(address, "GET /second HTTP/1.1\r\nHost: local\r\n\r\n"),
+            send(
+                address,
+                "GET /second HTTP/1.1\r\nHost: local\r\nConnection: close\r\n\r\n",
+            ),
             "public/second",
         );
         first.write_all(b"b").unwrap();
