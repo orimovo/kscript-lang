@@ -1,4 +1,4 @@
-name: Preflight Linux x64
+name: Reusable - Preflight Linux x64
 on:
   workflow_call:
 permissions:

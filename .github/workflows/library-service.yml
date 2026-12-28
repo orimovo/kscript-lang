@@ -1,4 +1,4 @@
-name: Library test service
+name: Reusable - Library test service
 # Standalone compatibility always builds locally. CI can reuse the same locked
 # service build if both the PR inputs and service build inputs on libraries main still match.
 on:

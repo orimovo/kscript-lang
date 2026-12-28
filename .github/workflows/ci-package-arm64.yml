@@ -1,4 +1,4 @@
-name: Linux and Windows ARM64 packages
+name: Reusable - ARM64 packages
 on:
   workflow_call:
     inputs:

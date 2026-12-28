@@ -1,4 +1,4 @@
-name: Preflight Windows x64
+name: Reusable - Preflight Windows x64
 on:
   workflow_call:
 permissions:
