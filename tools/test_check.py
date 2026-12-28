@@ -237,7 +237,7 @@ class CatalogueChecks(unittest.TestCase):
     def test_service_and_soak_preflight_keep_local_builds(self):
         root = Path(__file__).resolve().parents[1] / ".github/workflows"
         service = (root / "library-service.yml").read_text()
-        save = (root / "prebuild.yml").read_text()
+        save = (root / "prebuild-linux.yml").read_text()
         restore = (root / "ci.yml").read_text().split("\n  soak-build:")[1].split("\n  soak:")[0]
         self.assertIn("service-linux-x64-rust-1.95.0-release-v2-${{ steps.inputs.outputs.key || steps.main.outputs.commit }}", service)
         self.assertIn("preflight-key: *service-key", service)

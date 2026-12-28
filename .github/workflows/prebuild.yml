@@ -9,113 +9,30 @@ concurrency:
   group: preflight-archives-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
-# A warning stops the build. Every workflow that shares a cache or a prebuilt
-# archive sets the same, as both are keyed on it.
-env:
-  RUSTFLAGS: -D warnings
-  KSCRIPT_TEST_DENY_WARNINGS: '1'
-
 jobs:
-  archive:
+  package-linux-x64:
     if: github.event.pull_request.head.repo.id == github.event.repository.id
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, macos-15, windows-2022]
-        suite: [default, host]
-        include:
-          - {os: macos-15, suite: parallel}
-          - {os: windows-2022, suite: parallel}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
-    env:
-      KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
-      KSCRIPT_FAST_TARGET: ${{ matrix.os == 'ubuntu-24.04' && 'x86_64-unknown-linux-musl' || '' }}
-      KSCRIPT_TEST_NO_OPT: '1'
-      CARGO_PROFILE_DEV_DEBUG: '0'
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ github.event.pull_request.head.sha }}
-          persist-credentials: false
-      - if: runner.os == 'Linux'
-        run: rustup target add x86_64-unknown-linux-musl
-      - run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/nextest.py
-      - id: identity
-        shell: bash
-        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -I tools/archive_key.py ${{ matrix.suite }} >> "$GITHUB_OUTPUT"
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
-        with:
-          cache-bin: 'false'
-          shared-key: frontend-frontend
-          save-if: false
-      - if: matrix.suite == 'default'
-        run: cargo nextest archive --locked --archive-file target/tests.tar.zst
-      - if: matrix.suite == 'parallel'
-        run: cargo nextest archive --locked --archive-file target/tests.tar.zst --features parallel-exec,host --bin kscript --test it
-      - if: matrix.suite == 'host'
-        shell: bash
-        run: |
-          mkdir -p target
-          rustc --edition=2024 tools/host_test_rustc.rs -o target/host-test-rustc.exe
-      - if: matrix.suite == 'host'
-        env:
-          RUSTC_WORKSPACE_WRAPPER: ${{ github.workspace }}/target/host-test-rustc.exe
-        run: cargo nextest archive --locked --archive-file target/tests.tar.zst --features host,lsp,mcp,fmt,debug,ide,fast-build --bins --tests
-      - uses: orimovo/scurry@latest
-        with:
-          role: preflight
-          preflight: save
-          preflight-early: true
-          preflight-path: target/tests.tar.zst
-          preflight-key: ${{ steps.identity.outputs.key }}
-          preflight-exclude: site/locales
+    uses: ./.github/workflows/prebuild-linux.yml
 
-  profile:
+  package-linux-arm64:
     if: github.event.pull_request.head.repo.id == github.event.repository.id
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, ubuntu-24.04-arm, windows-2022, windows-11-arm]
-        profile: [minimal, dev]
-        include:
-          - {os: ubuntu-24.04, profile: static}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
-    env:
-      KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
-      KSCRIPT_FAST_TARGET: ${{ matrix.os == 'ubuntu-24.04' && 'x86_64-unknown-linux-musl' || '' }}
-      KSCRIPT_TEST_NO_OPT: '1'
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ github.event.pull_request.head.sha }}
-          persist-credentials: false
-      - if: matrix.os == 'ubuntu-24.04'
-        run: rustup target add x86_64-unknown-linux-musl
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
-        with:
-          cache-bin: 'false'
-          # Main writes key + job ID. A plain key here would append "profile".
-          shared-key: >-
-            ${{ matrix.os == 'ubuntu-24.04-arm' && 'package-debian-12-package-linux-arm64' ||
-                matrix.os == 'windows-11-arm' && 'package-debian-12-package-native' ||
-                matrix.profile == 'static' && 'package-debian-12-static-package' ||
-                matrix.os == 'ubuntu-24.04' && matrix.profile == 'minimal' && 'package-debian-12-minimal-package-linux-minimal' ||
-                matrix.os == 'ubuntu-24.04' && 'package-debian-12-package-linux-dev' ||
-                matrix.profile == 'minimal' && 'package-debian-12-minimal-package' ||
-                'package-debian-12-package' }}
-          save-if: false
-      - run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/catalogue.py fetch --services --output target
-      - name: Compile the CI profile
-        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -I tools/ci_profile.py build ${{ matrix.profile }}
-      - name: Check native Windows ARM packages
-        if: matrix.os == 'windows-11-arm'
-        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/dist.py --bin-dir target/release --output dist ${{ matrix.profile == 'minimal' && '--production' || '' }}
-      - uses: ./.github/actions/ci-profile
-        with:
-          mode: save
-          profile: ${{ matrix.profile }}
+    uses: ./.github/workflows/prebuild-package.yml
+    with:
+      os: ubuntu-24.04-arm
+
+  package-windows-x64:
+    if: github.event.pull_request.head.repo.id == github.event.repository.id
+    uses: ./.github/workflows/prebuild-windows.yml
+
+  package-windows-arm64:
+    if: github.event.pull_request.head.repo.id == github.event.repository.id
+    uses: ./.github/workflows/prebuild-package.yml
+    with:
+      os: windows-11-arm
+
+  package-macos-arm64:
+    if: github.event.pull_request.head.repo.id == github.event.repository.id
+    uses: ./.github/workflows/prebuild-macos.yml
 
   package-intel:
     permissions:
@@ -125,90 +42,3 @@ jobs:
     uses: ./.github/workflows/intel.yml
     with:
       save: true
-
-  macos-binaries:
-    if: github.event.pull_request.head.repo.id == github.event.repository.id
-    runs-on: ubuntu-24.04
-    timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        profile: [prod, dev]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ github.event.pull_request.head.sha }}
-          persist-credentials: false
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
-        with:
-          cache-bin: 'false'
-          key: ${{ matrix.profile == 'dev' && 'macos-binaries' || 'macos-production' }}
-          save-if: false
-      - run: python3 -B tools/macos_cross.py --env "$GITHUB_ENV"
-      - run: python3 -I tools/ci_profile.py build macos-${{ matrix.profile }}
-      - uses: ./.github/actions/ci-profile
-        with:
-          mode: save
-          profile: macos-${{ matrix.profile }}
-
-  library-service:
-    if: github.event.pull_request.head.repo.id == github.event.repository.id
-    uses: ./.github/workflows/library-service.yml
-    with:
-      preflight: save
-
-  soak:
-    if: github.event.pull_request.head.repo.id == github.event.repository.id
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    env:
-      KSCRIPT_FAST_TARGET: x86_64-unknown-linux-musl
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ github.event.pull_request.head.sha }}
-          persist-credentials: false
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
-        with:
-          cache-bin: 'false'
-          shared-key: soak-soak-build
-          save-if: false
-      - run: rustup target add x86_64-unknown-linux-musl
-      - run: cargo build --locked --release --features host,fast-build --bin kscript
-      - uses: orimovo/scurry@latest
-        with:
-          role: preflight
-          preflight: save
-          preflight-early: true
-          preflight-key: soak-host-fast-build-musl
-          preflight-path: target/release/kscript
-
-  site-cli:
-    if: github.event.pull_request.head.repo.id == github.event.repository.id
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    env:
-      KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ github.event.pull_request.head.sha }}
-          persist-credentials: false
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
-        with:
-          cache-bin: 'false'
-          shared-key: docs-build
-          save-if: false
-      - run: python3 -B tools/catalogue.py fetch --output target
-      - name: Build the site CLI with debug checks and level-one optimisation
-        run: |
-          rustc --edition=2024 tools/host_test_rustc.rs -o target/site-rustc
-          RUSTC_WORKSPACE_WRAPPER="$PWD/target/site-rustc" cargo build --locked --features ide --bin kscript
-      - name: Save site compiler
-        uses: orimovo/scurry@latest
-        with:
-          role: preflight
-          preflight: save
-          preflight-early: true
-          preflight-key: docs-debug-ide-level-one
-          preflight-path: target/debug/kscript
