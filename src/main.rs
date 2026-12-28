@@ -797,6 +797,13 @@ fn command(
             if front {
                 system::behind_front();
             }
+            #[cfg(feature = "ide")]
+            if !locked
+                && modules::environment::developing(modules[0].root())
+                && let Some(public) = placed.windows(2).find(|w| w[0] == "--public")
+            {
+                stylesheet_watch(modules[0].root().to_owned(), public[1].clone().into());
+            }
             // The page shows lines of the project. `--locked` is how a site in
             // use starts, so it never has one.
             #[cfg(feature = "ide")]
@@ -1206,6 +1213,67 @@ fn sibling(
     Some(ExitCode::from(
         status.code().and_then(|n| n.try_into().ok()).unwrap_or(1),
     ))
+}
+
+/// While a site is developed, `kscript css` runs again when a stylesheet of
+/// `--public` or a file with a ```css block changes.
+#[cfg(all(feature = "host", feature = "ide"))]
+fn stylesheet_watch(root: std::path::PathBuf, public: std::path::PathBuf) {
+    fn newest(folder: &Path, ends: &[&str], depth: usize, seen: &mut (u64, std::time::SystemTime)) {
+        let Ok(entries) = std::fs::read_dir(folder) else {
+            return;
+        };
+        for entry in entries.flatten().take(10_000) {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let Ok(meta) = entry.metadata() else { continue };
+            if meta.is_dir() {
+                if depth < 8 && !name.starts_with('.') && name != "node_modules" {
+                    newest(&entry.path(), ends, depth + 1, seen);
+                }
+            } else if ends.iter().any(|end| name.ends_with(end)) {
+                seen.0 += 1;
+                seen.1 = meta.modified().map_or(seen.1, |at| at.max(seen.1));
+            }
+        }
+    }
+    let run = |args: &[&std::ffi::OsStr]| {
+        if let Ok(mut command) = this_program(false) {
+            // What is wrong in a stylesheet is printed by the command itself.
+            let done = command
+                .arg("css")
+                .args(args)
+                .stdin(std::process::Stdio::null())
+                .output();
+            if let Ok(done) = done
+                && !done.status.success()
+            {
+                let said = String::from_utf8_lossy(&done.stdout);
+                runtime::report(format_args!("{}", said.trim()));
+            }
+        }
+    };
+    std::thread::spawn(move || {
+        let never = (0, std::time::SystemTime::UNIX_EPOCH);
+        let (mut sheets, mut blocks) = (never, never);
+        loop {
+            let mut found = never;
+            newest(&public, &[".ks.css", ".ks.scss", ".ks.sass"], 0, &mut found);
+            if found != std::mem::replace(&mut sheets, found) {
+                run(&[public.as_os_str()]);
+            }
+            let mut found = never;
+            newest(&root, &[".kscript"], 0, &mut found);
+            if found != std::mem::replace(&mut blocks, found) {
+                let target = public.join("components.css");
+                run(&[
+                    "--components".as_ref(),
+                    target.as_os_str(),
+                    root.as_os_str(),
+                ]);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        }
+    });
 }
 
 fn stylesheets(args: &[String], json_mode: bool) -> Result<ExitCode> {

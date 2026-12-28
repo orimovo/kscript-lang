@@ -5392,6 +5392,12 @@ impl<'a> Parser<'a> {
             if self.text().starts_with('@') {
                 return Err(self.attribute_error("Block fields take /// docs, not attributes"));
             }
+            // The styles of a view. `kscript css --components` collects them
+            // into one file, and the program holds nothing of them.
+            if typed && self.text().starts_with("```css") {
+                self.expr(0)?;
+                continue;
+            }
             let markup = is_markup(self.text());
             let mut child =
                 if typed && children.is_empty() && self.text() == "let" && self.word_follows() {

@@ -12,7 +12,8 @@ use std::{
     process::ExitCode,
 };
 
-const USAGE: &str = "Use kscript-css [FILE|DIR]... [--out DIR] [--var name=value] [--json].";
+const USAGE: &str =
+    "Use kscript-css [FILE|DIR]... [--out DIR] [--var name=value] [--components FILE] [--json].";
 /// Most directory entries and folder levels one run visits.
 const ENTRY_LIMIT: usize = 100_000;
 const DEPTH_LIMIT: usize = 64;
@@ -28,6 +29,8 @@ fn usage() -> Value {
 struct Options {
     inputs: Vec<PathBuf>,
     out: Option<PathBuf>,
+    /// The one file for the ```css blocks of the views.
+    components: Option<PathBuf>,
     vars: css::Vars,
 }
 
@@ -43,6 +46,7 @@ fn options(args: Vec<std::ffi::OsString>) -> Result<Options, Value> {
     let mut options = Options {
         inputs: Vec::new(),
         out: None,
+        components: None,
         vars: css::Vars::new(),
     };
     while let Some(arg) = args.next() {
@@ -50,6 +54,13 @@ fn options(args: Vec<std::ffi::OsString>) -> Result<Options, Value> {
             let folder = args.next().filter(|s| !s.is_empty()).ok_or_else(usage)?;
             if folder.to_string_lossy().starts_with("--")
                 || options.out.replace(folder.into()).is_some()
+            {
+                return Err(usage());
+            }
+        } else if arg == "--components" {
+            let file = args.next().filter(|s| !s.is_empty()).ok_or_else(usage)?;
+            if file.to_string_lossy().starts_with("--")
+                || options.components.replace(file.into()).is_some()
             {
                 return Err(usage());
             }
@@ -268,6 +279,82 @@ fn compile(job: &Job, vars: &css::Vars) -> Result<String, Value> {
     })
 }
 
+/// The ```css blocks of the `.kscript` files below `folder`, in the order of
+/// the paths. A package in a folder of its own brings none.
+fn blocks(folder: &Path, depth: usize, seen: &mut usize, out: &mut String) -> Result<(), Value> {
+    if depth > DEPTH_LIMIT {
+        return Err(error("KS_LIMIT", "Folders are nested too deeply"));
+    }
+    let mut paths = BTreeSet::new();
+    for entry in fs::read_dir(folder).map_err(|_| input_error(folder))? {
+        paths.insert(entry.map_err(|_| input_error(folder))?.path());
+    }
+    for path in paths {
+        *seen += 1;
+        if *seen > ENTRY_LIMIT {
+            return Err(error("KS_LIMIT", "Too many files. Name a smaller folder"));
+        }
+        let Ok(meta) = path.symlink_metadata() else {
+            continue;
+        };
+        let name = path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        if meta.is_dir() {
+            if !name.starts_with('.')
+                && name != "node_modules"
+                && !path.join("kscript.json").exists()
+            {
+                blocks(&path, depth + 1, seen, out)?;
+            }
+        } else if meta.is_file() && name.ends_with(".kscript") {
+            let source = fs::read_to_string(&path).map_err(|_| input_error(&path))?;
+            let mut inside = false;
+            for line in source.lines() {
+                match line.trim() {
+                    "```css" => inside = true,
+                    "```" => inside = false,
+                    _ if inside => {
+                        out.push_str(line);
+                        out.push('\n');
+                    }
+                    _ => {}
+                }
+            }
+            if out.len() > css::SOURCE_LIMIT {
+                return Err(error("KS_LIMIT", "The style blocks are too large together"));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn components(options: &Options, target: &Path) -> Result<Vec<Value>, Value> {
+    let (mut source, mut seen) = (String::new(), 0);
+    for input in &options.inputs {
+        blocks(input, 0, &mut seen, &mut source)?;
+    }
+    let css = css::compile(&source, false, false, &options.vars).map_err(|refused| {
+        json!({"code":"KS_CSS","message":refused.message,"file":"the ```css blocks","line":refused.line})
+    })?;
+    // A project without style blocks gets no file.
+    if source.is_empty() && !target.exists() {
+        return Ok(vec![]);
+    }
+    let job = Job {
+        source: PathBuf::new(),
+        root: None,
+        target: target.to_owned(),
+    };
+    check_target(&job)?;
+    write(std::slice::from_ref(&job), &[css])?;
+    Ok(vec![
+        json!({"source":"```css blocks","target":shown(target)}),
+    ])
+}
+
 fn output_error(path: &Path) -> Value {
     error("KS_CSS", format!("Cannot write {}", shown(path)))
 }
@@ -374,6 +461,9 @@ fn run(args: Vec<std::ffi::OsString>) -> Result<Vec<Value>, Value> {
         _ => return Err(error("KS_ENVIRONMENT", "Use prod, dev, local or ci.")),
     }
     let options = options(args)?;
+    if let Some(target) = &options.components {
+        return components(&options, target);
+    }
     let jobs = jobs(&options)?;
     // Every stylesheet compiles and every target is allowed before any write.
     let mut built = Vec::with_capacity(jobs.len());

@@ -159,3 +159,10 @@ Limits are 8,192 source characters, 64 variables, 64 rules, 8 selectors in a gro
 ## Reference
 
 See [`kscript css`](language.md#stylesheets-kscript-css), [kscript/style](https://kscript.orimovo.co.uk/docs/lib/style/) and [kscript/http](https://kscript.orimovo.co.uk/docs/lib/http/).
+
+## Styles beside a view, and while serving
+
+A view or component may hold a ```` ```css ```` block beside its markup. The program ignores it. `kscript css --components public/components.css` writes the blocks of all `.kscript` files to one file, which the page links. The rules are not scoped to the view.
+
+`kscript serve --public public` compiles the stylesheets of that folder, and the blocks into `components.css`, again on each change. It does so only in development and without `--locked`.
+
