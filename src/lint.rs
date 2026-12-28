@@ -143,13 +143,19 @@ pub(crate) fn asks_to_fail(entry: &Module) -> bool {
     })
 }
 
-/// The one warning of the production command: what a response leaves out. It
-/// guards what is sent, so only a comment on the line takes it away.
+/// The warnings of the production command: what a response leaves out, and a
+/// method that callers without its type do not get. Both are about what a
+/// request does, so only a comment on the line takes one away.
 #[cfg(not(feature = "lsp"))]
-pub(crate) fn skipped(graph: &[Module], notes: &[Value]) -> Vec<Value> {
+pub(crate) fn guarding(graph: &[Module], notes: &[Value]) -> Vec<Value> {
     let mut found: Vec<_> = notes
         .iter()
-        .filter(|note| note["code"] == "KS_SKIPPED")
+        .filter(|note| {
+            matches!(
+                note["code"].as_str(),
+                Some("KS_SKIPPED" | "KS_BUILT_IN_NAME")
+            )
+        })
         .cloned()
         .collect();
     found.retain(|note| {
@@ -162,7 +168,7 @@ pub(crate) fn skipped(graph: &[Module], notes: &[Value]) -> Vec<Value> {
         let line = line_of(&starts, at);
         !allows(&module.source, &starts)
             .iter()
-            .any(|allow| allow.line == line && allow.code == "KS_SKIPPED")
+            .any(|allow| allow.line == line && note["code"] == allow.code)
     });
     found
 }

@@ -569,6 +569,7 @@ fn the_strict_standard_warns_of_an_error_nothing_catches() {
 }
 
 /// Also through imports, with the errors that can come out by name.
+#[cfg(feature = "lsp")]
 #[test]
 fn the_strict_standard_follows_imports_and_names_the_errors() {
     let lib = "export error Stock { left: int }\nexport error Payment { code: string }\n\
