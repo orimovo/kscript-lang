@@ -1076,8 +1076,12 @@ fn until_next_look(budget: Duration) -> Duration {
 /// up as soon as the client of a long request has left.
 pub(crate) fn receive<T>(from: &mpsc::Receiver<T>, deadline: Instant) -> Checked<Option<T>> {
     loop {
-        let budget = deadline.saturating_duration_since(Instant::now());
-        match from.recv_timeout(until_next_look(budget)) {
+        let mut budget = until_next_look(deadline.saturating_duration_since(Instant::now()));
+        // A Ctrl+C that reaches this process alone ends no wait by itself.
+        if crate::meter::tidy::watching() {
+            budget = budget.min(Duration::from_millis(50));
+        }
+        match from.recv_timeout(budget) {
             Ok(sent) => return Ok(Some(sent)),
             Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(None),
             Err(mpsc::RecvTimeoutError::Timeout) => check(deadline)?,

@@ -452,7 +452,13 @@ pub mod orphan {
 /// process at once, and so does the end of `CAP` seconds. Each way the exit
 /// status is `STATUS`.
 pub mod tidy {
-    use std::sync::atomic::{AtomicU8, Ordering::SeqCst};
+    use std::{
+        sync::{
+            OnceLock,
+            atomic::{AtomicU8, Ordering::SeqCst},
+        },
+        time::{Duration, Instant},
+    };
 
     /// What a shell tells of a command that Ctrl-C ended.
     pub const STATUS: i32 = 130;
@@ -461,6 +467,18 @@ pub mod tidy {
     const TAKEN: u8 = 2;
     const WATCHED: u8 = 4;
     static STATE: AtomicU8 = AtomicU8::new(0);
+    /// How often a thread of its own looks for the signal, to note its time.
+    const LOOK: Duration = Duration::from_millis(50);
+    /// Kept of `CAP` for what follows a program that had to be stopped, and for
+    /// the time it took to notice the signal.
+    const MARGIN: Duration = Duration::from_millis(500);
+    static SINCE: OnceLock<Instant> = OnceLock::new();
+
+    /// After a Ctrl+C, when a program that the script started has to be done:
+    /// none may run on once the process has ended.
+    pub fn ends() -> Option<Instant> {
+        came().then(|| *SINCE.get_or_init(Instant::now) + Duration::from_secs(CAP.into()) - MARGIN)
+    }
 
     pub fn watching() -> bool {
         STATE.load(SeqCst) & WATCHED != 0
@@ -574,6 +592,13 @@ pub mod tidy {
     pub fn watch() {
         if STATE.fetch_or(WATCHED, SeqCst) == 0 {
             system::watch();
+            // Without the thread, the time is noted when it is first asked for.
+            let _ = std::thread::Builder::new().spawn(|| {
+                while !came() {
+                    std::thread::sleep(LOOK);
+                }
+                SINCE.get_or_init(Instant::now);
+            });
         }
     }
 }

@@ -1571,6 +1571,7 @@ try {
 | Rights | Those of the script. A `finally` can do what it could do before |
 | Time | 5 seconds from the signal. Then the process ends, also in the middle of a `finally` |
 | A second Ctrl+C | Ends at once |
+| A program that the script started | It is stopped with the wait for it. One that a `finally` starts has what is left of the 5 seconds |
 | A wait | `sleep`, a question and a transfer end for it, so `finally` has its time. A call that cannot be ended holds the program until it returns or the 5 seconds are over |
 | Not covered | SIGTERM and SIGHUP, a site, a built worker that runs jobs, which [finishes its job](queues.md) instead, `kscript test`, `shell`, `schedule` and `worker` of the developer CLI, and a run whose environment has `steps` or `services` |
 

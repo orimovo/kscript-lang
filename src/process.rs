@@ -698,6 +698,8 @@ fn finish(
         return Err(LIMIT);
     }
     let permit = Permit::acquire()?;
+    // After a Ctrl+C a program has what is left of the time of the stop.
+    let deadline = crate::meter::tidy::ends().map_or(deadline, |end| deadline.min(end));
     remaining(deadline)?;
     let input = input.map(String::into_bytes);
     // A program ends with this process, however that is stopped. One that
@@ -730,7 +732,13 @@ fn finish(
         .stdout(output())
         .stderr(output());
     let mut child = start(&mut command).map_err(|_| "KS_IO")?;
+    // A second Ctrl+C, and the end of the time of the first, kill it too. A
+    // guard does that itself once this process is gone, and killing the guard
+    // would leave its program running.
+    let tie = !guarded && crate::meter::tidy::watching();
+    let tied = tie.then(|| crate::meter::orphan::tie(child.id()));
     let result = collect(&mut child, deadline, &permit, input, held);
+    drop(tied);
     drop(keep);
     if result.is_err() {
         // A guard ends its program once the input closes.

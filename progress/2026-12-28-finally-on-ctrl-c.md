@@ -10,6 +10,10 @@
   keeps its right to ask.
 - Size and time: see [performance](../docs/performance.md).
 
+- A program that `hostProcess` started does not outlive the run: the stop ends the wait
+  for it, a program that `finally` starts has what is left of the time, and on Unix a
+  second signal kills it.
+
 ## Not verified
 
 - Windows: the console handler has never run. macOS is left to CI.
