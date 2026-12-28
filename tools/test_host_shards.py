@@ -17,7 +17,7 @@ class HostShards(unittest.TestCase):
         self.assertNotIn("threads-required", config)
 
     def test_default_shards_cover_every_name_and_reserve_extra_suite_time(self):
-        for platform, count in (("linux", 8), ("darwin", 10), ("win32", 12)):
+        for platform, count in (("linux", 11), ("darwin", 13), ("win32", 16)):
             times = default_durations(platform)
             cases = [("it", name) for name in times] + [("lib", "new"), ("bin", "new")]
             parts = [partition(cases, times, i, count, default=True, platform=platform) for i in range(1, count + 1)]
