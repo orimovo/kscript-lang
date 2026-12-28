@@ -8,7 +8,7 @@ programs and on the health request of the starter. No budget or baseline changed
 | Cut | Cost |
 | --- | --- |
 | The GNU template packs its relocations (`-z pack-relative-relocs`), as musl does | None measured. It needs glibc 2.36, which [built programs](../docs/install.md) need already |
-| A written map compares up to 32 keys one by one, also with an index (`SCAN` in `src/maps.rs`) | A missed key in a map of 9 to 32 keys is compared with each |
+| A written map compares up to 32 keys one by one, also with an index (`SCAN` in `src/maps.rs`, 12 since the follow-up) | A missed key in a map of 9 to 32 keys is compared with each |
 
 Keys are unique, so the search finds the same place with or without the index.
 Order, errors and memory charges are as before.
