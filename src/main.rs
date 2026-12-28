@@ -75,6 +75,8 @@ mod image_codec;
 #[cfg(feature = "docs")]
 mod project_docs;
 mod room;
+#[cfg(any(feature = "fast-build", test))]
+mod template_delta;
 // Plan step 11 prototype. No build can read or write one yet.
 #[cfg(feature = "lsp")]
 mod in_place;
