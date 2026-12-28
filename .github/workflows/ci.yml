@@ -343,11 +343,11 @@ jobs:
 
   # Linux only: the instruction profiler counts what built applications run.
   package-growth:
+    needs: platforms
     strategy:
       fail-fast: false
       matrix:
         half: [0, 1]
-    needs: platforms
     if: needs.platforms.outputs.docs != 'true'
     permissions:
       contents: read
