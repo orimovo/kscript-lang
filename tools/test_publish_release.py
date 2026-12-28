@@ -110,6 +110,16 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertIn("uses: ./.github/workflows/docs-site.yml", ci.split("\n  site:\n")[1].split("\n\n")[0])
         self.assertRegex(ci.split("\n  ci-ok:\n")[1], r"needs: \[.*\bsite\b.*\]")
 
+    def test_publish_compares_every_platform_digest_before_publishing(self):
+        text = (TOOLS.parent / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        built = text[text.index("\n  package:"):text.index("\n  macos-binaries:")]
+        platforms = re.findall(r"platform: ([a-z0-9-]+) }", built)
+        publish = text[text.index("\n  publish:"):]
+        for platform in platforms:
+            self.assertIn(f"needs.package.outputs.{platform} }}}}", publish)
+        self.assertIn("needs.package-macos.outputs.macos-arm64 }}", publish)
+        self.assertLess(publish.index("sha256sum --strict --check"), publish.index("tools/publish_release.sh"))
+
     def test_publish_downloads_every_built_artifact_by_name(self):
         text = (TOOLS.parent / ".github/workflows/release.yml").read_text(encoding="utf-8")
         built = text[text.index("\n  package:"):text.index("\n  package-macos:")]
