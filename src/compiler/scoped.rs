@@ -3786,6 +3786,9 @@ pub(super) struct Lambda {
     pub(super) declared: Option<(usize, usize)>,
     // Its result type stands in the source, not only in the slot it fills.
     pub(super) typed: bool,
+    /// The name it calls itself by. Such a function is not expanded where it
+    /// is called, which would never end, but made into a value there.
+    pub(super) own: Option<String>,
 }
 
 impl Lambda {
@@ -3805,6 +3808,7 @@ impl Lambda {
             size: 0,
             declared: Some((owner, id)),
             typed: false,
+            own: None,
         }
     }
 }
@@ -3845,11 +3849,22 @@ impl Compiler<'_, '_> {
             size,
             declared: None,
             typed: f.result.is_some(),
+            own: None,
         })
     }
 
     pub(super) fn lambda(&mut self, name: &str, f: &Function, size: usize) -> Result<()> {
-        let lambda = self.local_function(f, size)?;
+        let mut lambda = self.local_function(f, size)?;
+        if calls_itself(name, f) {
+            if f.result.is_none() {
+                return Err(err(
+                    "KS_SIGNATURE",
+                    self.at,
+                    "A local function that calls itself needs a written result type",
+                ));
+            }
+            lambda.own = Some(name.to_owned());
+        }
         self.bind_function(name, std::rc::Rc::new(lambda))
     }
 
@@ -3877,6 +3892,11 @@ impl Compiler<'_, '_> {
             self.check_access(owner, id, self.at)?;
             return self.bind_call(owner, id, args, None);
         }
+        if lambda.own.is_some() && args.iter().all(|a| a.label.is_none()) {
+            let called = self.at;
+            let kind = self.own_value(&lambda)?;
+            return self.apply_typed(&kind, args, called, called);
+        }
         let f = &lambda.function;
         if args.len() != f.params.len() || args.iter().any(|a| a.label.is_some()) {
             return Err(err(
@@ -3900,7 +3920,7 @@ impl Compiler<'_, '_> {
     }
 
     // Apply a callback to the value on top of the stack.
-    pub(super) fn apply(&mut self, lambda: &Lambda, kind: &str) -> Result<String> {
+    pub(super) fn apply(&mut self, lambda: &std::rc::Rc<Lambda>, kind: &str) -> Result<String> {
         if let Some((owner, id)) = lambda.declared {
             self.check_access(owner, id, self.at)?;
             let f = self.cx.functions[id - 1].1;
@@ -3924,6 +3944,18 @@ impl Compiler<'_, '_> {
             expected
         };
         let first = self.live;
+        if lambda.own.is_some() {
+            // The function goes under the value that is on the stack.
+            let held = self.slot()?;
+            self.emit(Op::Store(held));
+            let value = self.own_value(lambda)?;
+            self.emit(Op::Load(held));
+            self.emit(Op::Apply(1));
+            self.clear_from(first);
+            self.live = first;
+            let result = rule_id(&value).map(|id| self.cx.signature_parts(id).1);
+            return Ok(result.expect("a signature"));
+        }
         self.expand(lambda, first, vec![kind])
     }
 
@@ -4554,4 +4586,20 @@ fn segments(path: &str) -> Vec<&str> {
                 .unwrap_or("")
         })
         .collect()
+}
+
+/// Whether the body of the local function `name` calls that name.
+fn calls_itself(name: &str, f: &Function) -> bool {
+    let mut found = false;
+    if !f.params.iter().any(|p| p.name == name) {
+        crate::naming::visit(&f.body, &mut |item| {
+            if let crate::naming::Item::Expr(e) = item
+                && let E::Call(callee, _) = &e.kind
+                && matches!(&callee.kind, E::Name(called) if called == name)
+            {
+                found = true;
+            }
+        });
+    }
+    found
 }

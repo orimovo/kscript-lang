@@ -80,6 +80,20 @@ impl Compiler<'_, '_> {
         Ok(FUNCTION.into())
     }
 
+    /// The value of a local function that calls itself, with what it reads as
+    /// it is now. Gives the kind of the value.
+    pub(super) fn own_value(&mut self, lambda: &Rc<Lambda>) -> Result<String> {
+        let kind = self.own_kind(lambda)?;
+        self.closure(lambda)?;
+        Ok(kind)
+    }
+
+    fn own_kind(&mut self, lambda: &Lambda) -> Result<String> {
+        let (params, result) = self.signature_of(lambda)?;
+        let spelled = self.cx.spell(&params, &result);
+        Ok(format!("#{}", self.cx.signature(params, result, spelled)))
+    }
+
     // The resolved parameter and result kinds of a function value.
     fn signature_of(&self, lambda: &Lambda) -> Result<(Vec<String>, String)> {
         let (owner, f) = match lambda.declared {
@@ -262,6 +276,8 @@ impl Compiler<'_, '_> {
         };
         // Arguments arrive unchecked, so the body checks each declared type.
         let mut captures = vec![];
+        // Where the body makes the value that its own name reads.
+        let mut own = None;
         if let Some((owner, id, f)) = declared {
             for (i, param) in f.params.iter().enumerate() {
                 let kind = child.cx.resolve(owner, &param.ty);
@@ -282,6 +298,16 @@ impl Compiler<'_, '_> {
             }
             // A captured local function becomes a function value of its own.
             captures = child.capture_scope(lambda.bindings.iter().collect(), true)?;
+            if let Some(name) = &lambda.own {
+                let kind = child.own_kind(lambda)?;
+                let signature = rule_id(&kind).expect("a signature") as u32;
+                let slot = child.declare(name, kind, false)?;
+                // The body and what it captures are known once it is compiled.
+                own = Some((child.emit(Op::Closure(0, 0, signature)), signature));
+                let empty = child.layout(vec![]) as u32;
+                child.body.ops[own.expect("just set").0] = Op::Closure(0, empty, signature);
+                child.emit(Op::Store(slot));
+            }
             let result = child.cx.checked_type(
                 self.module,
                 f.result.as_deref().unwrap_or("any"),
@@ -298,8 +324,16 @@ impl Compiler<'_, '_> {
         child.pop_scope();
         child.pop_scope();
         self.lambda_work = child.lambda_work;
-        let body = child.defer();
         captures.retain(|(_, dest)| used.contains(dest));
+        if let Some((at, signature)) = own {
+            // It hands itself the captures that it holds. `defer` gives it
+            // this number.
+            let body = child.cx.functions.len() + 1 + child.cx.deferred.len();
+            let slots = captures.iter().flat_map(|&(_, slot)| [slot, slot]);
+            let layout = child.layout(slots.collect());
+            child.body.ops[at] = Op::Closure(body as u32, layout as u32, signature);
+        }
+        let body = child.defer();
         Ok(Compiled {
             key,
             _lambda: lambda.clone(),
