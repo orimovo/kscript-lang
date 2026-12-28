@@ -168,7 +168,7 @@ fn placed(root: &Path, pattern: &str, file: &str, dir: Option<&str>) -> Result<S
 /// The folder that `paths` names for a folder of a kind: its key is the last
 /// part without `_`, so `models`, `components`, `migrations` or `mail`.
 fn moved(root: &Path, folder: &str) -> Option<String> {
-    let text = fs::read_to_string(root.join("kscript.json")).ok()?;
+    let text = crate::jsonc::plain(fs::read_to_string(root.join("kscript.json")).ok()?);
     let manifest: Value = serde_json::from_str(&text).ok()?;
     let key = leaf(folder).trim_start_matches('_');
     manifest["paths"][key].as_str().map(str::to_owned)

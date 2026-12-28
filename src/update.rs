@@ -334,7 +334,10 @@ impl Computer for Alone {
 
 #[cold]
 pub fn run(words: &[String], human: bool) -> Result<ExitCode> {
-    let request = request(words)?;
+    // Only asks: nothing is installed, chosen or forgotten.
+    let check = words.iter().any(|word| word == "--check");
+    let words: Vec<String> = words.iter().filter(|w| *w != "--check").cloned().collect();
+    let request = request(&words)?;
     #[cfg(all(feature = "host", feature = "ide"))]
     let computer = crate::versions::installed_here().map_err(|e| {
         // Without a managed installation, the answer is the update's own.
@@ -359,6 +362,22 @@ pub fn run(words: &[String], human: bool) -> Result<ExitCode> {
             "The release lines on main cannot be read. Nothing changed.",
         )
     })?;
+    if check {
+        let using = computer.in_use();
+        let next = target(request, &using, &pins);
+        if human {
+            let using = crate::terminal::clean(&using);
+            match next {
+                Some(next) => println!("{next} is available. {using} is in use."),
+                None => println!("KScript {using} is current"),
+            }
+        } else {
+            let reply = json!({"version":using,"available":next});
+            println!("{}", json!({"schemaVersion":1,"result":reply}));
+        }
+        // So that a job can tell without reading the text.
+        return Ok(ExitCode::from(u8::from(next.is_some())));
+    }
     let apply = |version: &str| {
         let status = bootstrap(&exe, version).and_then(|mut c| c.status().map_err(|_| failure()));
         status.is_ok_and(|status| status.success())

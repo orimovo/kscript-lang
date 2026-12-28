@@ -74,7 +74,7 @@ Named environments (developer CLI with kscript/run)
   --pass-env KEY              Grant a declared variable by name
 
 Permissions for host programs
-  --read DIR           Allow reads below a directory
+  --read DIR           Allow reads below a directory, or known:downloads and the like
   --write DIR          Allow new files below a directory
   --edit DIR           Also allow replacing, moving and deleting there
   --app-data           The program's own folders for settings, data and logs
@@ -101,6 +101,7 @@ pub(crate) fn topic(name: &str) -> Result<&'static str> {
   kscript update --rc       Join the newest release candidate
   kscript update --stable   The newest final release, up or down
   kscript update X          Exactly this release, such as 0.18.0
+  kscript update --check    Only ask. Status 1 when there is one, 0 when not
 
 A release is checked and installed in the same directory and profile. An older
 one is kept beside the installed one. A candidate ends with its final release."#
@@ -160,6 +161,7 @@ The default URL is http://127.0.0.1:8000/ and no certificate is required.
   --tls-cert FILE            HTTPS with your certificate, with --tls-key FILE
   --redirect-http PORT       With HTTPS, send plain requests on PORT there
   --port PORT                Choose a loopback port (0 for an available port)
+  --with-docs                Also serve kscript docs, at --docs-port (4180)
   --listen 127.0.0.1:PORT    Specify the loopback address and port
   --listen-public ADDR:PORT  Expose plain HTTP on an IPv4 or [IPv6] address or NAME:PORT
   --workers 1..32            Set the number of workers (default 1)
@@ -187,6 +189,7 @@ Examples
         "build" if cfg!(feature = "fast-build") => {
             r#"kscript build FILE (--out PATH | --session) [--fast | --native [--release]]
               [--target x86_64-unknown-linux-musl] [--no-places] [--locked]
+  kscript build [FILE] --out PATH --target SYSTEM [--parts DIR] [--locked]
   kscript build [FILE] --app [--out DIR] [--target NAME,...] [--service PATH]
               [--parts DIR] [--locked]
 
@@ -539,10 +542,12 @@ Options
                             [--versions URL] [--stylesheet URL]
   kscript docs --quickstart
   kscript docs --print [chapter | kscript/NAME]
+  kscript docs --search WORDS
+  kscript docs --project
   kscript docs --reference
 
 Serve the offline guide, the reference and the installed library pages on
-127.0.0.1. The default port is 4180. Use --export for a static copy in a
+127.0.0.1. In a project, /project lists its routes, functions and types. The default port is 4180. Use --export for a static copy in a
 new or empty directory, --quickstart for a compact guide, --print for one
 page as text and --reference for the generated reference as JSON. Site
 options come from --config or their own flags. Each LIST entry names a page,

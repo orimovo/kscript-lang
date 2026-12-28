@@ -26,17 +26,17 @@ C# source: `DocsCommand.cs` and `CliReference.cs:246-269`.
 | `--export-to DIR` | Static site | core | ✅ `--export DIR` and `--export-to DIR` |
 | `--published` | Hide playground, edit links and build notes | library | ✅ done. Hides edit links and the Playground entry |
 | `--hide LIST` | Hide pages, groups, entries, edit links | library | ✅ done. Names a page, a folder of pages, `playground` or `edit-links`. An entry that matches nothing fails |
-| `--config FILE` | `published`, `hide`, `pages`, `before`, `after`, `files`, `versions`, `stylesheet`, `syntax` | core reads, library applies | ✅ `published`, `hide`, `versions`, `stylesheet`, `files`. Unknown keys fail. ⛔ gap: `pages`, `before`, `after`, `syntax` (no XML, no page injection) |
+| `--config FILE` | `published`, `hide`, `pages`, `before`, `after`, `files`, `versions`, `stylesheet`, `syntax` | core reads, library applies | ✅ `published`, `hide`, `versions`, `stylesheet`, `files`, `pages` (route to an HTML file that adds or replaces it), `before` and `after` (HTML files at the start and end of each body). Paths are from the config's folder. Unknown keys fail. ⛔ gap: `syntax` (no XML) |
 | `--versions URL` | Version picker JSON | library | ✅ done. `https:` or a local path |
 | `--stylesheet URL` | Extra stylesheet link | library | ✅ done. `https:` or a local path |
 | `--syntax kscript\|xml` | Example format | — | ➖ n/a. No XML dialect ([AGENTS.md](../AGENTS.md)) |
-| `--project` | Write `.kscript/docs/project.md` | core | ⛔ gap. Follow-up (decided 17 December) |
+| `--project` | Write `.kscript/docs/project.md` | core | ✅ done. Also the page `/project/` while serving |
 | `--translate`, `--locales`, `--langs`, `--missing`, `--import`, `--prune`, `--check` | Translated copies | — | ⛔ gap. Follow-up (decided 17 December) |
 | `-h`, `--help` | Usage | core | ✅ done |
 | Global flags | `--env`, `--ansi`, … | core | ✅ shared CLI handling. `--env prod` refuses docs |
 | Running-server reuse | Probe `/api/about`, reuse a matching server | core | ⛔ gap. A port clash reports `KS_DOCS_PORT`; reuse needs a probe endpoint and saves little |
 | Old temp-site cleanup | Delete stale temp folders | — | ➖ n/a. Rust serves from memory, no temp folder |
-| `serve --with-docs`, `--docs-port` | Docs beside a project server | core | ⛔ gap. Follow-up (decided 17 December) |
+| `serve --with-docs`, `--docs-port` | Docs beside a project server | core | ✅ done |
 
 ## Deploy prerequisites for the website host
 

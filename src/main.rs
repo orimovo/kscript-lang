@@ -69,6 +69,8 @@ mod host;
 mod image;
 #[cfg(feature = "fast-build")]
 mod image_codec;
+#[cfg(feature = "docs")]
+mod project_docs;
 mod room;
 // Plan step 11 prototype. No build can read or write one yet.
 #[cfg(feature = "lsp")]
@@ -78,6 +80,7 @@ mod ir;
 #[cfg(feature = "host")]
 mod issues_starter;
 mod json;
+mod jsonc;
 #[cfg(feature = "host")]
 mod lines;
 mod lint;
@@ -276,9 +279,9 @@ fn test_child() -> bool {
 fn web_entry(modules: &[modules::Module]) -> bool {
     let entry = &modules[0];
     let root = &entry.project.root;
-    let main = fs::read(root.join("kscript.json"))
+    let main = fs::read_to_string(root.join("kscript.json"))
         .ok()
-        .and_then(|raw| serde_json::from_slice::<Value>(&raw).ok())
+        .and_then(|raw| serde_json::from_str::<Value>(&jsonc::plain(raw)).ok())
         .and_then(|m| m["main"].as_str().map(str::to_owned));
     main.is_some_and(|m| root.join(m) == entry.path)
         && entry
@@ -1082,6 +1085,31 @@ fn fast_build(
         .map_err(|message| diagnostic("KS_BUILD", &message))
 }
 
+/// `--out PATH --target SYSTEM [--parts DIR]`, for one of the systems that have
+/// a runtime in each release.
+#[cfg(all(feature = "host", feature = "fast-build"))]
+fn cross_target(args: &[String]) -> Option<(&str, &str, Option<std::path::PathBuf>)> {
+    let (args, parts) = match args {
+        [rest @ .., flag, folder] if flag == "--parts" => {
+            (rest, Some(std::path::PathBuf::from(folder)))
+        }
+        _ => (args, None),
+    };
+    let [out_flag, out, flag, system] = args else {
+        return None;
+    };
+    let known = [
+        "macos-arm64",
+        "macos-x64",
+        "windows-x64",
+        "windows-arm64",
+        "linux-x64",
+        "linux-arm64",
+    ];
+    (out_flag == "--out" && flag == "--target" && known.contains(&system.as_str()))
+        .then_some((out, system, parts))
+}
+
 fn build_target(args: &[String]) -> (&[String], bool) {
     if let [rest @ .., flag, target] = args
         && flag == "--target"
@@ -1452,6 +1480,12 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
     if script {
         args.insert(0, "run".to_owned());
     }
+    // The docs run beside the server, as a process of their own.
+    #[cfg(feature = "docs")]
+    let _docs = match args.first().map(String::as_str) {
+        Some("serve") => docs_beside(&mut args)?,
+        _ => None,
+    };
     // Each command looks for `--locked` at the end, and it counts wherever it stands.
     if let Some("run" | "serve" | "build" | "deploy") = args.first().map(String::as_str)
         && let Some(at) = args
@@ -1546,6 +1580,32 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
             return Ok(ExitCode::SUCCESS);
         }
         let locked = options.last().is_some_and(|s| s == "--locked");
+        #[cfg(all(feature = "host", feature = "fast-build"))]
+        if let Some((out, system, parts)) =
+            cross_target(&options[..options.len() - usize::from(locked)])
+        {
+            let dev = environment != "prod";
+            let all = |first| modules::mistakes::program(first, Path::new(file), dev);
+            let loaded = modules::load(Path::new(file), dev).map_err(all)?;
+            modules::lock_auto(&loaded, locked)?;
+            let carried = built_files::carried(&loaded[0].project.root)?;
+            // The runtime reads one form of a program, and no shortcut of it.
+            let mut compiled = compiler::compile(&loaded).map_err(all)?;
+            compiled.trace(&loaded[0].path, true);
+            let mut program = compiled.program;
+            program.prune();
+            program.arm_reads();
+            let program = image::whole(&program)?;
+            app_build::cross(&program, &carried.pack, Path::new(out), system, parts)?;
+            let mut result = json!({"executable":out,"target":system});
+            carried.tell(&mut result);
+            // Apple silicon starts no program whose signature does not fit it.
+            if system.starts_with("macos-") {
+                result["next"] = json!(format!("On the Mac: codesign --force --sign - {out}"));
+            }
+            terminal::result(&args, &result, human);
+            return Ok(ExitCode::SUCCESS);
+        }
         let (flags, musl) = build_target(&options[..options.len() - usize::from(locked)]);
         // Only the final executable of a one-shot native build.
         let (flags, release) = match flags {
@@ -2187,6 +2247,47 @@ pub(crate) fn this_program(clear: bool) -> std::io::Result<std::process::Command
     }
     command.env("KSCRIPT_USE", env!("CARGO_PKG_VERSION"));
     Ok(command)
+}
+
+#[cfg(feature = "docs")]
+struct Beside(std::process::Child);
+
+#[cfg(feature = "docs")]
+impl Drop for Beside {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// Takes `--with-docs` and `--docs-port N` out of the arguments of `serve`.
+#[cfg(feature = "docs")]
+fn docs_beside(args: &mut Vec<String>) -> Result<Option<Beside>> {
+    let own = args.iter().take_while(|arg| *arg != "--").count();
+    let Some(at) = args[..own].iter().position(|arg| arg == "--with-docs") else {
+        return Ok(None);
+    };
+    args.remove(at);
+    let mut port = "4180".to_owned();
+    if let Some(at) = args.iter().position(|arg| arg == "--docs-port") {
+        args.remove(at);
+        if at >= args.len() {
+            return Err(usage());
+        }
+        port = args.remove(at);
+    }
+    // The docs hold one end of a pipe and end when it closes, so they also
+    // end when this process is killed.
+    let child = this_program(false)
+        .and_then(|mut command| {
+            command
+                .args(["docs", "--port", &port])
+                .env(docs::BESIDE, "1")
+                .stdin(std::process::Stdio::piped())
+                .spawn()
+        })
+        .map_err(|_| diagnostic("KS_DOCS_IO", "The docs could not be started"))?;
+    Ok(Some(Beside(child)))
 }
 
 fn main() -> ExitCode {

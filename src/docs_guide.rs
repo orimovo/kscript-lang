@@ -224,6 +224,10 @@ pub(crate) const ENVIRONMENT: &[(&str, &str)] = &[
         "Absolute path of the VS Code launcher that `kscript ide` uses.",
     ),
     (
+        "KSCRIPT_DOCS_BESIDE",
+        "Internal: set for the docs that `serve --with-docs` starts, which end when its pipe closes.",
+    ),
+    (
         "KSCRIPT_DEVELOPING",
         "Set for a provider when a person watches a developer command: its note beside a reply is printed.",
     ),

@@ -145,6 +145,7 @@ running scripts or tests.
 - Check [imported packages](.kscript/agents/packages/index.md) for exported signatures.
 - Look up [types, properties and methods](.kscript/agents/docs/README.md) or run `kscript describe`.
 - Use the [CLI and generator reference](.kscript/agents/docs/cli.md) to preview new files.
+- Before you use a file of the project, run `kscript describe FILE`: it gives the doc comments and signatures of that file and its imports.
 - {server}
 
 Use camelCase for functions and bindings. Read properties with a dot and call
@@ -168,7 +169,7 @@ Keep hand-written guidance above or below this block.
 /// are plain files of the project, below it, and at most 64 KiB together.
 fn own_text(root: &Path) -> Result<String> {
     let manifest = fs::read_to_string(root.join("kscript.json")).unwrap_or_default();
-    let manifest: Value = serde_json::from_str(&manifest).unwrap_or_default();
+    let manifest: Value = serde_json::from_str(&crate::jsonc::plain(manifest)).unwrap_or_default();
     let (mut text, mut room) = (String::new(), 64 * 1024_u64);
     for name in manifest["agents"].as_array().into_iter().flatten() {
         let name = name.as_str().unwrap_or_default();

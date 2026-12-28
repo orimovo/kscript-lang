@@ -510,7 +510,8 @@ impl Workspace {
             let meta = single_file(&manifest)?;
             (meta.len() <= 64 * 1024).then_some(())?;
             let data: serde_json::Value =
-                serde_json::from_str(&fs::read_to_string(manifest).ok()?).ok()?;
+                serde_json::from_str(&crate::jsonc::plain(fs::read_to_string(manifest).ok()?))
+                    .ok()?;
             let names = data["dependencies"].as_object()?.keys();
             // The name is written into the file as it is offered.
             let named = names.filter(|name| modules::package_name(name));
@@ -548,7 +549,8 @@ impl Workspace {
             let plain = manifest
                 .symlink_metadata()
                 .is_ok_and(|meta| meta.is_file() && meta.len() <= 64 * 1024);
-            let text = std::fs::read_to_string(plain.then_some(manifest)?).ok()?;
+            let text =
+                crate::jsonc::plain(std::fs::read_to_string(plain.then_some(manifest)?).ok()?);
             let data: serde_json::Value = serde_json::from_str(&text).ok()?;
             let settings = crate::fmt_settings::read(data.get("fmt")?)?;
             let below = path.strip_prefix(&project).ok()?;

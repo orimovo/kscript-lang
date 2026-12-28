@@ -8,7 +8,7 @@ use std::{fs, io, path::Path};
 /// The `files` of `build`, as written.
 fn listed(root: &Path) -> Result<Vec<String>> {
     let text = match fs::read_to_string(root.join("kscript.json")) {
-        Ok(text) => text,
+        Ok(text) => crate::jsonc::plain(text),
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(vec![]),
         Err(_) => return Err(refused("read", "kscript.json")),
     };

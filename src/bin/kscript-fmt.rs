@@ -8,6 +8,9 @@ mod in_place;
 #[path = "../json.rs"]
 #[allow(dead_code)]
 mod json;
+#[path = "../jsonc.rs"]
+#[allow(dead_code)]
+mod jsonc;
 #[path = "../maps.rs"]
 #[allow(dead_code)]
 mod maps;
@@ -220,7 +223,8 @@ fn settings(
                 )
             };
             let (text, _) = read(&manifest)?;
-            let data: Value = serde_json::from_str(&text).map_err(|_| unreadable())?;
+            let data: Value =
+                serde_json::from_str(&jsonc::plain(text)).map_err(|_| unreadable())?;
             let settings = match data.get("fmt") {
                 Some(value) => fmt_settings::read(value).ok_or_else(unreadable)?,
                 None => Default::default(),
