@@ -551,5 +551,15 @@ fn a_stylesheet_is_checked_while_it_is_typed() {
     let wrong = c.open("untitled:b.ks.css", "a {\n    content: \"open;\n}\n");
     assert_eq!(wrong[0]["code"], "KS_CSS", "{wrong}");
     assert_eq!(wrong[0]["range"]["start"]["line"], 1, "{wrong}");
+    // An expression is read, not calculated with stand-in values.
+    let choice = c.open(
+        "untitled:c.ks.css",
+        "a { margin: {$gap * 2}; color: {$dark ? white : #000}; }\n",
+    );
+    assert_eq!(choice, json!([]));
+    let indented = c.open("untitled:d.ks.sass", "a\n  color: {$brand}\n");
+    assert_eq!(indented, json!([]));
+    let broken = c.open("untitled:e.ks.css", "a { margin: {$gap * }; }\n");
+    assert_eq!(broken[0]["code"], "KS_CSS", "{broken}");
     c.finish();
 }

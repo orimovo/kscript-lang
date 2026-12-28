@@ -181,6 +181,8 @@ struct Compiler<'a> {
     scss: bool,
     /// Indented Sass: a line is a statement and the indent gives the blocks.
     indented: bool,
+    /// The values are stand-ins, so an expression is read and not calculated.
+    draft: bool,
     vars: &'a Vars,
     /// The source with comments, strings and Sass blanked, to classify slots.
     shape: Vec<u8>,
@@ -655,6 +657,9 @@ impl Compiler<'_> {
         if !name.starts_with(['$', '(']) {
             return get(name).map(Cow::Borrowed).ok_or_else(|| missing(name));
         }
+        if self.draft && expr::parses(name).is_ok() {
+            return Ok(Cow::Borrowed("0"));
+        }
         // A value may not choose how it is read: only the author's text is parsed.
         expr::evaluate(name, &|name| get(name).map(str::to_owned))
             .map(Cow::Owned)
@@ -880,6 +885,23 @@ fn component(s: &[u8], i: usize, depth: usize) -> Option<usize> {
 /// `scss` reads Sass comments and `#{...}`, and `indented` the syntax without
 /// braces.
 pub fn compile(source: &str, scss: bool, indented: bool, vars: &Vars) -> Result<String, Refused> {
+    filled(source, scss, indented, false, vars)
+}
+
+/// What `compile` would refuse of a stylesheet whose values are not known yet,
+/// for the check of an editor.
+#[allow(dead_code)] // `kscript-css` has no editor.
+pub fn draft(source: &str, scss: bool, indented: bool, vars: &Vars) -> Result<String, Refused> {
+    filled(source, scss, indented, true, vars)
+}
+
+fn filled(
+    source: &str,
+    scss: bool,
+    indented: bool,
+    draft: bool,
+    vars: &Vars,
+) -> Result<String, Refused> {
     let refuse = |message: &str| Refused {
         line: 1,
         message: message.into(),
@@ -900,6 +922,7 @@ pub fn compile(source: &str, scss: bool, indented: bool, vars: &Vars) -> Result<
         source: source.as_bytes(),
         scss: scss || indented,
         indented,
+        draft,
         vars,
         shape: source.as_bytes().to_vec(),
         out: Vec::with_capacity(source.len()),

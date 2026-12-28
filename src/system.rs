@@ -3098,6 +3098,8 @@ impl Host {
                 listener.set_nonblocking(!serve).map_err(|_| "KS_IO")?;
                 let address = listener.local_addr().map_err(|_| "KS_IO")?;
                 announce(format_args!("LISTENING {address}"));
+                #[cfg(feature = "ide")]
+                crate::open_browser::listening(address);
                 if self.announce_http {
                     let site = format!("http://{address}");
                     // Accounts have one name for this computer.

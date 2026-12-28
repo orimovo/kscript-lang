@@ -99,6 +99,8 @@ mod method_docs;
 mod modules;
 mod naming;
 mod native;
+#[cfg(feature = "ide")]
+mod open_browser;
 #[cfg(feature = "host")]
 mod own;
 mod pack_codec;
@@ -526,6 +528,22 @@ fn command(
     }
     #[cfg(feature = "host")]
     let still = action == "serve" && extra.iter().any(|flag| flag == "--no-reload");
+    // Opening a browser is for somebody who develops.
+    #[cfg(feature = "ide")]
+    let open = action == "serve" && extra.iter().any(|flag| flag == "--open-browser");
+    // Without it, `--open` is a flag like any other that serve does not take.
+    #[cfg(all(feature = "host", not(feature = "ide")))]
+    let open = false;
+    #[cfg(feature = "ide")]
+    if open {
+        if !modules::environment::developing(modules[0].root()) {
+            return Err(diagnostic(
+                "KS_TOOL_ENVIRONMENT",
+                "--open-browser is for development",
+            ));
+        }
+        open_browser::ask();
+    }
     // The port kscript.json gives, where no flag says another.
     #[cfg(feature = "host")]
     let placed: Vec<String> = {
@@ -543,7 +561,11 @@ fn command(
             .chain(
                 extra
                     .iter()
-                    .filter(|flag| *flag != "--dev" && !(still && *flag == "--no-reload"))
+                    .filter(|flag| {
+                        *flag != "--dev"
+                            && !(still && *flag == "--no-reload")
+                            && !(open && *flag == "--open-browser")
+                    })
                     .cloned(),
             )
             .chain(dev.then(|| "--dev".to_owned()))

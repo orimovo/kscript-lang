@@ -215,6 +215,20 @@ impl Reader<'_, '_> {
     }
 }
 
+/// Whether the text has the form of an expression. Nothing is calculated.
+pub fn parses(text: &str) -> Result<(), Fault> {
+    let mut reader = Reader {
+        tokens: tokens(text)?,
+        at: 0,
+        value: &|_| None,
+    };
+    reader.choice(0, false)?;
+    match reader.at == reader.tokens.len() {
+        true => Ok(()),
+        false => Err(Fault::Form),
+    }
+}
+
 /// The text of `$...` between the braces of a slot. `value` gives a name of
 /// `--var`.
 pub fn evaluate(text: &str, value: &dyn Fn(&str) -> Option<String>) -> Result<String, Fault> {

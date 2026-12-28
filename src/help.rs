@@ -169,6 +169,7 @@ The default URL is http://127.0.0.1:8000/ and no certificate is required.
   --trust-proxy WHO          Believe X-Forwarded-For of your proxy: 127.0.0.1, 10.0.0.0/8 or env:NAME
   --dev                      Reload on a save and say why an answer failed, also without a terminal
   --no-reload                Keep the version that started
+  --open-browser             Open the address in your browser, in development
   --locked                   Require the matching dependency lock (give it last)
 
 Choose at most one listener option. Use a TLS reverse proxy for public HTTPS.
