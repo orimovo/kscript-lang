@@ -777,8 +777,10 @@ impl Compiler<'_, '_> {
         let stored = self.assign_binding(may_name(root).unwrap_or_default(), &binding, kind, e);
         self.updating = None;
         stored?;
-        // The verb of a query gives back a query of the same model.
-        let model = self.result_model;
+        // The verb of a query gives back a query of the same model, as does a
+        // method that says it returns `X.Query`.
+        let said = self.query_result.filter(|(at, _)| *at == span(e));
+        let model = said.map(|(_, model)| model).or(self.result_model);
         let mut scopes = self.scopes.iter_mut().rev();
         if let Some(b) = scopes.find_map(|s| s.get_mut(may_name(root)?)) {
             b.model = model;

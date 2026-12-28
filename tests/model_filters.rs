@@ -281,6 +281,13 @@ echo go({make})"
         &format!("{MODELS}{shelf}echo Shelf(n: 1)->pads()->where(.code == \"x\")"),
         &["{field: code, op: eq, value: x}"],
     );
+    // A variable keeps the model when such a method updates it on its own line.
+    p.parity(
+        &format!(
+            "{MODELS}fn step(self: Book.Query): Book.Query => self\nfn go(): string {{\n    var q = Book->step()\n    q->step()\n    return q->where(.code == \"x\")\n}}\necho go()"
+        ),
+        &["{field: code, op: eq, value: x}"],
+    );
     // A function type may name the rows of a model.
     p.parity(
         &format!("{MODELS}fn run(f: fn(Book.Query): string): string => \"ran\"\necho 1"),
