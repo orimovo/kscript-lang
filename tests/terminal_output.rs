@@ -220,3 +220,26 @@ fn forced_colour_lets_no_control_of_a_project_through() {
         assert!(!line.contains('\u{1b}'), "{line:?} in {shown:?}");
     }
 }
+
+/// Any other failure to write is told, and is still no crash.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_full_disk_says_that_the_output_could_not_be_written() {
+    let project = Project::new("full");
+    fs::write(project.0.join("a.kscript"), "echo 'x'\n").unwrap();
+    let full = fs::OpenOptions::new()
+        .write(true)
+        .open("/dev/full")
+        .unwrap();
+    let out = project
+        .command(env!("CARGO_BIN_EXE_kscript"))
+        .args(["check", "a.kscript"])
+        .stdout(full)
+        .stderr(std::process::Stdio::piped())
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(said.contains("error[KS_IO]"), "{said}");
+    assert!(!said.contains("KS_CRASH"), "{said}");
+    assert_eq!(out.status.code(), Some(3), "{said}");
+}

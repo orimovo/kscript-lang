@@ -411,10 +411,18 @@ pub fn told(kind: &'static str, text: &str) -> bool {
 /// out, since it can hold a value of the program.
 pub fn watch_crashes() {
     std::panic::set_hook(Box::new(|info| {
-        // Whoever read the output has gone, as `head` does. That is no fault of
-        // KScript: the command ends without a word, as when nothing can be told.
+        // Output that cannot be written is no fault of KScript.
         let said = info.payload().downcast_ref::<String>();
-        if said.is_some_and(|said| said.starts_with("failed printing to std")) {
+        if let Some(said) = said.filter(|said| said.starts_with("failed printing to std")) {
+            // Whoever read it has gone, as `head` does: nothing is told. The
+            // numbers are those of a broken pipe, on Unix and on Windows.
+            let gone: &[&str] = match cfg!(windows) {
+                true => &["(os error 109)", "(os error 232)"],
+                false => &["(os error 32)"],
+            };
+            if !gone.iter().any(|end| said.ends_with(end)) {
+                let _ = writeln!(std::io::stderr(), "error[KS_IO]: {said}");
+            }
             try_remove_scratch();
             std::process::exit(3);
         }
