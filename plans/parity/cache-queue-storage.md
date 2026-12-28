@@ -1,6 +1,6 @@
 # Cache, queues and storage: old KScript against native
 
-[All areas](README.md). 87 of 103 work.
+[All areas](README.md). 88 of 103 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -30,7 +30,7 @@
 | 10-024 | Other Redis steps: store if absent, add an amount, time left, lists and scripts | ✅ Works, written differently | medium | `set(.., ifAbsent: true)`, `increment`, `timeLeft` and lists in `kscript/redis`, and `redis.run(script, keys:, args:)` once kscript-services.json has `"scripts": true`; a script reaches every key. Test: tests/redis.py in kscript-libraries |  |  |
 | 10-025 | Several named Redis connections, REDIS_URL and a key prefix in the config | 🔨 Partly | low | `redisNamed` in kscript-services.json names further servers, `redis.on(NAME)` reaches one, and `name` puts a prefix on every key. Test: tests/redis.py in kscript-libraries | No `REDIS_URL` |  |
 | 10-026 | Go on, or answer 503 with the server's name, when Redis cannot be reached | ✅ Works, written differently | medium | `redis.get(key) catch redis.RedisError => …` goes on without the server. Test: tests/redis.py in kscript-libraries |  |  |
-| 10-027 | Keep sessions and request throttling in Redis | 🔨 Partly | medium | `shared.take` keeps limits in Redis, for all servers. Test: tests/shared_state.py in kscript-libraries | Sign-in sessions stay in the identity file of one machine |  |
+| 10-027 | Keep sessions and request throttling in Redis | ✅ Works | medium | `shared.take` keeps limits in Redis, and `identitySessions` keeps sign-in sessions there, for all servers Test: tests/shared_state.py and services tests with KSCRIPT_TEST_SESSIONS=redis in kscript-libraries |  |  |
 | 10-028 | Plan a Redis or Valkey server beside the project | ✅ Works, written differently |  | `kscript/redis-provider` and `kscript/valkey` plan the server, its volume and password, and return the lines of `kscript-services.json` for `redis`, `jobs` and `shared`. Test: providers/kscript-redis-provider/tests/settings.test.kscript, providers/kscript-valkey/tests/settings.test.kscript in kscript-libraries |  |  |
 | 10-029 | Write a production environment with Redis from one command | ✅ Works | low | `kscript make deploy --to server --redis` (or `--valkey`) | | |
 | 10-030 | Declare a job with typed fields, defaults and a handler, and queue it | ✅ Works |  | job Name(queues: [Q]) { fields, fn handle(item: Name): bool } from kscript/job, Name->dispatch(field: value). Wrong fields are compile errors and dispatch gives the job's id Test: kscript-libraries tests/job-blocks.test.kscript, tests/job_blocks.py |  |  |

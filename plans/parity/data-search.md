@@ -1,6 +1,6 @@
 # Databases and search: old KScript against native
 
-[All areas](README.md). 114 of 131 work.
+[All areas](README.md). 115 of 131 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -34,7 +34,7 @@
 | 09-028 | Form rules that ask the database: this value is free, this record exists | ✅ Works, written differently |  | `ask email free in User.email` and `ask team exists in Team` are lines of the struct a typed handler takes. The answer stands beside the other field problems, and the route names who may ask how often: `->asks(budget)` ([rules](../../docs/language.md#ask-a-model-about-a-field)). The unique index still decides when the record is saved. Test: tests/asks.rs, libs/tests/form_asks.py |  | Decided 24 December: Build it |
 | 09-029 | Soft deletes: mark, leave out, list and restore | ✅ Works |  | `orm Book with [orm.SoftDeletes]`: reads, relations, counts and `exists` leave marked rows out; `withDeleted`, `onlyDeleted`, `restore`, `forceDelete`. A unique value stays taken by a marked row. Test: tests/storage-stamps.test.kscript in kscript-libraries |  |  |
 | 09-030 | Model hooks: saving, creating, created, saved, deleting, deleted | ✅ Works, written differently | medium | Hooks named in the header: `orm Post(creating:, saving:, created:, saved:, deleting:, deleted:)`. They run around every write of one row, so `Post->create` cannot go round them, and a verb that would skip a hook throws. Test: tests/storage-hooks.test.kscript in kscript-libraries |  |  |
-| 09-031 | The User model: accounts kept in a table of your own | 🔨 Partly | medium | Accounts live in the provider, and `auth.accounts(key)` finds and lists them. Key a profile model on `user.subject`. Test: tests/accounts.test.kscript in kscript-libraries | The account table is not a model: no join and no relation from a record to its User | Expose accounts as a read-only model, or copy the subject and email? |
+| 09-031 | The User model: accounts kept in a table of your own | ✅ Works, written differently | medium | A model of your own with the picked fields, filled from `accounts->changes` and `accounts->deleted`, has relations and joins. It is a copy: the provider keeps the accounts Test: kscript-libraries tests/feed_service.rs, tests/accounts.test.kscript |  |  |
 | 09-032 | The Guest model: people without an account who own records | ✅ Works, written differently | low | `auth.guestId(request)` owns the rows of an owned model, and `->handOver(user.subject)` moves them at sign-up. Test: tests/storage-queries.test.kscript and tests/sessions.test.kscript in kscript-libraries |  |  |
 | 09-033 | Ownable: rows that belong to whoever is signed in | ✅ Works, written differently |  | `orm Note with [orm.Owned]`: `Note->ownedBy(user.subject)` reads, changes and deletes only that owner's rows and writes the owner on `create`. Without it or `anyOwner()` every verb is refused. Test: libs/tests/storage-fields.test.kscript |  |  |
 | 09-034 | Setup: describe how an environment runs | ✅ Works |  | `environment.Setup` with run, provide, env, config, service, check, steps and deploy (libs/libraries/kscript-run/src/index.kscript:25) Test: libs/libraries/kscript-run/tests/plans.py |  |  |
