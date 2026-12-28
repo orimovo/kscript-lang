@@ -145,6 +145,7 @@ running scripts or tests.
 - Check [imported packages](.kscript/agents/packages/index.md) for exported signatures.
 - Look up [types, properties and methods](.kscript/agents/docs/README.md) or run `kscript describe`.
 - Use the [CLI and generator reference](.kscript/agents/docs/cli.md) to preview new files.
+- Before you use a file of the project, run `kscript describe FILE`: it gives the doc comments and signatures of that file and its imports.
 - {server}
 
 Use camelCase for functions and bindings. Read properties with a dot and call
