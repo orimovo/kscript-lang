@@ -2351,6 +2351,12 @@ impl Drop for Scratch {
     }
 }
 
+/// When the test case that runs has to be over, for what waits on its behalf.
+#[cfg(feature = "testing")]
+pub(crate) fn case_end() -> Option<Instant> {
+    HOST.with_borrow(|host| host.deadline.into_iter().chain(host.until).min())
+}
+
 /// Gives the next test case a folder of its own.
 #[cfg(feature = "testing")]
 pub(crate) fn new_scratch() {

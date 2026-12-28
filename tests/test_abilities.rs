@@ -1527,6 +1527,15 @@ fn testNoSecondLine() {
     test.socket({op: "open", path: "/echo", headers: ["a: b\r\nc: d"]})
 }
 "#;
+    // A wait ends with the case's own time, however long it asked for.
+    let slow = r#"import "kscript/test" as test
+
+fn testWaits() {
+    let at = test.server("site.kscript")
+    let id = test.socket({op: "open", path: "/echo"})->get("socket", 0)
+    let nothing = test.socket({op: "receive", socket: id, within: 25s})
+}
+"#;
     let p = Project::new(test);
     p.write(
         "app/site.kscript",
@@ -1565,4 +1574,16 @@ fn testNoSecondLine() {
         "{}",
         p.test(&["--listen", "127.0.0.1:0"])
     );
+    p.write("app/a.test.kscript", slow);
+    let manifest = fs::read_to_string(p.0.join("app/kscript.json")).unwrap();
+    p.write(
+        "app/kscript.json",
+        &manifest.replacen('{', r#"{"test":{"timeout":"2s"},"#, 1),
+    );
+    let out = p.command(&["lock", "--tests"]).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let started = std::time::Instant::now();
+    assert_eq!(p.failures(&["--listen", "127.0.0.1:0"]), ["KS_TIMEOUT"]);
+    let took = started.elapsed();
+    assert!(took < std::time::Duration::from_secs(15), "{took:?}");
 }

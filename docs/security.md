@@ -1448,7 +1448,7 @@ Built in plan step 22 (unreleased, `host` builds only; the production CLI has no
 | --- | --- |
 | Reach | It takes a path, never an address: the last site of the case that still runs, on the loopback `--listen` address of the run. A redirect or other status is given back, never followed. Without such a site it is `KS_TEST_PROCESS` |
 | Who | Only `kscript/test`, only in `kscript test`. No build has it |
-| Calls | `open` (a path and header lines, which hold no control character), `send` (`text` or `bytes`), `receive` (a message, a close with its reason, or null after `within`, at most 60 s) and `close` |
+| Calls | `open` (a path and header lines, which hold no control character), `send` (`text` or `bytes`), `receive` (a message, a close with its reason, or null after `within`, at most 60 s; no wait outlasts the case's own time, which ends it with `KS_TIMEOUT`) and `close` |
 | Limits | 64 connections a case and 1 MiB a message. All close with the case |
 
 Not covered: TLS (use a TLS proxy and list its public origin) and per-message compression (never negotiated). Rust's standard library has no readiness API, so one host thread polls the sockets: every 1 to 5 ms while busy and every 20 ms after 2 s of quiet, and workers wait on a condition, not a timer. Measured on macOS with 256 idle sockets: 13% of one core before step 23 (debug build) and 5.6% after (debug), 2.1% in a release build; one idle socket 0.3 to 0.5%. A message that arrives after a quiet spell can wait up to 20 ms. Executed on macOS only. Independent review of step 22 is in the scratch pad history; step 23 needs its own.
