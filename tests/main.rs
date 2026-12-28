@@ -195,6 +195,7 @@ mod seeded_random;
 mod serve_migrate;
 mod service_variables;
 mod service_workers;
+mod set_values;
 mod settings;
 mod shell;
 mod sockets;

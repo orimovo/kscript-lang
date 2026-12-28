@@ -1,0 +1,115 @@
+//! A set as a form field, a parameter of `main` and a set of structs.
+use serde_json::Value;
+use std::{
+    fs,
+    path::PathBuf,
+    process::Command,
+    sync::atomic::{AtomicUsize, Ordering},
+};
+
+struct Folder(PathBuf);
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+impl Folder {
+    fn new(source: &str) -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let next = NEXT.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("ks-set-values-{}-{next}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        fs::write(dir.join("main.kscript"), source).unwrap();
+        Self(dir)
+    }
+
+    fn kscript(&self, args: &[&str]) -> (Option<i32>, Value) {
+        let output = Command::new(env!("CARGO_BIN_EXE_kscript"))
+            .current_dir(&self.0)
+            .args(args)
+            .output()
+            .unwrap();
+        let data = serde_json::from_slice(&output.stdout).unwrap_or(Value::Null);
+        (output.status.code(), data)
+    }
+
+    /// The output by `run` and by both kinds of built program, which agree.
+    fn everywhere(&self, args: &[&str]) -> String {
+        let mut run = vec!["run", "main.kscript"];
+        run.extend(args);
+        let (status, data) = self.kscript(&run);
+        assert_eq!(status, Some(0), "{data}");
+        let printed = data["result"]["output"].as_str().unwrap().to_owned();
+        for (name, how) in [("fast", &[][..]), ("native", &["--native"])] {
+            if !self.0.join(name).exists() {
+                let mut build = vec!["build", "main.kscript", "--out", name];
+                build.extend(how);
+                let (status, data) = self.kscript(&build);
+                assert_eq!(status, Some(0), "{data}");
+            }
+            let output = Command::new(self.0.join(name)).args(args).output().unwrap();
+            let built = String::from_utf8(output.stdout).unwrap();
+            assert_eq!(built.trim_end(), printed, "{how:?}");
+        }
+        printed
+    }
+}
+
+const STRUCTS: &str = r#"struct Size { wide: int, high: int }
+struct Item { name: string, price: money, sizes: list<Size> }
+let small = Size(wide: 1, high: 2)
+let big = Size(wide: 2, high: 1)
+let sizes: set<Size> = [big, small, big]
+let others: set<Size> = [small, big]
+echo sizes
+echo sizes == others
+echo big in sizes
+echo sizes->add(Size(wide: 0, high: 0))
+echo sizes->difference([small])
+let cheap = Item(name: "a", price: GBP1.00, sizes: [small])
+let dear = Item(name: "a", price: GBP2.00, sizes: [small])
+let items: set<Item> = [dear, cheap, dear]
+echo items.length
+struct Picked { tags: set<string>, ids: set<int> }
+echo Picked.fromForm({tags: ["b", "a", "b"], ids: "3"})
+echo Picked.fromForm({})
+"#;
+
+#[test]
+fn a_set_of_structs_and_a_set_from_a_form_have_no_repeats() {
+    let folder = Folder::new(STRUCTS);
+    // Structs are ordered by their fields in the order of the names.
+    let expected = "[{wide: 2, high: 1}, {wide: 1, high: 2}]\ntrue\ntrue\n\
+                    [{wide: 0, high: 0}, {wide: 2, high: 1}, {wide: 1, high: 2}]\n\
+                    [{wide: 2, high: 1}]\n2\n{tags: [a, b], ids: [3]}\n{ids: [], tags: []}";
+    assert_eq!(folder.everywhere(&[]), expected);
+}
+
+#[test]
+fn a_parameter_of_main_can_be_a_set() {
+    let folder = Folder::new(
+        "fn main(tags: set<string>, ids: set<int> = [3, 1, 3]) {\n    echo \"{tags} {ids}\"\n}\n",
+    );
+    assert_eq!(folder.everywhere(&["b", "a", "b"]), "[a, b] [1, 3]");
+    let named = ["--tags", "b", "--ids", "5", "--ids", "2", "--ids", "5"];
+    assert_eq!(folder.everywhere(&named), "[b] [2, 5]");
+    let (status, data) = folder.kscript(&["run", "main.kscript", "b", "--ids", "x"]);
+    assert_eq!(status, Some(2), "{data}");
+    assert_eq!(data["diagnostics"][0]["argument"], "ids", "{data}");
+}
+
+#[test]
+fn a_struct_without_an_order_is_no_item_of_a_set() {
+    for source in [
+        "struct F { run: fn(): int }\nlet all: set<F> = []\n",
+        "struct F { key: hidden string }\nlet all: set<F> = []\n",
+        "struct F { extra: map }\nlet all: set<F> = []\n",
+    ] {
+        let folder = Folder::new(source);
+        let (status, data) = folder.kscript(&["check", "main.kscript"]);
+        assert_eq!(status, Some(1), "{source}: {data}");
+        assert_eq!(data["diagnostics"][0]["code"], "KS_TYPE", "{data}");
+    }
+}

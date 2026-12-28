@@ -1992,6 +1992,38 @@ impl<'a> Context<'a> {
         Ok(Some(id))
     }
     /// What the items of the set type `id` are.
+    /// Whether values of `kind` have the order that a set keeps them in.
+    fn ordered_items(&self, kind: &str, depth: usize) -> bool {
+        let plain = kind.strip_prefix("hidden ").unwrap_or(kind);
+        let plain = plain.trim_end_matches('?');
+        if depth >= 8 || plain != kind.trim_end_matches('?') {
+            return false;
+        }
+        if let Some(item) = plain.strip_suffix("[]") {
+            return depth > 0 && self.ordered_items(item, depth + 1);
+        }
+        let Some(rule) = rule_id(plain).map(|id| &self.program.rules[id]) else {
+            return matches!(
+                plain,
+                "string" | "int" | "bool" | "email" | "uuid" | "filePath" | "handle"
+            ) || depth > 0 && matches!(plain, "float" | "money" | "duration");
+        };
+        match rule.base {
+            "string" | "int" | "email" | "uuid" | "handle" => true,
+            "float" | "money" | "duration" => depth > 0,
+            "enum" => true,
+            "list" | "set" => {
+                let item = rule.fields.get("#item");
+                depth > 0 && item.is_some_and(|item| self.ordered_items(item, depth + 1))
+            }
+            "map" => {
+                let mut fields = rule.fields.iter().filter(|(name, _)| !name.starts_with('#'));
+                !rule.fields.is_empty()
+                    && fields.all(|(_, kind)| self.ordered_items(kind, depth + 1))
+            }
+            _ => false,
+        }
+    }
     fn set_item(&self, id: usize) -> Option<&str> {
         let rule = &self.program.rules[id];
         let item = rule.fields.get("#item").filter(|_| rule.base == "set");
@@ -3605,12 +3637,10 @@ impl Compiler<'_, '_> {
             let set = self.cx.set_item(id).map(str::to_owned);
             // Its items are put in order, which only these have.
             if let Some(item) = &set
-                && !matches!(
-                    self.cx.underlying(item).as_ref(),
-                    "string" | "int" | "bool" | "email" | "uuid" | "filePath" | "handle"
-                )
+                && !self.cx.ordered_items(item, 0)
             {
-                return Err(err("KS_TYPE", where_, "A set holds text or whole numbers"));
+                let message = "A set holds text, numbers, or structs made of them";
+                return Err(err("KS_TYPE", where_, message));
             }
             if let Some(item) = &set
                 && let Some(Expr {
