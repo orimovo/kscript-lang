@@ -55,12 +55,21 @@ pub(crate) fn targets(args: &mut Vec<String>) -> Result<Option<Vec<String>>> {
         .count();
     let folder = |word: &String| !word.ends_with(".kscript") && Path::new(word).is_dir();
     let words = &args[1..1 + named];
-    if !words.iter().any(folder) && named < 2 {
+    // Any other word is for the command to refuse, as it did before.
+    let script = |word: &String| folder(word) || word.ends_with(".kscript");
+    if !words.iter().any(folder) && named < 2 || !words.iter().all(script) {
         return Ok(None);
     }
     let mut files = vec![];
     for word in words {
         if folder(word) {
+            // As for one script: a link can lead out of the project.
+            let link = Path::new(word.trim_end_matches(['/', '\\'])).symlink_metadata();
+            if link.is_ok_and(|found| found.is_symlink()) {
+                return Err(
+                    json!({"code":"KS_INPUT","message":"Name the folder itself, not a link to it"}),
+                );
+            }
             scripts(Path::new(word), 0, &mut files)?;
         } else {
             files.push(PathBuf::from(word));

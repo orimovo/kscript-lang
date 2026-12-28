@@ -935,7 +935,8 @@ impl Program {
         // it. It is made here, where the call is refused, and nowhere else.
         macro_rules! too_deep {
             () => {{
-                charge!(crate::runtime::may_catch()? + frames.len());
+                let owed = crate::runtime::may_catch()? + frames.len();
+                remaining = remaining.saturating_sub(owed);
                 #[cfg(feature = "parallel-exec")]
                 if state.cancelled() {
                     return Err("KS_CANCELLED".into());

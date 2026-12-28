@@ -40,7 +40,15 @@ impl Project {
             .args([action, "main.test.kscript"])
             .output()
             .unwrap();
-        assert_eq!(output.status.code(), Some(status), "{output:?}");
+        assert_eq!(
+            output.status.code(),
+            Some(if status == 3 {
+                crate::support::stopped(action)
+            } else {
+                status
+            }),
+            "{output:?}"
+        );
         let mut data: Value = serde_json::from_slice(&output.stdout).unwrap();
         if status == 0 {
             data["result"].take()

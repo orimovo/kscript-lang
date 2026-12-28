@@ -436,7 +436,8 @@ fn text_and_comments_that_do_not_do_what_they_look_like_are_warned_about() {
          let c = count // the number of them\n\
          let d = count    // 2\n\
          echo c + d\n\
-         // 60\n",
+         // 60\n\
+         echo '\\\\begin{name} and \\\\textbf{count}'\n",
     )]);
     expect(
         &project.codes("main.kscript"),

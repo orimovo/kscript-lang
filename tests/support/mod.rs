@@ -186,3 +186,21 @@ pub fn adapter(name: &str, dest: &Path) {
         fs::write(dest.join(key), source).unwrap();
     }
 }
+
+/// How a command that finds mistakes ends: `check` with 1, the others with 3.
+pub fn stopped(command: &str) -> i32 {
+    if command == "check" { 1 } else { 3 }
+}
+
+/// Of the two ways to fail, `check` takes the first and no other command does.
+/// A command that failed otherwise, as one written wrong, says nothing here.
+pub fn ended(args: &[&str], output: &std::process::Output) {
+    let code = output.status.code();
+    if matches!(code, Some(1 | 3)) && args.first() != Some(&"test") {
+        assert_eq!(
+            code,
+            args.first().map(|command| stopped(command)),
+            "{args:?} {output:?}"
+        );
+    }
+}

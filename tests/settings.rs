@@ -93,7 +93,9 @@ impl Project {
 
     fn cli(&self, args: &[&str]) -> Output {
         let mut command = self.command(env!("CARGO_BIN_EXE_kscript"));
-        command.args(args).output().unwrap()
+        let output = command.args(args).output().unwrap();
+        crate::support::ended(args, &output);
+        output
     }
 
     fn lock(&self) {
@@ -137,7 +139,7 @@ fn printed(output: &Output) -> Vec<String> {
 }
 
 fn failure(output: &Output) -> Value {
-    assert_eq!(output.status.code(), Some(3), "{output:?}");
+    assert!(matches!(output.status.code(), Some(1 | 3)), "{output:?}");
     unseen(output);
     let result: Value = serde_json::from_slice(&output.stdout).unwrap();
     result["diagnostics"][0].clone()

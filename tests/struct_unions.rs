@@ -69,7 +69,15 @@ impl Project {
             .args(args)
             .output()
             .unwrap();
-        assert_eq!(output.status.code(), Some(status), "{output:?}");
+        assert_eq!(
+            output.status.code(),
+            Some(if status == 3 {
+                crate::support::stopped(command)
+            } else {
+                status
+            }),
+            "{output:?}"
+        );
         let mut json: Value = serde_json::from_slice(&output.stdout).unwrap();
         match status {
             0 => json["result"].take(),

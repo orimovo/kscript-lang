@@ -146,7 +146,7 @@ impl State {
     #[cold]
     fn too_deep(&mut self) -> Result<&'static str, &'static str> {
         let owed = runtime::may_catch()?;
-        self.charge(owed + self.depth)?;
+        self.remaining = self.remaining.saturating_sub(owed + self.depth);
         let (_, places) = runtime::uncaught("", Some(self.location));
         self.thrown = Some(faults::too_deep(places));
         memory::deep();

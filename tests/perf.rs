@@ -188,12 +188,12 @@ fn scalar_limits() {
         }
         (outcome, state.location)
     }
-    assert_eq!(probe(12, 65533, 255, 65535), (Ok(()), (0, 7)));
+    assert_eq!(probe(12, 65533, 999, 65535), (Ok(()), (0, 7)));
     for (fuel, location) in [(4, (0, 4)), (7, (1, 2)), (8, (1, 3)), (11, (0, 7))] {
         assert_eq!(probe(fuel, 0, 0, 1), (Err("KS_STEP_LIMIT".into()), location));
     }
     assert_eq!(probe(12, 65534, 0, 1), (Err(LIMIT.into()), (1, 2)));
-    assert_eq!(probe(12, 0, 256, 1), (Err(LIMIT.into()), (0, 4)));
+    assert_eq!(probe(12, 0, 1000, 1), (Err(LIMIT.into()), (0, 4)));
     assert_eq!(probe(12, 0, 0, 65536), (Err(LIMIT.into()), (0, 4)));
 }
 "#,

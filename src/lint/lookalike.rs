@@ -76,7 +76,13 @@ pub(super) fn warnings(graph: &[Module]) -> Vec<Value> {
     let mut before: Option<(usize, &str)> = None;
     for (at, token) in syntax::editor_tokens(source) {
         if let Some(text) = token.strip_prefix('\'') {
-            if let Some((brace, _, inner)) = braced(text).find(|(_, name, _)| names.contains(name))
+            // The braces of a command such as `\begin{document}` are LaTeX.
+            let command = |at: usize| {
+                let before = text[..at].trim_end_matches(|c: char| c.is_ascii_alphabetic());
+                before.len() < at && before.ends_with('\\')
+            };
+            if let Some((brace, _, inner)) =
+                braced(text).find(|&(at, name, _)| names.contains(name) && !command(at))
             {
                 let start = at + 1 + brace;
                 found.push(json!({
