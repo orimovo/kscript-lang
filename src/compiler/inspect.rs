@@ -33,6 +33,9 @@ pub(super) struct Question<'q> {
     asked: &'q [Expr],
     wants: Wants,
     nulls: Nulls<'q>,
+    /// A person typed it, so it may call function values and the functions
+    /// written inside the paused one. A watch or a hover runs by itself.
+    typed: bool,
     answer: Option<Found>,
 }
 
@@ -83,6 +86,7 @@ pub(crate) fn ask(
     texts: &[&str],
     wants: Wants,
     nulls: Nulls<'_>,
+    typed: bool,
 ) -> Result<Answer> {
     // The checker reads the source around an expression, so it is part of it.
     let length = modules[module].source.len();
@@ -95,6 +99,7 @@ pub(crate) fn ask(
                 asked: &asked,
                 wants,
                 nulls,
+                typed,
                 answer: None,
             }),
             ..Default::default()
@@ -180,7 +185,16 @@ impl Question<'_> {
                 .ok_or_else(|| err("KS_COMPILE", (0, 0), "Unknown function"))?,
         };
         let module = info.module;
+        // Where the program stands in its source.
+        let at = info
+            .statements
+            .iter()
+            .filter(|(pc, _)| *pc <= self.pc)
+            .max_by_key(|(pc, _)| *pc)
+            .map_or(usize::MAX, |(_, at)| *at);
         let (mut scope, mut slots, mut functions) = (HashMap::new(), vec![], vec![]);
+        // Where each local function was declared, to keep their order.
+        let mut inner: Vec<String> = vec![];
         for local in &info.locals {
             if !local.range.contains(&self.pc)
                 || scope.contains_key(&local.name)
@@ -190,7 +204,10 @@ impl Question<'_> {
                 continue;
             }
             if local.kind == "#lambda" {
-                functions.push(local.name.clone());
+                match self.typed {
+                    true => inner.push(local.name.clone()),
+                    false => functions.push(local.name.clone()),
+                }
                 continue;
             }
             let there = match self.nulls {
@@ -239,6 +256,27 @@ impl Question<'_> {
         c.body.slots = slots.len();
         // Below another scope: it is no top-level code.
         c.scopes = vec![scope, HashMap::new()];
+        // The functions written inside the paused one, as it declares them.
+        if !inner.is_empty() {
+            let stmts = function.map_or(&c.cx.modules[module].stmts[..], |f| &f.body[..]);
+            let mut found = vec![];
+            naming::visit(stmts, &mut |item| {
+                if let Item::Stmt(stmt) = item
+                    && let S::Lambda(name, f) = &stmt.kind
+                    && inner.contains(name)
+                {
+                    found.push((stmt.start, name, f, stmt.end - stmt.start));
+                }
+            });
+            // Of two with one name, the one declared last before the pause is
+            // the paused function's own, not that of a function above it.
+            found.retain(|(start, ..)| *start <= at);
+            for (_, name, f, size) in found.into_iter().rev() {
+                if !c.scopes.iter().any(|scope| scope.contains_key(name)) {
+                    c.lambda(name, f, size)?;
+                }
+            }
+        }
         for e in self.asked {
             c.at = span(e);
             match self.wants {
@@ -269,6 +307,14 @@ fn not_called(at: Span, name: &str) -> Value {
 /// What an instruction does besides reading: the words for a question that has
 /// it, those for a function that is called, and the code.
 fn acts(cx: &Context<'_>, op: Op) -> Option<(&'static str, &'static str, &'static str)> {
+    acting(op, |name| cx.program.strings[name as usize].to_string())
+}
+
+/// The same for a program that runs, whose words `named` gives.
+pub(crate) fn acting(
+    op: Op,
+    named: impl Fn(u32) -> String,
+) -> Option<(&'static str, &'static str, &'static str)> {
     Some(match op {
         Op::Echo => ("Statements do not run while paused.", "prints", EFFECT),
         Op::Assert => ("Nothing is asserted while paused.", "asserts", EFFECT),
@@ -284,7 +330,7 @@ fn acts(cx: &Context<'_>, op: Op) -> Option<(&'static str, &'static str, &'stati
             "does things in parallel",
             EFFECT,
         ),
-        Op::Method(name, _) => match &*cx.program.strings[name as usize] {
+        Op::Method(name, _) => match named(name).as_str() {
             name if name.starts_with("#slot") => (
                 "Kept values are not read while paused.",
                 "keeps values between calls",

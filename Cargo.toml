@@ -41,6 +41,9 @@ ed25519-dalek = { version = "2.2", default-features = false, optional = true }
 stats_alloc = { version = "0.1.10", optional = true }
 rawzip = { version = "0.5.3", optional = true }
 ctrlc = { version = "3.5", optional = true, features = ["termination"] }
+# HTTPS of `kscript serve`, in the developer CLI only.
+rustls = { version = "0.23", optional = true, default-features = false, features = ["ring", "std", "tls12"] }
+rcgen = { version = "0.14", optional = true, default-features = false, features = ["ring", "pem", "crypto"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 socket2 = { workspace = true, optional = true }
@@ -70,7 +73,7 @@ overflow-checks = true
 [lints.rust]
 unsafe_code = "forbid"
 # Only `image/` has it: the runtime of a built program with windows.
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("own"))'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kscript_socket_test_clock)', 'cfg(feature, values("own"))'] }
 
 [lints.clippy]
 # With the test in the pattern, what fails it goes on to the next arm.
@@ -92,5 +95,5 @@ host = ["dep:socket2", "dep:ed25519-dalek", "dep:getrandom"]
 debug = ["lsp"]
 # Describes every library, also the one that only tests may use.
 docs = ["lsp", "host", "testing"]
-testing = []
-ide = ["lsp", "docs", "fmt", "css", "testing", "dep:ctrlc", "dep:rawzip"]
+testing = ["dep:ctrlc"]
+ide = ["dep:rustls", "dep:rcgen", "lsp", "docs", "fmt", "css", "testing", "dep:ctrlc", "dep:rawzip"]

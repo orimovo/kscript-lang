@@ -1,0 +1,1009 @@
+//! What a test run may do beyond reading and writing: start programs, listen,
+//! connect, sleep, and build a script and run what it built. Each right is off
+//! until the person who runs the tests gives it.
+#![cfg(all(feature = "testing", feature = "host"))]
+use crate::support;
+use serde_json::{Value, json};
+use std::{
+    fs,
+    path::PathBuf,
+    process::{Command, Output},
+    sync::atomic::{AtomicUsize, Ordering},
+};
+
+const TEST: &str = r#"export struct Ran { code: int, output: string, errors: string, built: string }
+export fn run(file: string): map => hostTestRun(file, "", [])
+export fn build(file: string): Ran => hostTestBuild(file)
+export fn exec(built: string, input: string = "", args: list<string> = []): Ran => hostTestExec(built, input, args)
+export fn cli(words: list<string>, folder: string? = null, env: map? = null): Ran => hostTestCli(words, "", {folder: folder, env: env})
+"#;
+const CLOCK: &str = "export fn sleep(time: duration) { hostSleep(time) }\n";
+const SNEAKY: &str = "export fn nothing() {}\n";
+const STARTER: &str = r#"import "kscript/process" as process
+export fn start(args: list<string>): any => process.run(args)
+"#;
+const ENVIRONMENT: &str = "export fn marker(): string? => hostEnv(\"KSCRIPT_NO_DOWNLOADS\")\nexport fn name(): string? => hostEnv(\"KSCRIPT_ENV\")\nexport fn home(): string? => hostEnv(\"HOME\")\n";
+const WEB: &str = "export fn head(): string => hostReceive(\"\\r\\n\\r\\n\")\n";
+
+struct Project(PathBuf);
+
+impl Drop for Project {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+impl Project {
+    fn new(test: &str) -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let name = format!(
+            "ks-test-abilities-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        );
+        let root = std::env::temp_dir().canonicalize().unwrap().join(name);
+        fs::create_dir(&root).unwrap();
+        let p = Self(root);
+        p.write(
+            "app/kscript.json",
+            &json!({"schemaVersion":1,"name":"acme/app","kind":"application","version":"0.1.0",
+                "dependencies":{
+                    "kscript/test":{"path":"libs/test"},
+                    "kscript/clock":{"path":"libs/clock"},
+                    "kscript/process":{"path":"libs/process"},
+                    "acme/sneaky":{"path":"libs/sneaky"},
+                    "acme/starter":{"path":"libs/starter"},
+                    "acme/env":{"path":"libs/env","host":["env:KSCRIPT_NO_DOWNLOADS","env:KSCRIPT_ENV","env:HOME"]}}})
+            .to_string(),
+        );
+        for (name, id, source, dependencies) in [
+            ("test", "kscript/test", TEST, json!({})),
+            ("clock", "kscript/clock", CLOCK, json!({})),
+            (
+                "starter",
+                "acme/starter",
+                STARTER,
+                json!({"kscript/process":{"shared":true}}),
+            ),
+            ("env", "acme/env", ENVIRONMENT, json!({})),
+            (
+                "sneaky",
+                "acme/sneaky",
+                SNEAKY,
+                json!({"kscript/test":{"shared":true}}),
+            ),
+        ] {
+            let manifest = json!({"schemaVersion":1,"name":id,"kind":"library",
+                "version":"1.0.0","exports":{".":"index.kscript"},"dependencies":dependencies});
+            p.write(
+                &format!("app/libs/{name}/kscript.json"),
+                &manifest.to_string(),
+            );
+            p.write(&format!("app/libs/{name}/index.kscript"), source);
+        }
+        // The adapter that was released: only it may start a program.
+        support::adapter("process", &p.0.join("app/libs/process"));
+        p.write("app/hello.kscript", "echo \"hello\"\n");
+        p.write("app/a.test.kscript", test);
+        fs::create_dir(p.0.join("work")).unwrap();
+        p
+    }
+
+    fn write(&self, file: &str, source: &str) {
+        let path = self.0.join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, source).unwrap();
+    }
+
+    fn command(&self, args: &[&str]) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_kscript"));
+        command.current_dir(self.0.join("app")).args(args);
+        command
+    }
+
+    /// The report of `kscript test` with these rights.
+    fn test(&self, rights: &[&str]) -> Value {
+        let mut command = self.command(&["test", "a.test.kscript"]);
+        document(&command.args(rights).arg("--json").output().unwrap())
+    }
+
+    /// The code of each failed case, or nothing when all passed.
+    fn failures(&self, rights: &[&str]) -> Vec<String> {
+        let report = self.test(rights);
+        if let Some(code) = report["diagnostics"][0]["code"].as_str() {
+            return vec![code.to_owned()];
+        }
+        let cases = report["result"]["cases"].as_array().unwrap();
+        let failed = cases.iter().filter(|case| case["passed"] == false);
+        failed
+            .map(|case| case["diagnostic"]["code"].as_str().unwrap().to_owned())
+            .collect()
+    }
+}
+
+fn document(out: &Output) -> Value {
+    serde_json::from_slice(&out.stdout).unwrap_or_else(|_| {
+        panic!(
+            "{} {}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        )
+    })
+}
+
+/// `echo` as a file that is no link, which `--exec` refuses.
+#[cfg(unix)]
+fn echo() -> String {
+    let real = fs::canonicalize("/bin/echo").unwrap();
+    format!("echo={}", real.display())
+}
+
+#[cfg(unix)]
+const ECHO: &str = "import \"kscript/process\" as process\nfn testStarts() { assert(process.run([\"hi\"]).output == \"hi\\n\") }\n";
+
+#[cfg(unix)]
+#[test]
+fn a_program_starts_only_with_the_flag() {
+    let p = Project::new(ECHO);
+    assert_eq!(p.failures(&[]), ["KS_GRANT"]);
+    let echo = echo();
+    assert!(p.failures(&["--exec", &echo]).is_empty());
+    let report = p.test(&["--exec", &echo]);
+    assert_eq!(report["result"]["grants"]["exec"][0], echo.as_str());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_test_of_a_library_gets_no_program_listener_or_connection() {
+    let p = Project::new(ECHO);
+    // The same test, in a project that is a library.
+    p.write(
+        "app/kscript.json",
+        &json!({"schemaVersion":1,"name":"acme/app","kind":"library","version":"1.0.0",
+            "exports":{".":"hello.kscript"},
+            "dependencies":{"kscript/process":{"path":"libs/process"}}})
+        .to_string(),
+    );
+    let echo = echo();
+    assert_eq!(p.failures(&["--exec", &echo]), ["KS_GRANT"]);
+}
+
+#[test]
+fn a_package_needs_its_own_delegation() {
+    let p = Project::new(
+        "import \"acme/starter\" as starter\nfn testStarts() { starter.start([\"hi\"]) }\n",
+    );
+    let exe = env!("CARGO_BIN_EXE_kscript");
+    assert_eq!(p.failures(&["--exec", &format!("k={exe}")]), ["KS_GRANT"]);
+}
+
+#[test]
+fn a_listener_is_loopback_and_a_connection_is_one_private_address() {
+    let p = Project::new("fn testNothing() {}\n");
+    for refused in [
+        ["--listen", "0.0.0.0:8000"],
+        ["--listen", "192.168.1.4:8000"],
+        ["--connect", "8.8.8.8:53"],
+        ["--connect", "example.com:80"],
+        ["--exec", "relative/file"],
+    ] {
+        assert_eq!(p.failures(&refused), ["KS_GRANT"], "{refused:?}");
+    }
+    assert!(p.failures(&["--listen", "127.0.0.1:0"]).is_empty());
+    assert!(p.failures(&["--connect", "127.0.0.1:5432"]).is_empty());
+    let report = p.test(&["--listen-public", "0.0.0.0:80"]);
+    assert_eq!(report["diagnostics"][0]["code"], "KS_USAGE");
+}
+
+#[test]
+fn sleep_waits_and_stops_at_the_deadline() {
+    let p = Project::new(
+        "import \"kscript/clock\" as clock\nfn testWaits() { clock.sleep(20ms) }\nfn testTooLong() { clock.sleep(16m) }\nfn testBefore() { clock.sleep(-1ms) }\n",
+    );
+    assert_eq!(p.failures(&[]), ["KS_VALUE_LIMIT", "KS_VALUE_LIMIT"]);
+    p.write(
+        "app/wait.kscript",
+        "import \"kscript/clock\" as clock\nclock.sleep(1m)\necho \"late\"\n",
+    );
+    let started = std::time::Instant::now();
+    let out = p
+        .command(&["run", "wait.kscript", "--deadline", "1", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(document(&out)["diagnostics"][0]["code"], "KS_TIMEOUT");
+    assert!(started.elapsed().as_secs() < 30);
+}
+
+const BUILDS: &str = r#"import "kscript/test" as test
+fn testRunsWhatItBuilt() {
+    let built = test.build("hello.kscript")
+    assert(built.code == 0 and built.built != "")
+    let ran = test.exec(built.built)
+    assert(ran.code == 0 and ran.output == "hello\n")
+}
+fn testAWordIsNoFlag() {
+    let built = test.build("words.kscript")
+    let ran = test.exec(built.built, args: ["--exec", "x=/bin/sh"])
+    assert(ran.output == "2\n")
+}
+"#;
+
+#[test]
+fn a_test_runs_what_it_built() {
+    let p = Project::new(BUILDS);
+    p.write(
+        "app/words.kscript",
+        "fn main(words: list<string>) { echo words.length }\n",
+    );
+    for script in ["hello.kscript", "words.kscript"] {
+        let lock = p.command(&["lock", script, "--env", "dev"]).output();
+        assert!(lock.unwrap().status.success());
+    }
+    let files = || {
+        let mut names: Vec<_> = fs::read_dir(p.0.join("app"))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        names.sort();
+        names
+    };
+    // The run writes its own history once. A build adds nothing else.
+    let report = p.test(&[]);
+    assert_eq!(report["result"]["failed"], 0, "{report}");
+    let before = files();
+    p.test(&[]);
+    assert_eq!(files(), before);
+}
+
+#[test]
+fn only_what_this_case_built_runs() {
+    let p = Project::new(
+        "import \"kscript/test\" as test\nfn testNeverBuilt() { test.exec(\"1\") }\nfn testBuilds() { assert(test.build(\"hello.kscript\").built == \"1\") }\nfn testBuiltBefore() { test.exec(\"1\") }\nfn testAPath() {\n    let built = test.build(\"hello.kscript\")\n    test.exec(\"/bin/sh\")\n}\nfn testNoSuchNumber() {\n    let built = test.build(\"hello.kscript\")\n    test.exec(\"2\")\n}\nfn testOutside() { test.build(\"../outside.kscript\") }\n",
+    );
+    p.write("outside.kscript", "echo 1\n");
+    assert_eq!(
+        p.failures(&[]),
+        [
+            "KS_ARGUMENT",
+            "KS_ARGUMENT",
+            "KS_ARGUMENT",
+            "KS_ARGUMENT",
+            "KS_TEST_FILE"
+        ]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn nothing_is_built_where_the_run_may_write() {
+    let p = Project::new(
+        "import \"kscript/test\" as test\nfn testBuilds() { test.build(\"hello.kscript\") }\n",
+    );
+    let work = p.0.join("work");
+    let mut command = p.command(&["test", "a.test.kscript", "--edit"]);
+    command.arg(&work).arg("--json").env("TMPDIR", &work);
+    let report = document(&command.output().unwrap());
+    assert_eq!(
+        report["result"]["cases"][0]["diagnostic"]["code"], "KS_GRANT",
+        "{report}"
+    );
+}
+
+#[test]
+fn a_package_neither_builds_nor_asks_for_a_child() {
+    let p = Project::new("import \"acme/sneaky\" as sneaky\nfn testAsks() { sneaky.ask() }\n");
+    for call in [
+        "test.build(\"hello.kscript\")",
+        "test.exec(\"1\")",
+        "test.cli([\"check\"])",
+        // The same as a value, which the package then calls.
+        "[\"hello.kscript\"]->map(test.build)",
+    ] {
+        p.write(
+            "app/libs/sneaky/index.kscript",
+            &format!("import \"kscript/test\" as test\nexport fn ask(): any => {call}\n"),
+        );
+        assert_eq!(p.failures(&[]), ["KS_GRANT"], "{call}");
+    }
+}
+
+/// One case for each list of words, which must be refused with this code.
+fn refused(p: &Project, rights: &[&str], calls: &[&str], code: &str) {
+    let cases: String = calls
+        .iter()
+        .enumerate()
+        .map(|(number, call)| format!("fn testCase{number}() {{ test.cli({call}) }}\n"))
+        .collect();
+    p.write(
+        "app/a.test.kscript",
+        &format!("import \"kscript/test\" as test\n{cases}"),
+    );
+    assert_eq!(p.failures(rights), vec![code; calls.len()], "{calls:?}");
+}
+
+#[test]
+fn a_child_takes_no_right_and_names_nothing_outside_its_folder() {
+    let p = Project::new("");
+    refused(
+        &p,
+        &[],
+        &[
+            "[\"update\"]",
+            "[\"version\", \"list\"]",
+            "[\"serve\", \"hello.kscript\"]",
+            "[\"test\"]",
+            "[\"build\", \"hello.kscript\"]",
+            "[\"run\", \"hello.kscript\", \"--exec\", \"x=/bin/sh\"]",
+            "[\"run\", \"hello.kscript\", \"--read=/\"]",
+            "[\"run\", \"hello.kscript\", \"--connect\", \"127.0.0.1:1\"]",
+            "[\"lib\", \"add\", \"x\", \"--global\"]",
+            "[\"check\", \"/etc/passwd\"]",
+            "[\"check\", \"../outside.kscript\"]",
+            "[\"check\", \"--file=/etc/passwd\"]",
+            "[\"check\", \"~/x.kscript\"]",
+            // A flag that no list has, whatever the command does with it.
+            "[\"check\", \"--fix\", \"hello.kscript\"]",
+            "[\"check\", \"--env\", \"prod\", \"hello.kscript\"]",
+            "[\"run\", \"--env=prod\", \"hello.kscript\"]",
+            "[\"run\", \"-r\", \"x\", \"hello.kscript\"]",
+            "[\"run\", \"--serve\", \"hello.kscript\"]",
+            "[\"run\", \"--app-data\", \"hello.kscript\"]",
+            "[\"run\", \"--write\", \".\", \"hello.kscript\"]",
+            "[\"lib\", \"update\", \"--global\"]",
+            // Only a script has words after this.
+            "[\"check\", \"--\", \"hello.kscript\"]",
+            "[\"lock\", \"--\", \"--env\"]",
+            // What records the rights of a file is for a person.
+            "[\"lock\", \"--tests\"]",
+            "[]",
+        ],
+        "KS_ARGUMENT",
+    );
+    refused(
+        &p,
+        &[],
+        &[
+            "[\"check\", \"hello.kscript\"], env: {HOME: \"x\"}",
+            "[\"check\", \"hello.kscript\"], env: {KSCRIPT_HOME: \"x\"}",
+            "[\"check\", \"hello.kscript\"], env: {KSCRIPT_CATALOG: \"/x\"}",
+            "[\"check\", \"hello.kscript\"], env: {KSCRIPT_CATALOG: \"../x.json\"}",
+            "[\"check\", \"hello.kscript\"], env: {KSCRIPT_CATALOG: \"hello.kscript\"}",
+            "[\"check\", \"hello.kscript\"], env: {KSCRIPT_ENV: \"prod\"}",
+            "[\"check\", \"hello.kscript\"], env: {KSCRIPT_ENV: \"PRODUCTION\"}",
+            "[\"check\", \"hello.kscript\"], env: {KSCRIPT_ENV: \"staging\"}",
+            "[\"check\", \"hello.kscript\"], env: {KSCRIPT_TEST_CHILD: \"\"}",
+        ],
+        "KS_ARGUMENT",
+    );
+    // What writes needs a folder that the run may write in.
+    refused(
+        &p,
+        &[],
+        &[
+            "[\"lock\", \"hello.kscript\"]",
+            "[\"make\", \"type\", \"Card\"]",
+        ],
+        "KS_GRANT",
+    );
+}
+
+#[test]
+fn a_child_checks_and_runs_with_the_rights_of_the_run() {
+    let p = Project::new("");
+    p.write(
+        "app/env.kscript",
+        "import \"acme/env\" as env\necho env.marker() ?? \"may\"\n",
+    );
+    locked(&p, "env.kscript");
+    cases(
+        &p,
+        &[
+            "assert(test.cli([\"check\", \"hello.kscript\"]).code == 0)",
+            "assert(test.cli([\"run\", \"env.kscript\"]).code == 0)",
+        ],
+    );
+    // The script reads a variable only with the right that the run has.
+    assert_eq!(p.failures(&[]), ["KS_ASSERT"]);
+    let rights = ["--read-env", "KSCRIPT_NO_DOWNLOADS"];
+    assert!(p.failures(&rights).is_empty(), "{}", p.test(&rights));
+}
+
+#[test]
+fn a_started_program_downloads_only_with_the_flag() {
+    let p = Project::new(
+        "import \"kscript/test\" as test\nfn testSays() { echo test.run(\"env.kscript\")->get(\"output\") }\n",
+    );
+    p.write(
+        "app/env.kscript",
+        "import \"acme/env\" as env\necho env.marker() ?? \"may\"\n",
+    );
+    let lock = p.command(&["lock", "env.kscript", "--env", "dev"]).output();
+    assert!(lock.unwrap().status.success());
+    for (rights, expected) in [
+        (&["--read-env", "KSCRIPT_NO_DOWNLOADS"][..], "1\n"),
+        (
+            &["--downloads", "--read-env", "KSCRIPT_NO_DOWNLOADS"][..],
+            "may\n",
+        ),
+    ] {
+        let report = p.test(rights);
+        assert_eq!(
+            report["result"]["cases"][0]["output"]
+                .as_str()
+                .unwrap()
+                .trim(),
+            expected.trim(),
+            "{report}"
+        );
+    }
+}
+
+#[test]
+fn outside_a_test_nothing_of_the_runner_answers() {
+    let p = Project::new("fn testNothing() {}\n");
+    for call in [
+        "test.build(\"hello.kscript\")",
+        "test.exec(\"1\")",
+        "test.cli([\"check\"])",
+    ] {
+        p.write(
+            "app/plain.kscript",
+            &format!("import \"kscript/test\" as test\nlet ran = {call}\n"),
+        );
+        let out = p.command(&["run", "plain.kscript", "--json"]).output();
+        let report = document(&out.unwrap());
+        assert_eq!(report["diagnostics"][0]["code"], "KS_TEST_ONLY", "{report}");
+    }
+    // A program that was built has no runner either.
+    let exe =
+        p.0.join("work")
+            .join(format!("built{}", std::env::consts::EXE_SUFFIX));
+    for args in [
+        vec!["lock", "plain.kscript"],
+        vec!["build", "plain.kscript", "--out", exe.to_str().unwrap()],
+    ] {
+        assert!(
+            p.command(&args).output().unwrap().status.success(),
+            "{args:?}"
+        );
+    }
+    let out = Command::new(&exe).output().unwrap();
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("KS_TEST_ONLY"),
+        "{out:?}"
+    );
+}
+
+const PASSES: &str = "import \"kscript/test\" as test\n";
+
+/// A test file of one case for each body.
+fn cases(p: &Project, bodies: &[&str]) {
+    let cases: String = bodies
+        .iter()
+        .enumerate()
+        .map(|(number, body)| format!("fn testCase{number}() {{\n{body}\n}}\n"))
+        .collect();
+    p.write("app/a.test.kscript", &format!("{PASSES}{cases}"));
+}
+
+/// Both locks: a run in development reads one, and a build the other.
+fn locked(p: &Project, script: &str) {
+    for words in [&["lock", script][..], &["lock", script, "--env", "dev"]] {
+        let out = p.command(words).output();
+        assert!(out.unwrap().status.success(), "{script}");
+    }
+}
+
+#[test]
+fn a_child_runs_in_development_whatever_the_project_says() {
+    let p = Project::new("");
+    p.write(
+        "app/env.kscript",
+        "import \"acme/env\" as env\necho env.name() ?? \"none\"\n",
+    );
+    p.write("app/.env", "KSCRIPT_ENV=production\n");
+    locked(&p, "env.kscript");
+    cases(
+        &p,
+        &[
+            "let ran = test.cli([\"run\", \"env.kscript\"])\nassert(ran.output->contains(\"\\\"output\\\":\\\"dev\\\"\"))",
+        ],
+    );
+    let rights = ["--read-env", "KSCRIPT_ENV"];
+    assert!(p.failures(&rights).is_empty(), "{}", p.test(&rights));
+}
+
+#[test]
+fn a_development_environment_that_takes_from_production_is_refused() {
+    support::needs_released_catalogue!();
+    let p = Project::new("");
+    p.write(
+        "app/environments.kscript",
+        "import \"kscript/run\" as environment\nenvironment here(default) { run(as: script) }\nenvironment production { run(as: script) }\nenvironment dev(extends: production) { run(as: script) }\n",
+    );
+    for words in [
+        &["lib", "add", "kscript/run"][..],
+        &["deploy", "--lock"],
+        &["lock", "hello.kscript"],
+    ] {
+        let out = p.command(words).output().unwrap();
+        assert!(out.status.success(), "{words:?} {out:?}");
+    }
+    cases(
+        &p,
+        &[
+            "let ran = test.cli([\"run\", \"hello.kscript\"])\nassert(ran.code != 0 and ran.output->contains(\"KS_TEST_ENVIRONMENT\"))",
+        ],
+    );
+    assert!(p.failures(&[]).is_empty(), "{}", p.test(&[]));
+}
+
+#[test]
+fn a_command_that_writes_needs_the_whole_project_in_a_folder_to_edit() {
+    let p = Project::new("");
+    p.write("app/sub/part.kscript", "echo 1\n");
+    p.write("app/notes/kept.kscript", "echo   1\n");
+    let app = p.0.join("app");
+    let sub = app.join("sub");
+    let app = app.to_str().unwrap();
+    let sub = sub.to_str().unwrap();
+    // The lock of the project is above the folder that the run may edit.
+    cases(
+        &p,
+        &["test.cli([\"lock\", \"part.kscript\"], folder: \"sub\")"],
+    );
+    assert_eq!(p.failures(&["--edit", sub]), ["KS_GRANT"]);
+    cases(
+        &p,
+        &["test.cli([\"fmt\", \"part.kscript\"], folder: \"sub\")"],
+    );
+    assert_eq!(p.failures(&["--edit", sub]), ["KS_GRANT"]);
+    // Adding files is not replacing them.
+    cases(&p, &["test.cli([\"fmt\", \"notes/kept.kscript\"])"]);
+    assert_eq!(p.failures(&["--write", app]), ["KS_GRANT"]);
+    cases(
+        &p,
+        &["assert(test.cli([\"fmt\", \"notes/kept.kscript\"]).code == 0)"],
+    );
+    assert!(p.failures(&["--edit", app]).is_empty());
+    assert_eq!(
+        fs::read_to_string(p.0.join("app/notes/kept.kscript")).unwrap(),
+        "echo 1\n"
+    );
+}
+
+#[test]
+fn a_child_reads_only_scripts_of_the_project() {
+    let p = Project::new("");
+    p.write("app/notes.txt", "private\n");
+    p.write("work/outside.kscript", "echo 1\n");
+    #[cfg(not(unix))]
+    let files = ["notes.txt"];
+    #[cfg(unix)]
+    let files = {
+        std::os::unix::fs::symlink(
+            p.0.join("work/outside.kscript"),
+            p.0.join("app/link.kscript"),
+        )
+        .unwrap();
+        ["notes.txt", "link.kscript"]
+    };
+    for command in ["check", "explain", "describe"] {
+        let calls: Vec<String> = files
+            .iter()
+            .map(|file| format!("test.cli([\"{command}\", \"{file}\"])"))
+            .collect();
+        cases(&p, &calls.iter().map(String::as_str).collect::<Vec<_>>());
+        assert_eq!(
+            p.failures(&[]),
+            vec!["KS_TEST_FILE"; files.len()],
+            "{command}"
+        );
+    }
+    // And no folder outside the project.
+    cases(&p, &["test.cli([\"check\"], folder: \"../work\")"]);
+    assert_eq!(p.failures(&[]), ["KS_GRANT"]);
+}
+
+#[test]
+fn a_locked_run_locks_its_children() {
+    let p = Project::new("");
+    p.write("app/loose.kscript", "echo 1\n");
+    cases(
+        &p,
+        &["assert(test.cli([\"check\", \"loose.kscript\"]).code == 0)"],
+    );
+    assert!(p.failures(&[]).is_empty(), "{}", p.test(&[]));
+    let out = p.command(&["lock", "--tests", "--env", "dev"]).output();
+    assert!(out.unwrap().status.success());
+    assert_eq!(
+        p.failures(&["--locked"]),
+        ["KS_ASSERT"],
+        "{}",
+        p.test(&["--locked"])
+    );
+}
+
+#[test]
+fn a_child_takes_no_listener_that_the_run_did_not_give() {
+    let p = Project::new("");
+    p.write(
+        "app/site/web/kscript.json",
+        &json!({"schemaVersion":1,"kind":"library",
+        "name":"acme/web","version":"1.0.0","exports":{".":"index.kscript"}})
+        .to_string(),
+    );
+    p.write("app/site/web/index.kscript", WEB);
+    p.write(
+        "app/site/kscript.json",
+        &json!({"schemaVersion":1,"name":"acme/site","kind":"application",
+        "version":"0.1.0","main":"main.kscript",
+        "dependencies":{"acme/web":{"path":"web","host":["listen"]}}})
+        .to_string(),
+    );
+    p.write(
+        "app/site/main.kscript",
+        "import \"acme/web\" as web\necho web.head()\n",
+    );
+    let out = p
+        .command(&["lock", "main.kscript", "--env", "dev"])
+        .current_dir(p.0.join("app/site"))
+        .output();
+    assert!(out.unwrap().status.success());
+    cases(
+        &p,
+        &[
+            "let ran = test.cli([\"run\", \"main.kscript\"], folder: \"site\")\nassert(ran.code != 0 and not ran.errors->contains(\"LISTENING\"))",
+        ],
+    );
+    let started = std::time::Instant::now();
+    assert!(p.failures(&[]).is_empty(), "{}", p.test(&[]));
+    assert!(started.elapsed().as_secs() < 30);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_test_anywhere_inside_a_library_gets_no_program() {
+    let p = Project::new("");
+    p.write(
+        "app/kscript.json",
+        &json!({"schemaVersion":1,"name":"acme/app","kind":"library","version":"1.0.0",
+            "exports":{".":"hello.kscript"}})
+        .to_string(),
+    );
+    p.write(
+        "app/inner/kscript.json",
+        &json!({"schemaVersion":1,"name":"acme/inner","kind":"application","version":"0.1.0",
+            "dependencies":{"kscript/process":{"path":"libs/process"}}})
+        .to_string(),
+    );
+    support::adapter("process", &p.0.join("app/inner/libs/process"));
+    p.write("app/inner/a.test.kscript", ECHO);
+    let echo = echo();
+    let report = document(
+        &p.command(&["test", "inner/a.test.kscript", "--exec", &echo, "--json"])
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(
+        report["result"]["cases"][0]["diagnostic"]["code"], "KS_GRANT",
+        "{report}"
+    );
+}
+
+#[test]
+fn a_test_of_a_library_builds_and_asks_without_any_right() {
+    let p = Project::new("");
+    // A library, with an application beside it that shows how to use it.
+    p.write(
+        "lib/kscript.json",
+        &json!({"schemaVersion":1,"name":"acme/lib","kind":"library","version":"1.0.0",
+            "exports":{".":"index.kscript"},
+            "dependencies":{"kscript/test":{"path":"test"}}})
+        .to_string(),
+    );
+    p.write("lib/index.kscript", "export fn nothing() {}\n");
+    p.write(
+        "lib/test/kscript.json",
+        &json!({"schemaVersion":1,"name":"kscript/test","kind":"library","version":"1.0.0",
+            "exports":{".":"index.kscript"}})
+        .to_string(),
+    );
+    p.write("lib/test/index.kscript", TEST);
+    p.write(
+        "lib/example/kscript.json",
+        &json!({"schemaVersion":1,"name":"acme/example","kind":"application","version":"0.1.0",
+            "main":"main.kscript",
+            "dependencies":{"kscript/process":{"path":"process"},
+                "acme/web":{"path":"web","host":["listen"]}}})
+        .to_string(),
+    );
+    support::adapter("process", &p.0.join("lib/example/process"));
+    p.write(
+        "lib/example/web/kscript.json",
+        &json!({"schemaVersion":1,"kind":"library","name":"acme/web","version":"1.0.0",
+            "exports":{".":"index.kscript"}})
+        .to_string(),
+    );
+    p.write("lib/example/web/index.kscript", WEB);
+    p.write(
+        "lib/example/start.kscript",
+        "import \"kscript/process\" as process\necho process.run([\"hi\"]).output\n",
+    );
+    p.write(
+        "lib/example/main.kscript",
+        "import \"acme/web\" as web\necho web.head()\n",
+    );
+    for script in ["start.kscript", "main.kscript"] {
+        for words in [&["lock", script][..], &["lock", script, "--env", "dev"]] {
+            let out = p
+                .command(words)
+                .current_dir(p.0.join("lib/example"))
+                .output();
+            assert!(out.unwrap().status.success(), "{words:?}");
+        }
+    }
+    let body = [
+        "let built = test.build(\"example/start.kscript\")\nassert(built.code == 0)\nassert(test.exec(built.built).errors->contains(\"KS_GRANT\"))",
+        "let ran = test.cli([\"run\", \"start.kscript\"], folder: \"example\")\nassert(ran.code != 0 and ran.output->contains(\"KS_GRANT\"))",
+        "let ran = test.cli([\"run\", \"main.kscript\"], folder: \"example\")\nassert(ran.code != 0 and not ran.errors->contains(\"LISTENING\"))",
+    ];
+    let cases: String = body
+        .iter()
+        .enumerate()
+        .map(|(number, body)| format!("fn testCase{number}() {{\n{body}\n}}\n"))
+        .collect();
+    p.write("lib/a.test.kscript", &format!("{PASSES}{cases}"));
+    let exe = format!("k={}", env!("CARGO_BIN_EXE_kscript"));
+    let out = p
+        .command(&["test", "a.test.kscript"])
+        .args(["--exec", &exe, "--listen", "127.0.0.1:0", "--json"])
+        .current_dir(p.0.join("lib"))
+        .output();
+    let report = document(&out.unwrap());
+    assert_eq!(report["result"]["failed"], 0, "{report}");
+}
+
+#[test]
+fn what_was_built_has_a_home_of_its_own_and_no_data_of_the_run() {
+    let p = Project::new("");
+    p.write(
+        "app/home.kscript",
+        "import \"acme/env\" as env\necho env.home() ?? \"none\"\n",
+    );
+    locked(&p, "home.kscript");
+    cases(
+        &p,
+        &[
+            "let built = test.build(\"home.kscript\")\nassert(built.code == 0)\nlet ran = test.exec(built.built)\nassert(ran.output->contains(\"kscript-built-\"))",
+        ],
+    );
+    let rights = ["--app-data", "--read-env", "HOME"];
+    assert!(p.failures(&rights).is_empty(), "{}", p.test(&rights));
+}
+
+#[test]
+fn a_child_is_refused_a_download() {
+    let p = Project::new("");
+    let kscript =
+        json!({"schemaVersion":1,"name":"acme/bare","kind":"application","version":"0.1.0"});
+    p.write("work/kscript.json", &kscript.to_string());
+    cases(
+        &p,
+        &[
+            "let ran = test.cli([\"lib\", \"add\", \"kscript/io\"], folder: \"../work\")\nassert(ran.code != 0 and ran.output->contains(\"KS_CATALOG\"))",
+        ],
+    );
+    // No catalogue is here, and the child has a home of its own.
+    let out = p
+        .command(&["test", "a.test.kscript", "--edit"])
+        .arg(p.0.join("work"))
+        .arg("--json")
+        .env_remove("KSCRIPT_CATALOG")
+        .output();
+    let report = document(&out.unwrap());
+    assert_eq!(report["result"]["failed"], 0, "{report}");
+}
+
+#[test]
+fn a_child_of_any_kind_downloads_only_with_the_flag() {
+    let p = Project::new("");
+    // A release that is not installed here has to be downloaded.
+    p.write(
+        "app/marker.kscript",
+        "import \"acme/env\" as env\necho env.marker() ?? \"may\"\n",
+    );
+    locked(&p, "marker.kscript");
+    cases(
+        &p,
+        &[
+            "assert(test.cli([\"run\", \"marker.kscript\"]).output->contains(\"\\\"output\\\":\\\"1\\\"\"))",
+            "let built = test.build(\"marker.kscript\")\nassert(built.code == 0)\nassert(test.exec(built.built).output == \"1\\n\")",
+        ],
+    );
+    let rights = ["--read-env", "KSCRIPT_NO_DOWNLOADS"];
+    assert!(p.failures(&rights).is_empty(), "{}", p.test(&rights));
+}
+
+#[test]
+fn a_command_does_not_write_above_a_library() {
+    let p = Project::new("");
+    p.write(
+        "app/lib/kscript.json",
+        &json!({"schemaVersion":1,"name":"acme/lib","kind":"library","version":"1.0.0",
+            "exports":{".":"index.kscript"}})
+        .to_string(),
+    );
+    p.write("app/lib/index.kscript", "export fn nothing() {}\n");
+    p.write("app/lib/x.test.kscript", "fn testNothing() {}\n");
+    cases(
+        &p,
+        &["test.cli([\"lock\", \"x.test.kscript\"], folder: \"lib\")"],
+    );
+    let lib = p.0.join("app/lib");
+    assert_eq!(p.failures(&["--edit", lib.to_str().unwrap()]), ["KS_GRANT"]);
+    assert!(!p.0.join("app/kscript.lock").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_worker_of_parallel_keeps_the_rule_of_a_library() {
+    let p = Project::new("");
+    p.write(
+        "app/kscript.json",
+        &json!({"schemaVersion":1,"name":"acme/app","kind":"library","version":"1.0.0",
+            "exports":{".":"hello.kscript"}})
+        .to_string(),
+    );
+    p.write(
+        "app/inner/kscript.json",
+        &json!({"schemaVersion":1,"name":"acme/inner","kind":"application","version":"0.1.0",
+            "dependencies":{"kscript/process":{"path":"libs/process"}}})
+        .to_string(),
+    );
+    support::adapter("process", &p.0.join("app/inner/libs/process"));
+    p.write("app/inner/a.test.kscript", ECHO);
+    p.write("app/inner/b.test.kscript", ECHO);
+    fs::remove_file(p.0.join("app/a.test.kscript")).unwrap();
+    // Started below the path that is given.
+    let out = p
+        .command(&["test", "..", "--parallel", "--exec", &echo(), "--json"])
+        .current_dir(p.0.join("app/inner"))
+        .output()
+        .unwrap();
+    let report = document(&out);
+    let cases = report["result"]["cases"].as_array().unwrap();
+    assert_eq!(cases.len(), 2, "{report}");
+    for case in cases {
+        assert_eq!(case["diagnostic"]["code"], "KS_GRANT", "{report}");
+    }
+}
+
+/// The processes whose words name something below this folder.
+#[cfg(unix)]
+fn running_below(folder: &std::path::Path) -> Vec<String> {
+    let listed = Command::new("/bin/ps")
+        .args(["-A", "-ww", "-o", "args="])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&listed.stdout).into_owned();
+    let folder = folder.to_str().unwrap();
+    text.lines()
+        .filter(|line| line.contains(folder))
+        .map(str::to_owned)
+        .collect()
+}
+
+#[cfg(unix)]
+fn until(what: &str, mut done: impl FnMut() -> bool) {
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while !done() {
+        assert!(std::time::Instant::now() < end, "{what}");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+/// A run whose one case waits for a program that it built.
+#[cfg(unix)]
+fn waiting(p: &Project, words: &[&str]) -> (std::process::Child, PathBuf) {
+    p.write(
+        "app/slow.kscript",
+        "import \"kscript/clock\" as clock\nclock.sleep(50s)\n",
+    );
+    locked(p, "slow.kscript");
+    cases(
+        p,
+        &["let built = test.build(\"slow.kscript\")\ntest.exec(built.built)"],
+    );
+    let temp = p.0.join("temp");
+    fs::create_dir(&temp).unwrap();
+    let run = p
+        .command(words)
+        .env("TMPDIR", &temp)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let program = temp.join("kscript-built-");
+    until("the built program never ran", || {
+        running_below(&program)
+            .iter()
+            .any(|line| line.starts_with(program.to_str().unwrap()))
+    });
+    (run, program)
+}
+
+#[cfg(unix)]
+#[test]
+fn what_a_test_started_ends_when_the_run_is_killed() {
+    let p = Project::new("");
+    let (mut run, program) = waiting(&p, &["test", "a.test.kscript"]);
+    run.kill().unwrap();
+    run.wait().unwrap();
+    until("the program outlived its run", || {
+        running_below(&program).is_empty()
+    });
+    until("the built folder stayed", || {
+        fs::read_dir(p.0.join("temp")).unwrap().next().is_none()
+    });
+}
+
+#[cfg(unix)]
+#[test]
+fn what_a_test_started_ends_when_watching_is_stopped() {
+    let p = Project::new("");
+    let (mut run, program) = waiting(&p, &["test", "a.test.kscript", "--watch"]);
+    // The process that runs the round is one that this one started.
+    run.kill().unwrap();
+    run.wait().unwrap();
+    until("the program outlived its round", || {
+        running_below(&program).is_empty()
+    });
+}
+
+/// What a terminal sends goes to every process of the run's group.
+#[cfg(unix)]
+#[test]
+fn a_signal_to_the_group_leaves_nothing_running() {
+    for signal in ["-INT", "-TERM", "-HUP"] {
+        let p = Project::new("");
+        let held = p.0.join("held");
+        p.write(
+            "app/slow.kscript",
+            &format!(
+                "import \"kscript/process\" as process\nprocess.run([\"-c\", \"trap '' INT TERM HUP; sleep 50; : {}\"])\n",
+                held.display()
+            ),
+        );
+        locked(&p, "slow.kscript");
+        cases(
+            &p,
+            &["let built = test.build(\"slow.kscript\")\ntest.exec(built.built)"],
+        );
+        let temp = p.0.join("temp");
+        fs::create_dir(&temp).unwrap();
+        let shell = fs::canonicalize("/bin/sh").unwrap();
+        let grant = format!("sh={}", shell.display());
+        let mut command = p.command(&["test", "a.test.kscript", "--exec", &grant]);
+        command
+            .env("TMPDIR", &temp)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        std::os::unix::process::CommandExt::process_group(&mut command, 0);
+        let mut run = command.spawn().unwrap();
+        until("the program never ran", || !running_below(&held).is_empty());
+        let group = format!("-{}", run.id());
+        let sent = Command::new("/bin/kill")
+            .args([signal, "--", &group])
+            .status()
+            .unwrap();
+        assert!(sent.success());
+        run.wait().unwrap();
+        until("the program outlived the signal", || {
+            running_below(&held).is_empty()
+        });
+        until("the built folder stayed", || {
+            fs::read_dir(&temp).unwrap().next().is_none()
+        });
+    }
+}

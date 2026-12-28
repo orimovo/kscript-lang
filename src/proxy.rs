@@ -31,10 +31,7 @@ pub struct Seen {
 impl Seen {
     /// The network that is one visitor: an IPv6 host has a /64 of its own.
     pub fn visitor(&self) -> IpAddr {
-        match self.ip {
-            IpAddr::V6(ip) => IpAddr::V6(masked(ip.to_bits(), 64, 128).into()),
-            ip => ip,
-        }
+        network(self.ip)
     }
 
     /// The same as the program sees it.
@@ -43,6 +40,14 @@ impl Seen {
             IpAddr::V6(ip) => format!("{ip}/64"),
             ip => ip.to_string(),
         }
+    }
+}
+
+/// The address that stands for one client: the /64 of an IPv6 one.
+pub(crate) fn network(ip: IpAddr) -> IpAddr {
+    match ip.to_canonical() {
+        IpAddr::V6(ip) => IpAddr::V6(masked(ip.to_bits(), 64, 128).into()),
+        ip => ip,
     }
 }
 
@@ -127,7 +132,7 @@ impl Trust {
         Ok(())
     }
 
-    fn expect(&mut self, secret: String) -> Result<(), &'static str> {
+    pub(crate) fn expect(&mut self, secret: String) -> Result<(), &'static str> {
         if self.secret.is_some() {
             return Err("--trust-proxy takes one env:NAME");
         }

@@ -145,6 +145,7 @@ running scripts or tests.
 - Check [imported packages](.kscript/agents/packages/index.md) for exported signatures.
 - Look up [types, properties and methods](.kscript/agents/docs/README.md) or run `kscript describe`.
 - Use the [CLI and generator reference](.kscript/agents/docs/cli.md) to preview new files.
+- Before you use a file of the project, run `kscript describe FILE`: it gives the doc comments and signatures of that file and its imports.
 - {server}
 
 Use camelCase for functions and bindings. Read properties with a dot and call
@@ -162,6 +163,44 @@ Keep hand-written guidance above or below this block.
 {END}
 "#
     )
+}
+
+/// The Markdown files that `agents` of kscript.json lists, for the block. They
+/// are plain files of the project, below it, and at most 64 KiB together.
+fn own_text(root: &Path) -> Result<String> {
+    let manifest = fs::read_to_string(root.join("kscript.json")).unwrap_or_default();
+    let manifest: Value = serde_json::from_str(&crate::jsonc::plain(manifest)).unwrap_or_default();
+    let (mut text, mut room) = (String::new(), 64 * 1024_u64);
+    for name in manifest["agents"].as_array().into_iter().flatten() {
+        let name = name.as_str().unwrap_or_default();
+        let mut path = root.to_owned();
+        let below = name.ends_with(".md")
+            && name
+                .split('/')
+                .all(|part| !part.is_empty() && !part.starts_with('.'))
+            && !name.contains(['\\', ':']);
+        for part in name.split('/') {
+            path.push(part);
+            // No link leads the text out of the project.
+            if !below || modules::regular(&path).is_err() {
+                return Err(conflict());
+            }
+        }
+        let meta = modules::regular(&path)?;
+        if !meta.is_file() || meta.len() > room {
+            return Err(conflict());
+        }
+        room -= meta.len();
+        let part = fs::read_to_string(&path).map_err(|_| conflict())?;
+        // A mark of the block would end it early.
+        if part.contains(BEGIN) || part.contains(END) {
+            return Err(conflict());
+        }
+        text.push('\n');
+        text.push_str(part.trim_end());
+        text.push('\n');
+    }
+    Ok(text)
 }
 
 // A path can contain Markdown, controls or arbitrary Unicode. Keep it local
@@ -602,7 +641,13 @@ pub(crate) fn run(args: &[String], dev: bool, json_mode: bool, human: bool) -> R
     let root = &graph[0].project.root;
     // From the manifest alone. CI can leave the tool out, and has to find the same files.
     let served = modules::declares_mcp(root).unwrap_or_default();
-    let block = section(&relative(root, &graph[0].path)?, served);
+    let mut block = section(&relative(root, &graph[0].path)?, served);
+    let own = own_text(root)?;
+    if !own.is_empty()
+        && let Some(at) = block.find(END)
+    {
+        block.insert_str(at, &own);
+    }
     if option == "--print" {
         if json_mode {
             println!("{}", json!({"schemaVersion":1,"result":{"section":block}}));

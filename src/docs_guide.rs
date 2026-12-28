@@ -224,6 +224,10 @@ pub(crate) const ENVIRONMENT: &[(&str, &str)] = &[
         "Absolute path of the VS Code launcher that `kscript ide` uses.",
     ),
     (
+        "KSCRIPT_DOCS_BESIDE",
+        "Internal: set for the docs that `serve --with-docs` starts, which end when its pipe closes.",
+    ),
+    (
         "KSCRIPT_DEVELOPING",
         "Set for a provider when a person watches a developer command: its note beside a reply is printed.",
     ),
@@ -242,6 +246,18 @@ pub(crate) const ENVIRONMENT: &[(&str, &str)] = &[
     (
         "KSCRIPT_SCHEDULE_ROUND",
         "Set by `kscript schedule` for each round it starts. Leave it alone.",
+    ),
+    (
+        "KSCRIPT_NO_DOWNLOADS",
+        "Internal: set for the programs that a test starts, unless the run has `--downloads`.",
+    ),
+    (
+        "KSCRIPT_TEST_GUARD",
+        "Internal: set for the process that ends a program of a test when the run is gone.",
+    ),
+    (
+        "KSCRIPT_TEST_CHILD",
+        "Internal: set for a program of this command that a test starts. It runs in no production environment and takes no listener by itself.",
     ),
     (
         "KSCRIPT_NO_OPERATOR_MARK",
@@ -312,6 +328,11 @@ pub(crate) const ENVIRONMENT: &[(&str, &str)] = &[
         "KSCRIPT_TEST_DENY_WARNINGS",
         "Debug builds only: fails a native build at a warning, for tests.",
     ),
+    #[cfg(any(debug_assertions, kscript_socket_test_clock))]
+    (
+        "KSCRIPT_TEST_SOCKET_CLOCK",
+        "Only hosts compiled with kscript_socket_test_clock accept stdin to advance the socket reactor in isolated tests. Ordinary builds ignore this setting.",
+    ),
     #[cfg(debug_assertions)]
     (
         "KSCRIPT_TEST_NO_OPT",
@@ -350,6 +371,14 @@ pub(crate) const SETTINGS: &[(&str, &str)] = &[
     (
         "check",
         "The levels of the warnings of `kscript check`, and the standard they start from.",
+    ),
+    (
+        "agents",
+        "Markdown files whose text kscript agents puts in the assistants' guide.",
+    ),
+    (
+        "fmt",
+        "How kscript fmt lays out the files: indent, width, lineEndings and exclude.",
     ),
     (
         "http",

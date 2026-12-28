@@ -481,3 +481,99 @@ fn a_script_is_read_again_only_when_it_changes() {
     c.finish();
     fs::remove_dir_all(root).unwrap();
 }
+
+/// 09-117: a migration step takes the tables and columns that the project's
+/// migrations make.
+#[test]
+fn a_migration_names_its_tables_and_columns() {
+    use std::fs;
+    let (root, base) = block_workspace("migrations");
+    let folder = root.join("migrations");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(root.join("kscript.json"), "{\"schemaVersion\":1}").unwrap();
+    fs::write(
+        folder.join("a.kscript"),
+        "import \"kscript/migration\" as migration\nexport migration a {\n    create(\"books\") {\n        id()\n        string(\"title\")\n    }\n}\n",
+    )
+    .unwrap();
+    let mut c = Client::launch_with(&mut cli(), Some(&root));
+    if c.initialize()["workspaceSymbolProvider"] != true {
+        assert!(!cfg!(feature = "ide"), "workspace capabilities absent");
+        c.finish();
+        fs::remove_dir_all(root).unwrap();
+        return;
+    }
+    let uri = format!("{base}/migrations/b.kscript");
+    let text = "import \"kscript/migration\" as migration\nexport migration b {\n    table(\"books\") {\n        renameColumn(\"titel\", \"name\")\n        dropColumn(\"\")\n    }\n}\n";
+    let shown = c.open(&uri, text);
+    assert!(
+        shown.to_string().contains("gives books a column titel"),
+        "{shown}"
+    );
+    let reply = c.request(
+        "textDocument/completion",
+        json!({"textDocument":{"uri":uri},"position":{"line":4,"character":20}}),
+    );
+    let labels: Vec<_> = reply["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["label"].as_str().unwrap())
+        .collect();
+    assert_eq!(labels, ["id", "name", "title"], "{reply}");
+    c.finish();
+    fs::remove_dir_all(root).unwrap();
+}
+
+/// 03-107: the rules of a drawing take its symbols.
+#[test]
+fn a_drawing_offers_its_symbols() {
+    let Some(mut c) = Client::editor() else {
+        return;
+    };
+    let found = offered(
+        &mut c,
+        "mask",
+        "import \"kscript/mask\" as mask\nlet d = \"x#x\"\nlet m = mask.define(\"a\", d, {▏})\n",
+    );
+    assert_eq!(found, ["\"#\": ", "x: "]);
+    c.finish();
+}
+
+/// 07-079
+#[test]
+fn a_stylesheet_is_checked_while_it_is_typed() {
+    let Some(mut c) = Client::editor() else {
+        return;
+    };
+    let fine = c.open("untitled:a.ks.css", "a { color: {$brand}; }\n");
+    assert_eq!(fine, json!([]));
+    let wrong = c.open("untitled:b.ks.css", "a {\n    content: \"open;\n}\n");
+    assert_eq!(wrong[0]["code"], "KS_CSS", "{wrong}");
+    assert_eq!(wrong[0]["range"]["start"]["line"], 1, "{wrong}");
+    // An expression is read, not calculated with stand-in values.
+    let choice = c.open(
+        "untitled:c.ks.css",
+        "a { margin: {$gap * 2}; color: {$dark ? white : #000}; }\n",
+    );
+    assert_eq!(choice, json!([]));
+    let indented = c.open("untitled:d.ks.sass", "a\n  color: {$brand}\n");
+    assert_eq!(indented, json!([]));
+    let broken = c.open("untitled:e.ks.css", "a { margin: {$gap * }; }\n");
+    assert_eq!(broken[0]["code"], "KS_CSS", "{broken}");
+    c.finish();
+}
+
+/// A formatter's new text is read for its pieces as the block was.
+#[test]
+fn the_pieces_of_a_new_block_text_are_named() {
+    let Some(mut c) = Client::editor() else {
+        return;
+    };
+    let named = |c: &mut Client, text: &str| {
+        c.request("kscript/holes", json!({"language":"sql","text":text}))["holes"].clone()
+    };
+    assert_eq!(named(&mut c, "a {id} b :n"), json!(["{id}", ":n"]));
+    assert_ne!(named(&mut c, "a \\{id}"), named(&mut c, "a {id}"));
+    c.finish();
+}

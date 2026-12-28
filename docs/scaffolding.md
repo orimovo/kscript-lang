@@ -8,7 +8,7 @@ Choose a new directory. The CLI uses the local library catalogue and needs no ne
 
 | Command | What you get |
 | --- | --- |
-| `kscript make app shop --api` | An API that saves notes in a database, with a migration, a policy and tests |
+| `kscript make app shop --api` | An API that saves notes in a database, with sign-in, notes that belong to whoever wrote them, a migration and tests. `--no-auth` leaves sign-in out and adds a policy instead |
 | `kscript make app shop --fullstack` | The same, and a page with a form |
 | `kscript make app invoice` | A command-line application with a typed user, a greeting and a test |
 | `kscript make app site --web` | An HTTP listener with a page, reusable components and a data file |
@@ -29,14 +29,16 @@ kscript test --service local
 kscript serve --service local
 ```
 
-Open <http://127.0.0.1:8000/>. Guests read the notes, and nobody can add one yet. To let them, write `=> true` behind `create` in `policies/note.kscript`, start again and write a note. It is still there after a restart.
+Open <http://127.0.0.1:8000/sign-up>, make an account and write a note. It is yours: every query asks for the rows of the signed-in person, so another account does not find it. It is still there after a restart.
 
 | Part | Detail |
 | --- | --- |
 | `--service local` | A [local database](queues.md#the-local-queue) in `.kscript/services`, with the `kscript-services` program beside `kscript` |
 | `kscript serve --service local` | Runs new migrations first and prints their names. If one fails, nothing starts and the message names it. Any other service is never migrated by `serve`: use `kscript db migrate` |
 | `README.md` of the project | The commands and what each file is for |
-| ⚠️ `policies/note.kscript` | Nobody can add, change or delete notes until you write there who may. The tests of the project expect that too |
+| `auth.kscript` | The pages of [`kscript make auth`](auth.md#the-pages-of-kscript-make-auth) |
+| `kscript.json` | `kscript/orm` gets `service` and `handlers`, so that it may call the functions of this application with its rights |
+| ⚠️ With `--no-auth` | A `policies/note.kscript` in place of sign-in. Nobody can add, change or delete notes until you write there who may |
 
 ### Choose the parts
 
@@ -49,7 +51,8 @@ With only a directory, a terminal asks for each part. Enter takes the first answ
 
 | Flag | Without it | What it adds |
 | --- | --- | --- |
-| `--database sqlite` | This one | A model, its migration, a policy and a controller |
+| `--database sqlite` | This one | A model, its migration and a controller, with sign-in or a policy |
+| `--no-auth` | Sign-in | No accounts. A policy says who may change the notes |
 | `--database postgres` | | The same, and `.env` with a new password that only you can read |
 | `--database none` | | One route that needs no database |
 | `--cache` | No cache | `lib/cache.kscript`, a [cache](cache.md) that every process shares |
@@ -59,7 +62,8 @@ With only a directory, a terminal asks for each part. Enter takes the first answ
 
 - These flags need `--api` or `--fullstack`. A value that does not exist is an error with the list.
 - The directory must be new or empty. If one file cannot be written, none is left. A new directory gets its name when all files are in it, so a command that is killed leaves no half project there.
-- MySQL and MariaDB have no driver yet. `make app` has no `--auth`: make the project, then run [`kscript make auth`](auth.md#the-pages-of-kscript-make-auth) in it.
+- MySQL and MariaDB have no driver yet.
+- `--database none` has no sign-in: there is nowhere to keep the accounts.
 
 ### PostgreSQL on your machine
 
@@ -320,10 +324,11 @@ kscript make route /health --to health.show --api
 | Part | Detail |
 | --- | --- |
 | Path | `:book` gives the handler a `Book` when the project has that model, else text. `:id<int>` gives a number |
+| Nothing but the path | `/books/:book/cover` is `books.cover`, `GET /books` is `books.index`, `POST` is `store`, `PUT` is `update`, `DELETE` is `destroy` and `/books/:book` is `show` |
 | `--to books.cover` | The function `cover` in `controllers/books.kscript`. If it is not there, it is added with the parameters of the path |
 | `--view About` | A view whose parameters all have a default |
 | `--resource pens` | Every standard handler that `controllers/pens.kscript` has |
-| `--method post` | `get` when left out |
+| `--method post` | `get` when left out. Also `options` and `any` |
 | `--api` | `routes/api.kscript`, below `/api`. Else `routes/web.kscript`. A program that lists one route file uses that one |
 | New route file | Also listed in the `bootstrap` block of the program |
 | Policy | A model with a policy gets `->can(…)` for its route. A policy without that function stops the command, and `--resource` is refused, because it asks no policy |
@@ -389,7 +394,9 @@ Next:
 - The image holds the program, its migrations and `kscript-services`. The migrations run before the program at each start, and a failed one keeps it from starting.
 - The health check asks `/health` or `/api/health`, when the project has that route.
 - The files hold names of variables, never a value. `make` connects to nothing and deploys nothing.
-- An environments file that exists is never changed.
+- An environments file that exists is never changed without `--force`.
+- `--redis` or `--valkey` starts one beside the application for jobs and shared values, and `--storage` starts RustFS for files. Both work with `docker` and `server`. `make docker` writes the Redis password to `.secrets`. A server makes its own.
+- `--force` writes a file of a target anew.
 - ⚠️ Fill in the two SHA-256 sums that the command names. A build stops at a sum that does not fit.
 - ⚠️ The command names each policy that still lets anyone change the data, and each file in `routes/` with a changing route that asks no policy. It reads the text and tries nothing, so a rule that is wrong in another way is not seen.
 - The first of these commands also writes `environments/local.kscript`, so that `kscript serve` still knows which environment you mean.
@@ -410,6 +417,42 @@ kscript env main.kscript
 | `.env.example` | The names of the variables, without values. An existing file stays as it is |
 
 Without `kscript/settings` in the project the file holds a plain interface with default values. Each new project has a `.gitignore` that keeps `.env` files out of the repository, except `.env.example`.
+
+## Your own project template
+
+```sh
+kscript make app my-shop --template ../skeleton
+```
+
+The new folder gets the files of yours, and the command lists each one. `--dry-run` lists them and writes nothing. `{{Name}}`, `{{name}}` and `{{file}}` in a file or its name become `MyShop`, `myShop` and `my-shop`. Hidden files other than `.gitignore`, `.dockerignore`, `.env.example` and `.vscode` stay behind, so no `.env` is copied, and links and build output do too. A template is a folder on your machine: nothing is downloaded and nothing runs. It holds text files, 2,000 and 16 MiB at most.
+
+## Your own kinds of file
+
+A file in `_templates/` whose first line says where to write is a kind of its own. `_templates/report.kscript`:
+
+```text
+// make: reports/{{file}}.kscript
+echo "{{Name}} by {{who}}"
+```
+
+`kscript make report Weekly --who Ann` writes `reports/weekly.kscript`. `{{Name}}`, `{{name}}` and `{{file}}` come from the name, and every other word from a flag of that name. There are no conditions or loops, nothing runs, and the file stays inside the project.
+
+## Flags of the built-in kinds
+
+| Flag | For | What it does |
+| --- | --- | --- |
+| `--force` | Every kind | Writes over files that are there |
+| `--dir app/models` | Every kind with a name | Puts the file there. `"paths": {"models": "app/models"}` in kscript.json does so every time |
+| A name such as `admin/User` | Every kind with a name | Puts the file in that folder |
+| `--timestamps`, `--soft-deletes` | `model` | The library keeps the times |
+| `--form` | `component --model` | A form that changes one row. It asks no policy |
+| `--message`, `--extends` | `error` | Its message, and the error it is a kind of |
+| `--min`, `--max` | `native` | The length of the text |
+| `--subject`, `--vars name,day` | `mail` | The subject, and a field for each name |
+| `--title`, `--layout` | `markdown` | The front matter |
+| `--template article\|report\|new` | `document` | How the document starts |
+
+`job` takes fields, and `const` takes `"size:int = 10"`. `kscript help make model` lists the flags of one kind.
 
 ## Customise a template
 

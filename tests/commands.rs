@@ -295,7 +295,12 @@ fn developer_tool_declarations_use_the_installed_host_and_respect_labels() {
             .add(support::stand_in::mcp()),
     );
     let lsp = p.invoke(&["lib", "add", "kscript/lsp"], true);
-    assert_eq!(lsp["version"], "0.3.2");
+    // The stand-in, or the release that the catalogue under test holds.
+    assert!(
+        ["0.3.2", "0.3.3"]
+            .map(Value::from)
+            .contains(&lsp["version"])
+    );
     for id in ["fmt", "debug", "mcp"] {
         let spec = format!("kscript/{id}@^0.1.0");
         assert_eq!(p.invoke(&["lib", "add", &spec], true)["version"], "0.1.0");
@@ -1721,4 +1726,14 @@ fn the_editor_commands_tell_the_editor_what_to_do() {
         asked,
         "--list-extensions --show-versions\n--uninstall-extension orimovo.kscript-ide\n"
     );
+    // A file the person names is handed over as it is.
+    fs::write(p.0.join("own.vsix"), "own").unwrap();
+    run(&["ide", "install", "--vsix", "own.vsix"]);
+    let file = p.0.join("own.vsix").canonicalize().unwrap();
+    assert!(
+        fs::read_to_string(&log)
+            .unwrap()
+            .ends_with(&format!("--install-extension {} --force\n", file.display()))
+    );
+    assert!(file.exists());
 }

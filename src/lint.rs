@@ -9,12 +9,14 @@ use crate::{
 };
 use serde_json::Value;
 
+#[path = "lint/mask.rs"]
+mod mask;
 #[path = "lint/unused.rs"]
 mod unused;
 
 /// Every warning, and whether it guards permissions or secrets. A project
 /// cannot switch that one off, only the line that has it can.
-pub(crate) const RULES: [(&str, bool); 14] = [
+pub(crate) const RULES: [(&str, bool); 15] = [
     ("KS_ALLOW", false),
     ("KS_CATCH", false),
     ("KS_DEAD_CODE", false),
@@ -23,6 +25,7 @@ pub(crate) const RULES: [(&str, bool); 14] = [
     ("KS_ELSE_RETURN", false),
     ("KS_ERROR_NAME", false),
     ("KS_EXPERIMENTAL", false),
+    ("KS_MASK", false),
     ("KS_NAMING", false),
     ("KS_NOT_CALLED", false),
     ("KS_RETURN_TYPE", false),
@@ -120,6 +123,7 @@ pub(crate) fn warnings(graph: &[Module], notes: &[Value]) -> Result<Vec<Value>> 
     #[cfg(feature = "lsp")]
     found.extend(crate::doc::warnings(graph));
     found.extend(unused::warnings(graph));
+    found.extend(mask::warnings(graph));
     let file = entry.path.to_string_lossy();
     for warning in &mut found {
         if warning.get("file").is_none() {

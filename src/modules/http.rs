@@ -63,6 +63,15 @@ pub(super) fn policy(policy: &Value) -> Result<Value, Wrong> {
                 Some(false) => continue,
                 None => return Err(wrong("Give true or false")),
             },
+            // A file of the project, read into the program when it is compiled.
+            "errorPage" => match value.as_str() {
+                Some(path) if page_path(path) => vec![path.into()],
+                _ => {
+                    return Err(wrong(
+                        "Give a file of the project, such as \"errors/500.html\"",
+                    ));
+                }
+            },
             "log" if value == "requests" => vec!["requests".into()],
             "log" => return Err(wrong("Give \"requests\" for a line for every request")),
             "bodyLimit" | "formLimit" | "uploadLimit" => {
@@ -97,6 +106,18 @@ pub(super) fn policy(policy: &Value) -> Result<Value, Wrong> {
         }
     }
     Ok(found)
+}
+
+/// A plain relative path of an `.html` file below the project.
+fn page_path(path: &str) -> bool {
+    path.ends_with(".html")
+        && path.split('/').all(|part| {
+            !part.is_empty()
+                && !part.starts_with('.')
+                && part
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        })
 }
 
 fn list(key: &str, value: &Value) -> Result<Vec<String>, Wrong> {
@@ -140,6 +161,29 @@ fn list(key: &str, value: &Value) -> Result<Vec<String>, Wrong> {
         .filter_map(Value::as_str)
         .map(String::from)
         .collect())
+}
+
+/// The `headers` of each environment, as `headers.staging`, checked by the
+/// rules of `http.headers`.
+pub(super) fn environment_headers(
+    environments: Option<&Value>,
+) -> Result<serde_json::Map<String, Value>, Wrong> {
+    let mut found = serde_json::Map::new();
+    let all = environments.and_then(Value::as_object);
+    for (name, fields) in all.into_iter().flatten() {
+        let Some(own) = fields.get("headers") else {
+            continue;
+        };
+        let lines = headers(own).map_err(|(key, help)| {
+            let name = super::manifest::escaped(name);
+            (
+                key.replacen("/http", &format!("/environments/{name}"), 1),
+                help,
+            )
+        })?;
+        found.insert(format!("headers.{name}"), json!(lines));
+    }
+    Ok(found)
 }
 
 fn headers(value: &Value) -> Result<Vec<String>, Wrong> {

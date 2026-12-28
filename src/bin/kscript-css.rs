@@ -12,7 +12,8 @@ use std::{
     process::ExitCode,
 };
 
-const USAGE: &str = "Use kscript-css [FILE|DIR]... [--out DIR] [--var name=value] [--json].";
+const USAGE: &str =
+    "Use kscript-css [FILE|DIR]... [--out DIR] [--var name=value] [--components FILE] [--json].";
 /// Most directory entries and folder levels one run visits.
 const ENTRY_LIMIT: usize = 100_000;
 const DEPTH_LIMIT: usize = 64;
@@ -28,6 +29,10 @@ fn usage() -> Value {
 struct Options {
     inputs: Vec<PathBuf>,
     out: Option<PathBuf>,
+    /// The one file for the ```css blocks of the views.
+    components: Option<PathBuf>,
+    /// What `kscript serve` asks for: write only over a file that it made.
+    keep: bool,
     vars: css::Vars,
 }
 
@@ -43,6 +48,8 @@ fn options(args: Vec<std::ffi::OsString>) -> Result<Options, Value> {
     let mut options = Options {
         inputs: Vec::new(),
         out: None,
+        components: None,
+        keep: false,
         vars: css::Vars::new(),
     };
     while let Some(arg) = args.next() {
@@ -50,6 +57,15 @@ fn options(args: Vec<std::ffi::OsString>) -> Result<Options, Value> {
             let folder = args.next().filter(|s| !s.is_empty()).ok_or_else(usage)?;
             if folder.to_string_lossy().starts_with("--")
                 || options.out.replace(folder.into()).is_some()
+            {
+                return Err(usage());
+            }
+        } else if arg == "--keep-others" {
+            options.keep = true;
+        } else if arg == "--components" {
+            let file = args.next().filter(|s| !s.is_empty()).ok_or_else(usage)?;
+            if file.to_string_lossy().starts_with("--")
+                || options.components.replace(file.into()).is_some()
             {
                 return Err(usage());
             }
@@ -161,7 +177,10 @@ fn jobs(options: &Options) -> Result<Vec<Job>, Value> {
             if !meta.is_symlink() && extension(input).is_none() {
                 return Err(error(
                     "KS_INPUT",
-                    format!("{} does not end in .ks.css or .ks.scss", shown(input)),
+                    format!(
+                        "{} does not end in .ks.css, .ks.scss or .ks.sass",
+                        shown(input)
+                    ),
                 ));
             }
             files.insert(input.clone());
@@ -169,12 +188,6 @@ fn jobs(options: &Options) -> Result<Vec<Job>, Value> {
         };
         for source in files {
             let end = extension(&source).ok_or_else(|| input_error(&source))?;
-            if end == ".ks.sass" {
-                return Err(error(
-                    "KS_CSS",
-                    format!("{}: indented Sass is not supported", shown(&source)),
-                ));
-            }
             let relative = source.strip_prefix(&base).unwrap_or(&source);
             let name = relative.file_name().and_then(|n| n.to_str());
             let name = name.ok_or_else(|| input_error(&source))?;
@@ -264,9 +277,124 @@ fn compile(job: &Job, vars: &css::Vars) -> Result<String, Value> {
         .take(css::SOURCE_LIMIT as u64 + 1)
         .read_to_string(&mut source)
         .map_err(|_| input_error(path))?;
-    css::compile(&source, extension(path) == Some(".ks.scss"), vars).map_err(|refused| {
+    let end = extension(path);
+    let (scss, indented) = (end == Some(".ks.scss"), end == Some(".ks.sass"));
+    css::compile(&source, scss, indented, vars).map_err(|refused| {
         json!({"code":"KS_CSS","message":refused.message,"file":shown(path),"line":refused.line})
     })
+}
+
+/// The ```css blocks of the `.kscript` files below `folder`, in the order of
+/// the paths. A package in a folder of its own brings none.
+fn blocks(folder: &Path, depth: usize, seen: &mut usize, out: &mut String) -> Result<(), Value> {
+    if depth > DEPTH_LIMIT {
+        return Err(error("KS_LIMIT", "Folders are nested too deeply"));
+    }
+    let mut paths = BTreeSet::new();
+    for entry in fs::read_dir(folder).map_err(|_| input_error(folder))? {
+        paths.insert(entry.map_err(|_| input_error(folder))?.path());
+    }
+    for path in paths {
+        *seen += 1;
+        if *seen > ENTRY_LIMIT {
+            return Err(error("KS_LIMIT", "Too many files. Name a smaller folder"));
+        }
+        let Ok(meta) = path.symlink_metadata() else {
+            continue;
+        };
+        let name = path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        if meta.is_dir() {
+            if !name.starts_with('.')
+                && name != "node_modules"
+                && !path.join("kscript.json").exists()
+            {
+                blocks(&path, depth + 1, seen, out)?;
+            }
+        } else if meta.is_file() && name.ends_with(".kscript") {
+            let source = fs::read_to_string(&path).map_err(|_| input_error(&path))?;
+            let mut inside = false;
+            for line in source.lines() {
+                match line.trim() {
+                    "```css" => inside = true,
+                    "```" => inside = false,
+                    _ if inside => {
+                        out.push_str(line);
+                        out.push('\n');
+                    }
+                    _ => {}
+                }
+            }
+            if out.len() > css::SOURCE_LIMIT {
+                return Err(error("KS_LIMIT", "The style blocks are too large together"));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn components(options: &Options, target: &Path) -> Result<Vec<Value>, Value> {
+    let (mut source, mut seen) = (String::new(), 0);
+    for input in &options.inputs {
+        blocks(input, 0, &mut seen, &mut source)?;
+    }
+    let css = css::compile(&source, false, false, &options.vars).map_err(|refused| {
+        json!({"code":"KS_CSS","message":refused.message,"file":"the ```css blocks","line":refused.line})
+    })?;
+    // A project without style blocks gets no file.
+    if source.is_empty() && !target.exists() {
+        return Ok(vec![]);
+    }
+    let css = if options.keep {
+        // Without a block there is nothing to say of a file of somebody else.
+        let silent = source.is_empty() && !made(target);
+        if silent || !ours(target) {
+            return Ok(vec![]);
+        }
+        format!("{MADE}{css}")
+    } else {
+        css
+    };
+    let job = Job {
+        source: PathBuf::new(),
+        root: None,
+        target: target.to_owned(),
+    };
+    check_target(&job)?;
+    write(std::slice::from_ref(&job), &[css])?;
+    Ok(vec![
+        json!({"source":"```css blocks","target":shown(target)}),
+    ])
+}
+
+/// The first line of a file that `kscript serve` writes. Without it a file is
+/// somebody's own.
+const MADE: &str = "/* Made by kscript serve. Changes here are lost. */\n";
+
+/// Whether `target` is a file that starts with [`MADE`].
+fn made(target: &Path) -> bool {
+    let mut start = [0; MADE.len()];
+    fs::File::open(target)
+        .is_ok_and(|mut file| file.read_exact(&mut start).is_ok() && start == MADE.as_bytes())
+}
+
+/// Whether `target` may be written: it is absent or [`made`] here. Any other
+/// file is left alone, and this says so.
+fn ours(target: &Path) -> bool {
+    let free = target
+        .symlink_metadata()
+        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
+    let ours = free || made(target);
+    if !ours {
+        eprintln!(
+            "{} was not made by kscript serve and is left alone",
+            printable(&shown(target))
+        );
+    }
+    ours
 }
 
 fn output_error(path: &Path) -> Value {
@@ -375,12 +503,23 @@ fn run(args: Vec<std::ffi::OsString>) -> Result<Vec<Value>, Value> {
         _ => return Err(error("KS_ENVIRONMENT", "Use prod, dev, local or ci.")),
     }
     let options = options(args)?;
-    let jobs = jobs(&options)?;
+    if let Some(target) = &options.components {
+        return components(&options, target);
+    }
+    let mut jobs = jobs(&options)?;
+    if options.keep {
+        jobs.retain(|job| ours(&job.target));
+    }
     // Every stylesheet compiles and every target is allowed before any write.
     let mut built = Vec::with_capacity(jobs.len());
     for job in &jobs {
         check_target(job)?;
-        built.push(compile(job, &options.vars)?);
+        let css = compile(job, &options.vars)?;
+        built.push(if options.keep {
+            format!("{MADE}{css}")
+        } else {
+            css
+        });
     }
     write(&jobs, &built)?;
     Ok(jobs
@@ -412,7 +551,7 @@ fn main() -> ExitCode {
             if !human {
                 println!("{}", json!({"schemaVersion":1,"result":{"files":files}}));
             } else if files.is_empty() {
-                println!("No stylesheets found (files ending in .ks.css or .ks.scss).");
+                println!("No stylesheets found (files ending in .ks.css, .ks.scss or .ks.sass).");
             } else {
                 for file in files {
                     println!(

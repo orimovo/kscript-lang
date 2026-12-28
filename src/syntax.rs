@@ -13,11 +13,17 @@ mod mapping;
 pub(crate) mod rules;
 #[path = "syntax/union.rs"]
 mod union;
+#[cfg(any(test, feature = "fmt", feature = "host"))]
+#[path = "syntax/wrap.rs"]
+mod wrap;
 #[allow(unused_imports)] // The standalone formatter has no compiler.
 pub(crate) use mapping::{AT, JsonMapping, STEP};
 pub use rules::{Ask, StructRule};
 #[allow(unused_imports)] // The standalone formatter has no compiler.
 pub(crate) use union::{UNION, union_member};
+#[cfg(any(test, feature = "fmt", feature = "host"))]
+#[allow(unused_imports)]
+pub use wrap::{Style, format_with};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Stmt {
@@ -542,8 +548,9 @@ pub enum Markup {
     Text,
     /// A `title` or `textarea` slot, or a quoted or unquoted attribute.
     Attribute,
-    /// The first slot of a URL, with the attribute and the literal after it.
-    Url(String, String),
+    /// The first slot of a URL, with the attribute, the literal after it and
+    /// the source that opens the attribute, such as `href="`.
+    Url(Box<(String, String, String)>),
     /// A later URL slot.
     Path,
     /// A number in an attribute.
@@ -5385,6 +5392,12 @@ impl<'a> Parser<'a> {
             if self.text().starts_with('@') {
                 return Err(self.attribute_error("Block fields take /// docs, not attributes"));
             }
+            // The styles of a view. `kscript css --components` collects them
+            // into one file, and the program holds nothing of them.
+            if typed && self.text().starts_with("```css") {
+                self.expr(0)?;
+                continue;
+            }
             let markup = is_markup(self.text());
             let mut child =
                 if typed && children.is_empty() && self.text() == "let" && self.word_follows() {
@@ -6265,6 +6278,12 @@ struct Open {
 #[cfg(any(test, feature = "fmt", feature = "host"))]
 #[allow(dead_code)] // Only the formatter binary and parser tests call this.
 pub fn format(source: &str) -> Result<String> {
+    format_with(source, Style::default())
+}
+
+/// The layout without any wrapping, indented by `unit`.
+#[cfg(any(test, feature = "fmt", feature = "host"))]
+fn indented(source: &str, unit: &str) -> Result<String> {
     let mut parser = Parser::new(source, 0, 0)?;
     parser.legacy = true;
     parser.statements(true)?;
@@ -6337,7 +6356,7 @@ pub fn format(source: &str) -> Result<String> {
                 };
                 // The indentation of view markup is part of its text.
                 for _ in 0..if is_markup(t.text) { 0 } else { line } {
-                    out.push_str("    ")
+                    out.push_str(unit)
                 }
             } else if !t.left
                 && !dots
@@ -6772,38 +6791,6 @@ mod tests {
         }
     }
 
-    /// The words of a program and what they parse to. The numbers of the tree
-    /// are blank, since most are offsets. The words hold the literals.
-    fn program(source: &str) -> Option<String> {
-        let tree = format!("{:?}", parse_source(source, true).ok()?);
-        let mut out = String::new();
-        for t in Parser::new(source, 0, 0).ok()?.tokens {
-            out.push_str(match t.text {
-                ";" => continue,
-                "&&" => "and",
-                "||" => "or",
-                "!" => "not",
-                text => text,
-            });
-            out.push('\n');
-        }
-        let mut quoted = false;
-        let mut rest = tree.chars().peekable();
-        while let Some(c) = rest.next() {
-            quoted ^= c == '"';
-            if quoted && c == '\\' {
-                out.push(c);
-                out.extend(rest.next());
-            } else if !quoted && c.is_ascii_digit() && !out.ends_with(['.', '-']) {
-                while rest.next_if(char::is_ascii_digit).is_some() {}
-                out.push('0');
-            } else {
-                out.push(c);
-            }
-        }
-        Some(out)
-    }
-
     #[test]
     fn formatting_never_changes_a_program() {
         let mut folders = vec!["examples".into(), std::path::PathBuf::from("site")];
@@ -6825,7 +6812,7 @@ mod tests {
                     continue;
                 }
                 let mut text = std::fs::read_to_string(&path).unwrap();
-                let Some(mut tree) = program(&text) else {
+                let Some(mut tree) = super::wrap::program(&text) else {
                     continue;
                 };
                 // The file as written, then with ever more line breaks and
@@ -6833,7 +6820,7 @@ mod tests {
                 for _ in 0..8 {
                     let once = format(&text).unwrap();
                     assert!(
-                        program(&once).as_ref() == Some(&tree),
+                        super::wrap::program(&once).as_ref() == Some(&tree),
                         "{path:?}\n{text}\n---\n{once}"
                     );
                     assert_eq!(format(&once).unwrap(), once, "{path:?}");
@@ -6842,7 +6829,7 @@ mod tests {
                     let end = words[step(words.len())].end;
                     let mut edited = text.clone();
                     edited.insert_str(end, ["\n", "\n\n\n", " // why\n"][step(3)]);
-                    if let Some(new) = program(&edited) {
+                    if let Some(new) = super::wrap::program(&edited) {
                         (text, tree) = (edited, new);
                     }
                 }

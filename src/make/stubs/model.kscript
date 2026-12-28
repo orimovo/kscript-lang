@@ -1,8 +1,6 @@
-export interface {{Name}} { id: int, name: string }
+import "kscript/orm" as orm
 
-export fn model(): map {
-    let table = "{{file}}"->replace("-", "_")
-    return {table: table, key: "id", fields: {id: "integer", name: "text"}, nullable: []}
+export orm {{Name}}(exposed) {
+    id: orm.Id
+    name: string
 }
-
-export fn label(self: {{Name}}): string => "{self.name} (#{self.id})"

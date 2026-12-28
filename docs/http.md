@@ -44,7 +44,7 @@ Reloaded routes/books.kscript in 84 ms
 | A file of the `--public` folder | The page reloads |
 | Another port, package or right | `KS_RESTART`: stop the command and start it again |
 
-A new version starts without the values that [add-ons](language.md#add-ons) kept, and open WebSockets close with 1012 so that their pages connect again. `--no-reload` or `--locked` keeps the version that started. So do production, `--listen-public` and every built program. Without a terminal, pass `--dev`. All rules: [security](security.md#serving-http).
+A new version starts without the values that [add-ons](language.md#add-ons) kept, and open WebSockets close with 1012 so that their pages connect again. `--open-browser` opens the address in your browser once the site listens; it is for development. `--no-reload` or `--locked` keeps the version that started. So do production, `--listen-public` and every built program. Without a terminal, pass `--dev`. All rules: [security](security.md#serving-http).
 
 ## Methods, paths and inputs
 
@@ -667,6 +667,7 @@ A page of another site cannot change anything here. A `POST`, `PUT`, `PATCH` or 
 ## Behind a proxy
 
 ```sh
+./shop --serve                 # 127.0.0.1:8080; --help and no words say what it needs
 ./shop --serve --listen 127.0.0.1:8080 --trust-proxy 127.0.0.1
 ```
 

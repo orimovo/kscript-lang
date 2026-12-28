@@ -2080,10 +2080,8 @@ fn update_map(
             }
         }
         [Str(key)] => {
-            // Everything behind the entry moves.
-            if let Some(at) = items.position(key.as_str()) {
-                room::work((items.len() - at) * room::ENTRY)?;
-            }
+            // An occasional compaction scans the physical array, gaps included.
+            room::work(items.removal_work(key, room::ENTRY))?;
             if let Some(old) = items.remove(key.as_str()) {
                 sum -= key.len() + 4 + old.measure(1)?.0;
             }
@@ -2127,11 +2125,22 @@ pub fn ordered<K: Ord, V>(items: impl IntoIterator<Item = (K, V)>) -> BTreeMap<K
     map
 }
 
+/// A copy keeps only live entries. It copies the keys and rebuilds the index.
+pub(crate) fn may_copy_map(map: &Entries) -> Result<(), &'static str> {
+    let bytes = map
+        .len()
+        .saturating_mul(room::ENTRY)
+        .saturating_add(map.key_bytes());
+    room::work(bytes)?;
+    room::room(bytes)
+}
+
 /// A map asks before it grows, as a list does: the old block is copied to the
 /// new one, so both are there for a moment.
 pub(crate) fn may_grow(map: &Entries) -> Result<(), &'static str> {
+    room::work(map.indexing_work())?;
     match map.full() {
-        true => room::room(map.len().saturating_mul(room::ENTRY)),
+        true => room::room(map.places().saturating_mul(room::ENTRY)),
         false => Ok(()),
     }
 }
@@ -2945,12 +2954,12 @@ fn list_method(xs: &[Val], name: &str, args: &[Val]) -> ValueResult {
 fn map_method(xs: &Entries, name: &str, args: &[Val]) -> ValueResult {
     if updates(name, args.len()) {
         // They change a copy.
-        room::room(xs.len() * room::ENTRY)?;
+        may_copy_map(xs)?;
     }
     match (name, args) {
         ("isEmpty", _) => Ok(Bool(xs.is_empty())),
         ("sortKeys", []) => {
-            room::room(xs.len() * room::ENTRY)?;
+            may_copy_map(xs)?;
             let mut copy = xs.clone();
             copy.sort_keys();
             Ok(Map(Shared::new(copy)))

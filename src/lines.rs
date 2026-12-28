@@ -88,6 +88,31 @@ pub fn call(root: &Option<PathBuf>, args: &[Val], deadline: Instant) -> Checked<
     Err("KS_VALUE_LIMIT")
 }
 
+/// The same for a file that a built program carries, which never changes.
+pub(crate) fn carried(bytes: &[u8], args: &[Val]) -> Checked<Val> {
+    let [_, Val::Int(from), _, _] = args else {
+        return Err("KS_TYPE");
+    };
+    let from = usize::try_from(*from).map_err(|_| "KS_VALUE_LIMIT")?;
+    let Some(rest) = bytes.get(from..).filter(|rest| !rest.is_empty()) else {
+        return Ok(Val::Null);
+    };
+    let (items, taken) = lines(rest, true)?;
+    let count = |value: usize| i64::try_from(value).map(Val::Int);
+    Ok(Val::Map(Shared::new(crate::values::Entries::from([
+        ("items".into(), Val::List(Shared::new(items))),
+        (
+            "next".into(),
+            count(from + taken).map_err(|_| "KS_VALUE_LIMIT")?,
+        ),
+        (
+            "until".into(),
+            count(bytes.len()).map_err(|_| "KS_VALUE_LIMIT")?,
+        ),
+        ("seen".into(), Val::Str("carried x".into())),
+    ]))))
+}
+
 /// The whole lines in these bytes and how many bytes they took. `last` says
 /// that the file ends here, so its last line needs no line end.
 fn lines(bytes: &[u8], last: bool) -> Checked<(Vec<Val>, usize)> {

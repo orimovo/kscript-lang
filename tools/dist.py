@@ -1,5 +1,7 @@
 """Package and check prebuilt KScript executables for the current host."""
 import argparse
+from contextlib import contextmanager
+import time
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
@@ -112,6 +114,23 @@ def verify_profile(stage, production):
             raise ValueError("Unexpected kscript-css version")
 
 
+@contextmanager
+def verification_directory():
+    """Retry only cleanup when Windows still holds a just-run executable."""
+    folder = tempfile.TemporaryDirectory()
+    try:
+        yield Path(folder.name).resolve()
+    finally:
+        for attempt in range(11):
+            try:
+                folder.cleanup()
+                break
+            except OSError as error:
+                if getattr(error, "winerror", None) != 32 or attempt == 10:
+                    raise
+                time.sleep(min(0.01 * 2**attempt, 1))
+
+
 def package(bin_dir, production):
     buffer = BytesIO()
     with ZipFile(buffer, "w") as archive:
@@ -125,8 +144,7 @@ def package(bin_dir, production):
             entry.external_attr = (stat.S_IFREG | (0o644 if name in DATA else 0o755)) << 16
             archive.writestr(entry, path.read_bytes(), compress_type=ZIP_DEFLATED)
     data = buffer.getvalue()
-    with tempfile.TemporaryDirectory() as temp:
-        stage = Path(temp).resolve()
+    with verification_directory() as stage:
         unpack(data, stage, production)
         verify_profile(stage, production)
     return data
@@ -146,8 +164,8 @@ def setup(bin_dir, dest, production, target=None):
     if not production and signed_catalogue():
         flags.extend(["--cfg", "signed_catalogue"])
         env.update(KSCRIPT_RELEASE_INDEX=str(INDEX), KSCRIPT_RELEASE_SIGNATURE=str(SIGNATURE))
-    with tempfile.TemporaryDirectory() as directory:
-        test = Path(directory) / ("verify" + EXE)
+    with verification_directory() as directory:
+        test = directory / ("verify" + EXE)
         subprocess.run([*flags, "--test", "-o", test], env=env, check=True)
         # Staging tests launch fresh executables. A parallel fork can briefly
         # inherit another test's open writer and make exec fail with ETXTBSY.

@@ -1,10 +1,11 @@
-export fn render(): string {
-    return ```markdown
-# {{Name}}
+---
+title: {{title}}
+layout: {{layout}}
+---
+
+# {{title}}
 
 ## Getting started
 
 1. Open the dashboard.
-2. Select **{{Name}}**.
-```
-}
+2. Select **{{title}}**.

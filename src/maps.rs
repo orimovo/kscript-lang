@@ -115,21 +115,6 @@ impl Slots {
         self.close(gap);
     }
 
-    /// The entry `at` goes, and those behind it move one place forward.
-    #[inline(never)]
-    fn shift(&mut self, at: usize, hash: u32) {
-        if self.0.is_empty() {
-            return;
-        }
-        let gap = self.holder(at, hash);
-        self.close(gap);
-        for entry in &mut self.0 {
-            if *entry != FREE && place(*entry) > at {
-                *entry -= 1;
-            }
-        }
-    }
-
     /// Empties a slot. Whatever the gap would hide from a search moves into it.
     fn close(&mut self, mut gap: usize) {
         self.0[gap] = FREE;
@@ -486,16 +471,6 @@ impl<K: Hash + Eq, V> HashMap<K, V> {
         Some(self.items.swap_remove(at).1)
     }
 
-    /// Like `remove`, but the entries behind keep their order.
-    pub fn shift_remove<Q: Hash + Eq + ?Sized>(&mut self, key: &Q) -> Option<V>
-    where
-        K: Borrow<Q>,
-    {
-        let at = self.find(key).ok()?;
-        self.slots.shift(at, hash(self.items[at].0.borrow()));
-        Some(self.items.remove(at).1)
-    }
-
     pub fn retain(&mut self, mut keep: impl FnMut(&K, &mut V) -> bool) {
         self.items.retain_mut(|(key, value)| keep(key, value));
         let items = &self.items;
@@ -505,57 +480,191 @@ impl<K: Hash + Eq, V> HashMap<K, V> {
 
 /// The map of a running program: a key stands where it was first written.
 /// Two are equal when they hold the same entries, in any order.
-#[derive(Clone)]
-pub struct Written<V>(HashMap<String, V>);
+pub struct Written<V> {
+    items: Vec<Option<(String, V)>>,
+    slots: Slots,
+    len: usize,
+    key_bytes: usize,
+}
 
 impl<V> Written<V> {
     pub const fn new() -> Self {
-        Self(HashMap {
+        Self {
             items: Vec::new(),
             slots: Slots(Vec::new()),
+            len: 0,
+            key_bytes: 0,
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.len
+    }
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    pub fn clear(&mut self) {
+        *self = Self::new();
+    }
+
+    /// Include the gaps when charging for the next allocation.
+    pub fn places(&self) -> usize {
+        self.items.len()
+    }
+    pub fn full(&self) -> bool {
+        self.items.len() == self.items.capacity()
+            || (self.items.len() >= FEW && self.items.len() * 2 >= self.slots.0.len())
+    }
+
+    pub fn iter(&self) -> impl DoubleEndedIterator<Item = (&String, &V)> + Clone {
+        self.items.iter().flatten().map(pair)
+    }
+    pub fn keys(&self) -> impl DoubleEndedIterator<Item = &String> + Clone {
+        self.iter().map(|(k, _)| k)
+    }
+    pub fn values(&self) -> impl DoubleEndedIterator<Item = &V> + Clone {
+        self.iter().map(|(_, v)| v)
+    }
+
+    pub fn values_mut(&mut self) -> impl Iterator<Item = &mut V> {
+        self.items.iter_mut().flatten().map(|(_, v)| v)
+    }
+
+    /// Positions are for comparing order. Deleted keys leave gaps.
+    pub fn position(&self, key: &str) -> Option<usize> {
+        self.slots.find(self.items.len(), &|| hash(key), &|i| {
+            self.items[i].as_ref().is_some_and(|(k, _)| k == key)
         })
     }
-    /// The next new key moves all entries to a larger block.
-    pub fn full(&self) -> bool {
-        self.0.items.len() == self.0.items.capacity()
+    pub fn get(&self, key: &(impl AsRef<str> + ?Sized)) -> Option<&V> {
+        Some(&self.items[self.position(key.as_ref())?].as_ref()?.1)
     }
-    /// The entries behind it move forward and keep their order.
-    pub fn remove<Q: Hash + Eq + ?Sized>(&mut self, key: &Q) -> Option<V>
-    where
-        String: Borrow<Q>,
-    {
-        self.0.shift_remove(key)
+    pub fn get_mut(&mut self, key: &(impl AsRef<str> + ?Sized)) -> Option<&mut V> {
+        let at = self.position(key.as_ref())?;
+        Some(&mut self.items[at].as_mut()?.1)
     }
+    pub fn contains_key(&self, key: &(impl AsRef<str> + ?Sized)) -> bool {
+        self.position(key.as_ref()).is_some()
+    }
+
+    pub fn insert(&mut self, key: String, value: V) -> Option<V> {
+        if let Some(old) = self.get_mut(&key) {
+            return Some(std::mem::replace(old, value));
+        }
+        self.key_bytes += key.len();
+        self.items.push(Some((key, value)));
+        self.len += 1;
+        self.slots.push(self.items.len(), &|at| {
+            hash(&self.items[at].as_ref().unwrap().0)
+        });
+        None
+    }
+
+    // Small maps stay dense so the first hash index can be built directly.
+    // Otherwise moving the survivors costs at most one move per deleted key.
+    fn compact_after_remove(&self) -> bool {
+        self.items.len() <= FEW || self.len - 1 <= self.items.len() / 2
+    }
+    /// The first indexed insertion hashes the existing keys once.
+    pub fn indexing_work(&self) -> usize {
+        if self.items.len() == FEW {
+            self.key_bytes
+        } else {
+            0
+        }
+    }
+    pub fn key_bytes(&self) -> usize {
+        self.key_bytes
+    }
+
+    /// Check before mutation. Compaction rehashes only the surviving keys.
+    pub fn removal_work(&self, key: &str, entry: usize) -> usize {
+        if self.contains_key(key) && self.compact_after_remove() {
+            let rehash = if self.len > FEW + 1 {
+                self.key_bytes - key.len()
+            } else {
+                0
+            };
+            self.items
+                .len()
+                .saturating_mul(entry)
+                .saturating_add(rehash)
+        } else {
+            0
+        }
+    }
+
+    pub fn remove(&mut self, key: &(impl AsRef<str> + ?Sized)) -> Option<V> {
+        let key = key.as_ref();
+        let at = self.position(key)?;
+        let compact = self.compact_after_remove();
+        let value = self.items[at].take()?.1;
+        self.len -= 1;
+        self.key_bytes -= key.len();
+        if compact {
+            self.items.retain(Option::is_some);
+            self.reindex();
+        } else {
+            self.slots.close(self.slots.holder(at, hash(key)));
+        }
+        Some(value)
+    }
+
+    pub fn retain(&mut self, mut keep: impl FnMut(&String, &mut V) -> bool) {
+        self.items
+            .retain_mut(|item| item.as_mut().is_some_and(|(k, v)| keep(k, v)));
+        self.len = self.items.len();
+        self.key_bytes = self.keys().map(String::len).sum();
+        self.reindex();
+    }
+
+    fn reindex(&mut self) {
+        self.slots
+            .rebuild(self.len, &|i| hash(&self.items[i].as_ref().unwrap().0));
+    }
+
     /// The same entries, in the order of their keys.
     pub fn sort_keys(&mut self) {
-        arrange(&mut self.0.items, &mut |a, b| a.0.cmp(&b.0));
-        let items = &self.0.items;
-        self.0.slots.rebuild(items.len(), &|at| hash(&items[at].0));
+        self.items.retain(Option::is_some);
+        arrange(&mut self.items, &mut |a, b| {
+            a.as_ref().unwrap().0.cmp(&b.as_ref().unwrap().0)
+        });
+        self.reindex();
     }
 }
 
 impl<V> Default for Written<V> {
     fn default() -> Self {
-        Self(HashMap::default())
+        Self::new()
     }
 }
 
-impl<V> std::ops::Deref for Written<V> {
-    type Target = HashMap<String, V>;
-    fn deref(&self) -> &Self::Target {
-        &self.0
+impl<V: Clone> Clone for Written<V> {
+    fn clone(&self) -> Self {
+        let mut items = Vec::with_capacity(self.len);
+        items.extend(self.items.iter().flatten().cloned().map(Some));
+        let mut copy = Self {
+            items,
+            key_bytes: self.key_bytes,
+            slots: Slots::default(),
+            len: self.len,
+        };
+        copy.reindex();
+        copy
     }
 }
 
-impl<V> std::ops::DerefMut for Written<V> {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.0
+impl<V> std::ops::Index<&str> for Written<V> {
+    type Output = V;
+    fn index(&self, key: &str) -> &V {
+        self.get(key).expect("no entry found for key")
     }
 }
 
 impl<V: std::fmt::Debug> std::fmt::Debug for Written<V> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_map().entries(self.0.iter()).finish()
+        f.debug_map().entries(self.iter()).finish()
     }
 }
 
@@ -570,13 +679,17 @@ impl<V: PartialEq> PartialEq for Written<V> {
 
 impl<V> Extend<(String, V)> for Written<V> {
     fn extend<I: IntoIterator<Item = (String, V)>>(&mut self, items: I) {
-        self.0.extend(items);
+        for (key, value) in items {
+            self.insert(key, value);
+        }
     }
 }
 
 impl<V> FromIterator<(String, V)> for Written<V> {
     fn from_iter<I: IntoIterator<Item = (String, V)>>(items: I) -> Self {
-        Self(items.into_iter().collect())
+        let mut map = Self::new();
+        map.extend(items);
+        map
     }
 }
 
@@ -588,17 +701,20 @@ impl<V, const N: usize> From<[(String, V); N]> for Written<V> {
 
 impl<V> IntoIterator for Written<V> {
     type Item = (String, V);
-    type IntoIter = vec::IntoIter<(String, V)>;
+    type IntoIter = std::iter::Flatten<vec::IntoIter<Option<(String, V)>>>;
     fn into_iter(self) -> Self::IntoIter {
-        self.0.into_iter()
+        self.items.into_iter().flatten()
     }
 }
 
 impl<'a, V> IntoIterator for &'a Written<V> {
     type Item = (&'a String, &'a V);
-    type IntoIter = Pairs<'a, String, V>;
+    type IntoIter = Map<
+        std::iter::Flatten<slice::Iter<'a, Option<(String, V)>>>,
+        fn(&'a (String, V)) -> (&'a String, &'a V),
+    >;
     fn into_iter(self) -> Self::IntoIter {
-        self.0.iter()
+        self.items.iter().flatten().map(pair)
     }
 }
 

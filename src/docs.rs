@@ -259,6 +259,7 @@ fn requires(program: &Program, body: usize) -> Vec<&'static str> {
                             | "hostTerminal"
                             | "hostPrintError"
                             | "hostClock"
+                            | "hostSleep"
                             | "hostExtend"
                             | "hostRandom"
                             | "hostSetClock"
@@ -268,6 +269,9 @@ fn requires(program: &Program, body: usize) -> Vec<&'static str> {
                             | "hostLogs"
                             | "hostLogged"
                             | "hostTestRun"
+                            | "hostTestBuild"
+                            | "hostTestExec"
+                            | "hostTestCli"
                             | "hostTestCheck"
                             | "hostTestFake"
                             | "hostTestSent"
@@ -341,6 +345,10 @@ pub(crate) struct Options {
     versions: Option<String>,
     stylesheet: Vec<String>,
     files: Option<PathBuf>,
+    /// Routes whose page a file of the person's own is, added or replaced.
+    pages: BTreeMap<String, String>,
+    before: String,
+    after: String,
 }
 
 pub(crate) struct Site {
@@ -484,6 +492,17 @@ impl Options {
                         self.stylesheet(item.as_str().ok_or_else(config_error)?)?;
                     }
                 }
+                ("pages", Value::Object(pages)) => {
+                    for (route, name) in pages {
+                        if !route_ok(route) || self.pages.len() >= MAX_FILES {
+                            return Err(config_error());
+                        }
+                        let page = beside(file, name.as_str().ok_or_else(config_error)?)?;
+                        self.pages.insert(route.clone(), page);
+                    }
+                }
+                ("before", Value::String(name)) => self.before = beside(file, name)?,
+                ("after", Value::String(name)) => self.after = beside(file, name)?,
                 ("files", Value::String(dir)) => {
                     let base = file.parent().unwrap_or(Path::new("."));
                     self.files = Some(base.join(dir));
@@ -493,6 +512,16 @@ impl Options {
         }
         Ok(())
     }
+}
+
+/// The text of a plain file that a config names, from its own folder.
+fn beside(config: &Path, name: &str) -> Result<String> {
+    let path = config.parent().unwrap_or(Path::new(".")).join(name);
+    let meta = fs::symlink_metadata(&path).map_err(|_| config_error())?;
+    if !meta.is_file() || meta.len() > MAX_FILE {
+        return Err(config_error());
+    }
+    fs::read_to_string(path).map_err(|_| config_error())
 }
 
 /// Extra files for the site root, such as fonts. Links, dot files and
@@ -778,6 +807,29 @@ impl Site {
                 pages.insert(path, bytes);
             }
         }
+        if only.is_none() {
+            for (path, page) in &options.pages {
+                pages.insert(path.clone(), page.clone().into_bytes());
+            }
+            if !options.before.is_empty() || !options.after.is_empty() {
+                for (path, bytes) in &mut pages {
+                    if !content_type(path).is_some_and(|t| t.starts_with("text/html")) {
+                        continue;
+                    }
+                    let mut page = String::from_utf8_lossy(bytes).into_owned();
+                    // Around what stands in the body of each page.
+                    if let Some(at) = page.find("<body")
+                        && let Some(end) = page[at..].find('>')
+                    {
+                        page.insert_str(at + end + 1, &options.before);
+                    }
+                    if let Some(at) = page.rfind("</body>") {
+                        page.insert_str(at, &options.after);
+                    }
+                    *bytes = page.into_bytes();
+                }
+            }
+        }
         Ok(Self { pages })
     }
 
@@ -953,11 +1005,39 @@ fn print_result(text: &str, json_mode: bool, key: &str) {
     }
 }
 
+/// Set for the docs that `serve --with-docs` starts.
+pub(crate) const BESIDE: &str = "KSCRIPT_DOCS_BESIDE";
+
+/// Ends this process when the server that started it is gone.
+fn end_with_the_server() {
+    if std::env::var_os(BESIDE).is_some() {
+        std::thread::spawn(|| {
+            let _ = io::copy(&mut io::stdin().lock(), &mut io::sink());
+            std::process::exit(0);
+        });
+    }
+}
+
 pub(crate) fn run(args: &[String], json_mode: bool, human: bool) -> Result<ExitCode> {
+    end_with_the_server();
     let usage = || crate::usage();
     let mut options = Options::default();
     let (mut port, mut export, mut quickstart, mut reference, mut print) =
         (DEFAULT_PORT, None, false, false, None::<Option<&str>>);
+    if let [flag, words @ ..] = args
+        && flag == "--search"
+        && !words.is_empty()
+    {
+        print_result(&search(&words.join(" ")), json_mode, "matches");
+        return Ok(ExitCode::SUCCESS);
+    }
+    if let [flag] = args
+        && flag == "--project"
+    {
+        crate::project_docs::write(Path::new("."))?;
+        crate::terminal::result(&[], &json!({"file":".kscript/docs/project.md"}), human);
+        return Ok(ExitCode::SUCCESS);
+    }
     let mut rest = args.iter().map(String::as_str).peekable();
     while let Some(flag) = rest.next() {
         match flag {
@@ -1007,7 +1087,13 @@ pub(crate) fn run(args: &[String], json_mode: bool, human: bool) -> Result<ExitC
             Some(name) => match docs_guide::CHAPTERS.iter().find(|c| c.slug == name) {
                 Some(chapter) => print_result(&chapter.body(), json_mode, "markdown"),
                 None => {
-                    let value = describe(&Catalogue::load()?, name)?;
+                    let catalogue = Catalogue::load()?;
+                    // A name that nothing has is looked for as a word.
+                    if !name.starts_with("kscript/") {
+                        print_result(&search(name), json_mode, "matches");
+                        return Ok(ExitCode::SUCCESS);
+                    }
+                    let value = describe(&catalogue, name)?;
                     print_result(
                         &serde_json::to_string_pretty(&value).unwrap_or_default(),
                         json_mode,
@@ -1020,9 +1106,74 @@ pub(crate) fn run(args: &[String], json_mode: bool, human: bool) -> Result<ExitC
         let value = Site::render(&options, None)?.export(Path::new(out))?;
         crate::terminal::result(&[], &value, human);
     } else {
-        Site::render(&options, None)?.serve(port)?;
+        let mut site = Site::render(&options, None)?;
+        // Read when the docs start: restart them to see a change.
+        if Path::new("kscript.json").is_file() {
+            let page = escape(&crate::project_docs::markdown(Path::new(".")));
+            let page = format!(
+                "<!doctype html><meta charset=\"utf-8\"><title>This project</title>\
+                 <p><a href=\"/\">Docs</a></p><pre>{page}</pre>"
+            );
+            site.pages.insert("/project/".into(), page.into_bytes());
+        }
+        site.serve(port)?;
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// The lines of the guide and the library functions that hold every word,
+/// with where each one stands. Headings come first.
+fn search(words: &str) -> String {
+    let words: Vec<String> = words.split_whitespace().map(str::to_lowercase).collect();
+    let holds = |line: &str| {
+        let line = line.to_lowercase();
+        words.iter().all(|word| line.contains(word))
+    };
+    let (mut headings, mut lines, mut functions) = (vec![], vec![], vec![]);
+    for chapter in docs_guide::CHAPTERS {
+        let mut found = 0;
+        for line in chapter.body().lines().filter(|line| holds(line)) {
+            let shown = crate::terminal::clean(line.trim());
+            let shown: String = shown.chars().take(120).collect();
+            if line.starts_with('#') {
+                headings.push(format!("{}\t{shown}", chapter.slug));
+            } else if found < 3 {
+                lines.push(format!("{}\t{shown}", chapter.slug));
+                found += 1;
+            }
+        }
+    }
+    if let Ok(catalogue) = Catalogue::load() {
+        for (file, source) in catalogue.under("") {
+            let Some(package) = file.strip_suffix("/src/index.kscript") else {
+                continue;
+            };
+            let package = package.strip_prefix("kscript-").unwrap_or(package);
+            for line in source.as_str().unwrap_or_default().lines() {
+                let export = line.strip_prefix("export ");
+                if let Some(export) = export.filter(|e| holds(e)) {
+                    let shown: String = export.chars().take(120).collect();
+                    functions.push(format!("kscript/{package}\t{shown}"));
+                }
+            }
+        }
+    }
+    let all: Vec<_> = headings
+        .into_iter()
+        .chain(functions.into_iter().take(30))
+        .chain(lines.into_iter().take(40))
+        .collect();
+    if all.is_empty() {
+        return "Nothing matches. kscript docs --print lists the pages.\n".into();
+    }
+    format!(
+        "{}\nRead a page with: kscript docs --print NAME\n",
+        all.join("\n")
+    )
+}
+
+fn escape(text: &str) -> String {
+    text.replace('&', "&amp;").replace('<', "&lt;")
 }
 
 #[cfg(test)]
@@ -1068,7 +1219,11 @@ mod tests {
             ("hostLog", &[]),
             ("hostLogs", &[]),
             ("hostTestRequest", &[]),
+            ("hostSleep", &[]),
             ("hostTestRun", &[]),
+            ("hostTestBuild", &[]),
+            ("hostTestExec", &[]),
+            ("hostTestCli", &[]),
             ("hostTestCheck", &[]),
             ("hostTestFake", &[]),
             ("hostTestSent", &[]),

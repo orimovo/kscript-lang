@@ -181,6 +181,14 @@ impl Encoder {
     }
 }
 
+/// The program as the runtime of each system reads it, whatever is in it.
+#[cfg(all(feature = "host", feature = "fast-build"))]
+pub fn whole(program: &Program) -> crate::Result<Vec<u8>> {
+    Encoder::default()
+        .program(program)
+        .ok_or_else(|| crate::diagnostic("KS_NATIVE_LIMIT", "Generated program too large"))
+}
+
 /// `beside` is what else goes into the slot of the program.
 pub fn emit(program: &Program, beside: usize) -> crate::Result<Image> {
     let scalar = scalar_output(program);

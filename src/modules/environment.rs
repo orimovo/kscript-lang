@@ -198,6 +198,8 @@ pub(super) fn declared(value: &Value) -> bool {
                 "settings" => value.is_object(),
                 "port" => port(value),
                 "origin" => super::site::origin(value),
+                // Checked with `http.headers`, which these replace by name.
+                "headers" => value.is_object(),
                 // Nobody lands in production by leaving out a name.
                 "default" => value == true && !guarded(name),
                 _ => false,

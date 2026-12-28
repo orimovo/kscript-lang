@@ -159,6 +159,44 @@ struct ClockState {
     last: AtomicU64,
 }
 
+#[cfg(any(test, kscript_socket_test_clock))]
+fn clock_step(previous: u32, bytes: [u8; 4]) -> Option<u32> {
+    let ms = u32::from_be_bytes(bytes);
+    (ms > previous && ms <= 86_400_000).then_some(ms)
+}
+
+// Only a dedicated test build can take clock steps on its private stdin.
+// The network reactor keeps running. Wall time, credentials, and application
+// clocks are untouched. Never accept commands from a socket or a request.
+#[cfg(kscript_socket_test_clock)]
+fn test_time() -> Option<u64> {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    static NANOS: AtomicU64 = AtomicU64::new(0);
+    let enabled = ENABLED.get_or_init(|| {
+        if std::env::var("KSCRIPT_TEST_SOCKET_CLOCK").as_deref() != Ok("stdin") {
+            return false;
+        }
+        thread::spawn(|| {
+            let mut input = std::io::stdin().lock();
+            let mut previous = 0;
+            loop {
+                let mut bytes = [0; 4];
+                if input.read_exact(&mut bytes).is_err() {
+                    break;
+                }
+                // Absolute milliseconds, strictly increasing, at most a day.
+                let Some(ms) = clock_step(previous, bytes) else {
+                    break;
+                };
+                previous = ms;
+                NANOS.store(u64::from(ms) * 1_000_000, Ordering::SeqCst);
+            }
+        });
+        true
+    });
+    enabled.then(|| NANOS.load(Ordering::SeqCst))
+}
+
 impl Default for Clock {
     fn default() -> Self {
         Clock(Arc::new(ClockState {
@@ -178,6 +216,8 @@ impl Clock {
         } else {
             u64::try_from(state.base.elapsed().as_nanos()).unwrap_or(u64::MAX)
         };
+        #[cfg(kscript_socket_test_clock)]
+        let raw = test_time().unwrap_or(raw);
         // Never earlier than any reading already given, on any thread.
         Duration::from_nanos(state.last.fetch_max(raw, Ordering::SeqCst).max(raw))
     }
@@ -1282,6 +1322,12 @@ impl Table {
         if (self.loopback && !ip.is_loopback()) || stream.set_nonblocking(true).is_err() {
             return;
         }
+        // An IPv6 host has a /64 of its own, so that is one address here.
+        let ip = if ip.is_loopback() || self.trust.is_proxy(ip) {
+            ip
+        } else {
+            crate::proxy::network(ip)
+        };
         let limit = self.per_ip(ip);
         if !self.closed() && self.ips.get(&ip).copied().unwrap_or(0) < limit {
             return self.start_head(stream, ip);
@@ -3395,6 +3441,8 @@ fn reactor(inner: Arc<Inner>) {
     let mut table = inner.lock();
     table.refresh();
     let mut last_scan = table.now;
+    #[cfg(kscript_socket_test_clock)]
+    let mut acknowledged = Time::ZERO;
     let mut last_active = table.now;
     let mut woken = true;
     loop {
@@ -3408,10 +3456,18 @@ fn reactor(inner: Arc<Inner>) {
             Duration::ZERO
         };
         let scan = woken || table.now.saturating_sub(last_scan) >= gap;
+        // Virtual time can remain fixed across many real network polls.
+        #[cfg(kscript_socket_test_clock)]
+        let scan = scan || test_time().is_some();
         if scan {
             last_scan = table.now;
         }
         let active = table.tick(scan);
+        #[cfg(kscript_socket_test_clock)]
+        if test_time().is_some() && table.passed > acknowledged {
+            acknowledged = table.passed;
+            eprintln!("SOCKET_CLOCK {}", acknowledged.as_millis());
+        }
         if active {
             last_active = table.now;
         }

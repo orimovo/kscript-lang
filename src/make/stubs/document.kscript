@@ -1,7 +1,9 @@
-export fn render(items: list<string>): string {
-    var lines = ["{{Name}}", ""]
-    for i in 0..items.length {
-        lines = lines->push("{i + 1}. {items[i]}")
-    }
-    return lines->join("\n")
-}
+import "kscript/document" as document
+
+// Run it with: kscript documents/{{file}}.kscript > {{file}}.html
+var doc = document.{{template}}(title: "{{title}}")
+doc->heading("Summary")
+doc->text("Write the text here.")
+doc->formula("E = m c^2")
+doc->table(["Item", "Count"], [["Owls", 3], ["Rooks", 41]])
+echo doc->toHtml()

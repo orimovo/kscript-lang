@@ -8,7 +8,7 @@ use std::{
     cell::RefCell,
     fs,
     io::{self, Read, Seek, SeekFrom, Write},
-    net::{Ipv4Addr, SocketAddrV4, TcpListener, TcpStream, ToSocketAddrs},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs},
     path::{Path, PathBuf},
     sync::{
         Arc, Condvar, Mutex, OnceLock,
@@ -230,7 +230,7 @@ struct Host {
     /// By name and domain, what `hostCookie` keeps for the answer.
     cookies: Vec<(String, String)>,
     files: crate::files::Files,
-    listen: Option<SocketAddrV4>,
+    listen: Option<SocketAddr>,
     listener: Option<Arc<OnceLock<Checked<TcpListener>>>>,
     // Until this worker first waits for a request.
     start: Option<Start>,
@@ -267,6 +267,8 @@ struct Host {
     // Method and address of the request, and the pattern of its route.
     asked: String,
     route: String,
+    /// The project's own page for a request whose program ended.
+    error_page: String,
     // The socket whose event this request runs, held back from other workers.
     current: Option<u64>,
     // The socket this request upgraded. An error after the upgrade closes it.
@@ -334,14 +336,26 @@ fn bare(status: &str, text: &str) -> String {
 
 /// Answers a request whose program ended before it did. Without memory in time
 /// another try is worth it.
-fn failed(stream: &TcpStream, short: bool, page: &str) {
+fn failed(stream: &TcpStream, short: bool, page: &str, own: &str) {
     let until = Instant::now() + Duration::from_secs(1);
     let status = if short {
         "503 Service Unavailable\r\nRetry-After: 5"
     } else {
         "500 Internal Server Error"
     };
-    let reply = bare(status, page);
+    // The page holds nothing about the failure, and runs no script.
+    let reply = if page.is_empty() && !short && !own.is_empty() {
+        format!(
+            "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\n\
+                Content-Length: {}\r\nX-Content-Type-Options: nosniff\r\nCache-Control: no-store\r\n\
+                Cross-Origin-Resource-Policy: same-origin\r\n\
+                Content-Security-Policy: default-src 'none'; style-src 'self'; img-src 'self'\r\n\
+                Connection: close\r\n\r\n{own}",
+            own.len()
+        )
+    } else {
+        bare(status, page)
+    };
     if stream.set_nonblocking(false).is_ok()
         && send(TimedSocket(stream, until), reply.as_bytes(), until).is_ok()
     {
@@ -1081,7 +1095,7 @@ pub(crate) fn asked<E>(
     HOST.with_borrow_mut(|host| {
         host.serve = true;
         host.private = true;
-        host.listen = Some(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0));
+        host.listen = Some(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)));
     });
     let execute = || {
         let Some(stream) = next() else {
@@ -1102,6 +1116,20 @@ pub(crate) fn asked<E>(
 // The serve subcommand, or a plain run of an entry whose locked manifest
 // delegates listen, grants the default loopback listener.
 // A run or standalone program still needs both --serve and a listener.
+/// The front of HTTPS has said the address that visitors use. Only what carries
+/// its secret is believed, and a public front makes the site public: no reload.
+#[cfg(feature = "ide")]
+pub(crate) fn behind_front(secret: String, public: bool) -> Result<(), String> {
+    HOST.with_borrow_mut(|host| {
+        host.announce_http = false;
+        host.public = public;
+        host.trust.expect(secret)?;
+        host.sockets.trust(host.trust.clone());
+        Ok::<_, &'static str>(())
+    })
+    .map_err(str::to_owned)
+}
+
 pub fn configure_serve(flags: &[String]) -> Result<(), String> {
     configure_host(flags, true)
 }
@@ -1193,9 +1221,9 @@ fn configure_host(flags: &[String], serve_command: bool) -> Result<(), String> {
             {
                 host.env.push(value.clone())
             }
-            "--read" if host.read.is_none() => host.read = Some(root(value)?),
-            "--write" if host.write.is_none() => host.write = Some(root(value)?),
-            "--edit" if host.edit.is_none() => host.edit = Some(root(value)?),
+            "--read" if host.read.is_none() => host.read = Some(folder(value)?),
+            "--write" if host.write.is_none() => host.write = Some(folder(value)?),
+            "--edit" if host.edit.is_none() => host.edit = Some(folder(value)?),
             "--public" if host.assets.is_none() => host.assets = Some(root(value)?),
             "--port" if serve_command && host.listen.is_none() => {
                 let port = value
@@ -1203,25 +1231,19 @@ fn configure_host(flags: &[String], serve_command: bool) -> Result<(), String> {
                     .ok()
                     .filter(|p| p.to_string() == *value)
                     .ok_or(DENIED)?;
-                host.listen = Some(SocketAddrV4::new(Ipv4Addr::LOCALHOST, port));
+                host.listen = Some(SocketAddr::from((Ipv4Addr::LOCALHOST, port)));
             }
             "--listen" | "--listen-public" if host.listen.is_none() => {
-                let addr = match value.parse::<SocketAddrV4>() {
-                    Ok(addr) => addr,
-                    Err(_) if flag == "--listen-public" => named(value)?,
-                    Err(_) => return Err(DENIED.into()),
-                };
-                let ip = *addr.ip();
-                if (flag == "--listen" && ip != Ipv4Addr::LOCALHOST)
-                    || !(unicast(ip) || flag == "--listen-public" && ip.is_unspecified())
-                {
-                    return Err(DENIED.into());
-                }
+                let addr = listen_address(flag, value)?;
                 host.listen = Some(addr);
                 host.public = flag == "--listen-public";
             }
             _ => return Err(DENIED.into()),
         }
+    }
+    // A built site started with `--serve` alone: its own computer only.
+    if host.serve && !serve_command && host.listen.is_none() {
+        host.listen = Some((Ipv4Addr::LOCALHOST, 8080).into());
     }
     // A file created in one folder and changed in another would be two files.
     if let Some(edit) = &host.edit {
@@ -1243,7 +1265,7 @@ fn configure_host(flags: &[String], serve_command: bool) -> Result<(), String> {
     }
     if serve_command {
         host.listen
-            .get_or_insert(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 8000));
+            .get_or_insert(SocketAddr::from((Ipv4Addr::LOCALHOST, 8000)));
     }
     // Socket limits belong to a service.
     if !host.serve
@@ -1288,20 +1310,48 @@ pub fn budget_flag(flag: &str) -> bool {
     matches!(flag, "--deadline" | "--steps" | "--memory")
 }
 
-fn unicast(ip: Ipv4Addr) -> bool {
-    !(ip.is_unspecified() || ip.is_multicast() || ip.is_broadcast())
+/// One address of one machine. An IPv4 address written as IPv6 is refused, so
+/// that each has one spelling.
+fn unicast(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(ip) => !(ip.is_unspecified() || ip.is_multicast() || ip.is_broadcast()),
+        IpAddr::V6(ip) => {
+            !(ip.is_unspecified() || ip.is_multicast() || ip.to_ipv4_mapped().is_some())
+        }
+    }
+}
+
+/// The address of `--listen` or `--listen-public`, when it may be listened on.
+pub(crate) fn listen_address(flag: &str, value: &str) -> Result<SocketAddr, String> {
+    let addr = match value.parse::<SocketAddr>() {
+        Ok(addr) => addr,
+        Err(_) if flag == "--listen-public" => named(value)?,
+        Err(_) => return Err(DENIED.into()),
+    };
+    let ip = addr.ip();
+    let here = ip == IpAddr::V4(Ipv4Addr::LOCALHOST) || ip == IpAddr::V6(Ipv6Addr::LOCALHOST);
+    // A scope or a flow label would say more than the address does.
+    let plain = match addr {
+        SocketAddr::V6(v6) => v6.scope_id() == 0 && v6.flowinfo() == 0,
+        SocketAddr::V4(_) => true,
+    };
+    if (flag == "--listen" && !here)
+        || !plain
+        || !(unicast(ip) || flag == "--listen-public" && ip.is_unspecified())
+    {
+        return Err(DENIED.into());
+    }
+    Ok(addr)
 }
 
 /// Resolves `NAME:PORT` to the one address of this machine that the name points at.
-fn named(value: &str) -> Result<SocketAddrV4, String> {
-    let mut local: Vec<SocketAddrV4> = value
+fn named(value: &str) -> Result<SocketAddr, String> {
+    let mut local: Vec<SocketAddr> = value
         .to_socket_addrs()
         .map_err(|_| DENIED)?
-        .filter_map(|addr| match addr {
-            std::net::SocketAddr::V4(addr) => Some(addr),
-            _ => None,
-        })
-        .filter(|addr| unicast(*addr.ip()) && std::net::UdpSocket::bind((*addr.ip(), 0)).is_ok())
+        // A name stands for an IPv4 address. Write an IPv6 one itself.
+        .filter(SocketAddr::is_ipv4)
+        .filter(|addr| unicast(addr.ip()) && std::net::UdpSocket::bind((addr.ip(), 0)).is_ok())
         .collect();
     local.sort();
     local.dedup();
@@ -1470,6 +1520,35 @@ impl Host {
     /// The operations in `AHEAD`, on the caller and on a helper alike.
     fn read(&mut self, name: &str, args: &[Val], deadline: Instant) -> Checked<Reply> {
         match (name, args) {
+            // What a built program carries needs no flag to be read. With
+            // `--read` the disk answers, as before.
+            ("hostRead", [Val::Str(file)])
+                if self.read.is_none() && carried_file(file).is_some() =>
+            {
+                let bytes = carried_file(file).ok_or(DENIED)?;
+                if bytes.len() > MAX_BYTES {
+                    return Err(LIMIT);
+                }
+                let text = std::str::from_utf8(bytes).map_err(|_| "KS_UTF8")?;
+                Ok(Reply::Text(text.to_owned()))
+            }
+            ("hostReadBytes", [Val::Str(file), Val::Int(from), length])
+                if self.read.is_none() && carried_file(file).is_some() =>
+            {
+                let bytes = carried_file(file).ok_or(DENIED)?;
+                let from = usize::try_from(*from).map_err(|_| "KS_ARGUMENT")?;
+                let rest = bytes.get(from..).unwrap_or_default();
+                let length = match length {
+                    Val::Null => rest.len(),
+                    Val::Int(length) => usize::try_from(*length).map_err(|_| "KS_ARGUMENT")?,
+                    _ => return Err("KS_TYPE"),
+                };
+                let part = &rest[..length.min(rest.len())];
+                if part.len() > MAX_BYTES {
+                    return Err(LIMIT);
+                }
+                Ok(Reply::Bytes(part.to_vec()))
+            }
             ("hostRead", [Val::Str(file)]) => {
                 let file = open_text(&self.read, file, deadline)?;
                 read_string(file, None, deadline).map(|(text, _)| Reply::Text(text))
@@ -1556,12 +1635,13 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         | "hostServiceBytes" => 2,
         "hostEnv" | "hostStat" | "hostCreateFolder" | "hostAsk" | "hostAskHidden"
         | "hostPrintError" | "hostRoute" | "hostDigest" | "hostRandom" | "hostSetClock"
-        | "hostExtend" => 1,
+        | "hostErrorPage" | "hostExtend" => 1,
         "hostList" | "hostCopy" | "hostReplace" | "hostAppend" | "hostMove" | "hostDelete"
         | "hostNote" | "hostTell" | "hostCookie" | "hostReadOrNull" => 2,
         "hostSeal" => 3,
         "hostReadLines" | "hostApp" => 4,
         "hostClock" | "hostTerminal" | "hostNear" | "hostInRequest" | "hostCookies" => 0,
+        "hostSleep" => 1,
         "hostLogs" | "hostPeer" => 1,
         "hostRunning" => 2,
         "hostLog" => 4,
@@ -1573,7 +1653,8 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         "hostTestSent" | "hostTestSteps" | "hostTestMark" => 0,
         "hostTestCheck" | "hostTestFake" | "hostTestPrinted" | "hostTestBudget"
         | "hostTestRelease" => 1,
-        "hostTestRun" => 3,
+        "hostTestBuild" => 1,
+        "hostTestRun" | "hostTestExec" | "hostTestCli" => 3,
         _ => return Err(DENIED.into()),
     };
     let start = stack.len().checked_sub(count).ok_or("KS_STACK")?;
@@ -1648,6 +1729,7 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
                 | "hostPrintError"
                 | "hostTell"
                 | "hostRoute"
+                | "hostErrorPage"
         )
         && !matches!(args.as_slice(), [Val::Map(m)] if name == "hostSocket" && matches!(m.get("op"), Some(Val::Str(op)) if &**op == "next"))
     {
@@ -1738,8 +1820,35 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
             })
         }
         ("hostProcess", _) => Err("KS_TYPE"),
+        ("hostReadOrNull", [Val::Str(file), Val::Bool(bytes)])
+            if host.read.is_none() && carried_file(file).is_some() =>
+        {
+            let found = carried_file(file).ok_or(DENIED)?;
+            if found.len() > MAX_BYTES {
+                return Err(LIMIT);
+            }
+            match bytes {
+                true => Ok(Val::Bytes(found.to_vec().into())),
+                false => std::str::from_utf8(found)
+                    .map(|text| Val::Str(text.into()))
+                    .map_err(|_| "KS_UTF8"),
+            }
+        }
         ("hostReadOrNull", [Val::Str(file), Val::Bool(bytes)]) => {
             read_or_null(&host.read, file, *bytes, deadline)
+        }
+        ("hostReadLines", args @ [Val::Str(file), ..])
+            if host.read.is_none() && carried_file(file).is_some() =>
+        {
+            crate::lines::carried(carried_file(file).ok_or(DENIED)?, args)
+        }
+        ("hostStat", [Val::Str(name)]) if host.read.is_none() && carried_stat(name).is_some() => {
+            carried_stat(name).ok_or(DENIED)
+        }
+        ("hostList", [Val::Str(name), Val::Bool(deep)])
+            if host.read.is_none() && carried_list(name, *deep).is_some() =>
+        {
+            carried_list(name, *deep).ok_or(DENIED)
         }
         ("hostReadLines", args) => crate::lines::call(&host.read, args, deadline),
         (
@@ -1752,6 +1861,9 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
             ],
         ) => host.app(app, kind, name, args, deadline),
         ("hostClock", []) => clock(),
+        ("hostSleep", [Val::Duration(time)]) => {
+            sleep(*time, host.deadline.into_iter().chain(host.until).min())
+        }
         ("hostRandom", [Val::Int(count)]) => random(*count),
         ("hostSetClock", [Val::Int(at)]) => set_clock(Some(*at)),
         ("hostSetClock", [Val::Null]) => set_clock(None),
@@ -1805,6 +1917,11 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
                 crate::runtime::report(format_args!("{}", &**text));
             }
             Ok(Val::Bool(host.near))
+        }
+        ("hostErrorPage", [Val::Str(page)]) => {
+            host.error_page.clear();
+            host.error_page.push_str(page);
+            Ok(Val::Bool(true))
         }
         ("hostRoute", [Val::Str(pattern)]) => {
             host.route.clear();
@@ -2090,6 +2207,28 @@ fn set_clock(_at: Option<i64>) -> Result<Val, &'static str> {
     Err("KS_TEST_ONLY")
 }
 
+/// The longest that one `sleep` may ask for, in milliseconds.
+const LONGEST_SLEEP: i64 = 15 * 60 * 1000;
+
+/// Waits. The end of the request or of the run stops the wait there.
+fn sleep(millis: i64, end: Option<Instant>) -> Result<Val, &'static str> {
+    if !(0..=LONGEST_SLEEP).contains(&millis) {
+        return Err(LIMIT);
+    }
+    let time = Duration::from_millis(millis.unsigned_abs());
+    let left = end.map(|end| end.saturating_duration_since(Instant::now()));
+    match left {
+        Some(left) if left < time => {
+            std::thread::sleep(left);
+            Err("KS_TIMEOUT")
+        }
+        _ => {
+            std::thread::sleep(time);
+            Ok(Val::Bool(true))
+        }
+    }
+}
+
 fn clock() -> Result<Val, &'static str> {
     #[cfg(feature = "testing")]
     if let Some(Some(at)) = *test_clock() {
@@ -2133,14 +2272,14 @@ fn random(count: i64) -> Result<Val, &'static str> {
 }
 
 #[cfg(unix)]
-fn entropy(into: &mut [u8]) -> Option<()> {
+pub(crate) fn entropy(into: &mut [u8]) -> Option<()> {
     let mut source = std::fs::File::open("/dev/urandom").ok()?;
     std::io::Read::read_exact(&mut source, into).ok()
 }
 
 // `ProcessPrng`, which needs `unsafe` when called from this crate.
 #[cfg(all(windows, feature = "host"))]
-fn entropy(into: &mut [u8]) -> Option<()> {
+pub(crate) fn entropy(into: &mut [u8]) -> Option<()> {
     getrandom::fill(into).ok()
 }
 
@@ -2209,6 +2348,110 @@ fn read_or_null(
         Err(MISSING) => Ok(Val::Null),
         found => found,
     }
+}
+
+/// The `build.files` of a built program, as they stand in it.
+static CARRIED: std::sync::OnceLock<&'static [u8]> = std::sync::OnceLock::new();
+
+#[allow(dead_code)]
+pub(crate) fn carry(pack: &'static [u8]) {
+    let _ = CARRIED.set(pack);
+}
+
+/// The carried files, with `/` between their folders.
+fn carried_files() -> impl Iterator<Item = (&'static str, &'static [u8])> {
+    fn number(rest: &mut &[u8]) -> Option<usize> {
+        let (number, after) = rest.split_first_chunk()?;
+        *rest = after;
+        Some(u32::from_le_bytes(*number) as usize)
+    }
+    let mut rest = CARRIED.get().copied().unwrap_or_default();
+    let count = number(&mut rest).unwrap_or(0);
+    (0..count).map_while(move |_| {
+        let (long, size) = (number(&mut rest)?, number(&mut rest)?);
+        let (name, after) = rest.split_at_checked(long)?;
+        let (data, after) = after.split_at_checked(size)?;
+        rest = after;
+        Some((std::str::from_utf8(name).ok()?, data))
+    })
+}
+
+/// The carried file of exactly this name. Only a name of the list is found:
+/// nothing is resolved, so no `..` leads anywhere.
+fn carried_file(name: &str) -> Option<&'static [u8]> {
+    carried_files()
+        .find(|(found, _)| *found == name)
+        .map(|(_, data)| data)
+}
+
+/// One entry, as `hostStat` and `hostList` tell of a file on a disk.
+fn carried_entry(name: &str, folder: bool, size: usize) -> Val {
+    Val::Map(Shared::new(crate::values::Entries::from([
+        ("name".into(), Val::Str(name.into())),
+        ("folder".into(), Val::Bool(folder)),
+        (
+            "size".into(),
+            Val::Int(i64::try_from(size).unwrap_or(i64::MAX)),
+        ),
+        ("changed".into(), Val::Int(0)),
+    ])))
+}
+
+/// What `hostStat` says of a carried file or folder.
+fn carried_stat(name: &str) -> Option<Val> {
+    if let Some(data) = carried_file(name) {
+        return Some(carried_entry(name, false, data.len()));
+    }
+    let inside = |found: &str| {
+        found
+            .strip_prefix(name)
+            .is_some_and(|rest| rest.starts_with('/'))
+    };
+    carried_files()
+        .any(|(found, _)| inside(found))
+        .then(|| carried_entry(name, true, 0))
+}
+
+/// What `hostList` says of a carried folder. "" is all that the program carries.
+fn carried_list(folder: &str, deep: bool) -> Option<Val> {
+    let mut found: Vec<(Vec<&str>, bool, usize)> = vec![];
+    for (name, data) in carried_files() {
+        let rest = match folder {
+            "" => Some(name),
+            _ => name
+                .strip_prefix(folder)
+                .and_then(|rest| rest.strip_prefix('/')),
+        };
+        let Some(rest) = rest else { continue };
+        let parts: Vec<&str> = rest.split('/').collect();
+        let shown = if deep { parts.len() } else { 1 };
+        for end in 1..=shown {
+            let is_folder = end < parts.len();
+            let size = if is_folder { 0 } else { data.len() };
+            found.push((parts[..end].to_vec(), is_folder, size));
+        }
+    }
+    if found.is_empty() {
+        return None;
+    }
+    // By parts, so each folder is followed by what is in it.
+    found.sort();
+    found.dedup();
+    let items = found
+        .into_iter()
+        .map(|(parts, is_folder, size)| {
+            let mut name = parts.join("/");
+            if !folder.is_empty() {
+                name = format!("{folder}/{name}");
+            }
+            carried_entry(&name, is_folder, size)
+        })
+        .collect();
+    Some(Val::Map(Shared::new(crate::values::Entries::from([
+        ("items".into(), Val::List(Shared::new(items))),
+        ("more".into(), Val::Bool(false)),
+        ("skipped".into(), Val::Int(0)),
+    ]))))
 }
 
 /// Part of a file as it is, up to its end. Without a length all that is left,
@@ -2503,6 +2746,61 @@ thread_local! {
     pub(crate) static ENTERED: std::cell::Cell<fn(&Path)> = const { std::cell::Cell::new(|_| {}) };
     /// What the next looks find, in place of what is there.
     pub(crate) static SEEN: std::cell::RefCell<Vec<fs::Metadata>> = const { std::cell::RefCell::new(vec![]) };
+}
+
+/// A folder of the person's own that a flag names, such as
+/// `--read known:downloads`. Only the person who types the flag gives it.
+fn known(name: &str) -> Option<PathBuf> {
+    let variable = |name: &str| {
+        let value = std::env::var_os(name).filter(|value| !value.is_empty());
+        value.map(PathBuf::from)
+    };
+    let home = variable(if cfg!(windows) { "USERPROFILE" } else { "HOME" })?;
+    let (setting, usual) = match name {
+        "home" => return Some(home),
+        "desktop" => ("XDG_DESKTOP_DIR", "Desktop"),
+        "documents" => ("XDG_DOCUMENTS_DIR", "Documents"),
+        "downloads" => ("XDG_DOWNLOAD_DIR", "Downloads"),
+        "music" => ("XDG_MUSIC_DIR", "Music"),
+        "pictures" => ("XDG_PICTURES_DIR", "Pictures"),
+        "videos" => ("XDG_VIDEOS_DIR", "Videos"),
+        _ => return None,
+    };
+    // macOS calls the folder of videos Movies.
+    let usual = match usual {
+        "Videos" if cfg!(target_os = "macos") => "Movies",
+        other => other,
+    };
+    // Linux lets a person move and rename these, and says so in this file.
+    let moved = (!cfg!(any(windows, target_os = "macos")))
+        .then(|| {
+            let config = variable("XDG_CONFIG_HOME").unwrap_or_else(|| home.join(".config"));
+            let text = std::fs::read_to_string(config.join("user-dirs.dirs")).ok()?;
+            let line = text
+                .lines()
+                .find_map(|line| line.trim().strip_prefix(setting)?.strip_prefix("=\""))?;
+            let path = line.strip_suffix('"')?;
+            let path = match path.strip_prefix("$HOME/") {
+                Some(below) => home.join(below),
+                None => PathBuf::from(path),
+            };
+            // The home folder stands for "none" there.
+            (path.is_absolute() && path != home).then_some(path)
+        })
+        .flatten();
+    Some(moved.unwrap_or_else(|| home.join(usual)))
+}
+
+/// The folder of `--read`, `--write` and `--edit`: a path, or `known:` and the
+/// name of a folder of the person's own.
+fn folder(value: &str) -> Checked<PathBuf> {
+    let Some(name) = value.strip_prefix("known:") else {
+        return root(value);
+    };
+    let path = known(name).ok_or(DENIED)?;
+    // A home folder reached by a link is still the person's home folder.
+    let path = path.canonicalize().map_err(|_| DENIED)?;
+    root(path.to_str().ok_or(DENIED)?)
 }
 
 pub(crate) fn root(value: &str) -> Checked<PathBuf> {
@@ -3058,6 +3356,8 @@ impl Host {
                 listener.set_nonblocking(!serve).map_err(|_| "KS_IO")?;
                 let address = listener.local_addr().map_err(|_| "KS_IO")?;
                 announce(format_args!("LISTENING {address}"));
+                #[cfg(feature = "ide")]
+                crate::open_browser::listening(address);
                 if self.announce_http {
                     let site = format!("http://{address}");
                     // Accounts have one name for this computer.
@@ -3243,7 +3543,7 @@ impl Host {
     /// it, and the run ends here.
     fn full(&mut self) {
         if let Some(connection) = self.stream.take().filter(|c| c.http) {
-            failed(&connection.socket, true, "");
+            failed(&connection.socket, true, "", "");
             if connection.unread {
                 self.sockets.linger(connection.socket);
             }
@@ -3257,7 +3557,7 @@ impl Host {
         &mut self,
         stream: TcpStream,
         peer: std::net::SocketAddr,
-        addr: SocketAddrV4,
+        addr: SocketAddr,
         delimiter: &str,
         deadline: Instant,
         replay: bool,
@@ -3468,7 +3768,7 @@ impl Host {
             if let Some(connection) = stream.filter(|c| c.http) {
                 status = Some(if short { 503 } else { 500 });
                 let page = self.page(status, &failed);
-                self::failed(&connection.socket, short, &page);
+                self::failed(&connection.socket, short, &page, &self.error_page);
                 // A client that still sends its body would not see the reply.
                 if connection.unread {
                     self.sockets.linger(connection.socket);

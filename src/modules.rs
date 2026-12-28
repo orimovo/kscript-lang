@@ -33,6 +33,7 @@ mod jobs;
 #[cfg(feature = "host")]
 mod live;
 mod locks;
+pub(crate) mod route_table;
 mod source;
 pub use source::Source;
 mod manifest;
@@ -63,7 +64,7 @@ pub(crate) use locks::file_name as lock_name;
 pub(crate) use locks::recorded;
 pub(crate) use locks::{Demand, Mode, lock_auto, lock_program, verify, why};
 #[cfg(feature = "testing")]
-pub(crate) use locks::{Reached, lock_tests};
+pub(crate) use locks::{Reached, lock_tests, permitted};
 use members::Loader;
 pub(crate) use members::{Member, word};
 use mistakes::Mistakes;
@@ -244,7 +245,16 @@ impl Module {
             // How an application is checked changes nothing that it runs.
             if !self.package {
                 fields.remove("check");
+                fields.remove("fmt");
+                fields.remove("agents");
             }
+        }
+        // The program holds the text of the own 500 page, so the lock does too.
+        if !self.package
+            && let Some(file) = manifest["httpPolicy"]["errorPage"][0].as_str()
+            && let Ok(page) = error_page(&self.project.root, file)
+        {
+            manifest["httpPolicy"]["errorPageSha256"] = json!(digest(&page));
         }
         Some(manifest)
     }
@@ -564,6 +574,7 @@ impl Module {
             && (matches!(
                 name,
                 "hostClock"
+                    | "hostSleep"
                     | "hostRandom"
                     | "hostSetClock"
                     | "hostLog"
@@ -708,18 +719,72 @@ fn grant_place(modules: &[Module], e: &Value) -> Option<Value> {
 /// The root manifest's HTTP policy as `key<TAB>value` lines. The manifest
 /// check refuses tabs and line breaks inside a value.
 #[cfg(feature = "host")]
-pub(crate) fn policy_lines(root: &Module) -> String {
+pub(crate) fn policy_lines(root: &Module) -> std::result::Result<String, &'static str> {
     let policy = root.manifest.as_ref().map(|m| &m["httpPolicy"]);
     let mut lines = Vec::new();
+    for header in site_headers(root) {
+        lines.push(format!("headers\t{header}"));
+    }
     for (key, values) in policy.and_then(Value::as_object).into_iter().flatten() {
-        if site::owns(key) {
+        if site::owns(key) || key == "headers" || key.starts_with("headers.") {
             continue;
         }
         for value in values.as_array().into_iter().flatten() {
-            lines.extend(value.as_str().map(|v| format!("{key}\t{v}")));
+            let Some(value) = value.as_str() else {
+                continue;
+            };
+            if key == "errorPage" {
+                lines.push(format!("{key}\t{}", error_page(root.root(), value)?));
+            } else {
+                lines.push(format!("{key}\t{value}"));
+            }
         }
     }
-    lines.join("\n")
+    Ok(lines.join("\n"))
+}
+
+/// The page of `errorPage` as one line, with `\x01` for each line feed. It is a
+/// regular file below the project, and no part of its path is a link.
+fn error_page(root: &Path, file: &str) -> std::result::Result<String, &'static str> {
+    const MOST: u64 = 64 * 1024;
+    let why = "http.errorPage names a UTF-8 file of up to 64KB inside the project, without links";
+    let mut path = root.to_path_buf();
+    let mut meta = None;
+    for part in file.split('/') {
+        path.push(part);
+        meta = Some(regular(&path).map_err(|_| why)?);
+    }
+    if !meta.is_some_and(|m| m.is_file() && m.len() <= MOST) {
+        return Err(why);
+    }
+    let page = std::fs::read_to_string(path).map_err(|_| why)?;
+    Ok(page.replace(['\r', '\x01'], "").replace('\n', "\x01"))
+}
+
+/// The headers of every answer: those of the project, where the environment
+/// that the program is compiled for does not give one of the same name.
+#[cfg(feature = "host")]
+fn site_headers(root: &Module) -> Vec<String> {
+    let policy = root.manifest.as_ref().map(|m| &m["httpPolicy"]);
+    let of = |key: &str| -> Vec<&str> {
+        let lines = policy.and_then(|m| m[key].as_array());
+        lines
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect()
+    };
+    let own = environment::current().map_or_else(Vec::new, |name| of(&format!("headers.{name}")));
+    let name = |line: &str| {
+        line.split(':')
+            .next()
+            .unwrap_or_default()
+            .to_ascii_lowercase()
+    };
+    let kept = of("headers")
+        .into_iter()
+        .filter(|line| !own.iter().any(|other| name(other) == name(line)));
+    kept.chain(own.iter().copied()).map(str::to_owned).collect()
 }
 
 /// What the policy that kscript.json gives every answer does to the live
@@ -727,10 +792,8 @@ pub(crate) fn policy_lines(root: &Module) -> String {
 /// `system::CONNECT`. A handler's own header is its own matter.
 #[cfg(feature = "host")]
 pub(crate) fn live_policy(modules: &[Module]) -> u8 {
-    let policy = modules[0].manifest.as_ref();
-    let lines = policy.and_then(|m| m["httpPolicy"]["headers"].as_array());
-    let line = lines.into_iter().flatten().filter_map(Value::as_str);
-    let mut values = line.filter_map(|line| line.split_once(": "));
+    let lines = site_headers(&modules[0]);
+    let mut values = lines.iter().filter_map(|line| line.split_once(": "));
     let found = values.find(|(name, _)| name.eq_ignore_ascii_case("content-security-policy"));
     // Only a live component brings a function of this name.
     let live = |s: &Stmt| matches!(&s.kind, S::Fn(f) if f.name.ends_with(".@keep"));
@@ -774,23 +837,26 @@ pub(crate) fn app_name(root: &Module) -> String {
 // cookies for one visit of the browser. 0.3.0-rc.16 adds the path of a cookie
 // and `SameSite=None`.
 #[cfg(feature = "host")]
-const HTTP_ADAPTERS: [&str; 6] = [
+const HTTP_ADAPTERS: [&str; 7] = [
     "13bf3946f5eb7d5ad86dc3e5c0f9b504a9eeab34b1b77f366d9c1a9b5bfe1eee",
     "525f0f4f1e7266052a1aeab3869501419b55fd3810a49e4b8a9a17a8feef99b8",
     "0b3bab2f7083a35352c605c46a51eb90305135f6b61e5d7c3731474608311978",
     "0af0613f68c24d35e7ea93788f07c392bab9c94faea705b458f533f3a6fa5c89",
     "2f86a4e2ed5f098e3a3f8908307867cfe15707dbf06b3902a93d9bb166f0ea96",
     "c6a4b7df7f883f55c256762766751c9ecd37e89c9571b85b8ce6ddda58b92f6a",
+    // 0.3.0-rc.17: the own 500 page, `assetUrl` and `servePage`.
+    "1515dccb288502c9fce460adc749b4a359bc4ba9bb24f12050c3f60a03ca5af4",
 ];
 
 /// The adapters that tell the program which site a request came to:
 /// 0.3.0-rc.8, 0.3.0-rc.14 and later.
 #[cfg(feature = "host")]
-const SITE_ADAPTERS: [&str; 4] = [
+const SITE_ADAPTERS: [&str; 5] = [
     "703c20e6b20c3cb52efdbeea360ad4cb36cfb5f1fdaeb90f00c013dd79ef19e3",
     HTTP_ADAPTERS[3],
     HTTP_ADAPTERS[4],
     HTTP_ADAPTERS[5],
+    HTTP_ADAPTERS[6],
 ];
 
 // Only a reviewed adapter is known to apply the policy of an application.
@@ -800,7 +866,11 @@ fn session_policy(modules: &[Module]) -> Result<()> {
     let policy = modules[0].manifest.as_ref().map(|m| &m["httpPolicy"]);
     let declared = |key: &str| policy.is_some_and(|p| p.get(key).is_some());
     let across = ["corsOrigins", "headers", "bodyLimit", "uploadLimit"];
-    let newest = across.into_iter().find(|key| declared(key));
+    let own = policy.and_then(Value::as_object);
+    let own = own.is_some_and(|p| p.keys().any(|key| key.starts_with("headers.")));
+    let newest = across
+        .into_iter()
+        .find(|key| declared(key) || own && *key == "headers");
     let ignored = |known: fn(&Module) -> bool| {
         modules.iter().any(|module| {
             let manifest = module.manifest.as_ref();
@@ -886,7 +956,7 @@ type Adapter = (
 // change validation just as an implementation can.
 #[cfg(feature = "host")]
 #[rustfmt::skip]
-const REVIEWED: [Adapter; 27] = [
+const REVIEWED: [Adapter; 28] = [
     ("kscript/http", "7466ddc79a76831433660b58df0bc5bd6712b7b98f5b53f03dcfd7b3957fe505", &[
         ("status.kscript", "bbb7c91035bce9f97499f597d43d7f065f2e081ff375121b80e80bdf2112aa50"),
         ("types.kscript", "adad1408254bd6bd9f74cfdb959345c57a262e72c9502fe8845bb8527e9f246d"),
@@ -933,6 +1003,10 @@ const REVIEWED: [Adapter; 27] = [
         ("types.kscript", "50182843736acba2125d88f3a693c647e1e4f09f161e1cc0bf885cbf1955c068"),
     ]),
     ("kscript/http", HTTP_ADAPTERS[5], &[
+        ("status.kscript", "09e4717632283a2e2f97f2fbc7f0084c3bdb376261d394c4592e02844121a837"),
+        ("types.kscript", "f1e9454ae77995cb0b83141c6bad4a7722c62a4c85a602d6a3adb490b0c4bb10"),
+    ]),
+    ("kscript/http", HTTP_ADAPTERS[6], &[
         ("status.kscript", "09e4717632283a2e2f97f2fbc7f0084c3bdb376261d394c4592e02844121a837"),
         ("types.kscript", "f1e9454ae77995cb0b83141c6bad4a7722c62a4c85a602d6a3adb490b0c4bb10"),
     ]),
@@ -1071,7 +1145,9 @@ type Result<T> = std::result::Result<T, Value>;
 pub(crate) const MANIFEST: &str = "kscript.json";
 const TOOL_VERSION: &str = "0.1.0";
 const LSP: &str = "kscript/lsp";
-const LSP_VERSION: &str = "0.3.2";
+/// The releases of the language server library that this compiler works with,
+/// the oldest first. A catalogue holds one of them.
+const LSP_VERSIONS: [&str; 2] = ["0.3.2", "0.3.3"];
 #[path = "inventory.rs"]
 mod inventory;
 pub use inventory::lib_list;
@@ -1469,7 +1545,24 @@ fn read(path: &Path, budget: &mut u64) -> Result<String> {
         .and_then(|f| f.take(*budget + 1).read_to_string(&mut text))
         .map_err(|_| error("KS_INPUT", "Cannot read UTF-8 source"))?;
     *budget = budget.checked_sub(text.len() as u64).ok_or_else(limit)?;
-    Ok(text)
+    Ok(match path.ends_with(MANIFEST) {
+        true => crate::jsonc::plain(text),
+        false => text,
+    })
+}
+
+/// Refuses to write over a kscript.json that holds comments, which a new text
+/// would not have.
+pub(crate) fn keeps_comments(path: &Path) -> Result<()> {
+    let lost = path.ends_with(MANIFEST)
+        && fs::read_to_string(path).is_ok_and(|text| crate::jsonc::commented(&text));
+    match lost {
+        true => Err(error(
+            "KS_MANIFEST",
+            "This would drop the comments or last commas of kscript.json. Edit the file by hand",
+        )),
+        false => Ok(()),
+    }
 }
 
 // Manifest paths always descend. A source can also use ../ up to its
@@ -1642,8 +1735,11 @@ impl Dependency {
                 && matches!(id, LSP | "kscript/debug")
                 && fields.contains_key("version"))
         {
-            let version = if id == LSP { LSP_VERSION } else { TOOL_VERSION };
-            if !application || value["version"] != version {
+            let known = value["version"].as_str().is_some_and(|version| match id {
+                LSP => LSP_VERSIONS.contains(&version),
+                _ => version == TOOL_VERSION,
+            });
+            if !application || !known {
                 return Err(manifest_error());
             }
             if explicit.is_none() {
@@ -1741,7 +1837,7 @@ fn parse_labels(value: &Value) -> Option<Labels> {
 
 // serde_json keeps the last occurrence of a repeated key. Count object
 // members before and after decoding to catch even differently escaped keys.
-fn member_count(text: &str) -> usize {
+pub(crate) fn member_count(text: &str) -> usize {
     let mut quoted = false;
     let mut bytes = text.bytes();
     let mut count = 0;
@@ -2030,6 +2126,19 @@ impl Package {
             }
             info["check"] = check.clone();
         }
+        if fields
+            .get("fmt")
+            .is_some_and(|fmt| crate::fmt_settings::read(fmt).is_none())
+        {
+            return Err(manifest_error());
+        }
+        if fields.get("agents").is_some_and(|list| {
+            !list
+                .as_array()
+                .is_some_and(|list| list.iter().all(Value::is_string))
+        }) {
+            return Err(manifest_error());
+        }
         // A build without `host` refuses `http` above as an unknown field.
         #[cfg(feature = "host")]
         if fields.contains_key("http") || fields.contains_key("environments") {
@@ -2045,7 +2154,7 @@ impl Package {
             let at = |key: &str| manifest::locate(manifest_error(), text, key, true);
             let origins =
                 site::taken(&mut policy, fields.get("environments")).map_err(|key| at(&key))?;
-            let mut policy = http::policy(&policy).map_err(|(key, help)| {
+            let wrong = |(key, help): http::Wrong| {
                 let mut found = manifest::locate(manifest_error(), text, &key, true);
                 if !help.is_empty() {
                     let name = key.trim_start_matches("/http/");
@@ -2056,9 +2165,12 @@ impl Package {
                     found["help"] = json!(help);
                 }
                 found
-            })?;
+            };
+            let own = http::environment_headers(fields.get("environments")).map_err(wrong)?;
+            let mut policy = http::policy(&policy).map_err(wrong)?;
             if let Some(all) = policy.as_object_mut() {
                 all.extend(origins);
+                all.extend(own);
             }
             if policy.as_object().is_some_and(|p| !p.is_empty()) || info.get("port").is_none() {
                 info["httpPolicy"] = policy;
@@ -3506,6 +3618,7 @@ pub(crate) fn link_factories(graph: &mut [Module]) -> Result<()> {
     blocks::none(graph);
     link_builders(graph)?;
     index::link(graph)?;
+    route_table::link(graph)?;
     link_block_types(graph);
     link_views(graph)?;
     #[cfg(feature = "host")]
@@ -6370,6 +6483,7 @@ fn lock_exists(path: &Path) -> Result<bool> {
 
 fn commit_lock(path: &Path, text: &str) -> Result<()> {
     use std::io::Write;
+    keeps_comments(path)?;
     let tmp = path.with_file_name(format!(".kscript-lock-{}", std::process::id()));
     let fail = |_| error("KS_LOCK", "Cannot write lockfile");
     let mut file = fs::File::create_new(&tmp).map_err(fail)?;
@@ -6476,6 +6590,29 @@ pub fn new_library(name: &str, root: &Path) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn the_own_error_page_follows_no_link() {
+        use std::os::unix::fs::symlink;
+        let root = std::env::temp_dir().join(format!("ks-errorpage-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("errors")).unwrap();
+        std::fs::create_dir_all(root.join("secrets")).unwrap();
+        std::fs::write(root.join(".env"), "KEY=1").unwrap();
+        std::fs::write(root.join("secrets/500.html"), "no").unwrap();
+        std::fs::write(root.join("errors/own.html"), "<p>\r\nok</p>").unwrap();
+        symlink("../.env", root.join("errors/500.html")).unwrap();
+        symlink("secrets", root.join("pages")).unwrap();
+        assert_eq!(
+            error_page(&root, "errors/own.html").unwrap(),
+            "<p>\x01ok</p>"
+        );
+        assert!(error_page(&root, "errors/500.html").is_err());
+        assert!(error_page(&root, "pages/500.html").is_err());
+        assert!(error_page(&root, "errors").is_err());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 
     const APP: &str =
         r#"{"schemaVersion":1,"dependencies":{"acme/math":{"path":"packages/math"}}}"#;
@@ -6712,6 +6849,34 @@ mod tests {
             let policy = format!("1,{policy},");
             project.write(MANIFEST, &app.replacen("1,", &policy, 1));
             project.denied(&import, "KS_MANIFEST");
+        }
+    }
+
+    #[cfg(feature = "host")]
+    #[test]
+    fn an_environment_replaces_a_header_by_its_name() {
+        let project = Project::new();
+        let manifest = |own: &str| {
+            format!(
+                r#"{{"schemaVersion":1,"http":{{"headers":{{"Server":"shop","X-Shop":"1"}}}},"environments":{{"staging":{{"headers":{own}}}}}}}"#
+            )
+        };
+        project.write(MANIFEST, &manifest(r#"{"server":"shop-staging"}"#));
+        let modules = project.parse("echo 1").unwrap();
+        for (name, headers) in [
+            ("prod", ["Server: shop", "X-Shop: 1"]),
+            ("staging", ["X-Shop: 1", "server: shop-staging"]),
+        ] {
+            environment::pretend(environment::Mode::Run, name);
+            assert_eq!(site_headers(&modules[0]), headers, "{name}");
+        }
+        for bad in [
+            r#"{"Set-Cookie":"a=b"}"#,
+            r#"{"Server":"a\r\nX: 1"}"#,
+            r#"[]"#,
+        ] {
+            project.write(MANIFEST, &manifest(bad));
+            project.denied("echo 1", "KS_MANIFEST");
         }
     }
 

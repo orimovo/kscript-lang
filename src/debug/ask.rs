@@ -94,7 +94,16 @@ impl Asker {
     ) -> Result<(), Value> {
         let module = code.bodies[body].module;
         let mut ask = |nulls| {
-            inspect::ask(&mut self.modules, module, (body, pc), texts, wants, nulls).map(drop)
+            inspect::ask(
+                &mut self.modules,
+                module,
+                (body, pc),
+                texts,
+                wants,
+                nulls,
+                false,
+            )
+            .map(drop)
         };
         // An optional value may well be there once the program gets there.
         ask(Nulls::Declared).or_else(|_| ask(Nulls::Ruled))
@@ -106,6 +115,7 @@ impl Asker {
         at: Place<'_>,
         texts: &[&str],
         wants: Wants,
+        typed: bool,
     ) -> Result<Val, Value> {
         let info = &code.bodies[at.body];
         let nulls = info
@@ -115,7 +125,8 @@ impl Asker {
             .map(|local| local.slot)
             .filter(|slot| at.values.get(*slot) == Some(&Val::Null))
             .collect();
-        let key = (at.body, at.pc, nulls, wants as u8, texts.join("\0"));
+        let asked = (wants as u8) | (u8::from(typed) << 4);
+        let key = (at.body, at.pc, nulls, asked, texts.join("\0"));
         if self.known.len() >= KEPT && !self.known.contains_key(&key) {
             self.known.clear();
         }
@@ -128,17 +139,18 @@ impl Asker {
                 texts,
                 wants,
                 Nulls::Seen(at.values),
+                typed,
             ))
         }));
         answer
             .as_ref()
             .as_ref()
             .map_err(Value::clone)
-            .and_then(|answer| runtime::beside(|| run(answer, at.values)))
+            .and_then(|answer| runtime::beside(|| run(answer, at.values, typed)))
     }
 }
 
-fn run(answer: &Answer, values: &[Val]) -> Result<Val, Value> {
+fn run(answer: &Answer, values: &[Val], typed: bool) -> Result<Val, Value> {
     let mut locals: Vec<Val> = answer
         .slots
         .iter()
@@ -151,30 +163,44 @@ fn run(answer: &Answer, values: &[Val]) -> Result<Val, Value> {
     // It has its own memory. Taking the program's would end the program.
     crate::meter::adopt(-MEMORY - SPARE);
     let before = crate::meter::unspent();
-    let result = answer.program.evaluate(answer.entry, locals, &mut |live| {
-        let op = match live.moment {
-            Moment::Step(op) => op,
-            Moment::Thrown(value, guards) => {
-                thrown = guards.is_empty().then(|| uncaught(value));
+    let result = answer
+        .program
+        .evaluate(answer.entry, locals, typed, &mut |live| {
+            let op = match live.moment {
+                Moment::Step(op) => op,
+                Moment::Thrown(value, guards) => {
+                    thrown = guards.is_empty().then(|| uncaught(value));
+                    return true;
+                }
+                Moment::Failed(_) => return true,
+            };
+            steps += 1;
+            let body = live.frame.body;
+            // A function value of the program is in no instruction of the
+            // question. When a person asks, each thing it does is looked at.
+            let unread = body < answer.first && answer.called.binary_search(&body).is_err();
+            let acts = typed
+                .then(|| inspect::acting(op, |name| answer.program.word(name)))
+                .flatten();
+            refused = if unread && !typed {
+                Some(called())
+            } else if unread && matches!(op, Op::Raise) {
+                // As for a `throw` that the question itself has.
+                Some(mistake(EFFECT, "Nothing is thrown while paused."))
+            } else if let Some((_, does, code)) = acts.filter(|_| unread) {
+                let message = format!("A function that {does} is not called while paused.");
+                Some(mistake(code, &message))
+            } else if steps > STEPS || steps % 64 == 0 && start.elapsed() > TIME {
+                Some(known("KS_STEP_LIMIT"))
+            } else if before - crate::meter::unspent() > MEMORY {
+                Some(known("KS_MEMORY"))
+            } else if tests(op) && live.stack.last().is_some_and(Val::holds_hidden) {
+                Some(known(HIDDEN))
+            } else {
                 return true;
-            }
-            Moment::Failed(_) => return true,
-        };
-        steps += 1;
-        let body = live.frame.body;
-        refused = if body < answer.first && answer.called.binary_search(&body).is_err() {
-            Some(called())
-        } else if steps > STEPS || steps % 64 == 0 && start.elapsed() > TIME {
-            Some(known("KS_STEP_LIMIT"))
-        } else if before - crate::meter::unspent() > MEMORY {
-            Some(known("KS_MEMORY"))
-        } else if tests(op) && live.stack.last().is_some_and(Val::holds_hidden) {
-            Some(known(HIDDEN))
-        } else {
-            return true;
-        };
-        false
-    });
+            };
+            false
+        });
     crate::meter::adopt(MEMORY + SPARE);
     match (refused, result) {
         (Some(refused), _) => Err(refused),

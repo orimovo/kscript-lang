@@ -28,6 +28,9 @@ mod codes;
 mod compiler;
 #[cfg(feature = "host")]
 mod connect;
+#[cfg(all(feature = "lsp", feature = "css"))]
+#[allow(dead_code)] // The command that compiles them is `kscript-css`.
+mod css;
 mod currencies;
 #[cfg(feature = "debug")]
 mod debug;
@@ -54,6 +57,7 @@ mod faults;
 #[cfg(feature = "host")]
 mod files;
 mod fixes;
+mod fmt_settings;
 mod form;
 mod frontend;
 mod gc;
@@ -65,6 +69,8 @@ mod host;
 mod image;
 #[cfg(feature = "fast-build")]
 mod image_codec;
+#[cfg(feature = "docs")]
+mod project_docs;
 mod room;
 // Plan step 11 prototype. No build can read or write one yet.
 #[cfg(feature = "lsp")]
@@ -74,6 +80,7 @@ mod ir;
 #[cfg(feature = "host")]
 mod issues_starter;
 mod json;
+mod jsonc;
 #[cfg(feature = "host")]
 mod lines;
 mod lint;
@@ -95,6 +102,8 @@ mod method_docs;
 mod modules;
 mod naming;
 mod native;
+#[cfg(feature = "ide")]
+mod open_browser;
 #[cfg(feature = "host")]
 mod own;
 mod pack_codec;
@@ -146,6 +155,8 @@ mod test_data;
 #[cfg(feature = "testing")]
 mod test_runner;
 mod title;
+#[cfg(all(feature = "host", feature = "ide"))]
+mod tls;
 mod update;
 mod values;
 mod version;
@@ -222,6 +233,8 @@ const COMMANDS: &[&str] = &[
     "build",
     "bench",
     "tree",
+    #[cfg(feature = "ide")]
+    "routes",
     "lock",
     "lib",
     "make",
@@ -249,6 +262,15 @@ fn usage() -> Value {
     json!({"code":"KS_USAGE","commands":COMMANDS,"message":"Run 'kscript help' or 'kscript help COMMAND' for usage."})
 }
 
+/// Whether a test started this program with words of its own.
+#[cfg(feature = "host")]
+fn test_child() -> bool {
+    #[cfg(feature = "testing")]
+    return env::var_os(test_runner::calls::CHILD).is_some();
+    #[cfg(not(feature = "testing"))]
+    false
+}
+
 /// A plain run may listen only for the project's own web entry: the file is
 /// the manifest `main`, and the application manifest (the only place a
 /// delegation is read from) gives `listen` to a package the entry imports
@@ -257,9 +279,9 @@ fn usage() -> Value {
 fn web_entry(modules: &[modules::Module]) -> bool {
     let entry = &modules[0];
     let root = &entry.project.root;
-    let main = fs::read(root.join("kscript.json"))
+    let main = fs::read_to_string(root.join("kscript.json"))
         .ok()
-        .and_then(|raw| serde_json::from_slice::<Value>(&raw).ok())
+        .and_then(|raw| serde_json::from_str::<Value>(&jsonc::plain(raw)).ok())
         .and_then(|m| m["main"].as_str().map(str::to_owned));
     main.is_some_and(|m| root.join(m) == entry.path)
         && entry
@@ -464,6 +486,28 @@ fn command(
     if action == "tree" {
         return Ok(json!({"modules":module_info()}));
     }
+    #[cfg(feature = "ide")]
+    if action == "routes" {
+        modules::mistakes::of(compiler::compile(&modules), path, dev)?;
+        let routes = modules::route_table::all(&modules);
+        let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+        let line = |route: &Value| {
+            let guards = route["guards"].as_array().into_iter().flatten();
+            let guards = guards.map(text).collect::<Vec<_>>().join(", ");
+            let mut line = format!("{} {}", text(&route["method"]), text(&route["path"]));
+            for (mark, value) in [("", &route["handler"]), ("name ", &route["name"])] {
+                if value.is_string() {
+                    line = format!("{line}  {mark}{}", text(value));
+                }
+            }
+            if !guards.is_empty() {
+                line = format!("{line}  guards {guards}");
+            }
+            line
+        };
+        let lines: Vec<String> = routes.iter().map(line).collect();
+        return Ok(json!({"lines":lines,"routes":routes}));
+    }
     #[cfg(feature = "host")]
     if action == "env" {
         return compiler::settings_report(&modules, extra);
@@ -513,6 +557,22 @@ fn command(
     }
     #[cfg(feature = "host")]
     let still = action == "serve" && extra.iter().any(|flag| flag == "--no-reload");
+    // Opening a browser is for somebody who develops.
+    #[cfg(feature = "ide")]
+    let open = action == "serve" && extra.iter().any(|flag| flag == "--open-browser");
+    // Without it, `--open` is a flag like any other that serve does not take.
+    #[cfg(all(feature = "host", not(feature = "ide")))]
+    let open = false;
+    #[cfg(feature = "ide")]
+    if open {
+        if !modules::environment::developing(modules[0].root()) {
+            return Err(diagnostic(
+                "KS_TOOL_ENVIRONMENT",
+                "--open-browser is for development",
+            ));
+        }
+        open_browser::ask();
+    }
     // The port kscript.json gives, where no flag says another.
     #[cfg(feature = "host")]
     let placed: Vec<String> = {
@@ -530,7 +590,11 @@ fn command(
             .chain(
                 extra
                     .iter()
-                    .filter(|flag| *flag != "--dev" && !(still && *flag == "--no-reload"))
+                    .filter(|flag| {
+                        *flag != "--dev"
+                            && !(still && *flag == "--no-reload")
+                            && !(open && *flag == "--open-browser")
+                    })
                     .cloned(),
             )
             .chain(dev.then(|| "--dev".to_owned()))
@@ -566,6 +630,8 @@ fn command(
     }
     #[cfg(feature = "host")]
     let serves = action == "run"
+        // A program that a test started takes no listener by itself.
+        && !test_child()
         && !extra
             .iter()
             .any(|s| s == "--serve" || s.starts_with("--listen") || s == "--gc-stats")
@@ -713,6 +779,14 @@ fn command(
         "bytecode" => Ok(compiled.disassemble()),
         #[cfg(feature = "host")]
         "serve" => {
+            #[cfg(feature = "ide")]
+            let (placed, front) = {
+                let mut placed = placed.to_vec();
+                let developing = modules::environment::developing(modules[0].root());
+                let front = tls::start(&mut placed, developing)
+                    .map_err(|why| diagnostic("KS_USAGE", &why))?;
+                (placed, front)
+            };
             system::configure_serve(&placed).map_err(|code| {
                 if code == memory::SETTING {
                     return failure(&code);
@@ -722,6 +796,19 @@ fn command(
                     "Check the listener and permissions with 'kscript help serve'.",
                 )
             })?;
+            #[cfg(feature = "ide")]
+            if let Some(front) = front {
+                system::behind_front(front.secret, front.public)
+                    .map_err(|why| diagnostic("KS_USAGE", &why))?;
+            }
+            #[cfg(feature = "ide")]
+            if !locked
+                && system::local()
+                && modules::environment::developing(modules[0].root())
+                && let Some(public) = placed.windows(2).find(|w| w[0] == "--public")
+            {
+                stylesheet_watch(modules[0].root().to_owned(), public[1].clone().into());
+            }
             // The page shows lines of the project. `--locked` is how a site in
             // use starts, so it never has one.
             #[cfg(feature = "ide")]
@@ -998,6 +1085,31 @@ fn fast_build(
         .map_err(|message| diagnostic("KS_BUILD", &message))
 }
 
+/// `--out PATH --target SYSTEM [--parts DIR]`, for one of the systems that have
+/// a runtime in each release.
+#[cfg(all(feature = "host", feature = "fast-build"))]
+fn cross_target(args: &[String]) -> Option<(&str, &str, Option<std::path::PathBuf>)> {
+    let (args, parts) = match args {
+        [rest @ .., flag, folder] if flag == "--parts" => {
+            (rest, Some(std::path::PathBuf::from(folder)))
+        }
+        _ => (args, None),
+    };
+    let [out_flag, out, flag, system] = args else {
+        return None;
+    };
+    let known = [
+        "macos-arm64",
+        "macos-x64",
+        "windows-x64",
+        "windows-arm64",
+        "linux-x64",
+        "linux-arm64",
+    ];
+    (out_flag == "--out" && flag == "--target" && known.contains(&system.as_str()))
+        .then_some((out, system, parts))
+}
+
 fn build_target(args: &[String]) -> (&[String], bool) {
     if let [rest @ .., flag, target] = args
         && flag == "--target"
@@ -1133,6 +1245,76 @@ fn sibling(
     ))
 }
 
+/// While a site is developed, `kscript css` runs again when a stylesheet of
+/// `--public` or a file with a ```css block changes.
+#[cfg(all(feature = "host", feature = "ide"))]
+fn stylesheet_watch(root: std::path::PathBuf, public: std::path::PathBuf) {
+    fn newest(folder: &Path, ends: &[&str], depth: usize, seen: &mut (u64, std::time::SystemTime)) {
+        let Ok(entries) = std::fs::read_dir(folder) else {
+            return;
+        };
+        for entry in entries.flatten().take(10_000) {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let Ok(meta) = entry.metadata() else { continue };
+            if meta.is_dir() {
+                if depth < 8 && !name.starts_with('.') && name != "node_modules" {
+                    newest(&entry.path(), ends, depth + 1, seen);
+                }
+            } else if ends.iter().any(|end| name.ends_with(end)) {
+                seen.0 += 1;
+                seen.1 = meta.modified().map_or(seen.1, |at| at.max(seen.1));
+            }
+        }
+    }
+    // What the command said last, so that one file is named once.
+    let mut told = String::new();
+    let mut run = move |args: &[&std::ffi::OsStr]| {
+        if let Ok(mut command) = this_program(false) {
+            // What is wrong in a stylesheet is printed by the command itself.
+            let done = command
+                .args(["css", "--keep-others"])
+                .args(args)
+                .stdin(std::process::Stdio::null())
+                .output();
+            if let Ok(done) = done {
+                let mut said = String::from_utf8_lossy(&done.stderr).into_owned();
+                if !done.status.success() {
+                    said.push_str(&String::from_utf8_lossy(&done.stdout));
+                }
+                for line in said.lines() {
+                    if !line.is_empty() && !told.contains(line) {
+                        runtime::report(format_args!("{line}"));
+                        told.push_str(line);
+                        told.push('\n');
+                    }
+                }
+            }
+        }
+    };
+    std::thread::spawn(move || {
+        let never = (0, std::time::SystemTime::UNIX_EPOCH);
+        let (mut sheets, mut blocks) = (never, never);
+        loop {
+            let mut found = never;
+            newest(&public, &[".ks.css", ".ks.scss", ".ks.sass"], 0, &mut found);
+            if found != std::mem::replace(&mut sheets, found) {
+                run(&[public.as_os_str()]);
+            }
+            let mut found = never;
+            newest(&root, &[".kscript"], 0, &mut found);
+            if found != std::mem::replace(&mut blocks, found) {
+                let target = public.join("components.css");
+                run(&[
+                    "--components".as_ref(),
+                    target.as_os_str(),
+                    root.as_os_str(),
+                ]);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        }
+    });
+}
+
 fn stylesheets(args: &[String], json_mode: bool) -> Result<ExitCode> {
     let unavailable = || {
         diagnostic(
@@ -1174,6 +1356,11 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
     {
         let at = args.len() - 3;
         args[at..].rotate_left(1);
+    }
+    // What a test starts with its own words is never a command of production.
+    #[cfg(all(feature = "host", feature = "ide"))]
+    if test_child() && modules::environment::heads_for_production(&args)? {
+        return Err(failure("KS_TEST_ENVIRONMENT"));
     }
     let human = terminal::interactive(&args);
     let json_mode = args.last().is_some_and(|s| s == "--json");
@@ -1293,6 +1480,12 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
     if script {
         args.insert(0, "run".to_owned());
     }
+    // The docs run beside the server, as a process of their own.
+    #[cfg(feature = "docs")]
+    let _docs = match args.first().map(String::as_str) {
+        Some("serve") => docs_beside(&mut args)?,
+        _ => None,
+    };
     // Each command looks for `--locked` at the end, and it counts wherever it stands.
     if let Some("run" | "serve" | "build" | "deploy") = args.first().map(String::as_str)
         && let Some(at) = args
@@ -1387,6 +1580,32 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
             return Ok(ExitCode::SUCCESS);
         }
         let locked = options.last().is_some_and(|s| s == "--locked");
+        #[cfg(all(feature = "host", feature = "fast-build"))]
+        if let Some((out, system, parts)) =
+            cross_target(&options[..options.len() - usize::from(locked)])
+        {
+            let dev = environment != "prod";
+            let all = |first| modules::mistakes::program(first, Path::new(file), dev);
+            let loaded = modules::load(Path::new(file), dev).map_err(all)?;
+            modules::lock_auto(&loaded, locked)?;
+            let carried = built_files::carried(&loaded[0].project.root)?;
+            // The runtime reads one form of a program, and no shortcut of it.
+            let mut compiled = compiler::compile(&loaded).map_err(all)?;
+            compiled.trace(&loaded[0].path, true);
+            let mut program = compiled.program;
+            program.prune();
+            program.arm_reads();
+            let program = image::whole(&program)?;
+            app_build::cross(&program, &carried.pack, Path::new(out), system, parts)?;
+            let mut result = json!({"executable":out,"target":system});
+            carried.tell(&mut result);
+            // Apple silicon starts no program whose signature does not fit it.
+            if system.starts_with("macos-") {
+                result["next"] = json!(format!("On the Mac: codesign --force --sign - {out}"));
+            }
+            terminal::result(&args, &result, human);
+            return Ok(ExitCode::SUCCESS);
+        }
         let (flags, musl) = build_target(&options[..options.len() - usize::from(locked)]);
         // Only the final executable of a one-shot native build.
         let (flags, release) = match flags {
@@ -2030,7 +2249,53 @@ pub(crate) fn this_program(clear: bool) -> std::io::Result<std::process::Command
     Ok(command)
 }
 
+#[cfg(feature = "docs")]
+struct Beside(std::process::Child);
+
+#[cfg(feature = "docs")]
+impl Drop for Beside {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// Takes `--with-docs` and `--docs-port N` out of the arguments of `serve`.
+#[cfg(feature = "docs")]
+fn docs_beside(args: &mut Vec<String>) -> Result<Option<Beside>> {
+    let own = args.iter().take_while(|arg| *arg != "--").count();
+    let Some(at) = args[..own].iter().position(|arg| arg == "--with-docs") else {
+        return Ok(None);
+    };
+    args.remove(at);
+    let mut port = "4180".to_owned();
+    if let Some(at) = args.iter().position(|arg| arg == "--docs-port") {
+        args.remove(at);
+        if at >= args.len() {
+            return Err(usage());
+        }
+        port = args.remove(at);
+    }
+    // The docs hold one end of a pipe and end when it closes, so they also
+    // end when this process is killed.
+    let child = this_program(false)
+        .and_then(|mut command| {
+            command
+                .args(["docs", "--port", &port])
+                .env(docs::BESIDE, "1")
+                .stdin(std::process::Stdio::piped())
+                .spawn()
+        })
+        .map_err(|_| diagnostic("KS_DOCS_IO", "The docs could not be started"))?;
+    Ok(Some(Beside(child)))
+}
+
 fn main() -> ExitCode {
+    // Before anything reads the words: they are those of another program.
+    #[cfg(all(feature = "testing", feature = "host"))]
+    if let Some(folder) = env::var_os(test_runner::guard::GUARD) {
+        test_runner::guard::watch_over(folder);
+    }
     let mut human = env::args_os()
         .next_back()
         .is_none_or(|last| last != "--json")

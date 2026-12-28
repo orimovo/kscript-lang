@@ -238,7 +238,13 @@ pub(crate) fn make(args: &[String], human: bool) -> Result<Value> {
                     "This library catalogue has no sign-in pages. Install a newer one",
                 )
             })?;
-        files.insert(name.to_owned(), chosen(text, api));
+        let text = chosen(text, api);
+        // As `kscript fmt` would have it, also from an older catalogue.
+        let text = match name.ends_with(".kscript") {
+            true => syntax::format(&text).unwrap_or(text),
+            false => text,
+        };
+        files.insert(name.to_owned(), text);
     }
     let mut settings = Settings {
         data: install::manifest(&root, &app)?,

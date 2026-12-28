@@ -155,6 +155,8 @@ Decided 24 December (user): `--write` never touches a file that is there, and `-
 | `--write DIR` | New files and folders. With `--read`, copies of files up to 64 MiB. What a visitor or another server sent, [as a new file](#files-from-outside) | `hostWrite`, `hostCreateFolder`, `hostCopy`, `hostBodyAccept`, `hostBodySave`, `hostServiceSave` |
 | `--edit DIR` | The same as `--write`, and replacing, extending, moving and deleting | `hostReplace`, `hostAppend`, `hostMove`, `hostDelete`, `hostServiceReplace` |
 
+In place of `DIR`, `--read`, `--write` and `--edit` take `known:home`, `known:desktop`, `known:documents`, `known:downloads`, `known:music`, `known:pictures` or `known:videos`: your own folder of that name. Linux reads where you moved it from `user-dirs.dirs`. On Windows a moved folder is not followed. A folder that is a link, such as a `Downloads` that leads to another disk, is followed to where it leads.
+
 | Rule | Detail |
 | --- | --- |
 | Names | One relative grammar for every operation and for both ends of a move or copy. No `..`, absolute path, drive, stream, device name or trailing dot, and no name of the host's own files (`.kscript-*.tmp` for an unfinished one, `.kscript-app`), in no spelling that a disk of Linux or macOS takes for one of them. A listing leaves them out too. The whole name is checked before the disk, so a name outside the folder gives `KS_GRANT` whether or not something is there |
@@ -266,14 +268,36 @@ Tests: [bodies](../src/bodies.rs), [host rules](../src/system/tests.rs), [provid
 
 | Rule | Detail |
 | --- | --- |
-| Source | Only the command line of `kscript test`: `--read`, `--write`, `--edit`, `--read-env`, `--app-data` and `--service`, with the checks of `kscript run`. No file of a project or package gives one |
+| Source | Only the command line of `kscript test`: `--read`, `--write`, `--edit`, `--read-env`, `--app-data`, `--service`, `--exec`, `--listen`, `--connect` and `--downloads`. All are off by default, with the checks of `kscript run`. No file of a project or package gives one |
+| Programs | `--exec NAME=FILE` as for a run. A package still needs the delegation in `kscript.json`. ⚠️ Granting `kscript` itself, or a shell or an interpreter, gives a test every right of the person who runs it |
+| Network | `--listen` is loopback only. `--connect` is one numeric loopback or private endpoint. `--listen-public` is refused. A [fake client](testing.md#answer-calls-to-other-services) still answers first |
 | Reach | Every test file and case of that run, and the [app they ask](#asking-the-app-of-a-test). An `@example` gets none |
-| Refused | A listener, `--connect`, `--exec`, `--public` and budgets are `KS_USAGE`. Production stays `KS_TEST_ENVIRONMENT` |
+| A test of a library | Gets no `--exec`, `--listen` or `--connect`, also when the run has them. A test in a folder inside a library counts, up to the path that was given |
+| Refused | `--listen-public`, `--public`, `--workers`, `--serve` and budgets are `KS_USAGE`. Production stays `KS_TEST_ENVIRONMENT` |
 | Report | `grants` in JSON names the rights. The value of a variable never appears |
 | `--temp-data` | The service program runs from a [private copy](testing.md#a-database-for-each-test-file) with a configuration that the host writes. The one beside your program is not read |
 | `--app-data` | Never the folders of the person. A private one in the temporary folder of the system takes their place, new for each test file |
 
-Tests: [test_grants.rs](../tests/test_grants.rs).
+Tests: [test_grants.rs](../tests/test_grants.rs) and [test_abilities.rs](../tests/test_abilities.rs).
+
+#### The file of rights
+
+`tests.json` is part of the project, so whoever can change the project can change it. It is therefore only a request.
+
+| Rule | Detail |
+| --- | --- |
+| Who gives | The person, with `kscript test --permit`. Without the flag the file is not read |
+| Review | `kscript lock --tests` records the digest of the file in `kscript.dev.lock`. Any other content is `KS_TEST_PERMIT`, and no other command records it. A test cannot run it: `test.cli` refuses `--tests` |
+| Which file | The one beside `kscript.json` of the project of every path. Paths of two projects are refused |
+| Folders | Inside the project, links resolved. A folder to write in is not and is not in a folder whose name starts with a dot, and holds no `.git`, `kscript.json`, lock or `tests.json`, at any depth. It holds at most 20,000 files and folders |
+| Programs | An absolute path that leads neither into the project nor into a folder that the run may write, links resolved. Otherwise a test could write a program and run it |
+| The rest | The checks of the flags: loopback listener, one local or private connection, no production. A test of a library gets no program, listener or connection |
+| Shown | Before the first test, one line on the error stream for each right that the file gives, written as its flag. The report lists every right, and `permit` |
+| Keys | A key that is written twice is `KS_TEST_PERMIT` |
+
+⚠️ Never use `--permit` on a branch that you have not read. The lock comes with the branch, so whoever wrote it chose both. This matters most on a build server that tests pull requests from outside: give such a run its flags on the command line. ⚠️ A shell, an interpreter or `kscript` itself under `exec` gives the tests every right of the person who runs them, whatever else the file says.
+
+Tests: [test_permit.rs](../tests/test_permit.rs).
 
 #### Scripts, budgets and web calls of a test
 
@@ -282,7 +306,7 @@ The calls `hostTest*` are for `kscript/test` and `kscript/client`. Production bu
 | Rule | Detail |
 | --- | --- |
 | Who may call them | The package of one of those names that the application declares, or the library itself in its own tests. A package that brings its own under such a name has `KS_CALL`. The same holds for `kscript/test-app` and `kscript/clock` |
-| Who may call `run`, `check`, `within`, `output`, `fake` and `sent` | The application. Another package has `KS_GRANT`, also when it calls a function value that leads to one of them |
+| Who may call `run`, `check`, `build`, `exec`, `cli`, `within`, `output`, `fake` and `sent` | The application. Another package has `KS_GRANT`, also when it calls a function value that leads to one of them |
 | Outside a test | `KS_TEST_ONLY` |
 | A function given to `within` or `output` | `kscript/test` may call what the application gives it, with the rights of the application. A function of another package keeps to the rights of `kscript/test` |
 | A script that a test runs | A process of its own with the flags of the test run and no other. It needs its own entry in `kscript.dev.lock`, or one that the main program covers, as for `kscript FILE`. Its words and input arrive as input, so none is read as a flag |
@@ -290,6 +314,27 @@ The calls `hostTest*` are for `kscript/test` and `kscript/client`. Production bu
 | Which files | Below the root of the project, ending in `.kscript`. In a test of a library, below the folder of that library. Links are resolved first |
 | What `check` reads | A process of its own reads the file, so the settings of the test stay as they were |
 | A fake client | No web call of the client reaches a provider once replies are given. The fake ends with the case |
+
+#### Programs that a test starts
+
+`run`, `build`, `exec` and `cli` start processes of this command. What holds for every one:
+
+| Rule | Detail |
+| --- | --- |
+| Downloads | Refused unless the run has `--downloads`. It covers the downloads that KScript itself makes. A program granted with `--exec` is not held by it |
+| Limits | 60 s (`KS_TIMEOUT`), when what the program started ends too, and 1 MiB on each stream (`KS_VALUE_LIMIT`). After an `exec` that ran out of time, the same number is `KS_ARGUMENT` in that case: build it again |
+| When the run ends | A program that `run`, `check`, `build`, `exec` or `cli` of `kscript/test` started ends with the run, however it was stopped, and so does what it started. A program granted with `--exec` that detaches itself is not found. `process.run` in the test itself has its own limits and is not covered |
+| Environment | `KSCRIPT_ENV` is that of the run if it is `dev`, `local` or `ci`, else `dev`. A `.env` file does not change it |
+| Built programs | `build` needs the script's lock as `kscript build` does, and writes none in the project. It puts the program in a folder that only this user can open, named at random, and removes it with the case. `exec` takes the number that `build` gave in this case, never a path (`KS_ARGUMENT`). A run that may write in that folder is refused (`KS_GRANT`): otherwise a test could replace the program and run anything it wrote |
+| What `exec` passes | The rights of the run except `--app-data`, then `--` and the words, so no word is read as a flag. A test of a library passes none |
+| Home | `build`, `exec` and `cli` get a private home, so they find no settings or global libraries of the person |
+| What `cli` may run | `check`, `tree`, `explain`, `describe`, `run`, `lock`, `fmt`, `make` and `lib`. Anything else is `KS_ARGUMENT`: that keeps out the installer, updates and servers |
+| Words of `cli` | Each command has a list of its own flags, and any other flag is `KS_ARGUMENT`. So is a path that is absolute, starts with `~` or has `..`, and `--` for any command but `run`. `run` gets the rights of the test run and every other command none. A locked run adds `--locked` where the command takes it |
+| What `cli` reads | The folder is one of the project. A file that is named is a `.kscript` file of the project, with links resolved (`KS_TEST_FILE`) |
+| What `cli` writes | `lock`, `fmt`, `make` and `lib` can replace files, so they need `--edit` (or the folder of `--app-data`) for the folder, for each file that is named and for the whole project that they find. Inside a library that is every project above it too. `--write` is not enough (`KS_GRANT`) |
+| Variables of `cli` | `KSCRIPT_ENV` as `dev`, `local` or `ci`, and `KSCRIPT_CATALOG` as a path, with links resolved, to a file in the folder that the runner made for `--app-data`. Any other name or value is `KS_ARGUMENT` |
+| Production and listeners | A command of `cli` or `build` that would run in production, also through a launch setup that extends it, is `KS_TEST_ENVIRONMENT`. A web program takes no listener unless the run has `--listen` |
+| Production | `build`, `exec` and `cli` are not in a production build or a built program: `KS_TEST_ONLY` |
 
 #### Asking the app of a test
 
@@ -416,6 +461,7 @@ Decided on 24 December: no right, because a line reaches only whoever runs the p
 | --- | --- | --- |
 | `hostClock()` | Unix time in milliseconds as an `int`, UTC. It reads the system clock, which can jump | Every package |
 | `hostRandom(count)` | 1 to 65,536 bytes from the system's secure source, as twice as many hex digits | Every package |
+| `hostSleep(time)` | Waits, for at most 15 minutes (`KS_VALUE_LIMIT`). The end of the request or of `--deadline` stops the wait with `KS_TIMEOUT` | Every package |
 | `hostSetClock(at)` | Holds what `hostClock` gives, until the case ends. `null` lets it go | Inside `kscript test` only, else `KS_TEST_ONLY`. Any package, through `clock.freeze` of the `kscript/clock` that the application declares |
 | `hostEnv("NAME")` | `string?`, `null` when the variable is unset | A package that the application allows the name |
 
@@ -525,7 +571,7 @@ kscript run worker.kscript --steps 200000000 --deadline 900
 
 See the [regressions](../tests/budgets.rs).
 
-Use `--listen 127.0.0.1:PORT` behind a reverse proxy. The separate `--listen-public IPV4:PORT` grant permits binding one explicit unicast address, or `0.0.0.0` for every IPv4 interface, including any added later. It serves plain HTTP, so use `0.0.0.0` only where the network limits who can connect, such as a container with no published port. It also accepts `NAME:PORT`, such as a Docker network alias: the name is resolved once at startup and must point at exactly one unicast IPv4 address of this machine, otherwise the server does not start. A name that resolves on two local networks is refused, so use an alias that exists on one. A handler receives an HTTP/1.1 request with bounded UTF-8 headers and a length-delimited body. A connection closes after its response. With `--serve`, idle time waiting for clients does not consume the five-second request deadline. A route with `->timeout` has up to 15 minutes instead, under [its own rules](http.md#a-route-that-takes-longer): its guards run inside the five seconds, the program serves with two workers or more, a long request never takes the last one, and it ends when its client closes the connection. Only a `->timeout` that the application's own files write on `kscript/routes` gives a request more time. A package cannot. Each connection gets fresh VM state and limits. One worker is the default. With `--serve --workers N`, 1 to 32 workers share one listener. Each worker has its own state, the same explicit grants and a separate per-request budget. With multiple workers, file, network and process effects require an accepted connection. All workers share one [memory budget](#memory-budget) and can exercise the same grants at once. Limit worker count, terminate TLS and throttle clients at the proxy. Grant only a directory containing intended public data.
+Use `--listen 127.0.0.1:PORT`, or `--listen [::1]:PORT`, behind a reverse proxy. The separate `--listen-public ADDRESS:PORT` grant permits binding one explicit unicast address, IPv4 or IPv6 in brackets, or `0.0.0.0` or `[::]` for every interface, including any added later. Whether `[::]` also takes IPv4 connections is up to the system. Without the HTTPS flags it serves plain HTTP, so use `0.0.0.0` or `[::]` only where the network limits who can connect, such as a container with no published port. It also accepts `NAME:PORT`, such as a Docker network alias: the name is resolved once at startup and must point at exactly one unicast IPv4 address of this machine, otherwise the server does not start. A name that resolves on two local networks is refused, so use an alias that exists on one. A handler receives an HTTP/1.1 request with bounded UTF-8 headers and a length-delimited body. A connection closes after its response. With `--serve`, idle time waiting for clients does not consume the five-second request deadline. A route with `->timeout` has up to 15 minutes instead, under [its own rules](http.md#a-route-that-takes-longer): its guards run inside the five seconds, the program serves with two workers or more, a long request never takes the last one, and it ends when its client closes the connection. Only a `->timeout` that the application's own files write on `kscript/routes` gives a request more time. A package cannot. Each connection gets fresh VM state and limits. One worker is the default. With `--serve --workers N`, 1 to 32 workers share one listener. Each worker has its own state, the same explicit grants and a separate per-request budget. With multiple workers, file, network and process effects require an accepted connection. All workers share one [memory budget](#memory-budget) and can exercise the same grants at once. Limit worker count, terminate TLS and throttle clients at the proxy. Grant only a directory containing intended public data.
 
 ### Memory budget
 
@@ -623,6 +669,8 @@ The HTTP adapter sends strict headers, same-origin redirects and no cross-site c
 
 Tests: `tests/http_policy.rs`, `modules::site`, and `tests/signed_in.py` of kscript-libraries.
 
+An environment can also have `headers`, as in `"environments": {"staging": {"headers": {"Server": "shop-staging"}}}`. They follow the rules of `http.headers`, replace a project header of the same name in that environment, and are in the lock as `http.headers.staging:…`. A dependency manifest cannot give them.
+
 Each entry is an exact value. A dependency manifest with `http` is `KS_MANIFEST`. A new or widened entry stops with `KS_LOCK_DRIFT` until `kscript lock`, and the values are fixed into a standalone build. A build without the `host` feature, such as the production `kscript`, refuses a manifest with `http` as `KS_MANIFEST`. A library can select a declared value, so declare only values that are safe for every response. A library delegated raw `listen` writes its own responses and is not bound by these entries.
 
 ### HTTPS and certificate failures
@@ -672,6 +720,8 @@ Tests: [settings.rs](../tests/settings.rs), [page.rs](../src/reload/page.rs) and
 
 **Serving a site.** Bind the application to `--listen 127.0.0.1:8080` on the proxy host. Both listener flags speak plaintext HTTP. Keep the backend port private. Neither a Host header nor a Secure cookie proves that a proxy used TLS. Use a trusted proxy to handle HTTPS, reject unknown public hostnames, limit request sizes, throttle authentication attempts and manage certificate renewal. Give the proxy exclusive access to its private key. Keep the application and its file grants away from that key.
 
+**HTTPS from `kscript serve`.** The developer CLI takes `--https` with a development certificate, or `--tls-cert FILE --tls-key FILE` with your own (a PEM key without a password). `--redirect-http PORT` sends plain requests there. A front in the same process takes TLS and passes each connection to the server on a loopback port, as a proxy does: it drops what the client says in `X-Forwarded-*` and `Forwarded` and adds the address and scheme that it knows. The front gives a client ten seconds for its handshake and request head together, and 16 connections per address, an IPv6 one by its /64. The server believes only what carries a secret that the front makes at each start. So `--trust-proxy` does not go with it. With `--listen-public` the site is public: no reload, no page about a failure. The development certificate is made for `localhost` and this computer's address, kept with its key in `~/.kscript/tls`, and works only where no environment names production. The server runtime without developer tools has no TLS.
+
 For example, [Caddy automatic HTTPS](https://caddyserver.com/docs/automatic-https) can obtain and renew a certificate for a public DNS name. Replace the example name with the application's configured HTTPS origin. This fragment only sets up the proxy route.
 
 ```caddyfile
@@ -700,7 +750,7 @@ Compare the same operations with the same initial privileges. For example, try a
 {"schemaVersion": 1, "build": {"files": ["pages", "pictures/logo.png", "data/rates.csv"]}}
 ```
 
-⚠️ The program cannot read them yet: that is the second step. It reads nothing without a flag that it did not read without one before.
+Started without `--read`, the program reads a carried file by its name in the list, such as `data/rates.csv`, with what reads a file, its lines, its size or a list of a folder: a package still needs its `read` right in `kscript.json`. Only an exact name is found. With `--read` the disk answers, as before. Writing, the network, a database and every other right are still asked at the start. A carried file has no time of change (0). ⚠️ `--public` does not serve carried files.
 
 | Question | Answer |
 | --- | --- |
@@ -1364,6 +1414,7 @@ Built in plan step 22 (unreleased, `host` builds only; the production CLI has no
 | Frames | Text unless the route asked for binary. Client frames must be masked, minimal length, no reserved bit, no extension. A binary frame on a text route closes 1003, bad UTF-8 1007, any other violation 1002, a message over the app limit 1009. The length is checked from the header, before the payload is buffered. Fragments count towards one message. Ping gets a pong, also between fragments. A close frame is echoed | `sockets::tests` |
 | Limits | 256 sockets per host, and per peer address as many as connections (below; 503 past either). App message size up to 1 MiB (default 64 KiB). At most 8 messages for each socket wait for a worker, then the host stops reading it. Unsent bytes: 2 MiB per socket, then `send` fails with `KS_VALUE_LIMIT`. All sockets together stay inside their part of the [memory budget](#memory-budget): `send` waits up to 2 s while clients that take too little are closed with 1013. An idle socket keeps no buffer | `sockets::tests` |
 | Timeouts | A peer that does not read for 10 s loses its socket (1008). A frame that starts and does not finish in 30 s closes 1002. A close not answered in 2 s drops the connection, and a closing socket is dropped after 30 s whatever is still unsent. Each event is one request with the usual 5 s deadline. | `sockets::tests`, `tests/attacks` |
+| Test clock | Only a dedicated build with `RUSTFLAGS="--cfg kscript_socket_test_clock"` can opt in with `KSCRIPT_TEST_SOCKET_CLOCK=stdin`. In a disposable server process with private pipes, the entire socket reactor clock starts at zero. Each four-byte big-endian absolute millisecond step must advance and stay within one day. The reactor acknowledges a scan on stderr. EOF or an invalid step stops advances. Give the harness a real timeout and terminate the child afterwards. This freezes socket transport deadlines too. Never ship these binaries. Normal builds, including all Cargo features, have no control channel. |
 | Idle | A socket that sends no complete frame (data, ping, pong or close) for more than 300 s is closed with 1008. Bytes of an unfinished frame do not count. An app may shorten this for its own sockets (`idle` in milliseconds, 100 to the host limit), never lengthen it. The operator sets the host limit with `--socket-idle SECONDS` (1 to 3600) | `sockets::tests::clock`, `tests/sockets.rs` |
 | Requests | The host accepts connections and reads each request before a worker is taken, for plain HTTP programs too: the head within 5 s (`--socket-head` can only shorten this), under 64 KiB and UTF-8, then a body of the declared length within 5 s more. Otherwise 408, 431 or 400, and nothing in the log, since the program has not seen it. A length that is missing, repeated or malformed, a body over 1 MiB, `Upgrade`, any `Expect` but `100-continue` and any `Transfer-Encoding` that the host does not read go to the program with what has arrived, and it judges them. The host alone reads [chunked bodies](#chunked-bodies). To `Expect: 100-continue` the host writes `100 Continue` once the head is in, only for a declared body that it will read, so the same limits and times hold. A program that takes a [form with files](#files-from-outside) leaves its worker until the form is there, and then begins again | `sockets::tests::heads`, `tests/attacks` |
 | Replies | The worker sends what the client takes at once and goes on. The host sends the rest and gives a client 5 s without progress, and in all 5 s and one more for each 128 KiB, at most 30 s | `sockets::tests::heads`, `tests/attacks` |

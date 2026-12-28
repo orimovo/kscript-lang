@@ -5806,7 +5806,9 @@ impl Compiler<'_, '_> {
                     && args.is_empty()
                     && self.cx.modules[self.module].http_adapter()
                 {
-                    let key = self.key(&crate::modules::policy_lines(&self.cx.modules[0]));
+                    let lines = crate::modules::policy_lines(&self.cx.modules[0])
+                        .map_err(|why| err("KS_MANIFEST", span(target), why))?;
+                    let key = self.key(&lines);
                     self.emit(Op::String(key));
                     return Ok("string".into());
                 }
@@ -5865,6 +5867,7 @@ impl Compiler<'_, '_> {
                     // With the request as a map, who asks goes into it.
                     "hostPeer" if adapter => (1, if args.is_empty() { "map?" } else { "map" }),
                     "hostTell" | "hostCookie" if adapter => (2, "bool"),
+                    "hostErrorPage" if adapter => (1, "bool"),
                     "hostCookies" if adapter => (0, "string"),
                     "hostRead" | "hostReceive" => (1, "string"),
                     "hostReadBytes" => (3, "bytes"),
@@ -5872,6 +5875,7 @@ impl Compiler<'_, '_> {
                     "hostByteLength" => (1, "int"),
                     "hostInRequest" => (0, "bool"),
                     "hostClock" => (0, "int"),
+                    "hostSleep" => (1, "bool"),
                     "hostRunning" => (2, "bool"),
                     "hostRandom" => (1, "string"),
                     "hostSetClock" if self.cx.modules[self.module].sets_clock() => (1, "bool"),
@@ -5883,6 +5887,10 @@ impl Compiler<'_, '_> {
                     "hostTestRelease" if self.cx.modules[self.module].tests() => (1, "bool"),
                     "hostTestRun" if self.cx.modules[self.module].tests() => (3, "map"),
                     "hostTestCheck" if self.cx.modules[self.module].tests() => (1, "any"),
+                    "hostTestBuild" if self.cx.modules[self.module].tests() => (1, "map"),
+                    "hostTestExec" | "hostTestCli" if self.cx.modules[self.module].tests() => {
+                        (3, "map")
+                    }
                     "hostTestFake" if self.cx.modules[self.module].calls_web() => (1, "bool"),
                     "hostTestSent" if self.cx.modules[self.module].calls_web() => (0, "any"),
                     "hostEnv" => (1, "string?"),
@@ -5935,6 +5943,7 @@ impl Compiler<'_, '_> {
                             | "hostBodySave"
                             | "hostPeer"
                             | "hostTell"
+                            | "hostErrorPage"
                             | "hostRoute"
                             | "hostDigest"
                             | "hostCookie"

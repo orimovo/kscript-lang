@@ -27,12 +27,13 @@ Development
 Libraries
   lib         Add, list or select libraries
   tree        Show imports and explain a dependency
+  routes      List every route with its handler, guards and types
   lock        Record the checked dependency graph
 
 Developer tools
   test        Run .test.kscript files
   fmt         Format files in place
-  css         Compile .ks.css and .ks.scss stylesheets
+  css         Compile .ks.css, .ks.scss and .ks.sass stylesheets
   ide         Install the VS Code extension
   lsp         Start the language server
   debug       Stop, step and look inside a running file
@@ -73,7 +74,7 @@ Named environments (developer CLI with kscript/run)
   --pass-env KEY              Grant a declared variable by name
 
 Permissions for host programs
-  --read DIR           Allow reads below a directory
+  --read DIR           Allow reads below a directory, or known:downloads and the like
   --write DIR          Allow new files below a directory
   --edit DIR           Also allow replacing, moving and deleting there
   --app-data           The program's own folders for settings, data and logs
@@ -100,6 +101,7 @@ pub(crate) fn topic(name: &str) -> Result<&'static str> {
   kscript update --rc       Join the newest release candidate
   kscript update --stable   The newest final release, up or down
   kscript update X          Exactly this release, such as 0.18.0
+  kscript update --check    Only ask. Status 1 when there is one, 0 when not
 
 A release is checked and installed in the same directory and profile. An older
 one is kept beside the installed one. A candidate ends with its final release."#
@@ -155,9 +157,13 @@ What kscript/log writes, on standard error
 Serve the project entry or a .kscript file that calls http.receive().
 The default URL is http://127.0.0.1:8000/ and no certificate is required.
 
+  --https                    HTTPS with a development certificate
+  --tls-cert FILE            HTTPS with your certificate, with --tls-key FILE
+  --redirect-http PORT       With HTTPS, send plain requests on PORT there
   --port PORT                Choose a loopback port (0 for an available port)
+  --with-docs                Also serve kscript docs, at --docs-port (4180)
   --listen 127.0.0.1:PORT    Specify the loopback address and port
-  --listen-public IPV4:PORT  Expose plain HTTP on an IPv4 address, 0.0.0.0 or NAME:PORT
+  --listen-public ADDR:PORT  Expose plain HTTP on an IPv4 or [IPv6] address or NAME:PORT
   --workers 1..32            Set the number of workers (default 1)
   --memory SIZE              Stay inside this much memory, such as 64MB or 2GB
   --public DIR               Let http.serveFile send static files below DIR
@@ -169,9 +175,11 @@ The default URL is http://127.0.0.1:8000/ and no certificate is required.
   --trust-proxy WHO          Believe X-Forwarded-For of your proxy: 127.0.0.1, 10.0.0.0/8 or env:NAME
   --dev                      Reload on a save and say why an answer failed, also without a terminal
   --no-reload                Keep the version that started
+  --open-browser             Open the address in your browser, in development
   --locked                   Require the matching dependency lock (give it last)
 
-Choose at most one listener option. Use a TLS reverse proxy for public HTTPS.
+Choose at most one listener option. --https or --tls-cert serve HTTPS from the
+developer CLI. A TLS proxy in front stays the better choice for a public site.
 File, process, service and outbound grants are explicit, as in 'kscript help run'.
 
 Examples
@@ -181,6 +189,7 @@ Examples
         "build" if cfg!(feature = "fast-build") => {
             r#"kscript build FILE (--out PATH | --session) [--fast | --native [--release]]
               [--target x86_64-unknown-linux-musl] [--no-places] [--locked]
+  kscript build [FILE] --out PATH --target SYSTEM [--parts DIR] [--locked]
   kscript build [FILE] --app [--out DIR] [--target NAME,...] [--service PATH]
               [--parts DIR] [--locked]
 
@@ -243,7 +252,7 @@ Examples
             "kscript chrome extension\n\nDownload and verify the KScript Chrome extension. Open chrome://extensions, enable Developer mode and choose Load unpacked with the printed directory."
         }
         "ide" => {
-            r#"kscript ide install [--editor NAME]
+            r#"kscript ide install [--editor NAME] [--vsix FILE]
 kscript ide list
 kscript ide uninstall [--editor NAME]
 kscript ide config nvim|helix|sublime|emacs
@@ -345,11 +354,13 @@ Example
   kscript make app DIR [--web|--desktop|--issues|--defaults]
   kscript make component NAME --for window|terminal|document [--dry-run]
   kscript make app DIR --api|--fullstack [--database sqlite|postgres|none]
-              [--cache] [--port N] [--docker] [--deploy TARGET] [--dry-run]
+              [--no-auth] [--cache] [--port N] [--docker] [--deploy TARGET] [--dry-run]
   kscript make docker [--dry-run] [--add]
   kscript make deploy [--to server|fly|kubernetes|systemd] [--dry-run] [--add]
   kscript make auth [--api] [--passkeys] [--dry-run] [--add]
   kscript make lib NAME DIR
+  kscript help make TYPE
+  --force writes over files that are there, --dir FOLDER puts a file elsewhere
 
 Examples
   kscript make app shop --api
@@ -409,11 +420,19 @@ Rights, for every test of this run
   --edit DIR        Create and change files in DIR
   --read-env NAME   Read one variable. Repeat it for more
   --service FILE    Use the service program FILE, or 'local' for a fresh queue
+  --exec [NAME=]ABSOLUTE_FILE
+                    Allow one program. Repeat it for more
+  --listen 127.0.0.1:PORT
+  --connect IP:PORT Allow one local or private connection
+  --downloads       Let programs that a test starts download
   --jobs now        Run each job where it is dispatched, without a service
   --temp-data       With fresh data for each test file, deleted afterwards
   --app-data        The program's own folders, fresh for each test file
+  --permit          Take the rights that tests.json beside kscript.json asks
+                    for, when kscript lock --tests recorded it
 
-Nothing in a project gives a test a right. Examples in the code get none.
+Nothing in a project gives a test a right without --permit. Examples in the
+code get none.
 --locked stops when the lock of the tests is missing or old. Write it with
 kscript lock --tests."#
         }
@@ -440,12 +459,15 @@ FILE             This program only
 --tests          The tests, in the development lock only"#
         }
         "tree" => "kscript tree FILE [--why PACKAGE] [--locked]",
+        "routes" => {
+            "kscript routes [FILE] [--locked]\n\nList every route with its method, handler, name, guards and types."
+        }
         #[cfg(feature = "host")]
         "env" => {
             "kscript env [FILE] [--env NAME] [--read-env NAME]\n\nList the environments of the project, the one that runs and why, and where each\nsetting has its value from. A value from a .env file or the shell is never shown."
         }
         "css" => {
-            "kscript css [FILE|DIR]... [--out DIR] [--var name=value]\n\nFill the {$name} slots of .ks.css and .ks.scss files and write the CSS."
+            "kscript css [FILE|DIR]... [--out DIR] [--var name=value]\nkscript css --components FILE [DIR]...\n\nFill the {$name} slots of .ks.css, .ks.scss and .ks.sass files and write the CSS.\n--components writes the ```css blocks of the views to one file. kscript serve runs\nboth for --public while you develop."
         }
         "fmt" => {
             r#"kscript fmt [--check | --stdout] [FILE or FOLDER ...]
@@ -520,10 +542,12 @@ Options
                             [--versions URL] [--stylesheet URL]
   kscript docs --quickstart
   kscript docs --print [chapter | kscript/NAME]
+  kscript docs --search WORDS
+  kscript docs --project
   kscript docs --reference
 
 Serve the offline guide, the reference and the installed library pages on
-127.0.0.1. The default port is 4180. Use --export for a static copy in a
+127.0.0.1. In a project, /project lists its routes, functions and types. The default port is 4180. Use --export for a static copy in a
 new or empty directory, --quickstart for a compact guide, --print for one
 page as text and --reference for the generated reference as JSON. Site
 options come from --config or their own flags. Each LIST entry names a page,
@@ -557,6 +581,12 @@ pub fn show(args: &[String], json_mode: bool) -> Result<bool> {
         #[cfg(feature = "ide")]
         [a, b] if a == "chrome" && flag(b) => Some("chrome"),
         [a] if a == "ide" => Some("ide"),
+        #[cfg(feature = "host")]
+        [a, b, c] if a == "help" && b == "make" => return kind_help(c, json_mode),
+        #[cfg(feature = "host")]
+        [a, b, c] if a == "make" && flag(c) && crate::make::help(b).is_some() => {
+            return kind_help(b, json_mode);
+        }
         [a, b] if a == "help" || flag(a) => Some(b.as_str()),
         [a, b] if flag(b) && (COMMANDS.contains(&a.as_str()) || a == "ide" || a == "fmt") => {
             Some(a.as_str())
@@ -566,6 +596,18 @@ pub fn show(args: &[String], json_mode: bool) -> Result<bool> {
         _ => return Ok(false),
     };
     print_help(name, json_mode)
+}
+
+/// The help of one type of `kscript make`.
+#[cfg(feature = "host")]
+fn kind_help(kind: &str, json_mode: bool) -> Result<bool> {
+    let text = crate::make::help(kind).ok_or_else(crate::usage)?;
+    if json_mode {
+        println!("{}", json!({"schemaVersion":1,"result":{"help":text}}));
+    } else {
+        println!("{text}");
+    }
+    Ok(true)
 }
 
 #[cold]

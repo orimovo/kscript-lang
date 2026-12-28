@@ -14,7 +14,8 @@ pub(super) const SECRET: &str = ".secrets/DATABASE_PASSWORD";
 /// Shown where only you know the digest. A build and a pull stop at it.
 const NONE: &str = "0000000000000000000000000000000000000000000000000000000000000000";
 /// A library, the store that it needs, and how it is kept in the image.
-const STORES: [(&str, &str); 3] = [
+const STORES: [(&str, &str); 4] = [
+    ("kscript/auth", "identity"),
     ("kscript/database", "database"),
     ("kscript/queue", "jobs"),
     ("kscript/shared", "shared"),
@@ -38,13 +39,24 @@ struct Facts {
     health: Option<String>,
     /// Files that let everybody change the data.
     open: Vec<String>,
+    /// Route files that let everybody signed in change it.
+    shared: Vec<String>,
+    /// `redis` or `valkey` beside the application, for jobs and shared values.
+    cache: Option<&'static str>,
+    /// RustFS beside the application, for files.
+    storage: bool,
+    /// The project has sign-in.
+    accounts: bool,
 }
 
 fn text(root: &Path, file: &str) -> String {
     let path = root.join(file);
     let regular = modules::regular(&path).is_ok_and(|m| m.is_file() && m.len() < 1 << 20);
     let text = regular.then(|| fs::read_to_string(path).ok()).flatten();
-    text.unwrap_or_default()
+    match file {
+        "kscript.json" => crate::jsonc::plain(text.unwrap_or_default()),
+        _ => text.unwrap_or_default(),
+    }
 }
 
 /// Whether Git leaves the secrets of the project alone.
@@ -63,17 +75,23 @@ fn ignored(root: &Path) -> bool {
 /// database reads the file as a user of its own. The result has the file in
 /// its list, or says what to do.
 pub(super) fn secret(root: &Path, result: &mut Value) {
-    let path = root.join(SECRET);
+    make_secret(root, SECRET, result);
+}
+
+fn make_secret(root: &Path, name: &str, result: &mut Value) {
+    let path = root.join(name);
     if path.symlink_metadata().is_ok() {
         return;
     }
     let dry = result["dryRun"] == true;
     let (list, entry) = if ignored(root) && (dry || written(root, &path).is_some()) {
-        ("files", SECRET)
+        ("files", name.to_owned())
     } else {
         (
             "notes",
-            "Add .secrets/ to .gitignore and make the password: mkdir -p .secrets; chmod 700 .secrets; openssl rand -hex 32 > .secrets/DATABASE_PASSWORD; chmod 444 .secrets/DATABASE_PASSWORD",
+            format!(
+                "Add .secrets/ to .gitignore and make the password: mkdir -p .secrets; chmod 700 .secrets; openssl rand -hex 32 > {name}; chmod 444 {name}"
+            ),
         )
     };
     if let Some(list) = result[list].as_array_mut() {
@@ -167,8 +185,39 @@ fn everybody(text: &str) -> bool {
         })
 }
 
-/// Whether a route that changes something asks no policy.
-fn unasked(text: &str) -> bool {
+/// The functions of a route file that take `auth.User`, so only somebody signed
+/// in reaches them, and whether each one looks at who that is.
+fn signed(root: &Path, file: &str) -> Vec<(String, bool)> {
+    let mut found = vec![];
+    for line in text(root, file).lines() {
+        let import = line.trim().strip_prefix("import \"../");
+        let Some((path, alias)) = import.and_then(|rest| rest.split_once("\" as ")) else {
+            continue;
+        };
+        if path.contains("..") {
+            continue;
+        }
+        let source = dense(&text(root, path));
+        for part in source.split("fn ").skip(1) {
+            let Some((name, rest)) = part.split_once('(') else {
+                continue;
+            };
+            let (params, body) = rest.split_once(')').unwrap_or((rest, ""));
+            let Some(user) = params.split(',').find_map(|p| p.strip_suffix(":auth.User")) else {
+                continue;
+            };
+            let user = user.trim();
+            let looks = body
+                .split(|c: char| !(c.is_alphanumeric() || c == '_'))
+                .any(|word| word == user);
+            found.push((format!("{}.{name}", alias.trim()), looks));
+        }
+    }
+    found
+}
+
+/// The handlers of the routes that change something and ask no policy.
+fn changing(text: &str) -> Vec<&str> {
     let changes = ["post(\"", "put(\"", "patch(\"", "delete(\""];
     let mut starts: Vec<(usize, bool)> = vec![];
     for name in changes.iter().chain(&["get(\"", "group(\""]) {
@@ -180,8 +229,30 @@ fn unasked(text: &str) -> bool {
     }
     starts.sort_unstable();
     let ends = starts.iter().skip(1).map(|(at, _)| *at).chain([text.len()]);
-    let mut routes = starts.iter().zip(ends);
-    routes.any(|((at, change), end)| *change && !text[*at..end].contains("->can("))
+    let routes = starts.iter().zip(ends);
+    routes
+        .filter(|((at, change), end)| *change && !text[*at..*end].contains("->can("))
+        .map(|((at, _), end)| {
+            text[*at..end]
+                .split_once(',')
+                .and_then(|(_, rest)| rest.split_once(')'))
+                .map_or("", |(name, _)| name)
+        })
+        .collect()
+}
+
+/// Whether a route that changes something asks no policy and no user.
+fn unasked(text: &str, signed: &[(String, bool)]) -> bool {
+    changing(text)
+        .iter()
+        .any(|handler| !signed.iter().any(|(name, _)| name == handler))
+}
+
+/// Whether a route lets everybody signed in change something.
+fn shared(text: &str, signed: &[(String, bool)]) -> bool {
+    changing(text)
+        .iter()
+        .any(|handler| signed.iter().any(|(name, looks)| name == handler && !looks))
 }
 
 fn sources(root: &Path, dir: &str) -> Vec<String> {
@@ -223,20 +294,32 @@ impl Facts {
             stores: STORES
                 .iter()
                 .filter(|(name, _)| has(name))
+                .filter(|(_, store)| *store != "identity" || keeps_accounts())
                 .map(|(_, store)| *store)
                 .collect(),
+            cache: None,
+            storage: false,
+            accounts: has("kscript/auth"),
             postgres: text(root, ".env.example")
                 .lines()
                 .any(|line| line.starts_with("DATABASE_URL=postgres")),
             migrations: has("kscript/database"),
             health,
             open: {
-                let find = |dir: &str, open: fn(&str) -> bool| {
-                    let mut files = sources(root, dir);
-                    files.retain(|file| open(&dense(&text(root, file))));
-                    files
-                };
-                [find("policies", everybody), find("routes", unasked)].concat()
+                let mut open = sources(root, "policies");
+                open.retain(|file| everybody(&dense(&text(root, file))));
+                let mut routes = sources(root, "routes");
+                routes.retain(|file| unasked(&dense(&text(root, file)), &signed(root, file)));
+                [open, routes].concat()
+            },
+            shared: {
+                let mut routes = sources(root, "routes");
+                routes.retain(|file| {
+                    let signed = signed(root, file);
+                    let text = dense(&text(root, file));
+                    !unasked(&text, &signed) && shared(&text, &signed)
+                });
+                routes
             },
         })
     }
@@ -247,6 +330,7 @@ impl Facts {
         self.stores
             .iter()
             .filter(move |store| Some(**store) != beside)
+            .filter(move |store| self.cache.is_none() || **store == "database")
     }
 
     fn base(&self) -> String {
@@ -271,14 +355,25 @@ impl Facts {
                 &check(&|path| format!(", health: \"{path}\"")),
             )
             .replace("{{none}}", NONE)
-            .replace(
-                "{{beside}}",
-                &if self.postgres {
-                    format!("\n    provide(postgres, database: \"{}\")", self.base())
-                } else {
-                    String::new()
-                },
-            )
+            .replace("{{beside}}", &self.beside())
+    }
+
+    /// What runs beside the application.
+    fn beside(&self) -> String {
+        let mut text = String::new();
+        if self.postgres {
+            text.push_str(&format!(
+                "\n    provide(postgres, database: \"{}\")",
+                self.base()
+            ));
+        }
+        if let Some(cache) = self.cache {
+            text.push_str(&format!("\n    provide({cache})"));
+        }
+        if self.storage {
+            text.push_str("\n    provide(rustFs)");
+        }
+        text
     }
 
     /// The part that every image has in common.
@@ -294,6 +389,11 @@ impl Facts {
             let kept: Vec<_> = self.kept().map(|store| format!("\"{store}\"")).collect();
             if !kept.is_empty() {
                 words.push_str(&format!(", stores: [{}]", kept.join(", ")));
+            }
+            if let Some(cache) = self.cache
+                && docker
+            {
+                words.push_str(&format!(",\n            redis: \"redis://{cache}:6379\""));
             }
             if self.postgres && docker {
                 let base = self.base();
@@ -324,6 +424,16 @@ impl Facts {
             .replace("{{services}}", &services);
         Ok(text.trim_end().to_owned())
     }
+}
+
+/// Whether the server library of the catalogue keeps the accounts of sign-in.
+/// An older one refuses the name of that store.
+fn keeps_accounts() -> bool {
+    crate::catalogue::Catalogue::load().is_ok_and(|catalogue| {
+        catalogue
+            .file("kscript-server/src/index.kscript")
+            .is_ok_and(|source| source.contains("\"identity\", \"jobs\""))
+    })
 }
 
 /// The release of `kscript-services` that belongs to the installed libraries.
@@ -369,11 +479,25 @@ fn word(slug: &str) -> String {
 }
 
 /// The files of one target. The caller checks and writes them.
-pub(super) fn plan(root: &Path, slug: String, target: &str) -> Result<Plan> {
-    let facts = Facts::of(root, slug)?;
+pub(super) fn plan(
+    root: &Path,
+    slug: String,
+    target: &str,
+    cache: Option<&'static str>,
+    storage: bool,
+) -> Result<Plan> {
+    let mut facts = Facts::of(root, slug)?;
+    facts.cache = cache;
+    facts.storage = storage;
     let mut plan = Plan::default();
     let docker = target == "docker";
     let built = docker || target == "server";
+    if !built && (cache.is_some() || storage) {
+        return Err(refused(
+            "Only docker and server run services beside the application",
+            "Leave out --redis, --valkey and --storage, or use --to server",
+        ));
+    }
     let file = format!(
         "environments/{}.kscript",
         if docker { "docker" } else { "production" }
@@ -477,6 +601,20 @@ pub(super) fn plan(root: &Path, slug: String, target: &str) -> Result<Plan> {
             }
         }
     }
+    if storage {
+        plan.notes.push(
+            "Set RUSTFS_ACCESS_KEY and RUSTFS_SECRET_KEY before you deploy, and add privateNetwork or TLS as docs/packages.md says"
+                .to_owned(),
+        );
+    }
+    if built && facts.accounts {
+        plan.notes.push(if facts.stores.contains(&"identity") {
+            "Sign-in works only with the address of your site in http.origin of kscript.json".to_owned()
+        } else {
+            "The server library keeps no accounts yet, so sign-in does not work in the image. Update kscript and the server library"
+                .to_owned()
+        });
+    }
     if facts.health.is_none() {
         plan.notes
             .push("Add a route /health and check(\"/health\") to see that it runs".to_owned());
@@ -484,6 +622,11 @@ pub(super) fn plan(root: &Path, slug: String, target: &str) -> Result<Plan> {
     for file in &facts.open {
         plan.notes.push(format!(
             "Anyone can change the data. Write who may in {file}"
+        ));
+    }
+    for file in &facts.shared {
+        plan.notes.push(format!(
+            "Everybody signed in can change the data. Check the owner for {file}"
         ));
     }
     if built && facts.migrations {
@@ -511,12 +654,25 @@ pub(super) fn run(root: &Path, kind: &str, args: &[String], human: bool) -> Resu
         None if human && attended() && !words.dry => app::pick("Deploy it to", &TARGETS)?,
         None => TARGETS[0].to_owned(),
     };
+    words.one_of(&["--redis", "--valkey"])?;
+    let cache = ["redis", "valkey"]
+        .into_iter()
+        .find(|name| words.has(&format!("--{name}")));
     let full = root.canonicalize().map_err(|_| conflict())?;
-    let plan = plan(root, app::slug(&full), &target)?;
+    let plan = plan(
+        root,
+        app::slug(&full),
+        &target,
+        cache,
+        words.has("--storage"),
+    )?;
     let password = plan.password;
     let mut result = plan.finish(root, &words, human)?;
     if password {
         secret(root, &mut result);
+    }
+    if cache.is_some() && target == "docker" {
+        make_secret(root, ".secrets/REDIS_PASSWORD", &mut result);
     }
     Ok(result)
 }
@@ -549,7 +705,7 @@ fn each_way_to_let_everybody_change_the_data_is_seen() {
         let text = format!(
             "routes {{\n    get(\"/a\", a.index)\n    {line}\n    put(\"/b\", a.b)->can(p.A.b)\n}}\n"
         );
-        unasked(&dense(&text))
+        unasked(&dense(&text), &[])
     };
     for line in [
         "post(\"/a\", a.store)",
@@ -612,4 +768,37 @@ fn a_password_of_the_database_is_closed_in_or_not_made() {
         assert!(!made(ignore, None), "{ignore}");
     }
     fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(test)]
+mod open_routes {
+    #[test]
+    fn only_a_user_that_must_be_there_protects_a_route() {
+        let root = std::env::temp_dir().join(format!("ks-open-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("controllers")).unwrap();
+        std::fs::write(
+            root.join("controllers/notes.kscript"),
+            "export fn store(\n  request: http.Request,\n  user: auth.User,\n): int => user.id\n\
+             export fn form(request: http.Request): any {\n  return auth.browser(request)\n}\n\
+             export fn all(user: auth.User): int => wipe()\n\
+             export fn guest(user: auth.User?): int => 1\n",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("web.kscript"),
+            "import \"../controllers/notes.kscript\" as notes\n",
+        )
+        .unwrap();
+        let signed = super::signed(&root, "web.kscript");
+        std::fs::remove_dir_all(&root).unwrap();
+        let route = |handler: &str| {
+            super::dense(&format!("get(\"/\", notes.list)\npost(\"/\", {handler})\n"))
+        };
+        let open = |handler: &str| super::unasked(&route(handler), &signed);
+        let shared = |handler: &str| super::shared(&route(handler), &signed);
+        assert!(!open("notes.store") && !open("notes.all"));
+        assert!(open("notes.form") && open("notes.guest") && open("notes.missing"));
+        // `all` never looks at who the user is.
+        assert!(shared("notes.all") && !shared("notes.store"));
+    }
 }

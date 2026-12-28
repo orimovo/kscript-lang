@@ -282,6 +282,28 @@ fn testSources() {
 | Limits | 60 s (`KS_TIMEOUT`) and 1 MiB on each stream (`KS_VALUE_LIMIT`) |
 | In the script | `clock.freeze`, `client.fake` and settings of the test do not reach it: it is its own process |
 
+## Build a script and run it
+
+`test.build(file)` builds a `.kscript` file of the project as `kscript build` does. It gives `code`, `output`, `errors` and `built`, which names the program. `test.exec(built, input:, args:)` runs it with the rights of the test run.
+
+`test.cli(words, folder:, env:)` runs a command of KScript, such as `check`, `make` or `lib add`, under [tighter rules](security.md#programs-that-a-test-starts). It takes no flag that gives a right.
+
+These need a `kscript/test` and a `kscript/clock` that offer them. The libraries repository adds the functions once a release has the host operations.
+
+## Wait
+
+`clock.sleep(time)` of `kscript/clock` waits. It needs no right, and the end of a request or of `--deadline` stops it.
+
+## Planned
+
+Not built. Each gets its own change.
+
+| Ability | Shape |
+| --- | --- |
+| A program in the background | `process.start` with `wait`, `stop` and `kill`, and `terminal: true` for a terminal, under `--exec`. The host ends it with the run |
+| A raw listener | Under `--listen` |
+| A clock a test can move | `test.clock.set` and `advance`, seen by started programs and by a provider built for tests only. Shipped limits keep their values, and each keeps one case in real time |
+
 ## What a part prints, and its budget
 
 ```kscript next
@@ -401,12 +423,17 @@ kscript test --service /absolute/kscript-services --temp-data
 | `--temp-data` | Fresh data for each test file instead, with `--service` |
 | `--app-data` | The [folders of the program](storage.md#folders-of-your-own-program), empty for each test file and deleted afterwards. Never your own |
 | `--service local` | The [service of the installed release](queues.md#the-local-queue), with fresh data for each test file |
+| `--exec NAME=FILE` | One [program](security.md#rights-for-a-test-run). Repeat it for more |
+| `--listen 127.0.0.1:PORT` | A loopback listener |
+| `--connect IP:PORT` | One loopback or private endpoint |
+| `--downloads` | Lets the programs that a test starts download |
 | `--jobs now` | Runs a [job where it is dispatched](queues.md#run-a-job-without-a-queue), without a service. A `job.fake()` in a test still only records |
 
 | Not possible | Result |
 | --- | --- |
 | A right in `kscript.json`, `.env` or a package | No such setting |
-| A listener, a connection or another program (`--listen`, `--connect`, `--exec`) | `KS_USAGE` |
+| A public listener (`--listen-public`) | `KS_USAGE` |
+| A program, listener or connection for a test of a library | `KS_GRANT` |
 | Rights for an `@example` | `KS_GRANT`. It is text in a comment |
 
 ### A database for each test file
@@ -436,6 +463,33 @@ A package that reads files still needs its [`host` right](security.md#lock-depen
 A failed case has `output` and a `diagnostic` with `code`, `file`, `start`, `end`, `span`, `callSite`, `why`, `help` and, for a comparison, `left`, `right` and `operator`. After a `throw` its `message` is the reason and `calls` lists [what called it](errors.md#uncaught-errors). A `TestFailure` with `expected` and `actual` has those too. One that [asked the app](security.md#asking-the-app-of-a-test) also has `requests`: the last 100 that printed or failed. They share 64 KiB of output, and one that was cut has `outputTruncated`.
 
 In CI, run `kscript test --env ci --locked`. `--locked` stops when `kscript.dev.lock` does not list exactly what the tests use. Write that list with [`kscript lock --tests`](packages.md#one-lock-for-a-project).
+
+## Keep the rights in a file
+
+`tests.json`, beside `kscript.json`, says which rights the tests of a project need, so that you do not type them each time. It gives nothing by itself: you take them with `--permit`. ⚠️ Never use `--permit` on a branch that you have not read, such as a pull request from outside on a build server. ⚠️ A shell, an interpreter or `kscript` under `exec` is every right you have.
+
+```json
+{
+  "permit": {"read": "fixtures", "env": ["API_URL"], "connect": "127.0.0.1:5432"},
+  "environments": {"ci": {"permit": {"connect": []}}}
+}
+```
+
+```sh
+kscript lock --tests      # after you reviewed the file
+kscript test --permit
+```
+
+| Key | Flag | Value |
+| --- | --- | --- |
+| `read`, `write`, `edit` | `--read`, `--write`, `--edit` | One folder inside the project |
+| `env` | `--read-env` | A list of names |
+| `exec` | `--exec` | A list of `NAME=ABSOLUTE_FILE` |
+| `service` | `--service` | A program, or `local` |
+| `listen`, `connect` | `--listen`, `--connect` | One address |
+| `appData`, `tempData`, `downloads` | `--app-data`, `--temp-data`, `--downloads` | `true` |
+
+The `permit` of the environment you name with `--env`, or of `test`, is laid over the top one key by key: a list or a value replaces it, and `[]` takes the right away. A flag that you type for a right that has one value stands in the place of the file's. The values of variables stay in your [environments](language.md) and `.env` files. [What is refused](security.md#the-file-of-rights).
 
 ## Limits and permissions
 

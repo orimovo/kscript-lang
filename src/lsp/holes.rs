@@ -58,6 +58,9 @@ pub(super) fn holes<'a>(language: &str, body: &'a str) -> Option<Vec<&'a str>> {
         match c {
             // Inside a style or a script no tag starts.
             '<' if markup && at >= raw => raw = raw_end(body, at).unwrap_or(raw),
+            // An escaped brace is a piece of its own, so one that loses or
+            // gains its backslash is seen.
+            '{' if body[..at].ends_with('\\') => found.push(&body[at - 1..=at]),
             '{' => {
                 let end = if markup && at >= raw {
                     syntax::closing_brace(body, at + 1)

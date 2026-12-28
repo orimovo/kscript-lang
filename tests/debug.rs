@@ -1004,6 +1004,147 @@ echo items
 echo "end"
 "#;
 
+    /// 14-047: what a person types also calls a function value of the program
+    /// and a function written inside the paused one. They still only read.
+    #[test]
+    fn a_typed_question_calls_function_values_and_inner_functions() {
+        const SOURCE: &str = r#"fn each(items: list<int>, f: fn(int): int): int {
+    var sum = 0
+    let base = 10
+    fn plus(n: int): int => n + base
+    for item in items { sum += f(plus(item)) }
+    return sum
+}
+let step = 1
+let kept = fn(n: int): int => n + step
+fn say(n: int): int {
+    echo n
+    return n
+}
+let noisy = fn(n: int): int => say(n)
+let items = [1, 2, 3]
+echo each(items, fn(n) => n)
+echo "end"
+"#;
+        let mut client = Client::start(SOURCE);
+        client.launch(false);
+        let line = 1 + SOURCE[..SOURCE.find("    for item").unwrap()]
+            .matches('\n')
+            .count();
+        client.breaks(json!([{"line":line}]));
+        client.go();
+        let here = client.stack("breakpoint")[0].clone();
+        assert_eq!(client.ask(&here, "repl", "f(5)")["result"], "5");
+        assert_eq!(
+            client.ask(&here, "repl", "plus(1) + f(plus(2))")["result"],
+            "23"
+        );
+        // A watch and a hover run by themselves.
+        for text in ["f(5)", "plus(1)"] {
+            assert_eq!(
+                client.refused(&here, "watch", text),
+                "KS_DEBUG_EFFECT",
+                "{text}"
+            );
+        }
+        client.on();
+        client.prints("36\n");
+        client.prints("end\n");
+        client.exit(0);
+    }
+
+    #[test]
+    fn a_function_value_that_acts_is_not_called() {
+        const SOURCE: &str = r#"fn say(n: int): int {
+    echo n
+    return n
+}
+let noisy = fn(n: int): int => say(n)
+let calm = fn(n: int): int => n + 1
+echo "here"
+"#;
+        let mut client = Client::start(SOURCE);
+        client.launch(false);
+        client.breaks(json!([{"line":7}]));
+        client.go();
+        let here = client.stack("breakpoint")[0].clone();
+        assert_eq!(client.ask(&here, "repl", "calm(1)")["result"], "2");
+        assert_eq!(client.refused(&here, "repl", "noisy(1)"), "KS_DEBUG_EFFECT");
+        client.on();
+        client.prints("here\n");
+        client.exit(0);
+    }
+
+    /// Function values that a map holds are checked while they run too.
+    #[test]
+    fn a_function_value_in_a_map_that_acts_is_not_called() {
+        const SOURCE: &str = r#"fn say(n: int): int {
+    echo n
+    return n
+}
+modifier cache on fn(..): int {
+    let kept = slot.get(call.key)
+    if kept != null { return kept }
+    let value = next()
+    slot.put(call.key, value, 1h)
+    return value
+}
+fn kept(n: int): int->cache() => n
+struct Login { key: hidden string }
+let login = Login(key: "sesame")
+let held = {say: fn(n: int): int => say(n), kept: fn(n: int): int => kept(n), fail: fn(n: int): int => throw Unexpected "no", peek: fn(n: int): int => login.key->reveal().length}
+echo "here"
+"#;
+        let mut client = Client::start(SOURCE);
+        client.launch(false);
+        client.breaks(json!([{"line":16}]));
+        client.go();
+        let here = client.stack("breakpoint")[0].clone();
+        assert_eq!(
+            client.refused(&here, "repl", "held.peek(1)"),
+            "KS_DEBUG_HIDDEN"
+        );
+        for text in ["held.say(1)", "held.kept(1)"] {
+            assert_eq!(
+                client.refused(&here, "repl", text),
+                "KS_DEBUG_EFFECT",
+                "{text}"
+            );
+        }
+        assert_eq!(
+            client.refused(&here, "repl", "held.fail(1)"),
+            "KS_DEBUG_EFFECT"
+        );
+        client.on();
+        client.prints("here\n");
+        client.exit(0);
+    }
+
+    /// An inner function of the same name in a function above is not taken for
+    /// the paused one.
+    #[test]
+    fn an_inner_function_is_the_paused_functions_own() {
+        const SOURCE: &str = r#"fn first(): int {
+    fn plus(n: int): int => n + 1
+    return plus(0)
+}
+let second = fn(): int {
+    fn plus(n: int): int => n + 2
+    return plus(0)
+}
+echo first() + second()
+"#;
+        let mut client = Client::start(SOURCE);
+        client.launch(false);
+        client.breaks(json!([{"line":7}]));
+        client.go();
+        let here = client.stack("breakpoint")[0].clone();
+        assert_eq!(client.ask(&here, "repl", "plus(0)")["result"], "2");
+        client.on();
+        client.prints("3\n");
+        client.exit(0);
+    }
+
     /// A function that only reads gives its value, and nothing of the program
     /// is different after it.
     #[test]
@@ -1622,9 +1763,11 @@ export fn answer(text: string): bool => hostSend("HTTP/1.1 200 OK\r\nContent-Len
 
         #[test]
         fn a_program_with_a_file_right_reads_it() {
-            let main = "let note = lib.text('note.txt')\nlet length = note.length\necho note\n";
+            // The second line holds functions that read, one of them in a
+            // later entry of `parallel`.
+            let main = "let note = lib.text('note.txt')\nlet held = {read: fn(): string => lib.text('note.txt'), both: fn(): any => parallel { a: 1, b: lib.text('note.txt') }}\necho note\n";
             let mut client = program(&ALL, main, |_| {}, &["--read", "data"]);
-            client.breaks(json!([{"line":3,"condition":"note->startsWith('from')"}]));
+            client.breaks(json!([{"line":4,"condition":"note->startsWith('from')"}]));
             client.go();
             let frames = client.stack("breakpoint");
             assert_eq!(
@@ -1632,7 +1775,12 @@ export fn answer(text: string): bool => hostSend("HTTP/1.1 200 OK\r\nContent-Len
                 "from the file"
             );
             // The right is the program's, and not of what a person types.
-            for text in ["lib.text('note.txt')", "hostRead('note.txt')"] {
+            for text in [
+                "lib.text('note.txt')",
+                "hostRead('note.txt')",
+                "held.read()",
+                "held.both()",
+            ] {
                 let code = client.refused(&frames[0], "repl", text);
                 assert!(
                     ["KS_DEBUG_EFFECT", "KS_CALL"].contains(&&*code),
