@@ -2188,7 +2188,7 @@ pub(crate) fn compile_debug(modules: &[Module], debugging: &mut Debugging<'_>) -
 
 /// Compile an entry frame for a host call. Its locals are positional arguments
 /// supplied as data. Use the same dynamic casts and layout as a script caller.
-#[cfg(any(feature = "mcp", feature = "lsp"))]
+#[cfg(any(feature = "host", feature = "mcp", feature = "lsp"))]
 pub(crate) fn compile_export(modules: &[Module], name: &str) -> Result<Program> {
     let entry = |c: &mut Compiler<'_, '_>| {
         let id = *c.cx.names[0]

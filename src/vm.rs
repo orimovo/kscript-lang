@@ -704,7 +704,7 @@ impl Program {
     }
 
     /// Only for a compiler-produced export entry. No execution state is reused.
-    #[cfg(any(feature = "mcp", feature = "lsp"))]
+    #[cfg(any(feature = "host", feature = "mcp", feature = "lsp"))]
     pub(crate) fn call_export(&self, args: Vec<Val>) -> Result<Val, String> {
         if args.len() != self.bodies[0].slots {
             return Err("KS_ARGUMENT".into());
@@ -728,7 +728,7 @@ impl Program {
         value.ok_or_else(|| "KS_RETURN".into())
     }
 
-    #[cfg(any(feature = "debug", feature = "mcp", feature = "lsp"))]
+    #[cfg(any(feature = "host", feature = "debug", feature = "mcp", feature = "lsp"))]
     fn execute(
         &self,
         f: &mut Frame,

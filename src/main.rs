@@ -706,6 +706,7 @@ fn command(
         && extra != ["--gc-stats"]
         && extra != ["--timings"]
         && (extra.iter().any(|flag| system::budget_flag(flag))
+            || sends(&modules)
             || compiled
                 .program
                 .bodies
@@ -746,6 +747,12 @@ fn command(
     if matches!(action, "run" | "serve") {
         process::end_with_run();
     }
+    // A server starts it once its rights are set.
+    #[cfg(feature = "host")]
+    let _sink = match action {
+        "serve" => None,
+        _ => log_sink(&modules, action)?,
+    };
     let omitted = std::cell::Cell::new(0);
     #[cfg(feature = "debug")]
     let timed = action == "run" && extra == ["--timings"];
@@ -853,6 +860,7 @@ fn command(
                     "Check the listener and permissions with 'kscript help serve'.",
                 )
             })?;
+            let _sink = log_sink(&modules, action)?;
             #[cfg(feature = "ide")]
             if let Some(front) = front {
                 system::behind_front(front.secret, front.public)
@@ -1648,6 +1656,12 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         });
         #[cfg(feature = "host")]
         modules::environment::mode(modules::environment::Mode::Build);
+        // What a built program cannot do is said before one is made. A project
+        // that does not load is told of by the build itself.
+        #[cfg(feature = "host")]
+        if let Ok(loaded) = modules::load(Path::new(file), environment != "prod") {
+            log_sink(&loaded, "build")?;
+        }
         #[cfg(all(feature = "host", feature = "fast-build"))]
         if options.iter().any(|option| option == "--app") {
             app_build::run(file, &options, environment != "prod", human)?;
@@ -2402,6 +2416,79 @@ fn docs_beside(args: &mut Vec<String>) -> Result<Option<Beside>> {
 
 #[cfg(not(feature = "lsp"))]
 const NO_WARNINGS: &str = "Warnings need the developer CLI. This one lists mistakes.";
+
+/// Whether kscript.json names a `log.send` function.
+#[cfg(feature = "host")]
+fn sends(modules: &[modules::Module]) -> bool {
+    let chosen = modules::environment::chosen();
+    let chosen = chosen.as_ref().map(|(name, _)| name.as_str());
+    modules[0].log_send(chosen).is_some()
+}
+
+/// The function that `log.send` in kscript.json names, checked and, for a run or
+/// a server, started. A built program cannot run one, so `build` refuses it.
+#[cfg(feature = "host")]
+fn log_sink(modules: &[modules::Module], action: &str) -> Result<Option<system::Sink>> {
+    let chosen = modules::environment::chosen();
+    let chosen = chosen.as_ref().map(|(name, _)| name.as_str());
+    let Some(name) = modules[0].log_send(chosen) else {
+        return Ok(None);
+    };
+    if !matches!(action, "check" | "run" | "serve" | "build") {
+        return Ok(None);
+    }
+    if action == "build" {
+        return Err(diagnostic(
+            "KS_MANIFEST",
+            "log.send in kscript.json works with run and serve, and not yet in a built program",
+        ));
+    }
+    // Another script of the project need not have it. A server must.
+    let written = modules[0]
+        .stmts
+        .iter()
+        .any(|stmt| matches!(&stmt.kind, syntax::S::Fn(function) if function.name == name));
+    if !written && action != "serve" {
+        return Ok(None);
+    }
+    let wrong = || {
+        diagnostic(
+            "KS_MANIFEST",
+            "log.send in kscript.json names an exported function of the entry file, such as export fn report(line: string): bool",
+        )
+    };
+    let program = compiler::compile_export(modules, name).map_err(|_| wrong())?;
+    if program.bodies[0].slots != 1 {
+        return Err(wrong());
+    }
+    if action == "check" {
+        return Ok(None);
+    }
+    let vm::Program {
+        bodies,
+        strings,
+        slots,
+        rules,
+        places,
+        ahead,
+        ..
+    } = program;
+    let literals: Vec<String> = strings.iter().map(|s| s.to_string()).collect();
+    Ok(system::sink(move || {
+        let program = vm::Program {
+            bodies,
+            slots,
+            rules,
+            places,
+            strings: literals.iter().map(|s| s.as_str().into()).collect(),
+            ahead,
+        };
+        move |line: String| {
+            let line = values::Val::Str(line.as_str().into());
+            program.call_export(vec![line]).map(|_| ())
+        }
+    }))
+}
 
 fn main() -> ExitCode {
     runtime::watch_crashes();

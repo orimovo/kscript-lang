@@ -592,6 +592,73 @@ fn unavailable<T, E>(result: &Result<T, E>, error_code: fn(&E) -> &str) {
     }
 }
 
+#[cfg(feature = "host")]
+/// What a program's own `log.send` function runs on. Dropping it lets the
+/// lines that wait be sent, for a short time.
+pub struct Sink(mpsc::Receiver<()>);
+
+#[cfg(feature = "host")]
+impl Drop for Sink {
+    fn drop(&mut self) {
+        crate::log::send_to(None);
+        let _ = self.0.recv_timeout(SINK_TIME);
+    }
+}
+
+#[cfg(feature = "host")]
+/// The longest that one line may take.
+const SINK_TIME: Duration = Duration::from_secs(10);
+#[cfg(feature = "host")]
+/// How many lines wait at the most.
+const SINK_LINES: usize = 100;
+
+#[cfg(feature = "host")]
+/// Runs the function that `make` builds for each error line, on a thread of its
+/// own with the rights of this run, so no reply waits for it.
+pub fn sink<F: Fn(String) -> Result<(), String>>(
+    make: impl FnOnce() -> F + Send + 'static,
+) -> Option<Sink> {
+    let host = HOST.with_borrow(|host| Host {
+        connect: host.connect,
+        exec: host.exec.clone(),
+        provider: host.provider.clone(),
+        env: host.env.clone(),
+        read: host.read.clone(),
+        write: host.write.clone(),
+        edit: host.edit.clone(),
+        apps: host.apps.clone(),
+        ..Host::default()
+    });
+    let (send, lines) = mpsc::sync_channel::<String>(SINK_LINES);
+    let (end, ended) = mpsc::channel();
+    std::thread::Builder::new()
+        .stack_size(crate::runtime::STACK)
+        .spawn(move || {
+            HOST.set(host);
+            crate::log::sending();
+            let call = make();
+            let mut told = false;
+            for line in lines {
+                HOST.with_borrow_mut(|host| host.until = Instant::now().checked_add(SINK_TIME));
+                let done = call(line);
+                crate::ahead::finish();
+                HOST.with_borrow_mut(|host| host.service.done());
+                // Once, and never as a log line, which would come back here.
+                if let Err(code) = done
+                    && !std::mem::replace(&mut told, true)
+                {
+                    crate::runtime::report(format_args!(
+                        "NOTE The log.send function failed: {code}"
+                    ));
+                }
+            }
+            let _ = end.send(());
+        })
+        .ok()?;
+    crate::log::send_to(Some(send));
+    Some(Sink(ended))
+}
+
 // The calling thread counts towards the worker budget. Each extra thread
 // builds its own interpreter once. Only the listener crosses request boundaries.
 pub fn run<T, E, F: Fn() -> Result<T, E>>(

@@ -76,7 +76,39 @@ A project can set the level and the format for `kscript run` and `kscript serve`
 {"log": {"level": "warn"}, "environments": {"staging": {"log": {"level": "debug", "format": "json"}}}}
 ```
 
-An environment's entry takes the place of the project's, key by key, and a flag wins over both. There is no key for a file: only `--log-file` names one. A built program reads its flags only.
+An environment's entry takes the place of the project's, key by key, and a flag wins over both. There is no key for a file: only `--log-file` names one. The key `send` is [below](#send-error-lines-on). A built program reads its flags only.
+
+## Send error lines on
+
+`log.send` names a function of the entry file that gets each line at level `error`: your own `log.error` and the line of a request that failed, also one that no `catch` saw.
+
+```json
+{"log": {"send": "reportError"}}
+```
+
+```kscript
+import "kscript/report" as report
+
+export fn reportError(line: string): bool {
+    let entry = report.fromLog(line)
+    if entry != null { let sent = report.to("mail")->send(entry) }
+    return true
+}
+```
+
+The line is JSON, whatever `--log-format` says.
+
+| About | Rule |
+| --- | --- |
+| Off | Unless a name is there. Only the application's `kscript.json` is read, and a library cannot set `log` |
+| Rights | Those the run was started with |
+| Replies | None waits for the function, and none is changed by it. It runs on a thread of its own, one line at a time |
+| Limits | 10 seconds for a line, 100 lines in wait and 60 in a minute. What is more is not given to it, and stays in the log |
+| Its own lines | What the function logs is written, and not given to it again |
+| A failure in it | One `NOTE` on standard error, with the code. It cannot `echo` |
+| `kscript serve` | Needs the function. It keeps the one it started with: restart after you change it |
+| `kscript run` | Gives the lines of a script that has the function. The failure that stops a script is no log line |
+| `kscript build` | Refused: a built program cannot run it yet |
 
 | About | Rule |
 | --- | --- |
