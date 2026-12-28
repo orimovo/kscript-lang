@@ -169,7 +169,7 @@ fn a_model_gets_the_seeder_that_the_database_library_runs() {
     let manifest = catalogue["files"]["kscript-database/kscript.json"].as_str();
     let blocks = manifest.is_some_and(|m| m.contains("database/seeders"));
     let outer = Work::empty();
-    outer.make(&["app", "shop", "--api"]);
+    outer.make(&["app", "shop", "--api", "--no-auth"]);
     let work = Work(outer.0.join("shop"));
     let made = work.make(&["model", "Book", "title:string", "--all", "--add"]);
     let seeder = work.read("database/seeders/books.kscript");
@@ -498,8 +498,7 @@ fn a_route_that_could_never_answer_is_refused() {
         assert_eq!(e["word"], path);
     }
     for args in [
-        &["route", "/x"][..],
-        &["route", "/x", "--to", "pens"],
+        &["route", "/x", "--to", "pens"][..],
         &["route", "/x", "--to", "../pens.show"],
         &["route", "/x", "--to", "pens.show()"],
         &["route", "/x", "--to", "pens.a", "--view", "About"],
@@ -748,4 +747,143 @@ fn the_commands_of_the_guide_run() {
         shown.split("```").next().unwrap(),
         work.read("types/address.kscript")
     );
+}
+
+#[test]
+fn names_take_folders_and_a_project_can_move_its_own() {
+    let work = Work::new();
+    let made = work.make(&["script", "blog/Nightly"]);
+    assert_eq!(
+        made["files"],
+        serde_json::json!(["scripts/blog/nightly.kscript"])
+    );
+    let made = work.make(&["type", "admin/User", "name:string", "--dir", "app/kinds"]);
+    assert_eq!(
+        made["files"],
+        serde_json::json!(["app/kinds/admin/user.kscript"])
+    );
+    work.put(
+        "kscript.json",
+        r#"{"schemaVersion":1,"paths":{"scripts":"tools"}}"#,
+    );
+    let made = work.make(&["script", "Weekly"]);
+    assert_eq!(made["files"], serde_json::json!(["tools/weekly.kscript"]));
+    // A file that is there stays, unless --force says otherwise.
+    work.put("tools/weekly.kscript", "echo 1\n");
+    work.refuse(&["script", "Weekly"]);
+    work.make(&["script", "Weekly", "--force"]);
+    assert_ne!(work.read("tools/weekly.kscript"), "echo 1\n");
+    work.put("types/book.kscript", "export struct Book { a: int }\n");
+    work.refuse(&["type", "Book", "title:string"]);
+    work.make(&["type", "Book", "title:string", "--force"]);
+    assert!(work.read("types/book.kscript").contains("title: string"));
+    work.refuse(&["script", "../x"]);
+    work.refuse(&["script", "x", "--dir", "../up"]);
+    let (done, help) = work.call(&["help", "make", "model"]);
+    assert!(done, "{help}");
+    let help = help["result"]["help"].as_str().unwrap();
+    assert!(help.contains("Writes models/NAME.kscript"), "{help}");
+}
+
+#[test]
+fn a_project_adds_its_own_kinds_and_flags_fill_the_samples() {
+    let work = Work::new();
+    work.put(
+        "_templates/report.kscript",
+        "// make: reports/{{file}}.kscript\nlet {{name}} = \"{{Name}} by {{who}}\"\necho {{name}}\n",
+    );
+    let listed = work.make(&["--list"]);
+    let last = listed["templates"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap()
+        .clone();
+    assert_eq!(last["type"], "report", "{listed}");
+    work.refuse(&["report", "Weekly"]);
+    let made = work.make(&["report", "Weekly", "--who", "Ann"]);
+    assert_eq!(made["files"], serde_json::json!(["reports/weekly.kscript"]));
+    work.check(&made);
+    work.put(
+        "_templates/bad.kscript",
+        "// make: ../{{file}}.kscript\necho 1\n",
+    );
+    work.refuse(&["bad", "Out"]);
+    let made = work.make(&[
+        "markdown", "News", "--title", "The news", "--layout", "page",
+    ]);
+    assert_eq!(made["files"], serde_json::json!(["markdown/news.md"]));
+    assert!(
+        work.read("markdown/news.md")
+            .starts_with("---\ntitle: The news\nlayout: page\n")
+    );
+    work.make(&[
+        "mail",
+        "Welcome",
+        "--subject",
+        "Hello",
+        "--vars",
+        "name,day",
+    ]);
+    let mail = work.read("views/mail/welcome.kscript");
+    assert!(
+        mail.contains("subject: 'Hello'") && mail.contains("    day: string"),
+        "{mail}"
+    );
+    work.refuse(&["mail", "Other", "--subject", "a'b"]);
+    let made = work.make(&["const", "Limits", "size:int = 10"]);
+    work.check(&made);
+    let made = work.make(&["native", "Code", "--min", "2", "--max", "8"]);
+    work.check(&made);
+    let made = work.make(&[
+        "error",
+        "Gone",
+        "--status",
+        "404",
+        "--message",
+        "It is gone",
+    ]);
+    work.check(&made);
+}
+
+#[test]
+fn a_path_alone_says_who_answers_it() {
+    let work = Work::site();
+    for (args, line) in [
+        (&["route", "/pens"][..], "get(\"/pens\", pens.index)"),
+        (&["route", "/pens/:pen"], "get(\"/pens/:pen\", pens.show)"),
+        (
+            &["route", "/pens/:pen/cap"],
+            "get(\"/pens/:pen/cap\", pens.cap)",
+        ),
+        (
+            &["route", "/pens", "--method", "post"],
+            "post(\"/pens\", pens.store)",
+        ),
+    ] {
+        work.make(args);
+        assert!(
+            work.read("routes/web.kscript").contains(line),
+            "{args:?} {}",
+            work.read("routes/web.kscript")
+        );
+    }
+}
+
+#[test]
+fn a_project_is_copied_from_a_template_folder_with_its_name_filled_in() {
+    let work = Work::new();
+    work.put("skeleton/kscript.json", r#"{"schemaVersion":1}"#);
+    work.put("skeleton/{{file}}.kscript", "echo \"{{Name}}\"\n");
+    work.put("skeleton/.env", "SECRET=1\n");
+    work.put("skeleton/.gitignore", ".env\n");
+    let made = work.make(&["app", "my-shop", "--template", "skeleton"]);
+    assert_eq!(
+        made["files"],
+        serde_json::json!([".gitignore", "kscript.json", "my-shop.kscript"])
+    );
+    assert_eq!(work.read("my-shop/my-shop.kscript"), "echo \"MyShop\"\n");
+    assert!(!work.0.join("my-shop/.env").exists());
+    work.refuse(&["app", "skeleton/inner", "--template", "skeleton"]);
+    work.refuse(&["app", "other", "--template", "nowhere"]);
 }

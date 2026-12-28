@@ -161,11 +161,16 @@ fn an_environment_lays_its_keys_over_the_top_ones() {
 fn what_could_be_turned_against_the_person_is_refused() {
     let p = Project::new("fn testNothing() {}\n");
     p.write("app/nested/kscript.json", "{}");
-    p.write("app/out/tool", "x");
-    p.write("outside/tool", "x");
-    let inside = p.0.join("app/out/tool");
+    // Both files must pass platform validation so the location decides the grant.
+    let tool = format!("tool{}", std::env::consts::EXE_SUFFIX);
+    let inside = p.0.join("app/out").join(&tool);
+    let outside = p.0.join("outside").join(&tool);
+    for path in [&inside, &outside] {
+        fs::write(path, "x").unwrap();
+        #[cfg(unix)]
+        fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    }
     let here = p.0.join("app/a.test.kscript");
-    let outside = p.0.join("outside/tool");
     for permit in [
         json!({"read":"../outside"}),
         json!({"read":p.0.join("outside")}),
@@ -185,12 +190,6 @@ fn what_could_be_turned_against_the_person_is_refused() {
         p.permit(json!({"permit":permit.clone()}));
         assert_eq!(p.failures(&["--permit"]), ["KS_TEST_PERMIT"], "{permit}");
     }
-    #[cfg(unix)]
-    fs::set_permissions(
-        &outside,
-        std::os::unix::fs::PermissionsExt::from_mode(0o755),
-    )
-    .unwrap();
     // A program inside a folder that the person lets the run write.
     p.permit(json!({"permit":{"exec":[format!("t={}", outside.display())]}}));
     assert!(p.failures(&["--permit"]).is_empty());

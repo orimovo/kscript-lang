@@ -1,0 +1,43 @@
+import "kscript/auth" as auth
+import "kscript/http" as http
+import "kscript/orm" as orm
+import "kscript/routes" as routes
+import "kscript/web" as web
+import "../models/note.kscript" { Note }
+
+// Somebody signed in reaches their own notes and no other. A note of somebody
+// else is not found. The owner is never taken from a request.
+export struct NoteInput {
+    text: string
+}
+
+// The one note of this person with this ID, if there is one.
+export fn own(user: auth.User, id: int): Note? {
+    let found = Note->find(id)
+    if found == null or found.owner != user.subject => return null
+    return found
+}
+
+export fn index(user: auth.User, page: string?): orm.Paged<Note> => Note->where(.owner == user.subject)->latest()->paginate(20, page: page)
+
+export fn show(user: auth.User, note: int): web.Response {
+    let found = own(user, note)
+    if found == null => return routes.text("", http.notFound)
+    return routes.json(found->toJson())
+}
+
+export fn store(user: auth.User, input: NoteInput): web.Response => routes.json(
+    Note->create(text: input.text, owner: user.subject)->toJson(),
+    http.created
+)
+
+export fn update(user: auth.User, note: int, input: NoteInput): web.Response {
+    if own(user, note) == null => return routes.text("", http.notFound)
+    return routes.json(Note->update(note, text: input.text)->toJson())
+}
+
+export fn destroy(user: auth.User, note: int): web.Response {
+    if own(user, note) == null => return routes.text("", http.notFound)
+    Note->delete(note)
+    return routes.text("", http.noContent)
+}

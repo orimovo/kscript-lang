@@ -601,6 +601,12 @@ impl Server {
                         .collect::<Vec<_>>()
                 ));
             }
+            // The pieces of a block's new text, as for the block as typed.
+            "kscript/holes" => {
+                let language = params["language"].as_str()?;
+                let text = params["text"].as_str()?;
+                return Some(json!({"holes":super::holes::holes(language, text)}));
+            }
             "kscript/docsAssets" | "kscript/runExample" | "kscript/convertExample" => {
                 return Some(Value::Null);
             }

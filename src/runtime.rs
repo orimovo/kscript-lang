@@ -1539,7 +1539,7 @@ impl MethodScope {
         let Val::Function(f) = &stack[at] else {
             return Err("KS_TYPE".into());
         };
-        if !Rc::ptr_eq(&self.0, &f.0.scope) {
+        if !Rc::ptr_eq(&self.0, &f.0.scope) && !theirs() {
             return Err("KS_CALL".into());
         }
         if f.0.arity != count {
@@ -1565,6 +1565,37 @@ impl MethodScope {
             _ => Err("KS_BLOCK_METHOD".into()),
         }
     }
+}
+
+#[cfg(feature = "debug")]
+thread_local! {
+    static THEIRS: Cell<bool> = const { Cell::new(false) };
+}
+
+/// While this lives, function values of the paused program run in the one
+/// that works out a person's question.
+#[cfg(feature = "debug")]
+pub(crate) struct Theirs(bool);
+
+#[cfg(feature = "debug")]
+impl Theirs {
+    pub(crate) fn new(on: bool) -> Self {
+        Self(THEIRS.replace(on))
+    }
+}
+
+#[cfg(feature = "debug")]
+impl Drop for Theirs {
+    fn drop(&mut self) {
+        THEIRS.set(self.0);
+    }
+}
+
+fn theirs() -> bool {
+    #[cfg(feature = "debug")]
+    return THEIRS.get();
+    #[cfg(not(feature = "debug"))]
+    false
 }
 
 // Hidden capture edges are invisible to normal collection rendering limits.

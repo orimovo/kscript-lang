@@ -553,3 +553,17 @@ fn a_stylesheet_is_checked_while_it_is_typed() {
     assert_eq!(wrong[0]["range"]["start"]["line"], 1, "{wrong}");
     c.finish();
 }
+
+/// A formatter's new text is read for its pieces as the block was.
+#[test]
+fn the_pieces_of_a_new_block_text_are_named() {
+    let Some(mut c) = Client::editor() else {
+        return;
+    };
+    let named = |c: &mut Client, text: &str| {
+        c.request("kscript/holes", json!({"language":"sql","text":text}))["holes"].clone()
+    };
+    assert_eq!(named(&mut c, "a {id} b :n"), json!(["{id}", ":n"]));
+    assert_ne!(named(&mut c, "a \\{id}"), named(&mut c, "a {id}"));
+    c.finish();
+}

@@ -8,7 +8,13 @@ use std::{
 };
 
 /// What the generated code imports. No other package gets a right from here.
-const PACKAGES: [&str; 27] = [
+const PACKAGES: [&str; 33] = [
+    "kscript/desktop",
+    "kscript/document",
+    "kscript/mail",
+    "kscript/terminal",
+    "kscript/job",
+    "kscript/queue",
     "kscript/auth",
     "kscript/component",
     "kscript/convert",
@@ -369,6 +375,14 @@ impl Plan {
                 rights.insert(package.to_owned(), list.collect());
             }
         }
+        // A mail is sent by the host, which `lib add` cannot see from a file
+        // that is not there yet.
+        if missing.iter().any(|name| name == "kscript/mail") {
+            let needs = rights.entry("kscript/mail".into()).or_default();
+            if !needs.iter().any(|r| r == "service") {
+                needs.push("service".into());
+            }
+        }
         let listed: Vec<_> = missing
             .iter()
             .map(|name| json!({"package":name,"needs":rights.get(name).cloned().unwrap_or_default()}))
@@ -547,6 +561,27 @@ impl Plan {
         words: &super::words::Words,
         human: bool,
     ) -> Result<Value> {
+        if words.has("--force") {
+            let there: Vec<_> = self
+                .new
+                .keys()
+                .filter(|file| root.join(file).symlink_metadata().is_ok())
+                .cloned()
+                .collect();
+            for file in there {
+                parents(root, &file, false)?;
+                if !modules::regular(&root.join(&file))?.is_file() {
+                    return Err(conflict());
+                }
+                let old = fs::read_to_string(root.join(&file)).map_err(|_| conflict())?;
+                if let Some(mut new) = self.new.remove(&file) {
+                    if !self.written.contains(&file) {
+                        new = crate::syntax::format(&new)?;
+                    }
+                    self.changed.insert(file, (old, new));
+                }
+            }
+        }
         for file in self.new.keys() {
             parents(root, file, false)?;
             if exists(&root.join(file))? {
@@ -589,8 +624,9 @@ impl Plan {
                 )
             })?;
             let mut models = BTreeMap::new();
-            if stage.0.join("models").is_dir() {
-                gather(&stage.0, &stage.0.join("models"), &mut models)?;
+            let folder = super::folder(root, "models");
+            if stage.0.join(&folder).is_dir() {
+                gather(&stage.0, &stage.0.join(&folder), &mut models)?;
             }
             let models: Vec<_> = models
                 .into_keys()
@@ -610,7 +646,7 @@ impl Plan {
         for file in &checked {
             // A file of routes or a migration compiles with the program.
             let part = file.starts_with("routes/")
-                || file.starts_with("database/migrations/")
+                || file.starts_with(&format!("{}/", super::folder(root, "database/migrations")))
                 || self.together && self.new.contains_key(file);
             if !part {
                 stage.call(root, &["lock", file, "--env", "dev"])?;
@@ -721,7 +757,7 @@ fn unchanged(root: &Path, file: &str, text: &str) -> Result<()> {
 }
 
 /// Puts a new text in place of a file in one step, with its permissions.
-fn replace(root: &Path, file: &str, text: &str) -> Result<()> {
+pub(super) fn replace(root: &Path, file: &str, text: &str) -> Result<()> {
     let path = root.join(file);
     let name = path
         .file_name()

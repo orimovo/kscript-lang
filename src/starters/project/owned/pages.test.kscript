@@ -1,0 +1,10 @@
+import "kscript/web" as web
+import "../models/note.kscript" { Note }
+import "../views/notes-page.kscript" { NotesPage }
+
+fn testThePageListsNotesAndProvesItsForm() {
+    let notes: list<Note> = [{id: 1, text: "Milk", owner: "ada"}]
+    let page = NotesPage(web.fill(), notes, "proof")
+    assert(page->contains("<li>Milk</li>"))
+    assert(page->contains("name=\"csrf\" value=\"proof\""))
+}

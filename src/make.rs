@@ -5,6 +5,7 @@ mod deploy;
 mod edit;
 mod fields;
 mod kinds;
+mod own;
 mod plan;
 mod sample;
 mod templates;
@@ -19,6 +20,7 @@ use std::{
     path::{Path, PathBuf},
 };
 use templates::{LOOKS, TEMPLATES};
+pub(crate) use words::help;
 #[cfg(feature = "ide")]
 pub(crate) use words::{answer, attended};
 
@@ -53,7 +55,31 @@ fn project() -> Result<PathBuf> {
     Err(json!({"code":"KS_PROJECT","message":"Run make inside a project with a kscript.json."}))
 }
 
+/// The folders and the last part of `blog/sidebar`.
+fn leaf(name: &str) -> &str {
+    name.rsplit('/').next().unwrap_or(name)
+}
+
+/// The title and the camel name of the last part, and the file below the
+/// folder of the kind, with the folders that were written.
 fn names(input: &str) -> Result<(String, String, String)> {
+    if input.len() > 128 || input.split('/').count() > 4 {
+        return Err(invalid());
+    }
+    let mut file = String::new();
+    let mut last = (String::new(), String::new());
+    for part in input.split('/') {
+        let (title, camel, name) = part_names(part)?;
+        if !file.is_empty() {
+            file.push('/');
+        }
+        file.push_str(&name);
+        last = (title, camel);
+    }
+    Ok((last.0, last.1, file))
+}
+
+fn part_names(input: &str) -> Result<(String, String, String)> {
     if input.len() > 64
         || !input.starts_with(|ch: char| ch.is_ascii_alphabetic())
         || !input.bytes().all(|b| b.is_ascii_alphanumeric())
@@ -114,6 +140,52 @@ fn parents(root: &Path, name: &str, create: bool) -> Result<()> {
     Ok(())
 }
 
+/// Where a file of this pattern goes: below the folder that `paths` of
+/// kscript.json names for it, such as `"paths": {"models": "app/models"}`, or
+/// below `dir` when `--dir` says so.
+fn placed(root: &Path, pattern: &str, file: &str, dir: Option<&str>) -> Result<String> {
+    let path = pattern.replace("{{file}}", file);
+    let Some((folder, _)) = pattern.split_once("/{{file}}") else {
+        return Ok(path);
+    };
+    let other = match dir {
+        Some(dir) => Some(dir.to_owned()),
+        None => moved(root, folder),
+    };
+    let Some(other) = other else {
+        return Ok(path);
+    };
+    let other = other.trim_end_matches('/');
+    let plain = |part: &str| {
+        !matches!(part, "" | "." | "..")
+            && part.len() <= 64
+            && part
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+    };
+    if other.split('/').count() > 6 || !other.split('/').all(plain) {
+        return Err(words::refused(
+            "This is no folder of the project",
+            "Write folders in letters, digits, - and _, such as app/models",
+        ));
+    }
+    Ok(format!("{other}/{}", &path[folder.len() + 1..]))
+}
+
+/// The folder that `paths` names for a folder of a kind: its key is the last
+/// part without `_`, so `models`, `components`, `migrations` or `mail`.
+fn moved(root: &Path, folder: &str) -> Option<String> {
+    let text = fs::read_to_string(root.join("kscript.json")).ok()?;
+    let manifest: Value = serde_json::from_str(&text).ok()?;
+    let key = leaf(folder).trim_start_matches('_');
+    manifest["paths"][key].as_str().map(str::to_owned)
+}
+
+/// The folder of `models`, `policies` and the like in this project.
+fn folder(root: &Path, usual: &str) -> String {
+    moved(root, usual).unwrap_or_else(|| usual.to_owned())
+}
+
 /// The template of the project for this type, if there is one.
 fn custom(root: &Path, kind: &str) -> Result<Option<String>> {
     let template = format!("_templates/{kind}.kscript");
@@ -129,7 +201,14 @@ fn custom(root: &Path, kind: &str) -> Result<Option<String>> {
     fs::read_to_string(path).map(Some).map_err(|_| conflict())
 }
 
-fn generate(root: &Path, kind: &str, args: &[String]) -> Result<BTreeMap<String, String>> {
+fn generate(
+    root: &Path,
+    kind: &str,
+    args: &[String],
+    force: bool,
+    dir: Option<&str>,
+    flags: &BTreeMap<String, String>,
+) -> Result<BTreeMap<String, String>> {
     let mut files = BTreeMap::new();
     if kind == "templates" {
         for &(key, _, _, source) in TEMPLATES.iter().chain(&LOOKS) {
@@ -184,7 +263,8 @@ fn generate(root: &Path, kind: &str, args: &[String]) -> Result<BTreeMap<String,
             if kind == "env" && file.len() > 63 {
                 return Err(invalid());
             }
-            let path = pattern.replace("{{file}}", &file);
+            let path = placed(root, pattern, &file, dir)?;
+            let file = leaf(&file).to_owned();
             // Keep the Docker form for slugs that cannot be builder identifiers.
             let template = if named
                 && !file.contains('-')
@@ -196,7 +276,7 @@ fn generate(root: &Path, kind: &str, args: &[String]) -> Result<BTreeMap<String,
             } else {
                 &body
             };
-            let rendered = template
+            let rendered = filled(kind, template, &title, flags)?
                 .replace("{{Name}}", &title)
                 .replace("{{name}}", &camel)
                 .replace("{{file}}", &file);
@@ -207,11 +287,77 @@ fn generate(root: &Path, kind: &str, args: &[String]) -> Result<BTreeMap<String,
     }
     for name in files.keys() {
         parents(root, name, false)?;
-        if exists(&root.join(name))? {
+        if exists(&root.join(name))? && !(force && modules::regular(&root.join(name))?.is_file()) {
             return Err(conflict());
         }
     }
     Ok(files)
+}
+
+/// The placeholders that a flag fills, each with what it holds without one.
+fn filled(
+    kind: &str,
+    template: &str,
+    title: &str,
+    flags: &BTreeMap<String, String>,
+) -> Result<String> {
+    let word = |flag: &str, usual: String| {
+        let value = flags.get(flag).cloned().unwrap_or(usual);
+        // It goes between quotes, or on a line of its own.
+        if value.len() > 200 || value.chars().any(|c| c.is_control() || "\"'\\".contains(c)) {
+            return Err(words::bad_word(
+                &value,
+                "This flag takes no quote, backslash or line break",
+                "Write plain text",
+            ));
+        }
+        Ok(value)
+    };
+    let mut text = template
+        .replace("{{title}}", &word("--title", title.to_owned())?)
+        .replace("{{layout}}", &word("--layout", "default".into())?);
+    if kind == "document" {
+        let look = word("--template", "article".into())?;
+        if !["article", "report", "new"].contains(&look.as_str()) {
+            let help = "Use article, report or new";
+            return Err(words::bad_word(&look, "Unknown template", help));
+        }
+        text = text.replace("{{template}}", &look);
+    }
+    if kind == "mail" {
+        let vars = word("--vars", "name".into())?;
+        let vars: Vec<_> = vars.split(',').map(str::trim).collect();
+        let plain = |v: &str| {
+            v.starts_with(|c: char| c.is_ascii_lowercase())
+                && v.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                && v != "to"
+        };
+        if let Some(bad) = vars.iter().find(|v| !plain(v)) {
+            let help = "Write names such as name,day";
+            return Err(words::bad_word(bad, "This is no field of a mail", help));
+        }
+        let body: String = vars.iter().map(|v| format!("<p>{{{v}}}</p>")).collect();
+        let fields: Vec<_> = vars.iter().map(|v| format!("    {v}: string")).collect();
+        text = text
+            .replace("{{subject}}", &word("--subject", title.to_owned())?)
+            .replace("{{body}}", &body)
+            .replace("{{fields}}", &fields.join("\n"));
+    }
+    Ok(text)
+}
+
+/// Writes the files, over those that are there when `force` says so.
+fn write_over(root: &Path, files: &BTreeMap<String, String>, force: bool) -> Result<()> {
+    let mut new = files.clone();
+    if force {
+        for (name, source) in files {
+            if exists(&root.join(name))? {
+                plan::replace(root, name, source)?;
+                new.remove(name);
+            }
+        }
+    }
+    write(root, &new)
 }
 
 pub(crate) fn write(root: &Path, files: &BTreeMap<String, String>) -> Result<()> {
@@ -240,7 +386,14 @@ fn deploys(kind: &str) -> bool {
 
 pub(crate) fn run(args: &[String], human: bool) -> Result<Value> {
     if args.is_empty() || args == ["--list"] {
-        let templates:Vec<_>=TEMPLATES.iter().map(|(key,path,description,_)|json!({"type":key,"path":path,"description":description})).collect();
+        let mut templates:Vec<_>=TEMPLATES.iter().map(|(key,path,description,_)|json!({"type":key,"path":path,"description":description})).collect();
+        if let Ok(root) = project() {
+            for (kind, path) in own::listed(&root) {
+                templates.push(
+                    json!({"type":kind,"path":path,"description":"A template of this project"}),
+                );
+            }
+        }
         return Ok(
             json!({"templates":templates,"projects":["app","lib"],"profiles":["web","api","fullstack","desktop","issues"]}),
         );
@@ -260,7 +413,7 @@ pub(crate) fn run(args: &[String], human: bool) -> Result<Value> {
         return crate::starters::create(profile, Path::new(dir), false);
     }
     if kind != "templates" && !deploys(kind) && !TEMPLATES.iter().any(|t| t.0 == kind) {
-        return Err(invalid());
+        return own::run(&project()?, kind, rest)?.ok_or_else(invalid);
     }
     let root = project()?;
     if deploys(kind) {
@@ -268,20 +421,41 @@ pub(crate) fn run(args: &[String], human: bool) -> Result<Value> {
     }
     if kind == "templates" || kind == "component" && rest.iter().any(|s| s == "--for") {
         let dry = rest.iter().any(|s| s == "--dry-run");
-        let names: Vec<_> = rest.iter().filter(|s| *s != "--dry-run").cloned().collect();
-        return samples(&root, kind, &names, dry);
+        let force = rest.iter().any(|s| s == "--force");
+        let names: Vec<_> = rest
+            .iter()
+            .filter(|s| !matches!(s.as_str(), "--dry-run" | "--force"))
+            .cloned()
+            .collect();
+        return samples(&root, kind, &names, dry, force, None, &BTreeMap::new());
     }
     let mut words = words::Words::parse(kind, rest)?;
     let single = TEMPLATES
         .iter()
         .any(|t| t.0 == kind && !t.1.contains("{{file}}"));
-    if single && words.name.is_none() && words.flags.is_empty() {
-        return samples(&root, kind, &[], words.dry);
+    if single && words.name.is_none() && words.flags.keys().all(|f| f == "--force") {
+        return samples(
+            &root,
+            kind,
+            &[],
+            words.dry,
+            words.has("--force"),
+            None,
+            &words.flags,
+        );
     }
     words.ask(human)?;
     let made = kinds::plan(&root, &words).and_then(|plan| match plan {
         Some(plan) => plan.finish(&root, &words, human),
-        None => samples(&root, kind, words.name.as_slice(), words.dry),
+        None => samples(
+            &root,
+            kind,
+            words.name.as_slice(),
+            words.dry,
+            words.has("--force"),
+            words.value("--dir"),
+            &words.flags,
+        ),
     });
     made.map_err(|mut e| {
         // The path of a file as the user knows it, from the project.
@@ -295,10 +469,33 @@ pub(crate) fn run(args: &[String], human: bool) -> Result<Value> {
 }
 
 /// Files with the plain text of a template.
-fn samples(root: &Path, kind: &str, names: &[String], dry: bool) -> Result<Value> {
-    let files = generate(root, kind, names)?;
+fn samples(
+    root: &Path,
+    kind: &str,
+    names: &[String],
+    dry: bool,
+    force: bool,
+    dir: Option<&str>,
+    flags: &BTreeMap<String, String>,
+) -> Result<Value> {
+    let files = generate(root, kind, names, force, dir, flags)?;
+    // With `--add` the libraries come first, checked in a copy of the project.
+    if flags.contains_key("--add") {
+        let mut words = words::Words::parse(kind, &["--add".to_owned()])?;
+        words.dry = dry;
+        if force {
+            words.flags.insert("--force".into(), String::new());
+        }
+        let plan = plan::Plan {
+            new: files,
+            alone: true,
+            written: vec![],
+            ..plan::Plan::default()
+        };
+        return plan.finish(root, &words, false);
+    }
     if !dry {
-        write(root, &files)?;
+        write_over(root, &files, force)?;
     }
     let mut result =
         json!({"directory":root,"files":files.keys().collect::<Vec<_>>(),"dryRun":dry});
@@ -311,9 +508,13 @@ fn samples(root: &Path, kind: &str, names: &[String], dry: bool) -> Result<Value
         "kscript/component",
         "kscript/database",
         "kscript/desktop",
+        "kscript/docker",
         "kscript/document",
         "kscript/html",
         "kscript/job",
+        "kscript/mail",
+        "kscript/migration",
+        "kscript/orm",
         "kscript/queue",
         "kscript/terminal",
         "kscript/view",
@@ -335,10 +536,13 @@ pub(crate) fn display(result: &Value) {
         println!(
             "KScript Make\n\n  kscript make TYPE NAME [name:type ...] [--dry-run]\n  kscript make model Book title:string pages:int --all\n  kscript make route /about --view About\n  kscript make component NAME --for window|terminal|document\n  kscript make app DIR [--web|--api|--fullstack|--desktop|--issues]\n  kscript make docker\n  kscript make deploy --to server\n  kscript make lib NAME DIR\n"
         );
-        for &(key, path, description, _) in TEMPLATES {
+        for item in result["templates"].as_array().into_iter().flatten() {
+            let text = |key: &str| terminal::clean(item[key].as_str().unwrap_or_default());
             println!(
-                "  {key:<13} {description:<48} {}",
-                path.replace("{{file}}", "…")
+                "  {:<13} {:<48} {}",
+                text("type"),
+                text("description"),
+                text("path").replace("{{file}}", "…")
             );
         }
         #[cfg(feature = "ide")]

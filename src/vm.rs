@@ -671,13 +671,26 @@ impl Program {
 
     /// Runs the one body of an expression on copies of a paused frame's values.
     /// `None` when the observer ended it.
+    /// A word of the program's table.
+    #[cfg(feature = "debug")]
+    pub(crate) fn word(&self, at: u32) -> String {
+        self.strings
+            .get(at as usize)
+            .map(|word| word.to_string())
+            .unwrap_or_default()
+    }
+
     #[cfg(feature = "debug")]
     pub(crate) fn evaluate(
         &self,
         body: usize,
         locals: Vec<Val>,
+        theirs: bool,
         observer: &mut Observer<'_>,
     ) -> Result<Option<Val>, String> {
+        // For a person's question, the paused program's function values run:
+        // the same files compile to the same bodies.
+        let _theirs = runtime::Theirs::new(theirs);
         self.execute(
             &mut Frame {
                 body,
