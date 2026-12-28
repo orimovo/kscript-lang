@@ -122,26 +122,39 @@ fn a_hidden_set_from_the_command_line_stays_covered() {
 
 #[test]
 fn the_deadline_stops_the_sorting_of_a_set_of_structs() {
-    let folder = Folder::new(
-        r#"struct P { big: list<int>, z: int }
+    // Only a build with the host has `--deadline`. One without it has nothing
+    // that stops a sort, so there a smaller set of the same shape is sorted to
+    // its end.
+    let hosted = cfg!(feature = "host");
+    let (length, items) = if hosted { (20000, 4000) } else { (200, 40) };
+    let folder = Folder::new(&format!(
+        r#"struct P {{ big: list<int>, z: int }}
 var big: list<int> = []
 var n = 0
-while n < 20000 {
+while n < {length} {{
     big->push(n)
     n += 1
-}
+}}
 var all: list<P> = []
 n = 0
-while n < 4000 {
+while n < {items} {{
     all->push(P(big: big, z: n * 7919 % 4001))
     n += 1
-}
+}}
 let kept: set<P> = all
 echo kept.length
-"#,
-    );
+"#
+    ));
     let began = std::time::Instant::now();
     let (status, data) = folder.kscript(&["run", "main.kscript", "--deadline", "1"]);
+    if !hosted {
+        assert_eq!(status, Some(2), "{data}");
+        assert_eq!(data["diagnostics"][0]["code"], "KS_USAGE", "{data}");
+        let (status, data) = folder.kscript(&["run", "main.kscript"]);
+        assert_eq!(status, Some(0), "{data}");
+        assert_eq!(data["result"]["output"], items.to_string(), "{data}");
+        return;
+    }
     assert_eq!(status, Some(3), "{data}");
     assert_eq!(data["diagnostics"][0]["code"], "KS_TIMEOUT", "{data}");
     let took = began.elapsed();
