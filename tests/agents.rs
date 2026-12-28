@@ -113,6 +113,12 @@ mod developer {
         );
         p.write("team/rules.md", "<!-- kscript agents: end -->");
         p.agents(&["--print"], 3);
+        // A colon names a drive or a stream on Windows.
+        p.write(
+            "kscript.json",
+            r#"{"schemaVersion":1,"main":"start.kscript","agents":["team/a:b.md"]}"#,
+        );
+        p.agents(&["--print"], 3);
     }
 
     #[test]

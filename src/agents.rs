@@ -177,7 +177,7 @@ fn own_text(root: &Path) -> Result<String> {
             && name
                 .split('/')
                 .all(|part| !part.is_empty() && !part.starts_with('.'))
-            && !name.contains('\\');
+            && !name.contains(['\\', ':']);
         for part in name.split('/') {
             path.push(part);
             // No link leads the text out of the project.

@@ -24,7 +24,10 @@ class Profiles(unittest.TestCase):
             dev, flags = profile.recipe("dev", system, arch)
             self.assertEqual(dev[-3:], ["--features", "host,mcp,fmt,lsp,debug,ide,fast-build", "--bins"])
             self.assertEqual(dev[:2] == ["bash", "tools/debian12.sh"], system == "Linux")
-            if system in ("Linux", "Windows") and arch == "X64":
+            if (system, arch) == ("Linux", "X64"):
+                self.assertEqual(flags, {"CARGO_PROFILE_RELEASE_LTO": "thin", "CARGO_PROFILE_RELEASE_CODEGEN_UNITS": "4",
+                                         "CARGO_PROFILE_RELEASE_OPT_LEVEL": "z"})
+            elif (system, arch) == ("Windows", "X64"):
                 self.assertEqual(flags, {"CARGO_PROFILE_RELEASE_LTO": "thin", "CARGO_PROFILE_RELEASE_CODEGEN_UNITS": "16"})
             else:
                 self.assertEqual(flags, {"CARGO_PROFILE_RELEASE_LTO": "off", "CARGO_PROFILE_RELEASE_CODEGEN_UNITS": "64",

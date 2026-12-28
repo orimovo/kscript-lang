@@ -156,14 +156,7 @@ fn placed(root: &Path, pattern: &str, file: &str, dir: Option<&str>) -> Result<S
         return Ok(path);
     };
     let other = other.trim_end_matches('/');
-    let plain = |part: &str| {
-        !matches!(part, "" | "." | "..")
-            && part.len() <= 64
-            && part
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-    };
-    if other.split('/').count() > 6 || !other.split('/').all(plain) {
+    if !below(other) {
         return Err(words::refused(
             "This is no folder of the project",
             "Write folders in letters, digits, - and _, such as app/models",
@@ -181,9 +174,25 @@ fn moved(root: &Path, folder: &str) -> Option<String> {
     manifest["paths"][key].as_str().map(str::to_owned)
 }
 
-/// The folder of `models`, `policies` and the like in this project.
+/// The folder of `models`, `policies` and the like in this project. One of
+/// `paths` that leads elsewhere counts for nothing here, and `make` refuses it
+/// where it would write.
 fn folder(root: &Path, usual: &str) -> String {
-    moved(root, usual).unwrap_or_else(|| usual.to_owned())
+    moved(root, usual)
+        .filter(|other| below(other.trim_end_matches('/')))
+        .unwrap_or_else(|| usual.to_owned())
+}
+
+/// Plain folders below the project.
+fn below(folders: &str) -> bool {
+    let plain = |part: &str| {
+        !matches!(part, "" | "." | "..")
+            && part.len() <= 64
+            && part
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+    };
+    folders.split('/').count() <= 6 && folders.split('/').all(plain)
 }
 
 /// The template of the project for this type, if there is one.
@@ -559,9 +568,9 @@ pub(crate) fn display(result: &Value) {
                     println!("  {}", terminal::clean(line));
                 }
             } else if result["dryRun"] == true {
-                println!("Would create  {path}");
+                println!("Would create  {}", terminal::clean(path));
             } else {
-                println!("Created  {path}");
+                println!("Created  {}", terminal::clean(path));
             }
         }
     }
