@@ -5,10 +5,15 @@
 use crate::json::json;
 use crate::{
     modules::Module,
+    syntax::{self, S, Stmt, diagnostic_at},
+};
+#[cfg(feature = "lsp")]
+use crate::{
     naming::{Item, visit},
-    syntax::{self, E, Expr, Function, S, Stmt, diagnostic_at},
+    syntax::{E, Expr, Function},
 };
 use serde_json::Value;
+#[cfg(any(feature = "lsp", test))]
 use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, Default)]
@@ -701,6 +706,7 @@ fn check_entry(
     }
 }
 
+#[cfg(feature = "lsp")]
 fn warning(
     code: &str,
     severity: &str,
@@ -719,6 +725,7 @@ fn warning(
     item
 }
 
+#[cfg(feature = "lsp")]
 /// Whether a call of `old` is, as written, a call of `new`: `old` does nothing
 /// but pass what it was given on to `new`, both take and give the same, neither
 /// has a guard or an add-on, and nothing in the file makes either name mean
@@ -787,6 +794,7 @@ fn forwards(module: &Module, old: &str, new: &str) -> bool {
     only_called(source, old) && only_called(source, new)
 }
 
+#[cfg(feature = "lsp")]
 /// Whether the body of `f` is `return new(its parameters)` and nothing else.
 fn passes_on(f: &Function, new: &str) -> bool {
     let [
@@ -810,6 +818,7 @@ fn passes_on(f: &Function, new: &str) -> bool {
             .all(|(arg, p)| arg.label.is_none() && named(&arg.value, &p.name))
 }
 
+#[cfg(feature = "lsp")]
 /// How many functions of the program are called `name`, wherever they stand.
 fn functions_called(stmts: &[Stmt], name: &str) -> usize {
     let mut found = 0;
@@ -825,6 +834,7 @@ fn functions_called(stmts: &[Stmt], name: &str) -> usize {
     found
 }
 
+#[cfg(feature = "lsp")]
 /// Whether `name` is never bound to anything: each place that has the word
 /// calls it or declares the function. Comment lines and the `use:` of an
 /// attribute do not count.
@@ -849,6 +859,7 @@ fn only_called(source: &str, name: &str) -> bool {
         })
 }
 
+#[cfg(feature = "lsp")]
 /// Deprecation and experimental use sites, and thrown types missing from
 /// `@throws`, in the entry module. Only qualified imports, local names and
 /// arrow methods whose name no other candidate shares are resolved.
