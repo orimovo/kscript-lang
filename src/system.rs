@@ -960,7 +960,8 @@ pub fn configure_test(flags: &[String]) -> Result<(), String> {
     HOST.with_borrow_mut(|host| {
         host.ask = false;
         host.apps = apps.map(Some);
-        host.computer = test_has_computer();
+        // A program that a test starts has it from its own flags.
+        host.computer |= test_has_computer();
     });
     Ok(())
 }

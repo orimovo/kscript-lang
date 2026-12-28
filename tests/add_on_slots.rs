@@ -258,6 +258,91 @@ fn packages_never_share_a_slot() {
     );
 }
 
+// `forget` drops what a function keeps. The function that is worked out again
+// prints, so the output tells which calls ran it.
+#[test]
+fn forget_drops_what_a_function_keeps() {
+    let source = r#"import 'acme/keep' { cache }
+
+fn rates(currency: string): int->cache() {
+    echo "rates {currency}"
+    return currency.length
+}
+fn names(): int->cache() {
+    echo "names"
+    return 1
+}
+fn all(): string => "{rates("EUR")}{rates("SEK")}{names()}"
+
+echo all()
+echo all()
+forget(rates, "SEK")
+echo all()
+forget(rates)
+echo all()
+"#;
+    let app = App::new();
+    app.put("main.kscript", source);
+    app.lock();
+    let expected = [
+        "rates EUR",
+        "rates SEK",
+        "names",
+        "331",
+        "331",
+        "rates SEK",
+        "331",
+        "rates EUR",
+        "rates SEK",
+        "331",
+    ]
+    .join("\n");
+    let (ok, data) = app.cli(&["run", "main.kscript"]);
+    assert!(ok, "{data}");
+    assert_eq!(data["result"]["output"], expected);
+    let binary = app.0.join(format!("app{}", std::env::consts::EXE_SUFFIX));
+    let (ok, data) = app.cli(&["build", "main.kscript", "--out", binary.to_str().unwrap()]);
+    assert!(ok, "{data}");
+    let built = Command::new(binary).output().unwrap();
+    assert_eq!(
+        String::from_utf8(built.stdout).unwrap(),
+        format!("{expected}\n")
+    );
+    // A function of that name is the program's own.
+    app.put(
+        "main.kscript",
+        "fn forget(n: int): int => n + 1\necho forget(1)\n",
+    );
+    app.lock();
+    let (ok, data) = app.cli(&["run", "main.kscript"]);
+    assert!(ok, "{data}");
+    assert_eq!(data["result"]["output"], "2");
+}
+
+#[test]
+fn forget_takes_a_function_that_keeps_and_all_its_arguments_or_none() {
+    let app = App::new();
+    let head = "import 'acme/keep' { cache }\nfn rates(c: string): int->cache() => c.length\nfn plain(): int => 1\n";
+    for call in [
+        "forget()",
+        "forget(plain)",
+        "forget(\"rates\")",
+        "forget(rates, \"a\", \"b\")",
+    ] {
+        app.put("main.kscript", &format!("{head}{call}\n"));
+        let (ok, data) = app.cli(&["lock", "main.kscript"]);
+        assert!(!ok, "{call}");
+        assert_eq!(
+            data["diagnostics"][0]["code"], "KS_ADDON_SLOT",
+            "{call}: {data}"
+        );
+    }
+    app.put("main.kscript", &format!("{head}forget(rates, 1)\n"));
+    let (ok, data) = app.cli(&["lock", "main.kscript"]);
+    assert!(!ok);
+    assert_eq!(data["diagnostics"][0]["code"], "KS_TYPE", "{data}");
+}
+
 /// Parity row 01-097: each worker of a site has the rights of the run.
 #[test]
 fn every_worker_of_a_site_may_read_the_computer_when_the_run_may() {
