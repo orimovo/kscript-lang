@@ -161,7 +161,13 @@ Removing the runtime grant produces `KS_GRANT`. Editing the library makes `--loc
 
 ## A package from GitHub
 
-The compiler reads such a line and checks the folder against it. **Nothing fetches yet**: `lib add`, `restore` and `update` for these packages are planned.
+The compiler reads such a line and checks the folder against it.
+
+```sh
+kscript lib add acme/slugs@1f0c2b7e9d4a4c3b8a6f5e4d3c2b1a0987654321
+```
+
+`lib add` takes a whole commit. It fetches `kscript.json`, `src/index.kscript`, the `parts` and `LICENSE` of it from `raw.githubusercontent.com` over HTTPS, writes them to the folder and adds the line with the digest of what came. Nothing of the package runs, no hook exists, and the line gets no right: read the code, then write the rights beside the line yourself. The digest is of the first download, so it says that the bytes stayed the same and nothing about who wrote them. Commit the folder with the project. `restore` and `update` for these packages are planned.
 
 ```text
 "acme/slugs": {"version": "1.2.0", "commit": "<40 hex>", "sha256": "<64 hex>", "host": ["env:API_KEY"]}
