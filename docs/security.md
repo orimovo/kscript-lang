@@ -748,7 +748,7 @@ Compare the same operations with the same initial privileges. For example, try a
 {"schemaVersion": 1, "build": {"files": ["pages", "pictures/logo.png", "data/rates.csv"]}}
 ```
 
-Started without `--read`, the program reads a carried file by its name in the list, such as `data/rates.csv`, with what reads a whole file or a part of one: a package still needs its `read` right in `kscript.json`. Only an exact name is found. With `--read` the disk answers, as before. Writing, the network, a database and every other right are still asked at the start. ⚠️ `hostReadLines`, `hostStat`, `hostList` and `--public` do not see carried files yet.
+Started without `--read`, the program reads a carried file by its name in the list, such as `data/rates.csv`, with what reads a file, its lines, its size or a list of a folder: a package still needs its `read` right in `kscript.json`. Only an exact name is found. With `--read` the disk answers, as before. Writing, the network, a database and every other right are still asked at the start. A carried file has no time of change (0). ⚠️ `--public` does not serve carried files.
 
 | Question | Answer |
 | --- | --- |
