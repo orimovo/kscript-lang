@@ -1,6 +1,6 @@
 # Language: old KScript against native
 
-[All areas](README.md). 107 of 129 work.
+[All areas](README.md). 108 of 129 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -30,7 +30,7 @@
 | 01-024 | Extra methods on built-in and own types: extend | ✅ Works |  | export fn shout(self: string): string, then "a"->shout() after an import (docs/language.md:2248) Test: tests/extensions.rs |  |  |
 | 01-025 | Extend: override a method, or load a folder for the whole project | ✅ Works, written differently |  | A clash is refused and each file imports the extension it uses Test: tests/extensions.rs |  |  |
 | 01-026 | Own extension in the same file as a method | ✅ Works | medium | A `self:` function is a method in its own file too: "a"->shout() Test: tests/own_methods.rs |  |  |
-| 01-027 | spawn: run work in the background | 🔨 Partly | medium | parallel { a: f(), b: g() } waits for both; long work goes to kscript/queue (docs/language.md:827) | parallel allows pure work and reads only: no output, writes or processes (KS_PARALLEL). No fire and forget in a script | docs/compiler.md:115 plans spawn and await. Before 1.0? |
+| 01-027 | spawn: run work in the background | ✅ Works | medium | `let t = spawn work()` and `await t`, under the rules of parallel (tests/language.rs) | | |
 | 01-028 | wait: pause a script | 🔨 Partly | medium | kscript/process with the system program: process.run(["0.3"], timeout: 1m), run with --exec /bin/sleep. Queues have delays and pollMilliseconds | No sleep in the language or a library. The way round starts a program for each wait, needs a grant that takes the only --exec place, and does not work on Windows. So polling and a wait between tries are awkward | Where does sleep live, and what grants it? |
 | 01-029 | collection and item: build data as markup | ➖ Dropped |  | list and map literals |  |  |
 | 01-030 | The kscript root element | ➖ Dropped |  | a file is the script |  |  |

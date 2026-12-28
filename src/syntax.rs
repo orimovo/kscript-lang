@@ -452,6 +452,10 @@ pub enum E {
     Map(Vec<(String, Expr)>, Vec<(usize, usize)>),
     /// `parallel { name: value }`. The operand is the `Map` of its entries.
     Parallel(Box<Expr>),
+    /// `spawn work()`, the value of a `let`.
+    Spawn(Box<Expr>),
+    /// `await name`, of a name that `spawn` gave.
+    Await(Box<Expr>),
     Unary(String, Box<Expr>),
     Binary(Box<Expr>, String, Box<Expr>),
     Ternary(Box<Expr>, Box<Expr>, Box<Expr>),
@@ -5397,6 +5401,19 @@ impl<'a> Parser<'a> {
                 self.match_expression()
             }
             "parallel" if self.parallel_block() => self.parallel(),
+            "spawn" if self.takes_name() => {
+                self.bump();
+                Ok(E::Spawn(Box::new(self.expr(0)?)))
+            }
+            "await" if self.takes_name() => {
+                self.bump();
+                let t = self.bump();
+                Ok(E::Await(Box::new(Expr {
+                    start: t.start,
+                    end: t.end,
+                    kind: E::Name(t.text.into()),
+                })))
+            }
             "throw" => self.thrown(),
             "null" => {
                 self.bump();
@@ -5560,6 +5577,16 @@ impl<'a> Parser<'a> {
                 .tokens
                 .windows(2)
                 .any(|pair| pair[0].text == "as" && pair[1].text == "parallel")
+    }
+
+    // Contextual, as `parallel` is: a name stands on the same line.
+    fn takes_name(&self) -> bool {
+        let next = self.ahead(1);
+        self.word_follows()
+            && !matches!(
+                next,
+                "and" | "or" | "in" | "is" | "as" | "if" | "else" | "catch" | "with" | "where"
+            )
     }
 
     fn parallel(&mut self) -> Result<E> {

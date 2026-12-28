@@ -1455,3 +1455,35 @@ echo "{post.numbers} {none}"
     Script::new("let t: set<int> = []\nt->add(1)\n").fails("check", "KS_IMMUTABLE");
     Script::new("struct A { x: int }\nlet t: set<A> = []\necho t\n").fails("check", "KS_TYPE");
 }
+
+#[test]
+fn spawn_gives_a_value_that_only_await_reads() {
+    let source = "fn double(n: int): int => n * 2\nlet a = spawn double(1)\nlet b = spawn double(2)\nlet c = spawn double(await a) + await b\necho await a + await b + await c\nlet spawn = 3\nlet await = 4\necho spawn + await\n";
+    let s = Script::new(source);
+    assert_eq!(s.run(), "14\n7");
+    s.native(&s.0.join("main.test.kscript"), "14\n7\n", 0);
+    let d = "fn d(n: int): int => n\n";
+    for (rest, code) in [
+        ("let a = spawn d(1)\necho a\n", "KS_PARALLEL"),
+        ("let a = 1\necho await a\n", "KS_PARALLEL"),
+        ("var a = spawn d(1)\n", "KS_PARALLEL"),
+        ("echo spawn d(1)\n", "KS_PARALLEL"),
+        (
+            "var v = 1\nlet a = spawn d(v)\necho await a\n",
+            "KS_PARALLEL",
+        ),
+        (
+            "fn p(): int {\n    echo 1\n    return 1\n}\nlet a = spawn p()\necho await a\n",
+            "KS_PARALLEL",
+        ),
+        ("let a: string = spawn d(1)\n", "KS_TYPE"),
+        ("let a = spawn d(1)\nlet a = 2\n", "KS_DUPLICATE"),
+    ] {
+        Script::new(&format!("{d}{rest}")).fails("check", code);
+    }
+    // A failure of the work comes out where it is spawned.
+    let s = Script::new(
+        "fn f(n: int): float => 1 / n\nlet a = spawn f(0) catch Math => -1\necho await a\nlet b = spawn f(0)\necho 'not reached'\n",
+    );
+    s.fails("run", "KS_DIV_ZERO");
+}

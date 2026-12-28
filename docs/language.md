@@ -1262,6 +1262,26 @@ echo "{summary.heading} ({summary.estimate})"
 
 The check is conservative: what it cannot prove, it refuses. A callback written in place, such as `items->map(fn(x) => x + 1)`, is allowed. `parallel` is contextual: it stays an ordinary name elsewhere, and an import named `parallel` keeps its library block.
 
+## Spawn and await
+
+`let t = spawn work()` starts a value, and `await t` reads it. The work follows the rules of a [parallel entry](#parallel-blocks): pure work and reads only. `spawn`s on lines one after another start their reads together. Calculations do not run at the same time.
+
+```kscript
+fn total(rows: list<int>): int => rows->sum()
+
+let a = spawn total([1, 2])
+let b = spawn total([3])
+echo await a + await b
+```
+
+| Rule | Detail |
+| --- | --- |
+| Reading | Only `await` reads what `spawn` gave. `spawn` stands only as the value of a `let` |
+| Ending | The work ends where it is spawned, so nothing is left running at the end of a scope |
+| Failures | A failure of the work comes out at the `spawn`. Write `catch` there, as in `spawn work() catch Math => 0` |
+
+Both words are contextual and stay ordinary names elsewhere.
+
 ## Script arguments
 
 A script's `main` receives the words typed after the file's name. Its parameters say what each word must be.

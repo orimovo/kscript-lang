@@ -353,9 +353,12 @@ fn enclosing_call<'a>(e: &'a Expr, at: usize) -> Option<&'a E> {
             _ => None,
         }),
         E::Map(items, _) => items.iter().find_map(|(_, item)| visit(item)),
-        E::Throw(Some(item)) | E::Unary(_, item) | E::Property(item, ..) | E::Parallel(item) => {
-            visit(item)
-        }
+        E::Throw(Some(item))
+        | E::Unary(_, item)
+        | E::Property(item, ..)
+        | E::Parallel(item)
+        | E::Spawn(item)
+        | E::Await(item) => visit(item),
         E::Catch(left, _, right) => visit(left).or_else(|| visit(right)),
         E::Match(input, cases, fallback) => visit(input)
             .or_else(|| {

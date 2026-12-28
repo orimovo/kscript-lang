@@ -436,6 +436,8 @@ struct Binding {
     model: Option<queries::Model>,
     // A `let` or `const` of texts that are written in the program.
     written: bool,
+    // `spawn` gave it, so only `await` reads it.
+    task: bool,
     #[cfg(feature = "debug")]
     start_pc: usize,
 }
@@ -3180,6 +3182,7 @@ impl Compiler<'_, '_> {
                     name.into(),
                     Binding {
                         written: false,
+                        task: false,
                         slot,
                         kind,
                         mutable,
@@ -3234,6 +3237,7 @@ impl Compiler<'_, '_> {
             "any".into(),
             Binding {
                 written: false,
+                task: false,
                 slot,
                 kind: SKIPPED.into(),
                 mutable: false,
@@ -3256,12 +3260,15 @@ impl Compiler<'_, '_> {
                 "This arm skips a field with any. Name the field to read it",
             ));
         }
-        self.scopes
-            .iter()
-            .rev()
-            .find_map(|scope| scope.get(name))
-            .cloned()
-            .ok_or_else(|| self.unknown_name(name))
+        match self.scopes.iter().rev().find_map(|scope| scope.get(name)) {
+            Some(binding) if binding.task => Err(err(
+                "KS_PARALLEL",
+                self.at,
+                "spawn gave this: read it with await",
+            )),
+            Some(binding) => Ok(binding.clone()),
+            None => Err(self.unknown_name(name)),
+        }
     }
     fn cast(&mut self, actual: &str, expected: &str, value: Option<&Expr>) -> Result<()> {
         // A number written where a decimal goes is read from its digits, so
@@ -3835,7 +3842,10 @@ impl Compiler<'_, '_> {
         Ok(())
     }
     fn each_statement(&mut self, body: &[Stmt]) -> Result<()> {
-        for stmt in body {
+        let mut rest = body;
+        while let Some((stmt, after)) = rest.split_first() {
+            let here = rest;
+            rest = after;
             self.at = (stmt.start, stmt.end);
             #[cfg(feature = "debug")]
             if let Some(info) = &mut self.debug
@@ -3885,6 +3895,10 @@ impl Compiler<'_, '_> {
                     ty: declared,
                     value,
                 } => {
+                    if mode == "let" && matches!(value.kind, E::Spawn(_)) {
+                        rest = &here[self.spawn(here)?..];
+                        continue;
+                    }
                     // `let g = fn(x) => ...`, `let g = double` or `let g = lib.double`
                     // name a function. Calls expand or call it, as for a local function.
                     if mode == "let"
@@ -5282,6 +5296,11 @@ impl Compiler<'_, '_> {
                 }
             }
             E::Parallel(entries) => return self.parallel(entries),
+            E::Spawn(_) => {
+                let message = "spawn starts the value of a let, as in let t = spawn work()";
+                return Err(err("KS_PARALLEL", span(e), message));
+            }
+            E::Await(name) => return self.awaited(name),
             E::Map(items, spans) => {
                 self.untyped_map(items, spans, None, span(e))?;
                 "map"
