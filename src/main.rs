@@ -913,7 +913,15 @@ fn command(
         "run" if live => Ok(Value::String(run()?)),
         "run" if extra.is_empty() => Ok(printed(run()?)),
         "check" => {
+            #[cfg(feature = "lsp")]
             let found = lint::warnings(&modules, &compiled.notes)?;
+            // Warnings are for whoever writes the program: this build lists
+            // mistakes, and never passes where a warning was to fail.
+            #[cfg(not(feature = "lsp"))]
+            let found: Vec<Value> = match lint::asks_to_fail(&modules[0]) {
+                true => return Err(diagnostic("KS_LINT_UNAVAILABLE", NO_WARNINGS)),
+                false => lint::skipped(&modules, &compiled.notes),
+            };
             // F23: the files folders and the bootstrap block loaded.
             let loaded: Vec<_> = modules[0]
                 .imports
@@ -1999,6 +2007,10 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         fix = taken("--fix");
         strict = taken("--warnings-as-errors");
     }
+    #[cfg(not(feature = "lsp"))]
+    if strict {
+        return Err(diagnostic("KS_LINT_UNAVAILABLE", NO_WARNINGS));
+    }
     if fix && !implicit && environment == "prod" {
         return Err(diagnostic(
             "KS_TOOL_ENVIRONMENT",
@@ -2346,6 +2358,9 @@ fn docs_beside(args: &mut Vec<String>) -> Result<Option<Beside>> {
     Ok(Some(Beside(child)))
 }
 
+#[cfg(not(feature = "lsp"))]
+const NO_WARNINGS: &str = "Warnings need the developer CLI. This one lists mistakes.";
+
 fn main() -> ExitCode {
     runtime::watch_crashes();
     // Before anything reads the words: they are those of another program.
@@ -2409,6 +2424,7 @@ fn main() -> ExitCode {
                     | "KS_TIMEOUT"
                     | "KS_TOOL_ENVIRONMENT"
                     | "KS_FIX_UNAVAILABLE"
+                    | "KS_LINT_UNAVAILABLE"
                     | "KS_JOBS_NOW",
                 ) => 3,
                 _ => found_status(),
