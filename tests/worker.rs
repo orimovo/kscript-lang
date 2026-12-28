@@ -528,6 +528,13 @@ fn a_built_worker_ends_between_two_jobs() {
         let (code, _) = jobs.work(program, 100_000, &["--max-time", "1"]);
         assert_eq!(code, Some(0));
         assert!((1..30).contains(&started.elapsed().as_secs()));
+        for none in [
+            &["--max-time", "0"][..],
+            &["--max-time=-5"],
+            &["once", "Send", "0"],
+        ] {
+            assert_eq!(jobs.work(program, 0, none).0, Some(2), "{none:?}");
+        }
     }
 }
 
@@ -545,19 +552,20 @@ export fn perform(self: Spec, data: map): bool => self->handle(data)
 /// out of time.
 const TIMED_WORKER: &str = r#"import "kscript/job" as kjob
 import "kscript/queue" as store
-export struct Turn { code: int, job: string, data: map, task: string, limit: duration?, why: store.Reason? }
+export struct Turn { code: int, job: string, data: map, task: string, limit: duration?, why: store.Reason?, held: string }
 export fn take(jobs: list<kjob.Spec>, command: string?, names: string?, log: string, hooks: list<string> = []): Turn {
     if command != null and command->startsWith("expired ") {
-        echo "settled {command} for {hooks->join(",")}"
-        return Turn(code: 0, job: "Send", data: {n: 0}, task: "", limit: null, why: {code: "timeout"})
+        let kept = command->endsWith("secret-lease")
+        echo "settled {command->split("\n")[0]} {kept} for {hooks->join(",")}"
+        return Turn(code: 0, job: "Send", data: {n: 0}, task: "", limit: null, why: {code: "timeout"}, held: "")
     }
     let words = (names ?? "Send:1")->split(":")
-    return Turn(code: 0, job: words[0], data: {n: words[1]->toInt()}, task: "job {words[0]} #7 mail", limit: 1s, why: null)
+    return Turn(code: 0, job: words[0], data: {n: words[1]->toInt()}, task: "job {words[0]} #7 mail", limit: 1s, why: null, held: "secret-lease")
 }
 export fn settle(turn: Turn, answer: store.Answer, log: string): int => 0
 export fn closing(turn: Turn, answer: store.Answer, log: string): Turn {
     echo "closed {answer.ok}"
-    return Turn(code: 0, job: turn.job, data: turn.data, task: "", limit: null, why: answer.ok ? null : {code: answer.code})
+    return Turn(code: 0, job: turn.job, data: turn.data, task: "", limit: null, why: answer.ok ? null : {code: answer.code}, held: "")
 }
 export fn hookThrew(job: string, err: any) { echo "{job} hook threw {err.type}" }
 export fn answered(ok: bool): store.Answer => {ok: ok, code: ""}
@@ -612,9 +620,17 @@ fn a_job_has_a_time_limit_and_is_told_that_it_failed() {
         let (_, said) = jobs.work(program, 0, &["once", "--queue", "Send:1"]);
         assert!(started.elapsed() < Duration::from_secs(15));
         assert!(
-            said.starts_with("settled expired job Send #7 mail for Send\nfailed 0 timeout\n"),
+            said.starts_with("settled expired job Send #7 mail true for Send\nfailed 0 timeout\n"),
             "{said}"
         );
+        // Only the first line of a job is told: the other holds its lease.
+        let output = jobs
+            .command(program, 0, &["once", "--queue", "Send:1"])
+            .output()
+            .unwrap();
+        let errors = String::from_utf8_lossy(&output.stderr);
+        assert!(errors.contains("job Send #7 mail"), "{errors}");
+        assert!(!errors.contains("secret-lease"), "{errors}");
     }
     // Only the worker's own file gives a task its time.
     jobs.0.write("main.kscript", "hostRunning(\"job x\", 1s)\n");

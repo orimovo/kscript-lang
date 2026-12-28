@@ -68,7 +68,8 @@ fn turn(n: usize, name: &str, has: &Has) -> String {
     let handled = format!("call{n}(turn.data)");
     let (begin, end) = match has.limit {
         true => (
-            "hostRunning(turn.task, turn.limit ?? 0s)\n",
+            // The second line stays in this process: see `system::told`.
+            "hostRunning(turn.task == \"\" ? \"\" : \"{turn.task}\\n{turn.held}\", turn.limit ?? 0s)\n",
             "hostRunning(\"\", 0s)\n",
         ),
         false => ("", ""),

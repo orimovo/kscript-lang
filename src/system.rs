@@ -387,17 +387,19 @@ pub(crate) fn told(
         host.run_task("", 0);
         (task, late)
     });
+    // A job comes with a second line, which holds its payload and its lease.
+    let named = task.lines().next().unwrap_or_default();
     match code {
         "KS_STEP_LIMIT" if !task.is_empty() => {
-            crate::log::ran_out("task ran out of steps", &task, "--steps");
+            crate::log::ran_out("task ran out of steps", named, "--steps");
         }
         // `kscript/worker` names a job with a time limit so. The attempt is
-        // settled in a turn of its own.
+        // settled in a turn of its own, with what stayed in this process.
         "KS_TIMEOUT" if late && task.starts_with(JOB) => {
             crate::runtime::expire(&task);
-            crate::log::ran_out("job ran out of time", &task, "timeout");
+            crate::log::ran_out("job ran out of time", named, "timeout");
         }
-        "KS_TIMEOUT" if late => crate::log::ran_out("task ran out of time", &task, "lease"),
+        "KS_TIMEOUT" if late => crate::log::ran_out("task ran out of time", named, "lease"),
         _ => {}
     }
     if crate::runtime::logged() {
