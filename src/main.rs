@@ -37,6 +37,8 @@ mod currencies;
 mod debug;
 #[cfg(all(feature = "host", feature = "ide"))]
 mod details;
+#[cfg(all(feature = "host", feature = "ide"))]
+mod dev_run;
 #[cfg(feature = "host")]
 mod disk;
 #[cfg_attr(not(feature = "lsp"), allow(dead_code))]
@@ -2442,6 +2444,16 @@ fn main() -> ExitCode {
     let run = || {
         #[cfg(all(feature = "host", feature = "ide"))]
         let args = args.map(modules::shell::from_command_line);
+        #[cfg(all(feature = "host", feature = "ide"))]
+        let args = match args {
+            Ok(mut args) => {
+                if let Some(ran) = dev_run::switches(&mut args)? {
+                    return Ok(ran);
+                }
+                Ok(args)
+            }
+            other => other,
+        };
         #[cfg(feature = "debug")]
         let args = match args {
             Ok(mut args) => {

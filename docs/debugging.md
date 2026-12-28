@@ -33,6 +33,10 @@ Piped output is JSON with `file`, `span` and, for some failures, `callSite`: the
 
 These switches are in the developer CLI.
 
+## Run again after a save
+
+`kscript run main.kscript --watch` starts the program again after each saved `.kscript` file or `kscript.json` of the project, also while it still runs. Ctrl+C stops. It is for development, so `--env prod` refuses it. A site that [`kscript serve`](http.md) runs needs no switch: it takes over a saved change by itself.
+
 ## Print values
 
 ```kscript

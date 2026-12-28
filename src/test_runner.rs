@@ -1166,6 +1166,20 @@ pub(crate) fn watch_check(
     spawn::rerun(command, &roots, human)
 }
 
+/// `kscript run --watch` for the project of `file`, until a signal stops it.
+#[cfg(all(feature = "host", feature = "ide"))]
+pub(crate) fn watch_run(
+    command: impl Fn() -> Result<std::process::Command>,
+    file: &str,
+) -> Result<std::process::ExitCode> {
+    static STOP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let stop = || STOP.store(true, std::sync::atomic::Ordering::Relaxed);
+    ctrlc::set_handler(stop).map_err(|_| json!({"code":"KS_TEST_PROCESS"}))?;
+    let roots = [project(file)?.1];
+    let stopped = || STOP.load(std::sync::atomic::Ordering::Relaxed);
+    spawn::restart(command, &roots, stopped)
+}
+
 fn run(asked: &Run, human: bool, environment: &str) -> Result<std::process::ExitCode> {
     #[cfg(feature = "host")]
     calls::environment(environment);

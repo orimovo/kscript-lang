@@ -1,4 +1,5 @@
-//! The developer switches `--timings` and `--trace`.
+//! The developer switches: `run --watch`, `--timings` and `--trace`, and
+//! timing of a running site.
 #![cfg(all(feature = "host", feature = "ide", feature = "debug"))]
 use crate::edit_files::Project;
 use serde_json::Value;
@@ -132,7 +133,7 @@ fn a_trace_is_never_written_over_a_source_or_a_manifest() {
 #[test]
 fn no_parameter_has_the_name_of_a_switch() {
     let project = Project::new("dev-names");
-    for name in "trace".split(' ') {
+    for name in ["watch", "trace"] {
         project.write(
             "main.kscript",
             &format!("fn main({name}: bool = false) {{}}\n"),
@@ -143,6 +144,31 @@ fn no_parameter_has_the_name_of_a_switch() {
             "{name}: {out:?}"
         );
     }
+}
+
+/// Parity row 05-041.
+#[test]
+fn a_watched_run_runs_again_after_a_save() {
+    let project = project("watch", "main.kscript", "echo \"one\"\n");
+    let mut child = command(&project, &["run", "main.kscript", "--watch"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let printed = lines(child.stdout.take().unwrap());
+    let said = lines(child.stderr.take().unwrap());
+    let _stop = Stop(child);
+    wait_for(&printed, "one");
+    wait_for(&said, "Waiting for a saved file");
+    project.write("main.kscript", "echo \"second\"\n");
+    wait_for(&printed, "second");
+
+    let out = run(
+        &project,
+        &["run", "main.kscript", "--watch", "--env", "prod"],
+    );
+    assert_eq!(out.status.code(), Some(3), "{out:?}");
 }
 
 /// Parity row 14-113: a running site.

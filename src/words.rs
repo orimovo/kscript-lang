@@ -171,7 +171,7 @@ pub fn reserved(name: &str) -> bool {
     let taken = TAKES.split(' ').chain(PLAIN.split(' ')).any(same);
     // The switches of `run` that only a developer build takes.
     #[cfg(all(feature = "host", feature = "ide"))]
-    let taken = taken || "trace".split(' ').any(same);
+    let taken = taken || "trace watch".split(' ').any(same);
     taken
 }
 

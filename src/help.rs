@@ -640,6 +640,7 @@ fn kind_help(kind: &str, json_mode: bool) -> Result<bool> {
 #[cfg(all(feature = "host", feature = "ide"))]
 const DEVELOPER_RUN: &str = r#"
 While you develop
+  --watch            Start the program again after each saved file
   --timings          Say how long loading, compiling and each function took
   --trace FILE.json  Write the same as a trace for Perfetto or speedscope
 "#;
