@@ -16,6 +16,10 @@ on:
         description: Share nextest builds across full CI shards
         type: boolean
         default: true
+      early_macos:
+        description: Start Mac test pools early when main matches the PR archive inputs
+        type: boolean
+        default: false
       shards:
         description: The parts of each suite, as a JSON list from 1 to `of`
         type: string
@@ -98,7 +102,7 @@ jobs:
             inputs.of == 4 && matrix.os == 'macos-15' && matrix.suite == 'default' && 13 ||
             inputs.of == 4 && matrix.os == 'ubuntu-24.04' && matrix.suite == 'default' && 11 ||
             inputs.of == 4 && matrix.os == 'windows-2022' && matrix.suite == 'host' && 10 ||
-            inputs.of == 4 && matrix.os == 'macos-15' && matrix.suite == 'host' && 3 ||
+            inputs.of == 4 && matrix.os == 'macos-15' && matrix.suite == 'host' && (inputs.archives && inputs.only == '' && 1 || 3) ||
             inputs.of == 4 && matrix.os == 'ubuntu-24.04' && matrix.suite == 'host' && 2 || inputs.of }}
     # Use the same hosted image and absolute paths as the Scurry workers.
     runs-on: ubuntu-24.04
@@ -137,7 +141,7 @@ jobs:
           preflight-merged: ${{ runner.environment == 'github-hosted' }}
           preflight-path: target/tests.tar.zst
           preflight-key: ${{ steps.identity.outputs.key }}
-          preflight-noninputs: progress site
+          preflight-noninputs: progress site PROGRESS.md SCRATCHPAD.md SUGGESTIONS.md
           preflight-exclude: site/locales
       # Only hosted main builds can seed this cache. Never promote a PR bundle.
       - id: windows-key
@@ -199,12 +203,13 @@ jobs:
           role: producer
           workers: &host-count ${{ runner.os == 'Linux' && '8' || '10' }}
           # Batched macOS runs have different per-test compilation costs.
+          history-platform: ${{ runner.os == 'macOS' && 'macOS-ARM64' || '' }}
           history-key: &host-history ${{ runner.os == 'macOS' && (github.event_name != 'push' || startsWith(github.ref, 'refs/heads/mergify/merge-queue/')) && 'kscript-host-195-batched' || '' }}
           preflight: ${{ steps.identity.outputs.key && 'restore' || 'off' }}
           preflight-early: true
           preflight-merged: ${{ runner.environment == 'github-hosted' }}
           preflight-key: ${{ steps.identity.outputs.key }}
-          preflight-noninputs: progress site
+          preflight-noninputs: progress site PROGRESS.md SCRATCHPAD.md SUGGESTIONS.md
           preflight-exclude: site/locales
           group: ${{ runner.os == 'macOS' && 'macos-host' || 'linux-host' }}
           config-file: .config/scurry.yml
@@ -452,7 +457,7 @@ jobs:
       matrix:
         os: [macos-15]
         suite: [host]
-        shard: ${{ fromJSON(inputs.of == 4 && '[1, 2, 3]' || inputs.shards) }}
+        shard: ${{ fromJSON(inputs.of == 4 && (inputs.archives && inputs.only == '' && '[1]' || '[1, 2, 3]') || inputs.shards) }}
     env: *test-environment
     runs-on: *test-runner
     timeout-minutes: 25
@@ -497,15 +502,26 @@ jobs:
     timeout-minutes: 25
     steps: *frontend-steps
 
+  # Prepare early for matching main merges. On other runs leave Mac runners free
+  # during compilation. Both paths run exactly the same matrix and steps.
   frontend-default-macos:
-    if: ${{ !cancelled() && !inputs.docs && inputs.only == '' && contains(fromJSON(inputs.os), 'macos-15') }}
+    if: ${{ !cancelled() && !inputs.docs && inputs.only == '' && contains(fromJSON(inputs.os), 'macos-15') && inputs.early_macos }}
     env: *test-environment
-    strategy:
+    strategy: &frontend-default-macos-strategy
       fail-fast: false
       matrix:
         os: [macos-15]
         suite: [default]
         shard: ${{ fromJSON(inputs.of == 4 && '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]' || inputs.shards) }}
+    runs-on: *test-runner
+    timeout-minutes: 25
+    steps: *frontend-steps
+
+  frontend-default-macos-ordered:
+    needs: archives-default-macos
+    if: ${{ !cancelled() && !inputs.docs && inputs.only == '' && contains(fromJSON(inputs.os), 'macos-15') && !inputs.early_macos }}
+    env: *test-environment
+    strategy: *frontend-default-macos-strategy
     runs-on: *test-runner
     timeout-minutes: 25
     steps: *frontend-steps
@@ -567,7 +583,7 @@ jobs:
           preflight-merged: ${{ runner.environment == 'github-hosted' }}
           preflight-path: target/tests.tar.zst
           preflight-key: ${{ steps.identity.outputs.key }}
-          preflight-noninputs: progress site
+          preflight-noninputs: progress site PROGRESS.md SCRATCHPAD.md SUGGESTIONS.md
           preflight-exclude: site/locales
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         if: steps.preflight.outputs.preflight-hit != 'true'
@@ -668,14 +684,14 @@ jobs:
           config-file: .config/scurry.yml
 
   scurry-macos:
-    if: inputs.archives && !inputs.docs && inputs.only == '' && contains(fromJSON(inputs.os), 'macos-15')
+    if: ${{ inputs.archives && !inputs.docs && inputs.only == '' && contains(fromJSON(inputs.os), 'macos-15') && inputs.early_macos }}
     runs-on: macos-15
     timeout-minutes: 25
-    strategy:
+    strategy: &scurry-macos-strategy
       fail-fast: false
       matrix:
         worker: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
-    env:
+    env: &mac-host-env
       KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
       KSCRIPT_TEST_NO_OPT: '1'
       CARGO_PROFILE_DEV_DEBUG: '0'
@@ -683,17 +699,30 @@ jobs:
       KSCRIPT_TEST_BATCH_NATIVE: ${{ (github.event_name != 'push' || startsWith(github.ref, 'refs/heads/mergify/merge-queue/')) && '1' || '0' }}
     steps: *scurry-steps
 
-  scurry-macos-coverage:
-    needs: [archives-macos, scurry-macos]
+  scurry-macos-ordered:
+    needs: archives-macos
+    if: ${{ inputs.archives && !inputs.docs && inputs.only == '' && contains(fromJSON(inputs.os), 'macos-15') && !inputs.early_macos }}
     runs-on: macos-15
+    timeout-minutes: 25
+    strategy: *scurry-macos-strategy
+    env: *mac-host-env
+    steps: *scurry-steps
+
+  scurry-macos-coverage:
+    needs: [archives-macos, scurry-macos, scurry-macos-ordered]
+    # Exactly one matrix runs. Require the same ten receipts even if a worker failed.
+    if: ${{ !cancelled() && needs.archives-macos.result == 'success' }}
+    # Verify the plan and receipts on Linux. Test binaries run on native Mac workers.
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - *test-checkout
       - uses: orimovo/scurry@latest
         with:
           role: verify
-          workers: *host-count
-          history-key: *host-history
+          workers: 10
+          history-platform: macOS-ARM64
+          history-key: ${{ (github.event_name != 'push' || startsWith(github.ref, 'refs/heads/mergify/merge-queue/')) && 'kscript-host-195-batched' || '' }}
           group: macos-host
           config-file: .config/scurry.yml
 
