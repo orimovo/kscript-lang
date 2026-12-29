@@ -159,45 +159,73 @@ kscript run main.kscript --read messages --locked
 
 Removing the runtime grant produces `KS_GRANT`. Editing the library makes `--locked` refuse the lock. A run without it takes the edit and keeps the grant, also an edit that `git pull` brought, so run with `--locked` wherever code must be what was reviewed. The adapter could read **any permitted file** under the granted root, so keep unrelated files elsewhere. See [operation scope](security.md#third-party-host-operations) and [the regression suite](../tests/package_authority.rs).
 
-## A package from GitHub
+## A package from git
 
-The compiler reads such a line and checks the folder against it.
+**Agreed (29 December).** The user decided that `lib add` installs from any git repository, by its address or, once the repository is listed, by the package's name. It installs a package and everything it needs only when all of it fits. This replaces the GitHub shorthand `lib add acme/slugs@...`: without a listed repository you give the full address.
 
-```sh
-kscript lib add acme/slugs@1f0c2b7e9d4a4c3b8a6f5e4d3c2b1a0987654321
-kscript lib add acme/slugs@1.2
-```
+### What you type
 
-After `@` comes what names one commit:
-
-| You write | It takes |
+| Command | Meaning |
 | --- | --- |
-| 40 characters | That commit |
-| `1.2.0` | The tag `1.2.0` or `v1.2.0` |
-| `1` or `1.2` | The newest such tag of that series, never a release candidate |
-| `latest` | The newest version tag, never a release candidate |
-| Another word | The tag of that name. A branch is never followed |
+| `kscript lib repo add URL [--global]` | Lists a repository, in `repositories` of the project's `kscript.json`, or with `--global` in that of this computer, which also [allows its server](#which-servers-are-contacted) |
+| `kscript lib repo list [--global]`, `kscript lib repo remove URL [--global]` | Shows and takes out |
+| `kscript lib add acme/slugs[@VERSION]` | The package of that name in the listed repositories. Two repositories that have it are refused: give the address |
+| `kscript lib add URL[@VERSION]` | The one package of the repository |
+| `kscript lib add URL#slugs[@VERSION]` | One package of a repository that has several |
 
-A name is looked up once, in the list of tags that GitHub serves for the repository. The line keeps the commit and the digest, never the name, so a tag that moves later changes nothing that is installed. The `version` of `kscript.json` at a version tag has to be that version. `lib add` stops with `KS_LOCK_DRIFT` when a version that your line already has now points to another commit, and refuses two tags of one version that disagree. Run it again for a newer version.
+`URL` is `https://host/path` or `ssh://[user@]host/path`, with no password in it. `VERSION` is what names one commit: nothing or `latest` (the newest stable version tag), `1`, `1.2`, `1.2.0`, a tag, or 40 characters of a commit. A branch is never followed.
 
-`lib add` fetches `kscript.json`, `src/index.kscript`, the `parts` and `LICENSE` of it from `raw.githubusercontent.com` over HTTPS, writes them to the folder and adds the line with the digest of what came. It holds the same project lock as the other `lib` commands while it writes. Nothing of the package runs, no hook exists, and the line gets no right: read the code, then write the rights beside the line yourself. The digest is of the first download, so it says that the bytes stayed the same and nothing about who wrote them. GitHub also serves a commit of a fork under the name of the repository it was forked from, so take the commit from a place that you trust, such as a release of the author. An update replaces the `LICENSE` of the folder, also one that you changed. Commit the folder with the project.
+### A repository
 
-`lib add` of the line's own commit brings back a folder that is gone, and stops when the bytes differ. `lib add` of another commit moves the line to it, only while the line holds no right and the folder is as it was added: with rights, remove it, add the new commit, read the code and write them again.
+| Layout | Version tags |
+| --- | --- |
+| One package: `kscript.json` at the root | `v1.2.0` or `1.2.0` |
+| Several: each in a folder of the root, with its own `kscript.json` | `slugs/v1.2.0` for the folder `slugs` |
+
+A package is called what its `kscript.json` says, `owner/name`. `kscript` and names that read like it stay ours.
+
+### What a package needs
+
+A package names what it needs in `dependencies`: `{"shared": true}` for a `kscript/` library, and for one from git also where it is and which versions fit:
 
 ```text
-"acme/slugs": {"version": "1.2.0", "commit": "<40 hex>", "sha256": "<64 hex>", "host": ["env:API_KEY"]}
+"acme/text": { "shared": true, "git": "https://example.com/acme/text", "version": "^1.2" }
 ```
+
+The whole graph is resolved and checked before a file of the project changes. One project has one version of a name: the newest that every package naming it accepts and that this KScript can load. A choice is not taken back to try an older one of another package; give `@VERSION` to choose yourself. Refused, with the chain of names that leads there: a `kscript` range that this version does not meet, ranges that no version satisfies, a cycle, one name from two addresses, a name that the project has from elsewhere, and a package that does not compile. Each package gets its own line, so you see all of them.
+
+A package is added, moved and brought back by the address in its line alone. A line without `git` is the repository of the same name on GitHub.
+
+### The line
+
+```text
+"acme/slugs": {"git": "https://example.com/acme/tools", "dir": "slugs", "version": "1.2.0", "commit": "<40 hex>", "sha256": "<64 hex>"}
+```
+
+The line pins the address, the commit and the digest. `lib update` moves it to the newest version that fits, only while it holds no right and the folder is as it was added, and brings back a folder that is gone from the pinned commit. `lib remove` and `lib why` work as for every package. A package is only fetched from the address of its line or of what named it, never from another listed repository instead.
+
+### Which servers are contacted
+
+**github.com is allowed from the start**, over `https` and `ssh` on their usual ports: a project's list, a line and a package may all name it. That means a package can make KScript contact github.com with your sign-in, and a sign-in helper that answers every server gives github.com that answer too. It is that host exactly: not `www.github.com`, `gist.github.com` or `ssh.github.com`, and no other port.
+
+Every other server is contacted only when you named it: in the address of the command, or in the list of your computer, `lib repo add URL --global`. A server is its `https` or `ssh`, host and port, whatever user the address names. What a project lists or locks does not name one, because a project can come from anywhere. `lib repo add URL` without `--global` writes to the project, so it does not name the server for later commands. When `lib add` with an address that you typed succeeds, that address is put in the list of your computer, and the command says so in one line, so `lib update` and restoring a folder work afterwards. Only the typed one: never one that a package needed or a project lists, and nothing when the command fails or is refused. `lib repo remove URL --global` takes it out. On another computer, or for a server that only a line names, list it once. A package that needs a package from another server is refused. So is a redirect, also from github.com: give a renamed repository's new address. Nothing is sent to the server, nothing changes, and the message names the package that asks and the command that allows it.
+
+### Running git
+
+`git` must be installed. KScript fetches into an empty repository of its own and reads the files of one commit from it. Nothing is checked out, so no hook, filter or submodule runs and no link is followed: a link or submodule where a file of the package should be is refused. Only `https` and `ssh` are allowed, also after your own `url.*.insteadOf`. A redirect is not followed, so give the address that the server answers at. ssh runs with `BatchMode=yes`, without agent, port or shared-connection forwarding, also with your own ssh command: load a key that has a passphrase into your agent first, and connect to a new host once with ssh. PuTTY's `plink` gets `-batch -a -x` instead. One command has 5 minutes for everything that it reads, and each repository 64 MiB. What runs out of time is ended with all that it started. Sign-in is git's own: its credential helpers and your SSH keys. KScript stores none and prints none.
+
+The package gets no right: read the code, then write the rights beside the line yourself. The digest is of the first download, so it says that the bytes stayed the same and nothing about who wrote them. A server can give a commit of a fork under the name of the repository it was forked from, so take the commit from a place that you trust, such as a release of the author. Moving a line replaces the `LICENSE` of the folder, also one that you changed. Commit the folder with the project. A tag that now names another commit than a line of the same version is `KS_LOCK_DRIFT`. With rights on a line, remove it, add the new version, read the code and write them again.
 
 | Rule | Detail |
 | --- | --- |
-| Name | `acme/slugs` is GitHub account `acme`, repository `slugs`. Lower-case letters, digits and hyphens; at most 39 and 100 |
+| Name | The `name` of its `kscript.json`, `owner/package`: lower-case letters, digits and hyphens; at most 39 and 100 |
 | Refused names | `kscript`, names that start with it or read like it, and `con`, `nul` and the other Windows device names as the account |
 | Folder | `libraries/acme.slugs`, committed with the project. A dot, so no two names share a folder |
 | `sha256` | Of the hex SHA-256 of `kscript.json` followed by the code digest: that of the entry, or with `parts` that of the hex digests of the entry and each part. Lower-case. `LICENSE` and any other file are not covered: the compiler reads none of them |
-| `commit` | Checked for its form only, until `restore` uses it |
+| `commit` | What `lib update` fetches to bring back a folder that is gone |
 | Another byte or version | `KS_LOCK_DRIFT` |
 | Rights | Only those beside the line. A call into a package that has a right needs that right too |
-| It may hold | Its entry and `parts`, and `{"shared": true}` packages that are `kscript/` ones or from GitHub |
+| It may hold | Its entry and `parts`, and `{"shared": true}` packages that are `kscript/` ones or from git |
 | It may not | Add `commands` or `folders`, bring a copy of a package, find blocks of the project, import another file beside it, or share the project's own libraries |
 
 `kscript fmt`, `check --fix` and the editor do not rewrite the folder, and its tests are not the project's. Without its line the folder is the project's own code, so `kscript lib remove` deletes the locked files with the line, and names a folder that was changed or holds more. Cases: [`src/modules/publisher/tests.rs`](../src/modules/publisher/tests.rs) and [`tests/publishers.rs`](../tests/publishers.rs).
@@ -276,7 +304,8 @@ Neither list command creates a directory, modifies a lock or executes a command.
 | `kscript lib add ./FOLDER` | Takes a library of your own, inside the project, by its path. It stays where it is and gets no right |
 | `kscript lib add PACKAGE --allow service` | Also gives the rights you type (`service`, `listen`, `write`, `edit`, with commas between them) to the packages that ask for them, and prints which. A right that none of them asks for is refused |
 | `kscript lib update [PACKAGE...]` | [Moves libraries up](#move-libraries-up) to the versions of your KScript release. With `--global`, [your user-wide tools](#your-user-wide-tools) |
-| `kscript lib remove PACKAGE...` | Removes the declaration, the pin and the folder. A package from GitHub takes its `LICENSE` with it. A folder that was changed or is broken is left and named. Refused with `KS_PACKAGE_CONFLICT` while another installed library needs the package. Prints the grants that went with it and the packages nothing needs any more |
+| `kscript lib remove PACKAGE...` | Removes the declaration, the pin and the folder. A package from git takes its `LICENSE` with it. A folder that was changed or is broken is left and named. Refused with `KS_PACKAGE_CONFLICT` while another installed library needs the package. Prints the grants that went with it and the packages nothing needs any more |
+| `kscript lib repo add\|list\|remove` | The [repositories](#a-package-from-git) whose packages `lib add` finds by name |
 | `kscript lib why PACKAGE` | Version, grants, the libraries that need it and the [bundles](#decision-one-import-for-several-libraries) that offer it |
 
 After a change to a grant in `kscript.json`, run `kscript lib get` and `kscript lock FILE`.
