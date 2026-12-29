@@ -83,23 +83,12 @@ pub(crate) fn stamp(meta: &fs::Metadata) -> Stamp {
     (meta.len(), meta.modified().ok(), dev, ino, ctime, nanos)
 }
 
-/// Whether the file has no other name. Windows is not asked.
-pub(crate) fn single_name(meta: &fs::Metadata) -> bool {
-    #[cfg(unix)]
-    return std::os::unix::fs::MetadataExt::nlink(meta) == 1;
-    #[cfg(not(unix))]
-    {
-        let _ = meta;
-        true
-    }
-}
-
 // The file and what is known of it from its handle, for the names that a visitor
 // may ask for.
 fn asset(root: &Path, name: &str, deadline: Instant) -> Option<(PathBuf, fs::File, Found)> {
     let (file, found) = opened(&Some(root.to_path_buf()), name, deadline).ok()?;
     // What a visitor may ask for has one name: a second one can be outside.
-    single_name(&found).then(|| (root.join(name), file, found))
+    crate::system::single_name(&found).then(|| (root.join(name), file, found))
 }
 
 impl Files {

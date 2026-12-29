@@ -621,11 +621,12 @@ kscript run worker.kscript --steps 200000000 --deadline 900
 | Your own run, a built program | No limit, or `--steps N` | No limit, or `--deadline SECONDS` |
 | Each job of `kscript worker` or a built worker, each round of `kscript schedule` or of a built `schedule.kscript`, each line of `kscript shell`, each click, tick or drawing of a window | 50,000,000, or `--steps N` | No limit, or `--deadline SECONDS` |
 | A function that a schedule calls | Those of its round | Its task's `lease`, 60 seconds unless the task gives more, or `--deadline` if that is sooner |
-| A request | 50,000,000 | 5 seconds, whichever comes first |
+| A request | 10,000,000 for each second of its time limit: 50,000,000 for the usual 5 seconds, 300,000,000 with `->timeout(30s)` | 5 seconds or its `->timeout`, whichever comes first |
 | A test, a script that it starts with `test.run`, a benchmark, a command plan | 50,000,000 | None, or `--deadline SECONDS` for a test |
 | A `check:` of a type | 1,000,000, which also count for the run | That of the run |
 
 - The run fails with `KS_STEP_LIMIT` or `KS_TIMEOUT`. A run that finishes late still fails.
+- **Decided 29 December 2026 by the owner:** the steps of a request follow its time limit, so a route with a longer `->timeout` can also compute longer. There is no flag, and only the application's own files write `->timeout`. A route that was held to 50,000,000 steps in all can now use up to 900 times that in its 15 minutes, on a worker that serves nobody else. Test: `long_routes::a_longer_time_limit_has_more_steps`.
 - A long task needs a longer `lease`. One that is not done by then is stopped with `KS_TIMEOUT`, also while it waits or asks a question, and a log line `task ran out of time` names it.
 - `--serve`, `--workers` and listeners refuse both flags with `KS_USAGE`, so each request keeps its own limits.
 - Ctrl+C, SIGTERM and SIGHUP end a program without limits too, also inside a `try`. Ctrl+C first runs each [`finally`](language.md#ctrlc), with the script's rights, for at most 5 seconds; a second Ctrl+C ends at once. When its environment has `steps` or `services`, `kscript run` ends it with `KS_CANCELLED`, runs the `after` steps and stops the services. Test: `tests/managed_run.rs`.

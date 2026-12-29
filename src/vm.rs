@@ -1273,6 +1273,12 @@ impl Program {
                     let call = |stack: &mut _| crate::system::call(&strings[k], stack);
                     match crate::faults::outside(&strings[k], &mut stack, call) {
                         Ok(value) => {
+                            if &*strings[k] == "hostExtend" {
+                                remaining =
+                                    remaining.saturating_add_signed(crate::system::gained_steps());
+                                next_check = remaining.saturating_sub(1) / 1024 * 1024;
+                                crate::room::renew(remaining);
+                            }
                             // What came before the wait is over: a window may stay open.
                             if crate::own::HERE && &*strings[k] == "hostOwnWait" {
                                 remaining = crate::system::steps();

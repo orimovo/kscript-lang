@@ -1703,6 +1703,9 @@ fn instruction(
             };
             // What came before the wait is over: a window may stay open.
             let renew = match &*p.strings[k] {
+                "hostExtend" => {
+                    "s.remaining=s.remaining.saturating_add_signed(system::gained_steps());s.next_check=State::next_check(s.remaining);room::renew(s.remaining);"
+                }
                 "hostOwnWait" => {
                     "s.remaining=step_budget();s.next_check=State::next_check(s.remaining);room::renew(s.remaining);"
                 }

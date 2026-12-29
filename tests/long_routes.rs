@@ -42,6 +42,12 @@ fn endless(): string => nap("50000")
 fn usual(): string => nap("8000")
 fn probe(): string => "probe"
 fn quick(): string => "quick"
+// More steps than the usual time pays for.
+fn busy(): string {
+    var n = 0
+    for i in 0..12000000 { n = (n + i) % 7 }
+    return "busy"
+}
 
 let event = web.next()
 let path = event->get("head", "")->split(" ")[1]
@@ -52,6 +58,8 @@ let answer = routes(path) {
     get("/after", probe)->timeout(30s)
     get("/usual", usual)
     get("/quick", quick)
+    get("/busy", busy)->timeout(30s)
+    get("/spent", busy)
 }
 let size = answer->utf8Bytes().length
 web.reply("HTTP/1.1 200 OK\r\nContent-Length: {size}\r\nConnection: close\r\n\r\n" + answer)
@@ -255,6 +263,16 @@ fn one_long_request_leaves_the_rest_served(server: &Server) {
     assert!(first.ends_with("slept 8000"), "{first}");
     assert!(started.elapsed() > Duration::from_secs(7));
     freed(server);
+}
+
+#[test]
+fn a_longer_time_limit_has_more_steps() {
+    let project = Project::new("steps");
+    let server = project.run(&[]);
+    let spent = server.get("/spent");
+    assert!(spent.starts_with("HTTP/1.1 500"), "{spent}");
+    let paid = server.get("/busy");
+    assert!(paid.ends_with("busy"), "{paid}");
 }
 
 #[test]

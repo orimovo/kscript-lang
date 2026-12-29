@@ -161,7 +161,7 @@ fn project_file(root: &Path, name: &str) -> Option<String> {
     use std::io::Read;
     let root = Some(root.to_owned());
     let file = system::open_text(&root, name, deadline()).ok()?;
-    if !crate::files::single_name(&file.metadata().ok()?) {
+    if !crate::system::single_name(&file.metadata().ok()?) {
         return None;
     }
     let mut text = String::new();

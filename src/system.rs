@@ -105,6 +105,16 @@ impl Reply {
     }
 }
 
+thread_local! {
+    /// The steps that a route's `->timeout` just added or took.
+    static GAINED: std::cell::Cell<isize> = const { std::cell::Cell::new(0) };
+}
+
+/// What the last `hostExtend` changed of the steps that are left, once.
+pub(crate) fn gained_steps() -> isize {
+    GAINED.replace(0)
+}
+
 /// The caller's grants for `AHEAD`, and its deadlines. Nothing else is lent.
 #[derive(Clone)]
 pub(crate) struct Lent {
@@ -3345,6 +3355,17 @@ impl Found {
     }
 }
 
+/// Whether the file has no other name. Windows is not asked.
+pub(crate) fn single_name(meta: &fs::Metadata) -> bool {
+    #[cfg(unix)]
+    return std::os::unix::fs::MetadataExt::nlink(meta) == 1;
+    #[cfg(not(unix))]
+    {
+        let _ = meta;
+        true
+    }
+}
+
 #[cfg(unix)]
 pub(crate) fn same(one: &fs::Metadata, other: &fs::Metadata) -> bool {
     use std::os::unix::fs::MetadataExt;
@@ -4206,7 +4227,14 @@ impl Host {
                 left: false,
             }));
         }
-        let until = deadline - self.allowed.unwrap_or(TIMEOUT) + time;
+        let before = self.allowed.unwrap_or(TIMEOUT);
+        // The request has steps for each second of its time.
+        let steps = |time: Duration| {
+            let per = crate::runtime::STEPS / TIMEOUT.as_millis() as usize;
+            isize::try_from(time.as_millis() * per as u128).unwrap_or(isize::MAX)
+        };
+        GAINED.set(steps(time).saturating_sub(steps(before)));
+        let until = deadline - before + time;
         self.deadline = Some(until);
         self.allowed = Some(time);
         crate::runtime::until(until);
