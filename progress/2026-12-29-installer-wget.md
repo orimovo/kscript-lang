@@ -19,4 +19,10 @@ With a proxy, Wget2 2.1.0 does not always keep a download on HTTPS, so the insta
 
 `package-x64` runs the script on Linux. It installs `wget2` and `busybox` with the CI dependency action.
 
-Not covered: `install.ps1`, macOS, and Wget2 versions other than 2.1.0.
+## `install.ps1`
+
+It had no test. `tests/installer/powershell.py` now runs it against redirecting release hosts: it follows HTTPS, refuses plain HTTP before asking for anything there, and starts no file whose SHA-256 differs. With the scheme check removed, it fails. The script did not change.
+
+It passes with `pwsh` 7.4.6 on Linux. `package-x64` runs it with Windows PowerShell on Windows.
+
+Not covered: macOS, Wget2 versions other than 2.1.0, and the developer downloads of `install.ps1`.

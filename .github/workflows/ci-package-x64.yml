@@ -316,6 +316,9 @@ jobs:
       - name: Install with Wget2, and refuse BusyBox wget
         if: runner.os == 'Linux'
         run: python3 -B tests/installer/wget.py
+      - name: Check the downloads of the Windows installer
+        if: runner.os == 'Windows'
+        run: python -B tests/installer/powershell.py
       - name: Compile and run the samples of the home page
         if: runner.os == 'Linux'
         run: KSCRIPT=target/release/kscript python3 -B tools/test_site_samples.py
