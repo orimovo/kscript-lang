@@ -61,6 +61,9 @@ impl Project {
 
     fn output(&self, main: &str) -> Value {
         self.put("app/main.kscript", main);
+        // The project delegates the service, so it runs with a lock only.
+        let (code, data) = self.run("lock");
+        assert_eq!(code, Some(0), "{data}");
         let (code, data) = self.run("run");
         assert_eq!(code, Some(0), "{data}");
         data["result"]["output"].clone()
@@ -72,7 +75,12 @@ impl Project {
         self.put("app/main.kscript", main);
         let (status, data) = self.run("check");
         assert_ne!(status, Some(0), "{data}");
-        let d = &data["diagnostics"][0];
+        // Without a lock that is said first, and then what is wrong.
+        let found = data["diagnostics"].as_array().unwrap();
+        let d = found
+            .iter()
+            .find(|d| d["code"] != "KS_LOCK_MISSING")
+            .unwrap();
         assert_eq!(d["code"], code, "{data}");
         let within = &d["related"][0]["file"];
         if within.is_string() {

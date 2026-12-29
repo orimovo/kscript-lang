@@ -59,3 +59,66 @@ fn the_lock_holds_what_may_be_asked_over_plain_http() {
     assert!(refused.contains("KS_MANIFEST"), "{refused}");
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn a_program_that_does_not_lead_the_lock_holds_to_it_too() {
+    let root = std::env::temp_dir().join(format!("ks-plain-second-{}", std::process::id()));
+    fs::create_dir_all(&root).unwrap();
+    let put = |file: &str, text: &str| fs::write(root.join(file), text).unwrap();
+    let manifest = |listed: &str| format!("{{\"schemaVersion\":1,\"allowPlainHttp\":{listed}}}");
+    put("main.kscript", "echo \"ran\"\n");
+    put("second.kscript", "echo \"ran\"\n");
+    put("kscript.json", &manifest(r#"["files"]"#));
+    for program in ["main.kscript", "second.kscript"] {
+        let locked = kscript(&root, &["lock", program]);
+        assert!(!locked.contains("diagnostics"), "{locked}");
+    }
+    put("kscript.json", &manifest(r#"["files","other"]"#));
+    for args in [
+        &["run", "second.kscript"][..],
+        &["run", "second.kscript", "--locked"],
+        &["build", "second.kscript", "--locked", "--out", "built"],
+    ] {
+        let refused = kscript(&root, args);
+        assert!(refused.contains("KS_LOCK_DRIFT"), "{args:?}: {refused}");
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn without_a_lock_no_right_is_used() {
+    let root = std::env::temp_dir().join(format!("ks-plain-none-{}", std::process::id()));
+    fs::create_dir_all(root.join("dep")).unwrap();
+    let put = |file: &str, text: &str| fs::write(root.join(file), text).unwrap();
+    put(
+        "dep/kscript.json",
+        r#"{"schemaVersion":1,"name":"kscript/sql","kind":"library","version":"1.0.0","exports":{".":"index.kscript"}}"#,
+    );
+    put("dep/index.kscript", "export fn f(): int => 1\n");
+    put(
+        "main.kscript",
+        "import \"kscript/sql\" as dep\necho dep.f()\n",
+    );
+    let with = |more: &str, dep: &str| {
+        format!(
+            r#"{{"schemaVersion":1,{more}"dependencies":{{"kscript/sql":{{"path":"dep"{dep}}}}}}}"#
+        )
+    };
+    put("kscript.json", &with("", ""));
+    assert!(kscript(&root, &["run", "main.kscript"]).contains('1'));
+    for (more, dep) in [
+        ("", r#","service":true"#),
+        ("", r#","service":true,"databases":["reports"]"#),
+        (r#""allowPlainHttp":["files"],"#, ""),
+        (r#""http":{"redirectOrigins":["https://example.org"]},"#, ""),
+    ] {
+        put("kscript.json", &with(more, dep));
+        let refused = kscript(&root, &["run", "main.kscript"]);
+        assert!(
+            refused.contains("KS_LOCK_MISSING"),
+            "{more}{dep}: {refused}"
+        );
+        assert!(!root.join("kscript.lock").exists());
+    }
+    fs::remove_dir_all(root).unwrap();
+}

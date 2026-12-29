@@ -674,9 +674,13 @@ fn shared_sources_cannot_promote_omitted_or_service_dependencies() {
     if cfg!(feature = "host") {
         app["dependencies"]["acme/db"]["service"] = json!(true);
         fs::write(&file, app.to_string()).unwrap();
-        assert_eq!(p.invoke(&["check", "main.kscript"], false), "KS_GRANT");
+        // Without a lock that is said first, and then what is wrong.
+        let refused = p.reply(&["check", "main.kscript"], false);
+        assert_eq!(refused["diagnostics"][0]["code"], "KS_LOCK_MISSING");
+        assert_eq!(refused["diagnostics"][1]["code"], "KS_GRANT");
         app["dependencies"]["acme/model"]["service"] = json!(true);
         fs::write(&file, app.to_string()).unwrap();
+        p.invoke(&["lock", "main.kscript"], true);
         p.invoke(&["check", "main.kscript"], true);
     }
     app["dependencies"]["acme/db"] = json!({"shared":true});

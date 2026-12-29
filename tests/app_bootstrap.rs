@@ -345,6 +345,8 @@ fn application_files_share_the_entrys_grants() {
     );
     let app = "bootstrap {\n    routes(\"routes/web.kscript\")\n}\n";
     p.put("main.kscript", app);
+    // The project delegates the service, so it runs with a lock only.
+    p.output(&["lock", "main.kscript"]);
     assert_eq!(p.output(&["run", "main.kscript"]), "net /");
     p.put(
         "routes/helper.kscript",
