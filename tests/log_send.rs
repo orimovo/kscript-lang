@@ -516,3 +516,72 @@ log.write("error", "three", null)
         }
     });
 }
+
+/// The same on Windows, where a program of its own stands for the shell.
+#[cfg(windows)]
+#[test]
+fn on_windows_a_script_that_stops_waiting_leaves_no_program_of_the_function() {
+    let source = r#"
+export fn sent(line: string): bool {
+    let done = runner.start("DIR")
+    return done.code == 0
+}
+log.write("error", "one", null)
+log.write("error", "two", null)
+log.write("error", "three", null)
+"#;
+    let start = "export fn start(folder: string): map => hostProcess([folder], 30s)\n";
+    let program = program(json!({"send": "sent"}), "")
+        .file(
+            "main.kscript",
+            &format!("import \"acme/runner\" as runner\n{HEAD}{source}"),
+        )
+        .file("runner/kscript.json", &library("runner"))
+        .file("runner/index.kscript", start)
+        .file(
+            "waits.rs",
+            r#"use std::io::Write;
+fn main() {
+    let folder = std::env::args().nth(1).unwrap();
+    let add = |name: &str| {
+        let path = format!("{folder}/{name}");
+        let file = std::fs::OpenOptions::new().create(true).append(true).open(path);
+        writeln!(file.unwrap()).unwrap();
+    };
+    add("began");
+    std::thread::sleep(std::time::Duration::from_secs(4));
+    add("lived");
+}"#,
+        );
+    let text = fs::read_to_string(program.0.join("kscript.json")).unwrap();
+    let mut own: Value = serde_json::from_str(&text).unwrap();
+    own["dependencies"]["acme/runner"] = json!({"path": "runner", "host": ["exec"]});
+    let program = program.file("kscript.json", &own.to_string());
+    let folder = program.0.to_str().unwrap().replace('\\', "/");
+    let main = fs::read_to_string(program.0.join("main.kscript")).unwrap();
+    let program = program.file("main.kscript", &main.replace("DIR", &folder));
+    let helper = program.0.join("waits.exe");
+    let made = Command::new("rustc")
+        .arg(program.0.join("waits.rs"))
+        .arg("-o")
+        .arg(&helper)
+        .output()
+        .unwrap();
+    assert!(made.status.success(), "{made:?}");
+    program.run(&["lock", "main.kscript"]);
+    let output = Command::new(env!("CARGO_BIN_EXE_kscript"))
+        .arg("main.kscript")
+        .current_dir(&program.0)
+        .args(["--edit", ".", "--exec"])
+        .arg(&helper)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    // Longer than any program that is left could still run.
+    std::thread::sleep(Duration::from_secs(5));
+    let count = |file: &str| {
+        let text = fs::read_to_string(program.0.join(file)).unwrap_or_default();
+        text.lines().count()
+    };
+    assert_eq!((count("began"), count("lived")), (3, 2), "{output:?}");
+}
