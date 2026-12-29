@@ -343,6 +343,9 @@ class InstallSmoke(unittest.TestCase):
                 self.assertFalse((self.root / ".kscript-setup").exists())
                 # A refused run keeps the old program, so put a real one back.
                 self.invoke(asset, "--root", self.root)
+                self.assertEqual(self.cli.read_bytes(), program)
+                self.assertEqual(marker.read_bytes(), f"{dist.VERSION}\n".encode())
+                self.assertEqual((other.read_bytes(), settings.read_bytes()), (program, b"{}"))
         other.unlink()
         settings.unlink()
 
