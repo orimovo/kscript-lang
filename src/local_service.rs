@@ -847,8 +847,12 @@ pub(crate) fn connect_hosts(args: &mut Vec<String>) -> Result<()> {
     if hosts.is_empty() {
         return Ok(());
     }
+    // Nothing is left to run.
+    let Some(command) = kept.first() else {
+        return Err(crate::usage());
+    };
     let other = kept.iter().any(|arg| arg == "--service");
-    if other || matches!(kept[0].as_str(), "build" | "test") || hosts.len() > MOST_HOSTS {
+    if other || matches!(command.as_str(), "build" | "test") || hosts.len() > MOST_HOSTS {
         return Err(refused(
             "--connect-host starts its own service, for a run",
             "Leave out --service, or set the origins in the settings of your service. Up to 32 hosts.".into(),

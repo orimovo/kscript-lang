@@ -718,4 +718,10 @@ fn connect_host_starts_the_service_beside_kscript_for_those_hosts_only() {
         let code = &data["diagnostics"][0]["code"];
         assert_eq!(code, "KS_LOCAL_SERVICE", "{refused:?} {data}");
     }
+    let alone = Command::new(env!("CARGO_BIN_EXE_kscript"))
+        .args(["--connect-host", "a.test"])
+        .output()
+        .unwrap();
+    let data: Value = serde_json::from_slice(&alone.stdout).unwrap();
+    assert_eq!(data["diagnostics"][0]["code"], "KS_USAGE", "{data}");
 }
