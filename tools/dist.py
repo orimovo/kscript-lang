@@ -128,7 +128,10 @@ def verify_profile(stage, production):
         raise ValueError("Unexpected KScript version")
     # The list of rights is read by a build with host support alone, which
     # production is not, so it has no file of it to carry.
-    if production and RIGHTS.name.encode("ascii") in (stage / CLI).read_bytes():
+    # Windows embeds install.ps1 for `kscript update`, which names the file in
+    # the developer's downloads, so the bytes say nothing there.
+    named = os.name != "nt" and RIGHTS.name.encode("ascii") in (stage / CLI).read_bytes()
+    if production and named:
         raise ValueError("The production command reads the list of rights")
     info = json.loads(run(CLI, "context"))["result"]
     tools = info["toolLibraries"]
