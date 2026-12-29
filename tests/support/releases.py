@@ -48,7 +48,8 @@ def serve(stream):
         method, target = request[:2]
         kind, first = "http", False
         if method == "CONNECT":
-            reply(stream, "200 Connected")
+            # No "Connection: close" here: Windows PowerShell obeys it and drops the tunnel.
+            stream.sendall(b"HTTP/1.1 200 Connection Established\r\n\r\n")
             stream = secure.wrap_socket(stream, server_side=True)
             request = head(stream)
             if not request:
