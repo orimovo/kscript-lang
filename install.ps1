@@ -176,6 +176,9 @@ try {
             Get-VerifiedAsset kscript-registry-v1.json 16384
             Get-VerifiedAsset kscript-registry-v1.sig 64
         }
+        if (Select-String -LiteralPath (Join-Path $temp 'SHA256SUMS') -Pattern '  kscript-rights-v1\.json$' -Quiet) {
+            Get-VerifiedAsset kscript-rights-v1.json 262144
+        }
         # The developer profile has the services of its catalogue. Setup takes
         # them by a variable, which the setup of an earlier release ignores.
         Remove-Item Env:KSCRIPT_SETUP_SERVICES -ErrorAction SilentlyContinue
