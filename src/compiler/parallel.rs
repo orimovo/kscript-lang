@@ -240,7 +240,7 @@ impl Context<'_> {
         let place = [("file", "string"), ("line", "int"), ("column", "int")];
         let place = |more: (&str, &str)| -> BTreeMap<String, String> {
             let all = place.into_iter().chain([more]);
-            all.map(|(k, t)| (k.to_owned(), t.to_owned())).collect()
+            crate::values::ordered(all.map(|(k, t)| (k.to_owned(), t.to_owned())))
         };
         let call = self.named_record(place(("function", "string")), "Call");
         self.named_record(place(("calls", &format!("#{call}[]"))), "Where")

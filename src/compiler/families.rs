@@ -97,7 +97,7 @@ impl<'a> Context<'a> {
             let own = |name: &str| self.declarations.iter().any(|d| d.error && d.name == name);
             found.extend(crate::faults::FILES.into_iter().filter(|name| !own(name)));
         }
-        found.sort_unstable();
+        crate::maps::sort(&mut found);
         found.dedup();
         found
     }
@@ -127,7 +127,7 @@ impl Compiler<'_, '_> {
                         .iter()
                         .map(|&id| self.cx.declarations[id].name.as_str())
                         .collect();
-                    names.sort_unstable();
+                    crate::maps::sort(&mut names);
                     names.dedup();
                     (names, ids)
                 }

@@ -167,12 +167,14 @@ fn literal(value: &Expr) -> Value {
         E::Int(n) => json!(n),
         E::Bool(b) => json!(b),
         E::List(items) => Value::Array(items.iter().map(literal).collect()),
-        E::Map(entries, _) => Value::Object(
-            entries
-                .iter()
-                .map(|(key, value)| (key.clone(), literal(value)))
-                .collect(),
-        ),
+        E::Map(entries, _) => {
+            // Inserted one by one: `collect` brings a sort of its own.
+            let mut object = serde_json::Map::new();
+            for (key, value) in entries {
+                object.insert(key.clone(), literal(value));
+            }
+            Value::Object(object)
+        }
         _ => Value::Null,
     }
 }
