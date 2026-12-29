@@ -152,7 +152,12 @@ class TestArchives(unittest.TestCase):
         command = WORKFLOW.split(" -B tools/host_shards.py ${{")[1].split("      # Every target")[0]
         self.assertIn("--archive-file target/archive/tests.tar.zst", command)
         self.assertIn('--locked --features "host,lsp,mcp,fmt,debug,ide,fast-build" --bins --tests', command)
-        self.assertEqual(WORKFLOW.count("env.PARTITIONS != 8 && env.PARTITIONS != 10 && inputs.only == '' && steps.archive.outputs.ready"), 2)
+        self.assertIn("runner.os == 'Windows' && env.PARTITIONS != 8 && env.PARTITIONS != 10 "
+                      "&& inputs.only == '' && steps.archive.outputs.ready == 'true'", WORKFLOW)
+        # Eight and ten are special only for the Windows weighted planner.
+        self.assertIn("(runner.os != 'Windows' && !inputs.archives || "
+                      "runner.os == 'Windows' && env.PARTITIONS != 8 && env.PARTITIONS != 10) "
+                      "&& inputs.only == '' && steps.archive.outputs.ready != 'true'", WORKFLOW)
 
     def test_extra_partitions_cover_each_default_suite_once(self):
         for suffix, os_name, count in (("", "ubuntu-24.04", 11), ("-macos", "macos-15", 13),

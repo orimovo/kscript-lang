@@ -431,7 +431,7 @@ jobs:
           KSCRIPT_TEST_BATCH_NATIVE: ${{ (runner.os == 'macOS' || runner.os == 'Windows') && (github.event_name != 'push' || startsWith(github.ref, 'refs/heads/mergify/merge-queue/')) && '1' || '0' }}
           KSCRIPT_TEST_DOCS_DIR: ${{ runner.temp }}/docs-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.shard }}
         run: cargo nextest run --archive-file target/archive/tests.tar.zst --extract-to . --extract-overwrite --no-fail-fast --partition count:${{ matrix.shard }}/${{ env.PARTITIONS }}
-      - if: matrix.suite == 'host' && (runner.os == 'Windows' || !inputs.archives) && env.PARTITIONS != 8 && env.PARTITIONS != 10 && inputs.only == '' && steps.archive.outputs.ready != 'true'
+      - if: matrix.suite == 'host' && (runner.os != 'Windows' && !inputs.archives || runner.os == 'Windows' && env.PARTITIONS != 8 && env.PARTITIONS != 10) && inputs.only == '' && steps.archive.outputs.ready != 'true'
         env:
           KSCRIPT_REQUIRE_RELEASED_CATALOGUE: "1"
         run: cargo nextest run --locked --no-fail-fast --partition count:${{ matrix.shard }}/${{ env.PARTITIONS }} --features host,lsp,mcp,fmt,debug,ide,fast-build --bins --tests
