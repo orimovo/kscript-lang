@@ -180,7 +180,7 @@ After `@` comes what names one commit:
 
 A name is looked up once, in the list of tags that GitHub serves for the repository. The line keeps the commit and the digest, never the name, so a tag that moves later changes nothing that is installed. The `version` of `kscript.json` at a version tag has to be that version. `lib add` stops with `KS_LOCK_DRIFT` when a version that your line already has now points to another commit, and refuses two tags of one version that disagree. Run it again for a newer version.
 
-`lib add` fetches `kscript.json`, `src/index.kscript`, the `parts` and `LICENSE` of it from `raw.githubusercontent.com` over HTTPS, writes them to the folder and adds the line with the digest of what came. Nothing of the package runs, no hook exists, and the line gets no right: read the code, then write the rights beside the line yourself. The digest is of the first download, so it says that the bytes stayed the same and nothing about who wrote them. GitHub also serves a commit of a fork under the name of the repository it was forked from, so take the commit from a place that you trust, such as a release of the author. An update replaces the `LICENSE` of the folder, also one that you changed. Commit the folder with the project.
+`lib add` fetches `kscript.json`, `src/index.kscript`, the `parts` and `LICENSE` of it from `raw.githubusercontent.com` over HTTPS, writes them to the folder and adds the line with the digest of what came. It holds the same project lock as the other `lib` commands while it writes. Nothing of the package runs, no hook exists, and the line gets no right: read the code, then write the rights beside the line yourself. The digest is of the first download, so it says that the bytes stayed the same and nothing about who wrote them. GitHub also serves a commit of a fork under the name of the repository it was forked from, so take the commit from a place that you trust, such as a release of the author. An update replaces the `LICENSE` of the folder, also one that you changed. Commit the folder with the project.
 
 `lib add` of the line's own commit brings back a folder that is gone, and stops when the bytes differ. `lib add` of another commit moves the line to it, only while the line holds no right and the folder is as it was added: with rights, remove it, add the new commit, read the code and write them again.
 
@@ -272,11 +272,11 @@ Neither list command creates a directory, modifies a lock or executes a command.
 
 | Command | What it does |
 | --- | --- |
-| `kscript lib add PACKAGE` | Installs the package and every shared package it declares, all or nothing. A package you already have is never changed: it is listed as kept. A copy whose folder is gone comes back as `kscript.json` pins it. Prints what still needs your permission and grants nothing |
+| `kscript lib add PACKAGE` | Installs the package and every shared package it declares, all or nothing. A package you already have is never changed: it is listed as kept. A copy whose folder is gone comes back as `kscript.json` pins it. Prints what still needs your permission and grants nothing. `commands` lists those of every package that came. A package with a command name that `lib add` refuses is refused also when another one brings it |
 | `kscript lib add ./FOLDER` | Takes a library of your own, inside the project, by its path. It stays where it is and gets no right |
 | `kscript lib add PACKAGE --allow service` | Also gives the rights you type (`service`, `listen`, `write`, `edit`, with commas between them) to the packages that ask for them, and prints which. A right that none of them asks for is refused |
 | `kscript lib update [PACKAGE...]` | [Moves libraries up](#move-libraries-up) to the versions of your KScript release. With `--global`, [your user-wide tools](#your-user-wide-tools) |
-| `kscript lib remove PACKAGE...` | Removes the declaration, the pin and the folder. A folder that was changed or is broken is left and named. Refused with `KS_PACKAGE_CONFLICT` while another installed library needs the package. Prints the grants that went with it and the packages nothing needs any more |
+| `kscript lib remove PACKAGE...` | Removes the declaration, the pin and the folder. A package from GitHub takes its `LICENSE` with it. A folder that was changed or is broken is left and named. Refused with `KS_PACKAGE_CONFLICT` while another installed library needs the package. Prints the grants that went with it and the packages nothing needs any more |
 | `kscript lib why PACKAGE` | Version, grants, the libraries that need it and the [bundles](#decision-one-import-for-several-libraries) that offer it |
 
 After a change to a grant in `kscript.json`, run `kscript lib get` and `kscript lock FILE`.
@@ -303,6 +303,8 @@ $ kscript lib update
 | What it changes | Folders of `kscript/` libraries that hold exactly what they were installed with, and their pins. A version goes up, never down |
 | Copies that `kscript make app` made | The same, though they have no pin: while a copy holds exactly the bytes of a release. It gets a pin, and stays where it is |
 | Shared packages that are new | Come along, and are listed |
+| Commands that are new | `commands` in the reply lists them |
+| A command that changes its form, such as one that now runs as a program | One that was added by itself stays as it was, with `reason` `right` or `command`, and the others move. Name it, and the command is refused and changes nothing |
 | One library that needs a newer other one | `KS_PACKAGE_CONFLICT` with the whole command, such as `kscript lib update kscript/orm kscript/sql`. Nothing changes |
 | Labels and rights | Stay. A right that a new version asks for is listed and not given |
 | A folder you changed, with nothing newer | Stays. Name it, and the command is refused and changes nothing |
