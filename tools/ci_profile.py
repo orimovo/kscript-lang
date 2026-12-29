@@ -16,7 +16,7 @@ DARWIN = "aarch64-apple-darwin"
 MUSL = "x86_64-unknown-linux-musl"
 LIMIT = 128 * 1024 * 1024
 # As the release builds the production command (docs/performance.md).
-SMALLER = "-Cllvm-args=--inlinehint-threshold=50 -Cllvm-args=--inline-threshold=25"
+SMALLER = "-Cllvm-args=--inlinehint-threshold=50 -Cllvm-args=--inline-threshold=20"
 
 
 def smaller():

@@ -312,7 +312,7 @@ Timing uses the normal release build with counters disabled. Confirm a first mis
 
 Its cost, in instructions counted by Callgrind on the static build: the run workloads change by −1% to +4%, very small scripts by about +10% and `check benchmarks/types/main.kscript` by +22%. The timed budgets did not show it beyond their spread.
 
-29 December, main `289b464`: `-Cllvm-args=--inline-threshold=25` in the same three files, next to the hint. It lowers the threshold for functions without `#[inline]`, which the hint does not reach. Local builds, Rust 1.95.0:
+29 December, main `289b464`: `-Cllvm-args=--inline-threshold=25` (now 20, below) in the same three files, next to the hint. It lowers the threshold for functions without `#[inline]`, which the hint does not reach. Local builds, Rust 1.95.0:
 
 | Linux x64 production | Before | After |
 | --- | ---: | ---: |
@@ -333,6 +333,15 @@ Its cost, in instructions counted by Callgrind on the static build: the run work
 | 4-byte function alignment, no vectorising, hot and cold splitting, GVN hoisting | none, or larger | |
 
 Also measured, not proposed: profile-guided optimisation trained on the programs in `examples/bench` and `benchmarks/types` (musl, local builds). The timed VM cases had a geometric mean of 0.81 and `blocks` 0.43, but the command grew by 214,784 bytes (7%), and the settings tried to limit the growth left it at least 152,000 bytes larger or lost the speed. It would need a larger size budget, a training run in the release and `llvm-profdata`.
+
+29 December, main `a1402f4`, a second step. A short text had its UTF-8 checked each time it was read as `str`: 8% of the instructions of the `types` run. Its byte length, its character count, the parts of an email and the name of a handle now read the stored bytes, and the threshold is 20. Local glibc builds with the release flags:
+
+| Change | Before | After |
+| --- | ---: | ---: |
+| Production command, bytes | 2,944,064 | 2,931,960 (−12,104) |
+| Instructions of `run types` | 383.6 M | 355.0 M (−7.5%) |
+| Instructions of `run mixed` and `run interpolate` | 69.1 M, 202.8 M | −0.6%, −0.9% |
+| Instructions of `check`, and `run` of `loop`, `aliases`, `inline` | | within +0.2% |
 
 ### What a list of every mistake costs
 
