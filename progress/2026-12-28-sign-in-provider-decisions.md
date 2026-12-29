@@ -1,6 +1,6 @@
 # The sign-in provider: what was decided
 
-The user decided on 28 December to build an OpenID Connect provider now, outside 0.20.0, replacing the earlier "later". The package stays off the main branch of kscript-libraries until its security review.
+The user decided on 28 December to build an OpenID Connect provider now, outside 0.20.0, replacing the earlier "later". The package was to stay off the main branch of kscript-libraries until its security review. It was reviewed, and pull request 448 merged on 29 December. It is not released yet.
 
 The user's answers: every recommendation below, and for the grants the second choice, rotating refresh tokens.
 
