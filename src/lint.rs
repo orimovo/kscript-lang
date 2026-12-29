@@ -156,13 +156,12 @@ impl Levels {
 /// `check --print-config`.
 pub(crate) fn config(entry: &Module) -> Result<Value> {
     let levels = Levels::of(entry)?;
-    let rules: serde_json::Map<String, Value> = RULES
-        .iter()
-        .map(|&(code, _)| {
-            let (level, from) = levels.level(code);
-            (code.to_owned(), json!({"level": level, "from": from}))
-        })
-        .collect();
+    // Inserted one by one: `collect` brings a sort of its own.
+    let mut rules = serde_json::Map::new();
+    for (code, _) in RULES {
+        let (level, from) = levels.level(code);
+        rules.insert(code.to_owned(), json!({"level": level, "from": from}));
+    }
     let mut config = json!({"standard": levels.named, "rules": rules});
     for check in [&levels.package, &levels.own] {
         for (target, why) in check["ban"].as_object().into_iter().flatten() {

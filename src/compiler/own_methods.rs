@@ -348,7 +348,7 @@ impl Compiler<'_, '_> {
         };
         // A method for composing types only is not one a value of `of` has.
         types.retain(|&of| self.could_write(of) && self.cx.own_method(of, name).is_some());
-        types.sort_unstable();
+        crate::maps::sort(&mut types);
         types.dedup();
         types
     }
