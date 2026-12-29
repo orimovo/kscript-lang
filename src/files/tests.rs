@@ -166,3 +166,21 @@ fn a_file_replaced_while_it_is_sent_arrives_whole() {
     assert!(files.unchanged(&root, "a.txt", hash, deadline).is_none());
     fs::remove_dir_all(&root).unwrap();
 }
+
+/// What a visitor may ask for has one name.
+#[cfg(unix)]
+#[test]
+fn a_file_with_a_second_name_is_not_served() {
+    let root = std::env::temp_dir()
+        .canonicalize()
+        .unwrap()
+        .join(format!("ks-files-second-{}", std::process::id()));
+    fs::create_dir_all(root.join("public")).unwrap();
+    fs::write(root.join("outside"), "outside").unwrap();
+    fs::write(root.join("public/own"), "own").unwrap();
+    fs::hard_link(root.join("outside"), root.join("public/second")).unwrap();
+    let until = Instant::now() + Duration::from_secs(60);
+    assert!(public(&root.join("public"), "own", until).is_some());
+    assert!(public(&root.join("public"), "second", until).is_none());
+    fs::remove_dir_all(root).unwrap();
+}

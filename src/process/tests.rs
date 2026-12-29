@@ -421,3 +421,13 @@ fn a_program_reads_its_input_or_leaves_it() {
     assert_eq!(asked(&[], &input("count", hidden)), Err("KS_HIDDEN".into()));
     configured(&[]).unwrap();
 }
+
+/// A second name of a program can be where a run writes.
+#[test]
+fn a_program_with_a_second_name_is_refused() {
+    let folder = Folder::new("second-name");
+    let program = folder.program("tool", "exit 0\n");
+    assert!(grant(program.to_str().unwrap()).is_ok());
+    fs::hard_link(&program, folder.0.join("other")).unwrap();
+    assert!(grant(program.to_str().unwrap()).is_err());
+}

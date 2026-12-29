@@ -439,6 +439,8 @@ Add `--env dev` for the development lock of a program. A write keeps what only a
 | The tests of a library | Write and read the `kscript.dev.lock` of the project around it, without the digest of its `kscript.json` |
 | A project further down | Has its own lock. `kscript lock --tests` leaves its tests out, installed or not |
 
+The lock names no programs. The editor reads a program in a folder of the project when it is open, imported or a test, and no longer because a lock listed it, so a rename does not reach the others.
+
 `KSCRIPT_ENV`, `kscript` in `kscript.json` and the settings that `settings`, `environments`, `log`, the `port` of `http` and the application's `check` hold are outside the digest of `kscript.json`, so a change of them needs no new lock. Tests: [project_locks.rs](../tests/project_locks.rs).
 
 ### Install and select tools

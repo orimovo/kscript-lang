@@ -463,7 +463,8 @@ pub fn grant(value: &str) -> Checked<PathBuf> {
         return Err(DENIED);
     }
     let meta = metadata(&executable).map_err(|_| DENIED)?;
-    if !meta.is_file() {
+    // A second name of the program can be where a run writes.
+    if !meta.is_file() || !crate::files::single_name(&meta) {
         return Err(DENIED);
     }
     #[cfg(unix)]

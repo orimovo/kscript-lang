@@ -3613,6 +3613,13 @@ pub(crate) fn temporary() -> String {
     format!(".kscript-{}-{now}-{unique}.tmp", std::process::id())
 }
 
+/// The name of the host's own that says which file has it. Whoever finds a file
+/// with two names can so tell whether the other one is this.
+#[cfg(unix)]
+fn numbered(meta: &fs::Metadata) -> String {
+    format!(".kscript-{}.tmp", std::os::unix::fs::MetadataExt::ino(meta))
+}
+
 /// A new file in the folder of `path`, under a name of the host's own. A private
 /// one will take the rights of another, and is for its owner alone until then.
 pub(crate) fn beside(path: &Place, private: bool) -> io::Result<(fs::File, Place)> {
@@ -3626,6 +3633,13 @@ pub(crate) fn beside(path: &Place, private: bool) -> io::Result<(fs::File, Place
     let _ = private;
     let at = path.beside(temporary());
     let file = options.open(&*at)?;
+    #[cfg(unix)]
+    if let Ok(meta) = file.metadata() {
+        let named = path.beside(numbered(&meta));
+        if fs::rename(&*at, &*named).is_ok() {
+            return Ok((file, named));
+        }
+    }
     Ok((file, at))
 }
 
@@ -3642,6 +3656,17 @@ pub(crate) fn clear<T>(done: Checked<T>, beside: &Path) -> Checked<T> {
         Ok(()) => done,
         Err(_) => Err("KS_CLEANUP"),
     }
+}
+
+/// Takes away the host's own name of a file that has two. A program that was
+/// killed can have left it, and then it would stay when the file goes.
+pub(crate) fn single(path: &Place, found: &Found) {
+    #[cfg(unix)]
+    if found.is_file() && std::os::unix::fs::MetadataExt::nlink(&**found) == 2 {
+        let _ = fs::remove_file(&*path.beside(numbered(found)));
+    }
+    #[cfg(not(unix))]
+    let _ = (path, found);
 }
 
 /// Without this a power cut can keep the name of a file and lose the contents.
@@ -3684,6 +3709,34 @@ pub(crate) fn place(from: &Path, to: &Path) -> io::Result<()> {
         Err(e) if !gone(&e) && !busy(&e) => take(from, to),
         done => done,
     }
+}
+
+/// What is there to move or delete, and the turn to do it.
+#[cfg(not(windows))]
+pub(crate) fn claim(path: &Path) -> Checked<((), Found)> {
+    Ok(((), look(path)?))
+}
+
+/// Windows tells two programs that move or delete one thing at once that each of
+/// them did it, so they take turns: only a look during the turn counts. The
+/// system deletes the file when the program closes it, also when it is killed.
+#[cfg(windows)]
+pub(crate) fn claim(path: &Path) -> Checked<(fs::File, Found)> {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    use std::os::windows::fs::OpenOptionsExt;
+    look(path)?;
+    let mut hash = DefaultHasher::new();
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    // Two names with one hash only wait for each other.
+    name.to_lowercase().hash(&mut hash);
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    // Writes and deletes, shares with nobody, and is deleted when closed.
+    options.access_mode(0x4001_0000).share_mode(0);
+    options.custom_flags(0x0400_0000);
+    let own = format!(".kscript-turn-{:x}.tmp", hash.finish());
+    let turn = options.open(path.with_file_name(own)).map_err(since)?;
+    Ok((turn, look(path)?))
 }
 
 /// Gives a file another name, unless something has that name.

@@ -323,7 +323,12 @@ fn a_folder_that_takes_the_place_of_a_deleted_file_keeps_its_name() {
     fs::create_dir(dir.0.join("next")).unwrap();
     fs::write(dir.0.join("next/file"), "text").unwrap();
     crate::system::CHECKED.set(|path| {
-        if path.with_file_name("next").exists() {
+        // Windows looks once more when it has its turn.
+        let turn = fs::read_dir(path.parent().unwrap()).unwrap().any(|name| {
+            let name = name.unwrap().file_name();
+            name.to_string_lossy().starts_with(".kscript-turn-")
+        });
+        if path.with_file_name("next").exists() && (turn || !cfg!(windows)) {
             fs::remove_file(path).unwrap();
             fs::rename(path.with_file_name("next"), path).unwrap();
         }
@@ -359,6 +364,30 @@ fn no_other_spelling_reaches_a_file_of_the_host() {
         }
     }
     assert_eq!(dir.names(), [".kscript-1.tmp", ".kscript-app"]);
+}
+
+/// A program that was killed left the host's own name for a file. It goes with
+/// the first change, and does not keep the contents after the file is gone.
+#[cfg(unix)]
+#[test]
+fn a_name_that_a_killed_program_left_goes_with_the_file() {
+    use std::os::unix::fs::MetadataExt;
+    let dir = Temp::new(&["--read", "--edit"]);
+    fs::create_dir(dir.0.join("sub")).unwrap();
+    for (name, args) in [
+        ("hostReplace", vec![text("name"), text("x")]),
+        ("hostAppend", vec![text("name"), text("x")]),
+        ("hostMove", vec![text("name"), text("sub/name")]),
+        ("hostDelete", vec![text("name"), Val::Bool(false)]),
+    ] {
+        let path = dir.0.join("name");
+        fs::write(&path, "text").unwrap();
+        let number = fs::metadata(&path).unwrap().ino();
+        fs::hard_link(&path, dir.0.join(format!(".kscript-{number}.tmp"))).unwrap();
+        assert_eq!(run(name, &args), Ok(Val::Bool(true)), "{name}");
+        assert!(dir.names().iter().all(|name| !unfinished(name)), "{name}");
+    }
+    assert_eq!(run("hostRead", &[text("sub/name")]), Ok(text("text")));
 }
 
 /// Names that never settle keep a listing for one second in all, not each.
@@ -512,6 +541,36 @@ fn a_file_with_a_second_name_is_a_file() {
             "hostAppend" => assert!(kept.starts_with("textx"), "{kept}"),
             _ => assert_eq!(kept, "text", "{call}"),
         }
+    }
+}
+
+/// A program claims work by moving or deleting a file, so one of several does it.
+#[test]
+fn one_of_several_that_move_or_delete_a_file_does_it() {
+    const MANY: usize = 8;
+    let dir = Temp::new(&[]);
+    let root = Some(dir.0.clone());
+    let together = std::sync::Barrier::new(MANY);
+    for round in 0..50 {
+        let (name, moved) = (format!("delete-{round}"), format!("move-{round}"));
+        fs::write(dir.0.join(&name), "work").unwrap();
+        fs::write(dir.0.join(&moved), "work").unwrap();
+        let claim = |one: usize| {
+            let deadline = Instant::now() + Duration::from_secs(60);
+            together.wait();
+            let deleted = delete(&root, &name, false, &[], deadline);
+            let to = format!("{moved}-{one}");
+            let renamed = rename(&root, &moved, &to, &[], deadline);
+            (deleted == Ok(Val::Bool(true)), renamed.is_ok())
+        };
+        let done: Vec<_> = std::thread::scope(|scope| {
+            let all: Vec<_> = (0..MANY)
+                .map(|one| scope.spawn(move || claim(one)))
+                .collect();
+            all.into_iter().map(|one| one.join().unwrap()).collect()
+        });
+        assert_eq!(done.iter().filter(|one| one.0).count(), 1, "{done:?}");
+        assert_eq!(done.iter().filter(|one| one.1).count(), 1, "{done:?}");
     }
 }
 
