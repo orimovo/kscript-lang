@@ -412,6 +412,22 @@ impl Compiler<'_, '_> {
                 "This function takes SQL, so it is no value here. Call it by name",
             ));
         }
+        // As a value it would be called with whatever a built-in, or another
+        // function, gives it.
+        #[cfg(feature = "host")]
+        if let Some(lambda) = &found
+            && let Some((owner, id)) = lambda.declared
+            && self.hands_to_handlers(owner)
+            && self.cx.may_take_function(owner, id)
+        {
+            let mut refusal = err(
+                "KS_GRANT",
+                span(e),
+                "A package without handlers cannot take this function of a package that has them as a value. Call it by name",
+            );
+            self.cx.modules[self.module].wants(&mut refusal, vec![], &[("handlers", true)]);
+            return Err(refusal);
+        }
         // A value could be called from any file with any arguments, so a
         // constructor that takes private fields is never one.
         if let Some(lambda) = &found

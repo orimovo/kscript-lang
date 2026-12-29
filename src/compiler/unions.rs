@@ -202,6 +202,56 @@ impl<'a> Context<'a> {
         None
     }
 
+    /// Whether a value of this type is a function or says that it holds one,
+    /// in a list, a typed map or a record. `any` and `map` say nothing.
+    #[cfg(feature = "host")]
+    pub(super) fn holds_function(&self, ty: &str) -> bool {
+        let (mut seen, mut left) = (HashSet::new(), vec![ty]);
+        while let Some(ty) = left.pop() {
+            for part in ty.split('|') {
+                let part = part
+                    .trim_start_matches("hidden ")
+                    .trim_end_matches(['?', ']', '[']);
+                let item = part
+                    .strip_prefix("list<")
+                    .or_else(|| part.strip_prefix("map<"));
+                if let Some(item) = item {
+                    left.push(item.strip_suffix('>').unwrap_or(item));
+                } else if part == super::closures::FUNCTION || part.starts_with("fn(") {
+                    return true;
+                } else if let Some(id) = held_rule(part)
+                    && seen.insert(id)
+                {
+                    let rule = &self.program.rules[id];
+                    if rule.base == super::closures::FUNCTION {
+                        return true;
+                    }
+                    left.extend(rule.fields.values().map(|kind| &**kind));
+                }
+            }
+        }
+        false
+    }
+
+    /// Whether a parameter of this function could be given a function, also
+    /// through a type that does not say what it holds.
+    #[cfg(feature = "host")]
+    pub(super) fn may_take_function(&self, owner: usize, id: usize) -> bool {
+        let f = self.functions[id - 1].1;
+        let vars = f
+            .generic
+            .as_deref()
+            .map(|g| &g.vars[..])
+            .unwrap_or_default();
+        f.params.iter().any(|p| {
+            let mut words = p.ty.split(|c: char| !c.is_alphanumeric() && c != '_');
+            words.any(|word| {
+                matches!(word, "any" | "map" | "list" | "function" | "fn")
+                    || vars.iter().any(|var| var == word)
+            }) || self.holds_function(&self.resolve(owner, &p.ty))
+        })
+    }
+
     /// Whether a type is sealed or holds a sealed one at any depth.
     pub(super) fn holds_sealed(&self, ty: &str) -> bool {
         let Some(id) = held_rule(ty) else {
