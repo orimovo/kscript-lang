@@ -16,6 +16,20 @@ class HostShards(unittest.TestCase):
         self.assertEqual(config.count("priority ="), 2)
         self.assertNotIn("threads-required", config)
 
+    def test_unbatched_windows_estimates_change_placement_only(self):
+        name = "struct_unions::a_value_checked_as_another_struct_is_no_longer_the_member"
+        for platform in ("linux", "darwin", "win32"):
+            ordinary = default_durations(platform)
+            push = default_durations(platform, unbatched=True)
+            if platform != "win32":
+                self.assertEqual(push, ordinary)
+                continue
+            self.assertGreater(push[name], ordinary[name])
+            cases = [("it", key) for key in ordinary] + [("it", "new"), ("lib", "new")]
+            for times in (ordinary, push):
+                shards = [partition(cases, times, i, 16, default=True, platform=platform) for i in range(1, 17)]
+                self.assertCountEqual([case for shard in shards for case in shard], cases)
+
     def test_default_shards_cover_every_name_and_reserve_extra_suite_time(self):
         for platform, count in (("linux", 11), ("darwin", 13), ("win32", 16)):
             times = default_durations(platform)

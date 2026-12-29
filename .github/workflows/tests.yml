@@ -73,8 +73,7 @@ jobs:
       - run: python3 -B -m unittest discover -s benchmarks/build -p test_compare.py
       - run: python3 -B -m unittest discover -s benchmarks/evaluation -p "test_*.py"
 
-  # Each producer and its consumers start independently. Keep per-platform
-  # producers for the Linux and macOS coverage gates.
+  # Keep per-platform producers for the Linux and macOS coverage gates.
   archives:
     if: inputs.archives && !inputs.docs && inputs.only == '' && contains(fromJSON(inputs.os), 'ubuntu-24.04')
     strategy:
@@ -130,7 +129,7 @@ jobs:
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -I tools/archive_key.py ${{ matrix.suite }} >> "$GITHUB_OUTPUT"
       - id: preflight
         if: steps.identity.outputs.key && (matrix.suite == 'default' || runner.os == 'Windows')
-        uses: orimovo/scurry@cad158ecf17882cbeb1d6317bec6bf77b60ed153 # v0.3.0-beta.12
+        uses: orimovo/scurry@2cb6f95441e213f4e9bc6592b1afc3d5b637ceca # v0.3.0-beta.13
         with:
           role: preflight
           preflight: restore
@@ -140,16 +139,37 @@ jobs:
           preflight-key: ${{ steps.identity.outputs.key }}
           preflight-noninputs: progress site
           preflight-exclude: site/locales
+      # Only hosted main builds can seed this cache. Never promote a PR bundle.
+      - id: windows-key
+        if: >-
+          !inputs.candidate && runner.os == 'Windows' && runner.environment == 'github-hosted' &&
+          github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+          steps.preflight.outputs.preflight-hit != 'true'
+        continue-on-error: true
+        shell: bash
+        run: python -I tools/archive_key.py windows-key ${{ matrix.suite }} >> "$GITHUB_OUTPUT"
+      - id: windows-cache
+        if: steps.windows-key.outputs.key != ''
+        continue-on-error: true
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          key: ${{ steps.windows-key.outputs.key }}
+          path: target/windows-cache
+      - id: verified
+        if: steps.windows-cache.outputs.cache-hit == 'true'
+        continue-on-error: true
+        shell: bash
+        run: python -I tools/archive_key.py restore "${{ steps.windows-key.outputs.key }}" >> "$GITHUB_OUTPUT"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         # Scurry restores non-Windows host archives itself. Avoid restoring
         # build dependencies before trying it. A miss can still compile cold.
-        if: steps.preflight.outputs.preflight-hit != 'true' && !(matrix.suite == 'host' && runner.os != 'Windows' && steps.identity.outputs.key)
+        if: steps.preflight.outputs.preflight-hit != 'true' && steps.verified.outputs.hit != 'true' && !(matrix.suite == 'host' && runner.os != 'Windows' && steps.identity.outputs.key)
         with:
           cache-bin: 'false'
           shared-key: frontend-frontend
           # One writer per platform. Linux and macOS host normally skip this step.
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.suite == (runner.os == 'Windows' && 'host' || 'default') }}
-      - if: matrix.suite == 'default' && steps.preflight.outputs.preflight-hit != 'true'
+      - if: matrix.suite == 'default' && steps.preflight.outputs.preflight-hit != 'true' && steps.verified.outputs.hit != 'true'
         run: cargo nextest archive --locked --archive-file target/tests.tar.zst
       - if: matrix.suite == 'host'
         shell: bash
@@ -158,10 +178,13 @@ jobs:
           rustc --edition=2024 --test tools/host_test_rustc.rs -o target/wrapper-tests.exe
           target/wrapper-tests.exe
           rustc --edition=2024 tools/host_test_rustc.rs -o target/host-test-rustc.exe
-      - if: matrix.suite == 'host' && runner.os == 'Windows' && steps.preflight.outputs.preflight-hit != 'true'
+      - if: matrix.suite == 'host' && runner.os == 'Windows' && steps.preflight.outputs.preflight-hit != 'true' && steps.verified.outputs.hit != 'true'
         env:
           RUSTC_WORKSPACE_WRAPPER: ${{ github.workspace }}/target/host-test-rustc.exe
         run: cargo nextest archive --locked --archive-file target/tests.tar.zst --features host,lsp,mcp,fmt,debug,ide,fast-build --bins --tests
+      - if: steps.windows-key.outputs.key && steps.windows-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        run: python -I tools/archive_key.py store "${{ steps.windows-key.outputs.key }}"
       - name: Record the checkout, toolchain and paths built into these tests
         shell: bash
         run: &test-layout |
@@ -169,7 +192,7 @@ jobs:
           rustc -vV >> target/layout.txt
           cargo metadata --locked --no-deps --format-version 1 >> target/layout.txt
       - if: matrix.suite == 'host' && runner.os != 'Windows'
-        uses: orimovo/scurry@cad158ecf17882cbeb1d6317bec6bf77b60ed153 # v0.3.0-beta.12
+        uses: orimovo/scurry@2cb6f95441e213f4e9bc6592b1afc3d5b637ceca # v0.3.0-beta.13
         env:
           SCURRY_BUILD: '1'
         with:
@@ -298,9 +321,9 @@ jobs:
         run: *test-layout
       # On partial reruns the producer might not have been restarted.
       # Try the current attempt directly then fall back to local compilation.
-      - if: inputs.archives && inputs.only == '' && github.run_attempt == 1
+      - if: inputs.archives && inputs.only == '' && github.run_attempt == 1 && (matrix.os != 'windows-2022' || matrix.suite != 'host')
         continue-on-error: true
-        uses: orimovo/scurry/wait-artifacts@cad158ecf17882cbeb1d6317bec6bf77b60ed153 # v0.3.0-beta.12
+        uses: orimovo/scurry/wait-artifacts@2cb6f95441e213f4e9bc6592b1afc3d5b637ceca # v0.3.0-beta.13
         with:
           # Every job shares the repository's GitHub API allowance.
           interval: '30'
@@ -432,6 +455,9 @@ jobs:
     steps: *frontend-steps
 
   frontend-windows:
+    # Avoid tying up eight Windows runners during a cold archive build.
+    # Keep !cancelled() so filtered runs and local fallbacks still execute.
+    needs: archives-windows
     if: ${{ !cancelled() && !inputs.docs && contains(fromJSON(inputs.os), 'windows-2022') }}
     strategy:
       fail-fast: false
@@ -519,7 +545,7 @@ jobs:
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -I tools/archive_key.py parallel >> "$GITHUB_OUTPUT"
       - id: preflight
         if: steps.identity.outputs.key
-        uses: orimovo/scurry@cad158ecf17882cbeb1d6317bec6bf77b60ed153 # v0.3.0-beta.12
+        uses: orimovo/scurry@2cb6f95441e213f4e9bc6592b1afc3d5b637ceca # v0.3.0-beta.13
         with:
           role: preflight
           preflight: restore
@@ -593,7 +619,7 @@ jobs:
       - *native-compiler
       - *install-nextest
       - run: python3 -B tools/catalogue.py fetch --output target
-      - uses: orimovo/scurry@cad158ecf17882cbeb1d6317bec6bf77b60ed153 # v0.3.0-beta.12
+      - uses: orimovo/scurry@2cb6f95441e213f4e9bc6592b1afc3d5b637ceca # v0.3.0-beta.13
         env:
           KSCRIPT_TEST_DOCS_DIR: ${{ runner.temp }}/docs-${{ matrix.worker }}
         with:
@@ -612,7 +638,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - *test-checkout
-      - uses: orimovo/scurry@cad158ecf17882cbeb1d6317bec6bf77b60ed153 # v0.3.0-beta.12
+      - uses: orimovo/scurry@2cb6f95441e213f4e9bc6592b1afc3d5b637ceca # v0.3.0-beta.13
         with:
           role: verify
           group: linux-host
@@ -637,7 +663,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - *test-checkout
-      - uses: orimovo/scurry@cad158ecf17882cbeb1d6317bec6bf77b60ed153 # v0.3.0-beta.12
+      - uses: orimovo/scurry@2cb6f95441e213f4e9bc6592b1afc3d5b637ceca # v0.3.0-beta.13
         with:
           role: verify
           group: macos-host

@@ -2,6 +2,7 @@
 from collections import Counter
 import csv
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -22,13 +23,23 @@ def durations(platform=sys.platform):
     return times
 
 
-def default_durations(platform=sys.platform):
+def default_durations(platform=sys.platform, *, unbatched=False):
     # Runs 52157509268, 52159805483, 52163113557. For each OS sum PASS ms
     # per name through the first frontend-default summary on each worker.
     # Average across runs and keep names averaging >= 2 s on any OS.
     with Path(__file__).with_name("default_times.tsv").open(newline="") as table:
-        return {row["name"]: int(row[platform]) for row in csv.DictReader(table, delimiter="\t")
-                if int(row[platform]) > 0}
+        times = {row["name"]: int(row[platform]) for row in csv.DictReader(table, delimiter="\t")
+                 if int(row[platform]) > 0}
+    if platform == "win32" and unbatched:
+        # Median push times differing by at least 30s from the batched estimates.
+        # See progress/2026-12-29-windows-push-times.md.
+        times.update({
+            "struct_unions::a_value_checked_as_another_struct_is_no_longer_the_member": 80007,
+            "large_values::one_operation_asks_before_it_takes_the_memory": 62144,
+            "field_rules::every_boundary_runs_the_rules": 60993,
+            "tagged_enums::implicit_checks_reject_a_map_that_only_looks_like_a_variant": 41961,
+        })
+    return times
 
 
 # Both read the same site, exported once under a per-worker lock.
@@ -124,7 +135,11 @@ def main(shard, count, *build, default=False):
     # count-based fallback with weighted workers if a download fails.
     listing = subprocess.check_output(["cargo", "nextest", "list", *build, "--message-format", "json"])
     cases = inventory(json.loads(listing)["rust-suites"])
-    times = default_durations() if default else durations()
+    # Archive and local fallback workers must agree, even when only some
+    # downloads fail. The batch environment is set only for archived suites.
+    unbatched = (os.getenv("GITHUB_EVENT_NAME") == "push"
+                 and not os.getenv("GITHUB_REF", "").startswith("refs/heads/mergify/merge-queue/"))
+    times = default_durations(unbatched=unbatched) if default else durations()
     expected = partition(cases, times, int(shard), int(count), default=default)
     names = sorted({name for _, name in expected})
     report = Path("target/nextest/default/junit.xml")
