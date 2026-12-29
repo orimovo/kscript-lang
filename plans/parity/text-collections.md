@@ -1,6 +1,6 @@
 # Text and lists: old KScript against native
 
-[All areas](README.md). 108 of 109 work.
+[All areas](README.md). 109 of 109 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -23,7 +23,7 @@
 | 03-017 | Pad to a width, and remove a known prefix or suffix | ✅ Works |  | library:collections padStart, padEnd, stripPrefix, stripSuffix (kscript-collections/src/index.kscript:102-116) Test: kscript-collections/src/collections.test.kscript |  |  |
 | 03-018 | Shorten text with an ellipsis, capital first letter, title case | ✅ Works |  | No method. One line each with `slice` and `upper` |  |  |
 | 03-019 | Turn a name into snake, kebab, camel or pascal case | ✅ Works |  | `name->snakeCase()`, `kebabCase()`, `camelCase()`, `pascalCase()` of kscript/collections. Test: libraries/kscript-collections/src/collections.test.kscript in kscript-libraries |  |  |
-| 03-020 | Normalise Unicode text (NFC, NFD, NFKC, NFKD) | 🔨 Partly | low | `text->nfc()` of kscript/url 0.2.0 | No NFD, NFKC or NFKD | Unicode tables cost binary size. Put it behind a provider or a library? |
+| 03-020 | Normalise Unicode text (NFC, NFD, NFKC, NFKD) | ✅ Works | low | `text->nfc()` of `kscript/url`; NFD, NFKD and NFKC in `kscript/unicode`. Test: libraries/kscript-unicode/src/unicode.test.kscript in kscript-libraries | | |
 | 03-021 | Escape text for HTML | ✅ Works |  | library:html escape (kscript-html/src/index.kscript:1). Typed views escape by themselves Test: kscript-html/src/html.test.kscript |  |  |
 | 03-022 | Percent-encode text for an address | ✅ Works |  | library:collections urlEncode (kscript-collections/src/index.kscript:124) Test: kscript-collections/src/collections.test.kscript |  |  |
 | 03-023 | Decode percent-encoded text | ✅ Works |  | library:query, one line: `query.decode("v=" + text).pairs[0][1]` (kscript-query/src/index.kscript:81). No method of its own, and a bad escape gives an error code instead of the text unchanged Test: kscript-query/src/query.test.kscript |  |  |
