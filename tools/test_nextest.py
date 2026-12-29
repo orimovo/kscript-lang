@@ -5,7 +5,7 @@ from pathlib import Path
 
 from io import BytesIO
 from unittest.mock import patch
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 
 from nextest import download, install
 
@@ -28,6 +28,30 @@ class Install(unittest.TestCase):
             with self.assertRaises(HTTPError):
                 download("url")
             self.assertEqual(fetch.call_count, count)
+
+    @patch("nextest.time.sleep")
+    @patch("nextest.urllib.request.urlopen")
+    def test_reset_or_timed_out_read_restarts_the_download(self, fetch, sleep):
+        class Stalled(BytesIO):
+            def read(self):
+                raise TimeoutError("read timed out")
+
+        partial = Stalled(b"partial")
+        fetch.side_effect = [partial, URLError(ConnectionResetError()), BytesIO(b"complete")]
+        self.assertEqual(download("url"), b"complete")
+        self.assertTrue(partial.closed)
+        self.assertEqual(sleep.call_count, 2)
+
+    @patch("nextest.time.sleep")
+    @patch("nextest.urllib.request.urlopen")
+    def test_timeout_budget_and_permanent_url_errors(self, fetch, sleep):
+        for error, attempts in [(TimeoutError(), 3), (URLError("unknown url type"), 1)]:
+            fetch.reset_mock()
+            fetch.side_effect = error
+            with self.assertRaises(type(error)):
+                download("url")
+            self.assertEqual(fetch.call_count, attempts)
+            self.assertLessEqual(sum(call.kwargs["timeout"] for call in fetch.call_args_list), 60)
 
     def test_writes_when_missing_or_different(self):
         with tempfile.TemporaryDirectory() as tmp:

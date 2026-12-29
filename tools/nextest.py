@@ -32,13 +32,19 @@ def download(url):
     """Retry transient release CDN errors before checking the pinned digest."""
     for attempt in range(3):
         try:
-            with urllib.request.urlopen(url, timeout=60) as response:
+            with urllib.request.urlopen(url, timeout=15) as response:
                 return response.read()
         except urllib.error.HTTPError as error:
             error.close()
             if attempt == 2 or error.code not in (502, 503, 504):
                 raise
-            time.sleep(2 ** attempt)
+        except (TimeoutError, ConnectionResetError, urllib.error.URLError) as error:
+            # A timeout during read is raised directly. On connect urllib
+            # wraps it. Never accept partial bytes or retry a trust failure.
+            reason = getattr(error, "reason", error)
+            if attempt == 2 or not isinstance(reason, (TimeoutError, ConnectionResetError)):
+                raise
+        time.sleep(2 ** attempt)
 
 
 def main():

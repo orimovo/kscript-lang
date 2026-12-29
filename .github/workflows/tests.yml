@@ -139,6 +139,7 @@ jobs:
           preflight: restore
           preflight-early: true
           preflight-merged: ${{ runner.environment == 'github-hosted' }}
+          preflight-single-parent: true
           preflight-path: target/tests.tar.zst
           preflight-key: ${{ steps.identity.outputs.key }}
           preflight-noninputs: progress site PROGRESS.md SCRATCHPAD.md SUGGESTIONS.md
@@ -208,6 +209,7 @@ jobs:
           preflight: ${{ steps.identity.outputs.key && 'restore' || 'off' }}
           preflight-early: true
           preflight-merged: ${{ runner.environment == 'github-hosted' }}
+          preflight-single-parent: true
           preflight-key: ${{ steps.identity.outputs.key }}
           preflight-noninputs: progress site PROGRESS.md SCRATCHPAD.md SUGGESTIONS.md
           preflight-exclude: site/locales
@@ -581,6 +583,7 @@ jobs:
           preflight: restore
           preflight-early: true
           preflight-merged: ${{ runner.environment == 'github-hosted' }}
+          preflight-single-parent: true
           preflight-path: target/tests.tar.zst
           preflight-key: ${{ steps.identity.outputs.key }}
           preflight-noninputs: progress site PROGRESS.md SCRATCHPAD.md SUGGESTIONS.md

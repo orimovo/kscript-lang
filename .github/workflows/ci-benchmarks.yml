@@ -80,6 +80,7 @@ jobs:
           preflight: restore
           preflight-early: true
           preflight-merged: true
+          preflight-single-parent: true
           preflight-key: soak-host-fast-build-musl
           preflight-noninputs: progress site tests PROGRESS.md SCRATCHPAD.md SUGGESTIONS.md
           preflight-path: target/release/kscript
