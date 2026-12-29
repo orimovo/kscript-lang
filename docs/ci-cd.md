@@ -206,7 +206,7 @@ The `deploy` job sends the built site to [its environments](../site/README.md#pa
 
 ## Cut a release
 
-When the release carries a security fix, first merge a pull request that raises `PROJECT_OLDEST` in [versions.rs](../src/versions.rs) to its first candidate, such as `0.22.1-rc.1`, and [docs/install.md](install.md) with it. A project can then not choose a release without the fix.
+When the release carries a security fix, first merge a pull request that raises `PROJECT_OLDEST` in [versions.rs](../src/versions.rs) to its first candidate, such as `0.22.1-rc.1`, and with it [docs/install.md](install.md) and the floor row of [docs/security.md](security.md). A project can then not choose a release without the fix.
 
 1. Open [Actions → Cut release](https://github.com/orimovo/kscript-lang/actions/workflows/cut-release.yml) and select **Run workflow** on `main`. Choose `patch`, `minor`, `major` or a higher version without the `v` prefix. Explicit versions can end in `-alpha.1`, `-beta.2` or `-rc.3`. A patch after `0.2.0-rc.3` selects `0.2.0`.
 2. Leave **dry-run** checked first. Review the commit, proposed version and five-file diff in the run summary. This read-only job checks both Cargo manifests, both lock entries, the installer pins and tag availability. It skips packaging and publication.
