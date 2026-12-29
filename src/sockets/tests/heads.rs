@@ -1663,3 +1663,31 @@ fn a_silent_client_is_not_waited_for_right_after_another() {
     assert!(follows(&stream, start + 2 * HASTY, &mut silent));
     assert!(follows(&stream, start + 2 * HASTY, &mut silent));
 }
+
+#[test]
+fn a_kept_connection_with_an_unread_request_is_not_idle() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut client = connect(listener.local_addr().unwrap());
+    let (server, peer) = listener.accept().unwrap();
+    server.set_nonblocking(true).unwrap();
+    let watch = server.try_clone().unwrap();
+    let sockets = Sockets::default();
+    let mut table = sockets.lock();
+    let kept = Kept {
+        count: 1,
+        born: table.now,
+        peer: peer.ip(),
+    };
+    table.wait_for_head(server, peer.ip(), Some(kept));
+    // It arrives after the last look at the connection.
+    client.write_all(b"GET").unwrap();
+    let until = Instant::now() + Duration::from_secs(5);
+    while watch.peek(&mut [0]).is_err() {
+        assert!(Instant::now() < until);
+        std::thread::yield_now();
+    }
+    assert!(!table.drop_idle(Some(peer.ip())));
+    // Once nothing waits to be read, it gives way.
+    assert_eq!((&watch).read(&mut [0; 8]).unwrap(), 3);
+    assert!(table.drop_idle(Some(peer.ip())));
+}
