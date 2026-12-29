@@ -109,7 +109,7 @@ jobs:
         run: python3 -I tools/ci_profile.py ${{ steps.dev.outcome == 'skipped' && 'build-full' || 'build' }} dev
       - name: Package developer tools
         run: ${{ env.BUILD }} python3 -B tools/dist.py --bin-dir target/release --output dist
-      - uses: orimovo/scurry/wait-artifacts@cad158ecf17882cbeb1d6317bec6bf77b60ed153 # v0.3.0-beta.12
+      - uses: orimovo/scurry/wait-artifacts@2cb6f95441e213f4e9bc6592b1afc3d5b637ceca # v0.3.0-beta.13
         with:
           names: package-linux-arm64-production
           producers: package-linux-arm64-minimal

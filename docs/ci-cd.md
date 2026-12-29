@@ -313,3 +313,13 @@ After successful CI, [cleanup](../.github/workflows/artifact-cleanup.yml) remove
 Scurry workers, artifact waits and cleanup run one reviewed commit of Scurry, named in full in each workflow. A new release is taken by changing that commit everywhere in one PR.
 
 Preflight keeps the latest successful open PR head for up to two days. Cleanup keeps a merged head until the matching main run succeeds or retention expires. Closed unmerged and superseded builds remain eligible for cleanup. The [Scurry cleanup action](https://github.com/orimovo/scurry/blob/cad158ecf17882cbeb1d6317bec6bf77b60ed153/cleanup/action.yml) reads GitHub metadata with the rules configured on main. Set `dry-run: true` to preview changes to the allowlist. It never downloads PR code or artifacts.
+
+### Reusing the cost compiler
+
+The scheduled or manually dispatched performance workflow on main exports the
+three Linux CLI executables from its native growth build. Scurry exchange ties
+them to the compiler commit, toolchain, runner image, musl template target,
+features and effective build flags. The read-only Libraries cost job can
+reuse that exact host for three days. It runs its own catalogue measurements
+even on a hit. Missing access or a mismatch leaves the local build enabled.
+The bundle never supplies a signed release.
