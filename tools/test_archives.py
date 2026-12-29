@@ -80,7 +80,13 @@ class TestArchives(unittest.TestCase):
 
     def test_workers_install_the_pinned_compiler_and_linux_musl_before_handoff(self):
         install = WORKFLOW.split("      - &test-toolchain\n", 1)[1].split("      - &install-nextest", 1)[0]
-        shell = textwrap.dedent(install.split("run: |\n", 1)[1])
+        root = Path(__file__).resolve().parents[1]
+        prebuild = (root / ".github/workflows/prebuild-archive.yml").read_text(encoding="utf-8")
+        for preparation in (install, prebuild.split("      - id: identity", 1)[0]):
+            self.assertIn("WORKER: ${{ runner.environment }}", preparation)
+            self.assertIn("run: bash tools/archive_toolchain.sh", preparation)
+        self.assertLess(prebuild.index("tools/archive_toolchain.sh"), prebuild.index("Swatinem/rust-cache@"))
+        shell = (root / "tools/archive_toolchain.sh").read_text(encoding="utf-8")
         script = 'rustup() { echo "$*"; }\n' + shell
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
