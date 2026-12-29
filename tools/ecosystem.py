@@ -144,12 +144,14 @@ def said(text, paths):
 
 # The library list chooses the part. Keep each script with all its arguments,
 # Redis launcher and stores. New scripts and scripts that change part fall back
-# to default. Balance by the measured times in Actions run 52284308063.
+# to default. Balance by the measured times in runs 52284308063 and 52496044228.
 LANES = {
     "packages": {
         "long": {"tests/failure_log.py", "tests/reload.py"},
-        "interfaces": {"tests/console.py", "tests/library_examples.py", "tests/office.py", "tests/live.py"},
-        "documents": {"tests/documents.py", "tests/docs.py", "tests/file_uploads.py"},
+        "interfaces": {"tests/console.py", "tests/library_examples.py", "tests/office.py", "tests/live.py",
+                       "tests/static_files.py"},
+        "documents": {"tests/documents.py", "tests/docs.py", "tests/file_uploads.py",
+                      "tests/http_answers.py", "tests/io_files.py"},
     },
     "rest": {
         "long": {"tests/portable.py", "tests/client_web.py", "tests/report.py"},
