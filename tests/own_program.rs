@@ -1,6 +1,6 @@
 //! A library's own program: `kscript/desktop` shows windows with one. It waits
 //! for a person, so the run has no fixed number of steps between two events.
-//! Rules: docs/security.md, "A library's own program".
+//! Rules: docs/processes.md, "A library's own program".
 #![cfg(all(feature = "host", unix))]
 use crate::support::Catalogue;
 use serde_json::{Value, json};

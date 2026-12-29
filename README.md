@@ -222,6 +222,7 @@ Start with the [implementation sequence](plans/plan-index.md) for the proposed c
 | [Compiler and platforms](docs/compiler.md) | How do scripts and native executables share semantics? |
 | [Packages](docs/packages.md) | How does an author publish one small, explicit API? |
 | [Security](docs/security.md) | What may each dependency do and how do we prove the limits hold? |
+| [Processes and services](docs/processes.md) | What runs as its own process or serves a connection, and within what limits? |
 | [LLM and developer tooling](docs/llm.md) | How can a model learn the installed language, inspect internals and verify its work offline? |
 | [CI/CD](docs/ci-cd.md) | What catches a defect locally, on a PR, at merge and before release? |
 | [Claude cloud sessions](tools/cloud-setup.md) | How do I set up a Claude cloud machine to work on KScript? |

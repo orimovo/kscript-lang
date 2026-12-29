@@ -206,7 +206,7 @@ A [command of a library](packages.md#a-command-that-works-in-the-project) and a 
 | Your `kscript.json` | Nothing for the window, and the `rights` of a [packaged app](#what-the-app-may-do). `"handlers": true` for a library that runs functions of yours |
 | The library release | Which window program may start, by its digest |
 
-A handler can do what your script was allowed to do, and nothing more. The window package has no right to files or programs of its own. The [exact rules](security.md#a-librarys-own-program) are in the security chapter.
+A handler can do what your script was allowed to do, and nothing more. The window package has no right to files or programs of its own. The [exact rules](processes.md#a-librarys-own-program) are in the security chapter.
 
 | Problem | Answer |
 | --- | --- |
