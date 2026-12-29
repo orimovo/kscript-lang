@@ -38,8 +38,11 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
-      - if: runner.os == 'Linux'
-        run: rustup target add x86_64-unknown-linux-musl
+      - name: Install the compiler and targets used by this test suite
+        shell: bash
+        env:
+          WORKER: ${{ runner.environment }}
+        run: bash tools/archive_toolchain.sh
       - run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/nextest.py
       - id: identity
         shell: bash

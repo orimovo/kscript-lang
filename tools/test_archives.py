@@ -80,7 +80,13 @@ class TestArchives(unittest.TestCase):
 
     def test_workers_install_the_pinned_compiler_and_linux_musl_before_handoff(self):
         install = WORKFLOW.split("      - &test-toolchain\n", 1)[1].split("      - &install-nextest", 1)[0]
-        shell = textwrap.dedent(install.split("run: |\n", 1)[1])
+        root = Path(__file__).resolve().parents[1]
+        prebuild = (root / ".github/workflows/prebuild-archive.yml").read_text(encoding="utf-8")
+        for preparation in (install, prebuild.split("      - id: identity", 1)[0]):
+            self.assertIn("WORKER: ${{ runner.environment }}", preparation)
+            self.assertIn("run: bash tools/archive_toolchain.sh", preparation)
+        self.assertLess(prebuild.index("tools/archive_toolchain.sh"), prebuild.index("Swatinem/rust-cache@"))
+        shell = (root / "tools/archive_toolchain.sh").read_text(encoding="utf-8")
         script = 'rustup() { echo "$*"; }\n' + shell
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -249,6 +255,12 @@ class TestArchives(unittest.TestCase):
         self.assertIn("ref: ${{ github.event.pull_request.head.sha }}", prebuild)
         self.assertIn("cancel-in-progress: true", caller)
         self.assertIn("save-if: false", prebuild)
+        producers = WORKFLOW.split("steps: &archive-steps", 1)[1].split("  frontend:", 1)[0]
+        writers = [line.strip() for line in producers.splitlines() if "save-if:" in line]
+        self.assertEqual(writers, [
+            "save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && "
+            "matrix.suite == (runner.os == 'Windows' && 'host' || 'default') }}"
+        ])
         self.assertIn("run-name: Scurry PR ${{ github.event.pull_request.number }} at ${{ github.sha }}", caller)
         self.assertEqual(WORKFLOW.count("preflight-merged: ${{ runner.environment == 'github-hosted' }}"), 3)
         self.assertNotIn("save-if: ${{", prebuild)

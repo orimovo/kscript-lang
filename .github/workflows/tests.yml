@@ -116,19 +116,7 @@ jobs:
         shell: bash
         env:
           WORKER: ${{ runner.environment }}
-        run: |
-          # Shared runners keep their managed toolchain. Hosted workers need
-          # neither the cross-platform targets nor the separate lint tools.
-          if [[ "$WORKER" != github-hosted ]]; then
-            if [[ "$RUNNER_OS" == Linux ]]; then rustup target add x86_64-unknown-linux-musl; fi
-            exit 0
-          fi
-          version=$(tr -d '\r' < rust-toolchain.toml | sed -n 's/^channel = "\([0-9.]*\)"$/\1/p')
-          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
-          targets=()
-          if [[ "$RUNNER_OS" == Linux ]]; then targets=(--target x86_64-unknown-linux-musl); fi
-          rustup toolchain install "$version" --profile minimal --no-self-update "${targets[@]}"
-          echo "RUSTUP_TOOLCHAIN=$version" >> "$GITHUB_ENV"
+        run: bash tools/archive_toolchain.sh
       - &install-nextest
         name: Install cargo-nextest by digest
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/nextest.py
@@ -159,7 +147,8 @@ jobs:
         with:
           cache-bin: 'false'
           shared-key: frontend-frontend
-          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.suite == 'host' }}
+          # One writer per platform. Linux and macOS host normally skip this step.
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.suite == (runner.os == 'Windows' && 'host' || 'default') }}
       - if: matrix.suite == 'default' && steps.preflight.outputs.preflight-hit != 'true'
         run: cargo nextest archive --locked --archive-file target/tests.tar.zst
       - if: matrix.suite == 'host'
