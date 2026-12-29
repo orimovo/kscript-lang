@@ -2043,9 +2043,9 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
     if let [first, rest @ ..] = args.as_slice() {
         // `list` and `get` work in every build. These change packages.
         let library = first == "lib"
-            && rest
-                .first()
-                .is_some_and(|s| matches!(s.as_str(), "add" | "remove" | "why" | "update"));
+            && rest.first().is_some_and(|s| {
+                matches!(s.as_str(), "add" | "remove" | "why" | "update" | "repo")
+            });
         if library || !COMMANDS.contains(&first.as_str()) && modules::commands::candidate(first) {
             if environment == "prod" && !implicit {
                 return Err(failure("KS_TOOL_ENVIRONMENT"));
@@ -2056,6 +2056,7 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
                         modules::commands::remove(ids)?
                     }
                     [verb, name] if verb == "why" => modules::commands::why(name)?,
+                    [verb, more @ ..] if verb == "repo" => modules::commands::repo(more)?,
                     [verb, more @ ..] if verb == "add" => {
                         let (name, global, allow) = added(more)?;
                         modules::commands::add(name, global, &allow)?
