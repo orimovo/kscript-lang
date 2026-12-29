@@ -1060,7 +1060,7 @@ The words for a [script's `main`](language.md#script-arguments) are untrusted te
 | --- | --- |
 | Only a release or a series | No path, address or range chooses anything (`KS_MANIFEST`). The program that runs is always one in the installation's own `versions/` folder |
 | The project of the file | A file takes the pin of its own project, as its imports do. The folder you are in decides only when no file is named |
-| A floor for projects | A project chooses the oldest release with `kscript version`, or newer, or the installed one (`KS_VERSION_PIN`). The floor, `PROJECT_OLDEST` in `src/versions.rs`, is raised with each security fix. A person's `KSCRIPT_USE` and `version use` choose any |
+| A floor for projects | A project chooses the oldest release with `kscript version`, or newer, or the installed one (`KS_VERSION_PIN`). The floor, `PROJECT_OLDEST` in `src/versions.rs`, is now `0.22.1-rc.1` and is raised with each security fix. A person's `KSCRIPT_USE` and `version use` choose any |
 | KScript's own processes | Code that `kscript mcp` runs, workers, scheduled rounds, test processes and migrations get `KSCRIPT_USE` with the release that started them |
 | Opening a project downloads nothing | A version that is not here is `KS_VERSION_MISSING`. A person runs `kscript version install`, `use` or `pin`, or writes `--install-version` |
 | Downloads | From the KScript releases over HTTPS only, the installer for this platform and profile against `SHA256SUMS`, then the checks of setup. A failed step leaves nothing |
