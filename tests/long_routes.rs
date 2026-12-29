@@ -524,14 +524,15 @@ fn sorting(): string {
         all->push(P(big: big, z: n * 79 % 251))
         n += 1
     }
-    while all.length < 16000 {
+    // Few items, so that a slow runner is soon at the sort.
+    while all.length < 1000 {
         all = [all, all]->flatten()
     }
     web.note("sorting")
-    // Several times over, so that an optimised build is still at it as well.
+    // Many times over, so that an optimised build is still at it as well.
     var rounds = 0
     var length = 0
-    while rounds < 5 {
+    while rounds < 120 {
         let kept: set<P> = all
         length = kept.length
         rounds += 1
