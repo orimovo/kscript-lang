@@ -316,9 +316,9 @@ A separate reviewer examines changes to authority, package selection and sensiti
 
 After successful CI, [cleanup](../.github/workflows/artifact-cleanup.yml) removes only the named test transfers from that run. To repeat a successful suite, rerun all jobs together. Failed suites keep transfers until expiry for retries. Timing reports, diagnostics, release files and dependency caches are outside cleanup.
 
-Scurry workers, artifact waits and cleanup run one reviewed commit of Scurry, named in full in each workflow. A new release is taken by changing that commit everywhere in one PR.
+All Scurry actions use `@latest`. The compatibility job checks out `refs/tags/latest`. The tag follows the most recently published beta or stable release without a KScript PR. This trusts Scurry release publishers for every invocation, including cleanup with Actions write access. A rerun may use a newer revision. Check the resolved commit in the job log when comparing runs.
 
-Preflight keeps the latest successful open PR head for up to two days. Cleanup keeps a merged head until the matching main run succeeds or retention expires. Closed unmerged and superseded builds remain eligible for cleanup. The [Scurry cleanup action](https://github.com/orimovo/scurry/blob/cad158ecf17882cbeb1d6317bec6bf77b60ed153/cleanup/action.yml) reads GitHub metadata with the rules configured on main. Set `dry-run: true` to preview changes to the allowlist. It never downloads PR code or artifacts.
+Preflight keeps the latest successful open PR head for up to two days. Cleanup keeps a merged head until the matching main run succeeds or retention expires. Closed unmerged and superseded builds remain eligible for cleanup. The [Scurry cleanup action](https://github.com/orimovo/scurry/blob/latest/cleanup/action.yml) reads GitHub metadata with the rules configured on main. Set `dry-run: true` to preview changes to the allowlist. It never downloads PR code or artifacts.
 
 ### Reusing the cost compiler
 
