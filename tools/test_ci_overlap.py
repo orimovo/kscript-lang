@@ -6,6 +6,12 @@ WORKFLOWS = Path(__file__).resolve().parents[1] / ".github/workflows"
 
 
 class Overlap(unittest.TestCase):
+    def test_manual_ci_cannot_cancel_a_release_candidate(self):
+        ci = (WORKFLOWS / "ci.yml").read_text()
+        group = ci.split("concurrency:", 1)[1].split("jobs:", 1)[0]
+        self.assertIn("ci-${{ github.event_name }}-${{ github.ref }}-${{ inputs.candidate || 'ordinary' }}", group)
+        self.assertIn("cancel-in-progress: true", group)
+
     def test_site_restore_keeps_local_build_and_tests(self):
         site = (WORKFLOWS / "docs-site.yml").read_text()
         producer = (WORKFLOWS / "prebuild-linux.yml").read_text().split("  site-cli:")[1]
