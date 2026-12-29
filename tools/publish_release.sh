@@ -13,10 +13,15 @@ if [[ -n ${CANDIDATE:-} ]]; then
     [[ $BRANCH =~ ^release/kscript-$GITHUB_RUN_ID-[0-9]+$ ]]
     test "$(git show -s --format=%P "$CANDIDATE")" = "$GITHUB_SHA"
     test "$(gh api "$repo/git/ref/heads/$BRANCH" --jq .object.sha)" = "$CANDIDATE"
-    # Reproduce the entire tree from main so only the six version pins can differ.
+    # Reproduce the entire tree from main so only the version pins, the catalogue
+    # pin and the site lock can differ. The catalogue never goes back.
+    git show "$GITHUB_SHA:catalogue.json" > "${RUNNER_TEMP}/main-catalogue.json"
+    git show "$CANDIDATE:catalogue.json" > catalogue.json
+    python3 -B tools/catalogue.py check --not-older-than "${RUNNER_TEMP}/main-catalogue.json"
+    git show "$CANDIDATE:site/kscript.lock" > site/kscript.lock
     version=$(git show "$CANDIDATE:Cargo.toml" | python3 -c 'import sys,tomllib; print(tomllib.load(sys.stdin.buffer)["package"]["version"])')
     python3 -B tools/cut_release.py --version="$version" --write
-    git add -- Cargo.toml image/Cargo.toml Cargo.lock install.sh install.ps1
+    git add -- Cargo.toml image/Cargo.toml Cargo.lock install.sh install.ps1 catalogue.json site/kscript.lock
     test "$(git write-tree)" = "$(git rev-parse "$CANDIDATE^{tree}")"
 fi
 version=$(python3 -B tools/cut_release.py --current)

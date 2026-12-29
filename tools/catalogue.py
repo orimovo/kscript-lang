@@ -10,6 +10,7 @@ KSCRIPT_CATALOGUE_PUBLIC_KEY verifies that signature (dist.py and setup).
   catalogue.py fetch --output DIR              download and verify the pin
   catalogue.py fetch --services --output DIR   also kscript-services of this machine
   catalogue.py pin TAG                         download TAG, rewrite the pin
+  catalogue.py release TAG...                  pin the newest signed TAG, for a release
 """
 import argparse
 from hashlib import sha256
@@ -18,7 +19,9 @@ import os
 import platform
 from pathlib import Path
 import re
+import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -142,6 +145,48 @@ def verify(pin, files):
     return keep
 
 
+# The DER prefix of an Ed25519 public key, before its 32 bytes.
+ED25519_DER = bytes.fromhex("302a300506032b6570032100")
+
+
+def check_signature(index, signature, key):
+    """The publisher signed this index. OpenSSL 3 checks it, as in the CLI."""
+    with tempfile.TemporaryDirectory() as directory:
+        folder = Path(directory)
+        for name, data in (("key", ED25519_DER + bytes.fromhex(key)), ("index", index), ("signature", signature)):
+            (folder / name).write_bytes(data)
+        done = subprocess.run(
+            ["openssl", "pkeyutl", "-verify", "-pubin", "-keyform", "DER", "-inkey", folder / "key",
+             "-rawin", "-in", folder / "index", "-sigfile", folder / "signature"],
+            capture_output=True, timeout=60)
+    if done.returncode:
+        raise ValueError("The publisher did not sign this release index")
+
+
+def select(tags, current, key, opener=urllib.request.urlopen):
+    """The pin of the newest signed release that is not older than `current`.
+
+    A release without a signature is passed over. One with a signature that
+    does not verify stops the choice, so no older release takes its place."""
+    if not DIGEST.fullmatch(key or ""):
+        raise ValueError("Set KSCRIPT_CATALOGUE_PUBLIC_KEY to the publisher key")
+    lowest = tag_number(current["tag"])
+    newer = {tag for tag in tags if TAG.fullmatch(tag) and tag_number(tag) >= lowest}
+    for tag in sorted(newer | {current["tag"]}, key=tag_number, reverse=True):
+        sums = download(tag, "SHA256SUMS", opener)
+        if INDEX not in checksums(sums):
+            continue
+        files = {"SHA256SUMS": sums}
+        for name in (CATALOG, EDITOR, INDEX, SIGNATURE):
+            files[name] = download(tag, name, opener)
+        pin = {"tag": tag, "sha256": sha256(files[CATALOG]).hexdigest()}
+        check_not_older(pin, current)
+        verify(pin, files)
+        check_signature(files[INDEX], files[SIGNATURE], key)
+        return pin
+    raise ValueError(f"No signed catalogue release at or above {current['tag']}")
+
+
 def services_asset():
     """The name of the kscript-services release asset for this machine."""
     system = {"Linux": "linux", "Darwin": "macos", "Windows": "windows"}.get(platform.system())
@@ -207,6 +252,7 @@ def main(argv=None):
     fetcher.add_argument("--services", action="store_true", help="also kscript-services, for packaging")
     commands.add_parser("newest").add_argument("tags", nargs="*")
     commands.add_parser("pin").add_argument("tag")
+    commands.add_parser("release").add_argument("tags", nargs="*")
     args = parser.parse_args(argv)
     if args.command == "pin":
         current = load_pin()
@@ -219,6 +265,11 @@ def main(argv=None):
         verify(candidate, files)
         write_pin(candidate["tag"], candidate["sha256"])
         print(f"{candidate['tag']} {candidate['sha256']}")
+        return
+    if args.command == "release":
+        pin = select(args.tags, load_pin(), os.environ.get("KSCRIPT_CATALOGUE_PUBLIC_KEY"))
+        write_pin(pin["tag"], pin["sha256"])
+        print(f"{pin['tag']} {pin['sha256']}")
         return
     if args.command == "newest":
         # Highest catalog/RUN.ATTEMPT among the given tags, ignoring others.
