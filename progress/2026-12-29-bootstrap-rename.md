@@ -9,3 +9,7 @@ Not checked: completion in such a project, Windows and macOS.
 ## ECHO-1 closed
 
 `echo::a_service_goes_on_when_nobody_reads_its_log` was a real wait, not load. Both failing runs (Branch tests 51617092001 and 51605384846) ran code without the repair of the start lines in [server waits](2026-12-24-server-waits.md), which names this test. With the repair it passed 72 runs, six at a time, on a four-core Linux machine.
+
+## LANE-1 closed
+
+The queue was right and the test was not: a worker killed after it counted its job holds that job until its lease ends, and the run that failed did not wait for it. `tests/queue_insight.py` on kscript-libraries main now ends the leases and lets one more worker remove such a job. With that pass taken out again, a `ks-lane-imports` row of this kind came back. No change to kscript-libraries.
