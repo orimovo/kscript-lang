@@ -78,7 +78,7 @@ fn about_files(mistake: &Value) -> bool {
 
 /// Checks `path` as a file of the program that starts at `entry`. Without a
 /// folder there is no `lock` to look at.
-fn check(path: &Path, entry: &Path, lock: bool, reads: Reads, load: &mut Load<'_>) -> Found {
+fn check(path: &Path, entry: &Path, reads: Reads, load: &mut Load<'_>) -> Found {
     let mut found = Found {
         reads,
         ..Found::default()
@@ -87,20 +87,6 @@ fn check(path: &Path, entry: &Path, lock: bool, reads: Reads, load: &mut Load<'_
     let mut attempt = |list: Option<&mut Mistakes>| -> Result<()> {
         let first = list.is_none();
         let graph = load(&mut found.reads, list)?;
-        // A lock that needs a review stops the command and has no place of
-        // its own.
-        if first
-            && lock
-            && path == entry
-            && let Err(lock) = modules::verify(
-                &graph,
-                modules::is_test_source(entry),
-                modules::Mode::Check,
-                modules::Demand::Rights,
-            )
-        {
-            found.errors.push(lock);
-        }
         found.single = graph.len() == 1;
         // A command that the host answers is no program.
         if crate::host_call(&graph[0]) {
@@ -216,7 +202,7 @@ impl Server {
             let load = &mut |reads: &mut Reads, list: Option<&mut Mistakes>| {
                 buffers::load(entry, reads, list)
             };
-            let mut found = check(path, entry, true, texts(&document.text), load);
+            let mut found = check(path, entry, texts(&document.text), load);
             if !found.reads.texts.contains_key(path) {
                 continue;
             }
@@ -271,7 +257,7 @@ impl Server {
         let load = &mut |reads: &mut Reads, list: Option<&mut Mistakes>| {
             buffers::load_open_files(path, reads, list, &resolve, &test)
         };
-        let mut found = check(path, path, false, texts(&document.text), load);
+        let mut found = check(path, path, texts(&document.text), load);
         if let Some(part) = finished(document, &found.errors)
             && let Ok(graph) =
                 buffers::load_open_files(path, &mut texts(part), None, &resolve, &test)

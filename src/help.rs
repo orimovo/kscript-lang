@@ -80,13 +80,14 @@ Permissions for host programs
                        Write NAME=DIR for a further folder, read as NAME:file
   --app-data           The program's own folders for settings, data and logs
   --read-computer      Allow os.temp, os.user and os.machine
-  --exec [NAME=]ABSOLUTE_FILE
+  --exec [NAME=]FILE
                        Allow one program (up to 8 times)
   --read-env NAME      Allow reading one environment variable (repeatable)
   --service FILE       Grant a trusted service by absolute path, or 'local'
                        for a queue of this project while you develop
   --jobs now           Run each job where it is dispatched, without a service
   --connect IP:PORT    Allow an outbound connection
+  --connect-host HOST  Fetch from HOST over https, up to 32 hosts
   --listen 127.0.0.1:PORT
   --listen-public IPV4:PORT
   --serve [--workers 1..32]
@@ -234,11 +235,18 @@ Examples
   kscript lib update [PACKAGE...] --global [--dry-run]
   kscript lib remove PACKAGE...
   kscript lib why PACKAGE
+  kscript lib repo add|remove URL [--global]
+  kscript lib repo list [--global]
   kscript lib get [--global] [--omit=LABEL,...]
 
-  owner/repository@VERSION takes a package from GitHub: a commit, a tag, a
-  version such as 1.2.0, a series such as 1 or 1.2, or latest. The line keeps
-  the commit and the digest, and the package gets no right
+  A package from git is URL[@VERSION], URL#NAME[@VERSION] for one of several
+  in a repository, or owner/name[@VERSION] once its repository is listed with
+  repo add. VERSION is a commit, a tag, 1.2.0, a series such as 1 or 1.2, or
+  latest, which is the default. It comes with what it needs, or not at all. The
+  line keeps the address, commit and digest, and the package gets no right.
+  Besides github.com, only a server in the command or in your list of
+  repo add --global is contacted. A project's own list does not allow one. An
+  address that you add from is put in your list, which lib add says
 
   list, ls  Show project libraries or global tools without changing selection
   add       Add a package from the installed catalogue or a local directory,
@@ -255,7 +263,8 @@ Examples
 Examples
   kscript lib add kscript/html
   kscript lib add kscript/worker --allow service
-  kscript lib add acme/slugs@1.2
+  kscript lib add https://github.com/acme/slugs@1.2
+  kscript lib repo add https://example.com/acme/tools
   kscript lib update --dry-run
   kscript lib update --global
   kscript lib list --global
@@ -443,7 +452,7 @@ Rights, for every test of this run
   --edit DIR        Create and change files in DIR
   --read-env NAME   Read one variable. Repeat it for more
   --service FILE    Use the service program FILE, or 'local' for a fresh queue
-  --exec [NAME=]ABSOLUTE_FILE
+  --exec [NAME=]FILE
                     Allow one program. Repeat it for more
   --listen 127.0.0.1:PORT
   --connect IP:PORT Allow one local or private connection
@@ -453,12 +462,12 @@ Rights, for every test of this run
   --app-data        The program's own folders, fresh for each test file
   --read-computer   Allow os.temp, os.user and os.machine
   --permit          Take the rights that tests.json beside kscript.json asks
-                    for, when kscript lock --tests recorded it
+                    for
 
-Nothing in a project gives a test a right without --permit. Examples in the
-code get none.
+A test reads the files of its own project, without the hidden ones. Nothing
+else in a project gives a test a right without --permit. Examples get none.
 --locked stops when the lock of the tests is missing or old. Write it with
-kscript lock --tests."#
+kscript lock --tests, or by a run without --locked."#
         }
         #[cfg(not(feature = "testing"))]
         "test" => {
@@ -493,10 +502,11 @@ or several files, checks each script, also one that nothing imports.
             r#"kscript lock [FILE] [--env dev|local|ci|prod]
   kscript lock --tests
 
-Write the dependency lock beside kscript.json. Use --locked on later checks.
+Write the lock beside kscript.json: the versions and digests of the packages
+that are loaded. A run without --locked writes it too.
 
-Without FILE     Every program of the project
-FILE             This program only
+Without FILE     The main program
+FILE             This program
 --tests          The tests, in the development lock only"#
         }
         "tree" => "kscript tree FILE [--why PACKAGE] [--locked]",

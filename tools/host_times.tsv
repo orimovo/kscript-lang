@@ -136,7 +136,6 @@
 23183	docs_drift::kscript_examples_check_and_fragments_do_not_grow
 2419	downloads::an_update_downloads_over_https_only
 918	downloads::the_installer_downloads_over_https_only
-996	downloads::the_installer_downloads_over_https_only_with_wget
 6761	echo::a_cut_keeps_whole_characters
 2081	echo::a_later_line_does_not_wait_for_long_work
 10975	echo::a_line_arrives_before_the_program_waits

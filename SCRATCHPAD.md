@@ -39,7 +39,7 @@ Evidence, remaining checks and next owner
 
 | Finding | Owed |
 | --- | --- |
-| Installer without curl: Wget2 fixed, BusyBox `wget` is refused with a reason ([record](progress/2026-12-29-installer-wget.md), `tests/installer/wget.py`). `install.ps1` is tested by `tests/installer/powershell.py`. Not covered: macOS, other Wget2 versions, developer downloads of `install.ps1` | A security read of the installer change |
+| The installers download with curl only. `install.ps1` uses the `curl.exe` of Windows ([test](tests/installer/powershell.py)). Not covered: macOS, developer downloads of `install.ps1` | A run of the Windows job |
 | A PR decides its own gate: `tools/ci_platforms.py`, `ci.yml` and `check.py` are read from the PR, and the ruleset asks for `ci-ok` and no approval | A required review for `.github/` and `tools/`, or read the gate's files from main |
 | Files that count as "no library run needed" shape the build: `tools/debian12.sh`, `tests/fixtures/kscript.tmLanguage.json`, `docs/*.md` and `README.md` that the CLI embeds, `install.ps1` | Decide per file |
 | The library job passes with one check (`passed >= 1`) | A lowest count or a list of expected checks |
@@ -47,7 +47,7 @@ Evidence, remaining checks and next owner
 | `in`, `contains`, `==` compare an address as written: `::ffff:10.0.0.1` is not in `10.0.0.0/8`, so an IPv4 deny list misses the IPv6 form | Decide |
 | Terminal output keeps characters that change reading direction (U+202E); `src/terminal.rs` uses `is_control` | Decide |
 | `emit-rust` prints source text as it is | Decide |
-| macOS: a start that hangs in `spawn` holds every other start | Accept or add a deadline |
+| macOS: a start that hangs in `spawn` holds every other start, and `serve` takes no connection until it returns | Accept or add a deadline |
 | `written` in `src/runtime.rs` and lists of lists in `src/compiler/exposure.rs` have no test that fails (run: both wrong changes pass the suite) | A program that reaches them, or remove the second check |
 
 ### General (compiler and host)

@@ -91,12 +91,12 @@ impl Drop for App {
 }
 
 #[test]
-fn authority_requires_a_lock_and_an_explicit_runtime_resource() {
+fn authority_requires_a_grant_and_an_explicit_runtime_resource() {
     let a = App::new();
     fs::create_dir(a.0.join("private")).unwrap();
     a.put("private/sample", "hello");
     a.cli(
-        &["run", "main.kscript", "--read", "private"],
+        &["run", "main.kscript", "--read", "private", "--locked"],
         "KS_LOCK_MISSING",
     );
     a.cli(&["lock", "main.kscript"], "");
@@ -133,27 +133,17 @@ fn authority_requires_a_lock_and_an_explicit_runtime_resource() {
     let result = invoke(&["--read", "private"]);
     assert!(result.status.success(), "{result:?}");
     assert_eq!(String::from_utf8(result.stdout).unwrap().trim(), "hello");
-    // Widening a grant is never refreshed silently: it drifts with and
-    // without --locked, names the grant, and `kscript lock` accepts it.
+    // A widened grant differs from the lock, and only --locked holds that.
     a.grant(json!(["read", "write"]));
-    for args in [
-        &["run", "main.kscript", "--read", "private", "--locked"][..],
-        &["run", "main.kscript", "--read", "private"][..],
-    ] {
-        let msg = a.fail(args);
-        assert_eq!(msg["diagnostics"][0]["code"], "KS_LOCK_DRIFT");
-        if !args.contains(&"--locked") {
-            assert_eq!(msg["diagnostics"][0]["grant"], json!(["host:write"]));
-            assert_eq!(msg["diagnostics"][0]["fix"], "grant-widened");
-        }
-    }
+    let locked = &["run", "main.kscript", "--read", "private", "--locked"];
+    a.cli(locked, "KS_LOCK_DRIFT");
     a.cli(&["lock", "main.kscript"], "");
     a.cli(
         &["run", "main.kscript", "--read", "private", "--locked"],
         "",
     );
     a.cli(&["run", "main.kscript", "--write", "private"], "KS_GRANT");
-    // Narrowing needs no review: a plain run refreshes it, --locked refuses.
+    // A plain run writes the lock, --locked refuses until then.
     a.grant(json!(["read"]));
     a.cli(
         &["run", "main.kscript", "--read", "private", "--locked"],
@@ -336,9 +326,9 @@ fn a_package_that_may_save_through_an_adapter_gets_no_raw_write() {
         manifest(json!({}));
         a.cli(&["lock", "main.kscript"], "");
         manifest(json!({flag: true}));
-        let msg = a.fail(&["check", "main.kscript"]);
+        let msg = a.fail(&["check", "main.kscript", "--locked"]);
         assert_eq!(msg["diagnostics"][0]["code"], "KS_LOCK_DRIFT");
-        assert_eq!(msg["diagnostics"][0]["fix"], "grant-widened");
+        assert_eq!(msg["diagnostics"][0]["fix"], "manifest-changed");
         a.cli(&["lock", "main.kscript"], "");
         a.cli(&["check", "main.kscript", "--locked"], "");
         let why = a.cli(&["tree", "main.kscript", "--why", "acme/reader"], "");
@@ -393,45 +383,6 @@ fn an_adapter_of_another_release_is_refused_by_name() {
     let refused = a.fail(&["lock", "main.kscript"])["diagnostics"][0].clone();
     assert_eq!(refused["code"], "KS_CALL", "{refused}");
     assert_eq!(refused["package"], "kscript/http", "{refused}");
-}
-
-// A host right and a delegation can share a name. Gaining the delegation
-// must still count as new authority.
-#[test]
-fn a_delegation_is_not_hidden_by_a_host_right_of_the_same_name() {
-    let a = App::new();
-    for (host, flag) in [("listen", "listen"), ("service", "service")] {
-        let call = if host == "listen" {
-            "hostReceive('x')"
-        } else {
-            "hostService(['x'])"
-        };
-        a.put(
-            "reader/index.kscript",
-            &format!("export fn load(): any => {call}"),
-        );
-        let manifest = |extra: Value| {
-            let mut dep = json!({"path":"reader","host":[host]});
-            for (k, v) in extra.as_object().unwrap() {
-                dep[k] = v.clone();
-            }
-            a.put(
-                "kscript.json",
-                &json!({"schemaVersion":1,"dependencies":{
-                    "acme/reader":dep,"acme/wrapper":{"path":"wrapper"}
-                }})
-                .to_string(),
-            );
-        };
-        manifest(json!({}));
-        a.cli(&["lock", "main.kscript"], "");
-        manifest(json!({flag: true}));
-        let msg = a.fail(&["check", "main.kscript"]);
-        assert_eq!(msg["diagnostics"][0]["code"], "KS_LOCK_DRIFT");
-        assert_eq!(msg["diagnostics"][0]["fix"], "grant-widened");
-        a.cli(&["lock", "main.kscript"], "");
-        a.cli(&["check", "main.kscript", "--locked"], "");
-    }
 }
 
 #[test]
@@ -524,10 +475,10 @@ fn an_add_on_and_what_it_wraps_never_share_grants() {
     run(&format!("{main}echo w.call(f)"), "KS_GRANT");
 }
 
-// The lock of the main program also covers a second program beside it, with
-// exactly the authority that was reviewed and never more.
+// A second program beside the main one holds the grants of the manifest, and a
+// locked run wants the manifest and the packages that were locked.
 #[test]
-fn a_second_program_never_gains_authority_from_the_lock_of_the_first() {
+fn a_second_program_holds_the_grants_of_the_manifest() {
     let a = App::new();
     fs::create_dir(a.0.join("private")).unwrap();
     a.put("private/sample", "hello");
@@ -536,39 +487,15 @@ fn a_second_program_never_gains_authority_from_the_lock_of_the_first() {
         "import 'acme/reader' as reader\necho reader.load()",
     );
     let read = ["run", "other.kscript", "--read", "private"];
-    a.cli(&read, "KS_LOCK_MISSING");
-    a.grant(json!(["read", "write"]));
-    a.cli(&["lock", "main.kscript"], "");
-    let lock = || fs::read_to_string(a.0.join("kscript.lock")).unwrap();
-    let reviewed = lock();
+    let locked = ["run", "other.kscript", "--read", "private", "--locked"];
+    a.cli(&locked, "KS_LOCK_MISSING");
     assert_eq!(a.cli(&read, "")["output"], "hello");
     a.cli(&["run", "other.kscript"], "KS_GRANT");
-    a.cli(
-        &["run", "other.kscript", "--read", "private", "--locked"],
-        "KS_LOCK_DRIFT",
-    );
-    // A changed grant waits for the main program, which refreshes its lock.
-    a.grant(json!(["read"]));
-    a.cli(&read, "KS_LOCK_DRIFT");
-    assert_eq!(lock(), reviewed);
-    a.cli(&["run", "main.kscript", "--read", "private"], "");
-    assert_ne!(lock(), reviewed);
-    assert_eq!(a.cli(&read, "")["output"], "hello");
-    // More authority stops each program.
+    a.cli(&locked, "");
     a.grant(json!(["read", "clock"]));
-    for file in ["main.kscript", "other.kscript"] {
-        let msg = a.fail(&["run", file, "--read", "private"]);
-        assert_eq!(msg["diagnostics"][0]["code"], "KS_LOCK_DRIFT");
-        assert_eq!(msg["diagnostics"][0]["fix"], "grant-widened");
-        assert_eq!(msg["diagnostics"][0]["grant"], json!(["host:clock"]));
-    }
-    // So does a grant for a package the lock lists without one.
-    a.put("main.kscript", "import 'acme/wrapper' as w\necho 1");
-    a.put("wrapper/index.kscript", "export fn get(): string => 'x'");
-    a.grant(json!(["read"]));
-    a.cli(&["lock", "main.kscript"], "");
-    let msg = a.fail(&read);
-    assert_eq!(msg["diagnostics"][0]["package"], "acme/reader");
-    assert_eq!(msg["diagnostics"][0]["fix"], "grant-widened");
-    assert_eq!(msg["diagnostics"][0]["grant"], json!(["host:read"]));
+    a.cli(&locked, "KS_LOCK_DRIFT");
+    a.cli(&read, "");
+    a.cli(&locked, "");
+    a.grant(json!(["clock"]));
+    a.cli(&read, "KS_GRANT");
 }

@@ -514,7 +514,7 @@ fn command(
         modules::mistakes::of(compiler::compile(&modules), path, dev)?;
         return modules::lock_program(&modules);
     }
-    let _ = modules::mistakes::of(modules::lock_auto(&modules, locked), path, dev)?;
+    modules::mistakes::of(modules::lock_auto(&modules, locked), path, dev)?;
     let module_info = || {
         modules
             .iter()
@@ -1573,6 +1573,7 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         }
         let asked = local_service::migrate_flag(&mut args)?;
         let local = local_service::expand(&mut args)?;
+        local_service::connect_hosts(&mut args)?;
         if asked && local.is_none() {
             local_service::ask_to_migrate(&args)?;
         }
@@ -2043,9 +2044,9 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
     if let [first, rest @ ..] = args.as_slice() {
         // `list` and `get` work in every build. These change packages.
         let library = first == "lib"
-            && rest
-                .first()
-                .is_some_and(|s| matches!(s.as_str(), "add" | "remove" | "why" | "update"));
+            && rest.first().is_some_and(|s| {
+                matches!(s.as_str(), "add" | "remove" | "why" | "update" | "repo")
+            });
         if library || !COMMANDS.contains(&first.as_str()) && modules::commands::candidate(first) {
             if environment == "prod" && !implicit {
                 return Err(failure("KS_TOOL_ENVIRONMENT"));
@@ -2056,6 +2057,7 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
                         modules::commands::remove(ids)?
                     }
                     [verb, name] if verb == "why" => modules::commands::why(name)?,
+                    [verb, more @ ..] if verb == "repo" => modules::commands::repo(more)?,
                     [verb, more @ ..] if verb == "add" => {
                         let (name, global, allow) = added(more)?;
                         modules::commands::add(name, global, &allow)?

@@ -463,3 +463,21 @@ fn a_program_reads_its_input_or_leaves_it() {
     assert_eq!(asked(&[], &input("count", hidden)), Err("KS_HIDDEN".into()));
     configured(&[]).unwrap();
 }
+
+#[test]
+fn a_name_is_found_on_path_and_a_link_is_followed_once() {
+    let folder = Folder::new("resolve");
+    let program = folder.program("tool-1.2", "exit 0\n");
+    let link = folder.0.join("tool");
+    std::os::unix::fs::symlink(&program, &link).unwrap();
+    let typed = link.to_str().unwrap();
+    assert_eq!(named(typed), Ok(("tool".to_owned(), program.clone())));
+    let given = named(&format!("mine={typed}"));
+    assert_eq!(given, Ok(("mine".to_owned(), program)));
+    let (name, shell) = named("sh").unwrap();
+    assert_eq!(name, "sh");
+    assert_eq!(shell, shell.canonicalize().unwrap());
+    for refused in ["./tool", "no-program-of-this-name", "x=sub/tool", "UP=sh"] {
+        assert!(named(refused).is_err(), "{refused}");
+    }
+}

@@ -346,13 +346,13 @@ fn a_package_asks_only_with_the_right() {
         project.write("bare.kscript", &format!("echo {library}\n"));
         assert_eq!(code(&project.cli(&["check", "bare.kscript"])), "KS_CALL");
     }
-    // Adding the right to a locked package needs another look.
+    // A right that is added to a locked package differs from the lock.
     project.write("form/index.kscript", LIBRARY);
     project.grant(json!(["ask"]));
     project.lock();
     project.grant(json!(["ask", "read"]));
     assert_eq!(
-        code(&project.cli(&["check", "main.kscript"])),
+        code(&project.cli(&["check", "main.kscript", "--locked"])),
         "KS_LOCK_DRIFT"
     );
 }

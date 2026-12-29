@@ -193,12 +193,12 @@ fn the_app_gets_the_rights_of_the_run_and_no_more() {
 fn an_app_that_cannot_start_fails_the_test_with_its_own_place() {
     let test = "fn testGet() {\n    assert(app.get(\"/\").head == \"\")\n}";
     let p = Project::new("web.take()\nlet n: int = \"x\"", test);
-    // Its packages are not in the lock, and it may listen.
+    // A locked run wants the app's packages in the lock.
     p.run(&["lock", "--tests"]);
-    let case = p.case(&["test", "tests"]);
+    let case = p.case(&["test", "tests", "--locked"]);
     assert_eq!(case["diagnostic"]["code"], "KS_LOCK_DRIFT", "{case}");
     fs::remove_file(p.0.join("kscript.dev.lock")).unwrap();
-    let case = p.case(&["test", "tests"]);
+    let case = p.case(&["test", "tests", "--locked"]);
     assert_eq!(case["diagnostic"]["code"], "KS_LOCK_MISSING", "{case}");
     // The app's own fault, and the line of the test that asked.
     p.write("main.kscript", "import \"acme/web\" as web\nweb.take()\n");

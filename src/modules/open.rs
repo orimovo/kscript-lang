@@ -110,20 +110,9 @@ pub(crate) fn load_open(
     graph.find_blocks()?;
     graph.open();
     let mut modules = graph.modules;
-    locked(&modules)?;
     modules[0].spell(names);
     link_factories(&mut modules)?;
     Ok(modules)
-}
-
-/// Whether the project still fits its lock. A member that only the open file
-/// names is not in the lock yet.
-fn locked(modules: &[Module]) -> Result<()> {
-    let mut plain = modules.to_vec();
-    for module in plain.iter_mut().filter(|m| m.local) {
-        module.imports.retain(|alias, _| !member_alias(alias));
-    }
-    locks::verify_open(modules, &reached(plain))
 }
 
 /// The modules that the entry reaches, with their places updated.

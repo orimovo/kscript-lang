@@ -60,22 +60,84 @@ const MAX_VARIABLE_BYTES: usize = 16 * 1024;
 /// The programs of `--exec`, each with the name a script calls it by.
 pub type Programs = Vec<(String, PathBuf)>;
 
-/// `--exec NAME=/absolute/file`, or a file that gives its own name.
+/// `--exec [NAME=]FILE`. The file is an absolute path, or a name alone that
+/// PATH finds. A file gives its own name, as it was typed.
 pub fn named(value: &str) -> Checked<(String, PathBuf)> {
-    let own = |path: PathBuf| {
-        let name = path.file_name().and_then(|name| name.to_str());
-        let name = named_by(name.ok_or(DENIED)?, std::env::consts::EXE_SUFFIX);
-        Ok((name.to_owned(), path))
+    let own = |file: &str| {
+        let name = Path::new(file).file_name().and_then(|name| name.to_str());
+        name.map(|name| named_by(name, std::env::consts::EXE_SUFFIX).to_owned())
     };
-    if Path::new(value).is_absolute() {
-        return own(grant(value)?);
-    }
-    let (name, path) = value.split_once('=').ok_or(DENIED)?;
     let plain = |b: u8| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.');
-    if name.is_empty() || !name.bytes().all(plain) {
-        return Err(DENIED);
+    let split = value
+        .split_once('=')
+        .filter(|_| !Path::new(value).is_absolute());
+    let (name, file) = match split {
+        Some((name, file)) => (Some(name.to_owned()), file),
+        None => (own(value), value),
+    };
+    let refused = |why: &str| {
+        crate::runtime::report(format_args!("--exec {value}: {why}"));
+        DENIED
+    };
+    let name = name.filter(|name| !name.is_empty() && (split.is_none() || name.bytes().all(plain)));
+    let name = name.ok_or_else(|| refused("not a name of letters, digits, `-`, `_` and `.`"))?;
+    let path = found(file).map_err(refused)?;
+    if path.to_str() != Some(file) {
+        let real = path.display();
+        crate::runtime::report(format_args!("--exec {name} runs {real}"));
     }
-    Ok((name.to_owned(), grant(path)?))
+    Ok((name, path))
+}
+
+/// The file that runs for `file`: PATH is searched and links are followed once,
+/// here. What starts later is this file.
+fn found(file: &str) -> Result<PathBuf, &'static str> {
+    let typed = Path::new(file);
+    let path = if typed.is_absolute() {
+        typed.to_owned()
+    } else if file.contains(['/', '\\']) {
+        return Err("a relative path. Give the absolute path, or the name alone");
+    } else {
+        searched(file).ok_or("no folder of PATH has a program of this name")?
+    };
+    // A separator or `.` at the end asks for a folder.
+    if path
+        .file_name()
+        .and_then(|name| path.to_str()?.strip_suffix(name.to_str()?))
+        .is_none()
+    {
+        return Err("not the path of a file");
+    }
+    let real = path.canonicalize().map_err(|_| "there is no such file")?;
+    let meta = metadata(&real).map_err(|_| "this user may not look at it")?;
+    if !meta.is_file() {
+        return Err("not a file");
+    }
+    #[cfg(unix)]
+    if std::os::unix::fs::PermissionsExt::mode(&meta.permissions()) & 0o111 == 0 {
+        return Err("it is not marked as a program");
+    }
+    let real = real.to_str().ok_or("its path is not UTF-8")?;
+    grant(real).map_err(|_| match cfg!(windows) {
+        true => "only a .exe file is started",
+        false => "it cannot be started",
+    })
+}
+
+/// The first file of this name in a folder of PATH. A folder that is not named
+/// by an absolute path, and the one that is current, are passed over: what lies
+/// in them is not what the person means by a name.
+fn searched(name: &str) -> Option<PathBuf> {
+    let file = match name.ends_with(std::env::consts::EXE_SUFFIX) {
+        true => name.to_owned(),
+        false => [name, std::env::consts::EXE_SUFFIX].concat(),
+    };
+    let here = std::env::current_dir().ok();
+    let folders = std::env::var_os("PATH")?;
+    std::env::split_paths(&folders)
+        .filter(|folder| folder.is_absolute() && Some(folder) != here.as_ref())
+        .map(|folder| folder.join(&file))
+        .find(|path| path.is_file())
 }
 
 /// The name of a program's file without the ending of the system, in any case:
@@ -440,7 +502,8 @@ mod background {
 }
 
 // The executable and its containing directories must stay trusted and
-// stationary, as with a read grant. Never search PATH or invoke a shell.
+// stationary, as with a read grant. No shell, and PATH is searched only for
+// `--exec`, once, by `named`.
 pub fn grant(value: &str) -> Checked<PathBuf> {
     let path = Path::new(value);
     if !path.is_absolute() || path.components().any(|c| c == Component::ParentDir) {

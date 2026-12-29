@@ -66,11 +66,9 @@ impl Project {
             .unwrap_or_else(|_| panic!("{}", String::from_utf8_lossy(&out.stderr)))
     }
 
-    /// Writes the file of rights and records it.
+    /// Writes the file of rights.
     fn permit(&self, file: Value) {
         self.write("app/tests.json", &file.to_string());
-        let locked = self.kscript(&["lock", "--tests"]);
-        assert!(locked["diagnostics"].is_null(), "{locked}");
     }
 
     /// The code of each failed case, or of the run.
@@ -94,7 +92,8 @@ impl Project {
 fn the_file_gives_nothing_without_the_flag() {
     let p = Project::new(READS);
     p.permit(json!({"permit":{"read":"fixtures"}}));
-    assert_eq!(p.failures(&[]), ["KS_GRANT"]);
+    // The case reads its project, which has no a.txt at its root.
+    assert_eq!(p.failures(&[]), ["KS_FILE_MISSING"]);
     assert!(p.failures(&["--permit"]).is_empty());
     let report = p.kscript(&["test", "a.test.kscript", "--permit"]);
     assert_eq!(report["result"]["grants"]["permit"], "tests.json");
@@ -106,30 +105,17 @@ fn the_file_gives_nothing_without_the_flag() {
     );
 }
 
+// The flag takes the file as it is now. No lock records it.
 #[test]
-fn a_file_that_the_lock_does_not_record_is_not_taken() {
+fn a_changed_file_is_taken_as_it_is() {
     let p = Project::new(READS);
-    let file = json!({"permit":{"read":"fixtures"}});
-    p.write("app/tests.json", &file.to_string());
-    assert_eq!(p.failures(&["--permit"]), ["KS_TEST_PERMIT"]);
-    p.permit(file);
+    p.permit(json!({"permit":{}}));
+    assert_eq!(p.failures(&["--permit"]), ["KS_FILE_MISSING"]);
+    p.permit(json!({"permit":{"read":"fixtures"}}));
     assert!(p.failures(&["--permit"]).is_empty());
-    // More rights need the lock again, and no other command records them.
-    p.write(
-        "app/tests.json",
-        &json!({"permit":{"read":"."}}).to_string(),
-    );
-    assert_eq!(p.failures(&["--permit"]), ["KS_TEST_PERMIT"]);
-    p.write("app/main.kscript", "echo 1\n");
-    for words in [
-        &["lock", "main.kscript"][..],
-        &["lock", "main.kscript", "--env", "dev"],
-    ] {
-        p.kscript(words);
-        assert_eq!(p.failures(&["--permit"]), ["KS_TEST_PERMIT"], "{words:?}");
-    }
-    p.kscript(&["test", "a.test.kscript"]);
-    assert_eq!(p.failures(&["--permit"]), ["KS_TEST_PERMIT"]);
+    let lock = fs::read_to_string(p.0.join("app/kscript.dev.lock")).unwrap();
+    assert!(!lock.contains("permit"), "{lock}");
+    assert_eq!(p.failures(&[]), ["KS_FILE_MISSING"]);
 }
 
 #[test]
@@ -138,7 +124,10 @@ fn an_environment_lays_its_keys_over_the_top_ones() {
     p.permit(json!({"permit":{"read":"fixtures"},
         "environments":{"ci":{"permit":{"read":[]}},"dev":{"permit":{"read":"out"}}}}));
     assert!(p.failures(&["--permit"]).is_empty());
-    assert_eq!(p.failures(&["--env", "ci", "--permit"]), ["KS_GRANT"]);
+    assert_eq!(
+        p.failures(&["--env", "ci", "--permit"]),
+        ["KS_FILE_MISSING"]
+    );
     assert_eq!(
         p.failures(&["--env", "dev", "--permit"]),
         ["KS_FILE_MISSING"]
@@ -180,6 +169,8 @@ fn what_could_be_turned_against_the_person_is_refused() {
         json!({"exec":[format!("t={}", inside.display())]}),
         json!({"exec":[format!("t={}", here.display())]}),
         json!({"exec":["t=relative/tool"]}),
+        json!({"exec":["sh"]}),
+        json!({"exec":["s=sh"]}),
         json!({"service":inside}),
         json!({"public":"."}),
         json!({"listenPublic":"0.0.0.0:80"}),
@@ -212,7 +203,6 @@ fn what_could_be_turned_against_the_person_is_refused() {
     assert_eq!(p.failures(&["--permit"]), ["KS_GRANT"]);
     for broken in ["[]", "{\"rights\":{}}", "not json"] {
         p.write("app/tests.json", broken);
-        p.kscript(&["lock", "--tests"]);
         assert_eq!(p.failures(&["--permit"]), ["KS_TEST_PERMIT"], "{broken}");
     }
 }

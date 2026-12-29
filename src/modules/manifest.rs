@@ -11,10 +11,10 @@ use serde_json::Value;
 // application, `l` a library, `*` both), then the name. One text each, because
 // a table of texts costs every program that carries it an address per name.
 const KEYS: &str = "n*schemaVersion s*name s*version s*kind o*check oalog o*fmt o*test laagents samain oapaths llfolders olexports \
-    llparts o*dependencies oadevDependencies l*capabilities olcommands oahttp oasettings \
+    llparts o*dependencies oadevDependencies l*capabilities olcommands larepositories oahttp oasettings \
     oaenvironments oaapp oabuild s*kscript olmenu olbundle laallowPlainHttp";
 const DEPENDENCY: &str = "s*path s*version l*labels o*pin b*service b*listen \
-    b*write b*edit b*handlers l*host blshared sacommit sasha256";
+    b*write b*edit b*handlers l*host blshared sacommit sasha256 s*git s*dir";
 const HTTP: &str = "l*contentSecurityPolicy l*cacheControl l*referrerPolicy l*openerPolicy \
     l*permissionsPolicy l*cookieDomains l*redirectOrigins l*sessionSameSite l*sessionCookie n*port \
     s*origin o*headers l*corsOrigins l*corsHeaders l*corsPaths b*corsCredentials s*bodyLimit s*uploadLimit s*log";
@@ -143,7 +143,7 @@ pub(super) fn pinned(text: &str, data: &Value, application: bool) -> String {
     // change nothing in the packages that the lock covers.
     cut.extend(
         application
-            .then_some(["/agents", "/check", "/fmt", "/kscript"])
+            .then_some(["/agents", "/check", "/fmt", "/kscript", "/repositories"])
             .into_iter()
             .flatten(),
     );
@@ -155,7 +155,7 @@ pub(super) fn pinned(text: &str, data: &Value, application: bool) -> String {
 #[cfg(not(feature = "host"))]
 pub(super) fn pinned(text: &str, _: &Value, application: bool) -> String {
     let cut: &[&str] = if application {
-        &["/agents", "/check", "/fmt", "/kscript"]
+        &["/agents", "/check", "/fmt", "/kscript", "/repositories"]
     } else {
         &[]
     };

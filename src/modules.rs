@@ -63,11 +63,11 @@ pub(crate) use grants::Grants;
 pub(crate) use jobs::{WORK, Worker, load_worker};
 #[cfg(all(feature = "host", feature = "ide"))]
 pub(crate) use locks::file_name as lock_name;
-#[cfg(feature = "lsp")]
-pub(crate) use locks::recorded;
-pub(crate) use locks::{Demand, Mode, lock_auto, lock_program, verify, why};
+#[cfg_attr(not(feature = "testing"), allow(unused_imports))]
+pub(crate) use locks::{Mode, verify};
 #[cfg(feature = "testing")]
-pub(crate) use locks::{Reached, lock_tests, permitted};
+pub(crate) use locks::{Reached, lock_tests};
+pub(crate) use locks::{lock_auto, lock_program, why};
 use members::Loader;
 pub(crate) use members::{Member, word};
 use mistakes::Mistakes;
@@ -81,8 +81,6 @@ pub(crate) struct Project {
     pub(crate) root: PathBuf,
     /// `main` of the manifest.
     main: Option<String>,
-    /// The packages that only development may load.
-    dev: Vec<String>,
     /// The name of the library under test.
     #[cfg(feature = "host")]
     tested: Option<String>,
@@ -96,11 +94,9 @@ pub(crate) struct Project {
 
 impl Project {
     fn of(app: &Package) -> Self {
-        let labelled = app.dependencies.iter().filter(|(_, dep)| dep.dev_only());
         Self {
             root: app.root.clone(),
             main: app.main.clone(),
-            dev: labelled.map(|(name, _)| name.clone()).collect(),
             #[cfg(feature = "host")]
             tested: None,
             #[cfg(feature = "host")]
@@ -1356,7 +1352,7 @@ pub(crate) fn embedded(source: &str) -> Result<Module> {
         !matches!(
             s.kind,
             S::Fn(_) | S::Type(_) | S::AddOn(_) | S::Constant { .. }
-        )
+        ) && !matches!(&s.kind, S::Bind { mode, .. } if mode == "const")
     }) {
         return Err(error(
             "KS_MODULE_BODY",
@@ -1778,6 +1774,24 @@ impl Dependency {
             Some(v) if application && local && !id.starts_with("kscript/") => Grants::parse(v)?,
             Some(_) => return Err(manifest_error()),
         };
+        // A library may say where a package that it shares is, and which
+        // versions of it fit.
+        let origin = !published && fields.contains_key("git");
+        let range = |v: &Value| {
+            let any = crate::version::Version::parse("0.0.0");
+            let range = v.as_str().filter(|s| s.len() <= 256);
+            range.is_some_and(|s| any.is_ok_and(|v| v.satisfies(s).is_ok()))
+        };
+        if origin
+            && !(shared.is_some()
+                && publisher::origin(value)
+                && fields.get("version").is_some_and(range))
+        {
+            return Err(manifest_error());
+        }
+        let from =
+            usize::from(fields.contains_key("git")) + usize::from(fields.contains_key("dir"));
+        let origin = from + usize::from(origin);
         if shared.is_some_and(|v| v != true || application || !identity(id))
             || [service, listen, write, edit, handlers]
                 .into_iter()
@@ -1808,7 +1822,7 @@ impl Dependency {
         let extra = 0;
         // Its version, commit and sha256, or one of path, version and shared.
         if fields.len()
-            != if published { 3 } else { 1 }
+            != if published { 3 + from } else { 1 + origin }
                 + extra
                 + usize::from(explicit.is_some())
                 + usize::from(pin.is_some())
@@ -1877,7 +1891,7 @@ impl Dependency {
             grants,
             tool_version: value["version"]
                 .as_str()
-                .filter(|_| !published)
+                .filter(|_| !published && shared.is_none())
                 .map(str::to_owned),
             published: published.then(|| value.clone()),
         })
@@ -2149,7 +2163,9 @@ impl Package {
                 .iter()
                 .any(|k| fields.contains_key(*k) && (!cfg!(feature = "host") || expected.is_some()))
             || (expected.is_some()
-                && (fields.contains_key("devDependencies") || fields.contains_key("app")))
+                && ["devDependencies", "app", "repositories"]
+                    .iter()
+                    .any(|k| fields.contains_key(*k)))
             || fields.get("app").is_some_and(|app| !app.is_object())
             || fields.get("capabilities").is_some_and(|v| v != &json!([]))
         {
@@ -2262,6 +2278,13 @@ impl Package {
             .get("test")
             .is_some_and(|test| test_settings(test).is_none())
         {
+            return Err(manifest_error());
+        }
+        if fields.get("repositories").is_some_and(|list| {
+            !list
+                .as_array()
+                .is_some_and(|list| list.iter().all(Value::is_string))
+        }) {
             return Err(manifest_error());
         }
         if fields.get("agents").is_some_and(|list| {
@@ -3099,6 +3122,7 @@ impl<'a> Graph<'a> {
             match &stmt.kind {
                 S::Import { .. } | S::Reexport { .. } => {}
                 S::Fn(_) | S::Type(_) | S::AddOn(_) | S::Constant { .. } => {}
+                S::Bind { mode, .. } if mode == "const" => {}
                 // A view that is not exported is still only a function.
                 S::Bind { value, .. } if views_block(value) => {}
                 #[cfg(feature = "host")]
@@ -3110,7 +3134,7 @@ impl<'a> Graph<'a> {
                 _ if depth != 0 => {
                     return Err(here(error(
                         "KS_MODULE_BODY",
-                        "Imported modules may only declare functions, types, exported constants and imports",
+                        "Imported modules may only declare functions, types, constants and imports",
                     )));
                 }
                 _ => {}
@@ -3593,6 +3617,7 @@ pub(crate) fn project_root(dir: &Path) -> Result<Option<&Path>> {
         .find(|d| has_manifest(d).unwrap_or(false)))
 }
 
+#[cfg(feature = "testing")]
 /// Whether a program belongs to the project at `root`, without loading it.
 /// The folder of the program has to be there.
 pub(crate) fn in_project(root: &Path, program: &Path) -> Result<bool> {
@@ -6730,6 +6755,12 @@ fn lock_exists(path: &Path) -> Result<bool> {
     }
 }
 
+/// Writes a kscript.json whole, or not at all.
+#[cfg(feature = "ide")]
+pub(crate) fn write_manifest(path: &Path, text: &str) -> Result<()> {
+    commit_lock(path, text)
+}
+
 fn commit_lock(path: &Path, text: &str) -> Result<()> {
     use std::io::Write;
     keeps_comments(path)?;
@@ -6990,6 +7021,34 @@ mod tests {
         let graph = project.parse(&code).unwrap();
         let err = crate::compiler::compile(&graph).err().unwrap();
         assert_eq!(err["code"], "KS_PRIVATE");
+    }
+
+    #[test]
+    fn an_imported_file_keeps_a_constant_of_its_own() {
+        let project = Project::new();
+        project.write(MANIFEST, APP);
+        project.write(MANIFEST_PATH, LIB);
+        project.write(
+            INDEX,
+            "const step = 41\nexport fn answer(n: int = step): int { return n + 1 }",
+        );
+        let graph = project
+            .parse(&format!("{IMPORT}\necho math.answer()"))
+            .unwrap();
+        let compiled = crate::compiler::compile(&graph).unwrap();
+        assert_eq!(compiled.program.run().unwrap(), "42\n");
+        let graph = project.parse(&format!("{IMPORT}\necho math.step")).unwrap();
+        let err = crate::compiler::compile(&graph).err().unwrap();
+        assert_eq!(err["code"], "KS_PRIVATE");
+        // The literals are those of an exported one.
+        project.write(INDEX, "const step = [1]\nexport fn answer(): int => 1");
+        let graph = project.parse(IMPORT).unwrap();
+        let err = crate::compiler::compile(&graph).err().unwrap();
+        assert_eq!(err["code"], "KS_CONST");
+        for kept in ["let step = 1", "var step = 1", "echo 1"] {
+            project.write(INDEX, kept);
+            project.denied(IMPORT, "KS_MODULE_BODY");
+        }
     }
 
     #[test]

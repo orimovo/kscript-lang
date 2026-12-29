@@ -90,13 +90,34 @@ fn a_run_gives_every_case_its_folders_and_variables() {
          fn testWrite() { assert(host.save(\"b.txt\", \"new\")) }\n\
          fn testToken() { assert(host.token() == \"a secret value\") }",
     );
-    // Without the flags each one is refused, and the others still run.
+    // Without the flags each one fails, and the others still run. A read finds
+    // the files of the project alone, where there is no a.txt.
     let refused = p.run(&["test", "tests"]);
     assert_eq!(refused["result"]["failed"], 4, "{refused}");
     for case in refused["result"]["cases"].as_array().unwrap() {
-        assert_eq!(case["diagnostic"]["code"], "KS_GRANT", "{case}");
+        let read = case["name"].as_str().unwrap().starts_with("testRead");
+        let code = if read { "KS_FILE_MISSING" } else { "KS_GRANT" };
+        assert_eq!(case["diagnostic"]["code"], code, "{case}");
     }
+    // The project's own files need no flag, and nothing outside them.
+    p.write("own.txt", "mine");
+    p.test(
+        "tests/own.test.kscript",
+        "fn testOwn() { assert(host.load(\"own.txt\") == \"mine\") }\n\
+         fn testOutside() { assert(host.load(\"../own.txt\") == \"mine\") }\n\
+         fn testChange() { assert(host.save(\"new.txt\", \"x\")) }",
+    );
+    let own = p.run(&["test", "tests/own.test.kscript"]);
+    let codes: Vec<_> = own["result"]["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|case| case["diagnostic"]["code"].clone())
+        .collect();
+    assert_eq!(codes, [Value::Null, "KS_GRANT".into(), "KS_GRANT".into()]);
+    fs::remove_file(p.0.join("tests/own.test.kscript")).unwrap();
     assert_eq!(refused["result"]["grants"], Value::Null);
+    hidden_files_need_the_flag(&p);
     let given = p.run(&[
         "test",
         "tests",
@@ -459,5 +480,45 @@ fn the_tests_of_a_package_get_no_rights_from_a_run_of_the_project() {
                 .unwrap()
                 .ends_with("a.test.kscript")
         );
+    }
+}
+
+/// A file or folder whose name starts with a dot is not one of the files that a
+/// case reads without a flag, also not where a link leads to it.
+fn hidden_files_need_the_flag(p: &Project) {
+    for file in [".env", ".private/key.txt", "notes/.draft"] {
+        p.write(file, "kept");
+    }
+    p.write("notes/open.txt", "mine");
+    #[cfg(unix)]
+    {
+        fs::hard_link(p.0.join(".env"), p.0.join("notes/second.txt")).unwrap();
+        std::os::unix::fs::symlink("../.env", p.0.join("notes/link.txt")).unwrap();
+    }
+    let mut source =
+        String::from("fn testOpen() { assert(host.load(\"notes/open.txt\") == \"mine\") }\n");
+    let mut names = vec![".env", ".private/key.txt", "notes/.draft"];
+    if cfg!(unix) {
+        names.extend(["notes/second.txt", "notes/link.txt"]);
+    }
+    for (at, name) in names.iter().enumerate() {
+        source += &format!("fn testHidden{at}() {{ assert(host.load(\"{name}\") == \"kept\") }}\n");
+    }
+    p.test("tests/hidden.test.kscript", &source);
+    let run = p.run(&["test", "tests/hidden.test.kscript"]);
+    assert_eq!(run["result"]["passed"], 1, "{run}");
+    for case in run["result"]["cases"].as_array().unwrap() {
+        if case["name"] != "testOpen" {
+            assert_eq!(case["diagnostic"]["code"], "KS_GRANT", "{case}");
+        }
+    }
+    let given = p.run(&["test", "tests/hidden.test.kscript", "--read", "."]);
+    assert_eq!(given["result"]["cases"][1]["passed"], true, "{given}");
+    fs::remove_file(p.0.join("tests/hidden.test.kscript")).unwrap();
+    for name in [".env", ".private", "notes"] {
+        let path = p.0.join(name);
+        fs::remove_dir_all(&path)
+            .or_else(|_| fs::remove_file(&path))
+            .unwrap();
     }
 }

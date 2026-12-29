@@ -2,7 +2,7 @@ name: Install a CI dependency
 description: Reuse Ubuntu downloads validated against the runner's APT package index.
 inputs:
   package:
-    description: valgrind, redis-server, wget2 or busybox
+    description: valgrind or redis-server
     required: true
 runs:
   using: composite
@@ -12,7 +12,7 @@ runs:
       env:
         PACKAGE: ${{ inputs.package }}
       run: |
-        case "$PACKAGE" in valgrind|redis-server|wget2|busybox) ;; *) exit 1 ;; esac
+        case "$PACKAGE" in valgrind|redis-server) ;; *) exit 1 ;; esac
         if ! command -v "$PACKAGE" >/dev/null; then
           version=v1
           if [[ "$PACKAGE" == redis-server || "$PACKAGE" == valgrind ]]; then version=v2; fi
@@ -36,5 +36,4 @@ runs:
             sudo systemctl stop redis-server
           fi
         fi
-        # BusyBox has no --version.
-        if [[ "$PACKAGE" == busybox ]]; then busybox true; else "$PACKAGE" --version; fi
+        "$PACKAGE" --version

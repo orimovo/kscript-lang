@@ -141,7 +141,7 @@ while at < size {
 
 | Call | What it does |
 | --- | --- |
-| `readBytes(name, from, length)` | The file, or a part of it. At most 1 MiB for each call |
+| `readBytes(name, from, length)` | The file, up to 64 MiB without a length, or a part of it, up to 1 MiB |
 | `readBytesOrNull` | For a file that may be missing |
 | `writeBytes`, `replaceBytes`, `appendBytes` | As for text, with the same flags |
 
@@ -176,7 +176,7 @@ To choose who may have a file, answer from a handler with [`routes.file`](http.m
 
 ## Limits
 
-- Text is UTF-8 of at most 1 MiB for each file. Bytes are read in parts of up to 1 MiB. `copy` takes any file up to 64 MiB.
+- A whole file of up to 64 MiB is read, written or replaced, if the [memory budget](security.md#memory-budget) has its room. Text is UTF-8. A part of a file, what is added to one and `readTextOrNull` take up to 1 MiB. `copy` takes any file up to 64 MiB.
 - A list holds about 6,000 files and folders, fewer when their names are long. `more` says that there are others.
 - The folder you allowed can never be moved or deleted.
 - With `--edit` a script can change any file in the folder. Do not allow the folder that your scripts are in.

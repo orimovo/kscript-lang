@@ -51,39 +51,28 @@ if ($Update) {
     }
 }
 $asset = "kscript-setup-windows-$cpu-$profileName.exe"
+# The curl of Windows, by its full name: never one that a folder or PATH holds.
+$windows = [IO.Path]::DirectorySeparatorChar -eq '\'
+$curl = if ($windows) { [IO.Path]::Combine([Environment]::SystemDirectory, 'curl.exe') } else { 'curl' }
+if ($windows -and -not [IO.File]::Exists($curl)) {
+    throw "Install.ps1 needs curl.exe of Windows. Or download $asset from $base"
+}
 $temp = Join-Path ([IO.Path]::GetTempPath()) ([Guid]::NewGuid().ToString('N'))
 $null = New-Item -ItemType Directory -Path $temp
 
 function Get-KScriptAsset([string] $Name, [int] $Limit) {
-    $uri = [uri]"$base/$Name"
-    for ($n = 0; $n -lt 6; $n++) {
-        if ($uri.Scheme -ne 'https') { throw 'Insecure release redirect' }
-        $request = [Net.WebRequest]::Create($uri)
-        $request.AllowAutoRedirect = $false
-        $request.UserAgent = 'kscript-setup'
-        $request.Timeout = 120000
-        $response = $request.GetResponse()
-        try {
-            if ([int]$response.StatusCode -in 301,302,303,307,308) {
-                $uri = [uri]::new($uri, $response.Headers['Location'])
-                continue
-            }
-            if ([int]$response.StatusCode -ne 200 -or $response.ContentLength -gt $Limit) {
-                throw "Invalid response for $Name"
-            }
-            $file = [IO.File]::Open((Join-Path $temp $Name), [IO.FileMode]::CreateNew)
-            try {
-                $stream = $response.GetResponseStream()
-                $buffer = [byte[]]::new(32768)
-                while (($count = $stream.Read($buffer, 0, $buffer.Length)) -gt 0) {
-                    if ($file.Length + $count -gt $Limit) { throw "Oversized $Name" }
-                    $file.Write($buffer, 0, $count)
-                }
-            } finally { $file.Dispose() }
-            return
-        } finally { $response.Dispose() }
+    $file = Join-Path $temp $Name
+    $options = @('-q', '-fsSL', '--proto', '=https', '--proto-redir', '=https', '--max-redirs', '5',
+                 '--max-time', '120', '--max-filesize', "$Limit", '--user-agent', 'kscript-setup')
+    # Windows curl reads no CURL_CA_BUNDLE, and refuses a certificate whose
+    # revocation it cannot ask about, which the earlier downloader did not.
+    if ($windows) {
+        $options += '--ssl-revoke-best-effort'
+        if ($env:CURL_CA_BUNDLE) { $options += @('--cacert', $env:CURL_CA_BUNDLE) }
     }
-    throw 'Too many redirects'
+    & $curl @options -o $file "$base/$Name"
+    if ($LASTEXITCODE -ne 0) { throw "Could not download $Name" }
+    if ((Get-Item -LiteralPath $file).Length -gt $Limit) { throw "Oversized $Name" }
 }
 
 function Get-VerifiedAsset([string] $Name, [int] $Limit) {

@@ -276,6 +276,18 @@ pub fn result(args: &[String], value: &Value, human: bool) {
             );
             #[cfg(feature = "ide")]
             added(value);
+            if let Some(url) = value["notRemembered"].as_str() {
+                let url = clean(url);
+                println!(
+                    "Your computer's list could not be changed. To allow its server: kscript lib repo add {url} --global"
+                );
+            }
+            if let Some(url) = value["remembered"].as_str() {
+                let url = clean(url);
+                println!(
+                    "Your computer's list now allows its server. To undo: kscript lib repo remove {url} --global"
+                );
+            }
         }
         "lib" if value["selected"].is_array() => {
             for kind in ["selected", "omitted"] {
