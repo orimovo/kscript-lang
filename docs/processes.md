@@ -55,7 +55,7 @@ The token is 256 bits. On Linux and macOS it comes from `/dev/urandom`. On Windo
 
 #### Naming a program
 
-Decided 29 December 2026 by the owner. `--exec git`, `--exec py=python3` and `--exec /usr/bin/python3` all work. A name alone is looked up in the folders of `PATH` that are absolute and not the current one. Links are followed once, as the run starts, and the real file is what runs. When it is not what was typed, the run says so: `--exec py runs /usr/bin/python3.12`. A refusal says why on the line before `KS_GRANT`. `--step-exec`, `--service` and `tests.json` still take an absolute path.
+Decided 29 December 2026 by the owner. `--exec git`, `--exec py=python3` and `--exec /usr/bin/python3` all work. A name alone is looked up in the folders of `PATH` that are absolute and not the current one. Links are followed once, as the run starts, and the real file is what runs. When `PATH` or a link chose it, the run says so: `--exec py runs /usr/bin/python3.12`. A file that you name by its full path, with no link in it, is run without a line. A refusal says why on the line before `KS_GRANT`. `--step-exec`, `--service` and `tests.json` still take an absolute path.
 
 ⚠️ No longer guaranteed: that the person wrote out the file that runs. `PATH`, and whoever can change a folder in it or a link on the way, now choose it. A program that does different things by the name it is started with, such as `busybox` or a `rustup` proxy, is started by its real name. Give the absolute path in scripts and in CI. Tests: `process::tests::a_name_is_found_on_path_and_a_link_is_followed_once`.
 
