@@ -198,7 +198,7 @@ Decided 29 December 2026 by the owner. `kscript` starts the `kscript-services` b
 
 A library of yours can get the same with `"handlers": true` in the application's manifest. `kscript tree --why` shows it. Without it the [older rule](language.md#function-values-and-callbacks) holds: a library that calls functions needs every right that any function value of the application uses.
 
-A package without `handlers` cannot hand a function on to a package that has them (`KS_GRANT`), as it could be yours and would run there with your rights and that package's arguments. This covers a function, also inside a list, a typed map or a record, unless it is written at that call. ⚠️ A function hidden in `any` or in an untyped `map` still passes, and so does one that a package gives back when it is asked. Trust a package with `handlers` as you trust the code it is given.
+A package without `handlers` cannot hand a function on to a package that has them (`KS_GRANT`), as it could be yours and would run there with your rights and that package's arguments. This covers a function, also inside a list, a typed map or a record, unless it is written at that call. Nor can it take a function of such a package as a value when a parameter of that function could hold a function (`KS_GRANT`): call it by name. ⚠️ A function hidden in `any` or in an untyped `map` still passes, and so does one that a package gives back when it is asked. Trust a package with `handlers` as you trust the code it is given.
 
 **A packaged app.** `kscript build --app` puts the script's program and the window program together. The person opens the window program, and that starts the script. Nobody types a flag, so the rights come from the app.
 
