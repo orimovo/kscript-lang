@@ -343,6 +343,17 @@ fn block_result(f: &Function) -> Option<&str> {
     f.result.as_deref()
 }
 
+/// Whether every function that this expression can give is written in it.
+#[cfg(feature = "host")]
+fn written_here(value: &Expr) -> bool {
+    match &value.kind {
+        E::Fn(_) => true,
+        E::List(items) => items.iter().all(written_here),
+        E::Map(entries, _) => entries.iter().all(|(_, value)| written_here(value)),
+        _ => false,
+    }
+}
+
 pub(crate) fn docblock_result<'a>(
     graph: &'a [Module],
     owner: usize,
@@ -6992,6 +7003,34 @@ impl Compiler<'_, '_> {
         }
     }
 
+    /// Whether this is a package without handlers that calls one with them.
+    #[cfg(feature = "host")]
+    fn hands_to_handlers(&self, owner: usize) -> bool {
+        let caller = &self.cx.modules[self.module];
+        owner != self.module
+            && !self.cx.application(self.module)
+            && !caller.tests()
+            && !caller.runs_handlers()
+            && self.cx.modules[owner].runs_handlers()
+    }
+
+    /// Refuses to hand on a function that was not written at this call. It may
+    /// be the application's, which would run there with its rights and with
+    /// arguments that this package chose.
+    #[cfg(feature = "host")]
+    fn handed(&self, value: &Expr, kinds: &[&str]) -> Result<()> {
+        if written_here(value) || !kinds.iter().any(|kind| self.cx.holds_function(kind)) {
+            return Ok(());
+        }
+        let mut refusal = err(
+            "KS_GRANT",
+            span(value),
+            "A package without handlers cannot hand a function on to a package that has them. Write the function at this call",
+        );
+        self.cx.modules[self.module].wants(&mut refusal, vec![], &[("handlers", true)]);
+        Err(refusal)
+    }
+
     fn bind_parts(
         &mut self,
         owner: usize,
@@ -7034,9 +7073,15 @@ impl Compiler<'_, '_> {
         let mut collected = 0..0;
         // A record whose check waits for the arguments after it.
         let mut late: Option<records::Late> = None;
+        #[cfg(feature = "host")]
+        let hands = self.hands_to_handlers(owner);
         // Method selection already evaluated the receiver. Bind its stack
         // value once, ahead of the explicit arguments in source order.
         if let Some((actual, value)) = receiver {
+            #[cfg(feature = "host")]
+            if hands {
+                self.handed(value, &[actual])?;
+            }
             self.query_given(owner, &f.params[0].ty, model)?;
             if f.params[0].written {
                 self.written_argument(value)?;
@@ -7289,6 +7334,10 @@ impl Compiler<'_, '_> {
                         actual
                     }
                 };
+                #[cfg(feature = "host")]
+                if hands && !absent {
+                    self.handed(&arg.value, &[&actual, &expected])?;
+                }
                 if let Some(g) = generic
                     && g.fallback.as_ref() == Some(&p.name)
                 {

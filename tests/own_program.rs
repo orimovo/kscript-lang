@@ -815,6 +815,12 @@ echo other.run(save)";
         "export fn run(call: function): any => hostGuard(call).value\n",
     );
     with(json!({"kscript/desktop": {"path": "other/desk"}}));
+    // Without handlers this library hands the function on to nobody.
+    assert_eq!(project.refusal().0, "KS_GRANT");
+    with(json!({
+        "kscript/desktop": {"path": "other/desk"},
+        "acme/other": {"path": "other", "handlers": true},
+    }));
     project.prints(&["--edit", "data"], &["1"]);
 }
 
@@ -1327,4 +1333,59 @@ fn an_app_is_refused_with_the_reason() {
     project.put("desk/kscript.json", &library.to_string());
     project.put("main.kscript", "import \"kscript/desktop\" as desk\n");
     assert_eq!(project.refusal().0, "KS_MANIFEST");
+}
+
+#[test]
+fn a_package_without_handlers_hands_no_function_on() {
+    let project = Project::new("handover", "");
+    project.library(
+        "other",
+        "acme/other",
+        "export struct Button { run: function }
+export fn press(call: function): any => call()
+export fn all(calls: list<function>): int => calls.length
+export fn button(one: Button): any => 1
+export fn any(value: any): int => 1\n",
+    );
+    project.put(
+        "relay/kscript.json",
+        &json!({
+            "schemaVersion": 1, "kind": "library", "name": "acme/relay", "version": "1.0.0",
+            "exports": {".": "index.kscript"},
+            "dependencies": {"acme/other": {"shared": true}},
+        })
+        .to_string(),
+    );
+    project.manifest(json!({
+        "acme/relay": {"path": "relay"},
+        "acme/other": {"path": "other", "handlers": true},
+    }));
+    project.put(
+        "main.kscript",
+        "import \"acme/relay\" as relay\nfn save(): int => 1\necho relay.send(save)\n",
+    );
+    let relay = |body: &str| {
+        project.put(
+            "relay/index.kscript",
+            &format!(
+                "import \"acme/other\" as other\nexport fn send(call: function): any {body}\n"
+            ),
+        );
+    };
+    for body in [
+        "=> other.press(call)",
+        "=> other.all([call])",
+        "=> other.button({run: call})",
+        "{ let held: list<function> = [call]\nreturn other.all(held) }",
+    ] {
+        relay(body);
+        assert_eq!(project.refusal().0, "KS_GRANT", "{body}");
+    }
+    // A function written at the call is the package's own, and a value that
+    // says nothing about holding one still passes.
+    for body in ["=> other.press(fn() => 1)", "=> other.any([call])"] {
+        relay(body);
+        let output = project.cli(&["lock", "main.kscript"]);
+        assert!(output.status.success(), "{body}: {output:?}");
+    }
 }
