@@ -12,8 +12,9 @@ fn openssl(folder: &Path, words: &str, password: &str) -> Vec<u8> {
         .env("PASSWORD", password)
         .output()
         .expect("openssl");
-    let why = String::from_utf8_lossy(&out.stderr);
-    assert!(out.status.success(), "openssl {words}: {why}");
+    // Only which command: never what it printed.
+    let command = words.split(' ').next().unwrap_or_default();
+    assert!(out.status.success(), "openssl {command} failed");
     out.stdout
 }
 
@@ -124,6 +125,18 @@ fn a_key_with_a_password_serves() {
     refused(
         serve(&folder, "sealed.pem", Some("wrong"), secret),
         "does not open",
+    );
+    // A line or a file that cannot be read is named, not "put it in .env".
+    let line = format!("A=1\nKSCRIPT_TLS_KEY_PASSWORD=\"{secret}\n");
+    fs::write(folder.join(".env"), line).unwrap();
+    refused(
+        serve(&folder, "sealed.pem", None, secret),
+        "Line 2 of .env gives KSCRIPT_TLS_KEY_PASSWORD a value that cannot be read",
+    );
+    fs::write(folder.join(".env"), [0xff, 0xfe]).unwrap();
+    refused(
+        serve(&folder, "sealed.pem", None, secret),
+        ".env must be a plain UTF-8 file",
     );
     fs::remove_file(folder.join(".env")).unwrap();
 

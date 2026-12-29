@@ -873,9 +873,22 @@ fn command(
             let (placed, front) = {
                 let mut placed = placed.to_vec();
                 let developing = modules::environment::developing(modules[0].root());
-                // For the password of a key: the `.env` files, read as the
-                // settings of a program read them.
-                let dotenv = || drop(modules::environment::sources(&modules[0]));
+                // The `.env` files, read as the settings of a program read
+                // them. A failure or a bad line is said, never the line itself.
+                let dotenv = |name: &str| {
+                    modules::environment::sources(&modules[0]).map_err(|why| {
+                        why["message"]
+                            .as_str()
+                            .unwrap_or("The .env files cannot be read")
+                            .to_owned()
+                    })?;
+                    match modules::environment::unreadable(name) {
+                        Some((file, line)) => Err(format!(
+                            "Line {line} of {file} gives {name} a value that cannot be read"
+                        )),
+                        None => Ok(()),
+                    }
+                };
                 let front = tls::start(&mut placed, developing, &dotenv)
                     .map_err(|why| diagnostic("KS_USAGE", &why))?;
                 (placed, front)

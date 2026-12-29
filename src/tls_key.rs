@@ -23,9 +23,13 @@ const NEEDED: &str =
 const WRONG: &str = "KSCRIPT_TLS_KEY_PASSWORD does not open --tls-key";
 const TOO_LONG: &str = "KSCRIPT_TLS_KEY_PASSWORD is longer than 1024 bytes";
 
-/// `dotenv` reads the `.env` files. It is called only for a key with a password
-/// that the shell does not hold.
-pub(crate) fn read(path: &Path, dotenv: &dyn Fn()) -> Result<PrivateKeyDer<'static>, String> {
+/// Reads the `.env` files, and says why the one that should give this name
+/// cannot.
+pub(crate) type Dotenv<'a> = &'a dyn Fn(&str) -> Result<(), String>;
+
+/// `dotenv` is called only for a key with a password that the shell does not
+/// hold.
+pub(crate) fn read(path: &Path, dotenv: Dotenv) -> Result<PrivateKeyDer<'static>, String> {
     let mut text = vec![];
     std::fs::File::open(path)
         .and_then(|file| file.take(FILE + 1).read_to_end(&mut text))
@@ -33,23 +37,25 @@ pub(crate) fn read(path: &Path, dotenv: &dyn Fn()) -> Result<PrivateKeyDer<'stat
     if text.len() as u64 > FILE {
         return Err("--tls-key is larger than 64 KiB".into());
     }
-    Ok(open(&text, || password(dotenv))?)
+    open(&text, || password(dotenv))
 }
 
 /// As `http.env` finds a value: the shell first, then `.env`. An empty one is
 /// none.
-fn password(dotenv: &dyn Fn()) -> Option<Vec<u8>> {
+fn password(dotenv: Dotenv) -> Result<Vec<u8>, String> {
     let shell = std::env::var_os(PASSWORD).filter(|value| !value.is_empty());
-    shell.map(|value| value.into_encoded_bytes()).or_else(|| {
-        dotenv();
-        crate::settings::line(PASSWORD).map(|(value, _)| value.into_bytes())
-    })
+    if let Some(value) = shell {
+        return Ok(value.into_encoded_bytes());
+    }
+    dotenv(PASSWORD)?;
+    let line = crate::settings::line(PASSWORD).ok_or(NEEDED)?;
+    Ok(line.0.into_bytes())
 }
 
 fn open(
     text: &[u8],
-    password: impl FnOnce() -> Option<Vec<u8>>,
-) -> Result<PrivateKeyDer<'static>, &'static str> {
+    password: impl FnOnce() -> Result<Vec<u8>, String>,
+) -> Result<PrivateKeyDer<'static>, String> {
     // A key without a password, as before.
     if let Ok(key) = PrivateKeyDer::from_pem_slice(text) {
         return Ok(key);
@@ -57,19 +63,19 @@ fn open(
     let text = std::str::from_utf8(text).map_err(|_| UNREADABLE)?;
     // The older form of one algorithm each, which derives its key with MD5.
     if text.contains("Proc-Type: 4,ENCRYPTED") {
-        return Err(FORM);
+        return Err(FORM.into());
     }
     if !text.contains("-----BEGIN ENCRYPTED PRIVATE KEY-----") {
-        return Err(UNREADABLE);
+        return Err(UNREADABLE.into());
     }
     // Under the other name the same reader takes the base64 apart.
     let plain_name = text.replace(" ENCRYPTED PRIVATE KEY-----", " PRIVATE KEY-----");
     let sealed =
         PrivatePkcs8KeyDer::from_pem_slice(plain_name.as_bytes()).map_err(|_| UNREADABLE)?;
     let sealed = Sealed::read(sealed.secret_pkcs8_der())?;
-    let password = password().ok_or(NEEDED)?;
+    let password = password()?;
     if password.len() > LONGEST {
-        return Err(TOO_LONG);
+        return Err(TOO_LONG.into());
     }
     let key = sealed.open(&password).ok_or(WRONG)?;
     Ok(PrivateKeyDer::Pkcs8(key.into()))

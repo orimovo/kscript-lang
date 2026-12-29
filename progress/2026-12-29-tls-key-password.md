@@ -2,7 +2,8 @@
 
 Parity row 15-080. `kscript serve --tls-key` of the developer CLI reads a key
 with a password. The password is `KSCRIPT_TLS_KEY_PASSWORD`, of the shell or of
-a `.env` file of the project; there is no flag for it, and no message holds it.
+a `.env` file of the project; there is no flag for it, and no message holds it. A `.env` file or password line
+that cannot be read is named.
 The rule is in [the security guide](../docs/security.md), the code in
 `src/tls_key.rs`.
 
