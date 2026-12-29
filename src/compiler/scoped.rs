@@ -4158,7 +4158,7 @@ impl Context<'_> {
                 let caller = &self.modules[module];
                 // No adapter is let off the test runner, and what the
                 // application never runs is refused too, as a named call is.
-                let tests = right.name == APP_TESTS;
+                let tests = matches!(right.name, APP_TESTS | APP_FAKES);
                 if self.application(module)
                     || (right.held)(caller)
                     || !tests && caller.host_adapter()
@@ -4169,7 +4169,8 @@ impl Context<'_> {
                     continue;
                 }
                 for (op, &at) in body.ops.iter().zip(spans) {
-                    if reached(op).is_some_and(|id| needing.contains(&id)) {
+                    // The body that makes the call itself, as one that leads to it.
+                    if itself(op) || reached(op).is_some_and(|id| needing.contains(&id)) {
                         return Err(in_module(caller, right.refused(caller, at)));
                     }
                 }
@@ -4365,7 +4366,7 @@ impl Context<'_> {
         }
         let mut kept = self.leads_to_application_only(&bodies);
         for (right, needing) in RIGHTS.iter().zip(needed) {
-            if matches!(right.name, APP_ANSWERS | APP_TESTS) {
+            if matches!(right.name, APP_ANSWERS | APP_TESTS | APP_FAKES) {
                 kept.extend(needing.iter().copied());
             }
         }
@@ -4474,6 +4475,9 @@ const APP_ANSWERS: &str = "app-answers";
 /// Nor anything that asks the test runner, whatever its function is called.
 #[cfg(feature = "host")]
 const APP_TESTS: &str = "app-tests";
+/// The two of those that the client of web services has for a test.
+#[cfg(feature = "host")]
+const APP_FAKES: &str = "app-fakes";
 
 /// Calls of a reviewed adapter that need a right of their own.
 #[cfg(feature = "host")]
@@ -4485,7 +4489,7 @@ pub(super) struct Right {
 }
 
 #[cfg(feature = "host")]
-pub(super) const RIGHTS: [Right; 7] = [
+pub(super) const RIGHTS: [Right; 8] = [
     // A question in somebody else's name could be for a password.
     Right {
         name: "ask",
@@ -4546,7 +4550,6 @@ pub(super) const RIGHTS: [Right; 7] = [
             "hostTestCheck",
             "hostTestCli",
             "hostTestExec",
-            "hostTestFake",
             "hostTestHeard",
             "hostTestListen",
             "hostTestMark",
@@ -4554,13 +4557,17 @@ pub(super) const RIGHTS: [Right; 7] = [
             "hostTestRelease",
             "hostTestReplace",
             "hostTestRun",
-            "hostTestSent",
             "hostTestServer",
             "hostTestSocket",
             "hostTestSteps",
         ],
-        // The libraries that define these functions.
-        held: |module| module.tests() || module.calls_web(),
+        held: |module| module.tests(),
+        refused: "A package cannot call a test function that is for the application",
+    },
+    Right {
+        name: APP_FAKES,
+        calls: &["hostTestFake", "hostTestSent"],
+        held: |module| module.calls_web(),
         refused: "A package cannot call a test function that is for the application",
     },
 ];
@@ -4576,7 +4583,7 @@ impl Right {
         match self.name {
             // The declaration has a field for these, which gives nothing else.
             "write" | "edit" => caller.wants(&mut refusal, vec![], &[(self.name, true)]),
-            APP_DATA | APP_ANSWERS | APP_TESTS => {}
+            APP_DATA | APP_ANSWERS | APP_TESTS | APP_FAKES => {}
             name => caller.wants(&mut refusal, vec![name.into()], &[]),
         }
         refusal
@@ -4589,7 +4596,7 @@ fn a_refused_right_says_what_to_add_to_the_manifest() {
     let module = crate::modules::memory_source("", false).unwrap();
     for right in &RIGHTS {
         let refusal = right.refused(&module, Span::default());
-        if matches!(right.name, APP_DATA | APP_ANSWERS | APP_TESTS) {
+        if matches!(right.name, APP_DATA | APP_ANSWERS | APP_TESTS | APP_FAKES) {
             assert!(refusal["needs"].is_null() && refusal["allow"].is_null());
             continue;
         }
@@ -4602,6 +4609,24 @@ fn a_refused_right_says_what_to_add_to_the_manifest() {
         };
         assert_eq!(refusal["allow"], allow);
     }
+}
+
+/// A new operation of the test runner is for the application too.
+#[cfg(all(test, feature = "host"))]
+#[test]
+fn every_operation_of_the_test_runner_has_a_right() {
+    let compiler = include_str!("../compiler.rs").split('"');
+    let accepted: std::collections::BTreeSet<&str> = compiler
+        .filter(|word| {
+            word.starts_with("hostTest") && word.bytes().all(|b| b.is_ascii_alphabetic())
+        })
+        .collect();
+    let held: std::collections::BTreeSet<&str> = RIGHTS
+        .iter()
+        .filter(|right| matches!(right.name, APP_TESTS | APP_FAKES))
+        .flat_map(|right| right.calls.iter().copied())
+        .collect();
+    assert_eq!(accepted, held);
 }
 
 /// The function that this operation can run.
