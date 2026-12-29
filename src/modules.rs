@@ -63,11 +63,11 @@ pub(crate) use grants::Grants;
 pub(crate) use jobs::{WORK, Worker, load_worker};
 #[cfg(all(feature = "host", feature = "ide"))]
 pub(crate) use locks::file_name as lock_name;
-#[cfg(feature = "lsp")]
-pub(crate) use locks::recorded;
-pub(crate) use locks::{Demand, Mode, lock_auto, lock_program, verify, why};
+#[cfg_attr(not(feature = "testing"), allow(unused_imports))]
+pub(crate) use locks::{Mode, verify};
+pub(crate) use locks::{lock_auto, lock_program, why};
 #[cfg(feature = "testing")]
-pub(crate) use locks::{Reached, lock_tests, permitted};
+pub(crate) use locks::{Reached, lock_tests};
 use members::Loader;
 pub(crate) use members::{Member, word};
 use mistakes::Mistakes;
@@ -81,8 +81,6 @@ pub(crate) struct Project {
     pub(crate) root: PathBuf,
     /// `main` of the manifest.
     main: Option<String>,
-    /// The packages that only development may load.
-    dev: Vec<String>,
     /// The name of the library under test.
     #[cfg(feature = "host")]
     tested: Option<String>,
@@ -96,11 +94,9 @@ pub(crate) struct Project {
 
 impl Project {
     fn of(app: &Package) -> Self {
-        let labelled = app.dependencies.iter().filter(|(_, dep)| dep.dev_only());
         Self {
             root: app.root.clone(),
             main: app.main.clone(),
-            dev: labelled.map(|(name, _)| name.clone()).collect(),
             #[cfg(feature = "host")]
             tested: None,
             #[cfg(feature = "host")]
@@ -3593,6 +3589,7 @@ pub(crate) fn project_root(dir: &Path) -> Result<Option<&Path>> {
         .find(|d| has_manifest(d).unwrap_or(false)))
 }
 
+#[cfg(feature = "testing")]
 /// Whether a program belongs to the project at `root`, without loading it.
 /// The folder of the program has to be there.
 pub(crate) fn in_project(root: &Path, program: &Path) -> Result<bool> {

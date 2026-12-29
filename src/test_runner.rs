@@ -11,7 +11,6 @@ mod select;
 #[cfg(feature = "host")]
 mod servers;
 mod spawn;
-pub(crate) use permit::digest as permit_digest;
 
 use crate::json::json;
 use crate::{
@@ -529,22 +528,17 @@ pub(crate) fn test_files(root: &Path) -> Result<Vec<PathBuf>> {
     Ok(found)
 }
 
-/// Checks what a test or an example reaches against the project's lock.
+/// Checks what a test or an example loads against the project's lock, or
+/// writes it there.
 fn locked(graph: &[modules::Module], locked: bool, example: bool) -> Result<()> {
-    let mode = if locked {
-        modules::Mode::Locked
-    } else {
-        modules::Mode::Refresh
+    let mode = match (locked, example) {
+        (true, false) => modules::Mode::Locked,
+        // An example has no access to this machine, so it asks for no lock.
+        (true, true) => modules::Mode::IfPresent,
+        (false, false) => modules::Mode::Refresh,
+        (false, true) => return Ok(()),
     };
-    // An example runs with no host access, so nothing demands a lock for it.
-    let demand = if example {
-        modules::Demand::Never
-    } else if locked {
-        modules::Demand::Always
-    } else {
-        modules::Demand::Rights
-    };
-    modules::verify(graph, true, mode, demand).map(|_| ())
+    modules::verify(graph, true, mode)
 }
 
 fn suite(

@@ -4,9 +4,9 @@
 use crate::{
     gc::Shared,
     system::{
-        Checked, Folders, Found, MOVED, Patience, Place, beside, changed, check, claim, clear,
+        Checked, Folders, Found, MOVED, Patience, Place, beside, changed, check, clear,
         contents, entered, kept, look, open, opened, patient, place, plain, resolve, retry, send,
-        settled, since, single, take, temporary, unfinished, whole,
+        settled, since, take, temporary, unfinished, whole,
     },
     values::{MAX_BYTES, MAX_ITEMS, Val},
 };
@@ -367,9 +367,7 @@ pub(crate) fn replace_by(
             (path, None) => place(&beside, &path).map_err(since),
             (path, Some(old)) => {
                 allow(&file, &old)?;
-                fs::rename(&*beside, &*path).map_err(since)?;
-                single(&path, &old);
-                Ok(())
+                fs::rename(&*beside, &*path).map_err(since)
             }
         })
     });
@@ -385,11 +383,7 @@ fn end(root: &Root, name: &str, deadline: Instant) -> Checked<fs::File> {
         options.append(true);
         match look(&path) {
             Err(MISSING) => options.create_new(true).open(&*path).map_err(since),
-            found => {
-                let (file, found) = open(&path, &options, &found?)?;
-                single(&path, &found);
-                Ok(file)
-            }
+            found => Ok(open(&path, &options, &found?)?.0),
         }
     })
 }
@@ -429,7 +423,7 @@ fn holds(path: &Path, found: &Found, granted: &[&Root]) -> Checked<bool> {
 fn rename(root: &Root, from: &str, to: &str, granted: &[&Root], deadline: Instant) -> Checked<Val> {
     settled(|| {
         let source = resolve(root, from, deadline)?;
-        let (_turn, found) = claim(&source)?;
+        let found = look(&source)?;
         if !usable(&found) || holds(&source, &found, granted)? {
             return Err(DENIED);
         }
@@ -450,7 +444,6 @@ fn rename(root: &Root, from: &str, to: &str, granted: &[&Root], deadline: Instan
         let done = if found.is_dir() {
             fs::rename(&*source, &*target)
         } else {
-            single(&source, &found);
             take(&source, &target)
         };
         done.map_err(since)
@@ -470,12 +463,11 @@ fn delete(
     let until = Patience::default();
     let done = patient(&until, || {
         let path = resolve(root, name, deadline)?;
-        let (_turn, found) = claim(&path)?;
+        let found = look(&path)?;
         if !usable(&found) || holds(&path, &found, granted)? {
             return Err(DENIED);
         }
         if !found.is_dir() {
-            single(&path, &found);
             remove(&path).map_err(since)
         } else if all {
             // Look at all of it first, so a refusal comes before anything is gone.

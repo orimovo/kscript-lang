@@ -297,7 +297,7 @@ fn reject_escapes_and_device_paths() {
 
 #[cfg(unix)]
 #[test]
-fn refuse_symlinks_hardlinks_and_special_files() {
+fn refuse_symlinks_and_special_files() {
     use std::os::unix::fs::symlink;
     let dir = Temp::new();
     let sub = dir.0.join("sub");
@@ -306,9 +306,8 @@ fn refuse_symlinks_hardlinks_and_special_files() {
     symlink("..", sub.join("alias")).unwrap();
     symlink("../outside", sub.join("link")).unwrap();
     symlink("../new", sub.join("dangling")).unwrap();
-    fs::hard_link(dir.0.join("outside"), sub.join("hard")).unwrap();
     flags(&["--read", grant, "--write", grant]).unwrap();
-    for file in ["alias/outside", "link", "hard", "dangling"] {
+    for file in ["alias/outside", "link", "dangling"] {
         assert_eq!(invoke("hostRead", &[file]), Err(DENIED.into()));
         assert!(invoke("hostWrite", &[file, "x"]).is_err());
     }
@@ -906,12 +905,6 @@ fn a_file_that_gets_its_name_is_not_refused() {
             now.store(file + 1, std::sync::atomic::Ordering::Relaxed);
         }
     });
-    // One that has two names for good stays refused.
-    #[cfg(unix)]
-    {
-        fs::hard_link(dir.0.join("0"), dir.0.join("other")).unwrap();
-        assert_eq!(opened(&root, "0", until).map(drop), Err(DENIED));
-    }
 }
 
 #[test]

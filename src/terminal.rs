@@ -93,24 +93,6 @@ fn fixed(report: &Value) -> String {
     out
 }
 
-/// What a lock gave each package and took from it, a line each. Accepting a
-/// right is a review, so a person has to see it.
-fn moved_rights(programs: &Value) -> String {
-    let mut out = String::new();
-    for line in programs.as_array().into_iter().flatten() {
-        let program = clean(line["program"].as_str().unwrap_or_default());
-        for (key, verb) in [("rights", "gained"), ("rightsRemoved", "lost")] {
-            for (name, rights) in line[key].as_object().into_iter().flatten() {
-                let rights = rights.as_array().into_iter().flatten();
-                let rights: Vec<_> = rights.filter_map(Value::as_str).map(clean).collect();
-                let (name, rights) = (clean(name), rights.join(", "));
-                out += &format!("  {program}: {name} {verb} {rights}\n");
-            }
-        }
-    }
-    out
-}
-
 /// Mistakes by file and line, a line each, with a count. One without a place,
 /// such as a lock to review, comes first and in full.
 #[cold]
@@ -197,8 +179,6 @@ pub fn result(args: &[String], value: &Value, human: bool) {
         "lock" => {
             println!("Locked dependencies for {}", file());
             let development = &value["development"];
-            print!("{}", moved_rights(&value["programs"]));
-            print!("{}", moved_rights(&development["programs"]));
             if let Some(kept) = development["kept"].as_str() {
                 let why = &development["why"];
                 let why = why["message"].as_str().or(why.as_str()).unwrap_or_default();

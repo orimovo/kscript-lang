@@ -50,7 +50,7 @@ mod settings;
 #[cfg(all(feature = "host", feature = "ide"))]
 pub(crate) use settings::settings_plan;
 #[cfg(feature = "host")]
-pub(crate) use settings::{is_settings, settings_lock, settings_report};
+pub(crate) use settings::{is_settings, settings_report};
 mod exposure;
 mod filters;
 pub(crate) use exposure::library as model_library;

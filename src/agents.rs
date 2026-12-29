@@ -627,12 +627,7 @@ pub(crate) fn run(args: &[String], dev: bool, json_mode: bool, human: bool) -> R
         crate::diagnostic("KS_ENTRY", "No application entry found for agent guides.")
     })?;
     let graph = modules::load(Path::new(&entry), dev)?;
-    modules::verify(
-        &graph,
-        false,
-        modules::Mode::Locked,
-        modules::Demand::Rights,
-    )?;
+    modules::verify(&graph, false, modules::Mode::IfPresent)?;
     if crate::host_call(&graph[0]) {
         crate::frontend::parse(&graph[0].source)?;
     } else {

@@ -3294,7 +3294,7 @@ fn busy(error: &io::Error) -> bool {
 
 /// Opens what has the name now, never a link. When it is no file any more it is
 /// `MOVED`, and `settled` looks at the new one. So it is when the open file does
-/// not have this name now: it could be one from outside, whose name here is gone.
+/// not have this name now: what is added to it would be gone with it.
 pub(crate) fn open(
     path: &Path,
     options: &fs::OpenOptions,
@@ -3313,28 +3313,22 @@ pub(crate) fn open(
         BUSY if checked.permissions().readonly() => "KS_IO",
         code => code,
     })?;
-    #[cfg(test)]
-    OPENED.get()(path);
     let meta = file.metadata().map_err(|_| "KS_IO")?;
     #[cfg(windows)]
     if linked(&meta) || held(path, &meta) {
         return Err(MOVED);
     }
     #[cfg(unix)]
-    let alone = {
-        let now = path.symlink_metadata().map_err(since)?;
-        same(&now, &meta) && Found::at(path, now)?.alone
-    };
-    #[cfg(not(unix))]
-    let alone = true;
-    let found = Found { meta, alone };
+    if !same(&path.symlink_metadata().map_err(since)?, &meta) {
+        return Err(MOVED);
+    }
+    let found = Found { meta };
     found.regular().then_some((file, found)).ok_or(MOVED)
 }
 
 /// What has a name, seen at one moment.
 pub(crate) struct Found {
     meta: fs::Metadata,
-    alone: bool,
 }
 
 impl std::ops::Deref for Found {
@@ -3345,40 +3339,9 @@ impl std::ops::Deref for Found {
 }
 
 impl Found {
-    /// A file under one name. Another name could be outside the granted folder.
+    /// A file. Another name that it has, also one outside, changes nothing.
     pub(crate) fn regular(&self) -> bool {
-        self.is_file() && self.alone
-    }
-
-    /// Without a name it was replaced or deleted during the look. With two,
-    /// the other can be the one of the host in the same folder: see `place`.
-    /// Whoever renames a file changes its time, so two names that are found with
-    /// one time were there together, and none is anywhere else. Only when that
-    /// time is over: both are looked at after `fresh`. `meta` is what has the
-    /// name, not what is open: a name can go without a trace in what is left.
-    #[cfg(unix)]
-    fn at(path: &Path, meta: fs::Metadata) -> Checked<Self> {
-        use std::os::unix::fs::MetadataExt;
-        let state = |of: &fs::Metadata| (of.nlink(), of.ctime(), of.ctime_nsec());
-        let still = |path: &Path| {
-            let now = path.symlink_metadata();
-            now.is_ok_and(|now| same(&now, &meta) && state(&now) == state(&meta))
-        };
-        let alone = match meta.nlink() {
-            _ if !meta.is_file() => true,
-            0 => return Err(MOVED),
-            1 => true,
-            2 if fresh(&meta) => return Err(MOVED),
-            2 if !still(path) => return Err(MOVED),
-            2 => still(&path.with_file_name(numbered(&meta))),
-            _ => false,
-        };
-        Ok(Self { meta, alone })
-    }
-
-    #[cfg(not(unix))]
-    fn at(_: &Path, meta: fs::Metadata) -> Checked<Self> {
-        Ok(Self { meta, alone: true })
+        self.is_file()
     }
 }
 
@@ -3386,18 +3349,6 @@ impl Found {
 pub(crate) fn same(one: &fs::Metadata, other: &fs::Metadata) -> bool {
     use std::os::unix::fs::MetadataExt;
     (one.dev(), one.ino()) == (other.dev(), other.ino())
-}
-
-/// Whether a name of this file changed so recently that the next change could
-/// have the same time. Systems count in steps of up to 10 ms, old disks in whole
-/// seconds.
-#[cfg(unix)]
-fn fresh(meta: &fs::Metadata) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    let nanos = u32::try_from(meta.ctime_nsec()).unwrap_or(0);
-    let step = Duration::from_millis(if nanos == 0 { 2000 } else { 50 });
-    let changed = Duration::new(u64::try_from(meta.ctime()).unwrap_or(0), nanos);
-    SystemTime::now() < UNIX_EPOCH + changed + step
 }
 
 #[cfg(windows)]
@@ -3433,15 +3384,18 @@ pub(crate) fn look(path: &Path) -> Checked<Found> {
     if meta.is_symlink() {
         return Err(DENIED);
     }
-    Found::at(path, meta)
+    // Without a name it was replaced or deleted during the look.
+    #[cfg(unix)]
+    if meta.is_file() && std::os::unix::fs::MetadataExt::nlink(&meta) == 0 {
+        return Err(MOVED);
+    }
+    Ok(Found { meta })
 }
 
 #[cfg(test)]
 thread_local! {
     /// What a test does to a path between its check and its use.
     pub(crate) static CHECKED: std::cell::Cell<fn(&Path)> = const { std::cell::Cell::new(|_| {}) };
-    /// What a test does to a path that was just opened, before the look at the file.
-    pub(crate) static OPENED: std::cell::Cell<fn(&Path)> = const { std::cell::Cell::new(|_| {}) };
     /// What a test does to a folder that is just being opened.
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub(crate) static ENTERED: std::cell::Cell<fn(&Path)> = const { std::cell::Cell::new(|_| {}) };
@@ -3659,13 +3613,6 @@ pub(crate) fn temporary() -> String {
     format!(".kscript-{}-{now}-{unique}.tmp", std::process::id())
 }
 
-/// The name of the host's own that says which file has it. Whoever finds a file
-/// with two names can so tell whether the other one is this.
-#[cfg(unix)]
-fn numbered(meta: &fs::Metadata) -> String {
-    format!(".kscript-{}.tmp", std::os::unix::fs::MetadataExt::ino(meta))
-}
-
 /// A new file in the folder of `path`, under a name of the host's own. A private
 /// one will take the rights of another, and is for its owner alone until then.
 pub(crate) fn beside(path: &Place, private: bool) -> io::Result<(fs::File, Place)> {
@@ -3679,13 +3626,6 @@ pub(crate) fn beside(path: &Place, private: bool) -> io::Result<(fs::File, Place
     let _ = private;
     let at = path.beside(temporary());
     let file = options.open(&*at)?;
-    #[cfg(unix)]
-    if let Ok(meta) = file.metadata() {
-        let named = path.beside(numbered(&meta));
-        if fs::rename(&*at, &*named).is_ok() {
-            return Ok((file, named));
-        }
-    }
     Ok((file, at))
 }
 
@@ -3702,17 +3642,6 @@ pub(crate) fn clear<T>(done: Checked<T>, beside: &Path) -> Checked<T> {
         Ok(()) => done,
         Err(_) => Err("KS_CLEANUP"),
     }
-}
-
-/// Takes away the host's own name of a file that has two. A program that was
-/// killed can have left it, and then it would stay when the file goes.
-pub(crate) fn single(path: &Place, found: &Found) {
-    #[cfg(unix)]
-    if found.is_file() && std::os::unix::fs::MetadataExt::nlink(&**found) == 2 {
-        let _ = fs::remove_file(&*path.beside(numbered(found)));
-    }
-    #[cfg(not(unix))]
-    let _ = (path, found);
 }
 
 /// Without this a power cut can keep the name of a file and lose the contents.
@@ -3755,34 +3684,6 @@ pub(crate) fn place(from: &Path, to: &Path) -> io::Result<()> {
         Err(e) if !gone(&e) && !busy(&e) => take(from, to),
         done => done,
     }
-}
-
-/// What is there to move or delete, and the turn to do it.
-#[cfg(not(windows))]
-pub(crate) fn claim(path: &Path) -> Checked<((), Found)> {
-    Ok(((), look(path)?))
-}
-
-/// Windows tells two programs that move or delete one thing at once that each of
-/// them did it, so they take turns: only a look during the turn counts. The
-/// system deletes the file when the program closes it, also when it is killed.
-#[cfg(windows)]
-pub(crate) fn claim(path: &Path) -> Checked<(fs::File, Found)> {
-    use std::hash::{DefaultHasher, Hash, Hasher};
-    use std::os::windows::fs::OpenOptionsExt;
-    look(path)?;
-    let mut hash = DefaultHasher::new();
-    let name = path.file_name().unwrap_or_default().to_string_lossy();
-    // Two names with one hash only wait for each other.
-    name.to_lowercase().hash(&mut hash);
-    let mut options = fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    // Writes and deletes, shares with nobody, and is deleted when closed.
-    options.access_mode(0x4001_0000).share_mode(0);
-    options.custom_flags(0x0400_0000);
-    let own = format!(".kscript-turn-{:x}.tmp", hash.finish());
-    let turn = options.open(path.with_file_name(own)).map_err(since)?;
-    Ok((turn, look(path)?))
 }
 
 /// Gives a file another name, unless something has that name.

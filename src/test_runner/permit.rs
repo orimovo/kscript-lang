@@ -1,6 +1,5 @@
 //! `tests.json`: the rights that the tests of a project ask for. It gives
-//! nothing by itself. `kscript test --permit` takes them, when the lock of the
-//! tests records the file as it is.
+//! nothing by itself. `kscript test --permit` takes them.
 
 use crate::{Result, json::json, modules};
 use serde_json::{Map, Value};
@@ -76,16 +75,6 @@ fn wrong(message: &str) -> Value {
     let mut error = crate::diagnostic("KS_TEST_PERMIT", message);
     error["file"] = json!(FILE);
     error
-}
-
-/// The digest of the file, or nothing when the project has none.
-pub(crate) fn digest(root: &Path) -> Result<Option<String>> {
-    Ok(text(root)?.map(|text| recorded(&text)))
-}
-
-/// A checkout on Windows may end each line with one byte more.
-fn recorded(text: &str) -> String {
-    modules::digest(&text.replace("\r\n", "\n"))
 }
 
 fn text(root: &Path) -> Result<Option<String>> {
@@ -260,11 +249,6 @@ pub(super) fn take(root: &Path, environment: &str, given: &[String]) -> Result<P
     let Some(text) = text(&root)? else {
         return Err(wrong("--permit needs a tests.json beside kscript.json"));
     };
-    if modules::permitted(&root) != Some(recorded(&text)) {
-        let mut error = wrong("The lock of the tests does not record tests.json as it is");
-        error["help"] = json!("Review tests.json, then run kscript lock --tests.");
-        return Err(error);
-    }
     let found = chosen(&text, environment)?;
     let on = |key: &str| found.get(key).and_then(Value::as_bool) == Some(true);
     let mut permit = Permit {

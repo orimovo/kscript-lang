@@ -396,7 +396,7 @@ pub(super) fn update_at(root: &Path, names: &[String], dry: bool, anyway: bool) 
                 continue;
             }
             if held.is_none() {
-                let mut programs = renewal.programs();
+                let mut programs = vec![];
                 if there {
                     programs.push(main.clone());
                 }
@@ -454,23 +454,12 @@ pub(super) fn update_at(root: &Path, names: &[String], dry: bool, anyway: bool) 
     if !dry && changed {
         let named = |item: &Value| item["package"].as_str().map(str::to_owned);
         let moved: BTreeSet<String> = updated.iter().chain(&added).filter_map(named).collect();
-        let clean = pins.iter().filter(|(id, pin)| {
-            let at = app.dependencies.get(**id).and_then(|dep| dep.path.as_ref());
-            at.is_some_and(|at| exact(&root.join(at), pin))
-        });
-        let clean: BTreeSet<String> = clean.map(|(id, _)| (*id).to_owned()).collect();
-        let blocked = if !problems.is_null() {
-            Some(json!({"why": "compile"}))
-        } else {
-            needs.first().map(
-                |item| json!({"why": "right", "package": item["package"], "rights": item["needs"]}),
-            )
-        };
+        let blocked = (!problems.is_null()).then(|| json!({"why": "compile"}));
         for id in again {
             super::add(id, false, &[])?;
         }
         change.commit(&data, &omit)?;
-        locks = renewal.renew(&moved, &clean, blocked);
+        locks = renewal.renew(&moved, blocked);
     }
     // Unknown without a main program, unless a library already failed.
     let compiles = (there || !problems.is_null()).then(|| problems.is_null() && !lacks);

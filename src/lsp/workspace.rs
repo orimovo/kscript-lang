@@ -266,9 +266,8 @@ fn tests(dir: &Path, depth: usize, budget: &mut usize, found: &mut Vec<PathBuf>)
     Some(())
 }
 
-/// The programs of a project: the files in its folder, its tests, and the
-/// programs of its lock. Another file further down is one of them only when
-/// one of them imports it.
+/// The programs of a project: the files in its folder and its tests. Another
+/// file further down is one of them only when one of them imports it.
 fn entries(root: &Path) -> Option<Vec<PathBuf>> {
     let mut entries = vec![];
     for (i, file) in fs::read_dir(root).ok()?.enumerate() {
@@ -288,7 +287,6 @@ fn entries(root: &Path) -> Option<Vec<PathBuf>> {
     entries.sort();
     let mut below = vec![];
     let _ = tests(root, 0, &mut 4096, &mut below);
-    below.extend(modules::recorded(root));
     for path in below {
         if !entries.contains(&path) {
             entries.push(path);
@@ -663,8 +661,6 @@ impl Workspace {
         }
         let mut reads = Reads::of(open.clone());
         let mut graph = buffers::load(path, &mut reads, None).ok()?;
-        let test = modules::is_test_source(path);
-        modules::verify(&graph, test, modules::Mode::Check, modules::Demand::Rights).ok()?;
         // Only the checked graph decides whether the file is indexed. The
         // members it does not name yet come on top.
         if graph.iter().any(|m| !m.members.is_empty())

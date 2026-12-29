@@ -514,7 +514,7 @@ fn command(
         modules::mistakes::of(compiler::compile(&modules), path, dev)?;
         return modules::lock_program(&modules);
     }
-    let _ = modules::mistakes::of(modules::lock_auto(&modules, locked), path, dev)?;
+    modules::mistakes::of(modules::lock_auto(&modules, locked), path, dev)?;
     let module_info = || {
         modules
             .iter()
