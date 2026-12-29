@@ -86,7 +86,7 @@ Evidence, remaining checks and next owner
 | | Info: the HMAC key is not zeroized | Consider `zeroize` |
 | Catalogue decoupling, 17 December, release owner | A release CLI accepts a `prerelease`-signed index (static) | Pin the accepted channel at build time |
 | | Setup takes its rollback limit from the installed index, also when the publisher did not sign it; a leaked key that signed a very high tag blocks every update until uninstall (run) | Decide whether an update may ignore the tag of an index it just refused |
-| | A PR that lowers `catalogue.json` passes CI; only release and the raise bot refuse it (static) | `tools/catalogue.py check --not-older-than` against the base in the quick job |
+| | A PR that lowers `catalogue.json` passes CI; only a release refuses it (static) | `tools/catalogue.py check --not-older-than` against the base in the quick job |
 | | Sibling index and signature reads check metadata, then read (TOCTOU, unbounded read by a local writer); the signature still protects integrity | Open without following links, size cap |
 | | A new test file using `needs_released_catalogue!()` could miss the `KSCRIPT_REQUIRE_RELEASED_CATALOGUE` run and skip silently | `check.py` compares macro users with CI test lists |
 | | The raise bot's PR uses `GITHUB_TOKEN`, so CI does not start | App token or manual review |
