@@ -47,7 +47,7 @@ Evidence, remaining checks and next owner
 | `in`, `contains`, `==` compare an address as written: `::ffff:10.0.0.1` is not in `10.0.0.0/8`, so an IPv4 deny list misses the IPv6 form | Decide |
 | Terminal output keeps characters that change reading direction (U+202E); `src/terminal.rs` uses `is_control` | Decide |
 | `emit-rust` prints source text as it is | Decide |
-| macOS: a start that hangs in `spawn` holds every other start | Accept or add a deadline |
+| macOS: a start that hangs in `spawn` holds every other start, and `serve` takes no connection until it returns | Accept or add a deadline |
 | `written` in `src/runtime.rs` and lists of lists in `src/compiler/exposure.rs` have no test that fails (run: both wrong changes pass the suite) | A program that reaches them, or remove the second check |
 
 ### General (compiler and host)
