@@ -133,6 +133,7 @@ fn serve_checks_locks_and_grants_before_listening() {
     denied(&["--read", "data", "--locked"], "KS_THROW");
     // `--locked` counts before another option too.
     denied(&["--locked", "--read", "data"], "KS_THROW");
+    denied(&["--port", "0", "--locked", "--workers", "2"], "KS_GRANT");
     for flags in [
         &["--port", "65536"][..],
         &["--port", "0", "--listen", "127.0.0.1:0"],

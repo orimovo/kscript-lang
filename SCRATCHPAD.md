@@ -403,15 +403,6 @@ Kept because re-checking a record must revalidate its hidden fields, and writing
 22 December · step 12 · base `f2bdd0a`, [CI run 51180712941](https://github.com/orimovo/kscript-lang/actions/runs/51180712941), `frontend (ubuntu-24.04, 2)`. `tests/parallel_reads.rs:365` in `redis_reads_agree_on_every_backend_and_need_the_same_grant`: a connection the fake recorded did not contain `PING`, on the VM. The message does not print what was recorded. 150 local macOS arm64 runs passed.
 Unverified guess: a helper connects and the block fails before it writes, which records an empty string. Next: print `sent` in the assertion. Do not relax it until that confirms no non-read was sent. Next owner: step 11.
 
-### CLI-1 · `--locked` is read by position · Open
-
-21 December · step 23 owner · base `913fb32`. Files: `src/main.rs` (`extra.last()`, `options.last()`), `src/project_command.rs`. `kscript serve main.kscript --port 0 --locked --workers 2` fails `KS_GRANT` while `--workers 2 --locked` works, because `--locked` is only recognised as the last argument. The error does not say so. Help now says "give it last". Needs a decision: accept it anywhere (touches every reader of the flag, security-sensitive), or reject a misplaced `--locked` with a usage error. Next owner: CLI maintainer.
-
-### LSP-BOOTSTRAP-01 · Editor workspace · Open
-21 December 2026, unowned. Seen on `f94ae23` and on the step 17 editor branch, identical on both.
-In a `kscript make app DIR --fullstack` project with both locks, `kscript lsp --workspace DIR` reports `KS_IMPORT` on opening `main.kscript` ("Import a block library directly") and `routes/web.kscript` ("Imports are disabled for isolated sources"). `bootstrap` route files are not indexed, so rename is refused there.
-Next: index `bootstrap` route files in `src/lsp/workspace.rs` and add an LSP regression.
-
 ### STEP15-U · Unions of structs, security review · Open
 
 22 December · Compiler maintainers · `feat/struct-unions`. An independent reviewer executed probes on the VM and standalone executable. No private or hidden value was readable, and no arm ran with a value that breaks its struct's types or rules.
@@ -673,18 +664,6 @@ Open: the Windows calls in `meter/src/terminal.rs` have never run. The Linux one
 | `file(name)`: a change or a link between choosing and sending | `src/system.rs`, `src/disk.rs` |
 
 Checked by the author with tests on macOS and in CI, and a form and three shown files in Chromium. Not run: Firefox, Safari, sound and video.
-
-### ECHO-1 · Unstable test `echo::a_service_goes_on_when_nobody_reads_its_log` · Open
-
-24 December · Found on `feat/binary-data`, not caused by it. One of its five requests got no `500` within 3 seconds on a GitHub Linux runner.
-
-| Seen | Run |
-| --- | --- |
-| Failed, with this branch | Branch tests 51617092001 at `430e7dc0`. The full run 51617090412 of the same commit passed |
-| Failed, on a branch without this code | Branch tests 51605384846, `feat/project-tests` |
-| Passed | 13 of 13 runs alone on macOS |
-
-Next: a compiler maintainer finds out whether the machine was busy or a request can really wait that long.
 
 ### TESTS-1 · Project tests, shared lock and rights for a test run, security review · Closed
 
