@@ -136,7 +136,7 @@ fn a_program_started_as_a_connection_is_taken_does_not_hold_it() {
                 .collect();
             while held == 0 && starts.iter().any(|one| !one.is_finished()) {
                 let mut client = TcpStream::connect(address).unwrap();
-                drop(accept(&listener).unwrap());
+                drop(accept_next(&listener).unwrap());
                 let patience = Some(Duration::from_secs(1));
                 client.set_read_timeout(patience).unwrap();
                 held += usize::from(!matches!(client.read(&mut [0]), Ok(0)));

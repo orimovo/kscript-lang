@@ -505,22 +505,57 @@ impl Drop for Permit {
     }
 }
 
-/// Starts a program. macOS cannot make a pipe and keep it from other programs
-/// in one step, so one that starts at that moment would hold the pipe open and
-/// the first caller would wait for a stranger. There the starts take turns.
-/// `spawn` returns once the program runs, so none waits for another to end.
+/// Held on macOS while a program starts and while a connection is taken. It
+/// cannot make a pipe or take a connection and keep it from other programs in
+/// one step, so one that starts at that moment would hold it open, and whoever
+/// waits for its end would wait for a stranger.
+#[cfg(target_vendor = "apple")]
+fn turn() -> std::sync::MutexGuard<'static, ()> {
+    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    TURN.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Starts a program. `spawn` returns once the program runs, so no start waits
+/// for another program to end.
 pub(crate) fn start(command: &mut Command) -> std::io::Result<Child> {
     #[cfg(target_vendor = "apple")]
-    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    #[cfg(target_vendor = "apple")]
-    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+    let _turn = turn();
     command.spawn()
 }
 
-/// Takes the next connection of a listener.
+/// `accept` of a listener that does not block: nothing waits while it has the
+/// turn.
 pub(crate) fn accept(
     listener: &std::net::TcpListener,
 ) -> std::io::Result<(std::net::TcpStream, std::net::SocketAddr)> {
+    #[cfg(target_vendor = "apple")]
+    let _turn = turn();
+    listener.accept()
+}
+
+/// As `accept`, for a thread that waits for the next connection. It waits
+/// without the turn.
+pub(crate) fn accept_next(
+    listener: &std::net::TcpListener,
+) -> std::io::Result<(std::net::TcpStream, std::net::SocketAddr)> {
+    #[cfg(target_vendor = "apple")]
+    {
+        use std::os::fd::AsRawFd;
+        listener.set_nonblocking(true)?;
+        loop {
+            crate::meter::readable(listener.as_raw_fd());
+            match accept(listener) {
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+                taken => {
+                    // It has the mode of its listener.
+                    let (stream, peer) = taken?;
+                    stream.set_nonblocking(false)?;
+                    return Ok((stream, peer));
+                }
+            }
+        }
+    }
+    #[cfg(not(target_vendor = "apple"))]
     listener.accept()
 }
 
