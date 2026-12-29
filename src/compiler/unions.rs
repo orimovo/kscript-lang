@@ -233,6 +233,25 @@ impl<'a> Context<'a> {
         false
     }
 
+    /// Whether a parameter of this function could be given a function, also
+    /// through a type that does not say what it holds.
+    #[cfg(feature = "host")]
+    pub(super) fn may_take_function(&self, owner: usize, id: usize) -> bool {
+        let f = self.functions[id - 1].1;
+        let vars = f
+            .generic
+            .as_deref()
+            .map(|g| &g.vars[..])
+            .unwrap_or_default();
+        f.params.iter().any(|p| {
+            let mut words = p.ty.split(|c: char| !c.is_alphanumeric() && c != '_');
+            words.any(|word| {
+                matches!(word, "any" | "map" | "list" | "function" | "fn")
+                    || vars.iter().any(|var| var == word)
+            }) || self.holds_function(&self.resolve(owner, &p.ty))
+        })
+    }
+
     /// Whether a type is sealed or holds a sealed one at any depth.
     pub(super) fn holds_sealed(&self, ty: &str) -> bool {
         let Some(id) = held_rule(ty) else {

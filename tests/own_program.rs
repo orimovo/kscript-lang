@@ -1377,6 +1377,10 @@ export fn any(value: any): int => 1\n",
         "=> other.all([call])",
         "=> other.button({run: call})",
         "{ let held: list<function> = [call]\nreturn other.all(held) }",
+        "=> [call]->map(other.press)",
+        "=> [call]->filter(other.any)",
+        "=> [call]->sortBy(other.press)",
+        "{ let f = other.press\nreturn f(call) }",
     ] {
         relay(body);
         assert_eq!(project.refusal().0, "KS_GRANT", "{body}");

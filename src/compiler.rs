@@ -7005,7 +7005,7 @@ impl Compiler<'_, '_> {
 
     /// Whether this is a package without handlers that calls one with them.
     #[cfg(feature = "host")]
-    fn hands_to_handlers(&self, owner: usize) -> bool {
+    pub(super) fn hands_to_handlers(&self, owner: usize) -> bool {
         let caller = &self.cx.modules[self.module];
         owner != self.module
             && !self.cx.application(self.module)
