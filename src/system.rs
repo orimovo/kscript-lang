@@ -3750,11 +3750,23 @@ pub(crate) fn clear<T>(done: Checked<T>, beside: &Path) -> Checked<T> {
 }
 
 /// Takes away the host's own name of a file that has two. A program that was
-/// killed can have left it, and then it would stay when the file goes.
+/// killed can have left it, and then it would stay when the file goes. The name
+/// has the number of the file, and the number of one that is gone goes to the
+/// next new one, which another program may be writing under it. So the file is
+/// held open meanwhile, and both names are its own.
 pub(crate) fn single(path: &Place, found: &Found) {
     #[cfg(unix)]
     if found.is_file() && std::os::unix::fs::MetadataExt::nlink(&**found) == 2 {
-        let _ = fs::remove_file(&*path.beside(numbered(found)));
+        let mut how = fs::OpenOptions::new();
+        std::os::unix::fs::OpenOptionsExt::custom_flags(how.read(true), flags::FILE);
+        let Ok(held) = how.open(&**path) else {
+            return;
+        };
+        let other = path.beside(numbered(found));
+        let both = (held.metadata(), other.symlink_metadata());
+        if matches!(both, (Ok(one), Ok(two)) if same(&one, found) && same(&one, &two)) {
+            let _ = fs::remove_file(&*other);
+        }
     }
     #[cfg(not(unix))]
     let _ = (path, found);
@@ -3783,6 +3795,9 @@ pub(crate) fn whole<T>(
         }
     };
     let (file, beside) = settled(|| beside(&free()?, private).map_err(since))?;
+    // Until its name is cleared, no new file gets the number of this one.
+    #[cfg(unix)]
+    let _held = file.try_clone();
     let done = write(&file).and_then(|value| {
         check(deadline)?;
         drop(file);

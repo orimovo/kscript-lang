@@ -390,6 +390,27 @@ fn a_name_that_a_killed_program_left_goes_with_the_file() {
     assert_eq!(run("hostRead", &[text("sub/name")]), Ok(text("text")));
 }
 
+/// The number of a replaced file goes to the next new one, so what has its
+/// name by now can be the file that another program is writing.
+#[cfg(unix)]
+#[test]
+fn another_file_under_the_number_of_a_second_name_stays() {
+    use std::os::unix::fs::MetadataExt;
+    let dir = Temp::new(&["--read", "--edit"]);
+    let path = dir.0.join("name");
+    fs::write(&path, "text").unwrap();
+    let number = fs::metadata(&path).unwrap().ino();
+    let other = dir.0.join(format!(".kscript-{number}.tmp"));
+    fs::hard_link(&path, &other).unwrap();
+    let until = Instant::now() + Duration::from_secs(60);
+    let place = resolve(&Some(dir.0.clone()), "name", until).unwrap();
+    let found = look(&place).unwrap();
+    fs::remove_file(&other).unwrap();
+    fs::write(&other, "theirs").unwrap();
+    single(&place, &found);
+    assert_eq!(fs::read_to_string(&other).unwrap(), "theirs");
+}
+
 /// Names that never settle keep a listing for one second in all, not each.
 #[cfg(unix)]
 #[test]

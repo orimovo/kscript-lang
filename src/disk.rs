@@ -377,9 +377,9 @@ pub(crate) fn replace_by(
             (path, None) => place(&beside, &path).map_err(since),
             (path, Some(old)) => {
                 allow(&file, &old)?;
-                fs::rename(&*beside, &*path).map_err(since)?;
+                // While the old file still has its name: see `single`.
                 single(&path, &old);
-                Ok(())
+                fs::rename(&*beside, &*path).map_err(since)
             }
         })
     });
