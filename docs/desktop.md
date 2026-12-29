@@ -58,6 +58,16 @@ The [samples](https://github.com/orimovo/kscript-libraries/tree/main/examples/de
 
 The same keys twice, or a key that does not exist, is an error in the window.
 
+## Text from right to left
+
+Arabic, Hebrew and other such text needs nothing in the script. `kscript/desktop` 0.3.0-rc.4 draws it in reading order, joins Arabic letters and keeps numbers and Latin words inside it readable. A `ui.text` or a field that starts with such a letter stands at the right, unless you give `align`. The computer needs a font with those letters.
+
+| Not yet | How it behaves |
+| --- | --- |
+| Mirrored window | Rows, check boxes and sliders stay left to right |
+| Highlight of a selection | Over both directions, or over several rows, it can cover the wrong part. Copying gives the right text |
+| Arrows where the direction changes | One of the two places that share a spot is passed over |
+
 ## Make an app to open with a double click
 
 Name it in `kscript.json`. Every setting has a default, and `"app": {}` or nothing works too.
