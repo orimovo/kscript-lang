@@ -184,7 +184,7 @@ The default URL is http://127.0.0.1:8000/ and no certificate is required.
   --dev                      Reload on a save and say why an answer failed, also without a terminal
   --no-reload                Keep the version that started
   --open-browser             Open the address in your browser, in development
-  --locked                   Require the matching dependency lock (give it last)
+  --locked                   Require the matching dependency lock
 
 Choose at most one listener option. --https or --tls-cert serve HTTPS from the
 developer CLI. A TLS proxy in front stays the better choice for a public site.
