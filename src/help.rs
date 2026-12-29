@@ -235,11 +235,18 @@ Examples
   kscript lib update [PACKAGE...] --global [--dry-run]
   kscript lib remove PACKAGE...
   kscript lib why PACKAGE
+  kscript lib repo add|remove URL [--global]
+  kscript lib repo list [--global]
   kscript lib get [--global] [--omit=LABEL,...]
 
-  owner/repository@VERSION takes a package from GitHub: a commit, a tag, a
-  version such as 1.2.0, a series such as 1 or 1.2, or latest. The line keeps
-  the commit and the digest, and the package gets no right
+  A package from git is URL[@VERSION], URL#NAME[@VERSION] for one of several
+  in a repository, or owner/name[@VERSION] once its repository is listed with
+  repo add. VERSION is a commit, a tag, 1.2.0, a series such as 1 or 1.2, or
+  latest, which is the default. It comes with what it needs, or not at all. The
+  line keeps the address, commit and digest, and the package gets no right.
+  Besides github.com, only a server in the command or in your list of
+  repo add --global is contacted. A project's own list does not allow one. An
+  address that you add from is put in your list, which lib add says
 
   list, ls  Show project libraries or global tools without changing selection
   add       Add a package from the installed catalogue or a local directory,
@@ -256,7 +263,8 @@ Examples
 Examples
   kscript lib add kscript/html
   kscript lib add kscript/worker --allow service
-  kscript lib add acme/slugs@1.2
+  kscript lib add https://github.com/acme/slugs@1.2
+  kscript lib repo add https://example.com/acme/tools
   kscript lib update --dry-run
   kscript lib update --global
   kscript lib list --global

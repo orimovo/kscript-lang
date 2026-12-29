@@ -146,8 +146,54 @@ fn alone(id: &str, kept: &[String], cause: Value) -> Value {
 
 pub(crate) fn update(names: &[String], dry: bool, anyway: bool) -> Result<Value> {
     let root = Path::new(".");
+    // Those from git have their own versions, and move apart from the rest.
+    let from_git = super::published::from_git(root)?;
+    let theirs: Vec<String> = names
+        .iter()
+        .filter(|n| from_git.contains(n))
+        .cloned()
+        .collect();
+    let ours: Vec<String> = names
+        .iter()
+        .filter(|n| !from_git.contains(n))
+        .cloned()
+        .collect();
+    let git = match from_git.is_empty() || (!names.is_empty() && theirs.is_empty()) {
+        true => Default::default(),
+        false => super::published::update(root, &theirs, dry)?,
+    };
     let bundles = bundle::declared(root)?;
-    let mut reply = update_at(root, names, dry, anyway)?;
+    // A project with packages from git alone needs no catalogue.
+    let catalogue = match names.is_empty() {
+        true => from_git.is_empty() || super::published::has_others(root)?,
+        false => !ours.is_empty(),
+    };
+    let mut reply = match catalogue {
+        true => update_at(root, &ours, dry, anyway)?,
+        false => json!({"updated": [], "added": [], "kept": [], "needs": [],
+            "changed": false, "compiles": null}),
+    };
+    let names = ours.as_slice();
+    let moved = !git.updated.is_empty() || !git.added.is_empty();
+    if moved && !dry {
+        reply["changed"] = json!(true);
+    }
+    if let Some(kept) = reply["kept"].as_array_mut() {
+        kept.retain(|item| {
+            let id = item["package"].as_str().unwrap_or_default();
+            !from_git.iter().any(|git| git == id)
+        });
+    }
+    for (key, items) in [
+        ("updated", git.updated),
+        ("added", git.added),
+        ("kept", git.kept),
+        ("needs", git.needs),
+    ] {
+        if let Some(list) = reply[key].as_array_mut() {
+            list.extend(items);
+        }
+    }
     let named = |(id, _): &&(String, Value)| names.is_empty() || names.contains(id);
     let bundles: Vec<_> = bundles.iter().filter(named).cloned().collect();
     let (done, dropped) =

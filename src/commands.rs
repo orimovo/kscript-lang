@@ -179,8 +179,28 @@ fn select(name: &str, version: &str, selector: Option<&str>) -> Result<()> {
     Err(e)
 }
 
+#[cfg(feature = "ide")]
+#[path = "git.rs"]
+mod git;
+#[cfg(feature = "ide")]
 #[path = "published.rs"]
 mod published;
+
+/// `lib repo add`, `list` and `remove`.
+#[cfg(feature = "ide")]
+pub(crate) fn repo(words: &[String]) -> Result<Value> {
+    let global = words.iter().any(|word| word == "--global");
+    let words: Vec<&str> = words
+        .iter()
+        .map(String::as_str)
+        .filter(|word| *word != "--global")
+        .collect();
+    match words.as_slice() {
+        [action] => published::repo(action, None, global),
+        [action, url] => published::repo(action, Some(url), global),
+        _ => Err(crate::usage()),
+    }
+}
 
 pub(crate) fn add(spec: &str, global: bool, allow: &[String]) -> Result<Value> {
     let (name, selector) = match spec.rsplit_once('@') {
@@ -196,22 +216,18 @@ pub(crate) fn add(spec: &str, global: bool, allow: &[String]) -> Result<Value> {
         e
     };
     let unasked = || error("KS_USAGE", "--allow is for libraries of a project");
-    // `owner/repository@..` is a package from GitHub.
-    if let Some(wanted) = selector
-        && !matches!(name, MCP | FMT | LSP | "kscript/debug")
-        && !name.starts_with("kscript/")
-        && !name.starts_with('.')
-        && !Path::new(name).is_absolute()
-        && name.matches('/').count() == 1
+    // An address, or a name that is neither of the release nor a folder.
+    #[cfg(feature = "ide")]
+    if !matches!(name, MCP | FMT)
+        && !Path::new(spec).is_absolute()
+        && !spec.starts_with('.')
+        && let Some(wanted) = published::spec(spec)
     {
         if global || !allow.is_empty() {
-            let message = "A package from GitHub goes into one project and gets no right by itself";
+            let message = "A package from git goes into one project and gets no right by itself";
             return Err(error("KS_USAGE", message));
         }
-        #[cfg(feature = "ide")]
-        return published::add(Path::new("."), name, wanted, &|url, limit| {
-            crate::releases::fetch(url, limit)
-        });
+        return published::add(Path::new("."), wanted);
     }
     if matches!(name, MCP | FMT | LSP | "kscript/debug") {
         if !allow.is_empty() {

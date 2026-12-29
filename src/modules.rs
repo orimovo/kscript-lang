@@ -1774,6 +1774,24 @@ impl Dependency {
             Some(v) if application && local && !id.starts_with("kscript/") => Grants::parse(v)?,
             Some(_) => return Err(manifest_error()),
         };
+        // A library may say where a package that it shares is, and which
+        // versions of it fit.
+        let origin = !published && fields.contains_key("git");
+        let range = |v: &Value| {
+            let any = crate::version::Version::parse("0.0.0");
+            let range = v.as_str().filter(|s| s.len() <= 256);
+            range.is_some_and(|s| any.is_ok_and(|v| v.satisfies(s).is_ok()))
+        };
+        if origin
+            && !(shared.is_some()
+                && publisher::origin(value)
+                && fields.get("version").is_some_and(range))
+        {
+            return Err(manifest_error());
+        }
+        let from =
+            usize::from(fields.contains_key("git")) + usize::from(fields.contains_key("dir"));
+        let origin = from + usize::from(origin);
         if shared.is_some_and(|v| v != true || application || !identity(id))
             || [service, listen, write, edit, handlers]
                 .into_iter()
@@ -1804,7 +1822,7 @@ impl Dependency {
         let extra = 0;
         // Its version, commit and sha256, or one of path, version and shared.
         if fields.len()
-            != if published { 3 } else { 1 }
+            != if published { 3 + from } else { 1 + origin }
                 + extra
                 + usize::from(explicit.is_some())
                 + usize::from(pin.is_some())
@@ -1873,7 +1891,7 @@ impl Dependency {
             grants,
             tool_version: value["version"]
                 .as_str()
-                .filter(|_| !published)
+                .filter(|_| !published && shared.is_none())
                 .map(str::to_owned),
             published: published.then(|| value.clone()),
         })
@@ -2145,7 +2163,9 @@ impl Package {
                 .iter()
                 .any(|k| fields.contains_key(*k) && (!cfg!(feature = "host") || expected.is_some()))
             || (expected.is_some()
-                && (fields.contains_key("devDependencies") || fields.contains_key("app")))
+                && ["devDependencies", "app", "repositories"]
+                    .iter()
+                    .any(|k| fields.contains_key(*k)))
             || fields.get("app").is_some_and(|app| !app.is_object())
             || fields.get("capabilities").is_some_and(|v| v != &json!([]))
         {
@@ -2258,6 +2278,13 @@ impl Package {
             .get("test")
             .is_some_and(|test| test_settings(test).is_none())
         {
+            return Err(manifest_error());
+        }
+        if fields.get("repositories").is_some_and(|list| {
+            !list
+                .as_array()
+                .is_some_and(|list| list.iter().all(Value::is_string))
+        }) {
             return Err(manifest_error());
         }
         if fields.get("agents").is_some_and(|list| {
@@ -6726,6 +6753,12 @@ fn lock_exists(path: &Path) -> Result<bool> {
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
         _ => Err(denied()),
     }
+}
+
+/// Writes a kscript.json whole, or not at all.
+#[cfg(feature = "ide")]
+pub(crate) fn write_manifest(path: &Path, text: &str) -> Result<()> {
+    commit_lock(path, text)
 }
 
 fn commit_lock(path: &Path, text: &str) -> Result<()> {
