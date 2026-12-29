@@ -140,6 +140,17 @@ pub(crate) struct Catalogue(
 
 impl Catalogue {
     pub(crate) fn place() -> Result<PathBuf> {
+        let path = Self::path()?;
+        if !path.is_absolute()
+            || !fs::symlink_metadata(&path).is_ok_and(|m| m.is_file() && m.len() <= 4194304)
+        {
+            return Err(invalid());
+        }
+        Ok(path)
+    }
+
+    /// Where the catalogue is read from, whether or not one is there.
+    pub(crate) fn path() -> Result<PathBuf> {
         let exe = env::current_exe().map_err(|_| invalid())?;
         let mut path = exe.with_file_name(FILE);
         // Source-tree tools can supply an absolute path. Never substitute a
@@ -152,11 +163,6 @@ impl Catalogue {
             && let Some(value) = env::var_os("KSCRIPT_CATALOG")
         {
             path = PathBuf::from(value);
-        }
-        if !path.is_absolute()
-            || !fs::symlink_metadata(&path).is_ok_and(|m| m.is_file() && m.len() <= 4194304)
-        {
-            return Err(invalid());
         }
         Ok(path)
     }

@@ -23,7 +23,7 @@ pub(crate) enum Mode {
 }
 
 /// What a program or the tests load.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(crate) struct Reached {
     /// The digest of the application manifest. None without one, and for the
     /// test of a library, which does not see it.
@@ -130,6 +130,19 @@ impl Reached {
 /// SHA-256 of their names in order, with a comma between them.
 fn listed(rights: &[&str]) -> String {
     digest(&rights.join(","))
+}
+
+/// A build without host support gives no package a right, so it neither
+/// compares nor drops what a lock holds of the listed ones.
+fn keep_listed(found: &mut Files, held: &Files) {
+    if cfg!(feature = "host") {
+        return;
+    }
+    for (path, file) in found {
+        if let Some(listed) = held.get(path).and_then(|held| held.get("listed")) {
+            file["listed"] = listed.clone();
+        }
+    }
 }
 
 /// Whether two records of a file differ in the listed rights alone.
@@ -247,7 +260,8 @@ fn replaced<'a>(old: &Files, found: &'a Files) -> BTreeSet<&'a str> {
     let other = |(path, file): (&String, &'a Value)| {
         let name = file["name"].as_str()?;
         let differs = match old.get(path) {
-            Some(held) => held != file,
+            // The listed rights have a line of their own.
+            Some(held) => held != file && !rights_alone(held, file),
             // At another path: the same files in another folder are no news.
             None => old
                 .values()
@@ -270,14 +284,16 @@ fn refresh(project: &Project, dev: bool, found: &Reached) -> Result<()> {
             .map(str::to_owned)
             .collect();
         lock.dev = dev;
-        let changed: Names = (found.files.iter())
+        let changed: Names = (found.files.iter().filter(|_| cfg!(feature = "host")))
             .filter(|(path, file)| {
                 let held = lock.files.get(*path);
                 held.is_some_and(|held| held["listed"] != file["listed"])
             })
             .filter_map(|(_, file)| file["name"].as_str().map(str::to_owned))
             .collect();
-        lock.take(&project.root, found);
+        let mut kept = found.clone();
+        keep_listed(&mut kept.files, &lock.files);
+        lock.take(&project.root, &kept);
         (before != Some(lock.text())).then_some((lock, lost, changed))
     };
     let old = stored(&path, dev)?;
@@ -353,7 +369,7 @@ pub(crate) fn verify(modules: &[Module], test: bool, mode: Mode) -> Result<()> {
     let (project, dev) = (&*modules[0].project, modules[0].dev);
     let path = project.root.join(file_name(dev));
     let program = lock_path(&project.root, &modules[0].path)?;
-    let found = Reached::of(modules)?;
+    let mut found = Reached::of(modules)?;
     if mode == Mode::Refresh {
         return refresh(project, dev, &found);
     }
@@ -378,6 +394,7 @@ pub(crate) fn verify(modules: &[Module], test: bool, mode: Mode) -> Result<()> {
         let at = Some(("kscript.json", "manifest-changed"));
         return Err(drift(dev, &command, at));
     }
+    keep_listed(&mut found.files, &lock.files);
     // Name the first package file that differs, so the fix is clear.
     for (path, file) in &found.files {
         if lock.files.get(path) != Some(file) {

@@ -480,10 +480,7 @@ impl Module {
         for (field, _) in adapters.iter().filter(|(_, lacks)| *lacks) {
             // Nothing offers to turn a `false` of the project into `true`.
             if off.is_some_and(|off| off.iter().any(|right| right == field)) {
-                refusal["help"] = json!(format!(
-                    "kscript.json says \"{field}\": false for this package. Remove that \
-                     only if the package may have the right"
-                ));
+                refusal["off"] = json!(field);
                 continue;
             }
             allow[field] = json!(true);
@@ -493,6 +490,13 @@ impl Module {
             allow["host"] = json!([self.grants.names(), host].concat());
         }
         refusal["package"] = json!(self.package());
+        if self
+            .manifest
+            .as_ref()
+            .is_some_and(|info| info["otherVersion"] == true)
+        {
+            refusal["otherVersion"] = json!(true);
+        }
         refusal["needs"] = json!(needs);
         refusal["allow"] = allow;
     }
@@ -762,7 +766,17 @@ fn grant_place(modules: &[Module], e: &Value) -> Option<Value> {
     for (field, value) in e["allow"].as_object()? {
         add = format!("{add}, \"{field}\": {value}");
     }
-    let help = if words.is_empty() {
+    let help = if let Some(right) = e["off"].as_str() {
+        format!(
+            "kscript.json says \"{right}\": false for \"{package}\", so it does not have that \
+             right. Remove the line only if the package may have it."
+        )
+    } else if e["otherVersion"] == true {
+        format!(
+            "This {package} is not the version that the signed list of this KScript names. Run \
+             kscript lib update {package}."
+        )
+    } else if words.is_empty() {
         // The function is one of the application, which a library calls.
         let own = match package {
             "kscript/job" => "run your jobs with kscript worker, which needs no worker(..) block",
@@ -1749,6 +1763,22 @@ struct Dependency {
 }
 
 impl Dependency {
+    /// Those of the listed rights that the line neither types nor refuses.
+    #[cfg(feature = "host")]
+    fn adds(&self, given: &[&'static str]) -> Vec<&'static str> {
+        let typed = [
+            ("edit", self.edit),
+            ("handlers", self.handlers),
+            ("listen", self.listen),
+            ("service", self.service),
+            ("write", self.write),
+        ];
+        let adds = |right: &&&str| {
+            !self.refused.contains(*right) && !typed.iter().any(|(t, on)| t == *right && *on)
+        };
+        given.iter().filter(adds).copied().collect()
+    }
+
     /// Declared as `{"shared": true}`: the application chooses the package.
     fn shared(&self) -> bool {
         self.path.is_none() && self.tool_version.is_none()
@@ -3027,13 +3057,6 @@ impl<'a> Graph<'a> {
         // package that a library brings.
         #[cfg(feature = "host")]
         let listed = direct.map_or_else(Vec::new, |d| {
-            let typed = [
-                ("edit", d.edit),
-                ("handlers", d.handlers),
-                ("listen", d.listen),
-                ("service", d.service),
-                ("write", d.write),
-            ];
             let entry_digest = digest(&source);
             let loaded = manifest.as_deref().and_then(|info| {
                 let parts = info["parts"].as_object().into_iter().flatten();
@@ -3047,11 +3070,7 @@ impl<'a> Graph<'a> {
                         .collect(),
                 })
             });
-            let given = loaded.as_ref().map_or(&[][..], crate::rights::of);
-            let adds = |right: &&&str| {
-                !d.refused.contains(*right) && !typed.iter().any(|(t, on)| t == *right && *on)
-            };
-            given.iter().filter(adds).copied().collect()
+            d.adds(loaded.as_ref().map_or(&[][..], crate::rights::of))
         });
         #[cfg(not(feature = "host"))]
         let listed: Vec<&str> = Vec::new();
@@ -3072,6 +3091,14 @@ impl<'a> Graph<'a> {
             && let Some(info) = manifest.as_mut()
         {
             Rc::make_mut(info)["refusedRights"] = json!(refused);
+        }
+        #[cfg(feature = "host")]
+        if direct.is_some()
+            && let Some(info) = manifest.as_mut()
+            && let (Some(name), Some(version)) = (info["name"].as_str(), info["version"].as_str())
+            && crate::rights::other_version(name, version)
+        {
+            Rc::make_mut(info)["otherVersion"] = json!(true);
         }
         let databases = direct.map(|d| d.databases.clone()).unwrap_or_default();
         if !databases.is_empty()

@@ -153,15 +153,18 @@ fn installed() -> Option<&'static List> {
     static LIST: OnceLock<Option<List>> = OnceLock::new();
     let load = || {
         let key = crate::catalogue::PUBLISHER?;
-        // Beside the catalogue, or without one beside the program.
-        let catalogue = crate::catalogue::Catalogue::place().ok();
-        let beside = match &catalogue {
-            Some(path) => path.clone(),
-            None => std::env::current_exe().ok()?,
-        };
-        let catalogue = match &catalogue {
-            Some(path) => Some(read(path, 4_194_304)?),
-            None => None,
+        // Beside the catalogue, or without one beside the program. One that
+        // is there and cannot be read is no reason to pass it over.
+        let path = crate::catalogue::Catalogue::path().ok()?;
+        let (beside, catalogue) = match path.symlink_metadata() {
+            Ok(_) => {
+                let bytes = read(&path, 4_194_304)?;
+                (path, Some(bytes))
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                (std::env::current_exe().ok()?, None)
+            }
+            Err(_) => return None,
         };
         check(
             &read(&beside.with_file_name(INDEX), 16_384)?,
@@ -195,6 +198,16 @@ thread_local! {
     /// The list that a test of the compiler puts in the place of the installed one.
     pub(crate) static TESTED: std::cell::Cell<Option<&'static List>> =
         const { std::cell::Cell::new(None) };
+}
+
+/// Whether the list names this package in another version, which gets nothing.
+pub(crate) fn other_version(name: &str, version: &str) -> bool {
+    #[cfg(test)]
+    let list = TESTED.get().or_else(installed);
+    #[cfg(not(test))]
+    let list = installed();
+    list.and_then(|list| list.get(name))
+        .is_some_and(|entry| entry.version != version)
 }
 
 /// The rights of these bytes in the list of this installation.
