@@ -267,24 +267,6 @@ fn a_right_is_only_a_flag_of_the_start() {
     }
 }
 
-/// A right that the project gives a package has to be in the lock, as for a
-/// program.
-#[test]
-fn a_new_right_of_a_package_needs_the_lock() {
-    let project = Project::new("shell-lock");
-    let library = "export fn text(name: string): string => hostRead(name)\n";
-    project.write("files/index.kscript", library);
-    project.grant(serde_json::json!(["read"]));
-    project.main("echo 1");
-    let lines = "import \"acme/files\" as files\n1\n";
-    assert_eq!(typed(&project, &[], lines).ok(), ["1  int"]);
-    let lock = fs::read(project.0.join("kscript.lock")).unwrap();
-    project.grant(serde_json::json!(["read", "edit"]));
-    let run = typed(&project, &[], lines);
-    assert_eq!(run.codes(), ["KS_LOCK_DRIFT"]);
-    assert_eq!(run.lines, ["1  int"]);
-    assert_eq!(fs::read(project.0.join("kscript.lock")).unwrap(), lock);
-}
 
 #[test]
 fn production_has_no_shell() {

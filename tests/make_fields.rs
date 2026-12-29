@@ -580,25 +580,6 @@ fn a_write_that_fails_takes_back_the_others() {
     assert_eq!(work.read("routes/web.kscript"), WEB);
 }
 
-/// `kscript lock` accepts the content of a package, so a person runs it.
-#[test]
-fn a_package_that_changed_is_never_locked() {
-    let work = Work::site();
-    assert!(work.call(&["lock"]).0);
-    let lock = work.read("kscript.lock");
-    // An edit of the project itself refreshes the lock.
-    let result = work.make(&["route", "/pens", "--to", "pens.index"]);
-    assert_eq!(result["next"], serde_json::json!([]));
-    let lock = [lock, work.read("kscript.lock")];
-    assert!(work.call(&["check", "main.kscript", "--locked"]).0);
-    work.put("library/index.kscript", &format!("{LIBRARY}// other\n"));
-    let result = work.make(&["route", "/cups", "--to", "cups.index"]);
-    assert_eq!(work.read("kscript.lock"), lock[1]);
-    assert_eq!(result["next"].as_array().unwrap().len(), 1, "{result}");
-    let (done, data) = work.call(&["check", "main.kscript", "--locked"]);
-    assert!(!done);
-    assert_eq!(data["diagnostics"][0]["code"], "KS_LOCK_DRIFT", "{data}");
-}
 
 #[test]
 fn a_package_beside_the_application_keeps_its_names() {

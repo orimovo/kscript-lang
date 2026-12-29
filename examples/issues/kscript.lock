@@ -1,36 +1,18 @@
 {
-  "entry": "main.kscript",
   "files": {
-    "main.kscript": {
-      "imports": {
-        "issues": "packages/issues/src/index.kscript"
-      },
-      "manifest": {
-        "name": null,
-        "sha256": "c96b5ac308ba7ec32f4b17e654c457e2b6815d9a4303a9ffa00fbfb5624a4960",
-        "version": null
-      }
-    },
     "packages/issues/src/index.kscript": {
-      "imports": {
-        "policy": "packages/issues/src/policy.kscript"
-      },
-      "manifest": {
-        "name": "acme/issues",
-        "sha256": "020e5407a6212c99bc25f1438a0432f248fbb9c734091302c18580357d966a86",
-        "version": "1.0.0"
-      },
-      "sha256": "95913e93950c9f45c37cd024a1d3cb3ba743df48549e1aaadbe70a470be1eaf8"
+      "manifestSha256": "020e5407a6212c99bc25f1438a0432f248fbb9c734091302c18580357d966a86",
+      "name": "acme/issues",
+      "sha256": "95913e93950c9f45c37cd024a1d3cb3ba743df48549e1aaadbe70a470be1eaf8",
+      "version": "1.0.0"
     },
     "packages/issues/src/policy.kscript": {
-      "imports": {},
-      "manifest": {
-        "name": "acme/issues",
-        "sha256": "020e5407a6212c99bc25f1438a0432f248fbb9c734091302c18580357d966a86",
-        "version": "1.0.0"
-      },
-      "sha256": "416b72def6f3f891ba87a4a705d51311db81cc489c4c435a832700770f98b4bf"
+      "manifestSha256": "020e5407a6212c99bc25f1438a0432f248fbb9c734091302c18580357d966a86",
+      "name": "acme/issues",
+      "sha256": "416b72def6f3f891ba87a4a705d51311db81cc489c4c435a832700770f98b4bf",
+      "version": "1.0.0"
     }
   },
-  "schemaVersion": 1
+  "manifest": "c3aa94e6f65a3e781a3caf0f6ac9497692b26ac2a24e7080036449f5bcd3e965",
+  "schemaVersion": 3
 }
