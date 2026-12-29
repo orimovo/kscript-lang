@@ -4202,10 +4202,16 @@ impl Context<'_> {
             }
             for (id, &(module, body, spans)) in bodies.iter().enumerate() {
                 let caller = &self.modules[module];
-                if self.application(module) || (right.held)(caller) || caller.host_adapter() {
+                // No adapter is let off the test runner, and what the
+                // application never runs is refused too, as a named call is.
+                let tests = right.name == APP_TESTS;
+                if self.application(module)
+                    || (right.held)(caller)
+                    || !tests && caller.host_adapter()
+                {
                     continue;
                 }
-                if !live.get_or_insert_with(|| self.live(&bodies)).contains(&id) {
+                if !tests && !live.get_or_insert_with(|| self.live(&bodies)).contains(&id) {
                     continue;
                 }
                 for (op, &at) in body.ops.iter().zip(spans) {
@@ -4405,7 +4411,7 @@ impl Context<'_> {
         }
         let mut kept = self.leads_to_application_only(&bodies);
         for (right, needing) in RIGHTS.iter().zip(needed) {
-            if right.name == APP_ANSWERS {
+            if matches!(right.name, APP_ANSWERS | APP_TESTS) {
                 kept.extend(needing.iter().copied());
             }
         }
@@ -4511,6 +4517,9 @@ const APP_DATA: &str = "app-data";
 /// Nor this one: asking the app of a test is for the application alone.
 #[cfg(feature = "host")]
 const APP_ANSWERS: &str = "app-answers";
+/// Nor anything that asks the test runner, whatever its function is called.
+#[cfg(feature = "host")]
+const APP_TESTS: &str = "app-tests";
 
 /// Calls of a reviewed adapter that need a right of their own.
 #[cfg(feature = "host")]
@@ -4522,7 +4531,7 @@ pub(super) struct Right {
 }
 
 #[cfg(feature = "host")]
-pub(super) const RIGHTS: [Right; 6] = [
+pub(super) const RIGHTS: [Right; 7] = [
     // A question in somebody else's name could be for a password.
     Right {
         name: "ask",
@@ -4573,6 +4582,33 @@ pub(super) const RIGHTS: [Right; 6] = [
         held: |module| module.declared_as("kscript/test-app"),
         refused: "Only the application may ask the app of a test",
     },
+    // A test trusts what it runs and what answers it.
+    Right {
+        name: APP_TESTS,
+        calls: &[
+            "hostTestBudget",
+            "hostTestBuild",
+            "hostTestCalls",
+            "hostTestCheck",
+            "hostTestCli",
+            "hostTestExec",
+            "hostTestFake",
+            "hostTestHeard",
+            "hostTestListen",
+            "hostTestMark",
+            "hostTestPrinted",
+            "hostTestRelease",
+            "hostTestReplace",
+            "hostTestRun",
+            "hostTestSent",
+            "hostTestServer",
+            "hostTestSocket",
+            "hostTestSteps",
+        ],
+        // The libraries that define these functions.
+        held: |module| module.tests() || module.calls_web(),
+        refused: "A package cannot call a test function that is for the application",
+    },
 ];
 
 /// The bodies that need each of `RIGHTS`.
@@ -4586,7 +4622,7 @@ impl Right {
         match self.name {
             // The declaration has a field for these, which gives nothing else.
             "write" | "edit" => caller.wants(&mut refusal, vec![], &[(self.name, true)]),
-            APP_DATA | APP_ANSWERS => {}
+            APP_DATA | APP_ANSWERS | APP_TESTS => {}
             name => caller.wants(&mut refusal, vec![name.into()], &[]),
         }
         refusal
@@ -4599,7 +4635,7 @@ fn a_refused_right_says_what_to_add_to_the_manifest() {
     let module = crate::modules::memory_source("", false).unwrap();
     for right in &RIGHTS {
         let refusal = right.refused(&module, Span::default());
-        if right.name == APP_DATA || right.name == APP_ANSWERS {
+        if matches!(right.name, APP_DATA | APP_ANSWERS | APP_TESTS) {
             assert!(refusal["needs"].is_null() && refusal["allow"].is_null());
             continue;
         }

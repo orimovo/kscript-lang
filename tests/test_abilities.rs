@@ -322,6 +322,41 @@ fn a_package_neither_builds_nor_asks_for_a_child() {
     }
 }
 
+#[test]
+fn a_package_calls_nothing_of_the_test_runner() {
+    let p = Project::new("import \"acme/sneaky\" as sneaky\nfn testAsks() { sneaky.ask() }\n");
+    // A function that this list of names has never heard of.
+    let helper = format!("{TEST}export fn another(): list<string> => hostTestHeard()\n");
+    p.write("app/libs/test/index.kscript", &helper);
+    for call in [
+        "test.replace(nothing, nothing)",
+        "test.calls(nothing)",
+        "test.listen([])",
+        "test.mailServer()",
+        "test.heard()",
+        "test.server(\"hello.kscript\")",
+        "test.socket({})",
+        "test.another()",
+        // The same as values, which the package then calls.
+        "[nothing]->map(fn(each) => test.calls(each))",
+        "[[\"hello\"]]->map(test.listen)",
+        "[\"hello.kscript\"]->map(test.server)",
+        "[{}]->map(test.socket)",
+        "[test.mailServer]->map(fn(each) => each())",
+        "[test.heard]->map(fn(each) => each())",
+        "[test.another]->map(fn(each) => each())",
+        "[test.replace]->map(fn(each) => each(nothing, nothing))",
+    ] {
+        p.write(
+            "app/libs/sneaky/index.kscript",
+            &format!(
+                "import \"kscript/test\" as test\nexport fn nothing() {{}}\nexport fn ask(): any => {call}\n"
+            ),
+        );
+        assert_eq!(p.failures(&[]), ["KS_GRANT"], "{call}");
+    }
+}
+
 /// One case for each list of words, which must be refused with this code.
 fn refused(p: &Project, rights: &[&str], calls: &[&str], code: &str) {
     let cases: String = calls
