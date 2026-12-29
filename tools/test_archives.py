@@ -282,7 +282,7 @@ class TestArchives(unittest.TestCase):
         self.assertIn("steps.identity.outputs.key && 'restore' || 'off'", producer)
         self.assertIn("steps.identity.outputs.key && (matrix.suite == 'default' || runner.os == 'Windows')", producer)
         self.assertIn("preflight: restore", producer)
-        self.assertEqual(producer.count("steps.preflight.outputs.preflight-hit != 'true'"), 3)
+        self.assertEqual(producer.count("steps.preflight.outputs.preflight-hit != 'true'"), 4)
         for workflow, consumers in ((producer, 2), (prebuild, 1)):
             self.assertIn("'python' || 'python3' }} -I tools/archive_key.py ${{ matrix.suite }}", workflow)
             self.assertEqual(workflow.count("preflight-key: ${{ steps.identity.outputs.key }}"), consumers)
@@ -293,6 +293,52 @@ class TestArchives(unittest.TestCase):
                       "--features parallel-exec,host --bin kscript --test it")
         self.assertEqual(re.findall(commands, producer), builds)
         self.assertEqual(len(builds), 2)
+
+    def test_windows_archive_cache_is_only_for_matching_hosted_main_builds(self):
+        producer = WORKFLOW.split("steps: &archive-steps")[1].split("  archives-macos:")[0]
+        gate, reuse = producer.split("- id: windows-key")[1].split("- id: windows-cache")
+        for required in ("!inputs.candidate", "runner.os == 'Windows'", "runner.environment == 'github-hosted'",
+                         "github.ref == 'refs/heads/main'", "github.event_name == 'push'",
+                         "github.event_name == 'workflow_dispatch'", "steps.preflight.outputs.preflight-hit != 'true'"):
+            self.assertIn(required, gate)
+        self.assertIn("steps.windows-cache.outputs.cache-hit == 'true'", reuse)
+        self.assertNotIn("restore-keys:", reuse)
+        self.assertEqual(reuse.count("steps.verified.outputs.hit != 'true'"), 3)
+        self.assertLess(reuse.index("id: verified"), reuse.index("Swatinem/rust-cache@"))
+        self.assertIn("target/wrapper-tests.exe", reuse)
+        self.assertLess(reuse.index("run: &test-layout"), reuse.index("uses: actions/upload-artifact@"))
+
+    def test_windows_archive_binds_the_actual_revision_and_image(self):
+        env = dict(RUNNER_OS="Windows", RUNNER_ARCH="X64", ImageVersion="2026.12.1",
+                   ImageOS="win22", RUSTUP_TOOLCHAIN="1.95.0")
+
+        def identity(revision="commit", suite="host", **change):
+            return archive_key.windows_key(suite, {**env, **change},
+                                           lambda cmd, text: revision if cmd[0] == "git" else "same")
+
+        expected = identity()
+        self.assertNotEqual(expected, identity("other"))
+        self.assertNotEqual(expected, identity(suite="default"))
+        for name in (*env, "WindowsSdkDir", "VCToolsVersion", "RUSTFLAGS", "KSCRIPT_TEST_DENY_WARNINGS"):
+            self.assertNotEqual(expected, identity(**{name: "other"}))
+        with self.assertRaises(ValueError):
+            identity(ImageVersion="")
+
+    def test_a_corrupt_or_different_archive_leaves_nothing_to_upload(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / "tests.tar.zst"
+            path.write_bytes(b"nextest")
+            archive_key.store(root, "one")
+            path.unlink()
+            self.assertFalse(archive_key.restore(root, "two"))
+            self.assertFalse(path.exists())
+            self.assertTrue(archive_key.restore(root, "one"))
+            self.assertEqual(path.read_bytes(), b"nextest")
+            path.unlink()
+            (root / "windows-cache/tests.tar.zst").write_bytes(b"corrupt")
+            self.assertFalse(archive_key.restore(root, "one"))
+            self.assertFalse(path.exists())
 
     def test_preflight_key_tracks_toolchain_metadata_and_build_environment(self):
         key = archive_key.key
