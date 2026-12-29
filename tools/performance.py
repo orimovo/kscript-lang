@@ -1,6 +1,7 @@
 """Check KScript release builds against the Linux x64 budgets."""
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import math
 import os
@@ -228,6 +229,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--budgets", type=Path, default=BUDGETS)
     parser.add_argument("--target", choices=["x86_64-unknown-linux-musl"])
+    parser.add_argument("--parallel-builds", action="store_true",
+                        help="Build the two isolated binaries concurrently before taking any measurements")
     args = parser.parse_args()
     limits = json.loads(args.budgets.read_text(encoding="utf-8"))
     validate(limits)
@@ -237,9 +240,21 @@ def main():
         build.extend(["--target", args.target])
     build.append("--target-dir")
     target = ROOT / "target"
-    subprocess.run([*build, target, "--no-default-features"], cwd=ROOT, check=True, timeout=150)
-    subprocess.run([*build, target / "meter", "--features", "stats_alloc"],
-                   cwd=ROOT, check=True, timeout=150)
+    production = [*build, target, "--no-default-features"]
+    meter = [*build, target / "meter", "--features", "stats_alloc"]
+
+    def compile_binary(command):
+        subprocess.run(command, cwd=ROOT, check=True, timeout=150)
+
+    if args.parallel_builds:
+        # Separate Cargo target directories. Never benchmark during either build.
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            background = pool.submit(compile_binary, meter)
+            compile_binary(production)
+            background.result()
+    else:
+        compile_binary(production)
+        compile_binary(meter)
     with tempfile.TemporaryDirectory(prefix="kscript-perf-") as tmp:
         binary = Path(args.target or "") / "release/kscript"
         check(limits, target / binary, target / "meter" / binary, Path(tmp), target=args.target)
