@@ -436,14 +436,16 @@ Add `--env dev` for the development lock of a program. A write keeps what only a
 
 | Rule | Detail |
 | --- | --- |
-| Without `--locked` | A difference is written and nothing is said. A package that somebody else changed, by hand or with `git pull`, is taken. An installed package keeps its `pin`, which is checked on every load |
+| Without `--locked` | A difference is written. When the record of a package that the lock held is replaced, one line on stderr names the package. A package that somebody else changed, by hand or with `git pull`, is taken. An installed package keeps its `pin`, which is checked on every load |
+| Automation | Pass `--locked` on every command, from the first one on a fresh checkout: a command without it can rewrite the lock that the next one compares with |
+| Several processes | They write the lock one at a time, through `.kscript/locking`, and each keeps what the others wrote |
 | A lock that cannot be written | The program runs |
 | The tests of a library | Write and read the `kscript.dev.lock` of the project around it, without the digest of its `kscript.json` |
 | A project further down | Has its own lock. `kscript lock --tests` leaves its tests out, installed or not |
 
 The lock names no programs. The editor reads a program in a folder of the project when it is open, imported or a test, and no longer because a lock listed it, so a rename does not reach the others.
 
-`KSCRIPT_ENV`, `kscript` in `kscript.json` and the settings that `settings`, `environments`, `log`, the `port` of `http` and the application's `check` hold are outside the digest of `kscript.json`, so a change of them needs no new lock. Tests: [project_locks.rs](../tests/project_locks.rs).
+`KSCRIPT_ENV`, `kscript` in `kscript.json`, `settings`, the `port` of `http` and of an environment, and the application's `check`, `fmt` and `agents` are outside the digest of `kscript.json`, so a change of them needs no new lock. A change of `log`, or of the `origin` or `headers` of an environment, changes it, and `--locked` refuses it. Tests: [project_locks.rs](../tests/project_locks.rs).
 
 ### Install and select tools
 
@@ -646,10 +648,9 @@ A script has no automatic access to the values of an environment. It gets one va
 
 | File | Holds | Never holds |
 | --- | --- | --- |
-| `kscript.lock` | For each program: the block, field, variable and type of each setting, and whether it is hidden or required | A value |
 | `kscript.command-deploy.lock` | The digest of `environments.kscript`, so a change of `env(set:)` or `config({..})` needs a new lock | Anything of a `.env` file |
 
-`kscript.json` is in each lock by its digest, without `settings`, `environments`, `log`, the `port` of `http` and the [`check`](formatting.md#levels-for-a-project) of the application. You change a value there without a new lock, but a change of `log` or `environments` still gives `KS_LOCK_DRIFT`. An [`origin`](security.md#loosening-http-defaults) is listed on its own, so a new one needs a lock. A new or changed field of a `settings` block needs one with `--locked`.
+`kscript.lock` holds `kscript.json` by its digest, without `settings`, the ports and the [`check`](formatting.md#levels-for-a-project) of the application, so you change those without a new lock. A change of `log`, or of the [`origin`](security.md#loosening-http-defaults) or headers of an environment, gives `KS_LOCK_DRIFT` with `--locked`. It holds no setting.
 
 ### Steps, reloads and local services
 

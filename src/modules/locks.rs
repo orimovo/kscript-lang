@@ -4,6 +4,7 @@
 //! A lock holds no right. A plain run writes it, and `--locked` wants it exact.
 use super::*;
 use serde_json::Map;
+use std::io::Write as _;
 
 type Names = BTreeSet<String>;
 type Files = Map<String, Value>;
@@ -177,6 +178,84 @@ fn stored(path: &Path, dev: bool) -> Result<Option<Option<Lock>>> {
     Ok(Some(Lock::parse(&read(path, &mut (LIMIT as u64))?, dev)))
 }
 
+/// One writer of the locks at a time, among the processes of a project, so that
+/// what another one added is kept. Without the file, as in a read-only
+/// checkout, the write goes ahead and fails or not by itself.
+fn turn(root: &Path) -> Option<fs::File> {
+    let folder = root.join(".kscript");
+    let _ = fs::create_dir(&folder);
+    // A link would take the file out of the project.
+    if !folder.symlink_metadata().is_ok_and(|found| found.is_dir()) {
+        return None;
+    }
+    let path = folder.join("locking");
+    if path.symlink_metadata().is_ok_and(|found| !found.is_file()) {
+        return None;
+    }
+    let mut how = fs::OpenOptions::new();
+    let file = how
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)
+        .ok()?;
+    file.lock().ok()?;
+    Some(file)
+}
+
+/// The packages whose record in `old` is not the one that was loaded.
+fn replaced<'a>(old: &Files, found: &'a Files) -> BTreeSet<&'a str> {
+    let other = |(path, file): (&String, &'a Value)| {
+        let name = file["name"].as_str()?;
+        let differs = match old.get(path) {
+            Some(held) => held != file,
+            // At another path: the same files in another folder are no news.
+            None => old
+                .values()
+                .any(|held| held["name"] == name && held["version"] != file["version"]),
+        };
+        differs.then_some(name)
+    };
+    found.iter().filter_map(other).collect()
+}
+
+/// Writes into the lock what a plain run loaded.
+fn refresh(project: &Project, dev: bool, found: &Reached) -> Result<()> {
+    let path = project.root.join(file_name(dev));
+    let merged = |old: Option<Option<Lock>>| {
+        let held = old.flatten();
+        let before = held.as_ref().map(Lock::text);
+        let mut lock = held.unwrap_or_default();
+        let lost: Vec<String> = replaced(&lock.files, &found.files)
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        lock.dev = dev;
+        lock.take(&project.root, found);
+        (before != Some(lock.text())).then_some((lock, lost))
+    };
+    let old = stored(&path, dev)?;
+    // A project that loads no package needs no lock of its own accord.
+    if old.is_none() && found.files.is_empty() || merged(old).is_none() {
+        return Ok(());
+    }
+    // Read again, now that nobody else writes.
+    let _turn = turn(&project.root);
+    let Some((lock, lost)) = merged(stored(&path, dev)?) else {
+        return Ok(());
+    };
+    // Nothing here rests on the lock, so a read-only checkout runs.
+    if lock.write(&path).is_ok() && !lost.is_empty() {
+        let _ = writeln!(
+            std::io::stderr(),
+            "kscript: {} now holds other contents of {}",
+            file_name(dev),
+            lost.join(", ")
+        );
+    }
+    Ok(())
+}
+
 /// The command that writes the lock for a program, or for the tests.
 fn command(program: Option<&str>, dev: bool) -> String {
     let mut text = "kscript lock".to_owned();
@@ -219,23 +298,10 @@ pub(crate) fn verify(modules: &[Module], test: bool, mode: Mode) -> Result<()> {
     let path = project.root.join(file_name(dev));
     let program = lock_path(&project.root, &modules[0].path)?;
     let found = Reached::of(modules)?;
-    let old = stored(&path, dev)?;
     if mode == Mode::Refresh {
-        // A project that loads no package needs no lock of its own accord.
-        if old.is_none() && found.files.is_empty() {
-            return Ok(());
-        }
-        let held = old.flatten();
-        let before = held.as_ref().map(Lock::text);
-        let mut lock = held.unwrap_or_default();
-        lock.dev = dev;
-        lock.take(&project.root, &found);
-        if before != Some(lock.text()) {
-            // Nothing here rests on the lock, so a read-only checkout runs.
-            let _ = lock.write(&path);
-        }
-        return Ok(());
+        return refresh(project, dev, &found);
     }
+    let old = stored(&path, dev)?;
     let main = project.main() == Some(&program);
     let tests = test && !project.library;
     let command = command((!tests).then_some(if main { "" } else { &program }), dev);
@@ -282,6 +348,7 @@ pub fn lock_auto(modules: &[Module], locked: bool) -> Result<()> {
 /// holds now.
 fn relock(project: &Project, dev: bool, found: &Reached) -> Result<Value> {
     let path = project.root.join(file_name(dev));
+    let _turn = turn(&project.root);
     let mut lock = stored(&path, dev)?.flatten().unwrap_or_default();
     lock.dev = dev;
     lock.take(&project.root, found);

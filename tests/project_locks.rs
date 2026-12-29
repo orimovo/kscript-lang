@@ -402,3 +402,53 @@ mod tests {
             .ok();
     }
 }
+
+#[test]
+fn tests_that_run_side_by_side_all_stay_in_the_development_lock() {
+    let p = Project::new();
+    let mut dependencies = json!({});
+    for at in 0..8 {
+        let name = format!("part{at}");
+        p.library(&name, json!({}));
+        p.write(
+            &format!("libs/{name}/index.kscript"),
+            "export fn one(): int => 1\n",
+        );
+        dependencies[format!("acme/{name}")] = json!({"path":format!("libs/{name}")});
+        p.write(
+            &format!("{name}.test.kscript"),
+            &format!(
+                "import \"acme/{name}\" as part\nfn testLoads() {{ assert(part.one() == 1) }}\n"
+            ),
+        );
+    }
+    p.write(
+        "kscript.json",
+        &json!({"schemaVersion":1,"dependencies":dependencies}).to_string(),
+    );
+    for _ in 0..5 {
+        let _ = fs::remove_file(p.0.join(DEV));
+        for how in ["--parallel", "--locked"] {
+            let answer = p.run(&["test", ".", how]).ok();
+            assert_eq!(answer.data["result"]["failed"], 0, "{how}: {}", answer.data);
+            assert_eq!(files(&p.lock(DEV)).len(), 8, "{how}");
+        }
+    }
+}
+
+#[test]
+fn a_plain_run_says_which_package_record_it_replaced() {
+    let p = Project::new();
+    let first = p.run(&["run", "main.kscript"]).ok();
+    assert!(!first.said.contains("other contents"), "{}", first.said);
+    p.write("libs/plain/index.kscript", "export fn one(): int => 9\n");
+    let next = p.run(&["run", "main.kscript"]).ok();
+    assert!(
+        next.said
+            .contains("kscript.lock now holds other contents of acme/plain"),
+        "{}",
+        next.said
+    );
+    let again = p.run(&["run", "main.kscript"]).ok();
+    assert!(!again.said.contains("other contents"), "{}", again.said);
+}
