@@ -1,4 +1,6 @@
 import json
+from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -25,22 +27,25 @@ class BudgetTests(unittest.TestCase):
 
         for target in ([], ["--target", "x86_64-unknown-linux-musl"]):
             for failure in (None, "--no-default-features", "stats_alloc"):
-                with self.subTest(target=target, failure=failure):
+                with self.subTest(target=target, failure=failure), tempfile.TemporaryDirectory() as tmp:
+                    root = Path(tmp) / "target"
+                    self.assertFalse(root.exists())
                     meet = Barrier(2, timeout=5)
                     finished = []
 
                     def build(cmd, **kwargs):
                         self.assertEqual(kwargs, dict(cwd=perf.ROOT, check=True, timeout=150))
+                        self.assertTrue(root.is_dir(), "Cargo stages meter next to its target")
                         meet.wait()
                         finished.append(cmd)
                         if cmd[-1] == failure:
                             raise perf.subprocess.CalledProcessError(1, cmd)
 
-                    root = perf.ROOT / "target"
                     prefix = ["cargo", "build", "--locked", "--release", *target, "--target-dir"]
                     expected = [[*prefix, root, "--no-default-features"],
                                 [*prefix, root / "meter", "--features", "stats_alloc"]]
-                    with patch.object(perf.sys, "argv", ["performance.py", "--parallel-builds", *target]), \
+                    with patch.object(perf, "ROOT", Path(tmp)), \
+                            patch.object(perf.sys, "argv", ["performance.py", "--parallel-builds", *target]), \
                             patch.object(perf, "check_production_dependencies") as deps, \
                             patch.object(perf.subprocess, "run", side_effect=build), \
                             patch.object(perf, "check", side_effect=lambda *_a, **_kw:

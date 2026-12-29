@@ -32,7 +32,7 @@ jobs:
     timeout-minutes: 5
     env:
       # Measured as the release builds it (docs/performance.md).
-      RUSTFLAGS: -D warnings -Cllvm-args=--inlinehint-threshold=50 -Cllvm-args=--inline-threshold=25
+      RUSTFLAGS: -D warnings -Cllvm-args=--inlinehint-threshold=50 -Cllvm-args=--inline-threshold=20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -81,7 +81,7 @@ jobs:
           preflight-early: true
           preflight-merged: true
           preflight-key: soak-host-fast-build-musl
-          preflight-noninputs: progress site tests
+          preflight-noninputs: progress site tests PROGRESS.md SCRATCHPAD.md SUGGESTIONS.md
           preflight-path: target/release/kscript
       - if: steps.soak.outputs.preflight-hit != 'true'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3

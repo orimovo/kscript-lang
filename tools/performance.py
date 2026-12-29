@@ -247,6 +247,9 @@ def main():
         subprocess.run(command, cwd=ROOT, check=True, timeout=150)
 
     if args.parallel_builds:
+        # Cargo may stage meter beside target/meter before the production
+        # build has created target on a cold runner.
+        target.mkdir(exist_ok=True)
         # Separate Cargo target directories. Never benchmark during either build.
         with ThreadPoolExecutor(max_workers=1) as pool:
             background = pool.submit(compile_binary, meter)
