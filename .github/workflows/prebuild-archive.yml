@@ -65,7 +65,7 @@ jobs:
         env:
           RUSTC_WORKSPACE_WRAPPER: ${{ github.workspace }}/target/host-test-rustc.exe
         run: cargo nextest archive --locked --archive-file target/tests.tar.zst --features host,lsp,mcp,fmt,debug,ide,fast-build --bins --tests
-      - uses: orimovo/scurry@4d1382308d749d11dcba5e8d9d0d0d80cac43225 # v0.3.0-beta.15
+      - uses: orimovo/scurry@f10f222613d3fadc9b90046a18b24bccfda0ee29 # v0.3.0-beta.16
         with:
           role: preflight
           preflight: save
