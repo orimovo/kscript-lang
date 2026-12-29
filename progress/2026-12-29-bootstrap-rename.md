@@ -5,3 +5,7 @@
 - `--locked` out of last place was already accepted by `run`, `serve`, `build` and `deploy`. `kscript help serve` no longer asks for it last, and `cli::serve_checks_locks_and_grants_before_listening` holds the reported line.
 
 Not checked: completion in such a project, Windows and macOS.
+
+## ECHO-1 closed
+
+`echo::a_service_goes_on_when_nobody_reads_its_log` was a real wait, not load. Both failing runs (Branch tests 51617092001 and 51605384846) ran code without the repair of the start lines in [server waits](2026-12-24-server-waits.md), which names this test. With the repair it passed 72 runs, six at a time, on a four-core Linux machine.
