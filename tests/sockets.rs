@@ -853,6 +853,9 @@ fn a_kept_connection_leaves_its_place_to_one_that_waits() {
             stream
         })
         .collect();
+    // The host must see what both sent after their answers: a new connection
+    // drops one that looks idle, and on a busy runner that can take a moment.
+    std::thread::sleep(Duration::from_millis(200));
     let mut new = connect(server.1);
     write!(new, "{begun}{rest}").unwrap();
     std::thread::sleep(Duration::from_millis(500));
