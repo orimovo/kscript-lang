@@ -351,7 +351,12 @@ impl Compiler<'_, '_> {
             "email" | "slug" => "string",
             base => base,
         };
-        let other = self.filter_calc(record, right, Some(plain), depth + 1)?;
+        // A divisor of the program may have decimals, also beside a whole number.
+        let wanted = match (word, plain) {
+            ("div", "int") => "float",
+            _ => plain,
+        };
+        let other = self.filter_calc(record, right, Some(wanted), depth + 1)?;
         let second = match self.filter_base(&other) {
             "email" | "slug" => "string",
             base => base,

@@ -140,7 +140,8 @@ echo Book->where(.pages * 2 + n > 10)
 echo Book->where((.pages ?? 1) in [1, 2])
 echo Book->where(.pages / 2 > 1.5)
 echo Book->where((.pages / n) * 2.0 > 3.0)
-echo Book->where(.pages / .price > 1.5)"
+echo Book->where(.pages / .price > 1.5)
+echo Book->where(.pages / 2.5 > 1.5)"
         ),
         &[
             &leaf(&lower, "eq", "sea"),
@@ -148,13 +149,14 @@ echo Book->where(.pages / .price > 1.5)"
             &leaf(price, "lt", "3.5"),
             &leaf(sum, "gt", "10"),
             &leaf("{else: [{field: pages}, {value: 1}]}", "in", "[1, 2]"),
-            &leaf("{div: [{field: pages}, {value: 2}]}", "gt", "1.5"),
+            &leaf("{div: [{field: pages}, {value: 2.0}]}", "gt", "1.5"),
             &leaf(
-                "{mul: [{div: [{field: pages}, {value: 3}]}, {value: 2.0}]}",
+                "{mul: [{div: [{field: pages}, {value: 3.0}]}, {value: 2.0}]}",
                 "gt",
                 "3.0",
             ),
             &leaf("{div: [{field: pages}, {field: price}]}", "gt", "1.5"),
+            &leaf("{div: [{field: pages}, {value: 2.5}]}", "gt", "1.5"),
         ],
     );
     for (call, code, at) in [
