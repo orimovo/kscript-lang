@@ -16,8 +16,8 @@ does not have this code. A release build of the developer CLI grew by 30,632
 bytes (10,203,000 to 10,233,632, Linux x86-64, features
 `ide,host,lsp,docs,fmt,css,testing`).
 
-Checks: `cargo test --features ide --bin kscript tls` and
-`cargo test --features ide --test it -- tls_key`. The second makes its keys and
-password with `openssl` at each run and is Unix only.
+Check: `cargo test --features ide --test it -- tls_key`. It makes its keys and
+password with `openssl` at each run, also holds crafted files to the limits, and
+is Unix only.
 
 Not tested: Windows, and keys written by LibreSSL (macOS runs the test).
