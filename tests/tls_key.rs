@@ -80,9 +80,15 @@ fn a_key_with_a_password_serves() {
     let password = String::from_utf8(random).unwrap().trim().to_owned();
     let secret = password.as_str();
     fs::write(folder.join("main.kscript"), "echo 1").unwrap();
+    // Some LibreSSL installations default to a v1 certificate, which the server rejects.
+    fs::write(
+        folder.join("req.cnf"),
+        "[req]\ndistinguished_name = dn\nx509_extensions = extensions\n[dn]\n[extensions]\nsubjectAltName = DNS:localhost\n",
+    )
+    .unwrap();
     openssl(
         &folder,
-        "req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=localhost -keyout plain.pem -out cert.pem",
+        "req -config req.cnf -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=localhost -keyout plain.pem -out cert.pem",
         &[],
     );
     let serving = |said: String| assert!(said.contains("Serving https://"), "{said}");
@@ -142,11 +148,20 @@ fn a_key_with_a_password_serves() {
     fs::remove_file(folder.join(".env")).unwrap();
 
     // The older form, and files that are no key.
+    // LibreSSL already writes this form and has no -traditional option.
+    let rsa = if openssl(&folder, "version", &[]).starts_with(b"LibreSSL ") {
+        "rsa"
+    } else {
+        "rsa -traditional"
+    };
     openssl(
         &folder,
-        "rsa -in plain.pem -aes256 -traditional -passout env:PASSWORD -out old.pem",
+        &format!("{rsa} -in plain.pem -aes256 -passout env:PASSWORD -out old.pem"),
         &[("PASSWORD", secret)],
     );
+    let old = fs::read_to_string(folder.join("old.pem")).unwrap();
+    assert!(old.starts_with("-----BEGIN RSA PRIVATE KEY-----"));
+    assert!(old.contains("Proc-Type: 4,ENCRYPTED"));
     refused(
         serve(&folder, "old.pem", Some(secret), secret),
         "openssl pkcs8 -topk8",
