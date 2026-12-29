@@ -4911,7 +4911,10 @@ fn read_whole(root: &Option<PathBuf>, name: &str, deadline: Instant) -> Checked<
     let mut bytes = Vec::with_capacity(size + 1);
     loop {
         let end = bytes.len();
-        bytes.resize(end + FRAME.min(most + 1 - end), 0);
+        // No more than the file has and one byte, so that a small one costs
+        // little. A file that grew is read on.
+        let want = if end <= size { size } else { most } + 1 - end;
+        bytes.resize(end + FRAME.min(want), 0);
         let count = retry(deadline, || file.read(&mut bytes[end..]))?;
         bytes.truncate(end + count);
         if count == 0 {
