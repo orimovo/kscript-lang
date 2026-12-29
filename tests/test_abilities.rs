@@ -355,6 +355,31 @@ fn a_package_calls_nothing_of_the_test_runner() {
         );
         assert_eq!(p.failures(&[]), ["KS_GRANT"], "{call}");
     }
+    // A package that stands in for the client of web services fakes its
+    // answers, and calls no more of the runner than any other.
+    p.write(
+        "app/kscript.json",
+        &json!({"schemaVersion":1,"name":"acme/app","kind":"application","version":"0.1.0",
+            "dependencies":{"kscript/test":{"path":"libs/test"},"kscript/client":{"path":"libs/client"}}})
+        .to_string(),
+    );
+    p.write(
+        "app/libs/client/kscript.json",
+        &json!({"schemaVersion":1,"name":"kscript/client","kind":"library","version":"1.0.0",
+            "exports":{".":"index.kscript"},"dependencies":{"kscript/test":{"shared":true}}})
+        .to_string(),
+    );
+    p.write(
+        "app/a.test.kscript",
+        "import \"kscript/client\" as client\nfn testAsks() { client.ask() }\n",
+    );
+    for call in ["test.heard()", "test.server(\"hello.kscript\")"] {
+        p.write(
+            "app/libs/client/index.kscript",
+            &format!("import \"kscript/test\" as test\nexport fn ask(): any => {call}\n"),
+        );
+        assert_eq!(p.failures(&[]), ["KS_GRANT"], "{call}");
+    }
 }
 
 /// One case for each list of words, which must be refused with this code.
