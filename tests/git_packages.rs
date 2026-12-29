@@ -909,3 +909,48 @@ fn an_address_that_you_type_is_remembered_once_the_add_succeeds() {
     let line = format!("kscript lib repo remove {plain} --global");
     assert!(said.lines().any(|l| l.ends_with(&line)), "{said} {out:?}");
 }
+
+/// The package is in the project when the list is written, so a list that
+/// cannot be written is told, and the add has succeeded.
+#[test]
+fn a_list_that_cannot_be_written_leaves_the_add_done() {
+    let world = World::new();
+    world.release("slugs", "", "acme/slugs", "1.0.0", json!({}));
+    let url = world.url("slugs");
+    let done = |reply: Value| {
+        assert_eq!(reply["notRemembered"], url.as_str(), "{reply}");
+        assert!(reply.get("remembered").is_none(), "{reply}");
+        assert_eq!(world.line("acme/slugs")["version"], "1.0.0");
+    };
+    // One with a comment, which a rewrite would lose.
+    let commented = "// mine\n{\"schemaVersion\":1}\n";
+    put(world.0.join("home/kscript.json"), commented);
+    done(world.ok(&["lib", "add", &url]));
+    let kept = fs::read_to_string(world.0.join("home/kscript.json")).unwrap();
+    assert_eq!(kept, commented);
+    // One in a place where nothing can be made.
+    fs::remove_dir_all(world.0.join("home")).unwrap();
+    put(world.0.join("home"), "a file");
+    done(world.ok(&["lib", "add", &url]));
+}
+
+#[test]
+fn a_change_of_the_computers_list_waits_for_another_one() {
+    let world = World::new();
+    world.release("slugs", "", "acme/slugs", "1.0.0", json!({}));
+    let url = world.url("slugs");
+    let held = fs::File::create(world.0.join("home/.repositories.lock")).unwrap();
+    held.lock().unwrap();
+    let mut child = world
+        .command(&["lib", "repo", "add", &url, "--global"])
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    std::thread::sleep(std::time::Duration::from_secs(2));
+    assert!(child.try_wait().unwrap().is_none());
+    assert!(!world.0.join("home/kscript.json").exists());
+    drop(held);
+    assert!(child.wait().unwrap().success());
+    let listed = world.ok(&["lib", "repo", "list", "--global"]);
+    assert_eq!(listed["repositories"], json!([url]));
+}

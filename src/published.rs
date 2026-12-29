@@ -924,11 +924,14 @@ pub(super) fn add(root: &Path, spec: Spec<'_>) -> Result<Value> {
     if let Some(url) = found.line["git"].as_str() {
         reply["git"] = json!(url);
     }
-    // Only now that all of it is in the project, and only what was typed.
-    if let Some(url) = remember_typed
-        && remember(&url)?
-    {
-        reply["remembered"] = json!(url);
+    // Only now that all of it is in the project, and only what was typed. The
+    // add is done, so a list that cannot be written is told, not an error.
+    if let Some(url) = remember_typed {
+        match remember(&url) {
+            Ok(true) => reply["remembered"] = json!(url),
+            Ok(false) => {}
+            Err(_) => reply["notRemembered"] = json!(url),
+        }
     }
     Ok(reply)
 }
@@ -1045,13 +1048,28 @@ fn remember(url: &str) -> Result<bool> {
         return Ok(false);
     }
     let root = crate::global_root()?;
-    fs::create_dir_all(&root).map_err(|_| denied())?;
+    let _held = hold(&root)?;
     let mut data = manifest_of(&root)?;
     let mut all = repositories(&data);
     all.push(url.to_owned());
     data["repositories"] = json!(all);
     write(&root, &data)?;
     Ok(true)
+}
+
+/// One change of this computer's list at a time, so that none is lost. Waits
+/// for the one before, which only reads and writes a file.
+fn hold(root: &Path) -> Result<fs::File> {
+    fs::create_dir_all(root).map_err(|_| denied())?;
+    let path = root.join(".repositories.lock");
+    if !missing(&path) && !regular(&path)?.is_file() {
+        return Err(denied());
+    }
+    let mut options = fs::OpenOptions::new();
+    let options = options.create(true).truncate(false).write(true);
+    let file = options.open(&path).map_err(|_| denied())?;
+    file.lock().map_err(|_| denied())?;
+    Ok(file)
 }
 
 /// The kscript.json in `root`, or an empty one.
@@ -1071,21 +1089,23 @@ fn write(root: &Path, data: &Value) -> Result<()> {
 /// `lib repo add`, `list` and `remove`.
 pub(super) fn repo(action: &str, url: Option<&str>, global: bool) -> Result<Value> {
     let root = match global {
-        true => {
-            let root = crate::global_root()?;
-            fs::create_dir_all(&root).map_err(|_| denied())?;
-            root
-        }
+        true => crate::global_root()?,
         false => PathBuf::from("."),
     };
+    // It has to answer, and be an address that git may be given. Asked before
+    // the list is held, so that nothing waits for a server.
+    if let ("add", Some(url)) = (action, url) {
+        let until = Instant::now() + Duration::from_secs(super::git::SECONDS);
+        Repository::new(url, until)?.tags()?;
+    }
+    let _held = (global && action != "list")
+        .then(|| hold(&root))
+        .transpose()?;
     let mut data = manifest_of(&root)?;
     let mut all = repositories(&data);
     match (action, url) {
         ("list", None) => return Ok(json!({"repositories": all})),
         ("add", Some(url)) => {
-            // It has to answer, and be an address that git may be given.
-            let until = Instant::now() + Duration::from_secs(super::git::SECONDS);
-            Repository::new(url, until)?.tags()?;
             if !all.iter().any(|have| have == url) {
                 all.push(url.to_owned());
             }
