@@ -2836,6 +2836,50 @@ echo plain";
     }
 
     #[test]
+    fn a_bootstrap_project_renames_across_its_listed_files() {
+        use std::fs;
+        let root = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("ks-app-rename-{}", std::process::id()));
+        fs::create_dir_all(root.join("routes")).unwrap();
+        let path = root
+            .to_str()
+            .unwrap()
+            .trim_start_matches(r"\\?\")
+            .replace('\\', "/")
+            .replace(' ', "%20");
+        let base = format!("file:///{}", path.trim_start_matches('/'));
+        let entry = format!("{base}/main.kscript");
+        let listed = format!("{base}/routes/web.kscript");
+        let main = "bootstrap {\n    policies(\"routes/web.kscript\")\n}\n";
+        let file = "fn one(): int => 1\nexport fn home(): int => one()\n";
+        fs::write(root.join("main.kscript"), main).unwrap();
+        fs::write(root.join("routes/web.kscript"), file).unwrap();
+        fs::write(root.join("routes/other.kscript"), file).unwrap();
+        let mut c = Client::launch_with(&mut cli(), Some(&root));
+        if c.initialize()["workspaceSymbolProvider"] != true {
+            c.finish();
+            fs::remove_dir_all(root).unwrap();
+            return;
+        }
+        assert_eq!(c.open(&listed, file), json!([]));
+        let mut rename = point(&listed, 0, 3);
+        rename["newName"] = json!("first");
+        let changes = c.request("textDocument/rename", rename.clone());
+        assert_eq!(changes["changes"][&listed].as_array().unwrap().len(), 2);
+        // A file that only unsaved text lists is not read.
+        c.open(&entry, main);
+        let edited = main.replace("routes/web", "routes/other");
+        c.send(json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":entry,"version":2},"contentChanges":[{"text":edited}]}}));
+        c.read();
+        c.send(json!({"id":2,"method":"textDocument/rename","params":rename}));
+        assert_eq!(c.answer()["error"]["code"], -32803);
+        c.finish();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn workspace_edits_follow_checked_aliases_and_refuse_stale_or_partial_changes() {
         use std::fs;
         let root = std::env::temp_dir()

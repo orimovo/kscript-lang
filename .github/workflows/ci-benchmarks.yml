@@ -74,7 +74,7 @@ jobs:
           !inputs.candidate &&
           ((github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/mergify/merge-queue/'))) ||
            (github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && github.ref != 'refs/heads/main'))
-        uses: orimovo/scurry@4d1382308d749d11dcba5e8d9d0d0d80cac43225 # v0.3.0-beta.15
+        uses: orimovo/scurry@latest
         with:
           role: preflight
           preflight: restore
