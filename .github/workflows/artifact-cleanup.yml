@@ -17,7 +17,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - uses: orimovo/scurry/cleanup@2cb6f95441e213f4e9bc6592b1afc3d5b637ceca # v0.3.0-beta.13
+      - uses: orimovo/scurry/cleanup@a8a0cdbd509fab0be5d732f46628a037d15b5076 # v0.3.0-beta.14
         with:
           dry-run: false
           merged-workflow: ci.yml

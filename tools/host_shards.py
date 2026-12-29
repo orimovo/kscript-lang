@@ -13,7 +13,8 @@ from xml.etree import ElementTree
 def durations(platform=sys.platform):
     # Summed milliseconds by name. Windows baseline from run 52148706085,
     # Linux estimates from run 52134128383. For recent Windows and default
-    # estimates see progress/2026-12-28-frontend-scheduling.md.
+    # estimates see progress/2026-12-28-frontend-scheduling.md and
+    # progress/2026-12-29-windows-host-offsets.md.
     filename = "windows_host_times.tsv" if platform == "win32" else "host_times.tsv"
     # Store just the slower cases. A stale or missing estimate affects placement only.
     times = {}
@@ -69,6 +70,13 @@ def partition(cases, times, shard, count, *, default=False, platform=sys.platfor
         if count > 2:
             loads[1] = min(meter * slots * 1000, cap)
         loads[-1] = min(formatter * slots * 1000, cap)
+    elif platform == "win32" and count == 8:
+        # Median seconds for each worker's preceding offline catalogue tests,
+        # converted to test milliseconds at four slots. Leave room for the
+        # largest group so even a small, skewed inventory uses all workers.
+        offline = (1, 4, 1, 6, 1, 14, 3, 21)
+        cap = max(0, sum(costs.values()) // count - max(costs.values(), default=0))
+        loads = [min(seconds * 4000, cap) for seconds in offline]
     names = set()
     for name in sorted(costs, key=lambda key: (-costs[key], key)):
         index = loads.index(min(loads))
