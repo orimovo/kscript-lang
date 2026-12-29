@@ -7088,6 +7088,16 @@ mod tests {
         assert_eq!(locked().unwrap_err()["fix"], "rights-changed");
         project.write("client/src/index.kscript", "export fn code(): int => 2");
         assert_eq!(held(), (false, false, Value::Null), "other bytes");
+        // Another version than the list names is marked, for the refusal.
+        project.write("client/src/index.kscript", CODE);
+        let newer = CLIENT.replace("1.0.0", "1.0.1");
+        project.write("client/kscript.json", &newer);
+        let graph = project
+            .parse("import \"kscript/client\" as client\necho client.code()")
+            .unwrap();
+        let client = graph.iter().find(|module| module.package).unwrap();
+        assert_eq!(client.manifest.as_ref().unwrap()["otherVersion"], true);
+        assert_eq!(held(), (false, false, Value::Null), "another version");
         crate::rights::TESTED.set(None);
     }
 

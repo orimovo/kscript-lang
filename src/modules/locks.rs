@@ -693,3 +693,13 @@ fn the_listed_rights_have_one_text() {
     let known = "eb33bc2c021e61d82b828cf9978aa8acf11f8ebb078e7c10bd0b16099bc072f0";
     assert_eq!(listed(&["service", "write"]), known);
 }
+
+/// A build without host support leaves what a lock holds of the listed rights.
+#[test]
+fn a_build_without_host_keeps_the_listed_field() {
+    let held = json!({"a": {"sha256": "1", "listed": "2"}});
+    let mut found = json!({"a": {"sha256": "1"}}).as_object().unwrap().clone();
+    keep_listed(&mut found, held.as_object().unwrap());
+    let kept = !cfg!(feature = "host");
+    assert_eq!(found["a"].get("listed").is_some(), kept);
+}
