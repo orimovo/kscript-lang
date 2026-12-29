@@ -47,7 +47,7 @@ class TestArchives(unittest.TestCase):
         self.assertIn("steps.archive.outputs.ready == 'true'", share)
         self.assertIn("KSCRIPT_REQUIRE_RELEASED_CATALOGUE", share)
 
-    def test_each_suite_starts_alongside_its_own_archive(self):
+    def test_only_windows_host_workers_depend_on_their_archive(self):
         for suffix, system in (("", "ubuntu-24.04"), ("-macos", "macos-15"),
                                ("-windows", "windows-2022"), ("-default", "ubuntu-24.04"),
                                ("-default-macos", "macos-15"), ("-default-windows", "windows-2022")):
@@ -58,7 +58,11 @@ class TestArchives(unittest.TestCase):
                 self.assertIn(f"os: [{system}]", job)
                 self.assertIn("suite: [default]" if suffix.startswith("-default") else "suite: [host]", job)
                 self.assertIn("fail-fast: false", job)
-            self.assertNotIn("needs:", consumer)
+            if suffix == "-windows":
+                self.assertEqual(re.findall(r"(?m)^    needs: (.+)$", consumer), ["archives-windows"])
+                self.assertIn("if: ${{ !cancelled() && !inputs.docs && contains(fromJSON(inputs.os), 'windows-2022') }}", consumer)
+            else:
+                self.assertNotIn("needs:", consumer)
             self.assertIn("if: inputs.archives && !inputs.docs && inputs.only == ''", producer)
             self.assertIn("!cancelled() && !inputs.docs", consumer)
             if suffix:
@@ -110,7 +114,8 @@ class TestArchives(unittest.TestCase):
         for preparation in ("*test-checkout", "rust-cache@", "tools/catalogue.py", "*install-nextest",
                             "run: *test-layout", "cargo nextest run --locked --no-fail-fast -p kscript-meter"):
             self.assertIn(preparation, before)
-        self.assertIn("if: inputs.archives && inputs.only == '' && github.run_attempt == 1", before)
+        self.assertIn("if: inputs.archives && inputs.only == '' && github.run_attempt == 1 && "
+                      "(matrix.os != 'windows-2022' || matrix.suite != 'host')", before)
         self.assertIn("continue-on-error: true", before)
         transfer = after.split("- id: archive")[0]
         self.assertIn("names: &archive-name", transfer)

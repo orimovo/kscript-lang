@@ -73,8 +73,7 @@ jobs:
       - run: python3 -B -m unittest discover -s benchmarks/build -p test_compare.py
       - run: python3 -B -m unittest discover -s benchmarks/evaluation -p "test_*.py"
 
-  # Each producer and its consumers start independently. Keep per-platform
-  # producers for the Linux and macOS coverage gates.
+  # Keep per-platform producers for the Linux and macOS coverage gates.
   archives:
     if: inputs.archives && !inputs.docs && inputs.only == '' && contains(fromJSON(inputs.os), 'ubuntu-24.04')
     strategy:
@@ -322,7 +321,7 @@ jobs:
         run: *test-layout
       # On partial reruns the producer might not have been restarted.
       # Try the current attempt directly then fall back to local compilation.
-      - if: inputs.archives && inputs.only == '' && github.run_attempt == 1
+      - if: inputs.archives && inputs.only == '' && github.run_attempt == 1 && (matrix.os != 'windows-2022' || matrix.suite != 'host')
         continue-on-error: true
         uses: orimovo/scurry/wait-artifacts@cad158ecf17882cbeb1d6317bec6bf77b60ed153 # v0.3.0-beta.12
         with:
@@ -456,6 +455,9 @@ jobs:
     steps: *frontend-steps
 
   frontend-windows:
+    # Avoid tying up eight Windows runners during a cold archive build.
+    # Keep !cancelled() so filtered runs and local fallbacks still execute.
+    needs: archives-windows
     if: ${{ !cancelled() && !inputs.docs && contains(fromJSON(inputs.os), 'windows-2022') }}
     strategy:
       fail-fast: false
