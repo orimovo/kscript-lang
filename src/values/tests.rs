@@ -269,6 +269,27 @@ fn inline_parts_match_the_text_search_without_decoding() {
 }
 
 #[test]
+fn counts_and_address_parts_of_short_and_long_text() {
+    for text in ["", "a", "é🧭", "twenty-two bytes here!", &"é".repeat(40)] {
+        let stored = Text::from(text);
+        assert_eq!(
+            (stored.len(), stored.count_chars()),
+            (text.len(), text.chars().count()),
+            "{text:?}"
+        );
+    }
+    for domain in ["b.co", "a-much-longer-domain.example"] {
+        let mail = Email(format!("ann@{domain}").into());
+        assert_eq!(mail.field("local"), Ok(Str("ann".into())));
+        assert_eq!(mail.field("domain"), Ok(Str(domain.into())));
+    }
+    for name in ["kim", "a-handle-of-thirty-characters1"] {
+        let handle = Handle(format!("@{name}").into());
+        assert_eq!(handle.field("name"), Ok(Str(name.into())));
+    }
+}
+
+#[test]
 fn a_cast_copies_a_list_only_when_an_element_changes() {
     let (_, stats) = crate::gc::measure::<Result<String, ()>>(|| {
         let list = List(Shared::new(vec![Int(1), Int(2)]));

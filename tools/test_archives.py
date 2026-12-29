@@ -19,6 +19,33 @@ WORKFLOW = (Path(__file__).resolve().parents[1] / ".github/workflows/tests.yml")
 
 
 class TestArchives(unittest.TestCase):
+    def test_only_one_hosted_mac_saves_fresh_verified_downloads(self):
+        restore = WORKFLOW.split("      - &mac-downloads", 1)[1].split("      - &install-nextest", 1)[0]
+        self.assertIn("runner.os == 'macOS' && runner.environment == 'github-hosted' && !inputs.candidate", restore)
+        self.assertIn("hashFiles('catalogue.json', 'tools/nextest.py', 'tools/catalogue.py', 'tools/ci_downloads.py')", restore)
+        self.assertNotIn("restore-keys", restore)
+        self.assertIn("steps.downloads.outputs.cache-hit == 'true' && 'read'", WORKFLOW)
+        self.assertEqual(WORKFLOW.count("key: *download-key"), 1)
+        writer = WORKFLOW.split("        id: writer\n", 1)[1].split("      # The other crates", 1)[0]
+        for condition in ("github.event_name == 'push' && github.ref == 'refs/heads/main' && !inputs.candidate",
+                          "runner.os == 'macOS' && runner.environment == 'github-hosted'",
+                          "matrix.suite == 'default' && matrix.shard == 1",
+                          "steps.downloads.outcome == 'success' && !steps.downloads.outputs.cache-matched-key",
+                          "steps.writer.outcome == 'success' && env.STAGE_TEST_DOWNLOADS == 'write'"):
+            self.assertIn(condition, writer)
+        for check in ("tools/catalogue.py fetch", "*install-nextest"):
+            self.assertLess(writer.index(check), writer.index("actions/cache/save@"))
+        script = textwrap.dedent(writer.split("        run: |\n", 1)[1].split("      # After rust-cache", 1)[0])
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "env"
+            env = dict(os.environ, RUNNER_TEMP=tmp, GITHUB_ENV=str(out))
+            subprocess.run(["bash", "-c", script], env=env, check=True)
+            self.assertEqual(out.read_text().strip(), "STAGE_TEST_DOWNLOADS=write")
+            out.unlink()
+            (Path(tmp) / "kscript-test-downloads").mkdir()
+            subprocess.run(["bash", "-c", script], env=env, check=True)
+            self.assertFalse(out.exists())
+
     def test_archive_has_the_same_targets_and_unfiltered_partitions(self):
         producer, tests = WORKFLOW.split("\n  archives:\n")[1].split("\n  frontend:\n")
         partition = "--no-fail-fast --partition count:${{ matrix.shard }}/${{ env.PARTITIONS }}"
@@ -57,7 +84,7 @@ class TestArchives(unittest.TestCase):
         workers = WORKFLOW.split("steps: &scurry-steps")[1].split("  scurry-coverage:")[0]
         self.assertIn("interval: ${{ runner.os == 'macOS' && '30' || '45' }}\n          fast-start: 'true'", workers)
 
-    def test_frontend_workers_overlap_their_archive_on_main(self):
+    def test_frontend_workers_match_their_archive_and_reserve_the_default_mac_producer(self):
         for suffix, system in (("", "ubuntu-24.04"), ("-macos", "macos-15"),
                                ("-windows", "windows-2022"), ("-default", "ubuntu-24.04"),
                                ("-default-macos", "macos-15"), ("-default-windows", "windows-2022")):
@@ -68,7 +95,10 @@ class TestArchives(unittest.TestCase):
                 self.assertIn(f"os: [{system}]", job)
                 self.assertIn("suite: [default]" if suffix.startswith("-default") else "suite: [host]", job)
                 self.assertIn("fail-fast: false", job)
-            self.assertNotIn("needs:", consumer)
+            if suffix == "-default-macos":
+                self.assertIn("needs: archives-default-macos", consumer)
+            else:
+                self.assertNotIn("needs:", consumer)
             self.assertIn("if: inputs.archives && !inputs.docs && inputs.only == ''", producer)
             self.assertIn("!cancelled() && !inputs.docs", consumer)
             if suffix:
@@ -77,8 +107,8 @@ class TestArchives(unittest.TestCase):
             if suffix.startswith("-default"):
                 self.assertIn("!cancelled() && !inputs.docs && inputs.only == ''", consumer)
             elif suffix == "-macos":
-                self.assertIn("shard: ${{ fromJSON(inputs.of == 4 && '[1, 2, 3]' || inputs.shards) }}", consumer)
-                self.assertIn("inputs.of == 4 && matrix.os == 'macos-15' && matrix.suite == 'host' && 3 ||", WORKFLOW)
+                self.assertIn("shard: ${{ fromJSON(inputs.of == 4 && (inputs.archives && inputs.only == '' && '[1]' || '[1, 2, 3]') || inputs.shards) }}", consumer)
+                self.assertIn("inputs.of == 4 && matrix.os == 'macos-15' && matrix.suite == 'host' && (inputs.archives && inputs.only == '' && 1 || 3) ||", WORKFLOW)
             elif suffix == "-windows":
                 self.assertIn("shard: ${{ fromJSON(inputs.of == 4 && '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]' || inputs.shards) }}", consumer)
                 self.assertIn("inputs.of == 4 && matrix.os == 'windows-2022' && matrix.suite == 'host' && 10 ||", WORKFLOW)
@@ -113,6 +143,62 @@ class TestArchives(unittest.TestCase):
             worker = WORKFLOW.split(f"steps: &{pool}-steps")[1].split("uses: orimovo/scurry")[0]
             self.assertIn("- *test-checkout\n      - *test-toolchain", worker)
         self.assertNotIn("*test-toolchain", WORKFLOW.split("\n  parallel:\n")[1].split("\n  scurry-host:")[0])
+
+    def test_windows_lint_uses_the_archive_cache_toolchain_and_both_components(self):
+        parallel = WORKFLOW.split("\n  parallel:\n")[1].split("\n  scurry-host:")[0]
+        setup = parallel.split("Swatinem/rust-cache@")[0]
+        self.assertIn("if: runner.os == 'Windows' && matrix.check == 'lint'", setup)
+        self.assertIn("WORKER: ${{ runner.environment }}", setup)
+        self.assertIn("run: bash tools/archive_toolchain.sh --lint", setup)
+        shell = Path(__file__).with_name("archive_toolchain.sh").read_text(encoding="utf-8")
+        script = 'rustup() { echo "$*"; }\n' + shell
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "rust-toolchain.toml").write_bytes(b'[toolchain]\r\nchannel = "1.95.0"\r\n')
+            out = root / "worker"
+            env = dict(os.environ, RUNNER_OS="Windows", WORKER="github-hosted", GITHUB_ENV=str(out))
+            command = subprocess.check_output(["bash", "-eo", "pipefail", "-c", script, "bash", "--lint"],
+                                              cwd=root, env=env, text=True)
+            self.assertEqual(command.strip(), "toolchain install 1.95.0 --profile minimal --no-self-update "
+                             "--component rustfmt --component clippy")
+            self.assertEqual(out.read_text().strip(), "RUSTUP_TOOLCHAIN=1.95.0")
+
+    def test_mac_workers_use_one_matrix_per_archive_and_verify_the_selected_host_pool(self):
+        main = "inputs.early_macos"
+        caller = (Path(__file__).parents[1] / ".github/workflows/ci.yml").read_text()
+        self.assertIn("early_macos: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && "
+                      "!inputs.candidate && needs.platforms.outputs.archive_match == 'true' }}", caller)
+        self.assertIn("tools/ci_platforms.py --archive-match --head HEAD --branch HEAD^2", caller)
+        default = WORKFLOW.split("\n  frontend-default-macos:\n")[1].split("\n\n")[0]
+        self.assertIn("needs: archives-default-macos", default)
+        self.assertNotIn("early_macos", default)
+        # A skipped producer must still allow archive-free test runs.
+        self.assertIn("!cancelled() && !inputs.docs && inputs.only == '' && "
+                      "contains(fromJSON(inputs.os), 'macos-15') }}", default)
+        self.assertIn("steps: *frontend-steps", default)
+        self.assertNotIn("frontend-default-macos-ordered:", WORKFLOW)
+        early = WORKFLOW.split("\n  scurry-macos:\n")[1].split("\n\n")[0]
+        ordered = WORKFLOW.split("\n  scurry-macos-ordered:\n")[1].split("\n\n")[0]
+        self.assertNotIn("needs:", early)
+        self.assertIn("needs: archives-macos", ordered)
+        condition = re.search(r"^    if: (.+)$", early, re.M)[1]
+        self.assertIn(" && " + main, condition)
+        self.assertIn("if: " + condition.replace(main, "!" + main), ordered)
+        for key in ("strategy", "env", "runs-on", "steps"):
+            value = re.search(f"^    {key}: (.+)$", early, re.M)[1]
+            self.assertIn(key + ": " + value.replace("&", "*"), ordered)
+        self.assertIn("steps: *scurry-steps", ordered)
+        gate = WORKFLOW.split("\n  scurry-macos-coverage:\n")[1].split("\n\n")[0]
+        self.assertIn("needs: [archives-macos, scurry-macos, scurry-macos-ordered]", gate)
+        self.assertIn("if: ${{ !cancelled() && needs.archives-macos.result == 'success' }}", gate)
+        self.assertIn("role: verify", gate)
+        self.assertIn("group: macos-host", gate)
+        self.assertIn("runs-on: ubuntu-24.04", gate)
+        self.assertIn("workers: 10", gate)
+        self.assertIn("history-platform: macOS-ARM64", gate)
+        self.assertIn("history-platform: ${{ runner.os == 'macOS' && 'macOS-ARM64' || '' }}", WORKFLOW)
+        producer = re.search(r"history-key: &host-history (.+)", WORKFLOW)[1]
+        self.assertIn("history-key: " + producer.replace("runner.os == 'macOS' && ", ""), gate)
 
     def test_windows_host_starts_once_and_keeps_cold_builds_ordered(self):
         early = WORKFLOW.split("\n  frontend-windows:\n")[1].split("\n\n")[0]
@@ -170,7 +256,7 @@ class TestArchives(unittest.TestCase):
                       "&& inputs.only == '' && steps.archive.outputs.ready != 'true'", WORKFLOW)
 
     def test_extra_partitions_cover_each_default_suite_once(self):
-        for suffix, os_name, count in (("", "ubuntu-24.04", 11), ("-macos", "macos-15", 13),
+        for suffix, os_name, count in (("", "ubuntu-24.04", 11), ("-macos", "macos-15", 16),
                                        ("-windows", "windows-2022", 16)):
             self.assertIn(f"inputs.of == 4 && matrix.os == '{os_name}' && matrix.suite == 'default' && {count} ||",
                           WORKFLOW)
@@ -234,15 +320,14 @@ class TestArchives(unittest.TestCase):
         self.assertIn("KSCRIPT_REQUIRE_RELEASED_CATALOGUE: '1'", workers)
         self.assertIn("KSCRIPT_TEST_BATCH_NATIVE: '0'", workers)
         self.assertIn("needs: [archives, scurry-host]", WORKFLOW)
-        self.assertIn("needs: [archives-macos, scurry-macos]", WORKFLOW)
         mac = WORKFLOW.split("\n  scurry-macos:\n")[1].split("\n  scurry-macos-coverage:")[0]
         self.assertIn("worker: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]", mac)
         self.assertIn("workers: &host-count ${{ runner.os == 'Linux' && '8' || '10' }}", WORKFLOW)
-        self.assertEqual(WORKFLOW.count("workers: *host-count"), 3)
+        self.assertEqual(WORKFLOW.count("workers: *host-count"), 2)
         mode = "(github.event_name != 'push' || startsWith(github.ref, 'refs/heads/mergify/merge-queue/'))"
         self.assertIn(mode, mac)
         self.assertIn("runner.os == 'macOS' && " + mode + " && 'kscript-host-195-batched' || ''", WORKFLOW)
-        self.assertEqual(WORKFLOW.count("history-key: *host-history"), 2)
+        self.assertEqual(WORKFLOW.count("history-key: *host-history"), 1)
         self.assertIn("steps: *scurry-steps", mac)
         self.assertIn("KSCRIPT_REQUIRE_RELEASED_CATALOGUE: '1'", mac)
         self.assertIn("runner.os == 'Windows' && env.PARTITIONS != 8 && env.PARTITIONS != 10 && inputs.only == '' && steps.archive.outputs.ready == 'true'", WORKFLOW)
@@ -289,12 +374,23 @@ class TestArchives(unittest.TestCase):
             custom = layout(root / "custom")
             self.assertEqual(ready(custom, custom), "")
 
+    def test_preflight_builds_source_prs_including_drafts_but_not_the_queue_copy(self):
+        root = Path(__file__).resolve().parents[1]
+        workflow = (root / ".github/workflows/prebuild.yml").read_text()
+        prefix = (root / ".mergify.yml").read_text().split("queue_branch_prefix: ")[1].splitlines()[0]
+        guard = ("github.event.pull_request.head.repo.id == github.event.repository.id && "
+                 f"!startsWith(github.head_ref, '{prefix}')")
+        jobs = re.split(r"^  [a-z0-9-]+:\n", workflow.split("\njobs:\n")[1], flags=re.M)[1:]
+        self.assertEqual(len(jobs), 6)
+        for i, job in enumerate(jobs):
+            expected = "&source-pr " + guard if i == 0 else "*source-pr"
+            self.assertEqual(re.findall(r"^    if: (.+)$", job, re.M), [expected])
+
     def test_preflight_matches_all_suites_on_selected_platforms(self):
         root = Path(__file__).resolve().parents[1]
         workflows = root / ".github/workflows"
         caller = (workflows / "prebuild.yml").read_text()
         prebuild = (workflows / "prebuild-archive.yml").read_text()
-        self.assertEqual(caller.count("github.event.pull_request.head.repo.id == github.event.repository.id"), 6)
         self.assertIn("github.event.pull_request.head.repo.id == github.event.repository.id", prebuild)
         self.assertIn("ref: ${{ github.event.pull_request.head.sha }}", prebuild)
         self.assertIn("cancel-in-progress: true", caller)

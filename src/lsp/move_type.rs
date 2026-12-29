@@ -14,16 +14,10 @@ impl Analysis<'_> {
                 && s.selection.start <= selection.end
                 && selection.start <= s.selection.end
         })?;
-        let line = |at: usize| self.source[..at].rfind('\n').map_or(0, |i| i + 1);
-        // The declaration with the lines of its documentation.
-        let mut from = line(symbol.span.start.min(symbol.selection.start));
-        while from > 0 {
-            let above = line(from - 1);
-            if !self.source[above..from].trim_start().starts_with("//") {
-                break;
-            }
-            from = above;
-        }
+        let from = crate::doc::declaration_start(
+            self.source,
+            symbol.span.start.min(symbol.selection.start),
+        );
         let end = symbol.span.end;
         let to = self.source[end..]
             .find('\n')
@@ -52,15 +46,13 @@ impl Analysis<'_> {
             letters.as_str()
         );
         let target = format!("{}/{file}", uri.rsplit_once('/')?.0);
-        let keyword = declaration
-            .match_indices(['s', 't', 'e', 'i'])
-            .map(|(i, _)| i)
-            .find(|&i| {
-                (i == 0 || declaration[..i].ends_with('\n'))
-                    && ["struct ", "type ", "enum ", "interface ", "error "]
-                        .iter()
-                        .any(|k| declaration[i..].starts_with(k))
-            })?;
+        let keyword = symbol.span.start.checked_sub(from)?;
+        if !["struct ", "type ", "enum ", "interface ", "error "]
+            .iter()
+            .any(|k| declaration[keyword..].starts_with(k))
+        {
+            return None;
+        }
         let new = format!(
             "{}export {}",
             &declaration[..keyword],
@@ -111,5 +103,49 @@ mod tests {
             changes[2]["edits"][0]["newText"], "import \"./point.kscript\" { Point }\n\n",
             "{changes}"
         );
+    }
+
+    #[test]
+    fn attributes_and_the_documentation_above_them_move_with_a_type() {
+        let declaration = "/// A point.\n@deprecated(\"use Dot\")\n@see(Point) @experimental\nstruct Point { x: int }\n";
+        let source = format!("let n = @joan\n{declaration}let p = Point(x: 1)\necho p.x\n");
+        let document = Document::new(1, source, false);
+        let a = Analysis::analyze(&document, None);
+        let at = json!({"line":4,"character":8});
+        let params = json!({"range":{"start":at,"end":at}});
+        let action = a.move_type("file:///p/main.kscript", &params).unwrap();
+        assert_eq!(
+            action["edit"]["documentChanges"][1]["edits"][0]["newText"],
+            declaration.replace("struct Point", "export struct Point")
+        );
+    }
+
+    #[test]
+    fn every_kind_of_declaration_keeps_its_keyword_after_export() {
+        for (declaration, name) in [
+            ("enum Colour { Red }\n", "Colour"),
+            ("error Lost(status: 404) { id: int }\n", "Lost"),
+            ("type Slug with [string] { max: 9 }\n", "Slug"),
+            (
+                "// about\n@experimental type Id with [int] { min: 1 }\n",
+                "Id",
+            ),
+        ] {
+            let source = format!("{declaration}echo 1\n");
+            let document = Document::new(1, source, false);
+            let a = Analysis::analyze(&document, None);
+            let line = declaration.lines().count() - 1;
+            let col = declaration.lines().last().unwrap().find(name).unwrap();
+            let at = json!({"line":line,"character":col});
+            let params = json!({"range":{"start":at,"end":at}});
+            let action = a
+                .move_type("file:///p/main.kscript", &params)
+                .expect(declaration);
+            let moved = action["edit"]["documentChanges"][1]["edits"][0]["newText"]
+                .as_str()
+                .unwrap();
+            assert!(moved.contains("export "), "{moved}");
+            assert_eq!(moved.replace("export ", ""), declaration);
+        }
     }
 }

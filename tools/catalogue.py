@@ -164,10 +164,18 @@ def services(pin, files, opener):
     return data
 
 
-def fetch(pin, output, opener=urllib.request.urlopen, with_services=False):
-    files = {name: download(pin["tag"], name, opener) for name in ("SHA256SUMS", CATALOG, EDITOR)}
-    if INDEX in checksums(files["SHA256SUMS"]):
-        for name in (INDEX, SIGNATURE):
+def fetch(pin, output, opener=urllib.request.urlopen, with_services=False, *, cache=None):
+    # The pin alone does not cover the registry index and signature.
+    sums = download(pin["tag"], "SHA256SUMS", opener)
+    files = {"SHA256SUMS": sums}
+    names = [CATALOG, EDITOR]
+    if INDEX in checksums(sums):
+        names.extend((INDEX, SIGNATURE))
+    for name in names:
+        if cache and not with_services:
+            from ci_downloads import asset
+            files[name] = asset(cache, name, LIMITS[name], lambda: download(pin["tag"], name, opener))
+        else:
             files[name] = download(pin["tag"], name, opener)
     keep = verify(pin, files)
     program = services(pin, keep, opener) if with_services else None
@@ -231,7 +239,8 @@ def main(argv=None):
             check_not_older(pin, load_pin(args.not_older_than))
         print(f"{pin['tag']} {pin['sha256']}")
     else:
-        fetch(pin, args.output, with_services=args.services)
+        cache = None if args.tag or args.services else os.environ.get("KSCRIPT_TEST_DOWNLOADS")
+        fetch(pin, args.output, with_services=args.services, cache=cache)
         print(f"Verified {pin['tag']} into {args.output}")
 
 

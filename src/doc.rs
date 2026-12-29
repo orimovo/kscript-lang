@@ -95,6 +95,55 @@ fn split(raw: &str) -> Vec<(Option<String>, String)> {
     parts
 }
 
+/// The start of the line where the declaration at `at` begins, with the
+/// comments and attributes directly above it.
+#[cfg(feature = "lsp")]
+pub(crate) fn declaration_start(source: &str, at: usize) -> usize {
+    let line = |at: usize| source[..at].rfind('\n').map_or(0, |i| i + 1);
+    let tokens: Vec<(usize, &str)> = syntax::editor_tokens(&source[..at]).collect();
+    let attribute = |i: usize| {
+        let name = tokens[i].1.strip_prefix('@');
+        name.is_some_and(|name| syntax::ATTRIBUTES.contains(&name))
+    };
+    let (mut from, mut cursor, mut next) = (line(at), at, tokens.len());
+    while next > 0 {
+        let mut i = next - 1;
+        let (last, text) = tokens[i];
+        // Only space and at most one line break separate the parts.
+        let between = source.get(last + text.trim_end().len()..cursor);
+        if between.is_none_or(|b| !b.trim().is_empty() || b.matches('\n').count() > 1) {
+            break;
+        }
+        // The arguments or the example of an attribute.
+        if let Some(open) = match text {
+            ")" => Some("("),
+            "}" => Some("{"),
+            _ => None,
+        } {
+            let mut depth = 0;
+            while i > 0 {
+                depth += i32::from(tokens[i].1 == text) - i32::from(tokens[i].1 == open);
+                if depth == 0 {
+                    break;
+                }
+                i -= 1;
+            }
+            if i == 0 || !attribute(i - 1) {
+                break;
+            }
+            i -= 1;
+        } else if !text.starts_with("//") && !attribute(i) {
+            break;
+        }
+        (cursor, next) = (tokens[i].0, i);
+        // A comment after code on its line is not part of the declaration.
+        if source[line(cursor)..cursor].trim().is_empty() {
+            from = line(cursor);
+        }
+    }
+    from
+}
+
 /// Doc lines and attributes in `source[from..to]`, offsets absolute.
 fn leading(source: &str, from: usize, to: usize) -> (Vec<(usize, String)>, Vec<Attr>) {
     let region = &source[from..to];

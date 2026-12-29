@@ -115,6 +115,25 @@ class PullRequestTests(unittest.TestCase):
         self.git("switch", "-q", "work")
         return json.loads(run.stdout)
 
+    def test_early_mac_workers_require_matching_archive_inputs(self):
+        def eligible():
+            return self.chosen("--archive-match", "--branch", "HEAD^2")
+
+        self.assertTrue(eligible())
+        self.git("switch", "-q", "main")
+        self.save("site/locale", "website")
+        self.save("progress/build.md", "note")
+        for name in ("PROGRESS.md", "SCRATCHPAD.md", "SUGGESTIONS.md"):
+            self.save(name, "updated tracking notes")
+        self.assertTrue(eligible())
+        self.git("switch", "-q", "main")
+        self.save("tests/a.rs", "new test")
+        self.assertFalse(eligible())
+        # Single-parent pushes have no Preflight PR head to restore.
+        run = subprocess.run([sys.executable, "-B", SCRIPT, "--archive-match", "--head", "HEAD",
+                              "--branch", "HEAD^2"], cwd=self.root, check=True, capture_output=True, text=True)
+        self.assertIs(json.loads(run.stdout), False)
+
     def test_a_file_moved_into_the_documents_is_more_than_documents(self):
         self.git("mv", "src/a.rs", "docs.md")
         (self.root / "docs").mkdir()

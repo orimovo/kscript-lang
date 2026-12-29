@@ -1,7 +1,9 @@
 """Runs a command against stand-in release hosts, with the real curl or wget.
 
 The one argument is JSON: `command`, `folder` with the files to serve, `env` and
-`downgrade`. The command gets this program as its proxy, on loopback, and a
+`downgrade`, and `rc_proxy` to name the proxy in a start file of Wget2 too,
+the "user" one or the "system" one. A
+variable that `env` gives as null is taken away. The command gets this program as its proxy, on loopback, and a
 certificate made for this run, so nothing leaves the machine. Every file is
 first redirected: to another HTTPS host, as GitHub does, or with `downgrade` to
 plain HTTP, where anyone on the way could answer. Prints how the command ended,
@@ -48,7 +50,8 @@ def serve(stream):
         method, target = request[:2]
         kind, first = "http", False
         if method == "CONNECT":
-            reply(stream, "200 Connected")
+            # No "Connection: close" here: Windows PowerShell obeys it and drops the tunnel.
+            stream.sendall(b"HTTP/1.1 200 Connection Established\r\n\r\n")
             stream = secure.wrap_socket(stream, server_side=True)
             request = head(stream)
             if not request:
@@ -91,9 +94,16 @@ with tempfile.TemporaryDirectory() as work:
     listener = socket.create_server(("127.0.0.1", 0))
     threading.Thread(target=accept, args=(listener,), daemon=True).start()
     proxy = f"http://127.0.0.1:{listener.getsockname()[1]}"
-    (work / "wgetrc").write_text(f"ca_certificate = {work / 'certificate'}\n")
+    trust = f"ca_certificate = {work / 'certificate'}\n"
+    (work / "wgetrc").write_text(trust)
+    (work / "proxied").write_text(f"{trust}https_proxy = {proxy}\n")
     env = {k: v for k, v in os.environ.items() if not k.lower().endswith("_proxy")}
     env.update(https_proxy=proxy, http_proxy=proxy, CURL_CA_BUNDLE=str(work / "certificate"),
-               WGETRC=str(work / "wgetrc"), **plan["env"])
+               WGETRC=str(work / "wgetrc"), WGET2RC=str(work / "wgetrc"))
+    env["KSCRIPT_TEST_PROXY"] = proxy
+    if start_file := plan.get("rc_proxy"):
+        env[{"user": "WGET2RC", "system": "SYSTEM_WGET2RC"}[start_file]] = str(work / "proxied")
+    env.update(plan["env"])
+    env = {k: v for k, v in env.items() if v is not None}
     done = subprocess.run(plan["command"], env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
 print(json.dumps({"code": done.returncode, "output": (done.stdout + done.stderr).decode(errors="replace"), **asked}))

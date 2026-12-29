@@ -696,6 +696,49 @@ fn ended(stream: &mut TcpStream) -> bool {
     matches!(stream.read(&mut [0; 1]), Ok(0) | Err(_))
 }
 
+// A file of several megabytes leaves through the thread that reads files, and
+// the connection is kept all the same.
+#[test]
+fn a_large_file_leaves_its_connection_open() {
+    let project = project("keep-file", json!(["listen"]));
+    // Public files are for the released HTTP adapter alone.
+    crate::support::needs_released_catalogue!();
+    let added = kscript(&project.0, &["lib", "add", "kscript/http"]);
+    assert!(added.status.success(), "{added:?}");
+    fs::write(
+        project.0.join("main.kscript"),
+        "import \"kscript/http\" as http\nlet sent = http.serveFile(http.receive())\n",
+    )
+    .unwrap();
+    let locked = kscript(&project.0, &["lock", "main.kscript"]);
+    assert!(locked.status.success(), "{locked:?}");
+    fs::create_dir(project.0.join("public")).unwrap();
+    let big = "x".repeat(3 << 20);
+    fs::write(project.0.join("public/big.txt"), &big).unwrap();
+    let server = start(
+        Path::new(env!("CARGO_BIN_EXE_kscript")),
+        &project.0,
+        &[
+            "serve",
+            "main.kscript",
+            "--port",
+            "0",
+            "--locked",
+            "--public",
+            "public",
+        ],
+    );
+    let mut stream = connect(server.1);
+    for _ in 0..3 {
+        stream
+            .write_all(b"GET /static/big.txt HTTP/1.1\r\nHost: a.test\r\n\r\n")
+            .unwrap();
+        let (head, body) = answer(&mut stream);
+        assert!(head.contains("Keep-Alive: timeout="), "{head}");
+        assert!(body == big, "{} bytes", body.len());
+    }
+}
+
 #[test]
 fn a_connection_carries_more_requests_only_when_their_ends_are_beyond_doubt() {
     let project = project("keep", json!(["listen"]));
@@ -853,6 +896,9 @@ fn a_kept_connection_leaves_its_place_to_one_that_waits() {
             stream
         })
         .collect();
+    // The host must see what both sent after their answers: a new connection
+    // drops one that looks idle, and on a busy runner that can take a moment.
+    std::thread::sleep(Duration::from_millis(200));
     let mut new = connect(server.1);
     write!(new, "{begun}{rest}").unwrap();
     std::thread::sleep(Duration::from_millis(500));

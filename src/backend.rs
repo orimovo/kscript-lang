@@ -7,6 +7,7 @@ pub struct Copy {
 const VERSION: u8 = 1;
 const COPY: u8 = 1;
 const HALT: u8 = 0;
+const COPY_HOST: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/copy-host.pack"));
 
 impl Copy {
     pub fn bytecode(&self) -> [u8; 4] {
@@ -15,6 +16,7 @@ impl Copy {
 
     // Embed only a compiler-produced Boolean. Never interpolate source or paths.
     pub fn rust_source(&self) -> String {
+        let host = crate::pack_codec::decode(COPY_HOST).expect("compiler-owned copy host");
         format!(
             r#"#![forbid(unsafe_code)]
 {}
@@ -26,7 +28,7 @@ fn main() {{
     }}
 }}
 "#,
-            include_str!("host.rs"),
+            std::str::from_utf8(&host).expect("compiler-owned copy host"),
             self.recursive
         )
     }
@@ -378,6 +380,19 @@ pub fn filled(runtime: &[u8], program: &[u8], files: &[u8]) -> Option<Result<Vec
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_copy_host_is_smaller_in_the_cli_but_unchanged_in_output() {
+        let original = include_str!("host.rs");
+        assert!(COPY_HOST.len() < original.len());
+        for recursive in [false, true] {
+            let source = Copy { recursive }.rust_source();
+            let after_header = source.strip_prefix("#![forbid(unsafe_code)]\n").unwrap();
+            let main = after_header.strip_prefix(original).unwrap();
+            assert!(main.starts_with("\nfn main() {"));
+            assert!(main.contains(&format!("match execute({recursive}, &args)")));
+        }
+    }
+
     #[test]
     fn reject_malformed_programs_before_io() {
         let good = Copy { recursive: true }.bytecode();

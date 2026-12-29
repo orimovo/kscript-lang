@@ -5,6 +5,7 @@ from pathlib import Path
 import os
 import re
 import stat
+import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
@@ -25,7 +26,34 @@ def scurry_latest(line, following):
 
 
 class Profiles(unittest.TestCase):
+    def test_closed_queue_push_is_separate_from_branch_wide_pr_cleanup(self):
+        workflow = (ROOT / ".github/workflows/cancel-closed.yml").read_text(encoding="utf-8")
+        self.assertIn("github.event.pull_request.head.repo.full_name == github.repository", workflow)
+        self.assertIn("!startsWith(github.head_ref, 'mergify/merge-queue/')", workflow)
+        self.assertNotIn("event=push", workflow)
+        self.assertNotIn("actions/checkout", workflow)
+        self.assertIn("pull-requests: read", workflow)
+        queue = workflow.split("      - if: >-")[-1]
+        for rule in ("github.event.pull_request.draft", "!github.event.pull_request.merged",
+                     "github.event.pull_request.user.login == 'mergify[bot]'",
+                     "startsWith(github.head_ref, 'mergify/merge-queue/')",
+                     "uses: orimovo/scurry/cancel-queue@latest",
+                     "workflow: ci.yml", "dry-run: 'false'"):
+            self.assertIn(rule, queue)
+
+    def test_only_merged_preflight_consumers_enable_single_parent(self):
+        consumers = 0
+        for path in (ROOT / ".github").rglob("*.yml"):
+            text = path.read_text(encoding="utf-8")
+            for step in text.split("uses: orimovo/scurry@latest")[1:]:
+                inputs = step.split("\n      - ")[0]
+                self.assertEqual("preflight-single-parent: true" in inputs,
+                                 "preflight-merged:" in inputs, path)
+                consumers += "preflight-single-parent: true" in inputs
+        self.assertGreater(consumers, 0)
+
     def test_preflight_input_policies_match_the_artifact(self):
+        notes = " PROGRESS.md SCRATCHPAD.md SUGGESTIONS.md"
         # A test-only merge can reuse binaries, never stale test executables.
         for path, count, roots in [
             ("actions/ci-profile/action", 1, "progress site tests"),
@@ -38,7 +66,18 @@ class Profiles(unittest.TestCase):
             lines = (ROOT / ".github" / (path + ".yml")).read_text().splitlines()
             policies = [lines[i + 1].strip() for i, line in enumerate(lines)
                         if line.strip().startswith("preflight-key:")]
-            self.assertEqual(policies, ["preflight-noninputs: " + roots] * count, path)
+            self.assertEqual(policies, ["preflight-noninputs: " + roots + notes] * count, path)
+
+    def test_tracking_notes_are_not_referenced_by_the_build_or_archives(self):
+        # Fail if a Rust source, test, build script or Cargo manifest starts
+        # consuming one of the files omitted from Preflight.
+        for name in ("PROGRESS.md", "SCRATCHPAD.md", "SUGGESTIONS.md"):
+            info = subprocess.check_output(["git", "ls-files", "--stage", "--", name], cwd=ROOT, text=True)
+            self.assertRegex(info, rf"^100644 [0-9a-f]+ 0\t{re.escape(name)}$")
+        scan = subprocess.run(["git", "grep", "-nEi", r"(PROGRESS|SCRATCHPAD|SUGGESTIONS)\.md",
+                               "--", "*.rs", "Cargo.toml", "*/Cargo.toml", ".cargo"],
+                              cwd=ROOT, capture_output=True, text=True)
+        self.assertEqual(scan.returncode, 1, scan.stdout + scan.stderr)
 
     def test_scurry_follows_latest_in_workflows_and_nested_actions(self):
         seen = False
@@ -190,7 +229,15 @@ class Profiles(unittest.TestCase):
                 base = profile.arm_name(command, flags)
                 listing.return_value += b"2\tprogress/test.md\0" + b"3\tsite/locales/name\0"
                 self.assertEqual(base, profile.arm_name(command, flags))
-                listing.return_value += b"4\tdocs/guide.md\0"
+                for name in (b"PROGRESS.md", b"SCRATCHPAD.md", b"SUGGESTIONS.md"):
+                    listing.return_value += b"100644 blob a\t" + name + b"\0"
+                self.assertEqual(base, profile.arm_name(command, flags))
+                original = listing.return_value
+                for path in (b"100644 blob b\tother/PROGRESS.md", b"100644 blob c\tPROGRESS.md.bak",
+                             b"120000 blob d\tSUGGESTIONS.md"):
+                    listing.return_value = original + path + b"\0"
+                    self.assertNotEqual(base, profile.arm_name(command, flags))
+                listing.return_value = original + b"4\tdocs/guide.md\0"
                 self.assertNotEqual(base, profile.arm_name(command, flags))
 
     def test_arm_seed_requires_the_successful_main_attempt_and_hosted_upload(self):
@@ -345,7 +392,6 @@ class Profiles(unittest.TestCase):
         for group, runner in (("linux-x64", "ubuntu-24.04"), ("linux-arm64", "ubuntu-24.04-arm"),
                               ("windows-x64", "windows-2022"), ("windows-arm64", "windows-11-arm")):
             job = prebuild.split(f"\n  package-{group}:\n")[1].split("\n\n")[0]
-            self.assertIn("github.event.pull_request.head.repo.id == github.event.repository.id", job)
             self.assertEqual("actions: read" in job, group == "linux-arm64")
             if group.endswith("-x64"):
                 file = f"prebuild-{group.split('-')[0]}.yml"

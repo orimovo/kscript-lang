@@ -674,6 +674,10 @@ impl<'a> Analysis<'a> {
             } else if let S::Type(t) = &s.kind {
                 self.symbols[id].exported = t.export;
                 self.types.insert(name.clone(), id);
+                // An enum without payloads is checked as text.
+                let text = t.base == "enum" && t.members.iter().all(|(_, m)| !m.contains('#'));
+                let base = if text { "string" } else { &t.base };
+                self.routing.bases.insert(name.clone(), base.to_owned());
                 self.parent = Some(id);
                 let mut fields = Scope::new();
                 let mut tokens = syntax::editor_tokens(&self.source[end..s.end])

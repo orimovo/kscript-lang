@@ -225,6 +225,10 @@ fn main() {
         ],
     );
     pack(&out, "host.pack", &["src/sockets.rs", "src/system.rs"]);
+    // emit-rust exposes the copy host verbatim. Keep comments and whitespace.
+    println!("cargo:rerun-if-changed=src/host.rs");
+    let copy = pack_codec::encode(include_str!("src/host.rs").as_bytes());
+    std::fs::write(out.join("copy-host.pack"), copy).unwrap();
     println!("cargo:rerun-if-changed=src/codes.tsv");
     println!("cargo:rerun-if-changed=src/regex.tsv");
     let mut codes = std::fs::read("src/codes.tsv").unwrap();

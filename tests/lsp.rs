@@ -285,6 +285,25 @@ mod protocol {
     }
 
     #[test]
+    fn words_that_start_an_expression_are_keywords() {
+        let Some(mut c) = Client::editor() else {
+            return;
+        };
+        let source = "fn f(x: int): int => x\nlet a = match f(2) {\n    2 => 1,\n    any => 0,\n}\nlet t = spawn f(a)\necho await t\nlet p = parallel {\n    one: f(1),\n}\necho p.one\n";
+        let found = c.keywords("untitled:expression-words", source);
+        for word in ["match", "spawn", "await", "parallel"] {
+            assert!(found.iter().any(|w| w == word), "{word} {found:?}");
+        }
+        // As names they stay ordinary words.
+        let names = "let match = 1\nlet spawn = 2\nlet parallel = 3\necho spawn\necho parallel\necho {await: parallel, match: 1}.await\n";
+        let found = c.keywords("untitled:expression-names", names);
+        for word in ["match", "spawn", "await", "parallel"] {
+            assert!(!found.iter().any(|w| w == word), "{word} {found:?}");
+        }
+        c.finish();
+    }
+
+    #[test]
     fn unsaved_diagnostics_completion_and_atomic_edits_use_utf16() {
         let mut client = Client::start();
         client.initialize();
@@ -3926,6 +3945,33 @@ echo plain";
     }
 
     #[test]
+    fn an_unimported_add_on_has_an_import_fix() {
+        let library = "export modifier loud on fn(..): string => next()\n";
+        let source = "fn g(): string->loud() => \"g\"\necho g()\n";
+        let (root, base) = block_workspace("add-on-import");
+        std::fs::write(root.join("lib.kscript"), library).unwrap();
+        std::fs::write(root.join("main.kscript"), source).unwrap();
+        let mut c = Client::launch_with(&mut cli(), Some(&root));
+        if c.initialize()["workspaceSymbolProvider"] != true {
+            c.finish();
+            return;
+        }
+        let uri = format!("{base}/main.kscript");
+        assert_eq!(c.open(&uri, source)[0]["code"], "KS_CALL");
+        let actions = c.request(
+            "textDocument/codeAction",
+            json!({"textDocument":{"uri":uri},"range":span(0,16,20),"context":{"only":["quickfix"]}}),
+        );
+        assert_eq!(
+            actions[0]["edit"]["changes"][&uri][0]["newText"],
+            "import \"./lib.kscript\" { loud }\n\n",
+            "{actions}"
+        );
+        c.finish();
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn completion_lists_the_add_ons_that_fit() {
         let library = "export modifier again<T> on fn(..): T => next()\nexport modifier loud on fn(..): string => next()\n";
         let source = "import './lib.kscript' { again, loud }\nfn f(n: int): int->again() => n\nfn g(): string->loud() => \"g\"\n";
@@ -4245,6 +4291,29 @@ echo plain";
                 word(source, param, 0, param.len() as u32 - 5),
                 "{needle}"
             );
+        }
+        c.finish();
+    }
+
+    #[test]
+    fn route_segment_types_are_those_that_the_compiler_takes() {
+        let head = "import './routes.kscript' as routes\nenum Color { Red, Green }\nenum Shape { Circle(size: int), Dot }\ntype Slug with [string] { max: 9 }\ntype Short with [Slug] { max: 3 }\ntype Numbers with [list<int>] { max: 3 }\nstruct Point { x: int }\nfn show(name: string): string => name\n";
+        let Some(mut c) = routes_client(head) else {
+            return;
+        };
+        let source = format!("{head}echo routes('', {{}}) {{ get(/a/:name<, show) }}\n");
+        c.send(json!({"method":"textDocument/didChange","params":{
+            "textDocument":{"uri":MAIN,"version":2},"contentChanges":[{"text":source}]
+        }}));
+        c.read();
+        let (line, col) = find(&source, ":name<", 0, 6);
+        let found = labels(&c.request("textDocument/completion", point(MAIN, line, col)));
+        let offered = |name: &str| found.contains(&format!("{name}>"));
+        for name in ["Color", "Slug", "Short", "int", "uuid"] {
+            assert!(offered(name), "{name} {found:?}");
+        }
+        for name in ["Shape", "Numbers", "Point"] {
+            assert!(!offered(name), "{name} {found:?}");
         }
         c.finish();
     }

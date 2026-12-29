@@ -30,6 +30,17 @@ class HostShards(unittest.TestCase):
                 shards = [partition(cases, times, i, 16, default=True, platform=platform) for i in range(1, 17)]
                 self.assertCountEqual([case for shard in shards for case in shard], cases)
 
+    def test_push_costs_include_recent_slow_tests_on_both_native_platforms(self):
+        case = "model_filters::a_variable_keeps_one_model"
+        for platform in ("darwin", "win32"):
+            batched = default_durations(platform)
+            push = default_durations(platform, unbatched=True)
+            self.assertGreater(push[case], batched.get(case, 100) + 7000)
+            cases = [("it", name) for name in push] + [("it", "new"), ("lib", "new")]
+            partitions = [partition(cases, push, i, 16, default=True, platform=platform)
+                          for i in range(1, 17)]
+            self.assertCountEqual([case for part in partitions for case in part], cases)
+
     def test_windows_host_reserves_time_for_the_offline_partitions(self):
         # One second of wall time per four seconds of test cases.
         cases = [("it", f"case-{i}") for i in range(800)]
@@ -57,12 +68,12 @@ class HostShards(unittest.TestCase):
         native = "native_text::reductions_and_checked_remainder_match_vm"
         self.assertGreater(push[native], batched[native] + 10000)
         cases = [("it", name) for name in push] + [("it", "new"), ("lib", "new")]
-        parts = [partition(cases, push, i, 13, default=True, platform="darwin") for i in range(1, 14)]
+        parts = [partition(cases, push, i, 16, default=True, platform="darwin") for i in range(1, 17)]
         self.assertCountEqual([test for part in parts for test in part], cases)
         self.assertEqual(default_durations("linux", unbatched=True), default_durations("linux"))
 
     def test_default_shards_cover_every_name_and_reserve_extra_suite_time(self):
-        for platform, count in (("linux", 11), ("darwin", 13), ("win32", 16)):
+        for platform, count in (("linux", 11), ("darwin", 13), ("darwin", 16), ("win32", 16)):
             times = default_durations(platform)
             cases = [("it", name) for name in times] + [("lib", "new"), ("bin", "new")]
             parts = [partition(cases, times, i, count, default=True, platform=platform) for i in range(1, count + 1)]
