@@ -606,7 +606,7 @@ The `permit` of the environment you name with `--env`, or of `test`, is laid ove
 
 ## Limits and permissions
 
-- A case reads the files of its own project without a flag. Reading anything else, a variable, a connection, a listener or another program fails with `KS_GRANT`. One that asks a question fails with `KS_ASK`. Test the logic around it with [fakes](#answer-calls-to-other-services).
+- A case reads the files of its own project without a flag, except hidden ones: a name that starts with a dot, such as `.env`, needs `--read`. Reading anything else, a variable, a connection, a listener or another program fails with `KS_GRANT`. One that asks a question fails with `KS_ASK`. Test the logic around it with [fakes](#answer-calls-to-other-services).
 - `kscript test --env prod` is refused with `KS_TEST_ENVIRONMENT`.
 - A search stops at 32 folder levels or 4,096 test files (`KS_TEST_LIMIT`).
 - There are [`beforeEach` and `afterEach`](#set-up-make-a-table-skip), and no hook for a whole file.

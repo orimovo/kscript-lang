@@ -5,8 +5,9 @@ use crate::{
     gc::Shared,
     system::{
         Checked, Folders, Found, MOVED, Patience, Place, beside, changed, check, claim, clear,
-        contents, entered, file_contents, kept, look, open, opened, patient, place, plain, resolve,
-        retry, send, settled, since, single, take, temporary, unfinished, whole,
+        contents, entered, file_contents, kept, look, open, opened, patient, place, plain,
+        readable, reads_own, resolve, retry, send, settled, since, single, take, temporary,
+        unfinished, whole,
     },
     values::{MAX_BYTES, MAX_ITEMS, Val},
 };
@@ -91,6 +92,7 @@ fn entry(name: &str, meta: &fs::Metadata) -> Val {
 /// When what has this name was made, in milliseconds. Null for a free name and
 /// where the disk does not keep that time.
 fn created(root: &Root, name: &str, deadline: Instant) -> Checked<Val> {
+    readable(root, name)?;
     match settled(|| look(&resolve(root, name, deadline)?)) {
         Err(MISSING) => Ok(Val::Null),
         Ok(meta) if usable(&meta) => {
@@ -108,6 +110,7 @@ fn created(root: &Root, name: &str, deadline: Instant) -> Checked<Val> {
 
 /// What is there under this name, or null.
 fn stat(root: &Root, name: &str, deadline: Instant) -> Checked<Val> {
+    readable(root, name)?;
     match settled(|| look(&resolve(root, name, deadline)?)) {
         Err(MISSING) => Ok(Val::Null),
         Ok(meta) if usable(&meta) => Ok(entry(name, &meta)),
@@ -117,6 +120,7 @@ fn stat(root: &Root, name: &str, deadline: Instant) -> Checked<Val> {
 }
 
 struct Listing {
+    hides: bool,
     items: Vec<Val>,
     room: usize,
     skipped: i64,
@@ -129,6 +133,7 @@ struct Listing {
 /// it. `more` says that the list ends early, and `skipped` counts links,
 /// special files and names that no call accepts.
 fn list(root: &Root, folder: &str, deep: bool, deadline: Instant) -> Checked<Val> {
+    readable(root, folder)?;
     let path = entered(root, folder, deadline)?;
     let prefix = match folder {
         "" => String::new(),
@@ -139,6 +144,7 @@ fn list(root: &Root, folder: &str, deep: bool, deadline: Instant) -> Checked<Val
         room: TEXT,
         skipped: 0,
         more: false,
+        hides: reads_own(root),
         until: Patience::default(),
     };
     found.visit(&path, &prefix, if deep { DEPTH } else { 0 }, deadline)?;
@@ -166,6 +172,10 @@ impl Listing {
             check(deadline)?;
             // The host's own, and gone when it is done.
             if name.to_str().is_some_and(unfinished) {
+                continue;
+            }
+            // What a test may not read without a flag is not listed either.
+            if self.hides && name.as_encoded_bytes().starts_with(b".") {
                 continue;
             }
             let mut inner = path.below(&name);

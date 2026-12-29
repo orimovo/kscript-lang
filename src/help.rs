@@ -456,8 +456,8 @@ Rights, for every test of this run
   --permit          Take the rights that tests.json beside kscript.json asks
                     for
 
-A test reads the files of its own project. Nothing else in a project gives a
-test a right without --permit. Examples in the code get none.
+A test reads the files of its own project, without the hidden ones. Nothing
+else in a project gives a test a right without --permit. Examples get none.
 --locked stops when the lock of the tests is missing or old. Write it with
 kscript lock --tests, or by a run without --locked."#
         }

@@ -152,6 +152,64 @@ pub(crate) fn lend(steps: usize) -> Option<Lent> {
     })
 }
 
+/// The folder of a project that the case of a test reads without a flag.
+#[cfg(feature = "testing")]
+static OWN_FILES: std::sync::RwLock<Option<PathBuf>> = std::sync::RwLock::new(None);
+
+#[cfg(feature = "testing")]
+pub(crate) fn own_files(folder: Option<PathBuf>) {
+    *OWN_FILES.write().unwrap_or_else(|held| held.into_inner()) = folder;
+}
+
+/// Whether a name stays out of what a test reads without a flag: a file or a
+/// folder whose name starts with a dot, also where another name leads to it,
+/// and a file with a second name, which can be such a one.
+#[cfg(feature = "testing")]
+fn kept_out(root: &Option<PathBuf>, name: &str) -> bool {
+    let Some(root) = root.as_ref().filter(|_| reads_own(root)) else {
+        return false;
+    };
+    let dotted = |path: &Path| {
+        path.components()
+            .any(|part| part.as_os_str().as_encoded_bytes().starts_with(b"."))
+    };
+    if !name.is_empty() && name.split('/').any(|part| part.starts_with('.')) {
+        return true;
+    }
+    let mut path = root.clone();
+    path.extend(name.split('/').filter(|part| !part.is_empty()));
+    // What the disk calls it, such as the long name behind a short one.
+    let Ok(real) = path.canonicalize() else {
+        return false;
+    };
+    real.strip_prefix(root).map_or(true, dotted)
+        || real
+            .metadata()
+            .is_ok_and(|found| found.is_file() && !single_name(&found))
+}
+
+/// Whether the folder is the one of the project that needed no flag.
+pub(crate) fn reads_own(root: &Option<PathBuf>) -> bool {
+    #[cfg(feature = "testing")]
+    return root.is_some() && *OWN_FILES.read().unwrap_or_else(|held| held.into_inner()) == *root;
+    #[cfg(not(feature = "testing"))]
+    {
+        let _ = root;
+        false
+    }
+}
+
+/// Refuses such a name before the call looks at it.
+pub(crate) fn readable(root: &Option<PathBuf>, name: &str) -> Checked<()> {
+    #[cfg(feature = "testing")]
+    if kept_out(root, name) {
+        return Err(DENIED);
+    }
+    #[cfg(not(feature = "testing"))]
+    let _ = (root, name);
+    Ok(())
+}
+
 /// Makes a helper thread's rights those of the block it helps. Its provider
 /// process, if it has one, stays for the next block.
 pub(crate) fn borrow(lent: Lent) {
@@ -1003,6 +1061,8 @@ pub(crate) fn test_has_computer() -> bool {
 /// The rights a person gives to the tests of one file. Nobody is there to ask.
 #[cfg(feature = "testing")]
 pub fn configure_test(flags: &[String]) -> Result<(), String> {
+    #[cfg(feature = "testing")]
+    own_files(None);
     // The runner names the folder that takes the place of the system's.
     let (flags, apps) = match flags {
         [flags @ .., flag, folder] if flag == "--app-data" => (flags, Some(root(folder)?)),
@@ -3019,6 +3079,7 @@ pub(crate) fn opened(
     name: &str,
     deadline: Instant,
 ) -> Checked<(fs::File, Found)> {
+    readable(root, name)?;
     settled(|| {
         let path = resolve(root, name, deadline)?;
         open(&path, fs::OpenOptions::new().read(true), &look(&path)?)
