@@ -2,7 +2,7 @@
 
 [Parity status](README.md). Made on 27 December from `main` at `5f97ea36`. It changes no row.
 
-An open row is one marked 🔨 Partly or ❌ Missing: 255 rows, 13 of them high priority. The README table is from 26 December and says otherwise. Each open row is in exactly one cluster below.
+An open row is one marked 🔨 Partly or ❌ Missing: 254 rows, 13 of them high priority. The README table is from 26 December and says otherwise. Each open row is in exactly one cluster below.
 
 ## Clusters
 
@@ -35,7 +35,7 @@ High: 10-010, 15-062.
 
 Main files: src/syntax.rs, src/compiler*, src/values.rs, src/vm.rs, src/refinement.rs, src/modules.rs, src/lint.rs, src/codes.tsv; libs graph, collections.
 
-Rows (44): 01-007, 01-021, 01-027, 01-050, 01-055, 01-057, 01-061, 01-070, 01-116, 01-117, 01-123, 01-127, 02-009, 02-010, 02-069, 02-087, 02-089, 02-095, 02-098, 02-102, 02-111, 03-006, 03-020, 03-048, 03-062, 03-074, 03-099, 03-109, 04-005, 04-007, 04-012, 08-037, 14-099, 14-101, 14-108, 14-131, 14-138, 14-139, 14-144, 15-015, 15-105, 17-003, 17-005, 17-007.
+Rows (43): 01-007, 01-021, 01-027, 01-050, 01-055, 01-057, 01-061, 01-070, 01-116, 01-117, 01-123, 02-009, 02-010, 02-069, 02-087, 02-089, 02-095, 02-098, 02-102, 02-111, 03-006, 03-020, 03-048, 03-062, 03-074, 03-099, 03-109, 04-005, 04-007, 04-012, 08-037, 14-099, 14-101, 14-108, 14-131, 14-138, 14-139, 14-144, 15-015, 15-105, 17-003, 17-005, 17-007.
 
 ### K2 · Editor and formatter
 

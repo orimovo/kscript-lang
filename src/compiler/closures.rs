@@ -738,7 +738,7 @@ impl Context<'_> {
     pub(super) fn sealed_result(&self, result: &str) -> bool {
         let kind = result.strip_prefix("hidden ").unwrap_or(result);
         rule_id(kind)
-            .or_else(|| item_rule(kind))
+            .or_else(|| self.held_rule(kind))
             .is_some_and(|id| self.sealed(id))
     }
 
@@ -776,6 +776,9 @@ impl Context<'_> {
         }
         let plain = kind.trim_end_matches('?');
         let suffix = &kind[plain.len()..];
+        if let Some(item) = entry(plain) {
+            return format!("map<{}>{suffix}", self.spell_kind(item));
+        }
         let (item, list) = match plain.strip_suffix("[]") {
             Some(item) => (item, true),
             None => (plain, false),

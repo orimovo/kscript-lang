@@ -14,6 +14,33 @@ pub fn rule_id(t: &str) -> Option<usize> {
     t.trim_end_matches('?').strip_prefix('#')?.parse().ok()
 }
 
+/// The `V` of `map<V>`, which the checker spells as it is written.
+/// `list<T>` is `T[]` inside it.
+pub fn entry(t: &str) -> Option<&str> {
+    // A union that starts and ends with a map is no map.
+    let value = t.strip_prefix("map<")?.strip_suffix('>')?;
+    (!value.contains('|')).then_some(value)
+}
+
+/// What a list or a map holds.
+pub fn within(t: &str) -> Option<&str> {
+    t.strip_suffix("[]").or_else(|| entry(t))
+}
+
+/// The type inside every list and map around it, without `?`.
+pub fn innermost(t: &str) -> &str {
+    let mut t = t.trim_end_matches('?');
+    while let Some(inner) = within(t) {
+        t = inner.trim_end_matches('?');
+    }
+    t
+}
+
+/// Whether a list or a map holds a declared type, at any depth.
+fn declared(item: &str) -> bool {
+    rule_id(innermost(item)).is_some()
+}
+
 /// The key of a function signature's result among its parameter keys.
 pub const RESULT: &str = "#result";
 
@@ -224,13 +251,36 @@ impl Rule {
             return rules[id].validate(raw, rules, depth + 1, decode);
         }
         let plain = kind.trim_end_matches('?');
-        match plain
-            .strip_suffix("[]")
-            .filter(|item| rule_id(item).is_some())
-        {
-            Some(item) => Self::list(item, raw, rules, depth, decode),
+        if let Some(item) = plain.strip_suffix("[]").filter(|item| declared(item)) {
+            return Self::list(item, raw, rules, depth, decode);
+        }
+        match entry(plain).filter(|item| declared(item)) {
+            Some(item) => Self::map(item, raw, rules, depth, decode),
             None => raw.coerce(kind),
         }
+    }
+
+    /// Each value of a `map<V>` of a declared type, checked as `V`.
+    pub(crate) fn map(
+        item: &str,
+        raw: Val,
+        rules: &[Rule],
+        depth: usize,
+        decode: bool,
+    ) -> Result<Val, String> {
+        let Val::Map(items) = raw else {
+            return Err("KS_TYPE".into());
+        };
+        if depth >= 48 {
+            return Err(crate::memory::marked(DEEPEST).into());
+        }
+        crate::room::items(items.len())?;
+        crate::room::work(items.measured().0)?;
+        let mut items = items;
+        for value in items.make_mut().values_mut() {
+            *value = Self::kind(item, value.clone(), rules, depth + 1, decode)?;
+        }
+        Ok(Val::Map(items))
     }
 
     pub(crate) fn list(
@@ -633,6 +683,10 @@ impl Rule {
             }
             _ => input,
         };
+        if self.base == "dict" {
+            let item = self.fields.get("#item").ok_or("KS_TYPE")?;
+            return Self::map(item, input, rules, depth, decode);
+        }
         // A set is a list in order without repeats, so two of the same items
         // are equal wherever they are compared.
         if self.base == "set" {
@@ -977,6 +1031,9 @@ pub(crate) fn name(ty: &str, rules: &[Rule]) -> String {
     if let Some(item) = ty.strip_suffix("[]") {
         return crate::form::list_name(item, rules);
     }
+    if let Some(item) = entry(ty) {
+        return format!("map<{}>", name(item, rules));
+    }
     match rule_id(ty) {
         Some(id) => match rules[id].fields.get("#item") {
             Some(item) if &*rules[id].name == "list" => crate::form::list_name(item, rules),
@@ -1024,8 +1081,8 @@ fn fault(
         });
     };
     // A list of declared records names each element that fails.
-    let elements = |items: &[Val], item: &str, found: &mut Vec<Failure>| {
-        for (at, element) in items.iter().enumerate() {
+    let elements = |items: &mut dyn Iterator<Item = &Val>, item: &str, found: &mut Vec<Failure>| {
+        for (at, element) in items.enumerate() {
             if found.len() >= MAX_FAILURES {
                 break;
             }
@@ -1046,7 +1103,18 @@ fn fault(
     {
         match depth >= 48 {
             true => report(found, name(ty, rules), "KS_RESOURCE_LIMIT".into()),
-            false => elements(items, item, found),
+            false => elements(&mut items.iter(), item, found),
+        }
+        return;
+    }
+    // Each value of a map fails at its place: a key is data, and a path
+    // carries none.
+    if let Some(item) = entry(ty)
+        && let Val::Map(items) = &input
+    {
+        match depth >= 48 {
+            true => report(found, name(ty, rules), "KS_RESOURCE_LIMIT".into()),
+            false => elements(&mut items.values(), item, found),
         }
         return;
     }
@@ -1062,11 +1130,17 @@ fn fault(
         && let (Val::List(items), Some(item)) = (&input, rule.fields.get("#item"))
     {
         let before = found.len();
-        elements(items, item, found);
+        elements(&mut items.iter(), item, found);
         // With every element good, the list breaks its own rule or none.
         if found.len() > before {
             return;
         }
+    }
+    if rule.base == "dict"
+        && depth < 48
+        && let (Val::Map(items), Some(item)) = (&input, rule.fields.get("#item"))
+    {
+        return elements(&mut items.values(), item, found);
     }
     // A union fails as the member the value is, or at the field naming it.
     if rule.base == "union"

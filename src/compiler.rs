@@ -3,7 +3,7 @@ use crate::json::json;
 use crate::maps::{self, HashMap, HashSet, ordered};
 use crate::{
     modules::Module,
-    refinement::{Rule, rule_id},
+    refinement::{Rule, entry, innermost, rule_id, within},
     syntax::{Arg, E, Expr, Function, Refinement, S, Stmt, UNION},
     values::{TYPES, Val, distinct, fields},
     vm::{Body, Fault, Op, Program},
@@ -22,6 +22,7 @@ mod asks;
 mod bounds;
 mod defaults;
 mod derived;
+mod dicts;
 mod empties;
 #[cfg(feature = "docs")]
 pub(crate) use add_ons::describe as describe_add_on;
@@ -133,7 +134,7 @@ fn known(t: &str) -> bool {
     let t = t.strip_prefix("hidden ").unwrap_or(t);
     t.len() <= 256
         && t.split('|').all(|part| {
-            let base = part.trim_end_matches('?').trim_end_matches("[]");
+            let base = innermost(part);
             base == "any" || TYPES.contains(&base)
         })
 }
@@ -147,14 +148,11 @@ fn unknown_type(t: &str) -> String {
     {
         return "Self stands for the model of a self function. Only its parameters and its result, as in Paged<Self>, take it".into();
     }
-    let alias =
-        t.split('|').find_map(
-            |part| match part.trim_end_matches('?').trim_end_matches("[]") {
-                "text" => Some("text with string"),
-                "number" => Some("number with float or int"),
-                _ => None,
-            },
-        );
+    let alias = t.split('|').find_map(|part| match innermost(part) {
+        "text" => Some("text with string"),
+        "number" => Some("number with float or int"),
+        _ => None,
+    });
     match alias {
         Some(fix) => format!("Unknown type. Replace {fix}"),
         None => "Unknown or private type".into(),
@@ -176,6 +174,8 @@ pub(crate) fn receiver(t: &str) -> &str {
         "any"
     } else if base.ends_with("[]") {
         "list"
+    } else if entry(base).is_some() {
+        "map"
     } else {
         base
     }
@@ -188,6 +188,11 @@ fn root(e: &Expr) -> Option<&str> {
         _ => None,
     }
 }
+/// `t` with `part`, a slice of it, written as `with`.
+pub(crate) fn replaced(t: &str, part: &str, with: &str) -> String {
+    let at = part.as_ptr() as usize - t.as_ptr() as usize;
+    format!("{}{with}{}", &t[..at], &t[at + part.len()..])
+}
 /// `models.Book.New` as the text of a type.
 pub(crate) fn spelled(e: &Expr) -> Option<String> {
     match &e.kind {
@@ -199,10 +204,7 @@ pub(crate) fn spelled(e: &Expr) -> Option<String> {
 /// `bytes` never becomes text implicitly, so the checker refuses it where a
 /// value is written as text.
 fn is_bytes(t: &str) -> bool {
-    t.trim_end_matches('?')
-        .trim_end_matches("[]")
-        .trim_end_matches('?')
-        == "bytes"
+    innermost(t) == "bytes"
 }
 fn bytes_error(at: Span) -> Value {
     err(
@@ -274,7 +276,9 @@ pub(crate) fn extensions<'a>(
         // declared type must resolve to that same declaration in this graph.
         let matches = if known(&p.ty) {
             // `list<T>` with a type variable is `any[]`: any list.
-            accepts_receiver(&p.ty, kind) || p.ty == "any[]" && receiver(kind) == "list"
+            accepts_receiver(&p.ty, kind)
+                || p.ty == "any[]" && receiver(kind) == "list"
+                || p.ty == "any{}" && receiver(kind) == "map"
         } else {
             actual.is_some_and(|rule| match declaration(graph, owner, &p.ty) {
                 Some(declared) => std::ptr::eq(declared, rule),
@@ -999,38 +1003,11 @@ pub(crate) fn declaration<'a>(
 impl<'a> Context<'a> {
     /// The rule that checks a list item by item, made once.
     fn list_rule(&mut self, item: usize) -> usize {
-        let element = format!("#{item}");
-        let rules = &mut self.program.rules;
-        match rules
-            .iter()
-            .position(|r| r.base == "list" && r.fields.get("#item") == Some(&element))
-        {
-            Some(id) => id,
-            None => {
-                rules.push(Rule {
-                    shape: 0,
-                    base: "list",
-                    min: None,
-                    max: None,
-                    one_of: false,
-                    fold: 0,
-                    pattern: None,
-                    numbers: vec![],
-                    text: vec![],
-                    variants: vec![],
-                    checks: vec![],
-                    hooks: vec![],
-                    fields: BTreeMap::from([("#item".into(), element)]),
-                    optional: Default::default(),
-                    name: match self.declarations[item].name.as_str() {
-                        "" => format!("{}[]", rules[item].name),
-                        name => format!("{name}[]"),
-                    },
-                    hidden: false,
-                });
-                rules.len() - 1
-            }
-        }
+        let name = match self.declarations[item].name.as_str() {
+            "" => format!("{}[]", self.program.rules[item].name),
+            name => format!("{name}[]"),
+        };
+        self.item_rules("list", &format!("#{item}"), &name)
     }
 
     fn new(modules: &'a [Module], first: usize, every: bool) -> Result<Self> {
@@ -1671,6 +1648,11 @@ impl<'a> Context<'a> {
                 None => t.to_owned(),
             };
         }
+        // A map names a hidden value type by its rule alone, as a list does,
+        // also where a type argument filled it in.
+        if t.contains("map<hidden ") {
+            return self.resolve(owner, &t.replace("map<hidden ", "map<"));
+        }
         // `Book[]` is a list of the declared type.
         let plain = t.trim_end_matches('?');
         // `Book.Query` is the model library's `Model`, of the rows of `Book`.
@@ -1682,6 +1664,13 @@ impl<'a> Context<'a> {
             && let Some(id) = self.lookup(owner, item)
         {
             return format!("#{id}[]{}", &t[plain.len()..]);
+        }
+        // `map<Book>`, `map<list<Book>>`, `list<map<Book>>`.
+        let held = innermost(plain);
+        if plain.contains("map<")
+            && let Some(id) = self.lookup(owner, held)
+        {
+            return replaced(t, held, &format!("#{id}"));
         }
         if let Some(id) = self.lookup(owner, t) {
             let mark = match self.covered(id) {
@@ -1805,8 +1794,13 @@ impl<'a> Context<'a> {
         if self.names_mapping(&resolved) {
             return Err(err("KS_TYPE", at, "A JSON mapping is not a type"));
         }
-        if !t.contains('<')
-            && let Some(id) = rule_id(&resolved)
+        // A generic type inside a map needs its arguments too.
+        let (written, named) = match resolved.contains("map<") {
+            true => (innermost(t), innermost(&resolved)),
+            false => (t, resolved.as_str()),
+        };
+        if !written.contains('<')
+            && let Some(id) = rule_id(named)
             && self.generic_declaration(id)
         {
             return Err(err(
@@ -1816,7 +1810,11 @@ impl<'a> Context<'a> {
             ));
         }
         let plain = resolved.strip_prefix("hidden ").unwrap_or(&resolved);
-        if !known(plain) && rule_id(plain).is_none() && item_rule(plain).is_none() {
+        if !known(plain)
+            && rule_id(plain).is_none()
+            && item_rule(plain).is_none()
+            && self.held_rule(plain).is_none()
+        {
             return Err(err("KS_TYPE", at, &unknown_type(t)));
         }
         Ok(resolved)
@@ -1853,8 +1851,7 @@ impl<'a> Context<'a> {
     }
     fn names_mapping(&self, kind: &str) -> bool {
         let kind = kind.strip_prefix("hidden ").unwrap_or(kind);
-        let kind = kind.trim_end_matches('?').trim_end_matches("[]");
-        rule_id(kind)
+        rule_id(innermost(kind))
             .and_then(|id| self.declarations.get(id))
             .is_some_and(|d| d.base == "json")
     }
@@ -3620,20 +3617,24 @@ impl Compiler<'_, '_> {
         if let Some(contract) = self.cx.contract(expected) {
             return self.cast_contract(actual, expected, contract, where_, value.is_none());
         }
-        if let Some(item) = item_rule(expected)
+        if let Some(item) = self.cx.held_rule(expected)
             && self.cx.contract(&format!("#{item}")).is_some()
             && actual != expected
             && Some(actual) != expected.strip_suffix('?')
         {
-            return Err(err(
-                "KS_CONTRACT",
-                where_,
-                "A list of a contract is written as a list: [a, b]. Another list cannot turn into one",
-            ));
+            let message = match receiver(expected) {
+                "map" => {
+                    "A map of a contract is written as a map: {a: b}. Another map cannot turn into one"
+                }
+                _ => {
+                    "A list of a contract is written as a list: [a, b]. Another list cannot turn into one"
+                }
+            };
+            return Err(err("KS_CONTRACT", where_, message));
         }
-        if let Some(item) = item_rule(expected) {
-            // A list of a declared type is checked element by element through
-            // a rule of its own.
+        if let Some(item) = self.cx.held_rule(expected) {
+            // A list or map of a declared type is checked element by element
+            // through a rule of its own.
             if actual == expected || Some(actual) == expected.strip_suffix('?') {
                 return Ok(());
             }
@@ -3641,19 +3642,33 @@ impl Compiler<'_, '_> {
             if self.cx.sealed(item) {
                 return Err(sealed_error(where_));
             }
-            self.same_model_id(item, item_rule(actual), where_)?;
+            self.same_model_id(item, self.cx.held_rule(actual), where_)?;
             let actual_base = self.cx.underlying(actual);
             let base = actual_base.trim_end_matches('?');
-            let listed = base.strip_suffix("[]").is_some_and(|e| {
-                matches!(e.trim_end_matches('?'), "any" | "map") || rule_id(e).is_some()
-            });
-            if !matches!(base, "any" | "null" | "list") && !listed && !base.contains('|') {
-                return Err(err("KS_TYPE", where_, "Incompatible list type"));
+            let shape = receiver(expected.trim_end_matches('?'));
+            let listed = receiver(base) == shape
+                && within(base).is_some_and(|e| {
+                    matches!(e.trim_end_matches('?'), "any" | "map")
+                        || rule_id(innermost(e)).is_some()
+                });
+            // A struct is no map of values.
+            let record = shape == "map" && rule_id(actual).is_some();
+            if record
+                || !(matches!(base, "any" | "null")
+                    || base == shape
+                    || listed
+                    || base.contains('|'))
+            {
+                let message = match shape {
+                    "map" => "Incompatible map type",
+                    _ => "Incompatible list type",
+                };
+                return Err(err("KS_TYPE", where_, message));
             }
             if value.is_some() {
                 self.cx.check_decode(actual, expected, where_)?;
             }
-            let id = self.cx.list_rule(item);
+            let id = self.cx.container_rule(expected).expect("a declared item");
             let pc = self.emit(Op::Refine(id, expected.ends_with('?'), false));
             self.spans[pc] = where_;
             return Ok(());
@@ -3730,6 +3745,7 @@ impl Compiler<'_, '_> {
             let actual_base = self.cx.underlying(actual);
             let base = actual_base.trim_end_matches('?');
             let compatible = base == rule.base
+                || rule.base == "map" && entry(base).is_some()
                 || (set.is_some() || rule.base == "list") && receiver(base) == "list"
                 || base == "int" && rule.base == "float"
                 || matches!(base, "any" | "null")
@@ -3752,10 +3768,16 @@ impl Compiler<'_, '_> {
             self.spans[pc] = where_;
             return Ok(());
         }
+        let given = actual;
         let actual_base = self.cx.underlying(actual);
         let actual = actual_base.as_ref();
+        let base_of_expected = expected.trim_end_matches('?');
         if !known(expected) {
             return Err(err("KS_TYPE", where_, &unknown_type(expected)));
+        }
+        // A struct is no map of values.
+        if entry(base_of_expected).is_some() && rule_id(given).is_some() && actual == "map" {
+            return Err(err("KS_TYPE", where_, "Incompatible map type"));
         }
         if matches!(expected, "any" | "any?")
             || actual == expected
@@ -3789,16 +3811,22 @@ impl Compiler<'_, '_> {
             || actual.contains('|')
             || base.contains('|')
             || (receiver(actual) == "list" && receiver(base) == "list")
+            || (receiver(actual) == "map" && receiver(base) == "map")
             || actual.ends_with('?')
             || (actual == "null" && expected.ends_with('?'))
             || matches!((actual, base), ("int", "float" | "port") | ("port", "int"))
             || (actual == "string" && text_native(base))
             || (text_native(actual) && base == "string"))
         {
+            // A map may hold a declared type, which its ID does not name.
+            let written = |kind: &str| match kind.contains("map<") {
+                true => self.cx.written_kind(kind),
+                false => kind.to_owned(),
+            };
             return Err(err(
                 "KS_TYPE",
                 where_,
-                &format!("Expected {expected}, got {actual}"),
+                &format!("Expected {}, got {}", written(expected), written(actual)),
             ));
         }
         let k = self.key(expected);
@@ -3973,7 +4001,7 @@ impl Compiler<'_, '_> {
         }
         let mut kind = b.kind.trim_end_matches('?');
         for _ in 0..depth {
-            kind = match kind.strip_suffix("[]") {
+            kind = match within(kind) {
                 Some(item) => item,
                 None if matches!(kind, "any" | "list" | "map") => "any",
                 None => return None,
@@ -4588,6 +4616,9 @@ impl Compiler<'_, '_> {
             return Ok(format!("#{id}"));
         }
         if let Some(kind) = self.union_items(e, expected)? {
+            return Ok(kind);
+        }
+        if let Some(kind) = self.map_items(e, expected)? {
             return Ok(kind);
         }
         // Once in a list, an ID no longer says which model it is of.
@@ -5695,6 +5726,14 @@ impl Compiler<'_, '_> {
                 if let Some(kind) = self.cx.contract_list(&t) {
                     return Ok(kind);
                 }
+                let held = self.cx.underlying(&t);
+                if let Some(item) = entry(&held) {
+                    return Ok(self.item_kind(item));
+                }
+                // A map in a list keeps what it holds, as a contract does.
+                if let Some(item) = held.strip_suffix("[]").filter(|item| entry(item).is_some()) {
+                    return Ok(item.into());
+                }
                 if t == "string[]" { "string" } else { "any" }
             }
             E::Property(..) if self.call_key(e)? => "string",
@@ -5831,6 +5870,15 @@ impl Compiler<'_, '_> {
                     return Ok(kind);
                 }
                 let underlying = self.cx.underlying(&t);
+                if name != "length"
+                    && let Some(item) = entry(underlying.trim_end_matches('?'))
+                {
+                    let mut kind = self.item_kind(item);
+                    if *optional && t.ends_with('?') && !kind.ends_with('?') {
+                        kind.push('?');
+                    }
+                    return Ok(kind);
+                }
                 let base = receiver(&underlying);
                 if base == "hidden" {
                     return Err(hidden_error(self.at));
@@ -6091,6 +6139,9 @@ impl Compiler<'_, '_> {
                     }
                 }
                 if let Some(kind) = self.contract_item(&base, name, args)? {
+                    return Ok(kind);
+                }
+                if let Some(kind) = self.map_method(&base, name, args)? {
                     return Ok(kind);
                 }
                 if self.beside_now(&base, name, args)? {
@@ -7455,9 +7506,9 @@ impl Compiler<'_, '_> {
         }
         self.cx.decodable(kind, self.at)?;
         // A list of a declared type is checked through a rule of its own.
-        let checked = match item_rule(kind) {
-            Some(item) if kind.ends_with('?') => format!("%#{}?", self.cx.list_rule(item)),
-            Some(item) => format!("%#{}", self.cx.list_rule(item)),
+        let checked = match self.cx.container_rule(kind) {
+            Some(id) if kind.ends_with('?') => format!("%#{id}?"),
+            Some(id) => format!("%#{id}"),
             None => format!("%{kind}"),
         };
         let given = self.slot()?;

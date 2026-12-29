@@ -494,7 +494,8 @@ impl Compiler<'_, '_> {
             return Ok(None);
         };
         // The table names no item type, but these keep the receiver's items.
-        let result = match super::receiver(&base) == "list" && result == "list" {
+        let shape = super::receiver(&base);
+        let result = match shape == result && matches!(shape, "list" | "map") {
             true => &base,
             false => result,
         };
