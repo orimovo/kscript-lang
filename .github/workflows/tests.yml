@@ -570,16 +570,24 @@ jobs:
         run: cargo fmt --all --check
       - if: matrix.check == 'lint'
         run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
-      # What only a build that leaves a feature out warns about.
-      - if: startsWith(matrix.check, 'lint-')
+      - name: Refuse a catalogue that its publisher did not sign
+        id: signed
+        if: matrix.check == 'signed'
+        run: python3 -B tests/signed_catalogue.py
+      # Run the catalogue test in its original environment. Its temporary
+      # publisher key is scoped to that test's build. Lint even if it fails.
+      - if: >-
+          (success() && (startsWith(matrix.check, 'lint-') || matrix.check == 'signed')) ||
+          (!cancelled() && steps.signed.outcome == 'failure')
         name: Clippy without all features
         env:
           GROUP: ${{ matrix.check }}
         shell: bash
         run: |
           case "$GROUP" in
-            lint-fast) sets=('' fast-build fmt "host,fast-build") ;;
-            lint-tools) sets=("parallel-exec,host" stats_alloc ide "host,mcp,lsp,debug") ;;
+            signed) sets=('') ;;
+            lint-fast) sets=(fast-build "host,fast-build") ;;
+            lint-tools) sets=("parallel-exec,host" stats_alloc ide "host,mcp,lsp,debug" fmt) ;;
             *) exit 1 ;;
           esac
           for features in "${sets[@]}"; do
@@ -593,9 +601,6 @@ jobs:
           ${{ steps.preflight.outputs.preflight-hit == 'true' && '--archive-file target/tests.tar.zst --extract-to . --extract-overwrite' || '--locked --features parallel-exec,host --bin kscript --test it' }}
           --partition count:${{ runner.os == 'Linux' && '1/1' || matrix.check == 'tests' && '1/2' || '2/2' }}
           -E 'kind(bin) | test(/^(parallel|parallel_reads)::/)'
-      - name: Refuse a catalogue that its publisher did not sign
-        if: matrix.check == 'signed'
-        run: python3 -B tests/signed_catalogue.py
       - name: Name the failed tests
         if: failure() && startsWith(matrix.check, 'tests')
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/failed_tests.py target/nextest/default/junit.xml

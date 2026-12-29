@@ -195,11 +195,19 @@ class TestArchives(unittest.TestCase):
         self.assertEqual(WORKFLOW.count("cargo clippy"), 2)
         partial = parallel.split("name: Clippy without all features")[1]
         self.assertIn('--features "$features" -- -D warnings', partial)
-        self.assertIn("if: startsWith(matrix.check, 'lint-')", parallel)
+        # The catalogue has its own mandatory check. Its failure must not
+        # silently suppress the empty-feature lint on the same runner.
+        self.assertLess(parallel.index("python3 -B tests/signed_catalogue.py"),
+                        parallel.index("name: Clippy without all features"))
+        self.assertIn("startsWith(matrix.check, 'lint-') || matrix.check == 'signed'", parallel)
+        self.assertIn("!cancelled() && steps.signed.outcome == 'failure'", parallel)
         self.assertIn('for features in "${sets[@]}"', partial)
-        groups = re.findall(r"(lint-\w+)\) sets=\((.*?)\)", partial)
+        groups = re.findall(r"(lint-\w+|signed)\) sets=\((.*?)\)", partial)
         self.assertCountEqual([key for key, _ in groups],
-                              re.findall(r"os: ubuntu-24.04, suite: parallel, check: (lint-\w+)", parallel))
+                              ["signed", *re.findall(r"os: ubuntu-24.04, suite: parallel, check: (lint-\w+)", parallel)])
+        self.assertEqual(shlex.split(dict(groups)["signed"]), [""])
+        self.assertEqual(shlex.split(dict(groups)["lint-fast"]), ["fast-build", "host,fast-build"])
+        self.assertIn("fmt", shlex.split(dict(groups)["lint-tools"]))
         self.assertCountEqual([feature for _, names in groups for feature in shlex.split(names)],
                               ["", "fast-build", "fmt", "parallel-exec,host", "host,fast-build",
                                "stats_alloc", "ide", "host,mcp,lsp,debug"])
