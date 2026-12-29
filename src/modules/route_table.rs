@@ -85,6 +85,10 @@ fn schema(types: &mut Types, at: usize, ty: &str, output: bool) -> Value {
         let items = schema(types, at, item, output);
         return json!({"type":"array","items":items});
     }
+    if let Some(item) = crate::refinement::entry(ty) {
+        let values = schema(types, at, item, output);
+        return json!({"type":"object","additionalProperties":values});
+    }
     match ty {
         "int" => return json!({"type":"integer"}),
         "float" | "decimal" => return json!({"type":"number"}),
@@ -94,7 +98,6 @@ fn schema(types: &mut Types, at: usize, ty: &str, output: bool) -> Value {
         "datetime" => return json!({"type":"string","format":"date-time"}),
         "list" => return json!({"type":"array","items":{}}),
         "map" => return json!({"type":"object"}),
-        _ if ty.starts_with("map<") => return json!({"type":"object"}),
         _ => {}
     }
     let Some((owner, declared)) = declared(graph, at, ty) else {

@@ -817,6 +817,9 @@ pub fn cast_in(
         (_, Some(item)) if crate::refinement::rule_id(item).is_some() => {
             crate::refinement::Rule::list(item, value, rules, 0, decode)
         }
+        _ if crate::refinement::rule_id(crate::refinement::innermost(plain)).is_some() => {
+            crate::refinement::Rule::kind(plain, value, rules, 0, decode)
+        }
         _ => value.coerce(plain),
     }
 }

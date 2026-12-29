@@ -427,7 +427,10 @@ impl<'a> Context<'a> {
                     base if super::known(base) && !matches!(base, "any" | "map" | "list") => {}
                     _ => return refused("A setting is a single value, an enum or a group of them"),
                 }
-            } else if plain.ends_with("[]") || matches!(plain, "list" | "map") {
+            } else if plain.ends_with("[]")
+                || crate::refinement::entry(plain).is_some()
+                || matches!(plain, "list" | "map")
+            {
                 text = false;
                 if bare != plain {
                     return refused("A secret is one text, so that a variable can hold it");

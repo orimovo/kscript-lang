@@ -3947,6 +3947,8 @@ fn link_block_types(graph: &mut [Module]) {
 fn relation_targets(graph: &[Module]) -> BTreeSet<String> {
     let mut found = BTreeSet::new();
     let mut add = |ty: &str| {
+        // A map of models names no relation, as a list of them does not.
+        let ty = crate::refinement::innermost(ty);
         if let Some((_, args)) = ty.split_once('<') {
             for word in args.split(['<', '>', ',', '?', '[', ']']) {
                 let name = word.trim().rsplit('.').next().unwrap_or_default();

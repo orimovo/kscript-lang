@@ -28,7 +28,7 @@ impl Context<'_> {
         let fits = match value {
             _ if base == "any" => true,
             Val::List(_) => base == "list" || base.ends_with("[]"),
-            _ => base == "map" && !record,
+            _ => (base == "map" || crate::refinement::entry(base).is_some()) && !record,
         };
         if fits {
             Ok(value)

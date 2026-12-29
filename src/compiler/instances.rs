@@ -10,7 +10,7 @@
 //! interned before signature rules take their IDs. A spelling nobody wrote,
 //! such as a constructor result, is interned when it is first needed.
 use super::*;
-use crate::refinement::Rule;
+use crate::refinement::{Rule, entry, innermost};
 use crate::syntax::substitute;
 use std::borrow::Cow;
 
@@ -178,11 +178,16 @@ impl<'a> Context<'a> {
         out: &mut Vec<(String, String)>,
     ) -> bool {
         let (mut p, mut a) = (pattern, actual);
+        // A map names a hidden value type without its mark.
+        let mut mapped = false;
         loop {
             if let Some(rest) = p.strip_suffix('?') {
                 (p, a) = (rest, a.strip_suffix('?').unwrap_or(a));
             } else if let (Some(rest), Some(item)) = (p.strip_suffix("[]"), a.strip_suffix("[]")) {
                 (p, a) = (rest, item);
+            } else if let (Some(rest), Some(item)) = (entry(p), entry(a)) {
+                (p, a) = (rest, item);
+                mapped = true;
             } else {
                 break;
             }
@@ -204,7 +209,10 @@ impl<'a> Context<'a> {
             return true;
         }
         match out.iter().find(|(v, _)| v == p) {
-            Some((_, old)) => old == a || old == "any" || a == "any",
+            Some((_, old)) => {
+                let uncovered = old.strip_prefix("hidden ");
+                old == a || old == "any" || a == "any" || mapped && uncovered == Some(a)
+            }
             None => {
                 out.push((p.into(), a.into()));
                 true
@@ -216,8 +224,14 @@ impl<'a> Context<'a> {
     pub(super) fn written_kind(&self, kind: &str) -> String {
         let plain = kind.trim_end_matches('?');
         let suffix = &kind[plain.len()..];
+        if let Some(item) = entry(plain) {
+            return format!("map<{}>{suffix}", self.written_kind(item));
+        }
         let item = plain.trim_end_matches("[]");
         let lists = &plain[item.len()..];
+        if let Some(item) = entry(item) {
+            return format!("map<{}>{lists}{suffix}", self.written_kind(item));
+        }
         let name = match rule_id(item) {
             Some(id) => self
                 .instance_name(id)
@@ -242,7 +256,7 @@ impl<'a> Context<'a> {
         spelled: &str,
         at: Span,
     ) -> Result<usize> {
-        let plain = spelled.trim_end_matches('?').trim_end_matches("[]");
+        let plain = innermost(spelled);
         let Some((head, args)) = split_instance(plain) else {
             return Err(err("KS_TYPE", at, &unknown_type(spelled)));
         };
@@ -262,10 +276,10 @@ impl<'a> Context<'a> {
         }
         let mut kinds = vec![];
         for arg in args {
-            let suffix = arg.len() - arg.trim_end_matches("[]").len();
-            let kind = if arg.contains('<') {
-                let id = self.intern_spelled(owner, arg, at)?;
-                format!("#{id}{}", &arg[arg.len() - suffix..])
+            let held = innermost(arg);
+            let kind = if held.contains('<') {
+                let id = self.intern_spelled(owner, held, at)?;
+                replaced(arg, held, &format!("#{id}"))
             } else {
                 self.checked_type(owner, arg, at)?
             };

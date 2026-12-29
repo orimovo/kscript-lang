@@ -193,7 +193,7 @@ impl Context<'_> {
     /// only its own file's literal may set.
     fn seals(&self, kind: &str, seen: &mut HashSet<usize>) -> bool {
         let kind = kind.strip_prefix("hidden ").unwrap_or(kind);
-        let Some(id) = rule_id(kind.trim_end_matches('?').trim_end_matches("[]")) else {
+        let Some(id) = rule_id(innermost(kind)) else {
             return false;
         };
         let rule = &self.program.rules[id];
