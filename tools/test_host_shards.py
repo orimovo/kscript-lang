@@ -30,6 +30,25 @@ class HostShards(unittest.TestCase):
                 shards = [partition(cases, times, i, 16, default=True, platform=platform) for i in range(1, 17)]
                 self.assertCountEqual([case for shard in shards for case in shard], cases)
 
+    def test_windows_host_reserves_time_for_the_offline_partitions(self):
+        # One second of wall time per four seconds of test cases.
+        cases = [("it", f"case-{i}") for i in range(800)]
+        times = {name: 4000 for _, name in cases}
+        parts = [partition(cases if i % 2 else list(reversed(cases)), times, i, 8, platform="win32")
+                 for i in range(1, 9)]
+        self.assertCountEqual([case for part in parts for case in part], cases)
+        totals = [len(part) + offline for part, offline in zip(parts, [1, 4, 1, 6, 1, 14, 3, 21])]
+        self.assertLessEqual(max(totals) - min(totals), 1)
+        for count, platform in ((8, "linux"), (4, "win32")):
+            for i in range(1, count + 1):
+                self.assertEqual(len(partition(cases, times, i, count, platform=platform)), 800 // count)
+
+    def test_windows_offline_reservations_do_not_empty_small_host_shards(self):
+        cases = [("it", f"case-{i}") for i in range(8)]
+        times = {"case-0": 50000}
+        parts = [partition(cases, times, i, 8, platform="win32") for i in range(1, 9)]
+        self.assertCountEqual([case for part in parts for case in part], cases)
+
     def test_default_shards_cover_every_name_and_reserve_extra_suite_time(self):
         for platform, count in (("linux", 11), ("darwin", 13), ("win32", 16)):
             times = default_durations(platform)
