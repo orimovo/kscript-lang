@@ -26,7 +26,8 @@ def identity(sha):
         raise ValueError("Unknown cost build platform")
     env = {k: v for k, v in os.environ.items() if k.startswith((
         "RUSTFLAGS", "RUSTC", "CARGO_PROFILE_", "CARGO_TARGET_", "CARGO_BUILD_", "CARGO_ENCODED_RUSTFLAGS",
-        "CARGO_INCREMENTAL", "SDKROOT", "CC", "CXX", "CFLAGS", "LDFLAGS", "KSCRIPT_FAST_TARGET"))}
+        "CARGO_INCREMENTAL", "SDKROOT", "CC", "CXX", "CFLAGS", "LDFLAGS", "KSCRIPT_FAST_TARGET",
+        "KSCRIPT_CATALOGUE_PUBLIC_KEY"))}
     # Cargo's release default is non-incremental.
     env.setdefault("CARGO_INCREMENTAL", "0")
     parts = [sha, RECIPE, NAMES, env, os.environ["ImageOS"], os.environ["ImageVersion"],

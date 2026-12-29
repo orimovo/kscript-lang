@@ -15,7 +15,8 @@ class CostExchange(unittest.TestCase):
         with patch.dict(os.environ, env, clear=True), patch.object(c, "output", return_value=b"1"):
             expected = c.identity("a"*40)
             self.assertNotEqual(expected, c.identity("b"*40))
-            for key in ("RUSTFLAGS", "CARGO_PROFILE_RELEASE_LTO", "ImageVersion", "CC", "SDKROOT"):
+            for key in ("RUSTFLAGS", "CARGO_PROFILE_RELEASE_LTO", "ImageVersion", "CC", "SDKROOT",
+                        "KSCRIPT_CATALOGUE_PUBLIC_KEY"):
                 with patch.dict(os.environ, {key:"other"}):
                     self.assertNotEqual(expected, c.identity("a"*40))
             with patch.object(c, "output", return_value=b"2"):
