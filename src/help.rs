@@ -163,7 +163,7 @@ The default URL is http://127.0.0.1:8000/ and no certificate is required.
 
   --https                    HTTPS with a development certificate
   --tls-cert FILE            HTTPS with your certificate, with --tls-key FILE
-                             A key's password: KSCRIPT_TLS_KEY_PASSWORD
+                             A key's password: KSCRIPT_TLS_KEY_PASSWORD, shell or .env
   --redirect-http PORT       With HTTPS, send plain requests on PORT there
   --port PORT                Choose a loopback port (0 for an available port)
   --migrate                  Run the migrations that wait before listening, with
