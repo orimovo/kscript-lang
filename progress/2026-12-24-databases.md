@@ -39,7 +39,7 @@ Checks: `cargo test --locked --features host,ide --test it -- model_filters::` o
 
 # Transactions, migrations and old SQLite files
 
-What `kscript/sql` 0.1.0-rc.10, `kscript/migration` 0.1.0-rc.4 and `kscript/database` 0.1.0-rc.1 need from the compiler and the host. Rules: [a command that works in the project](../docs/packages.md#a-command-that-works-in-the-project), [a transaction that stays open](../docs/security.md#a-transaction-that-stays-open).
+What `kscript/sql` 0.1.0-rc.10, `kscript/migration` 0.1.0-rc.4 and `kscript/database` 0.1.0-rc.1 need from the compiler and the host. Rules: [a command that works in the project](../docs/packages.md#a-command-that-works-in-the-project), [a transaction that stays open](../docs/processes.md#a-transaction-that-stays-open).
 
 | Parity row | New here |
 | --- | --- |

@@ -1,6 +1,6 @@
 # Concurrent reads in parallel
 
-**22 December · plan step 11, concurrent reads in `parallel` (reads slice 5, unreleased, `host` builds; compiler, runtime and host change, security-relevant).** The file, provider and Redis reads of a block start together on up to three helper threads, in `kscript run`, `serve` and both standalone builds ([rules](../docs/security.md#reading-ahead)). The caller still evaluates every entry in order.
+**22 December · plan step 11, concurrent reads in `parallel` (reads slice 5, unreleased, `host` builds; compiler, runtime and host change, security-relevant).** The file, provider and Redis reads of a block start together on up to three helper threads, in `kscript run`, `serve` and both standalone builds ([rules](../docs/processes.md#reading-ahead)). The caller still evaluates every entry in order.
 
 | ⚠️ Changes | |
 | --- | --- |

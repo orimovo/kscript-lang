@@ -1,6 +1,6 @@
 # The host reads requests and sends replies
 
-Unreleased, every profile that serves; runtime change, security-relevant, third part of the [memory budget](2026-12-23-memory-budget.md). Workers only run programs now. The host accepts connections, reads whole requests and finishes replies ([rules](../docs/security.md#server-sockets)), and what it keeps for clients is part of the budget.
+Unreleased, every profile that serves; runtime change, security-relevant, third part of the [memory budget](2026-12-23-memory-budget.md). Workers only run programs now. The host accepts connections, reads whole requests and finishes replies ([rules](../docs/processes.md#server-sockets)), and what it keeps for clients is part of the budget.
 
 | ⚠️ Changed | Before | Now |
 | --- | --- | --- |

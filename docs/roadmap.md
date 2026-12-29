@@ -73,14 +73,14 @@ Agreed by the user, 22 December.
 | --- | --- |
 | What an entry may do | Every read: files, SQL, HTTP `GET` and `HEAD`, redis. Never a write |
 | Where | Concurrently in every build, standalone included. 1.0 waits for the cancellation this needs |
-| ⚠️ Exception for redis | The host may speak the redis protocol. Used for one thing: it writes the request of a listed read ([rules](security.md#redis-reads)). This departs from "keep provider logic in KScript libraries" in [AGENTS.md](../AGENTS.md) |
+| ⚠️ Exception for redis | The host may speak the redis protocol. Used for one thing: it writes the request of a listed read ([rules](processes.md#redis-reads)). This departs from "keep provider logic in KScript libraries" in [AGENTS.md](../AGENTS.md) |
 
 **Why the exception.** The host sees a redis call as bytes for `hostExchange`, so `GET` and `SET` look the same. Letting the library say which one it sends would trust the caller. Only redis reads are covered: other providers stay in libraries.
 
 | Slice | State |
 | --- | --- |
-| 1 · Listed reads, still in order ([rules](security.md#reads-in-parallel-blocks)) | Built, unreleased |
+| 1 · Listed reads, still in order ([rules](processes.md#reads-in-parallel-blocks)) | Built, unreleased |
 | 2 · Providers run a marked read read-only ([kscript-libraries#110](https://github.com/orimovo/kscript-libraries/pull/110)) | Built. Needs KScript 0.12.0 |
-| 3 · A running provider read can be stopped ([rules](security.md#stopping-a-provider-read)) | Built, unreleased. The deadline stops one, and in a block the causes [listed here](security.md#reading-ahead) |
-| 4 · Redis reads: the host checks the command and writes the request, `kscript/redis` still reads the reply ([rules](security.md#redis-reads)) | Built, unreleased. `kscript/redis` 0.1.3 needs the release that has it. 0.2.0 goes through `kscript-services` and does not use it |
-| 5 · Concurrent reads with cancellation, every `host` build ([rules](security.md#reading-ahead)) | Built, unreleased. A client that disconnects does not stop a block yet |
+| 3 · A running provider read can be stopped ([rules](processes.md#stopping-a-provider-read)) | Built, unreleased. The deadline stops one, and in a block the causes [listed here](processes.md#reading-ahead) |
+| 4 · Redis reads: the host checks the command and writes the request, `kscript/redis` still reads the reply ([rules](processes.md#redis-reads)) | Built, unreleased. `kscript/redis` 0.1.3 needs the release that has it. 0.2.0 goes through `kscript-services` and does not use it |
+| 5 · Concurrent reads with cancellation, every `host` build ([rules](processes.md#reading-ahead)) | Built, unreleased. A client that disconnects does not stop a block yet |

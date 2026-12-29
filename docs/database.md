@@ -253,7 +253,7 @@ export seeder books {
 | A failure | Stops the run and names the file. ⚠️ Rows saved before it stay |
 | Migrations wait | `seed` is refused |
 | Another machine | Needs `--production`. With `KSCRIPT_ENV=prod` there are no `db` commands |
-| A seeder that reads a file or a variable | Needs `"handlers": true` on `kscript/database` in `kscript.json`, [the rule for a library that calls your functions](security.md#a-librarys-own-program). The error says so |
+| A seeder that reads a file or a variable | Needs `"handlers": true` on `kscript/database` in `kscript.json`, [the rule for a library that calls your functions](processes.md#a-librarys-own-program). The error says so |
 | From a program | `database.seed()`, or `database.seed("books")` |
 
 ## Raw SQL and transactions
