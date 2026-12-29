@@ -183,7 +183,7 @@ fn a_file_with_a_second_name_is_not_served() {
     assert!(public(&root.join("public"), "own", until).is_some());
     assert!(public(&root.join("public"), "second", until).is_none());
     let read = Some(root.join("public"));
-    assert!(chosen(&read, "own", until).is_some());
-    assert!(chosen(&read, "second", until).is_none());
+    assert!(chosen(&read, "own", until).is_ok_and(|file| file.is_some()));
+    assert!(chosen(&read, "second", until).is_err());
     fs::remove_dir_all(root).unwrap();
 }

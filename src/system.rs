@@ -27,7 +27,7 @@ pub(crate) const ROOM: Duration = Duration::from_secs(2);
 const MAX_PROCESS_MS: u64 = 900_000;
 // The largest step budget an operator can set.
 const MAX_RUN_STEPS: usize = usize::MAX / 2;
-const DENIED: &str = "KS_GRANT";
+pub(crate) const DENIED: &str = "KS_GRANT";
 
 /// The variables that a test run may read and a script of a library's test may
 /// not, and what stops that script when it asks for one.
@@ -2452,7 +2452,7 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
             let part = (*from, *length);
             let found = match public {
                 true => crate::files::public(folder, file, deadline),
-                false => crate::files::chosen(root, file, deadline),
+                false => crate::files::chosen(root, file, deadline)?,
             };
             // As above when it is no longer the file that was looked at.
             let Some(rest) =

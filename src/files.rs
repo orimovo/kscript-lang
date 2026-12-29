@@ -174,10 +174,19 @@ pub(crate) fn public(root: &Path, raw: &str, deadline: Instant) -> Option<fs::Fi
 }
 
 /// A file below the --read folder that a visitor gets. As a public one it has
-/// one name: a second one can be outside the folder.
-pub(crate) fn chosen(root: &Option<PathBuf>, name: &str, deadline: Instant) -> Option<fs::File> {
-    let (file, found) = opened(root, name, deadline).ok()?;
-    crate::system::single_name(&found).then_some(file)
+/// one name: a second one can be outside the folder, so it is refused.
+pub(crate) fn chosen(
+    root: &Option<PathBuf>,
+    name: &str,
+    deadline: Instant,
+) -> Checked<Option<fs::File>> {
+    let Ok((file, found)) = opened(root, name, deadline) else {
+        return Ok(None);
+    };
+    match crate::system::single_name(&found) {
+        true => Ok(Some(file)),
+        false => Err(crate::system::DENIED),
+    }
 }
 
 /// `length` bytes of a file, unless it is no longer of this size and age.
