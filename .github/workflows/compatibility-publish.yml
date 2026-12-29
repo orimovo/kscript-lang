@@ -1,14 +1,24 @@
 name: Catalogue compatibility results
+# catalogue-watch.yml looks for this title, to start these results only once.
+run-name: Catalogue compatibility results for ${{ inputs.run_id || github.event.workflow_run.id }}
 # Acts on the result of the Catalogue compatibility workflow: opens or updates
 # one issue on failure (a second for runs with the optimised native tests, which
 # only such a run can close), and opens a PR that raises catalogue.json to the
 # catalog/* release that the passing run tested. It never runs for PRs or release calls, and
 # never checks out kscript-libraries, so the write permissions stay here.
+# A run that the workflow token started sends no workflow_run event:
+# catalogue-watch.yml dispatches this with its id instead.
 on:
   workflow_run:
     workflows: ["Catalogue compatibility"]
     types: [completed]
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: A completed Catalogue compatibility run on main, without the optimised tests
+        type: string
+        required: true
 
 permissions:
   contents: read
@@ -17,21 +27,36 @@ jobs:
   newest:
     # Only runs of this repository's own code are acted on. The other jobs need
     # this one, so they are skipped with it.
-    if: github.event.workflow_run.event != 'push' && github.event.workflow_run.head_repository.full_name == github.repository
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' ||
+      github.event.workflow_run.event != 'push' && github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     permissions:
       actions: read
     outputs:
       tag: ${{ steps.pick.outputs.tag }}
+      conclusion: ${{ steps.pick.outputs.conclusion }}
+      url: ${{ steps.pick.outputs.url }}
     steps:
       - id: pick
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_ID: ${{ inputs.run_id || github.event.workflow_run.id }}
         run: |
           set -euo pipefail
+          [[ "$RUN_ID" =~ ^[0-9]+$ ]] || exit 1
+          # A dispatched id is only taken for a finished run of that workflow, on
+          # this repository's main and without the optimised tests.
+          run=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID")
+          jq -e --arg repo "$GH_REPO" '.path == ".github/workflows/compatibility.yml" and .head_branch == "main"
+            and .head_repository.full_name == $repo and .event != "push" and .status == "completed"' <<< "$run" > /dev/null
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            jq -e '.display_title == "Catalogue compatibility"' <<< "$run" > /dev/null
+          fi
+          echo "conclusion=$(jq -r .conclusion <<< "$run")" >> "$GITHUB_OUTPUT"
+          echo "url=$(jq -r .html_url <<< "$run")" >> "$GITHUB_OUTPUT"
           # A run that failed early tested none: the report says so, and the raise stops.
           tag=""
           if gh run download "$RUN_ID" --name tested-catalogue --dir "$RUNNER_TEMP/tested"; then
@@ -40,9 +65,40 @@ jobs:
           fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
+  # The site's lock names catalogue files, so a raise needs it written again.
+  # A job of its own: it builds and runs the compiler with no write permission.
+  relock:
+    needs: newest
+    if: needs.newest.outputs.conclusion == 'success' && needs.newest.outputs.tag != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      NEWEST: ${{ needs.newest.outputs.tag }}
+      KSCRIPT_CATALOGUE_PUBLIC_KEY: ${{ vars.KSCRIPT_CATALOGUE_PUBLIC_KEY }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Lock the site again for the tested release
+        run: |
+          set -euo pipefail
+          python3 -B tools/catalogue.py pin "$NEWEST"
+          python3 -B tools/catalogue.py fetch --output target
+          cargo build --locked --features ide --bin kscript
+          KSCRIPT_CATALOG="$PWD/target/kscript-libraries-v1.json" \
+            python3 -B -c 'import sys; sys.path.insert(0, "tools"); import docs_site; docs_site.refresh_lock(docs_site.ROOT)'
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: site-lock
+          path: site/kscript.lock
+          if-no-files-found: error
+
   report:
     needs: newest
-    if: github.event.workflow_run.conclusion != 'cancelled'
+    if: needs.newest.outputs.conclusion != 'cancelled'
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     permissions:
@@ -50,8 +106,8 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      RESULT: ${{ github.event.workflow_run.conclusion }}
-      RUN: ${{ github.event.workflow_run.html_url }}
+      RESULT: ${{ needs.newest.outputs.conclusion }}
+      RUN: ${{ needs.newest.outputs.url }}
       NEWEST: ${{ needs.newest.outputs.tag }}
       RUN_TITLE: ${{ github.event.workflow_run.display_title }}
     steps:
@@ -87,8 +143,9 @@ jobs:
           fi
 
   raise:
-    needs: newest
-    if: github.event.workflow_run.conclusion == 'success'
+    needs: [newest, relock]
+    # A failed relock still proposes the raise: its site build then says why.
+    if: ${{ !cancelled() && needs.newest.outputs.conclusion == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -104,6 +161,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: main
+      - if: needs.relock.result == 'success'
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: site-lock
+          path: site
       - name: Open a PR that raises catalogue.json to the tested release
         run: |
           set -euo pipefail
@@ -120,13 +182,13 @@ jobs:
             exit 0
           fi
           git switch -c "$branch"
-          git add catalogue.json
+          git add catalogue.json site/kscript.lock
           git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
             commit -m "Raise the library catalogue to $NEWEST"
           # Never push to main. The bot only proposes the raise.
           git push origin "HEAD:refs/heads/$branch"
           gh pr create --base main --head "$branch" --title "Raise the library catalogue to $NEWEST" \
-            --body "The compatibility job passed against $NEWEST. This changes only catalogue.json (tag and SHA-256)."
+            --body "The compatibility job passed against $NEWEST. This changes catalogue.json (tag and SHA-256) and, where the site needs it, site/kscript.lock."
           # GitHub starts no pull_request workflow for a PR that a workflow opened.
           # Dispatch both the queue entry checks and the catalogue validation.
           gh workflow run quick.yml --ref "$branch"
