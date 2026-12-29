@@ -211,7 +211,8 @@ Examples
 Desktop apps, for a script with windows
   --app        Make something a person opens with a double click, with the name,
                the icon and the rights under app in kscript.json
-  --out DIR    Where it goes (default dist, beside kscript.json)
+  --out DIR    Where it goes (default dist, beside kscript.json). Several
+               systems get a folder each
   --target     macos-arm64, macos-x64, windows-x64, windows-arm64, linux-x64
                or linux-arm64. The default is this system
   --service    kscript-services, for an app with that right
