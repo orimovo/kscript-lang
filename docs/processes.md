@@ -24,7 +24,7 @@ flowchart TD
     F --> G["Spawn trusted program with separate arguments and bounded streams"]
 ```
 
-`--exec` grants one absolute executable, and a script can have up to eight, [each with a name](#programs-of-a-script). The program can act with the operating system rights of the caller, including access to any Docker daemon available to it. Command arguments and standard input may themselves describe powerful actions. Run only trusted projects and review all dependencies, the editable entry file, and the chosen program. Keep paths stationary. Use a separate account or isolated worker with limited credentials. Do not grant a shell to untrusted scripts.
+`--exec` grants one executable, [named by its path or found on PATH](#naming-a-program), and a script can have up to eight, [each with a name](#programs-of-a-script). The program can act with the operating system rights of the caller, including access to any Docker daemon available to it. Command arguments and standard input may themselves describe powerful actions. Run only trusted projects and review all dependencies, the editable entry file, and the chosen program. Keep paths stationary. Use a separate account or isolated worker with limited credentials. Do not grant a shell to untrusted scripts.
 
 The [process adapter](https://github.com/orimovo/kscript-libraries/blob/main/libraries/kscript-process/src/index.kscript) accepts separate strings, gives the child only the variables and the input that the script writes down, and caps each UTF-8 stream at 1 MiB. Its [time limit](#process-time-limit) is five seconds unless the call sets another. Project command execution uses a five-minute deadline, passes the planned input over stdin and grants only explicitly named required variables. A plan may hold [several steps](packages.md#plans-with-several-steps), each at most fifteen minutes. `--exec` is then given once for each program, and a missing or unused grant stops the plan before any step. A granted program may run in several steps, with any arguments the locked plan gives it. The only output that a later step sees is one `sha256:` digest. Child streams are withheld from CLI results. The child and any tools it calls may still log or persist secrets. A timeout attempts to stop the direct child. Descendants and external changes may survive. On Windows, inherited handles can keep a caller’s capture pipe open after the CLI exits. Use process exit to measure the deadline and redirect output to files when testing that case.
 
@@ -52,6 +52,12 @@ The token is 256 bits. On Linux and macOS it comes from `/dev/urandom`. On Windo
 ⚠️ Needs a KScript newer than 0.16.0 and `kscript/process` 0.2.0.
 
 `kscript changes.kscript --read . --exec git=/usr/bin/git --exec /opt/tools/report` grants two programs, `git` and `report`. [How a script calls them](https://github.com/orimovo/kscript-libraries/blob/main/libraries/kscript-process/README.md#several-programs).
+
+#### Naming a program
+
+Decided 29 December 2026 by the owner. `--exec git`, `--exec py=python3` and `--exec /usr/bin/python3` all work. A name alone is looked up in the folders of `PATH` that are absolute and not the current one. Links are followed once, as the run starts, and the real file is what runs. When it is not what was typed, the run says so: `--exec py runs /usr/bin/python3.12`. A refusal says why on the line before `KS_GRANT`. `--step-exec`, `--service` and `tests.json` still take an absolute path.
+
+⚠️ No longer guaranteed: that the person wrote out the file that runs. `PATH`, and whoever can change a folder in it or a link on the way, now choose it. A program that does different things by the name it is started with, such as `busybox` or a `rustup` proxy, is started by its real name. Give the absolute path in scripts and in CI. Tests: `process::tests::a_name_is_found_on_path_and_a_link_is_followed_once`.
 
 | Rule | Detail |
 | --- | --- |

@@ -80,7 +80,7 @@ Permissions for host programs
                        Write NAME=DIR for a further folder, read as NAME:file
   --app-data           The program's own folders for settings, data and logs
   --read-computer      Allow os.temp, os.user and os.machine
-  --exec [NAME=]ABSOLUTE_FILE
+  --exec [NAME=]FILE
                        Allow one program (up to 8 times)
   --read-env NAME      Allow reading one environment variable (repeatable)
   --service FILE       Grant a trusted service by absolute path, or 'local'
@@ -443,7 +443,7 @@ Rights, for every test of this run
   --edit DIR        Create and change files in DIR
   --read-env NAME   Read one variable. Repeat it for more
   --service FILE    Use the service program FILE, or 'local' for a fresh queue
-  --exec [NAME=]ABSOLUTE_FILE
+  --exec [NAME=]FILE
                     Allow one program. Repeat it for more
   --listen 127.0.0.1:PORT
   --connect IP:PORT Allow one local or private connection

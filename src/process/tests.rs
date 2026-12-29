@@ -422,12 +422,20 @@ fn a_program_reads_its_input_or_leaves_it() {
     configured(&[]).unwrap();
 }
 
-/// A second name of a program can be where a run writes.
 #[test]
-fn a_program_with_a_second_name_is_refused() {
-    let folder = Folder::new("second-name");
-    let program = folder.program("tool", "exit 0\n");
-    assert!(grant(program.to_str().unwrap()).is_ok());
-    fs::hard_link(&program, folder.0.join("other")).unwrap();
-    assert!(grant(program.to_str().unwrap()).is_err());
+fn a_name_is_found_on_path_and_a_link_is_followed_once() {
+    let folder = Folder::new("resolve");
+    let program = folder.program("tool-1.2", "exit 0\n");
+    let link = folder.0.join("tool");
+    std::os::unix::fs::symlink(&program, &link).unwrap();
+    let typed = link.to_str().unwrap();
+    assert_eq!(named(typed), Ok(("tool".to_owned(), program.clone())));
+    let given = named(&format!("mine={typed}"));
+    assert_eq!(given, Ok(("mine".to_owned(), program)));
+    let (name, shell) = named("sh").unwrap();
+    assert_eq!(name, "sh");
+    assert_eq!(shell, shell.canonicalize().unwrap());
+    for refused in ["./tool", "no-program-of-this-name", "x=sub/tool", "UP=sh"] {
+        assert!(named(refused).is_err(), "{refused}");
+    }
 }

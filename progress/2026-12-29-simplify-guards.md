@@ -5,7 +5,7 @@ Decided by the owner on 29 December, for release 0.22.1. KScript has no users ye
 | Change | Now | Test |
 | --- | --- | --- |
 | Lock | The digest of `kscript.json` and the version and digests of each loaded package file. A run without `--locked` writes it ([rules](../docs/packages.md#one-lock-for-a-project)) | `project_locks`, `packages` |
-| File host | A file with a second name is a file, and there is no 50 ms rule. `--public` and `--exec` still refuse one | `disk::tests::a_file_with_a_second_name_is_a_file` |
+| File host | A file with a second name is a file, and there is no 50 ms rule. `--public` still refuses one | `disk::tests::a_file_with_a_second_name_is_a_file` |
 | Kept for concurrent writes | New files and replacements take their name in one step, a name that is taken is never written over, a placeholder holds it where the disk needs one, an open file must still have the name of the call, a call looks again for a second, and on Windows movers and deleters take turns | `disk::tests` |
 | Installers | curl only. `install.ps1` starts the `curl.exe` of Windows | `downloads`, `tests/installer/powershell.py` |
 | `--permit` | `tests.json` has no digest in `kscript.dev.lock` | `test_permit::a_changed_file_is_taken_as_it_is` |
