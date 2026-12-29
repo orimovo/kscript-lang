@@ -167,7 +167,7 @@ kscript build --app --target macos-arm64,windows-x64,linux-x64
 
 The names are `macos-arm64`, `macos-x64`, `windows-x64`, `windows-arm64`, `linux-x64` and `linux-arm64`. The parts for another system come from the release of KScript and of the libraries, and are checked against their digests. `--parts DIR` takes them from a folder instead, without that check.
 
-⚠️ No KScript release has `build --app` yet. Until the next one, build KScript and the window program from source, and add `--service desktop=/absolute/path/to/kscript-desktop` on each system.
+With several names, each system gets a folder of its own, such as `dist/windows-x64`. With one, the app is in `dist` itself.
 
 An app made on another system has not been opened on its own. This workflow on GitHub builds each where it belongs:
 

@@ -151,9 +151,10 @@ pub fn run(file: &str, options: &[String], dev: bool, human: bool) -> Result<()>
         let service = service
             .then(|| parts.part("services", target))
             .transpose()?;
+        let out = asked.out.clone().unwrap_or_else(|| root.join("dist"));
         let request = json!({
             "app":settings,"root":root,"main":loaded[0].path,"target":target,
-            "out":asked.out.clone().unwrap_or_else(|| root.join("dist")),
+            "out":folder(out, &targets, target),
             "program":file,"window":parts.part("desktop", target)?,"service":service
         });
         let mut notes = pack(&packer, &request)?;
@@ -174,6 +175,16 @@ pub fn run(file: &str, options: &[String], dev: bool, human: bool) -> Result<()>
         println!("{}", json!({"schemaVersion":1,"result":{"apps":made}}));
     }
     Ok(())
+}
+
+/// Where one system's app goes. Two systems give an app the same name, so
+/// several of them get a folder each.
+fn folder(out: PathBuf, targets: &[String], target: &str) -> PathBuf {
+    if targets.len() > 1 {
+        out.join(target)
+    } else {
+        out
+    }
 }
 
 /// The usual form of a path on a drive. Windows gives the long form for a real
@@ -423,6 +434,16 @@ mod tests {
         let below = here.join("dist").join("Notes");
         let below = shown(usual(below.to_str().unwrap()));
         assert_eq!(Path::new(&below), Path::new("dist").join("Notes"));
+    }
+
+    #[test]
+    fn several_systems_get_a_folder_each() {
+        let out = PathBuf::from("dist");
+        let targets = ["linux-x64".to_owned(), "windows-x64".to_owned()];
+        assert_eq!(folder(out.clone(), &targets[..1], &targets[0]), out);
+        for target in &targets {
+            assert_eq!(folder(out.clone(), &targets, target), out.join(target));
+        }
     }
 
     #[test]
