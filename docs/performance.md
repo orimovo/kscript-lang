@@ -299,7 +299,7 @@ Timing uses the normal release build with counters disabled. Confirm a first mis
 | 28 December | [Programs that a stopped script started](language.md#ctrlc), after review | musl, local builds after the merge of main: CLI 3,075,640 to 3,077,432 (+1,792), a built program with a `finally` 946,344 to 949,736 (+3,392) | The time of the signal, noted by a thread, and the limit of a started program | Unchanged | None needed |
 | 29 December | [Trim: sorts that came back](../progress/2026-12-29-cli-sorts-trim.md) | glibc 3,005,288 to 2,971,824 (−33,464), musl 2,956,792 to 2,923,192 (−33,600), local builds on `7bae885` | Eight kinds of item had a standard sort of their own again. They use [`maps`](../src/maps.rs) or insert one by one | 3,005,432 to 2,971,888 | None needed |
 
-`cli_bytes` was fixed at 3,000,000 (approved by the user, 21 December). Release 0.20.0 went over it and raised it to 3,005,432. The [trim of 29 December](../progress/2026-12-29-cli-sorts-trim.md) lowered it to the measured 2,971,888. It was then 2,976,000, [with room to spare](../progress/2026-12-29-cli-bytes-headroom.md), and is 2,988,000 [for typed maps](../progress/2026-12-29-typed-maps-size.md), to be trimmed later. It is now the measured 2,942,368 ([less inlining](../progress/2026-12-29-cli-inline-trim.md)). Step PRs do not raise it. Step 13 reviews the size before 1.0: duplicate generic code and a `cargo bloat` pass on musl.
+`cli_bytes` was fixed at 3,000,000 (approved by the user, 21 December). Release 0.20.0 went over it and raised it to 3,005,432. The [trim of 29 December](../progress/2026-12-29-cli-sorts-trim.md) lowered it to the measured 2,971,888. It was then 2,976,000, [with room to spare](../progress/2026-12-29-cli-bytes-headroom.md), and is 2,988,000 [for typed maps](../progress/2026-12-29-typed-maps-size.md), to be trimmed later. It went to the measured 2,942,368 ([less inlining](../progress/2026-12-29-cli-inline-trim.md)) and then 2,927,912, after merging main ([short texts](../progress/2026-12-29-short-text-reads.md)). Step PRs do not raise it. Step 13 reviews the size before 1.0: duplicate generic code and a `cargo bloat` pass on musl.
 
 #### Less inlining in the Linux x64 production command
 
@@ -312,7 +312,7 @@ Timing uses the normal release build with counters disabled. Confirm a first mis
 
 Its cost, in instructions counted by Callgrind on the static build: the run workloads change by −1% to +4%, very small scripts by about +10% and `check benchmarks/types/main.kscript` by +22%. The timed budgets did not show it beyond their spread.
 
-29 December, main `289b464`: `-Cllvm-args=--inline-threshold=25` in the same three files, next to the hint. It lowers the threshold for functions without `#[inline]`, which the hint does not reach. Local builds, Rust 1.95.0:
+29 December, main `289b464`: `-Cllvm-args=--inline-threshold=25` (now 20, below) in the same three files, next to the hint. It lowers the threshold for functions without `#[inline]`, which the hint does not reach. Local builds, Rust 1.95.0:
 
 | Linux x64 production | Before | After |
 | --- | ---: | ---: |
@@ -333,6 +333,15 @@ Its cost, in instructions counted by Callgrind on the static build: the run work
 | 4-byte function alignment, no vectorising, hot and cold splitting, GVN hoisting | none, or larger | |
 
 Also measured, not proposed: profile-guided optimisation trained on the programs in `examples/bench` and `benchmarks/types` (musl, local builds). The timed VM cases had a geometric mean of 0.81 and `blocks` 0.43, but the command grew by 214,784 bytes (7%), and the settings tried to limit the growth left it at least 152,000 bytes larger or lost the speed. It would need a larger size budget, a training run in the release and `llvm-profdata`.
+
+29 December, main `a1402f4`, a second step. A short text had its UTF-8 checked each time it was read as `str`: 8% of the instructions of the `types` run. Its byte length, its character count, the parts of an email and the name of a handle now read the stored bytes, and the threshold is 20. Local glibc builds with the release flags:
+
+| Change | Before | After |
+| --- | ---: | ---: |
+| Production command, bytes | 2,944,064 | 2,931,960 (−12,104) |
+| Instructions of `run types` | 383.6 M | 355.0 M (−7.5%) |
+| Instructions of `run mixed` and `run interpolate` | 69.1 M, 202.8 M | −0.6%, −0.9% |
+| Instructions of `check`, and `run` of `loop`, `aliases`, `inline` | | within +0.2% |
 
 ### What a list of every mistake costs
 
