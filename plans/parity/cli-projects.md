@@ -1,6 +1,6 @@
 # Commands and projects: old KScript against native
 
-[All areas](README.md). 192 of 198 work.
+[All areas](README.md). 193 of 198 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -83,7 +83,7 @@
 | 15-077 | kscript serve: serve the project's pages and routes | ✅ Works |  | kscript serve, on 127.0.0.1:8000 Test: tests/projects.rs |  |  |
 | 15-078 | Port and address, on the command line and in settings | ✅ Works, written differently |  | "http": {"port": 8080}, and "port" for one environment. The address is this machine unless --listen-public. No setting changes it, on purpose Test: tests/settings.rs |  |  |
 | 15-079 | Site folder and public folder (serve.root, serve.public) | ✅ Works, written differently |  | `main` names the entry and `--public DIR` is the public folder: with kscript/routes `public/robots.txt` is `/robots.txt` without a route (06-102). No folder is served without the flag. Test: kscript-libraries tests/static_files.py |  |  |
-| 15-080 | HTTPS: a development certificate, your own certificate, its port, password and redirect | 🔨 Partly | medium | --https (development certificate), --tls-cert and --tls-key, --port and --redirect-http, in the developer CLI | A key with a password | Open: a TLS key with a password is not read. |
+| 15-080 | HTTPS: a development certificate, your own certificate, its port, password and redirect | ✅ Works | medium | --https (development certificate), --tls-cert and --tls-key, a key's password in KSCRIPT_TLS_KEY_PASSWORD, --port and --redirect-http, in the developer CLI |  |  |
 | 15-081 | Start the site again after a crash (serve.restart, the supervisor) | ✅ Works, written differently |  | Left to a process supervisor on purpose: libs/libraries/kscript-http/README.md, Deploy behind a reverse proxy (area 06-076). Docker and systemd plans carry a restart policy |  |  |
 | 15-082 | Docs beside the site while you work (--with-docs) | ✅ Works |  | kscript serve --with-docs serves the docs beside the site, with the project page /project/ |  | |
 | 15-083 | See a saved change without restarting, with browser reload | ✅ Works, written differently | high | `kscript serve` takes over a saved change and the page in the browser reloads (06-081, pull request 380) Test: src/reload/page.rs |  |  |

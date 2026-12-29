@@ -34,17 +34,20 @@ class Profiles(unittest.TestCase):
             self.assertEqual(policies, ["preflight-noninputs: " + roots] * count, path)
 
     def test_scurry_is_one_full_commit_in_workflows_and_nested_actions(self):
-        refs = []
+        # Every line that names Scurry has one of two plain shapes, so a quoted
+        # or otherwise written reference fails here rather than passing unseen.
+        refs = set()
         for path in (ROOT / ".github").rglob("*.y*ml"):
-            text = path.read_text(encoding="utf-8")
-            refs += re.findall(r"uses:\s*orimovo/scurry[\w./-]*@(\S+)", text)
-            checkouts = re.findall(r"repository: orimovo/scurry\n\s+ref: (\S+)", text)
-            self.assertEqual(len(checkouts), text.count("repository: orimovo/scurry\n"), path)
-            refs += checkouts
-            # A reusable workflow loads actions of its own, by whatever it names.
-            self.assertNotIn("orimovo/scurry/.github/", text, path)
-        self.assertEqual(len(set(refs)), 1, refs)
-        self.assertRegex(refs[0], r"\A[0-9a-f]{40}\Z")
+            lines = path.read_text(encoding="utf-8").splitlines() + [""]
+            for number, line in enumerate(lines):
+                if "orimovo/scurry" not in line.lower():
+                    continue
+                found = re.fullmatch(r"\s*(?:- )?uses: orimovo/scurry(?:/[a-z-]+)?@([0-9a-f]{40})(?: #.*)?", line)
+                if re.fullmatch(r"\s*repository: orimovo/scurry", line):
+                    found = re.fullmatch(r"\s*ref: ([0-9a-f]{40})(?: #.*)?", lines[number + 1])
+                self.assertIsNotNone(found, f"{path}:{number + 1}: {line.strip()}")
+                refs.add(found[1])
+        self.assertEqual(len(refs), 1, refs)
 
     def test_ci_targets_and_link_settings(self):
         for system, arch in (("Linux", "X64"), ("Windows", "X64"), ("Linux", "ARM64"),
