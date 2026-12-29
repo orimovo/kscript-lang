@@ -96,11 +96,12 @@ jobs:
       # A partial retry may have no producer in this attempt. Try the exact
       # download immediately on retries, then rebuild any missing profile.
       - if: github.run_attempt == '1'
-        uses: orimovo/scurry/wait-artifacts@2cb6f95441e213f4e9bc6592b1afc3d5b637ceca # v0.3.0-beta.13
+        uses: orimovo/scurry/wait-artifacts@a8a0cdbd509fab0be5d732f46628a037d15b5076 # v0.3.0-beta.14
         continue-on-error: true
         with:
           # Every job shares the repository's GitHub API allowance.
           interval: '30'
+          fast-start: 'true'
           names: intel-dev-${{ github.run_attempt }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         continue-on-error: true

@@ -458,7 +458,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: orimovo/scurry
-          ref: 2cb6f95441e213f4e9bc6592b1afc3d5b637ceca # v0.3.0-beta.13
+          ref: a8a0cdbd509fab0be5d732f46628a037d15b5076 # v0.3.0-beta.14
           path: target/scurry
           persist-credentials: false
       - &native-catalogue

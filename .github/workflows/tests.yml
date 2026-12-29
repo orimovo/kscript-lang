@@ -129,7 +129,7 @@ jobs:
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -I tools/archive_key.py ${{ matrix.suite }} >> "$GITHUB_OUTPUT"
       - id: preflight
         if: steps.identity.outputs.key && (matrix.suite == 'default' || runner.os == 'Windows')
-        uses: orimovo/scurry@2cb6f95441e213f4e9bc6592b1afc3d5b637ceca # v0.3.0-beta.13
+        uses: orimovo/scurry@a8a0cdbd509fab0be5d732f46628a037d15b5076 # v0.3.0-beta.14
         with:
           role: preflight
           preflight: restore
@@ -192,7 +192,7 @@ jobs:
           rustc -vV >> target/layout.txt
           cargo metadata --locked --no-deps --format-version 1 >> target/layout.txt
       - if: matrix.suite == 'host' && runner.os != 'Windows'
-        uses: orimovo/scurry@2cb6f95441e213f4e9bc6592b1afc3d5b637ceca # v0.3.0-beta.13
+        uses: orimovo/scurry@a8a0cdbd509fab0be5d732f46628a037d15b5076 # v0.3.0-beta.14
         env:
           SCURRY_BUILD: '1'
         with:
@@ -323,10 +323,11 @@ jobs:
       # Try the current attempt directly then fall back to local compilation.
       - if: inputs.archives && inputs.only == '' && github.run_attempt == 1 && (matrix.os != 'windows-2022' || matrix.suite != 'host')
         continue-on-error: true
-        uses: orimovo/scurry/wait-artifacts@2cb6f95441e213f4e9bc6592b1afc3d5b637ceca # v0.3.0-beta.13
+        uses: orimovo/scurry/wait-artifacts@a8a0cdbd509fab0be5d732f46628a037d15b5076 # v0.3.0-beta.14
         with:
           # Every job shares the repository's GitHub API allowance.
           interval: '30'
+          fast-start: 'true'
           names: &archive-name ${{ matrix.os != 'windows-2022' && matrix.suite == 'host' && format('scurry-{0}-host-{1}', runner.os == 'macOS' && 'macos' || 'linux', github.run_attempt) || format('nextest-{0}-{1}-{2}', matrix.os, matrix.suite, github.run_attempt) }}
       - id: download
         if: inputs.archives && inputs.only == ''
@@ -545,7 +546,7 @@ jobs:
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -I tools/archive_key.py parallel >> "$GITHUB_OUTPUT"
       - id: preflight
         if: steps.identity.outputs.key
-        uses: orimovo/scurry@2cb6f95441e213f4e9bc6592b1afc3d5b637ceca # v0.3.0-beta.13
+        uses: orimovo/scurry@a8a0cdbd509fab0be5d732f46628a037d15b5076 # v0.3.0-beta.14
         with:
           role: preflight
           preflight: restore
@@ -619,13 +620,14 @@ jobs:
       - *native-compiler
       - *install-nextest
       - run: python3 -B tools/catalogue.py fetch --output target
-      - uses: orimovo/scurry@2cb6f95441e213f4e9bc6592b1afc3d5b637ceca # v0.3.0-beta.13
+      - uses: orimovo/scurry@a8a0cdbd509fab0be5d732f46628a037d15b5076 # v0.3.0-beta.14
         env:
           KSCRIPT_TEST_DOCS_DIR: ${{ runner.temp }}/docs-${{ matrix.worker }}
         with:
           role: worker
           # Twenty workers wait at once on one API allowance.
           interval: '45'
+          fast-start: 'true'
           group: ${{ runner.os == 'macOS' && 'macos-host' || 'linux-host' }}
           index: ${{ matrix.worker }}
           config-file: .config/scurry.yml
@@ -638,7 +640,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - *test-checkout
-      - uses: orimovo/scurry@2cb6f95441e213f4e9bc6592b1afc3d5b637ceca # v0.3.0-beta.13
+      - uses: orimovo/scurry@a8a0cdbd509fab0be5d732f46628a037d15b5076 # v0.3.0-beta.14
         with:
           role: verify
           group: linux-host
@@ -663,7 +665,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - *test-checkout
-      - uses: orimovo/scurry@2cb6f95441e213f4e9bc6592b1afc3d5b637ceca # v0.3.0-beta.13
+      - uses: orimovo/scurry@a8a0cdbd509fab0be5d732f46628a037d15b5076 # v0.3.0-beta.14
         with:
           role: verify
           group: macos-host

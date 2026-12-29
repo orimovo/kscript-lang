@@ -98,10 +98,11 @@ jobs:
           persist-credentials: false
       - name: Fetch the catalogue named by catalogue.json
         run: python3 -B tools/catalogue.py fetch --services --output target
-      - uses: orimovo/scurry/wait-artifacts@2cb6f95441e213f4e9bc6592b1afc3d5b637ceca # v0.3.0-beta.13
+      - uses: orimovo/scurry/wait-artifacts@a8a0cdbd509fab0be5d732f46628a037d15b5076 # v0.3.0-beta.14
         with:
           # Every job shares the repository's GitHub API allowance.
           interval: '30'
+          fast-start: 'true'
           names: |
             macos-binaries-prod
             macos-binaries-dev

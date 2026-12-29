@@ -47,6 +47,16 @@ class TestArchives(unittest.TestCase):
         self.assertIn("steps.archive.outputs.ready == 'true'", share)
         self.assertIn("KSCRIPT_REQUIRE_RELEASED_CATALOGUE", share)
 
+    def test_warm_workers_check_early_and_keep_their_cold_interval(self):
+        for name in ("tests", "ci-package-x64", "ci-package-macos", "intel"):
+            path = Path(__file__).resolve().parents[1] / ".github/workflows" / (name + ".yml")
+            workflow = path.read_text(encoding="utf-8")
+            waits = workflow.count("uses: orimovo/scurry/wait-artifacts@")
+            self.assertGreater(waits, 0)
+            self.assertEqual(workflow.count("interval: '30'\n          fast-start: 'true'"), waits)
+        workers = WORKFLOW.split("steps: &scurry-steps")[1].split("  scurry-coverage:")[0]
+        self.assertIn("interval: '45'\n          fast-start: 'true'", workers)
+
     def test_only_windows_host_workers_depend_on_their_archive(self):
         for suffix, system in (("", "ubuntu-24.04"), ("-macos", "macos-15"),
                                ("-windows", "windows-2022"), ("-default", "ubuntu-24.04"),

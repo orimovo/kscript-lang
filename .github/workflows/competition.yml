@@ -64,7 +64,7 @@ jobs:
         run: python3 -I tools/cost_exchange.py save >> "$GITHUB_OUTPUT"
       - if: steps.cost-identity.outcome == 'success'
         continue-on-error: true
-        uses: orimovo/scurry/exchange@2cb6f95441e213f4e9bc6592b1afc3d5b637ceca # v0.3.0-beta.13
+        uses: orimovo/scurry/exchange@a8a0cdbd509fab0be5d732f46628a037d15b5076 # v0.3.0-beta.14
         with:
           mode: save
           path: cost-exchange.tar
