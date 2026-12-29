@@ -96,10 +96,10 @@ No grant changes: `--exec` still decides what runs, and `timeout:` only how long
 | System | How a program is kept from the pipes of another |
 | --- | --- |
 | Linux | Each pipe is private from the moment it is made (`pipe2`) |
-| macOS | It cannot do that, so programs and providers start one after another. Each start took 16 ms at most, also when macOS then checked a new program for seconds. No start waits for a program to end |
+| macOS | It cannot do that, so programs and providers start one after another, and `serve` takes no connection while one starts. Each start took 16 ms at most, also when macOS then checked a new program for seconds. No start waits for a program to end |
 | Windows | The standard library starts one program after another (read in Rust 1.100.1, not tested) |
 
-A program with the pipe of another would keep the caller of that one waiting until its deadline. Check: `cargo test --locked --features host --bin kscript process::tests`, on macOS and Linux.
+A program with the pipe of another would keep the caller of that one waiting until its deadline, and one with a client's connection would keep that client waiting after the host closed it. Check: `cargo test --locked --features host --bin kscript process::tests`, on macOS and Linux.
 
 On the first run of a newly built program, Windows can take longer than usual to start it, probably because of an antivirus scan (not measured). Check: `cargo test --locked --all-features --test it -- process_timeout:: process::`.
 

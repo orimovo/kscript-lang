@@ -3606,7 +3606,7 @@ fn follows(stream: &TcpStream, now: Instant, silent: &mut Option<Instant>) -> bo
 fn accept(listener: TcpListener, inner: std::sync::Weak<Inner>) {
     let mut silent = None;
     loop {
-        let accepted = listener.accept();
+        let accepted = crate::process::accept_next(&listener);
         let Some(inner) = inner.upgrade() else {
             return;
         };
