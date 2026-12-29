@@ -353,7 +353,7 @@ unsafe impl GlobalAlloc for Meter {
 
 /// Ends one process that the host started when the host stops. The provider that
 /// a site asks at its start may ignore its signals and the end of its input, and
-/// would stay. Only Unix: elsewhere nothing is done.
+/// would stay. Unix and Windows: elsewhere nothing is done.
 pub mod orphan {
     #[cfg(unix)]
     mod system {
@@ -480,7 +480,109 @@ pub mod orphan {
         }
     }
 
-    #[cfg(not(unix))]
+    /// Windows keeps a handle of its own for each program: a handle stays with
+    /// one process, where its number may go to another.
+    #[cfg(windows)]
+    mod system {
+        use std::sync::atomic::{AtomicIsize, Ordering::SeqCst};
+
+        const TERMINATE: u32 = 1;
+        /// What a program that was ended this way tells.
+        const ENDED: u32 = 1;
+        static CHILD: AtomicIsize = AtomicIsize::new(0);
+        /// The programs that a script started and that run now. No more than
+        /// these run at once.
+        static STARTED: [AtomicIsize; 8] = [const { AtomicIsize::new(0) }; 8];
+
+        unsafe extern "system" {
+            fn OpenProcess(access: u32, inherit: i32, id: u32) -> isize;
+            fn TerminateProcess(process: isize, status: u32) -> i32;
+            fn CloseHandle(handle: isize) -> i32;
+        }
+
+        /// A handle that can only end `child`, or 0.
+        fn open(child: u32) -> isize {
+            // SAFETY: it takes three numbers. The caller still holds the child,
+            // so its number is its own.
+            unsafe { OpenProcess(TERMINATE, 0, child) }
+        }
+
+        fn close(process: isize) {
+            // SAFETY: a handle that `open` gave and that its slot let go of,
+            // so nothing else closes or uses it.
+            unsafe { CloseHandle(process) };
+        }
+
+        /// Ends the process in `slot`, if any, and empties it. The handle stays
+        /// open: the process that asked is about to end.
+        fn terminate(slot: &AtomicIsize) {
+            let process = slot.swap(0, SeqCst);
+            if process != 0 {
+                // SAFETY: a handle that `open` gave. One that has ended is refused.
+                unsafe { TerminateProcess(process, ENDED) };
+            }
+        }
+
+        /// Ends the process that is tied, if any, without waiting for it.
+        pub fn end() {
+            terminate(&CHILD);
+        }
+
+        /// Ends the programs that the script started. Only for a stop that ends
+        /// the process: the end of a run does not end them.
+        pub fn end_started() {
+            STARTED.iter().for_each(terminate);
+        }
+
+        /// Until this is dropped, a stop of the host ends the child first.
+        pub struct Tied(isize);
+
+        pub fn tie(child: u32) -> Tied {
+            let process = open(child);
+            CHILD.store(process, SeqCst);
+            Tied(process)
+        }
+
+        impl Drop for Tied {
+            fn drop(&mut self) {
+                if self.0 != 0 && CHILD.compare_exchange(self.0, 0, SeqCst, SeqCst).is_ok() {
+                    close(self.0);
+                }
+            }
+        }
+
+        /// Until this is dropped, a stop that ends the host ends the program
+        /// first.
+        pub struct Started(Option<(usize, isize)>);
+
+        pub fn started(child: u32) -> Started {
+            let process = open(child);
+            if process == 0 {
+                return Started(None);
+            }
+            let free =
+                |slot: &AtomicIsize| slot.compare_exchange(0, process, SeqCst, SeqCst).is_ok();
+            let slot = STARTED.iter().position(free);
+            if slot.is_none() {
+                close(process);
+            }
+            Started(slot.map(|slot| (slot, process)))
+        }
+
+        impl Drop for Started {
+            fn drop(&mut self) {
+                if let Some((slot, process)) = self.0
+                    && STARTED[slot]
+                        .compare_exchange(process, 0, SeqCst, SeqCst)
+                        .is_ok()
+                {
+                    close(process);
+                }
+            }
+        }
+    }
+
+    #[cfg(not(any(unix, windows)))]
     mod system {
         pub struct Tied;
         pub fn tie(_: u32) -> Tied {
@@ -624,17 +726,30 @@ pub mod tidy {
             ) -> i32;
         }
 
+        /// A program that the script started may ignore the event.
+        fn end_programs() {
+            super::super::orphan::end();
+            super::super::orphan::end_started();
+        }
+
+        fn end() -> ! {
+            end_programs();
+            std::process::exit(STATUS)
+        }
+
         /// Windows runs this on a thread of its own.
         unsafe extern "system" fn first(event: u32) -> i32 {
+            // Ctrl+Break or a closed console: the system ends this process.
             if event != CTRL_C {
+                end_programs();
                 return 0;
             }
             if STATE.fetch_or(PENDING, SeqCst) != WATCHED {
-                std::process::exit(STATUS);
+                end();
             }
             std::thread::spawn(|| {
                 std::thread::sleep(std::time::Duration::from_secs(CAP.into()));
-                std::process::exit(STATUS);
+                end();
             });
             1
         }
