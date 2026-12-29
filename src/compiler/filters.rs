@@ -108,10 +108,10 @@ fn rooted(body: &Expr) -> bool {
 }
 
 /// Whether a side of a test is worked out from a field: a method on it, or
-/// `??`, `+`, `-` or `*` of it.
+/// `??`, `+`, `-`, `*` or `/` of it.
 fn computed(value: &Expr) -> bool {
     match &value.kind {
-        E::Binary(left, op, _) if matches!(op.as_str(), "??" | "+" | "-" | "*") => {
+        E::Binary(left, op, _) if matches!(op.as_str(), "??" | "+" | "-" | "*" | "/") => {
             queries::dotted(left).is_some() || computed(left)
         }
         _ => chain(value).is_some_and(|body| matches!(body.kind, E::Method(..))),
@@ -324,6 +324,7 @@ impl Compiler<'_, '_> {
             "+" => "add",
             "-" => "sub",
             "*" => "mul",
+            "/" => "div",
             _ => return Err(unwritten(at)),
         };
         // The side with a field says what the other one has to be.
@@ -342,7 +343,7 @@ impl Compiler<'_, '_> {
         if !fits || self.is_enum(&kind) {
             let text = match word {
                 "else" => "?? takes a number, a text or a bool here",
-                _ => "Only two numbers are added, taken away or multiplied",
+                _ => "Only two numbers are added, taken away, multiplied or divided",
             };
             return Err(err("KS_TYPE", at, text));
         }
@@ -355,13 +356,17 @@ impl Compiler<'_, '_> {
             "email" | "slug" => "string",
             base => base,
         };
-        if second != plain || self.is_enum(&other) {
+        // `/` makes a float of both sides, so a whole number may divide one
+        // with decimals, and the other way round.
+        let numbers = word == "div" && matches!(second, "int" | "float");
+        if (second != plain && !numbers) || self.is_enum(&other) {
             let text = "Both sides have to hold the same kind of value";
             return Err(err("KS_TYPE", span(right), text));
         }
         self.emit(Op::List(2));
         self.emit(Op::Map(1));
-        Ok(plain.into())
+        // `/` of two whole numbers is a float, as in the language.
+        Ok(if word == "div" { "float" } else { plain }.into())
     }
 
     /// `.title`, or `->lower()` and `->trim()` on it.

@@ -137,7 +137,10 @@ echo Book->where(.title->lower() == \"sea\")
 echo Book->where(.title->trim()->lower()->contains(\"sea\", ignoreCase))
 echo Book->where((.price ?? 0.0) < 3.5)
 echo Book->where(.pages * 2 + n > 10)
-echo Book->where((.pages ?? 1) in [1, 2])"
+echo Book->where((.pages ?? 1) in [1, 2])
+echo Book->where(.pages / 2 > 1.5)
+echo Book->where((.pages / n) * 2.0 > 3.0)
+echo Book->where(.pages / .price > 1.5)"
         ),
         &[
             &leaf(&lower, "eq", "sea"),
@@ -145,6 +148,13 @@ echo Book->where((.pages ?? 1) in [1, 2])"
             &leaf(price, "lt", "3.5"),
             &leaf(sum, "gt", "10"),
             &leaf("{else: [{field: pages}, {value: 1}]}", "in", "[1, 2]"),
+            &leaf("{div: [{field: pages}, {value: 2}]}", "gt", "1.5"),
+            &leaf(
+                "{mul: [{div: [{field: pages}, {value: 3}]}, {value: 2.0}]}",
+                "gt",
+                "3.0",
+            ),
+            &leaf("{div: [{field: pages}, {field: price}]}", "gt", "1.5"),
         ],
     );
     for (call, code, at) in [
@@ -163,7 +173,8 @@ echo Book->where((.pages ?? 1) in [1, 2])"
             "(.genre ?? Genre.novel)",
         ),
         ("Book->where((.pages + \"a\") > 1)", "KS_TYPE", "\"a\""),
-        ("Book->where(.pages / 2 > 1)", "KS_ARGUMENT", ".pages / 2"),
+        ("Book->where(.title / 2 > 1.0)", "KS_TYPE", ".title / 2"),
+        ("Book->where(.pages % 2 == 0)", "KS_ARGUMENT", ".pages % 2"),
         ("Book->where(1 + .pages > 1)", "KS_ARGUMENT", "1 + .pages"),
     ] {
         project().refused(&format!("{MODELS}echo {call}"), code, at);
