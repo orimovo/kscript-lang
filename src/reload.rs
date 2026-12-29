@@ -443,7 +443,7 @@ impl Watch {
         }
         // An emptied or half-written file must not take packages out of the
         // lock: they would need a review once the file is whole again.
-        let _ = modules::lock_auto(&graph, self.locked)?;
+        modules::lock_auto(&graph, self.locked)?;
         let (outside, packages) = Module::fixed(&graph);
         let held = &self.fixed.1;
         let same = |(path, now): (&PathBuf, &(String, bool))| match held.get(path) {

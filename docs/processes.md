@@ -24,7 +24,7 @@ flowchart TD
     F --> G["Spawn trusted program with separate arguments and bounded streams"]
 ```
 
-`--exec` grants one absolute executable, and a script can have up to eight, [each with a name](#programs-of-a-script). The program can act with the operating system rights of the caller, including access to any Docker daemon available to it. Command arguments and standard input may themselves describe powerful actions. Run only trusted projects and review all dependencies, the editable entry file, and the chosen program. Keep paths stationary. Use a separate account or isolated worker with limited credentials. Do not grant a shell to untrusted scripts.
+`--exec` grants one executable, [named by its path or found on PATH](#naming-a-program), and a script can have up to eight, [each with a name](#programs-of-a-script). The program can act with the operating system rights of the caller, including access to any Docker daemon available to it. Command arguments and standard input may themselves describe powerful actions. Run only trusted projects and review all dependencies, the editable entry file, and the chosen program. Keep paths stationary. Use a separate account or isolated worker with limited credentials. Do not grant a shell to untrusted scripts.
 
 The [process adapter](https://github.com/orimovo/kscript-libraries/blob/main/libraries/kscript-process/src/index.kscript) accepts separate strings, gives the child only the variables and the input that the script writes down, and caps each UTF-8 stream at 1 MiB. Its [time limit](#process-time-limit) is five seconds unless the call sets another. Project command execution uses a five-minute deadline, passes the planned input over stdin and grants only explicitly named required variables. A plan may hold [several steps](packages.md#plans-with-several-steps), each at most fifteen minutes. `--exec` is then given once for each program, and a missing or unused grant stops the plan before any step. A granted program may run in several steps, with any arguments the locked plan gives it. The only output that a later step sees is one `sha256:` digest. Child streams are withheld from CLI results. The child and any tools it calls may still log or persist secrets. A timeout attempts to stop the direct child. Descendants and external changes may survive. On Windows, inherited handles can keep a caller’s capture pipe open after the CLI exits. Use process exit to measure the deadline and redirect output to files when testing that case.
 
@@ -52,6 +52,12 @@ The token is 256 bits. On Linux and macOS it comes from `/dev/urandom`. On Windo
 ⚠️ Needs a KScript newer than 0.16.0 and `kscript/process` 0.2.0.
 
 `kscript changes.kscript --read . --exec git=/usr/bin/git --exec /opt/tools/report` grants two programs, `git` and `report`. [How a script calls them](https://github.com/orimovo/kscript-libraries/blob/main/libraries/kscript-process/README.md#several-programs).
+
+#### Naming a program
+
+Decided 29 December 2026 by the owner. `--exec git`, `--exec py=python3` and `--exec /usr/bin/python3` all work. A name alone is looked up in the folders of `PATH` that are absolute and not the current one. Links are followed once, as the run starts, and the real file is what runs. When it is not what was typed, the run says so: `--exec py runs /usr/bin/python3.12`. A refusal says why on the line before `KS_GRANT`. `--step-exec`, `--service` and `tests.json` still take an absolute path.
+
+⚠️ No longer guaranteed: that the person wrote out the file that runs. `PATH`, and whoever can change a folder in it or a link on the way, now choose it. A program that does different things by the name it is started with, such as `busybox` or a `rustup` proxy, is started by its real name. Give the absolute path in scripts and in CI. Tests: `process::tests::a_name_is_found_on_path_and_a_link_is_followed_once`.
 
 | Rule | Detail |
 | --- | --- |
@@ -125,6 +131,14 @@ A service grant covers **every enabled operation** in the provider. Enable only 
 
 A protocol failure or timeout discards the channel without replaying a request. A write may already have committed. Check its outcome before retrying. Use a supervisor or container to bound OS resources and to clean up descendants. Service permissions are independent of file, network and process grants. The provider has its own policy for external resources.
 
+### Fetching from a few hosts
+
+`kscript changes.kscript --connect-host api.example.com` lets [`kscript/client`](https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-client) ask that host over HTTPS, without `--service` and without settings. Repeat it for up to 32 hosts, each a name or `name:port`. The package still needs `"service": true` in `kscript.json`.
+
+Decided 29 December 2026 by the owner. `kscript` starts the `kscript-services` beside it, after checking that it is the one of its release, from `.kscript/connect-…` of the project, with settings that list these origins and nothing else: no database, store or queue. **The program that enforces the list is the provider**, not the host: it answers `denied` for another address, and it follows no redirect, so each hop that `client.get` follows is checked again (checked by hand with `catalog/1305.1`). A listed host is reached wherever its name resolves. It cannot stand beside `--service`, and `build` and `test` refuse it. Tests: `local_service::connect_host_starts_the_service_beside_kscript_for_those_hosts_only`.
+
+⚠️ No longer guaranteed: that nothing is fetched unless a person names a service program. A flag with a host name now starts one. Anything that may call the client in that run reaches those hosts.
+
 **Further databases.** A service grant does not open the provider's further [`databases`](https://github.com/orimovo/kscript-libraries/blob/main/services/README.md#further-connections). The application lists each one that its program may reach, beside `kscript/sql`:
 
 ```json
@@ -134,7 +148,7 @@ A protocol failure or timeout discards the channel without replaying a request. 
 | Rule | Kept by |
 | --- | --- |
 | Only the application writes the list, only on `kscript/sql` beside `"service": true`: 1 to 16 names | The manifest check |
-| Each name is a right in the lock. A new one stops with `KS_LOCK_DRIFT` until `kscript lock` | The lock |
+| Each name is a right that `kscript.json` gives. `--locked` refuses a change of the list | The manifest and the lock |
 | `sql.on("other")` written in the source | The compiler: `KS_GRANT` |
 | A name that only the run knows, or a `sql.on` frame that a program or package sends itself | The host, before the provider gets anything: `KS_GRANT`. Also in a built program |
 | A frame with a mark that only the host writes, from any service call | The host: `KS_GRANT`, and `KS_READ_ONLY` from `hostServiceRead`. Test: [host_marks.rs](../tests/host_marks.rs) |
@@ -146,7 +160,7 @@ A protocol failure or timeout discards the channel without replaying a request. 
 
 ⚠️ The list is for the whole program, not for one package: every package that may call the service reaches every listed database. ⚠️ `redisNamed` and `jobsNamed` need no list. Test: [named_databases.rs](../tests/named_databases.rs).
 
-**Plain HTTP.** A provider asks another machine over TLS, and a server beside the program by name only where its settings turn `privateNetwork` on and the name leads to private addresses. An application can take both rules away for what it names, in the `kscript.json` of the project: `"allowPlainHttp": ["files", "http://search:7700"]`, up to 32 bucket names or exact origins, with no wildcard. ⚠️ For those, anything sent and received can be read and changed by anybody on the way, keys in headers included, and the address is not checked: a name may lead to any machine. `kscript lock` records the list and shows it for review, `--locked` refuses a change of it, a package that declares it is refused, and the host says a warning for each entry when it starts the provider. No program and no environment variable of yours can set it. Buckets that share one origin share the permission: naming one of them lets the provider reach that origin without TLS. `kscript test --service` does not pass the list, so tests keep the strict rules. In a setup of `kscript/run` for Docker, Meilisearch and RustFS turn `privateNetwork` on, which also lets Redis and PostgreSQL be reached without TLS on that network.
+**Plain HTTP.** A provider asks another machine over TLS, and a server beside the program by name only where its settings turn `privateNetwork` on and the name leads to private addresses. An application can take both rules away for what it names, in the `kscript.json` of the project: `"allowPlainHttp": ["files", "http://search:7700"]`, up to 32 bucket names or exact origins, with no wildcard. ⚠️ For those, anything sent and received can be read and changed by anybody on the way, keys in headers included, and the address is not checked: a name may lead to any machine. `--locked` refuses a change of it, a package that declares it is refused, and the host says a warning for each entry when it starts the provider. No program and no environment variable of yours can set it. Buckets that share one origin share the permission: naming one of them lets the provider reach that origin without TLS. `kscript test --service` does not pass the list, so tests keep the strict rules. In a setup of `kscript/run` for Docker, Meilisearch and RustFS turn `privateNetwork` on, which also lets Redis and PostgreSQL be reached without TLS on that network.
 
 **Shared state.** A connection has a fresh VM, so a cache, a lock or a rate limit needs state outside it. The `kscript/shared` package in kscript-libraries keeps it in the provider's `shared` store, under the same `--service` and `"service": true` grants. It adds no runtime primitive. The provider owns the clock. Lock leases expire, because a fatal limit skips `finally`, and a write fenced by a lease is refused once another holder could have it. Waits and database timeouts stay inside the request deadline. Full lock and limit tables refuse new keys. Keys and lease tokens are stored as digests, values as plain text. Every service-enabled library shares the key space. The [provider documentation](https://github.com/orimovo/kscript-libraries/blob/main/services/README.md) owns the limits.
 
@@ -182,7 +196,7 @@ A protocol failure or timeout discards the channel without replaying a request. 
 | Written in another package, without a host call | Needs none |
 | Written in another package, with a host call | `KS_GRANT` until `kscript/desktop` has the same right in `kscript.json` |
 
-A library of yours can get the same with `"handlers": true` in the application's manifest. The lock records it and `kscript lib why` shows it. Without it the [older rule](language.md#function-values-and-callbacks) holds: a library that calls functions needs every right that any function value of the application uses.
+A library of yours can get the same with `"handlers": true` in the application's manifest. `kscript tree --why` shows it. Without it the [older rule](language.md#function-values-and-callbacks) holds: a library that calls functions needs every right that any function value of the application uses.
 
 A package without `handlers` cannot hand a function on to a package that has them (`KS_GRANT`), as it could be yours and would run there with your rights and that package's arguments. This covers a function, also inside a list, a typed map or a record, unless it is written at that call. ⚠️ A function hidden in `any` or in an untyped `map` still passes, and so does one that a package gives back when it is asked. Trust a package with `handlers` as you trust the code it is given.
 

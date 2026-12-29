@@ -50,7 +50,7 @@ mod settings;
 #[cfg(all(feature = "host", feature = "ide"))]
 pub(crate) use settings::settings_plan;
 #[cfg(feature = "host")]
-pub(crate) use settings::{is_settings, settings_lock, settings_report};
+pub(crate) use settings::{is_settings, settings_report};
 mod exposure;
 mod filters;
 pub(crate) use exposure::library as model_library;
@@ -604,6 +604,8 @@ struct Context<'a> {
     // Scalar top-level `const` bindings that declared functions may read.
     // A repeated name maps to None and stays an ordinary duplicate binding.
     local_constants: Vec<HashMap<&'a str, Option<usize>>>,
+    /// The constants of imported files that they do not export.
+    private_constants: std::collections::HashSet<(usize, &'a str)>,
     /// Whether every result of a function is written: see `written.rs`.
     written: std::cell::RefCell<HashMap<usize, bool>>,
     /// The further databases that the application lists for this program.
@@ -1046,6 +1048,7 @@ impl<'a> Context<'a> {
             declarations: vec![],
             constants: vec![HashMap::new(); modules.len()],
             local_constants: vec![HashMap::new(); modules.len()],
+            private_constants: Default::default(),
             written: Default::default(),
             databases: modules
                 .iter()
@@ -1172,10 +1175,22 @@ impl<'a> Context<'a> {
         cx.finish_unions(first)?;
         for (owner, module) in modules.iter().enumerate().skip(first) {
             for (index, stmt) in module.stmts.iter().enumerate() {
-                let S::Constant { name, ty, value } = &stmt.kind else {
-                    continue;
+                let (name, ty, value, private) = match &stmt.kind {
+                    S::Constant { name, ty, value } => (name, ty, value, false),
+                    // A `const` of an imported file is held to the same
+                    // literals, and stays its own.
+                    S::Bind {
+                        mode,
+                        name,
+                        ty,
+                        value,
+                    } if owner != 0 && mode == "const" => (name, ty, value, true),
+                    _ => continue,
                 };
                 let key = name.as_str();
+                if private {
+                    cx.private_constants.insert((owner, key));
+                }
                 if module.imports.contains_key(key)
                     || cx.type_ids[owner].contains_key(key)
                     || cx.constants[owner].contains_key(key)
@@ -1261,7 +1276,7 @@ impl<'a> Context<'a> {
             err(
                 "KS_CONST",
                 at,
-                "An exported constant requires a scalar literal or enum member",
+                "A constant of a module requires a scalar literal or enum member",
             )
         })?;
         let kind = match declared {
@@ -1308,6 +1323,9 @@ impl<'a> Context<'a> {
                     return None;
                 };
                 let id = *self.modules[owner].imports.get(alias)?;
+                if self.private_constants.contains(&(id, name.as_str())) {
+                    return None;
+                }
                 self.constants[id].get(name.as_str()).copied()
             }
             _ => None,
@@ -5150,6 +5168,18 @@ impl Compiler<'_, '_> {
         }
         self.cx.enum_member(self.module, e)
     }
+    /// `alias.name` of a constant that the imported file does not export.
+    fn private_constant(&self, e: &Expr) -> bool {
+        let E::Property(base, name, false, _) = &e.kind else {
+            return false;
+        };
+        let E::Name(alias) = &base.kind else {
+            return false;
+        };
+        let owner = self.cx.modules[self.module].imports.get(alias);
+        owner.is_some_and(|&id| self.cx.private_constants.contains(&(id, name.as_str())))
+            && !self.scopes.iter().any(|s| s.contains_key(alias))
+    }
     fn inline_constant(&self, e: &Expr) -> Option<usize> {
         let entry = self
             .cx
@@ -5290,6 +5320,13 @@ impl Compiler<'_, '_> {
     fn build(&mut self, e: &Expr) -> Result<String> {
         if let Some(entry) = self.inline_constant(e) {
             return Ok(self.emit_constant(entry));
+        }
+        if self.private_constant(e) {
+            return Err(err(
+                "KS_PRIVATE",
+                span(e),
+                "Constant is private to its module",
+            ));
         }
         #[cfg(feature = "host")]
         if let Some(at) = self.settings_block(e) {

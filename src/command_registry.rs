@@ -535,12 +535,12 @@ impl<'a> Registry<'a> {
             if write {
                 return lock_program(graph).map(|_| ());
             }
-            let demand = if required {
-                Demand::Always
+            let mode = if required {
+                Mode::Locked
             } else {
-                Demand::Rights
+                Mode::IfPresent
             };
-            return verify(graph, false, Mode::Locked, demand).map(|_| ());
+            return verify(graph, false, mode);
         }
         let path = self
             .app

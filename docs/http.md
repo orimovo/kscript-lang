@@ -273,6 +273,7 @@ routes {
 | Rule | |
 | --- | --- |
 | The time | Written out, such as `30s` or `2m`. It counts from the start of the request. Guards still run inside the first five seconds |
+| Steps | 10,000,000 for each second of the time: 300,000,000 for `30s` ([limits](security.md#serving-http)) |
 | The request | The longer time counts once all of the request is in. A body over 1 MiB comes in only when the handler takes its file: the request then begins again, and the time counts from there. A request that asks for an upgrade keeps 5 seconds |
 | Workers | Such a program serves with 2 workers or more and says so as it starts. `--workers 1` is refused. It follows the [rules of more than one worker](security.md#serving-http) |
 | Room | Long requests never take the last worker. With none left, the next one gets 503 with `Retry-After` |

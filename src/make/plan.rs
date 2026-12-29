@@ -273,17 +273,6 @@ fn copy(from: &Path, to: &Path, files: &mut usize, bytes: &mut u64) -> Result<()
     Ok(())
 }
 
-/// Whether a package is not the one that the old lock holds. `kscript lock`
-/// accepts that, so a person has to run it.
-fn other_package(old: &str, new: &str) -> bool {
-    let read = |text| serde_json::from_str::<Value>(text).unwrap_or_default();
-    let (old, new) = (read(old), read(new));
-    let files = new["files"].as_object();
-    files.into_iter().flatten().any(|(file, record)| {
-        !record["manifest"]["name"].is_null() && *record != old["files"][file.as_str()]
-    })
-}
-
 /// The text files below `dir`, by their path from `root`.
 pub(super) fn gather(root: &Path, dir: &Path, files: &mut BTreeMap<String, String>) -> Result<()> {
     for entry in fs::read_dir(dir).map_err(|_| conflict())? {
@@ -507,8 +496,7 @@ impl Plan {
         Ok(())
     }
 
-    /// Refreshes the locks of the project where the new code brings neither a
-    /// package nor a right.
+    /// Refreshes the locks that the project has for the new code.
     fn locks(&mut self, root: &Path, stage: &Stage) -> Result<()> {
         // Everything else that comes next needs the locks.
         let after = std::mem::take(&mut self.next);
@@ -523,7 +511,7 @@ impl Plan {
                 }
             };
             if !exists(&path)? || !modules::regular(&path)?.is_file() {
-                // Only a person says yes to the rights in a first lock.
+                // A first lock is left to the person.
                 if test || self.migration {
                     later(self);
                 }
@@ -534,23 +522,11 @@ impl Plan {
                 let _ = fs::remove_file(stage.0.join(other));
             }
             stage.put(name, &old)?;
-            let Ok(result) = stage.call(root, args) else {
-                later(self);
-                continue;
-            };
-            let more = |line: &Value| !line["added"].is_null() || !line["rights"].is_null();
-            let programs = result["programs"].as_array();
-            if programs.into_iter().flatten().any(more) {
+            if stage.call(root, args).is_err() {
                 later(self);
                 continue;
             }
             let new = stage.read(name)?;
-            if other_package(&old, &new) {
-                self.notes
-                    .push(format!("A package differs from {name}. Review it first."));
-                later(self);
-                continue;
-            }
             if new != old {
                 self.changed.insert(name.to_owned(), (old, new));
             }

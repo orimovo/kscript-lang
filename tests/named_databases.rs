@@ -190,14 +190,14 @@ fn the_list_is_checked_and_locked() {
         let said = String::from_utf8_lossy(&output.stdout);
         assert!(said.contains("KS_MANIFEST"), "{said}");
     }
-    // One name more is a new right, which a person accepts with `kscript lock`.
+    // One name more differs from the lock.
     project.lists(json!(["reports"]));
     let (ok, said) = project.run("");
     assert!(ok, "{said}");
     project.lists(json!(["reports", "secret"]));
-    let (ok, said) = project.run("");
-    assert!(!ok && said.contains("KS_LOCK_DRIFT"), "{said}");
-    assert!(said.contains("database:secret"), "{said}");
+    let output = project.kscript(&["check", "main.kscript", "--locked"]);
+    let said = String::from_utf8_lossy(&output.stdout);
+    assert!(said.contains("KS_LOCK_DRIFT"), "{said}");
 }
 
 #[test]

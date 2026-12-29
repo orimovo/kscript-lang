@@ -113,11 +113,11 @@ kscript tree main.kscript --why acme/math
 kscript run main.kscript --locked
 ```
 
-The output field is `42`. Review and commit the lockfile. It is a library of your own, so a run takes an edit of it and renews the lock, also when the library holds a right. `--locked` stops on the edit. Editing `main.kscript` or other files of the application needs no new lock at all. Keep helpers private by omitting `export`. The compiler loads each reachable module once and binds calls to numeric function IDs before execution. A loop can call an imported function without resolving the package on every iteration. The [performance gate](performance.md) compares imported and local calls.
+The output field is `42`. Review and commit the lockfile. A run without `--locked` takes an edit of the library and writes the lock. `--locked` stops on the edit. Editing `main.kscript` or other files of the application needs no new lock at all. Keep helpers private by omitting `export`. The compiler loads each reachable module once and binds calls to numeric function IDs before execution. A loop can call an imported function without resolving the package on every iteration. The [performance gate](performance.md) compares imported and local calls.
 
 Only local source packages and relative source imports work today. See the [shop](../examples/shop/main.kscript) for money, named parameters and flags. Read the [lockfile trust boundary](security.md) before using external code.
 
-The `--why` query requires an intact lock even if you omit `--locked`. It walks the verified graph and returns one shortest chain, breaking ties by alias. Results include relative paths, version, local origin, source and manifest SHA-256 digests and effective grants. [Tests](../tests/packages.rs) cover shared dependencies and edits outside the reported chain.
+The `--why` query requires an exact lock even if you omit `--locked`. It walks the verified graph and returns one shortest chain, breaking ties by alias. Results include relative paths, version, local origin, source and manifest SHA-256 digests and effective grants. [Tests](../tests/packages.rs) cover shared dependencies and edits outside the reported chain.
 
 ### Give an independently authored library a host operation
 
@@ -343,7 +343,7 @@ $ kscript lib update
 | A package of your own | Stays |
 | Your program | The main program and each moved library are compiled with the new versions first. If that fails, nothing changes and you see the errors. A library that does not compile alone passes if a program or test that compiles uses it, or if it failed in the same way before. `--anyway` takes the versions, so that you can change your code after it |
 | `compiles` in the reply | Also said when nothing moved. `false` when the main program does not compile, or lacks a right. `null` without a main program |
-| `kscript.lock` and `kscript.dev.lock` | Both are renewed for the libraries that moved, or neither is. A lock that the project does not have is not made. `locks` in the reply says which happened |
+| `kscript.lock` and `kscript.dev.lock` | Both are renewed from the main program, and the development one from the tests too, or neither is. What only another program loads from a moved library is left out until that program runs or is locked. A lock that the project does not have is not made. `locks` in the reply says which happened |
 | All or nothing | A failure puts everything back. If the command is killed, the next `kscript lib get`, `add`, `why` or `update` repairs the folders |
 
 #### Your user-wide tools
@@ -371,9 +371,7 @@ $ kscript test
 
 | The locks stay as they were when | `locks.why` | Then |
 | --- | --- | --- |
-| A program or the tests would get a new right, or a moved library lacks one | `right`, with `package` and `rights` | Give the right in `kscript.json` if you want it, then run the commands in `locks.run` |
-| Something differs that the update did not move: `kscript.json` or a package of your own changed since the lock, or a lock cannot be read | `different` | Review it, then run the commands in `locks.run` |
-| The main program or a moved library does not compile, as after `--anyway`, or a listed program or the tests cannot be loaded. Errors of your other programs and tests do not count here | `compile` | Change your code, then run the commands in `locks.run` |
+| The main program or a moved library does not compile, as after `--anyway`, or the tests cannot be loaded | `compile` | Change your code, then run the commands in `locks.run` |
 | A lock cannot be written | `write` | Make it writable, then run the commands in `locks.run` |
 
 Tests: [library_updates.rs](../tests/library_updates.rs). Every pull request also moves the starters of the last release to the new build ([starter_upgrade.py](../tools/starter_upgrade.py)).
@@ -409,7 +407,7 @@ Three decisions stay independent.
 
 1. **Selection** filters dependencies and tools. Review the selected and omitted names in the command result.
 2. **Execution environment** defaults to `prod`. Use `--env dev`, `--env local`, `--env ci` or `KSCRIPT_ENV`. An explicit production setting blocks promotion. `build` and `emit-rust` require an explicit non-production flag to include developer code, even from a development shell. The labels `dev`, `local` and `ci` also mark source packages as development-only. Custom labels alone do not grant permissions.
-3. **Integrity** comes from reviewed graph locks. `kscript lock` writes `kscript.lock`. `kscript lock --env dev` writes `kscript.dev.lock` for non-production use. [One lock](#one-lock-for-a-project) covers every program of the project. The files cannot substitute for each other. Both cover the root manifest, so refresh and review both after changing declarations. The lock lists every package file with its SHA-256 and each import that crosses from the application into a package. The application's own files are not pinned: editing or reformatting them, or adding imports between them, never needs a lock refresh. Commands without `--locked` (`kscript main.kscript`, `run`, `serve`, `build`, `check`, `test`) refresh the lock when your own manifest or imports changed, such as a new dependency, a narrowed grant or a removed package. A new or widened grant is never refreshed silently: the run stops with `KS_LOCK_DRIFT` naming the grant (`fix: grant-widened`) and `kscript lock` accepts it. They print one structured notice on stderr (`KS_LOCK_UPDATED` with `added`, `removed`, `grants`). An edit of [a library of your own](#one-lock-for-a-project) refreshes too. Any other package that is still present never refreshes if any of its files moved, changed a byte or changed its manifest: it reports `KS_LOCK_DRIFT` with the package path. A missing lock, a stub, minified or foreign lock and a read-only checkout are never refreshed either. `--locked` and `kscript deploy` fail on any difference, so CI and production run only what was reviewed. Use `--locked` in CI and release builds.
+3. **Integrity** comes from locks. `kscript lock` writes `kscript.lock`. `kscript lock --env dev` writes `kscript.dev.lock` for non-production use. A run without `--locked` writes them too. [One lock](#one-lock-for-a-project) covers every program of the project. The files cannot substitute for each other. `--locked` and `kscript deploy` fail on any difference in a loaded package or in `kscript.json`, so CI and production run only what was committed. Use `--locked` in CI and release builds.
 
 ```mermaid
 flowchart TD
@@ -443,40 +441,40 @@ Tests: [project_root.rs](../tests/project_root.rs).
 
 ### One lock for a project
 
-Decided 24 December, and loosened 27 December for [a library of your own](#one-lock-for-a-project) by [the owner](security.md). The lock lies beside `kscript.json` and has a list of packages for each program. `kscript.dev.lock` also has one list for the tests.
+Decided 29 December 2026 by the owner, in place of the lock with a list of rights for each program ([what is no longer guaranteed](security.md#what-the-lock-and-the-file-host-no-longer-guarantee)). The lock lies beside `kscript.json`. It holds the digest of `kscript.json` and, for each package file that was loaded, the package's name and version and the digests of the file and of the package's manifest. `kscript.lock` is that of production, `kscript.dev.lock` that of development and the tests. It holds no right: grants live in `kscript.json` and are checked for each package when a program is compiled.
 
 | Command | Writes |
 | --- | --- |
-| `kscript lock` | The list of the main program, and reads every listed program and the tests again. A `kscript.dev.lock` that lists the main program, or the tests only, is renewed too. One that is not renewed is named in `development.kept`, with `why` |
-| `kscript lock scripts/import.kscript` | The list of that program |
-| `kscript lock --tests` | The list of the tests and `@example` blocks, in `kscript.dev.lock` only |
+| A run, build, check or test without `--locked` | What it loaded, into the lock of its environment. A project that loads no package gets no lock this way |
+| `kscript lock` | What the main program loads. A `kscript.dev.lock` that is there is renewed too, with the tests, and `development` in the reply says so |
+| `kscript lock scripts/import.kscript` | What that program loads |
+| `kscript lock --tests` | What the tests and `@example` blocks load, in `kscript.dev.lock` only |
 
-Add `--env dev` for the development lock of a program. The result names what each list gained or lost, with its rights.
+Add `--env dev` for the development lock of a program. A write keeps what only another program loads, as long as the file is there. To drop all of that, delete the lock and write it again.
 
-| You start a program or test | Without `--locked` | With `--locked` |
-| --- | --- | --- |
-| Its list is exact | Runs | Runs |
-| It has no list, or its imports changed, and every new package holds no right | Runs. The list is written | `KS_LOCK_DRIFT` |
-| A new package may read, listen, use a service or hold another right | `KS_LOCK_DRIFT` with `fix: grant-widened`. The help names the command | The same code |
-| A file of a library of your own changed | Runs. The list is written, `check` only passes | `KS_LOCK_DRIFT` with `fix: package-changed` |
-| A file, version, path or manifest of another package changed | `KS_LOCK_DRIFT` with `fix: package-changed` | The same code |
-| A right or `http` value got narrower | The main program writes it. Another program stops with `KS_LOCK_DRIFT` until then | `KS_LOCK_DRIFT` |
-| The project has no lock | Runs when no package holds a right, else `KS_LOCK_MISSING`. A run never creates one | `KS_LOCK_MISSING` |
+| With `--locked` | Then |
+| --- | --- |
+| Each loaded file and `kscript.json` are as the lock holds them | Runs |
+| A file, version or manifest of a loaded package differs, or a package is at another path | `KS_LOCK_DRIFT` with `fix: package-changed` |
+| A loaded package is not in the lock | `KS_LOCK_DRIFT` with `fix: package-unlisted` |
+| `kscript.json` differs, a wider or narrower grant or `http` entry included | `KS_LOCK_DRIFT` with `fix: manifest-changed` |
+| The lock is a stub, reformatted, from another environment or of an older form | `KS_LOCK_DRIFT` |
+| The project has no lock | `KS_LOCK_MISSING` |
+
+`--locked` does not look at the application's own files, so it passes a new or removed import between a file of yours and a package that the lock already holds. Entries that the program does not load are not looked at either.
 
 | Rule | Detail |
 | --- | --- |
-| Rights | A program holds those of the packages on its own list. A package that only another program or a test uses gives it nothing |
-| Shared packages | One record each. Only `kscript lock` changes the record of a package that the main program uses, except that a run takes an edit of a library of your own |
-| A library of your own | A folder that `dependencies` in `kscript.json` names with `path`, without the `pin` or publisher line that an installed copy has, and no `kscript/` name. A library of the same name from another folder is not it. A right that it gains still stops with `fix: grant-widened`. One that already holds a right runs edited code without a stop, also after `git pull`: `--locked` is the guard. `KS_LOCK_UPDATED` names it in `edited`. The shell and `-r` write no lock and name it too, with the lock in `kept`. Taking the `pin` line off an installed copy makes it your own |
-| Production | `kscript.lock` never holds the tests or a package with a `dev`, `local` or `ci` label. One that does is refused |
-| A program that is gone | Leaves the lock at the next `kscript lock`, which reports it. So does one whose folder got its own `kscript.json`, and a path that leaves the project is never read |
-| Spelling | A program is listed as its folder spells it, also where the file system takes `Main.kscript` for `main.kscript` |
-| The tests of a library | Are on no list of the project. One that needs a review, or runs with `--locked`, is locked by its file: `kscript lock libs/part/a.test.kscript --env dev`. Its `@example` blocks need none |
-| No main program | `kscript lock FILE` of the first program in the lock does what `kscript lock` does |
+| Without `--locked` | A difference is written. When the record of a package that the lock held is replaced, one line on stderr names the package. A package that somebody else changed, by hand or with `git pull`, is taken. An installed package keeps its `pin`, which is checked on every load |
+| Automation | Pass `--locked` on every command, from the first one on a fresh checkout: a command without it can rewrite the lock that the next one compares with |
+| Several processes | They write the lock one at a time and each keeps what the others wrote. No file for this stays in the project |
+| A lock that cannot be written | The program runs |
+| The tests of a library | Write and read the `kscript.dev.lock` of the project around it, without the digest of its `kscript.json` |
 | A project further down | Has its own lock. `kscript lock --tests` leaves its tests out, installed or not |
-| A test file | Is never added as a program by a run. `kscript lock price.test.kscript` still locks one that you start by itself |
 
-A lock with one program and no tests has schema version 1. The second list makes it version 2, with `programs` and `tests`. Tests: [project_locks.rs](../tests/project_locks.rs).
+The lock names no programs. The editor reads a program in a folder of the project when it is open, imported or a test, and no longer because a lock listed it, so a rename does not reach the others.
+
+`KSCRIPT_ENV`, `kscript` in `kscript.json`, `settings`, the `port` of `http` and of an environment, and the application's `check`, `fmt` and `agents` are outside the digest of `kscript.json`, so a change of them needs no new lock. A change of `log`, or of the `origin` or `headers` of an environment, changes it, and `--locked` refuses it. Tests: [project_locks.rs](../tests/project_locks.rs).
 
 ### Install and select tools
 
@@ -679,10 +677,9 @@ A script has no automatic access to the values of an environment. It gets one va
 
 | File | Holds | Never holds |
 | --- | --- | --- |
-| `kscript.lock` | For each program: the block, field, variable and type of each setting, and whether it is hidden or required | A value |
 | `kscript.command-deploy.lock` | The digest of `environments.kscript`, so a change of `env(set:)` or `config({..})` needs a new lock | Anything of a `.env` file |
 
-`kscript.json` is in each lock by its digest, without `settings`, `environments`, `log`, the `port` of `http` and the [`check`](formatting.md#levels-for-a-project) of the application. You change a value there without a new lock, but a change of `log` or `environments` still gives `KS_LOCK_DRIFT`. An [`origin`](security.md#loosening-http-defaults) is listed on its own, so a new one needs a lock. A new or changed field of a `settings` block needs one with `--locked`.
+`kscript.lock` holds `kscript.json` by its digest, without `settings`, the ports and the [`check`](formatting.md#levels-for-a-project) of the application, so you change those without a new lock. A change of `log`, or of the [`origin`](security.md#loosening-http-defaults) or headers of an environment, gives `KS_LOCK_DRIFT` with `--locked`. It holds no setting.
 
 ### Steps, reloads and local services
 
@@ -937,7 +934,7 @@ export import "kscript/routes" as routes
 | `kscript.lock` | The bundle's file with an `exports` map (member to identity), and for each naming file one edge per member, written as `web.html` |
 | A changed member or bundle | As for every library: `KS_LOCK_DRIFT`, or a run takes it when it is [your own](#one-lock-for-a-project) |
 | A member named for the first time | The lock refreshes by itself. `--locked` refuses |
-| [A second program](#one-lock-for-a-project) | The members it names are on its own list. One with a right needs `kscript lock FILE` |
+| [A second program](#one-lock-for-a-project) | The members it names join the lock of the project |
 | The bundle's own tests | Import it by its name, `import "acme/site" as web`. Its entry file by a relative path is `KS_REEXPORT` |
 
 `kscript tree FILE --why` shows such an edge with `via` and the bundle. The editor shows the true identity on hover and in completion.

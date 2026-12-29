@@ -277,7 +277,7 @@ fn a_refused_change_leaves_everything_as_it_was() {
         (r#"files.replace("full", "x")"#, "KS_GRANT"),
         (r#"files.append("full", "x")"#, "KS_GRANT"),
         (
-            r#"files.replace("a.txt", "x"->repeat(1048576) + "x")"#,
+            r#"files.append("a.txt", "x"->repeat(1048576) + "x")"#,
             "KS_VALUE_LIMIT",
         ),
     ] {
@@ -541,8 +541,8 @@ fn a_package_needs_the_delegation_for_each_operation() {
         let output = project.cli(&["lock", "main.kscript"]);
         assert_eq!(output.status.success(), allowed, "{grants}");
     }
-    // Adding the right to change files needs another look at the lock.
+    // A right to change files that is added differs from the lock.
     project.grant(json!(["read", "write", "edit"]));
-    let output = project.cli(&["check", "main.kscript"]);
+    let output = project.cli(&["check", "main.kscript", "--locked"]);
     assert_eq!(result(&output, true), Err("KS_LOCK_DRIFT".into()));
 }

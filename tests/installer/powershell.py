@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Runs install.ps1 against release hosts that redirect (tests/support/releases.py).
 
-Windows PowerShell on Windows, and pwsh elsewhere when it is there. The run is
-given the stand-in as its proxy and accepts its certificate, so nothing leaves
-the machine. What is downloaded and checked is up to the script itself.
+Windows PowerShell on Windows, and pwsh elsewhere when it is there. The curl
+that the script starts is given the stand-in as its proxy and its certificate,
+so nothing leaves the machine. What is downloaded and checked is up to the
+script itself.
 """
 import base64
 import hashlib
@@ -19,16 +20,6 @@ ROOT = Path(__file__).resolve().parents[2]
 WINDOWS = os.name == "nt"
 WRAPPER = """
 $ErrorActionPreference = 'Stop'
-# A compiled callback: a script block has no runspace on the thread that asks.
-Add-Type -TypeDefinition @'
-public static class StandIn {
-    public static void Trust() {
-        System.Net.ServicePointManager.ServerCertificateValidationCallback = (a, b, c, d) => true;
-    }
-}
-'@
-[StandIn]::Trust()
-[Net.WebRequest]::DefaultWebProxy = [Net.WebProxy]::new($env:https_proxy)
 try { & $env:KSCRIPT_TEST_SCRIPT -Production -NoModifyPath -Root $env:KSCRIPT_TEST_ROOT }
 catch { [Console]::Out.WriteLine($_.Exception.Message); exit 1 }
 """
@@ -69,13 +60,13 @@ def main():
         seen = run(work, shell, "follows", asset, digest, False)
         # Each of the two files is asked for, redirected and asked for again.
         assert len(seen["https"]) == 4 and seen["http"] == [], seen
-        assert "Insecure" not in seen["output"] and "mismatch" not in seen["output"], seen
+        assert "Could not download" not in seen["output"] and "mismatch" not in seen["output"], seen
         if WINDOWS:
             assert "KScript installer exited with 1" in seen["output"], seen
         print("ok follows-https")
 
         seen = run(work, shell, "plain", asset, digest, True)
-        assert seen["code"] != 0 and "Insecure release redirect" in seen["output"], seen
+        assert seen["code"] != 0 and "Could not download SHA256SUMS" in seen["output"], seen
         assert seen["https"] == ["SHA256SUMS"] and seen["http"] == [], seen
         print("ok refuses-plain-http")
 

@@ -63,11 +63,11 @@ pub(crate) use grants::Grants;
 pub(crate) use jobs::{WORK, Worker, load_worker};
 #[cfg(all(feature = "host", feature = "ide"))]
 pub(crate) use locks::file_name as lock_name;
-#[cfg(feature = "lsp")]
-pub(crate) use locks::recorded;
-pub(crate) use locks::{Demand, Mode, lock_auto, lock_program, verify, why};
+#[cfg_attr(not(feature = "testing"), allow(unused_imports))]
+pub(crate) use locks::{Mode, verify};
 #[cfg(feature = "testing")]
-pub(crate) use locks::{Reached, lock_tests, permitted};
+pub(crate) use locks::{Reached, lock_tests};
+pub(crate) use locks::{lock_auto, lock_program, why};
 use members::Loader;
 pub(crate) use members::{Member, word};
 use mistakes::Mistakes;
@@ -81,8 +81,6 @@ pub(crate) struct Project {
     pub(crate) root: PathBuf,
     /// `main` of the manifest.
     main: Option<String>,
-    /// The packages that only development may load.
-    dev: Vec<String>,
     /// The name of the library under test.
     #[cfg(feature = "host")]
     tested: Option<String>,
@@ -96,11 +94,9 @@ pub(crate) struct Project {
 
 impl Project {
     fn of(app: &Package) -> Self {
-        let labelled = app.dependencies.iter().filter(|(_, dep)| dep.dev_only());
         Self {
             root: app.root.clone(),
             main: app.main.clone(),
-            dev: labelled.map(|(name, _)| name.clone()).collect(),
             #[cfg(feature = "host")]
             tested: None,
             #[cfg(feature = "host")]
@@ -1356,7 +1352,7 @@ pub(crate) fn embedded(source: &str) -> Result<Module> {
         !matches!(
             s.kind,
             S::Fn(_) | S::Type(_) | S::AddOn(_) | S::Constant { .. }
-        )
+        ) && !matches!(&s.kind, S::Bind { mode, .. } if mode == "const")
     }) {
         return Err(error(
             "KS_MODULE_BODY",
@@ -3126,6 +3122,7 @@ impl<'a> Graph<'a> {
             match &stmt.kind {
                 S::Import { .. } | S::Reexport { .. } => {}
                 S::Fn(_) | S::Type(_) | S::AddOn(_) | S::Constant { .. } => {}
+                S::Bind { mode, .. } if mode == "const" => {}
                 // A view that is not exported is still only a function.
                 S::Bind { value, .. } if views_block(value) => {}
                 #[cfg(feature = "host")]
@@ -3137,7 +3134,7 @@ impl<'a> Graph<'a> {
                 _ if depth != 0 => {
                     return Err(here(error(
                         "KS_MODULE_BODY",
-                        "Imported modules may only declare functions, types, exported constants and imports",
+                        "Imported modules may only declare functions, types, constants and imports",
                     )));
                 }
                 _ => {}
@@ -3620,6 +3617,7 @@ pub(crate) fn project_root(dir: &Path) -> Result<Option<&Path>> {
         .find(|d| has_manifest(d).unwrap_or(false)))
 }
 
+#[cfg(feature = "testing")]
 /// Whether a program belongs to the project at `root`, without loading it.
 /// The folder of the program has to be there.
 pub(crate) fn in_project(root: &Path, program: &Path) -> Result<bool> {
@@ -7023,6 +7021,34 @@ mod tests {
         let graph = project.parse(&code).unwrap();
         let err = crate::compiler::compile(&graph).err().unwrap();
         assert_eq!(err["code"], "KS_PRIVATE");
+    }
+
+    #[test]
+    fn an_imported_file_keeps_a_constant_of_its_own() {
+        let project = Project::new();
+        project.write(MANIFEST, APP);
+        project.write(MANIFEST_PATH, LIB);
+        project.write(
+            INDEX,
+            "const step = 41\nexport fn answer(n: int = step): int { return n + 1 }",
+        );
+        let graph = project
+            .parse(&format!("{IMPORT}\necho math.answer()"))
+            .unwrap();
+        let compiled = crate::compiler::compile(&graph).unwrap();
+        assert_eq!(compiled.program.run().unwrap(), "42\n");
+        let graph = project.parse(&format!("{IMPORT}\necho math.step")).unwrap();
+        let err = crate::compiler::compile(&graph).err().unwrap();
+        assert_eq!(err["code"], "KS_PRIVATE");
+        // The literals are those of an exported one.
+        project.write(INDEX, "const step = [1]\nexport fn answer(): int => 1");
+        let graph = project.parse(IMPORT).unwrap();
+        let err = crate::compiler::compile(&graph).err().unwrap();
+        assert_eq!(err["code"], "KS_CONST");
+        for kept in ["let step = 1", "var step = 1", "echo 1"] {
+            project.write(INDEX, kept);
+            project.denied(IMPORT, "KS_MODULE_BODY");
+        }
     }
 
     #[test]

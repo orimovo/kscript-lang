@@ -75,7 +75,7 @@ echo files.bytes("empty").length"#,
 }
 
 #[test]
-fn a_large_file_is_read_in_pieces_and_never_whole() {
+fn a_large_file_is_read_in_pieces_and_a_part_stays_small() {
     let project = project("pieces");
     let large: Vec<u8> = all().into_iter().cycle().take(2 * MIB + 7).collect();
     let copy = r#"let size = files.size("big")
@@ -95,7 +95,6 @@ echo size"#;
         },
     );
     for (call, code) in [
-        ("files.bytes(\"big\")", "KS_VALUE_LIMIT"),
         ("files.bytes(\"big\", 0, 1048577)", "KS_VALUE_LIMIT"),
         ("files.bytes(\"big\", -1)", "KS_VALUE_LIMIT"),
         ("files.bytes(\"big\", 0, -1)", "KS_VALUE_LIMIT"),

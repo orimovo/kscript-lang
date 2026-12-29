@@ -279,11 +279,6 @@ fn testLockedFails() {
     assert(ran.code == 3 and ran.output == "once\n" and ran.errors->contains("KS_THROW"))
     assert(test.run("greet.kscript", args: ["--nothing"]).code == 2)
 }
-fn testUnlocked() {
-    let ran = test.run("greet.kscript")
-    assert(ran.code == 3 and ran.output == "")
-    assert(ran.errors->contains("KS_LOCK_DRIFT"))
-}
 fn testLockedNoRuns() {
     let ran = test.run("again.kscript")
     assert(ran.code == 3 and ran.errors->contains("KS_TEST_ONLY"))
@@ -305,8 +300,6 @@ fn main(times: int = 1): int {
 "#,
     );
     p.write("app/fails.kscript", "echo \"once\"\nthrow \"no\"\n");
-    // A script is locked as for `kscript FILE`, and before that it does not run.
-    p.passes(&["--filter", "testUnlocked"], 1);
     p.write(
         "app/again.kscript",
         "import \"kscript/test\" as test\necho test.run(\"fails.kscript\").code\n",

@@ -434,7 +434,7 @@ function Get-KScriptAsset($Name, $Limit) {
                        *(["--again"] if again else [])]
         else:
             text = lines(self.repin((REPO / "install.sh").read_text()))
-            text = text[:text.index("        if command -v curl")] + """
+            text = text[:text.index("        curl -q")] + """
         echo "$base/$1 $2" >> requests
         case "$base" in */kscript-lang/*) dir=lang ;; *) dir=libraries ;; esac
         cp "$dir/$1" "$temp/$1"

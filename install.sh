@@ -85,31 +85,10 @@ install_kscript() (
     temp=$(mktemp -d "${TMPDIR:-/tmp}/kscript.XXXXXXXX") || fail "Cannot create a temporary directory"
     trap 'rm -rf -- "$temp"' EXIT
     trap 'exit 1' HUP INT TERM
+    command -v curl >/dev/null 2>&1 ||
+        fail "Install curl, or use the standalone $asset from $base"
     download() {
-        if command -v curl >/dev/null 2>&1; then
-            curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 120 --max-filesize "$2" -o "$temp/$1" "$base/$1"
-        elif command -v wget >/dev/null 2>&1; then
-            case $(wget --version 2>/dev/null) in
-                "GNU Wget2 "*)
-                    # --https-only covers redirects here. No proxy: with one, Wget2
-                    # does not always keep a download on HTTPS. Who has one set
-                    # is told so, and not connected without it. Start files can name a
-                    # proxy that --no-proxy keeps: --no-config skips the user's, as curl -q
-                    # does, and the variable the one of the system.
-                    [ -z "${https_proxy:-}${HTTPS_PROXY:-}${http_proxy:-}${HTTP_PROXY:-}" ] ||
-                        fail "Wget2 cannot be used with a proxy. Install curl"
-                    SYSTEM_WGET2RC=/dev/null wget --no-config --https-only --no-proxy --timeout=60 --tries=2 -qO "$temp/$1" "$base/$1" &&
-                        [ -s "$temp/$1" ] ||
-                        fail "Could not download $1" ;;
-                "GNU Wget "*)
-                    # --https-only does not cover redirects. Plain HTTP gets a proxy that is not there.
-                    wget --https-only -e use_proxy=on -e http_proxy=http://127.0.0.1:1 -e no_proxy= \
-                        --timeout=60 --tries=2 -qO "$temp/$1" "$base/$1" ;;
-                *) fail "This wget cannot keep a download on HTTPS. Install curl or GNU Wget, or use the standalone $asset from $base" ;;
-            esac
-        else
-            fail "Use the standalone $asset from $base if curl and wget are unavailable"
-        fi
+        curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 120 --max-filesize "$2" -o "$temp/$1" "$base/$1"
         [ "$(wc -c < "$temp/$1")" -le "$2" ] || fail "Oversized $1"
     }
     verified() {

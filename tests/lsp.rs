@@ -2594,7 +2594,7 @@ echo plain";
     }
 
     #[test]
-    fn workspace_reads_tests_and_locked_programs_in_folders() {
+    fn workspace_reads_tests_in_folders_and_not_a_program_that_only_a_lock_saw() {
         use std::fs;
         let root = std::env::temp_dir()
             .canonicalize()
@@ -2651,9 +2651,9 @@ echo plain";
             supported.then_some(names)
         };
         if let Some(found) = names(".") {
-            let mut expected = vec!["inProgram"];
+            let mut expected: Vec<&str> = vec![];
             if cfg!(feature = "testing") {
-                expected = vec!["inLibrary", "inProgram", "inTest", "testA"];
+                expected = vec!["inLibrary", "inTest", "testA"];
             }
             assert_eq!(found, expected);
             // The project above a folder that was granted stays unread.

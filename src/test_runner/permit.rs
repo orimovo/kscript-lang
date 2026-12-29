@@ -1,6 +1,5 @@
 //! `tests.json`: the rights that the tests of a project ask for. It gives
-//! nothing by itself. `kscript test --permit` takes them, when the lock of the
-//! tests records the file as it is.
+//! nothing by itself. `kscript test --permit` takes them.
 
 use crate::{Result, json::json, modules};
 use serde_json::{Map, Value};
@@ -76,16 +75,6 @@ fn wrong(message: &str) -> Value {
     let mut error = crate::diagnostic("KS_TEST_PERMIT", message);
     error["file"] = json!(FILE);
     error
-}
-
-/// The digest of the file, or nothing when the project has none.
-pub(crate) fn digest(root: &Path) -> Result<Option<String>> {
-    Ok(text(root)?.map(|text| recorded(&text)))
-}
-
-/// A checkout on Windows may end each line with one byte more.
-fn recorded(text: &str) -> String {
-    modules::digest(&text.replace("\r\n", "\n"))
 }
 
 fn text(root: &Path) -> Result<Option<String>> {
@@ -236,11 +225,20 @@ fn hidden(root: &Path, folder: &Path) -> bool {
     })
 }
 
+/// Whether the file of `[NAME=]FILE` is written from a root.
+#[cfg(feature = "host")]
+fn absolute(value: &str) -> bool {
+    let named = value.split_once('=');
+    Path::new(value).is_absolute() || named.is_some_and(|(_, file)| Path::new(file).is_absolute())
+}
+
 /// The program that a flag with this value would start, read as the flag is.
 #[cfg(feature = "host")]
 fn program(key: &str, value: &str) -> Result<PathBuf> {
+    // The file is not looked for on PATH: whose PATH would the file mean?
     let found = match key {
-        "exec" => crate::process::named(value).map(|(_, path)| path),
+        "exec" if absolute(value) => crate::process::named(value).map(|(_, path)| path),
+        "exec" => Err(""),
         _ => crate::process::grant(value),
     };
     found.map_err(|_| wrong("A program in tests.json is the absolute path of one that is here"))
@@ -260,11 +258,6 @@ pub(super) fn take(root: &Path, environment: &str, given: &[String]) -> Result<P
     let Some(text) = text(&root)? else {
         return Err(wrong("--permit needs a tests.json beside kscript.json"));
     };
-    if modules::permitted(&root) != Some(recorded(&text)) {
-        let mut error = wrong("The lock of the tests does not record tests.json as it is");
-        error["help"] = json!("Review tests.json, then run kscript lock --tests.");
-        return Err(error);
-    }
     let found = chosen(&text, environment)?;
     let on = |key: &str| found.get(key).and_then(Value::as_bool) == Some(true);
     let mut permit = Permit {
