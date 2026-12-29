@@ -47,7 +47,7 @@ Evidence, remaining checks and next owner
 | `in`, `contains`, `==` compare an address as written: `::ffff:10.0.0.1` is not in `10.0.0.0/8`, so an IPv4 deny list misses the IPv6 form | Decide |
 | Terminal output keeps characters that change reading direction (U+202E); `src/terminal.rs` uses `is_control` | Decide |
 | `emit-rust` prints source text as it is | Decide |
-| macOS: a start that hangs in `spawn` holds every other start | Accept or add a deadline |
+| macOS: a start that hangs in `spawn` holds every other start, and `serve` takes no connection until it returns | Accept or add a deadline |
 | `written` in `src/runtime.rs` and lists of lists in `src/compiler/exposure.rs` have no test that fails (run: both wrong changes pass the suite) | A program that reaches them, or remove the second check |
 
 ### General (compiler and host)
@@ -85,7 +85,7 @@ Evidence, remaining checks and next owner
 | | Info: the HMAC key is not zeroized | Consider `zeroize` |
 | Catalogue decoupling, 17 December, release owner | A release CLI accepts a `prerelease`-signed index (static) | Pin the accepted channel at build time |
 | | Setup takes its rollback limit from the installed index, also when the publisher did not sign it; a leaked key that signed a very high tag blocks every update until uninstall (run) | Decide whether an update may ignore the tag of an index it just refused |
-| | A PR that lowers `catalogue.json` passes CI; only release and the raise bot refuse it (static) | `tools/catalogue.py check --not-older-than` against the base in the quick job |
+| | A PR that lowers `catalogue.json` passes CI; only a release refuses it (static) | `tools/catalogue.py check --not-older-than` against the base in the quick job |
 | | Sibling index and signature reads check metadata, then read (TOCTOU, unbounded read by a local writer); the signature still protects integrity | Open without following links, size cap |
 | | A new test file using `needs_released_catalogue!()` could miss the `KSCRIPT_REQUIRE_RELEASED_CATALOGUE` run and skip silently | `check.py` compares macro users with CI test lists |
 | | The raise bot's PR uses `GITHUB_TOKEN`, so CI does not start | App token or manual review |

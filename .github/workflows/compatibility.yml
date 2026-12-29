@@ -6,9 +6,9 @@ run-name: ${{ (github.event.schedule == '17 3 * * 0' || github.event_name == 'wo
 # - pinned: the release named by catalogue.json (the release gate)
 # - newest: the newest catalog/* release of kscript-libraries
 # - main: a catalogue built from kscript-libraries main
-# A failure blocks a release, not a PR. This workflow only reads: the issue and
-# the catalogue PR come from compatibility-publish.yml, so the release path can
-# call it with read-only permissions.
+# A failure blocks a release, not a PR. This workflow only reads: the issue
+# comes from compatibility-publish.yml, so the release path can call it with
+# read-only permissions.
 # The ecosystem job runs every kscript-libraries test and example against this
 # compiler and names each broken package, the failing check and its first
 # diagnostic code. It runs nightly. ci.yml calls it before a merge with the CLI
@@ -89,8 +89,8 @@ jobs:
           echo "newest=$newest" >> "$GITHUB_OUTPUT"
           echo 'matrix=["pinned","newest","main"]' >> "$GITHUB_OUTPUT"
           echo "$newest" > tested-catalogue
-      # The results workflow raises the pin to this tag and no other: a newer
-      # release may be out by the time this run ends.
+      # The results workflow names this tag and no other: a newer release may be
+      # out by the time this run ends.
       - if: inputs.pinned-only != true
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:

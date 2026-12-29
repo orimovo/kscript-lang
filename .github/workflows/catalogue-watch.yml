@@ -1,7 +1,7 @@
 name: New library catalogue
 # Starts the Catalogue compatibility run when kscript-libraries has published a
-# catalog/* release newer than catalogue.json. The results workflow raises the
-# pin. A release that a run has already seen is not started again: run
+# catalog/* release newer than catalogue.json, as an early warning: the results
+# workflow opens an issue when it fails. A release that a run has already seen is not started again: run
 # Catalogue compatibility by hand to retry it.
 # GitHub sends no workflow_run event for a run that the workflow token started,
 # so this also starts the results workflow for such a run once it has ended.

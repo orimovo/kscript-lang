@@ -27,18 +27,11 @@ merge_queue:
 
 # Stricter than the shared rule: a green pull request does not land by itself.
 # It lands once somebody has read it and set the label, or with `@mergifyio queue`.
-# The one exception is the compatibility job's catalogue raise.
 merge_protections_settings:
   auto_merge_conditions:
     - base~=^(main|master)$
     - -draft
     - -conflict
     - head-repo-full-name~=^orimovo/
-    - or:
-        - and:
-            - label=ready-to-land
-            - -author~=\[bot\]$
-        - and:
-            - author=github-actions[bot]
-            - head~=^fix/raise-catalogue-
-            - -files~=^(?!catalogue\.json$)
+    - label=ready-to-land
+    - -author~=\[bot\]$

@@ -98,21 +98,11 @@ class ReleaseWorkflowTests(unittest.TestCase):
             if "github.event_name" in line and "workflow_dispatch" in line:
                 self.assertIn("startsWith(github.ref, 'refs/tags/v')", line)
 
-    def test_a_catalogue_raise_runs_ci_and_the_site_build_under_the_required_check(self):
-        workflows = TOOLS.parent / ".github/workflows"
-        job = (workflows / "compatibility-publish.yml").read_text().split("\n  raise:\n")[1]
-        self.assertIn("      actions: write\n", job)
-        self.assertIn("\n  workflow_dispatch:\n", (workflows / "quick.yml").read_text())
-        self.assertLess(job.index("gh pr create"), job.index('gh workflow run quick.yml --ref "$branch"'))
-        self.assertLess(job.index("gh pr create"), job.index('gh workflow run ci.yml --ref "$branch"'))
-        ci = (workflows / "ci.yml").read_text()
-        self.assertIn("\n  workflow_dispatch:\n", ci)
-        self.assertIn("uses: ./.github/workflows/docs-site.yml", ci.split("\n  site:\n")[1].split("\n\n")[0])
-        self.assertRegex(ci.split("\n  ci-ok:\n")[1], r"needs: \[.*\bsite\b.*\]")
-
-    def test_a_raise_pins_only_the_catalogue_its_run_tested(self):
+    def test_the_catalogue_watch_warns_and_moves_no_pin(self):
         workflows = TOOLS.parent / ".github/workflows"
         published = (workflows / "compatibility-publish.yml").read_text(encoding="utf-8")
+        for absent in ("contents: write", "pull-requests: write", "gh pr create", "catalogue.py pin"):
+            self.assertNotIn(absent, published)
         pick = published.split("\n  newest:\n")[1].split("\n  report:\n")[0]
         self.assertNotIn("release list", pick)
         self.assertIn('gh run download "$RUN_ID" --name tested-catalogue', pick)
@@ -121,6 +111,21 @@ class ReleaseWorkflowTests(unittest.TestCase):
         watch = (workflows / "catalogue-watch.yml").read_text(encoding="utf-8")
         self.assertNotIn("secrets.", watch)
         self.assertIn("gh workflow run compatibility.yml --ref main -f catalogue_only=true", watch)
+
+    def test_a_cut_release_pins_the_newest_signed_catalogue_before_it_plans(self):
+        workflows = TOOLS.parent / ".github/workflows"
+        cut = (workflows / "cut-release.yml").read_text(encoding="utf-8")
+        job = cut.split("\n  catalogue:\n")[1].split("\n  plan:\n")[0]
+        self.assertIn("python3 -B tools/catalogue.py release $tags", job)
+        self.assertIn("KSCRIPT_CATALOGUE_PUBLIC_KEY: ${{ vars.KSCRIPT_CATALOGUE_PUBLIC_KEY }}", job)
+        self.assertNotIn("contents: write", job)
+        self.assertIn("    needs: catalogue\n", cut.split("\n  plan:\n")[1])
+        self.assertIn("    needs: [catalogue, plan]\n", cut.split("\n  stage:\n")[1])
+        self.assertIn("install.ps1 catalogue.json site/kscript.lock\n", cut.split("\n  stage:\n")[1])
+        release = (workflows / "release.yml").read_text(encoding="utf-8")
+        tested = release.split("\n  compatibility:\n")[1].split("\n  package:\n")[0]
+        self.assertIn("ref: ${{ inputs.candidate || github.sha }}", tested)
+        self.assertIn("pinned-only: true", tested)
 
     def test_publish_compares_every_platform_digest_before_publishing(self):
         text = (TOOLS.parent / ".github/workflows/release.yml").read_text(encoding="utf-8")
@@ -202,12 +207,15 @@ class PublishReleaseTests(unittest.TestCase):
         (self.root / "gh").chmod(0o755)
         (self.root / "tools").mkdir()
         (self.root / "image").mkdir()
-        shutil.copyfile(TOOLS / "cut_release.py", self.root / "tools/cut_release.py")
+        for tool in ("cut_release.py", "catalogue.py"):
+            shutil.copyfile(TOOLS / tool, self.root / "tools" / tool)
+        (self.root / "site").mkdir()
+        (self.root / "site/kscript.lock").write_text("{}")
         for path, value in fixture("1.9.8").items():
             (self.root / path).write_text(value)
         (self.root / "catalogue.json").write_text(f'{{"tag": "{TAG}", "sha256": "{SHA}"}}')
         self.git("init", "-b", "main")
-        self.git("add", "tools", "image", "Cargo.toml", "Cargo.lock", "install.sh", "install.ps1",
+        self.git("add", "tools", "image", "site", "Cargo.toml", "Cargo.lock", "install.sh", "install.ps1",
                  "catalogue.json")
         self.git("commit", "-m", "base")
         self.env["GITHUB_SHA"] = self.git("rev-parse", "HEAD")
@@ -290,6 +298,23 @@ class PublishReleaseTests(unittest.TestCase):
         (self.root / "install.sh").write_text((self.root / "install.sh").read_text() + "echo extra\n")
         self.git("commit", "--quiet", "--amend", "-am", "Release v1.9.9")
         self.assertFalse(released("v1.9.9", self.git("rev-parse", "HEAD")))
+
+    def test_a_release_commit_may_raise_the_catalogue_and_never_lower_it(self):
+        def release(tag):
+            self.git("switch", "--quiet", "--detach", "main")
+            (self.root / "catalogue.json").write_text(f'{{"tag": "{tag}", "sha256": "{"b" * 64}"}}')
+            (self.root / "site/kscript.lock").write_text('{"new": true}')
+            # The installers carry the pin of their release.
+            files = subprocess.run([sys.executable, "-B", "tools/cut_release.py", "--version=1.9.9", "--write"],
+                                   cwd=self.root, capture_output=True, text=True)
+            self.assertEqual(files.returncode, 0, files.stderr)
+            self.git("commit", "--quiet", "-am", "Release v1.9.9")
+            self.git("tag", "--force", "v1.9.9", "HEAD")
+            return subprocess.run(["bash", TOOLS / "require_released_commit.sh", "v1.9.9"], cwd=self.root,
+                                  env=self.env, capture_output=True).returncode == 0
+        self.git("update-ref", "refs/remotes/origin/main", "main")
+        self.assertTrue(release("catalog/2.1"))
+        self.assertFalse(release("catalog/0.9"))
 
     def test_next_cut_waits_until_the_release_tag_is_on_main(self):
         self.publish()

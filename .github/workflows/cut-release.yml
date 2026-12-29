@@ -21,7 +21,54 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # A release takes the newest signed library catalogue. The release run then
+  # tests the compiler against exactly this pin before it publishes anything.
+  catalogue:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      KSCRIPT_CATALOGUE_PUBLIC_KEY: ${{ vars.KSCRIPT_CATALOGUE_PUBLIC_KEY }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Pin the newest signed catalogue
+        id: pin
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tags=$(gh release list --repo orimovo/kscript-libraries --exclude-drafts --limit 100 \
+            --json tagName --jq '.[].tagName')
+          before=$(cat catalogue.json)
+          # shellcheck disable=SC2086
+          python3 -B tools/catalogue.py release $tags
+          if [[ "$(cat catalogue.json)" != "$before" ]]; then echo "moved=true" >> "$GITHUB_OUTPUT"; fi
+          # Kept now, before anything is built from the checkout.
+          mkdir -p "$RUNNER_TEMP/pin/site"
+          cp catalogue.json "$RUNNER_TEMP/pin/"
+      # It reads library sources, so it has no token.
+      - name: Lock the site again for a newer catalogue
+        if: steps.pin.outputs.moved == 'true'
+        run: |
+          set -euo pipefail
+          python3 -B tools/catalogue.py fetch --output target
+          cargo build --locked --features ide --bin kscript
+          KSCRIPT_CATALOG="$PWD/target/kscript-libraries-v1.json" \
+            python3 -B -c 'import sys; sys.path.insert(0, "tools"); import docs_site; docs_site.refresh_lock(docs_site.ROOT)'
+      - name: Keep the site lock for the release
+        run: |
+          set -euo pipefail
+          cp site/kscript.lock "$RUNNER_TEMP/pin/site/"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: release-catalogue
+          path: ${{ runner.temp }}/pin
+          if-no-files-found: error
+
   plan:
+    needs: catalogue
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 3
@@ -32,6 +79,17 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - &pin
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: release-catalogue
+          path: ${{ runner.temp }}/pin
+      - &place
+        name: Take the pin and the site lock, and nothing else
+        run: |
+          set -euo pipefail
+          cp "$RUNNER_TEMP/pin/catalogue.json" catalogue.json
+          cp "$RUNNER_TEMP/pin/site/kscript.lock" site/kscript.lock
       - id: plan
         name: Check the requested version and show its exact changes
         env:
@@ -60,12 +118,12 @@ jobs:
             echo 'A pull request moves the installer pins on main after the release is verified.'
             echo
             echo '```diff'
-            git diff -- Cargo.toml image/Cargo.toml Cargo.lock install.sh install.ps1
+            git diff -- Cargo.toml image/Cargo.toml Cargo.lock install.sh install.ps1 catalogue.json site/kscript.lock
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
   stage:
-    needs: plan
+    needs: [catalogue, plan]
     if: github.ref == 'refs/heads/main' && !inputs.dry-run
     runs-on: ubuntu-24.04
     timeout-minutes: 3
@@ -78,6 +136,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - *pin
+      - *place
       - id: commit
         name: Stage the version on a temporary branch
         env:
@@ -87,7 +147,7 @@ jobs:
           set -euo pipefail
           bash tools/require_release_base.sh
           python3 -B tools/cut_release.py --version="$VERSION" --write
-          git add -- Cargo.toml image/Cargo.toml Cargo.lock install.sh install.ps1
+          git add -- Cargo.toml image/Cargo.toml Cargo.lock install.sh install.ps1 catalogue.json site/kscript.lock
           git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
             commit -m "Release v$VERSION"
           branch="release/kscript-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
