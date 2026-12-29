@@ -732,9 +732,20 @@ fn a_locked_run_locks_its_children() {
         &p,
         &["assert(test.cli([\"check\", \"loose.kscript\"]).code == 0)"],
     );
+    let locked = |args: &[&str]| {
+        let out = p.command(args).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+    };
+    locked(&["lock", "--tests", "--env", "dev"]);
+    assert!(p.failures(&["--locked"]).is_empty(), "{}", p.test(&[]));
+    // A package that no test loads is not in a lock that only they wrote.
+    p.write(
+        "app/loose.kscript",
+        "import \"kscript/process\" as process\necho 1\n",
+    );
     assert!(p.failures(&[]).is_empty(), "{}", p.test(&[]));
-    let out = p.command(&["lock", "--tests", "--env", "dev"]).output();
-    assert!(out.unwrap().status.success());
+    fs::remove_file(p.0.join("app/kscript.dev.lock")).unwrap();
+    locked(&["lock", "--tests", "--env", "dev"]);
     assert_eq!(
         p.failures(&["--locked"]),
         ["KS_ASSERT"],
