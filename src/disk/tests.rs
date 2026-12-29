@@ -537,6 +537,50 @@ fn programs_that_share_a_folder_do_not_stop_each_other() {
     }
 }
 
+/// Many programs replace one name, replace, move and delete names of their own
+/// and delete the shared one, in one folder. A temporary file is named after its number, which the next
+/// new one gets, so no cleanup may reach the file of another program.
+#[test]
+fn many_that_replace_and_delete_take_no_file_from_each_other() {
+    const MANY: usize = 12;
+    let dir = Temp::new(&[]);
+    let root = Some(dir.0.clone());
+    let work = |one: usize| {
+        let none = None;
+        let folders = Folders {
+            read: &root,
+            write: &root,
+            edit: &root,
+            public: &none,
+            others: &[],
+        };
+        let mut failed = vec![];
+        for round in 0..300 {
+            let deadline = Instant::now() + Duration::from_secs(60);
+            let call = |name, args: [Val; 2]| call(name, &args, &folders, deadline).err();
+            let own = format!("own-{one}-{}", round % 3);
+            failed.extend(call("hostReplace", [text("shared"), text("x")]));
+            failed.extend(call("hostReplace", [text(&own), text("x")]));
+            let moved = format!("moved-{one}");
+            failed.extend(call("hostMove", [text(&own), text(&moved)]));
+            failed.extend(call("hostDelete", [text(&moved), Val::Bool(false)]));
+            failed.extend(call("hostDelete", [text("shared"), Val::Bool(false)]));
+        }
+        failed
+    };
+    let failed: Vec<_> = std::thread::scope(|scope| {
+        let work = &work;
+        let all: Vec<_> = (0..MANY)
+            .map(|one| scope.spawn(move || work(one)))
+            .collect();
+        all.into_iter()
+            .flat_map(|one| one.join().unwrap())
+            .collect()
+    });
+    assert_eq!(failed, Vec::<&str>::new());
+    assert!(dir.names().iter().all(|name| !unfinished(name)));
+}
+
 /// A second name does not refuse a file. A replacement gives the name a new
 /// file, and what is added reaches both names.
 #[cfg(unix)]
