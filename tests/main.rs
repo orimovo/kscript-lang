@@ -224,6 +224,7 @@ mod type_checks;
 mod typed_blocks;
 mod typed_errors;
 mod typed_forms;
+mod typed_maps;
 mod typed_readers;
 mod uncaught_problems;
 mod update;

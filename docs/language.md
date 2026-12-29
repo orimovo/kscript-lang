@@ -1713,7 +1713,42 @@ echo latest()->size()
 | Limits | 256 instances per declaration (`KS_LIMIT`). A declaration naming itself with other arguments (`next: Node<list<T>>`) is `KS_TYPE`; `next: Node<T>?` is fine |
 | Editor | `describe` lists `Page<Issue>` with its filled-in fields and `Page` with its `parameters`. Completion offers declared types inside `Page<` and the fields of a `Page<Issue>` value |
 
-Not built: explicit arguments in an expression, bounds on a struct variable, generic contracts, generic `type` and aliases, `map<K, V>`, `with [...]` on or naming a generic record, `requires` naming `T`, generic models, `json` mapping a bare generic, optional, union or function type arguments, function-typed fields that name `T`, and completing fields of `page.items[0]`. Tests: `tests/generics.rs` and `tests/completion.rs`.
+Not built: explicit arguments in an expression, bounds on a struct variable, generic contracts, generic `type` and aliases, `map<K, V>` ([`map<V>`](#typed-maps) has text keys), `with [...]` on or naming a generic record, `requires` naming `T`, generic models, `json` mapping a bare generic, optional, union or function type arguments, function-typed fields that name `T`, and completing fields of `page.items[0]`. Tests: `tests/generics.rs` and `tests/completion.rs`.
+
+### Typed maps
+
+`map<V>` is a map with text keys whose values are `V` (unreleased). It goes where `list<T>` goes, and `V` is one plain type, as `T` is. A bare `map` takes values of any type, as before.
+
+```kscript
+struct Book { title: string, pages: int = 1 }
+
+var shelf: map<Book> = {a: {title: "Dune"}}
+shelf["b"] = {title: "Emma", pages: 2}
+echo shelf.a.title                          // Dune
+echo shelf->get("b")?.pages                 // 2
+for key, book in shelf { echo "{key} {book.title}" }
+// a Dune
+// b Emma
+var stock: map<int> = {}
+stock->set("Dune", 3)
+echo stock->get("Emma", 0) + stock.Dune     // 3
+```
+
+| Rule | Detail |
+| --- | --- |
+| Keys | Always text, so there is no `map<K, V>`: it is `KS_TYPE` |
+| Written maps | Each value is checked where it is written, and a struct takes its defaults |
+| Other data | A `map`, an `any` value or parsed JSON is checked value by value where it enters. A struct is not a map of values (`KS_TYPE`) |
+| Reading | `m.k` and `m["k"]` are a `V`, and a missing key is `KS_KEY`. `get(k)` is `V?`, `get(k, other)` a `V`, `values()` a `list<V>`. `for key, value in m` gives a `V` |
+| Writing | `m.k = v`, `m[k] = v`, `set` and `merge` check what they add |
+| Order | As written, like any map |
+| Failures | A value that does not fit is named by its place, `[1].title` for the second entry: a path never carries a key, which is data |
+| Contracts | A `map<Store>` holds different structs that meet `Store`. Entries come only from a written map, `set`, `merge` and writes by key; another map is `KS_CONTRACT` |
+| Extensions | `fn size<T>(self: map<T>): int` takes a map of any type, `self: map<int>` only that one |
+
+Not built: a `set` or a `type` made on a map, and a map read from a form.
+
+Check: `cargo test --locked --all-features --test it typed_maps::`.
 
 ### Test assertions
 
@@ -2270,7 +2305,7 @@ echo show(Fake())
 | Grants | Dispatch adds no rights. The table is made in the calling module, and a library that calls it needs the [function value delegations](#function-values-and-callbacks) |
 | Editor | `item->` offers only the contract's methods |
 
-Tests: `contract` in `tests/records.rs`, `tests/generics.rs` and `tests/completion.rs`, and `app_file_grants`. Not built: optional or defaulted contract parameters, a contract inside `map<…>`, a contract composed with `with`.
+Tests: `contract` in `tests/records.rs`, `tests/generics.rs` and `tests/completion.rs`, `tests/typed_maps.rs` for a [`map<V>`](#typed-maps) of one, and `app_file_grants`. Not built: optional or defaulted contract parameters, a contract composed with `with`.
 
 ### Composition with `with [A, B]`
 
@@ -2326,7 +2361,7 @@ Libraries build routes, environments, models and queries from [typed blocks](blo
 | F14 live components, F16 policies | ✅ | [packages](packages.md) |
 | F17, F23 bootstrap and project folders | ✅ | [bootstrap](#bootstrap-and-project-folders) |
 | F19 doc comments and attributes | ✅ | [doc comments](blocks.md#doc-comments-and-attributes) |
-| F20 records, composition, generics | ✅ `interface`, `with [..]`, `list<T>`, generic functions. ❌ generic interfaces, `map<K, V>`, `is`, derived types | [records](#records-fields-defaults-methods-and-composition) |
+| F20 records, composition, generics | ✅ `interface`, `with [..]`, `list<T>`, `map<V>`, generic functions. ❌ generic interfaces, `map<K, V>`, `is`, derived types | [records](#records-fields-defaults-methods-and-composition) |
 | F21 value rules and flags | ✅ trim/lower/upper, flags, `pattern` | [value rules](#value-rules-and-flags) |
 
 ### Bootstrap and project folders

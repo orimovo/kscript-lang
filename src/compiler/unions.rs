@@ -240,7 +240,7 @@ impl<'a> Context<'a> {
         if !self.unions || matches!(actual, "null" | "bool") {
             return Ok(());
         }
-        let plain = |ty: &str| ty.trim_end_matches('?').trim_end_matches("[]").to_owned();
+        let plain = |ty: &str| innermost(ty).to_owned();
         let (from, to) = (rule_id(&plain(actual)), rule_id(&plain(expected)));
         if let (Some(from), Some(to)) = (from, to)
             && let (from, to) = (&self.program.rules[from], &self.program.rules[to])
@@ -374,14 +374,21 @@ impl Compiler<'_, '_> {
     /// `[a, b]` where a list of a type holding unions, or of a contract, is
     /// expected: each item enters with its own type, which the list would forget.
     pub(super) fn union_items(&mut self, e: &Expr, expected: &str) -> Result<Option<String>> {
-        let (E::List(items), Some(item)) = (&e.kind, item_rule(expected)) else {
+        let (E::List(items), Some(held)) = (&e.kind, self.cx.held_rule(expected)) else {
             return Ok(None);
         };
-        let kind = format!("#{item}");
-        let found = self.cx.holds_union(&kind, false, false);
-        if found.is_none() && self.cx.contract(&kind).is_none() || items.len() > 10000 {
+        let plain = expected.trim_end_matches('?');
+        let Some(item) = plain.strip_suffix("[]") else {
+            return Ok(None);
+        };
+        let held = format!("#{held}");
+        let found = self.cx.holds_union(&held, false, false);
+        // A list of maps is written out too, so that each value is.
+        let mapped = entry(item).is_some();
+        if !mapped && found.is_none() && self.cx.contract(&held).is_none() || items.len() > 10000 {
             return Ok(None);
         }
+        let kind = item.to_owned();
         for value in items {
             let actual = self.expr_for(value, &kind)?;
             self.cast(&actual, &kind, Some(value))?;

@@ -114,6 +114,8 @@ impl Compiler<'_, '_> {
         if range.is_some() && l.value.is_some() {
             return Err(err("KS_TYPE", span(e), "Use for key, value with a map"));
         }
+        // What the second name of `for key, value` holds.
+        let mut values = "any".to_owned();
         // A struct that comes in parts has a loop around the one for its items.
         let mut before = None;
         if range.is_none() {
@@ -150,6 +152,10 @@ impl Compiler<'_, '_> {
             let slot = self.slot()?;
             let t = before.unwrap_or_default();
             let (items, kind) = self.iterable(&t, e, l.value.is_some())?;
+            let typed = self.cx.underlying(&t);
+            if let Some(item) = crate::refinement::entry(typed.trim_end_matches('?')) {
+                values = self.item_kind(item);
+            }
             if let Some(method) = items {
                 let k = self.key(method);
                 self.emit(Op::Method(k as u32, 0));
@@ -176,7 +182,7 @@ impl Compiler<'_, '_> {
                 self.emit(Op::Load(counter));
                 self.emit(Op::Index);
                 self.emit(Op::Store(pair));
-                for (i, (name, kind)) in [(&l.name, kind.clone()), (value, "any".into())]
+                for (i, (name, kind)) in [(&l.name, kind.clone()), (value, values.clone())]
                     .into_iter()
                     .enumerate()
                 {
@@ -231,7 +237,7 @@ impl Compiler<'_, '_> {
         let base = underlying.trim_end_matches('?');
         let dynamic = base == "any" || base.contains('|');
         if pairs {
-            if !(dynamic || base == "map") {
+            if !(dynamic || receiver(base) == "map") {
                 return Err(err("KS_TYPE", span(e), "Use for key, value with a map"));
             }
             return Ok((Some("#pairs"), "string".into()));
@@ -242,6 +248,7 @@ impl Compiler<'_, '_> {
         Ok(match base {
             "list" => (None, "any".into()),
             "map" | "string" => (Some("#items"), "string".into()),
+            _ if entry(base).is_some() => (Some("#items"), "string".into()),
             _ if dynamic => (Some("#items"), "any".into()),
             _ => {
                 return Err(err(

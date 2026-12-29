@@ -740,10 +740,12 @@ impl<'a> Context<'a> {
         let closed = |kind: &str| {
             is_hidden(kind)
                 || kind.trim_end_matches('?') == "function"
-                || rule_id(kind).or_else(|| item_rule(kind)).is_some_and(|id| {
-                    let rule = &self.program.rules[id];
-                    rule.hidden || rule.base == "function"
-                })
+                || rule_id(kind)
+                    .or_else(|| self.held_rule(kind))
+                    .is_some_and(|id| {
+                        let rule = &self.program.rules[id];
+                        rule.hidden || rule.base == "function"
+                    })
         };
         if f.params
             .iter()
@@ -1107,8 +1109,8 @@ impl Compiler<'_, '_> {
         let guard = self.emit(Op::Guard(0, false));
         self.emit(Op::Load(kept));
         // A list of a declared type is checked through a rule of its own.
-        let checked = match item_rule(kind) {
-            Some(item) => format!("#{}?", self.cx.list_rule(item)),
+        let checked = match self.cx.container_rule(kind) {
+            Some(id) => format!("#{id}?"),
             None => kind.to_owned(),
         };
         let ty = self.key(&checked);
