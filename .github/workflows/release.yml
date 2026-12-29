@@ -61,6 +61,7 @@ jobs:
       ref: ${{ inputs.candidate || github.sha }}
       pinned-only: true
     permissions:
+      actions: read
       contents: read
 
   # Runs alongside candidate_ci to save time. publish requires both.
