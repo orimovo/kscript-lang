@@ -453,12 +453,12 @@ Rights, for every test of this run
   --app-data        The program's own folders, fresh for each test file
   --read-computer   Allow os.temp, os.user and os.machine
   --permit          Take the rights that tests.json beside kscript.json asks
-                    for, when kscript lock --tests recorded it
+                    for
 
 Nothing in a project gives a test a right without --permit. Examples in the
 code get none.
 --locked stops when the lock of the tests is missing or old. Write it with
-kscript lock --tests."#
+kscript lock --tests, or by a run without --locked."#
         }
         #[cfg(not(feature = "testing"))]
         "test" => {
@@ -493,10 +493,11 @@ or several files, checks each script, also one that nothing imports.
             r#"kscript lock [FILE] [--env dev|local|ci|prod]
   kscript lock --tests
 
-Write the dependency lock beside kscript.json. Use --locked on later checks.
+Write the lock beside kscript.json: the versions and digests of the packages
+that are loaded. A run without --locked writes it too.
 
-Without FILE     Every program of the project
-FILE             This program only
+Without FILE     The main program
+FILE             This program
 --tests          The tests, in the development lock only"#
         }
         "tree" => "kscript tree FILE [--why PACKAGE] [--locked]",

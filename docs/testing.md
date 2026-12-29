@@ -576,7 +576,7 @@ A package that reads files still needs its [`host` right](security.md#lock-depen
 
 On a terminal `PASS`, `FAIL` and `SKIP` are coloured, as the head of a mistake is; `NO_COLOR` turns that off and `FORCE_COLOR` turns it on. `kscript --ansi` or `kscript --no-ansi`, before the command, decides instead of both. Every case has `ms`, how long it ran. A case that took a second or more says so in the list for a person, and a JUnit report has the `time` of each. A failed case has `output` and a `diagnostic` with `code`, `file`, `start`, `end`, `span`, `callSite`, `why`, `help` and, for a comparison, `left`, `right` and `operator`. After a `throw` its `message` is the reason and `calls` lists [what called it](errors.md#uncaught-errors). A `TestFailure` with `expected` and `actual` has those too. One that [asked the app](security.md#asking-the-app-of-a-test) also has `requests`: the last 100 that printed or failed. They share 64 KiB of output, and one that was cut has `outputTruncated`.
 
-In CI, run `kscript test --env ci --locked`. `--locked` stops when `kscript.dev.lock` does not list exactly what the tests use. Write that list with [`kscript lock --tests`](packages.md#one-lock-for-a-project).
+In CI, run `kscript test --env ci --locked`. `--locked` stops when `kscript.dev.lock` does not hold what the tests load, or `kscript.json` changed. Write it with [`kscript lock --tests`](packages.md#one-lock-for-a-project).
 
 ## Keep the rights in a file
 
@@ -590,8 +590,7 @@ In CI, run `kscript test --env ci --locked`. `--locked` stops when `kscript.dev.
 ```
 
 ```sh
-kscript lock --tests      # after you reviewed the file
-kscript test --permit
+kscript test --permit     # after you reviewed the file
 ```
 
 | Key | Flag | Value |
