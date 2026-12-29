@@ -465,13 +465,17 @@ impl Rule {
             Val::Money(_, units) => (*units, false),
             Val::List(items) => (items.len() as i64, false),
             Val::Str(s) | Val::Email(s) | Val::Uuid(s) => (
-                s.chars().count() as i64,
-                self.text.binary_search_by(|t| t.as_str().cmp(s)).is_ok(),
+                s.count_chars() as i64,
+                self.text
+                    .binary_search_by(|t| t.as_bytes().cmp(s.as_bytes()))
+                    .is_ok(),
             ),
             // A checked handle includes its leading @ and is ASCII.
             Val::Handle(s) => (
                 (s.len() - 1) as i64,
-                self.text.binary_search_by(|v| v.as_str().cmp(s)).is_ok(),
+                self.text
+                    .binary_search_by(|v| v.as_bytes().cmp(s.as_bytes()))
+                    .is_ok(),
             ),
             _ => return None,
         })
