@@ -96,7 +96,7 @@ jobs:
       # A partial retry may have no producer in this attempt. Try the exact
       # download immediately on retries, then rebuild any missing profile.
       - if: github.run_attempt == '1'
-        uses: orimovo/scurry/wait-artifacts@cad158ecf17882cbeb1d6317bec6bf77b60ed153 # v0.3.0-beta.12
+        uses: orimovo/scurry/wait-artifacts@2cb6f95441e213f4e9bc6592b1afc3d5b637ceca # v0.3.0-beta.13
         continue-on-error: true
         with:
           # Every job shares the repository's GitHub API allowance.
