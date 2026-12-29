@@ -4,13 +4,13 @@ install_kscript() (
     set -eu
     unset candidate
     fail() { printf 'kscript install failed: %s\n' "$*" >&2; exit 1; }
-    version=0.19.0
+    version=0.20.0
     # Release candidates that no final release has ended, oldest first.
     libraries=https://github.com/orimovo/kscript-libraries/releases
     # The catalogue that each release was tested with, the final one and then the
     # newest candidate. cut_release.py copies them from catalogue.json.
-    pinned_tag=catalog/1231.1
-    pinned_sha256=df03cf691c397a3b072ce6e5ccd580d8f4f7578f4aadf909945e9dc9764b01b4
+    pinned_tag=catalog/1253.1
+    pinned_sha256=3c728aaf93d943013c888a69f6ba48f31e3d3bd26aa02ab1a8e5e15067083d12
     candidate_tag=catalog/1023.4
     candidate_sha256=3cedd58e3d3e6dc40b08122b61719cb6032ab478b732ad9c4bb5f9234d0ef411
     profile=dev
