@@ -318,6 +318,29 @@ fn grant(flags: &[String]) -> Result<()> {
     Ok(())
 }
 
+/// The rights, and `--read` of the project's own folder where the run names no
+/// folder to read: that of the library, for a test of a library. Without a
+/// kscript.json there is no project to say what its own files are.
+#[cfg(feature = "host")]
+fn with_own_files(grants: &[String], project: &modules::Project) -> Vec<String> {
+    let mut grants = grants.to_vec();
+    let given = grants
+        .chunks_exact(2)
+        .any(|pair| pair[0] == "--read" && crate::system::named_flag(&pair[1]).0.is_none());
+    let folder = project.folder.as_ref().unwrap_or(&project.root);
+    if !given
+        && modules::has_manifest(folder).unwrap_or(false)
+        && let Some(folder) = folder
+            .canonicalize()
+            .ok()
+            .and_then(|f| f.into_os_string().into_string().ok())
+    {
+        // First: what stands last is read as the folder of `--app-data`.
+        grants.splice(0..0, ["--read".to_owned(), folder]);
+    }
+    grants
+}
+
 /// Whether a project around the file is a library: one between it and the path
 /// that was given, or the folder that the run started in.
 fn under_library(file: &Path, given: &[&str]) -> bool {
@@ -589,6 +612,11 @@ fn suite(
         // A test of a library has no right of the computer it runs on.
         #[cfg(feature = "host")]
         crate::system::test_computer(run.computer && !library);
+        // The case reads the files of its own project. A script or a site that
+        // it starts gets only what the run was given.
+        #[cfg(feature = "host")]
+        grant(&with_own_files(&grants, &graph[0].project))?;
+        #[cfg(not(feature = "host"))]
         grant(&grants)?;
         #[cfg(feature = "host")]
         crate::test_app::offer(

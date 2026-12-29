@@ -315,6 +315,7 @@ Tests: [bodies](../src/bodies.rs), [host rules](../src/system/tests.rs), [provid
 
 | Rule | Detail |
 | --- | --- |
+| The project's own files | Decided 29 December 2026 by the owner. A case of a test file reads the folder of its `kscript.json` without a flag (that of the library, for a test of a library), where the run names no `--read` folder. It changes nothing there, an `@example` gets nothing, and a script or site that a case starts gets only what the run was given. ⚠️ No longer guaranteed: that a test without flags reads nothing. It reads every file of the project, `.env` and other hidden files included, also when an assistant or a CI job started it, and can print what it read. A library that the application gives `read` can do so in a test |
 | Source | Only the command line of `kscript test`: `--read`, `--write`, `--edit`, `--read-env`, `--app-data`, `--service`, `--exec`, `--listen`, `--connect` and `--downloads`. All are off by default, with the checks of `kscript run`. No file of a project or package gives one |
 | Programs | `--exec NAME=FILE` as for a run. A package still needs the delegation in `kscript.json`. ⚠️ Granting `kscript` itself, or a shell or an interpreter, gives a test every right of the person who runs it |
 | Network | `--listen` is loopback only. `--connect` is one numeric loopback or private endpoint. `--listen-public` is refused. A [fake client](testing.md#answer-calls-to-other-services) still answers first |

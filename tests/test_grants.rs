@@ -90,12 +90,32 @@ fn a_run_gives_every_case_its_folders_and_variables() {
          fn testWrite() { assert(host.save(\"b.txt\", \"new\")) }\n\
          fn testToken() { assert(host.token() == \"a secret value\") }",
     );
-    // Without the flags each one is refused, and the others still run.
+    // Without the flags each one fails, and the others still run. A read finds
+    // the files of the project alone, where there is no a.txt.
     let refused = p.run(&["test", "tests"]);
     assert_eq!(refused["result"]["failed"], 4, "{refused}");
     for case in refused["result"]["cases"].as_array().unwrap() {
-        assert_eq!(case["diagnostic"]["code"], "KS_GRANT", "{case}");
+        let read = case["name"].as_str().unwrap().starts_with("testRead");
+        let code = if read { "KS_FILE_MISSING" } else { "KS_GRANT" };
+        assert_eq!(case["diagnostic"]["code"], code, "{case}");
     }
+    // The project's own files need no flag, and nothing outside them.
+    p.write("own.txt", "mine");
+    p.test(
+        "tests/own.test.kscript",
+        "fn testOwn() { assert(host.load(\"own.txt\") == \"mine\") }\n\
+         fn testOutside() { assert(host.load(\"../own.txt\") == \"mine\") }\n\
+         fn testChange() { assert(host.save(\"new.txt\", \"x\")) }",
+    );
+    let own = p.run(&["test", "tests/own.test.kscript"]);
+    let codes: Vec<_> = own["result"]["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|case| case["diagnostic"]["code"].clone())
+        .collect();
+    assert_eq!(codes, [Value::Null, "KS_GRANT".into(), "KS_GRANT".into()]);
+    fs::remove_file(p.0.join("tests/own.test.kscript")).unwrap();
     assert_eq!(refused["result"]["grants"], Value::Null);
     let given = p.run(&[
         "test",

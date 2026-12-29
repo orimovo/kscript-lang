@@ -92,7 +92,8 @@ impl Project {
 fn the_file_gives_nothing_without_the_flag() {
     let p = Project::new(READS);
     p.permit(json!({"permit":{"read":"fixtures"}}));
-    assert_eq!(p.failures(&[]), ["KS_GRANT"]);
+    // The case reads its project, which has no a.txt at its root.
+    assert_eq!(p.failures(&[]), ["KS_FILE_MISSING"]);
     assert!(p.failures(&["--permit"]).is_empty());
     let report = p.kscript(&["test", "a.test.kscript", "--permit"]);
     assert_eq!(report["result"]["grants"]["permit"], "tests.json");
@@ -109,12 +110,12 @@ fn the_file_gives_nothing_without_the_flag() {
 fn a_changed_file_is_taken_as_it_is() {
     let p = Project::new(READS);
     p.permit(json!({"permit":{}}));
-    assert_eq!(p.failures(&["--permit"]), ["KS_GRANT"]);
+    assert_eq!(p.failures(&["--permit"]), ["KS_FILE_MISSING"]);
     p.permit(json!({"permit":{"read":"fixtures"}}));
     assert!(p.failures(&["--permit"]).is_empty());
     let lock = fs::read_to_string(p.0.join("app/kscript.dev.lock")).unwrap();
     assert!(!lock.contains("permit"), "{lock}");
-    assert_eq!(p.failures(&[]), ["KS_GRANT"]);
+    assert_eq!(p.failures(&[]), ["KS_FILE_MISSING"]);
 }
 
 #[test]
@@ -123,7 +124,10 @@ fn an_environment_lays_its_keys_over_the_top_ones() {
     p.permit(json!({"permit":{"read":"fixtures"},
         "environments":{"ci":{"permit":{"read":[]}},"dev":{"permit":{"read":"out"}}}}));
     assert!(p.failures(&["--permit"]).is_empty());
-    assert_eq!(p.failures(&["--env", "ci", "--permit"]), ["KS_GRANT"]);
+    assert_eq!(
+        p.failures(&["--env", "ci", "--permit"]),
+        ["KS_FILE_MISSING"]
+    );
     assert_eq!(
         p.failures(&["--env", "dev", "--permit"]),
         ["KS_FILE_MISSING"]
