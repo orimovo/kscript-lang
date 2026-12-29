@@ -72,5 +72,5 @@ jobs:
           preflight-early: true
           preflight-path: target/tests.tar.zst
           preflight-key: ${{ steps.identity.outputs.key }}
-          preflight-noninputs: progress site
+          preflight-noninputs: progress site PROGRESS.md SCRATCHPAD.md SUGGESTIONS.md
           preflight-exclude: site/locales

@@ -49,7 +49,7 @@ jobs:
           preflight: save
           preflight-early: true
           preflight-key: soak-host-fast-build-musl
-          preflight-noninputs: progress site tests
+          preflight-noninputs: progress site tests PROGRESS.md SCRATCHPAD.md SUGGESTIONS.md
           preflight-path: target/release/kscript
 
   site-cli:
@@ -80,5 +80,5 @@ jobs:
           preflight: save
           preflight-early: true
           preflight-key: docs-debug-ide-level-one
-          preflight-noninputs: progress site tests
+          preflight-noninputs: progress site tests PROGRESS.md SCRATCHPAD.md SUGGESTIONS.md
           preflight-path: target/debug/kscript

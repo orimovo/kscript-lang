@@ -150,14 +150,19 @@ def restore_main(cache, folder, expected, key):
 
 def arm_name(command, flags):
     # Include embedded docs, fixtures and catalogue pins as well as Cargo inputs.
-    # Only progress notes and site translations are outside the build.
+    notes = {b"PROGRESS.md", b"SCRATCHPAD.md", b"SUGGESTIONS.md"}
     image = os.environ["ImageVersion"]
     if not image:
         raise ValueError("Missing image version")
     files = subprocess.check_output(["git", "ls-tree", "-rz", "HEAD"])
     key = hashlib.sha256(json.dumps([identity(command, flags), image]).encode())
     for entry in files.split(b"\0"):
-        if entry and not entry.split(b"\t", 1)[1].startswith((b"site/locales/", b"progress/")):
+        if not entry:
+            continue
+        path = entry.split(b"\t", 1)[1]
+        if path in notes and entry.startswith(b"100644 blob "):
+            continue
+        if not path.startswith((b"site/locales/", b"progress/")):
             key.update(entry + b"\0")
     return "linux-arm64-dev-" + key.hexdigest()
 
