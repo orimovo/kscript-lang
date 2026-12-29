@@ -4,9 +4,9 @@
 use crate::{
     gc::Shared,
     system::{
-        Checked, Folders, Found, MOVED, Patience, Place, beside, changed, check, clear,
-        contents, entered, kept, look, open, opened, patient, place, plain, resolve, retry, send,
-        settled, since, take, temporary, unfinished, whole,
+        Checked, Folders, Found, MOVED, Patience, Place, beside, changed, check, clear, contents,
+        entered, kept, look, open, opened, patient, place, plain, resolve, retry, send, settled,
+        since, take, temporary, unfinished, whole,
     },
     values::{MAX_BYTES, MAX_ITEMS, Val},
 };

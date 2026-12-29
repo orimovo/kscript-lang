@@ -267,7 +267,6 @@ fn a_right_is_only_a_flag_of_the_start() {
     }
 }
 
-
 #[test]
 fn production_has_no_shell() {
     let project = Project::new("shell-prod");

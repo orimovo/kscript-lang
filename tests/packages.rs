@@ -123,10 +123,7 @@ fn explanation_checks_the_entire_graph_and_never_refreshes_the_lock() {
     assert!(!path.exists());
     let mut data = project.lock();
     let lock = fs::read_to_string(&path).unwrap();
-    for (name, before, after) in [
-        (HELPER, "42", "43"),
-        (MANIFEST, "1.2.3", "1.2.4"),
-    ] {
+    for (name, before, after) in [(HELPER, "42", "43"), (MANIFEST, "1.2.3", "1.2.4")] {
         let file = project.0.join(name);
         let original = fs::read_to_string(&file).unwrap();
         fs::write(&file, original.replace(before, after)).unwrap();

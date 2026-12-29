@@ -279,7 +279,10 @@ fn a_file_that_is_gone_or_outside_the_project_leaves_the_lock() {
     let manifest = p.text("kscript.json");
     let mut manifest: Value = serde_json::from_str(&manifest).unwrap();
     for gone in ["acme/disk", "acme/mid"] {
-        manifest["dependencies"].as_object_mut().unwrap().remove(gone);
+        manifest["dependencies"]
+            .as_object_mut()
+            .unwrap()
+            .remove(gone);
     }
     p.write("kscript.json", &manifest.to_string());
     p.run(&["run", "main.kscript"]).ok();
@@ -365,7 +368,10 @@ mod tests {
         p.passed(&["test", "--locked"]);
         assert_eq!(p.text(LOCK), production);
 
-        p.write("libs/other/index.kscript", "export fn one(): int => 2 + 0\n");
+        p.write(
+            "libs/other/index.kscript",
+            "export fn one(): int => 2 + 0\n",
+        );
         let fault = p.refused(&["test", "--locked"]);
         assert_eq!(fault["fix"], "package-changed", "{fault}");
         p.follow(&fault);

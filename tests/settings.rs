@@ -546,7 +546,6 @@ fn an_environment_is_chosen_for_a_reason_or_not_at_all() {
     assert_eq!(unknown["names"], json!(["demo", "staging"]));
 }
 
-
 #[test]
 fn a_delegated_package_reads_its_one_name_from_the_same_files() {
     let project = Project::new(

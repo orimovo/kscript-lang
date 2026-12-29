@@ -580,7 +580,6 @@ fn a_write_that_fails_takes_back_the_others() {
     assert_eq!(work.read("routes/web.kscript"), WEB);
 }
 
-
 #[test]
 fn a_package_beside_the_application_keeps_its_names() {
     let work = Work::site();

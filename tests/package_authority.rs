@@ -385,7 +385,6 @@ fn an_adapter_of_another_release_is_refused_by_name() {
     assert_eq!(refused["package"], "kscript/http", "{refused}");
 }
 
-
 #[test]
 fn a_named_import_carries_the_same_grants_as_an_alias() {
     let a = App::new();

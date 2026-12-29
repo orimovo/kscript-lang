@@ -65,9 +65,9 @@ pub(crate) use jobs::{WORK, Worker, load_worker};
 pub(crate) use locks::file_name as lock_name;
 #[cfg_attr(not(feature = "testing"), allow(unused_imports))]
 pub(crate) use locks::{Mode, verify};
-pub(crate) use locks::{lock_auto, lock_program, why};
 #[cfg(feature = "testing")]
 pub(crate) use locks::{Reached, lock_tests};
+pub(crate) use locks::{lock_auto, lock_program, why};
 use members::Loader;
 pub(crate) use members::{Member, word};
 use mistakes::Mistakes;

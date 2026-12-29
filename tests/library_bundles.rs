@@ -736,7 +736,6 @@ fn a_second_program_adds_the_members_it_names_to_the_lock() {
     p.ok(&["check", "other.kscript", "--locked"]);
 }
 
-
 #[test]
 fn the_tree_explains_a_member_by_its_bundle() {
     let p = Project::site();

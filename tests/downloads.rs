@@ -127,14 +127,17 @@ fn the_installer_needs_curl() {
         }
     }
     let script = concat!(env!("CARGO_MANIFEST_DIR"), "/install.sh");
-    let seen = release.run(
-        &["/bin/sh", script, "--production"],
-        Some(&tools),
-        false,
-    );
+    let seen = release.run(&["/bin/sh", script, "--production"], Some(&tools), false);
     assert_ne!(seen["code"], 0, "{seen}");
-    assert!(seen["output"].as_str().unwrap().contains("Install curl"), "{seen}");
-    assert_eq!((&seen["https"], &seen["http"]), (&json!([]), &json!([])), "{seen}");
+    assert!(
+        seen["output"].as_str().unwrap().contains("Install curl"),
+        "{seen}"
+    );
+    assert_eq!(
+        (&seen["https"], &seen["http"]),
+        (&json!([]), &json!([])),
+        "{seen}"
+    );
 }
 
 #[test]
