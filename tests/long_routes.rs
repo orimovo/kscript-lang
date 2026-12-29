@@ -333,6 +333,37 @@ fn once_free(mut request: impl FnMut() -> String) -> String {
     }
 }
 
+// A request for `/sort` that is at its sort. A long request holds its place
+// until its worker is done, so one that follows another is told the server is
+// busy and, as with `once_free`, is asked again.
+fn sorting(server: &Server) -> TcpStream {
+    let first_asked = Instant::now();
+    loop {
+        let stream = server.ask("/sort");
+        stream.set_nonblocking(true).unwrap();
+        let asked = Instant::now();
+        let mut said = vec![];
+        loop {
+            if let Ok(line) = server.lines.recv_timeout(Duration::from_millis(50)) {
+                if line.contains("sorting") {
+                    return stream;
+                }
+                said.push(line);
+            }
+            // Nothing is answered while it sorts, so an answer is a refusal.
+            if stream.peek(&mut [0]).is_ok() {
+                break;
+            }
+            assert!(asked.elapsed() < Duration::from_secs(30), "{said:?}");
+        }
+        stream.set_nonblocking(false).unwrap();
+        let text = answer(stream);
+        assert!(busy(&text), "{text} {said:?}");
+        assert!(first_asked.elapsed() < Duration::from_secs(5), "{text}");
+        thread::sleep(Duration::from_millis(100));
+    }
+}
+
 // The place of a long request is free again.
 fn freed(server: &Server) {
     let next = once_free(|| server.get("/probe"));
@@ -524,14 +555,15 @@ fn sorting(): string {
         all->push(P(big: big, z: n * 79 % 251))
         n += 1
     }
-    while all.length < 16000 {
+    // Few items, so that a slow runner is soon at the sort.
+    while all.length < 1000 {
         all = [all, all]->flatten()
     }
     web.note("sorting")
-    // Several times over, so that an optimised build is still at it as well.
+    // Many times over, so that an optimised build is still at it as well.
     var rounds = 0
     var length = 0
-    while rounds < 5 {
+    while rounds < 120 {
         let kept: set<P> = all
         length = kept.length
         rounds += 1
@@ -557,14 +589,7 @@ fn a_visitor_who_leaves_while_a_set_is_sorted_ends_only_that_request() {
     project.cli(&["lock", "main.kscript"]);
     let server = project.run(&[]);
     for _ in 0..3 {
-        let gone = server.ask("/sort");
-        // Lines of requests that were told the server is busy come between.
-        while !server
-            .lines
-            .recv_timeout(Duration::from_secs(30))
-            .unwrap()
-            .contains("sorting")
-        {}
+        let gone = sorting(&server);
         // The sort is at work, and the visitor leaves in the middle of it.
         settle();
         drop(gone);
