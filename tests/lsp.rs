@@ -3945,6 +3945,33 @@ echo plain";
     }
 
     #[test]
+    fn an_unimported_add_on_has_an_import_fix() {
+        let library = "export modifier loud on fn(..): string => next()\n";
+        let source = "fn g(): string->loud() => \"g\"\necho g()\n";
+        let (root, base) = block_workspace("add-on-import");
+        std::fs::write(root.join("lib.kscript"), library).unwrap();
+        std::fs::write(root.join("main.kscript"), source).unwrap();
+        let mut c = Client::launch_with(&mut cli(), Some(&root));
+        if c.initialize()["workspaceSymbolProvider"] != true {
+            c.finish();
+            return;
+        }
+        let uri = format!("{base}/main.kscript");
+        assert_eq!(c.open(&uri, source)[0]["code"], "KS_CALL");
+        let actions = c.request(
+            "textDocument/codeAction",
+            json!({"textDocument":{"uri":uri},"range":span(0,16,20),"context":{"only":["quickfix"]}}),
+        );
+        assert_eq!(
+            actions[0]["edit"]["changes"][&uri][0]["newText"],
+            "import \"./lib.kscript\" { loud }\n\n",
+            "{actions}"
+        );
+        c.finish();
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn completion_lists_the_add_ons_that_fit() {
         let library = "export modifier again<T> on fn(..): T => next()\nexport modifier loud on fn(..): string => next()\n";
         let source = "import './lib.kscript' { again, loud }\nfn f(n: int): int->again() => n\nfn g(): string->loud() => \"g\"\n";
