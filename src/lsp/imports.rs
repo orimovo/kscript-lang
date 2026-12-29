@@ -70,6 +70,20 @@ fn exports(source: &str) -> Vec<Export> {
             });
         }
     }
+    // An add-on has no symbol of its own.
+    for stmt in syntax::parse(source).unwrap_or_default() {
+        if let S::AddOn(a) = stmt.kind
+            && a.export
+            && a.body.is_some()
+        {
+            found.push(Export {
+                signature: format!("modifier {}", a.name),
+                name: a.name,
+                kind: "modifier",
+                docs: String::new(),
+            });
+        }
+    }
     found
 }
 
@@ -208,7 +222,11 @@ impl Server {
         let Some(items) = data["items"].as_array_mut() else {
             return;
         };
-        for offer in offers.iter().filter(|offer| !method(&offer.export)) {
+        for offer in offers
+            .iter()
+            // An add-on is written only after `->`, where it has its own list.
+            .filter(|offer| !method(&offer.export) && offer.export.kind != "modifier")
+        {
             let suffix = match offer.export.kind {
                 "function" if !called => "()",
                 _ => "",
@@ -228,6 +246,8 @@ impl Server {
         // The names that the mistakes are about, gathered first so that the
         // project is looked through once for all of them.
         let mut words: Vec<&str> = vec![];
+        // Those written after `->`, which alone can be add-ons.
+        let mut arrowed: Vec<&str> = vec![];
         for issue in &a.doc.issues {
             let code = issue["code"].as_str().unwrap_or_default();
             let at = |key: &str| issue[key].as_u64().map_or(usize::MAX, |n| n as usize);
@@ -241,6 +261,10 @@ impl Server {
             let Some(text) = a.source.get(start..end) else {
                 continue;
             };
+            // The span of an add-on begins at its `->`.
+            if let Some(name) = text.strip_prefix("->") {
+                arrowed.extend(name.trim_start().split(['(', '<', '?']).next());
+            }
             words.extend(
                 text.split(|c: char| !(c.is_alphanumeric() || c == '_'))
                     .filter(|w| !w.is_empty())
@@ -254,6 +278,9 @@ impl Server {
         words.dedup();
         self.offers(uri, a, |name| words.binary_search(&name).is_ok())
             .iter()
+            .filter(|offer| {
+                offer.export.kind != "modifier" || arrowed.contains(&offer.export.name.as_str())
+            })
             .take(MAX_FIXES)
             .map(|offer| {
                 let (span, edit) = a.import_edit(&offer.spec, &offer.export.name);
