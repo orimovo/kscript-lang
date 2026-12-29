@@ -20,6 +20,17 @@ use std::{
 /// Set for such a process. It names the folder of built programs, or nothing.
 pub(crate) const GUARD: &str = "KSCRIPT_TEST_GUARD";
 
+/// The runner's own `SystemRoot`, for the guard alone: the variables of a
+/// program must not choose which `taskkill.exe` ends it.
+const SYSTEM_ROOT: &str = "KSCRIPT_TEST_SYSTEM_ROOT";
+
+/// Gives it to a guard, after the variables of its program.
+pub(super) fn own_root(guard: &mut Command) {
+    if let Some(root) = std::env::var_os("SystemRoot").filter(|_| cfg!(windows)) {
+        guard.env(SYSTEM_ROOT, root);
+    }
+}
+
 /// The same for a program of `process.run`: it gets only its own variables.
 pub(super) const PLAIN: &str = "process";
 /// One of `process.start`: what it leaves running ends with it too.
@@ -51,6 +62,7 @@ pub(super) fn over(command: &Command, folder: Option<PathBuf>) -> std::io::Resul
         guard.current_dir(at);
     }
     guard.env(GUARD, folder.unwrap_or_default());
+    own_root(&mut guard);
     Ok(guard)
 }
 
@@ -95,7 +107,11 @@ pub(crate) fn watch_over(folder: OsString) -> ! {
         std::process::exit(130);
     };
     let mut command = Command::new(program);
-    command.args(words).env_remove(GUARD).stdin(Stdio::piped());
+    command
+        .args(words)
+        .env_remove(GUARD)
+        .env_remove(SYSTEM_ROOT);
+    command.stdin(Stdio::piped());
     if plain {
         // The guard was told which version to be. The program was not.
         command.env_remove("KSCRIPT_USE");
@@ -216,7 +232,9 @@ fn started_by(parent: u32) -> Vec<u32> {
 
 #[cfg(windows)]
 pub(super) fn stop(child: &mut std::process::Child) {
-    let root = std::env::var_os("SystemRoot").map(PathBuf::from);
+    // In a guard, the variables are those of its program.
+    let root = std::env::var_os(SYSTEM_ROOT).or_else(|| std::env::var_os("SystemRoot"));
+    let root = root.map(PathBuf::from);
     if let Some(root) = root.filter(|root| root.is_absolute()) {
         let _ = Command::new(root.join(r"System32\taskkill.exe"))
             .args(["/T", "/F", "/PID", &child.id().to_string()])

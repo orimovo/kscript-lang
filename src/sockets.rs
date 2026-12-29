@@ -736,12 +736,18 @@ impl Reply {
         self.bytes.capacity().max(next)
     }
 
-    /// False once all of it is out or no more can be. A file that changed ends
-    /// the reply short of its declared length.
+    /// False once no more can be sent, or all of it is out and its connection
+    /// ends with it. A file that changed ends the reply short of its declared
+    /// length. A connection that stays goes back to the host with nothing left
+    /// to send.
     fn refill(&mut self) -> bool {
         for _ in 0..16 {
             let next = self.rest.as_mut().map(|rest| rest.next(&mut self.bytes));
             self.sent = 0;
+            if matches!(next, Some(Ok(false))) && self.again.is_some() {
+                self.bytes.clear();
+                return true;
+            }
             if !matches!(next, Some(Ok(true))) {
                 let _ = crate::system::end(&self.stream);
                 return false;
