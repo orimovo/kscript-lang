@@ -53,7 +53,12 @@ def main():
         "https://github.com/nextest-rs/nextest/releases/download/"
         f"cargo-nextest-{VERSION}/cargo-nextest-{VERSION}-{target}.tar.gz"
     )
-    data = download(url)
+    cache = os.environ.get("KSCRIPT_TEST_DOWNLOADS")
+    if cache:
+        from ci_downloads import asset
+        data = asset(cache, "nextest.tar.gz", 64 * 1024 * 1024, lambda: download(url))
+    else:
+        data = download(url)
     if hashlib.sha256(data).hexdigest() != digest:
         sys.exit("cargo-nextest archive does not match its pinned digest")
     name = "cargo-nextest.exe" if sys.platform == "win32" else "cargo-nextest"

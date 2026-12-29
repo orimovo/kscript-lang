@@ -73,6 +73,50 @@ class CatalogueTest(unittest.TestCase):
                         c.fetch(pin, Path(d), opener, with_services=True)
                     self.assertEqual(list(Path(d).iterdir()), [])
 
+    def test_cached_catalogue_still_checks_the_publisher_and_pin(self):
+        pin, files = release(signed=True)
+        requests = []
+
+        def opener(request, **_):
+            asset = request.full_url.rsplit("/", 1)[1]
+            requests.append(asset)
+            return Response(files[asset])
+
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, RUNNER_TEMP=tmp):
+            cache = Path(tmp) / "kscript-test-downloads"
+            cold = c.fetch(pin, Path(tmp) / "cold", opener, cache="write")
+            self.assertCountEqual(requests, files)
+            self.assertEqual({p.name for p in cache.iterdir()}, set(cold))
+            requests.clear()
+            self.assertEqual(c.fetch(pin, Path(tmp) / "warm", opener, cache="read"), cold)
+            self.assertEqual(requests, ["SHA256SUMS"])
+            (cache / c.EDITOR).unlink()
+            requests.clear()
+            self.assertEqual(c.fetch(pin, Path(tmp) / "partial", opener, cache="read"), cold)
+            self.assertEqual(requests, ["SHA256SUMS", c.EDITOR])
+            for name, bad in [(c.CATALOG, b"changed"), (c.SIGNATURE, b"x" * 64),
+                              (c.SIGNATURE, bytes(65)), (c.INDEX, b"changed")]:
+                (cache / name).write_bytes(bad)
+                with self.subTest(name), self.assertRaises(ValueError):
+                    c.fetch(pin, Path(tmp) / "bad", opener, cache="read")
+                self.assertFalse((Path(tmp) / "bad").exists())
+                (cache / name).write_bytes(files[name])
+            if os.name != "nt":
+                (cache / c.INDEX).unlink()
+                (cache / c.INDEX).symlink_to(Path(tmp) / "warm" / c.INDEX)
+                with self.assertRaises(ValueError):
+                    c.fetch(pin, Path(tmp) / "bad", opener, cache="read")
+
+    def test_service_and_unpinned_downloads_never_use_the_test_cache(self):
+        pin, files = release(signed=True)
+        with mock.patch.dict(os.environ, KSCRIPT_TEST_DOWNLOADS="read"), \
+                mock.patch.object(c, "load_pin", return_value=pin), \
+                mock.patch.object(c, "download", return_value=files["SHA256SUMS"]), \
+                mock.patch.object(c, "fetch") as fetch:
+            for args in (["--services"], ["--tag", TAG]):
+                c.main(["fetch", "--output", "target", *args])
+                self.assertIsNone(fetch.call_args.kwargs["cache"])
+
     def test_refuses_mismatches(self):
         pin, files = release()
         cases = {

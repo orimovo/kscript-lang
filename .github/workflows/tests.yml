@@ -120,8 +120,22 @@ jobs:
         env:
           WORKER: ${{ runner.environment }}
         run: bash tools/archive_toolchain.sh
+      - &mac-downloads
+        name: Restore raw test downloads
+        id: downloads
+        if: runner.os == 'macOS' && runner.environment == 'github-hosted' && !inputs.candidate
+        continue-on-error: true
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: &download-path ${{ runner.temp }}/kscript-test-downloads
+          key: &download-key mac-test-downloads-v1-${{ runner.arch }}-${{ hashFiles('catalogue.json', 'tools/nextest.py', 'tools/catalogue.py', 'tools/ci_downloads.py') }}
       - &install-nextest
         name: Install cargo-nextest by digest
+        env: &download-mode
+          # Never use a prefix match or a partial restore.
+          KSCRIPT_TEST_DOWNLOADS: >-
+            ${{ steps.downloads.outcome == 'success' &&
+                (steps.downloads.outputs.cache-hit == 'true' && 'read' || env.STAGE_TEST_DOWNLOADS) || '' }}
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/nextest.py
       - id: identity
         if: >-
@@ -318,10 +332,32 @@ jobs:
           shared-key: frontend-frontend
           # The archive producer is the sole writer on main.
           save-if: false
+      - *mac-downloads
+      - name: Choose a single writer on a cold main run
+        id: writer
+        if: >-
+          github.event_name == 'push' && github.ref == 'refs/heads/main' && !inputs.candidate &&
+          runner.os == 'macOS' && runner.environment == 'github-hosted' &&
+          matrix.suite == 'default' && matrix.shard == 1 &&
+          steps.downloads.outcome == 'success' && !steps.downloads.outputs.cache-matched-key
+        shell: bash
+        run: |
+          dir="$RUNNER_TEMP/kscript-test-downloads"
+          if [[ ! -e "$dir" && ! -L "$dir" ]]; then
+            echo 'STAGE_TEST_DOWNLOADS=write' >> "$GITHUB_ENV"
+          fi
       # After rust-cache: a partial cache restore empties target/.
       - name: Fetch the catalogue named by catalogue.json
+        env: *download-mode
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/catalogue.py fetch --output target
       - *install-nextest
+      - name: Save raw downloads after both verifications
+        if: steps.writer.outcome == 'success' && env.STAGE_TEST_DOWNLOADS == 'write'
+        continue-on-error: true
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: *download-path
+          key: *download-key
       # The other crates with tests. Cargo leaves them out unless they are named, so
       # tools/check.py asks for each of them.
       - if: matrix.suite == 'default' && matrix.shard == 2
@@ -565,7 +601,9 @@ jobs:
       - *test-checkout
       - if: runner.os == 'Linux'
         run: rustup target add x86_64-unknown-linux-musl
+      - *mac-downloads
       - if: startsWith(matrix.check, 'tests')
+        env: *download-mode
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/nextest.py
       - id: identity
         if: >-
@@ -595,6 +633,7 @@ jobs:
           shared-key: frontend-frontend
           save-if: false
       - run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/catalogue.py fetch --output target
+        env: *download-mode
       - if: matrix.check == 'lint'
         run: cargo fmt --all --check
       - if: matrix.check == 'lint'
@@ -655,8 +694,10 @@ jobs:
       - *test-checkout
       - *test-toolchain
       - *native-compiler
+      - *mac-downloads
       - *install-nextest
       - run: python3 -B tools/catalogue.py fetch --output target
+        env: *download-mode
       - uses: orimovo/scurry@latest
         env:
           KSCRIPT_TEST_DOCS_DIR: ${{ runner.temp }}/docs-${{ matrix.worker }}

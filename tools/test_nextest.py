@@ -1,4 +1,7 @@
+from hashlib import sha256
 import os
+import sys
+import tarfile
 import tempfile
 import unittest
 from pathlib import Path
@@ -7,6 +10,7 @@ from io import BytesIO
 from unittest.mock import patch
 from urllib.error import HTTPError, URLError
 
+import nextest
 from nextest import download, install
 
 
@@ -52,6 +56,31 @@ class Install(unittest.TestCase):
                 download("url")
             self.assertEqual(fetch.call_count, attempts)
             self.assertLessEqual(sum(call.kwargs["timeout"] for call in fetch.call_args_list), 60)
+
+    @patch("nextest.download")
+    def test_cached_archive_verified_before_extraction(self, fetch):
+        compressed = BytesIO()
+        with tarfile.open(fileobj=compressed, mode="w:gz") as archive:
+            member = tarfile.TarInfo("cargo-nextest.exe" if sys.platform == "win32" else "cargo-nextest")
+            member.size = 4
+            archive.addfile(member, BytesIO(b"tool"))
+        fetch.return_value = compressed.getvalue()
+        pin = ("test", sha256(fetch.return_value).hexdigest())
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(nextest.PINS, {sys.platform: pin}), \
+                patch.dict(os.environ, RUNNER_TEMP=tmp, CARGO_HOME=tmp, KSCRIPT_TEST_DOWNLOADS="write"):
+            nextest.main()
+            os.environ["KSCRIPT_TEST_DOWNLOADS"] = "read"
+            dest = Path(tmp) / "bin" / member.name
+            dest.unlink()
+            nextest.main()
+            self.assertEqual(dest.read_bytes(), b"tool")
+            fetch.assert_called_once()
+            path = Path(tmp) / "kscript-test-downloads" / "nextest.tar.gz"
+            path.write_bytes(b"changed")
+            with self.assertRaisesRegex(SystemExit, "pinned digest"):
+                nextest.main()
+            self.assertEqual(dest.read_bytes(), b"tool")
+            fetch.assert_called_once()
 
     def test_writes_when_missing_or_different(self):
         with tempfile.TemporaryDirectory() as tmp:
