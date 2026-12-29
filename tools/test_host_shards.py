@@ -16,18 +16,16 @@ class HostShards(unittest.TestCase):
         self.assertEqual(config.count("priority ="), 2)
         self.assertNotIn("threads-required", config)
 
-    def test_unbatched_windows_estimates_change_placement_only(self):
+    def test_linux_and_windows_push_estimates_change_placement_only(self):
         name = "struct_unions::a_value_checked_as_another_struct_is_no_longer_the_member"
-        for platform in ("linux", "win32"):
+        for platform, count in (("linux", 11), ("win32", 16)):
             ordinary = default_durations(platform)
             push = default_durations(platform, unbatched=True)
-            if platform != "win32":
-                self.assertEqual(push, ordinary)
-                continue
             self.assertGreater(push[name], ordinary[name])
-            cases = [("it", key) for key in ordinary] + [("it", "new"), ("lib", "new")]
+            cases = [("it", key) for key in push] + [("it", "new"), ("lib", "new")]
             for times in (ordinary, push):
-                shards = [partition(cases, times, i, 16, default=True, platform=platform) for i in range(1, 17)]
+                shards = [partition(cases, times, i, count, default=True, platform=platform)
+                          for i in range(1, count + 1)]
                 self.assertCountEqual([case for shard in shards for case in shard], cases)
 
     def test_push_costs_include_recent_slow_tests_on_both_native_platforms(self):
@@ -70,7 +68,11 @@ class HostShards(unittest.TestCase):
         cases = [("it", name) for name in push] + [("it", "new"), ("lib", "new")]
         parts = [partition(cases, push, i, 16, default=True, platform="darwin") for i in range(1, 17)]
         self.assertCountEqual([test for part in parts for test in part], cases)
-        self.assertEqual(default_durations("linux", unbatched=True), default_durations("linux"))
+
+    def test_linux_push_separates_expensive_native_builds(self):
+        name = "private_fields::nothing_else_tells_private_values_apart"
+        self.assertGreater(default_durations("linux", unbatched=True)[name],
+                           default_durations("linux")[name] + 7000)
 
     def test_default_shards_cover_every_name_and_reserve_extra_suite_time(self):
         for platform, count in (("linux", 11), ("darwin", 13), ("darwin", 16), ("win32", 16)):
