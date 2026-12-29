@@ -68,7 +68,7 @@ The queue candidate's site is built once, by the `site` job of `ci.yml`, which `
 
 ### The library tests before a merge
 
-A change to the language can break every library while all tests here pass. The `libraries` job of `ci.yml` runs the libraries' own tests against the change, on Linux. It fails only for what the change breaks. The libraries themselves are released when they pass with the newest KScript release, so they [do not wait for main](https://github.com/orimovo/kscript-libraries#tested-and-released-on-their-own).
+A change to the language can break every library while all tests here pass. The `libraries` job of `ci.yml` runs the libraries' own tests against the change, on Linux. It fails only for what the change breaks. The libraries themselves are released when they pass with the [latest main](#decision-libraries-are-tested-with-kscript-lang-main).
 
 | Question | Answer |
 | --- | --- |
@@ -170,6 +170,20 @@ One approved exception (25 December) to raising the tag through the compatibilit
 | Regression test | `tests/attacks/attacks.py` with `--service`: the address comes from `http.origin`, and reading a session, signing in and changing something refuse other addresses |
 
 Planned, not built: the job opens its pull request also when it is red, held from merging, so the repair goes on that branch.
+
+### Decision: libraries are tested with kscript-lang main
+
+**Agreed (29 December).** The user decided that the libraries are always tested with the latest kscript-lang main. It replaces the decision of 25 December that they are released when they pass with the newest KScript release ([record](https://github.com/orimovo/kscript-libraries/blob/main/progress/2026-12-25-independent-release.md)).
+
+| Before | Now |
+| --- | --- |
+| The newest release decides a library change | Main decides it. The newest release is [only reported on](https://github.com/orimovo/kscript-libraries#tested-with-kscript-main) |
+| `needs-newer-kscript.txt` lets main decide until the next release | Gone |
+| A catalogue does not say what it was tested with | It records the full commit as `testedCompiler` |
+
+**What a released KScript gets.** It keeps the catalogue that its own release names. A newer catalogue can hold libraries that need main. Setup refuses the whole catalogue (`KS_CATALOG_INCOMPATIBLE`) if its `http`, `io`, `net`, `process`, `redis` or `service` adapter is not one that the release has reviewed. Other libraries that need main fail when an application is checked or locked. The next release ends that.
+
+**Security.** Main is unreleased code. The digest table and the digest checks before signing are unchanged. A job that builds or runs the compiler gets no signing key and no write token.
 
 ## Translate the docs
 
