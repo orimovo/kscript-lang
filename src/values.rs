@@ -525,6 +525,25 @@ impl Text {
         self
     }
 
+    // These read the stored bytes. Through `str` a short text would have its
+    // UTF-8 checked first.
+
+    pub(crate) fn len(&self) -> usize {
+        self.as_bytes().len()
+    }
+
+    /// Characters: every byte that does not continue one.
+    pub(crate) fn count_chars(&self) -> usize {
+        match &self.0 {
+            Storage::Inline(..) => self
+                .as_bytes()
+                .iter()
+                .filter(|&&b| b & 0xc0 != 0x80)
+                .count(),
+            _ => self.chars().count(),
+        }
+    }
+
     pub fn segment<'a>(text: &'a str, separator: &str, before: bool, last: bool) -> &'a str {
         let found = match separator.as_bytes() {
             [] => None,
@@ -1702,11 +1721,13 @@ impl Val {
         match (self, name) {
             (Hidden(_), _) => Err(SECRET.into()),
             (Native(n), _) => n.field(name),
-            (Email(s), "domain" | "local") => {
-                let (local, domain) = s.split_once('@').ok_or("KS_EMAIL")?;
-                Ok(Str(if name == "local" { local } else { domain }.into()))
-            }
-            (Handle(s), "name") => Ok(Str(s.trim_start_matches('@').into())),
+            // A checked email and handle each have an `@`: the parts around it.
+            (Email(s), "domain" | "local") => Ok(Str(s.clone().part(
+                &Text::literal("@"),
+                name == "local",
+                false,
+            ))),
+            (Handle(s), "name") => Ok(Str(s.clone().part(&Text::literal("@"), false, false))),
             (Uuid(s), "version") => s
                 .as_bytes()
                 .get(14)
@@ -1744,7 +1765,7 @@ impl Val {
                 }
                 .into()))
             }
-            (Str(s), "length") => Ok(Int(s.chars().count() as i64)),
+            (Str(s), "length") => Ok(Int(s.count_chars() as i64)),
             (List(xs), "length") => Ok(Int(xs.len() as i64)),
             (Bytes(b), "length") => Ok(Int(b.len() as i64)),
             // `.length` is always the entry count. Read a stored key named
