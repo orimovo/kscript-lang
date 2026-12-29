@@ -861,6 +861,10 @@ fn what_a_key_cannot_cover_is_refused_at_the_arrow() {
          struct Out { pages: list<Page> }\nfn a(o: Out): Out?->cache() => o",
         "sealed type Html with [string] {}\nenum Pick { none, some(html: Html) }\n\
          fn a(p: Pick): list<Pick>->cache() => [p]",
+        "sealed type Html with [string] {}\nfn a(): map<Html>->cache() => {}",
+        "sealed type Html with [string] {}\nfn a(): list<map<Html>>->cache() => []",
+        "sealed type Html with [string] {}\nstruct Page { parts: map<Html> }\n\
+         fn a(p: Page): Page->cache() => p",
     ] {
         let (code, marked) = unkept(body);
         assert_eq!(code, "KS_ADDON_SLOT", "{body}");

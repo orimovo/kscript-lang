@@ -259,10 +259,10 @@ impl<'a> Context<'a> {
     }
 }
 
-/// The rule a type, or a list of it, is checked by.
+/// The rule a type is checked by, or what a list or a map of it holds.
 fn held_rule(ty: &str) -> Option<usize> {
     let ty = ty.strip_prefix("hidden ").unwrap_or(ty);
-    rule_id(ty.trim_end_matches('?').trim_end_matches("[]"))
+    rule_id(innermost(ty))
 }
 
 /// Where the source writes a union's member number `index`.

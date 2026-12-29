@@ -161,6 +161,13 @@ fn a_wrong_value_is_refused_where_it_is_written() {
 }
 
 #[test]
+fn untyped_data_cannot_become_a_map_of_structs_that_look_alike() {
+    let types = "struct Cat { name: string }\nstruct Dog { name: string }\ntype Pet = Cat | Dog\n";
+    let source = format!("{types}let raw: any = {{}}\nlet pets: map<Pet> = raw");
+    rejects(&source, "KS_TYPE", "raw");
+}
+
+#[test]
 fn an_untyped_value_is_checked_when_it_runs() {
     for source in [
         "let raw: any = {a: \"x\"}\nlet ages: map<int> = raw",
