@@ -240,11 +240,14 @@ def main():
         build.extend(["--target", args.target])
     build.append("--target-dir")
     target = ROOT / "target"
-    production = [*build, target, "--no-default-features"]
+    # The static command is released profile-guided, so measure it so.
+    production = ([sys.executable, "-B", "tools/pgo.py", "--target", args.target, "--target-dir", target]
+                  if args.target else [*build, target, "--no-default-features"])
     meter = [*build, target / "meter", "--features", "stats_alloc"]
 
     def compile_binary(command):
-        subprocess.run(command, cwd=ROOT, check=True, timeout=150)
+        # tools/pgo.py builds twice.
+        subprocess.run(command, cwd=ROOT, check=True, timeout=400 if "tools/pgo.py" in command else 150)
 
     if args.parallel_builds:
         # Cargo may stage meter beside target/meter before the production

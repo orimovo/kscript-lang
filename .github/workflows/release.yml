@@ -103,7 +103,9 @@ jobs:
         run: |
           target=x86_64-unknown-linux-musl
           rustup target add "$target"
-          $BUILD cargo build --locked --release --no-default-features --bin kscript --target "$target"
+          rustup component add llvm-tools
+          # Profile-guided: trained in this job on programs of this checkout (tools/pgo.py).
+          $BUILD python3 -B tools/pgo.py --target "$target"
           $BUILD python3 -B tools/dist.py --bin-dir "target/$target/release" --output dist --production --target "$target"
           for binary in "target/$target/release/kscript" dist/kscript-setup-linux-x64-prod; do
             readelf -l "$binary" > "$RUNNER_TEMP/segments"
