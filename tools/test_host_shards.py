@@ -18,7 +18,7 @@ class HostShards(unittest.TestCase):
 
     def test_unbatched_windows_estimates_change_placement_only(self):
         name = "struct_unions::a_value_checked_as_another_struct_is_no_longer_the_member"
-        for platform in ("linux", "darwin", "win32"):
+        for platform in ("linux", "win32"):
             ordinary = default_durations(platform)
             push = default_durations(platform, unbatched=True)
             if platform != "win32":
@@ -48,6 +48,16 @@ class HostShards(unittest.TestCase):
         times = {"case-0": 50000}
         parts = [partition(cases, times, i, 8, platform="win32") for i in range(1, 9)]
         self.assertCountEqual([case for part in parts for case in part], cases)
+
+    def test_macos_push_accounts_for_native_builds_without_changing_batched_estimates(self):
+        batched = default_durations("darwin")
+        push = default_durations("darwin", unbatched=True)
+        native = "native_text::reductions_and_checked_remainder_match_vm"
+        self.assertGreater(push[native], batched[native] + 10000)
+        cases = [("it", name) for name in push] + [("it", "new"), ("lib", "new")]
+        parts = [partition(cases, push, i, 13, default=True, platform="darwin") for i in range(1, 14)]
+        self.assertCountEqual([test for part in parts for test in part], cases)
+        self.assertEqual(default_durations("linux", unbatched=True), default_durations("linux"))
 
     def test_default_shards_cover_every_name_and_reserve_extra_suite_time(self):
         for platform, count in (("linux", 11), ("darwin", 13), ("win32", 16)):
