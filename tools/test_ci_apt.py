@@ -42,6 +42,26 @@ class AptChecks(unittest.TestCase):
             self.assertEqual(read.call_count, 2)
             self.assertEqual(read.call_args.args[0], ["apt-cache", "show", "valgrind:amd64=1:3.22"])
 
+    def test_valgrind_survives_refresh_after_a_dependency_404(self):
+        # APT does not list completed downloads again in the retry plan.
+        package = "valgrind_1%3a3.22.0-0ubuntu3_amd64.deb"
+        old = "libc6-dbg_2.39-0ubuntu8.12_amd64.deb"
+        new = "libc6-dbg_2.39-0ubuntu8.14_amd64.deb"
+        with tempfile.TemporaryDirectory() as directory, patch.object(subprocess, "run") as run, \
+                patch.object(subprocess, "check_output") as read, patch.object(apt, "ARCHIVES", Path(directory)):
+            cache = Path(directory) / "cache"
+            read.side_effect = [f"'mirror' {package} 5 MD5Sum:x\n'mirror' {old} 5 MD5Sum:x\n",
+                                f"'mirror' {new} 5 MD5Sum:x\n"]
+            run.side_effect = [subprocess.CalledProcessError(100, "apt-get"), None]
+            (apt.ARCHIVES / package).write_bytes(b"valid")
+            (apt.ARCHIVES / "unrelated.deb").write_bytes(b"other")
+            with self.assertRaises(subprocess.CalledProcessError):
+                apt.download("valgrind", cache)
+            (apt.ARCHIVES / new).write_bytes(b"debug")
+            apt.download("valgrind", cache, refreshed=True)
+            self.assertCountEqual([item.name for item in cache.iterdir()], [package, new])
+            self.assertEqual((cache / package).read_bytes(), b"valid")
+
     def test_superseded_redis_download_refreshes_before_fetch(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(subprocess, "run") as run, \
                 patch.object(subprocess, "check_output") as read:
