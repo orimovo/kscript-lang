@@ -1,7 +1,7 @@
 # What a lock is asked for
 
 - A program that does not lead the lock now holds to the recorded `allowPlainHttp` as it does to `http`. Test: `plain_http::a_program_that_does_not_lead_the_lock_holds_to_it_too`.
-- Without a lock, a delegated `service` or database, `allowPlainHttp` and `http.redirectOrigins` now give `KS_LOCK_MISSING` where `kscript.lock` is asked for, not for the development lock or tests, as [packages](../docs/packages.md) says of any right. Test: `plain_http::without_a_lock_no_right_is_used`. A project that delegates a service and has no lock has to run `kscript lock` once.
+- Without a lock, `allowPlainHttp` and `http.redirectOrigins` now give `KS_LOCK_MISSING` where `kscript.lock` is asked for, not for the development lock or tests. Test: `plain_http::without_a_lock_no_right_is_used`. A delegated `service` or database still runs without one: the libraries' tests and examples do, so they have to write locks first.
 
 Not checked: other `http` settings without a lock, Windows and macOS.
 

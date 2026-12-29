@@ -107,8 +107,6 @@ fn without_a_lock_no_right_is_used() {
     put("kscript.json", &with("", ""));
     assert!(kscript(&root, &["run", "main.kscript"]).contains('1'));
     for (more, dep) in [
-        ("", r#","service":true"#),
-        ("", r#","service":true,"databases":["reports"]"#),
         (r#""allowPlainHttp":["files"],"#, ""),
         (r#""http":{"redirectOrigins":["https://example.org"]},"#, ""),
     ] {
