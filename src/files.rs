@@ -173,9 +173,11 @@ pub(crate) fn public(root: &Path, raw: &str, deadline: Instant) -> Option<fs::Fi
     Some(asset(root, &named(raw)?, deadline)?.1)
 }
 
-/// A file below the --read folder.
+/// A file below the --read folder that a visitor gets. As a public one it has
+/// one name: a second one can be outside the folder.
 pub(crate) fn chosen(root: &Option<PathBuf>, name: &str, deadline: Instant) -> Option<fs::File> {
-    Some(opened(root, name, deadline).ok()?.0)
+    let (file, found) = opened(root, name, deadline).ok()?;
+    crate::system::single_name(&found).then_some(file)
 }
 
 /// `length` bytes of a file, unless it is no longer of this size and age.

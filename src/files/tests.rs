@@ -182,5 +182,8 @@ fn a_file_with_a_second_name_is_not_served() {
     let until = Instant::now() + Duration::from_secs(60);
     assert!(public(&root.join("public"), "own", until).is_some());
     assert!(public(&root.join("public"), "second", until).is_none());
+    let read = Some(root.join("public"));
+    assert!(chosen(&read, "own", until).is_some());
+    assert!(chosen(&read, "second", until).is_none());
     fs::remove_dir_all(root).unwrap();
 }

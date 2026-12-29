@@ -76,7 +76,7 @@ Decided 29 December 2026 by the owner, for simplicity, while KScript has no user
 | `--locked` refused a new import of a locked package and a changed `settings` block of the application | It passes them | Loaded packages and `kscript.json` are exact |
 | `allowPlainHttp` and `http.redirectOrigins` needed a lock | They do not without `--locked` | `--locked` and `kscript deploy` refuse a change |
 | `kscript test --permit` took `tests.json` only as `kscript lock --tests` had recorded it | It takes the file as it is, also a change made while `--watch` runs | `--permit` still gates every right, the file is shown before the tests run and its folder and program checks are the same |
-| A file with a second name (hard link) was refused under `--read`, `--write` and `--edit` | It is a file like any other. A second name inside a granted folder can reach a file outside it, to read it or to add to it | `--public` still refuses one, as a file given to a container service does. `--exec` never refused one. Links are never followed. A replacement gives the name a new file. A program cannot make a second name |
+| A file with a second name (hard link) was refused under `--read`, `--write` and `--edit` | It is a file like any other. A second name inside a granted folder can reach a file outside it, to read it or to add to it | `--public` and a file answer (`routes.file`) still refuse one, as a file given to a container service does. `--exec` never refused one. Links are never followed. A replacement gives the name a new file. A program cannot make a second name |
 
 ### 2. Validate values at the point where they acquire meaning
 
@@ -165,7 +165,7 @@ Decided 24 December (user): `--write` never touches a file that is there, and `-
 
 | Flag | Permits below the folder | Host operations |
 | --- | --- | --- |
-| `--read DIR` | Whole files up to 64 MiB, the [lines of a file](#lines-of-a-file), parts of up to 1 MiB, and whether something is there, its size and time, and what a folder holds. A file of any size [as an answer](#files-from-outside) | `hostRead`, `hostReadBytes`, `hostReadOrNull`, `hostReadLines`, `hostStat`, `hostCreated`, `hostList`, `hostSendRange` |
+| `--read DIR` | Whole files up to 64 MiB, the [lines of a file](#lines-of-a-file), parts of up to 1 MiB, and whether something is there, its size and time, and what a folder holds. A file of any size [as an answer](#files-from-outside), unless it has a second name | `hostRead`, `hostReadBytes`, `hostReadOrNull`, `hostReadLines`, `hostStat`, `hostCreated`, `hostList`, `hostSendRange` |
 | `--write DIR` | New files and folders. With `--read`, copies of files up to 64 MiB. What a visitor or another server sent, [as a new file](#files-from-outside) | `hostWrite`, `hostCreateFolder`, `hostCopy`, `hostBodyAccept`, `hostBodySave`, `hostServiceSave` |
 | `--edit DIR` | The same as `--write`, and replacing, extending, moving and deleting | `hostReplace`, `hostAppend`, `hostMove`, `hostDelete`, `hostServiceReplace` |
 
