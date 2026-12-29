@@ -10,4 +10,4 @@ Gaps: a `set` or a `type` made on a map, a map read from a form, and a list of l
 
 Checks, Linux x64: `cargo test --features lsp,host,fmt,mcp --test it` for `typed_maps`, `records`, `generics`, `completion`, `model_exposure`, `lsp`, `language` and the other modules of the compiler; clippy with and without those features. macOS and Windows were not run.
 
-Size, open: the production command grows from 2,972,768 to 2,984,976 bytes (+12,208), local builds with the release flags of CI, after a trim of 3.9 KB (one walk over the values of a map, one maker of the list and map rules, one parser branch). That is 8,976 bytes over `cli_bytes` (2,976,000), which is unchanged, so the budgets job is expected to fail until the size is trimmed or the ceiling is decided.
+Size, open: the production command grows from 2,972,768 to 2,984,976 bytes (+12,208), local builds with the release flags of CI, after a trim of 3.9 KB (one walk over the values of a map, one maker of the list and map rules, one parser branch). That is 8,976 bytes over `cli_bytes` (2,976,000). The user then decided to [raise the ceiling to 2,988,000](2026-12-29-typed-maps-size.md).
