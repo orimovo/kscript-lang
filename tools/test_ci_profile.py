@@ -3,6 +3,7 @@ import hashlib
 import json
 from pathlib import Path
 import os
+import re
 import stat
 import sys
 from tempfile import TemporaryDirectory
@@ -32,13 +33,18 @@ class Profiles(unittest.TestCase):
                         if line.strip().startswith("preflight-key:")]
             self.assertEqual(policies, ["preflight-noninputs: " + roots] * count, path)
 
-    def test_scurry_channel_in_workflows_and_nested_actions(self):
-        uses = [line.split("uses: ", 1)[1].split()[0]
-                for path in (ROOT / ".github").rglob("*.y*ml")
-                for line in path.read_text(encoding="utf-8").splitlines()
-                if "uses: orimovo/scurry" in line]
-        self.assertIn("orimovo/scurry@latest", uses)
-        self.assertEqual([ref for ref in uses if not ref.endswith("@latest")], [])
+    def test_scurry_is_one_full_commit_in_workflows_and_nested_actions(self):
+        refs = []
+        for path in (ROOT / ".github").rglob("*.y*ml"):
+            text = path.read_text(encoding="utf-8")
+            refs += re.findall(r"uses:\s*orimovo/scurry[\w./-]*@(\S+)", text)
+            checkouts = re.findall(r"repository: orimovo/scurry\n\s+ref: (\S+)", text)
+            self.assertEqual(len(checkouts), text.count("repository: orimovo/scurry\n"), path)
+            refs += checkouts
+            # A reusable workflow loads actions of its own, by whatever it names.
+            self.assertNotIn("orimovo/scurry/.github/", text, path)
+        self.assertEqual(len(set(refs)), 1, refs)
+        self.assertRegex(refs[0], r"\A[0-9a-f]{40}\Z")
 
     def test_ci_targets_and_link_settings(self):
         for system, arch in (("Linux", "X64"), ("Windows", "X64"), ("Linux", "ARM64"),
