@@ -3,6 +3,8 @@ name: New library catalogue
 # catalog/* release newer than catalogue.json. The results workflow raises the
 # pin. A release that a run has already seen is not started again: run
 # Catalogue compatibility by hand to retry it.
+# GitHub sends no workflow_run event for a run that the workflow token started,
+# so this also starts the results workflow for such a run once it has ended.
 on:
   schedule:
     - cron: "7,22,37,52 * * * *"
@@ -33,6 +35,15 @@ jobs:
       - name: Start a run for a release that none has tested
         run: |
           set -euo pipefail
+          ended=$(gh api "repos/$GH_REPO/actions/workflows/compatibility.yml/runs?branch=main&event=workflow_dispatch&actor=github-actions%5Bbot%5D&per_page=1" \
+            --jq '.workflow_runs[0] // empty | select(.status == "completed") | .id')
+          if [[ -n "$ended" ]]; then
+            handled=$(gh run list --workflow compatibility-publish.yml --limit 100 --json displayTitle --jq '.[].displayTitle')
+            if ! grep -qx "Catalogue compatibility results for $ended" <<< "$handled"; then
+              gh workflow run compatibility-publish.yml --ref main -f run_id="$ended"
+              exit 0
+            fi
+          fi
           tags=$(gh release list --repo orimovo/kscript-libraries --limit 100 --json tagName --jq '.[].tagName')
           # shellcheck disable=SC2086
           newest=$(python3 -B tools/catalogue.py newest $tags)

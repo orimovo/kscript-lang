@@ -132,7 +132,7 @@ After the first example it prints `We have Emma already`.
 
 A condition takes `==`, `!=`, `<`, `<=`, `>`, `>=`, `in`, `and`, `or`, `not`, `startsWith`, `endsWith` and `contains`. Values are always bound, never written into the SQL.
 
-The left side of a test can be worked out from the row: `->lower()` and `->trim()` on a text, `??` for a value that is missing, and `+`, `-` and `*` on numbers, as in `.title->trim()->lower() == "sea"`, `(.price ?? 0.0) < 9.0` or `.sold * 2 > 10`. This needs a `kscript/orm` that knows it. An older one stops with an error. `->lower()` there folds the letters A to Z only.
+The left side of a test can be worked out from the row: `->lower()` and `->trim()` on a text, `??` for a value that is missing, and `+`, `-`, `*` and `/` on numbers, as in `.title->trim()->lower() == "sea"`, `(.price ?? 0.0) < 9.0`, `.sold * 2 > 10` or `.sold / .stock > 0.5`. `/` gives a float, also for two whole numbers, and a divisor of zero leaves the side with no value, so the row passes no test. Division needs a release later than 0.20.0 and `kscript/orm` 0.1.0-rc.46. This needs a `kscript/orm` that knows it. An older one stops with an error. `->lower()` there folds the letters A to Z only.
 
 `where` also narrows `update` and `delete`. Use it to stop one user changing another's row: `Post->where(author_id: user.id)->update(4, title: "New")` throws `NotFound` if post 4 belongs to someone else.
 
@@ -152,6 +152,8 @@ Inside a step the compiler checks field names and values against `Book`, and `Fi
 ## Relations
 
 A model whose key is a uuid that you give is written `id: orm.Uuid`, and `Country.Id` then links to it as it does for `orm.Id`. Its value is a uuid in small letters, and `create` needs it, since no database numbers it. This needs a `kscript/orm` that has `orm.Uuid`.
+
+A key that is a code or another text you give is `orm.Code`: `orm Country(key: "code") { code: orm.Code, name: string }` declares `Country.Id` for 1 to 191 characters, and `create` needs it. This needs a release later than 0.20.0 and `kscript/orm` 0.1.0-rc.47.
 
 ```kscript service
 import "kscript/orm" as orm
@@ -253,7 +255,7 @@ export seeder books {
 | A failure | Stops the run and names the file. ⚠️ Rows saved before it stay |
 | Migrations wait | `seed` is refused |
 | Another machine | Needs `--production`. With `KSCRIPT_ENV=prod` there are no `db` commands |
-| A seeder that reads a file or a variable | Needs `"handlers": true` on `kscript/database` in `kscript.json`, [the rule for a library that calls your functions](security.md#a-librarys-own-program). The error says so |
+| A seeder that reads a file or a variable | Needs `"handlers": true` on `kscript/database` in `kscript.json`, [the rule for a library that calls your functions](processes.md#a-librarys-own-program). The error says so |
 | From a program | `database.seed()`, or `database.seed("books")` |
 
 ## Raw SQL and transactions

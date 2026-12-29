@@ -161,7 +161,7 @@ impl Context<'_> {
             return vec![];
         };
         let names = &self.program.rules[types].variants;
-        // Only an `Id` key is filled in. A `Uuid` key is given with the row.
+        // Only an `Id` key is filled in. Another key is given with the row.
         let key = exposure::written_key(module, decl)
             .filter(|&(_, word)| word == "Id" && names.iter().any(|n| n == "Id"))
             .map(|(field, _)| field);

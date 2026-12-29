@@ -183,6 +183,12 @@ pub(crate) const CHAPTERS: &[Chapter] = &[
         "docs/security.md"
     ),
     chapter!(
+        "processes",
+        "Language and tools",
+        "Processes and services",
+        "docs/processes.md"
+    ),
+    chapter!(
         "llm",
         "Language and tools",
         "Editors and agents",

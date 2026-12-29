@@ -3,7 +3,7 @@
 //! steps are those of the order written. Helper threads run later entries
 //! early for their reads alone: what a helper computes is dropped, and the
 //! caller takes each finished read instead of asking again. A read is claimed
-//! once, by whichever thread gets to it first. Rules: docs/security.md,
+//! once, by whichever thread gets to it first. Rules: docs/processes.md,
 //! "Reading ahead".
 use crate::{
     packed::{Packed, Room, unpack},

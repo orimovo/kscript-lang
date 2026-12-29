@@ -6106,11 +6106,11 @@ pub(crate) fn named_block(stmt: &Stmt) -> Option<(bool, &String, &syntax::Expr)>
 }
 
 /// The types of a model's own ID that a library can export: `Id`, and `Uuid`
-/// for a key that whoever makes the row gives.
-pub(crate) const KEY_TYPES: [&str; 2] = ["Id", "Uuid"];
+/// and `Code` for a key that whoever makes the row gives.
+pub(crate) const KEY_TYPES: [&str; 3] = ["Id", "Uuid", "Code"];
 
 /// Those of `KEY_TYPES` that these statements export.
-pub(crate) fn id_types(stmts: &[Stmt]) -> [Option<syntax::Refinement>; 2] {
+pub(crate) fn id_types(stmts: &[Stmt]) -> [Option<syntax::Refinement>; 3] {
     KEY_TYPES.map(|word| {
         stmts.iter().find_map(|stmt| match &stmt.kind {
             S::Type(d) if d.export && d.name == word && !d.sealed && !d.hidden => {
