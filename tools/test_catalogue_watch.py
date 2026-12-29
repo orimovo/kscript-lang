@@ -38,18 +38,19 @@ class Watch(unittest.TestCase):
 
     def test_only_a_finished_run_of_compatibility_on_main_is_taken(self):
         published = (WORKFLOWS / "compatibility-publish.yml").read_text(encoding="utf-8")
-        pick = published.split("\n  newest:\n")[1].split("\n  relock:\n")[0]
+        pick = published.split("\n  newest:\n")[1].split("\n  report:\n")[0]
         for condition in ('.path == ".github/workflows/compatibility.yml"', '.head_branch == "main"',
                           ".head_repository.full_name == $repo", '.status == "completed"', '[[ "$RUN_ID" =~ ^[0-9]+$ ]]'):
             self.assertIn(condition, pick)
 
     def test_the_site_is_locked_again_without_a_right_to_write(self):
-        published = (WORKFLOWS / "compatibility-publish.yml").read_text(encoding="utf-8")
-        relock = published.split("\n  relock:\n")[1].split("\n  report:\n")[0]
-        self.assertIn("    permissions:\n      contents: read\n    env:", relock)
-        self.assertNotIn(": write", relock)
+        cut = (WORKFLOWS / "cut-release.yml").read_text(encoding="utf-8")
+        job = cut.split("\n  catalogue:\n")[1].split("\n  plan:\n")[0]
+        self.assertNotIn(": write", job)
+        self.assertIn("persist-credentials: false", job)
+        relock = job.split("      - name: Lock the site again")[1].split("\n      - ")[0]
+        self.assertIn("docs_site.refresh_lock", relock)
         self.assertNotIn("GH_TOKEN", relock)
-        self.assertIn("git add catalogue.json site/kscript.lock", published.split("\n  raise:\n")[1])
 
 
 if __name__ == "__main__":

@@ -89,7 +89,7 @@ A change to the language can break every library while all tests here pass. The 
 
 ### What the merge queue tests
 
-A reviewer sets `ready-to-land` or comments `@mergifyio queue`. One exception (27 December): the compatibility job's catalogue raise queues itself, when `github-actions[bot]` opened it from a `fix/raise-catalogue-` branch and it changes only `catalogue.json`. Nobody reads the new library code first; `ci-quick`, `ci-ok` and the `do-not-merge` label still apply. The local [configuration](../.mergify.yml) overrides the shared default queue rule by name. The GitHub Actions check `ci-quick` controls entry. The queue creates one candidate at a time and requires GitHub Actions `ci-ok` on that candidate before merging. The full workflow listens to the push under `mergify/merge-queue/`, including when the queue creates no draft PR. A PR changing the policy itself runs both stages because Mergify reads the rules already on main.
+A reviewer sets `ready-to-land` or comments `@mergifyio queue`. The local [configuration](../.mergify.yml) overrides the shared default queue rule by name. The GitHub Actions check `ci-quick` controls entry. The queue creates one candidate at a time and requires GitHub Actions `ci-ok` on that candidate before merging. The full workflow listens to the push under `mergify/merge-queue/`, including when the queue creates no draft PR. A PR changing the policy itself runs both stages because Mergify reads the rules already on main.
 
 [Preflight](../.github/workflows/prebuild.yml) compiles separate host and default test archives for Linux, macOS and Windows on each same-repository source PR head targeting main, including drafts. Skip Preflight on the reserved `mergify/merge-queue/` prefix. The queue push still runs full CI, including Intel verification. It looks up the original PR head, the second parent of the queue commit. The Windows and macOS parallel suites can also restore their own archives. The site job reuses the debug CLI with its level-one wrapper, then runs all site tests and regenerates the site. The instruction profiler builds the base and candidate concurrently and waits for both. A new push cancels the previous build. These builds have read-only access and never gate a merge. Count them separately when measuring total runner minutes.
 
@@ -161,25 +161,12 @@ In [release.yml](../.github/workflows/release.yml), `package` runs alongside the
 | --- | --- | --- |
 | PR and main CI, offline | Stand-in packages each test builds for itself with [`Catalogue` and `stand_in`](../tests/support/builder.rs) | The catalogue tests with `KSCRIPT_CATALOG` unset. With a release named, the same tests run against it, which is how the compatibility job compares the stand-ins with the real libraries |
 | PR and main CI, full | The release in [catalogue.json](../catalogue.json) | `python3 -B tools/catalogue.py fetch --output target`, then `cargo nextest run` with `KSCRIPT_REQUIRE_RELEASED_CATALOGUE=1` |
-| [Compatibility](../.github/workflows/compatibility.yml), nightly, on demand and before a release | Pinned, newest `catalog/*` and libraries main | Read-only, so the release can call it. [Its results workflow](../.github/workflows/compatibility-publish.yml) opens or updates one issue on failure (a second one for runs with the optimised native tests) and opens a PR that raises `catalogue.json` to the release it tested. [New library catalogue](../.github/workflows/catalogue-watch.yml) looks every 15 minutes for a release newer than the pin and starts this run without the optimised tests. GitHub sends the results workflow no event for a run that the workflow token started, so the watch dispatches it for that run once it has ended. The raise also locks `site/` again, in a job that may only read |
+| [Compatibility](../.github/workflows/compatibility.yml), nightly, on demand and before a release | Pinned, newest `catalog/*` and libraries main | Read-only, so the release can call it. [Its results workflow](../.github/workflows/compatibility-publish.yml) opens or updates one issue on failure (a second one for runs with the optimised native tests). It changes no pin: [cutting a release](packages.md#decision-release-the-catalogue-apart-from-the-compiler) does. [New library catalogue](../.github/workflows/catalogue-watch.yml) looks every 15 minutes for a release newer than the pin and starts this run without the optimised tests. GitHub sends the results workflow no event for a run that the workflow token started, so the watch dispatches it for that run once it has ended. |
 | [Ecosystem](../.github/workflows/compatibility.yml) (`ecosystem` job), nightly (all three OSes) and [before a merge](#the-library-tests-before-a-merge) | This compiler and kscript-libraries main | Runs the libraries' own test lists to the end ([tools/ecosystem.py](../tools/ecosystem.py)), writes a table of broken packages with the failing check and first diagnostic code to the step summary, uploads `ecosystem.json` and fails the job |
 
 Mark a test that runs real library code with `support::needs_released_catalogue!()`. Never pin a kscript-libraries commit or action. `tools/check.py` refuses one.
 
 #### catalog/750.1 was raised by hand
-
-One approved exception (25 December) to raising the tag through the compatibility job's pull request. The job stayed red, so it opened none.
-
-| | |
-| --- | --- |
-| Evidence | The [attack application](../tests/attacks/app/data.kscript) passed its address to `kscript/auth`. 724.2 requires that argument and 750.1 refuses it (`KS_TYPE`). The application without it is refused by 724.2 (`KS_MANIFEST`, `KS_MISSING`) |
-| Rule | Raise the tag through the compatibility job's pull request |
-| Tried | No single application fits both catalogues. Skipping the sign-in attacks was not an option |
-| Smallest change | One branch with the pin and the new application, each in its own commit |
-| Compatibility | A tree from before this change cannot run its attacks against 750.1 |
-| Regression test | `tests/attacks/attacks.py` with `--service`: the address comes from `http.origin`, and reading a session, signing in and changing something refuse other addresses |
-
-Planned, not built: the job opens its pull request also when it is red, held from merging, so the repair goes on that branch.
 
 ### Decision: libraries are tested with kscript-lang main
 
