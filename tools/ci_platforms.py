@@ -136,11 +136,21 @@ def main():
     parser.add_argument("--base")
     parser.add_argument("--head")
     parser.add_argument("--branch", help="The pull request's own commit. --head is its merge into --base")
+    parser.add_argument("--archive-match", action="store_true",
+                        help="Can this merge reuse the PR test archive? Scheduling hint only")
     parser.add_argument("--full", action="store_true")
     parser.add_argument("--libraries", action="store_true", help="Print whether the library tests are needed, true or false")
     parser.add_argument("--docs", action="store_true", help="Print whether the change is documents only, true or false")
     args = parser.parse_args()
-    if args.libraries or args.docs:
+    if args.archive_match:
+        # Match the archive producer's two non-input roots. Scurry still verifies
+        # the complete producer, artifact and platform before anything can run.
+        try:
+            git("diff", "--quiet", args.branch, args.head, "--", ".", ":(exclude)progress", ":(exclude)site")
+            result = True
+        except (subprocess.CalledProcessError, OSError, TypeError):
+            result = False
+    elif args.libraries or args.docs:
         try:
             result = (felt if args.libraries else docs_only)(changed(args.base, args.head))
         except (subprocess.CalledProcessError, OSError, TypeError):

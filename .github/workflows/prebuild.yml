@@ -11,37 +11,38 @@ concurrency:
 
 jobs:
   package-linux-x64:
-    if: github.event.pull_request.head.repo.id == github.event.repository.id
+    # Queue pushes restore from the original PR head, never the draft queue PR.
+    if: &source-pr github.event.pull_request.head.repo.id == github.event.repository.id && !startsWith(github.head_ref, 'mergify/merge-queue/')
     uses: ./.github/workflows/prebuild-linux.yml
 
   package-linux-arm64:
     permissions:
       contents: read
       actions: read
-    if: github.event.pull_request.head.repo.id == github.event.repository.id
+    if: *source-pr
     uses: ./.github/workflows/prebuild-package.yml
     with:
       os: ubuntu-24.04-arm
 
   package-windows-x64:
-    if: github.event.pull_request.head.repo.id == github.event.repository.id
+    if: *source-pr
     uses: ./.github/workflows/prebuild-windows.yml
 
   package-windows-arm64:
-    if: github.event.pull_request.head.repo.id == github.event.repository.id
+    if: *source-pr
     uses: ./.github/workflows/prebuild-package.yml
     with:
       os: windows-11-arm
 
   package-macos-arm64:
-    if: github.event.pull_request.head.repo.id == github.event.repository.id
+    if: *source-pr
     uses: ./.github/workflows/prebuild-macos.yml
 
   package-intel:
     permissions:
       contents: read
       actions: read
-    if: github.event.pull_request.head.repo.id == github.event.repository.id
+    if: *source-pr
     uses: ./.github/workflows/intel.yml
     with:
       save: true

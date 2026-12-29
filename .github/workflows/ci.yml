@@ -41,6 +41,7 @@ jobs:
       libraries: ${{ steps.select.outputs.libraries }}
       base: ${{ steps.select.outputs.base }}
       docs: ${{ steps.select.outputs.docs }}
+      archive_match: ${{ steps.select.outputs.archive_match }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -56,6 +57,10 @@ jobs:
         run: |
           set -euo pipefail
           os=$(python3 -B tools/ci_platforms.py --full)
+          if [[ "$EVENT" == push && "$GITHUB_REF" == refs/heads/main && -z "$CANDIDATE" ]]; then
+            match=$(python3 -B tools/ci_platforms.py --archive-match --head HEAD --branch HEAD^2)
+            echo "archive_match=$match" >> "$GITHUB_OUTPUT"
+          fi
           base=$(git rev-parse HEAD^1)
           if [[ "$GITHUB_REF" == refs/heads/mergify/merge-queue/* || ( "$EVENT" == workflow_dispatch && -z "$CANDIDATE" ) ]]; then
             fork=$(git merge-base origin/main HEAD)
@@ -101,6 +106,7 @@ jobs:
       candidate: ${{ inputs.candidate }}
       os: ${{ needs.platforms.outputs.os }}
       archives: true
+      early_macos: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && !inputs.candidate && needs.platforms.outputs.archive_match == 'true' }}
       shards: '[1, 2, 3, 4]'
       of: 4
       docs: ${{ needs.platforms.outputs.docs == 'true' }}
