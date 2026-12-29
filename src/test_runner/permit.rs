@@ -225,11 +225,20 @@ fn hidden(root: &Path, folder: &Path) -> bool {
     })
 }
 
+/// Whether the file of `[NAME=]FILE` is written from a root.
+#[cfg(feature = "host")]
+fn absolute(value: &str) -> bool {
+    let named = value.split_once('=');
+    Path::new(value).is_absolute() || named.is_some_and(|(_, file)| Path::new(file).is_absolute())
+}
+
 /// The program that a flag with this value would start, read as the flag is.
 #[cfg(feature = "host")]
 fn program(key: &str, value: &str) -> Result<PathBuf> {
+    // The file is not looked for on PATH: whose PATH would the file mean?
     let found = match key {
-        "exec" => crate::process::named(value).map(|(_, path)| path),
+        "exec" if absolute(value) => crate::process::named(value).map(|(_, path)| path),
+        "exec" => Err(""),
         _ => crate::process::grant(value),
     };
     found.map_err(|_| wrong("A program in tests.json is the absolute path of one that is here"))

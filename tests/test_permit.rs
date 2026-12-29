@@ -169,6 +169,8 @@ fn what_could_be_turned_against_the_person_is_refused() {
         json!({"exec":[format!("t={}", inside.display())]}),
         json!({"exec":[format!("t={}", here.display())]}),
         json!({"exec":["t=relative/tool"]}),
+        json!({"exec":["sh"]}),
+        json!({"exec":["s=sh"]}),
         json!({"service":inside}),
         json!({"public":"."}),
         json!({"listenPublic":"0.0.0.0:80"}),
