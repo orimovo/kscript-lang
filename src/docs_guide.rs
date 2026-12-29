@@ -268,6 +268,10 @@ pub(crate) const ENVIRONMENT: &[(&str, &str)] = &[
         "Internal: set for the process that ends a program of a test when the run is gone.",
     ),
     (
+        "KSCRIPT_TEST_SYSTEM_ROOT",
+        "Internal: on Windows, the `SystemRoot` of the run for that process. A program of a test does not get it.",
+    ),
+    (
         "KSCRIPT_TEST_CLOCK",
         "Internal: the time that a test holds, for the commands and scripts that it starts.",
     ),
