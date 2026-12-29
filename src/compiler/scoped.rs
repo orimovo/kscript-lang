@@ -4169,7 +4169,8 @@ impl Context<'_> {
                     continue;
                 }
                 for (op, &at) in body.ops.iter().zip(spans) {
-                    if reached(op).is_some_and(|id| needing.contains(&id)) {
+                    // The body that makes the call itself, as one that leads to it.
+                    if itself(op) || reached(op).is_some_and(|id| needing.contains(&id)) {
                         return Err(in_module(caller, right.refused(caller, at)));
                     }
                 }

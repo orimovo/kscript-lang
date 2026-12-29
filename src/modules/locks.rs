@@ -598,15 +598,14 @@ pub(crate) fn verify(modules: &[Module], test: bool, mode: Mode, demand: Demand)
     if !lock_exists(&path)? {
         #[cfg(feature = "host")]
         let rights = modules.iter().any(|m| {
-            m.grants.any()
-                || m.service_access
-                || m.listen_access
-                || m.may_write()
-                || m.may_edit()
-                || m.handlers
-        }) || modules[0].plain_http().is_some()
+            m.grants.any() || m.listen_access || m.may_write() || m.may_edit() || m.handlers
+        })
+        // These are asked of kscript.lock only. A new project, its tests and
+        // the examples of a library delegate a service before any dev lock.
+        || !dev && !test && (modules.iter().any(|m| m.service_access)
+            || modules[0].plain_http().is_some()
             || (modules[0].manifest.as_deref())
-                .is_some_and(|m| !m["httpPolicy"]["redirectOrigins"].is_null());
+                .is_some_and(|m| !m["httpPolicy"]["redirectOrigins"].is_null()));
         #[cfg(not(feature = "host"))]
         let rights = false;
         if demand == Demand::Always || demand == Demand::Rights && rights {
