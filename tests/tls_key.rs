@@ -148,8 +148,9 @@ fn a_key_with_a_password_serves() {
     fs::remove_file(folder.join(".env")).unwrap();
 
     // The older form, and files that are no key.
-    // LibreSSL already writes this form and has no -traditional option.
-    let rsa = if openssl(&folder, "version", &[]).starts_with(b"LibreSSL ") {
+    // OpenSSL 1.x and LibreSSL already write the older form and reject -traditional.
+    let version = openssl(&folder, "version", &[]);
+    let rsa = if version.starts_with(b"OpenSSL 1.") || version.starts_with(b"LibreSSL ") {
         "rsa"
     } else {
         "rsa -traditional"
