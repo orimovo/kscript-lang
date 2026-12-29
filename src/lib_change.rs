@@ -17,6 +17,11 @@ pub(super) fn slug(id: &str) -> String {
     id.replace('/', "-")
 }
 
+/// The last part of a folder's path, which no other package of a change has.
+fn name(at: &str) -> &str {
+    at.rsplit('/').next().unwrap_or(at)
+}
+
 pub(super) fn missing(path: &Path) -> bool {
     matches!(path.symlink_metadata(), Err(e) if e.kind() == ErrorKind::NotFound)
 }
@@ -142,8 +147,10 @@ pub(super) fn exact(place: &Path, pin: &Value) -> bool {
         let own = |item: &fs::DirEntry| item.file_name() != ".DS_Store";
         fs::read_dir(dir).map_or(0, |items| items.flatten().filter(own).count())
     };
-    // The manifest is beside `src`, the others are in it.
-    count(place) == 2 && count(&place.join("src")) == files.len() - 1
+    // The manifest is beside `src`, the others are in it. A package from git
+    // may have its licence there too.
+    let licence = pin["commit"].is_string() && place.join("LICENSE").is_file();
+    count(place) == 2 + usize::from(licence) && count(&place.join("src")) == files.len() - 1
 }
 
 impl Change {
@@ -173,13 +180,14 @@ impl Change {
         Ok(())
     }
 
-    fn old(&self, id: &str) -> PathBuf {
-        self.work.join("old").join(slug(id))
+    /// Where the folder that was at `at` waits.
+    fn old(&self, at: &str) -> PathBuf {
+        self.work.join("old").join(name(at))
     }
 
     /// Where the new folder of a package waits.
-    fn waits(&self, id: &str) -> PathBuf {
-        self.work.join("new").join(slug(id))
+    fn waits(&self, at: &str) -> PathBuf {
+        self.work.join("new").join(name(at))
     }
 
     /// Whether a package may be written to `at`: nothing is there, or it is
@@ -202,16 +210,31 @@ impl Change {
         was: Option<&Value>,
     ) -> Result<()> {
         let at = home(&release.id, had);
-        self.free(&release.id, &at, was)?;
-        let new = dir(&self.work, "new")?;
-        let place = dir(&new, &slug(&release.id))?;
-        dir(&place, "src")?;
-        for (name, text) in release.files()? {
-            store(&place.join(name), text.as_bytes())?;
-        }
-        let id = release.id.clone();
         let pin = release.declaration()["pin"].take();
         let loose = had.is_some_and(|dep| dep.pin.is_none());
+        self.place(&release.id, at, pin, &release.files()?, stays, loose, was)
+    }
+
+    /// `stage` for the files of any package, which goes to `at`.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn place(
+        &mut self,
+        id: &str,
+        at: String,
+        pin: Value,
+        files: &[(&str, &str)],
+        stays: bool,
+        loose: bool,
+        was: Option<&Value>,
+    ) -> Result<()> {
+        self.free(id, &at, was)?;
+        let new = dir(&self.work, "new")?;
+        let place = dir(&new, name(&at))?;
+        dir(&place, "src")?;
+        for (file, text) in files {
+            store(&place.join(file), text.as_bytes())?;
+        }
+        let id = id.to_owned();
         self.ready.push(Ready {
             id,
             pin,
@@ -225,9 +248,9 @@ impl Change {
 
     /// Lets `app` find the packages that wait, in memory only.
     pub(super) fn show(&self, app: &mut Package) {
-        for Ready { id, .. } in &self.ready {
+        for Ready { id, at, .. } in &self.ready {
             if let Some(dep) = app.dependencies.get_mut(id) {
-                dep.path = Some(format!("libraries/{WORK}/new/{}", slug(id)));
+                dep.path = Some(format!("libraries/{WORK}/new/{}", name(at)));
             }
         }
     }
@@ -253,7 +276,7 @@ impl Change {
             let ready = self
                 .ready
                 .iter()
-                .find(|r| first.as_deref() == Some(slug(&r.id).as_ref()));
+                .find(|r| first.as_deref() == Some(name(&r.at).as_ref()));
             // The line is read here: soon another file has this name.
             crate::codes::enrich(&mut e);
             if let Some(fields) = e.as_object_mut() {
@@ -276,7 +299,7 @@ impl Change {
             self.free(id, at, was.as_ref())?;
         }
         let plan = self.ready.iter();
-        let plan = plan.map(|r| json!({"id": r.id, "pin": r.pin, "loose": r.loose}));
+        let plan = plan.map(|r| json!({"id": r.id, "at": r.at, "pin": r.pin, "loose": r.loose}));
         let plan = json!(plan.collect::<Vec<_>>());
         store(&self.work.join(PLAN), plan.to_string().as_bytes())?;
         self.broken = true;
@@ -297,22 +320,22 @@ impl Change {
             let place = self.root.join(at);
             if !missing(&place) {
                 dir(&self.work, "old")?;
-                fs::rename(&place, self.old(id)).map_err(|_| denied())?;
+                fs::rename(&place, self.old(at)).map_err(|_| denied())?;
             }
-            fs::rename(self.waits(id), &place).map_err(|_| denied())?;
+            fs::rename(self.waits(at), &place).map_err(|_| denied())?;
         }
         Ok(())
     }
 
     fn undo(&self) -> Result<()> {
-        for Ready { id, stays, at, .. } in &self.ready {
-            let (place, old) = (self.root.join(at), self.old(id));
+        for Ready { stays, at, .. } in &self.ready {
+            let (place, old) = (self.root.join(at), self.old(at));
             if *stays {
                 continue;
             }
             // It moved if nothing waits for it any more.
-            if missing(&self.waits(id)) {
-                fs::rename(&place, self.waits(id)).map_err(|_| denied())?;
+            if missing(&self.waits(at)) {
+                fs::rename(&place, self.waits(at)).map_err(|_| denied())?;
             }
             if !missing(&old) {
                 fs::rename(&old, &place).map_err(|_| denied())?;
@@ -336,17 +359,32 @@ impl Change {
             // All of them, before the first one moves.
             no_link(&self.work.join("old"))?;
             no_link(&self.work.join("new"))?;
-            for (id, _) in &items {
-                no_link(&self.old(id))?;
-            }
+            // The plan comes with the project, so it names no other folder.
+            let mut placed = vec![];
             for (id, item) in items {
+                let at = match item["at"].as_str() {
+                    Some(at) => {
+                        let ours = [folder(id), slug(id), publisher::folder(id)];
+                        ours.into_iter()
+                            .find(|ours| ours == at)
+                            .ok_or_else(denied)?
+                    }
+                    None => home(id, app.dependencies.get(id)),
+                };
+                no_link(&self.old(&at))?;
+                placed.push((id, at, item));
+            }
+            for (id, at, item) in placed {
                 let dep = app.dependencies.get(id);
-                let (at, old) = (home(id, dep), self.old(id));
+                let old = self.old(&at);
                 let place = self.root.join(&at);
                 // Whether kscript.json is the one that this change wrote.
-                let written = |dep: &Dependency| match &dep.pin {
-                    Some(pin) => *pin == item["pin"],
-                    None => item["loose"] != true,
+                let written = |dep: &Dependency| match (&dep.pin, &dep.published) {
+                    (Some(pin), _) => *pin == item["pin"],
+                    (None, Some(line)) => ["commit", "sha256"]
+                        .iter()
+                        .all(|key| line[*key] == item["pin"][*key]),
+                    (None, None) => item["loose"] != true,
                 };
                 if dep.is_some_and(written) {
                     continue;

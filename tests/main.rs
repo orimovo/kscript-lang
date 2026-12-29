@@ -84,6 +84,7 @@ mod function_guards;
 mod function_types;
 mod gc;
 mod generics;
+mod git_packages;
 mod guarded_params;
 mod handler_injection;
 mod handler_params;
