@@ -39,7 +39,7 @@ Evidence, remaining checks and next owner
 
 | Finding | Owed |
 | --- | --- |
-| Installer without curl: Wget2 fixed, BusyBox `wget` is refused with a reason ([record](progress/2026-12-29-installer-wget.md), `tests/installer/wget.py`). `install.ps1` is tested by `tests/installer/powershell.py`. Not covered: macOS, other Wget2 versions, developer downloads of `install.ps1` | A security read of the installer change |
+| The installers download with curl only. `install.ps1` uses the `curl.exe` of Windows ([test](tests/installer/powershell.py)). Not covered: macOS, developer downloads of `install.ps1` | A run of the Windows job |
 | A PR decides its own gate: `tools/ci_platforms.py`, `ci.yml` and `check.py` are read from the PR, and the ruleset asks for `ci-ok` and no approval | A required review for `.github/` and `tools/`, or read the gate's files from main |
 | Files that count as "no library run needed" shape the build: `tools/debian12.sh`, `tests/fixtures/kscript.tmLanguage.json`, `docs/*.md` and `README.md` that the CLI embeds, `install.ps1` | Decide per file |
 | The library job passes with one check (`passed >= 1`) | A lowest count or a list of expected checks |

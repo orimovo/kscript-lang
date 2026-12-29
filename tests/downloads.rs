@@ -1,8 +1,8 @@
 //! The installer, `kscript update` and `kscript chrome` start or unpack what
 //! they download, so no part of a download may leave HTTPS. The real scripts
-//! run here with the real curl and wget, against release hosts that redirect
-//! (`tests/support/releases.py`). Not covered: `install.ps1`, which looks at
-//! each redirect itself.
+//! run here with the real curl, against release hosts that redirect
+//! (`tests/support/releases.py`). `install.ps1` has its own test,
+//! `tests/installer/powershell.py`.
 #![cfg(unix)]
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -111,36 +111,30 @@ fn the_installer_downloads_over_https_only() {
     Release::new("install").installs(None);
 }
 
-/// Without curl it takes wget, which the Linux runners have.
-#[cfg(target_os = "linux")]
+/// Without curl it says so and downloads nothing, also where wget is.
 #[test]
-fn the_installer_downloads_over_https_only_with_wget() {
-    let found = |tool: &str| {
-        let folders = std::env::var_os("PATH").unwrap();
-        std::env::split_paths(&folders)
-            .map(|folder| folder.join(tool))
-            .find(|file| file.is_file())
-    };
-    if found("wget").is_none() {
-        assert!(std::env::var_os("GITHUB_ACTIONS").is_none(), "no wget");
-        return;
-    }
-    let release = Release::new("wget");
+fn the_installer_needs_curl() {
+    let release = Release::new("no-curl");
     let tools = release.0.join("tools");
     fs::create_dir(&tools).unwrap();
-    for tool in [
-        "uname",
-        "mktemp",
-        "rm",
-        "wc",
-        "sha256sum",
-        "chmod",
-        "wget",
-        "sh",
-    ] {
-        std::os::unix::fs::symlink(found(tool).expect(tool), tools.join(tool)).unwrap();
+    let folders = std::env::var_os("PATH").unwrap();
+    for tool in ["uname", "mktemp", "rm", "wc", "chmod", "sh", "wget"] {
+        let found = std::env::split_paths(&folders)
+            .map(|folder| folder.join(tool))
+            .find(|file| file.is_file());
+        if let Some(found) = found {
+            std::os::unix::fs::symlink(found, tools.join(tool)).unwrap();
+        }
     }
-    release.installs(Some(&tools));
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/install.sh");
+    let seen = release.run(
+        &["/bin/sh", script, "--production"],
+        Some(&tools),
+        false,
+    );
+    assert_ne!(seen["code"], 0, "{seen}");
+    assert!(seen["output"].as_str().unwrap().contains("Install curl"), "{seen}");
+    assert_eq!((&seen["https"], &seen["http"]), (&json!([]), &json!([])), "{seen}");
 }
 
 #[test]
