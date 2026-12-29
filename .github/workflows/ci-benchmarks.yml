@@ -32,7 +32,7 @@ jobs:
     timeout-minutes: 5
     env:
       # Measured as the release builds it (docs/performance.md).
-      RUSTFLAGS: -D warnings -Cllvm-args=--inlinehint-threshold=50
+      RUSTFLAGS: -D warnings -Cllvm-args=--inlinehint-threshold=50 -Cllvm-args=--inline-threshold=25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:

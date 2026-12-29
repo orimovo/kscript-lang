@@ -299,7 +299,7 @@ Timing uses the normal release build with counters disabled. Confirm a first mis
 | 28 December | [Programs that a stopped script started](language.md#ctrlc), after review | musl, local builds after the merge of main: CLI 3,075,640 to 3,077,432 (+1,792), a built program with a `finally` 946,344 to 949,736 (+3,392) | The time of the signal, noted by a thread, and the limit of a started program | Unchanged | None needed |
 | 29 December | [Trim: sorts that came back](../progress/2026-12-29-cli-sorts-trim.md) | glibc 3,005,288 to 2,971,824 (−33,464), musl 2,956,792 to 2,923,192 (−33,600), local builds on `7bae885` | Eight kinds of item had a standard sort of their own again. They use [`maps`](../src/maps.rs) or insert one by one | 3,005,432 to 2,971,888 | None needed |
 
-`cli_bytes` was fixed at 3,000,000 (approved by the user, 21 December). Release 0.20.0 went over it and raised it to 3,005,432. The [trim of 29 December](../progress/2026-12-29-cli-sorts-trim.md) lowered it to the measured 2,971,888. It was then 2,976,000, [with room to spare](../progress/2026-12-29-cli-bytes-headroom.md), and is 2,988,000 [for typed maps](../progress/2026-12-29-typed-maps-size.md), to be trimmed later. Step PRs do not raise it. Step 13 reviews the size before 1.0: duplicate generic code and a `cargo bloat` pass on musl.
+`cli_bytes` was fixed at 3,000,000 (approved by the user, 21 December). Release 0.20.0 went over it and raised it to 3,005,432. The [trim of 29 December](../progress/2026-12-29-cli-sorts-trim.md) lowered it to the measured 2,971,888. It was then 2,976,000, [with room to spare](../progress/2026-12-29-cli-bytes-headroom.md), and is 2,988,000 [for typed maps](../progress/2026-12-29-typed-maps-size.md), to be trimmed later. It is now the measured 2,942,368 ([less inlining](../progress/2026-12-29-cli-inline-trim.md)). Step PRs do not raise it. Step 13 reviews the size before 1.0: duplicate generic code and a `cargo bloat` pass on musl.
 
 #### Less inlining in the Linux x64 production command
 
@@ -311,6 +311,28 @@ Timing uses the normal release build with counters disabled. Confirm a first mis
 | glibc, bytes | 3,109,960 | 2,938,136 |
 
 Its cost, in instructions counted by Callgrind on the static build: the run workloads change by −1% to +4%, very small scripts by about +10% and `check benchmarks/types/main.kscript` by +22%. The timed budgets did not show it beyond their spread.
+
+29 December, main `289b464`: `-Cllvm-args=--inline-threshold=25` in the same three files, next to the hint. It lowers the threshold for functions without `#[inline]`, which the hint does not reach. Local builds, Rust 1.95.0:
+
+| Linux x64 production | Before | After |
+| --- | ---: | ---: |
+| glibc, bytes | 2,984,864 | 2,942,240 (−42,624) |
+| static musl, bytes | 2,935,320 | 2,892,344 (−42,976) |
+
+| Cost on glibc | Result |
+| --- | --- |
+| VM medians of the nine timed cases, 11 rounds in turns ([opt_compare.py](../benchmarks/build/opt_compare.py)) | geometric mean 0.995, worst 1.018 |
+| Instructions (Callgrind) of `check` of `mixed` and of `types` | +1.1% and +1.7% |
+| Instructions of `run` of `loop`, `mixed`, `types`, `aliases`, `inline`, `interpolate` | −0.4% to +0.9% |
+
+| Not adopted (musl) | Bytes | Reason |
+| --- | ---: | --- |
+| `--inline-threshold=15` | −74,336 | `check` +3 to 4%, timed VM cases up to +5% |
+| `--inline-threshold=0` | −107,296 | `check` +7%, timed VM cases up to +9% |
+| `--inline-threshold=25` with `--inlinehint-threshold=25` | −101,408 | Instructions of `mixed` +31%, of `interpolate` +48% |
+| 4-byte function alignment, no vectorising, hot and cold splitting, GVN hoisting | none, or larger | |
+
+Also measured, not proposed: profile-guided optimisation trained on the programs in `examples/bench` and `benchmarks/types` (musl, local builds). The timed VM cases had a geometric mean of 0.81 and `blocks` 0.43, but the command grew by 214,784 bytes (7%), and the settings tried to limit the growth left it at least 152,000 bytes larger or lost the speed. It would need a larger size budget, a training run in the release and `llvm-profdata`.
 
 ### What a list of every mistake costs
 
