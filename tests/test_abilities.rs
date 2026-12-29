@@ -183,6 +183,44 @@ fn a_test_of_a_library_gets_no_program_listener_or_connection() {
     assert_eq!(p.failures(&["--exec", &echo]), ["KS_GRANT"]);
 }
 
+/// A program that runs out of time is ended by the `taskkill.exe` of the runner,
+/// whatever `SystemRoot` its own variables name.
+#[cfg(windows)]
+#[test]
+fn the_variables_of_a_program_do_not_choose_what_ends_it() {
+    let p = Project::new("fn testNothing() {}\n");
+    let other = p.0.join("other");
+    fs::create_dir_all(other.join("System32")).unwrap();
+    let built = |name: &str, source: &str, to: &std::path::Path| {
+        p.write(name, source);
+        let mut rustc = Command::new("rustc");
+        rustc.arg(p.0.join(name)).arg("-o").arg(to);
+        assert!(rustc.status().unwrap().success());
+    };
+    let waits = p.0.join("waits.exe");
+    built(
+        "waits.rs",
+        "fn main() { std::thread::sleep(std::time::Duration::from_secs(60)) }",
+        &waits,
+    );
+    // Stands in for taskkill, and says that it ran.
+    built(
+        "stand_in.rs",
+        "fn main() { std::fs::write(std::env::current_exe().unwrap().with_file_name(\"ran\"), \"\").unwrap() }",
+        &other.join("System32").join("taskkill.exe"),
+    );
+    let folder = other.to_str().unwrap().replace('\\', "/");
+    p.write(
+        "app/a.test.kscript",
+        &format!(
+            "import \"kscript/process\" as process\nfn testEnds() {{ process.run([], timeout: 1s, env: {{SystemRoot: \"{folder}\"}}) }}\n"
+        ),
+    );
+    let exec = format!("waits={}", waits.display());
+    assert_eq!(p.failures(&["--exec", &exec]), ["KS_PROCESS_TIMEOUT"]);
+    assert!(!other.join("System32").join("ran").exists());
+}
+
 #[test]
 fn a_package_needs_its_own_delegation() {
     let p = Project::new(

@@ -17,7 +17,7 @@ on:
         type: boolean
         default: true
       early_macos:
-        description: Start Mac test pools early when main matches the PR archive inputs
+        description: Start the Mac host test pool early when main matches the PR archive inputs
         type: boolean
         default: false
       shards:
@@ -540,26 +540,18 @@ jobs:
     timeout-minutes: 25
     steps: *frontend-steps
 
-  # Prepare early for matching main merges. On other runs leave Mac runners free
-  # during compilation. Both paths run exactly the same matrix and steps.
+  # Reserve capacity for the archive producer before starting 13 consumers.
+  # !cancelled() also runs them when archives are disabled and the producer skips.
   frontend-default-macos:
-    if: ${{ !cancelled() && !inputs.docs && inputs.only == '' && contains(fromJSON(inputs.os), 'macos-15') && inputs.early_macos }}
+    needs: archives-default-macos
+    if: ${{ !cancelled() && !inputs.docs && inputs.only == '' && contains(fromJSON(inputs.os), 'macos-15') }}
     env: *test-environment
-    strategy: &frontend-default-macos-strategy
+    strategy:
       fail-fast: false
       matrix:
         os: [macos-15]
         suite: [default]
         shard: ${{ fromJSON(inputs.of == 4 && '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]' || inputs.shards) }}
-    runs-on: *test-runner
-    timeout-minutes: 25
-    steps: *frontend-steps
-
-  frontend-default-macos-ordered:
-    needs: archives-default-macos
-    if: ${{ !cancelled() && !inputs.docs && inputs.only == '' && contains(fromJSON(inputs.os), 'macos-15') && !inputs.early_macos }}
-    env: *test-environment
-    strategy: *frontend-default-macos-strategy
     runs-on: *test-runner
     timeout-minutes: 25
     steps: *frontend-steps

@@ -407,6 +407,7 @@ pub(crate) fn guarded(
     if let Some(at) = command.get_current_dir() {
         guard.current_dir(at);
     }
+    guard::own_root(&mut guard);
     guard
         .env(guard::GUARD, guard::PLAIN)
         .stdin(Stdio::piped())
