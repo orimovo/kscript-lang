@@ -66,8 +66,6 @@ jobs:
           fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
-  # The site's lock names catalogue files, so a raise needs it written again.
-  # A job of its own: it builds and runs the compiler with no write permission.
   report:
     needs: newest
     if: needs.newest.outputs.conclusion != 'cancelled'

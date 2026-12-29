@@ -1,4 +1,5 @@
 import os
+import re
 import subprocess
 import tempfile
 import textwrap
@@ -51,6 +52,20 @@ class Watch(unittest.TestCase):
         relock = job.split("      - name: Lock the site again")[1].split("\n      - ")[0]
         self.assertIn("docs_site.refresh_lock", relock)
         self.assertNotIn("GH_TOKEN", relock)
+        # The pin is kept before anything is built.
+        self.assertLess(job.index('cp catalogue.json "$RUNNER_TEMP/pin/"'), job.index("cargo build"))
+
+    def test_no_job_of_a_cut_unpacks_an_artifact_into_the_checkout(self):
+        cut = (WORKFLOWS / "cut-release.yml").read_text(encoding="utf-8")
+        downloads = cut.split("actions/download-artifact@")[1:]
+        self.assertTrue(downloads)
+        for step in downloads:
+            self.assertEqual(re.findall(r"^          path: (.*)$", step.split("\n      - ")[0], re.M), ["${{ runner.temp }}/pin"])
+        # Both jobs that take the pin copy these two files and no other.
+        self.assertIn("      - *pin\n      - *place\n", cut.split("\n  stage:\n")[1])
+        self.assertIn("      - &place\n", cut.split("\n  plan:\n")[1].split("\n  stage:\n")[0])
+        self.assertIn('cp "$RUNNER_TEMP/pin/catalogue.json" catalogue.json\n'
+                      '          cp "$RUNNER_TEMP/pin/site/kscript.lock" site/kscript.lock\n', cut)
 
 
 if __name__ == "__main__":

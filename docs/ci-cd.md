@@ -166,8 +166,6 @@ In [release.yml](../.github/workflows/release.yml), `package` runs alongside the
 
 Mark a test that runs real library code with `support::needs_released_catalogue!()`. Never pin a kscript-libraries commit or action. `tools/check.py` refuses one.
 
-#### catalog/750.1 was raised by hand
-
 ### Decision: libraries are tested with kscript-lang main
 
 **Agreed (29 December).** The user decided that the libraries are always tested with the latest kscript-lang main. It replaces the decision of 25 December that they are released when they pass with the newest KScript release ([record](https://github.com/orimovo/kscript-libraries/blob/main/progress/2026-12-25-independent-release.md)).
