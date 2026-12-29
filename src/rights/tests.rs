@@ -32,9 +32,14 @@ fn client() -> Value {
 }
 
 fn release(key: &SigningKey, list: Value) -> Release {
+    signed(key, list, "catalog/7.1")
+}
+
+/// The list in a release whose index has this tag.
+fn signed(key: &SigningKey, list: Value, tag: &str) -> Release {
     let (list, catalogue) = (list.to_string().into_bytes(), b"{}".to_vec());
     let index = json!({"schemaVersion":1,"registry":"orimovo/kscript-libraries",
-        "channel":"stable","tag":"catalog/7.1","sha256":{
+        "channel":"stable","tag":tag,"sha256":{
             "kscript-libraries-v1.json":sha(&catalogue),
             "kscript-rights-v1.json":sha(&list)}});
     let index = index.to_string().into_bytes();
@@ -166,6 +171,20 @@ fn only_the_bytes_that_the_list_names_get_rights() {
         case(|p| drop(p.parts.insert("more.kscript".into(), "0".into()))),
         0
     );
+}
+
+#[test]
+fn a_list_older_than_the_compiled_minimum_is_none() {
+    let key = key();
+    let taken = |tag: &str| {
+        let mut made = list(client());
+        made["tag"] = json!(tag);
+        signed(&key, made, tag).check(&hex(&key), MINIMUM).is_some()
+    };
+    assert!(!taken("catalog/1354.1"));
+    assert!(!taken("catalog/1356.0"));
+    assert!(taken("catalog/1356.1"));
+    assert!(taken("catalog/1357.1"));
 }
 
 /// The ceiling is the table that the libraries repository keeps in step with
