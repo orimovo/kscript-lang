@@ -761,6 +761,45 @@ fn a_cut_short_change_keeps_a_folder_of_your_own() {
     assert_eq!(app.text("libraries/kscript-tint/notes.txt"), "mine");
 }
 
+/// A repair works with real folders of the project only.
+#[cfg(unix)]
+#[test]
+fn a_repair_moves_real_folders_only() {
+    use std::os::unix::fs::symlink;
+    let app = App::behind();
+    let outside = App::new(before());
+    let theirs = outside.root.join("kscript-wire");
+    fs::create_dir(&theirs).unwrap();
+    fs::write(theirs.join("notes.txt"), "theirs").unwrap();
+    let work = app.root.join("libraries/.change");
+    let place = app.root.join("libraries/kscript-wire");
+    fs::create_dir_all(&work).unwrap();
+    let pin = json!({"version": "0.1.0-rc.2"});
+    let plan = json!([{"id": WIRE, "pin": pin}]).to_string();
+    fs::write(work.join("plan.json"), plan).unwrap();
+    fs::remove_dir_all(&place).unwrap();
+    let commands: [&[&str]; 3] = [
+        &["lib", "get"],
+        &["lib", "why", WIRE],
+        &["lib", "update", "--dry-run"],
+    ];
+    let refused = |at: &Path, target: &Path| {
+        symlink(target, at).unwrap();
+        for args in commands {
+            app.fails(args, "KS_IMPORT_PATH");
+            assert!(theirs.join("notes.txt").is_file(), "{args:?} {at:?}");
+            assert!(place.symlink_metadata().is_err(), "{args:?} {at:?}");
+        }
+        fs::remove_file(at).unwrap();
+    };
+    // The folder of what was there before, and the one of what was to come.
+    refused(&work.join("old"), &outside.root);
+    refused(&work.join("new"), &outside.root);
+    // One package in a real folder.
+    fs::create_dir(work.join("old")).unwrap();
+    refused(&work.join("old/kscript-wire"), &theirs);
+}
+
 /// `make` adds the libraries that its new file imports.
 #[test]
 fn make_keeps_a_folder_of_your_own_where_a_library_goes() {

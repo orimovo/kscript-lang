@@ -12,6 +12,7 @@ process still serves. `--service PROVIDER` adds the database and sign-in cases.
 """
 import argparse
 import base64
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from html.parser import HTMLParser
 import json
@@ -1002,6 +1003,8 @@ def main():
     parser.add_argument("kscript", type=Path)
     parser.add_argument("--catalog", type=Path, default=os.environ.get("KSCRIPT_CATALOG"))
     parser.add_argument("--targets", default="build,vm", help="any of build, static, native and vm")
+    parser.add_argument("--parallel-targets", action="store_true",
+                        help="Run the build and VM package checks together on one worker")
     parser.add_argument("--service", type=Path)
     parser.add_argument("--production", type=Path)
     parser.add_argument("--entry", choices=("main", "plain"), help="Run one native application in package CI")
@@ -1009,6 +1012,8 @@ def main():
     parser.add_argument("--fixture", choices=("main", "plain", "database"),
                         help="Partition the full service CI comparison by application")
     args = parser.parse_args()
+    if args.parallel_targets and (args.targets != "build,vm" or args.service):
+        parser.error("--parallel-targets requires build,vm without --service")
     if args.fixture and (not args.service or args.entry or args.only or args.production):
         parser.error("--fixture is for the full --service comparison only")
     if args.entry and (args.targets != "native" or args.service):
@@ -1033,15 +1038,28 @@ def main():
                 command([production, "run", "main.kscript", "--listen", "127.0.0.1:0", "--serve", "--locked"], folder, "KS_[A-Z_]+")
                 command([production, "build", "main.kscript", "--out", folder / ("main" + SUFFIX), "--locked"], folder, "KS_[A-Z_]+")
             results.run("minimal", "main", "the_minimal_cli_does_not_serve", refused)
-        for target in targets:
+
+        def exercise(target):
+            # Each target prepares its own directories and opens its own loopback ports.
+            report = Results()
             if args.fixture != "database":
                 entry = args.fixture or args.entry
-                attack(results, target, source, work, args.only, [entry] if entry else ["main", "plain"])
+                attack(report, target, source, work, args.only, [entry] if entry else ["main", "plain"])
             if args.service and not args.only and args.fixture in (None, "database"):
                 launch, seed = target.prepare(source, "data", work), target.prepare(source, "seed", work)
                 seed = ([cli, "run", "seed.kscript"], seed[1], ["--locked"]) if target.flags is None else ([seed[0][0]], seed[1], [])
                 for name, check in stored(launch, seed, args.service.resolve(strict=True), work, target.name):
-                    results.run(target.name, "data", name, check)
+                    report.run(target.name, "data", name, check)
+            return report
+
+        if args.parallel_targets:
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                reports = list(pool.map(exercise, targets))
+        else:
+            reports = map(exercise, targets)
+        for report in reports:
+            results.rows.extend(report.rows)
+            results.failed |= report.failed
     differences = results.differences()
     for (entry, name), states in differences.items():
         print(f"differs    {entry} {name}: {states}")
