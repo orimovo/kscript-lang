@@ -31,3 +31,10 @@ Settled with the reviewer:
 - A grant never gets more scopes than were consented to, and belongs to one application.
 
 On the end-session address the user was asked again and chose to keep it without an `id_token_hint`: it only chooses where to return, from the registered list, and an application sends `client_id`. This amends the recommendation first accepted.
+
+## Settled while building
+
+- An application may not be asked, or may not answer: the person's deletion of the account is then refused, as for an active subscription. Disconnecting the application is the way past it, and the page that offers that should say that a running subscription is skipped too.
+- Deletion by the application's own code asks nobody.
+- A disconnected application, or one whose consent ran out, is neither asked nor told. Whether disconnected ones should be told of a deletion was put to the user and no answer is recorded here.
+- The first release is experimental. Known limits: no sessions in Redis; no `id_token_hint`; `prompt=login` and a small `max_age` accept a sign-in up to 60 seconds old; wrong client secrets are counted by each service process alone.
