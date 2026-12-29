@@ -164,6 +164,8 @@ mod timings;
 mod title;
 #[cfg(all(feature = "host", feature = "ide"))]
 mod tls;
+#[cfg(all(feature = "host", feature = "ide"))]
+mod tls_key;
 mod update;
 mod values;
 mod version;
@@ -871,7 +873,10 @@ fn command(
             let (placed, front) = {
                 let mut placed = placed.to_vec();
                 let developing = modules::environment::developing(modules[0].root());
-                let front = tls::start(&mut placed, developing)
+                // For the password of a key: the `.env` files, read as the
+                // settings of a program read them.
+                let dotenv = || drop(modules::environment::sources(&modules[0]));
+                let front = tls::start(&mut placed, developing, &dotenv)
                     .map_err(|why| diagnostic("KS_USAGE", &why))?;
                 (placed, front)
             };

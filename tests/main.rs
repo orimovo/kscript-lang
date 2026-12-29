@@ -219,6 +219,7 @@ mod test_permit;
 mod test_reports;
 mod test_runner;
 mod title;
+mod tls_key;
 mod type_checks;
 mod typed_blocks;
 mod typed_errors;

@@ -42,7 +42,11 @@ struct Asked {
 /// Takes the flags of HTTPS out of those of `serve`. Without any, nothing
 /// changes. With them the server listens on a loopback port behind the front,
 /// which this returns.
-pub(crate) fn start(flags: &mut Vec<String>, developing: bool) -> Result<Option<Front>, String> {
+pub(crate) fn start(
+    flags: &mut Vec<String>,
+    developing: bool,
+    dotenv: &dyn Fn(),
+) -> Result<Option<Front>, String> {
     const OWN: [&str; 4] = ["--https", "--tls-cert", "--tls-key", "--redirect-http"];
     if !flags.iter().any(|flag| OWN.contains(&flag.as_str())) {
         return Ok(None);
@@ -52,7 +56,7 @@ pub(crate) fn start(flags: &mut Vec<String>, developing: bool) -> Result<Option<
         return Err(FLAGS.into());
     }
     let (certs, key) = match (&asked.cert, &asked.key) {
-        (Some(cert), Some(key)) => load(Path::new(cert), Path::new(key))?,
+        (Some(cert), Some(key)) => load(Path::new(cert), Path::new(key), dotenv)?,
         (None, None) if developing => development(asked.listen.ip())?,
         (None, None) => return Err("The development certificate is for development".into()),
         _ => return Err(FLAGS.into()),
@@ -149,13 +153,11 @@ fn port(text: &str) -> Result<u16, String> {
 
 type Pair = (Vec<CertificateDer<'static>>, PrivateKeyDer<'static>);
 
-fn load(cert: &Path, key: &Path) -> Result<Pair, String> {
+fn load(cert: &Path, key: &Path, dotenv: &dyn Fn()) -> Result<Pair, String> {
     let certs = CertificateDer::pem_file_iter(cert)
         .and_then(|all| all.collect::<Result<Vec<_>, _>>())
         .map_err(|_| "--tls-cert is not a PEM certificate that can be read")?;
-    let key = PrivateKeyDer::from_pem_file(key)
-        .map_err(|_| "--tls-key is not a PEM key without a password that can be read")?;
-    Ok((certs, key))
+    Ok((certs, crate::tls_key::read(key, dotenv)?))
 }
 
 /// The address of this computer in its network. No packet is sent.
@@ -217,7 +219,8 @@ fn development(listen: IpAddr) -> Result<Pair, String> {
         "A browser warns about this development certificate until you trust {}",
         cert.display()
     ));
-    load(&cert, &key)
+    // Made above, without a password.
+    load(&cert, &key, &|| {})
 }
 
 /// Writes a file that only its owner reads.

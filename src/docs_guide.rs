@@ -340,6 +340,10 @@ pub(crate) const ENVIRONMENT: &[(&str, &str)] = &[
         "1 makes `kscript serve` run the migrations that wait, as `--migrate` does. Unset, empty or 0 does not.",
     ),
     (
+        "KSCRIPT_TLS_KEY_PASSWORD",
+        "The password of the key that `kscript serve --tls-key` reads. The shell first, else a `.env` file.",
+    ),
+    (
         "KSCRIPT_SERVE_PRODUCTION_LOCK",
         "Internal: the migration of a `serve` in production checks kscript.lock, not the lock of development.",
     ),

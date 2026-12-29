@@ -44,6 +44,12 @@ ctrlc = { version = "3.5", optional = true, features = ["termination"] }
 # HTTPS of `kscript serve`, in the developer CLI only.
 rustls = { version = "0.23", optional = true, default-features = false, features = ["ring", "std", "tls12"] }
 rcgen = { version = "0.14", optional = true, default-features = false, features = ["ring", "pem", "crypto"] }
+# A key with a password for the same. ring derives the key; it has no CBC.
+ring = { version = "0.17", optional = true }
+aes = { version = "0.8", optional = true }
+cbc = { version = "0.1", optional = true }
+# What `openssl req` of OpenSSL 3.0 still encrypts a key with.
+des = { version = "0.8", optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 socket2 = { workspace = true, optional = true }
@@ -96,4 +102,4 @@ debug = ["lsp"]
 # Describes every library, also the one that only tests may use.
 docs = ["lsp", "host", "testing"]
 testing = ["dep:ctrlc"]
-ide = ["dep:rustls", "dep:rcgen", "lsp", "docs", "fmt", "css", "testing", "dep:ctrlc", "dep:rawzip"]
+ide = ["dep:rustls", "dep:rcgen", "dep:ring", "dep:aes", "dep:cbc", "dep:des", "lsp", "docs", "fmt", "css", "testing", "dep:ctrlc", "dep:rawzip"]
