@@ -161,6 +161,9 @@ fn project_file(root: &Path, name: &str) -> Option<String> {
     use std::io::Read;
     let root = Some(root.to_owned());
     let file = system::open_text(&root, name, deadline()).ok()?;
+    if !crate::files::single_name(&file.metadata().ok()?) {
+        return None;
+    }
     let mut text = String::new();
     file.take(LARGEST_FILE + 1).read_to_string(&mut text).ok()?;
     (text.len() as u64 <= LARGEST_FILE).then_some(text)
