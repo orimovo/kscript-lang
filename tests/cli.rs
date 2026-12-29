@@ -150,7 +150,7 @@ fn serve_checks_locks_and_grants_before_listening() {
     }
     denied(&["--env", "dev", "--locked"], "KS_LOCK_MISSING");
     fs::write(root.join("kscript.lock"), "{}").unwrap();
-    denied(&[], "KS_LOCK_DRIFT");
+    denied(&["--locked"], "KS_LOCK_DRIFT");
     fs::remove_file(root.join("kscript.lock")).unwrap();
     denied(&["--locked"], "KS_LOCK_MISSING");
     fs::write(

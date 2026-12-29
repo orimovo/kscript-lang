@@ -432,8 +432,12 @@ export fn both(): string {
             (&["--read", "missing"], "KS_"),
             (&["--memory", "1KB"], "KS_"),
         ] {
+            // Why a program of `--exec` is refused comes before the code.
             let stop = stopped(&project.start(args));
-            assert!(stop.starts_with(code), "{args:?} {stop}");
+            assert!(
+                stop.lines().any(|line| line.starts_with(code)),
+                "{args:?} {stop}"
+            );
         }
     }
 }

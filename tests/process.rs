@@ -300,8 +300,10 @@ if mode == "ok" {
                         assert_eq!(
                             std::str::from_utf8(&output.stderr)
                                 .unwrap()
-                                .split_whitespace()
-                                .next(),
+                                .lines()
+                                // A refused `--exec` says why first.
+                                .find(|line| !line.starts_with("--exec "))
+                                .and_then(|line| line.split_whitespace().next()),
                             Some(code),
                             "{mode}: {output:?}"
                         );
@@ -327,7 +329,8 @@ if mode == "ok" {
     {
         let link = project.0.join("link");
         std::os::unix::fs::symlink(&helper, &link).unwrap();
-        run("ok", &["--exec", link.to_str().unwrap()], Some("KS_GRANT"));
+        // The link is followed once, as the run starts.
+        run("ok", &["--exec", link.to_str().unwrap()], None);
         let script = project.0.join("fixture.rs");
         run(
             "ok",

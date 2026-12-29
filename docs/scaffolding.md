@@ -312,7 +312,7 @@ kscript test --service local
 
 A project without `kscript/orm` gets nothing written. The command lists the libraries and the rights they need, such as `kscript/orm needs service`. At a terminal it asks, and Enter means no. In a script add `--add`. It then does what [`kscript lib add`](packages.md) does and allows the listed rights in `kscript.json`, no others.
 
-A [lock](packages.md#one-lock-for-a-project) is refreshed when the new files bring no library and no right, and every library is still the one in the lock. Otherwise the command prints the `kscript lock` line for you to run.
+A [lock](packages.md#one-lock-for-a-project) that the project has is written again for the new files. When that fails, the command prints the `kscript lock` line for you to run.
 
 ## Add a route
 

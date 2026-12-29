@@ -687,33 +687,6 @@ impl<'a> Context<'a> {
         }
         Ok(())
     }
-
-    /// What the lock records: names, never a value.
-    fn settings_names(&self) -> Result<Value> {
-        let blocks = self.find_settings()?;
-        let all = blocks.iter().flat_map(|b| {
-            b.fields.iter().map(|f| {
-                json!({
-                    "block": b.name, "field": f.path, "variable": f.variable, "type": f.written,
-                    "hidden": f.hidden(), "required": f.required,
-                })
-            })
-        });
-        Ok(all.collect())
-    }
-}
-
-/// The settings a program declares, for its lock. Null when it has none.
-pub(crate) fn settings_lock(modules: &[crate::modules::Module]) -> Result<Value> {
-    if !modules.iter().any(|m| m.settings_library()) {
-        return Ok(Value::Null);
-    }
-    let names = Context::new(modules, 0, false)?.settings_names()?;
-    Ok(if names == json!([]) {
-        Value::Null
-    } else {
-        names
-    })
 }
 
 /// The value one committed file gives a setting.

@@ -547,40 +547,6 @@ fn an_environment_is_chosen_for_a_reason_or_not_at_all() {
 }
 
 #[test]
-fn a_lock_holds_names_and_a_strict_start_refuses_another_setting() {
-    let project = Project::new("lock", NEEDS);
-    project.write(".env", &format!("TOKEN={SECRET}\nMAIL_FROM=x\n"));
-    project.lock();
-    let lock: Value =
-        serde_json::from_slice(&fs::read(project.0.join("kscript.lock")).unwrap()).unwrap();
-    let names = lock["settings"].as_array().unwrap().iter();
-    let names: Vec<_> = names
-        .map(|s| {
-            (
-                s["variable"].as_str().unwrap(),
-                s["hidden"] == true,
-                s["required"] == true,
-            )
-        })
-        .collect();
-    let expected = [
-        ("PORT", false, false),
-        ("TOKEN", true, true),
-        ("MAIL_FROM", false, true),
-        ("MAIL_WAIT", false, false),
-    ];
-    assert_eq!(names, expected);
-    printed(&project.cli(&["run", "main.kscript", "--locked"]));
-    let source = fs::read_to_string(project.0.join("main.kscript")).unwrap();
-    project.write("main.kscript", &source.replace("port: int", "door: int"));
-    let error = project.fails(&["run", "main.kscript", "--locked"]);
-    assert_eq!(error["code"], "KS_LOCK_DRIFT");
-    // An edit of one's own refreshes it.
-    printed(&project.cli(&["main.kscript"]));
-    printed(&project.cli(&["run", "main.kscript", "--locked"]));
-}
-
-#[test]
 fn a_delegated_package_reads_its_one_name_from_the_same_files() {
     let project = Project::new(
         "delegated",
@@ -1041,16 +1007,6 @@ fn programs_in_folders_have_the_files_and_the_lock_of_their_project() {
     printed(&project.cli(&["lock", "scripts/tool.kscript"]));
     let strict = |file: &str| project.cli(&[file, "--locked"]);
     assert_eq!(printed(&strict("scripts/tool.kscript")), ["root"]);
-    assert_eq!(printed(&strict("main.kscript")), ["1"]);
-    let lock = fs::read(project.0.join("kscript.lock")).unwrap();
-    let lock: Value = serde_json::from_slice(&lock).unwrap();
-    let variable = |program: &str| lock["settings"][program][0]["variable"].clone();
-    assert_eq!(variable("main.kscript"), "PORT");
-    assert_eq!(variable("scripts/tool.kscript"), "NAME");
-    // Each program answers for its own names.
-    project.write("scripts/tool.kscript", &tool.replace("name", "label"));
-    let refused = failure(&strict("scripts/tool.kscript"));
-    assert_eq!(refused["code"], "KS_LOCK_DRIFT");
     assert_eq!(printed(&strict("main.kscript")), ["1"]);
 }
 

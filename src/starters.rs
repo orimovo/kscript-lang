@@ -198,13 +198,7 @@ pub(crate) fn write(root: &Path, files: Files<'_>, entry: &str) -> Result<Value>
     place(root, files, |dir| {
         let graph = modules::load(&dir.join(entry), false)?;
         compiler::compile(&graph)?;
-        if entry == "web.kscript" {
-            // Its lock comes with it.
-            modules::lock_auto(&graph, true)
-        } else {
-            modules::lock_program(&graph)
-        }
-        .map(|_| ())
+        modules::lock_program(&graph).map(|_| ())
     })?;
     Ok(json!({"directory":root,"entry":entry}))
 }

@@ -87,7 +87,8 @@ pub(crate) fn stamp(meta: &fs::Metadata) -> Stamp {
 // may ask for.
 fn asset(root: &Path, name: &str, deadline: Instant) -> Option<(PathBuf, fs::File, Found)> {
     let (file, found) = opened(&Some(root.to_path_buf()), name, deadline).ok()?;
-    Some((root.join(name), file, found))
+    // What a visitor may ask for has one name: a second one can be outside.
+    crate::system::single_name(&found).then(|| (root.join(name), file, found))
 }
 
 impl Files {
@@ -172,9 +173,20 @@ pub(crate) fn public(root: &Path, raw: &str, deadline: Instant) -> Option<fs::Fi
     Some(asset(root, &named(raw)?, deadline)?.1)
 }
 
-/// A file below the --read folder.
-pub(crate) fn chosen(root: &Option<PathBuf>, name: &str, deadline: Instant) -> Option<fs::File> {
-    Some(opened(root, name, deadline).ok()?.0)
+/// A file below the --read folder that a visitor gets. As a public one it has
+/// one name: a second one can be outside the folder, so it is refused.
+pub(crate) fn chosen(
+    root: &Option<PathBuf>,
+    name: &str,
+    deadline: Instant,
+) -> Checked<Option<fs::File>> {
+    let Ok((file, found)) = opened(root, name, deadline) else {
+        return Ok(None);
+    };
+    match crate::system::single_name(&found) {
+        true => Ok(Some(file)),
+        false => Err(crate::system::DENIED),
+    }
 }
 
 /// `length` bytes of a file, unless it is no longer of this size and age.

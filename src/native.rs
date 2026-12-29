@@ -614,7 +614,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             pub const MIN_RATE: u64 = 128 * 1024;
             pub fn allowance(bytes: u64) -> Duration { STALL + Duration::from_secs(bytes / MIN_RATE) }
             pub fn public(_:&Path,_:&str,_:Instant)->Option<File>{None}
-            pub fn chosen(_:&Option<std::path::PathBuf>,_:&str,_:Instant)->Option<File>{None}
+            pub fn chosen(_:&Option<std::path::PathBuf>,_:&str,_:Instant)->Result<Option<File>,&'static str>{Ok(None)}
             pub fn part(_:File,_:(i64,i64),_:(i64,i64))->Option<Rest>{None}
             pub fn below(_:&std::path::Path,_:&str,_:&Option<std::path::PathBuf>)->bool{false}
             pub struct Rest;
@@ -1706,6 +1706,9 @@ fn instruction(
             };
             // What came before the wait is over: a window may stay open.
             let renew = match &*p.strings[k] {
+                "hostExtend" => {
+                    "s.remaining=s.remaining.saturating_add_signed(system::gained_steps());s.next_check=State::next_check(s.remaining);room::renew(s.remaining);"
+                }
                 "hostOwnWait" => {
                     "s.remaining=step_budget();s.next_check=State::next_check(s.remaining);room::renew(s.remaining);"
                 }

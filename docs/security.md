@@ -57,12 +57,26 @@ export fn total(price: money, quantity: int = 1, ship: bool = false): money {
 | Call `pricing.delivery()` | `KS_PRIVATE` stops binding at the call site. |
 | Insert `echo "loaded"` at the top level of the imported file | `KS_MODULE_BODY` prevents import-time execution. |
 | Add a build hook or request a network capability in the library manifest | `KS_MANIFEST` rejects the unsupported request. |
-| Change only the calculation in an imported file after locking, then run with `--locked` | `KS_LOCK_DRIFT` stops execution before calling the library. So does a run without it, unless the file is of [a library of your own](packages.md#one-lock-for-a-project). |
+| Change only the calculation in an imported file after locking, then run with `--locked` | `KS_LOCK_DRIFT` stops execution before calling the library. A run without it takes the change and writes the lock. |
 | Delete the dependency lock and run with `--locked` | `KS_LOCK_MISSING` stops execution. |
 
 Libraries may declare data-only [type refinements](native-types.md#declare-a-native-refinement-today). Rules use literal bounds and exclusions. Their validation runs without executing library functions at compile time. The loader verifies hashes of the same bytes it parsed. It permits only local source dependencies. No registry downloads, package install scripts, FFI plugins or arbitrary Rust snippets are available in this path. Native generation uses numeric function IDs and quotes source strings as data. A library can still produce bad calculations, print data passed to it or exhaust resources. Review dependencies before trusting them.
 
-**A lockfile has to come from a trusted review.** Outside `--locked` and deploy, the CLI rewrites it when your own manifest or imports change, except that a new or widened grant (listen, service or a host right) stops with `KS_LOCK_DRIFT`, naming the grant, until you run `kscript lock` to accept it. Narrowing a grant refreshes automatically. Run flags such as `--read` still decide what a process can touch. A changed package digest never refreshes, with two exceptions. An edit of [a library of your own](packages.md#one-lock-for-a-project) refreshes like an edit of the application, and the notice names the library in `edited`, also from the shell and `-r`, which write no lock. So a library of your own that already holds a right runs changed code without a stop, also code that `git pull` brought: `--locked` is the guard. **Decision of the owner, 27 December 2026:** an own library refreshes like application code, for simplicity. This loosens the rule of 24 December, under which a changed package never refreshed. A new or wider right still stops. A library becomes your own when its `pin` line goes, so a pull that removes the line and changes the code of one that holds a right runs without a stop. The other is [`kscript lib update`](packages.md#move-libraries-up): it renews the locks for the packages that it moved, and only those. It never gives a new right, and any other difference keeps the locks as they were. Each program of a project has its own list in the lock, and the tests have one in `kscript.dev.lock` ([rules](packages.md#one-lock-for-a-project)). A program holds only the rights of the packages on its list. A run adds a package to a list only when that package holds no right. Review the diff of `kscript.lock` in version control and use `--locked` in automation. It covers the loaded package sources with their digests, manifests, grants and the import edges that cross from the application into a package. Application files appear only as importers of packages, without a digest, and their imports of each other are not recorded. The resolver marks a file as the application's by where it loaded it from, never by its path, so a symlink, `..` or case variant cannot make a package file look local. The lock does not certify a publisher, cover the application body or prevent a change to both the lock and the package. Require `--locked` in automation and inspect the diff before regenerating it. Paths assume a stationary filesystem. Use separate OS isolation for untrusted workspaces.
+**A lockfile has to come from a trusted review.** A run without `--locked` writes the lock with what it loads ([rules](packages.md#one-lock-for-a-project)). It holds no right. Grants live in `kscript.json`, each package is held to its own grants when the program is compiled, a package cannot grant itself anything, and rights are off until the application gives them. Run flags such as `--read` still decide what a process can touch. An installed package keeps its `pin`, which is checked on every load. Review the diffs of `kscript.json` and `kscript.lock` in version control and use `--locked` in automation: there a change in a loaded package or in `kscript.json` stops the run. The lock does not certify a publisher, cover the application body or prevent a change to both the lock and the package. Paths assume a stationary filesystem. Use separate OS isolation for untrusted workspaces.
+
+#### What the lock and the file host no longer guarantee
+
+Decided 29 December 2026 by the owner, for simplicity, while KScript has no users. Each row is a guarantee that was given up.
+
+| Before | Now | What still holds |
+| --- | --- | --- |
+| A new or wider right stopped every command with `KS_LOCK_DRIFT` until `kscript lock` | A run without `--locked` takes it | `--locked` and `kscript deploy` refuse the changed `kscript.json`. A package gets only what `kscript.json` gives it |
+| A changed package that was not your own stopped a run without `--locked` | It is taken and the lock is written | `--locked` refuses it. A `pin` is checked on every load |
+| A program held the rights of the packages on its own list | Every program holds what `kscript.json` gives each package it loads | The same check for each package |
+| `--locked` refused a new import of a locked package and a changed `settings` block of the application | It passes them | Loaded packages and `kscript.json` are exact |
+| `allowPlainHttp` and `http.redirectOrigins` needed a lock | They do not without `--locked` | `--locked` and `kscript deploy` refuse a change |
+| `kscript test --permit` took `tests.json` only as `kscript lock --tests` had recorded it | It takes the file as it is, also a change made while `--watch` runs | `--permit` still gates every right, the file is shown before the tests run and its folder and program checks are the same |
+| A file with a second name (hard link) was refused under `--read`, `--write` and `--edit` | It is a file like any other. A second name inside a granted folder can reach a file outside it, to read it or to add to it | `--public` and a file answer (`routes.file`) still refuse one, as a file given to a container service does. `--exec` never refused one. Links are never followed. A replacement gives the name a new file. A program cannot make a second name |
 
 ### 2. Validate values at the point where they acquire meaning
 
@@ -151,7 +165,7 @@ Decided 24 December (user): `--write` never touches a file that is there, and `-
 
 | Flag | Permits below the folder | Host operations |
 | --- | --- | --- |
-| `--read DIR` | Text files up to 1 MiB, the [lines of a longer one](#lines-of-a-file), other files in parts of up to 1 MiB, and whether something is there, its size and time, and what a folder holds. A file of any size [as an answer](#files-from-outside) | `hostRead`, `hostReadBytes`, `hostReadOrNull`, `hostReadLines`, `hostStat`, `hostCreated`, `hostList`, `hostSendRange` |
+| `--read DIR` | Whole files up to 64 MiB, the [lines of a file](#lines-of-a-file), parts of up to 1 MiB, and whether something is there, its size and time, and what a folder holds. A file of any size [as an answer](#files-from-outside), unless it has a second name | `hostRead`, `hostReadBytes`, `hostReadOrNull`, `hostReadLines`, `hostStat`, `hostCreated`, `hostList`, `hostSendRange` |
 | `--write DIR` | New files and folders. With `--read`, copies of files up to 64 MiB. What a visitor or another server sent, [as a new file](#files-from-outside) | `hostWrite`, `hostCreateFolder`, `hostCopy`, `hostBodyAccept`, `hostBodySave`, `hostServiceSave` |
 | `--edit DIR` | The same as `--write`, and replacing, extending, moving and deleting | `hostReplace`, `hostAppend`, `hostMove`, `hostDelete`, `hostServiceReplace` |
 
@@ -193,7 +207,7 @@ io.writeBytes("out:a.jpg", picture)
 | Rule | Detail |
 | --- | --- |
 | Names | One relative grammar for every operation and for both ends of a move or copy. No `..`, absolute path, drive, stream, device name or trailing dot, and no name of the host's own files (`.kscript-*.tmp` for an unfinished one, `.kscript-app`), in no spelling that a disk of Linux or macOS takes for one of them. A listing leaves them out too. The whole name is checked before the disk, so a name outside the folder gives `KS_GRANT` whether or not something is there |
-| Links | Symbolic links, junctions, special files and, on Unix, files with a second name are never read, followed, changed, moved or deleted: `KS_GRANT`. A listing leaves them out and counts them. Only a second name of the host itself in the same folder is no reason to refuse: a new file has it for a moment, and it says which file it belongs to. It counts when neither name has changed for 50 ms, so nobody can pass off another one as it. An open file is used only when it still has the name of the call, so a second name that goes at that moment does not hide a file from outside |
+| Links | Symbolic links, junctions and special files are never read, followed, changed, moved or deleted: `KS_GRANT`. A listing leaves them out and counts them. A file with a second name (hard link) is a file like any other. An open file is used only when it still has the name of the call |
 | Swapped at that moment | On Linux and macOS a file is opened without following a link and without waiting for a pipe. A folder below the granted one is opened too, and what follows starts from the opened folder: a link that takes its place later leads nowhere |
 | Nothing there | `KS_FILE_MISSING`, only for a name inside a granted folder |
 | Granted folders | Neither they nor a folder that holds one can be moved or deleted |
@@ -210,10 +224,10 @@ io.writeBytes("out:a.jpg", picture)
 
 - Another program that swaps a folder on the path between the check and the call, on Windows, on Linux without `/proc`, and on macOS disks that open nothing by its number, such as exFAT and FAT. Everywhere: one that swaps the granted folder itself or a folder above it. Grant folders that only you can change.
 - A folder that somebody moves out of the granted one during a call. The call still ends in it.
-- A file that somebody moves in, and does not only link, for a moment. While it is there it is a file of the folder.
+- A file that somebody moves in, for a moment. While it is there it is a file of the folder.
+- A second name of a file from outside, made by another program. What is read or added goes to that file.
 - A folder that is moved can take the place of an empty one that another program makes at that same moment.
 - A program that is killed in the middle of a move can leave the link that held the new name. Every call then gives `KS_FILE_CHANGED` for that name. Nothing is lost: delete the link by hand.
-- Hard links on Windows.
 - Windows: a short name such as `KSCRIP~1.TMP`, where the disk makes them, can reach a file of the host in the folder. Never one outside it.
 - A script that changes what decides over it. Grant a folder that holds data, not one with your scripts, `kscript.json`, `kscript.lock` or programs that you start later.
 - The five seconds of a host call end between calls to the system, not inside one. A deletion that has started runs to its end, and one that fails can leave a part.
@@ -301,6 +315,7 @@ Tests: [bodies](../src/bodies.rs), [host rules](../src/system/tests.rs), [provid
 
 | Rule | Detail |
 | --- | --- |
+| The project's own files | Decided 29 December 2026 by the owner. A case of a test file reads the folder of its `kscript.json` without a flag (that of the library, for a test of a library), where the run names no `--read` folder. It changes nothing there, an `@example` gets nothing, and a script or site that a case starts gets only what the run was given. ⚠️ No longer guaranteed: that a test without flags reads nothing. A file or folder whose name starts with a dot, such as `.env`, is not among them, and neither is a file with a second name: those need the flag, and a listing leaves the hidden ones out. It reads every other file of the project, also when an assistant or a CI job started it, and can print what it read. A library that the application gives `read` can do so in a test |
 | Source | Only the command line of `kscript test`: `--read`, `--write`, `--edit`, `--read-env`, `--app-data`, `--service`, `--exec`, `--listen`, `--connect` and `--downloads`. All are off by default, with the checks of `kscript run`. No file of a project or package gives one |
 | Programs | `--exec NAME=FILE` as for a run. A package still needs the delegation in `kscript.json`. ⚠️ Granting `kscript` itself, or a shell or an interpreter, gives a test every right of the person who runs it |
 | Network | `--listen` is loopback only. `--connect` is one numeric loopback or private endpoint. `--listen-public` is refused. A [fake client](testing.md#answer-calls-to-other-services) still answers first |
@@ -320,7 +335,7 @@ Tests: [test_grants.rs](../tests/test_grants.rs) and [test_abilities.rs](../test
 | Rule | Detail |
 | --- | --- |
 | Who gives | The person, with `kscript test --permit`. Without the flag the file is not read |
-| Review | `kscript lock --tests` records the digest of the file in `kscript.dev.lock`. Any other content is `KS_TEST_PERMIT`, and no other command records it. A test cannot run it: `test.cli` refuses `--tests` |
+| Review | None is recorded. Read the file and its diff before you pass `--permit` |
 | Which file | The one beside `kscript.json` of the project of every path. Paths of two projects are refused |
 | Folders | Inside the project, links resolved. A folder to write in is not and is not in a folder whose name starts with a dot, and holds no `.git`, `kscript.json`, lock or `tests.json`, at any depth. It holds at most 20,000 files and folders |
 | Programs | An absolute path that leads neither into the project nor into a folder that the run may write, links resolved. Otherwise a test could write a program and run it |
@@ -328,7 +343,7 @@ Tests: [test_grants.rs](../tests/test_grants.rs) and [test_abilities.rs](../test
 | Shown | Before the first test, one line on the error stream for each right that the file gives, written as its flag. The report lists every right, and `permit` |
 | Keys | A key that is written twice is `KS_TEST_PERMIT` |
 
-⚠️ Never use `--permit` on a branch that you have not read. The lock comes with the branch, so whoever wrote it chose both. This matters most on a build server that tests pull requests from outside: give such a run its flags on the command line. ⚠️ A shell, an interpreter or `kscript` itself under `exec` gives the tests every right of the person who runs them, whatever else the file says.
+⚠️ A CI job that runs `kscript test --permit` on a branch from outside runs its tests with the rights that the branch chose. Never use `--permit` on a branch that you have not read, or on a tree that something else can write. This matters most on a build server that tests pull requests from outside: give such a run its flags on the command line. ⚠️ A shell, an interpreter or `kscript` itself under `exec` gives the tests every right of the person who runs them, whatever else the file says.
 
 Tests: [test_permit.rs](../tests/test_permit.rs).
 
@@ -443,7 +458,7 @@ A [bundle](packages.md#decision-one-import-for-several-libraries) offers other l
 | A bundle update that changes what a word means | The lock holds each member's identity and the digest of its files. A word that two libraries offer is an error |
 | A member that hides a name of the file | The alias is reserved, and a bare member name is never a value |
 | A member that takes the place of `bootstrap { }`, so that route files and their guards drop out | No member can have that name: `KS_REEXPORT` |
-| A changed member or bundle file | `KS_LOCK_DRIFT`. A pinned package is checked before it is read. A library of your own is taken without `--locked` |
+| A changed member or bundle file | `KS_LOCK_DRIFT` with `--locked`. A pinned package is checked before it is read |
 | `lib add` or `lib update` that brings a package with rights | Neither gives one. They list what each package asks for. Only a right typed after `--allow` is written, and only for a package that asks for it |
 | An update that replaces your own changes, or another package with the same name | Only a folder whose files match its pin is replaced. The versions come from the signed catalogue of the installed release |
 | A right left behind | `lib remove` takes the declaration and its grants away together and prints them, also when the package itself is broken |
@@ -591,7 +606,7 @@ Tests: [operator_mark.rs](../tests/operator_mark.rs), and the unit tests of [pro
 
 ### Serving HTTP
 
-A library that delegates HTTP calls to the reviewed adapter needs `"listen": true` on its direct dependency record in the application manifest. Review the wrapper code and lock the graph. The delegation permits use of the adapter and still requires a runtime listener grant. Removing or changing a delegation requires another lock review.
+A library that delegates HTTP calls to the reviewed adapter needs `"listen": true` on its direct dependency record in the application manifest. Review the wrapper code and lock the graph. The delegation permits use of the adapter and still requires a runtime listener grant. `--locked` refuses a delegation that was added, removed or changed until the lock is written again.
 
 Run `kscript serve` in a generated full-stack or API project. It serves plain HTTP on `127.0.0.1:8000`. No certificate, directory, process, provider or outbound connection is required. The file-backed web starter needs `kscript serve --read data`. Supply a file explicitly or use the project entry. To require a current lock append `--locked`. Use `--port 0` for an available port, or explicitly choose one listener. The server prints its URL after binding. The developer command warns when you opt in to public HTTP. Network observers can read or change plaintext traffic. Keep credentials off public HTTP and leave secure cookies and outbound certificate checks enabled.
 
@@ -607,11 +622,12 @@ kscript run worker.kscript --steps 200000000 --deadline 900
 | Your own run, a built program | No limit, or `--steps N` | No limit, or `--deadline SECONDS` |
 | Each job of `kscript worker` or a built worker, each round of `kscript schedule` or of a built `schedule.kscript`, each line of `kscript shell`, each click, tick or drawing of a window | 50,000,000, or `--steps N` | No limit, or `--deadline SECONDS` |
 | A function that a schedule calls | Those of its round | Its task's `lease`, 60 seconds unless the task gives more, or `--deadline` if that is sooner |
-| A request | 50,000,000 | 5 seconds, whichever comes first |
+| A request | 10,000,000 for each second of its time limit: 50,000,000 for the usual 5 seconds, 300,000,000 with `->timeout(30s)` | 5 seconds or its `->timeout`, whichever comes first |
 | A test, a script that it starts with `test.run`, a benchmark, a command plan | 50,000,000 | None, or `--deadline SECONDS` for a test |
 | A `check:` of a type | 1,000,000, which also count for the run | That of the run |
 
 - The run fails with `KS_STEP_LIMIT` or `KS_TIMEOUT`. A run that finishes late still fails.
+- **Decided 29 December 2026 by the owner:** the steps of a request follow its time limit, so a route with a longer `->timeout` can also compute longer. There is no flag, and only the application's own files write `->timeout`. A route that was held to 50,000,000 steps in all can now use up to 900 times that in its 15 minutes, on a worker that serves nobody else. Test: `long_routes::a_longer_time_limit_has_more_steps`.
 - A long task needs a longer `lease`. One that is not done by then is stopped with `KS_TIMEOUT`, also while it waits or asks a question, and a log line `task ran out of time` names it.
 - `--serve`, `--workers` and listeners refuse both flags with `KS_USAGE`, so each request keeps its own limits.
 - Ctrl+C, SIGTERM and SIGHUP end a program without limits too, also inside a `try`. Ctrl+C first runs each [`finally`](language.md#ctrlc), with the script's rights, for at most 5 seconds; a second Ctrl+C ends at once. When its environment has `steps` or `services`, `kscript run` ends it with `KS_CANCELLED`, runs the `after` steps and stops the services. Test: `tests/managed_run.rs`.
@@ -636,7 +652,8 @@ A process has one memory budget and stays inside it.
 | A value the program makes | Before an operation builds a list, a map or a text it asks the budget for the memory. Without room: `KS_MEMORY`, before anything is taken | `tests/large_values.rs` |
 | One value over 2 GB | `KS_VALUE_LIMIT`, whatever the budget | `tests/large_values.rs` |
 | Long work | An operation on more than 1 MiB counts one step for each 16 bytes above it, sorting that many times the depth of the sort, and comparing every item with every other their product. It looks at the deadline before it begins. A list or map can hold another one many times, so it is small and reads as a huge value: every walk through one looks at the deadline again after 1,024 lists and maps. A request has 50,000,000 steps, so no single operation of it can work on more than about 800 MB | `src/room/tests.rs` |
-| Unchanged | A request body, one read or write of a file, a frame, a reply of a provider, the answer of a host call (1 MiB), nesting (64), arguments of a [slot](#memory-budget), what `kscript test` and the debugger keep of the output | their own tests |
+| Whole files | `hostRead`, `hostReadBytes` without a length, `hostWrite` and `hostReplace` take up to 64 MiB, as `hostCopy` does (decided 29 December 2026 by the owner). The budget is asked first (`KS_MEMORY`) and each 16 bytes above the first MiB count a step. A request with `--read` or `--write` can so hold 64 MiB where it held 1 | `system::tests::a_whole_file_is_read_and_written_past_a_mebibyte` |
+| Unchanged | A request body, a part of a file, what `appendText` adds, `readTextOrNull`, a line, a frame, a reply of a provider, the answer of a host call (1 MiB), nesting (64), arguments of a [slot](#memory-budget), what `kscript test` and the debugger keep of the output | their own tests |
 | JSON | In a request 10,000 items in a list or map, 100,000 values and 1 MiB, as before. A script has the room of the budget | `src/room/tests.rs` |
 | Outside a run | What the compiler or the editor works out keeps to a few MiB | `src/room/tests.rs` |
 
@@ -697,7 +714,7 @@ The HTTP adapter sends strict headers, same-origin redirects and no cross-site c
 }
 ```
 
-`sessionSameSite` is the one entry that tightens. Sign-in cookies from `kscript/auth` and `kscript/oidc` are `SameSite=Lax` by default, and `["Strict"]` holds both to `Strict`. It takes one value, `Lax` or `Strict`. With a `kscript/http` that is not the reviewed one the application is refused as `KS_MANIFEST`. Removing the entry loosens the cookies without the `kscript lock` review that a new entry needs, though `--locked` still reports the changed manifest. The OIDC sign-in state cookie stays `Lax`.
+`sessionSameSite` is the one entry that tightens. Sign-in cookies from `kscript/auth` and `kscript/oidc` are `SameSite=Lax` by default, and `["Strict"]` holds both to `Strict`. It takes one value, `Lax` or `Strict`. With a `kscript/http` that is not the reviewed one the application is refused as `KS_MANIFEST`. `--locked` reports the changed manifest, for a removed entry as for a new one. The OIDC sign-in state cookie stays `Lax`.
 
 `sessionCookie` names the sign-in cookie: `["shop"]` gives `__Host-shop` in place of `__Host-kscript`. It takes one name of up to 32 small letters, digits and `-` that starts with a letter. `guest`, `visit` and names that start with `oidc` are taken. The `__Host-` prefix stays, so the cookie is `Secure`, has no domain and holds for the whole site. It needs `kscript/http` 0.3.0-rc.18, which renames the cookie as it comes and goes: a program and `kscript/auth` see `__Host-kscript`. A cookie that a browser sends under that name then counts for nothing. ⚠️ A new name signs everybody out.
 
@@ -715,7 +732,7 @@ The HTTP adapter sends strict headers, same-origin redirects and no cross-site c
 | Rule for `origin` | Why |
 | --- | --- |
 | One `https` address without a path, user info, wildcard or default port. Anything else is `KS_MANIFEST` with a correct example | A host that is almost right must not count |
-| Compiled into the program, and in the lock as `http.origin:…` and `http.origin.staging:…` | A change is reviewed as a new right |
+| Compiled into the program, and covered by the digest of `kscript.json` in the lock | `--locked` refuses a change |
 | `Host` is compared with it byte by byte and never copied into an answer. `X-Forwarded-Host` is not read | A visitor chooses both |
 | A dependency manifest with `http` or `environments` is `KS_MANIFEST` | A package must not choose whose cookies count |
 | `http://localhost`, `127.0.0.1` and `[::1]` count only in a run from source, in the environment `dev` or `local`, from a loopback peer without a proxy header. A tunnel that adds none is not noticed. The compiler writes `false` into every other program | Cookies on `http` have no `Secure` |
@@ -723,9 +740,9 @@ The HTTP adapter sends strict headers, same-origin redirects and no cross-site c
 
 Tests: `tests/http_policy.rs`, `modules::site`, and `tests/signed_in.py` of kscript-libraries.
 
-An environment can also have `headers`, as in `"environments": {"staging": {"headers": {"Server": "shop-staging"}}}`. They follow the rules of `http.headers`, replace a project header of the same name in that environment, and are in the lock as `http.headers.staging:…`. A dependency manifest cannot give them. Keep the strict set in `http.headers` and loosen it per environment: `prod` and `production` are two names, so `--env prod` does not take headers that only `production` declares. `kscript test` takes the headers of an environment named `test`.
+An environment can also have `headers`, as in `"environments": {"staging": {"headers": {"Server": "shop-staging"}}}`. They follow the rules of `http.headers`, replace a project header of the same name in that environment, and are covered by the digest of `kscript.json` in the lock. A dependency manifest cannot give them. Keep the strict set in `http.headers` and loosen it per environment: `prod` and `production` are two names, so `--env prod` does not take headers that only `production` declares. `kscript test` takes the headers of an environment named `test`.
 
-Each entry is an exact value. A dependency manifest with `http` is `KS_MANIFEST`. A new or widened entry stops with `KS_LOCK_DRIFT` until `kscript lock`, and the values are fixed into a standalone build. A build without the `host` feature, such as the production `kscript`, refuses a manifest with `http` as `KS_MANIFEST`. A library can select a declared value, so declare only values that are safe for every response. A library delegated raw `listen` writes its own responses and is not bound by these entries.
+Each entry is an exact value. A dependency manifest with `http` is `KS_MANIFEST`. `--locked` refuses a changed entry until the lock is written again, and the values are fixed into a standalone build. A build without the `host` feature, such as the production `kscript`, refuses a manifest with `http` as `KS_MANIFEST`. A library can select a declared value, so declare only values that are safe for every response. A library delegated raw `listen` writes its own responses and is not bound by these entries.
 
 ### HTTPS and certificate failures
 
@@ -1208,7 +1225,7 @@ Command and process grants, service processes, server sockets, sign-in, jobs and
 | About | Rule |
 | --- | --- |
 | Rights | Only the flags of the start. A line, an import or a pasted text cannot add one |
-| Packages | The versions, digests and rights in `kscript.lock`. A package that asks for more than the lock says is refused, and the shell never writes the lock |
+| Packages | Each package holds what `kscript.json` gives it, and a `pin` is checked. The shell neither checks nor writes the lock |
 | Hidden values | `<hidden>` at any depth, also as the value of a line. Reading one needs `->reveal()`, as in a file |
 | Private fields and sealed types | A line is a file of its own. It cannot read a `private` field of an imported type or make a sealed one |
 | A checked value | Keeps its proof for the lines after it, and loses it when its type is declared again. `any` data that only looks like a struct gets none |

@@ -240,9 +240,12 @@ mod carried {
     }
 
     #[test]
-    fn a_carried_file_larger_than_one_value_is_not_read_whole() {
+    fn a_carried_file_larger_than_one_value_is_read_whole_only_as_a_file() {
         let large = "x".repeat(1024 * 1024 + 1);
-        for read in ["lib.text('pages/a.txt')", "lib.maybe('pages/a.txt')"] {
+        for (read, whole) in [
+            ("lib.text('pages/a.txt')", true),
+            ("lib.maybe('pages/a.txt')", false),
+        ] {
             let project = Project::new(json!({"files":["pages"]}))
                 .file("pages/a.txt", &large)
                 .file(
@@ -276,10 +279,11 @@ mod carried {
                 .current_dir(&project.0)
                 .output()
                 .unwrap();
-            assert!(!ran.status.success());
-            assert_eq!(String::from_utf8_lossy(&ran.stdout), "");
             let said = String::from_utf8_lossy(&ran.stderr);
-            assert!(said.contains("KS_VALUE_LIMIT"), "{said}");
+            assert_eq!(ran.status.success(), whole, "{said}");
+            let printed = String::from_utf8_lossy(&ran.stdout);
+            assert_eq!(printed == "read\n", whole, "{printed}");
+            assert_eq!(said.contains("KS_VALUE_LIMIT"), !whole, "{said}");
         }
     }
 

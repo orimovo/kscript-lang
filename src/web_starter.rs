@@ -8,7 +8,6 @@ pub(crate) fn create(root: &Path) -> crate::Result<Value> {
     let mut files = [
         "web.kscript",
         "kscript.json",
-        "kscript.lock",
         "_components/home.kscript",
         "_components/hello-card.kscript",
     ]

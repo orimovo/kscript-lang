@@ -102,14 +102,6 @@ impl Typed {
         session_policy(&graph.modules)?;
         self.new = (new, graph.packages);
         let modules = graph.modules;
-        locks::lock_auto(&modules, false).map_err(|mut e| {
-            if e.get("help").is_some() {
-                e["help"] = json!(
-                    "Import the library from the main program of the project, review it with kscript lock, and start the shell again."
-                );
-            }
-            e
-        })?;
         Ok(modules)
     }
 

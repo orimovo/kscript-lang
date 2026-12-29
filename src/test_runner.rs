@@ -11,7 +11,6 @@ mod select;
 #[cfg(feature = "host")]
 mod servers;
 mod spawn;
-pub(crate) use permit::digest as permit_digest;
 
 use crate::json::json;
 use crate::{
@@ -319,6 +318,29 @@ fn grant(flags: &[String]) -> Result<()> {
     Ok(())
 }
 
+/// The rights, and `--read` of the project's own folder where the run names no
+/// folder to read: that of the library, for a test of a library. Without a
+/// kscript.json there is no project to say what its own files are. The folder
+/// that was added is given too: its hidden files stay out.
+#[cfg(feature = "host")]
+fn with_own_files(grants: &[String], project: &modules::Project) -> (Vec<String>, Option<PathBuf>) {
+    let mut grants = grants.to_vec();
+    let given = grants
+        .chunks_exact(2)
+        .any(|pair| pair[0] == "--read" && crate::system::named_flag(&pair[1]).0.is_none());
+    let folder = project.folder.as_ref().unwrap_or(&project.root);
+    if !given
+        && modules::has_manifest(folder).unwrap_or(false)
+        && let Ok(real) = folder.canonicalize()
+        && let Some(folder) = real.to_str()
+    {
+        // First: what stands last is read as the folder of `--app-data`.
+        grants.splice(0..0, ["--read".to_owned(), folder.to_owned()]);
+        return (grants, Some(real));
+    }
+    (grants, None)
+}
+
 /// Whether a project around the file is a library: one between it and the path
 /// that was given, or the folder that the run started in.
 fn under_library(file: &Path, given: &[&str]) -> bool {
@@ -529,22 +551,17 @@ pub(crate) fn test_files(root: &Path) -> Result<Vec<PathBuf>> {
     Ok(found)
 }
 
-/// Checks what a test or an example reaches against the project's lock.
+/// Checks what a test or an example loads against the project's lock, or
+/// writes it there.
 fn locked(graph: &[modules::Module], locked: bool, example: bool) -> Result<()> {
-    let mode = if locked {
-        modules::Mode::Locked
-    } else {
-        modules::Mode::Refresh
+    let mode = match (locked, example) {
+        (true, false) => modules::Mode::Locked,
+        // An example has no access to this machine, so it asks for no lock.
+        (true, true) => modules::Mode::IfPresent,
+        (false, false) => modules::Mode::Refresh,
+        (false, true) => return Ok(()),
     };
-    // An example runs with no host access, so nothing demands a lock for it.
-    let demand = if example {
-        modules::Demand::Never
-    } else if locked {
-        modules::Demand::Always
-    } else {
-        modules::Demand::Rights
-    };
-    modules::verify(graph, true, mode, demand).map(|_| ())
+    modules::verify(graph, true, mode)
 }
 
 fn suite(
@@ -595,6 +612,15 @@ fn suite(
         // A test of a library has no right of the computer it runs on.
         #[cfg(feature = "host")]
         crate::system::test_computer(run.computer && !library);
+        // The case reads the files of its own project. A script or a site that
+        // it starts gets only what the run was given.
+        #[cfg(feature = "host")]
+        {
+            let (all, own) = with_own_files(&grants, &graph[0].project);
+            grant(&all)?;
+            crate::system::own_files(own);
+        }
+        #[cfg(not(feature = "host"))]
         grant(&grants)?;
         #[cfg(feature = "host")]
         crate::test_app::offer(

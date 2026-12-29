@@ -207,21 +207,16 @@ fn a_parallel_entry_cannot_reach_a_delegated_host_operation() {
 }
 
 #[test]
-fn a_changed_delegation_needs_another_lock_review() {
+fn locked_refuses_a_changed_delegation() {
     let project = Project::new("lock", json!(["clock", "env:APP_TOKEN"]));
-    assert_eq!(
-        project.code(&["check", "main.kscript", "--locked"]),
-        "KS_LOCK_MISSING"
-    );
+    let locked = ["check", "main.kscript", "--locked"];
+    assert_eq!(project.code(&locked), "KS_LOCK_MISSING");
     project.ok(&["lock", "main.kscript"]);
-    project.ok(&["check", "main.kscript", "--locked"]);
+    project.ok(&locked);
     project.grant(json!(["clock", "env:APP_TOKEN", "env:OTHER"]));
-    for args in [
-        &["check", "main.kscript", "--locked"][..],
-        &["check", "main.kscript"],
-    ] {
-        assert_eq!(project.code(args), "KS_LOCK_DRIFT", "{args:?}");
-    }
+    assert_eq!(project.code(&locked), "KS_LOCK_DRIFT");
+    project.ok(&["check", "main.kscript"]);
+    project.ok(&locked);
 }
 
 #[test]

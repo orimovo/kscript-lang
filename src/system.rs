@@ -27,7 +27,7 @@ pub(crate) const ROOM: Duration = Duration::from_secs(2);
 const MAX_PROCESS_MS: u64 = 900_000;
 // The largest step budget an operator can set.
 const MAX_RUN_STEPS: usize = usize::MAX / 2;
-const DENIED: &str = "KS_GRANT";
+pub(crate) const DENIED: &str = "KS_GRANT";
 
 /// The variables that a test run may read and a script of a library's test may
 /// not, and what stops that script when it asks for one.
@@ -105,6 +105,16 @@ impl Reply {
     }
 }
 
+thread_local! {
+    /// The steps that a route's `->timeout` just added or took.
+    static GAINED: std::cell::Cell<isize> = const { std::cell::Cell::new(0) };
+}
+
+/// What the last `hostExtend` changed of the steps that are left, once.
+pub(crate) fn gained_steps() -> isize {
+    GAINED.replace(0)
+}
+
 /// The caller's grants for `AHEAD`, and its deadlines. Nothing else is lent.
 #[derive(Clone)]
 pub(crate) struct Lent {
@@ -140,6 +150,64 @@ pub(crate) fn lend(steps: usize) -> Option<Lent> {
             steps,
         })
     })
+}
+
+/// The folder of a project that the case of a test reads without a flag.
+#[cfg(feature = "testing")]
+static OWN_FILES: std::sync::RwLock<Option<PathBuf>> = std::sync::RwLock::new(None);
+
+#[cfg(feature = "testing")]
+pub(crate) fn own_files(folder: Option<PathBuf>) {
+    *OWN_FILES.write().unwrap_or_else(|held| held.into_inner()) = folder;
+}
+
+/// Whether a name stays out of what a test reads without a flag: a file or a
+/// folder whose name starts with a dot, also where another name leads to it,
+/// and a file with a second name, which can be such a one.
+#[cfg(feature = "testing")]
+fn kept_out(root: &Option<PathBuf>, name: &str) -> bool {
+    let Some(root) = root.as_ref().filter(|_| reads_own(root)) else {
+        return false;
+    };
+    let dotted = |path: &Path| {
+        path.components()
+            .any(|part| part.as_os_str().as_encoded_bytes().starts_with(b"."))
+    };
+    if !name.is_empty() && name.split('/').any(|part| part.starts_with('.')) {
+        return true;
+    }
+    let mut path = root.clone();
+    path.extend(name.split('/').filter(|part| !part.is_empty()));
+    // What the disk calls it, such as the long name behind a short one.
+    let Ok(real) = path.canonicalize() else {
+        return false;
+    };
+    real.strip_prefix(root).map_or(true, dotted)
+        || real
+            .metadata()
+            .is_ok_and(|found| found.is_file() && !single_name(&found))
+}
+
+/// Whether the folder is the one of the project that needed no flag.
+pub(crate) fn reads_own(root: &Option<PathBuf>) -> bool {
+    #[cfg(feature = "testing")]
+    return root.is_some() && *OWN_FILES.read().unwrap_or_else(|held| held.into_inner()) == *root;
+    #[cfg(not(feature = "testing"))]
+    {
+        let _ = root;
+        false
+    }
+}
+
+/// Refuses such a name before the call looks at it.
+pub(crate) fn readable(root: &Option<PathBuf>, name: &str) -> Checked<()> {
+    #[cfg(feature = "testing")]
+    if kept_out(root, name) {
+        return Err(DENIED);
+    }
+    #[cfg(not(feature = "testing"))]
+    let _ = (root, name);
+    Ok(())
 }
 
 /// Makes a helper thread's rights those of the block it helps. Its provider
@@ -993,6 +1061,8 @@ pub(crate) fn test_has_computer() -> bool {
 /// The rights a person gives to the tests of one file. Nobody is there to ask.
 #[cfg(feature = "testing")]
 pub fn configure_test(flags: &[String]) -> Result<(), String> {
+    #[cfg(feature = "testing")]
+    own_files(None);
     // The runner names the folder that takes the place of the system's.
     let (flags, apps) = match flags {
         [flags @ .., flag, folder] if flag == "--app-data" => (flags, Some(root(folder)?)),
@@ -1740,8 +1810,8 @@ impl Host {
         };
         match (name, args) {
             ("hostRead", [Val::Str(file)]) => {
-                let file = open_text(root, file, deadline)?;
-                read_string(file, None, deadline).map(|(text, _)| Val::Str(text.into()))
+                let bytes = read_whole(root, file, deadline)?;
+                text_of(bytes).map(|text| Val::Str(text.into()))
             }
             ("hostReadBytes", [Val::Str(file), Val::Int(from), length]) => {
                 part(root, file, *from, length, deadline).map(|bytes| Val::Bytes(bytes.into()))
@@ -1764,9 +1834,7 @@ impl Host {
                 if self.read.is_none() && carried_file(file).is_some() =>
             {
                 let bytes = carried_file(file).ok_or(DENIED)?;
-                if bytes.len() > MAX_BYTES {
-                    return Err(LIMIT);
-                }
+                large(bytes.len())?;
                 let text = std::str::from_utf8(bytes).map_err(|_| "KS_UTF8")?;
                 Ok(Reply::Text(text.to_owned()))
             }
@@ -1782,16 +1850,18 @@ impl Host {
                     _ => return Err("KS_TYPE"),
                 };
                 let part = &rest[..length.min(rest.len())];
-                if part.len() > MAX_BYTES {
-                    return Err(LIMIT);
+                match args.last() {
+                    Some(Val::Null) => large(part.len())?,
+                    _ if part.len() > MAX_BYTES => return Err(LIMIT),
+                    _ => {}
                 }
                 Ok(Reply::Bytes(part.to_vec()))
             }
             ("hostRead", [Val::Str(file)]) => {
                 let (root, file) = self.to_read(file)?;
                 let (root, file) = scratch_or(&self.scratch, root, file)?;
-                let file = open_text(&root, file, deadline)?;
-                read_string(file, None, deadline).map(|(text, _)| Reply::Text(text))
+                let bytes = read_whole(&root, file, deadline)?;
+                text_of(bytes).map(Reply::Text)
             }
             ("hostReadBytes", [Val::Str(file), Val::Int(from), length]) => {
                 let (root, file) = self.to_read(file)?;
@@ -2382,7 +2452,7 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
             let part = (*from, *length);
             let found = match public {
                 true => crate::files::public(folder, file, deadline),
-                false => crate::files::chosen(root, file, deadline),
+                false => crate::files::chosen(root, file, deadline)?,
             };
             // As above when it is no longer the file that was looked at.
             let Some(rest) =
@@ -2626,7 +2696,7 @@ fn ask(question: &str, call: &str) -> Checked<Val> {
 }
 
 fn create(root: &Option<PathBuf>, file: &str, data: &Val, deadline: Instant) -> Checked<Val> {
-    let bytes = contents(data)?;
+    let bytes = file_contents(data)?;
     whole(root, file, deadline, false, |file| {
         send(file, bytes, deadline)
     })?;
@@ -3009,6 +3079,7 @@ pub(crate) fn opened(
     name: &str,
     deadline: Instant,
 ) -> Checked<(fs::File, Found)> {
+    readable(root, name)?;
     settled(|| {
         let path = resolve(root, name, deadline)?;
         open(&path, fs::OpenOptions::new().read(true), &look(&path)?)
@@ -3027,7 +3098,7 @@ fn part(
         Val::Int(length) => Some(*length),
         _ => return Err("KS_TYPE"),
     };
-    read_part(root, name, from, length, deadline)
+    read_part(root, name, from, length, true, deadline)
 }
 
 /// All of a file as text or bytes, or null when nothing has the name. One look:
@@ -3039,7 +3110,7 @@ fn read_or_null(
     deadline: Instant,
 ) -> Checked<Val> {
     let found = if bytes {
-        read_part(root, name, 0, None, deadline).map(|bytes| Val::Bytes(bytes.into()))
+        read_part(root, name, 0, None, false, deadline).map(|bytes| Val::Bytes(bytes.into()))
     } else {
         open_text(root, name, deadline)
             .and_then(|file| read_string(file, None, deadline))
@@ -3162,19 +3233,26 @@ fn read_part(
     name: &str,
     from: i64,
     length: Option<i64>,
+    whole: bool,
     deadline: Instant,
 ) -> Checked<Vec<u8>> {
     let from = u64::try_from(from).map_err(|_| LIMIT)?;
     let length = length.map(u64::try_from).transpose().map_err(|_| LIMIT)?;
     let (mut file, found) = opened(root, name, deadline)?;
     let left = found.len().saturating_sub(from);
-    if length.unwrap_or(left) > MAX_BYTES as u64 {
+    // Only a read with no length takes a large file.
+    let most = match (length, whole) {
+        (None, true) => FILE_BYTES,
+        _ => MAX_BYTES,
+    };
+    if length.unwrap_or(left) > most as u64 {
         return Err(LIMIT);
     }
     let size = length.map_or(left, |length| length.min(left)) as usize;
     if size == 0 {
         return Ok(Vec::new());
     }
+    large(size)?;
     file.seek(SeekFrom::Start(from)).map_err(|_| "KS_IO")?;
     fill(file, size, deadline)
 }
@@ -3202,9 +3280,11 @@ const BUSY: &str = "busy";
 /// The system refused, and no reason is known that belongs to this moment.
 /// macOS has some for a folder that is being deleted. Only `settled` sees this.
 const UNSURE: &str = "unsure";
-/// How long a call looks again while others change the same name. A computer
-/// with much to do can stop one of them in the middle for a while.
+/// How long a call looks again while others change the same name.
 const PATIENCE: Duration = Duration::from_secs(1);
+/// The looks that a call has at the least. A computer with much to do can stop
+/// one of them for longer than `PATIENCE`, with next to none behind it.
+const LOOKS: usize = 100;
 
 /// Checks and acts again while another program changes what has the name, as
 /// each replacement in one step does. One that never ends is told.
@@ -3227,11 +3307,11 @@ pub(crate) fn patient<T>(until: &Patience, mut act: impl FnMut() -> Checked<T>) 
         until.set(Some(end));
         unsure += usize::from(code == UNSURE);
         // Such as a full disk. The next look says it when something is gone.
-        if Instant::now() >= end || unsure > 3 {
+        if tries >= LOOKS && Instant::now() >= end || unsure > 3 {
             return Err(if code == MOVED { code } else { "KS_IO" });
         }
         tries += 1;
-        if tries < 100 {
+        if tries < LOOKS {
             std::thread::yield_now();
         } else {
             std::thread::sleep(Duration::from_millis(1));
@@ -3294,7 +3374,7 @@ fn busy(error: &io::Error) -> bool {
 
 /// Opens what has the name now, never a link. When it is no file any more it is
 /// `MOVED`, and `settled` looks at the new one. So it is when the open file does
-/// not have this name now: it could be one from outside, whose name here is gone.
+/// not have this name now: what is added to it would be gone with it.
 pub(crate) fn open(
     path: &Path,
     options: &fs::OpenOptions,
@@ -3313,28 +3393,22 @@ pub(crate) fn open(
         BUSY if checked.permissions().readonly() => "KS_IO",
         code => code,
     })?;
-    #[cfg(test)]
-    OPENED.get()(path);
     let meta = file.metadata().map_err(|_| "KS_IO")?;
     #[cfg(windows)]
     if linked(&meta) || held(path, &meta) {
         return Err(MOVED);
     }
     #[cfg(unix)]
-    let alone = {
-        let now = path.symlink_metadata().map_err(since)?;
-        same(&now, &meta) && Found::at(path, now)?.alone
-    };
-    #[cfg(not(unix))]
-    let alone = true;
-    let found = Found { meta, alone };
+    if !same(&path.symlink_metadata().map_err(since)?, &meta) {
+        return Err(MOVED);
+    }
+    let found = Found { meta };
     found.regular().then_some((file, found)).ok_or(MOVED)
 }
 
 /// What has a name, seen at one moment.
 pub(crate) struct Found {
     meta: fs::Metadata,
-    alone: bool,
 }
 
 impl std::ops::Deref for Found {
@@ -3345,40 +3419,20 @@ impl std::ops::Deref for Found {
 }
 
 impl Found {
-    /// A file under one name. Another name could be outside the granted folder.
+    /// A file. Another name that it has, also one outside, changes nothing.
     pub(crate) fn regular(&self) -> bool {
-        self.is_file() && self.alone
+        self.is_file()
     }
+}
 
-    /// Without a name it was replaced or deleted during the look. With two,
-    /// the other can be the one of the host in the same folder: see `place`.
-    /// Whoever renames a file changes its time, so two names that are found with
-    /// one time were there together, and none is anywhere else. Only when that
-    /// time is over: both are looked at after `fresh`. `meta` is what has the
-    /// name, not what is open: a name can go without a trace in what is left.
+/// Whether the file has no other name. Windows is not asked.
+pub(crate) fn single_name(meta: &fs::Metadata) -> bool {
     #[cfg(unix)]
-    fn at(path: &Path, meta: fs::Metadata) -> Checked<Self> {
-        use std::os::unix::fs::MetadataExt;
-        let state = |of: &fs::Metadata| (of.nlink(), of.ctime(), of.ctime_nsec());
-        let still = |path: &Path| {
-            let now = path.symlink_metadata();
-            now.is_ok_and(|now| same(&now, &meta) && state(&now) == state(&meta))
-        };
-        let alone = match meta.nlink() {
-            _ if !meta.is_file() => true,
-            0 => return Err(MOVED),
-            1 => true,
-            2 if fresh(&meta) => return Err(MOVED),
-            2 if !still(path) => return Err(MOVED),
-            2 => still(&path.with_file_name(numbered(&meta))),
-            _ => false,
-        };
-        Ok(Self { meta, alone })
-    }
-
+    return std::os::unix::fs::MetadataExt::nlink(meta) == 1;
     #[cfg(not(unix))]
-    fn at(_: &Path, meta: fs::Metadata) -> Checked<Self> {
-        Ok(Self { meta, alone: true })
+    {
+        let _ = meta;
+        true
     }
 }
 
@@ -3386,18 +3440,6 @@ impl Found {
 pub(crate) fn same(one: &fs::Metadata, other: &fs::Metadata) -> bool {
     use std::os::unix::fs::MetadataExt;
     (one.dev(), one.ino()) == (other.dev(), other.ino())
-}
-
-/// Whether a name of this file changed so recently that the next change could
-/// have the same time. Systems count in steps of up to 10 ms, old disks in whole
-/// seconds.
-#[cfg(unix)]
-fn fresh(meta: &fs::Metadata) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    let nanos = u32::try_from(meta.ctime_nsec()).unwrap_or(0);
-    let step = Duration::from_millis(if nanos == 0 { 2000 } else { 50 });
-    let changed = Duration::new(u64::try_from(meta.ctime()).unwrap_or(0), nanos);
-    SystemTime::now() < UNIX_EPOCH + changed + step
 }
 
 #[cfg(windows)]
@@ -3433,15 +3475,18 @@ pub(crate) fn look(path: &Path) -> Checked<Found> {
     if meta.is_symlink() {
         return Err(DENIED);
     }
-    Found::at(path, meta)
+    // Without a name it was replaced or deleted during the look.
+    #[cfg(unix)]
+    if meta.is_file() && std::os::unix::fs::MetadataExt::nlink(&meta) == 0 {
+        return Err(MOVED);
+    }
+    Ok(Found { meta })
 }
 
 #[cfg(test)]
 thread_local! {
     /// What a test does to a path between its check and its use.
     pub(crate) static CHECKED: std::cell::Cell<fn(&Path)> = const { std::cell::Cell::new(|_| {}) };
-    /// What a test does to a path that was just opened, before the look at the file.
-    pub(crate) static OPENED: std::cell::Cell<fn(&Path)> = const { std::cell::Cell::new(|_| {}) };
     /// What a test does to a folder that is just being opened.
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub(crate) static ENTERED: std::cell::Cell<fn(&Path)> = const { std::cell::Cell::new(|_| {}) };
@@ -3705,11 +3750,23 @@ pub(crate) fn clear<T>(done: Checked<T>, beside: &Path) -> Checked<T> {
 }
 
 /// Takes away the host's own name of a file that has two. A program that was
-/// killed can have left it, and then it would stay when the file goes.
+/// killed can have left it, and then it would stay when the file goes. The name
+/// has the number of the file, and the number of one that is gone goes to the
+/// next new one, which another program may be writing under it. So the file is
+/// held open meanwhile, and both names are its own.
 pub(crate) fn single(path: &Place, found: &Found) {
     #[cfg(unix)]
     if found.is_file() && std::os::unix::fs::MetadataExt::nlink(&**found) == 2 {
-        let _ = fs::remove_file(&*path.beside(numbered(found)));
+        let mut how = fs::OpenOptions::new();
+        std::os::unix::fs::OpenOptionsExt::custom_flags(how.read(true), flags::FILE);
+        let Ok(held) = how.open(&**path) else {
+            return;
+        };
+        let other = path.beside(numbered(found));
+        let both = (held.metadata(), other.symlink_metadata());
+        if matches!(both, (Ok(one), Ok(two)) if same(&one, found) && same(&one, &two)) {
+            let _ = fs::remove_file(&*other);
+        }
     }
     #[cfg(not(unix))]
     let _ = (path, found);
@@ -3738,6 +3795,9 @@ pub(crate) fn whole<T>(
         }
     };
     let (file, beside) = settled(|| beside(&free()?, private).map_err(since))?;
+    // Until its name is cleared, no new file gets the number of this one.
+    #[cfg(unix)]
+    let _held = file.try_clone();
     let done = write(&file).and_then(|value| {
         check(deadline)?;
         drop(file);
@@ -4252,7 +4312,14 @@ impl Host {
                 left: false,
             }));
         }
-        let until = deadline - self.allowed.unwrap_or(TIMEOUT) + time;
+        let before = self.allowed.unwrap_or(TIMEOUT);
+        // The request has steps for each second of its time.
+        let steps = |time: Duration| {
+            let per = crate::runtime::STEPS / TIMEOUT.as_millis() as usize;
+            isize::try_from(time.as_millis() * per as u128).unwrap_or(isize::MAX)
+        };
+        GAINED.set(steps(time).saturating_sub(steps(before)));
+        let until = deadline - before + time;
         self.deadline = Some(until);
         self.allowed = Some(time);
         crate::runtime::until(until);
@@ -4891,6 +4958,63 @@ fn hang_up(mut stream: &TcpStream) -> Checked<()> {
 fn status(head: &[u8]) -> Option<u16> {
     let digits = head.strip_prefix(b"HTTP/1.1 ")?.get(..3)?;
     std::str::from_utf8(digits).ok()?.parse().ok()
+}
+
+/// The largest file that is read or written as one value.
+pub(crate) const FILE_BYTES: usize = 64 * 1024 * 1024;
+
+/// Before a value of a whole file is made or leaves: the budget has to have its
+/// room, and each 16 bytes above the first MiB count as a step.
+fn large(size: usize) -> Checked<()> {
+    if size > FILE_BYTES {
+        return Err(LIMIT);
+    }
+    // A helper of a `parallel` block leaves a large file to the program.
+    if size > MAX_BYTES && crate::ahead::helping() {
+        return Err(STOPPED);
+    }
+    crate::room::room(size)?;
+    crate::room::owe(size)
+}
+
+/// All of a file of at most `FILE_BYTES`.
+fn read_whole(root: &Option<PathBuf>, name: &str, deadline: Instant) -> Checked<Vec<u8>> {
+    let (mut file, found) = opened(root, name, deadline)?;
+    let size = usize::try_from(found.len()).map_err(|_| LIMIT)?;
+    large(size)?;
+    // A file that grows meanwhile has what a small one may have.
+    let most = size.max(MAX_BYTES);
+    let mut bytes = Vec::with_capacity(size + 1);
+    loop {
+        let end = bytes.len();
+        // No more than the file has and one byte, so that a small one costs
+        // little. A file that grew is read on.
+        let want = if end <= size { size } else { most } + 1 - end;
+        bytes.resize(end + FRAME.min(want), 0);
+        let count = retry(deadline, || file.read(&mut bytes[end..]))?;
+        bytes.truncate(end + count);
+        if count == 0 {
+            return Ok(bytes);
+        }
+        if bytes.len() > most {
+            return Err(LIMIT);
+        }
+    }
+}
+
+fn text_of(bytes: Vec<u8>) -> Checked<String> {
+    String::from_utf8(bytes).map_err(|_| "KS_UTF8")
+}
+
+/// As `contents`, for what becomes the content of a file.
+pub(crate) fn file_contents(data: &Val) -> Checked<&[u8]> {
+    let bytes = match data {
+        Val::Str(text) => text.as_bytes(),
+        Val::Bytes(bytes) => bytes,
+        _ => return Err("KS_TYPE"),
+    };
+    large(bytes.len())?;
+    Ok(bytes)
 }
 
 fn payload(text: &str) -> Checked<&[u8]> {

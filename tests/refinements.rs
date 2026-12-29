@@ -426,7 +426,7 @@ fn invalid_or_ambiguous_constant_exports_are_rejected_even_when_unused() {
             "export enum Status { ok }\nexport const Status = 3",
             "KS_DUPLICATE",
         ),
-        ("const private = 3", "KS_MODULE_BODY"),
+        ("let private = 3", "KS_MODULE_BODY"),
     ] {
         script.write("codes.kscript", source);
         let diag = script.invoke("check", &[], 1);

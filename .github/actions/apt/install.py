@@ -99,7 +99,7 @@ def direct_install(package, cache):
 
 
 def install(package):
-    if package not in ("valgrind", "redis-server", "wget2", "busybox"):
+    if package not in ("valgrind", "redis-server"):
         raise ValueError("Unexpected CI dependency")
     cache = Path(os.environ["RUNNER_TEMP"]) / ("apt-" + package)
     try:
