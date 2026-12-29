@@ -1087,6 +1087,8 @@ impl Server {
                         S::Import { path, alias, .. } => {
                             self.workspace.imported(uri, alias, path).is_some()
                         }
+                        S::Reexport { path, member, .. } => (module.members.iter())
+                            .any(|held| held.name == *member && held.id == *path),
                         S::Expr(e) => listed_paths(e)
                             .all(|path| module.listed.iter().any(|(spec, _)| spec == path)),
                         _ => true,
