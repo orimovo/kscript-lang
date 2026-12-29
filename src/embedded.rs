@@ -31,15 +31,16 @@ impl Handler {
                 return Err("KS_HOST".into());
             }
             if module.stmts.iter().any(|s| {
-                !matches!(
-                    s.kind,
-                    S::Fn(_)
-                        | S::Type(_)
-                        | S::AddOn(_)
-                        | S::Constant { .. }
-                        | S::Import { .. }
-                        | S::Reexport { .. }
-                )
+                !matches!(&s.kind, S::Bind { mode, .. } if mode == "const")
+                    && !matches!(
+                        s.kind,
+                        S::Fn(_)
+                            | S::Type(_)
+                            | S::AddOn(_)
+                            | S::Constant { .. }
+                            | S::Import { .. }
+                            | S::Reexport { .. }
+                    )
             }) {
                 return Err("KS_MODULE_BODY".into());
             }
