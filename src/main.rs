@@ -74,6 +74,8 @@ mod image;
 mod image_codec;
 #[cfg(feature = "docs")]
 mod project_docs;
+#[cfg(feature = "host")]
+mod rights;
 mod room;
 #[cfg(any(feature = "fast-build", test))]
 mod template_delta;
