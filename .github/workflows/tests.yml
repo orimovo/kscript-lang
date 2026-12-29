@@ -142,7 +142,7 @@ jobs:
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -I tools/archive_key.py ${{ matrix.suite }} >> "$GITHUB_OUTPUT"
       - id: preflight
         if: steps.identity.outputs.key && (matrix.suite == 'default' || runner.os == 'Windows')
-        uses: orimovo/scurry@9e1c2862bc0db7e69091be9f5dbde11504c6bd0a # v0.3.0-beta.11
+        uses: orimovo/scurry@cad158ecf17882cbeb1d6317bec6bf77b60ed153 # v0.3.0-beta.12
         with:
           role: preflight
           preflight: restore
@@ -180,7 +180,7 @@ jobs:
           rustc -vV >> target/layout.txt
           cargo metadata --locked --no-deps --format-version 1 >> target/layout.txt
       - if: matrix.suite == 'host' && runner.os != 'Windows'
-        uses: orimovo/scurry@9e1c2862bc0db7e69091be9f5dbde11504c6bd0a # v0.3.0-beta.11
+        uses: orimovo/scurry@cad158ecf17882cbeb1d6317bec6bf77b60ed153 # v0.3.0-beta.12
         env:
           SCURRY_BUILD: '1'
         with:
@@ -311,7 +311,7 @@ jobs:
       # Try the current attempt directly then fall back to local compilation.
       - if: inputs.archives && inputs.only == '' && github.run_attempt == 1
         continue-on-error: true
-        uses: orimovo/scurry/wait-artifacts@9e1c2862bc0db7e69091be9f5dbde11504c6bd0a # v0.3.0-beta.11
+        uses: orimovo/scurry/wait-artifacts@cad158ecf17882cbeb1d6317bec6bf77b60ed153 # v0.3.0-beta.12
         with:
           # Every job shares the repository's GitHub API allowance.
           interval: '30'
@@ -530,7 +530,7 @@ jobs:
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -I tools/archive_key.py parallel >> "$GITHUB_OUTPUT"
       - id: preflight
         if: steps.identity.outputs.key
-        uses: orimovo/scurry@9e1c2862bc0db7e69091be9f5dbde11504c6bd0a # v0.3.0-beta.11
+        uses: orimovo/scurry@cad158ecf17882cbeb1d6317bec6bf77b60ed153 # v0.3.0-beta.12
         with:
           role: preflight
           preflight: restore
@@ -604,7 +604,7 @@ jobs:
       - *native-compiler
       - *install-nextest
       - run: python3 -B tools/catalogue.py fetch --output target
-      - uses: orimovo/scurry@9e1c2862bc0db7e69091be9f5dbde11504c6bd0a # v0.3.0-beta.11
+      - uses: orimovo/scurry@cad158ecf17882cbeb1d6317bec6bf77b60ed153 # v0.3.0-beta.12
         env:
           KSCRIPT_TEST_DOCS_DIR: ${{ runner.temp }}/docs-${{ matrix.worker }}
         with:
@@ -623,7 +623,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - *test-checkout
-      - uses: orimovo/scurry@9e1c2862bc0db7e69091be9f5dbde11504c6bd0a # v0.3.0-beta.11
+      - uses: orimovo/scurry@cad158ecf17882cbeb1d6317bec6bf77b60ed153 # v0.3.0-beta.12
         with:
           role: verify
           group: linux-host
@@ -648,7 +648,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - *test-checkout
-      - uses: orimovo/scurry@9e1c2862bc0db7e69091be9f5dbde11504c6bd0a # v0.3.0-beta.11
+      - uses: orimovo/scurry@cad158ecf17882cbeb1d6317bec6bf77b60ed153 # v0.3.0-beta.12
         with:
           role: verify
           group: macos-host
