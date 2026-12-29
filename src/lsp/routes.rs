@@ -42,6 +42,8 @@ pub(super) struct Routing {
     segments: Vec<Segment>,
     /// Models declared by a block, which a segment may name.
     pub models: HashSet<String>,
+    /// What each type of this file is made on, for what a segment takes.
+    pub bases: HashMap<String, String>,
     /// Each function's `->can` policies and the parameters they read.
     policies: HashMap<usize, Vec<(Reader, Vec<String>)>>,
     // The enclosing groups' paths, segments and guards.
@@ -468,15 +470,24 @@ impl<'a> Analysis<'a> {
         Some(json!({"items":items,"range":self.range(&(from..end)),"incomplete":false}))
     }
 
-    /// A scalar, a text type, a rule or a model, as the compiler allows.
+    /// A scalar, a text type, a rule on one or a model, as the compiler allows.
     fn segment_type(&self, ty: &str) -> bool {
-        matches!(ty, "int" | "float" | "bool" | "string")
-            || compiler::text_native(ty)
-            || self.routing.models.contains(ty)
-            || self
-                .types
-                .get(ty)
-                .is_some_and(|&id| self.symbols[id].kind == "type")
+        let mut at = ty;
+        // A circle of types never ends.
+        for _ in 0..32 {
+            if matches!(at, "int" | "float" | "bool" | "string")
+                || compiler::text_native(at)
+                || self.routing.models.contains(at)
+            {
+                return true;
+            }
+            let Some(base) = self.routing.bases.get(at) else {
+                // A type made on one of another file, which is not read here.
+                return at != ty && at.contains('.');
+            };
+            at = base;
+        }
+        false
     }
 }
 

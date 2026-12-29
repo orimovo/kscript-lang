@@ -189,6 +189,7 @@ impl Analysis<'_> {
                     | "false"
                     | "null"
             ) || contextual_keyword(&significant, i)
+                || starts_expression(self.source, &significant, i)
             {
                 "keyword"
             } else {
@@ -796,6 +797,45 @@ fn explained(a: &Analysis<'_>, at: usize, mut answer: Value) -> Value {
         None => answer = json!({"range":a.range(&(at..at)),"text":text}),
     }
     answer
+}
+
+// `match`, `parallel`, `spawn` and `await` are keywords where an expression
+// begins with them, and ordinary names elsewhere, as the parser reads them.
+fn starts_expression(source: &str, tokens: &[(usize, &str)], at: usize) -> bool {
+    let Ok(k) = tokens.binary_search_by_key(&at, |&(i, _)| i) else {
+        return false;
+    };
+    let word = tokens[k].1;
+    if !matches!(word, "match" | "parallel" | "spawn" | "await") {
+        return false;
+    }
+    let before = k.checked_sub(1).map_or("", |k| tokens[k].1);
+    if matches!(before, "." | "->" | "?->" | "let" | "var" | "const" | "fn") {
+        return false;
+    }
+    let (start, next) = tokens.get(k + 1).copied().unwrap_or((source.len(), ""));
+    let same_line = source
+        .get(at + word.len()..start)
+        .is_some_and(|between| !between.contains('\n'));
+    match word {
+        "match" => !matches!(
+            next,
+            "" | "(" | "." | "->" | "=" | ":" | "," | ")" | "]" | "}"
+        ),
+        "parallel" => {
+            same_line
+                && next == "{"
+                && !matches!(before, "if" | "while" | "struct" | "interface" | "as")
+        }
+        _ => {
+            same_line
+                && next.starts_with(|c: char| c.is_alphabetic() || c == '_')
+                && !matches!(
+                    next,
+                    "and" | "or" | "in" | "is" | "as" | "if" | "else" | "catch" | "with" | "where"
+                )
+        }
+    }
 }
 
 // Words that are keywords only where a declaration puts them.
