@@ -1,5 +1,5 @@
 name: Reusable - Library test service
-# Standalone compatibility always builds locally. CI can reuse the same locked
+# Standalone uses a verified compatibility receipt. CI can reuse the same locked
 # service build if both the PR inputs and service build inputs on libraries main still match.
 on:
   workflow_call:
@@ -51,8 +51,14 @@ jobs:
           preflight-key: &service-key service-linux-x64-rust-1.95.0-release-v2-${{ steps.inputs.outputs.key || steps.main.outputs.commit }}
           preflight-exclude: site/locales
           preflight-path: target/native/release/kscript-services
+      - id: reuse
+        if: inputs.preflight == 'standalone' && steps.inputs.outputs.key != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SERVICE_KEY: ${{ steps.inputs.outputs.key }}
+        run: python3 -I tools/compatibility_host.py service >> "$GITHUB_OUTPUT"
       - name: Build the native service the libraries test against
-        if: steps.service.outputs.preflight-hit != 'true'
+        if: steps.service.outputs.preflight-hit != 'true' && steps.reuse.outputs.hit != 'true'
         env:
           RUSTUP_TOOLCHAIN: 1.95.0
           SERVICE_KEY: ${{ steps.inputs.outputs.key }}
@@ -71,10 +77,17 @@ jobs:
           preflight-key: *service-key
           preflight-exclude: site/locales
           preflight-path: target/native/release/kscript-services
-      - if: inputs.preflight != 'save'
+      - id: bundle
+        if: inputs.preflight != 'save'
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
           name: library-service-${{ github.run_attempt }}
           path: target/native/release/kscript-services
           retention-days: 2
           if-no-files-found: error
+      - if: steps.reuse.outputs.key != ''
+        shell: bash
+        env:
+          KEY: ${{ steps.reuse.outputs.key }}
+          ARTIFACT: ${{ steps.bundle.outputs.artifact-id }}
+        run: echo "Compatibility $KEY artifact $ARTIFACT"
