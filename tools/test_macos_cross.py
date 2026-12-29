@@ -24,6 +24,7 @@ class MacosCross(unittest.TestCase):
         self.assertIn("if: matrix.profile == 'dev' && inputs.candidate != ''", build)
         self.assertIn("CARGO_PROFILE_RELEASE_LTO: 'fat'", build)
         self.assertIn("suite: [install, attacks]", tests)
+        self.assertIn("attacks.py macos/dev/kscript --production macos/prod/kscript --parallel-targets", tests)
         for profile in ("prod", "dev"):
             self.assertIn(f"name: macos-binaries-{profile}\n          path: macos/{profile}", tests)
         for job in (build, tests):
