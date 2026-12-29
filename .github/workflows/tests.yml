@@ -141,7 +141,7 @@ jobs:
           preflight-merged: ${{ runner.environment == 'github-hosted' }}
           preflight-path: target/tests.tar.zst
           preflight-key: ${{ steps.identity.outputs.key }}
-          preflight-noninputs: progress site
+          preflight-noninputs: progress site PROGRESS.md SCRATCHPAD.md SUGGESTIONS.md
           preflight-exclude: site/locales
       # Only hosted main builds can seed this cache. Never promote a PR bundle.
       - id: windows-key
@@ -209,7 +209,7 @@ jobs:
           preflight-early: true
           preflight-merged: ${{ runner.environment == 'github-hosted' }}
           preflight-key: ${{ steps.identity.outputs.key }}
-          preflight-noninputs: progress site
+          preflight-noninputs: progress site PROGRESS.md SCRATCHPAD.md SUGGESTIONS.md
           preflight-exclude: site/locales
           group: ${{ runner.os == 'macOS' && 'macos-host' || 'linux-host' }}
           config-file: .config/scurry.yml
@@ -583,7 +583,7 @@ jobs:
           preflight-merged: ${{ runner.environment == 'github-hosted' }}
           preflight-path: target/tests.tar.zst
           preflight-key: ${{ steps.identity.outputs.key }}
-          preflight-noninputs: progress site
+          preflight-noninputs: progress site PROGRESS.md SCRATCHPAD.md SUGGESTIONS.md
           preflight-exclude: site/locales
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         if: steps.preflight.outputs.preflight-hit != 'true'

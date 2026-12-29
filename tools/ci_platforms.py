@@ -143,10 +143,11 @@ def main():
     parser.add_argument("--docs", action="store_true", help="Print whether the change is documents only, true or false")
     args = parser.parse_args()
     if args.archive_match:
-        # Match the archive producer's two non-input roots. Scurry still verifies
+        # Match the archive producer's non-input roots. Scurry still verifies
         # the complete producer, artifact and platform before anything can run.
         try:
-            git("diff", "--quiet", args.branch, args.head, "--", ".", ":(exclude)progress", ":(exclude)site")
+            ignored = ("progress", "site", "PROGRESS.md", "SCRATCHPAD.md", "SUGGESTIONS.md")
+            git("diff", "--quiet", args.branch, args.head, "--", ".", *(f":(exclude){name}" for name in ignored))
             result = True
         except (subprocess.CalledProcessError, OSError, TypeError):
             result = False
