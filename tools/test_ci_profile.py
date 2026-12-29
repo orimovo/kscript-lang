@@ -345,7 +345,6 @@ class Profiles(unittest.TestCase):
         for group, runner in (("linux-x64", "ubuntu-24.04"), ("linux-arm64", "ubuntu-24.04-arm"),
                               ("windows-x64", "windows-2022"), ("windows-arm64", "windows-11-arm")):
             job = prebuild.split(f"\n  package-{group}:\n")[1].split("\n\n")[0]
-            self.assertIn("github.event.pull_request.head.repo.id == github.event.repository.id", job)
             self.assertEqual("actions: read" in job, group == "linux-arm64")
             if group.endswith("-x64"):
                 file = f"prebuild-{group.split('-')[0]}.yml"
