@@ -808,8 +808,9 @@ Not run: Windows and Linux.
 
 | Finding | Evidence | Owed |
 | --- | --- | --- |
-| The installer with `wget` 2 and no curl downloads nothing | Run, Ubuntu 24.04, Wget2 2.1.0: `Unknown option 'use_proxy'`, exit 2. Without the three `-e` options it downloads | Another way to refuse a redirect to plain HTTP there, and a test with `wget2` |
-| BusyBox `wget` and `install.ps1` | Not run | A test of each |
+| The installer with `wget` 2 and no curl downloaded nothing. Fixed | [Record](progress/2026-12-29-installer-wget.md), `tests/installer/wget.py` | Security read of the change |
+| BusyBox `wget` | Refused with a reason, `tests/installer/wget.py` | Nothing |
+| `install.ps1` | Redirects and a changed file, `tests/installer/powershell.py` | Nothing |
 | A PR decides its own gate: `tools/ci_platforms.py`, `ci.yml` and `check.py` are read from the PR | Read. The ruleset asks for `ci-ok` and no approval | A required review for `.github/` and `tools/`, or the gate's files read from main |
 | Files that count as "no library run needed" but shape the build | Read: `tools/debian12.sh`, `tests/fixtures/kscript.tmLanguage.json`, `docs/*.md` and `README.md` that the CLI embeds, `install.ps1` | Decide per file |
 | The library job passes with one check | Read: `passed >= 1` | A lowest count, or the list of expected checks |
