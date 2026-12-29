@@ -31,6 +31,18 @@ def default_durations(platform=sys.platform, *, unbatched=False):
     with Path(__file__).with_name("default_times.tsv").open(newline="") as table:
         times = {row["name"]: int(row[platform]) for row in csv.DictReader(table, delimiter="\t")
                  if int(row[platform]) > 0}
+    if platform == "darwin" and unbatched:
+        # See progress/2026-12-29-macos-push-times.md for the replay and input runs.
+        times.update({
+            "ctrl_c::a_finally_has_five_seconds_and_a_second_signal_ends_at_once": 21333,
+            "derived_types::another_file_derives_a_private_set_field_with_its_mark": 32626,
+            "generic_graph_blocks::what_the_library_builds_is_checked_against_the_wanted_type": 10186,
+            "model_filters::a_condition_takes_no_model_from_an_earlier_call": 10193,
+            "model_filters::a_variable_keeps_one_model": 20989,
+            "native_text::reductions_and_checked_remainder_match_vm": 41189,
+            "refinements::escaped_punctuation_in_classes_is_literal_and_anchors_are_places": 38884,
+            "refinements::mapping_flags_run_before_checks_on_both_backends": 28023,
+        })
     if platform == "win32" and unbatched:
         # Median push times differing by at least 30s from the batched estimates.
         # See progress/2026-12-29-windows-push-times.md.

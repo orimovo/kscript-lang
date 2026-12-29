@@ -111,6 +111,56 @@ class Profiles(unittest.TestCase):
         self.assertIn("ci.yml: package-linux-arm64-production", (workflows / "artifact-cleanup.yml").read_text())
         self.assertEqual(workflow.count("save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}"), 2)
 
+    def test_manual_x64_cache_is_separate_from_pr_and_release_profiles(self):
+        ci = (ROOT / ".github/workflows/ci-package-x64.yml").read_text()
+        cache = ci.split("      - id: main-key\n")[1].split("      - uses: Swatinem/rust-cache@")[0]
+        for rule in ("!inputs.candidate", "!inputs.restore", "github.event_name == 'workflow_dispatch'",
+                     "github.ref == 'refs/heads/main'", "runner.environment == 'github-hosted'",
+                     "runner.arch == 'X64'", "matrix.profile == 'dev' || matrix.profile == 'minimal'",
+                     "steps.main-cache.outputs.cache-hit == 'true'"):
+            self.assertIn(rule, cache)
+        self.assertNotIn("restore-keys:", cache)
+        self.assertEqual(ci.count("steps.main-hit.outputs.hit != 'true'"), 2)
+        self.assertIn("steps.local-build.outcome == 'success'", ci)
+        self.assertLess(ci.index("Fetch the catalogue"), ci.index("id: local-build"))
+        self.assertLess(ci.index("id: local-build"), ci.index("tools/ci_profile.py main-save"))
+        self.assertIn("Package production", ci)
+        self.assertIn("Package developer tools", ci)
+
+    def test_main_key_includes_head_platform_and_build_settings(self):
+        env = {"RUNNER_OS": "Windows", "RUNNER_ARCH": "X64", "ImageVersion": "v1",
+               "GITHUB_SHA": "a" * 40, "VCToolsVersion": "tools"}
+        def key(**change):
+            with patch.dict(os.environ, dict(env, **change), clear=True):
+                return profile.main_key("dev", "recipe")
+        original = key()
+        for field in env:
+            self.assertNotEqual(original, key(**{field: "alternate"}))
+        with patch.dict(os.environ, env, clear=True):
+            self.assertNotEqual(original, profile.main_key("minimal", "recipe"))
+            self.assertNotEqual(original, profile.main_key("dev", "other recipe"))
+        with self.assertRaises(ValueError):
+            key(ImageVersion="")
+
+    def test_main_bundle_rejects_stale_and_corrupt_binaries(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cache, local, target = root / "cache", root / "local", root / "installed"
+            expected = profile.names("dev", "Windows")
+            local.mkdir()
+            for name in expected:
+                (local / name).write_bytes(name.encode())
+            profile.store_main(cache, local, expected, "key")
+            with self.assertRaises(ValueError):
+                profile.restore_main(cache, target, expected, "different")
+            self.assertFalse(target.exists())
+            profile.restore_main(cache, target, expected, "key")
+            self.assertEqual(sorted(x.name for x in target.iterdir()), sorted(expected))
+            (cache / "profile.zip").write_bytes(b"truncated")
+            with self.assertRaises(ValueError):
+                profile.restore_main(cache, root / "bad", expected, "key")
+            self.assertFalse((root / "bad").exists())
+
     def test_arm_seed_matches_the_build_image_settings_and_git_inputs(self):
         command, flags = profile.recipe("dev", "Linux", "ARM64")
         with patch.dict(os.environ, {"ImageVersion": "1"}), \
