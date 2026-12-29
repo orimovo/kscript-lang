@@ -88,6 +88,29 @@ class Profiles(unittest.TestCase):
         self.assertIn("- id: dev\n        if: inputs.restore\n", workflow)
         self.assertIn("if: steps.dev.outputs.hit != 'true'", workflow)
 
+    def test_arm_profiles_overlap_without_losing_either_installer(self):
+        workflows = ROOT / ".github/workflows"
+        workflow = (workflows / "ci-package-arm64.yml").read_text()
+        production, rest = workflow.split("\n  package-linux-arm64-minimal:\n")[1].split("\n  package-linux-arm64:\n")
+        dev, windows = rest.split("\n  package-native:\n")
+        self.assertNotIn("needs:", workflow)
+        self.assertIn("profile: [minimal, dev]", windows)
+        self.assertIn("fail-fast: false", windows)
+        self.assertIn("steps: *native-steps", windows)
+        self.assertIn("PROFILE: minimal", production)
+        self.assertIn("PROFILE: ${{ matrix.profile }}", windows)
+        self.assertIn("profile: ${{ env.PROFILE }}", production)
+        self.assertIn("env.PROFILE == 'minimal' && '--production' || ''", production)
+        self.assertIn("if: runner.os == 'Linux'", production)
+        self.assertIn("name: package-linux-arm64-production", production)
+        self.assertIn("producers: package-linux-arm64-minimal", dev)
+        self.assertIn("name: package-linux-arm64-production", dev)
+        self.assertLess(dev.index("tools/dist.py"), dev.index("scurry/wait-artifacts@"))
+        self.assertLess(dev.index("actions/download-artifact@"), dev.index("bash tests/installer/debian12.sh dist"))
+        self.assertLess(dev.index("bash tests/installer/debian12.sh dist"), dev.index("tools/ci_profile.py seed dev"))
+        self.assertIn("ci.yml: package-linux-arm64-production", (workflows / "artifact-cleanup.yml").read_text())
+        self.assertEqual(workflow.count("save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}"), 2)
+
     def test_arm_seed_matches_the_build_image_settings_and_git_inputs(self):
         command, flags = profile.recipe("dev", "Linux", "ARM64")
         with patch.dict(os.environ, {"ImageVersion": "1"}), \
@@ -241,7 +264,8 @@ class Profiles(unittest.TestCase):
         # instead takes the complete prefix, including the original job name.
         for suffix, job in (("", "package"), ("-minimal", "package"), ("-static", "package"),
                             ("", "package-linux-dev"), ("-minimal", "package-linux-minimal"),
-                            ("", "package-linux-arm64"), ("", "package-native")):
+                            ("", "package-linux-arm64"), ("", "package-linux-arm64-minimal"),
+                            ("-minimal", "package-native"), ("", "package-native")):
             self.assertIn(f"\n  {job}:\n", ci)
             self.assertIn(f"'package-debian-12{suffix}-{job}'", package)
         self.assertIn("shared-key: soak-soak-build", prebuild)
@@ -287,7 +311,7 @@ class Profiles(unittest.TestCase):
         prebuild = (ROOT / ".github/workflows/prebuild.yml").read_text()
         self.assertIn("restore: &profile-event ${{ !inputs.candidate", ci)
         self.assertIn("github.ref_type == 'branch' && github.ref != 'refs/heads/main'", ci)
-        for step in ("minimal", "dev", "profile"):
+        for step in ("dev", "profile"):
             block = ci.split("      - id: " + step + "\n")[1]
             self.assertIn("continue-on-error: true", block.split("uses: ./.github/actions/ci-profile")[0])
             self.assertIn(f"if: steps.{step}.outputs.hit != 'true'", block)

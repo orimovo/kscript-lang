@@ -207,7 +207,7 @@ class GateTests(unittest.TestCase):
         self.assertFalse(self.passes(event="queue", package_native="skipped"))
 
     def test_a_job_may_be_skipped_only_for_its_reason(self):
-        platforms = dict(package_linux_arm64="skipped", package_apple_silicon="skipped")
+        platforms = dict(package_linux_arm64_minimal="skipped", package_linux_arm64="skipped", package_apple_silicon="skipped")
         self.assertTrue(self.passes(os=ci_platforms.LINUX, **platforms))
         self.assertFalse(self.passes(os=ci_platforms.FULL, **platforms))
         self.assertFalse(self.passes(os=None, **platforms))
