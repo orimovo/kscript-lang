@@ -1,0 +1,19 @@
+# Temporary: removed before the pull request.
+name: Temporary macOS check
+on:
+  push:
+    branches: [fix/test-gaps]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: |
+          for turn in 1 2 3; do
+            cargo test --locked --features host --bin kscript process::tests::a_program_started_as_a_connection -- --nocapture || true
+          done

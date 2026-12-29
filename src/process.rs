@@ -517,6 +517,13 @@ pub(crate) fn start(command: &mut Command) -> std::io::Result<Child> {
     command.spawn()
 }
 
+/// Takes the next connection of a listener.
+pub(crate) fn accept(
+    listener: &std::net::TcpListener,
+) -> std::io::Result<(std::net::TcpStream, std::net::SocketAddr)> {
+    listener.accept()
+}
+
 fn read_stream(stream: impl Read) -> Checked<String> {
     let mut bytes = Vec::new();
     stream

@@ -3,6 +3,7 @@ use super::*;
 use crate::{service::Service, system::Reply};
 use std::{
     fs,
+    net::{TcpListener, TcpStream},
     os::unix::fs::PermissionsExt,
     sync::{Barrier, Mutex},
 };
@@ -108,6 +109,47 @@ while [ $f -le 40 ]; do [ -p /dev/fd/$f ] && n=$((n+1)); f=$((f+1)); done
         }
     });
     assert_eq!(others.into_inner().unwrap(), []);
+}
+
+// A program that holds a connection keeps its client waiting after the host has
+// closed it, so none started as one is taken may get it.
+#[test]
+fn a_program_started_as_a_connection_is_taken_does_not_hold_it() {
+    let _alone = alone();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let mut held = 0;
+    for _ in 0..10 {
+        thread::scope(|scope| {
+            // Each waits for its input, so it keeps what it was started with.
+            let starts: Vec<_> = (0..4)
+                .map(|_| {
+                    scope.spawn(|| {
+                        let cat = || {
+                            let mut command = Command::new("/bin/cat");
+                            command.stdin(Stdio::piped()).stdout(Stdio::null());
+                            start(&mut command).unwrap()
+                        };
+                        (0..25).map(|_| cat()).collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            while held == 0 && starts.iter().any(|one| !one.is_finished()) {
+                let mut client = TcpStream::connect(address).unwrap();
+                drop(accept(&listener).unwrap());
+                let patience = Some(Duration::from_secs(1));
+                client.set_read_timeout(patience).unwrap();
+                held += usize::from(!matches!(client.read(&mut [0]), Ok(0)));
+            }
+            for one in starts {
+                for mut child in one.join().unwrap() {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                }
+            }
+        });
+    }
+    assert_eq!(held, 0, "a program holds a connection that the host closed");
 }
 
 // Starts can take turns, but only for the start: a program that runs on must
