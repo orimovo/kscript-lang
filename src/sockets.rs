@@ -1482,13 +1482,15 @@ impl Table {
     }
 
     /// Drops a kept connection that sends nothing, of `ip` when one is named,
-    /// to make room for one that does.
+    /// to make room for one that does. A request that has arrived and is not
+    /// read yet is not nothing: closing would reset it.
     fn drop_idle(&mut self, ip: Option<IpAddr>) -> bool {
         let idle = |head: &Head| {
             head.kept.is_some()
                 && head.bytes.is_empty()
                 && head.head.is_none()
                 && ip.is_none_or(|ip| head.ip == ip)
+                && !matches!(head.stream.peek(&mut [0]), Ok(1..))
         };
         let Some(at) = self.heads.iter().position(idle) else {
             return false;
