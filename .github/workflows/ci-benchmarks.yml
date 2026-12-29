@@ -44,11 +44,11 @@ jobs:
           key: performance-${{ matrix.target }}
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       - if: matrix.target == 'host'
-        run: python3 -B tools/performance.py
+        run: python3 -B tools/performance.py --parallel-builds
       - if: matrix.target == 'x86_64-unknown-linux-musl'
         run: |
           rustup target add x86_64-unknown-linux-musl
-          python3 -B tools/performance.py --target x86_64-unknown-linux-musl
+          python3 -B tools/performance.py --parallel-builds --target x86_64-unknown-linux-musl
 
   # The six isolated checks start with the same compiler. Save the attempt
   # with the build so rerunning one failed check can reuse that artifact.

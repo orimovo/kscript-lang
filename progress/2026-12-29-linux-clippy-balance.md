@@ -27,3 +27,15 @@ The regression failed before the change. All 17 checks passed with
 python3 -B -m unittest discover -s tools -p test_archives.py.
 actionlint .github/workflows/tests.yml passed. A Bash replay with a
 recording Cargo stub saw the exact eight argument lists, each once.
+
+The [#776 Linux benchmark jobs](https://github.com/orimovo/kscript-lang/actions/runs/52515114133)
+took 174 seconds for host and 184 for musl. CI opts into concurrent builds
+of production and stats_alloc in separate directories with the original
+150-second deadline for each. Both compilations must finish before any
+timed workload runs. The ordinary local invocation stays serial.
+
+Run `python3 -B -m unittest discover -s tools -p test_performance.py` to
+check both target commands, overlap, failure propagation on each build and
+the boundary before sampling. All seven tests passed. The full local check
+passed with 426 tests including 37 skips. Compare hosted run times and
+contention on both targets. No benchmark budget changed.

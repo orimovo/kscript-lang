@@ -20,6 +20,41 @@ class BudgetTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     perf.check_production_dependencies(None)
 
+    def test_parallel_builds_finish_before_measuring(self):
+        from threading import Barrier
+
+        for target in ([], ["--target", "x86_64-unknown-linux-musl"]):
+            for failure in (None, "--no-default-features", "stats_alloc"):
+                with self.subTest(target=target, failure=failure):
+                    meet = Barrier(2, timeout=5)
+                    finished = []
+
+                    def build(cmd, **kwargs):
+                        self.assertEqual(kwargs, dict(cwd=perf.ROOT, check=True, timeout=150))
+                        meet.wait()
+                        finished.append(cmd)
+                        if cmd[-1] == failure:
+                            raise perf.subprocess.CalledProcessError(1, cmd)
+
+                    root = perf.ROOT / "target"
+                    prefix = ["cargo", "build", "--locked", "--release", *target, "--target-dir"]
+                    expected = [[*prefix, root, "--no-default-features"],
+                                [*prefix, root / "meter", "--features", "stats_alloc"]]
+                    with patch.object(perf.sys, "argv", ["performance.py", "--parallel-builds", *target]), \
+                            patch.object(perf, "check_production_dependencies") as deps, \
+                            patch.object(perf.subprocess, "run", side_effect=build), \
+                            patch.object(perf, "check", side_effect=lambda *_a, **_kw:
+                                         self.assertCountEqual(finished, expected)) as measured:
+                        if failure:
+                            with self.assertRaises(perf.subprocess.CalledProcessError):
+                                perf.main()
+                            measured.assert_not_called()
+                        else:
+                            perf.main()
+                            measured.assert_called_once()
+                        deps.assert_called_once_with(target[-1] if target else None)
+                        self.assertCountEqual(finished, expected)
+
     def test_invalid_or_missing_budget_fails(self):
         for invalid in (float("nan"), float("inf"), True, -1, 0, "1", None):
             self.limits["vm_ms"]["imported"] = invalid
