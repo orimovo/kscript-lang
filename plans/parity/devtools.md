@@ -1,6 +1,6 @@
 # Tests, debugging and errors: old KScript against native
 
-[All areas](README.md). 147 of 150 work.
+[All areas](README.md). 148 of 150 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -40,7 +40,7 @@
 | 14-034 | Rerun tests when a file is saved | ✅ Works | medium | `kscript test --watch`, also with `--changed`. Test: `tests/test_runner.rs`, `watch_runs_again_after_a_saved_file` |  |  |
 | 14-035 | Run test files at the same time | ✅ Works | low | `--parallel`: one process for each file, as many as there are cores. Test: `tests/test_runner.rs`, `files_run_at_the_same_time_give_one_report_in_order` |  |  |
 | 14-036 | Write a report a build server can read (JUnit) | ✅ Works | medium | `--junit report.xml`. Test: `tests/test_runner.rs`, `a_junit_file_holds_each_case_and_no_markup_of_a_test` |  |  |
-| 14-037 | Choose test settings and an environment in kscript.json | 🔨 Partly | low | `test` in `kscript.json` holds `paths`, `workers` and `timeout`; `--env` picks dev, local or ci. No environment of your own | No environment of your own for tests | Open: tests cannot have an environment of their own. |
+| 14-037 | Choose test settings and an environment in kscript.json | ✅ Works, written differently | low | `test` in `kscript.json` holds `paths`, `workers` and `timeout`. Tests have an environment of their own, `test`: `environments.test` in `kscript.json` and `.env.test`, apart from those of a run. `--env` picks dev, local or ci for packages. Test: `a_test_sees_its_own_values_and_gives_others_for_one_case` in tests/settings.rs | Its name is always `test` |  |
 | 14-038 | Examples in doc comments run as tests | ✅ Works |  | @example { ... } blocks are tests called example:name (docs/blocks.md#doc-comments-and-attributes) Test: tests/doc_attributes.rs |  |  |
 | 14-039 | Create a test file from a template | ✅ Works |  | kscript make test Invoice writes tests/invoice.test.kscript (docs/scaffolding.md:82), which can import any file of the project (14-145) Test: tests/make.rs |  |  |
 | 14-040 | Practise with a page of language tests | ✅ Works | low | a page of example tests to run, in docs/testing.md and `kscript docs` | | |

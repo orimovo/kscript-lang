@@ -149,6 +149,8 @@ On a server the queue has a place that you choose. Put `kscript-services` in a p
 { "jobs": "/srv/app/data/jobs.sqlite" }
 ```
 
+For another environment, such as staging, make another folder with its own `kscript-services.json` and name its program with `--service`. Each keeps its own connections, jobs and failed jobs.
+
 ### The local queue
 
 | About `--service local` | Rule |
