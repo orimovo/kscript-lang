@@ -55,9 +55,9 @@ class TestArchives(unittest.TestCase):
             self.assertGreater(waits, 0)
             self.assertEqual(workflow.count("interval: '30'\n          fast-start: 'true'"), waits)
         workers = WORKFLOW.split("steps: &scurry-steps")[1].split("  scurry-coverage:")[0]
-        self.assertIn("interval: '45'\n          fast-start: 'true'", workers)
+        self.assertIn("interval: ${{ runner.os == 'macOS' && '30' || '45' }}\n          fast-start: 'true'", workers)
 
-    def test_only_windows_host_workers_depend_on_their_archive(self):
+    def test_frontend_workers_overlap_their_archive_on_main(self):
         for suffix, system in (("", "ubuntu-24.04"), ("-macos", "macos-15"),
                                ("-windows", "windows-2022"), ("-default", "ubuntu-24.04"),
                                ("-default-macos", "macos-15"), ("-default-windows", "windows-2022")):
@@ -68,11 +68,7 @@ class TestArchives(unittest.TestCase):
                 self.assertIn(f"os: [{system}]", job)
                 self.assertIn("suite: [default]" if suffix.startswith("-default") else "suite: [host]", job)
                 self.assertIn("fail-fast: false", job)
-            if suffix == "-windows":
-                self.assertEqual(re.findall(r"(?m)^    needs: (.+)$", consumer), ["archives-windows"])
-                self.assertIn("if: ${{ !cancelled() && !inputs.docs && contains(fromJSON(inputs.os), 'windows-2022') }}", consumer)
-            else:
-                self.assertNotIn("needs:", consumer)
+            self.assertNotIn("needs:", consumer)
             self.assertIn("if: inputs.archives && !inputs.docs && inputs.only == ''", producer)
             self.assertIn("!cancelled() && !inputs.docs", consumer)
             if suffix:
@@ -118,6 +114,20 @@ class TestArchives(unittest.TestCase):
             self.assertIn("- *test-checkout\n      - *test-toolchain", worker)
         self.assertNotIn("*test-toolchain", WORKFLOW.split("\n  parallel:\n")[1].split("\n  scurry-host:")[0])
 
+    def test_windows_host_starts_once_and_keeps_cold_builds_ordered(self):
+        early = WORKFLOW.split("\n  frontend-windows:\n")[1].split("\n\n")[0]
+        ordered = WORKFLOW.split("\n  frontend-windows-ordered:\n")[1].split("\n\n")[0]
+        enabled = "!cancelled() && !inputs.docs && contains(fromJSON(inputs.os), 'windows-2022')"
+        push = "github.event_name == 'push' && github.ref == 'refs/heads/main' && !inputs.candidate"
+        self.assertIn("if: ${{ " + enabled + " && (" + push + ") }}", early)
+        self.assertIn("if: ${{ " + enabled + " && !(" + push + ") }}", ordered)
+        self.assertIn("strategy: &windows-host-strategy", early)
+        self.assertIn("strategy: *windows-host-strategy", ordered)
+        self.assertIn("needs: archives-windows", ordered)
+        for job in (early, ordered):
+            for item in ("env: *test-environment", "runs-on: *test-runner", "steps: *frontend-steps"):
+                self.assertIn(item, job)
+
     def test_worker_prepares_before_attempt_scoped_handoff(self):
         worker = WORKFLOW.split("steps: &frontend-steps")[1].split("\n  frontend-macos:")[0]
         before, after = worker.split("uses: orimovo/scurry/wait-artifacts@")
@@ -125,7 +135,7 @@ class TestArchives(unittest.TestCase):
                             "run: *test-layout", "cargo nextest run --locked --no-fail-fast -p kscript-meter"):
             self.assertIn(preparation, before)
         self.assertIn("if: inputs.archives && inputs.only == '' && github.run_attempt == 1 && "
-                      "(matrix.os != 'windows-2022' || matrix.suite != 'host')", before)
+                      "(matrix.os != 'windows-2022' || matrix.suite != 'host' || (github.event_name == 'push' && github.ref == 'refs/heads/main' && !inputs.candidate))", before)
         self.assertIn("continue-on-error: true", before)
         transfer = after.split("- id: archive")[0]
         self.assertIn("names: &archive-name", transfer)
