@@ -370,3 +370,35 @@ if mode == "ok" {
         thread::sleep(Duration::from_millis(20));
     }
 }
+
+/// A program that is named in full and reached by no link runs without a line
+/// on standard error, however the system writes its path.
+#[cfg(feature = "host")]
+#[test]
+fn a_program_named_in_full_runs_without_a_line() {
+    let folder = format!("ks-exec-quiet-{}", std::process::id());
+    // As typed: Windows would write this with `\\?\` and long names.
+    let typed = std::env::temp_dir();
+    // macOS keeps it behind a link.
+    #[cfg(unix)]
+    let typed = typed.canonicalize().unwrap();
+    let dir = typed.join(folder);
+    fs::create_dir_all(&dir).unwrap();
+    let tool = dir.join(format!("tool{}", std::env::consts::EXE_SUFFIX));
+    fs::copy(env!("CARGO_BIN_EXE_kscript"), &tool).unwrap();
+    fs::write(dir.join("main.kscript"), "echo 1\n").unwrap();
+    let dot = dir.join(".").join(tool.file_name().unwrap());
+    for path in [&tool, &dot] {
+        let output = Command::new(env!("CARGO_BIN_EXE_kscript"))
+            .current_dir(&dir)
+            .env_remove("KSCRIPT_ENV")
+            // `echo` calls no host, so only a budget makes it read the flags.
+            .args(["run", "main.kscript", "--steps", "1000000"])
+            .args(["--exec", path.to_str().unwrap()])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(String::from_utf8_lossy(&output.stderr), "", "{path:?}");
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
