@@ -3,9 +3,10 @@ name: Catalogue compatibility results
 run-name: Catalogue compatibility results for ${{ inputs.run_id || github.event.workflow_run.id }}
 # Acts on the result of the Catalogue compatibility workflow: opens or updates
 # one issue on failure (a second for runs with the optimised native tests, which
-# only such a run can close), and opens a PR that raises catalogue.json to the
-# catalog/* release that the passing run tested. It never runs for PRs or release calls, and
-# never checks out kscript-libraries, so the write permissions stay here.
+# only such a run can close). It is the early warning. The pin in catalogue.json
+# moves when a release is cut (cut-release.yml), or in a PR that needs it. It
+# never runs for PRs or release calls, and never checks out kscript-libraries,
+# so the write permissions stay here.
 # A run that the workflow token started sends no workflow_run event:
 # catalogue-watch.yml dispatches this with its id instead.
 on:
@@ -57,44 +58,13 @@ jobs:
           fi
           echo "conclusion=$(jq -r .conclusion <<< "$run")" >> "$GITHUB_OUTPUT"
           echo "url=$(jq -r .html_url <<< "$run")" >> "$GITHUB_OUTPUT"
-          # A run that failed early tested none: the report says so, and the raise stops.
+          # A run that failed early tested none: the report says so.
           tag=""
           if gh run download "$RUN_ID" --name tested-catalogue --dir "$RUNNER_TEMP/tested"; then
             tag=$(cat "$RUNNER_TEMP/tested/tested-catalogue")
             [[ "$tag" =~ ^catalog/[0-9]+\.[0-9]+$ ]] || exit 1
           fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
-
-  # The site's lock names catalogue files, so a raise needs it written again.
-  # A job of its own: it builds and runs the compiler with no write permission.
-  relock:
-    needs: newest
-    if: needs.newest.outputs.conclusion == 'success' && needs.newest.outputs.tag != ''
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    permissions:
-      contents: read
-    env:
-      NEWEST: ${{ needs.newest.outputs.tag }}
-      KSCRIPT_CATALOGUE_PUBLIC_KEY: ${{ vars.KSCRIPT_CATALOGUE_PUBLIC_KEY }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: main
-          persist-credentials: false
-      - name: Lock the site again for the tested release
-        run: |
-          set -euo pipefail
-          python3 -B tools/catalogue.py pin "$NEWEST"
-          python3 -B tools/catalogue.py fetch --output target
-          cargo build --locked --features ide --bin kscript
-          KSCRIPT_CATALOG="$PWD/target/kscript-libraries-v1.json" \
-            python3 -B -c 'import sys; sys.path.insert(0, "tools"); import docs_site; docs_site.refresh_lock(docs_site.ROOT)'
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
-        with:
-          name: site-lock
-          path: site/kscript.lock
-          if-no-files-found: error
 
   report:
     needs: newest
@@ -141,55 +111,3 @@ jobs:
           else
             gh issue create --title "$title" --body "$body"
           fi
-
-  raise:
-    needs: [newest, relock]
-    # A failed relock still proposes the raise: its site build then says why.
-    if: ${{ !cancelled() && needs.newest.outputs.conclusion == 'success' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      actions: write
-      contents: write
-      pull-requests: write
-    env:
-      GH_TOKEN: ${{ github.token }}
-      NEWEST: ${{ needs.newest.outputs.tag }}
-      # With a publisher key, an unsigned catalogue is never proposed.
-      KSCRIPT_CATALOGUE_PUBLIC_KEY: ${{ vars.KSCRIPT_CATALOGUE_PUBLIC_KEY }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: main
-      - if: needs.relock.result == 'success'
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          name: site-lock
-          path: site
-      - name: Open a PR that raises catalogue.json to the tested release
-        run: |
-          set -euo pipefail
-          if [[ -z "$NEWEST" ]]; then echo "The run names no tested catalogue." >&2; exit 1; fi
-          current=$(python3 -B tools/catalogue.py check | cut -d' ' -f1)
-          if [[ "$(python3 -B tools/catalogue.py newest "$current" "$NEWEST")" == "$current" ]]; then
-            echo "catalogue.json already names $current."
-            exit 0
-          fi
-          python3 -B tools/catalogue.py pin "$NEWEST"
-          branch="fix/raise-catalogue-${NEWEST//[\/.]/-}"
-          if git ls-remote --exit-code --heads origin "$branch" >/dev/null; then
-            echo "$branch already exists."
-            exit 0
-          fi
-          git switch -c "$branch"
-          git add catalogue.json site/kscript.lock
-          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
-            commit -m "Raise the library catalogue to $NEWEST"
-          # Never push to main. The bot only proposes the raise.
-          git push origin "HEAD:refs/heads/$branch"
-          gh pr create --base main --head "$branch" --title "Raise the library catalogue to $NEWEST" \
-            --body "The compatibility job passed against $NEWEST. This changes catalogue.json (tag and SHA-256) and, where the site needs it, site/kscript.lock."
-          # GitHub starts no pull_request workflow for a PR that a workflow opened.
-          # Dispatch both the queue entry checks and the catalogue validation.
-          gh workflow run quick.yml --ref "$branch"
-          gh workflow run ci.yml --ref "$branch"

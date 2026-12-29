@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -47,6 +48,74 @@ class Response:
 
     def geturl(self):
         return self.url
+
+
+class Publisher:
+    """An Ed25519 key of its own, as OpenSSL makes one."""
+
+    def __init__(self, folder):
+        self.path = folder / "publisher.pem"
+        subprocess.run(["openssl", "genpkey", "-algorithm", "ed25519", "-out", self.path], check=True)
+        der = subprocess.run(["openssl", "pkey", "-in", self.path, "-pubout", "-outform", "DER"],
+                             check=True, capture_output=True).stdout
+        self.key = der[-32:].hex()
+
+    def sign(self, data):
+        with tempfile.NamedTemporaryFile() as file:
+            file.write(data)
+            file.flush()
+            return subprocess.run(["openssl", "pkeyutl", "-sign", "-inkey", self.path, "-rawin", "-in",
+                                   file.name], check=True, capture_output=True).stdout
+
+    def release(self, tag, signed=True):
+        _, files = release(tag, signed=signed)
+        if signed:
+            files[c.SIGNATURE] = self.sign(files[c.INDEX])
+            files["SHA256SUMS"] = "".join(f"{sha256(v).hexdigest()}  {k}\n" for k, v in files.items()
+                                          if k != "SHA256SUMS").encode()
+        return files
+
+
+@unittest.skipUnless(sys.platform.startswith("linux"), "OpenSSL 3 of the release job")
+class SelectTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.publisher = Publisher(Path(temp.name))
+        self.releases = {tag: self.publisher.release(tag) for tag in ("catalog/45.1", "catalog/46.1")}
+        current = self.releases["catalog/45.1"][c.CATALOG]
+        self.current = {"tag": "catalog/45.1", "sha256": sha256(current).hexdigest()}
+
+    def select(self, key=None):
+        def opener(request, **_):
+            tag, asset = request.full_url.rsplit("/download/", 1)[1].rsplit("/", 1)
+            return Response(self.releases[tag][asset])
+        with mock.patch.dict(os.environ, KSCRIPT_CATALOGUE_PUBLIC_KEY=key or self.publisher.key):
+            return c.select(list(self.releases) + ["not-a-catalogue", "catalog/1.1"], self.current,
+                            key or self.publisher.key, opener)["tag"]
+
+    def test_takes_the_newest_signed_release(self):
+        self.assertEqual(self.select(), "catalog/46.1")
+        self.releases["catalog/47.1"] = self.publisher.release("catalog/47.1", signed=False)
+        self.assertEqual(self.select(), "catalog/46.1")
+
+    def test_a_signature_that_does_not_verify_stops_the_choice(self):
+        forged = self.releases["catalog/46.1"]
+        forged[c.SIGNATURE] = bytes(64)
+        forged["SHA256SUMS"] = "".join(f"{sha256(v).hexdigest()}  {k}\n" for k, v in forged.items()
+                                       if k != "SHA256SUMS").encode()
+        with self.assertRaisesRegex(ValueError, "did not sign"):
+            self.select()
+        with self.assertRaisesRegex(ValueError, "PUBLIC_KEY"):
+            self.select(key="not a key")
+
+    def test_never_goes_back(self):
+        del self.releases["catalog/46.1"]
+        self.releases["catalog/44.1"] = self.publisher.release("catalog/44.1")
+        self.assertEqual(self.select(), "catalog/45.1")
+        self.releases["catalog/45.1"] = self.publisher.release("catalog/45.1", signed=False)
+        with self.assertRaisesRegex(ValueError, "No signed catalogue"):
+            self.select()
 
 
 class CatalogueTest(unittest.TestCase):
