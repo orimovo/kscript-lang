@@ -30,8 +30,8 @@ It passes with `pwsh` 7.4.6 on Linux. `package-x64` runs it with Windows PowerSh
 | | |
 | --- | --- |
 | A proxy variable is set | The installer stops and asks for curl. Before, it connected without the proxy and said nothing |
-| A proxy in `wget2rc` | Was still used, `--no-proxy` or not. The installer now passes `--no-config` |
+| A proxy in a `wget2rc`, of the user or the system | Was still used, `--no-proxy` or not. The installer now passes `--no-config` and `SYSTEM_WGET2RC=/dev/null` |
 
-`python3 -B tests/installer/wget.py` covers both: each of the four variables, and a proxy that only the start file names.
+`python3 -B tests/installer/wget.py` covers both: each of the four variables, and a proxy that only one of the two start files names.
 
 Not covered: macOS, Wget2 versions other than 2.1.0, and the developer downloads of `install.ps1`.

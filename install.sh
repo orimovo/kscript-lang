@@ -93,11 +93,12 @@ install_kscript() (
                 "GNU Wget2 "*)
                     # --https-only covers redirects here. No proxy: with one, Wget2
                     # does not always keep a download on HTTPS. Who has one set
-                    # is told so, and not connected without it. --no-config, like curl -q,
-                    # skips start files, which can name a proxy that --no-proxy keeps.
+                    # is told so, and not connected without it. Start files can name a
+                    # proxy that --no-proxy keeps: --no-config skips the user's, as curl -q
+                    # does, and the variable the one of the system.
                     [ -z "${https_proxy:-}${HTTPS_PROXY:-}${http_proxy:-}${HTTP_PROXY:-}" ] ||
                         fail "Wget2 cannot be used with a proxy. Install curl"
-                    wget --no-config --https-only --no-proxy --timeout=60 --tries=2 -qO "$temp/$1" "$base/$1" &&
+                    SYSTEM_WGET2RC=/dev/null wget --no-config --https-only --no-proxy --timeout=60 --tries=2 -qO "$temp/$1" "$base/$1" &&
                         [ -s "$temp/$1" ] ||
                         fail "Could not download $1" ;;
                 "GNU Wget "*)

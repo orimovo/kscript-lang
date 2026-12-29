@@ -73,9 +73,10 @@ def main():
         check(work, "wget2", proxied, False, True, lambda paths: len(paths) >= 4, env=unset)
         check(work, "wget2-to-plain-http", proxied, True, False,
               lambda paths: paths == ["SHA256SUMS"], "Could not download SHA256SUMS", env=unset)
-        # A proxy that only the start file of Wget2 names.
-        check(work, "wget2-uses-no-proxy", kept, False, False, lambda paths: paths == [],
-              "Could not download SHA256SUMS", env=unset, rc_proxy=True)
+        # A proxy that only a start file of Wget2 names.
+        for start_file in ("user", "system"):
+            check(work, f"wget2-ignores-{start_file}-file", kept, False, False, lambda paths: paths == [],
+                  "Could not download SHA256SUMS", env=unset, rc_proxy=start_file)
         for name in names:
             check(work, f"wget2-refuses-{name}", lambda path: path.symlink_to(wget2), False, False,
                   lambda paths: paths == [], "Install curl", env={**unset, name: "http://127.0.0.1:1"})
