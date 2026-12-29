@@ -5,7 +5,7 @@ use super::*;
 use std::collections::BTreeMap;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 /// What one command may take for all that it reads, and each fetch on the disk.
@@ -118,6 +118,32 @@ fn confined(theirs: &str) -> String {
 /// The git that runs now, so that Ctrl-C can end all that it started.
 static RUNNING: AtomicU32 = AtomicU32::new(0);
 
+/// Set by Ctrl-C before anything is ended, so that the command does not tell
+/// of a git that the interrupt ended.
+static INTERRUPTED: AtomicBool = AtomicBool::new(false);
+
+/// Whether an interrupt that reached git itself ended it. At a terminal it
+/// reaches git and this command at once, and either may see it first.
+fn interrupted(status: ExitStatus) -> bool {
+    #[cfg(unix)]
+    let by_one = status.code().is_none();
+    #[cfg(windows)]
+    let by_one = status.code() == Some(0xC000_013A_u32 as i32);
+    by_one
+}
+
+/// Leaves the end of this command to the handler of an interrupt, when there
+/// is one. `likely` waits a moment for it to arrive.
+fn leave_to_handler(likely: bool) {
+    let until = Instant::now() + Duration::from_secs(u64::from(likely));
+    while !INTERRUPTED.load(Ordering::SeqCst) && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    while INTERRUPTED.load(Ordering::SeqCst) {
+        std::thread::park();
+    }
+}
+
 /// How the folders of this process are named.
 fn prefix() -> String {
     format!("kscript-git-{}-", std::process::id())
@@ -182,21 +208,26 @@ fn signal(name: &str, ids: &[u32]) {
 
 /// Ends a program and every program that it started. git stays in the group
 /// of this command, so that a sign-in helper can ask on the terminal: its
-/// programs are found by their parents. Each is stopped before its own are
-/// looked for, so that none is started unseen.
+/// programs are found by their parents. None of them is stopped to look: a
+/// system may send a group with a stopped program `SIGHUP`, and this command
+/// is in that group.
 #[cfg(unix)]
 fn end(id: u32) {
+    let all = processes();
     let mut tree = vec![id];
-    let mut stopped = 0;
-    while stopped < tree.len() {
-        signal("-STOP", &tree[stopped..]);
-        stopped = tree.len();
-        for (child, parent) in processes() {
-            if tree.contains(&parent) && !tree.contains(&child) {
-                tree.push(child);
+    let mut at = 0;
+    while at < tree.len() {
+        let parent = tree[at];
+        for (child, of) in &all {
+            // A list read one process at a time could hold a circle.
+            if *of == parent && !tree.contains(child) {
+                tree.push(*child);
             }
         }
+        at += 1;
     }
+    // The deepest first, so that none loses its parent before it ends.
+    tree.reverse();
     signal("-KILL", &tree);
 }
 
@@ -215,6 +246,7 @@ fn start(command: &mut Command) -> std::io::Result<Child> {
     static HANDLED: OnceLock<()> = OnceLock::new();
     HANDLED.get_or_init(|| {
         let _ = ctrlc::set_handler(|| {
+            INTERRUPTED.store(true, Ordering::SeqCst);
             let id = RUNNING.load(Ordering::SeqCst);
             if id != 0 {
                 end(id);
@@ -225,6 +257,11 @@ fn start(command: &mut Command) -> std::io::Result<Child> {
     });
     let child = command.spawn()?;
     RUNNING.store(child.id(), Ordering::SeqCst);
+    // The handler may have looked before this one was told.
+    if INTERRUPTED.load(Ordering::SeqCst) {
+        end(child.id());
+        leave_to_handler(false);
+    }
     Ok(child)
 }
 
@@ -246,6 +283,7 @@ fn finish(child: &mut Child, until: Instant, large: impl Fn() -> bool) -> Option
         std::thread::sleep(pause);
         pause = (pause * 2).min(Duration::from_millis(50));
     };
+    leave_to_handler(status.is_some_and(interrupted));
     RUNNING.store(0, Ordering::SeqCst);
     status
 }

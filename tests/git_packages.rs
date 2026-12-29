@@ -954,3 +954,52 @@ fn a_change_of_the_computers_list_waits_for_another_one() {
     let listed = world.ok(&["lib", "repo", "list", "--global"]);
     assert_eq!(listed["repositories"], json!([url]));
 }
+
+/// A Ctrl+C at a terminal reaches kscript and git at once, so git can end
+/// before kscript has handled it. The command is still an interrupted one.
+#[cfg(unix)]
+#[test]
+fn a_ctrl_c_at_the_terminal_ends_the_command_as_interrupted() {
+    use std::os::unix::process::CommandExt;
+    let world = World::new();
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = server.local_addr().unwrap().port();
+    let url = format!("https://127.0.0.1:{port}/acme/slugs");
+    for round in 0..20 {
+        let mut child = world
+            .command(&["lib", "add", &url])
+            .env_remove("HTTPS_PROXY")
+            .env_remove("https_proxy")
+            .stdout(std::process::Stdio::null())
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let connection = server.accept().unwrap();
+        // git gets it first, as it may: kscript has it a moment later.
+        let parent = child.id().to_string();
+        let listed = Command::new("/bin/ps")
+            .args(["-A", "-o", "pid=,ppid="])
+            .output()
+            .unwrap();
+        let git = String::from_utf8(listed.stdout)
+            .unwrap()
+            .lines()
+            .filter_map(|line| line.trim().split_once(' '))
+            .find(|(_, of)| of.trim() == parent)
+            .map(|(id, _)| id.to_owned())
+            .expect("git runs");
+        let signal = |id: &str| {
+            Command::new("/bin/kill")
+                .args(["-INT", id])
+                .stderr(std::process::Stdio::null())
+                .status()
+                .unwrap();
+        };
+        signal(&git);
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        signal(&parent);
+        let status = child.wait().unwrap();
+        assert_eq!(status.code(), Some(130), "round {round}: {status:?}");
+        drop(connection);
+    }
+}
