@@ -8,4 +8,6 @@ Chosen over reordering strings before the toolkit, which breaks joining, wrappin
 
 Checked on Linux x64: `cargo test` and `cargo clippy --all-targets -- -D warnings` in `desktop`, the 104 tests of epaint against the patched sources, and a rendered window with the fonts of the machine. The layout tests are in `desktop/tests/rtl/mod.rs`.
 
-Not checked: macOS, Windows, a real input method, a screen reader. Not covered: a mirrored window, the highlight of a selection over both directions or several rows, one of two places where the direction changes for the arrows, kashida justification.
+The branch tests of kscript-libraries ([run 52486553466](https://github.com/orimovo/kscript-libraries/actions/runs/52486553466)) passed the layout tests on macOS 15 arm64, Windows 2022 x64 and Ubuntu 24.04 x64.
+
+Not checked: a window on a macOS or Windows screen by a person, a real input method, a screen reader. Not covered: a mirrored window, the highlight of a selection over both directions or several rows, one of two places where the direction changes for the arrows, kashida justification.
