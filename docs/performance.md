@@ -299,7 +299,7 @@ Timing uses the normal release build with counters disabled. Confirm a first mis
 | 28 December | [Programs that a stopped script started](language.md#ctrlc), after review | musl, local builds after the merge of main: CLI 3,075,640 to 3,077,432 (+1,792), a built program with a `finally` 946,344 to 949,736 (+3,392) | The time of the signal, noted by a thread, and the limit of a started program | Unchanged | None needed |
 | 29 December | [Trim: sorts that came back](../progress/2026-12-29-cli-sorts-trim.md) | glibc 3,005,288 to 2,971,824 (−33,464), musl 2,956,792 to 2,923,192 (−33,600), local builds on `7bae885` | Eight kinds of item had a standard sort of their own again. They use [`maps`](../src/maps.rs) or insert one by one | 3,005,432 to 2,971,888 | None needed |
 
-`cli_bytes` was fixed at 3,000,000 (approved by the user, 21 December). Release 0.20.0 went over it and raised it to 3,005,432. The [trim of 29 December](../progress/2026-12-29-cli-sorts-trim.md) lowered it to the measured 2,971,888. Step PRs do not raise it. Step 13 reviews the size before 1.0: duplicate generic code and a `cargo bloat` pass on musl.
+`cli_bytes` was fixed at 3,000,000 (approved by the user, 21 December). Release 0.20.0 went over it and raised it to 3,005,432. The [trim of 29 December](../progress/2026-12-29-cli-sorts-trim.md) lowered it to the measured 2,971,888. It is now 2,976,000, [with room to spare](../progress/2026-12-29-cli-bytes-headroom.md), to be trimmed later. Step PRs do not raise it. Step 13 reviews the size before 1.0: duplicate generic code and a `cargo bloat` pass on musl.
 
 #### Less inlining in the Linux x64 production command
 
