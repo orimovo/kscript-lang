@@ -1,0 +1,7 @@
+# Less inlining of unmarked functions in the production command
+
+**Change.** The Linux x64 production command, the CI build that rehearses it and the performance job now pass `-Cllvm-args=--inline-threshold=25` with the hint threshold. No source changes. Sizes, speed and the rejected settings are in [the performance chapter](../docs/performance.md#less-inlining-in-the-linux-x64-production-command).
+
+**Checks.** `tools/performance.py` in the budgets job of CI, on glibc and static musl. `tools/check.py`.
+
+**Not measured.** Developer and test builds, macOS, Windows and Linux ARM64 do not take the setting. Request throughput: the production command has no `serve`.

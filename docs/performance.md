@@ -312,6 +312,26 @@ Timing uses the normal release build with counters disabled. Confirm a first mis
 
 Its cost, in instructions counted by Callgrind on the static build: the run workloads change by −1% to +4%, very small scripts by about +10% and `check benchmarks/types/main.kscript` by +22%. The timed budgets did not show it beyond their spread.
 
+29 December, main `289b464`: `-Cllvm-args=--inline-threshold=25` in the same three files, next to the hint. It lowers the threshold for functions without `#[inline]`, which the hint does not reach. Local builds, Rust 1.95.0:
+
+| Linux x64 production | Before | After |
+| --- | ---: | ---: |
+| glibc, bytes | 2,984,864 | 2,942,240 (−42,624) |
+| static musl, bytes | 2,935,320 | 2,892,344 (−42,976) |
+
+| Cost on glibc | Result |
+| --- | --- |
+| VM medians of the nine timed cases, 11 rounds in turns ([opt_compare.py](../benchmarks/build/opt_compare.py)) | geometric mean 0.995, worst 1.018 |
+| Instructions (Callgrind) of `check` of `mixed` and of `types` | +1.1% and +1.7% |
+| Instructions of `run` of `loop`, `mixed`, `types`, `aliases`, `inline`, `interpolate` | −0.4% to +0.9% |
+
+| Not adopted (musl) | Bytes | Reason |
+| --- | ---: | --- |
+| `--inline-threshold=15` | −74,336 | `check` +3 to 4%, timed VM cases up to +5% |
+| `--inline-threshold=0` | −107,296 | `check` +7%, timed VM cases up to +9% |
+| `--inline-threshold=25` with `--inlinehint-threshold=25` | −101,408 | Instructions of `mixed` +31%, of `interpolate` +48% |
+| 4-byte function alignment, no vectorising, hot and cold splitting, GVN hoisting | none, or larger | |
+
 ### What a list of every mistake costs
 
 Only a program with a mistake pays for it. Best of four runs of `kscript check FILE --json`, 24 December, optimised developer build on Apple silicon without link-time optimisation. Before, the program was compiled again for each mistake.
