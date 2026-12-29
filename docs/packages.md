@@ -438,7 +438,7 @@ Add `--env dev` for the development lock of a program. A write keeps what only a
 | --- | --- |
 | Without `--locked` | A difference is written. When the record of a package that the lock held is replaced, one line on stderr names the package. A package that somebody else changed, by hand or with `git pull`, is taken. An installed package keeps its `pin`, which is checked on every load |
 | Automation | Pass `--locked` on every command, from the first one on a fresh checkout: a command without it can rewrite the lock that the next one compares with |
-| Several processes | They write the lock one at a time, through `.kscript/locking`, and each keeps what the others wrote |
+| Several processes | They write the lock one at a time and each keeps what the others wrote. No file for this stays in the project |
 | A lock that cannot be written | The program runs |
 | The tests of a library | Write and read the `kscript.dev.lock` of the project around it, without the digest of its `kscript.json` |
 | A project further down | Has its own lock. `kscript lock --tests` leaves its tests out, installed or not |

@@ -179,28 +179,40 @@ fn stored(path: &Path, dev: bool) -> Result<Option<Option<Lock>>> {
 }
 
 /// One writer of the locks at a time, among the processes of a project, so that
-/// what another one added is kept. Without the file, as in a read-only
-/// checkout, the write goes ahead and fails or not by itself.
+/// what another one added is kept. No file stays behind: the folder itself is
+/// locked. Without the turn, as for a folder that may not be read, the write
+/// goes ahead and fails or not by itself.
+#[cfg(not(windows))]
 fn turn(root: &Path) -> Option<fs::File> {
-    let folder = root.join(".kscript");
-    let _ = fs::create_dir(&folder);
-    // A link would take the file out of the project.
-    if !folder.symlink_metadata().is_ok_and(|found| found.is_dir()) {
-        return None;
-    }
-    let path = folder.join("locking");
-    if path.symlink_metadata().is_ok_and(|found| !found.is_file()) {
-        return None;
-    }
+    let folder = fs::File::open(root).ok()?;
+    folder.lock().ok()?;
+    Some(folder)
+}
+
+/// Windows locks no folder, so it is a file that only one process has open and
+/// that goes when it is closed, also when its process ends early.
+#[cfg(windows)]
+fn turn(root: &Path) -> Option<fs::File> {
+    use std::os::windows::fs::OpenOptionsExt;
     let mut how = fs::OpenOptions::new();
-    let file = how
-        .write(true)
+    how.write(true)
         .create(true)
         .truncate(false)
-        .open(path)
-        .ok()?;
-    file.lock().ok()?;
-    Some(file)
+        .share_mode(0)
+        .custom_flags(0x0400_0000);
+    let path = root.join(".kscript-lock-turn");
+    // A writer is done at once, so who waits this long waits for no writer.
+    for _ in 0..5000 {
+        match how.open(&path) {
+            Ok(file) => return Some(file),
+            // Another one has it, or it is being removed.
+            Err(e) if matches!(e.raw_os_error(), Some(5 | 32)) => {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            Err(_) => break,
+        }
+    }
+    None
 }
 
 /// The packages whose record in `old` is not the one that was loaded.
