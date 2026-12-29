@@ -324,7 +324,7 @@ jobs:
         run: *test-layout
       # On partial reruns the producer might not have been restarted.
       # Try the current attempt directly then fall back to local compilation.
-      - if: inputs.archives && inputs.only == '' && github.run_attempt == 1 && (matrix.os != 'windows-2022' || matrix.suite != 'host')
+      - if: inputs.archives && inputs.only == '' && github.run_attempt == 1 && (matrix.os != 'windows-2022' || matrix.suite != 'host' || (github.event_name == 'push' && github.ref == 'refs/heads/main' && !inputs.candidate))
         continue-on-error: true
         uses: orimovo/scurry/wait-artifacts@4d1382308d749d11dcba5e8d9d0d0d80cac43225 # v0.3.0-beta.15
         with:
@@ -459,16 +459,26 @@ jobs:
     steps: *frontend-steps
 
   frontend-windows:
-    # Avoid tying up ten Windows runners during a cold archive build.
-    # Keep !cancelled() so filtered runs and local fallbacks still execute.
-    needs: archives-windows
-    if: ${{ !cancelled() && !inputs.docs && contains(fromJSON(inputs.os), 'windows-2022') }}
-    strategy:
+    # Main normally has a verified Preflight archive. Prepare the ten
+    # workers while the producer checks the receipt and publishes it.
+    if: ${{ !cancelled() && !inputs.docs && contains(fromJSON(inputs.os), 'windows-2022') && (github.event_name == 'push' && github.ref == 'refs/heads/main' && !inputs.candidate) }}
+    strategy: &windows-host-strategy
       fail-fast: false
       matrix:
         os: [windows-2022]
         suite: [host]
         shard: ${{ fromJSON(inputs.of == 4 && '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]' || inputs.shards) }}
+    env: *test-environment
+    runs-on: *test-runner
+    timeout-minutes: 25
+    steps: *frontend-steps
+
+  frontend-windows-ordered:
+    # A cold build can take minutes. Keep those workers off the runners
+    # until their archive job ends. A failed transfer still builds locally.
+    needs: archives-windows
+    if: ${{ !cancelled() && !inputs.docs && contains(fromJSON(inputs.os), 'windows-2022') && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && !inputs.candidate) }}
+    strategy: *windows-host-strategy
     env: *test-environment
     runs-on: *test-runner
     timeout-minutes: 25
@@ -634,8 +644,8 @@ jobs:
         with:
           role: worker
           workers: *host-count
-          # Twenty workers wait at once on one API allowance.
-          interval: '45'
+          # A warm macOS upload often just misses the 20-second probe.
+          interval: ${{ runner.os == 'macOS' && '30' || '45' }}
           fast-start: 'true'
           group: ${{ runner.os == 'macOS' && 'macos-host' || 'linux-host' }}
           index: ${{ matrix.worker }}
