@@ -1032,7 +1032,7 @@ type Adapter = (
 // change validation just as an implementation can.
 #[cfg(feature = "host")]
 #[rustfmt::skip]
-const REVIEWED: [Adapter; 36] = [
+const REVIEWED: [Adapter; 37] = [
     ("kscript/http", "7466ddc79a76831433660b58df0bc5bd6712b7b98f5b53f03dcfd7b3957fe505", &[
         ("status.kscript", "bbb7c91035bce9f97499f597d43d7f065f2e081ff375121b80e80bdf2112aa50"),
         ("types.kscript", "adad1408254bd6bd9f74cfdb959345c57a262e72c9502fe8845bb8527e9f246d"),
@@ -1116,6 +1116,8 @@ const REVIEWED: [Adapter; 36] = [
     ("kscript/io", "1f596fa3f1aa6adb1724c2bea2a68d5142ebfed5986ecdbd6574b294359dc9b2", &[]),
     // 0.5.5 refuses to rotate across two folders, or where it cannot list.
     ("kscript/io", "19821ec495c540327738b12d87ae768e8ff246ef0d3c2d2bbc47df3e7e481266", &[]),
+    // 0.5.6 names each old log after the newest one.
+    ("kscript/io", "404fd818bc1a2ebc11bd02212bf6bda5deaff655a6ac1548472d42f506129573", &[]),
     // 0.1.0-rc.1 has no host operation, so it needs no review.
     ("kscript/terminal", "09f40e10a387d7dd463f01cb376605c37e03087900b8c36ce104eded51baf8dd", &[]),
     // 0.1.0-rc.3 asks for a type of the script's own.
